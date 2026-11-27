@@ -443,3 +443,15 @@ model ImportBatch {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 }
+
+/// One small piece of an upload (a few hundred records), so no single request is large.
+model ImportChunk {
+  id        String   @id @default(cuid())
+  batchId   String
+  entity    String
+  seq       Int
+  records   Json
+  createdAt DateTime @default(now())
+
+  @@index([batchId, seq])
+}

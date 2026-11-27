@@ -1,6 +1,31 @@
 "use client";
 import { useState } from "react";
-import { uploadJobberExport, runJobberImportStep, type ImportState } from "./actions";
+import { addJobberRecords, runJobberImportStep, startJobberImport, type ImportState } from "./actions";
+import { parseClientsCsv, parseExport, type ExportData } from "@/lib/jobber-parse";
+
+/** Roughly 300 KB per request, far below Netlify's limits. */
+const CHUNK_BYTES = 300_000;
+
+async function readFile(file: File): Promise<ExportData> {
+  const text = await file.text();
+  if (/\.csv$/i.test(file.name)) return parseClientsCsv(text);
+  try { return parseExport(JSON.parse(text)); }
+  catch (e) { throw new Error(e instanceof SyntaxError ? "this file isn't valid JSON." : (e as Error).message); }
+}
+
+/** Sends the file's records to the server in small pieces. */
+async function upload(batchId: string, data: ExportData) {
+  let seq = 0;
+  for (const [entity, records] of Object.entries(data)) {
+    let piece: unknown[] = [], size = 0;
+    for (const r of records ?? []) {
+      const n = JSON.stringify(r).length;
+      if (piece.length && size + n > CHUNK_BYTES) { await addJobberRecords(batchId, seq++, entity, piece); piece = []; size = 0; }
+      piece.push(r); size += n;
+    }
+    if (piece.length) await addJobberRecords(batchId, seq++, entity, piece);
+  }
+}
 
 const LABELS: Record<string, string> = {
   "customers.full": "customers", "customers.with_lead_source": "customers with a lead source", "customers.stub": "more customers (from quotes and jobs)", "customers.possible_duplicates": "possible duplicates flagged",
@@ -29,10 +54,12 @@ export default function ImportForm() {
     try {
       for (const [i, file] of files.entries()) {
         setFileNote(files.length > 1 ? `File ${i + 1} of ${files.length}: ${file.name}` : file.name);
-        const fd = new FormData();
-        fd.set("file", file);
-        const up = await uploadJobberExport(fd);
-        if (!up.batchId) { setError(up.error ?? "Upload failed."); return; }
+        let data: ExportData;
+        try { data = await readFile(file); } catch (err) { setError(`${file.name}: ${(err as Error).message}`); return; }
+        let batchId: string;
+        try { batchId = await startJobberImport(file.name); await upload(batchId, data); }
+        catch { setError(`${file.name}: the upload didn't go through. Check your connection and try again; nothing gets duplicated.`); return; }
+        const up = { batchId };
         let s: ImportState | null = null;
         let failures = 0;
         do {

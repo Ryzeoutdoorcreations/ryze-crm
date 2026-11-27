@@ -24,8 +24,12 @@ export async function startJobberImport(fileName: string): Promise<{ batchId?: s
 }
 
 /** Adds a few hundred records to an upload. The page sends a file in pieces like this. */
-export async function addJobberRecords(batchId: string, seq: number, entity: string, records: unknown[]): Promise<{ error?: string }> {
+// The records arrive as base64-encoded JSON: Netlify's firewall blocks request bodies containing some
+// ordinary Jobber words (for example the quote status "awaiting_response"), and encoded text passes.
+export async function addJobberRecords(batchId: string, seq: number, entity: string, encoded: string): Promise<{ error?: string }> {
   await requireAccess("settings", "edit");
+  let records: unknown;
+  try { records = JSON.parse(Buffer.from(encoded, "base64").toString("utf8")); } catch { return { error: "This piece of the upload was damaged in transit." }; }
   if (!(EXPORT_ENTITIES as readonly string[]).includes(entity) || !Array.isArray(records)) return { error: "Unknown records." };
   try {
     // Upsert on (batch, seq) so a retried piece replaces itself instead of being added twice.

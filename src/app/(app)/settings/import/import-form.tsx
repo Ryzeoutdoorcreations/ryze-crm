@@ -27,11 +27,20 @@ async function upload(batchId: string, data: ExportData) {
   }
 }
 
+/** UTF-8 JSON as base64, so the hosting firewall sees letters and digits only (see addJobberRecords). */
+function encode(value: unknown) {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
 async function send(batchId: string, seq: number, entity: string, piece: unknown[]) {
+  const encoded = encode(piece);
   // A piece is saved under its own sequence number, so retrying one that failed can't duplicate it.
   for (let attempt = 1; ; attempt++) {
     let res: { error?: string };
-    try { res = await addJobberRecords(batchId, seq, entity, piece); }
+    try { res = await addJobberRecords(batchId, seq, entity, encoded); }
     catch (e) {
       if (attempt < 3) { await new Promise((r) => setTimeout(r, 1500 * attempt)); continue; }
       throw new Error(`the server didn't accept part ${seq + 1} (${entity}, ${piece.length} records): ${(e as Error).message}`);

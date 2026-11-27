@@ -5,6 +5,8 @@ import { requireAccess } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { can } from "@/lib/permissions";
 import { usd, date, phone } from "@/lib/format";
+import Link from "next/link";
+import { createQuote } from "../../quotes/actions";
 
 async function addNote(formData: FormData) {
   "use server";
@@ -67,8 +69,15 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
         </ul>
       </Section>
       <Section title="Quotes">
+        {can(perms, "quotes", "create") && (
+          <form action={createQuote} className="flex gap-2 mb-3">
+            <input type="hidden" name="customerId" value={c.id} />
+            <input name="title" placeholder="Project title, e.g. Backyard turf and pavers" className="flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm" />
+            <button className="rounded-md bg-violet-700 text-white px-4 text-sm">New quote</button>
+          </form>
+        )}
         <div className="overflow-x-auto"><table className="w-full text-sm"><tbody>{c.quotes.map((q) => (
-          <tr key={q.id} className="border-t border-slate-100"><td className="py-1.5 pr-3 text-slate-500">#{q.number}</td><td className="py-1.5 pr-3">{q.title ?? "Untitled"}</td>
+          <tr key={q.id} className="border-t border-slate-100"><td className="py-1.5 pr-3 text-slate-500">#{q.number}</td><td className="py-1.5 pr-3"><Link href={`/quotes/${q.id}`} className="hover:text-violet-700">{q.title ?? "Untitled"}</Link></td>
             <td className="py-1.5 pr-3">{q.status}</td><td className="py-1.5 pr-3">{date(q.createdAt)}</td><td className="py-1.5 text-right tabular-nums">{usd(q.total, 2)}</td></tr>))}
         </tbody></table></div>
       </Section>

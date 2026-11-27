@@ -270,6 +270,15 @@ model Quote {
   approvedAt    DateTime?
   expiresAt     DateTime?
   jobberUrl     String?
+  /// Secret for the customer approval link (/q/<token>)
+  publicToken   String?      @unique
+  /// none, pending, approved, rejected — discounts over the threshold in Settings need a manager
+  discountStatus String      @default("none")
+  discountApprovedById String?
+  createdById   String?
+  notes         String?
+  approvedOptionId String?
+  approvedByName   String?
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
 
@@ -406,4 +415,12 @@ model Payment {
   reference  String?
   receivedAt DateTime
   createdAt  DateTime @default(now())
+}
+
+/// Company settings managers can change without a developer (thresholds, defaults, templates)
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+  updatedById String?
 }

@@ -1,0 +1,170 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { db } from "@/lib/db";
+import { requireAccess } from "@/lib/auth";
+import { can, canSeeCosts } from "@/lib/permissions";
+import { getSetting } from "@/lib/settings";
+import { optionTotals, applyDiscount } from "@/lib/quote-math";
+import { usd, date } from "@/lib/format";
+import { addLine, addOption, approveDiscount, deleteLine, deleteOption, renameOption, sendQuote, setDiscount, updateLine } from "../actions";
+
+const UNIT: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hour" };
+const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
+const btn = "rounded-md px-3 py-1.5 text-sm font-medium";
+
+export default async function QuoteEditor({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ option?: string }> }) {
+  const { perms } = await requireAccess("quotes");
+  const { id } = await params;
+  const { option: optionParam } = await searchParams;
+  const q = await db.quote.findUnique({ where: { id }, include: { customer: true, property: true,
+    options: { orderBy: { order: "asc" }, include: { lineItems: { orderBy: { order: "asc" } } } } } });
+  if (!q) notFound();
+  const [products, minMargin, discountLimit] = await Promise.all([
+    db.product.findMany({ where: { active: true }, orderBy: { name: "asc" } }),
+    getSetting("quotes.minMarginPercent"), getSetting("quotes.discountApprovalPercent"),
+  ]);
+  const edit = can(perms, "quotes", "edit");
+  const costs = canSeeCosts(perms);
+  const approver = can(perms, "quotes", "approve");
+  const opt = q.options.find((o) => o.id === optionParam) ?? q.options[0];
+  const t = optionTotals(opt.lineItems);
+  const tAll = optionTotals(opt.lineItems, true);
+  const best = Math.max(0, ...q.options.map((o) => optionTotals(o.lineItems).price));
+  const disc = applyDiscount(best, Number(q.discount));
+  const publicUrl = q.publicToken ? `/q/${q.publicToken}` : null;
+
+  return (
+    <div className="space-y-4 max-w-6xl">
+      <div className="flex flex-wrap gap-3 justify-between items-start">
+        <div>
+          <p className="text-sm text-slate-500">Quote #{q.number} · <Link href={`/customers/${q.customerId}`} className="text-violet-700 hover:underline">{q.customer.displayName}</Link>
+            {q.property && ` · ${[q.property.street1, q.property.city].filter(Boolean).join(", ")}`}</p>
+          <h1 className="text-2xl font-bold text-slate-900">{q.title ?? "Untitled quote"}</h1>
+          <p className="text-sm text-slate-500 mt-1">Status: <b>{q.status.replace("_", " ")}</b> · Created {date(q.createdAt)}{q.sentAt && ` · Sent ${date(q.sentAt)}`}{q.viewedAt && ` · Viewed ${date(q.viewedAt)}`}{q.expiresAt && ` · Expires ${date(q.expiresAt)}`}</p>
+          {q.jobberUrl && <a href={q.jobberUrl} className="text-xs text-slate-500 underline" target="_blank">Open original in Jobber</a>}
+        </div>
+        <div className="flex gap-2 items-center">
+          {publicUrl && <a href={publicUrl} target="_blank" className={`${btn} border border-slate-300`}>Customer view</a>}
+          {edit && !["converted", "archived"].includes(q.status) && (
+            <form action={sendQuote}><input type="hidden" name="quoteId" value={q.id} />
+              <button disabled={q.discountStatus === "pending"} className={`${btn} bg-violet-700 text-white disabled:opacity-40`}>{q.publicToken ? "Re-share link" : "Send to customer"}</button></form>)}
+        </div>
+      </div>
+
+      {q.discountStatus === "pending" && (
+        <div className="rounded-md bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900 flex flex-wrap gap-3 items-center justify-between">
+          <span>Discount of {usd(q.discount, 2)} ({disc.percent.toFixed(1)}%) is over the {discountLimit}% limit and needs manager approval before sending.</span>
+          {approver && <form action={approveDiscount} className="flex gap-2"><input type="hidden" name="quoteId" value={q.id} />
+            <button name="decision" value="approve" className={`${btn} bg-green-700 text-white`}>Approve</button>
+            <button name="decision" value="reject" className={`${btn} border border-amber-400`}>Reject</button></form>}
+        </div>
+      )}
+
+      <nav className="flex flex-wrap gap-2 items-center border-b border-slate-200">
+        {q.options.map((o) => {
+          const ot = optionTotals(o.lineItems);
+          return <Link key={o.id} href={`?option=${o.id}`} className={`px-3 py-2 text-sm border-b-2 -mb-px ${o.id === opt.id ? "border-violet-700 text-violet-800 font-semibold" : "border-transparent text-slate-600"}`}>
+            {o.name} <span className="text-slate-400 tabular-nums">{usd(ot.price)}</span>{q.approvedOptionId === o.id && " ✓"}</Link>;
+        })}
+        {edit && <>
+          <form action={addOption}><input type="hidden" name="quoteId" value={q.id} /><button className="px-3 py-2 text-sm text-violet-700">+ New option</button></form>
+          <form action={addOption}><input type="hidden" name="quoteId" value={q.id} /><input type="hidden" name="copyFrom" value={opt.id} /><button className="px-3 py-2 text-sm text-violet-700">Duplicate {opt.name}</button></form>
+        </>}
+      </nav>
+
+      <div className="grid gap-4 lg:grid-cols-[1fr_18rem]">
+        <section className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 min-w-0">
+          {edit && (
+            <div className="flex flex-wrap gap-2 items-center">
+              <form action={renameOption} className="flex gap-2"><input type="hidden" name="optionId" value={opt.id} />
+                <input name="name" defaultValue={opt.name} className={input} aria-label="Option name" /><button className={`${btn} border border-slate-300`}>Rename</button></form>
+              {q.options.length > 1 && <form action={deleteOption}><input type="hidden" name="optionId" value={opt.id} /><button className={`${btn} text-red-600`}>Delete option</button></form>}
+            </div>
+          )}
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="text-left text-slate-500"><tr>
+                <th className="py-2 pr-2 font-medium">Item</th><th className="py-2 pr-2 font-medium">Qty</th><th className="py-2 pr-2 font-medium">Unit price</th>
+                {costs && <th className="py-2 pr-2 font-medium">Unit cost</th>}<th className="py-2 pr-2 font-medium">Add-on</th><th className="py-2 pr-2 font-medium text-right">Amount</th><th /></tr></thead>
+              <tbody>
+                {opt.lineItems.map((l) => (
+                  <tr key={l.id} className="border-t border-slate-100 align-top">
+                    <td colSpan={costs ? 7 : 6} className="py-2">
+                      <form action={updateLine} className="flex flex-wrap gap-2 items-center">
+                        <input type="hidden" name="lineId" value={l.id} />
+                        <input name="name" defaultValue={l.name} disabled={!edit} className={`${input} flex-1 min-w-48`} />
+                        <span className="flex items-center gap-1"><input name="quantity" type="number" step="0.01" defaultValue={Number(l.quantity)} disabled={!edit} className={`${input} w-24`} /><span className="text-xs text-slate-500">{UNIT[l.unit]}</span></span>
+                        <input name="unitPrice" type="number" step="0.01" defaultValue={Number(l.unitPrice)} disabled={!edit} className={`${input} w-28`} />
+                        {costs && <input name="unitCost" type="number" step="0.01" defaultValue={Number(l.unitCost)} disabled={!edit || !approver} className={`${input} w-28`} />}
+                        <label className="flex items-center gap-1 text-xs"><input type="checkbox" name="isOptional" defaultChecked={l.isOptional} disabled={!edit} /> optional</label>
+                        <span className="ml-auto tabular-nums w-28 text-right">{usd(Number(l.quantity) * Number(l.unitPrice), 2)}</span>
+                        {edit && <button className="text-violet-700 text-xs">Save</button>}
+                        {edit && <button formAction={deleteLine} className="text-red-600 text-xs">Remove</button>}
+                      </form>
+                    </td>
+                  </tr>
+                ))}
+                {!opt.lineItems.length && <tr><td className="py-6 text-slate-500" colSpan={7}>No items yet. Add from the price book below.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          {edit && (
+            <div className="border-t border-slate-200 pt-3 space-y-3">
+              <form action={addLine} className="flex flex-wrap gap-2 items-center">
+                <input type="hidden" name="optionId" value={opt.id} />
+                <select name="productId" required className={`${input} flex-1 min-w-56`} defaultValue="">
+                  <option value="" disabled>Add from price book…</option>
+                  {products.map((p) => <option key={p.id} value={p.id}>{p.name} — {usd(p.price, 2)}/{UNIT[p.unit]}</option>)}
+                </select>
+                <input name="quantity" type="number" step="0.01" placeholder="Qty / sq ft" className={`${input} w-28`} />
+                <label className="flex items-center gap-1 text-xs"><input type="checkbox" name="isOptional" /> optional add-on</label>
+                <button className={`${btn} bg-slate-900 text-white`}>Add</button>
+              </form>
+              <details>
+                <summary className="text-sm text-violet-700 cursor-pointer">Add a custom item</summary>
+                <form action={addLine} className="flex flex-wrap gap-2 items-center mt-2">
+                  <input type="hidden" name="optionId" value={opt.id} />
+                  <input name="name" placeholder="Description" required className={`${input} flex-1 min-w-48`} />
+                  <input name="quantity" type="number" step="0.01" placeholder="Qty" className={`${input} w-20`} />
+                  <select name="unit" className={input}>{Object.entries(UNIT).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+                  <input name="unitPrice" type="number" step="0.01" placeholder="Unit price" required className={`${input} w-28`} />
+                  {costs && <input name="unitCost" type="number" step="0.01" placeholder="Unit cost" className={`${input} w-28`} />}
+                  <label className="flex items-center gap-1 text-xs"><input type="checkbox" name="isOptional" /> optional</label>
+                  <button className={`${btn} bg-slate-900 text-white`}>Add</button>
+                </form>
+              </details>
+            </div>
+          )}
+        </section>
+
+        <aside className="space-y-4">
+          <div className="bg-white rounded-xl border border-slate-200 p-4 text-sm space-y-1.5">
+            <h2 className="font-semibold text-slate-900 mb-2">{opt.name}</h2>
+            <div className="flex justify-between"><span>Price</span><span className="tabular-nums">{usd(t.price, 2)}</span></div>
+            {tAll.price !== t.price && <div className="flex justify-between text-slate-500"><span>With all add-ons</span><span className="tabular-nums">{usd(tAll.price, 2)}</span></div>}
+            {costs && <>
+              <div className="flex justify-between text-slate-600"><span>Cost</span><span className="tabular-nums">{usd(t.cost, 2)}</span></div>
+              <div className="flex justify-between font-medium"><span>Profit</span><span className="tabular-nums">{usd(t.profit, 2)}</span></div>
+              <div className={`flex justify-between font-medium ${t.price && t.margin < minMargin ? "text-red-600" : "text-green-700"}`}><span>Margin</span><span>{t.margin}%</span></div>
+              {t.price > 0 && t.margin < minMargin && <p className="text-xs text-red-600">Below the {minMargin}% target margin.</p>}
+              {t.price > 0 && t.cost === 0 && <p className="text-xs text-amber-700">No costs entered, so margin isn&apos;t real yet.</p>}
+            </>}
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 p-4 text-sm space-y-2">
+            <h2 className="font-semibold text-slate-900">Discount</h2>
+            {edit ? (
+              <form action={setDiscount} className="flex gap-2">
+                <input type="hidden" name="quoteId" value={q.id} />
+                <input name="discount" type="number" step="0.01" defaultValue={Number(q.discount) || ""} placeholder="0" className={`${input} w-24`} />
+                <select name="mode" className={input}><option value="amount">$</option><option value="percent">%</option></select>
+                <button className={`${btn} border border-slate-300`}>Apply</button>
+              </form>
+            ) : <p>{usd(q.discount, 2)}</p>}
+            <p className="text-xs text-slate-500">Over {discountLimit}% needs manager approval.</p>
+            <div className="flex justify-between font-semibold pt-2 border-t border-slate-100"><span>Quote total</span><span className="tabular-nums">{usd(q.total, 2)}</span></div>
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}

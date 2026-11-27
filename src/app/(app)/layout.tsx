@@ -8,6 +8,7 @@ const NAV: { href: string; label: string; module: Module }[] = [
   { href: "/pipeline", label: "Sales pipeline", module: "pipeline" },
   { href: "/customers", label: "Customers", module: "customers" },
   { href: "/quotes", label: "Quotes", module: "quotes" },
+  { href: "/settings/import", label: "Import from Jobber", module: "settings" },
 ];
 
 async function logout() {

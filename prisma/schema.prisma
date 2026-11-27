@@ -426,3 +426,20 @@ model Setting {
   updatedAt DateTime @updatedAt
   updatedById String?
 }
+
+/// An uploaded Jobber export being loaded in small steps (each web request has a short time limit).
+model ImportBatch {
+  id          String   @id @default(cuid())
+  source      String   @default("jobber")
+  /// Entity name -> array of Jobber records, e.g. { clients: [...], quotes: [...] }
+  data        Json
+  /// Current step and position, so each request picks up where the last one stopped
+  step        Int      @default(0)
+  offset      Int      @default(0)
+  status      String   @default("uploaded") // uploaded | running | done | failed
+  stats       Json?
+  error       String?
+  createdById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}

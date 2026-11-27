@@ -28,7 +28,10 @@ export async function addJobberRecords(batchId: string, seq: number, entity: str
   await requireAccess("settings", "edit");
   if (!(EXPORT_ENTITIES as readonly string[]).includes(entity) || !Array.isArray(records)) return { error: "Unknown records." };
   try {
-    await db.importChunk.create({ data: { batchId, seq, entity, records: records as Prisma.InputJsonValue } });
+    // Upsert on (batch, seq) so a retried piece replaces itself instead of being added twice.
+    const existing = await db.importChunk.findFirst({ where: { batchId, seq }, select: { id: true } });
+    if (existing) await db.importChunk.update({ where: { id: existing.id }, data: { entity, records: records as Prisma.InputJsonValue } });
+    else await db.importChunk.create({ data: { batchId, seq, entity, records: records as Prisma.InputJsonValue } });
     return {};
   } catch (e) { return failed(`Uploading ${entity}`, e); }
 }

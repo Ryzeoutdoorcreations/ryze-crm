@@ -3,8 +3,8 @@ import { useState } from "react";
 import { addJobberRecords, runJobberImportStep, startJobberImport, type ImportState } from "./actions";
 import { parseClientsCsv, parseExport, type ExportData } from "@/lib/jobber-parse";
 
-/** Roughly 300 KB per request, far below Netlify's limits. */
-const CHUNK_BYTES = 300_000;
+/** About 60 KB per request: small pieces keep each request quick and well inside every hosting and database limit. */
+const CHUNK_BYTES = 60_000;
 
 async function readFile(file: File): Promise<ExportData> {
   const text = await file.text();
@@ -28,10 +28,17 @@ async function upload(batchId: string, data: ExportData) {
 }
 
 async function send(batchId: string, seq: number, entity: string, piece: unknown[]) {
-  let res: { error?: string };
-  try { res = await addJobberRecords(batchId, seq, entity, piece); }
-  catch (e) { throw new Error(`the connection to the server dropped (${(e as Error).message}). Try again; nothing gets duplicated.`); }
-  if (res.error) throw new Error(res.error);
+  // A piece is saved under its own sequence number, so retrying one that failed can't duplicate it.
+  for (let attempt = 1; ; attempt++) {
+    let res: { error?: string };
+    try { res = await addJobberRecords(batchId, seq, entity, piece); }
+    catch (e) {
+      if (attempt < 3) { await new Promise((r) => setTimeout(r, 1500 * attempt)); continue; }
+      throw new Error(`the server didn't accept part ${seq + 1} (${entity}, ${piece.length} records): ${(e as Error).message}`);
+    }
+    if (res.error) throw new Error(res.error);
+    return;
+  }
 }
 
 const LABELS: Record<string, string> = {

@@ -1,0 +1,409 @@
+// Ryze CRM data model.
+// Money is Decimal(12,2). Every table that came from Jobber keeps `jobberId` so imports can be re-run safely.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────── People, roles, permissions ─────────────
+
+model Role {
+  id          String   @id @default(cuid())
+  key         String   @unique // owner, sales_manager, sales_rep, setter, office, production_manager, ...
+  name        String
+  description String?
+  /// { "<module>": ["view","create","edit","approve","delete","export"] }
+  permissions Json
+  users       User[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  phone        String?
+  passwordHash String
+  active       Boolean  @default(true)
+  roleId       String
+  role         Role     @relation(fields: [roleId], references: [id])
+  /// Per-person overrides on top of the role, same shape as Role.permissions
+  permissionOverrides Json?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  ownedOpportunities Opportunity[] @relation("OpportunityOwner")
+  setOpportunities   Opportunity[] @relation("OpportunitySetter")
+  assignedCustomers  Customer[]
+  activities         Activity[]
+  appointments       Appointment[]
+  auditLogs          AuditLog[]
+  managedJobs        Job[]         @relation("JobProjectManager")
+  crewMember         CrewMember?
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id])
+  entity    String
+  entityId  String
+  action    String // create, update, delete, stage_change, login, export ...
+  changes   Json?
+  createdAt DateTime @default(now())
+
+  @@index([entity, entityId])
+  @@index([createdAt])
+}
+
+// ───────────── Customers ─────────────
+
+model Customer {
+  id           String    @id @default(cuid())
+  jobberId     String?   @unique
+  displayName  String
+  firstName    String?
+  lastName     String?
+  companyName  String?
+  email        String?
+  phone        String?
+  billingStreet1 String?
+  billingStreet2 String?
+  billingCity    String?
+  billingState   String?
+  billingZip     String?
+  tags         String[]  @default([])
+  notes        String?
+  isTest       Boolean   @default(false)
+  archived     Boolean   @default(false)
+  leadSourceId String?
+  leadSource   LeadSource? @relation(fields: [leadSourceId], references: [id])
+  referredById String?
+  referredBy   Customer?  @relation("Referral", fields: [referredById], references: [id])
+  referrals    Customer[] @relation("Referral")
+  assignedToId String?
+  assignedTo   User?      @relation(fields: [assignedToId], references: [id])
+  /// When duplicates are merged the loser points at the survivor
+  mergedIntoId String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  properties    Property[]
+  opportunities Opportunity[]
+  quotes        Quote[]
+  jobs          Job[]
+  invoices      Invoice[]
+  activities    Activity[]
+  appointments  Appointment[]
+
+  @@index([displayName])
+  @@index([email])
+  @@index([phone])
+}
+
+model Property {
+  id         String   @id @default(cuid())
+  jobberId   String?  @unique
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id])
+  name       String?
+  street1    String?
+  street2    String?
+  city       String?
+  state      String?
+  zip        String?
+  isBilling  Boolean  @default(false)
+  latitude   Float?
+  longitude  Float?
+  createdAt  DateTime @default(now())
+
+  opportunities Opportunity[]
+  quotes        Quote[]
+  jobs          Job[]
+}
+
+// ───────────── Leads and sales pipeline ─────────────
+
+model LeadSource {
+  id        String   @id @default(cuid())
+  name      String   @unique // Events, Google LSA, Meta, Referral, Website, Jobber (imported)
+  channel   String? // events, google, meta, referral, web, other
+  active    Boolean  @default(true)
+  customers     Customer[]
+  opportunities Opportunity[]
+}
+
+enum PipelineKind {
+  SALES
+  PRODUCTION
+}
+
+model PipelineStage {
+  id       String       @id @default(cuid())
+  pipeline PipelineKind
+  key      String
+  name     String
+  order    Int
+  color    String       @default("#64748b")
+  isWon    Boolean      @default(false)
+  isLost   Boolean      @default(false)
+  /// Days in stage before the card is flagged as stale
+  staleAfterDays Int?
+  opportunities Opportunity[]
+  jobs          Job[]
+
+  @@unique([pipeline, key])
+}
+
+model Opportunity {
+  id             String    @id @default(cuid())
+  title          String
+  customerId     String
+  customer       Customer  @relation(fields: [customerId], references: [id])
+  propertyId     String?
+  property       Property? @relation(fields: [propertyId], references: [id])
+  stageId        String
+  stage          PipelineStage @relation(fields: [stageId], references: [id])
+  stageEnteredAt DateTime  @default(now())
+  ownerId        String?
+  owner          User?     @relation("OpportunityOwner", fields: [ownerId], references: [id])
+  setterId       String?
+  setter         User?     @relation("OpportunitySetter", fields: [setterId], references: [id])
+  leadSourceId   String?
+  leadSource     LeadSource? @relation(fields: [leadSourceId], references: [id])
+  campaign       String?
+  value          Decimal   @default(0) @db.Decimal(12, 2)
+  nextActionAt   DateTime?
+  nextActionNote String?
+  lostReason     String?
+  firstContactAt DateTime?
+  closedAt       DateTime?
+  jobberRequestId String?  @unique
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  quotes       Quote[]
+  activities   Activity[]
+  appointments Appointment[]
+
+  @@index([stageId])
+}
+
+model Activity {
+  id            String       @id @default(cuid())
+  type          String // note, call, text, email, contact_attempt, stage_change, appointment
+  body          String?
+  customerId    String
+  customer      Customer     @relation(fields: [customerId], references: [id])
+  opportunityId String?
+  opportunity   Opportunity? @relation(fields: [opportunityId], references: [id])
+  userId        String?
+  user          User?        @relation(fields: [userId], references: [id])
+  occurredAt    DateTime     @default(now())
+
+  @@index([customerId, occurredAt])
+}
+
+model Appointment {
+  id            String       @id @default(cuid())
+  type          String // sales, measure, install, service
+  status        String       @default("scheduled") // scheduled, confirmed, ran, no_show, cancelled
+  startAt       DateTime
+  endAt         DateTime
+  customerId    String
+  customer      Customer     @relation(fields: [customerId], references: [id])
+  opportunityId String?
+  opportunity   Opportunity? @relation(fields: [opportunityId], references: [id])
+  assignedToId  String?
+  assignedTo    User?        @relation(fields: [assignedToId], references: [id])
+  notes         String?
+  createdAt     DateTime     @default(now())
+}
+
+// ───────────── Price book and quotes ─────────────
+
+enum PricingUnit {
+  EACH
+  SQFT
+  LINFT
+  HOUR
+}
+
+model Product {
+  id           String      @id @default(cuid())
+  jobberId     String?     @unique
+  name         String
+  description  String?
+  category     String // product, service
+  unit         PricingUnit @default(EACH)
+  price        Decimal     @db.Decimal(12, 2)
+  materialCost Decimal     @default(0) @db.Decimal(12, 2)
+  laborCost    Decimal     @default(0) @db.Decimal(12, 2)
+  minimumPrice Decimal?    @db.Decimal(12, 2)
+  taxable      Boolean     @default(true)
+  active       Boolean     @default(true)
+  lineItems    QuoteLineItem[]
+}
+
+model Quote {
+  id            String       @id @default(cuid())
+  jobberId      String?      @unique
+  number        Int          @unique
+  title         String?
+  status        String // draft, sent, viewed, approved, converted, changes_requested, archived, lost
+  customerId    String
+  customer      Customer     @relation(fields: [customerId], references: [id])
+  propertyId    String?
+  property      Property?    @relation(fields: [propertyId], references: [id])
+  opportunityId String?
+  opportunity   Opportunity? @relation(fields: [opportunityId], references: [id])
+  total         Decimal      @default(0) @db.Decimal(12, 2)
+  discount      Decimal      @default(0) @db.Decimal(12, 2)
+  sentAt        DateTime?
+  viewedAt      DateTime?
+  approvedAt    DateTime?
+  expiresAt     DateTime?
+  jobberUrl     String?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  options QuoteOption[]
+  jobs    Job[]
+}
+
+/// A quote holds options (A, B, C) instead of separate "copy" quotes
+model QuoteOption {
+  id        String   @id @default(cuid())
+  quoteId   String
+  quote     Quote    @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  name      String
+  order     Int      @default(0)
+  selected  Boolean  @default(false)
+  lineItems QuoteLineItem[]
+}
+
+model QuoteLineItem {
+  id          String      @id @default(cuid())
+  optionId    String
+  option      QuoteOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+  productId   String?
+  product     Product?    @relation(fields: [productId], references: [id])
+  name        String
+  description String?
+  quantity    Decimal     @db.Decimal(12, 2)
+  unit        PricingUnit @default(EACH)
+  unitPrice   Decimal     @db.Decimal(12, 2)
+  unitCost    Decimal     @default(0) @db.Decimal(12, 2)
+  isOptional  Boolean     @default(false)
+  order       Int         @default(0)
+}
+
+// ───────────── Production ─────────────
+
+model Job {
+  id            String    @id @default(cuid())
+  jobberId      String?   @unique
+  number        Int       @unique
+  title         String?
+  customerId    String
+  customer      Customer  @relation(fields: [customerId], references: [id])
+  propertyId    String?
+  property      Property? @relation(fields: [propertyId], references: [id])
+  quoteId       String?
+  quote         Quote?    @relation(fields: [quoteId], references: [id])
+  stageId       String?
+  stage         PipelineStage? @relation(fields: [stageId], references: [id])
+  stageEnteredAt DateTime @default(now())
+  jobberStatus  String?
+  projectManagerId String?
+  projectManager   User?  @relation("JobProjectManager", fields: [projectManagerId], references: [id])
+  contractValue Decimal   @default(0) @db.Decimal(12, 2)
+  startAt       DateTime?
+  endAt         DateTime?
+  completedAt   DateTime?
+  jobberUrl     String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  visits   Visit[]
+  invoices Invoice[]
+}
+
+model CrewMember {
+  id      String  @id @default(cuid())
+  name    String  @unique
+  kind    String  @default("installer") // installer, staff, subcontractor
+  phone   String?
+  active  Boolean @default(true)
+  userId  String? @unique
+  user    User?   @relation(fields: [userId], references: [id])
+  assignments VisitAssignment[]
+}
+
+model Visit {
+  id          String    @id @default(cuid())
+  jobberId    String?   @unique
+  jobId       String?
+  job         Job?      @relation(fields: [jobId], references: [id])
+  title       String?
+  status      String
+  allDay      Boolean   @default(false)
+  startAt     DateTime?
+  endAt       DateTime?
+  completedAt DateTime?
+  completedBy String?
+  instructions String?
+  clientConfirmed Boolean @default(false)
+  createdAt   DateTime  @default(now())
+  assignments VisitAssignment[]
+}
+
+model VisitAssignment {
+  visitId      String
+  visit        Visit      @relation(fields: [visitId], references: [id], onDelete: Cascade)
+  crewMemberId String
+  crewMember   CrewMember @relation(fields: [crewMemberId], references: [id])
+
+  @@id([visitId, crewMemberId])
+}
+
+// ───────────── Money ─────────────
+
+model Invoice {
+  id         String    @id @default(cuid())
+  jobberId   String?   @unique
+  number     Int       @unique
+  subject    String?
+  status     String // draft, sent, past_due, paid, partial, void
+  kind       String    @default("standard") // deposit, progress, final, standard
+  customerId String
+  customer   Customer  @relation(fields: [customerId], references: [id])
+  jobId      String?
+  job        Job?      @relation(fields: [jobId], references: [id])
+  total      Decimal   @default(0) @db.Decimal(12, 2)
+  paid       Decimal   @default(0) @db.Decimal(12, 2)
+  balance    Decimal   @default(0) @db.Decimal(12, 2)
+  issuedAt   DateTime?
+  dueAt      DateTime?
+  jobberUrl  String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  payments   Payment[]
+}
+
+model Payment {
+  id         String   @id @default(cuid())
+  invoiceId  String
+  invoice    Invoice  @relation(fields: [invoiceId], references: [id])
+  amount     Decimal  @db.Decimal(12, 2)
+  method     String // goodleap, card, ach, check, cash, financing
+  reference  String?
+  receivedAt DateTime
+  createdAt  DateTime @default(now())
+}

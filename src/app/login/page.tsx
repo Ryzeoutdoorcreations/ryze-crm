@@ -1,0 +1,39 @@
+import { redirect } from "next/navigation";
+import bcrypt from "bcryptjs";
+import { db } from "@/lib/db";
+import { createSession, getSession } from "@/lib/auth";
+import { audit } from "@/lib/audit";
+
+async function login(formData: FormData) {
+  "use server";
+  const email = String(formData.get("email") ?? "").trim().toLowerCase();
+  const password = String(formData.get("password") ?? "");
+  const user = await db.user.findUnique({ where: { email } });
+  if (!user || !user.active || !(await bcrypt.compare(password, user.passwordHash))) redirect("/login?error=1");
+  await createSession(user.id);
+  await audit(user.id, "user", user.id, "login");
+  redirect("/");
+}
+
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
+  if (await getSession()) redirect("/");
+  const { error } = await searchParams;
+  return (
+    <main className="min-h-screen grid place-items-center bg-slate-100 px-4">
+      <form action={login} className="w-full max-w-sm bg-white rounded-xl shadow-sm border border-slate-200 p-8 space-y-4">
+        <div>
+          <p className="text-xs font-semibold tracking-widest text-violet-700 uppercase">Ryze Outdoor Creations</p>
+          <h1 className="text-2xl font-bold text-slate-900 mt-1">Sign in</h1>
+        </div>
+        {error && <p className="text-sm text-red-600">That email and password didn&apos;t match.</p>}
+        <label className="block text-sm font-medium text-slate-700">Email
+          <input name="email" type="email" required autoComplete="email" className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" />
+        </label>
+        <label className="block text-sm font-medium text-slate-700">Password
+          <input name="password" type="password" required autoComplete="current-password" className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" />
+        </label>
+        <button className="w-full rounded-md bg-violet-700 text-white py-2 font-medium hover:bg-violet-800">Sign in</button>
+      </form>
+    </main>
+  );
+}

@@ -1,0 +1,93 @@
+import { notFound } from "next/navigation";
+import { revalidatePath } from "next/cache";
+import { db } from "@/lib/db";
+import { requireAccess } from "@/lib/auth";
+import { audit } from "@/lib/audit";
+import { can } from "@/lib/permissions";
+import { usd, date, phone } from "@/lib/format";
+
+async function addNote(formData: FormData) {
+  "use server";
+  const { user } = await requireAccess("customers", "edit");
+  const customerId = String(formData.get("customerId"));
+  const body = String(formData.get("body") ?? "").trim();
+  if (!body) return;
+  const a = await db.activity.create({ data: { type: "note", body, customerId, userId: user.id } });
+  await audit(user.id, "activity", a.id, "create", { customerId });
+  revalidatePath(`/customers/${customerId}`);
+}
+
+const Section = ({ title, children }: { title: string; children: React.ReactNode }) => (
+  <section className="bg-white rounded-xl border border-slate-200 p-5">
+    <h2 className="font-semibold text-slate-900 mb-3">{title}</h2>
+    {children}
+  </section>
+);
+
+export default async function CustomerPage({ params }: { params: Promise<{ id: string }> }) {
+  const { perms } = await requireAccess("customers");
+  const { id } = await params;
+  const c = await db.customer.findUnique({
+    where: { id },
+    include: {
+      properties: true, leadSource: true,
+      opportunities: { include: { stage: true, owner: true }, orderBy: { createdAt: "desc" } },
+      quotes: { orderBy: { number: "desc" } },
+      jobs: { include: { stage: true }, orderBy: { number: "desc" } },
+      invoices: { orderBy: { number: "desc" } },
+      activities: { include: { user: true }, orderBy: { occurredAt: "desc" }, take: 50 },
+    },
+  });
+  if (!c) notFound();
+  const balance = c.invoices.reduce((s, i) => s + Number(i.balance), 0);
+  const lifetime = c.invoices.filter((i) => i.status !== "void").reduce((s, i) => s + Number(i.paid), 0);
+  return (
+    <div className="space-y-4 max-w-5xl">
+      <div>
+        <h1 className="text-2xl font-bold text-slate-900">{c.displayName}</h1>
+        <p className="text-sm text-slate-500 mt-1">
+          {[phone(c.phone), c.email, c.leadSource?.name && `Source: ${c.leadSource.name}`].filter(Boolean).join(" · ")}
+        </p>
+        <div className="flex flex-wrap gap-2 mt-2">{c.tags.map((t) => <span key={t} className="text-xs rounded bg-slate-200 px-2 py-0.5">{t}</span>)}</div>
+      </div>
+      <div className="grid gap-4 grid-cols-1 sm:grid-cols-3">
+        <div className="bg-white rounded-xl border border-slate-200 p-4"><p className="text-xs text-slate-500">Outstanding balance</p><p className="text-xl font-semibold tabular-nums">{usd(balance, 2)}</p></div>
+        <div className="bg-white rounded-xl border border-slate-200 p-4"><p className="text-xs text-slate-500">Lifetime paid</p><p className="text-xl font-semibold tabular-nums">{usd(lifetime, 2)}</p></div>
+        <div className="bg-white rounded-xl border border-slate-200 p-4"><p className="text-xs text-slate-500">Quotes / jobs</p><p className="text-xl font-semibold tabular-nums">{c.quotes.length} / {c.jobs.length}</p></div>
+      </div>
+      <Section title="Properties">
+        {c.properties.length ? <ul className="text-sm space-y-1">{c.properties.map((p) => <li key={p.id}>{[p.street1, p.street2, p.city, p.state, p.zip].filter(Boolean).join(", ")}{p.isBilling && <span className="ml-2 text-xs text-slate-500">billing</span>}</li>)}</ul>
+          : <p className="text-sm text-slate-500">No property on file yet.</p>}
+      </Section>
+      <Section title="Opportunities">
+        <ul className="text-sm divide-y divide-slate-100">{c.opportunities.map((o) => (
+          <li key={o.id} className="py-2 flex flex-wrap gap-2 justify-between"><span>{o.title}</span>
+            <span className="flex gap-3 items-center"><span className="tabular-nums">{usd(o.value)}</span>
+              <span className="text-xs rounded-full px-2 py-0.5 text-white" style={{ background: o.stage.color }}>{o.stage.name}</span></span></li>))}
+        </ul>
+      </Section>
+      <Section title="Quotes">
+        <div className="overflow-x-auto"><table className="w-full text-sm"><tbody>{c.quotes.map((q) => (
+          <tr key={q.id} className="border-t border-slate-100"><td className="py-1.5 pr-3 text-slate-500">#{q.number}</td><td className="py-1.5 pr-3">{q.title ?? "Untitled"}</td>
+            <td className="py-1.5 pr-3">{q.status}</td><td className="py-1.5 pr-3">{date(q.createdAt)}</td><td className="py-1.5 text-right tabular-nums">{usd(q.total, 2)}</td></tr>))}
+        </tbody></table></div>
+      </Section>
+      <Section title="Jobs">
+        <ul className="text-sm divide-y divide-slate-100">{c.jobs.map((j) => <li key={j.id} className="py-2 flex justify-between gap-2"><span>#{j.number} {j.title}</span><span className="text-slate-500">{j.stage?.name} · {usd(j.contractValue)}</span></li>)}</ul>
+      </Section>
+      <Section title="Invoices">
+        <ul className="text-sm divide-y divide-slate-100">{c.invoices.map((i) => <li key={i.id} className="py-2 flex justify-between gap-2"><span>#{i.number} {i.subject}</span><span className="text-slate-500">{i.status} · {usd(i.total, 2)} · balance {usd(i.balance, 2)}</span></li>)}</ul>
+      </Section>
+      <Section title="Notes and activity">
+        {can(perms, "customers", "edit") && (
+          <form action={addNote} className="flex gap-2 mb-3">
+            <input type="hidden" name="customerId" value={c.id} />
+            <input name="body" placeholder="Add a note" className="flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm" />
+            <button className="rounded-md bg-slate-900 text-white px-4 text-sm">Save</button>
+          </form>
+        )}
+        <ul className="text-sm space-y-2">{c.activities.map((a) => <li key={a.id}><span className="text-slate-500">{date(a.occurredAt)} · {a.user?.name ?? "System"} · {a.type.replace("_", " ")}</span><p>{a.body}</p></li>)}</ul>
+      </Section>
+    </div>
+  );
+}

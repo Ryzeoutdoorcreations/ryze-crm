@@ -1,36 +1,45 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Ryze CRM
 
-## Getting Started
+This is Ryze Outdoor Creations' own CRM, built to replace Jobber. Ryze owns the code and the data.
 
-First, run the development server:
+## Stack
+- Next.js 15 (App Router, TypeScript, Tailwind)
+- PostgreSQL through Prisma. Supabase hosts it in production, but any Postgres works.
+- Netlify hosting
 
+## Run locally
 ```bash
+npm install
+cp .env.example .env            # set DATABASE_URL and AUTH_SECRET
+npx prisma migrate deploy
+SEED_OWNER_EMAIL=you@ryze.com SEED_OWNER_PASSWORD='…' npm run seed
+JOBBER_EXPORT_DIR=/path/to/jobber-export npm run import:jobber
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## What's here so far
+**Data model** (`prisma/schema.prisma`) covers:
+- users, roles and permissions, and the audit log
+- customers and properties
+- lead sources, the sales and production pipelines, opportunities, activities and appointments
+- the price book, plus quotes with options A/B/C and line items
+- jobs, visits and crew
+- invoices and payments
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+**Roles** (`src/lib/permissions.ts`) are the defaults from the requirements: Owner, GM, Sales Manager, Sales Rep, Appointment Setter, Office, Production Manager and Installer. Access is defined per module and per action: view, create, edit, approve, delete and export.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+**Sales stages** follow requirements module 03, and Rehash is its own stage. **Production stages** follow module 08.
 
-## Learn More
+**Jobber import** (`scripts/import-jobber.ts`) can be re-run safely. It:
+- flags test records,
+- tags possible duplicates for review (it never merges them automatically),
+- normalizes states,
+- marks "paid with a balance" invoices as partial,
+- builds one sales opportunity per customer from their quote history.
 
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+**Screens:**
+- Sign-in
+- Dashboard: sold revenue, close rate, average ticket, pipeline, collected, AR and backlog
+- Customer search and duplicate filter
+- Customer profile: properties, opportunities, quotes, jobs, invoices and notes
+- Drag-and-drop sales pipeline, which logs stage changes and asks for a lost reason

@@ -54,8 +54,12 @@ async function main() {
   for (const [name, channel] of LEAD_SOURCES) {
     await db.leadSource.upsert({ where: { name }, update: {}, create: { name, channel } });
   }
-  const ownerEmail = process.env.SEED_OWNER_EMAIL ?? "owner@example.com";
-  const ownerPassword = process.env.SEED_OWNER_PASSWORD ?? "change-me-now";
+  const ownerEmail = process.env.SEED_OWNER_EMAIL?.trim().toLowerCase();
+  const ownerPassword = process.env.SEED_OWNER_PASSWORD;
+  if (!ownerEmail || !ownerPassword || ownerPassword.length < 10) {
+    console.log("Seeded roles, stages and lead sources. No owner login created: set SEED_OWNER_EMAIL and SEED_OWNER_PASSWORD (10+ characters).");
+    return;
+  }
   const owner = await db.role.findUniqueOrThrow({ where: { key: "owner" } });
   await db.user.upsert({ where: { email: ownerEmail }, update: {},
     create: { name: "Owner", email: ownerEmail, passwordHash: await bcrypt.hash(ownerPassword, 10), roleId: owner.id } });

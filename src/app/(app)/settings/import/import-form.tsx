@@ -20,11 +20,18 @@ async function upload(batchId: string, data: ExportData) {
     let piece: unknown[] = [], size = 0;
     for (const r of records ?? []) {
       const n = JSON.stringify(r).length;
-      if (piece.length && size + n > CHUNK_BYTES) { await addJobberRecords(batchId, seq++, entity, piece); piece = []; size = 0; }
+      if (piece.length && size + n > CHUNK_BYTES) { await send(batchId, seq++, entity, piece); piece = []; size = 0; }
       piece.push(r); size += n;
     }
-    if (piece.length) await addJobberRecords(batchId, seq++, entity, piece);
+    if (piece.length) await send(batchId, seq++, entity, piece);
   }
+}
+
+async function send(batchId: string, seq: number, entity: string, piece: unknown[]) {
+  let res: { error?: string };
+  try { res = await addJobberRecords(batchId, seq, entity, piece); }
+  catch (e) { throw new Error(`the connection to the server dropped (${(e as Error).message}). Try again; nothing gets duplicated.`); }
+  if (res.error) throw new Error(res.error);
 }
 
 const LABELS: Record<string, string> = {
@@ -57,8 +64,12 @@ export default function ImportForm() {
         let data: ExportData;
         try { data = await readFile(file); } catch (err) { setError(`${file.name}: ${(err as Error).message}`); return; }
         let batchId: string;
-        try { batchId = await startJobberImport(file.name); await upload(batchId, data); }
-        catch { setError(`${file.name}: the upload didn't go through. Check your connection and try again; nothing gets duplicated.`); return; }
+        try {
+          const started = await startJobberImport(file.name);
+          if (!started.batchId) throw new Error(started.error ?? "the upload couldn't start.");
+          batchId = started.batchId;
+          await upload(batchId, data);
+        } catch (err) { setError(`${file.name}: ${(err as Error).message}`); return; }
         const up = { batchId };
         let s: ImportState | null = null;
         let failures = 0;

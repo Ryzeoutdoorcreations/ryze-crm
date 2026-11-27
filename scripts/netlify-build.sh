@@ -13,6 +13,9 @@ if [ -z "${DIRECT_URL:-}" ]; then
   export DIRECT_URL
 fi
 
+# Netlify reuses cached node_modules when package.json is unchanged, which skips the postinstall
+# "prisma generate"; run it every build so the client always matches the schema.
+npx prisma generate
 npx prisma migrate deploy
 npx prisma db seed
 npm run build

@@ -10,18 +10,27 @@ const BUDGET_MS = 4000;
 
 export type ImportState = { batchId: string; done: boolean; overall: number; stepName: string; stats: Stats; error?: string };
 
-export async function startJobberImport(fileName: string): Promise<string> {
+// These return errors instead of throwing: in production Next.js hides a thrown error's message,
+// and the owner needs the real reason to report it.
+const failed = (where: string, e: unknown) => { console.error(`Jobber import: ${where} failed`, e); return { error: `${where}: ${(e as Error).message ?? e}`.slice(0, 400) }; };
+
+export async function startJobberImport(fileName: string): Promise<{ batchId?: string; error?: string }> {
   const { user } = await requireAccess("settings", "edit");
-  const batch = await db.importBatch.create({ data: { data: {}, createdById: user.id } });
-  await audit(user.id, "import", batch.id, "upload", { file: fileName });
-  return batch.id;
+  try {
+    const batch = await db.importBatch.create({ data: { data: {}, createdById: user.id } });
+    await audit(user.id, "import", batch.id, "upload", { file: fileName });
+    return { batchId: batch.id };
+  } catch (e) { return failed("Starting the upload", e); }
 }
 
 /** Adds a few hundred records to an upload. The page sends a file in pieces like this. */
-export async function addJobberRecords(batchId: string, seq: number, entity: string, records: unknown[]) {
+export async function addJobberRecords(batchId: string, seq: number, entity: string, records: unknown[]): Promise<{ error?: string }> {
   await requireAccess("settings", "edit");
-  if (!(EXPORT_ENTITIES as readonly string[]).includes(entity) || !Array.isArray(records)) throw new Error("Unknown records.");
-  await db.importChunk.create({ data: { batchId, seq, entity, records: records as Prisma.InputJsonValue } });
+  if (!(EXPORT_ENTITIES as readonly string[]).includes(entity) || !Array.isArray(records)) return { error: "Unknown records." };
+  try {
+    await db.importChunk.create({ data: { batchId, seq, entity, records: records as Prisma.InputJsonValue } });
+    return {};
+  } catch (e) { return failed(`Uploading ${entity}`, e); }
 }
 
 export async function runJobberImportStep(batchId: string): Promise<ImportState> {

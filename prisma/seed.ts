@@ -55,14 +55,16 @@ async function main() {
     await db.leadSource.upsert({ where: { name }, update: {}, create: { name, channel } });
   }
   const ownerEmail = process.env.SEED_OWNER_EMAIL?.trim().toLowerCase();
-  const ownerPassword = process.env.SEED_OWNER_PASSWORD;
+  const ownerPassword = process.env.SEED_OWNER_PASSWORD?.trim();
   if (!ownerEmail || !ownerPassword || ownerPassword.length < 10) {
-    console.log("Seeded roles, stages and lead sources. No owner login created: set SEED_OWNER_EMAIL and SEED_OWNER_PASSWORD (10+ characters).");
+    console.log(`Seeded roles, stages and lead sources. No owner login created: SEED_OWNER_EMAIL ${ownerEmail ? "is set" : "is MISSING"}, SEED_OWNER_PASSWORD ${!ownerPassword ? "is MISSING" : ownerPassword.length < 10 ? "is shorter than 10 characters" : "is set"}.`);
     return;
   }
   const owner = await db.role.findUniqueOrThrow({ where: { key: "owner" } });
-  await db.user.upsert({ where: { email: ownerEmail }, update: {},
-    create: { name: "Owner", email: ownerEmail, passwordHash: await bcrypt.hash(ownerPassword, 10), roleId: owner.id } });
+  // The owner's password always follows SEED_OWNER_PASSWORD, so changing it in Netlify and redeploying resets the login.
+  const passwordHash = await bcrypt.hash(ownerPassword, 10);
+  await db.user.upsert({ where: { email: ownerEmail }, update: { passwordHash, roleId: owner.id, active: true },
+    create: { name: "Owner", email: ownerEmail, passwordHash, roleId: owner.id } });
   console.log("Seeded roles, stages, lead sources and owner login", ownerEmail);
 }
 

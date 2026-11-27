@@ -7,7 +7,9 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
+  url       = env("DATABASE_URL")
+  /// Used only by migrations. scripts/netlify-build.sh derives it from DATABASE_URL when unset.
+  directUrl = env("DIRECT_URL")
 }
 
 // ───────────── People, roles, permissions ─────────────

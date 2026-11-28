@@ -58,7 +58,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   return (
     <div className="space-y-5 max-w-5xl">
       <div className="flex flex-wrap gap-3 items-center justify-between">
-        <h1 className="text-2xl font-bold text-slate-900">Appointments</h1>
+        <h1 className="text-2xl font-bold text-slate-900">Sales Appointments</h1>
         <div className="flex gap-2 text-sm items-center">
           <Link href={q({ day: addDays(day, -span) })} className="rounded-md border border-slate-300 bg-white px-3 py-1">← Back</Link>
           <Link href={q({ day: today })} className="rounded-md border border-slate-300 bg-white px-3 py-1">Today</Link>

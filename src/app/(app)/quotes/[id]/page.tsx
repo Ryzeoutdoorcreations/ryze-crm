@@ -81,14 +81,19 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
           {edit && !["converted", "archived"].includes(q.status) && (
             <form action={sendQuote}><input type="hidden" name="quoteId" value={q.id} />
               <button disabled={q.discountStatus === "pending"} className={`${btn} bg-violet-700 text-white disabled:opacity-40`}>{q.publicToken ? "Re-share link" : "Send to customer"}</button></form>)}
-          {canDeleteQuote(perms, q) && !q.contract && (
+          {canDeleteQuote(perms, q) && (
             <details className="relative">
               <summary className={`${btn} list-none cursor-pointer border border-red-200 text-red-700 [&::-webkit-details-marker]:hidden`}>🗑 Delete</summary>
               <form action={deleteQuote} className="absolute right-0 z-20 mt-2 w-72 rounded-xl border border-slate-200 bg-white p-4 text-sm shadow-lg">
                 <input type="hidden" name="quoteId" value={q.id} />
-                <p className="font-medium text-slate-900">Delete quote #{q.number}?</p>
-                <p className="mt-1 text-slate-500">All its options and line items go with it. This can&apos;t be undone.</p>
-                <button className={`${btn} mt-3 w-full bg-red-600 text-white`}>Yes, delete this quote</button>
+                {q.contract ? <>
+                  <p className="font-medium text-slate-900">This quote can&apos;t be deleted</p>
+                  <p className="mt-1 text-slate-500">Contract #{q.contract.number} was made from it, and the contract, invoice and payments depend on it.</p>
+                </> : <>
+                  <p className="font-medium text-slate-900">Delete quote #{q.number}?</p>
+                  <p className="mt-1 text-slate-500">All its options and line items go with it. This can&apos;t be undone.</p>
+                  <button className={`${btn} mt-3 w-full bg-red-600 text-white`}>Yes, delete this quote</button>
+                </>}
               </form>
             </details>
           )}

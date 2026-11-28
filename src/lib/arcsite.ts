@@ -120,7 +120,8 @@ export async function withPriceBook(lines: ReturnType<typeof linesFromArcsite>) 
     const sameUnit = p.unit === l.unit;
     return { ...l, productId: p.id, section: p.section, choiceGroup: p.choiceGroup,
       description: p.description || l.description,
-      unitCost: cost > 0 && sameUnit ? cost : l.unitCost,
+      // ArcSite's own cost for this drawing wins; the price book's cost only fills in when ArcSite has none.
+      unitCost: l.unitCost > 0 ? l.unitCost : cost > 0 && sameUnit ? cost : 0,
       unitPrice: priceBookWins && sameUnit && Number(p.price) > 0 ? Number(p.price) : l.unitPrice };
   });
 }
@@ -202,10 +203,19 @@ const repFor = async (p: ArcProject) => {
 /** Creates the CRM quote for an ArcSite project, or returns the one already made. */
 async function quoteForProject(p: ArcProject) {
   const existing = await db.quote.findUnique({ where: { arcsiteProjectId: p.id } });
-  if (existing) return { quote: existing, created: false };
-  // A project the CRM made when the appointment was booked belongs to that deal and customer.
-  const linked = await db.opportunity.findUnique({ where: { arcsiteProjectId: p.id }, include: { customer: true } });
-  const [{ customer, propertyId }, rep] = await Promise.all([linked ? { customer: linked.customer, propertyId: linked.propertyId } : customerFor(p), repFor(p)]);
+  if (existing?.status === "draft") return { quote: existing, created: false };
+  let revisionOf: number | null = null;
+  if (existing) {
+    // The project's quote was already sent or signed, so a new or changed drawing becomes a NEW draft quote (a revision)
+    // instead of being skipped. The old quote stays as it is, just no longer linked to the project.
+    await db.quote.updateMany({ where: { id: existing.id, arcsiteProjectId: p.id }, data: { arcsiteProjectId: null } });
+    revisionOf = existing.number;
+  }
+  // A project the CRM made when the appointment was booked belongs to that deal and customer (while the deal is still open).
+  const linkedAny = await db.opportunity.findUnique({ where: { arcsiteProjectId: p.id }, include: { customer: true, stage: true } });
+  const linked = linkedAny && !linkedAny.stage.isWon && !linkedAny.stage.isLost ? linkedAny : null;
+  const known = linked ?? linkedAny;
+  const [{ customer, propertyId }, rep] = await Promise.all([known ? { customer: known.customer, propertyId: known.propertyId } : customerFor(p), repFor(p)]);
   const title = clean(p.name) ?? `${customer.displayName} project`;
   let opp = linked ?? await db.opportunity.findFirst({ where: { customerId: customer.id, stage: { isWon: false, isLost: false } }, orderBy: { updatedAt: "desc" } });
   if (!opp) {
@@ -220,7 +230,7 @@ async function quoteForProject(p: ArcProject) {
       const quote = await db.quote.create({ data: { number: (last._max.number ?? 0) + 1, title, status: "draft", customerId: customer.id, propertyId: propertyId ?? opp.propertyId,
         opportunityId: opp.id, createdById: rep?.id ?? null, arcsiteProjectId: p.id, notes: p.job_number ? `ArcSite job #${p.job_number}` : null,
         expiresAt: new Date(Date.now() + expiryDays * 86_400_000) } });
-      await db.activity.create({ data: { type: "note", body: `Quote #${quote.number} created from the ArcSite design "${title}"`, customerId: customer.id, opportunityId: opp.id, userId: rep?.id ?? null } });
+      await db.activity.create({ data: { type: "note", body: `Quote #${quote.number} created from the ArcSite design "${title}"${revisionOf ? ` (a new version of quote #${revisionOf}, which was already sent)` : ""}`, customerId: customer.id, opportunityId: opp.id, userId: rep?.id ?? null } });
       await audit(rep?.id ?? null, "quote", quote.id, "create_from_arcsite", { arcsiteProjectId: p.id });
       return { quote, created: true };
     } catch (e) {

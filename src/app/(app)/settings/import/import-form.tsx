@@ -53,7 +53,7 @@ async function send(batchId: string, seq: number, entity: string, piece: unknown
 const LABELS: Record<string, string> = {
   "customers.full": "customers", "customers.with_lead_source": "customers with a lead source", "customers.stub": "more customers (from quotes and jobs)", "customers.possible_duplicates": "possible duplicates flagged",
   properties: "properties", products: "price book items", quotes: "quotes", jobs: "jobs", visits: "visits", invoices: "invoices",
-  "opportunities.from_requests": "leads from requests", "invoices.paid_with_balance_fixed": "deposits fixed (were marked paid with a balance)",
+  "opportunities.cleared": "old Jobber deals taken off the sales pipeline (kept as history)", "invoices.paid_with_balance_fixed": "deposits fixed (were marked paid with a balance)",
 };
 
 export default function ImportForm() {
@@ -110,7 +110,6 @@ export default function ImportForm() {
   const pct = Math.round((state?.overall ?? 0) * 100);
   const finished = !busy && state?.done && !error;
   const shown = Object.keys(totals).length ? totals : state?.stats ?? {};
-  const opp = state ? Object.entries(shown).filter(([k]) => k.startsWith("opportunities.") && k !== "opportunities.from_requests").reduce((a, [, v]) => a + v, 0) : 0;
   return (
     <div className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
       <form onSubmit={start} className="space-y-3">
@@ -128,7 +127,6 @@ export default function ImportForm() {
           {finished && (
             <ul className="text-sm text-slate-600 list-disc pl-5">
               {Object.entries(shown).filter(([k]) => LABELS[k]).map(([k, v]) => <li key={k}>{v.toLocaleString()} {LABELS[k]}</li>)}
-              {opp > 0 && <li>{opp.toLocaleString()} sales pipeline deals</li>}
             </ul>
           )}
         </div>

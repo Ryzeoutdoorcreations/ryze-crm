@@ -193,6 +193,7 @@ model Opportunity {
   quotes       Quote[]
   activities   Activity[]
   appointments Appointment[]
+  job          Job?
 
   @@index([stageId])
 }
@@ -205,6 +206,8 @@ model Activity {
   customer      Customer     @relation(fields: [customerId], references: [id])
   opportunityId String?
   opportunity   Opportunity? @relation(fields: [opportunityId], references: [id])
+  jobId         String?
+  job           Job?         @relation(fields: [jobId], references: [id])
   userId        String?
   user          User?        @relation(fields: [userId], references: [id])
   occurredAt    DateTime     @default(now())
@@ -328,6 +331,9 @@ model Job {
   property      Property? @relation(fields: [propertyId], references: [id])
   quoteId       String?
   quote         Quote?    @relation(fields: [quoteId], references: [id])
+  /// The sales deal this project came from (set when the deal is won)
+  opportunityId String?   @unique
+  opportunity   Opportunity? @relation(fields: [opportunityId], references: [id])
   stageId       String?
   stage         PipelineStage? @relation(fields: [stageId], references: [id])
   stageEnteredAt DateTime @default(now())
@@ -342,8 +348,9 @@ model Job {
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
-  visits   Visit[]
-  invoices Invoice[]
+  visits     Visit[]
+  invoices   Invoice[]
+  activities Activity[]
 }
 
 model CrewMember {

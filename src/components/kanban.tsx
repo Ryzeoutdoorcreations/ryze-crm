@@ -1,15 +1,16 @@
 "use client";
 import Link from "next/link";
 import { useOptimistic, useTransition } from "react";
-import { moveOpportunity } from "./actions";
 
-export type Card = { id: string; customerId: string; customer: string; value: number; owner: string | null; source: string | null; stageEnteredAt: string; nextActionAt: string | null };
-export type Column = { id: string; name: string; color: string; closed: boolean; staleAfterDays: number | null; count: number; total: number; cards: Card[] };
+/** A card on a pipeline board: a sales deal or a production project. */
+export type Card = { id: string; href: string; title: string; value: number; meta: string; badge?: string | null; stageEnteredAt: string; alert?: string | null };
+/** `askReason` is the question shown when a card is dropped here (for example why a deal was lost). */
+export type Column = { id: string; name: string; color: string; closed: boolean; staleAfterDays: number | null; count: number; total: number; cards: Card[]; askReason?: string };
 
 const usd = (n: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(n);
 const days = (iso: string) => Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000);
 
-export function Board({ columns, canEdit }: { columns: Column[]; canEdit: boolean }) {
+export function Kanban({ columns, canEdit, onMove }: { columns: Column[]; canEdit: boolean; onMove: (cardId: string, stageId: string, reason?: string) => Promise<void> }) {
   const [pending, start] = useTransition();
   const [cols, move] = useOptimistic(columns, (state, { cardId, to }: { cardId: string; to: string }) => {
     const card = state.flatMap((c) => c.cards).find((c) => c.id === cardId);
@@ -27,11 +28,11 @@ export function Board({ columns, canEdit }: { columns: Column[]; canEdit: boolea
     const cardId = e.dataTransfer.getData("text/plain");
     if (!cardId || !canEdit) return;
     let reason: string | undefined;
-    if (col.name === "Closed Lost") {
-      reason = window.prompt("Why was this lost? (price, timing, went with competitor, no response...)") ?? undefined;
+    if (col.askReason) {
+      reason = window.prompt(col.askReason) ?? undefined;
       if (reason === undefined) return;
     }
-    start(async () => { move({ cardId, to: col.id }); await moveOpportunity(cardId, col.id, reason); });
+    start(async () => { move({ cardId, to: col.id }); await onMove(cardId, col.id, reason); });
   }
 
   return (
@@ -48,14 +49,16 @@ export function Board({ columns, canEdit }: { columns: Column[]; canEdit: boolea
             {col.cards.map((card) => {
               const inStage = days(card.stageEnteredAt);
               const stale = !col.closed && col.staleAfterDays != null && inStage > col.staleAfterDays;
-              const overdue = card.nextActionAt && new Date(card.nextActionAt) < new Date();
               return (
                 <article key={card.id} draggable={canEdit} onDragStart={(e) => e.dataTransfer.setData("text/plain", card.id)}
-                  className={`bg-white rounded-lg border p-3 text-sm shadow-sm ${canEdit ? "cursor-grab" : ""} ${stale || overdue ? "border-red-300" : "border-slate-200"}`}>
-                  <Link href={`/customers/${card.customerId}`} className="font-medium text-slate-900 hover:text-violet-700">{card.customer}</Link>
+                  className={`bg-white rounded-lg border p-3 text-sm shadow-sm ${canEdit ? "cursor-grab" : ""} ${stale || card.alert ? "border-red-300" : "border-slate-200"}`}>
+                  <div className="flex items-start gap-2">
+                    <Link href={card.href} className="font-medium text-slate-900 hover:text-violet-700">{card.title}</Link>
+                    {card.badge && <span className="ml-auto shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">{card.badge}</span>}
+                  </div>
                   <div className="flex justify-between mt-1 text-slate-600"><span className="tabular-nums">{usd(card.value)}</span><span className={stale ? "text-red-600" : ""}>{inStage}d in stage</span></div>
-                  <div className="text-xs text-slate-500 mt-1">{[card.owner ?? "Unassigned", card.source].filter(Boolean).join(" · ")}</div>
-                  {overdue && <div className="text-xs text-red-600 mt-1">Follow-up overdue</div>}
+                  <div className="text-xs text-slate-500 mt-1">{card.meta}</div>
+                  {card.alert && <div className="text-xs text-red-600 mt-1">{card.alert}</div>}
                 </article>
               );
             })}

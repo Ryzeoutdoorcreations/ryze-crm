@@ -1,0 +1,94 @@
+/**
+ * Moving deals and projects between stages, in one place, so a drag on the board and an automatic
+ * trigger (quote sent, quote approved, deposit paid…) behave the same way: the stage changes, the
+ * move is logged on the customer's timeline and in the audit log, and winning a deal creates its
+ * project in the production pipeline.
+ */
+import { db } from "./db";
+import { audit } from "./audit";
+
+type Who = { userId?: string | null; reason?: string | null; note?: string };
+
+export const salesStage = (key: string) => db.pipelineStage.findUniqueOrThrow({ where: { pipeline_key: { pipeline: "SALES", key } } });
+export const productionStage = (key: string) => db.pipelineStage.findUniqueOrThrow({ where: { pipeline_key: { pipeline: "PRODUCTION", key } } });
+
+/**
+ * Moves a deal to a sales stage. With `forwardOnly`, a deal already further along stays where it is
+ * (an automatic trigger never pulls a deal backwards). Returns the project when the deal was won.
+ */
+export async function moveDeal(opportunityId: string, stageId: string, who: Who = {}, forwardOnly = false) {
+  const [opp, stage] = await Promise.all([
+    db.opportunity.findUniqueOrThrow({ where: { id: opportunityId }, include: { stage: true } }),
+    db.pipelineStage.findUniqueOrThrow({ where: { id: stageId } }),
+  ]);
+  if (stage.pipeline !== "SALES") throw new Error("Not a sales stage");
+  if (opp.stageId === stageId) return null;
+  // Closed deals only move by hand; automatic triggers skip them.
+  if (forwardOnly && (opp.stage.isWon || opp.stage.isLost || opp.stage.order >= stage.order)) return null;
+  const closing = stage.isWon || stage.isLost;
+  await db.$transaction([
+    db.opportunity.update({ where: { id: opportunityId }, data: {
+      stageId, stageEnteredAt: new Date(), closedAt: closing ? new Date() : null,
+      lostReason: stage.isLost ? who.reason || opp.lostReason : null } }),
+    db.activity.create({ data: { type: "stage_change",
+      body: `${opp.stage.name} → ${stage.name}${who.reason ? ` (${who.reason})` : ""}${who.note ? ` · ${who.note}` : ""}`,
+      customerId: opp.customerId, opportunityId, userId: who.userId ?? null } }),
+  ]);
+  await audit(who.userId ?? null, "opportunity", opportunityId, "stage_change", { from: opp.stage.key, to: stage.key, auto: !!who.note });
+  return stage.isWon ? createProjectFromDeal(opportunityId, who.userId ?? null) : null;
+}
+
+/** Same as moveDeal, by stage key. Used by automatic triggers, which only move deals forward. */
+export async function advanceDeal(opportunityId: string | null | undefined, key: string, note: string, userId: string | null = null) {
+  if (!opportunityId) return null;
+  const stage = await salesStage(key);
+  return moveDeal(opportunityId, stage.id, { userId, note }, true);
+}
+
+/**
+ * Creates the production project for a won deal: customer, property, the approved quote and its
+ * value carry over, and it starts in Newly Sold. Does nothing if the deal already has a project.
+ */
+export async function createProjectFromDeal(opportunityId: string, userId: string | null) {
+  const existing = await db.job.findUnique({ where: { opportunityId } });
+  if (existing) return existing;
+  const opp = await db.opportunity.findUniqueOrThrow({ where: { id: opportunityId },
+    include: { quotes: { where: { status: { in: ["approved", "converted"] } }, orderBy: { approvedAt: "desc" }, take: 1 } } });
+  const quote = opp.quotes[0] ?? null;
+  const stage = await productionStage("newly_sold");
+  // Project numbers continue after the highest one, including those imported from Jobber.
+  for (let attempt = 0; ; attempt++) {
+    const last = await db.job.aggregate({ _max: { number: true } });
+    try {
+      const job = await db.job.create({ data: {
+        number: (last._max.number ?? 0) + 1, title: quote?.title || opp.title, customerId: opp.customerId,
+        propertyId: quote?.propertyId ?? opp.propertyId, quoteId: quote?.id ?? null, opportunityId,
+        stageId: stage.id, contractValue: quote?.total ?? opp.value } });
+      if (quote && quote.status === "approved") await db.quote.update({ where: { id: quote.id }, data: { status: "converted" } });
+      await db.activity.create({ data: { type: "project_created", body: `Project #${job.number} created in Newly Sold`, customerId: opp.customerId, opportunityId, jobId: job.id, userId } });
+      await audit(userId, "job", job.id, "create_from_deal", { opportunityId, quoteId: quote?.id ?? null });
+      return job;
+    } catch (e) {
+      // Two deals won at the same moment can pick the same number; try the next one.
+      if (attempt < 3 && (e as { code?: string }).code === "P2002") continue;
+      throw e;
+    }
+  }
+}
+
+/** Moves a project to a production stage, logged like a deal move. */
+export async function moveProject(jobId: string, stageId: string, who: Who = {}) {
+  const [job, stage] = await Promise.all([
+    db.job.findUniqueOrThrow({ where: { id: jobId }, include: { stage: true } }),
+    db.pipelineStage.findUniqueOrThrow({ where: { id: stageId } }),
+  ]);
+  if (stage.pipeline !== "PRODUCTION") throw new Error("Not a production stage");
+  if (job.stageId === stageId) return;
+  await db.$transaction([
+    db.job.update({ where: { id: jobId }, data: { stageId, stageEnteredAt: new Date(),
+      completedAt: stage.key === "completed" && !job.completedAt ? new Date() : job.completedAt } }),
+    db.activity.create({ data: { type: "stage_change", jobId, customerId: job.customerId, userId: who.userId ?? null,
+      body: `Project #${job.number}: ${job.stage?.name ?? "No stage"} → ${stage.name}${who.reason ? ` (${who.reason})` : ""}` } }),
+  ]);
+  await audit(who.userId ?? null, "job", jobId, "stage_change", { from: job.stage?.key ?? null, to: stage.key });
+}

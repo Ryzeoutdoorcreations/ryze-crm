@@ -9,6 +9,7 @@ import { audit } from "@/lib/audit";
 import { can } from "@/lib/permissions";
 import { getSetting } from "@/lib/settings";
 import { optionTotals, applyDiscount } from "@/lib/quote-math";
+import { advanceDeal } from "@/lib/sales-flow";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const num = (f: FormData, k: string) => Number(str(f, k).replace(/[$,]/g, "")) || 0;
@@ -136,11 +137,7 @@ export async function sendQuote(formData: FormData) {
   if (!q.options.some((o) => o.lineItems.length)) throw new Error("Add at least one line item before sending");
   const token = q.publicToken ?? randomBytes(18).toString("base64url");
   await db.quote.update({ where: { id: quoteId }, data: { publicToken: token, status: q.status === "draft" ? "sent" : q.status, sentAt: q.sentAt ?? new Date() } });
-  if (q.opportunityId) {
-    const stage = await db.pipelineStage.findUniqueOrThrow({ where: { pipeline_key: { pipeline: "SALES", key: "quote_presented" } } });
-    const opp = await db.opportunity.findUniqueOrThrow({ where: { id: q.opportunityId }, include: { stage: true } });
-    if (opp.stage.order < stage.order) await db.opportunity.update({ where: { id: opp.id }, data: { stageId: stage.id, stageEnteredAt: new Date() } });
-  }
+  await advanceDeal(q.opportunityId, "quote_presented", `quote #${q.number} sent`, user.id);
   await db.activity.create({ data: { type: "quote_sent", body: `Quote #${q.number} sent`, customerId: q.customerId, opportunityId: q.opportunityId, userId: user.id } });
   await audit(user.id, "quote", quoteId, "send");
   revalidatePath(`/quotes/${quoteId}`);

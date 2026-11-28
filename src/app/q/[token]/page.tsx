@@ -4,16 +4,12 @@ import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { optionTotals, applyDiscount } from "@/lib/quote-math";
 import { usd, date } from "@/lib/format";
+import { advanceDeal } from "@/lib/sales-flow";
 
 // Public customer page for a quote. No login; the unguessable token is the key.
 
 const UNIT: Record<string, string> = { EACH: "", SQFT: " sq ft", LINFT: " lin ft", HOUR: " hr" };
 
-async function moveOpp(opportunityId: string | null, key: string) {
-  if (!opportunityId) return;
-  const stage = await db.pipelineStage.findUnique({ where: { pipeline_key: { pipeline: "SALES", key } } });
-  if (stage) await db.opportunity.update({ where: { id: opportunityId }, data: { stageId: stage.id, stageEnteredAt: new Date() } });
-}
 
 async function respond(formData: FormData) {
   "use server";
@@ -27,7 +23,7 @@ async function respond(formData: FormData) {
     const message = String(formData.get("message") ?? "").trim().slice(0, 2000);
     await db.quote.update({ where: { id: q.id }, data: { status: "changes_requested" } });
     await db.activity.create({ data: { type: "quote_changes_requested", body: `${name || "Customer"} asked for changes on quote #${q.number}: ${message}`, customerId: q.customerId, opportunityId: q.opportunityId } });
-    await moveOpp(q.opportunityId, "follow_up");
+    await advanceDeal(q.opportunityId, "follow_up", `customer asked for changes on quote #${q.number}`);
     await audit(null, "quote", q.id, "customer_changes_requested", { name, ip });
   } else {
     const optionId = String(formData.get("optionId"));
@@ -41,7 +37,7 @@ async function respond(formData: FormData) {
       db.quote.update({ where: { id: q.id }, data: { status: "approved", approvedAt: new Date(), approvedOptionId: option.id, approvedByName: name } }),
     ]);
     await db.activity.create({ data: { type: "quote_approved", body: `${name} approved ${option.name} on quote #${q.number}${addOns.length ? ` with ${addOns.length} add-on(s)` : ""}`, customerId: q.customerId, opportunityId: q.opportunityId } });
-    await moveOpp(q.opportunityId, "contract_pending");
+    await advanceDeal(q.opportunityId, "contract_pending", `customer approved quote #${q.number}`);
     await audit(null, "quote", q.id, "customer_approved", { name, ip, optionId: option.id, addOns });
   }
   redirect(`/q/${token}`);

@@ -57,10 +57,7 @@ async function lookups(db: PrismaClient) {
   ]);
   const stages = Object.fromEntries((await db.pipelineStage.findMany()).map((s) => [`${s.pipeline}:${s.key}`, s.id]));
   const jobberSource = await db.leadSource.findUniqueOrThrow({ where: { name: "Jobber (imported, source unknown)" } });
-  // Opportunity per Jobber client: the one built from their quotes (not tied to a request).
-  const opps = await db.opportunity.findMany({ where: { jobberRequestId: null, customer: { jobberId: { not: null } } }, select: { id: true, customer: { select: { jobberId: true } } } });
-  const opp = new Map(opps.map((o) => [o.customer.jobberId!, o.id]));
-  return { cust, custLead, sources, prop, job, opp, stages, jobberSourceId: jobberSource.id };
+  return { cust, custLead, sources, prop, job, stages, jobberSourceId: jobberSource.id };
 }
 type Lookups = Awaited<ReturnType<typeof lookups>>;
 
@@ -75,9 +72,7 @@ function derived(data: ExportData) {
   for (const p of properties) propSrc.set(p.id, { ...p, clientId: p.client?.id });
   for (const r of [...jobs, ...requests]) if (r.property?.id && !propSrc.has(r.property.id)) propSrc.set(r.property.id, { ...r.property, clientId: r.client?.id });
   for (const c of clients) if (c.serviceProperty && !propSrc.has(c.serviceProperty.id)) propSrc.set(c.serviceProperty.id, { ...c.serviceProperty, clientId: c.id });
-  const quotesByClient = new Map<string, Any[]>();
-  for (const q of quotes) if (q.client?.id) quotesByClient.set(q.client.id, [...(quotesByClient.get(q.client.id) ?? []), q]);
-  return { stubs: [...refs.entries()], props: [...propSrc.entries()], quoteGroups: [...quotesByClient.entries()] };
+  return { stubs: [...refs.entries()], props: [...propSrc.entries()] };
 }
 
 type Ctx = { db: PrismaClient; L: Lookups; bump: (k: string, n?: number) => void };
@@ -161,37 +156,20 @@ const STEPS: Step[] = [
     await ctx.db.product.upsert({ where: { jobberId: p.id }, update: data, create: { ...data, jobberId: p.id } });
     ctx.bump("products");
   } },
-  // Sales pipeline: one opportunity per customer, placed by the furthest state of their quotes.
-  { name: "Sales pipeline", items: (_x, dv) => dv.quoteGroups, run: async (ctx, [cjid, qs]: [string, Any[]]) => {
-    const customerId = ctx.L.cust.get(cjid);
-    if (!customerId) return;
-    const S = (k: string) => ctx.L.stages[`SALES:${k}`];
-    const won = qs.filter((q) => q.status === "converted" || q.status === "approved");
-    const open = qs.filter((q) => q.status === "awaiting_response" || q.status === "changes_requested");
-    const drafts = qs.filter((q) => q.status === "draft");
-    let stage: string, value: number, enteredAt: Date | null, closedAt: Date | null = null, lostReason: string | null = null;
-    const latest = (xs: Any[], f: string) => xs.map((q) => d(q[f]) ?? d(q.createdAt)!).sort((a, b) => +b - +a)[0];
-    if (won.length) { stage = "closed_won"; value = won.reduce((s, q) => s + (q.total ?? 0), 0); closedAt = latest(won, "approvedAt"); enteredAt = closedAt; }
-    else if (open.length) { stage = open.some((q) => q.clientHubViewedAt || q.status === "changes_requested") ? "follow_up" : "quote_presented";
-      value = Math.max(...open.map((q) => q.total ?? 0)); enteredAt = latest(open, "sentAt"); }
-    else if (drafts.length) { stage = "appt_ran"; value = Math.max(...drafts.map((q) => q.total ?? 0)); enteredAt = latest(drafts, "createdAt"); }
-    else { stage = "closed_lost"; value = Math.max(...qs.map((q) => q.total ?? 0)); closedAt = latest(qs, "updatedAt"); enteredAt = closedAt;
-      lostReason = "No response (quote auto-archived in Jobber)"; }
-    const name = (clean(qs[0].client?.name) ?? "Customer");
-    const existing = ctx.L.opp.get(cjid);
-    const data = { title: `${name} project`, customerId, stageId: S(stage), stageEnteredAt: enteredAt ?? new Date(), value: money(value),
-      leadSourceId: ctx.L.custLead.get(cjid) ?? ctx.L.jobberSourceId, closedAt, lostReason, createdAt: d(qs.map((q) => q.createdAt).sort()[0]) ?? undefined };
-    const opp = existing ? await ctx.db.opportunity.update({ where: { id: existing }, data }) : await ctx.db.opportunity.create({ data });
-    ctx.L.opp.set(cjid, opp.id);
-    ctx.bump(`opportunities.${stage}`);
-  } },
-  { name: "Requests", items: (x) => x.requests ?? [], run: async (ctx, r: Any) => {
-    if (ctx.L.opp.has(r.client?.id) || !ctx.L.cust.has(r.client?.id)) return;
-    const S = (k: string) => ctx.L.stages[`SALES:${k}`];
-    const data = { title: clean(r.title) ?? "Request", customerId: ctx.L.cust.get(r.client.id)!, propertyId: ctx.L.prop.get(r.property?.id) ?? null,
-      stageId: S(r.isScheduled ? "appt_scheduled" : "new_lead"), stageEnteredAt: d(r.createdAt) ?? new Date(), leadSourceId: ctx.L.custLead.get(r.client.id) ?? ctx.L.jobberSourceId, createdAt: d(r.createdAt) ?? undefined };
-    await ctx.db.opportunity.upsert({ where: { jobberRequestId: r.id }, update: data, create: { ...data, jobberRequestId: r.id } });
-    ctx.bump("opportunities.from_requests");
+  // Jobber is kept as history only (David's choice, 2026-11-27): the sales pipeline starts fresh, so the import
+  // creates no deals and removes any that an earlier import created. A deal counts as imported when its customer
+  // came from Jobber, nobody has logged anything on it, and every quote on it came from Jobber.
+  { name: "Clear imported deals", items: () => [null], run: async (ctx) => {
+    const candidates = await ctx.db.opportunity.findMany({
+      where: { customer: { jobberId: { not: null } }, activities: { none: {} }, appointments: { none: {} }, job: null, quotes: { every: { jobberId: { not: null } } } },
+      select: { id: true } });
+    const ids = candidates.map((o) => o.id);
+    if (!ids.length) return;
+    await ctx.db.$transaction([
+      ctx.db.quote.updateMany({ where: { opportunityId: { in: ids } }, data: { opportunityId: null } }),
+      ctx.db.opportunity.deleteMany({ where: { id: { in: ids } } }),
+    ]);
+    ctx.bump("opportunities.cleared", ids.length);
   } },
   // Quotes: totals only, because Jobber line items are not in the export yet.
   { name: "Quotes", items: (x) => x.quotes ?? [], run: async (ctx, q: Any) => {
@@ -199,7 +177,7 @@ const STEPS: Step[] = [
     if (!customerId) return;
     const QS: Record<string, string> = { awaiting_response: "sent", converted: "converted", approved: "approved", draft: "draft", archived: "archived", changes_requested: "changes_requested" };
     const status = q.status === "awaiting_response" && q.clientHubViewedAt ? "viewed" : QS[q.status] ?? q.status;
-    const data = { number: Number(q.quoteNumber), title: clean(q.title), status, customerId, opportunityId: ctx.L.opp.get(q.client.id) ?? null,
+    const data = { number: Number(q.quoteNumber), title: clean(q.title), status, customerId,
       total: money(q.total), sentAt: d(q.sentAt), viewedAt: d(q.clientHubViewedAt), approvedAt: d(q.approvedAt), jobberUrl: q.jobberWebUri, createdAt: d(q.createdAt) ?? undefined };
     const row = await ctx.db.quote.upsert({ where: { jobberId: q.id }, update: data, create: { ...data, jobberId: q.id } });
     if (!(await ctx.db.quoteOption.count({ where: { quoteId: row.id } })))

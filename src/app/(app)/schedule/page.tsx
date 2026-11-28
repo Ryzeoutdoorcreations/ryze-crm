@@ -12,7 +12,9 @@ import { CalendarDnd } from "@/components/calendar-dnd";
 import { can } from "@/lib/permissions";
 import { redirect } from "next/navigation";
 import { CalendarTabs } from "@/components/calendar-tabs";
-import { TasksPanel } from "@/components/tasks-panel";
+import { TaskToolbar } from "@/components/task-toolbar";
+import { TaskChip } from "@/components/task-chip";
+import { tasksByDay } from "@/lib/tasks";
 
 const TZ = "America/Phoenix";
 const START_HOUR = 7, END_HOUR = 21, HOUR_PX = 56;
@@ -53,12 +55,16 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   };
   const show = sp.show && SHOW[sp.show] ? sp.show : "";
   const repWhere = picked.length ? { OR: [...(pickedIds.length ? [{ assignedToId: { in: pickedIds } }] : []), ...(picked.includes("none") ? [{ assignedToId: null }] : [])] } : {};
-  const [appts, reps] = await Promise.all([
+  const [appts, reps, taskMap] = await Promise.all([
     db.appointment.findMany({ where: { ...appointmentScope(session), status: { not: "cancelled" }, startAt: { gte: azMidnight(from), lt: azMidnight(addDays(from, count)) }, AND: [repWhere, show ? SHOW[show] : {}] },
       orderBy: { startAt: "asc" }, take: 1500,
       include: { assignedTo: { select: { id: true, name: true } }, customer: { select: { id: true, displayName: true, billingCity: true } } } }),
     listReps(),
+    tasksByDay(session, from, count, sp.tasks === "all"),
   ]);
+  const tasksOn = (d: string) => taskMap.get(d) ?? [];
+  const chips = (d: string) => tasksOn(d).map((t) => <TaskChip key={t.id} t={t} me={user.id} linkCustomers={can(perms, "customers")} />);
+  const anyTasks = days.some((d) => tasksOn(d).length);
   const byDay = new Map<string, typeof appts>();
   for (const a of appts) { const k = ymd(a.startAt); byDay.set(k, [...(byDay.get(k) ?? []), a]); }
   const color = (id: string | null) => colorForRep(reps, id);
@@ -90,7 +96,6 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   return (
     <div className="space-y-4">
       <CalendarTabs active="sales" sales production={can(perms, "production")} />
-      <TasksPanel everyone={sp.tasks === "all"} toggleHref={(all) => q({ tasks: all ? "all" : undefined })} />
       <div className="flex flex-wrap gap-3 items-center justify-between">
         <h1 className="text-2xl font-bold text-slate-900">Calendar <span className="text-slate-500 font-normal text-lg">{title}</span></h1>
         <div className="flex flex-wrap gap-2 text-sm items-center">
@@ -107,6 +112,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         <ParamSelect name="show" label="Show" value={show} options={[["", "All appointments"], ["assigned", "Assigned"], ["unassigned", "Not assigned"], ["upcoming", "Upcoming"], ["completed", "Completed"]]} />
         {unassigned > 0 && show !== "unassigned" && <Link href={q({ show: "unassigned" })} className="ml-auto text-sm text-amber-800 hover:underline">{unassigned} without a rep in this view: assign them →</Link>}
       </div>
+      <TaskToolbar everyone={sp.tasks === "all"} toggleHref={(all) => q({ tasks: all ? "all" : undefined })} />
 
       <CalendarDnd>
       {view === "month" ? (
@@ -121,6 +127,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
               return (
                 <div key={d} data-drop-month-day={canMove ? d : undefined} className={`min-h-28 border-b border-r border-slate-100 p-1.5 ${inMonth ? "" : "bg-slate-50/70"}`}>
                   <Link href={q({ view: "day", day: d })} className={`inline-flex w-6 h-6 items-center justify-center rounded-full text-xs ${d === today ? "bg-violet-700 text-white" : inMonth ? "text-slate-700 hover:bg-slate-100" : "text-slate-400"}`}>{Number(d.slice(8))}</Link>
+                  {tasksOn(d).length > 0 && <div className="mt-1 space-y-0.5">{chips(d)}</div>}
                   <ul className="mt-1 space-y-0.5">
                     {list.slice(0, 4).map((a) => (
                       <li key={a.id} className="truncate text-xs">
@@ -143,6 +150,14 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                 ? <Link key={c.key} href={c.href} className={`px-2 py-2 text-sm border-l border-slate-200 ${c.today ? "text-violet-700 font-semibold" : "text-slate-700"}`}>{c.head}</Link>
                 : <div key={c.key} className="px-2 py-2 text-sm border-l border-slate-200 text-slate-700 truncate">{c.head} <span className="text-xs text-slate-400">{c.list.length || ""}</span></div>)}
             </div>
+            {anyTasks && (
+              <div className="grid border-b border-slate-200 bg-amber-50/30" style={{ gridTemplateColumns: `3.5rem repeat(${cols.length}, minmax(0, 1fr))` }}>
+                <div className="pr-1.5 pt-1.5 text-right text-[11px] text-slate-400">Tasks</div>
+                {view === "day"
+                  ? <div className="flex flex-wrap gap-1 border-l border-slate-200 p-1" style={{ gridColumn: `span ${cols.length}` }}>{tasksOn(day).map((t) => <div key={t.id} className="w-56"><TaskChip t={t} me={user.id} linkCustomers={can(perms, "customers")} /></div>)}</div>
+                  : cols.map((c) => <div key={c.key} className="space-y-0.5 border-l border-slate-200 p-1">{chips(c.key)}</div>)}
+              </div>
+            )}
             <div className="grid relative" style={{ gridTemplateColumns: `3.5rem repeat(${cols.length}, minmax(0, 1fr))` }}>
               <div>{Array.from({ length: END_HOUR - START_HOUR }, (_, i) => (
                 <div key={i} style={{ height: HOUR_PX }} className="text-[11px] text-slate-400 text-right pr-1.5 -mt-1.5">{((START_HOUR + i + 11) % 12) + 1}{START_HOUR + i < 12 ? "am" : "pm"}</div>))}</div>

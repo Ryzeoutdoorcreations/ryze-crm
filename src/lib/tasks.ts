@@ -38,3 +38,25 @@ export async function deleteTask(taskId: string, userId: string) {
   await db.task.delete({ where: { id: taskId } });
   await audit(userId, "task", taskId, "delete");
 }
+
+/**
+ * Tasks to draw on a calendar from `from` for `count` days, keyed by Arizona day. Open overdue tasks from before
+ * the range are drawn on today (if today is shown) so they don't get lost.
+ */
+export async function tasksByDay(s: { user: { id: string; role: { ownRecordsOnly: boolean } } }, from: string, count: number, everyone: boolean) {
+  const start = azMidnight(from), end = azMidnight(addDays(from, count)), today = ymd(new Date());
+  const scope = everyone && !s.user.role.ownRecordsOnly ? {} : mineWhere(s.user.id);
+  const showsToday = today >= from && today < addDays(from, count);
+  const tasks = await db.task.findMany({
+    where: { ...scope, OR: [{ dueAt: { gte: start, lt: end } }, ...(showsToday ? [{ completedAt: null, dueAt: { lt: start } }] : [])] },
+    orderBy: [{ hasTime: "desc" }, { dueAt: "asc" }], take: 500,
+    include: { customer: { select: { id: true, displayName: true } }, createdBy: { select: { id: true, name: true } }, assignees: { include: { user: { select: { id: true, name: true } } } } } });
+  const map = new Map<string, typeof tasks>();
+  for (const t of tasks) {
+    let d = ymd(t.dueAt);
+    if (!t.completedAt && d < today && showsToday && d < from) d = today;
+    map.set(d, [...(map.get(d) ?? []), t]);
+  }
+  return map;
+}
+export type CalendarTask = NonNullable<Awaited<ReturnType<typeof tasksByDay>> extends Map<string, infer V> ? V : never>[number];

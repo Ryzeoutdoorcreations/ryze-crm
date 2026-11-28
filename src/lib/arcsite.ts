@@ -69,7 +69,7 @@ function unitFor(u?: string | null): PricingUnit {
 
 /** Turns ArcSite's line items (plus its discount, markup and taxes) into CRM lines whose sum equals ArcSite's total. */
 export function linesFromArcsite(li: ArcLineItems) {
-  const lines: { name: string; description: string | null; quantity: number; unit: PricingUnit; unitPrice: number; unitCost: number; order: number; sku?: string | null; arcProductId?: string | null }[] = [];
+  const lines: { name: string; description: string | null; quantity: number; unit: PricingUnit; unitPrice: number; unitCost: number; order: number; sku?: string | null; arcProductId?: string | null; arcDesc?: string | null }[] = [];
   for (const l of li.line_items ?? []) {
     const total = Number(l.total ?? 0), qty = Number(l.quantity ?? 0), unit = unitFor(l.unit);
     const known = unit !== "EACH" || /^(ea|each|pcs?|units?)?$/i.test((l.unit ?? "").trim());
@@ -79,7 +79,7 @@ export function linesFromArcsite(li: ArcLineItems) {
     const desc = [clean(l.description), !known && l.unit ? `${qty} ${l.unit}` : null, !exact && qty && qty !== 1 ? `${qty} ${l.unit ?? ""}`.trim() : null]
       .filter((v, i, a) => v && a.indexOf(v) === i).join(" · ") || null;
     const cost = Number(l.cost ?? 0);
-    lines.push({ name: clean(l.name) ?? "Item", description: desc, order: lines.length, sku: clean(l.sku), arcProductId: clean(l.product_id),
+    lines.push({ name: clean(l.name) ?? "Item", description: desc, order: lines.length, sku: clean(l.sku), arcProductId: clean(l.product_id), arcDesc: clean(l.description),
       ...(exact ? { quantity: q2, unit, unitPrice: r2(price), unitCost: r2(cost) }
         : { quantity: 1, unit: "EACH" as PricingUnit, unitPrice: r2(total), unitCost: r2(cost * (qty || 1)) }) });
   }
@@ -101,7 +101,13 @@ export async function withPriceBook(lines: ReturnType<typeof linesFromArcsite>) 
   const names = [...new Set(lines.map((l) => l.name))];
   const products = await db.product.findMany({ where: { OR: [{ sku: { in: skus, mode: "insensitive" } }, { arcsiteProductId: { in: ids } }, { name: { in: names, mode: "insensitive" } }] } });
   const priceBookWins = String(await getSetting("arcsite.priceSource")) === "pricebook";
-  return lines.map(({ sku, arcProductId, ...l }) => {
+  // A price book item with no customer description learns it from the first ArcSite design that has one.
+  const learned = new Set<string>();
+  for (const l of lines) {
+    const p = products.find((x) => (l.sku && x.sku?.toLowerCase() === l.sku.toLowerCase()) || (l.arcProductId && x.arcsiteProductId === l.arcProductId) || x.name.toLowerCase() === l.name.toLowerCase());
+    if (p && !p.description && l.arcDesc && !learned.has(p.id)) { learned.add(p.id); p.description = l.arcDesc; await db.product.update({ where: { id: p.id }, data: { description: l.arcDesc } }); }
+  }
+  return lines.map(({ sku, arcProductId, arcDesc: _d, ...l }) => {
     // SKU first, then the ArcSite product id, then the exact product name (so items match even without SKUs).
     const p = products.find((x) => sku && x.sku?.toLowerCase() === sku.toLowerCase()) ?? products.find((x) => arcProductId && x.arcsiteProductId === arcProductId)
       ?? products.find((x) => x.active && x.name.toLowerCase() === l.name.toLowerCase());
@@ -137,19 +143,19 @@ export async function withAlternatives(lines: Awaited<ReturnType<typeof withPric
 export async function importArcsiteProducts() {
   let matched = 0, created = 0, skipped = 0;
   for (let page = 1; page <= 50; page++) {
-    const list = await api<{ id: string; name?: string; sku?: string; description?: string; cost?: number | null; price?: number | null; unit_price?: number | null; unit?: string | null }[]>(`/products?page=${page}&per_page=100`);
+    const list = await api<{ id: string; name?: string; sku?: string; description?: string; desc?: string; notes?: string; product_description?: string; cost?: number | null; price?: number | null; unit_price?: number | null; unit?: string | null }[]>(`/products?page=${page}&per_page=100`);
     for (const ap of list) {
-      const sku = clean(ap.sku), name = clean(ap.name);
+      const sku = clean(ap.sku), name = clean(ap.name), about = clean(ap.description) ?? clean(ap.product_description) ?? clean(ap.desc) ?? clean(ap.notes);
       if (!name && !sku) { skipped++; continue; }
       // Linked by ArcSite's own product id, so SKUs are optional; falls back to SKU, then exact name.
       const existing = await db.product.findFirst({ where: { OR: [{ arcsiteProductId: ap.id }, ...(sku ? [{ sku: { equals: sku, mode: "insensitive" as const } }] : []),
         ...(name ? [{ name: { equals: name, mode: "insensitive" as const } }] : [])] }, orderBy: { updatedAt: "desc" } });
       const price = Number(ap.price ?? ap.unit_price ?? 0) || 0;
       if (existing) {
-        await db.product.update({ where: { id: existing.id }, data: { arcsiteProductId: ap.id, sku: existing.sku ?? sku, description: existing.description || clean(ap.description) } });
+        await db.product.update({ where: { id: existing.id }, data: { arcsiteProductId: ap.id, sku: existing.sku ?? sku, description: existing.description || about } });
         matched++;
       } else {
-        await db.product.create({ data: { name: name ?? sku!, sku, arcsiteProductId: ap.id, description: clean(ap.description), category: "product",
+        await db.product.create({ data: { name: name ?? sku!, sku, arcsiteProductId: ap.id, description: about, category: "product",
           unit: ap.unit ? unitFrom(ap.unit) ?? "EACH" : "EACH", price, materialCost: Number(ap.cost ?? 0) || 0, active: true } });
         created++;
       }

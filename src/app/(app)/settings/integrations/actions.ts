@@ -59,8 +59,5 @@ export async function siroPushUpcomingAction() {
 export async function arcsiteOwnerAction(f: FormData) {
   const { user } = await requireAccess("settings", "edit");
   await setSetting("arcsite.projectOwner", String(f.get("owner") ?? "").trim(), user.id);
-  const url = String(f.get("projectUrl") ?? "").trim();
-  if (url && !/^https:\/\/[^\s]+\{id\}/.test(url)) redirect(`/settings/integrations?error=${encodeURIComponent("The project link must start with https:// and contain {id} where the project number goes.")}`);
-  await setSetting("arcsite.projectUrl", url, user.id);
   redirect(`/settings/integrations?ok=${encodeURIComponent("ArcSite settings saved.")}`);
 }

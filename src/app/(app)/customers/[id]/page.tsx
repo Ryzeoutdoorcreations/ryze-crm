@@ -15,7 +15,7 @@ import { TextBox } from "@/components/text-box";
 import { textingReady } from "@/lib/texting";
 import { NewInvoiceForm } from "@/components/new-invoice-form";
 import { INVOICE_STATUS, STATUS_STYLE } from "@/lib/invoices";
-import { arcsiteProjectUrl, arcsiteReady } from "@/lib/arcsite";
+import { arcsiteReady } from "@/lib/arcsite";
 import { createArcsiteProjectAction } from "./arcsite-actions";
 
 async function addNote(formData: FormData) {
@@ -77,8 +77,6 @@ export default async function CustomerPage({ params, searchParams }: { params: P
     ["Running late", `Hi ${first}, this is Ryze Outdoor Creations. We're running about 15 minutes behind, sorry for the wait! We'll be there shortly.`],
     ["Thank you / review", `Hi ${first}, thank you for choosing Ryze Outdoor Creations! If you're happy with your project, a quick Google review would mean a lot to our team.`],
   ];
-  const arcIds = [...new Set([...c.opportunities.map((o) => o.arcsiteProjectId), ...c.quotes.map((q) => q.arcsiteProjectId)].filter(Boolean) as string[])];
-  const arcLinks: Record<string, string> = Object.fromEntries(await Promise.all(arcIds.map(async (pid) => [pid, await arcsiteProjectUrl(pid)] as const)));
   const balance = c.invoices.reduce((s, i) => s + Number(i.balance), 0);
   const lifetime = c.invoices.filter((i) => i.status !== "void").reduce((s, i) => s + Number(i.paid), 0);
   return (
@@ -109,8 +107,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           <Section title="ArcSite">
             {projects.length ? <ul className="space-y-2 text-sm">{projects.map(([pid, title]) => (
               <li key={pid} className="flex flex-wrap items-center gap-3"><span className="flex-1">{title} <span className="text-xs text-slate-500">· project {pid}</span></span>
-                {arcLinks[pid] ? <a href={arcLinks[pid]} target="_blank" rel="noreferrer" className="rounded-md bg-violet-700 px-4 py-2 font-medium text-white">Open in ArcSite</a>
-                  : <span className="text-xs text-slate-500">In ArcSite, search for {c.displayName}</span>}</li>))}</ul>
+                <span className="text-xs text-slate-500">In the ArcSite app, look for {c.displayName}</span></li>))}</ul>
               : <p className="text-sm text-slate-500">No ArcSite project yet. One is made automatically when a sales appointment is booked.</p>}
             {!projects.length && open.length > 0 && can(perms, "quotes", "create") && (
               <form action={createArcsiteProjectAction} className="mt-3"><input type="hidden" name="customerId" value={c.id} />

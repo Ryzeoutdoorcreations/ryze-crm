@@ -373,8 +373,3 @@ export async function pushAppointmentToArcsiteQuietly(appointmentId: string) {
   try { await pushAppointmentToArcsite(appointmentId); } catch (e) { console.error("ArcSite project push failed", appointmentId, (e as Error).message); }
 }
 
-/** Link that opens a project in ArcSite, from the pattern in Settings > Integrations ({id} = project id). Empty when not set. */
-export async function arcsiteProjectUrl(projectId: string) {
-  const pattern = (await getSetting("arcsite.projectUrl")).trim();
-  return pattern.includes("{id}") ? pattern.replace("{id}", encodeURIComponent(projectId)) : "";
-}

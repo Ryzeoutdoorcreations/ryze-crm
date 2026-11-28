@@ -11,7 +11,6 @@ export const SETTING_DEFAULTS = {
   "proposal.timeline": "Sign & deposit | Today | Your spot on the schedule is reserved.\nDesign check & HOA | Week 1 | We confirm measurements and send HOA paperwork if your community needs it.\nPermits & materials | Weeks 2–3 | We pull any permits and order your materials.\nInstall | Weeks 3–5 | Our crew builds your project. Most installs take 2–5 days.\nFinal walk-through | Install day | We walk the finished project with you and make sure it's perfect.",
   "contracts.depositPercent": 10, // suggested deposit on a new contract; editable per contract
   "arcsite.priceSource": "arcsite", // "arcsite" = keep the rep's ArcSite prices; "pricebook" = re-price matched lines from the price book
-  "arcsite.projectUrl": "", // link to open a project in ArcSite, with {id} where the project id goes (from a project's address in ArcSite on the web)
   "arcsite.projectOwner": "", // ArcSite user (email) who owns projects the CRM makes when the rep isn't an ArcSite user or no rep is assigned yet
   "goodleap.categoryId": "", // GoodLeap install category used for payment options on quotes (Settings > Integrations)
   // Placeholder until Ryze supplies its own contract language (Settings > Contracts).

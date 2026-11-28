@@ -9,6 +9,7 @@ import { usd, date, phone } from "@/lib/format";
 import Link from "next/link";
 import { createQuote } from "../../quotes/actions";
 import { CustomerAppointments } from "@/components/customer-appointments";
+import { TasksPanel } from "@/components/tasks-panel";
 import { NewInvoiceForm } from "@/components/new-invoice-form";
 import { INVOICE_STATUS, STATUS_STYLE } from "@/lib/invoices";
 
@@ -77,6 +78,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         <CustomerAppointments customerId={c.id} focusId={sp.appt} canEdit={can(perms, "scheduling", "edit")} canPickRep={!session.user.role.ownRecordsOnly}
           back={`/customers/${c.id}${sp.appt ? `?appt=${sp.appt}` : ""}`} saved={!!sp.apptSaved} error={sp.apptError} />
       )}
+      <TasksPanel customer={{ id: c.id, name: c.displayName }} />
       <div className="grid gap-4 grid-cols-1 sm:grid-cols-3">
         <div className="bg-white rounded-xl border border-slate-200 p-4"><p className="text-xs text-slate-500">Outstanding balance</p><p className="text-xl font-semibold tabular-nums">{usd(balance, 2)}</p></div>
         <div className="bg-white rounded-xl border border-slate-200 p-4"><p className="text-xs text-slate-500">Lifetime paid</p><p className="text-xl font-semibold tabular-nums">{usd(lifetime, 2)}</p></div>

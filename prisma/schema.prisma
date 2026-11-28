@@ -56,6 +56,8 @@ model User {
   appointments       Appointment[]
   auditLogs          AuditLog[]
   managedJobs        Job[]         @relation("JobProjectManager")
+  tasksCreated       Task[]        @relation("TaskCreator")
+  taskAssignments    TaskAssignee[]
   crewMember         CrewMember?
 }
 
@@ -113,6 +115,7 @@ model Customer {
   activities    Activity[]
   appointments  Appointment[]
   contracts     Contract[]
+  tasks         Task[]
 
   @@index([displayName])
   @@index([email])
@@ -540,4 +543,35 @@ model GeoCache {
   /// census = exact street match, city = approximate (city centre)
   source    String
   createdAt DateTime @default(now())
+}
+
+/// A to-do anyone can add from the Calendar, optionally about a client and shared with teammates.
+model Task {
+  id          String    @id @default(cuid())
+  title       String
+  notes       String?
+  /// When it's due. hasTime is false for "any time that day" (stored at Arizona noon).
+  dueAt       DateTime
+  hasTime     Boolean   @default(false)
+  customerId  String?
+  customer    Customer? @relation(fields: [customerId], references: [id])
+  createdById String
+  createdBy   User      @relation("TaskCreator", fields: [createdById], references: [id])
+  completedAt DateTime?
+  completedById String?
+  createdAt   DateTime  @default(now())
+  assignees   TaskAssignee[]
+
+  @@index([dueAt])
+  @@index([customerId])
+}
+
+model TaskAssignee {
+  taskId String
+  task   Task   @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  userId String
+  user   User   @relation(fields: [userId], references: [id])
+
+  @@id([taskId, userId])
+  @@index([userId])
 }

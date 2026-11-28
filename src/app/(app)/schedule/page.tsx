@@ -12,6 +12,7 @@ import { CalendarDnd } from "@/components/calendar-dnd";
 import { can } from "@/lib/permissions";
 import { redirect } from "next/navigation";
 import { CalendarTabs } from "@/components/calendar-tabs";
+import { TasksPanel } from "@/components/tasks-panel";
 
 const TZ = "America/Phoenix";
 const START_HOUR = 7, END_HOUR = 21, HOUR_PX = 56;
@@ -24,7 +25,7 @@ const label = (day: string, o: Intl.DateTimeFormatOptions) => azMidnight(day).to
 
 type View = "day" | "week" | "month";
 
-export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ day?: string; view?: string; rep?: string; reps?: string; show?: string; sales?: string }> }) {
+export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ day?: string; view?: string; rep?: string; reps?: string; show?: string; sales?: string; tasks?: string }> }) {
   const session = await requireAccess("scheduling");
   const { user, perms } = session;
   const sp = await searchParams;
@@ -65,7 +66,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const step = view === "day" ? 1 : view === "week" ? 7 : 0;
   const prev = view === "month" ? `${addDays(`${day.slice(0, 7)}-01`, -1).slice(0, 7)}-01` : addDays(day, -step);
   const next = view === "month" ? `${addDays(`${day.slice(0, 7)}-01`, 32).slice(0, 7)}-01` : addDays(day, step);
-  const q = (o: Record<string, string | undefined>) => `/schedule?${new URLSearchParams(Object.entries({ day, view, reps: picked.join(",") || undefined, show: show || undefined, sales: sp.sales || undefined, ...o }).filter(([, v]) => v) as [string, string][])}`;
+  const q = (o: Record<string, string | undefined>) => `/schedule?${new URLSearchParams(Object.entries({ day, view, reps: picked.join(",") || undefined, show: show || undefined, sales: sp.sales || undefined, tasks: sp.tasks || undefined, ...o }).filter(([, v]) => v) as [string, string][])}`;
   const chip = (on: boolean) => `rounded-full px-3 py-1 border text-sm ${on ? "bg-slate-900 text-white border-slate-900" : "border-slate-300 bg-white"}`;
   const title = view === "month" ? label(day, { month: "long", year: "numeric" })
     : view === "week" ? `${label(days[0], { month: "short", day: "numeric" })} – ${label(days[6], { month: "short", day: "numeric", year: "numeric" })}`
@@ -89,6 +90,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   return (
     <div className="space-y-4">
       <CalendarTabs active="sales" sales production={can(perms, "production")} />
+      <TasksPanel everyone={sp.tasks === "all"} toggleHref={(all) => q({ tasks: all ? "all" : undefined })} />
       <div className="flex flex-wrap gap-3 items-center justify-between">
         <h1 className="text-2xl font-bold text-slate-900">Calendar <span className="text-slate-500 font-normal text-lg">{title}</span></h1>
         <div className="flex flex-wrap gap-2 text-sm items-center">

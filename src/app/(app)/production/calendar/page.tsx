@@ -10,6 +10,7 @@ import { visitDays } from "@/lib/visits";
 import { ParamSelect } from "@/components/param-select";
 import { VisitDnd } from "@/components/visit-dnd";
 import { CalendarTabs } from "@/components/calendar-tabs";
+import { TasksPanel } from "@/components/tasks-panel";
 
 const TZ = "America/Phoenix";
 const time = (d: Date) => d.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" }).replace(":00", "").replace(" AM", "a").replace(" PM", "p");
@@ -18,7 +19,7 @@ const startOfWeek = (day: string) => addDays(day, -azMidnight(day).getUTCDay());
 type View = "day" | "week" | "month";
 
 /** Production calendar: job visits by day, by crew in Day view. Drag a visit to another day to move it. */
-export default async function ProductionCalendar({ searchParams }: { searchParams: Promise<{ day?: string; view?: string; crew?: string; show?: string }> }) {
+export default async function ProductionCalendar({ searchParams }: { searchParams: Promise<{ day?: string; view?: string; crew?: string; show?: string; tasks?: string }> }) {
   const session = await requireAccess("production");
   const { perms } = session;
   const sp = await searchParams;
@@ -55,7 +56,7 @@ export default async function ProductionCalendar({ searchParams }: { searchParam
   const step = view === "day" ? 1 : view === "week" ? 7 : 0;
   const prev = view === "month" ? `${addDays(`${day.slice(0, 7)}-01`, -1).slice(0, 7)}-01` : addDays(day, -step);
   const next = view === "month" ? `${addDays(`${day.slice(0, 7)}-01`, 32).slice(0, 7)}-01` : addDays(day, step);
-  const q = (o: Record<string, string | undefined>) => `/production/calendar?${new URLSearchParams(Object.entries({ day, view, crew: crewId || undefined, show: show || undefined, ...o }).filter(([, v]) => v) as [string, string][])}`;
+  const q = (o: Record<string, string | undefined>) => `/production/calendar?${new URLSearchParams(Object.entries({ day, view, crew: crewId || undefined, show: show || undefined, tasks: sp.tasks || undefined, ...o }).filter(([, v]) => v) as [string, string][])}`;
   const chip = (on: boolean) => `rounded-full px-3 py-1 border text-sm ${on ? "bg-slate-900 text-white border-slate-900" : "border-slate-300 bg-white"}`;
   const title = view === "month" ? label(day, { month: "long", year: "numeric" })
     : view === "week" ? `${label(days[0], { month: "short", day: "numeric" })} – ${label(days[6], { month: "short", day: "numeric", year: "numeric" })}`
@@ -89,6 +90,7 @@ export default async function ProductionCalendar({ searchParams }: { searchParam
   return (
     <div className="space-y-4">
       <CalendarTabs active="production" sales={can(perms, "scheduling")} production />
+      <TasksPanel everyone={sp.tasks === "all"} toggleHref={(all) => q({ tasks: all ? "all" : undefined })} />
       <div className="flex flex-wrap gap-3 items-center justify-between">
         <h1 className="text-2xl font-bold text-slate-900">Production calendar <span className="text-slate-500 font-normal text-lg">{title}</span></h1>
         <div className="flex flex-wrap gap-2 text-sm items-center">

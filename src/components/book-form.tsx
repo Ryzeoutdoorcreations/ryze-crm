@@ -1,3 +1,4 @@
+import { TimeSelect } from "./time-select";
 import { bookAction } from "@/app/(app)/leads/actions";
 import { LiveBookingMap } from "./live-booking-map";
 
@@ -11,7 +12,7 @@ export function BookForm({ opportunityId, reps, defaultRepId, back, defaultDate,
       <input type="hidden" name="opportunityId" value={opportunityId} />
       <input type="hidden" name="back" value={back} />
       <label className="text-xs text-slate-600">Date<input type="date" name="date" defaultValue={tomorrow} required className={`${input} block`} /></label>
-      <label className="text-xs text-slate-600">Time<input type="time" name="time" defaultValue="10:00" step={900} required className={`${input} block`} /></label>
+      <label className="text-xs text-slate-600">Time<TimeSelect name="time" defaultValue="10:00" required className={`${input} block`} /></label>
       <label className="text-xs text-slate-600">Length<select name="minutes" defaultValue="90" className={`${input} block`}>
         <option value="60">1 hr</option><option value="90">1.5 hr</option><option value="120">2 hr</option></select></label>
       <label className="text-xs text-slate-600">Rep<select name="repId" defaultValue={defaultRepId ?? ""} className={`${input} block`}>

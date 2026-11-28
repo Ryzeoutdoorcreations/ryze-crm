@@ -1,3 +1,4 @@
+import { TimeSelect } from "./time-select";
 import { db } from "@/lib/db";
 import { siroReady } from "@/lib/siro";
 import { listReps } from "@/lib/reps";
@@ -75,7 +76,7 @@ export async function CustomerAppointments({ customerId, focusId, canEdit, canPi
                 <form action={updateAppointmentAction} className="mt-2 flex flex-wrap items-end gap-2">
                   <input type="hidden" name="appointmentId" value={a.id} /><input type="hidden" name="back" value={back} />
                   <label className="text-xs text-slate-600">Date<input type="date" name="date" defaultValue={day} required className={input} /></label>
-                  <label className="text-xs text-slate-600">Time<input type="time" name="time" defaultValue={hhmm} step={900} required className={input} /></label>
+                  <label className="text-xs text-slate-600">Time<TimeSelect name="time" defaultValue={hhmm} required className={input} /></label>
                   <label className="text-xs text-slate-600">Length<select name="minutes" defaultValue={String(minutes)} className={input}>
                     {[...new Set([60, 90, 120, minutes])].sort((x, y) => x - y).map((m) => <option key={m} value={m}>{m % 60 ? `${(m / 60).toFixed(1)} hr` : `${m / 60} hr`}</option>)}</select></label>
                   {canPickRep && (

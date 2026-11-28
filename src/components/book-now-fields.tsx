@@ -1,3 +1,4 @@
+import { TimeSelect } from "./time-select";
 import { LiveBookingMap } from "./live-booking-map";
 
 /**
@@ -13,7 +14,7 @@ export function BookNowFields({ reps, large = false, open = false }: { reps: { i
       <summary className={`cursor-pointer font-medium text-teal-800 ${large ? "text-lg" : "text-sm"}`}>Book appointment now (optional)</summary>
       <div className={`mt-3 ${large ? "grid grid-cols-2 gap-3" : "flex flex-wrap gap-2 items-end"}`}>
         <label className={label}>Date<input type="date" name="apptDate" defaultValue={today} min={today} className={field} /></label>
-        <label className={label}>Time<input type="time" name="apptTime" step={900} className={field} /></label>
+        <label className={label}>Time<TimeSelect name="apptTime" className={field} /></label>
         <label className={label}>Length<select name="apptMinutes" defaultValue="90" className={field}>
           <option value="60">1 hr</option><option value="90">1.5 hr</option><option value="120">2 hr</option></select></label>
         <label className={label}>Rep<select name="apptRepId" defaultValue="" className={field}>

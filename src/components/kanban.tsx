@@ -25,8 +25,12 @@ export function Kanban({ columns, canEdit, onMove }: { columns: Column[]; canEdi
 
   function drop(e: React.DragEvent, col: Column) {
     e.preventDefault();
-    const cardId = e.dataTransfer.getData("text/plain");
-    if (!cardId || !canEdit) return;
+    moveTo(e.dataTransfer.getData("text/plain"), col);
+  }
+
+  /** Shared by drag and drop and the stage dropdown on each card. */
+  function moveTo(cardId: string, col: Column | undefined) {
+    if (!cardId || !col || !canEdit) return;
     let reason: string | undefined;
     if (col.askReason) {
       reason = window.prompt(col.askReason) ?? undefined;
@@ -59,6 +63,13 @@ export function Kanban({ columns, canEdit, onMove }: { columns: Column[]; canEdi
                   <div className="flex justify-between mt-1 text-slate-600"><span className="tabular-nums">{usd(card.value)}</span><span className={stale ? "text-red-600" : ""}>{inStage}d in stage</span></div>
                   <div className="text-xs text-slate-500 mt-1">{card.meta}</div>
                   {card.alert && <div className="text-xs text-red-600 mt-1">{card.alert}</div>}
+                  {canEdit && (
+                    <select value={col.id} disabled={pending} aria-label="Move to stage" draggable={false} onMouseDown={(e) => e.stopPropagation()}
+                      onChange={(e) => moveTo(card.id, cols.find((c) => c.id === e.target.value))}
+                      className="mt-2 w-full rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-700 hover:border-violet-300">
+                      {cols.map((c) => <option key={c.id} value={c.id}>{c.id === col.id ? `Stage: ${c.name}` : `Move to ${c.name}`}</option>)}
+                    </select>
+                  )}
                 </article>
               );
             })}

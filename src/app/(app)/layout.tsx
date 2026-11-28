@@ -9,6 +9,8 @@ const NAV: { href: string; label: string; module: Module }[] = [
   { href: "/production", label: "Production", module: "production" },
   { href: "/customers", label: "Customers", module: "customers" },
   { href: "/quotes", label: "Quotes", module: "quotes" },
+  { href: "/contracts", label: "Contracts", module: "contracts" },
+  { href: "/settings/contracts", label: "Contract terms", module: "settings" },
   { href: "/settings/import", label: "Import from Jobber", module: "settings" },
 ];
 

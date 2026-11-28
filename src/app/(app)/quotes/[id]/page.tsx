@@ -6,6 +6,7 @@ import { can, canSeeCosts } from "@/lib/permissions";
 import { getSetting } from "@/lib/settings";
 import { optionTotals, applyDiscount } from "@/lib/quote-math";
 import { usd, date } from "@/lib/format";
+import { createContract } from "../../contracts/actions";
 import { addLine, addOption, approveDiscount, deleteLine, deleteOption, renameOption, sendQuote, setDiscount, updateLine } from "../actions";
 
 const UNIT: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hour" };
@@ -16,12 +17,12 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
   const { perms } = await requireAccess("quotes");
   const { id } = await params;
   const { option: optionParam } = await searchParams;
-  const q = await db.quote.findUnique({ where: { id }, include: { customer: true, property: true,
+  const q = await db.quote.findUnique({ where: { id }, include: { customer: true, property: true, contract: { select: { id: true, number: true, status: true } },
     options: { orderBy: { order: "asc" }, include: { lineItems: { orderBy: { order: "asc" } } } } } });
   if (!q) notFound();
-  const [products, minMargin, discountLimit] = await Promise.all([
+  const [products, minMargin, discountLimit, depositPercent] = await Promise.all([
     db.product.findMany({ where: { active: true }, orderBy: { name: "asc" } }),
-    getSetting("quotes.minMarginPercent"), getSetting("quotes.discountApprovalPercent"),
+    getSetting("quotes.minMarginPercent"), getSetting("quotes.discountApprovalPercent"), getSetting("contracts.depositPercent"),
   ]);
   const edit = can(perms, "quotes", "edit");
   const costs = canSeeCosts(perms);
@@ -50,6 +51,21 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
               <button disabled={q.discountStatus === "pending"} className={`${btn} bg-violet-700 text-white disabled:opacity-40`}>{q.publicToken ? "Re-share link" : "Send to customer"}</button></form>)}
         </div>
       </div>
+
+      {q.contract ? (
+        <div className="rounded-md bg-slate-50 border border-slate-200 px-4 py-3 text-sm flex flex-wrap gap-3 items-center justify-between">
+          <span>Contract #{q.contract.number} ({q.contract.status}) was made from this quote.</span>
+          <Link href={`/contracts/${q.contract.id}`} className={`${btn} border border-slate-300`}>Open contract</Link>
+        </div>
+      ) : ["approved", "converted"].includes(q.status) && q.approvedOptionId && can(perms, "contracts", "create") && (
+        <form action={createContract} className="rounded-md bg-green-50 border border-green-200 px-4 py-3 text-sm flex flex-wrap gap-3 items-end">
+          <input type="hidden" name="quoteId" value={q.id} />
+          <p className="basis-full text-green-900">The customer approved this quote{q.approvedByName ? ` (${q.approvedByName})` : ""}. Next, make the contract for them to sign.</p>
+          <label className="text-xs text-slate-600">Payment<select name="paymentMethod" className={`${input} block`}><option value="cash">Card, check or bank transfer</option><option value="financing">GoodLeap financing</option></select></label>
+          <label className="text-xs text-slate-600">Deposit (default {depositPercent}%)<input name="depositAmount" placeholder={(Number(q.total) * depositPercent / 100).toFixed(2)} className={`${input} block w-32`} /></label>
+          <button className={`${btn} bg-green-700 text-white`}>Create contract</button>
+        </form>
+      )}
 
       {q.discountStatus === "pending" && (
         <div className="rounded-md bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900 flex flex-wrap gap-3 items-center justify-between">

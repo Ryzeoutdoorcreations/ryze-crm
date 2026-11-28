@@ -103,6 +103,7 @@ model Customer {
   invoices      Invoice[]
   activities    Activity[]
   appointments  Appointment[]
+  contracts     Contract[]
 
   @@index([displayName])
   @@index([email])
@@ -194,6 +195,7 @@ model Opportunity {
   activities   Activity[]
   appointments Appointment[]
   job          Job?
+  contracts    Contract[]
 
   @@index([stageId])
 }
@@ -287,8 +289,9 @@ model Quote {
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
 
-  options QuoteOption[]
-  jobs    Job[]
+  options  QuoteOption[]
+  jobs     Job[]
+  contract Contract?
 }
 
 /// A quote holds options (A, B, C) instead of separate "copy" quotes
@@ -404,6 +407,9 @@ model Invoice {
   customer   Customer  @relation(fields: [customerId], references: [id])
   jobId      String?
   job        Job?      @relation(fields: [jobId], references: [id])
+  /// Set on the deposit invoice recorded against a contract
+  contractId String?
+  contract   Contract? @relation(fields: [contractId], references: [id])
   total      Decimal   @default(0) @db.Decimal(12, 2)
   paid       Decimal   @default(0) @db.Decimal(12, 2)
   balance    Decimal   @default(0) @db.Decimal(12, 2)
@@ -461,4 +467,40 @@ model ImportChunk {
   createdAt DateTime @default(now())
 
   @@index([batchId, seq])
+}
+
+/// A contract made from an approved quote: the scope, price and terms are copied in when it is created,
+/// so later edits to the quote or the standard terms never change what the customer signed.
+model Contract {
+  id            String    @id @default(cuid())
+  number        Int       @unique
+  quoteId       String    @unique
+  quote         Quote     @relation(fields: [quoteId], references: [id])
+  opportunityId String?
+  opportunity   Opportunity? @relation(fields: [opportunityId], references: [id])
+  customerId    String
+  customer      Customer  @relation(fields: [customerId], references: [id])
+  status        String    @default("draft") // draft, sent, viewed, signed, void
+  title         String
+  /// { option, items: [{ name, description, quantity, unit, unitPrice, total }], subtotal, discount, total }
+  scope         Json
+  terms         String
+  total         Decimal   @db.Decimal(12, 2)
+  depositAmount Decimal   @default(0) @db.Decimal(12, 2)
+  paymentMethod String    @default("cash") // cash (card, check, ACH) or financing (GoodLeap)
+  /// Secret for the customer signing link (/c/<token>)
+  publicToken   String?   @unique
+  sentAt        DateTime?
+  viewedAt      DateTime?
+  signedAt      DateTime?
+  signerName    String?
+  signerIp      String?
+  signerAgent   String?
+  /// The drawn signature as a PNG data URL
+  signature     String?
+  financingApprovedAt DateTime?
+  createdById   String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  invoices      Invoice[]
 }

@@ -33,9 +33,19 @@ export async function createQuote(formData: FormData) {
     opportunities: { where: { stage: { isWon: false, isLost: false } }, orderBy: { updatedAt: "desc" }, take: 1 } } });
   const last = await db.quote.aggregate({ _max: { number: true } });
   const expiryDays = await getSetting("quotes.expiryDays");
+  const title = str(formData, "title") || `${customer.displayName} project`;
+  // Every quote belongs to a deal on the sales pipeline; a customer with no open deal gets one, at Appointment Ran.
+  let opportunityId = customer.opportunities[0]?.id;
+  if (!opportunityId) {
+    const stage = await db.pipelineStage.findUniqueOrThrow({ where: { pipeline_key: { pipeline: "SALES", key: "appt_ran" } } });
+    const opp = await db.opportunity.create({ data: { title, customerId, propertyId: customer.properties[0]?.id, stageId: stage.id,
+      ownerId: user.id, leadSourceId: customer.leadSourceId } });
+    await db.activity.create({ data: { type: "stage_change", body: `New deal at ${stage.name} (quote started)`, customerId, opportunityId: opp.id, userId: user.id } });
+    opportunityId = opp.id;
+  }
   const q = await db.quote.create({ data: {
-    number: (last._max.number ?? 0) + 1, title: str(formData, "title") || `${customer.displayName} project`, status: "draft",
-    customerId, propertyId: customer.properties[0]?.id, opportunityId: customer.opportunities[0]?.id, createdById: user.id,
+    number: (last._max.number ?? 0) + 1, title, status: "draft",
+    customerId, propertyId: customer.properties[0]?.id, opportunityId, createdById: user.id,
     expiresAt: new Date(Date.now() + expiryDays * 86_400_000), options: { create: { name: "Option A", order: 0 } } } });
   await audit(user.id, "quote", q.id, "create", { number: q.number });
   redirect(`/quotes/${q.id}`);

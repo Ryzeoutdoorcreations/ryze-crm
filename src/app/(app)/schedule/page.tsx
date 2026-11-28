@@ -6,6 +6,9 @@ import { regionOf } from "@/lib/geo";
 import { addDays, azMidnight, colorForRep, ymd } from "@/lib/day-map";
 import { appointmentScope } from "@/lib/scope";
 import { RepPicker } from "@/components/rep-picker";
+import { ParamSelect } from "@/components/param-select";
+import { AssignRep } from "@/components/assign-rep";
+import { can } from "@/lib/permissions";
 
 const TZ = "America/Phoenix";
 const START_HOUR = 7, END_HOUR = 21, HOUR_PX = 56;
@@ -18,9 +21,9 @@ const label = (day: string, o: Intl.DateTimeFormatOptions) => azMidnight(day).to
 
 type View = "day" | "week" | "month";
 
-export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ day?: string; view?: string; rep?: string; reps?: string }> }) {
+export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ day?: string; view?: string; rep?: string; reps?: string; show?: string }> }) {
   const session = await requireAccess("scheduling");
-  const { user } = session;
+  const { user, perms } = session;
   const sp = await searchParams;
   const today = ymd(new Date());
   const day = /^\d{4}-\d{2}-\d{2}$/.test(sp.day ?? "") ? sp.day! : today;
@@ -36,9 +39,16 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   // Selected reps (?reps=id,id,none); none selected = everyone. ?rep= still works for old links.
   const picked = (sp.reps ?? (sp.rep === "mine" ? user.id : sp.rep) ?? "").split(",").filter(Boolean);
   const pickedIds = picked.filter((x) => x !== "none");
+  const SHOW: Record<string, object> = {
+    assigned: { assignedToId: { not: null } },
+    unassigned: { assignedToId: null, status: { in: ["scheduled", "confirmed"] } },
+    upcoming: { status: { in: ["scheduled", "confirmed"] }, startAt: { gte: new Date() } },
+    completed: { status: "ran" },
+  };
+  const show = sp.show && SHOW[sp.show] ? sp.show : "";
   const repWhere = picked.length ? { OR: [...(pickedIds.length ? [{ assignedToId: { in: pickedIds } }] : []), ...(picked.includes("none") ? [{ assignedToId: null }] : [])] } : {};
   const [appts, reps] = await Promise.all([
-    db.appointment.findMany({ where: { ...appointmentScope(session), status: { not: "cancelled" }, startAt: { gte: azMidnight(from), lt: azMidnight(addDays(from, count)) }, ...repWhere },
+    db.appointment.findMany({ where: { ...appointmentScope(session), status: { not: "cancelled" }, startAt: { gte: azMidnight(from), lt: azMidnight(addDays(from, count)) }, AND: [repWhere, show ? SHOW[show] : {}] },
       orderBy: { startAt: "asc" }, take: 1500,
       include: { assignedTo: { select: { id: true, name: true } }, customer: { select: { id: true, displayName: true, billingCity: true } } } }),
     listReps(),
@@ -50,7 +60,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const step = view === "day" ? 1 : view === "week" ? 7 : 0;
   const prev = view === "month" ? `${addDays(`${day.slice(0, 7)}-01`, -1).slice(0, 7)}-01` : addDays(day, -step);
   const next = view === "month" ? `${addDays(`${day.slice(0, 7)}-01`, 32).slice(0, 7)}-01` : addDays(day, step);
-  const q = (o: Record<string, string | undefined>) => `/schedule?${new URLSearchParams(Object.entries({ day, view, reps: picked.join(",") || undefined, ...o }).filter(([, v]) => v) as [string, string][])}`;
+  const q = (o: Record<string, string | undefined>) => `/schedule?${new URLSearchParams(Object.entries({ day, view, reps: picked.join(",") || undefined, show: show || undefined, ...o }).filter(([, v]) => v) as [string, string][])}`;
   const chip = (on: boolean) => `rounded-full px-3 py-1 border text-sm ${on ? "bg-slate-900 text-white border-slate-900" : "border-slate-300 bg-white"}`;
   const title = view === "month" ? label(day, { month: "long", year: "numeric" })
     : view === "week" ? `${label(days[0], { month: "short", day: "numeric" })} – ${label(days[6], { month: "short", day: "numeric", year: "numeric" })}`
@@ -82,7 +92,8 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
       </div>
       <div className="flex flex-wrap gap-2 items-center">
         {!session.user.role.ownRecordsOnly && <RepPicker reps={reps.map((r) => ({ ...r, color: color(r.id) }))} selected={picked} />}
-        {unassigned > 0 && <span className="ml-auto text-sm text-amber-800">{unassigned} without a rep in this view</span>}
+        <ParamSelect name="show" label="Show" value={show} options={[["", "All appointments"], ["assigned", "Assigned"], ["unassigned", "Not assigned"], ["upcoming", "Upcoming"], ["completed", "Completed"]]} />
+        {unassigned > 0 && show !== "unassigned" && <Link href={q({ show: "unassigned" })} className="ml-auto text-sm text-amber-800 hover:underline">{unassigned} without a rep in this view: assign them →</Link>}
       </div>
 
       {view === "month" ? (
@@ -161,6 +172,22 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           </div>
         </div>
       )}
+      {show === "unassigned" && can(perms, "scheduling", "edit") && !session.user.role.ownRecordsOnly && appts.length > 0 && (
+        <div className="bg-white rounded-xl border border-amber-300 p-4 space-y-2">
+          <p className="font-semibold text-slate-900">Assign reps <span className="font-normal text-slate-500">· {appts.length} without a rep</span></p>
+          <ul className="divide-y divide-slate-100">
+            {appts.map((a) => (
+              <li key={a.id} className="py-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+                <span className="w-40 font-mono text-slate-700">{label(ymd(a.startAt), { weekday: "short", month: "numeric", day: "numeric" })} {time(a.startAt)}</span>
+                <Link href={`/customers/${a.customer.id}`} className="font-medium text-slate-900 hover:text-violet-700 min-w-40">{a.customer.displayName}</Link>
+                <span className="text-slate-500 min-w-40">{a.customer.billingCity ? `${a.customer.billingCity} · ${regionOf(a.customer.billingCity)}` : "No address"}</span>
+                <AssignRep key={`${a.id}-${a.assignedToId ?? ""}`} appointmentId={a.id} repId={a.assignedToId} reps={reps} />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {show && !appts.length && <p className="text-center text-slate-500 py-4">No {show === "unassigned" ? "appointments without a rep" : `${show} appointments`} in this view.</p>}
       <p className="text-xs text-slate-500">Colours are reps; an amber outline means no rep yet. ✓ = confirmed. Click an appointment to open the customer.</p>
     </div>
   );

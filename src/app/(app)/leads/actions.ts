@@ -7,7 +7,7 @@ import { ownAppointment, ownOpportunity } from "@/lib/scope";
 import { assignAppointmentRep, bookAppointment, createLead, logContact, markLeadLost, setAppointmentStatus, CONTACT_OUTCOMES, APPOINTMENT_STATUS, type ContactOutcome } from "@/lib/leads";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
-const refresh = () => { revalidatePath("/leads"); revalidatePath("/pipeline"); revalidatePath("/calendar"); };
+const refresh = () => { revalidatePath("/leads"); revalidatePath("/pipeline"); revalidatePath("/calendar"); revalidatePath("/schedule"); };
 
 function leadFrom(f: FormData) {
   return { firstName: str(f, "firstName"), lastName: str(f, "lastName"), phone: str(f, "phone"), email: str(f, "email"), street: str(f, "street"),

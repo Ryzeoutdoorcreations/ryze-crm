@@ -37,7 +37,10 @@ export default async function Dashboard() {
   const jobsIn = (from: string, to: string): Prisma.JobWhereInput => ({ ...real, stage: { isLost: false },
     OR: [{ startAt: { gte: azMidnight(from), lt: azMidnight(to) } }, { visits: { some: { startAt: { gte: azMidnight(from), lt: azMidnight(to) }, completedAt: null } } }] });
 
-  const [yearQuotes, monthSold, prevSold, leadsMonth, leadsPrev, closeYear, sold90, thisWeek, nextWeek] = await Promise.all([
+  const closing = (gte: Date, lt?: Date) => Promise.all([
+    db.quote.count({ where: { ...real, createdAt: { gte, ...(lt ? { lt } : {}) }, approvedAt: { not: null } } }),
+    db.quote.count({ where: { ...real, createdAt: { gte, ...(lt ? { lt } : {}) }, status: { not: "draft" } } })]);
+  const [yearQuotes, monthSold, prevSold, leadsMonth, leadsPrev, closeYear, sold90, thisWeek, nextWeek, closeMonth, closePrev] = await Promise.all([
     db.quote.findMany({ where: approvedIn(yearStart), select: { approvedAt: true, total: true } }),
     db.quote.aggregate({ where: approvedIn(monthStart), _sum: { total: true }, _count: true }),
     db.quote.aggregate({ where: approvedIn(prevMonth, prevSameDay), _sum: { total: true } }),
@@ -51,7 +54,11 @@ export default async function Dashboard() {
       db.quote.count({ where: { ...real, createdAt: { gte: ninetyAgo }, approvedAt: { not: null } } })]),
     db.job.aggregate({ where: jobsIn(weekStart, nextWeekStart), _count: true, _sum: { contractValue: true } }),
     db.job.aggregate({ where: jobsIn(nextWeekStart, weekAfter), _count: true, _sum: { contractValue: true } }),
+    closing(monthStart),
+    closing(prevMonth, prevSameDay),
   ]);
+  const monthPct = closeMonth[1] ? (closeMonth[0] / closeMonth[1]) * 100 : 0;
+  const prevPct = closePrev[1] ? (closePrev[0] / closePrev[1]) * 100 : null;
 
   // Revenue by month for this year.
   const byMonth = Array.from({ length: 12 }, () => 0);
@@ -88,13 +95,18 @@ export default async function Dashboard() {
   return (
     <div className="space-y-6">
       <h1 className="text-2xl font-bold text-slate-900">Dashboard</h1>
-      <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 xl:grid-cols-5">
         <Tile label={`Revenue, ${monthName}`} value={usd(soldMtd)} sub={`${monthSold._count} quotes approved`} href="/quotes?status=approved_month" tone="text-green-700">
           <Trend d={pct(soldMtd, Number(prevSold._sum.total ?? 0))} /></Tile>
         <Tile label={`Projected ${monthName} revenue`} value={usd(projected)}
           sub={`${usd(soldMtd)} sold + about ${Math.round(leadsLeft)} more lead${Math.round(leadsLeft) === 1 ? "" : "s"} × ${usd(revenuePerLead)} each`} />
         <Tile label={`Leads, ${monthName}`} value={leadsMonth.toLocaleString()} sub={`${leadsPerDay.toFixed(1)} a day`} href="/pipeline">
           <Trend d={pct(leadsMonth, leadsPrev)} /></Tile>
+        <Tile label={`Closing %, ${monthName}`} value={`${monthPct.toFixed(0)}%`} sub={`${closeMonth[0]} approved of ${closeMonth[1]} quotes sent`}>
+          {prevPct !== null && closeMonth[1] > 0 && (() => { const d = Math.round(monthPct - prevPct); return (
+            <p className={`mt-1 text-xs font-medium ${d > 0 ? "text-green-700" : d < 0 ? "text-red-700" : "text-slate-500"}`}>
+              {d > 0 ? "▲" : d < 0 ? "▼" : "■"} {Math.abs(d)} pts vs {prevName} 1–{prevSameDay.toLocaleDateString("en-US", { timeZone: AZ, day: "numeric" })}</p>); })()}
+        </Tile>
         <Tile label={`Closing %, ${yy}`} value={`${closePct.toFixed(0)}%`} sub={`${won} approved of ${decided} quotes sent`} />
       </div>
 

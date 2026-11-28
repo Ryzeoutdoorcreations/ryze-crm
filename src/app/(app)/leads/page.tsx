@@ -99,7 +99,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
                   </details>
                 </div>
               )}
-              {book && reps.length > 0 && (
+              {book && (
                 <details><summary className="cursor-pointer text-sm font-medium text-teal-800">Book appointment</summary>
                   <div className="mt-2"><BookForm opportunityId={o.id} reps={reps} defaultRepId={o.ownerId} back="/leads" /></div></details>
               )}

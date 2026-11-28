@@ -3,7 +3,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
 import { can } from "@/lib/permissions";
-import { bookAppointment, createLead, logContact, markLeadLost, setAppointmentStatus, CONTACT_OUTCOMES, APPOINTMENT_STATUS, type ContactOutcome } from "@/lib/leads";
+import { assignAppointmentRep, bookAppointment, createLead, logContact, markLeadLost, setAppointmentStatus, CONTACT_OUTCOMES, APPOINTMENT_STATUS, type ContactOutcome } from "@/lib/leads";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const refresh = () => { revalidatePath("/leads"); revalidatePath("/pipeline"); revalidatePath("/calendar"); };
@@ -97,4 +97,12 @@ export async function appointmentStatusAction(formData: FormData) {
   if (!(status in APPOINTMENT_STATUS)) throw new Error("Unknown status");
   await setAppointmentStatus(str(formData, "appointmentId"), status, user.id);
   refresh();
+}
+
+export async function assignRepAction(_prev: { error?: string; ok?: boolean } | null, formData: FormData) {
+  const { user } = await requireAccess("scheduling", "edit");
+  try { await assignAppointmentRep(str(formData, "appointmentId"), str(formData, "repId") || null, user.id); }
+  catch (e) { return { error: (e as Error).message }; }
+  refresh();
+  return { ok: true };
 }

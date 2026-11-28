@@ -93,22 +93,47 @@ export async function markLeadLost(opportunityId: string, reason: string, userId
   await moveDeal(opportunityId, stage.id, { userId, reason: reason || "Not interested" });
 }
 
-/** Books a sales appointment with a rep and moves the deal to Appointment Scheduled. */
-export async function bookAppointment(p: { opportunityId: string; repId: string; startAt: Date; minutes: number; notes?: string | null }, userId: string) {
+/** Throws if the rep already has an open appointment overlapping this time. */
+async function checkClash(repId: string, startAt: Date, endAt: Date, exceptId?: string) {
+  const clash = await db.appointment.findFirst({ where: { assignedToId: repId, status: { in: ["scheduled", "confirmed"] }, startAt: { lt: endAt }, endAt: { gt: startAt },
+    ...(exceptId ? { NOT: { id: exceptId } } : {}) }, include: { customer: { select: { displayName: true } } } });
+  if (clash) throw new Error(`That rep already has ${clash.customer.displayName} at that time.`);
+}
+
+const azTime = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoenix", dateStyle: "medium", timeStyle: "short" });
+
+/**
+ * Books a sales appointment and moves the deal to Appointment Scheduled. The rep can be left empty and
+ * assigned later (Ryze assigns reps the night before).
+ */
+export async function bookAppointment(p: { opportunityId: string; repId?: string | null; startAt: Date; minutes: number; notes?: string | null }, userId: string) {
   const opp = await db.opportunity.findUniqueOrThrow({ where: { id: p.opportunityId } });
   const endAt = new Date(p.startAt.getTime() + p.minutes * 60_000);
-  const clash = await db.appointment.findFirst({ where: { assignedToId: p.repId, status: { in: ["scheduled", "confirmed"] }, startAt: { lt: endAt }, endAt: { gt: p.startAt } },
-    include: { customer: { select: { displayName: true } } } });
-  if (clash) throw new Error(`That rep already has ${clash.customer.displayName} at that time.`);
+  const repId = p.repId || null;
+  if (repId) await checkClash(repId, p.startAt, endAt);
   const appt = await db.appointment.create({ data: { type: "sales", startAt: p.startAt, endAt, customerId: opp.customerId, opportunityId: opp.id,
-    assignedToId: p.repId, notes: p.notes || null } });
-  await db.opportunity.update({ where: { id: opp.id }, data: { ownerId: opp.ownerId ?? p.repId, setterId: opp.setterId ?? userId, firstContactAt: opp.firstContactAt ?? new Date() } });
-  const rep = await db.user.findUnique({ where: { id: p.repId }, select: { name: true } });
-  await db.activity.create({ data: { type: "appointment", body: `Appointment booked with ${rep?.name ?? "rep"} for ${p.startAt.toLocaleString("en-US", { timeZone: "America/Phoenix", dateStyle: "medium", timeStyle: "short" })}`,
+    assignedToId: repId, notes: p.notes || null } });
+  await db.opportunity.update({ where: { id: opp.id }, data: { ownerId: opp.ownerId ?? repId, setterId: opp.setterId ?? userId, firstContactAt: opp.firstContactAt ?? new Date() } });
+  const rep = repId ? await db.user.findUnique({ where: { id: repId }, select: { name: true } }) : null;
+  await db.activity.create({ data: { type: "appointment", body: `Appointment booked for ${azTime(p.startAt)}${rep ? ` with ${rep.name}` : ", rep to be assigned"}`,
     customerId: opp.customerId, opportunityId: opp.id, userId } });
-  await audit(userId, "appointment", appt.id, "book", { repId: p.repId, startAt: p.startAt.toISOString() });
+  await audit(userId, "appointment", appt.id, "book", { repId, startAt: p.startAt.toISOString() });
   await advanceDeal(opp.id, "appt_scheduled", "appointment booked", userId);
   return appt;
+}
+
+/** Assigns (or changes, or clears) the rep on an appointment. The deal's owner follows the rep. */
+export async function assignAppointmentRep(appointmentId: string, repId: string | null, userId: string) {
+  const a = await db.appointment.findUniqueOrThrow({ where: { id: appointmentId } });
+  if ((a.assignedToId ?? null) === repId) return a;
+  if (repId) await checkClash(repId, a.startAt, a.endAt, a.id);
+  const updated = await db.appointment.update({ where: { id: a.id }, data: { assignedToId: repId } });
+  if (a.opportunityId && repId) await db.opportunity.update({ where: { id: a.opportunityId }, data: { ownerId: repId } });
+  const rep = repId ? await db.user.findUnique({ where: { id: repId }, select: { name: true } }) : null;
+  await db.activity.create({ data: { type: "appointment", body: rep ? `${rep.name} assigned to the ${azTime(a.startAt)} appointment` : `Rep removed from the ${azTime(a.startAt)} appointment`,
+    customerId: a.customerId, opportunityId: a.opportunityId, userId } });
+  await audit(userId, "appointment", a.id, "assign", { from: a.assignedToId, to: repId });
+  return updated;
 }
 
 export const APPOINTMENT_STATUS = { scheduled: "Scheduled", confirmed: "Confirmed", ran: "Ran", no_show: "No-show", cancelled: "Cancelled" } as const;

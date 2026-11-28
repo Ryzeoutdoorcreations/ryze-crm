@@ -6,6 +6,7 @@ import { phone } from "@/lib/format";
 import { listReps } from "@/lib/reps";
 import { APPOINTMENT_STATUS } from "@/lib/leads";
 import { appointmentStatusAction } from "@/app/(app)/leads/actions";
+import { AssignRep } from "@/components/assign-rep";
 
 const TZ = "America/Phoenix";
 const ymd = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: TZ });
@@ -29,13 +30,15 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const today = ymd(new Date());
   const day = /^\d{4}-\d{2}-\d{2}$/.test(sp.day ?? "") ? sp.day! : today;
   const span = sp.days === "1" ? 1 : 7;
-  const rep = sp.rep === "mine" ? user.id : sp.rep || undefined;
+  const rep = sp.rep === "mine" ? user.id : sp.rep === "none" ? null : sp.rep || undefined;
   const from = azMidnight(day), to = azMidnight(addDays(day, span));
-  const [appts, reps] = await Promise.all([
-    db.appointment.findMany({ where: { startAt: { gte: from, lt: to }, ...(rep ? { assignedToId: rep } : {}) }, orderBy: { startAt: "asc" },
+  const tomorrow = addDays(today, 1);
+  const [appts, reps, tomorrowOpen] = await Promise.all([
+    db.appointment.findMany({ where: { startAt: { gte: from, lt: to }, ...(rep !== undefined ? { assignedToId: rep } : {}) }, orderBy: { startAt: "asc" },
       include: { assignedTo: { select: { name: true } }, opportunity: { select: { id: true, stage: { select: { name: true } } } },
         customer: { select: { id: true, displayName: true, phone: true, billingStreet1: true, billingCity: true } } } }),
     listReps(),
+    db.appointment.count({ where: { assignedToId: null, status: { in: ["scheduled", "confirmed"] }, startAt: { gte: azMidnight(tomorrow), lt: azMidnight(addDays(tomorrow, 1)) } } }),
   ]);
   const edit = can(perms, "scheduling", "edit");
   const days = Array.from({ length: span }, (_, i) => addDays(day, i));
@@ -60,11 +63,16 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           </form>
         </div>
       </div>
+      {tomorrowOpen > 0 && (
+        <Link href={`/calendar?day=${tomorrow}&days=1&rep=none`} className="block rounded-md bg-amber-50 border border-amber-300 px-4 py-2 text-sm text-amber-900">
+          {tomorrowOpen} appointment{tomorrowOpen === 1 ? "" : "s"} tomorrow still need{tomorrowOpen === 1 ? "s" : ""} a rep. Assign them →</Link>
+      )}
       <div className="flex flex-wrap gap-2">
         <Link href={q({ days: "1" })} className={chip(span === 1)}>Day</Link>
         <Link href={q({ days: undefined })} className={chip(span === 7)}>Week</Link>
         <span className="w-4" />
         <Link href={q({ rep: undefined })} className={chip(!sp.rep)}>Everyone</Link>
+        <Link href={q({ rep: "none" })} className={chip(sp.rep === "none")}>No rep yet</Link>
         <Link href={q({ rep: "mine" })} className={chip(sp.rep === "mine")}>Mine</Link>
         {reps.map((r) => <Link key={r.id} href={q({ rep: r.id })} className={chip(sp.rep === r.id)}>{r.name}</Link>)}
       </div>
@@ -84,7 +92,9 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                   <Link href={`/customers/${a.customer.id}`} className="font-semibold text-slate-900 hover:text-violet-700">{a.customer.displayName}</Link>
                   {a.customer.phone && <a href={`tel:${a.customer.phone}`} className="text-violet-700 text-sm">{phone(a.customer.phone)}</a>}
                   <span className="text-sm text-slate-500">{[a.customer.billingStreet1, a.customer.billingCity].filter(Boolean).join(", ")}</span>
-                  <span className="text-sm text-slate-600">{a.assignedTo?.name ?? "Unassigned"}</span>
+                  {edit && (a.status === "scheduled" || a.status === "confirmed")
+                    ? <AssignRep key={`${a.id}-${a.assignedToId ?? ""}`} appointmentId={a.id} repId={a.assignedToId} reps={reps} />
+                    : <span className={`text-sm ${a.assignedTo ? "text-slate-600" : "text-amber-700"}`}>{a.assignedTo?.name ?? "No rep yet"}</span>}
                   <span className={`ml-auto text-xs rounded px-2 py-0.5 ${STATUS_STYLE[a.status] ?? ""}`}>{APPOINTMENT_STATUS[a.status as keyof typeof APPOINTMENT_STATUS] ?? a.status}</span>
                   {a.notes && <p className="basis-full text-sm text-slate-600">{a.notes}</p>}
                   <div className="basis-full flex flex-wrap gap-2 items-center">

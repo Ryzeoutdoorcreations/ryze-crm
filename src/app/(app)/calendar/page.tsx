@@ -7,6 +7,7 @@ import { listReps } from "@/lib/reps";
 import { APPOINTMENT_STATUS } from "@/lib/leads";
 import { appointmentStatusAction } from "@/app/(app)/leads/actions";
 import { AssignRep } from "@/components/assign-rep";
+import { regionOf } from "@/lib/geo";
 
 const TZ = "America/Phoenix";
 const ymd = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: TZ });
@@ -56,6 +57,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           <Link href={q({ day: addDays(day, -span) })} className="rounded-md border border-slate-300 bg-white px-3 py-1">← Back</Link>
           <Link href={q({ day: today })} className="rounded-md border border-slate-300 bg-white px-3 py-1">Today</Link>
           <Link href={q({ day: addDays(day, span) })} className="rounded-md border border-slate-300 bg-white px-3 py-1">Next →</Link>
+          <Link href={`/calendar/map?day=${day}`} className="rounded-md border border-violet-300 bg-violet-50 px-3 py-1 text-violet-800">Map</Link>
           <form action="/calendar" className="flex gap-1">
             {sp.rep && <input type="hidden" name="rep" value={sp.rep} />}{sp.days && <input type="hidden" name="days" value={sp.days} />}
             <input type="date" name="day" defaultValue={day} className="rounded-md border border-slate-300 px-2 py-1" />
@@ -83,7 +85,8 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         return (
           <section key={d} className="space-y-2">
             <h2 className={`font-semibold ${d === today ? "text-violet-700" : "text-slate-700"}`}>
-              {azMidnight(d).toLocaleDateString("en-US", { timeZone: TZ, weekday: "long", month: "short", day: "numeric" })}{d === today ? " · Today" : ""}</h2>
+              {azMidnight(d).toLocaleDateString("en-US", { timeZone: TZ, weekday: "long", month: "short", day: "numeric" })}{d === today ? " · Today" : ""}
+              {list.length > 0 && <Link href={`/calendar/map?day=${d}`} className="ml-3 text-sm font-normal text-violet-700 hover:underline">map</Link>}</h2>
             <ul className="space-y-2">
               {list.map((a) => (
                 <li key={a.id} className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap gap-x-4 gap-y-2 items-baseline">
@@ -91,7 +94,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                     {a.startAt.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" })}–{a.endAt.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" })}</span>
                   <Link href={`/customers/${a.customer.id}`} className="font-semibold text-slate-900 hover:text-violet-700">{a.customer.displayName}</Link>
                   {a.customer.phone && <a href={`tel:${a.customer.phone}`} className="text-violet-700 text-sm">{phone(a.customer.phone)}</a>}
-                  <span className="text-sm text-slate-500">{[a.customer.billingStreet1, a.customer.billingCity].filter(Boolean).join(", ")}</span>
+                  <span className="text-sm text-slate-500">{[a.customer.billingStreet1, a.customer.billingCity].filter(Boolean).join(", ")}{a.customer.billingCity ? ` · ${regionOf(a.customer.billingCity)}` : ""}</span>
                   {edit && (a.status === "scheduled" || a.status === "confirmed")
                     ? <AssignRep key={`${a.id}-${a.assignedToId ?? ""}`} appointmentId={a.id} repId={a.assignedToId} reps={reps} />
                     : <span className={`text-sm ${a.assignedTo ? "text-slate-600" : "text-amber-700"}`}>{a.assignedTo?.name ?? "No rep yet"}</span>}

@@ -525,3 +525,13 @@ model AutomationRule {
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 }
+
+/// Address → map location, so each address is looked up once.
+model GeoCache {
+  address   String   @id
+  latitude  Float
+  longitude Float
+  /// census = exact street match, city = approximate (city centre)
+  source    String
+  createdAt DateTime @default(now())
+}

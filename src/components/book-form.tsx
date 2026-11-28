@@ -3,8 +3,8 @@ import { bookAction } from "@/app/(app)/leads/actions";
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
 
 /** Book a sales appointment for a deal. `reps` are the people who run appointments. */
-export function BookForm({ opportunityId, reps, defaultRepId, back }: { opportunityId: string; reps: { id: string; name: string }[]; defaultRepId?: string | null; back: string }) {
-  const tomorrow = new Date(Date.now() + 86_400_000).toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
+export function BookForm({ opportunityId, reps, defaultRepId, back, defaultDate }: { opportunityId: string; reps: { id: string; name: string }[]; defaultRepId?: string | null; back: string; defaultDate?: string }) {
+  const tomorrow = defaultDate ?? new Date(Date.now() + 86_400_000).toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
   return (
     <form action={bookAction} className="flex flex-wrap gap-2 items-end">
       <input type="hidden" name="opportunityId" value={opportunityId} />

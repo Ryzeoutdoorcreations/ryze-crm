@@ -18,7 +18,8 @@ export function BookNowFields({ reps, large = false, open = false }: { reps: { i
           <option value="">No rep yet (assign later)</option>{reps.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
         <label className={`${label} ${large ? "col-span-2" : "grow"}`}>Appointment notes<input name="apptNotes" placeholder="Gate code, best way in…" className={`${field} w-full`} /></label>
       </div>
-      <p className="mt-2 text-xs text-slate-500">Pick a time to book it. Leave the time empty to just save the lead.</p>
+      <p className="mt-2 text-xs text-slate-500">Pick a time to book it. Leave the time empty to just save the lead.{" "}
+        <a href="/calendar/map" target="_blank" className="text-violet-700 underline">Open the appointment map</a> in a new tab to see where reps already are that day.</p>
     </details>
   );
 }

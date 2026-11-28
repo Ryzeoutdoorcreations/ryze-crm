@@ -7,6 +7,7 @@ import { can } from "@/lib/permissions";
 import { phone } from "@/lib/format";
 import { listReps } from "@/lib/reps";
 import { CONTACT_OUTCOMES } from "@/lib/leads";
+import { regionOf } from "@/lib/geo";
 import { BookForm } from "@/components/book-form";
 import { BookNowFields } from "@/components/book-now-fields";
 import { addLead, logContactAction, lostAction } from "./actions";
@@ -82,7 +83,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
                 <Link href={`/customers/${o.customerId}`} className="font-semibold text-slate-900 hover:text-violet-700">{o.customer.displayName}</Link>
                 {o.customer.phone && <a href={`tel:${o.customer.phone}`} className="text-violet-700">{phone(o.customer.phone)}</a>}
                 {o.customer.email && <a href={`mailto:${o.customer.email}`} className="text-slate-600 text-sm">{o.customer.email}</a>}
-                <span className="text-sm text-slate-500">{[o.customer.billingCity, o.leadSource?.name, o.campaign].filter(Boolean).join(" · ")}</span>
+                <span className="text-sm text-slate-500">{[o.customer.billingCity && `${o.customer.billingCity} (${regionOf(o.customer.billingCity)})`, o.leadSource?.name, o.campaign].filter(Boolean).join(" · ")}</span>
                 <span className={`ml-auto text-xs rounded px-2 py-0.5 ${fresh ? (late ? "bg-red-100 text-red-800" : "bg-sky-100 text-sky-800") : "bg-slate-100 text-slate-700"}`}>
                   {fresh ? `New · ${age(o.createdAt)} old${late ? ", not contacted yet" : ""}` : `${o.activities.length} attempt${o.activities.length === 1 ? "" : "s"} · last ${age(o.activities[0]?.occurredAt ?? o.stageEnteredAt)} ago`}</span>
               </div>
@@ -101,7 +102,8 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
               )}
               {book && (
                 <details><summary className="cursor-pointer text-sm font-medium text-teal-800">Book appointment</summary>
-                  <div className="mt-2"><BookForm opportunityId={o.id} reps={reps} defaultRepId={o.ownerId} back="/leads" /></div></details>
+                  <div className="mt-2 space-y-2">
+                    <Link href={`/calendar/map?lead=${o.id}`} className="inline-block text-sm text-violet-700 hover:underline">See nearby appointments on the map and book there →</Link><BookForm opportunityId={o.id} reps={reps} defaultRepId={o.ownerId} back="/leads" /></div></details>
               )}
             </li>
           );

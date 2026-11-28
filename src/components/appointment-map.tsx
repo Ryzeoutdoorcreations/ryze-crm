@@ -2,7 +2,8 @@
 import { useEffect, useRef } from "react";
 import "leaflet/dist/leaflet.css";
 
-export type MapPoint = { id: string; lat: number; lng: number; color: string; label: string; title: string; approx?: boolean; focus?: boolean };
+export type { MapPoint } from "@/lib/day-map";
+import type { MapPoint } from "@/lib/day-map";
 
 /** Map of a day's appointments: numbered pins in each rep's colour, and the lead being booked as a large pin. */
 export function AppointmentMap({ points, height = 460 }: { points: MapPoint[]; height?: number }) {

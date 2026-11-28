@@ -103,7 +103,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
               {book && (
                 <details><summary className="cursor-pointer text-sm font-medium text-teal-800">Book appointment</summary>
                   <div className="mt-2 space-y-2">
-                    <Link href={`/calendar/map?lead=${o.id}`} className="inline-block text-sm text-violet-700 hover:underline">See nearby appointments on the map and book there →</Link><BookForm opportunityId={o.id} reps={reps} defaultRepId={o.ownerId} back="/leads" /></div></details>
+                    <BookForm opportunityId={o.id} reps={reps} defaultRepId={o.ownerId} back="/leads" showMap /></div></details>
               )}
             </li>
           );

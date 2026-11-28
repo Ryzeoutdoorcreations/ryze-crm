@@ -8,6 +8,8 @@ import { APPOINTMENT_STATUS } from "@/lib/leads";
 import { appointmentStatusAction } from "@/app/(app)/leads/actions";
 import { AssignRep } from "@/components/assign-rep";
 import { regionOf } from "@/lib/geo";
+import { dayMap } from "@/lib/day-map";
+import { DayMapPanel } from "@/components/day-map-panel";
 
 const TZ = "America/Phoenix";
 const ymd = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: TZ });
@@ -34,12 +36,13 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const rep = sp.rep === "mine" ? user.id : sp.rep === "none" ? null : sp.rep || undefined;
   const from = azMidnight(day), to = azMidnight(addDays(day, span));
   const tomorrow = addDays(today, 1);
-  const [appts, reps, tomorrowOpen] = await Promise.all([
+  const [appts, reps, tomorrowOpen, map] = await Promise.all([
     db.appointment.findMany({ where: { startAt: { gte: from, lt: to }, ...(rep !== undefined ? { assignedToId: rep } : {}) }, orderBy: { startAt: "asc" },
       include: { assignedTo: { select: { name: true } }, opportunity: { select: { id: true, stage: { select: { name: true } } } },
         customer: { select: { id: true, displayName: true, phone: true, billingStreet1: true, billingCity: true } } } }),
     listReps(),
     db.appointment.count({ where: { assignedToId: null, status: { in: ["scheduled", "confirmed"] }, startAt: { gte: azMidnight(tomorrow), lt: azMidnight(addDays(tomorrow, 1)) } } }),
+    dayMap({ day, rep: sp.rep === "mine" ? user.id : sp.rep }),
   ]);
   const edit = can(perms, "scheduling", "edit");
   const days = Array.from({ length: span }, (_, i) => addDays(day, i));
@@ -78,6 +81,11 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         <Link href={q({ rep: "mine" })} className={chip(sp.rep === "mine")}>Mine</Link>
         {reps.map((r) => <Link key={r.id} href={q({ rep: r.id })} className={chip(sp.rep === r.id)}>{r.name}</Link>)}
       </div>
+
+      <details open className="bg-white rounded-xl border border-slate-200 p-3">
+        <summary className="cursor-pointer text-sm font-medium text-slate-700">Map for {map.dayLabel}</summary>
+        <div className="mt-3"><DayMapPanel data={map} compact mapHeight={340} /></div>
+      </details>
 
       {days.map((d) => {
         const list = appts.filter((a) => ymd(a.startAt) === d);

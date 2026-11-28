@@ -24,7 +24,7 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
   if (!c) notFound();
   await assertCustomer(session, c.customerId);
   const edit = can(perms, "contracts", "edit");
-  const paid = c.invoices.filter((i) => i.kind === "deposit").reduce((s, i) => s + Number(i.paid), 0);
+  const paid = c.invoices.filter((i) => i.status !== "void").reduce((s, i) => s + Number(i.paid), 0);
   const link = c.publicToken ? `/c/${c.publicToken}` : null;
   const host = (await headers()).get("host") ?? "ryzecrm.netlify.app";
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
@@ -64,7 +64,7 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
               {edit && <form action={financingApprovedAction}><input type="hidden" name="contractId" value={c.id} />
                 <button className={`${btn} bg-green-700 text-white`}>Mark financing approved</button></form>}
             </div>)}
-          <p className="text-sm">Deposit due: <b>{usd(c.depositAmount, 2)}</b> · Received: <b>{usd(paid, 2)}</b></p>
+          <p className="text-sm">Deposit due: <b>{usd(c.depositAmount, 2)}</b> · Paid so far: <b>{usd(paid, 2)}</b></p>
           {ready && (
             <ol className="grid gap-2 text-sm sm:grid-cols-4">
               {([["Signed", true], ["Deposit in", ready.depositOk], ["Financing approved", ready.financingOk || c.paymentMethod !== "financing"], ["Install date picked", ready.scheduled]] as const)
@@ -85,7 +85,7 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
             <form action={recordDepositAction} className="flex flex-wrap gap-2 items-end">
               <input type="hidden" name="contractId" value={c.id} />
               <label className="text-xs text-slate-600">Amount<input name="amount" defaultValue={Math.max(Number(c.depositAmount) - paid, 0).toFixed(2)} className={`${input} block w-28`} /></label>
-              <label className="text-xs text-slate-600">Method<select name="method" className={`${input} block`} defaultValue={c.paymentMethod === "financing" ? "goodleap" : "card"}>
+              <label className="text-xs text-slate-600">Method<select name="method" className={`${input} block`} defaultValue="card">
                 <option value="goodleap">GoodLeap</option><option value="card">Card</option><option value="ach">Bank transfer</option><option value="check">Check</option><option value="cash">Cash</option></select></label>
               <label className="text-xs text-slate-600">Date<input type="date" name="receivedAt" defaultValue={today} className={`${input} block`} /></label>
               <label className="text-xs text-slate-600">Reference<input name="reference" placeholder="Check #, transaction ID" className={`${input} block w-44`} /></label>

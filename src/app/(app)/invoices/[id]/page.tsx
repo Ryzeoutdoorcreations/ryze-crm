@@ -17,12 +17,22 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const sp = await searchParams;
   const inv = await db.invoice.findUnique({ where: { id }, include: {
     customer: { select: { id: true, displayName: true, phone: true, email: true, billingStreet1: true, billingCity: true } },
-    job: { select: { id: true, number: true, title: true } }, contract: { select: { id: true, number: true } },
+    job: { select: { id: true, number: true, title: true } }, contract: { select: { id: true, number: true, quoteId: true, paymentMethod: true, depositAmount: true, depositWaiver: true } },
     payments: { orderBy: { receivedAt: "asc" } } } });
   if (!inv) notFound();
   await assertCustomer(session, inv.customerId);
   const open = inv.status !== "void" && Number(inv.balance) > 0;
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
+  // A job invoice from a contract: what's due when. GoodLeap only pays after the job is complete and submitted for funding,
+  // so its share is never counted as paid until the office records GoodLeap's payment.
+  const ct = inv.contract;
+  const financed = ct?.paymentMethod === "financing";
+  const depositDue = ct && ct.depositWaiver !== "approved" ? Number(ct.depositAmount) : 0;
+  const loan = financed ? await db.financingLoan.findFirst({ where: { quoteId: ct!.quoteId }, orderBy: { createdAt: "desc" }, select: { status: true, installCompleteAt: true } }) : null;
+  const glPaid = inv.payments.filter((p) => p.method === "goodleap" || p.method === "financing").reduce((s, p) => s + Number(p.amount), 0);
+  const custPaid = Number(inv.paid) - glPaid;
+  const glShare = Math.max(Number(inv.total) - depositDue, 0);
+  const glState = glPaid >= glShare - 0.005 && glShare > 0 ? "Funded ✓" : loan?.installCompleteAt ? `Submitted for funding ${date(loan.installCompleteAt)}` : "Paid by GoodLeap after the job is complete and submitted for funding";
   return (
     <div className="space-y-4 max-w-3xl">
       <div className="flex flex-wrap items-baseline gap-3">
@@ -53,6 +63,25 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
           <div><p className="text-xs text-slate-500">Balance</p><p className={`text-lg font-semibold tabular-nums ${open ? "text-slate-900" : "text-slate-400"}`}>{usd(inv.balance, 2)}</p></div>
         </div>
       </div>
+
+      {ct && (
+        <section className="bg-white rounded-xl border border-slate-200 p-5 text-sm">
+          <h2 className="mb-2 font-semibold text-slate-900">What&apos;s due when</h2>
+          <table className="w-full"><tbody>
+            <tr className="border-t border-slate-100 first:border-0"><td className="py-1.5">Deposit, due at signing</td>
+              <td className="py-1.5 text-slate-500">{depositDue <= 0 ? "Waived by a manager" : custPaid >= depositDue - 0.005 ? "Paid ✓" : `${usd(Math.max(depositDue - custPaid, 0), 2)} still due`}</td>
+              <td className="py-1.5 text-right tabular-nums">{usd(depositDue, 2)}</td></tr>
+            {financed ? (
+              <tr className="border-t border-slate-100"><td className="py-1.5">GoodLeap financing</td><td className="py-1.5 text-slate-500">{glState}</td>
+                <td className="py-1.5 text-right tabular-nums">{usd(glShare, 2)}</td></tr>
+            ) : (
+              <tr className="border-t border-slate-100"><td className="py-1.5">Balance, due as set out in the contract</td><td className="py-1.5 text-slate-500">{custPaid - depositDue >= glShare - 0.005 ? "Paid ✓" : ""}</td>
+                <td className="py-1.5 text-right tabular-nums">{usd(glShare, 2)}</td></tr>
+            )}
+          </tbody></table>
+          {financed && <p className="mt-2 text-xs text-slate-500">When GoodLeap pays, record it below with the method GoodLeap. It isn&apos;t counted as paid before then.</p>}
+        </section>
+      )}
 
       {inv.status === "draft" && can(perms, "financials", "edit") && (
         <form action={sendInvoiceAction} className="flex items-center gap-3 text-sm">

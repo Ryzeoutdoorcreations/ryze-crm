@@ -2,7 +2,7 @@
  * Contracts: made from an approved quote, signed by the customer (on the rep's iPad or their own device), then
  * paid. Each step moves the sales deal on its own:
  *   contract sent → Contract Pending
- *   signed → the deposit invoice (and, when financed, the GoodLeap financing invoice) is created;
+ *   signed → one invoice for the whole job is created (deposit due now; the deposit and GoodLeap's funding are payments on it);
  *            paying cash → Deposit Pending      GoodLeap financing → Financing Pending
  *   deposit in (or waived by a manager) AND financing approved (cash deals need none) → Schedule Install
  *   rep picks the install date → Closed Won: the project is created in production (Scheduled By Rep) with
@@ -77,7 +77,7 @@ export async function signContract(token: string, sig: { name: string; signature
   await db.contract.update({ where: { id: c.id }, data: { status: "signed", signedAt: new Date(), signerName: sig.name.trim().slice(0, 120), signature: sig.signature, signerIp: sig.ip, signerAgent: sig.agent?.slice(0, 300) ?? null } });
   await db.activity.create({ data: { type: "contract_signed", body: `${sig.name.trim()} signed contract #${c.number}`, customerId: c.customerId, opportunityId: c.opportunityId } });
   await audit(null, "contract", c.id, "customer_signed", { name: sig.name.trim(), ip: sig.ip });
-  await ensureContractInvoices(c.id);
+  await ensureContractInvoice(c.id);
   await advanceDeal(c.opportunityId, c.paymentMethod === "financing" ? "financing_pending" : "deposit_pending", `contract #${c.number} signed`);
   await advanceIfReady(c.id, null);
   return c;
@@ -96,55 +96,46 @@ export async function markFinancingApproved(contractId: string, userId: string |
 }
 
 /**
- * Records the deposit as a payment on the contract's deposit invoice (made at signing). The deal moves to
- * Schedule Install once financing is also approved; picking the install date is what starts the project.
+ * Records the deposit as a payment on the job's invoice (made at signing). The deal moves to Schedule Install
+ * once financing is also approved; picking the install date is what starts the project.
  */
 export async function recordDeposit(contractId: string, p: { amount: number; method: string; reference?: string | null; receivedAt: Date }, userId: string) {
   const c = await db.contract.findUniqueOrThrow({ where: { id: contractId } });
   if (c.status !== "signed") throw new Error("The contract has to be signed before recording the deposit.");
   if (!(p.amount > 0)) throw new Error("Enter the deposit amount.");
-  await ensureContractInvoices(contractId);
-  const inv = await db.invoice.findFirst({ where: { contractId, kind: "deposit", status: { not: "void" } }, orderBy: { createdAt: "asc" } });
-  const job = c.opportunityId ? await db.job.findUnique({ where: { opportunityId: c.opportunityId }, select: { id: true } }) : null;
-  const payment = { amount: p.amount, method: p.method, reference: p.reference || null, receivedAt: p.receivedAt };
-  let invoice;
-  if (inv) {
-    const paid = r2(Number(inv.paid) + p.amount), total = Math.max(Number(inv.total), paid);
-    invoice = await db.invoice.update({ where: { id: inv.id }, data: { total, paid, balance: r2(total - paid), status: paid >= total ? "paid" : "partial",
-      payments: { create: payment } } });
-  } else {
-    invoice = await withNumber("invoice", (number) => db.invoice.create({ data: {
-      number, subject: `Deposit for contract #${c.number}`, status: "paid", kind: "deposit", customerId: c.customerId, contractId: c.id, jobId: job?.id ?? null,
-      total: p.amount, paid: p.amount, balance: 0, issuedAt: p.receivedAt, payments: { create: payment } } }));
-  }
-  await db.activity.create({ data: { type: "payment", body: `Deposit of $${p.amount.toFixed(2)} received (${p.method}) for contract #${c.number}`, customerId: c.customerId, opportunityId: c.opportunityId, userId } });
+  const inv = await ensureContractInvoice(contractId);
+  if (!inv) throw new Error("This contract has no invoice.");
+  const paid = r2(Number(inv.paid) + p.amount), total = Math.max(Number(inv.total), paid);
+  const invoice = await db.invoice.update({ where: { id: inv.id }, data: { total, paid, balance: r2(total - paid), status: paid >= total ? "paid" : "partial",
+    payments: { create: { amount: p.amount, method: p.method, reference: p.reference || null, receivedAt: p.receivedAt } } } });
+  await db.activity.create({ data: { type: "payment", body: `Deposit of $${p.amount.toFixed(2)} received (${p.method}) on invoice #${invoice.number} for contract #${c.number}`, customerId: c.customerId, opportunityId: c.opportunityId, userId } });
   await audit(userId, "invoice", invoice.id, "deposit_recorded", { contractId, amount: p.amount, method: p.method });
   await advanceIfReady(contractId, userId);
+  const job = c.opportunityId ? await db.job.findUnique({ where: { opportunityId: c.opportunityId } }) : null;
   return { invoice, job };
 }
 
 /**
- * The invoices a signed contract needs: the deposit (due now) and, for GoodLeap deals, the financed balance
- * (GoodLeap pays it). Safe to call again; it only adds what's missing.
+ * The one invoice for the whole job, made when the contract is signed: the full contract price, with the deposit
+ * due now. The deposit, GoodLeap's funding and any balance the customer pays are all payments on it.
+ * Safe to call again; returns the existing one.
  */
-export async function ensureContractInvoices(contractId: string) {
-  const c = await db.contract.findUniqueOrThrow({ where: { id: contractId }, include: { invoices: { where: { status: { not: "void" } }, select: { kind: true } } } });
-  if (c.status !== "signed") return;
+export async function ensureContractInvoice(contractId: string) {
+  const c = await db.contract.findUniqueOrThrow({ where: { id: contractId } });
+  if (c.status !== "signed") return null;
+  const existing = await db.invoice.findFirst({ where: { contractId, status: { not: "void" } }, orderBy: { createdAt: "asc" } });
+  if (existing) return existing;
   const job = c.opportunityId ? await db.job.findUnique({ where: { opportunityId: c.opportunityId }, select: { id: true } }) : null;
-  const deposit = c.depositWaiver === "approved" ? 0 : Number(c.depositAmount), total = Number(c.total);
-  const has = (k: string) => c.invoices.some((i) => i.kind === k);
-  const make = (kind: string, subject: string, amount: number) => withNumber("invoice", (number) => db.invoice.create({ data: {
-    number, subject, status: "sent", kind, customerId: c.customerId, contractId: c.id, jobId: job?.id ?? null,
-    total: amount, paid: 0, balance: amount, issuedAt: new Date(), dueAt: kind === "deposit" ? new Date() : null } }));
-  if (deposit > 0 && !has("deposit")) await make("deposit", `Deposit for contract #${c.number}`, r2(deposit));
-  if (c.paymentMethod === "financing" && !has("financing") && total - deposit > 0)
-    await make("financing", `GoodLeap financing for contract #${c.number}`, r2(total - deposit));
+  const total = r2(Number(c.total));
+  return withNumber("invoice", (number) => db.invoice.create({ data: {
+    number, subject: `Contract #${c.number}: ${c.title}`, status: "sent", kind: "project", customerId: c.customerId, contractId: c.id, jobId: job?.id ?? null,
+    total, paid: 0, balance: total, issuedAt: new Date(), dueAt: null } }));
 }
 
 /** Where a signed contract stands on the way to production. */
 export async function contractReadiness(contractId: string) {
   const c = await db.contract.findUniqueOrThrow({ where: { id: contractId }, include: {
-    invoices: { where: { kind: "deposit", status: { not: "void" } }, select: { paid: true } } } });
+    invoices: { where: { status: { not: "void" } }, select: { paid: true } } } });
   const loans = c.paymentMethod === "financing" ? await db.financingLoan.findMany({ where: { quoteId: c.quoteId }, select: { status: true } }) : [];
   const paid = c.invoices.reduce((s, i) => s + Number(i.paid), 0);
   const depositOk = c.depositWaiver === "approved" || Number(c.depositAmount) <= 0 || paid >= Number(c.depositAmount) - 0.005;
@@ -219,10 +210,6 @@ export async function decideDepositWaiver(contractId: string, approve: boolean, 
   await db.activity.create({ data: { type: "approval", body: `Manager ${approve ? "approved going ahead without" : "declined skipping"} the deposit on contract #${c.number}`, customerId: c.customerId, opportunityId: c.opportunityId, userId } });
   await audit(userId, "contract", contractId, approve ? "deposit_waiver_approved" : "deposit_waiver_rejected");
   if (approve) {
-    // No deposit to collect: the open deposit invoice goes, and the financed amount becomes the whole total.
-    await db.invoice.updateMany({ where: { contractId, kind: "deposit", status: { in: ["sent", "draft", "past_due"] }, paid: 0 }, data: { status: "void", balance: 0 } });
-    await db.invoice.updateMany({ where: { contractId, kind: "financing", status: { not: "void" }, paid: 0 }, data: { total: c.total, balance: c.total } });
-    await ensureContractInvoices(contractId);
     await advanceIfReady(contractId, userId);
   }
 }

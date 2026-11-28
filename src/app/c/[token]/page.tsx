@@ -158,8 +158,7 @@ export default async function PublicContract({ params, searchParams }: { params:
     );
   }
 
-  const depInv = c.invoices.find((i) => i.kind === "deposit");
-  const finInv = c.invoices.find((i) => i.kind === "financing");
+  const inv = c.invoices[0];
   const loan = signed && financing ? await db.financingLoan.findFirst({ where: { quoteId: c.quoteId }, orderBy: { createdAt: "desc" } }) : null;
   const offers = signed && financing && !r?.financingOk && (!loan || rep) && goodleapReady() ? (await paymentOptions(Math.max(total - deposit, 0)).catch(() => null))?.options ?? [] : [];
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
@@ -200,7 +199,7 @@ export default async function PublicContract({ params, searchParams }: { params:
             {/* Deposit */}
             {!r.depositOk && (
               <div className="space-y-3 border-t border-slate-100 pt-4">
-                <p className="font-semibold text-slate-900">Deposit: {usd(deposit - r.depositPaid, 2)} due{depInv ? ` (invoice #${depInv.number})` : ""}</p>
+                <p className="font-semibold text-slate-900">Deposit: {usd(deposit - r.depositPaid, 2)} due now{inv ? ` (invoice #${inv.number})` : ""}</p>
                 {c.depositWaiver === "pending" ? (
                   <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{rep ? "Waiting for a manager to approve going ahead without a deposit." : "Our office is reviewing your deposit. We'll be in touch."}</p>
                 ) : rep ? (<>
@@ -229,7 +228,7 @@ export default async function PublicContract({ params, searchParams }: { params:
             {/* GoodLeap financing */}
             {financing && !r.financingOk && (
               <div className="space-y-3 border-t border-slate-100 pt-4">
-                <p className="font-semibold text-slate-900">GoodLeap financing: {usd(Number(finInv?.total ?? total - deposit), 2)}</p>
+                <p className="font-semibold text-slate-900">GoodLeap financing: {usd(total - (c.depositWaiver === "approved" ? 0 : deposit), 2)}</p>
                 {loan ? (
                   <p className="text-sm text-slate-600">{loan.goodleapLoanId ? `Application received by GoodLeap (${pretty(loan.status)}).` : `Application emailed to ${loan.shareEmail}.`}{" "}
                     {rep ? "Once GoodLeap approves it, this moves on by itself, or mark it approved below." : "Check your email to finish it. We'll move ahead as soon as GoodLeap approves it."}

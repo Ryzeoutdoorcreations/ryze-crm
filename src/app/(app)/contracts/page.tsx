@@ -8,7 +8,7 @@ const STATUS: Record<string, string> = { draft: "Draft", sent: "Sent", viewed: "
 
 export default async function ContractsPage() {
   const session = await requireAccess("contracts");
-  const contracts = await db.contract.findMany({ where: contractScope(session), orderBy: { createdAt: "desc" }, take: 200, include: { customer: { select: { displayName: true } }, invoices: { select: { paid: true, kind: true } } } });
+  const contracts = await db.contract.findMany({ where: contractScope(session), orderBy: { createdAt: "desc" }, take: 200, include: { customer: { select: { displayName: true } }, invoices: { select: { paid: true, kind: true, status: true } } } });
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-bold text-slate-900">Contracts</h1>
@@ -18,7 +18,7 @@ export default async function ContractsPage() {
           <thead className="text-left text-slate-500"><tr><th className="p-3">#</th><th className="p-3">Customer</th><th className="p-3">Status</th><th className="p-3 text-right">Price</th><th className="p-3 text-right">Deposit</th><th className="p-3">Created</th></tr></thead>
           <tbody className="divide-y divide-slate-100">
             {contracts.map((c) => {
-              const paid = c.invoices.filter((i) => i.kind === "deposit").reduce((s, i) => s + Number(i.paid), 0);
+              const paid = c.invoices.filter((i) => i.status !== "void").reduce((s, i) => s + Number(i.paid), 0);
               return (
                 <tr key={c.id}>
                   <td className="p-3"><Link href={`/contracts/${c.id}`} className="text-violet-700 hover:underline">{c.number}</Link></td>

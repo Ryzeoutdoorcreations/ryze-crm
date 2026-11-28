@@ -5,7 +5,7 @@ import { withNumber } from "./contracts";
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 export const INVOICE_STATUS: Record<string, string> = { draft: "Draft", sent: "Sent", partial: "Partly paid", past_due: "Past due", paid: "Paid", void: "Void" };
-export const INVOICE_KINDS: Record<string, string> = { deposit: "Deposit", progress: "Progress", final: "Final", financing: "GoodLeap financing", standard: "Invoice" };
+export const INVOICE_KINDS: Record<string, string> = { deposit: "Deposit", progress: "Progress", final: "Final", project: "Project", standard: "Invoice" };
 /** Badge colours for each status. */
 export const STATUS_STYLE: Record<string, string> = {
   draft: "bg-slate-100 text-slate-700", sent: "bg-sky-100 text-sky-800", partial: "bg-amber-100 text-amber-800",

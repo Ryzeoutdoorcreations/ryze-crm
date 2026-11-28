@@ -14,8 +14,10 @@ export const addDays = (day: string, n: number) => ymd(new Date(azMidnight(day).
 export const dayLabel = (d: string) => azMidnight(d).toLocaleDateString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric" });
 const time = (d: Date) => d.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
 
-const COLORS = ["#7c3aed", "#0d9488", "#2563eb", "#db2777", "#ea580c", "#16a34a", "#b45309", "#0891b2", "#9333ea", "#dc2626"];
+export const COLORS = ["#7c3aed", "#0d9488", "#2563eb", "#db2777", "#ea580c", "#16a34a", "#b45309", "#0891b2", "#9333ea", "#dc2626"];
 export const NO_REP = "#64748b";
+/** Same colour for a rep everywhere (map, calendar), by their place in the rep list. */
+export const colorForRep = (reps: { id: string }[], id: string | null | undefined) => (id ? COLORS[Math.max(0, reps.findIndex((r) => r.id === id)) % COLORS.length] : NO_REP);
 export const NEAR_MILES = 15;
 const HORIZON = 14;
 
@@ -57,7 +59,7 @@ export async function dayMap(p: { day: string; rep?: string | null; leadId?: str
   const apptAddr = (a: (typeof dayAll)[number]) => addrOf(a.opportunity?.property ?? null, a.customer);
   const spots = await locate([...(leadAddr ? [leadAddr] : []), ...shown.map(apptAddr), ...window.map(apptAddr)], 15);
   const leadSpot = leadAddr ? spotFor(spots, leadAddr) : null;
-  const repColor = (id: string | null | undefined) => (id ? COLORS[Math.max(0, reps.findIndex((r) => r.id === id)) % COLORS.length] : NO_REP);
+  const repColor = (id: string | null | undefined) => colorForRep(reps, id);
 
   const rows: DayMap["rows"] = shown.map((a, i) => {
     const ad = apptAddr(a), s = spotFor(spots, ad);

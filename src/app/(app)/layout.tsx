@@ -8,6 +8,7 @@ import { can, type Module } from "@/lib/permissions";
 const NAV: { href: string; label: string; module: Module }[] = [
   { href: "/", label: "Dashboard", module: "dashboard" },
   { href: "/leads", label: "Leads", module: "leads" },
+  { href: "/schedule", label: "Calendar", module: "scheduling" },
   { href: "/calendar", label: "Appointments", module: "scheduling" },
   { href: "/pipeline", label: "Sales pipeline", module: "pipeline" },
   { href: "/production", label: "Production", module: "production" },

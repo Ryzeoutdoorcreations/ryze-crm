@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { ownAppointment, ownOpportunity } from "@/lib/scope";
-import { assignAppointmentRep, bookAppointment, createLead, logContact, markLeadLost, setAppointmentStatus, CONTACT_OUTCOMES, APPOINTMENT_STATUS, type ContactOutcome } from "@/lib/leads";
+import { assignAppointmentRep, rescheduleAppointment, bookAppointment, createLead, logContact, markLeadLost, setAppointmentStatus, CONTACT_OUTCOMES, APPOINTMENT_STATUS, type ContactOutcome } from "@/lib/leads";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const refresh = () => { revalidatePath("/leads"); revalidatePath("/pipeline"); revalidatePath("/calendar"); revalidatePath("/schedule"); };
@@ -111,6 +111,20 @@ export async function assignRepAction(_prev: { error?: string; ok?: boolean } | 
   if (session.user.role.ownRecordsOnly) return { error: "Ask the office to change the rep." };
   try { await assignAppointmentRep(str(formData, "appointmentId"), str(formData, "repId") || null, user.id); }
   catch (e) { return { error: (e as Error).message }; }
+  refresh();
+  return { ok: true };
+}
+
+/** Drag and drop on the calendar. `repId`: undefined keeps the rep, "none" clears it. */
+export async function moveAppointmentAction(appointmentId: string, startIso: string, repId?: string) {
+  const session = await requireAccess("scheduling", "edit");
+  await ownAppointment(session, appointmentId);
+  if (session.user.role.ownRecordsOnly && repId !== undefined) return { error: "Ask the office to change the rep." };
+  try {
+    const start = new Date(startIso);
+    if (Number.isNaN(start.getTime())) throw new Error("Bad time");
+    await rescheduleAppointment(appointmentId, start, repId === undefined ? undefined : repId === "none" ? null : repId, session.user.id);
+  } catch (e) { return { error: (e as Error).message }; }
   refresh();
   return { ok: true };
 }

@@ -8,6 +8,7 @@ import { appointmentScope } from "@/lib/scope";
 import { RepPicker } from "@/components/rep-picker";
 import { ParamSelect } from "@/components/param-select";
 import { AssignRep } from "@/components/assign-rep";
+import { CalendarDnd } from "@/components/calendar-dnd";
 import { can } from "@/lib/permissions";
 
 const TZ = "America/Phoenix";
@@ -75,6 +76,8 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         .filter((c, i) => i > 0 || c.list.length || picked.includes("none"))
     : days.map((d) => ({ key: d, today: d === today, list: byDay.get(d) ?? [], href: q({ view: "day", day: d }),
         head: <>{label(d, { weekday: "short" })} <span className="text-slate-500">{label(d, { month: "numeric", day: "numeric" })}</span><span className="ml-1 text-xs text-slate-400">{(byDay.get(d) ?? []).length || ""}</span></> }));
+  const canMove = can(perms, "scheduling", "edit");
+  const movable = (a: { status: string }) => canMove && (a.status === "scheduled" || a.status === "confirmed");
   const unassigned = appts.filter((a) => !a.assignedToId && a.status !== "ran" && a.status !== "no_show").length;
 
   return (
@@ -96,6 +99,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         {unassigned > 0 && show !== "unassigned" && <Link href={q({ show: "unassigned" })} className="ml-auto text-sm text-amber-800 hover:underline">{unassigned} without a rep in this view: assign them →</Link>}
       </div>
 
+      <CalendarDnd>
       {view === "month" ? (
         <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
           <div className="grid grid-cols-7 border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
@@ -106,12 +110,12 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
               const list = byDay.get(d) ?? [];
               const inMonth = d.slice(0, 7) === day.slice(0, 7);
               return (
-                <div key={d} className={`min-h-28 border-b border-r border-slate-100 p-1.5 ${inMonth ? "" : "bg-slate-50/70"}`}>
+                <div key={d} data-drop-month-day={canMove ? d : undefined} className={`min-h-28 border-b border-r border-slate-100 p-1.5 ${inMonth ? "" : "bg-slate-50/70"}`}>
                   <Link href={q({ view: "day", day: d })} className={`inline-flex w-6 h-6 items-center justify-center rounded-full text-xs ${d === today ? "bg-violet-700 text-white" : inMonth ? "text-slate-700 hover:bg-slate-100" : "text-slate-400"}`}>{Number(d.slice(8))}</Link>
                   <ul className="mt-1 space-y-0.5">
                     {list.slice(0, 4).map((a) => (
                       <li key={a.id} className="truncate text-xs">
-                        <Link href={`/customers/${a.customer.id}`} className="hover:underline"><span className="inline-block w-2 h-2 rounded-full mr-1" style={{ background: color(a.assignedToId) }} />{time(a.startAt)} {a.customer.displayName}</Link>
+                        <Link href={`/customers/${a.customer.id}`} draggable={movable(a)} data-appt={movable(a) ? a.id : undefined} data-start={a.startAt.toISOString()} className={`hover:underline ${movable(a) ? "cursor-grab" : ""}`}><span className="inline-block w-2 h-2 rounded-full mr-1" style={{ background: color(a.assignedToId) }} />{time(a.startAt)} {a.customer.displayName}</Link>
                       </li>
                     ))}
                     {list.length > 4 && <li><Link href={q({ view: "day", day: d })} className="text-xs text-violet-700">+{list.length - 4} more</Link></li>}
@@ -147,7 +151,9 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                 const width = 100 / Math.max(1, lanes.length);
                 const nowMin = col.today ? azMinutes(new Date()) : -1;
                 return (
-                  <div key={col.key} className={`relative border-l border-slate-200 ${col.today && view === "week" ? "bg-violet-50/30" : ""}`} style={{ height: (END_HOUR - START_HOUR) * HOUR_PX }}>
+                  <div key={col.key} data-drop-day={canMove ? (view === "day" ? day : col.key) : undefined} data-drop-rep={canMove && view === "day" && !session.user.role.ownRecordsOnly ? col.key : undefined}
+                    data-start-hour={START_HOUR} data-hour-px={HOUR_PX}
+                    className={`relative border-l border-slate-200 ${col.today && view === "week" ? "bg-violet-50/30" : ""}`} style={{ height: (END_HOUR - START_HOUR) * HOUR_PX }}>
                     {Array.from({ length: END_HOUR - START_HOUR }, (_, i) => <div key={i} className="border-t border-slate-100" style={{ height: HOUR_PX }} />)}
                     {nowMin >= START_HOUR * 60 && nowMin < END_HOUR * 60 && <div className="absolute inset-x-0 border-t-2 border-red-500 z-10" style={{ top: ((nowMin - START_HOUR * 60) / 60) * HOUR_PX }} />}
                     {list.map((a) => {
@@ -156,8 +162,8 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                       const c = color(a.assignedToId);
                       const faded = a.status === "no_show";
                       return (
-                        <Link key={a.id} href={`/customers/${a.customer.id}`} title={`${time(a.startAt)}–${time(a.endAt)} ${a.customer.displayName} · ${a.assignedTo?.name ?? "No rep yet"} · ${a.status}`}
-                          className={`absolute rounded-md px-1.5 py-1 text-[11px] leading-tight text-white overflow-hidden shadow-sm hover:z-20 hover:shadow-md ${faded ? "opacity-50 line-through" : ""} ${a.assignedToId ? "" : "ring-2 ring-amber-400"}`}
+                        <Link key={a.id} href={`/customers/${a.customer.id}`} draggable={movable(a)} data-appt={movable(a) ? a.id : undefined} data-start={a.startAt.toISOString()} title={`${time(a.startAt)}–${time(a.endAt)} ${a.customer.displayName} · ${a.assignedTo?.name ?? "No rep yet"} · ${a.status}`}
+                          className={`absolute rounded-md px-1.5 py-1 text-[11px] leading-tight text-white overflow-hidden shadow-sm hover:z-20 hover:shadow-md ${movable(a) ? "cursor-grab active:cursor-grabbing" : ""} ${faded ? "opacity-50 line-through" : ""} ${a.assignedToId ? "" : "ring-2 ring-amber-400"}`}
                           style={{ top: ((s - START_HOUR * 60) / 60) * HOUR_PX + 1, height: (mins / 60) * HOUR_PX - 2, left: `calc(${lane.get(a.id)! * width}% + 2px)`, width: `calc(${width}% - 4px)`, background: c }}>
                           <p className="font-semibold truncate">{time(a.startAt)} {a.customer.displayName}</p>
                           <p className="truncate opacity-90">{a.assignedTo?.name ?? "No rep yet"}{a.status === "confirmed" ? " · ✓" : a.status === "ran" ? " · ran" : ""}</p>
@@ -172,6 +178,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           </div>
         </div>
       )}
+      </CalendarDnd>
       {show === "unassigned" && can(perms, "scheduling", "edit") && !session.user.role.ownRecordsOnly && appts.length > 0 && (
         <div className="bg-white rounded-xl border border-amber-300 p-4 space-y-2">
           <p className="font-semibold text-slate-900">Assign reps <span className="font-normal text-slate-500">· {appts.length} without a rep</span></p>
@@ -188,7 +195,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         </div>
       )}
       {show && !appts.length && <p className="text-center text-slate-500 py-4">No {show === "unassigned" ? "appointments without a rep" : `${show} appointments`} in this view.</p>}
-      <p className="text-xs text-slate-500">Colours are reps; an amber outline means no rep yet. ✓ = confirmed. Click an appointment to open the customer.</p>
+      <p className="text-xs text-slate-500">Colours are reps; an amber outline means no rep yet. ✓ = confirmed. Click an appointment to open the customer{canMove ? "; drag it to move it (in Day view, drop it in another rep's column to reassign)" : ""}.</p>
     </div>
   );
 }

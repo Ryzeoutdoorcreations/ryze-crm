@@ -10,6 +10,8 @@ import Link from "next/link";
 import { createQuote } from "../../quotes/actions";
 import { CustomerAppointments } from "@/components/customer-appointments";
 import { TasksPanel } from "@/components/tasks-panel";
+import { TextBox } from "@/components/text-box";
+import { textingReady } from "@/lib/ringcentral";
 import { NewInvoiceForm } from "@/components/new-invoice-form";
 import { INVOICE_STATUS, STATUS_STYLE } from "@/lib/invoices";
 
@@ -63,6 +65,14 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   });
   if (!c) notFound();
   const notes = await db.activity.findMany({ where: { customerId: c.id, type: "note" }, include: { user: { select: { name: true } } }, orderBy: { occurredAt: "desc" }, take: 100 });
+  // Ready-made texts: next appointment confirmation, running late, and a review ask.
+  const nextAppt = await db.appointment.findFirst({ where: { customerId: c.id, status: { in: ["scheduled", "confirmed"] }, startAt: { gte: new Date() } }, orderBy: { startAt: "asc" }, include: { assignedTo: { select: { name: true } } } });
+  const first = c.displayName.split(/[ /&]/)[0];
+  const textTemplates: [string, string][] = [
+    ...(nextAppt ? [["Confirm appointment", `Hi ${first}, this is Ryze Outdoor Creations confirming your design appointment on ${nextAppt.startAt.toLocaleString("en-US", { timeZone: "America/Phoenix", weekday: "long", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}${nextAppt.assignedTo ? ` with ${nextAppt.assignedTo.name.split(" ")[0]}` : ""}. Reply YES to confirm or let us know if you need a different time.`] as [string, string]] : []),
+    ["Running late", `Hi ${first}, this is Ryze Outdoor Creations. We're running about 15 minutes behind, sorry for the wait! We'll be there shortly.`],
+    ["Thank you / review", `Hi ${first}, thank you for choosing Ryze Outdoor Creations! If you're happy with your project, a quick Google review would mean a lot to our team.`],
+  ];
   const balance = c.invoices.reduce((s, i) => s + Number(i.balance), 0);
   const lifetime = c.invoices.filter((i) => i.status !== "void").reduce((s, i) => s + Number(i.paid), 0);
   return (
@@ -73,6 +83,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           {[phone(c.phone), c.email, c.leadSource?.name && `Source: ${c.leadSource.name}`].filter(Boolean).join(" · ")}
         </p>
         <div className="flex flex-wrap gap-2 mt-2">{c.tags.map((t) => <span key={t} className="text-xs rounded bg-slate-200 px-2 py-0.5">{t}</span>)}</div>
+        {c.phone && can(perms, "customers", "edit") && <div className="mt-3"><TextBox customerId={c.id} phone={phone(c.phone) ?? c.phone} ready={textingReady()} templates={textTemplates} /></div>}
       </div>
       {can(perms, "scheduling") && (
         <CustomerAppointments customerId={c.id} focusId={sp.appt} canEdit={can(perms, "scheduling", "edit")} canPickRep={!session.user.role.ownRecordsOnly}

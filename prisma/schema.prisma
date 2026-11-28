@@ -190,6 +190,8 @@ model Opportunity {
   owner          User?     @relation("OpportunityOwner", fields: [ownerId], references: [id])
   setterId       String?
   setter         User?     @relation("OpportunitySetter", fields: [setterId], references: [id])
+  /// The ArcSite project made for this deal when its appointment was booked (CRM → ArcSite)
+  arcsiteProjectId String?  @unique
   leadSourceId   String?
   leadSource     LeadSource? @relation(fields: [leadSourceId], references: [id])
   campaign       String?

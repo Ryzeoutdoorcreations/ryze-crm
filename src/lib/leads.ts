@@ -5,6 +5,7 @@
  *   appointment booked → Appointment Scheduled, confirmed → Appointment Confirmed, ran → Appointment Ran
  */
 import { pushAppointmentToSiroQuietly } from "./siro";
+import { pushAppointmentToArcsiteQuietly } from "./arcsite";
 import { db } from "./db";
 import { audit } from "./audit";
 import { advanceDeal, moveDeal, salesStage } from "./sales-flow";
@@ -121,6 +122,7 @@ export async function bookAppointment(p: { opportunityId: string; repId?: string
   await audit(userId, "appointment", appt.id, "book", { repId, startAt: p.startAt.toISOString() });
   await advanceDeal(opp.id, "appt_scheduled", "appointment booked", userId);
   await pushAppointmentToSiroQuietly(appt.id);
+  await pushAppointmentToArcsiteQuietly(appt.id);
   return appt;
 }
 
@@ -136,6 +138,7 @@ export async function assignAppointmentRep(appointmentId: string, repId: string 
     customerId: a.customerId, opportunityId: a.opportunityId, userId } });
   await audit(userId, "appointment", a.id, "assign", { from: a.assignedToId, to: repId });
   await pushAppointmentToSiroQuietly(a.id);
+  if (repId) await pushAppointmentToArcsiteQuietly(a.id);
   return updated;
 }
 
@@ -170,5 +173,6 @@ export async function rescheduleAppointment(appointmentId: string, startAt: Date
     body: [moved ? `Appointment moved from ${azTime(a.startAt)} to ${azTime(startAt)}` : null, repName ? `assigned to ${repName}` : null].filter(Boolean).join(", ") || "Appointment updated" } });
   await audit(userId, "appointment", a.id, "reschedule", { from: a.startAt.toISOString(), to: startAt.toISOString(), repFrom: a.assignedToId, repTo: rep });
   await pushAppointmentToSiroQuietly(a.id);
+  if (rep && rep !== a.assignedToId) await pushAppointmentToArcsiteQuietly(a.id);
   return updated;
 }

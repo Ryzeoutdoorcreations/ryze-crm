@@ -27,13 +27,16 @@ type ArcLine = { name?: string | null; description?: string | null; quantity?: n
 export type ArcLineItems = { line_items?: ArcLine[]; subtotal?: number; discount?: number | null; discount_description?: string | null;
   markup?: number | null; markup_description?: string | null; taxes?: { name?: string | null; total?: number | null }[]; total?: number };
 
-async function api<T>(path: string): Promise<T> {
+class ArcsiteError extends Error { constructor(msg: string, public status: number) { super(msg); } }
+
+async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   if (!token()) throw new Error("ARCSITE_API_TOKEN isn't set in Netlify.");
-  const res = await fetch(`${BASE}${path}`, { headers: { Authorization: `Bearer ${token()}`, Accept: "application/json" }, cache: "no-store" });
+  const res = await fetch(`${BASE}${path}`, { method, headers: { Authorization: `Bearer ${token()}`, Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined, cache: "no-store" });
   if (!res.ok) {
-    const body = await res.json().catch(() => ({} as { message?: string }));
+    const err = await res.json().catch(() => ({} as { message?: string }));
     const why = res.status === 401 ? "the API token was rejected" : res.status === 403 ? "that belongs to another ArcSite company" : res.status === 404 ? "not found" : res.status === 429 ? "too many requests, try again next hour" : `error ${res.status}`;
-    throw new Error(`ArcSite: ${why}${body.message ? ` (${body.message})` : ""}`);
+    throw new ArcsiteError(`ArcSite: ${why}${err.message ? ` (${err.message})` : ""}`, res.status);
   }
   return res.json() as Promise<T>;
 }
@@ -199,9 +202,11 @@ const repFor = async (p: ArcProject) => {
 async function quoteForProject(p: ArcProject) {
   const existing = await db.quote.findUnique({ where: { arcsiteProjectId: p.id } });
   if (existing) return { quote: existing, created: false };
-  const [{ customer, propertyId }, rep] = await Promise.all([customerFor(p), repFor(p)]);
+  // A project the CRM made when the appointment was booked belongs to that deal and customer.
+  const linked = await db.opportunity.findUnique({ where: { arcsiteProjectId: p.id }, include: { customer: true } });
+  const [{ customer, propertyId }, rep] = await Promise.all([linked ? { customer: linked.customer, propertyId: linked.propertyId } : customerFor(p), repFor(p)]);
   const title = clean(p.name) ?? `${customer.displayName} project`;
-  let opp = await db.opportunity.findFirst({ where: { customerId: customer.id, stage: { isWon: false, isLost: false } }, orderBy: { updatedAt: "desc" } });
+  let opp = linked ?? await db.opportunity.findFirst({ where: { customerId: customer.id, stage: { isWon: false, isLost: false } }, orderBy: { updatedAt: "desc" } });
   if (!opp) {
     const stage = await salesStage("appt_ran");
     opp = await db.opportunity.create({ data: { title, customerId: customer.id, propertyId, stageId: stage.id, ownerId: rep?.id ?? null, leadSourceId: customer.leadSourceId } });
@@ -293,4 +298,83 @@ export async function handleArcsiteEvent(event: string, data: Record<string, unk
     return { noted: !!q };
   }
   return { ignored: event };
+}
+
+/**
+ * CRM → ArcSite. When a sales appointment is booked (or its rep assigned), the deal gets an ArcSite project with the
+ * customer's name, phone, email and address filled in, owned by the rep, so the rep finds it in ArcSite ready to draw.
+ * Drawings saved in it come back to this same deal. Projects are owned by the rep when the rep's CRM email is an
+ * ArcSite user, otherwise by the "project owner" set in Settings > Integrations.
+ */
+export async function pushAppointmentToArcsite(appointmentId: string) {
+  const a = await db.appointment.findUniqueOrThrow({ where: { id: appointmentId }, select: { type: true, status: true, opportunityId: true, assignedToId: true } });
+  if (a.type !== "sales" || a.status === "cancelled" || !a.opportunityId) return { skipped: "not a booked sales appointment" };
+  return pushDealToArcsite(a.opportunityId, a.assignedToId);
+}
+
+/** Creates (or hands to the rep) the ArcSite project for a deal. `repId` is the CRM user who will design it. */
+export async function pushDealToArcsite(opportunityId: string, repId: string | null) {
+  const o = await db.opportunity.findUniqueOrThrow({ where: { id: opportunityId }, include: { property: true,
+    customer: { include: { properties: { take: 1, orderBy: { createdAt: "asc" } } } } } });
+  const rep = repId ? await db.user.findUnique({ where: { id: repId }, select: { email: true, name: true } }) : null;
+  const a = { assignedTo: rep, customer: o.customer };
+  const fallback = (await getSetting("arcsite.projectOwner")).trim();
+  const repEmail = a.assignedTo?.email?.trim() || null;
+
+  if (o.arcsiteProjectId) {
+    // Already there: hand it to the newly assigned rep.
+    if (!repEmail) return { projectId: o.arcsiteProjectId };
+    try {
+      await api(`/projects/${encodeURIComponent(o.arcsiteProjectId)}/transfer_owner`, "POST", { owner: repEmail });
+      await api(`/projects/${encodeURIComponent(o.arcsiteProjectId)}`, "PATCH", { operator: repEmail, sales_rep: repEmail });
+    } catch (e) { if (!(e instanceof ArcsiteError && e.status === 404)) throw e; }
+    return { projectId: o.arcsiteProjectId };
+  }
+  if (!repEmail && !fallback) return { skipped: "no rep yet and no default ArcSite owner" };
+
+  const c = a.customer, prop = o.property ?? c.properties[0] ?? null;
+  const addr = (street?: string | null, city?: string | null, state?: string | null, zip?: string | null) =>
+    street ? { street, city: city ?? null, state: state ?? "AZ", zip_code: zip ?? null } : null;
+  const site = addr(prop?.street1, prop?.city, prop?.state, prop?.zip) ?? addr(c.billingStreet1, c.billingCity, c.billingState, c.billingZip);
+  const email = (v?: string | null) => (v && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.trim()) ? v.trim() : null);
+  const base = [c.displayName, site?.street].filter(Boolean).join(" - ").replace(/[:/\\]/g, " ").replace(/^\.+/, "").slice(0, 180).trim() || "Ryze customer";
+  const body = { job_number: `CRM-${o.id.slice(-8).toUpperCase()}`, tags: ["Ryze CRM"], work_site_address: site,
+    customer: { name: c.displayName, phone: c.phone || null, email: email(c.email), address: addr(c.billingStreet1, c.billingCity, c.billingState, c.billingZip) ?? site } };
+  const owners = [...new Set([repEmail, fallback].filter(Boolean) as string[])];
+  let made: ArcProject | null = null, lastErr: Error | null = null;
+  outer: for (const owner of owners) {
+    for (let n = 0; n < 4; n++) {
+      const name = n === 0 ? base : `${base} (${n + 1})`;
+      try {
+        made = await api<ArcProject>("/projects", "POST", { ...body, name, owner, ...(repEmail && owner === repEmail ? { sales_rep: repEmail } : a.assignedTo ? { sales_rep: { name: a.assignedTo.name, email: repEmail } } : {}) });
+        break outer;
+      } catch (e) {
+        lastErr = e as Error;
+        if (e instanceof ArcsiteError && e.status === 400 && /exist/i.test(e.message)) continue; // name taken: try "(2)"
+        if (e instanceof ArcsiteError && e.status === 404) continue outer; // not an ArcSite user: try the default owner
+        throw e;
+      }
+    }
+  }
+  if (!made) {
+    await db.activity.create({ data: { type: "note", body: `Couldn't create the ArcSite project: ${repEmail ? `${a.assignedTo?.name ?? repEmail} isn't an ArcSite user` : "no ArcSite owner"}${fallback ? "" : " and no default ArcSite owner is set (Settings > Integrations)"}. ${lastErr?.message ?? ""}`.trim(),
+      customerId: c.id, opportunityId: o.id } });
+    return { skipped: lastErr?.message ?? "no owner" };
+  }
+  await db.opportunity.update({ where: { id: o.id }, data: { arcsiteProjectId: made.id } });
+  await db.activity.create({ data: { type: "note", body: `ArcSite project "${made.name ?? base}" created with the customer's details${repEmail ? ` for ${a.assignedTo?.name ?? repEmail}` : ""}`, customerId: c.id, opportunityId: o.id } });
+  await audit(null, "opportunity", o.id, "arcsite_project_created", { projectId: made.id });
+  return { projectId: made.id };
+}
+
+/** Never lets ArcSite being down or not set up break booking. */
+export async function pushAppointmentToArcsiteQuietly(appointmentId: string) {
+  if (!arcsiteReady()) return;
+  try { await pushAppointmentToArcsite(appointmentId); } catch (e) { console.error("ArcSite project push failed", appointmentId, (e as Error).message); }
+}
+
+/** Link that opens a project in ArcSite, from the pattern in Settings > Integrations ({id} = project id). Empty when not set. */
+export async function arcsiteProjectUrl(projectId: string) {
+  const pattern = (await getSetting("arcsite.projectUrl")).trim();
+  return pattern.includes("{id}") ? pattern.replace("{id}", encodeURIComponent(projectId)) : "";
 }

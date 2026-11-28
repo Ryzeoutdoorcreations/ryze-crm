@@ -34,10 +34,17 @@ export const getSession = cache(async () => {
   }
 });
 
+const HOME_SCREENS: [Module, string][] = [["dashboard", "/"], ["pipeline", "/pipeline"], ["production", "/production"], ["customers", "/customers"], ["quotes", "/quotes"]];
+
 /** Use at the top of every page and server action. */
 export async function requireAccess(module: Module, action: Action = "view") {
   const session = await getSession();
   if (!session) redirect("/login");
-  if (!can(session.perms, module, action)) redirect("/?denied=" + module);
+  if (!can(session.perms, module, action)) {
+    // Send people to the first screen their role can open (the dashboard is owners and managers only),
+    // never back to a page that would turn them away again.
+    const home = HOME_SCREENS.find(([m]) => can(session.perms, m))?.[1] ?? "/login";
+    redirect(module === "dashboard" ? home : `${home}?denied=${module}`);
+  }
   return session;
 }

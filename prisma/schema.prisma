@@ -3,6 +3,9 @@
 
 generator client {
   provider = "prisma-client-js"
+  // Loads related records (customer, owner, stage…) in the same database query instead of one query
+  // each; every query is a round trip to Supabase, so this makes pages noticeably faster.
+  previewFeatures = ["relationJoins"]
 }
 
 datasource db {

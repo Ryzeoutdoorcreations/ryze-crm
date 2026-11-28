@@ -10,23 +10,29 @@ const CLOSED_LIMIT = 30;
 export default async function ProductionPage({ searchParams }: { searchParams: Promise<{ mine?: string }> }) {
   const { user, perms } = await requireAccess("production");
   const { mine } = await searchParams;
+  // A few queries for the whole board, not two per column (see the sales pipeline page).
+  const base = { customer: { isTest: false }, ...(mine ? { projectManagerId: user.id } : {}) };
+  const include = { customer: { select: { displayName: true } }, projectManager: { select: { name: true } }, property: { select: { city: true } } } as const;
   const stages = await db.pipelineStage.findMany({ where: { pipeline: "PRODUCTION" }, orderBy: { order: "asc" } });
-  const columns: Column[] = await Promise.all(stages.map(async (s) => {
-    const where = { stageId: s.id, customer: { isTest: false }, ...(mine ? { projectManagerId: user.id } : {}) };
-    const closed = s.isWon || s.isLost;
-    const [jobs, agg] = await Promise.all([
-      db.job.findMany({ where, orderBy: closed ? { updatedAt: "desc" } : { stageEnteredAt: "asc" }, take: closed ? CLOSED_LIMIT : undefined,
-        include: { customer: { select: { displayName: true } }, projectManager: { select: { name: true } }, property: { select: { city: true } } } }),
-      db.job.aggregate({ where, _sum: { contractValue: true }, _count: true }),
-    ]);
-    const cards: Card[] = jobs.map((j) => ({
+  const closedIds = stages.filter((s) => s.isWon || s.isLost).map((s) => s.id);
+  const [totals, open, ...closedLists] = await Promise.all([
+    db.job.groupBy({ by: ["stageId"], where: base, _sum: { contractValue: true }, _count: true }),
+    db.job.findMany({ where: { ...base, stageId: { notIn: closedIds } }, orderBy: { stageEnteredAt: "asc" }, include }),
+    ...closedIds.map((stageId) => db.job.findMany({ where: { ...base, stageId }, orderBy: { updatedAt: "desc" }, take: CLOSED_LIMIT, include })),
+  ]);
+  const byStage = new Map<string, typeof open>();
+  for (const j of [...open, ...closedLists.flat()]) if (j.stageId) byStage.set(j.stageId, [...(byStage.get(j.stageId) ?? []), j]);
+  const columns: Column[] = stages.map((s) => {
+    const t = totals.find((x) => x.stageId === s.id);
+    const cards: Card[] = (byStage.get(s.id) ?? []).map((j) => ({
       id: j.id, href: `/customers/${j.customerId}`, title: j.customer.displayName, value: Number(j.contractValue),
       meta: [`#${j.number}`, j.property?.city, j.projectManager?.name ?? "No PM", j.startAt ? `starts ${date(j.startAt)}` : null].filter(Boolean).join(" · "),
       badge: j.jobberId ? "Jobber" : null, stageEnteredAt: j.stageEnteredAt.toISOString(),
     }));
-    return { id: s.id, name: s.name, color: s.color, closed, staleAfterDays: s.staleAfterDays, count: agg._count, total: Number(agg._sum.contractValue ?? 0), cards,
+    return { id: s.id, name: s.name, color: s.color, closed: s.isWon || s.isLost, staleAfterDays: s.staleAfterDays, count: t?._count ?? 0,
+      total: Number(t?._sum.contractValue ?? 0), cards,
       askReason: s.key === "on_hold" ? "Why is this on hold? (waiting on HOA, materials, customer...)" : s.isLost ? "Why was this cancelled?" : undefined };
-  }));
+  });
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-3 items-baseline justify-between">

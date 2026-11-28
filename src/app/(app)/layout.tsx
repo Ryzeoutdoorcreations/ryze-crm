@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { NavProgress } from "@/components/nav-progress";
+import { ImageShrinker } from "@/components/image-shrinker";
 import { redirect } from "next/navigation";
 import { getSession, destroySession } from "@/lib/auth";
 import { can, type Module } from "@/lib/permissions";
@@ -35,6 +36,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <div className="min-h-screen bg-slate-50 md:flex">
       <Suspense><NavProgress /></Suspense>
+      <ImageShrinker />
       <aside className="md:w-56 md:min-h-screen bg-slate-900 text-slate-200 flex md:flex-col">
         <div className="px-4 py-4 font-bold text-white hidden md:block">Ryze CRM</div>
         <nav className="flex md:flex-col gap-1 px-2 py-2 overflow-x-auto">

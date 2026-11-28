@@ -8,7 +8,7 @@ import { settingsTabsFor } from "@/lib/settings-access";
 
 const NAV: { href: string; label: string; module: Module }[] = [
   { href: "/", label: "Dashboard", module: "dashboard" },
-  { href: "/leads", label: "Leads", module: "leads" },
+  { href: "/leads", label: "Book New Lead", module: "leads" },
   { href: "/schedule", label: "Calendar", module: "scheduling" },
   { href: "/calendar", label: "Assign Sales Appointment", module: "scheduling" },
   { href: "/pipeline", label: "Sales pipeline", module: "pipeline" },

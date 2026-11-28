@@ -39,7 +39,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
   return (
     <div className="space-y-5 max-w-5xl">
       <div className="flex flex-wrap gap-3 items-baseline justify-between">
-        <h1 className="text-2xl font-bold text-slate-900">Leads <span className="text-slate-400 font-normal text-lg">{leads.length}</span></h1>
+        <h1 className="text-2xl font-bold text-slate-900">Book New Lead <span className="text-slate-400 font-normal text-lg">{leads.length}</span></h1>
         <div className="flex gap-3 text-sm">
           <Link href="/leads/event" className="text-violet-700 hover:underline">Event sign-up mode</Link>
           <Link href="/calendar" className="text-violet-700 hover:underline">Calendar</Link>

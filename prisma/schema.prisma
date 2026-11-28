@@ -40,6 +40,8 @@ model User {
   /// Set for a temporary password; they choose their own at next sign-in
   mustChangePassword Boolean @default(false)
   active       Boolean  @default(true)
+  /// Deleted in Settings > Users. Kept only so their name still shows on past history.
+  deletedAt    DateTime?
   roleId       String
   role         Role     @relation(fields: [roleId], references: [id])
   /// Per-person overrides on top of the role, same shape as Role.permissions

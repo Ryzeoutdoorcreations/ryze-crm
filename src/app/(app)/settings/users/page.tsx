@@ -2,16 +2,18 @@ import { cookies } from "next/headers";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
 import { CopyBox } from "@/components/copy-box";
-import { addUser, updateUser } from "./actions";
+import { can } from "@/lib/permissions";
+import { addUser, deleteUser, updateUser } from "./actions";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
 const SITE = process.env.URL ?? "https://ryzecrm.netlify.app";
 
 export default async function UsersPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
-  const { user: me } = await requireAccess("settings");
+  const { user: me, perms } = await requireAccess("settings");
+  const canDelete = can(perms, "settings", "delete");
   const sp = await searchParams;
   const [users, roles, crew] = await Promise.all([
-    db.user.findMany({ orderBy: [{ active: "desc" }, { name: "asc" }], include: { role: true, crewMember: { select: { id: true } } } }),
+    db.user.findMany({ where: { deletedAt: null }, orderBy: [{ active: "desc" }, { name: "asc" }], include: { role: true, crewMember: { select: { id: true } } } }),
     db.role.findMany({ orderBy: { name: "asc" } }),
     db.crewMember.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true, userId: true } }),
   ]);
@@ -72,8 +74,22 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
                   <button className="rounded-md border border-slate-300 px-2 text-sm">Link</button></form>
               )}
               {u.id !== me.id && (
-                <form action={updateUser} className="ml-auto"><input type="hidden" name="userId" value={u.id} /><input type="hidden" name="op" value={u.active ? "deactivate" : "activate"} />
-                  <button className={`rounded-md border px-2.5 py-1 text-xs ${u.active ? "border-red-300 text-red-700" : "border-teal-300 text-teal-800"}`}>{u.active ? "Turn off login" : "Turn login back on"}</button></form>
+                <div className="ml-auto flex items-center gap-2">
+                  {!u.active && (
+                    <form action={updateUser}><input type="hidden" name="userId" value={u.id} /><input type="hidden" name="op" value="activate" />
+                      <button className="rounded-md border border-teal-300 px-2.5 py-1 text-xs text-teal-800">Turn login back on</button></form>
+                  )}
+                  {canDelete && (
+                    <details className="relative">
+                      <summary className="cursor-pointer list-none rounded-md border border-red-300 px-2.5 py-1 text-xs text-red-700">Delete user</summary>
+                      <form action={deleteUser} className="absolute right-0 z-10 mt-1 w-72 rounded-lg border border-red-200 bg-white p-3 shadow-lg space-y-2 text-sm">
+                        <input type="hidden" name="userId" value={u.id} />
+                        <p>Delete <b>{u.name}</b>? They can&apos;t sign in anymore. Their upcoming appointments go back to &quot;No rep yet&quot; and their customers become unassigned. Past history keeps their name.</p>
+                        <button className="w-full rounded-md bg-red-700 py-1.5 text-white font-medium">Yes, delete {u.name.split(" ")[0]}</button>
+                      </form>
+                    </details>
+                  )}
+                </div>
               )}
             </div>
             <div className="flex flex-wrap gap-4 text-sm">

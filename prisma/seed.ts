@@ -92,6 +92,12 @@ async function main() {
     }
     await db.setting.upsert({ where: { key: "production.stageOrder" }, update: { value: stageOrder }, create: { key: "production.stageOrder", value: stageOrder } });
   }
+  // David (2026-11-28): clear out the crew list imported from Jobber; he adds subcontractors himself. Done once, and
+  // only switched off, so past visits keep their names and anyone can be brought back on the Crews page.
+  if (!(await db.setting.findUnique({ where: { key: "crews.cleared2026-11-28" } }))) {
+    const r = await db.crewMember.updateMany({ where: { active: true }, data: { active: false } });
+    await db.setting.create({ data: { key: "crews.cleared2026-11-28", value: { count: r.count } } });
+  }
   for (const [name, channel] of LEAD_SOURCES) {
     await db.leadSource.upsert({ where: { name }, update: {}, create: { name, channel } });
   }

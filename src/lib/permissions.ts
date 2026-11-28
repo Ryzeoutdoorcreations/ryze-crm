@@ -46,6 +46,10 @@ export function mergePermissions(role: PermissionMap, overrides?: PermissionMap 
   return { ...role, ...(overrides ?? {}) };
 }
 
+/** Delete a quote: quote delete permission, or quote edit permission while it is still an unsent draft. */
+export const canDeleteQuote = (p: PermissionMap, q: { status: string; sentAt: Date | null }) =>
+  can(p, "quotes", "delete") || (can(p, "quotes", "edit") && q.status === "draft" && !q.sentAt);
+
 /** Internal cost and margin are hidden unless the user can approve quotes (module 05). */
 export const canSeeCosts = (p: PermissionMap) => can(p, "quotes", "approve") || can(p, "job_costing");
 

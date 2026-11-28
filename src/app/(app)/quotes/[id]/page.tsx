@@ -5,23 +5,40 @@ import { PaymentOptions } from "@/components/payment-options";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
 import { assertCustomer } from "@/lib/scope";
-import { can, canSeeCosts } from "@/lib/permissions";
+import { can, canDeleteQuote, canSeeCosts } from "@/lib/permissions";
 import { getSetting } from "@/lib/settings";
 import { optionTotals, applyDiscount } from "@/lib/quote-math";
 import { usd, date } from "@/lib/format";
 import { createContract } from "../../contracts/actions";
-import { addLine, addOption, approveDiscount, deleteLine, deleteOption, approveIncentive, presentQuote, renameOption, sendQuote, setDiscount, setIncentive, setLineSelection, updateLine, uploadYardPhoto } from "../actions";
+import { addLine, addOption, approveDiscount, deleteLine, deleteQuote, deleteOption, approveIncentive, presentQuote, renameOption, sendQuote, setDiscount, setIncentive, setLineSelection, updateLine, uploadYardPhoto } from "../actions";
 import { selectionsForLines, type LineSelectionView } from "@/lib/selections";
 
 const UNIT: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hour" };
-const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
-const btn = "rounded-md px-3 py-1.5 text-sm font-medium";
+const input = "rounded-lg border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm";
+const btn = "rounded-lg px-4 py-2 text-sm font-medium";
+// Line item fields: tall enough for a finger on the iPad, 16px text on phones so iOS doesn't zoom in.
+const field = "block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-base sm:text-sm tabular-nums outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-200 disabled:bg-slate-50 disabled:text-slate-500";
 
-export default async function QuoteEditor({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ option?: string; finok?: string; finerror?: string }> }) {
+/** A labelled box with an optional $ in front and a unit (sq ft, each) inside on the right, so the unit always sits with its number. */
+function Num({ label, name, value, prefix, suffix, disabled, placeholder, required }: { label: string; name: string; value?: number; prefix?: string; suffix?: string; disabled?: boolean; placeholder?: string; required?: boolean }) {
+  return (
+    <label className="block min-w-0">
+      <span className="mb-1 block text-xs font-medium text-slate-500">{label}</span>
+      <span className="relative block">
+        {prefix && <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-slate-400">{prefix}</span>}
+        <input name={name} type="number" step="any" inputMode="decimal" defaultValue={value} disabled={disabled} placeholder={placeholder} required={required}
+          className={`${field} ${prefix ? "pl-7" : ""} ${suffix ? "pr-16" : ""}`} />
+        {suffix && <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-slate-500">{suffix}</span>}
+      </span>
+    </label>
+  );
+}
+
+export default async function QuoteEditor({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ option?: string; finok?: string; finerror?: string; delerror?: string }> }) {
   const session = await requireAccess("quotes");
   const { perms } = session;
   const { id } = await params;
-  const { option: optionParam, finok, finerror } = await searchParams;
+  const { option: optionParam, finok, finerror, delerror } = await searchParams;
   const q = await db.quote.findUnique({ where: { id }, include: { customer: true, property: true, contract: { select: { id: true, number: true, status: true } },
     options: { orderBy: { order: "asc" }, include: { lineItems: { orderBy: { order: "asc" } } } } } });
   if (!q) notFound();
@@ -56,7 +73,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
           <p className="text-sm text-slate-500 mt-1">Status: <b>{q.status.replace("_", " ")}</b> · Created {date(q.createdAt)}{q.sentAt && ` · Sent ${date(q.sentAt)}`}{q.viewedAt && ` · Viewed ${date(q.viewedAt)}`}{q.expiresAt && ` · Expires ${date(q.expiresAt)}`}</p>
           {q.jobberUrl && <a href={q.jobberUrl} className="text-xs text-slate-500 underline" target="_blank">Open original in Jobber</a>}
         </div>
-        <div className="flex gap-2 items-center">
+        <div className="flex flex-wrap gap-2 items-center">
           {publicUrl && <a href={publicUrl} target="_blank" className={`${btn} border border-slate-300`}>Customer view</a>}
           {edit && !["converted", "archived"].includes(q.status) && (
             <form action={presentQuote}><input type="hidden" name="quoteId" value={q.id} />
@@ -64,8 +81,20 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
           {edit && !["converted", "archived"].includes(q.status) && (
             <form action={sendQuote}><input type="hidden" name="quoteId" value={q.id} />
               <button disabled={q.discountStatus === "pending"} className={`${btn} bg-violet-700 text-white disabled:opacity-40`}>{q.publicToken ? "Re-share link" : "Send to customer"}</button></form>)}
+          {canDeleteQuote(perms, q) && !q.contract && (
+            <details className="relative">
+              <summary className={`${btn} list-none cursor-pointer border border-red-200 text-red-700 [&::-webkit-details-marker]:hidden`}>🗑 Delete</summary>
+              <form action={deleteQuote} className="absolute right-0 z-20 mt-2 w-72 rounded-xl border border-slate-200 bg-white p-4 text-sm shadow-lg">
+                <input type="hidden" name="quoteId" value={q.id} />
+                <p className="font-medium text-slate-900">Delete quote #{q.number}?</p>
+                <p className="mt-1 text-slate-500">All its options and line items go with it. This can&apos;t be undone.</p>
+                <button className={`${btn} mt-3 w-full bg-red-600 text-white`}>Yes, delete this quote</button>
+              </form>
+            </details>
+          )}
         </div>
       </div>
+      {delerror && <p className="rounded-md bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-800">{delerror}</p>}
 
       {q.contract ? (
         <div className="rounded-md bg-slate-50 border border-slate-200 px-4 py-3 text-sm flex flex-wrap gap-3 items-center justify-between">
@@ -113,77 +142,106 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
             </div>
           )}
           <datalist id={`groups-${opt.id}`}>{[...new Set(opt.lineItems.map((l) => l.choiceGroup).filter(Boolean))].map((g) => <option key={g} value={g!} />)}</datalist>
-          <p className="text-xs text-slate-500">Tip: give two or more lines the same <b>choice group</b> (e.g. &quot;Turf type&quot;) and the customer picks one on their proposal; the price updates as they pick. Tick &quot;not default&quot; on the ones that shouldn&apos;t be pre-selected.</p>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="text-left text-slate-500"><tr>
-                <th className="py-2 pr-2 font-medium">Item</th><th className="py-2 pr-2 font-medium">Qty</th><th className="py-2 pr-2 font-medium">Unit price</th>
-                {costs && <th className="py-2 pr-2 font-medium">Unit cost</th>}<th className="py-2 pr-2 font-medium">Add-on</th><th className="py-2 pr-2 font-medium text-right">Amount</th><th /></tr></thead>
-              <tbody>
-                {opt.lineItems.map((l) => (
-                  <tr key={l.id} className="border-t border-slate-100 align-top">
-                    <td colSpan={costs ? 7 : 6} className="py-2">
-                      <form action={updateLine} className="flex flex-wrap gap-2 items-center">
-                        <input type="hidden" name="lineId" value={l.id} />
-                        <input name="name" defaultValue={l.name} disabled={!edit} className={`${input} flex-1 min-w-48`} />
-                        <span className="flex items-center gap-1"><input name="quantity" type="number" step="0.01" defaultValue={Number(l.quantity)} disabled={!edit} className={`${input} w-24`} /><span className="text-xs text-slate-500">{UNIT[l.unit]}</span></span>
-                        <input name="unitPrice" type="number" step="0.01" defaultValue={Number(l.unitPrice)} disabled={!edit} className={`${input} w-28`} />
-                        {costs && <input name="unitCost" type="number" step="0.01" defaultValue={Number(l.unitCost)} disabled={!edit || !approver} className={`${input} w-28`} />}
-                        <label className="flex items-center gap-1 text-xs"><input type="checkbox" name="isOptional" defaultChecked={l.isOptional} disabled={!edit} /> {l.choiceGroup ? "not default" : "optional"}</label>
-                        <input name="choiceGroup" defaultValue={l.choiceGroup ?? ""} disabled={!edit} list={`groups-${opt.id}`} placeholder="Choice group" title="Lines with the same choice group are alternatives the customer picks between (e.g. Turf type). Leave one not optional as the default."
-                          className={`${input} w-32 ${l.choiceGroup ? "border-violet-300 bg-violet-50" : ""}`} />
-                        <span className="ml-auto tabular-nums w-28 text-right">{usd(Number(l.quantity) * Number(l.unitPrice), 2)}</span>
-                        {edit && <button className="text-violet-700 text-xs">Save</button>}
-                        {edit && <button formAction={deleteLine} className="text-red-600 text-xs">Remove</button>}
-                      </form>
-                      {(sels.get(l.id) ?? []).map((s) => (
-                        <form key={s.groupId} action={setLineSelection} className="mt-1 ml-1 flex flex-wrap items-center gap-2 text-xs">
-                          <input type="hidden" name="lineId" value={l.id} /><input type="hidden" name="groupId" value={s.groupId} />
-                          <span className="text-slate-500">{s.groupName}:</span>
-                          <select name="optionId" defaultValue={s.pickedId ?? ""} disabled={!edit} className={`${input} py-1 text-xs ${s.pickedId ? "" : "border-amber-300 bg-amber-50"}`}>
-                            <option value="">Customer chooses</option>{s.options.map((o) => <option key={o.id} value={o.id}>{o.name}{o.unitDiff ? ` (+$${o.unitDiff.toFixed(2)}/unit)` : ""}</option>)}</select>
-                          {edit && <button className="text-violet-700">Set</button>}
-                          {edit && <button name="drop" value="1" className="text-slate-400 hover:text-red-600" title="Stop offering this pick on this line">×</button>}
-                        </form>
-                      ))}
-                      {edit && lookGroups.some((g) => !(sels.get(l.id) ?? []).some((s) => s.groupId === g.id)) && (
-                        <form action={setLineSelection} className="mt-1 ml-1 flex items-center gap-2 text-xs">
-                          <input type="hidden" name="lineId" value={l.id} /><input type="hidden" name="groupId" value="" /><input type="hidden" name="add" value="1" />
-                          <select name="addGroupId" required className={`${input} py-1 text-xs text-slate-500`} defaultValue="">
-                            <option value="" disabled>+ Let the customer pick…</option>{lookGroups.filter((g) => !(sels.get(l.id) ?? []).some((s) => s.groupId === g.id)).map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
-                          <button className="text-violet-700">Add</button>
-                        </form>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-                {!opt.lineItems.length && <tr><td className="py-6 text-slate-500" colSpan={7}>No items yet. Add from the price book below.</td></tr>}
-              </tbody>
-            </table>
-          </div>
+          <ul className="space-y-3">
+            {opt.lineItems.map((l) => {
+              const qty = Number(l.quantity), price = qty * Number(l.unitPrice), cost = qty * Number(l.unitCost);
+              const margin = price > 0 ? Math.round(((price - cost) / price) * 1000) / 10 : 0;
+              return (
+                <li key={l.id} className={`rounded-xl border p-3 sm:p-4 ${l.choiceGroup ? "border-violet-200 bg-violet-50/40" : "border-slate-200"}`}>
+                  {/* The key changes when the saved values do, so the boxes always show what was saved (not what was typed before). */}
+                  <form key={[l.name, qty, Number(l.unitPrice), Number(l.unitCost), l.choiceGroup, l.isOptional].join("|")} action={updateLine} className="space-y-3">
+                    <input type="hidden" name="lineId" value={l.id} />
+                    <div className="flex items-start gap-3">
+                      <label className="block min-w-0 flex-1">
+                        <span className="mb-1 block text-xs font-medium text-slate-500">Item</span>
+                        <input name="name" defaultValue={l.name} disabled={!edit} className={`${field} font-medium`} />
+                      </label>
+                      <div className="shrink-0 pt-5 text-right">
+                        <div className="text-lg font-semibold tabular-nums text-slate-900">{usd(price, 2)}</div>
+                        {costs && price > 0 && <div className={`text-xs font-medium ${cost === 0 ? "text-amber-700" : margin < minMargin ? "text-red-600" : "text-green-700"}`}>
+                          {cost === 0 ? "no cost entered" : `${margin}% margin`}</div>}
+                      </div>
+                    </div>
+                    <div className={`grid grid-cols-2 gap-3 ${costs ? "md:grid-cols-4" : "md:grid-cols-3"}`}>
+                      <Num label="Quantity" name="quantity" value={qty} suffix={UNIT[l.unit]} disabled={!edit} />
+                      <Num label={`Price per ${UNIT[l.unit]}`} name="unitPrice" value={Number(l.unitPrice)} prefix="$" disabled={!edit} />
+                      {costs && <Num label={`Cost per ${UNIT[l.unit]}`} name="unitCost" value={Number(l.unitCost)} prefix="$" disabled={!edit || !approver} />}
+                      <label className="block min-w-0">
+                        <span className="mb-1 block text-xs font-medium text-slate-500">Choice group</span>
+                        <input name="choiceGroup" defaultValue={l.choiceGroup ?? ""} disabled={!edit} list={`groups-${opt.id}`} placeholder="None"
+                          title="Lines with the same choice group are alternatives the customer picks between (e.g. Turf type). Leave one not optional as the default."
+                          className={`${field} ${l.choiceGroup ? "border-violet-300 bg-violet-50" : ""}`} />
+                      </label>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700">
+                        <input type="checkbox" name="isOptional" defaultChecked={l.isOptional} disabled={!edit} className="h-5 w-5 accent-violet-700" />
+                        {l.choiceGroup ? "Not the default pick" : "Optional add-on"}</label>
+                      {edit && <div className="ml-auto flex gap-2">
+                        <button className={`${btn} bg-violet-700 text-white`}>Save</button>
+                        <button formAction={deleteLine} formNoValidate className={`${btn} border border-red-200 text-red-700`}>Remove</button>
+                      </div>}
+                    </div>
+                  </form>
+                  {(sels.get(l.id) ?? []).map((s) => (
+                    <form key={s.groupId} action={setLineSelection} className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 text-sm">
+                      <input type="hidden" name="lineId" value={l.id} /><input type="hidden" name="groupId" value={s.groupId} />
+                      <span className="text-slate-500">{s.groupName}:</span>
+                      <select name="optionId" defaultValue={s.pickedId ?? ""} disabled={!edit} className={`${input} ${s.pickedId ? "" : "border-amber-300 bg-amber-50"}`}>
+                        <option value="">Customer chooses</option>{s.options.map((o) => <option key={o.id} value={o.id}>{o.name}{o.unitDiff ? ` (+$${o.unitDiff.toFixed(2)}/unit)` : ""}</option>)}</select>
+                      {edit && <button className={`${btn} border border-slate-300`}>Set</button>}
+                      {edit && <button name="drop" value="1" className={`${btn} text-slate-500 hover:text-red-600`} title="Stop offering this pick on this line">Remove pick</button>}
+                    </form>
+                  ))}
+                  {edit && lookGroups.some((g) => !(sels.get(l.id) ?? []).some((s) => s.groupId === g.id)) && (
+                    <form action={setLineSelection} className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+                      <input type="hidden" name="lineId" value={l.id} /><input type="hidden" name="groupId" value="" /><input type="hidden" name="add" value="1" />
+                      <select name="addGroupId" required className={`${input} text-slate-500`} defaultValue="">
+                        <option value="" disabled>+ Let the customer pick…</option>{lookGroups.filter((g) => !(sels.get(l.id) ?? []).some((s) => s.groupId === g.id)).map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
+                      <button className={`${btn} border border-slate-300`}>Add</button>
+                    </form>
+                  )}
+                </li>
+              );
+            })}
+            {!opt.lineItems.length && <li className="rounded-xl border border-dashed border-slate-300 py-8 text-center text-slate-500">No items yet. Add one from the price book below.</li>}
+          </ul>
+          <p className="text-xs text-slate-500">Tip: give two or more lines the same <b>choice group</b> (e.g. &quot;Turf type&quot;) and the customer picks one on their proposal. Tick &quot;Not the default pick&quot; on the ones that shouldn&apos;t be pre-selected.</p>
           {edit && (
-            <div className="border-t border-slate-200 pt-3 space-y-3">
-              <form action={addLine} className="flex flex-wrap gap-2 items-center">
+            <div className="rounded-xl bg-slate-50 p-3 sm:p-4 space-y-4">
+              <h3 className="font-semibold text-slate-900">Add an item</h3>
+              <form action={addLine} className="grid grid-cols-2 gap-3 md:grid-cols-[1fr_10rem_auto_auto] md:items-end">
                 <input type="hidden" name="optionId" value={opt.id} />
-                <select name="productId" required className={`${input} flex-1 min-w-56`} defaultValue="">
-                  <option value="" disabled>Add from price book…</option>
-                  {products.map((p) => <option key={p.id} value={p.id}>{p.name} — {usd(p.price, 2)}/{UNIT[p.unit]}</option>)}
-                </select>
-                <input name="quantity" type="number" step="0.01" placeholder="Qty / sq ft" className={`${input} w-28`} />
-                <label className="flex items-center gap-1 text-xs"><input type="checkbox" name="isOptional" /> optional add-on</label>
-                <button className={`${btn} bg-slate-900 text-white`}>Add</button>
+                <label className="col-span-2 block min-w-0 md:col-span-1">
+                  <span className="mb-1 block text-xs font-medium text-slate-500">From the price book</span>
+                  <select name="productId" required className={field} defaultValue="">
+                    <option value="" disabled>Pick an item…</option>
+                    {products.map((p) => <option key={p.id} value={p.id}>{p.name} — {usd(p.price, 2)}/{UNIT[p.unit]}</option>)}
+                  </select>
+                </label>
+                <Num label="Quantity" name="quantity" placeholder="1" />
+                <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-700">
+                  <input type="checkbox" name="isOptional" className="h-5 w-5 accent-violet-700" /> Optional</label>
+                <button className={`${btn} col-span-2 bg-slate-900 py-2.5 text-white md:col-span-1`}>Add item</button>
               </form>
-              <details>
-                <summary className="text-sm text-violet-700 cursor-pointer">Add a custom item</summary>
-                <form action={addLine} className="flex flex-wrap gap-2 items-center mt-2">
+              <details className="border-t border-slate-200 pt-3">
+                <summary className="cursor-pointer py-1 text-sm font-medium text-violet-700">Or add a custom item</summary>
+                <form action={addLine} className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4 md:items-end">
                   <input type="hidden" name="optionId" value={opt.id} />
-                  <input name="name" placeholder="Description" required className={`${input} flex-1 min-w-48`} />
-                  <input name="quantity" type="number" step="0.01" placeholder="Qty" className={`${input} w-20`} />
-                  <select name="unit" className={input}>{Object.entries(UNIT).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-                  <input name="unitPrice" type="number" step="0.01" placeholder="Unit price" required className={`${input} w-28`} />
-                  {costs && <input name="unitCost" type="number" step="0.01" placeholder="Unit cost" className={`${input} w-28`} />}
-                  <label className="flex items-center gap-1 text-xs"><input type="checkbox" name="isOptional" /> optional</label>
-                  <button className={`${btn} bg-slate-900 text-white`}>Add</button>
+                  <label className="col-span-2 block md:col-span-4">
+                    <span className="mb-1 block text-xs font-medium text-slate-500">Description</span>
+                    <input name="name" placeholder="e.g. Haul away old grass" required className={field} />
+                  </label>
+                  <Num label="Quantity" name="quantity" placeholder="1" />
+                  <label className="block">
+                    <span className="mb-1 block text-xs font-medium text-slate-500">Unit</span>
+                    <select name="unit" className={field}>{Object.entries(UNIT).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+                  </label>
+                  <Num label="Price per unit" name="unitPrice" prefix="$" required />
+                  {costs ? <Num label="Cost per unit" name="unitCost" prefix="$" /> : <span className="hidden md:block" />}
+                  <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-700">
+                    <input type="checkbox" name="isOptional" className="h-5 w-5 accent-violet-700" /> Optional</label>
+                  <button className={`${btn} bg-slate-900 py-2.5 text-white md:col-start-4`}>Add item</button>
                 </form>
               </details>
             </div>

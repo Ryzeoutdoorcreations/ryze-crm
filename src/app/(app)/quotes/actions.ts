@@ -7,7 +7,7 @@ import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
 import { assertCustomer, ownLine, ownOption, ownQuote } from "@/lib/scope";
 import { audit } from "@/lib/audit";
-import { can } from "@/lib/permissions";
+import { can, canDeleteQuote } from "@/lib/permissions";
 import { getSetting } from "@/lib/settings";
 import { optionTotals, applyDiscount } from "@/lib/quote-math";
 import { advanceDeal } from "@/lib/sales-flow";
@@ -250,4 +250,25 @@ export async function uploadYardPhoto(formData: FormData) {
   ]);
   await audit(session.user.id, "quote", quoteId, "yard_photo");
   revalidatePath(`/quotes/${quoteId}`);
+}
+
+export async function deleteQuote(formData: FormData) {
+  const session = await requireAccess("quotes", "edit");
+  const { user, perms } = session;
+  const quoteId = str(formData, "quoteId");
+  await ownQuote(session, quoteId);
+  const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { contract: { select: { id: true } } } });
+  if (!canDeleteQuote(perms, q)) redirect(`/quotes/${q.id}?delerror=${encodeURIComponent("Only a manager can delete a quote that was already sent.")}`);
+  if (q.contract || (await db.job.count({ where: { quoteId } })))
+    redirect(`/quotes/${q.id}?delerror=${encodeURIComponent("This quote has a contract or job made from it, so it can't be deleted. Archive it instead.")}`);
+  await db.financingLoan.updateMany({ where: { quoteId }, data: { quoteId: null } });
+  await db.quote.delete({ where: { id: quoteId } });
+  await audit(user.id, "quote", quoteId, "delete", { number: q.number, title: q.title, total: Number(q.total) });
+  await db.activity.create({ data: { type: "note", body: `Quote #${q.number}${q.title ? ` (${q.title})` : ""} was deleted.`, customerId: q.customerId, userId: user.id } });
+  if (q.opportunityId) {
+    const left = await db.quote.findFirst({ where: { opportunityId: q.opportunityId }, orderBy: { updatedAt: "desc" }, select: { total: true } });
+    await db.opportunity.update({ where: { id: q.opportunityId }, data: { value: left?.total ?? 0 } });
+  }
+  revalidatePath("/quotes");
+  redirect(`/customers/${q.customerId}?deleted=quote`);
 }

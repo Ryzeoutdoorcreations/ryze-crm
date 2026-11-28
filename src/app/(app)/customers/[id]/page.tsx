@@ -49,7 +49,7 @@ const Collapsible = ({ title, count, open, children }: { title: string; count: n
   </details>
 );
 
-export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string; finok?: string; finerror?: string }> }) {
+export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string }> }) {
   const session = await requireAccess("customers");
   const { perms } = session;
   const { id } = await params;
@@ -81,6 +81,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const lifetime = c.invoices.filter((i) => i.status !== "void").reduce((s, i) => s + Number(i.paid), 0);
   return (
     <div className="space-y-4 max-w-5xl">
+      {sp.deleted === "quote" && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">Quote deleted.</p>}
       <div>
         <h1 className="text-2xl font-bold text-slate-900">{c.displayName}</h1>
         <p className="text-sm text-slate-500 mt-1">

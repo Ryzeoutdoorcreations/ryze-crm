@@ -28,6 +28,6 @@ export function navFor(session: Session) {
   const items = NAV.filter((n) => (n.href === "/settings" ? settingsTabsFor(session.perms).length > 0
     : n.href === "/crew" ? can(session.perms, "projects") && (!!session.user.crewMember || session.user.role.key === "installer")
     : !n.module || can(session.perms, n.module))).map(({ href, label, icon }) => ({ href, label, icon }));
-  const tabs = TAB_ORDER.filter((h) => items.some((i) => i.href === h)).slice(0, 4);
+  const tabs = TAB_ORDER.filter((h) => items.some((i) => i.href === h)).slice(0, 6);
   return { items, tabs };
 }

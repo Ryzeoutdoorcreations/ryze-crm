@@ -64,7 +64,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 
 function unitFor(u?: string | null): PricingUnit {
   const s = (u ?? "").toLowerCase().replace(/[^a-z]/g, "");
-  if (/^(sqft|squarefeet|squarefoot|sf|ft2)$/.test(s)) return "SQFT";
+  if (/^(sqft|sqfeet|sqfoot|squarefeet|squarefoot|sf|ft2)$/.test(s)) return "SQFT";
   if (/^(ft|feet|foot|lf|linft|linearfeet|linearfoot)$/.test(s)) return "LINFT";
   if (/^(hr|hrs|hour|hours)$/.test(s)) return "HOUR";
   return "EACH";
@@ -74,17 +74,18 @@ function unitFor(u?: string | null): PricingUnit {
 export function linesFromArcsite(li: ArcLineItems) {
   const lines: { name: string; description: string | null; quantity: number; unit: PricingUnit; unitPrice: number; unitCost: number; order: number; sku?: string | null; arcProductId?: string | null; arcDesc?: string | null }[] = [];
   for (const l of li.line_items ?? []) {
-    const total = Number(l.total ?? 0), qty = Number(l.quantity ?? 0), unit = unitFor(l.unit);
+    // ArcSite's line "total" (what the customer pays, after per-item adjustments) and "cost" are both for the
+    // WHOLE line (cost = unit cost × quantity), so per-unit amounts are those divided by the quantity.
+    const total = Number(l.total ?? 0), qty = Number(l.quantity ?? 0), unit = unitFor(l.unit), lineCost = Number(l.cost ?? 0);
     const known = unit !== "EACH" || /^(ea|each|pcs?|units?)?$/i.test((l.unit ?? "").trim());
     // Our quantities keep 2 decimals; when that would change the price, bill it as 1 × the line total instead.
-    const q2 = r2(qty), price = l.price != null ? Number(l.price) : qty ? total / qty : total;
+    const q2 = r2(qty), price = qty ? total / qty : total;
     const exact = q2 > 0 && Math.abs(r2(q2 * r2(price)) - r2(total)) < 0.01;
     const desc = [clean(l.description), !known && l.unit ? `${qty} ${l.unit}` : null, !exact && qty && qty !== 1 ? `${qty} ${l.unit ?? ""}`.trim() : null]
       .filter((v, i, a) => v && a.indexOf(v) === i).join(" · ") || null;
-    const cost = Number(l.cost ?? 0);
     lines.push({ name: clean(l.name) ?? "Item", description: desc, order: lines.length, sku: clean(l.sku), arcProductId: clean(l.product_id), arcDesc: clean(l.description),
-      ...(exact ? { quantity: q2, unit, unitPrice: r2(price), unitCost: r2(cost) }
-        : { quantity: 1, unit: "EACH" as PricingUnit, unitPrice: r2(total), unitCost: r2(cost * (qty || 1)) }) });
+      ...(exact ? { quantity: q2, unit, unitPrice: r2(price), unitCost: q2 ? r2(lineCost / q2) : 0 }
+        : { quantity: 1, unit: "EACH" as PricingUnit, unitPrice: r2(total), unitCost: r2(lineCost) }) });
   }
   const extra = (name: string, amount: number) => { if (amount) lines.push({ name, description: null, quantity: 1, unit: "EACH", unitPrice: r2(amount), unitCost: 0, order: lines.length }); };
   extra(clean(li.discount_description) ?? "Discount", -Math.abs(Number(li.discount ?? 0)));

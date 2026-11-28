@@ -20,11 +20,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   if (session.user.mustChangePassword) redirect("/account/password");
   const { items, tabs } = navFor(session);
   return (
-    <div className="min-h-screen bg-slate-50 md:flex">
+    <div className="min-h-screen bg-slate-50">
       <Suspense><NavProgress /></Suspense>
       <ImageShrinker />
       <AppNav items={items} tabs={tabs} user={session.user.name} role={session.user.role.name} logout={logout} />
-      <main className="min-w-0 flex-1 p-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:p-8">{children}</main>
+      <main className="min-w-0 px-4 pt-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:px-8 md:pt-6">{children}</main>
     </div>
   );
 }

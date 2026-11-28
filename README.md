@@ -43,3 +43,9 @@ npm run dev
 - Customer search and duplicate filter
 - Customer profile: properties, opportunities, quotes, jobs, invoices and notes
 - Drag-and-drop sales pipeline, which logs stage changes and asks for a lost reason
+
+## Hosting regions
+
+The database (Supabase) is in US West (Oregon, us-west-2). Netlify's Functions region is set to
+US West (Oregon, `pdx`) under Cloud compute > Functions > Region, so pages and the database sit side
+by side. Changing that setting only takes effect on the next deploy.

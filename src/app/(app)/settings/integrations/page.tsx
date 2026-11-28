@@ -1,6 +1,8 @@
 import { requireAccess } from "@/lib/auth";
 import { e164, textingNumbers, textingStatus } from "@/lib/ringcentral";
-import { arcsitePullAction, siroPushUpcomingAction, testTextAction } from "./actions";
+import { arcsitePullAction, goodleapCategoryAction, siroPushUpcomingAction, testTextAction } from "./actions";
+import { goodleapStatus } from "@/lib/goodleap";
+import { getSetting } from "@/lib/settings";
 import { siroStatus } from "@/lib/siro";
 import { db } from "@/lib/db";
 import { arcsiteStatus } from "@/lib/arcsite";
@@ -11,8 +13,9 @@ export const dynamic = "force-dynamic";
 export default async function IntegrationsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   await requireAccess("settings");
   const sp = await searchParams;
-  const [rc, ghl, arc, siro, recCount, lastRec] = await Promise.all([textingStatus(), ghlStatus(), arcsiteStatus(), siroStatus(),
-    db.callRecording.count(), db.callRecording.findFirst({ orderBy: { createdAt: "desc" }, select: { createdAt: true } })]);
+  const [rc, ghl, arc, siro, recCount, lastRec, gl, glCategory] = await Promise.all([textingStatus(), ghlStatus(), arcsiteStatus(), siroStatus(),
+    db.callRecording.count(), db.callRecording.findFirst({ orderBy: { createdAt: "desc" }, select: { createdAt: true } }),
+    goodleapStatus(), getSetting("goodleap.categoryId")]);
   const allKeys = Object.values(rc.keys).every(Boolean);
   const nums = rc.signIn === "ok" ? await textingNumbers().catch((e: Error) => ({ error: e.message })) : null;
   const dot = (ok: boolean | null) => <span className={`inline-block h-2.5 w-2.5 rounded-full ${ok === null ? "bg-slate-300" : ok ? "bg-green-500" : "bg-red-500"}`} />;
@@ -21,6 +24,25 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
       <h1 className="text-2xl font-bold text-slate-900">Integrations</h1>
       {sp.ok && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">{sp.ok}</p>}
       {sp.error && <p className="rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
+      <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
+        <div className="flex items-center gap-2"><h2 className="font-semibold text-slate-900">GoodLeap (financing)</h2>
+          <span className="ml-auto flex items-center gap-1.5 text-sm">{dot(gl.ok)}{gl.ok ? "Connected" : gl.ok === false ? "Keys set, but GoodLeap said no" : "Not connected"}</span></div>
+        <ul className="text-sm space-y-1">{Object.entries(gl.keys).map(([k, set]) => (
+          <li key={k} className="flex items-center gap-2">{dot(set)}<code className="text-xs">{k}</code><span className="text-slate-500">{set ? "set" : "missing"}</span></li>))}</ul>
+        {gl.error && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-800">{gl.error}</p>}
+        <p className="text-sm text-slate-600">Quotes show GoodLeap&apos;s monthly payment options and a button to email the customer a GoodLeap application (they fill in their own details on GoodLeap&apos;s site). Loans show on the customer and job with their status, checked every hour, and the job has &quot;Mark install complete&quot;.</p>
+        {gl.ok && (
+          <form action={goodleapCategoryAction} className="flex flex-wrap items-end gap-2 border-t border-slate-100 pt-3">
+            <label className="text-xs text-slate-600">Install category for payment options
+              <select name="categoryId" defaultValue={glCategory} required className="block rounded-md border border-slate-300 px-2 py-1.5 text-sm">
+                <option value="" disabled>Pick one…</option>
+                {gl.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+            <button className="rounded-md bg-violet-700 px-4 py-1.5 text-sm font-medium text-white">Save</button>
+            {!glCategory && <span className="text-xs text-amber-800">Pick one so quotes can show payment options (usually Home Improvement).</span>}
+          </form>
+        )}
+      </section>
+
       <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
         <div className="flex items-center gap-2"><h2 className="font-semibold text-slate-900">ArcSite (designs → quotes)</h2>
           <span className="ml-auto flex items-center gap-1.5 text-sm">{dot(arc.ok)}{arc.ok ? "Connected" : arc.ok === false ? "Key set, but ArcSite said no" : "Not connected"}</span></div>

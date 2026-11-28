@@ -5,6 +5,13 @@ import { audit } from "@/lib/audit";
 import { sendText } from "@/lib/texting";
 import { syncProject } from "@/lib/arcsite";
 import { pushUpcomingToSiro } from "@/lib/siro";
+import { setSetting } from "@/lib/settings";
+
+export async function goodleapCategoryAction(f: FormData) {
+  const { user } = await requireAccess("settings", "edit");
+  await setSetting("goodleap.categoryId", String(f.get("categoryId") ?? ""), user.id);
+  redirect(`/settings/integrations?ok=${encodeURIComponent("GoodLeap install category saved.")}`);
+}
 
 export async function testTextAction(f: FormData) {
   const { user } = await requireAccess("settings", "edit");

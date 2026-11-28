@@ -601,3 +601,32 @@ model CallRecording {
 
   @@index([customerId])
 }
+
+/// A GoodLeap loan linked to a customer (and their deal / job). Status is refreshed from GoodLeap every hour.
+model FinancingLoan {
+  id             String    @id @default(cuid())
+  /// Empty until the customer submits a ShareApp application (then found by referenceNumber)
+  goodleapLoanId String?   @unique
+  customerId     String
+  quoteId        String?
+  /// The GoodLeap application link sent to the customer (ShareApp)
+  shareLink      String?
+  shareEmail     String?
+  opportunityId  String?
+  jobId          String?
+  amount         Decimal?  @db.Decimal(12, 2)
+  status         String?
+  applicantName  String?
+  referenceNumber String?   @unique
+  installCompleteAt DateTime?
+  raw            Json?
+  rawStatus      Json?
+  lastCheckedAt  DateTime?
+  lastError      String?
+  createdById    String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([customerId])
+  @@index([jobId])
+}

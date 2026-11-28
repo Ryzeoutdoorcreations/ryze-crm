@@ -6,6 +6,7 @@ import { assertCustomer } from "@/lib/scope";
 import { audit } from "@/lib/audit";
 import { can } from "@/lib/permissions";
 import { usd, date, phone } from "@/lib/format";
+import { FinancingCard } from "@/components/financing-card";
 import Link from "next/link";
 import { createQuote } from "../../quotes/actions";
 import { CustomerAppointments } from "@/components/customer-appointments";
@@ -46,7 +47,7 @@ const Collapsible = ({ title, count, open, children }: { title: string; count: n
   </details>
 );
 
-export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string }> }) {
+export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string; finok?: string; finerror?: string }> }) {
   const session = await requireAccess("customers");
   const { perms } = session;
   const { id } = await params;
@@ -151,6 +152,8 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           </ul>
         ) : <p className="text-sm text-slate-500">No notes yet.</p>}
       </Collapsible>
+      {can(perms, "financials") && <FinancingCard customerId={c.id} back={`/customers/${c.id}`} ok={sp.finok} error={sp.finerror}
+        canLink={can(perms, "financials", "create") || can(perms, "financials", "edit")} canInstall={can(perms, "financials", "edit") || can(perms, "production", "edit")} />}
       {recordings.length > 0 && (
         <Collapsible title="Sales recordings (Siro)" count={recordings.length}>
           <ul className="space-y-3 text-sm">{recordings.map((r) => (

@@ -1,0 +1,39 @@
+import { goodleapReady, paymentOptions } from "@/lib/goodleap";
+import { sendApplicationAction } from "@/app/(app)/financing/actions";
+
+/**
+ * GoodLeap on a quote: monthly payment options for the total, and "Send GoodLeap application" (ShareApp link by email).
+ * Rendered inside <Suspense>, so a slow GoodLeap never holds up the quote page.
+ */
+export async function PaymentOptions({ quoteId, amount, email, canSend }: { quoteId: string; amount: number; email: string | null; canSend: boolean }) {
+  if (!goodleapReady() || amount <= 0) return null;
+  const res = await paymentOptions(amount);
+  if (!res) return null;
+  const rows = res.options.filter((o) => o.monthly || o.termMonths || o.apr);
+  const money = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return (
+    <div id="financing" className="bg-white rounded-xl border border-slate-200 p-5 space-y-2 text-sm">
+      <h3 className="font-semibold text-slate-900">GoodLeap financing</h3>
+      {res.error && <p className="text-xs text-amber-800">{res.error}</p>}
+      {rows.length > 0 ? (
+        <ul className="space-y-1">{rows.map((o) => (
+          <li key={o.offerId} className="flex justify-between gap-2"><span className="text-slate-700">{o.name}{o.termMonths ? ` · ${o.termMonths} mo` : ""}{o.apr != null ? ` · ${o.apr}%` : ""}</span>
+            <span className="tabular-nums font-medium">{o.monthly ? `${money(o.monthly)}/mo` : ""}</span></li>))}</ul>
+      ) : !res.error && <p className="text-xs text-slate-500">GoodLeap didn&apos;t return payment amounts for this total.</p>}
+      <p className="text-xs text-slate-400">Estimates with autopay. Final terms depend on approval.</p>
+      {canSend && res.options.length > 0 && (
+        <form action={sendApplicationAction} className="space-y-2 border-t border-slate-100 pt-3">
+          <input type="hidden" name="quoteId" value={quoteId} />
+          <p className="font-medium text-slate-800">Send the customer a GoodLeap application</p>
+          <label className="block text-xs text-slate-600">Loan program
+            <select name="offerId" required className="mt-0.5 block w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm">
+              {res.options.map((o) => <option key={o.offerId} value={o.offerId}>{o.name}{o.monthly ? ` (${money(o.monthly)}/mo)` : ""}</option>)}</select></label>
+          <label className="block text-xs text-slate-600">Customer email
+            <input name="email" type="email" required defaultValue={email ?? ""} className="mt-0.5 block w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm" /></label>
+          <button className="w-full rounded-md bg-violet-700 px-3 py-2 text-sm font-medium text-white">Email application for {money(amount)}</button>
+          <p className="text-xs text-slate-400">GoodLeap emails them a secure link. They enter their own details on GoodLeap&apos;s site, and the loan shows up on this customer automatically.</p>
+        </form>
+      )}
+    </div>
+  );
+}

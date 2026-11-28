@@ -8,6 +8,7 @@ import { assertCustomer } from "@/lib/scope";
 import { date, phone, usd } from "@/lib/format";
 import { INVOICE_KINDS, INVOICE_STATUS, STATUS_STYLE, jobBalanceToBill } from "@/lib/invoices";
 import { NewInvoiceForm } from "@/components/new-invoice-form";
+import { FinancingCard } from "@/components/financing-card";
 import { addJobNoteAction, updateJobAction } from "../actions";
 import { JobStage } from "@/components/job-stage";
 import { completeVisitAction, scheduleVisitAction } from "../../production/calendar/actions";
@@ -17,7 +18,7 @@ const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm block";
 const ymd = (d: Date | null) => (d ? d.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }) : "");
 const time = (d: Date | null) => (d ? d.toLocaleTimeString("en-US", { timeZone: "America/Phoenix", hour: "numeric", minute: "2-digit" }) : "");
 
-export default async function JobPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ ok?: string; error?: string }> }) {
+export default async function JobPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ ok?: string; error?: string; finok?: string; finerror?: string }> }) {
   const session = await requireAccess("production");
   const { perms } = session;
   const { id } = await params;
@@ -177,6 +178,8 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           {can(perms, "financials", "create") && <NewInvoiceForm customerId={job.customerId} jobId={job.id} back={`/jobs/${job.id}`} suggested={toBill} defaultKind={live.length ? "progress" : "deposit"} />}
         </section>
       )}
+      {(showMoney || editable) && <FinancingCard customerId={job.customerId} jobId={job.id} back={`/jobs/${job.id}`} ok={sp.finok} error={sp.finerror}
+        canLink={can(perms, "financials", "create") || can(perms, "financials", "edit")} canInstall={can(perms, "financials", "edit") || editable} />}
     </div>
   );
 }

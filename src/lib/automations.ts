@@ -6,6 +6,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { db } from "./db";
 import { moveDeal } from "./sales-flow";
+import { refreshOpenLoans } from "./goodleap";
 
 const THROTTLE_MS = 10 * 60_000;
 
@@ -37,6 +38,9 @@ export async function runAutomations(userId: string | null = null) {
     await db.automationRule.update({ where: { id: rule.id }, data: { lastRunAt: new Date(), runCount: { increment: moved } } });
     results.push({ rule: rule.name, moved });
   }
+  // GoodLeap has no webhooks, so loan statuses are checked here (hourly).
+  const loans = await refreshOpenLoans().catch((e) => { console.error("GoodLeap refresh", e); return 0; });
+  if (loans) results.push({ rule: "GoodLeap loan status check", moved: loans });
   await db.setting.upsert({ where: { key: "automations.lastRunAt" }, update: { value: new Date().toISOString() }, create: { key: "automations.lastRunAt", value: new Date().toISOString() } });
   return results;
 }

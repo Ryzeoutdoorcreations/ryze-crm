@@ -1,0 +1,213 @@
+/**
+ * GoodLeap (financing). Built from GoodLeap's "Full Loan Submission and Management" Postman collection:
+ *   Basic auth (Org ID : Org Key), base …/posfinancing/rest/v2
+ *   GET /categories, /promotions, /offers?categoryId&promotionIds[], /payments?amount&offerIds[n]&promotionIds[]
+ *   GET /loans/:id, /loans/:id/status, /loans?referenceNumber=   POST /loans/:id/milestones { name: "INSTALL_COMPLETE" }
+ * GoodLeap doesn't publish its response fields, so values are read defensively and the raw replies are kept.
+ * Netlify env: GOODLEAP_BASE_URL, GOODLEAP_ORG_ID, GOODLEAP_ORG_KEY.
+ */
+import { Prisma } from "@prisma/client";
+import { db } from "./db";
+import { audit } from "./audit";
+
+const base = () => (process.env.GOODLEAP_BASE_URL ?? "").trim().replace(/\/$/, "");
+const orgId = () => (process.env.GOODLEAP_ORG_ID ?? "").trim();
+const orgKey = () => (process.env.GOODLEAP_ORG_KEY ?? "").trim();
+export const goodleapReady = () => !!base() && !!orgId() && !!orgKey();
+
+async function gl<T = unknown>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+  if (!goodleapReady()) throw new Error("GOODLEAP_BASE_URL, GOODLEAP_ORG_ID and GOODLEAP_ORG_KEY must all be set in Netlify.");
+  const res = await fetch(`${base()}${path}`, { method, cache: "no-store", signal: AbortSignal.timeout(10_000),
+    headers: { Authorization: `Basic ${Buffer.from(`${orgId()}:${orgKey()}`).toString("base64")}`, Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined });
+  const text = await res.text();
+  let j: unknown = null;
+  try { j = text ? JSON.parse(text) : null; } catch { j = text; }
+  if (!res.ok) {
+    const msg = typeof j === "object" && j ? (pickStr(j, ["message", "error", "detail", "title"]) ?? JSON.stringify(j).slice(0, 200)) : String(j).slice(0, 200);
+    const why = res.status === 401 ? "the Org ID or Org Key was rejected" : res.status === 403 ? "not allowed for this organization" : res.status === 404 ? "not found" : `error ${res.status}`;
+    throw new Error(`GoodLeap: ${why}${msg ? ` (${msg})` : ""}`);
+  }
+  return j as T;
+}
+
+// ── Reading unknown JSON ──
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
+/** First string/number found under any of `keys`, searching nested objects breadth-first. */
+function pick(v: unknown, keys: string[], depth = 3): unknown {
+  let level: unknown[] = [v];
+  for (let d = 0; d <= depth && level.length; d++) {
+    for (const o of level) if (isObj(o)) for (const k of keys) {
+      const x = o[k];
+      if (typeof x === "string" || typeof x === "number" || typeof x === "boolean") return x;
+      if (isObj(x) && ("value" in x) && (typeof x.value === "number" || typeof x.value === "string")) return x.value; // { type: "USD", value: 123 }
+    }
+    level = level.flatMap((o) => (isObj(o) ? Object.values(o).filter((x) => isObj(x) || Array.isArray(x)).flatMap((x) => (Array.isArray(x) ? x : [x])) : []));
+  }
+  return undefined;
+}
+const pickStr = (v: unknown, keys: string[]) => { const x = pick(v, keys); return x === undefined || x === null || x === "" ? null : String(x); };
+const pickNum = (v: unknown, keys: string[]) => { const x = Number(pick(v, keys)); return Number.isFinite(x) ? x : null; };
+const list = (v: unknown): Obj[] => (Array.isArray(v) ? v : isObj(v) && Array.isArray(v.data) ? v.data : isObj(v) && Array.isArray(v.items) ? v.items : []).filter(isObj);
+const toJson = (v: unknown) => (v === undefined || v === null ? Prisma.DbNull : (v as Prisma.InputJsonValue));
+
+export const pretty = (s?: string | null) => (s ? s.toLowerCase().replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()) : "Unknown");
+
+// ── Status / setup ──
+export async function goodleapCategories() {
+  return list(await gl("GET", "/categories")).map((c) => ({ id: String(c.id ?? ""), name: String(c.name ?? c.id ?? "") })).filter((c) => c.id);
+}
+
+export async function goodleapStatus() {
+  const keys = { GOODLEAP_BASE_URL: !!(process.env.GOODLEAP_BASE_URL ?? "").trim(), GOODLEAP_ORG_ID: !!orgId(), GOODLEAP_ORG_KEY: !!orgKey() };
+  if (!goodleapReady()) return { keys, ok: null as boolean | null, error: null as string | null, categories: [] as { id: string; name: string }[] };
+  try { return { keys, ok: true, error: null, categories: await goodleapCategories() }; }
+  catch (e) { return { keys, ok: false, error: (e as Error).message, categories: [] }; }
+}
+
+async function categoryId() {
+  const row = await db.setting.findUnique({ where: { key: "goodleap.categoryId" } });
+  return row?.value ? String(row.value) : null;
+}
+
+// ── Payment options for a quote ──
+let promoCache: { at: number; id: string | null } | null = null;
+async function autopayPromotionId() {
+  if (promoCache && Date.now() - promoCache.at < 3_600_000) return promoCache.id;
+  const promos = list(await gl("GET", "/promotions").catch(() => []));
+  const ach = promos.find((p) => /ach|autopay/i.test(String(p.name ?? "")));
+  promoCache = { at: Date.now(), id: ach ? String(ach.id) : null };
+  return promoCache.id;
+}
+
+export type PaymentOption = { offerId: string; name: string; monthly: number | null; termMonths: number | null; apr: number | null };
+
+/** GoodLeap's offers for Ryze's install category with the estimated monthly payment for `amount` (autopay rate). */
+export async function paymentOptions(amount: number): Promise<{ options: PaymentOption[]; error?: string } | null> {
+  if (!goodleapReady() || amount <= 0) return null;
+  const cat = await categoryId();
+  if (!cat) return { options: [], error: "Pick your install category in Settings → Integrations → GoodLeap." };
+  try {
+    const promo = await autopayPromotionId();
+    const qs = new URLSearchParams({ categoryId: cat });
+    if (promo) qs.append("promotionIds[]", promo);
+    const offers = list(await gl("GET", `/offers?${qs}`)).slice(0, 8);
+    if (!offers.length) return { options: [], error: "GoodLeap returned no offers for this category." };
+    const pq = new URLSearchParams({ amount: amount.toFixed(2) });
+    if (promo) pq.append("promotionIds[]", promo);
+    offers.forEach((o, i) => pq.append(`offerIds[${i}]`, String(o.id)));
+    const pays = list(await gl("GET", `/payments?${pq}`).catch(() => []));
+    const options = offers.map((o, i) => {
+      const id = String(o.id);
+      const p = pays.find((x) => String(pick(x, ["offerId", "offer_id", "id"]) ?? "") === id) ?? pays[i] ?? {};
+      return { offerId: id, name: pickStr(o, ["name", "displayName", "description", "productName"]) ?? `Offer ${i + 1}`,
+        monthly: pickNum(p, ["monthlyPayment", "paymentAmount", "payment", "monthlyPaymentAmount", "estimatedPayment", "finalPayment", "initialPayment"]),
+        termMonths: pickNum(o, ["term", "termMonths", "termInMonths", "loanTerm"]) ?? pickNum(p, ["term", "termMonths", "termInMonths"]),
+        apr: pickNum(o, ["apr", "rate", "interestRate", "aprPercent"]) ?? pickNum(p, ["apr", "rate", "interestRate"]) };
+    });
+    return { options };
+  } catch (e) { return { options: [], error: (e as Error).message }; }
+}
+
+// ── Loans ──
+async function fetchLoan(loanId: string) {
+  const [loan, status] = await Promise.all([gl("GET", `/loans/${encodeURIComponent(loanId)}`), gl("GET", `/loans/${encodeURIComponent(loanId)}/status`).catch(() => null)]);
+  const st = pickStr(status, ["status", "loanStatus", "state", "stage", "currentStatus", "name"]) ?? pickStr(loan, ["status", "loanStatus", "state", "stage"]);
+  const first = pickStr(loan, ["firstName"]), last = pickStr(loan, ["lastName"]);
+  return { raw: loan, rawStatus: status, status: st, amount: pickNum(loan, ["amount", "loanAmount", "financedAmount"]),
+    applicantName: [first, last].filter(Boolean).join(" ") || pickStr(loan, ["applicantName", "name"]), referenceNumber: pickStr(loan, ["referenceNumber"]) };
+}
+
+/** Links a GoodLeap loan (by its ID) to a customer, their open deal and latest job. */
+export async function linkLoan(p: { loanId: string; customerId: string; jobId?: string | null }, userId: string) {
+  const loanId = p.loanId.trim().replace(/^.*\/loans?\//i, "").replace(/[/?#].*$/, "");
+  if (!loanId) throw new Error("Paste the GoodLeap loan ID.");
+  const taken = await db.financingLoan.findUnique({ where: { goodleapLoanId: loanId } });
+  if (taken && taken.customerId !== p.customerId) throw new Error("That loan is already linked to another customer.");
+  const info = await fetchLoan(loanId);
+  const opp = await db.opportunity.findFirst({ where: { customerId: p.customerId }, orderBy: [{ updatedAt: "desc" }], select: { id: true } });
+  const job = p.jobId ? { id: p.jobId } : await db.job.findFirst({ where: { customerId: p.customerId }, orderBy: { createdAt: "desc" }, select: { id: true } });
+  const data = { status: info.status, amount: info.amount, applicantName: info.applicantName, referenceNumber: info.referenceNumber, raw: toJson(info.raw), rawStatus: toJson(info.rawStatus), lastCheckedAt: new Date(), lastError: null };
+  const loan = await db.financingLoan.upsert({ where: { goodleapLoanId: loanId }, update: { ...data, jobId: job?.id ?? taken?.jobId ?? null },
+    create: { goodleapLoanId: loanId, customerId: p.customerId, opportunityId: opp?.id ?? null, jobId: job?.id ?? null, createdById: userId, ...data } });
+  if (!taken) await db.activity.create({ data: { type: "financing", body: `GoodLeap loan linked${info.amount ? ` ($${info.amount.toLocaleString("en-US")})` : ""}: ${pretty(info.status)}`, customerId: p.customerId, opportunityId: opp?.id ?? null, userId } });
+  await audit(userId, "financing_loan", loan.id, taken ? "refresh" : "link", { goodleapLoanId: loanId });
+  return loan;
+}
+
+/** Re-reads one loan; logs a note on the customer when its status changes. */
+export async function refreshLoan(id: string) {
+  const l = await db.financingLoan.findUniqueOrThrow({ where: { id } });
+  try {
+    let loanId = l.goodleapLoanId;
+    if (!loanId) {
+      // A ShareApp application: the loan exists once the customer submits it.
+      if (!l.referenceNumber) return;
+      const found = list(await gl("GET", `/loans?${new URLSearchParams({ referenceNumber: l.referenceNumber })}`)).at(-1);
+      if (!found?.id) { await db.financingLoan.update({ where: { id }, data: { lastCheckedAt: new Date(), lastError: null } }); return; }
+      loanId = String(found.id);
+      if (await db.financingLoan.findFirst({ where: { goodleapLoanId: loanId, NOT: { id } } })) return;
+      await db.financingLoan.update({ where: { id }, data: { goodleapLoanId: loanId } });
+      await db.activity.create({ data: { type: "financing", body: "Customer submitted the GoodLeap application", customerId: l.customerId, opportunityId: l.opportunityId } });
+    }
+    const info = await fetchLoan(loanId);
+    await db.financingLoan.update({ where: { id }, data: { status: info.status, amount: info.amount ?? l.amount, applicantName: info.applicantName ?? l.applicantName,
+      raw: toJson(info.raw), rawStatus: toJson(info.rawStatus), lastCheckedAt: new Date(), lastError: null } });
+    if (info.status && info.status !== l.status)
+      await db.activity.create({ data: { type: "financing", body: `GoodLeap loan is now ${pretty(info.status)}${l.status ? ` (was ${pretty(l.status)})` : ""}`, customerId: l.customerId, opportunityId: l.opportunityId, jobId: l.jobId } });
+  } catch (e) {
+    await db.financingLoan.update({ where: { id }, data: { lastCheckedAt: new Date(), lastError: (e as Error).message.slice(0, 300) } });
+  }
+}
+
+const DONE = /fund|paid|complete|closed|cancel|declin|denied|withdraw|expire/i;
+/** Hourly: refresh every loan that isn't finished. */
+export async function refreshOpenLoans() {
+  if (!goodleapReady()) return 0;
+  const open = await db.financingLoan.findMany({ where: { OR: [{ status: null }, { NOT: { status: { contains: "FUND", mode: "insensitive" } } }],
+    createdAt: { gte: new Date(Date.now() - 180 * 86_400_000) } }, select: { id: true, status: true }, take: 200 });
+  let n = 0;
+  for (const l of open) { if (l.status && DONE.test(l.status)) continue; await refreshLoan(l.id); n++; }
+  return n;
+}
+
+/**
+ * ShareApp: GoodLeap emails the customer a link to apply on GoodLeap's own site (their SSN and income never touch the CRM).
+ * The quote's reference number ties the loan back here; the hourly check picks it up once they submit.
+ */
+export async function sendApplication(p: { quoteId: string; offerId: string; email: string }, userId: string) {
+  const q = await db.quote.findUniqueOrThrow({ where: { id: p.quoteId }, include: { customer: true, property: true } });
+  const email = p.email.trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error("Enter the customer's email address.");
+  if (!p.offerId) throw new Error("Pick a loan program.");
+  const amount = Number(q.total);
+  if (amount <= 0) throw new Error("The quote total is $0.");
+  const parts = q.customer.displayName.trim().split(/\s+/);
+  const firstName = q.customer.firstName || parts[0] || q.customer.displayName;
+  const lastName = q.customer.lastName || parts.slice(1).join(" ") || "-";
+  const ref = `RYZE-Q${q.number}`;
+  const res = await gl<Obj>("POST", "/loans-share", { offerId: p.offerId, state: (q.property?.state || q.customer.billingState || "AZ").slice(0, 2).toUpperCase(),
+    amount: { type: "USD", value: Math.round(amount * 100) / 100 }, applicant: { firstName, lastName, email }, sendEmail: true, referenceNumber: ref });
+  const link = pickStr(res, ["link", "url", "applicationUrl"]);
+  const loan = await db.financingLoan.upsert({ where: { referenceNumber: ref },
+    update: { shareLink: link, shareEmail: email, amount, quoteId: q.id },
+    create: { referenceNumber: ref, customerId: q.customerId, opportunityId: q.opportunityId, quoteId: q.id, shareLink: link, shareEmail: email, amount, status: "APPLICATION_SENT", createdById: userId } });
+  if (!q.customer.email) await db.customer.update({ where: { id: q.customerId }, data: { email } });
+  await db.activity.create({ data: { type: "financing", body: `GoodLeap application sent to ${email} for $${amount.toLocaleString("en-US", { minimumFractionDigits: 2 })} (quote #${q.number})`,
+    customerId: q.customerId, opportunityId: q.opportunityId, userId } });
+  await audit(userId, "financing_loan", loan.id, "share_app", { quoteId: q.id, offerId: p.offerId, amount });
+  return { link };
+}
+
+/** Tells GoodLeap the install is done (this is what releases the install funding). */
+export async function markInstallComplete(id: string, userId: string) {
+  const l = await db.financingLoan.findUniqueOrThrow({ where: { id } });
+  if (l.installCompleteAt) throw new Error("Install complete was already sent to GoodLeap for this loan.");
+  if (!l.goodleapLoanId) throw new Error("The customer hasn't submitted this GoodLeap application yet.");
+  await gl("POST", `/loans/${encodeURIComponent(l.goodleapLoanId)}/milestones`, { name: "INSTALL_COMPLETE", completedAt: new Date().toISOString() });
+  await db.financingLoan.update({ where: { id }, data: { installCompleteAt: new Date() } });
+  await db.activity.create({ data: { type: "financing", body: "Install complete sent to GoodLeap", customerId: l.customerId, opportunityId: l.opportunityId, jobId: l.jobId, userId } });
+  await audit(userId, "financing_loan", id, "install_complete", { goodleapLoanId: l.goodleapLoanId });
+  await refreshLoan(id);
+}

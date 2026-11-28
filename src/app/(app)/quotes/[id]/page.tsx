@@ -1,5 +1,7 @@
 import Link from "next/link";
+import { Suspense } from "react";
 import { notFound } from "next/navigation";
+import { PaymentOptions } from "@/components/payment-options";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
 import { assertCustomer } from "@/lib/scope";
@@ -14,11 +16,11 @@ const UNIT: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT: "lin 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
 const btn = "rounded-md px-3 py-1.5 text-sm font-medium";
 
-export default async function QuoteEditor({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ option?: string }> }) {
+export default async function QuoteEditor({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ option?: string; finok?: string; finerror?: string }> }) {
   const session = await requireAccess("quotes");
   const { perms } = session;
   const { id } = await params;
-  const { option: optionParam } = await searchParams;
+  const { option: optionParam, finok, finerror } = await searchParams;
   const q = await db.quote.findUnique({ where: { id }, include: { customer: true, property: true, contract: { select: { id: true, number: true, status: true } },
     options: { orderBy: { order: "asc" }, include: { lineItems: { orderBy: { order: "asc" } } } } } });
   if (!q) notFound();
@@ -183,6 +185,10 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
             <p className="text-xs text-slate-500">Over {discountLimit}% needs manager approval.</p>
             <div className="flex justify-between font-semibold pt-2 border-t border-slate-100"><span>Quote total</span><span className="tabular-nums">{usd(q.total, 2)}</span></div>
           </div>
+          {finok && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">{finok}</p>}
+          {finerror && <p className="rounded-md bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-800">{finerror}</p>}
+          <Suspense fallback={null}><PaymentOptions quoteId={q.id} amount={Number(q.total)} email={q.customer.email}
+            canSend={can(perms, "financials", "create") || can(perms, "financials", "edit")} /></Suspense>
         </aside>
       </div>
     </div>

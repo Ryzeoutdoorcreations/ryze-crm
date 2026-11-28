@@ -38,10 +38,13 @@ export const LEAD_SOURCES = [
 
 async function main() {
   for (const r of DEFAULT_ROLES) {
-    // Until there is a role editor in Settings, the code's defaults are the source of truth for permissions.
-    await db.role.upsert({ where: { key: r.key }, update: { name: r.name, description: r.description, permissions: r.permissions },
+    // Permissions are edited in Settings > Roles & permissions, so a deploy only creates missing roles and never
+    // overwrites them. The owner role always keeps full access so nobody can be locked out.
+    await db.role.upsert({ where: { key: r.key }, update: r.key === "owner" ? { permissions: r.permissions } : {},
       create: { key: r.key, name: r.name, description: r.description, permissions: r.permissions } });
   }
+  // David calls the install crews "Field Crew" (2026-11-27).
+  await db.role.updateMany({ where: { key: "installer", name: "Installation Crew" }, data: { name: "Field Crew" } });
   for (const [i, [key, name, color, stale]] of SALES_STAGES.entries()) {
     await db.pipelineStage.upsert({ where: { pipeline_key: { pipeline: PipelineKind.SALES, key } },
       update: {}, create: { pipeline: PipelineKind.SALES, key, name, color, order: i, staleAfterDays: stale,

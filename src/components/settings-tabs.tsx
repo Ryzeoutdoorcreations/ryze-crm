@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 
 const TABS = [
   { href: "/settings/users", label: "Users" },
+  { href: "/settings/roles", label: "Roles & permissions" },
   { href: "/settings/automations", label: "Automations" },
   { href: "/settings/contracts", label: "Contract terms" },
   { href: "/settings/import", label: "Import from Jobber" },

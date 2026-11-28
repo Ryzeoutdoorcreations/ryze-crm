@@ -2,6 +2,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
+import { can } from "@/lib/permissions";
 import { bookAppointment, createLead, logContact, markLeadLost, setAppointmentStatus, CONTACT_OUTCOMES, APPOINTMENT_STATUS, type ContactOutcome } from "@/lib/leads";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -12,24 +13,52 @@ function leadFrom(f: FormData) {
     city: str(f, "city"), zip: str(f, "zip"), source: str(f, "source"), campaign: str(f, "campaign"), notes: str(f, "notes") };
 }
 
+const fmtAz = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+/**
+ * Books the appointment filled in on a lead form, if a time was picked. Returns a line for the confirmation,
+ * or an error line: the lead itself is already saved either way.
+ */
+async function bookFromLeadForm(f: FormData, opportunityId: string, session: Awaited<ReturnType<typeof requireAccess>>) {
+  const date = str(f, "apptDate"), time = str(f, "apptTime");
+  if (!time) return {};
+  if (!can(session.perms, "scheduling", "create")) return { error: "The lead is saved, but your role can't book appointments." };
+  try {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Pick a date.");
+    const startAt = new Date(`${date}T${time}:00-07:00`);
+    const appt = await bookAppointment({ opportunityId, repId: str(f, "apptRepId"), startAt, minutes: Number(str(f, "apptMinutes")) || 90, notes: str(f, "apptNotes") || null }, session.user.id);
+    return { booked: `${fmtAz(appt.startAt)}`, day: date };
+  } catch (e) {
+    return { error: `The lead is saved, but the appointment wasn't booked: ${(e as Error).message} You can book it from the Leads page.` };
+  }
+}
+
 export async function addLead(formData: FormData) {
-  const { user } = await requireAccess("leads", "create");
+  const session = await requireAccess("leads", "create");
   let res;
-  try { res = await createLead(leadFrom(formData), user.id); }
+  try { res = await createLead(leadFrom(formData), session.user.id); }
   catch (e) { redirect(`/leads?error=${encodeURIComponent((e as Error).message)}`); }
+  const appt = await bookFromLeadForm(formData, res.opportunity.id, session);
   refresh();
-  redirect(`/leads?added=${res.duplicate ? "existing" : "new"}&name=${encodeURIComponent(res.customer.displayName)}`);
+  const q = new URLSearchParams({ added: res.duplicate ? "existing" : "new", name: res.customer.displayName });
+  if (appt.booked) q.set("booked", appt.booked);
+  if (appt.error) q.set("error", appt.error);
+  redirect(`/leads?${q}`);
 }
 
 /** Event tablet: same lead, then straight back to an empty form for the next person. */
 export async function addEventLead(formData: FormData) {
-  const { user } = await requireAccess("leads", "create");
+  const session = await requireAccess("leads", "create");
   const event = str(formData, "campaign");
   let res;
-  try { res = await createLead({ ...leadFrom(formData), source: "Events" }, user.id); }
+  try { res = await createLead({ ...leadFrom(formData), source: "Events" }, session.user.id); }
   catch (e) { redirect(`/leads/event?event=${encodeURIComponent(event)}&error=${encodeURIComponent((e as Error).message)}`); }
+  const appt = await bookFromLeadForm(formData, res.opportunity.id, session);
   refresh();
-  redirect(`/leads/event?event=${encodeURIComponent(event)}&saved=${encodeURIComponent(res.customer.displayName)}`);
+  const q = new URLSearchParams({ event, saved: res.customer.displayName });
+  if (appt.booked) q.set("booked", appt.booked);
+  if (appt.error) q.set("error", appt.error);
+  redirect(`/leads/event?${q}`);
 }
 
 export async function logContactAction(formData: FormData) {

@@ -7,7 +7,7 @@ import { ownAppointment, ownOpportunity } from "@/lib/scope";
 import { assignAppointmentRep, rescheduleAppointment, bookAppointment, createLead, logContact, markLeadLost, setAppointmentStatus, CONTACT_OUTCOMES, APPOINTMENT_STATUS, type ContactOutcome } from "@/lib/leads";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
-const refresh = () => { revalidatePath("/leads"); revalidatePath("/pipeline"); revalidatePath("/calendar"); revalidatePath("/schedule"); };
+const refresh = () => { revalidatePath("/leads"); revalidatePath("/pipeline"); revalidatePath("/calendar"); revalidatePath("/schedule"); revalidatePath("/customers", "layout"); };
 
 function leadFrom(f: FormData) {
   return { firstName: str(f, "firstName"), lastName: str(f, "lastName"), phone: str(f, "phone"), email: str(f, "email"), street: str(f, "street"),
@@ -127,4 +127,23 @@ export async function moveAppointmentAction(appointmentId: string, startIso: str
   } catch (e) { return { error: (e as Error).message }; }
   refresh();
   return { ok: true };
+}
+
+/** Edit an appointment from the customer's page: day, time, length, rep and notes. */
+export async function updateAppointmentAction(formData: FormData) {
+  const session = await requireAccess("scheduling", "edit");
+  const id = str(formData, "appointmentId"), back = str(formData, "back") || "/schedule";
+  await ownAppointment(session, id);
+  const date = str(formData, "date"), time = str(formData, "time");
+  const sep = back.includes("?") ? "&" : "?";
+  try {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) throw new Error("Pick a date and time.");
+    const rep = session.user.role.ownRecordsOnly || !formData.has("repId") ? undefined : str(formData, "repId") || null;
+    await rescheduleAppointment(id, new Date(`${date}T${time}:00-07:00`), rep, session.user.id,
+      { minutes: Number(str(formData, "minutes")) || undefined, notes: str(formData, "notes") || null });
+  } catch (e) {
+    redirect(`${back}${sep}apptError=${encodeURIComponent((e as Error).message)}`);
+  }
+  refresh();
+  redirect(`${back}${sep}apptSaved=1`);
 }

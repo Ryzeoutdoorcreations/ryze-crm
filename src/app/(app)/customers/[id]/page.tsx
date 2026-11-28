@@ -8,6 +8,7 @@ import { can } from "@/lib/permissions";
 import { usd, date, phone } from "@/lib/format";
 import Link from "next/link";
 import { createQuote } from "../../quotes/actions";
+import { CustomerAppointments } from "@/components/customer-appointments";
 
 async function addNote(formData: FormData) {
   "use server";
@@ -29,11 +30,12 @@ const Section = ({ title, children }: { title: string; children: React.ReactNode
   </section>
 );
 
-export default async function CustomerPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string }> }) {
   const session = await requireAccess("customers");
   const { perms } = session;
   const { id } = await params;
   await assertCustomer(session, id);
+  const sp = await searchParams;
   const c = await db.customer.findUnique({
     where: { id },
     include: {
@@ -57,6 +59,10 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
         </p>
         <div className="flex flex-wrap gap-2 mt-2">{c.tags.map((t) => <span key={t} className="text-xs rounded bg-slate-200 px-2 py-0.5">{t}</span>)}</div>
       </div>
+      {can(perms, "scheduling") && (
+        <CustomerAppointments customerId={c.id} focusId={sp.appt} canEdit={can(perms, "scheduling", "edit")} canPickRep={!session.user.role.ownRecordsOnly}
+          back={`/customers/${c.id}${sp.appt ? `?appt=${sp.appt}` : ""}`} saved={!!sp.apptSaved} error={sp.apptError} />
+      )}
       <div className="grid gap-4 grid-cols-1 sm:grid-cols-3">
         <div className="bg-white rounded-xl border border-slate-200 p-4"><p className="text-xs text-slate-500">Outstanding balance</p><p className="text-xl font-semibold tabular-nums">{usd(balance, 2)}</p></div>
         <div className="bg-white rounded-xl border border-slate-200 p-4"><p className="text-xs text-slate-500">Lifetime paid</p><p className="text-xl font-semibold tabular-nums">{usd(lifetime, 2)}</p></div>

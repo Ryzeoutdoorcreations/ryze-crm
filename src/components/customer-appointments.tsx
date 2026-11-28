@@ -1,0 +1,89 @@
+import { db } from "@/lib/db";
+import { listReps } from "@/lib/reps";
+import { regionOf } from "@/lib/geo";
+import { APPOINTMENT_STATUS } from "@/lib/leads";
+import { appointmentStatusAction, updateAppointmentAction } from "@/app/(app)/leads/actions";
+
+const TZ = "America/Phoenix";
+const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm block";
+const STATUS_STYLE: Record<string, string> = { scheduled: "bg-sky-100 text-sky-800", confirmed: "bg-teal-100 text-teal-800", ran: "bg-green-100 text-green-800", no_show: "bg-amber-100 text-amber-800", cancelled: "bg-slate-200 text-slate-600" };
+const NEXT: Record<string, [keyof typeof APPOINTMENT_STATUS, string][]> = {
+  scheduled: [["confirmed", "Confirm"], ["ran", "Ran"], ["no_show", "No-show"], ["cancelled", "Cancel"]],
+  confirmed: [["ran", "Ran"], ["no_show", "No-show"], ["cancelled", "Cancel"]],
+  no_show: [["scheduled", "Reopen"]], cancelled: [["scheduled", "Reopen"]], ran: [],
+};
+
+/**
+ * The customer's sales appointments at the top of their page: upcoming ones (and the one opened from the
+ * calendar, `focusId`), with details and an edit form for day, time, length, rep and notes.
+ */
+export async function CustomerAppointments({ customerId, focusId, canEdit, canPickRep, back, saved, error }:
+  { customerId: string; focusId?: string; canEdit: boolean; canPickRep: boolean; back: string; saved?: boolean; error?: string }) {
+  const [appts, reps] = await Promise.all([
+    db.appointment.findMany({
+      where: { customerId, OR: [{ status: { in: ["scheduled", "confirmed"] } }, ...(focusId ? [{ id: focusId }] : [])] },
+      orderBy: { startAt: "asc" }, take: 5,
+      include: { assignedTo: { select: { name: true } }, opportunity: { select: { stage: { select: { name: true } }, property: { select: { street1: true, city: true } } } },
+        customer: { select: { billingStreet1: true, billingCity: true } } },
+    }),
+    canEdit ? listReps() : Promise.resolve([]),
+  ]);
+  if (!appts.length) return null;
+  return (
+    <section id="appointments" className="space-y-3">
+      {saved && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">Appointment saved.</p>}
+      {error && <p className="rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800">{error}</p>}
+      {appts.map((a) => {
+        const day = a.startAt.toLocaleDateString("en-CA", { timeZone: TZ });
+        const hhmm = a.startAt.toLocaleTimeString("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hour12: false });
+        const minutes = Math.round((a.endAt.getTime() - a.startAt.getTime()) / 60_000);
+        const addr = a.opportunity?.property?.street1 || a.opportunity?.property?.city ? a.opportunity!.property! : { street1: a.customer.billingStreet1, city: a.customer.billingCity };
+        const editable = canEdit && (a.status === "scheduled" || a.status === "confirmed");
+        return (
+          <div key={a.id} className={`rounded-xl border-2 p-4 space-y-3 bg-white ${a.id === focusId ? "border-violet-500" : "border-teal-200"}`}>
+            <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+              <span className="text-xs font-semibold uppercase tracking-wide text-teal-700">Sales appointment</span>
+              <span className="text-lg font-semibold text-slate-900">
+                {a.startAt.toLocaleString("en-US", { timeZone: TZ, weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })}
+                <span className="text-slate-500 font-normal"> – {a.endAt.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" })}</span>
+              </span>
+              <span className={`text-xs rounded px-2 py-0.5 ${STATUS_STYLE[a.status] ?? ""}`}>{APPOINTMENT_STATUS[a.status as keyof typeof APPOINTMENT_STATUS] ?? a.status}</span>
+            </div>
+            <dl className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
+              <div><dt className="inline text-slate-500">Rep: </dt><dd className={`inline ${a.assignedTo ? "" : "text-amber-700"}`}>{a.assignedTo?.name ?? "No rep yet"}</dd></div>
+              <div><dt className="inline text-slate-500">Where: </dt><dd className="inline">{[addr.street1, addr.city].filter(Boolean).join(", ") || "No address"}{addr.city ? ` · ${regionOf(addr.city)}` : ""}</dd></div>
+              {a.opportunity && <div><dt className="inline text-slate-500">Deal: </dt><dd className="inline">{a.opportunity.stage.name}</dd></div>}
+              {a.notes && <div className="sm:col-span-2"><dt className="inline text-slate-500">Notes: </dt><dd className="inline whitespace-pre-wrap">{a.notes}</dd></div>}
+            </dl>
+            {canEdit && (
+              <div className="flex flex-wrap gap-2">
+                {(NEXT[a.status] ?? []).map(([s, label]) => (
+                  <form key={s} action={appointmentStatusAction}><input type="hidden" name="appointmentId" value={a.id} /><input type="hidden" name="status" value={s} />
+                    <button className={`rounded-md border px-2.5 py-1 text-xs ${s === "cancelled" || s === "no_show" ? "border-slate-300 text-slate-600" : "border-teal-300 text-teal-800 hover:bg-teal-50"}`}>{label}</button></form>
+                ))}
+              </div>
+            )}
+            {editable && (
+              <details open={a.id === focusId}>
+                <summary className="cursor-pointer text-sm font-medium text-violet-700">Change day, time or rep</summary>
+                <form action={updateAppointmentAction} className="mt-2 flex flex-wrap items-end gap-2">
+                  <input type="hidden" name="appointmentId" value={a.id} /><input type="hidden" name="back" value={back} />
+                  <label className="text-xs text-slate-600">Date<input type="date" name="date" defaultValue={day} required className={input} /></label>
+                  <label className="text-xs text-slate-600">Time<input type="time" name="time" defaultValue={hhmm} step={900} required className={input} /></label>
+                  <label className="text-xs text-slate-600">Length<select name="minutes" defaultValue={String(minutes)} className={input}>
+                    {[...new Set([60, 90, 120, minutes])].sort((x, y) => x - y).map((m) => <option key={m} value={m}>{m % 60 ? `${(m / 60).toFixed(1)} hr` : `${m / 60} hr`}</option>)}</select></label>
+                  {canPickRep && (
+                    <label className="text-xs text-slate-600">Rep<select name="repId" defaultValue={a.assignedToId ?? ""} className={input}>
+                      <option value="">No rep yet</option>{reps.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
+                  )}
+                  <label className="text-xs text-slate-600 grow">Notes<input name="notes" defaultValue={a.notes ?? ""} className={`${input} w-full`} /></label>
+                  <button className="rounded-md bg-violet-700 px-3 py-1.5 text-sm font-medium text-white">Save</button>
+                </form>
+              </details>
+            )}
+          </div>
+        );
+      })}
+    </section>
+  );
+}

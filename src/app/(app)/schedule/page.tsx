@@ -77,6 +77,8 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     : days.map((d) => ({ key: d, today: d === today, list: byDay.get(d) ?? [], href: q({ view: "day", day: d }),
         head: <>{label(d, { weekday: "short" })} <span className="text-slate-500">{label(d, { month: "numeric", day: "numeric" })}</span><span className="ml-1 text-xs text-slate-400">{(byDay.get(d) ?? []).length || ""}</span></> }));
   const canMove = can(perms, "scheduling", "edit");
+  const apptHref = (a: { id: string; startAt: Date; customer: { id: string } }) =>
+    can(perms, "customers") ? `/customers/${a.customer.id}?appt=${a.id}` : `/calendar?day=${ymd(a.startAt)}&days=1`;
   const movable = (a: { status: string }) => canMove && (a.status === "scheduled" || a.status === "confirmed");
   const unassigned = appts.filter((a) => !a.assignedToId && a.status !== "ran" && a.status !== "no_show").length;
 
@@ -115,7 +117,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                   <ul className="mt-1 space-y-0.5">
                     {list.slice(0, 4).map((a) => (
                       <li key={a.id} className="truncate text-xs">
-                        <Link href={`/customers/${a.customer.id}`} draggable={movable(a)} data-appt={movable(a) ? a.id : undefined} data-start={a.startAt.toISOString()} className={`hover:underline ${movable(a) ? "cursor-grab" : ""}`}><span className="inline-block w-2 h-2 rounded-full mr-1" style={{ background: color(a.assignedToId) }} />{time(a.startAt)} {a.customer.displayName}</Link>
+                        <Link href={apptHref(a)} draggable={movable(a)} data-appt={movable(a) ? a.id : undefined} data-start={a.startAt.toISOString()} className={`hover:underline ${movable(a) ? "cursor-grab" : ""}`}><span className="inline-block w-2 h-2 rounded-full mr-1" style={{ background: color(a.assignedToId) }} />{time(a.startAt)} {a.customer.displayName}</Link>
                       </li>
                     ))}
                     {list.length > 4 && <li><Link href={q({ view: "day", day: d })} className="text-xs text-violet-700">+{list.length - 4} more</Link></li>}
@@ -162,7 +164,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                       const c = color(a.assignedToId);
                       const faded = a.status === "no_show";
                       return (
-                        <Link key={a.id} href={`/customers/${a.customer.id}`} draggable={movable(a)} data-appt={movable(a) ? a.id : undefined} data-start={a.startAt.toISOString()} title={`${time(a.startAt)}–${time(a.endAt)} ${a.customer.displayName} · ${a.assignedTo?.name ?? "No rep yet"} · ${a.status}`}
+                        <Link key={a.id} href={apptHref(a)} draggable={movable(a)} data-appt={movable(a) ? a.id : undefined} data-start={a.startAt.toISOString()} title={`${time(a.startAt)}–${time(a.endAt)} ${a.customer.displayName} · ${a.assignedTo?.name ?? "No rep yet"} · ${a.status}`}
                           className={`absolute rounded-md px-1.5 py-1 text-[11px] leading-tight text-white overflow-hidden shadow-sm hover:z-20 hover:shadow-md ${movable(a) ? "cursor-grab active:cursor-grabbing" : ""} ${faded ? "opacity-50 line-through" : ""} ${a.assignedToId ? "" : "ring-2 ring-amber-400"}`}
                           style={{ top: ((s - START_HOUR * 60) / 60) * HOUR_PX + 1, height: (mins / 60) * HOUR_PX - 2, left: `calc(${lane.get(a.id)! * width}% + 2px)`, width: `calc(${width}% - 4px)`, background: c }}>
                           <p className="font-semibold truncate">{time(a.startAt)} {a.customer.displayName}</p>

@@ -103,7 +103,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                 <li key={a.id} className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap gap-x-4 gap-y-2 items-baseline">
                   <span className="font-mono text-sm text-slate-700 w-32">
                     {a.startAt.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" })}–{a.endAt.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" })}</span>
-                  <Link href={`/customers/${a.customer.id}`} className="font-semibold text-slate-900 hover:text-violet-700">{a.customer.displayName}</Link>
+                  <Link href={`/customers/${a.customer.id}?appt=${a.id}`} className="font-semibold text-slate-900 hover:text-violet-700">{a.customer.displayName}</Link>
                   {a.customer.phone && <a href={`tel:${a.customer.phone}`} className="text-violet-700 text-sm">{phone(a.customer.phone)}</a>}
                   <span className="text-sm text-slate-500">{[a.customer.billingStreet1, a.customer.billingCity].filter(Boolean).join(", ")}{a.customer.billingCity ? ` · ${regionOf(a.customer.billingCity)}` : ""}</span>
                   {edit && !own && (a.status === "scheduled" || a.status === "confirmed")

@@ -152,13 +152,13 @@ export async function setAppointmentStatus(appointmentId: string, status: keyof 
  * Moves an appointment to a new start time (same length), and optionally to another rep (`repId`: a user id,
  * or null for "No rep yet"; undefined keeps the rep). Used by drag and drop on the calendar.
  */
-export async function rescheduleAppointment(appointmentId: string, startAt: Date, repId: string | null | undefined, userId: string) {
+export async function rescheduleAppointment(appointmentId: string, startAt: Date, repId: string | null | undefined, userId: string, opts: { minutes?: number; notes?: string | null } = {}) {
   const a = await db.appointment.findUniqueOrThrow({ where: { id: appointmentId } });
   if (!["scheduled", "confirmed"].includes(a.status)) throw new Error("Only upcoming appointments can be moved.");
-  const endAt = new Date(startAt.getTime() + (a.endAt.getTime() - a.startAt.getTime()));
+  const endAt = new Date(startAt.getTime() + (opts.minutes ? opts.minutes * 60_000 : a.endAt.getTime() - a.startAt.getTime()));
   const rep = repId === undefined ? a.assignedToId : repId;
   if (rep) await checkClash(rep, startAt, endAt, a.id);
-  const updated = await db.appointment.update({ where: { id: a.id }, data: { startAt, endAt, assignedToId: rep } });
+  const updated = await db.appointment.update({ where: { id: a.id }, data: { startAt, endAt, assignedToId: rep, ...(opts.notes !== undefined ? { notes: opts.notes } : {}) } });
   if (a.opportunityId && rep && rep !== a.assignedToId) await db.opportunity.update({ where: { id: a.opportunityId }, data: { ownerId: rep } });
   const repName = rep !== a.assignedToId ? (rep ? (await db.user.findUnique({ where: { id: rep }, select: { name: true } }))?.name : "no rep yet") : null;
   const moved = startAt.getTime() !== a.startAt.getTime();

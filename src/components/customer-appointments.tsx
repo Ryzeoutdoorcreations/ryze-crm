@@ -1,4 +1,5 @@
 import { db } from "@/lib/db";
+import { siroReady } from "@/lib/siro";
 import { listReps } from "@/lib/reps";
 import { regionOf } from "@/lib/geo";
 import { APPOINTMENT_STATUS } from "@/lib/leads";
@@ -55,6 +56,11 @@ export async function CustomerAppointments({ customerId, focusId, canEdit, canPi
               {a.opportunity && <div><dt className="inline text-slate-500">Deal: </dt><dd className="inline">{a.opportunity.stage.name}</dd></div>}
               {a.notes && <div className="sm:col-span-2"><dt className="inline text-slate-500">Notes: </dt><dd className="inline whitespace-pre-wrap">{a.notes}</dd></div>}
             </dl>
+            {siroReady() && (a.status === "scheduled" || a.status === "confirmed") && (
+              <a href={`siro://record?${new URLSearchParams({ appointmentId: a.id, ...(a.opportunityId ? { opportunityId: a.opportunityId } : {}) })}`}
+                className="flex w-full items-center justify-center gap-2 rounded-lg bg-red-600 px-4 py-3 text-base font-semibold text-white shadow-sm hover:bg-red-700 sm:w-auto sm:inline-flex">
+                <span className="inline-block h-3 w-3 rounded-full bg-white" />Start recording in Siro</a>
+            )}
             {canEdit && (
               <div className="flex flex-wrap gap-2">
                 {(NEXT[a.status] ?? []).map(([s, label]) => (

@@ -1,12 +1,13 @@
 "use server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import type { PricingUnit } from "@prisma/client";
+import type { Prisma, PricingUnit } from "@prisma/client";
 import { getSession } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { importArcsiteProducts } from "@/lib/arcsite";
+import { readProductFile } from "@/lib/product-import";
 
 /** The price book is edited by anyone with Settings access or who can approve quotes (managers). */
 export async function requirePriceBookAdmin() {
@@ -65,8 +66,7 @@ export async function importArcsiteAction() {
 
 /** Deletes a price book item. Quotes that used it keep their lines (name, price, description); only the link to the item is cleared. */
 export async function deleteProductAction(f: FormData) {
-  const { user, perms } = await requirePriceBookAdmin();
-  if (!can(perms, "settings", "delete") && !can(perms, "quotes", "delete")) back("Your role can't delete price book items.", "error");
+  const { user } = await requireDelete();
   const id = s(f, "id");
   const p = await db.product.findUnique({ where: { id }, select: { name: true } });
   if (!p) back("That item was already deleted.", "error");
@@ -74,4 +74,54 @@ export async function deleteProductAction(f: FormData) {
   await audit(user.id, "product", id, "delete", { name: p!.name });
   revalidatePath("/settings/price-book");
   back(`Deleted ${p!.name}.`, "ok", f.get("q") ? `&q=${encodeURIComponent(s(f, "q"))}` : "");
+}
+
+async function requireDelete() {
+  const session = await requirePriceBookAdmin();
+  if (!can(session.perms, "settings", "delete") && !can(session.perms, "quotes", "delete")) back("Your role can't delete price book items.", "error");
+  return session;
+}
+
+/** Clears the whole price book. Quotes keep their lines; only their link to an item is cleared. */
+export async function deleteAllProductsAction(f: FormData) {
+  const { user } = await requireDelete();
+  if (s(f, "confirm").toUpperCase() !== "DELETE") back("Type DELETE in the box to confirm deleting every item.", "error");
+  const [, del] = await db.$transaction([db.quoteLineItem.updateMany({ where: { productId: { not: null } }, data: { productId: null } }), db.product.deleteMany({})]);
+  await audit(user.id, "product", "all", "delete_all", { count: del.count });
+  revalidatePath("/settings/price-book");
+  back(`Deleted all ${del.count} items. The price book is empty.`);
+}
+
+/** Imports a CSV or Excel product list. Rows match existing items by SKU, then by name; the rest are added. */
+export async function importProductFileAction(f: FormData) {
+  const { user } = await requirePriceBookAdmin();
+  const file = f.get("file");
+  let msg = "";
+  try {
+    if (!(file instanceof File) || !file.size) throw new Error("Choose a CSV or Excel file to import.");
+    if (file.size > 10_000_000) throw new Error("That file is over 10 MB.");
+    const { items, recognized, ignored } = await readProductFile(file);
+    if (!items.length) throw new Error("No products found in that file (rows need a name).");
+    const existing = await db.product.findMany({ select: { id: true, sku: true, name: true } });
+    const bySku = new Map(existing.filter((p) => p.sku).map((p) => [p.sku!.toLowerCase(), p.id]));
+    const byName = new Map(existing.map((p) => [p.name.toLowerCase(), p.id]));
+    let created = 0, updated = 0;
+    for (const it of items) {
+      const id = (it.sku && bySku.get(it.sku.toLowerCase())) || byName.get(it.name.toLowerCase());
+      // Only columns present in the file overwrite; blanks leave what's there.
+      const data = Object.fromEntries(Object.entries({ ...it, active: true }).filter(([, v]) => v !== null)) as Prisma.ProductUpdateInput;
+      if (id) { await db.product.update({ where: { id }, data }); updated++; }
+      else {
+        const p = await db.product.create({ data: { ...(data as Prisma.ProductCreateInput), name: it.name, category: it.category ?? "product", unit: it.unit ?? "EACH", price: it.price ?? 0,
+          materialCost: it.materialCost ?? 0, laborCost: it.laborCost ?? 0 } });
+        if (it.sku) bySku.set(it.sku.toLowerCase(), p.id);
+        byName.set(it.name.toLowerCase(), p.id);
+        created++;
+      }
+    }
+    await audit(user.id, "product", "file", "import", { file: file.name, created, updated });
+    msg = `Imported ${file.name}: ${created} added, ${updated} updated. Columns used: ${recognized.join(", ")}.${ignored.length ? ` Ignored: ${ignored.join(", ")}.` : ""}`;
+  } catch (e) { back((e as Error).message, "error"); }
+  revalidatePath("/settings/price-book");
+  back(msg);
 }

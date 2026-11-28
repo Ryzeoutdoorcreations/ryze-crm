@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { usd } from "@/lib/format";
 import { arcsiteReady } from "@/lib/arcsite";
 import { can } from "@/lib/permissions";
-import { deleteProductAction, importArcsiteAction, requirePriceBookAdmin, saveProductAction } from "./actions";
+import { deleteAllProductsAction, deleteProductAction, importArcsiteAction, importProductFileAction, requirePriceBookAdmin, saveProductAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 const UNIT: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hour" };
@@ -64,6 +64,15 @@ export default async function PriceBookPage({ searchParams }: { searchParams: Pr
       {sp.ok && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">{sp.ok}</p>}
       {sp.error && <p className="rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
 
+      <details className="bg-white rounded-xl border border-slate-200 p-4" open={!items.length && !q}>
+        <summary className="cursor-pointer font-medium text-violet-700">Import a product list (CSV or Excel)</summary>
+        <form action={importProductFileAction} className="mt-3 space-y-2 text-sm">
+          <p className="text-slate-600">Upload the product list you exported from ArcSite (or any spreadsheet). The first row should be column names. We read <b>Name</b>, <b>SKU</b>, <b>Price</b>, <b>Cost</b> (or Material cost), <b>Labor cost</b>, <b>Unit</b>, <b>Description</b>, <b>Category</b> (becomes the proposal section) and <b>Choice group</b>. Items with the same SKU (or same name) are updated, the rest are added. Blank cells don&apos;t erase what&apos;s already here.</p>
+          <div className="flex flex-wrap items-center gap-3"><input name="file" type="file" required accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="text-sm" />
+            <button className="rounded-md bg-violet-700 px-4 py-1.5 font-medium text-white">Import</button></div>
+        </form>
+      </details>
+
       <details className="bg-white rounded-xl border border-slate-200 p-4">
         <summary className="cursor-pointer font-medium text-violet-700">+ Add an item</summary>
         <div className="mt-3"><ProductForm sections={sections} groups={groups} q={q} /></div>
@@ -107,6 +116,16 @@ export default async function PriceBookPage({ searchParams }: { searchParams: Pr
         </section>
       ))}
       {!items.length && <p className="text-sm text-slate-500">No items match.</p>}
+      {canDelete && items.length > 0 && !q && (
+        <details className="rounded-xl border border-red-200 bg-white p-4 text-sm">
+          <summary className="cursor-pointer text-red-700">Delete every item in the price book…</summary>
+          <form action={deleteAllProductsAction} className="mt-3 flex flex-wrap items-center gap-3">
+            <span className="text-red-900">This removes all items so you can start fresh with an import. Quotes already made keep their lines. Type <b>DELETE</b> to confirm:</span>
+            <input name="confirm" autoComplete="off" className={`${input} w-28`} />
+            <button className="rounded-md bg-red-700 px-3 py-1.5 font-medium text-white">Delete all items</button>
+          </form>
+        </details>
+      )}
     </div>
   );
 }

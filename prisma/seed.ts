@@ -41,10 +41,15 @@ async function main() {
     // Permissions are edited in Settings > Roles & permissions, so a deploy only creates missing roles and never
     // overwrites them. The owner role always keeps full access so nobody can be locked out.
     await db.role.upsert({ where: { key: r.key }, update: r.key === "owner" ? { permissions: r.permissions } : {},
-      create: { key: r.key, name: r.name, description: r.description, permissions: r.permissions } });
+      create: { key: r.key, name: r.name, description: r.description, permissions: r.permissions, ownRecordsOnly: !!r.ownRecordsOnly } });
   }
-  // David calls the install crews "Field Crew" (2026-11-27).
-  await db.role.updateMany({ where: { key: "installer", name: "Installation Crew" }, data: { name: "Field Crew" } });
+  // David's role setup (2026-11-27), applied once. After that, Settings > Roles & permissions is the source of truth.
+  if (!(await db.setting.findUnique({ where: { key: "roles.davidSetup" } }))) {
+    for (const r of DEFAULT_ROLES) {
+      await db.role.update({ where: { key: r.key }, data: { name: r.name, description: r.description, permissions: r.permissions, ownRecordsOnly: !!r.ownRecordsOnly } });
+    }
+    await db.setting.create({ data: { key: "roles.davidSetup", value: true } });
+  }
   for (const [i, [key, name, color, stale]] of SALES_STAGES.entries()) {
     await db.pipelineStage.upsert({ where: { pipeline_key: { pipeline: PipelineKind.SALES, key } },
       update: {}, create: { pipeline: PipelineKind.SALES, key, name, color, order: i, staleAfterDays: stale,
@@ -73,10 +78,21 @@ async function main() {
     return;
   }
   const owner = await db.role.findUniqueOrThrow({ where: { key: "owner" } });
-  // The owner's password always follows SEED_OWNER_PASSWORD, so changing it in Netlify and redeploying resets the login.
-  const passwordHash = await bcrypt.hash(ownerPassword, 10);
-  await db.user.upsert({ where: { email: ownerEmail }, update: { passwordHash, roleId: owner.id, active: true },
-    create: { name: "Owner", email: ownerEmail, passwordHash, roleId: owner.id } });
+  // The owner's password is reset only when SEED_OWNER_PASSWORD itself changes in Netlify, so a password the owner
+  // sets under My account survives later deploys, and changing the variable is still the way back in if it's lost.
+  const seen = await db.setting.findUnique({ where: { key: "seed.ownerPassword" } });
+  const changed = !seen || typeof seen.value !== "string" || !(await bcrypt.compare(`${ownerEmail}:${ownerPassword}`, seen.value));
+  const existing = await db.user.findUnique({ where: { email: ownerEmail } });
+  if (!existing) {
+    await db.user.create({ data: { name: "Owner", email: ownerEmail, passwordHash: await bcrypt.hash(ownerPassword, 10), roleId: owner.id } });
+  } else {
+    await db.user.update({ where: { id: existing.id }, data: { roleId: owner.id, active: true,
+      ...(changed ? { passwordHash: await bcrypt.hash(ownerPassword, 10), mustChangePassword: false } : {}) } });
+  }
+  if (changed) {
+    const marker = await bcrypt.hash(`${ownerEmail}:${ownerPassword}`, 10);
+    await db.setting.upsert({ where: { key: "seed.ownerPassword" }, update: { value: marker }, create: { key: "seed.ownerPassword", value: marker } });
+  }
   console.log("Seeded roles, stages, lead sources and owner login", ownerEmail);
 }
 

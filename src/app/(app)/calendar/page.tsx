@@ -9,6 +9,7 @@ import { appointmentStatusAction } from "@/app/(app)/leads/actions";
 import { AssignRep } from "@/components/assign-rep";
 import { regionOf } from "@/lib/geo";
 import { dayMap } from "@/lib/day-map";
+import { appointmentScope } from "@/lib/scope";
 import { DayMapPanel } from "@/components/day-map-panel";
 
 const TZ = "America/Phoenix";
@@ -28,7 +29,9 @@ const NEXT: Record<string, (keyof typeof APPOINTMENT_STATUS)[]> = {
 const BUTTON_LABEL: Record<string, string> = { confirmed: "Confirm", ran: "Ran", no_show: "No-show", cancelled: "Cancel", scheduled: "Reopen" };
 
 export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ day?: string; rep?: string; days?: string }> }) {
-  const { user, perms } = await requireAccess("scheduling");
+  const session = await requireAccess("scheduling");
+  const { user, perms } = session;
+  const own = session.user.role.ownRecordsOnly;
   const sp = await searchParams;
   const today = ymd(new Date());
   const day = /^\d{4}-\d{2}-\d{2}$/.test(sp.day ?? "") ? sp.day! : today;
@@ -37,12 +40,12 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const from = azMidnight(day), to = azMidnight(addDays(day, span));
   const tomorrow = addDays(today, 1);
   const [appts, reps, tomorrowOpen, map] = await Promise.all([
-    db.appointment.findMany({ where: { startAt: { gte: from, lt: to }, ...(rep !== undefined ? { assignedToId: rep } : {}) }, orderBy: { startAt: "asc" },
+    db.appointment.findMany({ where: { ...appointmentScope(session), startAt: { gte: from, lt: to }, ...(rep !== undefined ? { assignedToId: rep } : {}) }, orderBy: { startAt: "asc" },
       include: { assignedTo: { select: { name: true } }, opportunity: { select: { id: true, stage: { select: { name: true } } } },
         customer: { select: { id: true, displayName: true, phone: true, billingStreet1: true, billingCity: true } } } }),
     listReps(),
-    db.appointment.count({ where: { assignedToId: null, status: { in: ["scheduled", "confirmed"] }, startAt: { gte: azMidnight(tomorrow), lt: azMidnight(addDays(tomorrow, 1)) } } }),
-    dayMap({ day, rep: sp.rep === "mine" ? user.id : sp.rep }),
+    db.appointment.count({ where: { ...appointmentScope(session), assignedToId: null, status: { in: ["scheduled", "confirmed"] }, startAt: { gte: azMidnight(tomorrow), lt: azMidnight(addDays(tomorrow, 1)) } } }),
+    dayMap({ scope: appointmentScope(session), day, rep: sp.rep === "mine" ? user.id : sp.rep }),
   ]);
   const edit = can(perms, "scheduling", "edit");
   const days = Array.from({ length: span }, (_, i) => addDays(day, i));
@@ -103,7 +106,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                   <Link href={`/customers/${a.customer.id}`} className="font-semibold text-slate-900 hover:text-violet-700">{a.customer.displayName}</Link>
                   {a.customer.phone && <a href={`tel:${a.customer.phone}`} className="text-violet-700 text-sm">{phone(a.customer.phone)}</a>}
                   <span className="text-sm text-slate-500">{[a.customer.billingStreet1, a.customer.billingCity].filter(Boolean).join(", ")}{a.customer.billingCity ? ` · ${regionOf(a.customer.billingCity)}` : ""}</span>
-                  {edit && (a.status === "scheduled" || a.status === "confirmed")
+                  {edit && !own && (a.status === "scheduled" || a.status === "confirmed")
                     ? <AssignRep key={`${a.id}-${a.assignedToId ?? ""}`} appointmentId={a.id} repId={a.assignedToId} reps={reps} />
                     : <span className={`text-sm ${a.assignedTo ? "text-slate-600" : "text-amber-700"}`}>{a.assignedTo?.name ?? "No rep yet"}</span>}
                   <span className={`ml-auto text-xs rounded px-2 py-0.5 ${STATUS_STYLE[a.status] ?? ""}`}>{APPOINTMENT_STATUS[a.status as keyof typeof APPOINTMENT_STATUS] ?? a.status}</span>

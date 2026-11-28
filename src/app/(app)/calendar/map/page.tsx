@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { requireAccess } from "@/lib/auth";
+import { appointmentScope, ownOpportunity } from "@/lib/scope";
 import { can } from "@/lib/permissions";
 import { addDays, dayMap, NO_REP, ymd } from "@/lib/day-map";
 import { DayMapPanel } from "@/components/day-map-panel";
@@ -7,10 +8,12 @@ import { BookForm } from "@/components/book-form";
 
 /** Full-page map of a day's appointments, optionally for booking a specific lead (?lead=). */
 export default async function AppointmentMapPage({ searchParams }: { searchParams: Promise<{ day?: string; lead?: string; rep?: string }> }) {
-  const { perms } = await requireAccess("scheduling");
+  const session = await requireAccess("scheduling");
+  const { perms } = session;
   const sp = await searchParams;
+  if (sp.lead) await ownOpportunity(session, sp.lead);
   const today = ymd(new Date());
-  const data = await dayMap({ day: sp.day ?? (sp.lead ? addDays(today, 1) : today), rep: sp.rep, leadId: sp.lead });
+  const data = await dayMap({ scope: appointmentScope(session), day: sp.day ?? (sp.lead ? addDays(today, 1) : today), rep: sp.rep, leadId: sp.lead });
   const day = data.day;
   const q = (o: Record<string, string | undefined>) => `/calendar/map?${new URLSearchParams(Object.entries({ day, lead: sp.lead, rep: sp.rep, ...o }).filter(([, v]) => v) as [string, string][])}`;
   const chip = (on: boolean) => `rounded-full px-3 py-1 border text-sm ${on ? "bg-slate-900 text-white border-slate-900" : "border-slate-300 bg-white"}`;

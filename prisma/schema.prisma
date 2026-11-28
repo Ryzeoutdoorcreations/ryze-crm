@@ -24,6 +24,8 @@ model Role {
   description String?
   /// { "<module>": ["view","create","edit","approve","delete","export"] }
   permissions Json
+  /// Only their own customers, deals, quotes, contracts and appointments (Sales Rep)
+  ownRecordsOnly Boolean @default(false)
   users       User[]
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -35,6 +37,8 @@ model User {
   email        String   @unique
   phone        String?
   passwordHash String
+  /// Set for a temporary password; they choose their own at next sign-in
+  mustChangePassword Boolean @default(false)
   active       Boolean  @default(true)
   roleId       String
   role         Role     @relation(fields: [roleId], references: [id])

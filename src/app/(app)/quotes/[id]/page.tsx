@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
+import { assertCustomer } from "@/lib/scope";
 import { can, canSeeCosts } from "@/lib/permissions";
 import { getSetting } from "@/lib/settings";
 import { optionTotals, applyDiscount } from "@/lib/quote-math";
@@ -14,12 +15,14 @@ const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
 const btn = "rounded-md px-3 py-1.5 text-sm font-medium";
 
 export default async function QuoteEditor({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ option?: string }> }) {
-  const { perms } = await requireAccess("quotes");
+  const session = await requireAccess("quotes");
+  const { perms } = session;
   const { id } = await params;
   const { option: optionParam } = await searchParams;
   const q = await db.quote.findUnique({ where: { id }, include: { customer: true, property: true, contract: { select: { id: true, number: true, status: true } },
     options: { orderBy: { order: "asc" }, include: { lineItems: { orderBy: { order: "asc" } } } } } });
   if (!q) notFound();
+  await assertCustomer(session, q.customerId);
   const [products, minMargin, discountLimit, depositPercent] = await Promise.all([
     db.product.findMany({ where: { active: true }, orderBy: { name: "asc" } }),
     getSetting("quotes.minMarginPercent"), getSetting("quotes.discountApprovalPercent"), getSetting("contracts.depositPercent"),

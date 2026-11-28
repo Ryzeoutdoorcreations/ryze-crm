@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
+import { assertCustomer } from "@/lib/scope";
 import { audit } from "@/lib/audit";
 import { can } from "@/lib/permissions";
 import { usd, date, phone } from "@/lib/format";
@@ -10,8 +11,10 @@ import { createQuote } from "../../quotes/actions";
 
 async function addNote(formData: FormData) {
   "use server";
-  const { user } = await requireAccess("customers", "edit");
+  const session = await requireAccess("customers", "edit");
+  const { user } = session;
   const customerId = String(formData.get("customerId"));
+  await assertCustomer(session, customerId);
   const body = String(formData.get("body") ?? "").trim();
   if (!body) return;
   const a = await db.activity.create({ data: { type: "note", body, customerId, userId: user.id } });
@@ -27,8 +30,10 @@ const Section = ({ title, children }: { title: string; children: React.ReactNode
 );
 
 export default async function CustomerPage({ params }: { params: Promise<{ id: string }> }) {
-  const { perms } = await requireAccess("customers");
+  const session = await requireAccess("customers");
+  const { perms } = session;
   const { id } = await params;
+  await assertCustomer(session, id);
   const c = await db.customer.findUnique({
     where: { id },
     include: {

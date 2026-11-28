@@ -10,7 +10,7 @@ const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const back = (msg: string, ok = false) => redirect(`/settings/automations?${ok ? "ok" : "error"}=${encodeURIComponent(msg)}`);
 
 export async function addRule(f: FormData) {
-  const { user } = await requireAccess("settings", "edit");
+  const { user } = await requireAccess("automations", "edit");
   const fromStageId = str(f, "fromStageId"), toStageId = str(f, "toStageId");
   const amount = Number(str(f, "amount")), unit = str(f, "unit") === "days" ? 24 : 1;
   const hours = Math.round(amount * unit);
@@ -27,7 +27,7 @@ export async function addRule(f: FormData) {
 }
 
 export async function updateRule(f: FormData) {
-  const { user } = await requireAccess("settings", "edit");
+  const { user } = await requireAccess("automations", "edit");
   const id = str(f, "ruleId"), op = str(f, "op");
   if (op === "delete") await db.automationRule.delete({ where: { id } });
   else if (op === "pause" || op === "resume") await db.automationRule.update({ where: { id }, data: { active: op === "resume" } });
@@ -38,7 +38,7 @@ export async function updateRule(f: FormData) {
 }
 
 export async function runNow() {
-  const { user } = await requireAccess("settings", "edit");
+  const { user } = await requireAccess("automations", "edit");
   const res = await runAutomations(user.id);
   const moved = res.reduce((s, r) => s + r.moved, 0);
   revalidatePath("/settings/automations"); revalidatePath("/pipeline");

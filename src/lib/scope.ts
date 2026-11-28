@@ -1,0 +1,38 @@
+/**
+ * "Only their own records" (the Sales Rep role): filters for every list, and checks for every detail page.
+ * A rep's customers are the ones assigned to them, plus anyone with a deal they own or an appointment they run.
+ */
+import { notFound } from "next/navigation";
+import type { Prisma } from "@prisma/client";
+import { db } from "./db";
+
+type Session = { user: { id: string; role: { ownRecordsOnly: boolean } } };
+export const ownOnly = (s: Session) => s.user.role.ownRecordsOnly;
+
+export function customerScope(s: Session): Prisma.CustomerWhereInput {
+  if (!ownOnly(s)) return {};
+  const id = s.user.id;
+  return { OR: [{ assignedToId: id }, { opportunities: { some: { ownerId: id } } }, { appointments: { some: { assignedToId: id } } }] };
+}
+export const opportunityScope = (s: Session): Prisma.OpportunityWhereInput =>
+  ownOnly(s) ? { OR: [{ ownerId: s.user.id }, { customer: { assignedToId: s.user.id } }] } : {};
+export const appointmentScope = (s: Session): Prisma.AppointmentWhereInput => (ownOnly(s) ? { assignedToId: s.user.id } : {});
+export const quoteScope = (s: Session): Prisma.QuoteWhereInput => (ownOnly(s) ? { customer: customerScope(s) } : {});
+export const contractScope = (s: Session): Prisma.ContractWhereInput => (ownOnly(s) ? { customer: customerScope(s) } : {});
+
+/** For detail pages and actions: a rep opening someone else's customer gets "not found". */
+export async function assertCustomer(s: Session, customerId: string | null | undefined) {
+  if (!ownOnly(s)) return;
+  if (!customerId || !(await db.customer.count({ where: { id: customerId, ...customerScope(s) } }))) notFound();
+}
+
+/** Same checks for server actions, starting from whatever id the form sends. */
+export const ownQuote = async (s: Session, quoteId: string) => ownOnly(s) && assertCustomer(s, (await db.quote.findUnique({ where: { id: quoteId }, select: { customerId: true } }))?.customerId);
+export const ownOption = async (s: Session, optionId: string) => ownOnly(s) && assertCustomer(s, (await db.quoteOption.findUnique({ where: { id: optionId }, select: { quote: { select: { customerId: true } } } }))?.quote.customerId);
+export const ownLine = async (s: Session, lineId: string) => ownOnly(s) && assertCustomer(s, (await db.quoteLineItem.findUnique({ where: { id: lineId }, select: { option: { select: { quote: { select: { customerId: true } } } } } }))?.option.quote.customerId);
+export const ownContract = async (s: Session, contractId: string) => ownOnly(s) && assertCustomer(s, (await db.contract.findUnique({ where: { id: contractId }, select: { customerId: true } }))?.customerId);
+export const ownOpportunity = async (s: Session, oppId: string) => ownOnly(s) && assertCustomer(s, (await db.opportunity.findUnique({ where: { id: oppId }, select: { customerId: true } }))?.customerId);
+export const ownAppointment = async (s: Session, apptId: string) => {
+  if (!ownOnly(s)) return;
+  if (!(await db.appointment.count({ where: { id: apptId, assignedToId: s.user.id } }))) notFound();
+};

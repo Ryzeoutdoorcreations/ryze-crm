@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { headers } from "next/headers";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
+import { assertCustomer } from "@/lib/scope";
 import { can } from "@/lib/permissions";
 import { usd, date } from "@/lib/format";
 import { ContractBody } from "@/components/contract-body";
@@ -13,11 +14,13 @@ const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
 const STATUS: Record<string, string> = { draft: "Draft", sent: "Sent, waiting for signature", viewed: "Opened by customer", signed: "Signed", void: "Voided" };
 
 export default async function ContractPage({ params }: { params: Promise<{ id: string }> }) {
-  const { perms } = await requireAccess("contracts");
+  const session = await requireAccess("contracts");
+  const { perms } = session;
   const { id } = await params;
   const c = await db.contract.findUnique({ where: { id }, include: { customer: true, quote: true, invoices: { include: { payments: true }, orderBy: { createdAt: "asc" } },
     opportunity: { include: { stage: true, job: true } } } });
   if (!c) notFound();
+  await assertCustomer(session, c.customerId);
   const edit = can(perms, "contracts", "edit");
   const paid = c.invoices.filter((i) => i.kind === "deposit").reduce((s, i) => s + Number(i.paid), 0);
   const link = c.publicToken ? `/c/${c.publicToken}` : null;

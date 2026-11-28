@@ -25,7 +25,7 @@ export const getSession = cache(async () => {
   if (!token) return null;
   try {
     const { payload } = await jwtVerify(token, secret());
-    const user = await db.user.findUnique({ where: { id: String(payload.sub) }, include: { role: true } });
+    const user = await db.user.findUnique({ where: { id: String(payload.sub) }, include: { role: true, crewMember: { select: { id: true } } } });
     if (!user || !user.active) return null;
     const perms = mergePermissions(user.role.permissions as PermissionMap, user.permissionOverrides as PermissionMap | null);
     return { user, perms };
@@ -34,7 +34,7 @@ export const getSession = cache(async () => {
   }
 });
 
-const HOME_SCREENS: [Module, string][] = [["dashboard", "/"], ["leads", "/leads"], ["pipeline", "/pipeline"], ["production", "/production"], ["customers", "/customers"], ["quotes", "/quotes"], ["scheduling", "/calendar"]];
+const HOME_SCREENS: [Module, string][] = [["dashboard", "/"], ["leads", "/leads"], ["pipeline", "/pipeline"], ["production", "/production"], ["customers", "/customers"], ["quotes", "/quotes"], ["scheduling", "/schedule"], ["projects", "/crew"]];
 
 /** Use at the top of every page and server action. */
 export async function requireAccess(module: Module, action: Action = "view") {

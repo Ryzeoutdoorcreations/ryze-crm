@@ -2,24 +2,25 @@ import Link from "next/link";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
+import { quoteScope } from "@/lib/scope";
 import { usd, date } from "@/lib/format";
 
 const STATUSES = ["draft", "sent", "viewed", "changes_requested", "approved", "converted", "archived"];
 const PAGE = 50;
 
 export default async function Quotes({ searchParams }: { searchParams: Promise<{ q?: string; status?: string; page?: string }> }) {
-  await requireAccess("quotes");
+  const session = await requireAccess("quotes");
   const { q = "", status = "", page = "1" } = await searchParams;
   const p = Math.max(1, Number(page) || 1);
   const term = q.trim();
-  const where: Prisma.QuoteWhereInput = { customer: { isTest: false },
+  const where: Prisma.QuoteWhereInput = { customer: { isTest: false }, AND: [quoteScope(session)],
     ...(status ? { status } : {}),
     ...(term ? { OR: [{ title: { contains: term, mode: "insensitive" } }, { customer: { displayName: { contains: term, mode: "insensitive" } } },
       ...(Number(term) ? [{ number: Number(term) }] : [])] } : {}) };
   const [rows, total, pending] = await Promise.all([
     db.quote.findMany({ where, orderBy: { number: "desc" }, skip: (p - 1) * PAGE, take: PAGE, include: { customer: { select: { displayName: true } } } }),
     db.quote.count({ where }),
-    db.quote.count({ where: { discountStatus: "pending" } }),
+    db.quote.count({ where: { discountStatus: "pending", ...quoteScope(session) } }),
   ]);
   const qs = (n: number) => `?${new URLSearchParams({ ...(term ? { q: term } : {}), ...(status ? { status } : {}), page: String(n) })}`;
   return (

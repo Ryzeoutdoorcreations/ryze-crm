@@ -16,24 +16,26 @@ const ALL: Action[] = [...ACTIONS];
 const RW: Action[] = ["view", "create", "edit"];
 const R: Action[] = ["view"];
 
-/** Starting roles from the requirements (module 20). Editable later in Settings. */
-export const DEFAULT_ROLES: { key: string; name: string; description: string; permissions: PermissionMap }[] = [
+/** Roles as David set them on 2026-11-27. Editable in Settings > Roles & permissions. */
+const NO_DELETE: Action[] = ["view", "create", "edit", "approve", "export"];
+export const DEFAULT_ROLES: { key: string; name: string; description: string; permissions: PermissionMap; ownRecordsOnly?: boolean }[] = [
   { key: "owner", name: "Owner", description: "Full company access",
     permissions: Object.fromEntries(MODULES.map((m) => [m, ALL])) as PermissionMap },
-  { key: "general_manager", name: "General Manager", description: "Company operations and reporting",
-    permissions: Object.fromEntries(MODULES.filter((m) => m !== "settings").map((m) => [m, ["view", "create", "edit", "approve", "export"]])) as PermissionMap },
+  { key: "general_manager", name: "Admin", description: "Full access, but cannot delete anything",
+    permissions: Object.fromEntries(MODULES.map((m) => [m, NO_DELETE])) as PermissionMap },
   { key: "sales_manager", name: "Sales Manager", description: "Sales team, pipeline and performance",
-    permissions: { dashboard: R, leads: ALL, pipeline: ALL, sales_performance: ["view", "export"], quotes: ["view", "create", "edit", "approve"], contracts: RW, customers: RW, commissions: R, marketing: R, communications: RW, reports: ["view", "export"], ai: R, scheduling: R } },
-  { key: "sales_rep", name: "Sales Rep", description: "Assigned customers, quotes and commissions",
-    permissions: { leads: RW, pipeline: RW, quotes: RW, contracts: RW, customers: RW, commissions: R, communications: RW, scheduling: RW, ai: R } },
-  { key: "setter", name: "Appointment Setter", description: "Leads and appointment scheduling",
-    permissions: { leads: RW, pipeline: ["view", "edit"], customers: RW, communications: RW, scheduling: RW } },
-  { key: "office", name: "Office Staff", description: "Customers, scheduling, invoicing and service",
-    permissions: { customers: RW, leads: RW, pipeline: R, quotes: R, contracts: R, production: RW, scheduling: RW, projects: RW, financials: RW, financing: RW, warranty: RW, communications: RW, reports: ["view", "export"] } },
-  { key: "production_manager", name: "Production Manager", description: "Production pipeline and scheduling",
-    permissions: { customers: R, production: ALL, scheduling: ALL, projects: ALL, purchasing: RW, crews: RW, job_costing: R, warranty: RW, reports: R } },
-  { key: "installer", name: "Field Crew", description: "Assigned jobs, scope and checklists",
-    permissions: { projects: ["view", "edit"], scheduling: R } },
+    permissions: { dashboard: R, leads: ALL, pipeline: ALL, sales_performance: ["view", "export"], quotes: ["view", "create", "edit", "approve"], contracts: RW, customers: RW, financials: RW, commissions: R, marketing: R, communications: RW, reports: ["view", "export"], ai: R, scheduling: RW } },
+  { key: "sales_rep", name: "Sales Rep", description: "Their own appointments, customers and deals; quotes and invoices; prices but not costs",
+    ownRecordsOnly: true,
+    permissions: { scheduling: RW, pipeline: ["view", "edit"], customers: ["view", "edit"], quotes: RW, contracts: RW, financials: ["view", "create"] } },
+  { key: "setter", name: "Appointment Setter", description: "Leads and the calendar, for setting appointments",
+    permissions: { leads: RW, scheduling: RW } },
+  { key: "office", name: "Office Staff", description: "Everything except Settings; can manage automations",
+    permissions: Object.fromEntries(MODULES.filter((m) => m !== "settings").map((m) => [m, ALL])) as PermissionMap },
+  { key: "production_manager", name: "Production Manager", description: "Production pipeline, all jobs, quotes and costs",
+    permissions: { customers: R, production: ALL, projects: ALL, scheduling: ALL, quotes: R, job_costing: R, crews: RW, purchasing: RW, warranty: RW, reports: R } },
+  { key: "installer", name: "Field Crew", description: "Their jobs: customer name, address and work order. No pricing.",
+    permissions: { projects: R } },
 ];
 
 export function can(perms: PermissionMap, module: Module, action: Action = "view"): boolean {

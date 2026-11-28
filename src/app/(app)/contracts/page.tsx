@@ -1,13 +1,14 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
+import { contractScope } from "@/lib/scope";
 import { usd, date } from "@/lib/format";
 
 const STATUS: Record<string, string> = { draft: "Draft", sent: "Sent", viewed: "Opened", signed: "Signed", void: "Voided" };
 
 export default async function ContractsPage() {
-  await requireAccess("contracts");
-  const contracts = await db.contract.findMany({ orderBy: { createdAt: "desc" }, take: 200, include: { customer: { select: { displayName: true } }, invoices: { select: { paid: true, kind: true } } } });
+  const session = await requireAccess("contracts");
+  const contracts = await db.contract.findMany({ where: contractScope(session), orderBy: { createdAt: "desc" }, take: 200, include: { customer: { select: { displayName: true } }, invoices: { select: { paid: true, kind: true } } } });
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-bold text-slate-900">Contracts</h1>

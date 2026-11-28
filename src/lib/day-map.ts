@@ -3,6 +3,7 @@
  * from the lead being booked, and the days in the next two weeks when a rep is already near that lead.
  * Used by the map page and by the live map inside booking forms.
  */
+import type { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { listReps } from "./reps";
 import { locate, miles, regionOf, spotFor, type Addr } from "./geo";
@@ -40,7 +41,8 @@ export type DayMap = {
   lead: { name: string; address: string; region: string | null; located: boolean } | null;
 };
 
-export async function dayMap(p: { day: string; rep?: string | null; leadId?: string | null; addr?: Addr | null; leadName?: string | null }): Promise<DayMap> {
+export async function dayMap(p: { day: string; rep?: string | null; leadId?: string | null; addr?: Addr | null; leadName?: string | null; scope?: Prisma.AppointmentWhereInput }): Promise<DayMap> {
+  const scope = p.scope ?? {};
   const today = ymd(new Date());
   const day = /^\d{4}-\d{2}-\d{2}$/.test(p.day) ? p.day : today;
   const lead = p.leadId ? await db.opportunity.findUnique({ where: { id: p.leadId }, include: { property: addrSel, customer: custSel } }) : null;
@@ -48,12 +50,12 @@ export async function dayMap(p: { day: string; rep?: string | null; leadId?: str
   const ahead = !!leadAddr;
   const inWindow = ahead && day >= today && day < addDays(today, HORIZON);
   const [window, reps] = await Promise.all([
-    ahead ? db.appointment.findMany({ where: { status: { in: ["scheduled", "confirmed"] }, startAt: { gte: azMidnight(today), lt: azMidnight(addDays(today, HORIZON)) } },
+    ahead ? db.appointment.findMany({ where: { ...scope, status: { in: ["scheduled", "confirmed"] }, startAt: { gte: azMidnight(today), lt: azMidnight(addDays(today, HORIZON)) } },
       orderBy: { startAt: "asc" }, take: 500, include: apptInclude }) : Promise.resolve([]),
     listReps(),
   ]);
   const dayAll = inWindow ? window.filter((a) => ymd(a.startAt) === day)
-    : await db.appointment.findMany({ where: { status: { in: ["scheduled", "confirmed", "ran"] }, startAt: { gte: azMidnight(day), lt: azMidnight(addDays(day, 1)) } },
+    : await db.appointment.findMany({ where: { ...scope, status: { in: ["scheduled", "confirmed", "ran"] }, startAt: { gte: azMidnight(day), lt: azMidnight(addDays(day, 1)) } },
         orderBy: { startAt: "asc" }, include: apptInclude });
   const shown = p.rep ? dayAll.filter((a) => (p.rep === "none" ? !a.assignedToId : a.assignedToId === p.rep)) : dayAll;
   const apptAddr = (a: (typeof dayAll)[number]) => addrOf(a.opportunity?.property ?? null, a.customer);

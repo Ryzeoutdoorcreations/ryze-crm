@@ -23,7 +23,7 @@ export async function saveRolePermissions(f: FormData) {
   // Don't let someone lock themselves out of this screen.
   if (user.roleId === role.id && !(perms.settings?.includes("edit"))) back(role.key, "You can't remove Settings access from your own role.");
   const name = str(f, "name") || role.name;
-  await db.role.update({ where: { id: role.id }, data: { permissions: perms, name, description: str(f, "description") || null } });
+  await db.role.update({ where: { id: role.id }, data: { permissions: perms, name, description: str(f, "description") || null, ownRecordsOnly: f.get("ownRecordsOnly") === "on" } });
   await audit(user.id, "role", role.id, "permissions", { before: role.permissions, after: perms });
   revalidatePath("/", "layout");
   back(role.key, `${name} saved. People with this role see the change the next time they open a page.`, true);
@@ -36,7 +36,7 @@ export async function addRole(f: FormData) {
   const copy = await db.role.findUnique({ where: { id: str(f, "copyFrom") } });
   let key = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "role";
   if (await db.role.findUnique({ where: { key } })) key = `${key}_${Date.now().toString(36)}`;
-  const role = await db.role.create({ data: { key, name, description: copy ? `Started from ${copy.name}` : null, permissions: (copy?.permissions ?? {}) as PermissionMap } });
+  const role = await db.role.create({ data: { key, name, description: copy ? `Started from ${copy.name}` : null, permissions: (copy?.permissions ?? {}) as PermissionMap, ownRecordsOnly: copy?.ownRecordsOnly ?? false } });
   await audit(user.id, "role", role.id, "create", { copyFrom: copy?.key ?? null });
   revalidatePath("/settings/roles");
   back(role.key, `${name} added. Pick what it can do below, then save.`, true);

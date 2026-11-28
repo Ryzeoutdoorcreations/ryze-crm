@@ -1,55 +1,94 @@
+import { cookies } from "next/headers";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
+import { CopyBox } from "@/components/copy-box";
 import { addUser, updateUser } from "./actions";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
+const SITE = process.env.URL ?? "https://ryzecrm.netlify.app";
 
 export default async function UsersPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   const { user: me } = await requireAccess("settings");
   const sp = await searchParams;
-  const [users, roles] = await Promise.all([
-    db.user.findMany({ orderBy: [{ active: "desc" }, { name: "asc" }], include: { role: true } }),
+  const [users, roles, crew] = await Promise.all([
+    db.user.findMany({ orderBy: [{ active: "desc" }, { name: "asc" }], include: { role: true, crewMember: { select: { id: true } } } }),
     db.role.findMany({ orderBy: { name: "asc" } }),
+    db.crewMember.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true, userId: true } }),
   ]);
+  // A temporary password just made: shown once (it lives in a cookie for 5 minutes, only for this page).
+  let fresh: { user: (typeof users)[number]; password: string } | null = null;
+  try {
+    const raw = (await cookies()).get("ryze_newpw")?.value;
+    const j = raw ? (JSON.parse(raw) as { userId: string; password: string }) : null;
+    const u = j && users.find((x) => x.id === j.userId);
+    if (u && j) fresh = { user: u, password: j.password };
+  } catch { /* ignore */ }
+
   return (
     <div className="space-y-5 max-w-4xl">
       <h1 className="text-2xl font-bold text-slate-900">Users</h1>
       {sp.ok && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">{sp.ok}</p>}
       {sp.error && <p className="rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
 
-      <form action={addUser} className="bg-white rounded-xl border border-slate-200 p-4 grid gap-2 sm:grid-cols-3">
-        <p className="sm:col-span-3 font-semibold text-slate-900">Add a user</p>
+      {fresh && (
+        <div className="rounded-xl border border-green-300 bg-green-50 p-4 space-y-2">
+          <p className="font-semibold text-green-900">{fresh.user.name}&apos;s login is ready. Send them this message:</p>
+          <CopyBox text={`Hi ${fresh.user.name.split(" ")[0]}, here is your login for the Ryze CRM.\n\nWebsite: ${SITE}/login\nEmail: ${fresh.user.email}\nTemporary password: ${fresh.password}\n\nYou'll be asked to choose your own password the first time you sign in.`} />
+          <p className="text-xs text-green-900">This password is only shown here for a few minutes. If it gets lost, use Reset password to make a new one.</p>
+        </div>
+      )}
+
+      <form action={addUser} className="bg-white rounded-xl border border-slate-200 p-4 grid gap-2 sm:grid-cols-4">
+        <p className="sm:col-span-4 font-semibold text-slate-900">Add a user</p>
         <input name="name" required placeholder="Full name" className={input} />
         <input name="email" required type="email" placeholder="Email (their login)" className={input} />
         <input name="phone" placeholder="Phone (optional)" className={input} />
         <select name="roleId" required defaultValue="" className={input}><option value="" disabled>Role…</option>
           {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
-        <input name="password" required minLength={8} placeholder="Temporary password (8+ characters)" autoComplete="new-password" className={input} />
         <button className="justify-self-start rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white">Add user</button>
-        <p className="sm:col-span-3 text-xs text-slate-500">Give them the temporary password in person or by phone, not by text or email.</p>
+        <p className="sm:col-span-3 self-center text-xs text-slate-500">A temporary password is made for them automatically, with a message you can copy and send.</p>
       </form>
 
       <ul className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100">
         {users.map((u) => (
-          <li key={u.id} className={`p-4 flex flex-wrap gap-x-4 gap-y-2 items-center ${u.active ? "" : "opacity-60"}`}>
-            <div className="min-w-48">
-              <p className="font-medium text-slate-900">{u.name}{u.id === me.id && <span className="text-slate-400 font-normal"> (you)</span>}{!u.active && <span className="ml-2 text-xs text-red-700">Turned off</span>}</p>
-              <p className="text-sm text-slate-500">{u.email}</p>
+          <li key={u.id} className={`p-4 space-y-2 ${u.active ? "" : "opacity-60"}`}>
+            <div className="flex flex-wrap gap-x-4 gap-y-2 items-center">
+              <div className="min-w-48">
+                <p className="font-medium text-slate-900">{u.name}{u.id === me.id && <span className="text-slate-400 font-normal"> (you)</span>}
+                  {!u.active && <span className="ml-2 text-xs text-red-700">Turned off</span>}
+                  {u.mustChangePassword && u.active && <span className="ml-2 text-xs text-amber-700">Hasn&apos;t set their password yet</span>}</p>
+                <p className="text-sm text-slate-500">{u.email}</p>
+              </div>
+              {u.id === me.id ? <span className="text-sm text-slate-600">{u.role.name}</span> : (
+                <form action={updateUser} className="flex gap-1"><input type="hidden" name="userId" value={u.id} /><input type="hidden" name="op" value="role" />
+                  <select name="roleId" defaultValue={u.roleId} className={input}>{roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
+                  <button className="rounded-md border border-slate-300 px-2 text-sm">Save</button></form>
+              )}
+              {u.role.key === "installer" && crew.length > 0 && (
+                <form action={updateUser} className="flex gap-1 items-center"><input type="hidden" name="userId" value={u.id} /><input type="hidden" name="op" value="crew" />
+                  <select name="crewMemberId" defaultValue={u.crewMember?.id ?? ""} className={input} aria-label="Crew member">
+                    <option value="">Crew name in the schedule…</option>
+                    {crew.filter((c) => !c.userId || c.userId === u.id).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+                  <button className="rounded-md border border-slate-300 px-2 text-sm">Link</button></form>
+              )}
+              {u.id !== me.id && (
+                <form action={updateUser} className="ml-auto"><input type="hidden" name="userId" value={u.id} /><input type="hidden" name="op" value={u.active ? "deactivate" : "activate"} />
+                  <button className={`rounded-md border px-2.5 py-1 text-xs ${u.active ? "border-red-300 text-red-700" : "border-teal-300 text-teal-800"}`}>{u.active ? "Turn off login" : "Turn login back on"}</button></form>
+              )}
             </div>
-            {u.id === me.id ? <span className="text-sm text-slate-600">{u.role.name}</span> : (
-              <form action={updateUser} className="flex gap-1"><input type="hidden" name="userId" value={u.id} /><input type="hidden" name="op" value="role" />
-                <select name="roleId" defaultValue={u.roleId} className={input}>{roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
-                <button className="rounded-md border border-slate-300 px-2 text-sm">Save</button></form>
-            )}
-            <details className="text-sm"><summary className="cursor-pointer text-violet-700">Reset password</summary>
-              <form action={updateUser} className="mt-2 flex gap-1"><input type="hidden" name="userId" value={u.id} /><input type="hidden" name="op" value="password" />
-                <input name="password" minLength={8} required placeholder="New password" autoComplete="new-password" className={input} />
-                <button className="rounded-md border border-slate-300 px-2">Set</button></form>
-            </details>
-            {u.id !== me.id && (
-              <form action={updateUser} className="ml-auto"><input type="hidden" name="userId" value={u.id} /><input type="hidden" name="op" value={u.active ? "deactivate" : "activate"} />
-                <button className={`rounded-md border px-2.5 py-1 text-xs ${u.active ? "border-red-300 text-red-700" : "border-teal-300 text-teal-800"}`}>{u.active ? "Turn off login" : "Turn login back on"}</button></form>
-            )}
+            <div className="flex flex-wrap gap-4 text-sm">
+              <details><summary className="cursor-pointer text-violet-700">Edit name, email, phone</summary>
+                <form action={updateUser} className="mt-2 flex flex-wrap gap-1"><input type="hidden" name="userId" value={u.id} /><input type="hidden" name="op" value="details" />
+                  <input name="name" defaultValue={u.name} required className={input} aria-label="Name" />
+                  <input name="email" type="email" defaultValue={u.email} required className={input} aria-label="Email" />
+                  <input name="phone" defaultValue={u.phone ?? ""} placeholder="Phone" className={input} aria-label="Phone" />
+                  <button className="rounded-md border border-slate-300 px-2">Save</button></form>
+              </details>
+              {u.id !== me.id && (
+                <form action={updateUser}><input type="hidden" name="userId" value={u.id} /><input type="hidden" name="op" value="password" />
+                  <button className="text-violet-700 hover:underline">Reset password (makes a new temporary one)</button></form>
+              )}
+            </div>
           </li>
         ))}
       </ul>

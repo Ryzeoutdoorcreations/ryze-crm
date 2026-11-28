@@ -2,17 +2,18 @@ import Link from "next/link";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
+import { customerScope } from "@/lib/scope";
 import { phone } from "@/lib/format";
 
 const PAGE = 50;
 
 export default async function Customers({ searchParams }: { searchParams: Promise<{ q?: string; page?: string; dup?: string }> }) {
-  await requireAccess("customers");
+  const session = await requireAccess("customers");
   const { q = "", page = "1", dup } = await searchParams;
   const p = Math.max(1, Number(page) || 1);
   const term = q.trim();
   const where: Prisma.CustomerWhereInput = {
-    isTest: false, mergedIntoId: null,
+    isTest: false, mergedIntoId: null, AND: [customerScope(session)],
     ...(dup ? { tags: { has: "possible-duplicate" } } : {}),
     ...(term ? { OR: [
       { displayName: { contains: term, mode: "insensitive" } },

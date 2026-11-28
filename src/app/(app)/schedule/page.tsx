@@ -4,6 +4,7 @@ import { requireAccess } from "@/lib/auth";
 import { listReps } from "@/lib/reps";
 import { regionOf } from "@/lib/geo";
 import { addDays, azMidnight, colorForRep, NO_REP, ymd } from "@/lib/day-map";
+import { appointmentScope } from "@/lib/scope";
 
 const TZ = "America/Phoenix";
 const START_HOUR = 7, END_HOUR = 21, HOUR_PX = 56;
@@ -17,7 +18,8 @@ const label = (day: string, o: Intl.DateTimeFormatOptions) => azMidnight(day).to
 type View = "day" | "week" | "month";
 
 export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ day?: string; view?: string; rep?: string }> }) {
-  const { user } = await requireAccess("scheduling");
+  const session = await requireAccess("scheduling");
+  const { user } = session;
   const sp = await searchParams;
   const today = ymd(new Date());
   const day = /^\d{4}-\d{2}-\d{2}$/.test(sp.day ?? "") ? sp.day! : today;
@@ -32,7 +34,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
 
   const repFilter = sp.rep === "mine" ? user.id : sp.rep === "none" ? null : sp.rep || undefined;
   const [appts, reps] = await Promise.all([
-    db.appointment.findMany({ where: { status: { not: "cancelled" }, startAt: { gte: azMidnight(from), lt: azMidnight(addDays(from, count)) }, ...(repFilter !== undefined ? { assignedToId: repFilter } : {}) },
+    db.appointment.findMany({ where: { ...appointmentScope(session), status: { not: "cancelled" }, startAt: { gte: azMidnight(from), lt: azMidnight(addDays(from, count)) }, ...(repFilter !== undefined ? { assignedToId: repFilter } : {}) },
       orderBy: { startAt: "asc" }, take: 1500,
       include: { assignedTo: { select: { id: true, name: true } }, customer: { select: { id: true, displayName: true, billingCity: true } } } }),
     listReps(),

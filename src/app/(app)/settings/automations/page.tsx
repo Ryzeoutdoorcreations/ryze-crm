@@ -7,7 +7,7 @@ const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
 const wait = (h: number) => (h % 24 === 0 ? `${h / 24} day${h === 24 ? "" : "s"}` : `${h} hour${h === 1 ? "" : "s"}`);
 
 export default async function AutomationsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
-  await requireAccess("settings");
+  await requireAccess("automations");
   const sp = await searchParams;
   const [rules, stages, last] = await Promise.all([
     db.automationRule.findMany({ orderBy: { createdAt: "asc" } }),

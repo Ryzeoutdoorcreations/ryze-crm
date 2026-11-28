@@ -2,6 +2,7 @@ import { after } from "next/server";
 import { runAutomationsIfDue } from "@/lib/automations";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
+import { opportunityScope } from "@/lib/scope";
 import { can } from "@/lib/permissions";
 import { Kanban, type Card, type Column } from "@/components/kanban";
 import { moveOpportunity } from "./actions";
@@ -9,12 +10,13 @@ import { moveOpportunity } from "./actions";
 const CLOSED_LIMIT = 30;
 
 export default async function PipelinePage({ searchParams }: { searchParams: Promise<{ mine?: string }> }) {
-  const { user, perms } = await requireAccess("pipeline");
+  const session = await requireAccess("pipeline");
+  const { user, perms } = session;
   after(runAutomationsIfDue);
   const { mine } = await searchParams;
   // A few queries for the whole board (not two per column): totals per stage, all open deals, and the
   // latest closed ones. Every database round trip adds delay, so the board asks for everything at once.
-  const base = { customer: { isTest: false }, ...(mine ? { ownerId: user.id } : {}) };
+  const base = { customer: { isTest: false }, ...(mine ? { ownerId: user.id } : {}), ...opportunityScope(session) };
   const include = { customer: { select: { displayName: true } }, owner: { select: { name: true } }, leadSource: { select: { name: true } } } as const;
   const stages = await db.pipelineStage.findMany({ where: { pipeline: "SALES" }, orderBy: { order: "asc" } });
   const closedIds = stages.filter((s) => s.isWon || s.isLost).map((s) => s.id);

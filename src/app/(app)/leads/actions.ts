@@ -3,6 +3,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
 import { can } from "@/lib/permissions";
+import { ownAppointment, ownOpportunity } from "@/lib/scope";
 import { assignAppointmentRep, bookAppointment, createLead, logContact, markLeadLost, setAppointmentStatus, CONTACT_OUTCOMES, APPOINTMENT_STATUS, type ContactOutcome } from "@/lib/leads";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -76,7 +77,9 @@ export async function lostAction(formData: FormData) {
 }
 
 export async function bookAction(formData: FormData) {
-  const { user } = await requireAccess("scheduling", "create");
+  const session = await requireAccess("scheduling", "create");
+  const { user } = session;
+  await ownOpportunity(session, str(formData, "opportunityId"));
   const date = str(formData, "date"), time = str(formData, "time");
   const back = str(formData, "back") || "/leads";
   try {
@@ -92,7 +95,9 @@ export async function bookAction(formData: FormData) {
 }
 
 export async function appointmentStatusAction(formData: FormData) {
-  const { user } = await requireAccess("scheduling", "edit");
+  const session = await requireAccess("scheduling", "edit");
+  const { user } = session;
+  await ownAppointment(session, str(formData, "appointmentId"));
   const status = str(formData, "status") as keyof typeof APPOINTMENT_STATUS;
   if (!(status in APPOINTMENT_STATUS)) throw new Error("Unknown status");
   await setAppointmentStatus(str(formData, "appointmentId"), status, user.id);
@@ -100,7 +105,10 @@ export async function appointmentStatusAction(formData: FormData) {
 }
 
 export async function assignRepAction(_prev: { error?: string; ok?: boolean } | null, formData: FormData) {
-  const { user } = await requireAccess("scheduling", "edit");
+  const session = await requireAccess("scheduling", "edit");
+  const { user } = session;
+  // Reassigning appointments is for the people who run the schedule, not for reps limited to their own.
+  if (session.user.role.ownRecordsOnly) return { error: "Ask the office to change the rep." };
   try { await assignAppointmentRep(str(formData, "appointmentId"), str(formData, "repId") || null, user.id); }
   catch (e) { return { error: (e as Error).message }; }
   refresh();

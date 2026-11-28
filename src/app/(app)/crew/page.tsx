@@ -1,0 +1,71 @@
+import { db } from "@/lib/db";
+import { requireAccess } from "@/lib/auth";
+import { addDays, azMidnight, ymd } from "@/lib/day-map";
+
+const TZ = "America/Phoenix";
+const when = (d: Date | null, allDay: boolean) => !d ? "Not scheduled" : d.toLocaleString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", ...(allDay ? {} : { hour: "numeric", minute: "2-digit" }) });
+
+/**
+ * Field Crew: their own visits with the customer's name, the job address and the work order. No prices anywhere,
+ * so nothing with money is even loaded from the database.
+ */
+export default async function MyJobsPage() {
+  const { user } = await requireAccess("projects");
+  const crew = await db.crewMember.findUnique({ where: { userId: user.id }, select: { id: true, name: true } });
+  const today = ymd(new Date());
+  const visits = crew ? await db.visit.findMany({
+    where: { assignments: { some: { crewMemberId: crew.id } }, OR: [{ startAt: { gte: azMidnight(addDays(today, -7)), lt: azMidnight(addDays(today, 45)) } }, { startAt: null, completedAt: null }] },
+    orderBy: [{ startAt: "asc" }], take: 100,
+    select: { id: true, title: true, status: true, allDay: true, startAt: true, completedAt: true, instructions: true,
+      assignments: { select: { crewMember: { select: { name: true } } } },
+      job: { select: { number: true, title: true,
+        customer: { select: { displayName: true } },
+        property: { select: { street1: true, street2: true, city: true, state: true, zip: true } },
+        quote: { select: { approvedOptionId: true, options: { select: { id: true, selected: true, lineItems: { where: { isOptional: false }, orderBy: { order: "asc" },
+          select: { id: true, name: true, description: true, quantity: true, unit: true } } } } } } } } },
+  }) : [];
+  const upcoming = visits.filter((v) => !v.completedAt && (!v.startAt || ymd(v.startAt) >= today));
+  const done = visits.filter((v) => !upcoming.includes(v));
+
+  const card = (v: (typeof visits)[number]) => {
+    const p = v.job?.property;
+    const address = p ? [p.street1, p.street2, [p.city, p.state].filter(Boolean).join(", "), p.zip].filter(Boolean).join(", ") : null;
+    const q = v.job?.quote;
+    const option = q?.options.find((o) => o.id === q.approvedOptionId) ?? q?.options.find((o) => o.selected) ?? q?.options[0];
+    return (
+      <li key={v.id} className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
+        <div className="flex flex-wrap items-baseline gap-x-3">
+          <span className="font-semibold text-slate-900">{when(v.startAt, v.allDay)}</span>
+          <span className="text-slate-700">{v.job?.customer.displayName ?? v.title}</span>
+          {v.job && <span className="text-xs text-slate-500">Job #{v.job.number}</span>}
+          {v.completedAt && <span className="ml-auto text-xs rounded bg-green-100 text-green-800 px-2 py-0.5">Done</span>}
+        </div>
+        {address && <a href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}`} target="_blank" rel="noreferrer" className="block text-violet-700">📍 {address}</a>}
+        <p className="text-sm text-slate-600">{v.job?.title ?? v.title}{v.assignments.length > 1 ? ` · Crew: ${v.assignments.map((a) => a.crewMember.name).join(", ")}` : ""}</p>
+        {v.instructions && <p className="text-sm whitespace-pre-wrap rounded-md bg-amber-50 border border-amber-200 p-2 text-amber-900">{v.instructions}</p>}
+        {option && option.lineItems.length > 0 && (
+          <details open={!v.completedAt}>
+            <summary className="cursor-pointer text-sm font-medium text-slate-800">Work order ({option.lineItems.length} item{option.lineItems.length === 1 ? "" : "s"})</summary>
+            <ul className="mt-2 space-y-1 text-sm">
+              {option.lineItems.map((l) => (
+                <li key={l.id} className="border-t border-slate-100 pt-1">
+                  <span className="font-medium">{Number(l.quantity).toLocaleString()} {l.unit.toLowerCase()}</span> · {l.name}
+                  {l.description && <p className="text-slate-500 whitespace-pre-wrap">{l.description}</p>}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </li>
+    );
+  };
+
+  return (
+    <div className="space-y-5 max-w-3xl">
+      <h1 className="text-2xl font-bold text-slate-900">My jobs</h1>
+      {!crew && <p className="rounded-md bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900">Your login isn&apos;t linked to a crew name yet. Ask the office to link it in Settings, then Users.</p>}
+      {crew && <ul className="space-y-3">{upcoming.map(card)}{!upcoming.length && <li className="text-center text-slate-500 py-8">No upcoming jobs.</li>}</ul>}
+      {done.length > 0 && <><h2 className="font-semibold text-slate-700">Last 7 days</h2><ul className="space-y-3">{done.map(card)}</ul></>}
+    </div>
+  );
+}

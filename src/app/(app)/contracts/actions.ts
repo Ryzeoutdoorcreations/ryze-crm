@@ -2,6 +2,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
+import { ownContract, ownQuote } from "@/lib/scope";
 import { createContractFromQuote, markFinancingApproved, recordDeposit, sendContract, voidContract } from "@/lib/contracts";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -15,7 +16,9 @@ function refresh(id: string) {
 }
 
 export async function createContract(formData: FormData) {
-  const { user } = await requireAccess("contracts", "create");
+  const session = await requireAccess("contracts", "create");
+  const { user } = session;
+  await ownQuote(session, str(formData, "quoteId"));
   const deposit = str(formData, "depositAmount");
   const c = await createContractFromQuote(str(formData, "quoteId"), {
     paymentMethod: str(formData, "paymentMethod") === "financing" ? "financing" : "cash",
@@ -24,22 +27,28 @@ export async function createContract(formData: FormData) {
 }
 
 export async function sendContractAction(formData: FormData) {
-  const { user } = await requireAccess("contracts", "edit");
+  const session = await requireAccess("contracts", "edit");
+  const { user } = session;
   const id = str(formData, "contractId");
+  await ownContract(session, id);
   await sendContract(id, user.id);
   refresh(id);
 }
 
 export async function financingApprovedAction(formData: FormData) {
-  const { user } = await requireAccess("contracts", "edit");
+  const session = await requireAccess("contracts", "edit");
+  const { user } = session;
   const id = str(formData, "contractId");
+  await ownContract(session, id);
   await markFinancingApproved(id, user.id);
   refresh(id);
 }
 
 export async function recordDepositAction(formData: FormData) {
-  const { user } = await requireAccess("financials", "create");
+  const session = await requireAccess("financials", "create");
+  const { user } = session;
   const id = str(formData, "contractId");
+  await ownContract(session, id);
   const when = str(formData, "receivedAt");
   await recordDeposit(id, { amount: money(formData, "amount"), method: str(formData, "method") || "card", reference: str(formData, "reference"),
     receivedAt: when ? new Date(`${when}T12:00:00-07:00`) : new Date() }, user.id);
@@ -47,8 +56,10 @@ export async function recordDepositAction(formData: FormData) {
 }
 
 export async function voidContractAction(formData: FormData) {
-  const { user } = await requireAccess("contracts", "delete");
+  const session = await requireAccess("contracts", "delete");
+  const { user } = session;
   const id = str(formData, "contractId");
+  await ownContract(session, id);
   await voidContract(id, str(formData, "reason"), user.id);
   refresh(id);
 }

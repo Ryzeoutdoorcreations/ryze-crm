@@ -51,6 +51,10 @@ export default async function RolesPage({ searchParams }: { searchParams: Promis
             <input name="name" defaultValue={role.name} disabled={locked} className={`${input} font-semibold`} aria-label="Role name" />
             <input name="description" defaultValue={role.description ?? ""} disabled={locked} placeholder="What this role is for" className={`${input} grow`} aria-label="Description" />
           </div>
+          <label className="flex items-start gap-2 text-sm text-slate-700">
+            <input type="checkbox" name="ownRecordsOnly" defaultChecked={role.ownRecordsOnly} disabled={locked} className="mt-0.5 h-4 w-4 accent-violet-700" />
+            <span><b>Only their own records.</b> They see only customers assigned to them, deals they own and appointments they run (and the quotes, contracts and invoices for those customers). Everyone else&apos;s are hidden.</span>
+          </label>
           {role.key === "owner" && <p className="text-sm text-slate-600">The Owner role always has full access to everything, so nobody can get locked out.</p>}
           <div className="overflow-x-auto">
             <table className="w-full text-sm min-w-[640px]">

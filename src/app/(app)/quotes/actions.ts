@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { Prisma, type PricingUnit } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
+import { assertCustomer, ownLine, ownOption, ownQuote } from "@/lib/scope";
 import { audit } from "@/lib/audit";
 import { can } from "@/lib/permissions";
 import { getSetting } from "@/lib/settings";
@@ -27,8 +28,10 @@ export async function recalc(quoteId: string) {
 }
 
 export async function createQuote(formData: FormData) {
-  const { user } = await requireAccess("quotes", "create");
+  const session = await requireAccess("quotes", "create");
+  const { user } = session;
   const customerId = str(formData, "customerId");
+  await assertCustomer(session, customerId);
   const customer = await db.customer.findUniqueOrThrow({ where: { id: customerId }, include: { properties: { take: 1 },
     opportunities: { where: { stage: { isWon: false, isLost: false } }, orderBy: { updatedAt: "desc" }, take: 1 } } });
   const last = await db.quote.aggregate({ _max: { number: true } });
@@ -52,8 +55,10 @@ export async function createQuote(formData: FormData) {
 }
 
 export async function addOption(formData: FormData) {
-  const { user } = await requireAccess("quotes", "edit");
+  const session = await requireAccess("quotes", "edit");
+  const { user } = session;
   const quoteId = str(formData, "quoteId"), copyFrom = str(formData, "copyFrom");
+  await ownQuote(session, quoteId);
   const count = await db.quoteOption.count({ where: { quoteId } });
   const source = copyFrom ? await db.quoteOption.findUnique({ where: { id: copyFrom }, include: { lineItems: true } }) : null;
   const o = await db.quoteOption.create({ data: { quoteId, name: OPTION_NAMES[count] ?? `Option ${count + 1}`, order: count,
@@ -64,13 +69,15 @@ export async function addOption(formData: FormData) {
 }
 
 export async function renameOption(formData: FormData) {
-  await requireAccess("quotes", "edit");
+  await ownOption(await requireAccess("quotes", "edit"), str(formData, "optionId"));
   const o = await db.quoteOption.update({ where: { id: str(formData, "optionId") }, data: { name: str(formData, "name") || "Option" } });
   revalidatePath(`/quotes/${o.quoteId}`);
 }
 
 export async function deleteOption(formData: FormData) {
-  const { user } = await requireAccess("quotes", "edit");
+  const session = await requireAccess("quotes", "edit");
+  const { user } = session;
+  await ownOption(session, str(formData, "optionId"));
   const o = await db.quoteOption.findUniqueOrThrow({ where: { id: str(formData, "optionId") } });
   if ((await db.quoteOption.count({ where: { quoteId: o.quoteId } })) <= 1) return;
   await db.quoteOption.delete({ where: { id: o.id } });
@@ -80,8 +87,8 @@ export async function deleteOption(formData: FormData) {
 }
 
 export async function addLine(formData: FormData) {
-  await requireAccess("quotes", "edit");
   const optionId = str(formData, "optionId");
+  await ownOption(await requireAccess("quotes", "edit"), optionId);
   const productId = str(formData, "productId");
   const option = await db.quoteOption.findUniqueOrThrow({ where: { id: optionId } });
   const order = await db.quoteLineItem.count({ where: { optionId } });
@@ -98,8 +105,10 @@ export async function addLine(formData: FormData) {
 }
 
 export async function updateLine(formData: FormData) {
-  const { perms } = await requireAccess("quotes", "edit");
+  const session = await requireAccess("quotes", "edit");
+  const { perms } = session;
   const id = str(formData, "lineId");
+  await ownLine(session, id);
   const line = await db.quoteLineItem.findUniqueOrThrow({ where: { id }, include: { option: true } });
   const data: Prisma.QuoteLineItemUpdateInput = { name: str(formData, "name") || line.name, quantity: num(formData, "quantity"),
     unitPrice: num(formData, "unitPrice"), isOptional: formData.get("isOptional") === "on" };
@@ -109,14 +118,16 @@ export async function updateLine(formData: FormData) {
 }
 
 export async function deleteLine(formData: FormData) {
-  await requireAccess("quotes", "edit");
+  await ownLine(await requireAccess("quotes", "edit"), str(formData, "lineId"));
   const line = await db.quoteLineItem.delete({ where: { id: str(formData, "lineId") }, include: { option: true } });
   await recalc(line.option.quoteId);
 }
 
 export async function setDiscount(formData: FormData) {
-  const { user, perms } = await requireAccess("quotes", "edit");
+  const session = await requireAccess("quotes", "edit");
+  const { user, perms } = session;
   const quoteId = str(formData, "quoteId");
+  await ownQuote(session, quoteId);
   const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });
   const best = Math.max(0, ...q.options.map((o) => optionTotals(o.lineItems).price));
   const amount = str(formData, "mode") === "percent" ? (best * num(formData, "discount")) / 100 : num(formData, "discount");
@@ -140,8 +151,10 @@ export async function approveDiscount(formData: FormData) {
 }
 
 export async function sendQuote(formData: FormData) {
-  const { user } = await requireAccess("quotes", "edit");
+  const session = await requireAccess("quotes", "edit");
+  const { user } = session;
   const quoteId = str(formData, "quoteId");
+  await ownQuote(session, quoteId);
   const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });
   if (q.discountStatus === "pending") throw new Error("Discount is waiting for manager approval");
   if (!q.options.some((o) => o.lineItems.length)) throw new Error("Add at least one line item before sending");

@@ -1,0 +1,118 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { db } from "@/lib/db";
+import { requireAccess } from "@/lib/auth";
+import { can } from "@/lib/permissions";
+import { assertCustomer } from "@/lib/scope";
+import { date, phone, usd } from "@/lib/format";
+import { INVOICE_KINDS, INVOICE_STATUS, STATUS_STYLE, jobBalanceToBill } from "@/lib/invoices";
+import { NewInvoiceForm } from "@/components/new-invoice-form";
+import { updateJobAction } from "../actions";
+
+const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm block";
+const ymd = (d: Date | null) => (d ? d.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }) : "");
+const time = (d: Date | null) => (d ? d.toLocaleTimeString("en-US", { timeZone: "America/Phoenix", hour: "numeric", minute: "2-digit" }) : "");
+
+export default async function JobPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ ok?: string; error?: string }> }) {
+  const session = await requireAccess("production");
+  const { perms } = session;
+  const { id } = await params;
+  const sp = await searchParams;
+  const job = await db.job.findUnique({ where: { id }, include: {
+    customer: { select: { id: true, displayName: true, phone: true, email: true } }, property: true, stage: true,
+    projectManager: { select: { id: true, name: true } }, quote: { select: { id: true, number: true, title: true, contract: { select: { id: true, number: true } } } },
+    visits: { orderBy: { startAt: "asc" }, include: { assignments: { include: { crewMember: { select: { name: true } } } } } },
+    invoices: { orderBy: { number: "asc" } } } });
+  if (!job) notFound();
+  await assertCustomer(session, job.customerId);
+  const showMoney = can(perms, "financials");
+  const editable = can(perms, "production", "edit");
+  const [stages, users, toBill] = await Promise.all([
+    editable ? db.pipelineStage.findMany({ where: { pipeline: "PRODUCTION" }, orderBy: { order: "asc" } }) : [],
+    editable ? db.user.findMany({ where: { deletedAt: null, active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [],
+    showMoney ? jobBalanceToBill(job.id) : 0,
+  ]);
+  const live = job.invoices.filter((i) => i.status !== "void");
+  const invoiced = live.reduce((s, i) => s + Number(i.total), 0), paid = live.reduce((s, i) => s + Number(i.paid), 0);
+  const addr = job.property ? [job.property.street1, job.property.street2, job.property.city, job.property.state, job.property.zip].filter(Boolean).join(", ") : "";
+  return (
+    <div className="space-y-4 max-w-4xl">
+      <div className="flex flex-wrap items-baseline gap-3">
+        <h1 className="text-2xl font-bold text-slate-900">Job #{job.number}{job.title ? ` · ${job.title}` : ""}</h1>
+        {job.stage && <span className="text-xs rounded-full px-2 py-0.5 text-white" style={{ background: job.stage.color }}>{job.stage.name}</span>}
+        {job.jobberUrl && <a href={job.jobberUrl} target="_blank" rel="noreferrer" className="ml-auto text-sm text-slate-500 hover:underline">Imported from Jobber</a>}
+      </div>
+      {sp.ok && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">{sp.ok}</p>}
+      {sp.error && <p className="rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
+
+      <div className="bg-white rounded-xl border border-slate-200 p-5 grid gap-4 sm:grid-cols-2">
+        <div className="text-sm space-y-1">
+          <p className="text-xs text-slate-500">Customer</p>
+          <Link href={`/customers/${job.customer.id}`} className="font-medium text-slate-900 hover:text-violet-700">{job.customer.displayName}</Link>
+          {addr && <p><a className="text-slate-600 hover:underline" target="_blank" rel="noreferrer" href={`https://maps.google.com/?q=${encodeURIComponent(addr)}`}>{addr}</a></p>}
+          <p className="text-slate-600">{[phone(job.customer.phone), job.customer.email].filter(Boolean).join(" · ")}</p>
+        </div>
+        <div className="text-sm space-y-1">
+          <p><span className="text-slate-500">Project manager: </span>{job.projectManager?.name ?? "Not set"}</p>
+          <p><span className="text-slate-500">Start: </span>{date(job.startAt)} · <span className="text-slate-500">End: </span>{date(job.endAt)}</p>
+          {job.quote && <p><span className="text-slate-500">Quote: </span><Link href={`/quotes/${job.quote.id}`} className="text-violet-700 hover:underline">#{job.quote.number} {job.quote.title}</Link></p>}
+          {job.quote?.contract && <p><span className="text-slate-500">Contract: </span><Link href={`/contracts/${job.quote.contract.id}`} className="text-violet-700 hover:underline">#{job.quote.contract.number}</Link></p>}
+        </div>
+        {showMoney && (
+          <div className="sm:col-span-2 grid grid-cols-2 sm:grid-cols-4 gap-3 border-t border-slate-100 pt-4 text-center">
+            <div><p className="text-xs text-slate-500">Job value</p><p className="text-lg font-semibold tabular-nums">{usd(job.contractValue, 2)}</p></div>
+            <div><p className="text-xs text-slate-500">Invoiced</p><p className="text-lg font-semibold tabular-nums">{usd(invoiced, 2)}</p></div>
+            <div><p className="text-xs text-slate-500">Paid</p><p className="text-lg font-semibold tabular-nums text-green-700">{usd(paid, 2)}</p></div>
+            <div><p className="text-xs text-slate-500">Left to bill</p><p className={`text-lg font-semibold tabular-nums ${toBill > 0 ? "text-amber-700" : "text-slate-400"}`}>{usd(toBill, 2)}</p></div>
+          </div>
+        )}
+      </div>
+
+      {editable && (
+        <details className="bg-white rounded-xl border border-slate-200 p-5 text-sm">
+          <summary className="cursor-pointer font-semibold text-slate-900">Edit stage, PM and dates</summary>
+          <form action={updateJobAction} className="mt-3 flex flex-wrap items-end gap-2">
+            <input type="hidden" name="jobId" value={job.id} />
+            <label className="text-xs text-slate-600">Stage<select name="stageId" defaultValue={job.stageId ?? ""} className={input}>
+              {stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+            <label className="text-xs text-slate-600">Project manager<select name="projectManagerId" defaultValue={job.projectManagerId ?? ""} className={input}>
+              <option value="">Not set</option>{users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></label>
+            <label className="text-xs text-slate-600">Start<input type="date" name="startAt" defaultValue={ymd(job.startAt)} className={input} /></label>
+            <label className="text-xs text-slate-600">End<input type="date" name="endAt" defaultValue={ymd(job.endAt)} className={input} /></label>
+            <label className="text-xs text-slate-600 grow">Reason (on hold / cancelled)<input name="reason" className={`${input} w-full`} /></label>
+            <button className="rounded-md bg-slate-900 px-3 py-1.5 font-medium text-white">Save</button>
+          </form>
+        </details>
+      )}
+
+      <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-2">
+        <h2 className="font-semibold text-slate-900">Visits <span className="text-sm font-normal text-slate-400">{job.visits.length}</span></h2>
+        {job.visits.length ? (
+          <ul className="text-sm divide-y divide-slate-100">{job.visits.map((v) => (
+            <li key={v.id} className="py-2 flex flex-wrap justify-between gap-2">
+              <span><b className="font-medium">{date(v.startAt)}</b>{!v.allDay && v.startAt && <span className="text-slate-500"> {time(v.startAt)}</span>} · {v.title ?? "Visit"}
+                {v.instructions && <span className="block text-xs text-slate-500 whitespace-pre-wrap">{v.instructions}</span>}</span>
+              <span className="text-slate-500">{v.assignments.map((a) => a.crewMember.name).join(", ") || "No crew"} · <span className="capitalize">{v.completedAt ? "completed" : v.status.replaceAll("_", " ")}</span></span>
+            </li>))}</ul>
+        ) : <p className="text-sm text-slate-500">No visits scheduled yet.</p>}
+      </section>
+
+      {showMoney && (
+        <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
+          <h2 className="font-semibold text-slate-900">Invoices <span className="text-sm font-normal text-slate-400">{job.invoices.length}</span></h2>
+          {job.invoices.length ? (
+            <table className="w-full text-sm"><tbody>{job.invoices.map((i) => (
+              <tr key={i.id} className="border-t border-slate-100 first:border-0">
+                <td className="py-1.5 pr-3"><Link href={`/invoices/${i.id}`} className="text-violet-700 hover:underline">#{i.number}</Link></td>
+                <td className="py-1.5 pr-3">{i.subject}{i.kind !== "standard" && <span className="ml-2 text-xs text-slate-500">{INVOICE_KINDS[i.kind]}</span>}</td>
+                <td className="py-1.5 pr-3"><span className={`text-xs rounded px-2 py-0.5 ${STATUS_STYLE[i.status] ?? ""}`}>{INVOICE_STATUS[i.status] ?? i.status}</span></td>
+                <td className="py-1.5 pr-3 text-right tabular-nums">{usd(i.total, 2)}</td>
+                <td className="py-1.5 text-right tabular-nums text-slate-500">bal {usd(i.balance, 2)}</td></tr>))}
+            </tbody></table>
+          ) : <p className="text-sm text-slate-500">No invoices yet.</p>}
+          {can(perms, "financials", "create") && <NewInvoiceForm customerId={job.customerId} jobId={job.id} back={`/jobs/${job.id}`} suggested={toBill} defaultKind={live.length ? "progress" : "deposit"} />}
+        </section>
+      )}
+    </div>
+  );
+}

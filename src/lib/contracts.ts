@@ -25,7 +25,7 @@ async function nextNumber(kind: "contract" | "invoice") {
   return (last._max.number ?? 0) + 1;
 }
 
-async function withNumber<T>(kind: "contract" | "invoice", make: (n: number) => Promise<T>) {
+export async function withNumber<T>(kind: "contract" | "invoice", make: (n: number) => Promise<T>) {
   for (let attempt = 0; ; attempt++) {
     try { return await make(await nextNumber(kind)); }
     catch (e) { if (attempt < 3 && (e as { code?: string }).code === "P2002") continue; throw e; }

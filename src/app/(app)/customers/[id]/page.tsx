@@ -9,6 +9,8 @@ import { usd, date, phone } from "@/lib/format";
 import Link from "next/link";
 import { createQuote } from "../../quotes/actions";
 import { CustomerAppointments } from "@/components/customer-appointments";
+import { NewInvoiceForm } from "@/components/new-invoice-form";
+import { INVOICE_STATUS, STATUS_STYLE } from "@/lib/invoices";
 
 async function addNote(formData: FormData) {
   "use server";
@@ -105,11 +107,19 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         </tbody></table></div>
       </Section>
       <Section title="Jobs">
-        <ul className="text-sm divide-y divide-slate-100">{c.jobs.map((j) => <li key={j.id} className="py-2 flex justify-between gap-2"><span>#{j.number} {j.title}</span><span className="text-slate-500">{j.stage?.name} · {usd(j.contractValue)}</span></li>)}</ul>
+        <ul className="text-sm divide-y divide-slate-100">{c.jobs.map((j) => <li key={j.id} className="py-2 flex justify-between gap-2">
+          {can(perms, "production") ? <Link href={`/jobs/${j.id}`} className="hover:text-violet-700">#{j.number} {j.title}</Link> : <span>#{j.number} {j.title}</span>}
+          <span className="text-slate-500">{j.stage?.name} · {usd(j.contractValue)}</span></li>)}</ul>
+        {!c.jobs.length && <p className="text-sm text-slate-500">No jobs yet. A job is created when a deal is won.</p>}
       </Section>
-      <Section title="Invoices">
-        <ul className="text-sm divide-y divide-slate-100">{c.invoices.map((i) => <li key={i.id} className="py-2 flex justify-between gap-2"><span>#{i.number} {i.subject}</span><span className="text-slate-500">{i.status} · {usd(i.total, 2)} · balance {usd(i.balance, 2)}</span></li>)}</ul>
-      </Section>
+      {can(perms, "financials") && <Section title="Invoices">
+        <ul className="text-sm divide-y divide-slate-100">{c.invoices.map((i) => <li key={i.id} className="py-2 flex justify-between gap-2">
+          <Link href={`/invoices/${i.id}`} className="hover:text-violet-700">#{i.number} {i.subject}</Link>
+          <span className="text-slate-500 flex gap-2 items-center"><span className={`text-xs rounded px-2 py-0.5 ${STATUS_STYLE[i.status] ?? ""}`}>{INVOICE_STATUS[i.status] ?? i.status}</span>{usd(i.total, 2)} · balance {usd(i.balance, 2)}</span></li>)}</ul>
+        {!c.invoices.length && <p className="text-sm text-slate-500 mb-3">No invoices yet.</p>}
+        {can(perms, "financials", "create") && <div className="mt-3"><NewInvoiceForm customerId={c.id} back={`/customers/${c.id}`} defaultKind="standard" /></div>}
+        {can(perms, "financials", "create") && c.jobs.length > 0 && <p className="mt-2 text-xs text-slate-500">To bill against a job (and see what is left to bill), open the job first.</p>}
+      </Section>}
       <Collapsible title="Notes" count={notes.length} open>
         {can(perms, "customers", "edit") && (
           <form action={addNote} className="flex gap-2 mb-3">

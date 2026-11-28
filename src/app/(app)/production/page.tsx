@@ -25,7 +25,7 @@ export default async function ProductionPage({ searchParams }: { searchParams: P
   const columns: Column[] = stages.map((s) => {
     const t = totals.find((x) => x.stageId === s.id);
     const cards: Card[] = (byStage.get(s.id) ?? []).map((j) => ({
-      id: j.id, href: `/customers/${j.customerId}`, title: j.customer.displayName, value: Number(j.contractValue),
+      id: j.id, href: `/jobs/${j.id}`, title: j.customer.displayName, value: Number(j.contractValue),
       meta: [`#${j.number}`, j.property?.city, j.projectManager?.name ?? "No PM", j.startAt ? `starts ${date(j.startAt)}` : null].filter(Boolean).join(" · "),
       badge: j.jobberId ? "Jobber" : null, stageEnteredAt: j.stageEnteredAt.toISOString(),
     }));

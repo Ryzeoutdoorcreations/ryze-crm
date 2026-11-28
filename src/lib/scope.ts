@@ -36,3 +36,7 @@ export const ownAppointment = async (s: Session, apptId: string) => {
   if (!ownOnly(s)) return;
   if (!(await db.appointment.count({ where: { id: apptId, assignedToId: s.user.id } }))) notFound();
 };
+export const invoiceScope = (s: Session): Prisma.InvoiceWhereInput => (ownOnly(s) ? { customer: customerScope(s) } : {});
+export const jobScope = (s: Session): Prisma.JobWhereInput => (ownOnly(s) ? { customer: customerScope(s) } : {});
+export const ownInvoice = async (s: Session, invoiceId: string) => ownOnly(s) && assertCustomer(s, (await db.invoice.findUnique({ where: { id: invoiceId }, select: { customerId: true } }))?.customerId);
+export const ownJob = async (s: Session, jobId: string) => ownOnly(s) && assertCustomer(s, (await db.job.findUnique({ where: { id: jobId }, select: { customerId: true } }))?.customerId);

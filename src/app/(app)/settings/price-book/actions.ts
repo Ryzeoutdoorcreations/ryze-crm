@@ -62,3 +62,16 @@ export async function importArcsiteAction() {
   } catch (e) { back((e as Error).message, "error"); }
   back(msg);
 }
+
+/** Deletes a price book item. Quotes that used it keep their lines (name, price, description); only the link to the item is cleared. */
+export async function deleteProductAction(f: FormData) {
+  const { user, perms } = await requirePriceBookAdmin();
+  if (!can(perms, "settings", "delete") && !can(perms, "quotes", "delete")) back("Your role can't delete price book items.", "error");
+  const id = s(f, "id");
+  const p = await db.product.findUnique({ where: { id }, select: { name: true } });
+  if (!p) back("That item was already deleted.", "error");
+  await db.$transaction([db.quoteLineItem.updateMany({ where: { productId: id }, data: { productId: null } }), db.product.delete({ where: { id } })]);
+  await audit(user.id, "product", id, "delete", { name: p!.name });
+  revalidatePath("/settings/price-book");
+  back(`Deleted ${p!.name}.`, "ok", f.get("q") ? `&q=${encodeURIComponent(s(f, "q"))}` : "");
+}

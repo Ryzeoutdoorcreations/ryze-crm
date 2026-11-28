@@ -2,7 +2,8 @@ import Link from "next/link";
 import { db } from "@/lib/db";
 import { usd } from "@/lib/format";
 import { arcsiteReady } from "@/lib/arcsite";
-import { importArcsiteAction, requirePriceBookAdmin, saveProductAction } from "./actions";
+import { can } from "@/lib/permissions";
+import { deleteProductAction, importArcsiteAction, requirePriceBookAdmin, saveProductAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 const UNIT: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hour" };
@@ -44,7 +45,8 @@ const load = (q: string, show: string) => db.product.findMany({
   select: { id: true, name: true, sku: true, category: true, unit: true, price: true, materialCost: true, laborCost: true, section: true, choiceGroup: true, description: true, imageMime: true, active: true, updatedAt: true, arcsiteProductId: true } });
 
 export default async function PriceBookPage({ searchParams }: { searchParams: Promise<{ q?: string; show?: string; ok?: string; error?: string }> }) {
-  await requirePriceBookAdmin();
+  const { perms } = await requirePriceBookAdmin();
+  const canDelete = can(perms, "settings", "delete") || can(perms, "quotes", "delete");
   const sp = await searchParams;
   const q = (sp.q ?? "").trim(), show = sp.show ?? "active";
   const [items, meta] = await Promise.all([load(q, show), db.product.findMany({ select: { section: true, choiceGroup: true } })]);
@@ -89,7 +91,17 @@ export default async function PriceBookPage({ searchParams }: { searchParams: Pr
                   <span className="w-28 text-right tabular-nums">{usd(p.price, 2)}<span className="text-xs text-slate-500">/{UNIT[p.unit]}</span></span>
                   <span className="hidden w-24 text-right text-xs tabular-nums text-slate-500 sm:block">cost {usd(Number(p.materialCost) + Number(p.laborCost), 2)}</span>
                 </summary>
-                <div className="border-t border-slate-100 bg-slate-50 px-4 py-4"><ProductForm p={p} sections={sections} groups={groups} q={q} /></div>
+                <div className="border-t border-slate-100 bg-slate-50 px-4 py-4"><ProductForm p={p} sections={sections} groups={groups} q={q} />
+                  {canDelete && (
+                    <details className="mt-3 text-sm">
+                      <summary className="cursor-pointer text-red-700">Delete this item…</summary>
+                      <form action={deleteProductAction} className="mt-2 flex flex-wrap items-center gap-3 rounded-md border border-red-200 bg-red-50 px-3 py-2">
+                        <input type="hidden" name="id" value={p.id} /><input type="hidden" name="q" value={q} />
+                        <span className="text-red-900">Delete <b>{p.name}</b> for good? Quotes that already use it keep their lines. To just hide it from new quotes, untick <i>active</i> instead.</span>
+                        <button className="rounded-md bg-red-700 px-3 py-1.5 font-medium text-white">Yes, delete</button>
+                      </form>
+                    </details>
+                  )}</div>
               </details>
             </li>))}</ul>
         </section>

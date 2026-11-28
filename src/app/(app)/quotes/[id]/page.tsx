@@ -42,7 +42,8 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
       <div className="flex flex-wrap gap-3 justify-between items-start">
         <div>
           <p className="text-sm text-slate-500">Quote #{q.number} · <Link href={`/customers/${q.customerId}`} className="text-violet-700 hover:underline">{q.customer.displayName}</Link>
-            {q.property && ` · ${[q.property.street1, q.property.city].filter(Boolean).join(", ")}`}</p>
+            {q.property && ` · ${[q.property.street1, q.property.city].filter(Boolean).join(", ")}`}
+            {q.arcsiteProjectId && <span className="ml-2 rounded bg-sky-100 px-1.5 py-0.5 text-xs font-medium text-sky-800">From ArcSite</span>}</p>
           <h1 className="text-2xl font-bold text-slate-900">{q.title ?? "Untitled quote"}</h1>
           <p className="text-sm text-slate-500 mt-1">Status: <b>{q.status.replace("_", " ")}</b> · Created {date(q.createdAt)}{q.sentAt && ` · Sent ${date(q.sentAt)}`}{q.viewedAt && ` · Viewed ${date(q.viewedAt)}`}{q.expiresAt && ` · Expires ${date(q.expiresAt)}`}</p>
           {q.jobberUrl && <a href={q.jobberUrl} className="text-xs text-slate-500 underline" target="_blank">Open original in Jobber</a>}

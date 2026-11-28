@@ -20,6 +20,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
           <span className="ml-auto flex items-center gap-1.5 text-sm">{dot(rc.signIn === "ok" ? true : allKeys ? false : null)}{rc.signIn === "ok" ? "Connected" : allKeys ? "Keys set, but sign-in failed" : "Not connected"}</span></div>
         <ul className="text-sm space-y-1">{Object.entries(rc.keys).map(([k, set]) => (
           <li key={k} className="flex items-center gap-2">{dot(set)}<code className="text-xs">{k}</code><span className="text-slate-500">{set ? "set" : "missing"}</span></li>))}</ul>
+        {rc.app && <p className="text-sm text-slate-600">Using the RingCentral app whose Client ID ends in <b>{rc.app}</b>.</p>}
         {rc.from && <p className="text-sm text-slate-600">Texts are sent from <b>{rc.from}</b>.</p>}
         {rc.signIn && rc.signIn !== "ok" && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-800">{rc.signIn}</p>}
         {!allKeys && <p className="text-sm text-slate-500">Add the missing keys in Netlify → Site configuration → Environment variables, then Deploys → Trigger deploy. Values are never shown here.</p>}

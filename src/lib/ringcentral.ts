@@ -17,9 +17,9 @@ export function e164(raw: string | null | undefined) {
 
 async function accessToken() {
   if (token && token.until > Date.now() + 60_000) return token.value;
-  const basic = Buffer.from(`${process.env.RINGCENTRAL_CLIENT_ID}:${process.env.RINGCENTRAL_CLIENT_SECRET}`).toString("base64");
+  const basic = Buffer.from(`${process.env.RINGCENTRAL_CLIENT_ID!.trim()}:${process.env.RINGCENTRAL_CLIENT_SECRET!.trim()}`).toString("base64");
   const res = await fetch(`${SERVER}/restapi/oauth/token`, { method: "POST", headers: { Authorization: `Basic ${basic}`, "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: process.env.RINGCENTRAL_JWT! }), signal: AbortSignal.timeout(10_000) });
+    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: process.env.RINGCENTRAL_JWT!.trim() }), signal: AbortSignal.timeout(10_000) });
   const j = (await res.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error_description?: string; message?: string };
   if (!res.ok || !j.access_token) throw new Error(`RingCentral sign-in failed: ${j.error_description ?? j.message ?? res.status}`);
   token = { value: j.access_token, until: Date.now() + (j.expires_in ?? 3600) * 1000 };
@@ -44,7 +44,9 @@ export async function sendText(to: string, text: string) {
 export async function textingStatus() {
   const keys = { RINGCENTRAL_CLIENT_ID: !!process.env.RINGCENTRAL_CLIENT_ID, RINGCENTRAL_CLIENT_SECRET: !!process.env.RINGCENTRAL_CLIENT_SECRET,
     RINGCENTRAL_JWT: !!process.env.RINGCENTRAL_JWT, RINGCENTRAL_FROM_NUMBER: !!process.env.RINGCENTRAL_FROM_NUMBER };
-  if (!Object.values(keys).every(Boolean)) return { keys, signIn: null as string | null, from: null as string | null };
-  try { await accessToken(); return { keys, signIn: "ok", from: e164(process.env.RINGCENTRAL_FROM_NUMBER) }; }
-  catch (e) { return { keys, signIn: (e as Error).message, from: e164(process.env.RINGCENTRAL_FROM_NUMBER) }; }
+  // The Client ID isn't secret (RingCentral shows it in errors); showing its end helps match it to the right app.
+  const app = process.env.RINGCENTRAL_CLIENT_ID ? `…${process.env.RINGCENTRAL_CLIENT_ID.trim().slice(-6)}` : null;
+  if (!Object.values(keys).every(Boolean)) return { keys, app, signIn: null as string | null, from: null as string | null };
+  try { await accessToken(); return { keys, app, signIn: "ok", from: e164(process.env.RINGCENTRAL_FROM_NUMBER) }; }
+  catch (e) { return { keys, app, signIn: (e as Error).message, from: e164(process.env.RINGCENTRAL_FROM_NUMBER) }; }
 }

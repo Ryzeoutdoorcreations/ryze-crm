@@ -10,7 +10,7 @@ import { moveProject } from "@/lib/sales-flow";
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const azDate = (v: string, time: string) => (v ? new Date(`${v}T${time}-07:00`) : null);
 
-/** Stage, project manager and dates from the job page. */
+/** Project manager and dates from the job page (stage changes use moveJobStageAction). */
 export async function updateJobAction(f: FormData) {
   const session = await requireAccess("production", "edit");
   const id = str(f, "jobId");
@@ -28,4 +28,17 @@ export async function updateJobAction(f: FormData) {
   }
   revalidatePath("/jobs"); revalidatePath(`/jobs/${id}`); revalidatePath("/production");
   redirect(`/jobs/${id}?ok=${encodeURIComponent("Job saved.")}`);
+}
+
+/** One-click stage change from the jobs list or the job page. */
+export async function moveJobStageAction(jobId: string, stageId: string, reason?: string): Promise<{ error?: string }> {
+  const session = await requireAccess("production", "edit");
+  await ownJob(session, jobId);
+  try {
+    await moveProject(jobId, stageId, { userId: session.user.id, reason: reason?.trim() || undefined });
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+  revalidatePath("/jobs"); revalidatePath(`/jobs/${jobId}`); revalidatePath("/production");
+  return {};
 }

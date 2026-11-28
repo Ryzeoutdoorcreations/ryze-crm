@@ -47,7 +47,7 @@ export async function advanceDeal(opportunityId: string | null | undefined, key:
 
 /**
  * Creates the production project for a won deal: customer, property, the approved quote and its
- * value carry over, and it starts in Newly Sold. Does nothing if the deal already has a project.
+ * value carry over, and it starts in the first production stage (Scheduled By Rep). Does nothing if the deal already has a project.
  */
 export async function createProjectFromDeal(opportunityId: string, userId: string | null) {
   const existing = await db.job.findUnique({ where: { opportunityId } });
@@ -65,7 +65,7 @@ export async function createProjectFromDeal(opportunityId: string, userId: strin
         propertyId: quote?.propertyId ?? opp.propertyId, quoteId: quote?.id ?? null, opportunityId,
         stageId: stage.id, contractValue: quote?.total ?? opp.value } });
       if (quote && quote.status === "approved") await db.quote.update({ where: { id: quote.id }, data: { status: "converted" } });
-      await db.activity.create({ data: { type: "project_created", body: `Project #${job.number} created in Newly Sold`, customerId: opp.customerId, opportunityId, jobId: job.id, userId } });
+      await db.activity.create({ data: { type: "project_created", body: `Project #${job.number} created in ${stage.name}`, customerId: opp.customerId, opportunityId, jobId: job.id, userId } });
       await audit(userId, "job", job.id, "create_from_deal", { opportunityId, quoteId: quote?.id ?? null });
       return job;
     } catch (e) {
@@ -86,7 +86,7 @@ export async function moveProject(jobId: string, stageId: string, who: Who = {})
   if (job.stageId === stageId) return;
   await db.$transaction([
     db.job.update({ where: { id: jobId }, data: { stageId, stageEnteredAt: new Date(),
-      completedAt: stage.key === "completed" && !job.completedAt ? new Date() : job.completedAt } }),
+      completedAt: stage.key === "payment_pending" && !job.completedAt ? new Date() : job.completedAt } }),
     db.activity.create({ data: { type: "stage_change", jobId, customerId: job.customerId, userId: who.userId ?? null,
       body: `Project #${job.number}: ${job.stage?.name ?? "No stage"} → ${stage.name}${who.reason ? ` (${who.reason})` : ""}` } }),
   ]);

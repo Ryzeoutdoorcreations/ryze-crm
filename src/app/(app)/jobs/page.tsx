@@ -5,6 +5,8 @@ import { requireAccess } from "@/lib/auth";
 import { invoiceScope, jobScope } from "@/lib/scope";
 import { date, usd } from "@/lib/format";
 import { ParamSelect } from "@/components/param-select";
+import { can } from "@/lib/permissions";
+import { JobStage, type StageOpt } from "@/components/job-stage";
 
 const PAGE = 50;
 
@@ -36,6 +38,9 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
     return { id: st.id, name: st.name, color: st.color, closed: st.isWon || st.isLost, count: g?._count ?? 0, value: Number(g?._sum.contractValue ?? 0) }; });
   const activeCount = stageStats.filter((x) => !x.closed).reduce((n, x) => n + x.count, 0);
   const activeValue = stageStats.filter((x) => !x.closed).reduce((n, x) => n + x.value, 0);
+  const editable = can(session.perms, "production", "edit");
+  const stageOpts: StageOpt[] = stages.map((st) => ({ id: st.id, name: st.name, color: st.color,
+    ask: st.key === "on_hold" ? "Why is this on hold? (waiting on HOA, materials, customer...)" : st.isLost ? "Why was this cancelled?" : undefined }));
   const qs = (o: Record<string, string>) => `?${new URLSearchParams(Object.fromEntries(Object.entries({ q: term, stage, mine, ...o }).filter(([, v]) => v)))}`;
   const chip = (on: boolean) => `rounded-full px-3 py-1 border text-sm ${on ? "bg-slate-900 text-white border-slate-900" : "border-slate-300 bg-white"}`;
   return (
@@ -88,7 +93,8 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
                 <td className="px-4 py-2 text-slate-500"><Link href={`/jobs/${j.id}`}>{j.number}</Link></td>
                 <td className="px-4 py-2"><Link className="font-medium text-slate-900 hover:text-violet-700" href={`/jobs/${j.id}`}>{j.customer.displayName}</Link></td>
                 <td className="px-4 py-2">{j.title}<span className="block text-xs text-slate-500">{[j.property?.street1, j.property?.city].filter(Boolean).join(", ")}</span></td>
-                <td className="px-4 py-2">{j.stage && <span className="text-xs rounded-full px-2 py-0.5 text-white whitespace-nowrap" style={{ background: j.stage.color }}>{j.stage.name}</span>}</td>
+                <td className="px-4 py-2">{editable ? <JobStage jobId={j.id} stageId={j.stageId} stages={stageOpts} />
+                  : j.stage && <span className="text-xs rounded-full px-2 py-0.5 text-white whitespace-nowrap" style={{ background: j.stage.color }}>{j.stage.name}</span>}</td>
                 <td className="px-4 py-2 text-slate-600">{j.projectManager?.name ?? "—"}</td>
                 <td className="px-4 py-2 whitespace-nowrap">{date(j.startAt)}</td>
                 <td className="px-4 py-2 text-right tabular-nums">{usd(j.contractValue)}</td>

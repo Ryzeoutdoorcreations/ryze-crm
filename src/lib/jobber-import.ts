@@ -188,8 +188,8 @@ const STEPS: Step[] = [
   { name: "Jobs", items: (x) => x.jobs ?? [], run: async (ctx, j: Any) => {
     const customerId = ctx.L.cust.get(j.client?.id);
     if (!customerId) return;
-    const JS: Record<string, string> = { archived: "closed_out", requires_invoicing: "payment_pending", action_required: "ready_to_schedule",
-      unscheduled: "ready_to_schedule", upcoming: "scheduled", today: "in_progress", late: "in_progress", active: "in_progress" };
+    const JS: Record<string, string> = { archived: "closed_out", requires_invoicing: "payment_pending", action_required: "pre_production",
+      unscheduled: "pre_production", upcoming: "materials_ordered", today: "in_progress", late: "in_progress", active: "in_progress" };
     const data = { number: Number(j.jobNumber), title: clean(j.title), customerId, propertyId: ctx.L.prop.get(j.property?.id) ?? null,
       stageId: ctx.L.stages[`PRODUCTION:${JS[j.status] ?? "newly_sold"}`], jobberStatus: j.status, contractValue: money(j.total), startAt: d(j.startAt), endAt: d(j.endAt),
       completedAt: d(j.completedAt), jobberUrl: j.jobberWebUri, createdAt: d(j.createdAt) ?? undefined, stageEnteredAt: d(j.updatedAt) ?? new Date() };

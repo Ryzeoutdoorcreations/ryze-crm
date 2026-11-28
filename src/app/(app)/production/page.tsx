@@ -38,7 +38,7 @@ export default async function ProductionPage({ searchParams }: { searchParams: P
       <div className="flex flex-wrap gap-3 items-baseline justify-between">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Production Pipeline</h1>
-          <p className="text-sm text-slate-500">Projects appear in Newly Sold automatically when a deal is marked Closed Won.</p>
+          <p className="text-sm text-slate-500">Projects appear in Scheduled By Rep automatically when a deal is marked Closed Won.</p>
         </div>
         <a href={mine ? "/production" : "/production?mine=1"} className="text-sm text-violet-700 hover:underline">{mine ? "Show all projects" : "Show only mine"}</a>
       </div>

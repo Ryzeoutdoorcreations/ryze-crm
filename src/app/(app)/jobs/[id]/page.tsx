@@ -8,6 +8,7 @@ import { date, phone, usd } from "@/lib/format";
 import { INVOICE_KINDS, INVOICE_STATUS, STATUS_STYLE, jobBalanceToBill } from "@/lib/invoices";
 import { NewInvoiceForm } from "@/components/new-invoice-form";
 import { updateJobAction } from "../actions";
+import { JobStage } from "@/components/job-stage";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm block";
 const ymd = (d: Date | null) => (d ? d.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }) : "");
@@ -39,9 +40,16 @@ export default async function JobPage({ params, searchParams }: { params: Promis
     <div className="space-y-4 max-w-4xl">
       <div className="flex flex-wrap items-baseline gap-3">
         <h1 className="text-2xl font-bold text-slate-900">Job #{job.number}{job.title ? ` · ${job.title}` : ""}</h1>
-        {job.stage && <span className="text-xs rounded-full px-2 py-0.5 text-white" style={{ background: job.stage.color }}>{job.stage.name}</span>}
+        {!editable && job.stage && <span className="text-xs rounded-full px-2 py-0.5 text-white" style={{ background: job.stage.color }}>{job.stage.name}</span>}
         {job.jobberUrl && <a href={job.jobberUrl} target="_blank" rel="noreferrer" className="ml-auto text-sm text-slate-500 hover:underline">Imported from Jobber</a>}
       </div>
+      {editable && (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-5 py-3">
+          <span className="text-sm text-slate-500">Stage</span>
+          <JobStage jobId={job.id} stageId={job.stageId} showNext stages={stages.map((st) => ({ id: st.id, name: st.name, color: st.color,
+            ask: st.key === "on_hold" ? "Why is this on hold? (waiting on HOA, materials, customer...)" : st.isLost ? "Why was this cancelled?" : undefined }))} />
+        </div>
+      )}
       {sp.ok && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">{sp.ok}</p>}
       {sp.error && <p className="rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
 
@@ -73,16 +81,13 @@ export default async function JobPage({ params, searchParams }: { params: Promis
 
       {editable && (
         <details className="bg-white rounded-xl border border-slate-200 p-5 text-sm">
-          <summary className="cursor-pointer font-semibold text-slate-900">Edit stage, PM and dates</summary>
+          <summary className="cursor-pointer font-semibold text-slate-900">Edit project manager and dates</summary>
           <form action={updateJobAction} className="mt-3 flex flex-wrap items-end gap-2">
             <input type="hidden" name="jobId" value={job.id} />
-            <label className="text-xs text-slate-600">Stage<select name="stageId" defaultValue={job.stageId ?? ""} className={input}>
-              {stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
             <label className="text-xs text-slate-600">Project manager<select name="projectManagerId" defaultValue={job.projectManagerId ?? ""} className={input}>
               <option value="">Not set</option>{users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></label>
             <label className="text-xs text-slate-600">Start<input type="date" name="startAt" defaultValue={ymd(job.startAt)} className={input} /></label>
             <label className="text-xs text-slate-600">End<input type="date" name="endAt" defaultValue={ymd(job.endAt)} className={input} /></label>
-            <label className="text-xs text-slate-600 grow">Reason (on hold / cancelled)<input name="reason" className={`${input} w-full`} /></label>
             <button className="rounded-md bg-slate-900 px-3 py-1.5 font-medium text-white">Save</button>
           </form>
         </details>

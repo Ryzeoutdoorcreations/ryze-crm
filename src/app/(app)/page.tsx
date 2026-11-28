@@ -12,7 +12,7 @@ export default async function Dashboard() {
     db.opportunity.count({ where: { ...real, stage: { isLost: true } } }),
     db.opportunity.aggregate({ where: { ...real, stage: { isWon: false, isLost: false } }, _sum: { value: true }, _count: true }),
     db.invoice.aggregate({ where: { status: { notIn: ["void", "draft"] }, customer: { isTest: false } }, _sum: { balance: true, paid: true } }),
-    db.job.aggregate({ where: { stage: { key: { in: ["ready_to_schedule", "scheduled", "in_progress", "newly_sold", "pre_production"] } } }, _sum: { contractValue: true }, _count: true }),
+    db.job.aggregate({ where: { customer: { isTest: false }, stage: { isWon: false, isLost: false, key: { notIn: ["payment_pending", "on_hold"] } } }, _sum: { contractValue: true }, _count: true }),
   ]);
   const closeRate = won._count + lost ? (won._count / (won._count + lost)) * 100 : 0;
   const tiles = [

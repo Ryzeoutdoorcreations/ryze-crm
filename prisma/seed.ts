@@ -22,14 +22,18 @@ export const SALES_STAGES = [
   ["cancelled", "Cancelled", "#ef4444", null],
 ] as const;
 
-// Production stages from module 08.
+// Production stages (David's cleanup, 2026-11-27). Keys stay stable; names are what people see.
 export const PRODUCTION_STAGES = [
-  ["newly_sold", "Newly Sold"], ["pending_funding", "Pending Funding"], ["pre_production", "Pre-Production"],
-  ["pending_approvals", "Pending Approvals"], ["materials_pending", "Materials Pending"], ["ready_to_schedule", "Ready to Schedule"],
-  ["scheduled", "Scheduled"], ["in_progress", "In Progress"], ["on_hold", "On Hold"], ["quality_control", "Quality Control"],
-  ["punch_list", "Punch List"], ["completed", "Completed"], ["payment_pending", "Payment Pending"], ["closed_out", "Closed Out"],
-  ["cancelled", "Cancelled"],
+  ["newly_sold", "Scheduled By Rep"], ["intro_call", "Intro call made"], ["pre_production", "Pre-Production"],
+  ["materials_pending", "Materials Pending"], ["materials_ordered", "Materials ordered"], ["in_progress", "In Progress"],
+  ["on_hold", "On Hold"], ["payment_pending", "Completed/Payment Pending"], ["closed_out", "Closed Out"], ["cancelled", "Cancelled"],
 ] as const;
+
+/** Stages removed in that cleanup, and where their jobs went. Each job's old stage is saved in the setting below. */
+const REMOVED_PRODUCTION_STAGES: Record<string, string> = {
+  pending_funding: "newly_sold", pending_approvals: "pre_production", ready_to_schedule: "newly_sold",
+  scheduled: "newly_sold", quality_control: "payment_pending", punch_list: "payment_pending", completed: "payment_pending",
+};
 
 export const LEAD_SOURCES = [
   ["Events", "events"], ["Google LSA", "google"], ["Meta", "meta"], ["Referral", "referral"],
@@ -59,6 +63,26 @@ async function main() {
     await db.pipelineStage.upsert({ where: { pipeline_key: { pipeline: PipelineKind.PRODUCTION, key } },
       update: {}, create: { pipeline: PipelineKind.PRODUCTION, key, name, order: i,
         isWon: key === "closed_out", isLost: key === "cancelled" } });
+  }
+  // David's production stage cleanup, applied once: move jobs out of removed stages, drop them, rename and reorder.
+  if (!(await db.setting.findUnique({ where: { key: "production.stages2026-11-27" } }))) {
+    const all = await db.pipelineStage.findMany({ where: { pipeline: PipelineKind.PRODUCTION } });
+    const byKey = new Map(all.map((st) => [st.key, st]));
+    const moved: Record<string, string> = {};
+    for (const [oldKey, newKey] of Object.entries(REMOVED_PRODUCTION_STAGES)) {
+      const from = byKey.get(oldKey), to = byKey.get(newKey);
+      if (!from || !to) continue;
+      for (const j of await db.job.findMany({ where: { stageId: from.id }, select: { id: true } })) moved[j.id] = oldKey;
+      await db.job.updateMany({ where: { stageId: from.id }, data: { stageId: to.id } });
+      // Point any automation at the replacement stage so the old one can go.
+      await db.automationRule.updateMany({ where: { fromStageId: from.id }, data: { fromStageId: to.id } });
+      await db.automationRule.updateMany({ where: { toStageId: from.id }, data: { toStageId: to.id } });
+      await db.pipelineStage.delete({ where: { id: from.id } });
+    }
+    for (const [i, [key, name]] of PRODUCTION_STAGES.entries()) {
+      await db.pipelineStage.update({ where: { pipeline_key: { pipeline: PipelineKind.PRODUCTION, key } }, data: { name, order: i } });
+    }
+    await db.setting.create({ data: { key: "production.stages2026-11-27", value: moved } });
   }
   for (const [name, channel] of LEAD_SOURCES) {
     await db.leadSource.upsert({ where: { name }, update: {}, create: { name, channel } });

@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
 const btn = "rounded-md bg-violet-700 px-3 py-1.5 text-sm font-medium text-white";
 
-export default async function SelectionsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
+export default async function SelectionsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string; g?: string }> }) {
   const { perms } = await requirePriceBookAdmin();
   const sp = await searchParams;
   const canDelete = can(perms, "settings", "delete") || can(perms, "quotes", "delete");
@@ -37,11 +37,18 @@ export default async function SelectionsPage({ searchParams }: { searchParams: P
       </form>
 
       {groups.map((g) => (
-        <section key={g.id} id={`g-${g.id}`} className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
+        <details key={g.id} id={`g-${g.id}`} open={sp.g === g.id} className="group rounded-xl border border-slate-200 bg-white">
+          <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 hover:bg-slate-50">
+            <span className="text-slate-400 transition group-open:rotate-90">▶</span>
+            <span className="flex -space-x-2">{g.options.filter((o) => o.imageMime).slice(0, 5).map((o) => <img key={o.id} src={swatchUrl(o)!} alt="" className="h-9 w-9 rounded-full border-2 border-white object-cover" />)}
+              {!g.options.some((o) => o.imageMime) && <span className="h-9 w-9 rounded-full bg-slate-100" />}</span>
+            <span className="flex-1 font-semibold text-slate-900">{g.name}</span>
+            <span className="text-sm text-slate-500">{g.options.length} swatch{g.options.length === 1 ? "" : "es"} · {g.products.length} item{g.products.length === 1 ? "" : "s"}</span>
+          </summary>
+          <div className="space-y-4 border-t border-slate-100 p-4">
           <div className="flex flex-wrap items-center gap-2">
             <form action={saveGroupAction} className="flex items-center gap-2"><input type="hidden" name="id" value={g.id} />
               <input name="name" defaultValue={g.name} className={`${input} w-56 font-semibold`} /><button className="rounded-md border border-slate-300 px-2 py-1.5 text-xs">Rename</button></form>
-            <span className="text-sm text-slate-500">{g.options.length} swatch{g.options.length === 1 ? "" : "es"} · offered with {g.products.length} item{g.products.length === 1 ? "" : "s"}</span>
             {canDelete && (
               <details className="ml-auto text-sm"><summary className="cursor-pointer text-red-700">Delete group…</summary>
                 <form action={deleteGroupAction} className="mt-1 flex items-center gap-2"><input type="hidden" name="id" value={g.id} />
@@ -101,7 +108,8 @@ export default async function SelectionsPage({ searchParams }: { searchParams: P
               <span className="text-xs text-slate-500">You can also tick it on an item in the <Link href="/settings/price-book" className="text-violet-700 underline">price book</Link>.</span>
             </form>
           </div>
-        </section>
+          </div>
+        </details>
       ))}
       {!groups.length && <p className="text-sm text-slate-500">No groups yet. Start with one like Paver color.</p>}
     </div>

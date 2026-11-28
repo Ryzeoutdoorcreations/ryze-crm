@@ -7,7 +7,7 @@ import { can } from "@/lib/permissions";
 import { requirePriceBookAdmin } from "../price-book/actions";
 
 const s = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
-const back = (msg: string, kind: "ok" | "error" = "ok", anchor = ""): never => redirect(`/settings/selections?${kind}=${encodeURIComponent(msg)}${anchor ? `#${anchor}` : ""}`);
+const back = (msg: string, kind: "ok" | "error" = "ok", anchor = ""): never => redirect(`/settings/selections?${kind}=${encodeURIComponent(msg)}${anchor ? `&g=${anchor.slice(2)}#${anchor}` : ""}`);
 const MAX = 5_000_000;
 
 async function image(file: FormDataEntryValue | null) {

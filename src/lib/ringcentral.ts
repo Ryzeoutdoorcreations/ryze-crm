@@ -39,3 +39,12 @@ export async function sendText(to: string, text: string) {
   if (!res.ok) throw new Error(`RingCentral didn't send it: ${j.errors?.[0]?.message ?? j.message ?? res.status}`);
   return { id: String(j.id ?? "") };
 }
+
+/** For Settings → Integrations: which keys are set (never their values) and whether sign-in works. */
+export async function textingStatus() {
+  const keys = { RINGCENTRAL_CLIENT_ID: !!process.env.RINGCENTRAL_CLIENT_ID, RINGCENTRAL_CLIENT_SECRET: !!process.env.RINGCENTRAL_CLIENT_SECRET,
+    RINGCENTRAL_JWT: !!process.env.RINGCENTRAL_JWT, RINGCENTRAL_FROM_NUMBER: !!process.env.RINGCENTRAL_FROM_NUMBER };
+  if (!Object.values(keys).every(Boolean)) return { keys, signIn: null as string | null, from: null as string | null };
+  try { await accessToken(); return { keys, signIn: "ok", from: e164(process.env.RINGCENTRAL_FROM_NUMBER) }; }
+  catch (e) { return { keys, signIn: (e as Error).message, from: e164(process.env.RINGCENTRAL_FROM_NUMBER) }; }
+}

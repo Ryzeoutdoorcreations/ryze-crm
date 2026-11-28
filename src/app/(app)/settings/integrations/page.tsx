@@ -1,0 +1,35 @@
+import { requireAccess } from "@/lib/auth";
+import { textingStatus } from "@/lib/ringcentral";
+import { testTextAction } from "./actions";
+
+export const dynamic = "force-dynamic";
+
+export default async function IntegrationsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
+  await requireAccess("settings");
+  const sp = await searchParams;
+  const rc = await textingStatus();
+  const allKeys = Object.values(rc.keys).every(Boolean);
+  const dot = (ok: boolean | null) => <span className={`inline-block h-2.5 w-2.5 rounded-full ${ok === null ? "bg-slate-300" : ok ? "bg-green-500" : "bg-red-500"}`} />;
+  return (
+    <div className="space-y-5 max-w-3xl">
+      <h1 className="text-2xl font-bold text-slate-900">Integrations</h1>
+      {sp.ok && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">{sp.ok}</p>}
+      {sp.error && <p className="rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
+      <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
+        <div className="flex items-center gap-2"><h2 className="font-semibold text-slate-900">RingCentral (texting)</h2>
+          <span className="ml-auto flex items-center gap-1.5 text-sm">{dot(rc.signIn === "ok" ? true : allKeys ? false : null)}{rc.signIn === "ok" ? "Connected" : allKeys ? "Keys set, but sign-in failed" : "Not connected"}</span></div>
+        <ul className="text-sm space-y-1">{Object.entries(rc.keys).map(([k, set]) => (
+          <li key={k} className="flex items-center gap-2">{dot(set)}<code className="text-xs">{k}</code><span className="text-slate-500">{set ? "set" : "missing"}</span></li>))}</ul>
+        {rc.from && <p className="text-sm text-slate-600">Texts are sent from <b>{rc.from}</b>.</p>}
+        {rc.signIn && rc.signIn !== "ok" && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-800">{rc.signIn}</p>}
+        {!allKeys && <p className="text-sm text-slate-500">Add the missing keys in Netlify → Site configuration → Environment variables, then Deploys → Trigger deploy. Values are never shown here.</p>}
+        {rc.signIn === "ok" && (
+          <form action={testTextAction} className="flex flex-wrap items-end gap-2 border-t border-slate-100 pt-3">
+            <label className="text-xs text-slate-600">Send a test text to<input name="to" required placeholder="Your cell, e.g. 602-555-1234" className="block rounded-md border border-slate-300 px-2 py-1.5 text-sm" /></label>
+            <button className="rounded-md bg-violet-700 px-4 py-1.5 text-sm font-medium text-white">Send test</button>
+          </form>
+        )}
+      </section>
+    </div>
+  );
+}

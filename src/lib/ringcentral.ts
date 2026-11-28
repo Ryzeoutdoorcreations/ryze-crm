@@ -5,7 +5,7 @@
 const SERVER = process.env.RINGCENTRAL_SERVER_URL || "https://platform.ringcentral.com";
 let token: { value: string; until: number } | null = null;
 
-export const textingReady = () => !!(process.env.RINGCENTRAL_CLIENT_ID && process.env.RINGCENTRAL_CLIENT_SECRET && process.env.RINGCENTRAL_JWT && process.env.RINGCENTRAL_FROM_NUMBER);
+export const rcReady = () => !!(process.env.RINGCENTRAL_CLIENT_ID && process.env.RINGCENTRAL_CLIENT_SECRET && process.env.RINGCENTRAL_JWT && process.env.RINGCENTRAL_FROM_NUMBER);
 
 /** US numbers to +1XXXXXXXXXX; anything else must already start with +. */
 export function e164(raw: string | null | undefined) {
@@ -26,8 +26,8 @@ async function accessToken() {
   return token.value;
 }
 
-export async function sendText(to: string, text: string) {
-  if (!textingReady()) throw new Error("Texting isn't connected yet (RingCentral keys aren't set in Netlify).");
+export async function rcSendText(to: string, text: string) {
+  if (!rcReady()) throw new Error("Texting isn't connected yet (RingCentral keys aren't set in Netlify).");
   const num = e164(to);
   if (!num) throw new Error("That phone number doesn't look right.");
   const body = text.trim();

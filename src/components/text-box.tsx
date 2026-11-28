@@ -13,7 +13,7 @@ export function TextBox({ customerId, phone, ready, templates }: { customerId: s
   if (!open) return <button type="button" onClick={() => setOpen(true)} className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:border-violet-400">💬 Text {phone}</button>;
   return (
     <div className="w-full space-y-2 rounded-lg border border-slate-200 bg-white p-3 sm:w-[30rem]">
-      {!ready && <p className="rounded bg-amber-50 px-2 py-1 text-xs text-amber-900">Texting turns on once RingCentral is connected (Netlify keys). You can still try the layout.</p>}
+      {!ready && <p className="rounded bg-amber-50 px-2 py-1 text-xs text-amber-900">Texting turns on once HighLevel is connected (Settings → Integrations).</p>}
       {templates.length > 0 && <div className="flex flex-wrap gap-1">{templates.map(([label, text]) => (
         <button key={label} type="button" onClick={() => setBody(text)} className="rounded-full border border-slate-300 px-2.5 py-0.5 text-xs text-slate-700 hover:border-violet-400">{label}</button>))}</div>}
       <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={4} maxLength={1000} placeholder="Type a message…" className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />

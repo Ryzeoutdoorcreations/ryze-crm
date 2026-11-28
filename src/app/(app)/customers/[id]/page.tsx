@@ -11,7 +11,7 @@ import { createQuote } from "../../quotes/actions";
 import { CustomerAppointments } from "@/components/customer-appointments";
 import { TasksPanel } from "@/components/tasks-panel";
 import { TextBox } from "@/components/text-box";
-import { textingReady } from "@/lib/ringcentral";
+import { textingReady } from "@/lib/texting";
 import { NewInvoiceForm } from "@/components/new-invoice-form";
 import { INVOICE_STATUS, STATUS_STYLE } from "@/lib/invoices";
 

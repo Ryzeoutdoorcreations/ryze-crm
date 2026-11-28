@@ -1,13 +1,14 @@
 import { requireAccess } from "@/lib/auth";
 import { e164, textingNumbers, textingStatus } from "@/lib/ringcentral";
 import { testTextAction } from "./actions";
+import { ghlStatus } from "@/lib/highlevel";
 
 export const dynamic = "force-dynamic";
 
 export default async function IntegrationsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   await requireAccess("settings");
   const sp = await searchParams;
-  const rc = await textingStatus();
+  const [rc, ghl] = await Promise.all([textingStatus(), ghlStatus()]);
   const allKeys = Object.values(rc.keys).every(Boolean);
   const nums = rc.signIn === "ok" ? await textingNumbers().catch((e: Error) => ({ error: e.message })) : null;
   const dot = (ok: boolean | null) => <span className={`inline-block h-2.5 w-2.5 rounded-full ${ok === null ? "bg-slate-300" : ok ? "bg-green-500" : "bg-red-500"}`} />;
@@ -17,7 +18,23 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
       {sp.ok && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">{sp.ok}</p>}
       {sp.error && <p className="rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
       <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
-        <div className="flex items-center gap-2"><h2 className="font-semibold text-slate-900">RingCentral (texting)</h2>
+        <div className="flex items-center gap-2"><h2 className="font-semibold text-slate-900">HighLevel (texting)</h2>
+          <span className="ml-auto flex items-center gap-1.5 text-sm">{dot(ghl.ok)}{ghl.ok ? "Connected" : ghl.ok === false ? "Keys set, but HighLevel said no" : "Not connected"}</span></div>
+        <ul className="text-sm space-y-1">{Object.entries(ghl.keys).map(([k, set]) => (
+          <li key={k} className="flex items-center gap-2">{dot(set)}<code className="text-xs">{k}</code><span className="text-slate-500">{set ? "set" : "missing"}</span></li>))}</ul>
+        {ghl.error && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-800">{ghl.error}</p>}
+        <p className="text-sm text-slate-600">Texts go out from your HighLevel sub-account&apos;s number to the matching HighLevel contact (found or created by phone), so they also show in HighLevel&apos;s Conversations.</p>
+        {ghl.ok && (
+          <form action={testTextAction} className="flex flex-wrap items-end gap-2 border-t border-slate-100 pt-3">
+            <label className="text-xs text-slate-600">Send a test text to<input name="to" required placeholder="Your cell, e.g. 602-555-1234" className="block rounded-md border border-slate-300 px-2 py-1.5 text-sm" /></label>
+            <button className="rounded-md bg-violet-700 px-4 py-1.5 text-sm font-medium text-white">Send test</button>
+          </form>
+        )}
+      </section>
+
+      <details className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
+        <summary className="cursor-pointer flex items-center gap-2"><h2 className="inline font-semibold text-slate-900">RingCentral</h2><span className="text-sm text-slate-500">not used for texting (your RingCentral numbers can&apos;t send texts)</span></summary>
+        <div className="flex items-center gap-2"><h3 className="font-medium text-slate-900">Status</h3>
           <span className="ml-auto flex items-center gap-1.5 text-sm">{dot(rc.signIn === "ok" ? true : allKeys ? false : null)}{rc.signIn === "ok" ? "Connected" : allKeys ? "Keys set, but sign-in failed" : "Not connected"}</span></div>
         <ul className="text-sm space-y-1">{Object.entries(rc.keys).map(([k, set]) => (
           <li key={k} className="flex items-center gap-2">{dot(set)}<code className="text-xs">{k}</code><span className="text-slate-500">{set ? "set" : "missing"}</span></li>))}</ul>
@@ -40,13 +57,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
           </div>
         )}
         {rc.signIn === "ok" && <p className="text-xs text-slate-500">If the test says sent but nothing arrives, the number may still need RingCentral&apos;s texting registration (TCR) in the RingCentral admin portal.</p>}
-        {rc.signIn === "ok" && (
-          <form action={testTextAction} className="flex flex-wrap items-end gap-2 border-t border-slate-100 pt-3">
-            <label className="text-xs text-slate-600">Send a test text to<input name="to" required placeholder="Your cell, e.g. 602-555-1234" className="block rounded-md border border-slate-300 px-2 py-1.5 text-sm" /></label>
-            <button className="rounded-md bg-violet-700 px-4 py-1.5 text-sm font-medium text-white">Send test</button>
-          </form>
-        )}
-      </section>
+      </details>
     </div>
   );
 }

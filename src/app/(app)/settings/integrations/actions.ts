@@ -2,7 +2,7 @@
 import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
 import { audit } from "@/lib/audit";
-import { sendText } from "@/lib/ringcentral";
+import { sendText } from "@/lib/texting";
 
 export async function testTextAction(f: FormData) {
   const { user } = await requireAccess("settings", "edit");

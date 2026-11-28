@@ -2,6 +2,7 @@ import { requireAccess } from "@/lib/auth";
 import { e164, textingNumbers, textingStatus } from "@/lib/ringcentral";
 import { arcsitePullAction, siroPushUpcomingAction, testTextAction } from "./actions";
 import { siroStatus } from "@/lib/siro";
+import { db } from "@/lib/db";
 import { arcsiteStatus } from "@/lib/arcsite";
 import { ghlStatus } from "@/lib/highlevel";
 
@@ -10,7 +11,8 @@ export const dynamic = "force-dynamic";
 export default async function IntegrationsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   await requireAccess("settings");
   const sp = await searchParams;
-  const [rc, ghl, arc, siro] = await Promise.all([textingStatus(), ghlStatus(), arcsiteStatus(), siroStatus()]);
+  const [rc, ghl, arc, siro, recCount, lastRec] = await Promise.all([textingStatus(), ghlStatus(), arcsiteStatus(), siroStatus(),
+    db.callRecording.count(), db.callRecording.findFirst({ orderBy: { createdAt: "desc" }, select: { createdAt: true } })]);
   const allKeys = Object.values(rc.keys).every(Boolean);
   const nums = rc.signIn === "ok" ? await textingNumbers().catch((e: Error) => ({ error: e.message })) : null;
   const dot = (ok: boolean | null) => <span className={`inline-block h-2.5 w-2.5 rounded-full ${ok === null ? "bg-slate-300" : ok ? "bg-green-500" : "bg-red-500"}`} />;
@@ -42,6 +44,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
           <li key={k} className="flex items-center gap-2">{dot(set)}<code className="text-xs">{k}</code><span className="text-slate-500">{set ? "set" : "missing"}</span></li>))}</ul>
         {siro.error && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-800">{siro.error}</p>}
         <p className="text-sm text-slate-600">Every sales appointment booked, assigned, moved or cancelled here is sent to Siro, so the rep&apos;s recording links to it. When Siro finishes a recording, its summary and a link to listen show on the customer&apos;s page and in the deal&apos;s activity.</p>
+        <p className="text-sm text-slate-600">Recordings received: <b>{recCount}</b>{lastRec && <> · last one {lastRec.createdAt.toLocaleString("en-US", { timeZone: "America/Phoenix", dateStyle: "medium", timeStyle: "short" })}</>}</p>
         <p className="text-sm text-slate-600">Webhook address for Siro: <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs select-all">https://ryzecrm.netlify.app/api/public/siro</code></p>
         {siro.ok && (
           <form action={siroPushUpcomingAction} className="border-t border-slate-100 pt-3">

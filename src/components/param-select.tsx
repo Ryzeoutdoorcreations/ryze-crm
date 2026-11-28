@@ -9,7 +9,7 @@ export function ParamSelect({ name, label, value, options }: { name: string; lab
       <span className="text-slate-500">{label}:</span>
       <select value={value} onChange={(e) => {
         const q = new URLSearchParams(params.toString());
-        if (e.target.value) q.set(name, e.target.value); else q.delete(name);
+        if (e.target.value) q.set(name, e.target.value); else q.delete(name); q.delete("page");
         router.push(`${path}?${q}`);
       }} className="bg-transparent font-medium text-slate-900 focus:outline-none">
         {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}

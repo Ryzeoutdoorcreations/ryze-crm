@@ -58,6 +58,9 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           {job.quote && <p><span className="text-slate-500">Quote: </span><Link href={`/quotes/${job.quote.id}`} className="text-violet-700 hover:underline">#{job.quote.number} {job.quote.title}</Link></p>}
           {job.quote?.contract && <p><span className="text-slate-500">Contract: </span><Link href={`/contracts/${job.quote.contract.id}`} className="text-violet-700 hover:underline">#{job.quote.contract.number}</Link></p>}
         </div>
+        {showMoney && job.jobberId && !live.length && (
+          <p className="sm:col-span-2 text-xs text-slate-500">Imported from Jobber: Jobber&apos;s export doesn&apos;t link invoices to jobs, so this job&apos;s Jobber invoices are on the client page, and &quot;Left to bill&quot; only counts invoices made here.</p>
+        )}
         {showMoney && (
           <div className="sm:col-span-2 grid grid-cols-2 sm:grid-cols-4 gap-3 border-t border-slate-100 pt-4 text-center">
             <div><p className="text-xs text-slate-500">Job value</p><p className="text-lg font-semibold tabular-nums">{usd(job.contractValue, 2)}</p></div>

@@ -4,6 +4,7 @@
  * Netlify env: ARCSITE_API_TOKEN (Admin → Developers → API tokens) and ARCSITE_WEBHOOK_SECRET (the webhook's secret).
  * Docs: https://dev.arcsite.com
  */
+import { unitFrom } from "./product-import";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Prisma, type PricingUnit } from "@prisma/client";
 import { db } from "./db";
@@ -97,10 +98,13 @@ export function linesFromArcsite(li: ArcLineItems) {
 export async function withPriceBook(lines: ReturnType<typeof linesFromArcsite>) {
   const skus = [...new Set(lines.map((l) => l.sku).filter(Boolean))] as string[];
   const ids = [...new Set(lines.map((l) => l.arcProductId).filter(Boolean))] as string[];
-  const products = skus.length || ids.length ? await db.product.findMany({ where: { OR: [{ sku: { in: skus, mode: "insensitive" } }, { arcsiteProductId: { in: ids } }] } }) : [];
+  const names = [...new Set(lines.map((l) => l.name))];
+  const products = await db.product.findMany({ where: { OR: [{ sku: { in: skus, mode: "insensitive" } }, { arcsiteProductId: { in: ids } }, { name: { in: names, mode: "insensitive" } }] } });
   const priceBookWins = String(await getSetting("arcsite.priceSource")) === "pricebook";
   return lines.map(({ sku, arcProductId, ...l }) => {
-    const p = products.find((x) => (sku && x.sku?.toLowerCase() === sku.toLowerCase()) || (arcProductId && x.arcsiteProductId === arcProductId));
+    // SKU first, then the ArcSite product id, then the exact product name (so items match even without SKUs).
+    const p = products.find((x) => sku && x.sku?.toLowerCase() === sku.toLowerCase()) ?? products.find((x) => arcProductId && x.arcsiteProductId === arcProductId)
+      ?? products.find((x) => x.active && x.name.toLowerCase() === l.name.toLowerCase());
     if (!p) return { ...l, productId: null as string | null, section: null as string | null, choiceGroup: null as string | null };
     const cost = Number(p.materialCost) + Number(p.laborCost);
     const sameUnit = p.unit === l.unit;
@@ -133,17 +137,20 @@ export async function withAlternatives(lines: Awaited<ReturnType<typeof withPric
 export async function importArcsiteProducts() {
   let matched = 0, created = 0, skipped = 0;
   for (let page = 1; page <= 50; page++) {
-    const list = await api<{ id: string; name?: string; sku?: string; description?: string; cost?: number | null }[]>(`/products?page=${page}&per_page=100`);
+    const list = await api<{ id: string; name?: string; sku?: string; description?: string; cost?: number | null; price?: number | null; unit_price?: number | null; unit?: string | null }[]>(`/products?page=${page}&per_page=100`);
     for (const ap of list) {
-      const sku = clean(ap.sku);
-      if (!sku) { skipped++; continue; }
-      const existing = await db.product.findFirst({ where: { OR: [{ arcsiteProductId: ap.id }, { sku: { equals: sku, mode: "insensitive" } }] } });
+      const sku = clean(ap.sku), name = clean(ap.name);
+      if (!name && !sku) { skipped++; continue; }
+      // Linked by ArcSite's own product id, so SKUs are optional; falls back to SKU, then exact name.
+      const existing = await db.product.findFirst({ where: { OR: [{ arcsiteProductId: ap.id }, ...(sku ? [{ sku: { equals: sku, mode: "insensitive" as const } }] : []),
+        ...(name ? [{ name: { equals: name, mode: "insensitive" as const } }] : [])] }, orderBy: { updatedAt: "desc" } });
+      const price = Number(ap.price ?? ap.unit_price ?? 0) || 0;
       if (existing) {
         await db.product.update({ where: { id: existing.id }, data: { arcsiteProductId: ap.id, sku: existing.sku ?? sku, description: existing.description || clean(ap.description) } });
         matched++;
       } else {
-        await db.product.create({ data: { name: clean(ap.name) ?? sku, sku, arcsiteProductId: ap.id, description: clean(ap.description), category: "product", unit: "EACH",
-          price: 0, materialCost: Number(ap.cost ?? 0) || 0, active: false } });
+        await db.product.create({ data: { name: name ?? sku!, sku, arcsiteProductId: ap.id, description: clean(ap.description), category: "product",
+          unit: ap.unit ? unitFrom(ap.unit) ?? "EACH" : "EACH", price, materialCost: Number(ap.cost ?? 0) || 0, active: true } });
         created++;
       }
     }

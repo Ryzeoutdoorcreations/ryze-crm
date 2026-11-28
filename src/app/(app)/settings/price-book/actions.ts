@@ -60,7 +60,7 @@ export async function importArcsiteAction() {
   try {
     const r = await importArcsiteProducts();
     await audit(user.id, "product", "arcsite", "import", r);
-    msg = `ArcSite: ${r.matched} matched to existing items, ${r.created} added (inactive until you give them a price), ${r.skipped} without a SKU skipped.`;
+    msg = `ArcSite: ${r.matched} matched to existing items, ${r.created} added${r.skipped ? `, ${r.skipped} with no name skipped` : ""}. Check prices and costs on the new items.`;
   } catch (e) { back((e as Error).message, "error"); }
   back(msg);
 }

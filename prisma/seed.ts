@@ -26,7 +26,7 @@ export const SALES_STAGES = [
 export const PRODUCTION_STAGES = [
   ["newly_sold", "Scheduled By Rep"], ["intro_call", "Intro call made"], ["pre_production", "Pre-Production"],
   ["materials_pending", "Materials Pending"], ["materials_ordered", "Materials ordered"], ["in_progress", "In Progress"],
-  ["on_hold", "On Hold"], ["payment_pending", "Completed/Payment Pending"], ["closed_out", "Closed Out"], ["cancelled", "Cancelled"],
+  ["on_hold", "On Hold"], ["payment_pending", "Completed/Payment Pending"], ["repairs", "Repairs"], ["closed_out", "Closed Out"], ["cancelled", "Cancelled"],
 ] as const;
 
 /** Stages removed in that cleanup, and where their jobs went. Each job's old stage is saved in the setting below. */
@@ -83,6 +83,14 @@ async function main() {
       await db.pipelineStage.update({ where: { pipeline_key: { pipeline: PipelineKind.PRODUCTION, key } }, data: { name, order: i } });
     }
     await db.setting.create({ data: { key: "production.stages2026-11-27", value: moved } });
+  }
+  // Keep production stage names and order in step with the list above (there is no stage editor yet).
+  const stageOrder = PRODUCTION_STAGES.map(([key, name]) => `${key}:${name}`).join("|");
+  if ((await db.setting.findUnique({ where: { key: "production.stageOrder" } }))?.value !== stageOrder) {
+    for (const [i, [key, name]] of PRODUCTION_STAGES.entries()) {
+      await db.pipelineStage.updateMany({ where: { pipeline: PipelineKind.PRODUCTION, key }, data: { name, order: i } });
+    }
+    await db.setting.upsert({ where: { key: "production.stageOrder" }, update: { value: stageOrder }, create: { key: "production.stageOrder", value: stageOrder } });
   }
   for (const [name, channel] of LEAD_SOURCES) {
     await db.leadSource.upsert({ where: { name }, update: {}, create: { name, channel } });

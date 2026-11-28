@@ -4,6 +4,7 @@ import { can } from "@/lib/permissions";
 import { date } from "@/lib/format";
 import { Kanban, type Card, type Column } from "@/components/kanban";
 import { moveJob } from "./actions";
+import { AddRepair } from "@/components/add-repair";
 
 const CLOSED_LIMIT = 30;
 
@@ -40,7 +41,10 @@ export default async function ProductionPage({ searchParams }: { searchParams: P
           <h1 className="text-2xl font-bold text-slate-900">Production Pipeline</h1>
           <p className="text-sm text-slate-500">Projects appear in Scheduled By Rep automatically when a deal is marked Closed Won.</p>
         </div>
-        <a href={mine ? "/production" : "/production?mine=1"} className="text-sm text-violet-700 hover:underline">{mine ? "Show all projects" : "Show only mine"}</a>
+        <div className="flex flex-wrap items-start gap-3">
+          <a href={mine ? "/production" : "/production?mine=1"} className="py-1.5 text-sm text-violet-700 hover:underline">{mine ? "Show all projects" : "Show only mine"}</a>
+          {can(perms, "production", "create") && <AddRepair />}
+        </div>
       </div>
       <Kanban columns={columns} canEdit={can(perms, "production", "edit")} onMove={moveJob} />
     </div>

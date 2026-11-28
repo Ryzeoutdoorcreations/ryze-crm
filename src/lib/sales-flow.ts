@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 /**
  * Moving deals and projects between stages, in one place, so a drag on the board and an automatic
  * trigger (quote sent, quote approved, deposit paid…) behave the same way: the stage changes, the
@@ -56,20 +57,23 @@ export async function createProjectFromDeal(opportunityId: string, userId: strin
     include: { quotes: { where: { status: { in: ["approved", "converted"] } }, orderBy: { approvedAt: "desc" }, take: 1 } } });
   const quote = opp.quotes[0] ?? null;
   const stage = await productionStage("newly_sold");
-  // Project numbers continue after the highest one, including those imported from Jobber.
+  const job = await createJobNumbered({ title: quote?.title || opp.title, customerId: opp.customerId,
+    propertyId: quote?.propertyId ?? opp.propertyId, quoteId: quote?.id ?? null, opportunityId,
+    stageId: stage.id, contractValue: quote?.total ?? opp.value });
+  if (quote && quote.status === "approved") await db.quote.update({ where: { id: quote.id }, data: { status: "converted" } });
+  await db.activity.create({ data: { type: "project_created", body: `Project #${job.number} created in ${stage.name}`, customerId: opp.customerId, opportunityId, jobId: job.id, userId } });
+  await audit(userId, "job", job.id, "create_from_deal", { opportunityId, quoteId: quote?.id ?? null });
+  return job;
+}
+
+/** Creates a job with the next number. Numbers continue after the highest one, including those imported from Jobber. */
+export async function createJobNumbered(data: Omit<Prisma.JobUncheckedCreateInput, "number">) {
   for (let attempt = 0; ; attempt++) {
     const last = await db.job.aggregate({ _max: { number: true } });
     try {
-      const job = await db.job.create({ data: {
-        number: (last._max.number ?? 0) + 1, title: quote?.title || opp.title, customerId: opp.customerId,
-        propertyId: quote?.propertyId ?? opp.propertyId, quoteId: quote?.id ?? null, opportunityId,
-        stageId: stage.id, contractValue: quote?.total ?? opp.value } });
-      if (quote && quote.status === "approved") await db.quote.update({ where: { id: quote.id }, data: { status: "converted" } });
-      await db.activity.create({ data: { type: "project_created", body: `Project #${job.number} created in ${stage.name}`, customerId: opp.customerId, opportunityId, jobId: job.id, userId } });
-      await audit(userId, "job", job.id, "create_from_deal", { opportunityId, quoteId: quote?.id ?? null });
-      return job;
+      return await db.job.create({ data: { ...data, number: (last._max.number ?? 0) + 1 } });
     } catch (e) {
-      // Two deals won at the same moment can pick the same number; try the next one.
+      // Two jobs created at the same moment can pick the same number; try the next one.
       if (attempt < 3 && (e as { code?: string }).code === "P2002") continue;
       throw e;
     }

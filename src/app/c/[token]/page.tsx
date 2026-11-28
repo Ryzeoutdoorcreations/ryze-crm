@@ -1,7 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { db } from "@/lib/db";
-import { date, usd } from "@/lib/format";
+import { usd } from "@/lib/format";
 import { getSession } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { getSetting } from "@/lib/settings";
@@ -20,7 +20,7 @@ import { SignForm } from "./sign-form";
  * The rep gets the forms for each step; the customer sees where things stand and can start their GoodLeap application.
  */
 
-const back = (token: string, present: boolean, extra = "", hash = "#steps") => redirect(`/c/${token}${present ? `?present=1${extra ? `&${extra}` : ""}` : extra ? `?${extra}` : ""}${hash}`);
+const back = (token: string, present: boolean, extra = "", hash = "#top") => redirect(`/c/${token}${present ? `?present=1${extra ? `&${extra}` : ""}` : extra ? `?${extra}` : ""}${hash}`);
 const err = (m: string) => `payerror=${encodeURIComponent(m)}`;
 
 /** The contract for a form post, and whether a signed-in rep is driving it. */
@@ -40,7 +40,7 @@ async function sign(formData: FormData) {
     await signContract(token, { name: String(formData.get("name") ?? ""), signature: String(formData.get("signature") ?? ""),
       ip: h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? null, agent: h.get("user-agent") });
   } catch {
-    back(token, present, "error=1", "#sign");
+    back(token, present, "error=1&step=sign");
   }
   back(token, present);
 }
@@ -51,7 +51,7 @@ async function setPayment(formData: FormData) {
   const { token, present, c } = await load(formData);
   if (c && ["sent", "viewed"].includes(c.status))
     await db.contract.update({ where: { id: c.id }, data: { paymentMethod: formData.get("method") === "financing" ? "financing" : "cash" } });
-  back(token, present, "", "#pay");
+  back(token, present, "step=sign");
 }
 
 /** Rep only: the deposit taken in the home (card reader, check, cash). */
@@ -111,7 +111,7 @@ async function pickInstallDate(formData: FormData) {
 
 const longDay = (d: Date) => d.toLocaleDateString("en-US", { timeZone: "America/Phoenix", weekday: "long", month: "long", day: "numeric", year: "numeric" });
 
-export default async function PublicContract({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ error?: string; present?: string; payerror?: string; sent?: string }> }) {
+export default async function PublicContract({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ error?: string; present?: string; payerror?: string; sent?: string; step?: string }> }) {
   const { token } = await params;
   const sp = await searchParams;
   const c = await db.contract.findUnique({ where: { publicToken: token }, include: { customer: true,
@@ -162,133 +162,163 @@ export default async function PublicContract({ params, searchParams }: { params:
   const loan = signed && financing ? await db.financingLoan.findFirst({ where: { quoteId: c.quoteId }, orderBy: { createdAt: "desc" } }) : null;
   const offers = signed && financing && !r?.financingOk && (!loan || rep) && goodleapReady() ? (await paymentOptions(Math.max(total - deposit, 0)).catch(() => null))?.options ?? [] : [];
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
-  const steps = r ? [
-    { t: "Signed", ok: true },
-    { t: "Deposit", ok: r.depositOk },
-    ...(financing ? [{ t: "GoodLeap financing", ok: r.financingOk }] : []),
-    { t: "Install date", ok: r.scheduled },
-  ] : [];
   const pretty = (s: string | null) => (s ?? "").toLowerCase().replace(/_/g, " ");
 
+  // One step per screen: pay → sign → deposit → financing → install date (then the welcome page above).
+  const current = open ? (sp.step === "sign" ? "sign" : "pay")
+    : !r ? "none" : !r.depositOk ? "deposit" : financing && !r.financingOk ? "financing" : "install";
+  const flow = ["pay", "sign", "deposit", ...(financing ? ["financing"] : []), "install"];
+  const names: Record<string, string> = { pay: "Payment", sign: "Sign", deposit: "Deposit", financing: "Financing", install: "Install date" };
+  const at = flow.indexOf(current);
+  const btn = "rounded-xl bg-violet-700 px-6 py-3 text-base font-semibold text-white";
+  const field = "mt-1 block w-full rounded-xl border border-slate-300 px-3 py-3 text-base";
+
   return (
-    <main className="min-h-screen bg-slate-50 px-4 py-8">
-      <div className="max-w-3xl mx-auto space-y-6">
-        {rep && <a href={`/contracts/${c.id}`} className="text-xs text-slate-500 underline">← Back to CRM</a>}
-        <header>
-          <p className="text-xs font-semibold tracking-widest text-violet-700 uppercase">Ryze Outdoor Creations</p>
-          <h1 className="text-2xl font-bold text-slate-900 mt-1">Contract #{c.number}: {c.title}</h1>
-          <p className="text-sm text-slate-600 mt-1">For {c.customer.displayName}{p?.street1 && ` · ${p.street1}, ${p.city ?? ""}`} · {date(c.sentAt ?? c.createdAt)}</p>
-        </header>
-        {open && <p className="rounded-lg border border-violet-200 bg-violet-50 p-3 text-sm text-violet-900">{rep ? "Proposal approved ✓ Last step: pick how to pay, review the contract together and sign below." : "Pick how you'd like to pay, review the contract and sign below."}</p>}
+    <main id="top" className="min-h-screen bg-slate-50 px-4 py-6">
+      <div className="mx-auto max-w-3xl space-y-5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/ryze-logo.png" alt="Ryze Outdoor Creations" className="h-10 w-10 rounded-lg bg-black object-contain" />
+            <div><p className="font-semibold text-slate-900">{c.title}</p>
+              <p className="text-xs text-slate-500">Contract #{c.number} · {c.customer.displayName}{p?.street1 && ` · ${p.street1}`}</p></div>
+          </div>
+          {rep && <a href={`/contracts/${c.id}`} className="shrink-0 text-xs text-slate-500 underline">Back to CRM</a>}
+        </div>
+
+        {at >= 0 && (
+          <ol className="flex gap-1.5" aria-label="Progress">
+            {flow.map((f, i) => (
+              <li key={f} className="flex-1">
+                <div className={`h-1.5 rounded-full ${i < at ? "bg-green-500" : i === at ? "bg-violet-700" : "bg-slate-200"}`} />
+                <p className={`mt-1 text-[11px] sm:text-xs ${i === at ? "font-semibold text-violet-800" : i < at ? "text-green-700" : "text-slate-400"}`}>{i < at ? "✓ " : ""}{names[f]}</p>
+              </li>))}
+          </ol>
+        )}
+
         {c.status === "void" && <div className="rounded-lg bg-slate-100 border border-slate-200 p-4">This contract is no longer active. Please contact us.</div>}
         {sp.error && <div className="rounded-lg bg-red-50 border border-red-200 p-4 text-red-800">Please type your name, sign in the box and tick the agreement to sign.</div>}
         {sp.payerror && <div className="rounded-lg bg-red-50 border border-red-200 p-4 text-red-800">{sp.payerror}</div>}
 
-        {/* Steps 2 to 4, for the rep and the customer alike */}
-        {r && (
-          <section id="steps" className={`${card} scroll-mt-4 space-y-4`}>
-            <div>
-              <p className="text-lg font-semibold text-slate-900">{rep ? "Signed ✓ Next steps" : `Thank you, ${c.signerName}! Here's where your project stands.`}</p>
-              <p className="text-sm text-slate-600">Signed {date(c.signedAt)}. Once the deposit is in{financing ? " and GoodLeap approves your financing" : ""}, {rep ? "pick the install date together." : "we'll set your install date with you."}</p>
-            </div>
-            <ol className={`grid grid-cols-2 gap-2 text-sm ${steps.length === 4 ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
-              {steps.map((s, i) => <li key={s.t} className={`rounded-lg border px-3 py-2 ${s.ok ? "border-green-200 bg-green-50 text-green-800" : "border-slate-200 text-slate-600"}`}>
-                <span className="text-xs text-slate-500">Step {i + 1}</span><span className="block font-medium">{s.ok ? "✓ " : ""}{s.t}</span></li>)}
-            </ol>
-
-            {/* Deposit */}
-            {!r.depositOk && (
-              <div className="space-y-3 border-t border-slate-100 pt-4">
-                <p className="font-semibold text-slate-900">Deposit: {usd(deposit - r.depositPaid, 2)} due now{inv ? ` (invoice #${inv.number})` : ""}</p>
-                {c.depositWaiver === "pending" ? (
-                  <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{rep ? "Waiting for a manager to approve going ahead without a deposit." : "Our office is reviewing your deposit. We'll be in touch."}</p>
-                ) : rep ? (<>
-                  <p className="text-sm text-slate-600">{financing ? "Financed projects still put the deposit down today; GoodLeap covers the rest. " : ""}Take the payment on your card reader (or collect the check), then record it here.</p>
-                  <form action={collectDeposit} className="flex flex-wrap items-end gap-3">
-                    {hidden}
-                    <label className="text-sm">Amount<input name="amount" defaultValue={Math.max(deposit - r.depositPaid, 0).toFixed(2)} inputMode="decimal" className="mt-1 block w-32 rounded-md border border-slate-300 px-3 py-2" /></label>
-                    <label className="text-sm">Paid by<select name="method" className="mt-1 block rounded-md border border-slate-300 px-3 py-2"><option value="card">Card</option><option value="check">Check</option><option value="cash">Cash</option><option value="ach">Bank transfer</option></select></label>
-                    <label className="text-sm">Check # or receipt #<input name="reference" className="mt-1 block w-40 rounded-md border border-slate-300 px-3 py-2" /></label>
-                    <button className="rounded-md bg-violet-700 px-5 py-2.5 font-medium text-white">Record deposit</button>
-                  </form>
-                  <details className="text-sm">
-                    <summary className="cursor-pointer text-slate-600">No deposit today? Ask a manager</summary>
-                    <form action={askNoDeposit} className="mt-3 flex flex-wrap items-end gap-3">
-                      {hidden}
-                      <label className="flex-1 text-sm">Why no deposit?<input name="reason" required placeholder="e.g. Customer pays by check on Monday" className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2" /></label>
-                      <button className="rounded-md border border-slate-300 px-4 py-2.5 font-medium">Send for approval</button>
-                    </form>
-                    <p className="mt-2 text-xs text-slate-500">The deal stays at its current stage until a manager approves.</p>
-                  </details>
-                </>) : <p className="text-sm text-slate-600">Your project consultant will collect the {usd(deposit, 2)} deposit by card, check or bank transfer. Questions? Just reply to the message we sent you.</p>}
-              </div>
-            )}
-            {r.depositOk && <p className="border-t border-slate-100 pt-4 text-sm text-green-800">✓ {r.depositPaid > 0 ? `Deposit of ${usd(r.depositPaid, 2)} received.` : "No deposit needed (approved by a manager)."}</p>}
-
-            {/* GoodLeap financing */}
-            {financing && !r.financingOk && (
-              <div className="space-y-3 border-t border-slate-100 pt-4">
-                <p className="font-semibold text-slate-900">GoodLeap financing: {usd(total - (c.depositWaiver === "approved" ? 0 : deposit), 2)}</p>
-                {loan ? (
-                  <p className="text-sm text-slate-600">{loan.goodleapLoanId ? `Application received by GoodLeap (${pretty(loan.status)}).` : `Application emailed to ${loan.shareEmail}.`}{" "}
-                    {rep ? "Once GoodLeap approves it, this moves on by itself, or mark it approved below." : "Check your email to finish it. We'll move ahead as soon as GoodLeap approves it."}
-                    {!rep && loan.shareLink && !loan.goodleapLoanId && <> <a href={loan.shareLink} className="font-medium text-violet-700 underline">Open your application</a></>}</p>
-                ) : <p className="text-sm text-slate-600">{rep ? "Send GoodLeap's secure application to the customer's email. They apply on their phone; the CRM never sees their SSN or income." : "Apply with GoodLeap: we'll email you their secure application. It takes a few minutes on your phone."}</p>}
-                {sp.sent && <p className="text-sm text-green-800">Application sent. Check the email inbox for a message from GoodLeap.</p>}
-                {offers.length > 0 && (
-                  <form action={startFinancing} className="flex flex-wrap items-end gap-3">
-                    {hidden}
-                    <label className="text-sm">Loan program<select name="offerId" className="mt-1 block rounded-md border border-slate-300 px-3 py-2">
-                      {offers.map((o) => <option key={o.offerId} value={o.offerId}>{o.name}{o.monthly ? ` ($${o.monthly.toFixed(2)}/mo)` : ""}</option>)}</select></label>
-                    <label className="text-sm">{rep ? "Customer email" : "Your email"}<input name="email" type="email" required defaultValue={loan?.shareEmail ?? c.customer.email ?? ""} className="mt-1 block w-64 rounded-md border border-slate-300 px-3 py-2" /></label>
-                    <button className="rounded-md bg-violet-700 px-5 py-2.5 font-medium text-white">{loan ? "Send again" : "Email application"}</button>
-                  </form>
-                )}
-                {!offers.length && !loan && <p className="text-sm text-slate-500">{rep ? "GoodLeap isn't connected yet, so send the application from GoodLeap as usual, then mark it approved here." : "Your project consultant will send your GoodLeap application."}</p>}
-                {rep && (
-                  <form action={financingStatus} className="flex flex-wrap gap-2">
-                    {hidden}
-                    {loan && <button className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium">Check GoodLeap now</button>}
-                    <button name="approved" value="1" className="rounded-md bg-green-700 px-4 py-2 text-sm font-medium text-white">GoodLeap approved it</button>
-                  </form>
-                )}
-              </div>
-            )}
-            {financing && r.financingOk && <p className="text-sm text-green-800">✓ GoodLeap financing approved.</p>}
-
-            {/* Install date */}
-            <div className="space-y-3 border-t border-slate-100 pt-4">
-              <p className="font-semibold text-slate-900">Install date</p>
-              {!r.ready ? <p className="text-sm text-slate-500">{rep ? "Opens once the steps above are done." : "We'll set this with you once the steps above are done."}</p>
-                : rep ? (
-                  <form action={pickInstallDate} className="flex flex-wrap items-end gap-3">
-                    {hidden}
-                    <label className="text-sm">Install day<input type="date" name="day" required min={today} className="mt-1 block rounded-md border border-slate-300 px-3 py-2" /></label>
-                    <button className="rounded-md bg-violet-700 px-5 py-2.5 font-medium text-white">Book install</button>
-                    <span className="w-full text-xs text-slate-500">This moves the deal to Closed Won and puts the project in production as Scheduled By Rep, with the install on the calendar.</span>
-                  </form>
-                ) : <p className="text-sm text-slate-600">You&apos;re all set to schedule. Your project consultant will reach out to pick your install date.</p>}
-            </div>
-          </section>
-        )}
-
-        {/* 1. Payment choice, then the contract and signature */}
-        {open && (
-          <form id="pay" action={setPayment} className={`${card} scroll-mt-4 space-y-3`}>
+        {/* Step: how they'll pay */}
+        {current === "pay" && (
+          <form action={setPayment} className={`${card} space-y-4`}>
             {hidden}
-            <p className="font-semibold text-slate-900">How would you like to pay?</p>
+            <div>
+              <h1 className="text-2xl font-bold text-slate-900">How would you like to pay?</h1>
+              <p className="mt-1 text-slate-600">{rep ? "Proposal approved ✓ " : ""}Contract price {usd(total, 2)}, with a {usd(deposit, 2)} deposit.</p>
+            </div>
             <div className="grid gap-3 sm:grid-cols-2">
               {([["cash", "Pay with a deposit", `${usd(deposit, 2)} deposit, then the balance as set out in the contract.`],
                 ["financing", "Finance with GoodLeap", `${usd(deposit, 2)} deposit, and GoodLeap finances the other ${usd(total - deposit, 2)} with low monthly payments.`]] as const).map(([v, t, d]) => (
-                <button key={v} name="method" value={v} className={`rounded-xl border-2 p-4 text-left ${c.paymentMethod === v ? "border-violet-700 bg-violet-50" : "border-slate-200 hover:border-slate-300"}`}>
-                  <span className="block font-medium text-slate-900">{c.paymentMethod === v ? "✓ " : ""}{t}</span><span className="mt-1 block text-sm text-slate-600">{d}</span>
+                <button key={v} name="method" value={v} className={`rounded-2xl border-2 p-5 text-left ${c.paymentMethod === v ? "border-violet-700 bg-violet-50" : "border-slate-200 hover:border-slate-300"}`}>
+                  <span className="block text-lg font-semibold text-slate-900">{t}</span><span className="mt-1 block text-sm text-slate-600">{d}</span>
+                  <span className="mt-3 inline-block text-sm font-semibold text-violet-700">Choose →</span>
                 </button>))}
             </div>
           </form>
         )}
 
-        <article className="bg-white rounded-xl border border-slate-200 p-5"><ContractBody c={c} /></article>
-        {open && <div id="sign"><SignForm action={sign} token={token} present={rep} /></div>}
+        {/* Step: review and sign */}
+        {current === "sign" && (<>
+          <div className="flex items-end justify-between gap-3">
+            <div><h1 className="text-2xl font-bold text-slate-900">Review and sign</h1>
+              <p className="text-slate-600">{financing ? `GoodLeap financing with a ${usd(deposit, 2)} deposit` : `Paying with a ${usd(deposit, 2)} deposit`}.</p></div>
+            <a href={`/c/${token}${rep ? "?present=1" : ""}#top`} className="shrink-0 text-sm text-violet-700 underline">Change</a>
+          </div>
+          <article className="bg-white rounded-xl border border-slate-200 p-5"><ContractBody c={c} /></article>
+          <SignForm action={sign} token={token} present={rep} />
+        </>)}
+
+        {/* Step: deposit */}
+        {current === "deposit" && r && (
+          <section className={`${card} space-y-4`}>
+            <div>
+              <p className="text-sm font-medium text-green-700">✓ Signed by {c.signerName}</p>
+              <h1 className="mt-1 text-2xl font-bold text-slate-900">Deposit: {usd(deposit - r.depositPaid, 2)}</h1>
+              <p className="text-slate-600">{inv ? `Invoice #${inv.number}. ` : ""}{financing ? "Financed projects still put the deposit down; GoodLeap covers the rest after the job is done." : "The balance is due as set out in the contract."}</p>
+            </div>
+            {c.depositWaiver === "pending" ? (
+              <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">{rep ? "Waiting for a manager to approve going ahead without a deposit. This screen moves on once they approve." : "Our office is reviewing your deposit. We'll be in touch."}</p>
+            ) : rep ? (<>
+              <form action={collectDeposit} className="grid gap-3 sm:grid-cols-3">
+                {hidden}
+                <label className="text-sm font-medium text-slate-700">Amount<input name="amount" defaultValue={Math.max(deposit - r.depositPaid, 0).toFixed(2)} inputMode="decimal" className={field} /></label>
+                <label className="text-sm font-medium text-slate-700">Paid by<select name="method" className={field}><option value="card">Card</option><option value="check">Check</option><option value="cash">Cash</option><option value="ach">Bank transfer</option></select></label>
+                <label className="text-sm font-medium text-slate-700">Check # or receipt #<input name="reference" className={field} /></label>
+                <button className={`${btn} sm:col-span-3`}>Record deposit and continue</button>
+              </form>
+              <details className="text-sm">
+                <summary className="cursor-pointer text-slate-600">No deposit today? Ask a manager</summary>
+                <form action={askNoDeposit} className="mt-3 flex flex-wrap items-end gap-3">
+                  {hidden}
+                  <label className="flex-1 text-sm">Why no deposit?<input name="reason" required placeholder="e.g. Customer pays by check on Monday" className={field} /></label>
+                  <button className="rounded-xl border border-slate-300 px-4 py-3 font-medium">Send for approval</button>
+                </form>
+                <p className="mt-2 text-xs text-slate-500">The deal stays at its current stage until a manager approves.</p>
+              </details>
+            </>) : <p className="text-slate-600">Thank you, {first}! Your project consultant will collect the deposit by card, check or bank transfer. Questions? Just reply to the message we sent you.</p>}
+          </section>
+        )}
+
+        {/* Step: GoodLeap financing */}
+        {current === "financing" && r && (
+          <section className={`${card} space-y-4`}>
+            <div>
+              <p className="text-sm font-medium text-green-700">✓ Signed{r.depositPaid > 0 ? ` · ✓ Deposit of ${usd(r.depositPaid, 2)} received` : ""}</p>
+              <h1 className="mt-1 text-2xl font-bold text-slate-900">GoodLeap financing: {usd(total - (c.depositWaiver === "approved" ? 0 : deposit), 2)}</h1>
+              {loan ? (
+                <p className="text-slate-600">{loan.goodleapLoanId ? `Application received by GoodLeap (${pretty(loan.status)}).` : `Application emailed to ${loan.shareEmail}.`}{" "}
+                  {rep ? "Once GoodLeap approves it, this moves on by itself, or mark it approved below." : "Check your email to finish it. We'll move ahead as soon as GoodLeap approves it."}
+                  {!rep && loan.shareLink && !loan.goodleapLoanId && <> <a href={loan.shareLink} className="font-medium text-violet-700 underline">Open your application</a></>}</p>
+              ) : <p className="text-slate-600">{rep ? "Send GoodLeap's secure application to the customer's email. They apply on their phone; RyzeOS never sees their SSN or income." : "Apply with GoodLeap: we'll email you their secure application. It takes a few minutes on your phone."}</p>}
+            </div>
+            {sp.sent && <p className="rounded-lg bg-green-50 p-3 text-green-800">Application sent. Check the email inbox for a message from GoodLeap.</p>}
+            {offers.length > 0 && (
+              <form action={startFinancing} className="grid gap-3 sm:grid-cols-2">
+                {hidden}
+                <label className="text-sm font-medium text-slate-700">Loan program<select name="offerId" className={field}>
+                  {offers.map((o) => <option key={o.offerId} value={o.offerId}>{o.name}{o.monthly ? ` ($${o.monthly.toFixed(2)}/mo)` : ""}</option>)}</select></label>
+                <label className="text-sm font-medium text-slate-700">{rep ? "Customer email" : "Your email"}<input name="email" type="email" required defaultValue={loan?.shareEmail ?? c.customer.email ?? ""} className={field} /></label>
+                <button className={`${btn} sm:col-span-2`}>{loan ? "Send again" : "Email application"}</button>
+              </form>
+            )}
+            {!offers.length && !loan && <p className="text-sm text-slate-500">{rep ? "GoodLeap isn't connected yet, so send the application from GoodLeap as usual, then mark it approved here." : "Your project consultant will send your GoodLeap application."}</p>}
+            {rep && (
+              <form action={financingStatus} className="flex flex-wrap gap-2 border-t border-slate-100 pt-4">
+                {hidden}
+                {loan && <button className="rounded-xl border border-slate-300 px-5 py-3 font-medium">Check GoodLeap now</button>}
+                <button name="approved" value="1" className="rounded-xl bg-green-700 px-5 py-3 font-semibold text-white">GoodLeap approved it → continue</button>
+              </form>
+            )}
+          </section>
+        )}
+
+        {/* Step: install date */}
+        {current === "install" && r && (
+          <section className={`${card} space-y-4`}>
+            <div>
+              <p className="text-sm font-medium text-green-700">✓ Signed · ✓ Deposit{financing ? " · ✓ Financing approved" : ""}</p>
+              <h1 className="mt-1 text-2xl font-bold text-slate-900">{rep ? "Pick the install date" : "You're all set to schedule!"}</h1>
+              <p className="text-slate-600">{rep ? "Choose the day together. This wins the deal and puts the project in production as Scheduled By Rep, with the install on the calendar." : "Your project consultant will reach out to pick your install date."}</p>
+            </div>
+            {rep && (
+              <form action={pickInstallDate} className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
+                {hidden}
+                <label className="text-sm font-medium text-slate-700">Install day<input type="date" name="day" required min={today} className={field} /></label>
+                <button className={btn}>Book install</button>
+              </form>
+            )}
+          </section>
+        )}
+
+        {/* After signing, the contract is still there to look at */}
+        {signed && (
+          <details className="rounded-xl border border-slate-200 bg-white p-4">
+            <summary className="cursor-pointer text-sm font-medium text-slate-700">View the signed contract</summary>
+            <div className="mt-4"><ContractBody c={c} /></div>
+          </details>
+        )}
       </div>
     </main>
   );

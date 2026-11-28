@@ -89,6 +89,9 @@ export async function moveProject(jobId: string, stageId: string, who: Who = {})
       completedAt: stage.key === "payment_pending" && !job.completedAt ? new Date() : job.completedAt } }),
     db.activity.create({ data: { type: "stage_change", jobId, customerId: job.customerId, userId: who.userId ?? null,
       body: `Project #${job.number}: ${job.stage?.name ?? "No stage"} → ${stage.name}${who.reason ? ` (${who.reason})` : ""}` } }),
+    // The reason asked for On Hold / Cancelled also goes in the job's progress notes.
+    ...(who.reason?.trim() ? [db.activity.create({ data: { type: "job_note", jobId, customerId: job.customerId, userId: who.userId ?? null,
+      body: `Moved to ${stage.name}: ${who.reason.trim()}` } })] : []),
   ]);
   await audit(who.userId ?? null, "job", jobId, "stage_change", { from: job.stage?.key ?? null, to: stage.key });
 }

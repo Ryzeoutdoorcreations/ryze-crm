@@ -1,0 +1,44 @@
+"use server";
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { requireAccess } from "@/lib/auth";
+import { ownJob } from "@/lib/scope";
+import { db } from "@/lib/db";
+import { completeVisit, moveVisit, scheduleVisit } from "@/lib/visits";
+
+const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
+const refresh = (jobId?: string | null) => { revalidatePath("/production/calendar"); revalidatePath("/crew"); revalidatePath("/jobs"); if (jobId) revalidatePath(`/jobs/${jobId}`); };
+const jobOf = async (visitId: string) => (await db.visit.findUnique({ where: { id: visitId }, select: { jobId: true } }))?.jobId ?? null;
+
+/** Drag and drop on the production calendar. */
+export async function moveVisitAction(visitId: string, toDay: string): Promise<{ error?: string }> {
+  const session = await requireAccess("production", "edit");
+  const jobId = await jobOf(visitId);
+  if (jobId) await ownJob(session, jobId);
+  try { await moveVisit(visitId, toDay, session.user.id); } catch (e) { return { error: (e as Error).message }; }
+  refresh(jobId);
+  return {};
+}
+
+export async function scheduleVisitAction(f: FormData) {
+  const session = await requireAccess("production", "edit");
+  const jobId = str(f, "jobId");
+  await ownJob(session, jobId);
+  try {
+    await scheduleVisit({ jobId, day: str(f, "day"), time: str(f, "time"), days: Number(str(f, "days")) || 1, endTime: str(f, "endTime"),
+      crewIds: f.getAll("crewIds").map(String).filter(Boolean), instructions: str(f, "instructions") }, session.user.id);
+  } catch (e) {
+    redirect(`/jobs/${jobId}?error=${encodeURIComponent((e as Error).message)}`);
+  }
+  refresh(jobId);
+  redirect(`/jobs/${jobId}?ok=${encodeURIComponent("Visit booked. It's on the production calendar.")}`);
+}
+
+export async function completeVisitAction(f: FormData) {
+  const session = await requireAccess("production", "edit");
+  const id = str(f, "visitId");
+  const jobId = await jobOf(id);
+  if (jobId) await ownJob(session, jobId);
+  await completeVisit(id, str(f, "done") === "1", session.user.id);
+  refresh(jobId);
+}

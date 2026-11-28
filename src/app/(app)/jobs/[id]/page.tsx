@@ -9,6 +9,8 @@ import { INVOICE_KINDS, INVOICE_STATUS, STATUS_STYLE, jobBalanceToBill } from "@
 import { NewInvoiceForm } from "@/components/new-invoice-form";
 import { addJobNoteAction, updateJobAction } from "../actions";
 import { JobStage } from "@/components/job-stage";
+import { completeVisitAction, scheduleVisitAction } from "../../production/calendar/actions";
+import { ymd as azYmd } from "@/lib/day-map";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm block";
 const ymd = (d: Date | null) => (d ? d.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }) : "");
@@ -28,12 +30,13 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   await assertCustomer(session, job.customerId);
   const showMoney = can(perms, "financials");
   const editable = can(perms, "production", "edit");
-  const [stages, users, toBill, timeline] = await Promise.all([
+  const [stages, users, toBill, timeline, crews] = await Promise.all([
     editable ? db.pipelineStage.findMany({ where: { pipeline: "PRODUCTION" }, orderBy: { order: "asc" } }) : [],
     editable ? db.user.findMany({ where: { deletedAt: null, active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [],
     showMoney ? jobBalanceToBill(job.id) : 0,
-    db.activity.findMany({ where: { jobId: job.id, type: { in: ["job_note", "stage_change", "project_created"] } },
+    db.activity.findMany({ where: { jobId: job.id, type: { in: ["job_note", "stage_change", "project_created", "visit_scheduled", "visit_moved"] } },
       include: { user: { select: { name: true } } }, orderBy: { occurredAt: "desc" }, take: 100 }),
+    editable ? db.crewMember.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [],
   ]);
   const noteCount = timeline.filter((a) => a.type === "job_note").length;
   const live = job.invoices.filter((i) => i.status !== "void");
@@ -127,9 +130,34 @@ export default async function JobPage({ params, searchParams }: { params: Promis
             <li key={v.id} className="py-2 flex flex-wrap justify-between gap-2">
               <span><b className="font-medium">{date(v.startAt)}</b>{!v.allDay && v.startAt && <span className="text-slate-500"> {time(v.startAt)}</span>} · {v.title ?? "Visit"}
                 {v.instructions && <span className="block text-xs text-slate-500 whitespace-pre-wrap">{v.instructions}</span>}</span>
-              <span className="text-slate-500">{v.assignments.map((a) => a.crewMember.name).join(", ") || "No crew"} · <span className="capitalize">{v.completedAt ? "completed" : v.status.replaceAll("_", " ")}</span></span>
+              <span className="flex items-center gap-2 text-slate-500">{v.assignments.map((a) => a.crewMember.name).join(", ") || "No crew"} · <span className="capitalize">{v.completedAt ? "completed" : v.status.replaceAll("_", " ")}</span>
+                {editable && v.startAt && <form action={completeVisitAction}><input type="hidden" name="visitId" value={v.id} /><input type="hidden" name="done" value={v.completedAt ? "0" : "1"} />
+                  <button className="rounded border border-slate-300 px-2 py-0.5 text-xs text-slate-700 hover:border-violet-400">{v.completedAt ? "Reopen" : "Mark done"}</button></form>}
+                {v.startAt && !v.completedAt && <Link href={`/production/calendar?view=week&day=${azYmd(v.startAt)}`} className="text-xs text-violet-700 hover:underline">Calendar</Link>}</span>
             </li>))}</ul>
         ) : <p className="text-sm text-slate-500">No visits scheduled yet.</p>}
+        {editable && (
+          <details className="rounded-lg border border-violet-200 bg-violet-50/40 px-4 py-3 text-sm" open={!job.visits.some((v) => !v.completedAt)}>
+            <summary className="cursor-pointer font-medium text-violet-800">+ Schedule a visit</summary>
+            <form action={scheduleVisitAction} className="mt-3 space-y-3">
+              <input type="hidden" name="jobId" value={job.id} />
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="text-xs text-slate-600">Start day<input type="date" name="day" required className={input} /></label>
+                <label className="text-xs text-slate-600">Start time<input type="time" name="time" defaultValue="07:00" className={input} /></label>
+                <label className="text-xs text-slate-600">Days<input type="number" name="days" min={1} max={30} defaultValue={1} className={`${input} w-20`} /></label>
+                <label className="text-xs text-slate-600">Finish time<input type="time" name="endTime" defaultValue="15:00" className={input} /></label>
+              </div>
+              <fieldset><legend className="text-xs text-slate-600 mb-1">Crew</legend>
+                <div className="flex flex-wrap gap-2">{crews.map((c) => (
+                  <label key={c.id} className="flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-2.5 py-1 text-xs has-[:checked]:border-violet-500 has-[:checked]:bg-violet-100">
+                    <input type="checkbox" name="crewIds" value={c.id} className="accent-violet-700" />{c.name}</label>))}
+                  {!crews.length && <span className="text-xs text-slate-500">No crew yet. Add them in Settings → Users.</span>}</div>
+              </fieldset>
+              <label className="block text-xs text-slate-600">Work order / notes for the crew<textarea name="instructions" rows={2} className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm" /></label>
+              <button className="rounded-md bg-violet-700 px-3 py-1.5 font-medium text-white">Book visit</button>
+            </form>
+          </details>
+        )}
       </section>
 
       {showMoney && (

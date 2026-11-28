@@ -166,7 +166,8 @@ export async function presentQuote(formData: FormData) {
     await advanceDeal(q.opportunityId, "quote_presented", `quote #${q.number} presented`, session.user.id);
     await db.activity.create({ data: { type: "quote_sent", body: `Quote #${q.number} presented in person`, customerId: q.customerId, opportunityId: q.opportunityId, userId: session.user.id } });
   }
-  redirect(`/q/${token}?present=1`);
+  // The company slides (Settings > Presentation) play first when there are any; the deck page skips itself otherwise.
+  redirect(`/q/${token}/deck`);
 }
 
 /** Rep sets (or clears) a color/material pick on a line, adds a pick group to a line, or drops one. */
@@ -194,5 +195,59 @@ export async function sendQuote(formData: FormData) {
   await advanceDeal(q.opportunityId, "quote_presented", `quote #${q.number} sent`, user.id);
   await db.activity.create({ data: { type: "quote_sent", body: `Quote #${q.number} sent`, customerId: q.customerId, opportunityId: q.opportunityId, userId: user.id } });
   await audit(user.id, "quote", quoteId, "send");
+  revalidatePath(`/quotes/${quoteId}`);
+}
+
+/** "Sign today" offer: an extra amount off if they sign before it ends. Over the discount limit (with the discount) it needs a manager. */
+export async function setIncentive(formData: FormData) {
+  const session = await requireAccess("quotes", "edit");
+  const { user, perms } = session;
+  const quoteId = str(formData, "quoteId");
+  await ownQuote(session, quoteId);
+  if (formData.get("clear")) {
+    await db.quote.update({ where: { id: quoteId }, data: { incentiveAmount: null, incentiveLabel: null, incentiveExpiresAt: null, incentiveStatus: null } });
+    await audit(user.id, "quote", quoteId, "incentive_cleared");
+    return revalidatePath(`/quotes/${quoteId}`);
+  }
+  const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });
+  const best = Math.max(0, ...q.options.map((o) => optionTotals(o.lineItems).price));
+  const amount = num(formData, "amount");
+  if (amount <= 0) return;
+  const ends = str(formData, "ends");
+  // "today" = 11:59 PM Arizona time tonight; otherwise a number of hours from now.
+  const expires = ends === "today" ? new Date(`${new Date().toLocaleDateString("en-CA", { timeZone: "America/Phoenix" })}T23:59:00-07:00`) : new Date(Date.now() + (Number(ends) || 48) * 3_600_000);
+  const { percent } = applyDiscount(best, Number(q.discount) + amount);
+  const limit = await getSetting("quotes.discountApprovalPercent");
+  const status = percent > limit && !can(perms, "quotes", "approve") ? "pending" : "approved";
+  await db.quote.update({ where: { id: quoteId }, data: { incentiveAmount: amount, incentiveLabel: str(formData, "label").slice(0, 80) || "Sign today and save", incentiveExpiresAt: expires, incentiveStatus: status } });
+  await audit(user.id, "quote", quoteId, "incentive", { amount, expires, status });
+  revalidatePath(`/quotes/${quoteId}`);
+}
+
+export async function approveIncentive(formData: FormData) {
+  const { user } = await requireAccess("quotes", "approve");
+  const quoteId = str(formData, "quoteId");
+  const ok = str(formData, "decision") !== "reject";
+  await db.quote.update({ where: { id: quoteId }, data: ok ? { incentiveStatus: "approved" } : { incentiveAmount: null, incentiveLabel: null, incentiveExpiresAt: null, incentiveStatus: null } });
+  await audit(user.id, "quote", quoteId, ok ? "incentive_approved" : "incentive_rejected");
+  revalidatePath(`/quotes/${quoteId}`);
+}
+
+/** The customer's yard as it is today, shown beside the design on the proposal ("before and after"). */
+export async function uploadYardPhoto(formData: FormData) {
+  const session = await requireAccess("quotes", "edit");
+  const quoteId = str(formData, "quoteId");
+  await ownQuote(session, quoteId);
+  if (formData.get("clear")) {
+    await db.quoteImage.deleteMany({ where: { quoteId, source: "yard" } });
+    return revalidatePath(`/quotes/${quoteId}`);
+  }
+  const file = formData.get("photo");
+  if (!(file instanceof File) || !file.size || !file.type.startsWith("image/") || file.size > 6_000_000) return;
+  await db.$transaction([
+    db.quoteImage.deleteMany({ where: { quoteId, source: "yard" } }),
+    db.quoteImage.create({ data: { quoteId, source: "yard", mime: file.type, data: Buffer.from(await file.arrayBuffer()) } }),
+  ]);
+  await audit(session.user.id, "quote", quoteId, "yard_photo");
   revalidatePath(`/quotes/${quoteId}`);
 }

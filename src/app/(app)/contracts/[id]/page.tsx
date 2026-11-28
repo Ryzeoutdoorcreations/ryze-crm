@@ -7,7 +7,7 @@ import { assertCustomer } from "@/lib/scope";
 import { can } from "@/lib/permissions";
 import { usd, date } from "@/lib/format";
 import { ContractBody } from "@/components/contract-body";
-import { financingApprovedAction, recordDepositAction, sendContractAction, voidContractAction } from "../actions";
+import { depositWaiverAction, financingApprovedAction, recordDepositAction, sendContractAction, voidContractAction } from "../actions";
 
 const btn = "rounded-md px-3 py-1.5 text-sm font-medium";
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
@@ -75,6 +75,20 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
             </form>
           ) : <p className="text-sm text-slate-500">The office records the deposit.</p>}
           <p className="text-xs text-slate-500">Recording the deposit marks the deal Closed Won and creates the project in the production pipeline.</p>
+          {!(paid > 0) && c.depositWaiver === "pending" && (
+            <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 flex flex-wrap items-center gap-3">
+              <span className="flex-1">No deposit: the rep asked to go ahead without one ({c.depositWaiverReason}). A manager has to approve.</span>
+              {can(perms, "quotes", "approve") && <form action={depositWaiverAction} className="flex gap-2"><input type="hidden" name="contractId" value={c.id} />
+                <button name="decision" value="approve" className={`${btn} bg-green-700 text-white`}>Approve, no deposit</button>
+                <button name="decision" value="reject" className={`${btn} border border-amber-400`}>Deposit still due</button></form>}
+            </div>)}
+          {c.depositWaiver === "approved" && !(paid > 0) && <p className="text-sm text-green-800">A manager approved going ahead without a deposit ({c.depositWaiverReason}).</p>}
+          {c.depositWaiver === "rejected" && !(paid > 0) && <p className="text-sm text-red-700">A manager declined skipping the deposit. It&apos;s still due.</p>}
+          {edit && !(paid > 0) && !c.depositWaiver && (
+            <details className="text-sm"><summary className="cursor-pointer text-slate-600">No deposit? Ask a manager</summary>
+              <form action={depositWaiverAction} className="mt-2 flex flex-wrap gap-2 items-end"><input type="hidden" name="contractId" value={c.id} />
+                <input name="reason" required placeholder="Why no deposit?" className={`${input} w-72`} /><button className={`${btn} border border-slate-300`}>Send for approval</button></form>
+              <p className="mt-1 text-xs text-slate-500">Every project puts a deposit down ({usd(c.depositAmount, 2)}), financed ones too. The deal stays at its stage until a manager approves.</p></details>)}
           {c.invoices.length > 0 && <ul className="text-sm text-slate-600">{c.invoices.flatMap((i) => i.payments.map((p) =>
             <li key={p.id}>{date(p.receivedAt)}: {usd(p.amount, 2)} by {p.method}{p.reference ? ` (${p.reference})` : ""} · invoice #{i.number}</li>))}</ul>}
         </section>

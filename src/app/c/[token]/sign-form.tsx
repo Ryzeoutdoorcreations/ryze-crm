@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 
 /** Name, a signature drawn with a finger or mouse, and the agreement checkbox. */
-export function SignForm({ action, token }: { action: (f: FormData) => void; token: string }) {
+export function SignForm({ action, token, present = false }: { action: (f: FormData) => void; token: string; present?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [data, setData] = useState("");
   const drawing = useRef(false);
@@ -24,6 +24,7 @@ export function SignForm({ action, token }: { action: (f: FormData) => void; tok
   return (
     <form action={action} className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
       <input type="hidden" name="token" value={token} />
+      {present && <input type="hidden" name="present" value="1" />}
       <input type="hidden" name="signature" value={data} />
       <label className="block text-sm font-medium">Your full name<input name="name" required autoComplete="name" className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" /></label>
       <div>

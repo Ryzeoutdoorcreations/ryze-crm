@@ -10,6 +10,10 @@ import { getSetting } from "@/lib/settings";
 import { paymentOptions } from "@/lib/goodleap";
 import { applyPick, selectionsForLines } from "@/lib/selections";
 import { recalc } from "@/app/(app)/quotes/actions";
+import { getSession } from "@/lib/auth";
+import { can } from "@/lib/permissions";
+import { createContractFromQuote, sendContract } from "@/lib/contracts";
+import { NextSteps } from "@/components/next-steps";
 import { QuoteProposal, type ProposalOption } from "@/components/quote-proposal";
 
 // Public customer page for a quote. No login; the unguessable token is the key. ?present=1 is the rep's in-home mode.
@@ -62,27 +66,42 @@ async function respond(formData: FormData) {
   const keep = option.lineItems.filter((l) => (l.choiceGroup ? choices.has(l.id) : !l.isOptional || addOns.has(l.id)));
   const groups = new Set(option.lineItems.filter((l) => l.choiceGroup).map((l) => l.choiceGroup));
   for (const g of groups) if (!keep.some((l) => l.choiceGroup === g)) redirect(`${back}${back.includes("?") ? "&" : "?"}error=1`);
-  const total = applyDiscount(optionTotals(keep.map((l) => ({ ...l, isOptional: false }))).price, Number(q.discount)).total;
+  // A "sign today" offer counts if it's approved and still running; it becomes part of the discount.
+  const incentive = q.incentiveAmount && q.incentiveStatus === "approved" && q.incentiveExpiresAt && q.incentiveExpiresAt > new Date() ? Number(q.incentiveAmount) : 0;
+  const discount = Number(q.discount) + incentive;
+  const total = applyDiscount(optionTotals(keep.map((l) => ({ ...l, isOptional: false }))).price, discount).total;
   await db.$transaction([
     db.quoteOption.updateMany({ where: { quoteId: q.id }, data: { selected: false } }),
     db.quoteOption.update({ where: { id: option.id }, data: { selected: true } }),
     ...option.lineItems.map((l) => db.quoteLineItem.update({ where: { id: l.id }, data: { isOptional: !keep.includes(l) } })),
-    db.quote.update({ where: { id: q.id }, data: { status: "approved", approvedAt: new Date(), approvedOptionId: option.id, approvedByName: name, approvedSignature: signature, total } }),
+    db.quote.update({ where: { id: q.id }, data: { status: "approved", approvedAt: new Date(), approvedOptionId: option.id, approvedByName: name, approvedSignature: signature, total,
+      ...(incentive ? { discount, discountStatus: "approved", incentiveStatus: "used" } : {}) } }),
     ...(q.opportunityId ? [db.opportunity.update({ where: { id: q.opportunityId }, data: { value: total } })] : []),
   ]);
   const extras = [addOns.size ? `${addOns.size} upgrade(s)` : null, choices.size ? `choices: ${keep.filter((l) => l.choiceGroup).map((l) => l.name).join(", ")}` : null].filter(Boolean).join("; ");
   await db.activity.create({ data: { type: "quote_approved", body: `${name} signed and approved ${option.name} on quote #${q.number} for $${total.toLocaleString("en-US", { minimumFractionDigits: 2 })}${extras ? ` (${extras})` : ""}${formData.get("present") ? " in person" : ""}`,
     customerId: q.customerId, opportunityId: q.opportunityId } });
   await advanceDeal(q.opportunityId, "contract_pending", `customer approved quote #${q.number}`);
-  await audit(null, "quote", q.id, "customer_approved", { name, ip, optionId: option.id, addOns: [...addOns], choices: [...choices], present: !!formData.get("present") });
-  redirect(back);
+  await audit(null, "quote", q.id, "customer_approved", { name, ip, optionId: option.id, addOns: [...addOns], choices: [...choices], present: !!formData.get("present"), incentive });
+  // In Present mode the rep goes straight on to the contract, already filled in, on the same screen.
+  let next = back;
+  if (formData.get("present")) {
+    const s = await getSession();
+    if (s && can(s.perms, "contracts", "create")) {
+      try {
+        const c = await createContractFromQuote(q.id, { paymentMethod: "cash" }, s.user.id);
+        next = `/c/${await sendContract(c.id, s.user.id)}?present=1`;
+      } catch { /* fall back to the approved proposal */ }
+    }
+  }
+  redirect(next);
 }
 
 export default async function PublicQuote({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ error?: string; present?: string }> }) {
   const { token } = await params;
   const { error, present } = await searchParams;
   const q = await db.quote.findUnique({ where: { publicToken: token }, include: { customer: true, property: true,
-    images: { select: { id: true, optionId: true, lineItemId: true }, orderBy: { createdAt: "desc" } },
+    images: { select: { id: true, optionId: true, lineItemId: true, source: true }, orderBy: { createdAt: "desc" } },
     opportunity: { select: { owner: { select: { name: true, email: true, phone: true } } } },
     options: { orderBy: { order: "asc" }, include: { lineItems: { orderBy: { order: "asc" } } } } } });
   if (!q) notFound();
@@ -115,6 +134,13 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
     const best = po?.options.map((o) => o.monthly).filter((m): m is number => !!m).sort((a, b) => a - b)[0];
     if (best) monthlyFactor = best / ref;
   }
+  // Financing always starts with the deposit (10% down by default); the monthly is on the rest.
+  const downPercent = Number(await getSetting("contracts.depositPercent"));
+  if (monthlyFactor) monthlyFactor *= 1 - downPercent / 100;
+  const incentive = !done && q.incentiveAmount && q.incentiveStatus === "approved" && q.incentiveExpiresAt && q.incentiveExpiresAt > new Date()
+    ? { amount: Number(q.incentiveAmount), label: q.incentiveLabel ?? "Sign today and save", endsAt: q.incentiveExpiresAt.toISOString() } : null;
+  const yardImg = q.images.find((i) => i.source === "yard");
+  const timeline = await getSetting("proposal.timeline");
   const addr = q.property?.street1 ? [q.property.street1, q.property.city].filter(Boolean).join(", ") : null;
   const first = q.customer.firstName || q.customer.displayName.split(/\s+/)[0];
 
@@ -161,7 +187,8 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
         {expired && <div className="rounded-3xl bg-white p-5">This proposal has expired. Please contact us for updated pricing.</div>}
         {error && <div className="rounded-3xl bg-red-50 p-5 text-red-800">Please type your name and sign to approve.</div>}
         {options.length ? (
-          <QuoteProposal token={token} options={options} discount={Number(q.discount)} showLinePrices={showLinePrices} monthlyFactor={monthlyFactor}
+          <QuoteProposal token={token} options={options} discount={Number(q.discount)} showLinePrices={showLinePrices} monthlyFactor={monthlyFactor} downPercent={downPercent} incentive={incentive} yardUrl={yardImg ? `/q/${token}/image/${yardImg.id}` : null}
+            nextSteps={<NextSteps text={timeline} done={done ? 1 : 0} />}
             locked={done || expired} approvedOptionId={done ? q.approvedOptionId : null} present={!!present} respond={respond} onSelect={pickSelection} />
         ) : <p className="text-slate-600">This proposal is still being prepared.</p>}
         <footer className="pt-2 text-center text-xs text-slate-500">Ryze Outdoor Creations · Arizona</footer>

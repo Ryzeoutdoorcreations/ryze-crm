@@ -8,6 +8,7 @@
  */
 import { Prisma } from "@prisma/client";
 import { db } from "./db";
+import { depositFor } from "./contracts";
 import { audit } from "./audit";
 
 const base = () => (process.env.GOODLEAP_BASE_URL ?? "").trim().replace(/\/$/, "");
@@ -181,7 +182,8 @@ export async function sendApplication(p: { quoteId: string; offerId: string; ema
   const email = p.email.trim().toLowerCase();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error("Enter the customer's email address.");
   if (!p.offerId) throw new Error("Pick a loan program.");
-  const amount = Number(q.total);
+  // GoodLeap finances what's left after the deposit (10% down by default).
+  const amount = Math.round((Number(q.total) - (await depositFor(q.id))) * 100) / 100;
   if (amount <= 0) throw new Error("The quote total is $0.");
   const parts = q.customer.displayName.trim().split(/\s+/);
   const firstName = q.customer.firstName || parts[0] || q.customer.displayName;

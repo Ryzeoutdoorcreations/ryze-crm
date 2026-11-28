@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { LineSelectionView } from "@/lib/selections";
 
 /**
@@ -14,6 +14,10 @@ type Props = {
   monthlyFactor: number | null; locked: boolean; approvedOptionId: string | null; present: boolean;
   respond: (f: FormData) => Promise<void>;
   onSelect?: (token: string, lineItemId: string, groupId: string, optionId: string) => Promise<void>;
+  downPercent?: number;
+  incentive?: { amount: number; label: string; endsAt: string } | null;
+  yardUrl?: string | null;
+  nextSteps?: React.ReactNode;
 };
 
 const money = (n: number, cents = true) => n.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: cents ? 2 : 0 });
@@ -41,7 +45,7 @@ function build(opt: ProposalOption): { sections: Section[]; addOns: ProposalLine
   return { sections: sections.filter((s) => s.blocks.length), addOns, adjustments };
 }
 
-export function QuoteProposal({ token, options: baseOptions, discount, showLinePrices, monthlyFactor, locked, approvedOptionId, present, respond, onSelect }: Props) {
+export function QuoteProposal({ token, options: baseOptions, discount, showLinePrices, monthlyFactor, locked, approvedOptionId, present, respond, onSelect, downPercent = 0, incentive = null, yardUrl = null, nextSteps }: Props) {
   const [optId, setOptId] = useState(approvedOptionId ?? baseOptions[0]?.id);
   // Color/material picks: key "lineId|groupId" -> option id. Price differences are applied on top of what the server already added.
   const [sel, setSel] = useState<Record<string, string>>({});
@@ -75,9 +79,12 @@ export function QuoteProposal({ token, options: baseOptions, discount, showLineP
   const chosenAddOns = addOns.filter((l) => added[l.id]);
   const work = sections.reduce((a, s) => a + sectionTotal(s), 0) + chosenAddOns.reduce((a, l) => a + l.amount, 0);
   const subtotal = work + adjustments.reduce((a, l) => a + l.amount, 0);
-  const savings = Math.min(discount, subtotal);
+  const left = useCountdown(incentive?.endsAt ?? null);
+  const offer = incentive && left !== 0 && !locked ? incentive.amount : 0;
+  const savings = Math.min(discount + offer, subtotal);
   const total = Math.max(0, Math.round((subtotal - savings) * 100) / 100);
   const monthly = monthlyFactor ? total * monthlyFactor : null;
+  const down = downPercent > 0 ? ` with ${downPercent}% down` : "";
   const pick = (g: string, id: string) => !locked && setPicks({ ...picks, [opt.id]: { ...(picks[opt.id] ?? {}), [g]: id } });
   const itemCount = sections.reduce((a, s) => a + s.blocks.length, 0) + chosenAddOns.length;
   const price = (n: number) => (showLinePrices ? money(n) : null);
@@ -111,10 +118,24 @@ export function QuoteProposal({ token, options: baseOptions, discount, showLineP
 
       <section className="space-y-5">
         <h2 className="text-3xl font-semibold text-slate-900">Your project</h2>
-        {opt.imageUrl && (
+        {incentive && left !== 0 && !locked && (
+          <div className="flex flex-col gap-2 rounded-3xl bg-[linear-gradient(120deg,#3b0f7a,#c2187a)] px-6 py-5 text-white sm:flex-row sm:items-center sm:gap-4">
+            <div className="flex-1"><p className="text-xs uppercase tracking-wider text-white/80 sm:text-sm">{incentive.label}</p>
+              <p className="text-xl font-bold sm:text-2xl">Save {money(incentive.amount, false)} if you sign before the timer ends</p></div>
+            <p className="font-mono text-2xl font-bold tabular-nums sm:text-3xl">{clock(left)}</p>
+          </div>
+        )}
+        {yardUrl && opt.imageUrl ? (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <figure className="overflow-hidden rounded-3xl bg-white"><img src={yardUrl} alt="Your yard today" className="h-72 w-full object-cover sm:h-96" />
+              <figcaption className="px-6 py-3 text-sm font-medium text-slate-500">Before · your yard today</figcaption></figure>
+            <figure className="overflow-hidden rounded-3xl bg-white"><img src={opt.imageUrl} alt={`Design for ${opt.name}`} className="h-72 w-full object-contain sm:h-96" />
+              <figcaption className="px-6 py-3 text-sm font-medium text-[var(--brand)]">After · your design ({opt.name})</figcaption></figure>
+          </div>
+        ) : (opt.imageUrl || yardUrl) && (
           <figure className="overflow-hidden rounded-3xl bg-white">
-            <img src={opt.imageUrl} alt={`Design for ${opt.name}`} className="max-h-[560px] w-full object-contain" />
-            <figcaption className="px-6 py-3 text-sm text-slate-500">Your design · {opt.name}</figcaption>
+            <img src={(opt.imageUrl ?? yardUrl)!} alt={opt.imageUrl ? `Design for ${opt.name}` : "Your yard today"} className="max-h-[560px] w-full object-contain" />
+            <figcaption className="px-6 py-3 text-sm text-slate-500">{opt.imageUrl ? `Your design · ${opt.name}` : "Your yard today"}</figcaption>
           </figure>
         )}
 
@@ -157,6 +178,8 @@ export function QuoteProposal({ token, options: baseOptions, discount, showLineP
         )}
       </section>
 
+      {nextSteps}
+
       <section>
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-3xl font-semibold text-slate-900">Project summary</h2>
@@ -181,9 +204,10 @@ export function QuoteProposal({ token, options: baseOptions, discount, showLineP
             {adjustments.length > 0 && <div className="flex justify-between text-slate-600"><dt>Subtotal</dt><dd className="tabular-nums">{money(work)}</dd></div>}
             {adjustments.map((l) => (
               <div key={l.id} className={`flex justify-between ${l.amount < 0 ? "text-green-700" : "text-slate-600"}`}><dt>{l.name}</dt><dd className="tabular-nums">{l.amount < 0 ? `−${money(-l.amount)}` : money(l.amount)}</dd></div>))}
-            {savings > 0 && <div className="flex justify-between text-green-700"><dt>Your savings</dt><dd className="tabular-nums">−{money(savings)}</dd></div>}
+            {savings - offer > 0 && <div className="flex justify-between text-green-700"><dt>Your savings</dt><dd className="tabular-nums">−{money(savings - offer)}</dd></div>}
+            {offer > 0 && <div className="flex justify-between text-green-700"><dt>{incentive!.label} (ends in {clock(left)})</dt><dd className="tabular-nums">−{money(Math.min(offer, savings))}</dd></div>}
             <div className="flex justify-between pt-1 text-lg font-semibold text-slate-900"><dt>Total</dt><dd className="tabular-nums">{money(total)}</dd></div>
-            {monthly && <div className="flex justify-between text-slate-600"><dt>Or with GoodLeap financing, as low as</dt><dd className="tabular-nums">{money(monthly, false)}/mo</dd></div>}
+            {monthly && <div className="flex justify-between text-slate-600"><dt>Or with GoodLeap financing{down}, as low as</dt><dd className="tabular-nums">{money(monthly, false)}/mo</dd></div>}
           </dl>
         </div>
       </section>
@@ -231,13 +255,24 @@ export function QuoteProposal({ token, options: baseOptions, discount, showLineP
           <div className="text-right">
             <p className="text-xs text-slate-500">{locked ? "Approved price" : "Estimated price"}</p>
             <p className="text-2xl font-bold tabular-nums text-slate-900 sm:text-3xl">{money(total)}</p>
-            {monthly && <p className="text-sm font-medium text-[var(--brand)]">or {money(monthly, false)}/mo with GoodLeap</p>}
+            {monthly && <p className="text-sm font-medium text-[var(--brand)]">or {money(monthly, false)}/mo with GoodLeap{down}</p>}
           </div>
         </div>
       </div>
     </div>
   );
 }
+
+/** Seconds left until `endsAt` (ticks every second); 0 when there's no offer or it ended. */
+function useCountdown(endsAt: string | null) {
+  // Unknown (-1) until mounted, so the server and browser render the same text; the server already checked it's live.
+  const [now, setNow] = useState<number | null>(null);
+  useEffect(() => { if (!endsAt) return; setNow(Date.now()); const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, [endsAt]);
+  if (!endsAt) return 0;
+  return now === null ? -1 : Math.max(0, Math.floor((new Date(endsAt).getTime() - now) / 1000));
+}
+const clock = (s: number) => { if (s < 0) return "--:--:--"; const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+  return `${d ? `${d}d ` : ""}${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}`; };
 
 function Price({ line, label, showLinePrices }: { line: ProposalLine; label: string | null; showLinePrices: boolean }) {
   const q = qtyText(line);

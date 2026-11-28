@@ -3,7 +3,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
 import { ownContract, ownQuote } from "@/lib/scope";
-import { createContractFromQuote, markFinancingApproved, recordDeposit, sendContract, voidContract } from "@/lib/contracts";
+import { createContractFromQuote, decideDepositWaiver, markFinancingApproved, recordDeposit, requestDepositWaiver, sendContract, voidContract } from "@/lib/contracts";
+import { can } from "@/lib/permissions";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const money = (f: FormData, k: string) => Number(str(f, k).replace(/[$,]/g, ""));
@@ -61,5 +62,18 @@ export async function voidContractAction(formData: FormData) {
   const id = str(formData, "contractId");
   await ownContract(session, id);
   await voidContract(id, str(formData, "reason"), user.id);
+  refresh(id);
+}
+
+/** Ask to go ahead without the deposit, or (managers) approve / decline that. */
+export async function depositWaiverAction(formData: FormData) {
+  const decision = str(formData, "decision");
+  const session = await requireAccess("contracts", decision ? "view" : "edit");
+  const id = str(formData, "contractId");
+  await ownContract(session, id);
+  if (decision) {
+    if (!can(session.perms, "quotes", "approve")) throw new Error("Only a manager can approve skipping the deposit.");
+    await decideDepositWaiver(id, decision === "approve", session.user.id);
+  } else await requestDepositWaiver(id, str(formData, "reason"), session.user.id);
   refresh(id);
 }

@@ -361,6 +361,12 @@ model Quote {
   arcsiteProjectId String?   @unique
   /// The customer's drawn signature (PNG data URL) when they approved
   approvedSignature String?
+  /// "Sign today" offer shown with a countdown on the proposal; folded into the discount if they sign before it ends
+  incentiveAmount    Decimal?  @db.Decimal(12, 2)
+  incentiveLabel     String?
+  incentiveExpiresAt DateTime?
+  /// approved, or pending when it pushes the total discount over the approval limit
+  incentiveStatus    String?
   images        QuoteImage[]
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
@@ -582,6 +588,10 @@ model Contract {
   /// The drawn signature as a PNG data URL
   signature     String?
   financingApprovedAt DateTime?
+  /// Skipping the deposit needs a manager: pending (asked), approved or rejected
+  depositWaiver       String?
+  depositWaiverReason String?
+  depositWaiverById   String?
   createdById   String?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
@@ -712,4 +722,16 @@ model QuoteImage {
   createdAt DateTime @default(now())
 
   @@index([quoteId])
+}
+
+/// A slide in the company presentation reps show before the proposal (Settings > Presentation)
+model PresentationSlide {
+  id        String   @id @default(cuid())
+  order     Int      @default(0)
+  title     String
+  body      String?
+  imageMime String?
+  imageData Bytes?
+  active    Boolean  @default(true)
+  updatedAt DateTime @default(now()) @updatedAt
 }

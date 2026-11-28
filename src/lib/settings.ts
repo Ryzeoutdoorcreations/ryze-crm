@@ -7,6 +7,8 @@ export const SETTING_DEFAULTS = {
   "quotes.minMarginPercent": 35, // margin warning threshold
   "quotes.showLinePrices": 0, // David 2026-11-28: customers see quantities only. 1 = customers see the price of each item on their proposal; 0 = only totals and upgrade prices
   "quotes.taxRatePercent": 0, // Arizona TPT varies by city; set per company policy
+  // "What happens next" on the proposal and after signing: one step per line, "Step | timing | details" (timing and details optional).
+  "proposal.timeline": "Sign & deposit | Today | Your spot on the schedule is reserved.\nDesign check & HOA | Week 1 | We confirm measurements and send HOA paperwork if your community needs it.\nPermits & materials | Weeks 2–3 | We pull any permits and order your materials.\nInstall | Weeks 3–5 | Our crew builds your project. Most installs take 2–5 days.\nFinal walk-through | Install day | We walk the finished project with you and make sure it's perfect.",
   "contracts.depositPercent": 10, // suggested deposit on a new contract; editable per contract
   "arcsite.priceSource": "arcsite", // "arcsite" = keep the rep's ArcSite prices; "pricebook" = re-price matched lines from the price book
   "goodleap.categoryId": "", // GoodLeap install category used for payment options on quotes (Settings > Integrations)

@@ -114,3 +114,29 @@ export async function voidContract(contractId: string, reason: string, userId: s
   await db.activity.create({ data: { type: "contract_void", body: `Contract #${c.number} voided${reason ? `: ${reason}` : ""}`, customerId: c.customerId, opportunityId: c.opportunityId, userId } });
   await audit(userId, "contract", contractId, "void", { reason });
 }
+
+/** The rep asks to go ahead without the deposit (every deal, financed or not, normally puts 10% down). A manager decides. */
+export async function requestDepositWaiver(contractId: string, reason: string, userId: string) {
+  const c = await db.contract.findUniqueOrThrow({ where: { id: contractId } });
+  if (c.status !== "signed") throw new Error("The contract has to be signed first.");
+  if (!reason.trim()) throw new Error("Say why there's no deposit, so the manager can decide.");
+  await db.contract.update({ where: { id: contractId }, data: { depositWaiver: "pending", depositWaiverReason: reason.trim().slice(0, 500), depositWaiverById: null } });
+  await db.activity.create({ data: { type: "approval_needed", body: `No deposit on contract #${c.number}: manager approval needed (${reason.trim().slice(0, 200)})`, customerId: c.customerId, opportunityId: c.opportunityId, userId } });
+  await audit(userId, "contract", contractId, "deposit_waiver_requested", { reason });
+}
+
+/** Manager approves (the deal moves on to Closed Won without a deposit) or rejects (the deposit is still due). */
+export async function decideDepositWaiver(contractId: string, approve: boolean, userId: string) {
+  const c = await db.contract.findUniqueOrThrow({ where: { id: contractId } });
+  await db.contract.update({ where: { id: contractId }, data: { depositWaiver: approve ? "approved" : "rejected", depositWaiverById: userId } });
+  await db.activity.create({ data: { type: "approval", body: `Manager ${approve ? "approved going ahead without" : "declined skipping"} the deposit on contract #${c.number}`, customerId: c.customerId, opportunityId: c.opportunityId, userId } });
+  await audit(userId, "contract", contractId, approve ? "deposit_waiver_approved" : "deposit_waiver_rejected");
+  if (approve) await advanceDeal(c.opportunityId, "closed_won", `deposit waived by a manager on contract #${c.number}`, userId);
+}
+
+/** The deposit for a quote: its contract's, or the default percent of the total. GoodLeap finances the rest. */
+export async function depositFor(quoteId: string) {
+  const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, select: { total: true, contract: { select: { depositAmount: true, depositWaiver: true } } } });
+  if (q.contract) return q.contract.depositWaiver === "approved" ? 0 : Number(q.contract.depositAmount);
+  return r2((Number(q.total) * (await getSetting("contracts.depositPercent"))) / 100);
+}

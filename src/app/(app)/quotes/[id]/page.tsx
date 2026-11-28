@@ -10,7 +10,7 @@ import { getSetting } from "@/lib/settings";
 import { optionTotals, applyDiscount } from "@/lib/quote-math";
 import { usd, date } from "@/lib/format";
 import { createContract } from "../../contracts/actions";
-import { addLine, addOption, approveDiscount, deleteLine, deleteOption, presentQuote, renameOption, sendQuote, setDiscount, setLineSelection, updateLine } from "../actions";
+import { addLine, addOption, approveDiscount, deleteLine, deleteOption, approveIncentive, presentQuote, renameOption, sendQuote, setDiscount, setIncentive, setLineSelection, updateLine, uploadYardPhoto } from "../actions";
 import { selectionsForLines, type LineSelectionView } from "@/lib/selections";
 
 const UNIT: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hour" };
@@ -36,6 +36,9 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
   const opt = q.options.find((o) => o.id === optionParam) ?? q.options[0];
   const [sels, lookGroups] = opt ? await Promise.all([selectionsForLines(opt.lineItems), db.selectionGroup.findMany({ orderBy: [{ order: "asc" }, { name: "asc" }], select: { id: true, name: true } })])
     : [new Map<string, LineSelectionView[]>(), [] as { id: string; name: string }[]];
+  const yard = await db.quoteImage.findFirst({ where: { quoteId: q.id, source: "yard" }, select: { id: true } });
+  const incentiveLive = !!q.incentiveAmount && !!q.incentiveExpiresAt && q.incentiveExpiresAt > new Date();
+  const ends = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const t = optionTotals(opt.lineItems);
   const tAll = optionTotals(opt.lineItems, true);
   const best = Math.max(0, ...q.options.map((o) => optionTotals(o.lineItems).price));
@@ -212,6 +215,35 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
             ) : <p>{usd(q.discount, 2)}</p>}
             <p className="text-xs text-slate-500">Over {discountLimit}% needs manager approval.</p>
             <div className="flex justify-between font-semibold pt-2 border-t border-slate-100"><span>Quote total</span><span className="tabular-nums">{usd(q.total, 2)}</span></div>
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 p-4 text-sm space-y-2">
+            <h2 className="font-semibold text-slate-900">Sign-today offer</h2>
+            {q.incentiveAmount && q.incentiveExpiresAt ? (<>
+              <p><b>{usd(q.incentiveAmount, 2)} off</b> · {q.incentiveLabel}</p>
+              <p className={`text-xs ${incentiveLive ? "text-slate-500" : "text-red-600"}`}>{q.incentiveStatus === "used" ? "Used: the customer signed in time." : incentiveLive ? `Ends ${ends(q.incentiveExpiresAt)}` : "Ended"}</p>
+              {q.incentiveStatus === "pending" && <p className="rounded bg-amber-50 px-2 py-1 text-xs text-amber-900">Waiting for manager approval. The customer won&apos;t see it until it&apos;s approved.</p>}
+              {q.incentiveStatus === "pending" && approver && <form action={approveIncentive} className="flex gap-2"><input type="hidden" name="quoteId" value={q.id} />
+                <button name="decision" value="approve" className={`${btn} bg-green-700 text-white`}>Approve</button><button name="decision" value="reject" className={`${btn} border border-slate-300`}>Reject</button></form>}
+              {edit && q.incentiveStatus !== "used" && <form action={setIncentive}><input type="hidden" name="quoteId" value={q.id} /><button name="clear" value="1" className="text-xs text-red-700 underline">Remove offer</button></form>}
+            </>) : edit ? (
+              <form action={setIncentive} className="space-y-2">
+                <input type="hidden" name="quoteId" value={q.id} />
+                <p className="text-xs text-slate-500">An extra amount off if they sign before it ends. The proposal shows a countdown.</p>
+                <div className="flex gap-2"><input name="amount" type="number" step="1" placeholder="$ off" required className={`${input} w-24`} />
+                  <select name="ends" className={input}><option value="today">Ends tonight</option><option value="48">48 hours</option><option value="168">7 days</option></select></div>
+                <input name="label" placeholder="Sign today and save" className={`${input} w-full`} />
+                <button className={`${btn} border border-slate-300`}>Add offer</button>
+              </form>
+            ) : <p className="text-slate-500">None</p>}
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 p-4 text-sm space-y-2">
+            <h2 className="font-semibold text-slate-900">Customer&apos;s yard today</h2>
+            {yard && <img src={`/quotes/${q.id}/image/${yard.id}`} alt="Yard before" className="w-full rounded-lg object-cover" />}
+            {edit && <form action={uploadYardPhoto} className="space-y-2"><input type="hidden" name="quoteId" value={q.id} />
+              <p className="text-xs text-slate-500">Snap the yard at the appointment. The proposal shows it next to the design as a before and after.</p>
+              <input name="photo" type="file" accept="image/*" capture="environment" required className="block w-full text-xs" />
+              <div className="flex gap-3"><button className={`${btn} border border-slate-300`}>{yard ? "Replace photo" : "Add photo"}</button></div></form>}
+            {edit && yard && <form action={uploadYardPhoto}><input type="hidden" name="quoteId" value={q.id} /><button name="clear" value="1" className="text-xs text-red-700 underline">Remove photo</button></form>}
           </div>
           {finok && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">{finok}</p>}
           {finerror && <p className="rounded-md bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-800">{finerror}</p>}

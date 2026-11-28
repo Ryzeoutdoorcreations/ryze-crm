@@ -1,0 +1,51 @@
+/**
+ * Automations: rules like "a deal in Quote Presented with no activity for 72 hours moves to Rehash".
+ * They run every hour (netlify/functions/run-automations.mts) and also when someone opens the pipeline or
+ * leads page, at most every 10 minutes, so they keep working even if the hourly job is not set up.
+ */
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { db } from "./db";
+import { moveDeal } from "./sales-flow";
+
+const THROTTLE_MS = 10 * 60_000;
+
+/** The key the hourly job sends; derived from AUTH_SECRET so there is no extra secret to set up. */
+export const automationKey = () => createHmac("sha256", process.env.AUTH_SECRET ?? "").update("ryze-automations").digest("hex");
+export function automationKeyOk(given: string | null) {
+  if (!process.env.AUTH_SECRET || !given) return false;
+  const a = Buffer.from(given), b = Buffer.from(automationKey());
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** Deals a rule would move right now: in its stage for at least `hours`, with nothing logged on them since. */
+export async function dealsMatching(rule: { fromStageId: string; hours: number }, take = 200) {
+  const cutoff = new Date(Date.now() - rule.hours * 3_600_000);
+  return db.opportunity.findMany({ where: { stageId: rule.fromStageId, stageEnteredAt: { lte: cutoff }, customer: { isTest: false },
+    activities: { none: { occurredAt: { gt: cutoff } } } }, select: { id: true }, take });
+}
+
+export async function runAutomations(userId: string | null = null) {
+  const rules = await db.automationRule.findMany({ where: { active: true, trigger: "stage_idle", action: "move_stage" } });
+  const results: { rule: string; moved: number }[] = [];
+  for (const rule of rules) {
+    let moved = 0;
+    for (const d of await dealsMatching(rule)) {
+      const r = await moveDeal(d.id, rule.toStageId, { userId, reason: `automation: ${rule.name}`, note: `no activity for ${rule.hours} hours` })
+        .then(() => true).catch(() => false);
+      if (r) moved++;
+    }
+    await db.automationRule.update({ where: { id: rule.id }, data: { lastRunAt: new Date(), runCount: { increment: moved } } });
+    results.push({ rule: rule.name, moved });
+  }
+  await db.setting.upsert({ where: { key: "automations.lastRunAt" }, update: { value: new Date().toISOString() }, create: { key: "automations.lastRunAt", value: new Date().toISOString() } });
+  return results;
+}
+
+/** Runs the automations if they have not run in the last 10 minutes. Never throws. */
+export async function runAutomationsIfDue() {
+  try {
+    const last = await db.setting.findUnique({ where: { key: "automations.lastRunAt" } });
+    if (last && Date.now() - new Date(String(last.value)).getTime() < THROTTLE_MS) return;
+    await runAutomations();
+  } catch (e) { console.error("automations", e); }
+}

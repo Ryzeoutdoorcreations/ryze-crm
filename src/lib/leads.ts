@@ -1,0 +1,124 @@
+/**
+ * Leads and appointments: the front of the sales pipeline.
+ *   new lead (form, event tablet, website/Meta/Google via the lead webhook) → New Lead
+ *   first call/text logged → Contact Attempted
+ *   appointment booked → Appointment Scheduled, confirmed → Appointment Confirmed, ran → Appointment Ran
+ */
+import { db } from "./db";
+import { audit } from "./audit";
+import { advanceDeal, moveDeal, salesStage } from "./sales-flow";
+
+export type LeadInput = {
+  firstName?: string; lastName?: string; name?: string; phone?: string; email?: string;
+  street?: string; city?: string; state?: string; zip?: string;
+  source?: string; campaign?: string; notes?: string;
+};
+
+const clean = (s?: string | null) => (s ?? "").replace(/\s+/g, " ").trim() || null;
+const digits = (p?: string | null) => (p ?? "").replace(/\D/g, "").slice(-10);
+
+/** Where a lead came from. Unknown names become new sources so nothing is lost. */
+export async function leadSourceId(name?: string | null) {
+  const n = clean(name);
+  if (!n) return null;
+  const aliases: Record<string, string> = { event: "Events", events: "Events", facebook: "Meta", instagram: "Meta", meta: "Meta", "google lsa": "Google LSA", lsa: "Google LSA", google: "Google LSA", website: "Website", web: "Website", referral: "Referral" };
+  const canonical = aliases[n.toLowerCase()] ?? n;
+  const existing = await db.leadSource.findFirst({ where: { name: { equals: canonical, mode: "insensitive" } } });
+  if (existing) return existing.id;
+  return (await db.leadSource.create({ data: { name: canonical, channel: "other" } })).id;
+}
+
+/**
+ * Adds a lead. A person already in the CRM (same phone or email) is matched instead of duplicated:
+ * if they already have an open deal, the new inquiry is logged on it; otherwise a new deal starts.
+ */
+export async function createLead(input: LeadInput, userId: string | null) {
+  const first = clean(input.firstName), last = clean(input.lastName);
+  const displayName = clean(input.name) ?? (clean([first, last].filter(Boolean).join(" ")) || null);
+  const phone = digits(input.phone) || null;
+  const email = clean(input.email)?.toLowerCase() ?? null;
+  if (!displayName && !phone && !email) throw new Error("A lead needs at least a name, phone or email.");
+
+  const sourceId = await leadSourceId(input.source);
+  const match = phone || email ? await db.customer.findFirst({
+    where: { mergedIntoId: null, isTest: false, OR: [...(phone ? [{ phone: { endsWith: phone } }] : []), ...(email ? [{ email }] : [])] },
+    orderBy: { updatedAt: "desc" } }) : null;
+  const customer = match ?? await db.customer.create({ data: {
+    displayName: displayName ?? phone ?? email!, firstName: first, lastName: last, phone, email, leadSourceId: sourceId,
+    billingStreet1: clean(input.street), billingCity: clean(input.city), billingState: clean(input.state) ?? "AZ", billingZip: clean(input.zip) } });
+  if (match && !match.leadSourceId && sourceId) await db.customer.update({ where: { id: match.id }, data: { leadSourceId: sourceId } });
+
+  let propertyId: string | null = null;
+  if (clean(input.street)) {
+    const prop = await db.property.findFirst({ where: { customerId: customer.id, street1: { equals: clean(input.street)!, mode: "insensitive" } } })
+      ?? await db.property.create({ data: { customerId: customer.id, street1: clean(input.street), city: clean(input.city), state: clean(input.state) ?? "AZ", zip: clean(input.zip) } });
+    propertyId = prop.id;
+  }
+
+  const open = await db.opportunity.findFirst({ where: { customerId: customer.id, stage: { isWon: false, isLost: false } }, orderBy: { updatedAt: "desc" } });
+  const what = [clean(input.source), clean(input.campaign)].filter(Boolean).join(" · ") || "manual entry";
+  if (open) {
+    await db.activity.create({ data: { type: "lead_repeat", body: `New inquiry from an existing customer (${what})${input.notes ? `: ${clean(input.notes)}` : ""}`, customerId: customer.id, opportunityId: open.id, userId } });
+    await audit(userId, "opportunity", open.id, "lead_repeat", { source: input.source ?? null });
+    return { customer, opportunity: open, duplicate: true };
+  }
+  const stage = await salesStage("new_lead");
+  const opportunity = await db.opportunity.create({ data: {
+    title: `${customer.displayName} project`, customerId: customer.id, propertyId, stageId: stage.id, leadSourceId: sourceId ?? customer.leadSourceId,
+    campaign: clean(input.campaign) } });
+  await db.activity.create({ data: { type: "lead_created", body: `New lead (${what})${input.notes ? `: ${clean(input.notes)}` : ""}`, customerId: customer.id, opportunityId: opportunity.id, userId } });
+  await audit(userId, "opportunity", opportunity.id, "lead_created", { source: input.source ?? null, matchedCustomer: !!match });
+  return { customer, opportunity, duplicate: false };
+}
+
+export const CONTACT_OUTCOMES = {
+  no_answer: "Called, no answer",
+  voicemail: "Called, left voicemail",
+  texted: "Sent a text",
+  emailed: "Sent an email",
+  talked: "Talked, follow up later",
+} as const;
+export type ContactOutcome = keyof typeof CONTACT_OUTCOMES;
+
+/** Logs a call, text or email to a lead and moves a New Lead to Contact Attempted. */
+export async function logContact(opportunityId: string, outcome: ContactOutcome, note: string | null, userId: string) {
+  const opp = await db.opportunity.findUniqueOrThrow({ where: { id: opportunityId } });
+  await db.activity.create({ data: { type: "contact_attempt", body: `${CONTACT_OUTCOMES[outcome]}${note ? `: ${note}` : ""}`, customerId: opp.customerId, opportunityId, userId } });
+  await db.opportunity.update({ where: { id: opportunityId }, data: { firstContactAt: opp.firstContactAt ?? new Date(), setterId: opp.setterId ?? userId } });
+  await advanceDeal(opportunityId, "contact_attempted", CONTACT_OUTCOMES[outcome].toLowerCase(), userId);
+}
+
+export async function markLeadLost(opportunityId: string, reason: string, userId: string) {
+  const stage = await salesStage("closed_lost");
+  await moveDeal(opportunityId, stage.id, { userId, reason: reason || "Not interested" });
+}
+
+/** Books a sales appointment with a rep and moves the deal to Appointment Scheduled. */
+export async function bookAppointment(p: { opportunityId: string; repId: string; startAt: Date; minutes: number; notes?: string | null }, userId: string) {
+  const opp = await db.opportunity.findUniqueOrThrow({ where: { id: p.opportunityId } });
+  const endAt = new Date(p.startAt.getTime() + p.minutes * 60_000);
+  const clash = await db.appointment.findFirst({ where: { assignedToId: p.repId, status: { in: ["scheduled", "confirmed"] }, startAt: { lt: endAt }, endAt: { gt: p.startAt } },
+    include: { customer: { select: { displayName: true } } } });
+  if (clash) throw new Error(`That rep already has ${clash.customer.displayName} at that time.`);
+  const appt = await db.appointment.create({ data: { type: "sales", startAt: p.startAt, endAt, customerId: opp.customerId, opportunityId: opp.id,
+    assignedToId: p.repId, notes: p.notes || null } });
+  await db.opportunity.update({ where: { id: opp.id }, data: { ownerId: opp.ownerId ?? p.repId, setterId: opp.setterId ?? userId, firstContactAt: opp.firstContactAt ?? new Date() } });
+  const rep = await db.user.findUnique({ where: { id: p.repId }, select: { name: true } });
+  await db.activity.create({ data: { type: "appointment", body: `Appointment booked with ${rep?.name ?? "rep"} for ${p.startAt.toLocaleString("en-US", { timeZone: "America/Phoenix", dateStyle: "medium", timeStyle: "short" })}`,
+    customerId: opp.customerId, opportunityId: opp.id, userId } });
+  await audit(userId, "appointment", appt.id, "book", { repId: p.repId, startAt: p.startAt.toISOString() });
+  await advanceDeal(opp.id, "appt_scheduled", "appointment booked", userId);
+  return appt;
+}
+
+export const APPOINTMENT_STATUS = { scheduled: "Scheduled", confirmed: "Confirmed", ran: "Ran", no_show: "No-show", cancelled: "Cancelled" } as const;
+
+/** Confirm, ran, no-show or cancel. Confirmed and ran move the deal along. */
+export async function setAppointmentStatus(appointmentId: string, status: keyof typeof APPOINTMENT_STATUS, userId: string) {
+  const a = await db.appointment.update({ where: { id: appointmentId }, data: { status } });
+  await db.activity.create({ data: { type: "appointment", body: `Appointment ${APPOINTMENT_STATUS[status].toLowerCase()}`, customerId: a.customerId, opportunityId: a.opportunityId, userId } });
+  await audit(userId, "appointment", a.id, "status", { status });
+  if (status === "confirmed") await advanceDeal(a.opportunityId, "appt_confirmed", "appointment confirmed", userId);
+  if (status === "ran") await advanceDeal(a.opportunityId, "appt_ran", "appointment ran", userId);
+  return a;
+}

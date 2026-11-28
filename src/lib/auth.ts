@@ -34,7 +34,7 @@ export const getSession = cache(async () => {
   }
 });
 
-const HOME_SCREENS: [Module, string][] = [["dashboard", "/"], ["pipeline", "/pipeline"], ["production", "/production"], ["customers", "/customers"], ["quotes", "/quotes"]];
+const HOME_SCREENS: [Module, string][] = [["dashboard", "/"], ["leads", "/leads"], ["pipeline", "/pipeline"], ["production", "/production"], ["customers", "/customers"], ["quotes", "/quotes"], ["scheduling", "/calendar"]];
 
 /** Use at the top of every page and server action. */
 export async function requireAccess(module: Module, action: Action = "view") {

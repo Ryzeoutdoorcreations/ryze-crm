@@ -38,7 +38,8 @@ export const LEAD_SOURCES = [
 
 async function main() {
   for (const r of DEFAULT_ROLES) {
-    await db.role.upsert({ where: { key: r.key }, update: { name: r.name, description: r.description },
+    // Until there is a role editor in Settings, the code's defaults are the source of truth for permissions.
+    await db.role.upsert({ where: { key: r.key }, update: { name: r.name, description: r.description, permissions: r.permissions },
       create: { key: r.key, name: r.name, description: r.description, permissions: r.permissions } });
   }
   for (const [i, [key, name, color, stale]] of SALES_STAGES.entries()) {
@@ -53,6 +54,14 @@ async function main() {
   }
   for (const [name, channel] of LEAD_SOURCES) {
     await db.leadSource.upsert({ where: { name }, update: {}, create: { name, channel } });
+  }
+  // Starter automation (David, 2026-11-27): a quote with no reply for 72 hours goes to Rehash. Added once, so
+  // pausing or deleting it on the Automations page sticks.
+  if (!(await db.setting.findUnique({ where: { key: "automations.seeded" } }))) {
+    const [from, to] = await Promise.all(["quote_presented", "rehash"].map((key) =>
+      db.pipelineStage.findUniqueOrThrow({ where: { pipeline_key: { pipeline: PipelineKind.SALES, key } } })));
+    await db.automationRule.create({ data: { name: "No reply 72 hours after the quote → Rehash", fromStageId: from.id, toStageId: to.id, hours: 72 } });
+    await db.setting.create({ data: { key: "automations.seeded", value: true } });
   }
   const ownerEmail = process.env.SEED_OWNER_EMAIL?.trim().toLowerCase();
   const ownerPassword = process.env.SEED_OWNER_PASSWORD?.trim();

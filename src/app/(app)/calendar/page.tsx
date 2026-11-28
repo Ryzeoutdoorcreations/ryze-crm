@@ -1,0 +1,107 @@
+import Link from "next/link";
+import { db } from "@/lib/db";
+import { requireAccess } from "@/lib/auth";
+import { can } from "@/lib/permissions";
+import { phone } from "@/lib/format";
+import { listReps } from "@/lib/reps";
+import { APPOINTMENT_STATUS } from "@/lib/leads";
+import { appointmentStatusAction } from "@/app/(app)/leads/actions";
+
+const TZ = "America/Phoenix";
+const ymd = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: TZ });
+/** Midnight in Arizona (always UTC-7) for a YYYY-MM-DD day. */
+const azMidnight = (day: string) => new Date(`${day}T00:00:00-07:00`);
+const addDays = (day: string, n: number) => ymd(new Date(azMidnight(day).getTime() + n * 86_400_000 + 12 * 3_600_000));
+
+const STATUS_STYLE: Record<string, string> = {
+  scheduled: "bg-sky-100 text-sky-800", confirmed: "bg-teal-100 text-teal-800", ran: "bg-green-100 text-green-800",
+  no_show: "bg-amber-100 text-amber-800", cancelled: "bg-slate-200 text-slate-600 line-through",
+};
+const NEXT: Record<string, (keyof typeof APPOINTMENT_STATUS)[]> = {
+  scheduled: ["confirmed", "ran", "no_show", "cancelled"], confirmed: ["ran", "no_show", "cancelled"],
+  ran: [], no_show: ["scheduled"], cancelled: ["scheduled"],
+};
+const BUTTON_LABEL: Record<string, string> = { confirmed: "Confirm", ran: "Ran", no_show: "No-show", cancelled: "Cancel", scheduled: "Reopen" };
+
+export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ day?: string; rep?: string; days?: string }> }) {
+  const { user, perms } = await requireAccess("scheduling");
+  const sp = await searchParams;
+  const today = ymd(new Date());
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(sp.day ?? "") ? sp.day! : today;
+  const span = sp.days === "1" ? 1 : 7;
+  const rep = sp.rep === "mine" ? user.id : sp.rep || undefined;
+  const from = azMidnight(day), to = azMidnight(addDays(day, span));
+  const [appts, reps] = await Promise.all([
+    db.appointment.findMany({ where: { startAt: { gte: from, lt: to }, ...(rep ? { assignedToId: rep } : {}) }, orderBy: { startAt: "asc" },
+      include: { assignedTo: { select: { name: true } }, opportunity: { select: { id: true, stage: { select: { name: true } } } },
+        customer: { select: { id: true, displayName: true, phone: true, billingStreet1: true, billingCity: true } } } }),
+    listReps(),
+  ]);
+  const edit = can(perms, "scheduling", "edit");
+  const days = Array.from({ length: span }, (_, i) => addDays(day, i));
+  const q = (o: Record<string, string | undefined>) => {
+    const p = new URLSearchParams(Object.entries({ day, rep: sp.rep, days: sp.days, ...o }).filter(([, v]) => v) as [string, string][]);
+    return `/calendar?${p}`;
+  };
+  const chip = (on: boolean) => `rounded-full px-3 py-1 border text-sm ${on ? "bg-slate-900 text-white border-slate-900" : "border-slate-300 bg-white"}`;
+
+  return (
+    <div className="space-y-5 max-w-5xl">
+      <div className="flex flex-wrap gap-3 items-center justify-between">
+        <h1 className="text-2xl font-bold text-slate-900">Appointments</h1>
+        <div className="flex gap-2 text-sm items-center">
+          <Link href={q({ day: addDays(day, -span) })} className="rounded-md border border-slate-300 bg-white px-3 py-1">← Back</Link>
+          <Link href={q({ day: today })} className="rounded-md border border-slate-300 bg-white px-3 py-1">Today</Link>
+          <Link href={q({ day: addDays(day, span) })} className="rounded-md border border-slate-300 bg-white px-3 py-1">Next →</Link>
+          <form action="/calendar" className="flex gap-1">
+            {sp.rep && <input type="hidden" name="rep" value={sp.rep} />}{sp.days && <input type="hidden" name="days" value={sp.days} />}
+            <input type="date" name="day" defaultValue={day} className="rounded-md border border-slate-300 px-2 py-1" />
+            <button className="rounded-md border border-slate-300 bg-white px-2">Go</button>
+          </form>
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Link href={q({ days: "1" })} className={chip(span === 1)}>Day</Link>
+        <Link href={q({ days: undefined })} className={chip(span === 7)}>Week</Link>
+        <span className="w-4" />
+        <Link href={q({ rep: undefined })} className={chip(!sp.rep)}>Everyone</Link>
+        <Link href={q({ rep: "mine" })} className={chip(sp.rep === "mine")}>Mine</Link>
+        {reps.map((r) => <Link key={r.id} href={q({ rep: r.id })} className={chip(sp.rep === r.id)}>{r.name}</Link>)}
+      </div>
+
+      {days.map((d) => {
+        const list = appts.filter((a) => ymd(a.startAt) === d);
+        if (span > 1 && !list.length) return null;
+        return (
+          <section key={d} className="space-y-2">
+            <h2 className={`font-semibold ${d === today ? "text-violet-700" : "text-slate-700"}`}>
+              {azMidnight(d).toLocaleDateString("en-US", { timeZone: TZ, weekday: "long", month: "short", day: "numeric" })}{d === today ? " · Today" : ""}</h2>
+            <ul className="space-y-2">
+              {list.map((a) => (
+                <li key={a.id} className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap gap-x-4 gap-y-2 items-baseline">
+                  <span className="font-mono text-sm text-slate-700 w-32">
+                    {a.startAt.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" })}–{a.endAt.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" })}</span>
+                  <Link href={`/customers/${a.customer.id}`} className="font-semibold text-slate-900 hover:text-violet-700">{a.customer.displayName}</Link>
+                  {a.customer.phone && <a href={`tel:${a.customer.phone}`} className="text-violet-700 text-sm">{phone(a.customer.phone)}</a>}
+                  <span className="text-sm text-slate-500">{[a.customer.billingStreet1, a.customer.billingCity].filter(Boolean).join(", ")}</span>
+                  <span className="text-sm text-slate-600">{a.assignedTo?.name ?? "Unassigned"}</span>
+                  <span className={`ml-auto text-xs rounded px-2 py-0.5 ${STATUS_STYLE[a.status] ?? ""}`}>{APPOINTMENT_STATUS[a.status as keyof typeof APPOINTMENT_STATUS] ?? a.status}</span>
+                  {a.notes && <p className="basis-full text-sm text-slate-600">{a.notes}</p>}
+                  <div className="basis-full flex flex-wrap gap-2 items-center">
+                    {edit && (NEXT[a.status] ?? []).map((s) => (
+                      <form key={s} action={appointmentStatusAction}><input type="hidden" name="appointmentId" value={a.id} /><input type="hidden" name="status" value={s} />
+                        <button className={`rounded-md border px-2.5 py-1 text-xs ${s === "cancelled" || s === "no_show" ? "border-slate-300 text-slate-600" : "border-teal-300 text-teal-800 hover:bg-teal-50"}`}>{BUTTON_LABEL[s]}</button></form>
+                    ))}
+                    {a.opportunity && <span className="text-xs text-slate-500">Deal: {a.opportunity.stage.name}</span>}
+                  </div>
+                </li>
+              ))}
+              {!list.length && <li className="text-slate-500 text-sm py-6 text-center">Nothing booked.</li>}
+            </ul>
+          </section>
+        );
+      })}
+      {span > 1 && !appts.length && <p className="text-center text-slate-500 py-10">No appointments this week. Book them from the <Link href="/leads" className="text-violet-700">Leads</Link> page.</p>}
+    </div>
+  );
+}

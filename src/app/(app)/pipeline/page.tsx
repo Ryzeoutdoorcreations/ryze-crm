@@ -1,3 +1,5 @@
+import { after } from "next/server";
+import { runAutomationsIfDue } from "@/lib/automations";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
 import { can } from "@/lib/permissions";
@@ -8,6 +10,7 @@ const CLOSED_LIMIT = 30;
 
 export default async function PipelinePage({ searchParams }: { searchParams: Promise<{ mine?: string }> }) {
   const { user, perms } = await requireAccess("pipeline");
+  after(runAutomationsIfDue);
   const { mine } = await searchParams;
   // A few queries for the whole board (not two per column): totals per stage, all open deals, and the
   // latest closed ones. Every database round trip adds delay, so the board asks for everything at once.

@@ -49,3 +49,10 @@ npm run dev
 The database (Supabase) is in US West (Oregon, us-west-2). Netlify's Functions region is set to
 US West (Oregon, `pdx`) under Cloud compute > Functions > Region, so pages and the database sit side
 by side. Changing that setting only takes effect on the next deploy.
+
+## Leads webhook and automations
+
+- `POST /api/public/leads` takes leads from the website, Meta and Google LSA (e.g. through Zapier). Send the key in the
+  `x-ryze-key` header (or `?key=`). The key is the Netlify environment variable `LEAD_WEBHOOK_SECRET`.
+- Automations (Settings > Automations) run hourly from `netlify/functions/run-automations.mts`, and also when someone
+  opens the Leads or Sales pipeline page (at most every 10 minutes).

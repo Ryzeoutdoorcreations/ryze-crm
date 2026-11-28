@@ -1,0 +1,22 @@
+"use client";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+
+const TABS = [
+  { href: "/settings/users", label: "Users" },
+  { href: "/settings/automations", label: "Automations" },
+  { href: "/settings/contracts", label: "Contract terms" },
+  { href: "/settings/import", label: "Import from Jobber" },
+];
+
+export function SettingsTabs() {
+  const path = usePathname();
+  return (
+    <nav className="flex gap-1 overflow-x-auto border-b border-slate-200">
+      {TABS.map((t) => {
+        const on = path.startsWith(t.href);
+        return <Link key={t.href} href={t.href} className={`whitespace-nowrap px-3 py-2 text-sm -mb-px border-b-2 ${on ? "border-violet-700 text-violet-800 font-medium" : "border-transparent text-slate-600 hover:text-slate-900"}`}>{t.label}</Link>;
+      })}
+    </nav>
+  );
+}

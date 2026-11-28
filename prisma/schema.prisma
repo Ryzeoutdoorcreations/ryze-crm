@@ -507,3 +507,21 @@ model Contract {
   updatedAt     DateTime  @updatedAt
   invoices      Invoice[]
 }
+
+// ───────────── Automations ─────────────
+
+/// "When a deal has sat in fromStage for `hours` with no new activity, move it to toStage."
+model AutomationRule {
+  id          String    @id @default(cuid())
+  name        String
+  active      Boolean   @default(true)
+  trigger     String    @default("stage_idle")
+  fromStageId String
+  hours       Int
+  action      String    @default("move_stage")
+  toStageId   String
+  lastRunAt   DateTime?
+  runCount    Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}

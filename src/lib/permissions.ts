@@ -25,7 +25,7 @@ export const DEFAULT_ROLES: { key: string; name: string; description: string; pe
   { key: "sales_manager", name: "Sales Manager", description: "Sales team, pipeline and performance",
     permissions: { dashboard: R, leads: ALL, pipeline: ALL, sales_performance: ["view", "export"], quotes: ["view", "create", "edit", "approve"], contracts: RW, customers: RW, commissions: R, marketing: R, communications: RW, reports: ["view", "export"], ai: R, scheduling: R } },
   { key: "sales_rep", name: "Sales Rep", description: "Assigned customers, quotes and commissions",
-    permissions: { leads: RW, pipeline: RW, quotes: RW, contracts: RW, customers: RW, commissions: R, communications: RW, scheduling: R, ai: R } },
+    permissions: { leads: RW, pipeline: RW, quotes: RW, contracts: RW, customers: RW, commissions: R, communications: RW, scheduling: RW, ai: R } },
   { key: "setter", name: "Appointment Setter", description: "Leads and appointment scheduling",
     permissions: { leads: RW, pipeline: ["view", "edit"], customers: RW, communications: RW, scheduling: RW } },
   { key: "office", name: "Office Staff", description: "Customers, scheduling, invoicing and service",

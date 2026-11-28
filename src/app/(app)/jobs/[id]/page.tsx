@@ -7,7 +7,7 @@ import { assertCustomer } from "@/lib/scope";
 import { date, phone, usd } from "@/lib/format";
 import { INVOICE_KINDS, INVOICE_STATUS, STATUS_STYLE, jobBalanceToBill } from "@/lib/invoices";
 import { NewInvoiceForm } from "@/components/new-invoice-form";
-import { updateJobAction } from "../actions";
+import { addJobNoteAction, updateJobAction } from "../actions";
 import { JobStage } from "@/components/job-stage";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm block";
@@ -28,11 +28,14 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   await assertCustomer(session, job.customerId);
   const showMoney = can(perms, "financials");
   const editable = can(perms, "production", "edit");
-  const [stages, users, toBill] = await Promise.all([
+  const [stages, users, toBill, timeline] = await Promise.all([
     editable ? db.pipelineStage.findMany({ where: { pipeline: "PRODUCTION" }, orderBy: { order: "asc" } }) : [],
     editable ? db.user.findMany({ where: { deletedAt: null, active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [],
     showMoney ? jobBalanceToBill(job.id) : 0,
+    db.activity.findMany({ where: { jobId: job.id, type: { in: ["job_note", "stage_change", "project_created"] } },
+      include: { user: { select: { name: true } } }, orderBy: { occurredAt: "desc" }, take: 100 }),
   ]);
+  const noteCount = timeline.filter((a) => a.type === "job_note").length;
   const live = job.invoices.filter((i) => i.status !== "void");
   const invoiced = live.reduce((s, i) => s + Number(i.total), 0), paid = live.reduce((s, i) => s + Number(i.paid), 0);
   const addr = job.property ? [job.property.street1, job.property.street2, job.property.city, job.property.state, job.property.zip].filter(Boolean).join(", ") : "";
@@ -92,6 +95,30 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           </form>
         </details>
       )}
+
+      <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
+        <h2 className="font-semibold text-slate-900">Progress notes <span className="text-sm font-normal text-slate-400">{noteCount}</span></h2>
+        {editable && (
+          <form action={addJobNoteAction} className="flex gap-2">
+            <input type="hidden" name="jobId" value={job.id} />
+            <textarea name="body" rows={2} required placeholder="What happened on this project? e.g. Materials delivered, HOA approved, crew finished pavers"
+              className="flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm" />
+            <button className="rounded-md bg-slate-900 px-4 text-sm text-white">Save</button>
+          </form>
+        )}
+        {timeline.length ? (
+          <ul className="space-y-2 text-sm">{timeline.map((a) => a.type === "job_note" ? (
+            <li key={a.id} className="rounded-lg border border-amber-100 bg-amber-50/60 px-3 py-2">
+              <p className="whitespace-pre-wrap text-slate-800">{a.body}</p>
+              <p className="mt-1 text-xs text-slate-500">{a.user?.name ?? "System"} · {a.occurredAt.toLocaleString("en-US", { timeZone: "America/Phoenix", dateStyle: "medium", timeStyle: "short" })}</p>
+            </li>
+          ) : (
+            <li key={a.id} className="px-3 text-xs text-slate-500">
+              {a.occurredAt.toLocaleString("en-US", { timeZone: "America/Phoenix", dateStyle: "medium", timeStyle: "short" })} · {a.user?.name ?? "System"} · {a.body?.replace(/^Project #\d+: /, "Stage: ")}
+            </li>
+          ))}</ul>
+        ) : <p className="text-sm text-slate-500">No notes yet.</p>}
+      </section>
 
       <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-2">
         <h2 className="font-semibold text-slate-900">Visits <span className="text-sm font-normal text-slate-400">{job.visits.length}</span></h2>

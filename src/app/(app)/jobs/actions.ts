@@ -42,3 +42,16 @@ export async function moveJobStageAction(jobId: string, stageId: string, reason?
   revalidatePath("/jobs"); revalidatePath(`/jobs/${jobId}`); revalidatePath("/production");
   return {};
 }
+
+/** A progress note on a job (shown on the job page, and in the client's activity). */
+export async function addJobNoteAction(f: FormData) {
+  const session = await requireAccess("production", "edit");
+  const id = str(f, "jobId"), body = str(f, "body");
+  await ownJob(session, id);
+  if (body) {
+    const job = await db.job.findUniqueOrThrow({ where: { id }, select: { customerId: true } });
+    const a = await db.activity.create({ data: { type: "job_note", body, jobId: id, customerId: job.customerId, userId: session.user.id } });
+    await audit(session.user.id, "activity", a.id, "create", { jobId: id });
+  }
+  revalidatePath(`/jobs/${id}`); revalidatePath(`/customers/${(await db.job.findUnique({ where: { id }, select: { customerId: true } }))?.customerId}`);
+}

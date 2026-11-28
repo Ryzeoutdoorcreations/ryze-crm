@@ -3,8 +3,9 @@ import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
 import { listReps } from "@/lib/reps";
 import { regionOf } from "@/lib/geo";
-import { addDays, azMidnight, colorForRep, NO_REP, ymd } from "@/lib/day-map";
+import { addDays, azMidnight, colorForRep, ymd } from "@/lib/day-map";
 import { appointmentScope } from "@/lib/scope";
+import { RepPicker } from "@/components/rep-picker";
 
 const TZ = "America/Phoenix";
 const START_HOUR = 7, END_HOUR = 21, HOUR_PX = 56;
@@ -17,7 +18,7 @@ const label = (day: string, o: Intl.DateTimeFormatOptions) => azMidnight(day).to
 
 type View = "day" | "week" | "month";
 
-export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ day?: string; view?: string; rep?: string }> }) {
+export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ day?: string; view?: string; rep?: string; reps?: string }> }) {
   const session = await requireAccess("scheduling");
   const { user } = session;
   const sp = await searchParams;
@@ -32,9 +33,12 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   else { const first = `${day.slice(0, 7)}-01`; from = startOfWeek(first); count = 42; }
   const days = Array.from({ length: count }, (_, i) => addDays(from, i));
 
-  const repFilter = sp.rep === "mine" ? user.id : sp.rep === "none" ? null : sp.rep || undefined;
+  // Selected reps (?reps=id,id,none); none selected = everyone. ?rep= still works for old links.
+  const picked = (sp.reps ?? (sp.rep === "mine" ? user.id : sp.rep) ?? "").split(",").filter(Boolean);
+  const pickedIds = picked.filter((x) => x !== "none");
+  const repWhere = picked.length ? { OR: [...(pickedIds.length ? [{ assignedToId: { in: pickedIds } }] : []), ...(picked.includes("none") ? [{ assignedToId: null }] : [])] } : {};
   const [appts, reps] = await Promise.all([
-    db.appointment.findMany({ where: { ...appointmentScope(session), status: { not: "cancelled" }, startAt: { gte: azMidnight(from), lt: azMidnight(addDays(from, count)) }, ...(repFilter !== undefined ? { assignedToId: repFilter } : {}) },
+    db.appointment.findMany({ where: { ...appointmentScope(session), status: { not: "cancelled" }, startAt: { gte: azMidnight(from), lt: azMidnight(addDays(from, count)) }, ...repWhere },
       orderBy: { startAt: "asc" }, take: 1500,
       include: { assignedTo: { select: { id: true, name: true } }, customer: { select: { id: true, displayName: true, billingCity: true } } } }),
     listReps(),
@@ -46,7 +50,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const step = view === "day" ? 1 : view === "week" ? 7 : 0;
   const prev = view === "month" ? `${addDays(`${day.slice(0, 7)}-01`, -1).slice(0, 7)}-01` : addDays(day, -step);
   const next = view === "month" ? `${addDays(`${day.slice(0, 7)}-01`, 32).slice(0, 7)}-01` : addDays(day, step);
-  const q = (o: Record<string, string | undefined>) => `/schedule?${new URLSearchParams(Object.entries({ day, view, rep: sp.rep, ...o }).filter(([, v]) => v) as [string, string][])}`;
+  const q = (o: Record<string, string | undefined>) => `/schedule?${new URLSearchParams(Object.entries({ day, view, reps: picked.join(",") || undefined, ...o }).filter(([, v]) => v) as [string, string][])}`;
   const chip = (on: boolean) => `rounded-full px-3 py-1 border text-sm ${on ? "bg-slate-900 text-white border-slate-900" : "border-slate-300 bg-white"}`;
   const title = view === "month" ? label(day, { month: "long", year: "numeric" })
     : view === "week" ? `${label(days[0], { month: "short", day: "numeric" })} – ${label(days[6], { month: "short", day: "numeric", year: "numeric" })}`
@@ -55,10 +59,10 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   type Col = { key: string; head: React.ReactNode; href?: string; list: typeof appts; today: boolean };
   const dayList = byDay.get(day) ?? [];
   const cols: Col[] = view === "day"
-    ? [{ id: null as string | null, name: "No rep yet" }, ...reps].filter((r) => repFilter === undefined || r.id === repFilter)
+    ? [{ id: null as string | null, name: "No rep yet" }, ...reps].filter((r) => !picked.length || picked.includes(r.id ?? "none"))
         .map((r) => ({ key: r.id ?? "none", today: day === today, list: dayList.filter((a) => (a.assignedToId ?? null) === r.id),
           head: <><span className="inline-block w-2.5 h-2.5 rounded-full mr-1.5" style={{ background: color(r.id) }} />{r.name}</> }))
-        .filter((c, i) => i > 0 || c.list.length || repFilter === null)
+        .filter((c, i) => i > 0 || c.list.length || picked.includes("none"))
     : days.map((d) => ({ key: d, today: d === today, list: byDay.get(d) ?? [], href: q({ view: "day", day: d }),
         head: <>{label(d, { weekday: "short" })} <span className="text-slate-500">{label(d, { month: "numeric", day: "numeric" })}</span><span className="ml-1 text-xs text-slate-400">{(byDay.get(d) ?? []).length || ""}</span></> }));
   const unassigned = appts.filter((a) => !a.assignedToId && a.status !== "ran" && a.status !== "no_show").length;
@@ -77,10 +81,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         </div>
       </div>
       <div className="flex flex-wrap gap-2 items-center">
-        <Link href={q({ rep: undefined })} className={chip(!sp.rep)}>Everyone</Link>
-        <Link href={q({ rep: "mine" })} className={chip(sp.rep === "mine")}>Mine</Link>
-        <Link href={q({ rep: "none" })} className={chip(sp.rep === "none")}><span className="inline-block w-2.5 h-2.5 rounded-full mr-1.5" style={{ background: NO_REP }} />No rep yet</Link>
-        {reps.map((r) => <Link key={r.id} href={q({ rep: r.id })} className={chip(sp.rep === r.id)}><span className="inline-block w-2.5 h-2.5 rounded-full mr-1.5" style={{ background: color(r.id) }} />{r.name}</Link>)}
+        {!session.user.role.ownRecordsOnly && <RepPicker reps={reps.map((r) => ({ ...r, color: color(r.id) }))} selected={picked} />}
         {unassigned > 0 && <span className="ml-auto text-sm text-amber-800">{unassigned} without a rep in this view</span>}
       </div>
 

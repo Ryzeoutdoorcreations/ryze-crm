@@ -3,7 +3,8 @@ import { db } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { swatchUrl } from "@/lib/selections";
 import { requirePriceBookAdmin } from "../price-book/actions";
-import { addOptionsAction, deleteGroupAction, deleteOptionAction, linkSectionAction, saveGroupAction, saveOptionAction, unlinkProductAction } from "./actions";
+import { addOptionsAction, deleteGroupAction, deleteOptionAction, linkSectionAction, saveGroupAction, saveOptionAction, setLinkedProductsAction, unlinkProductAction } from "./actions";
+import { ProductPicker } from "./product-picker";
 
 export const dynamic = "force-dynamic";
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
@@ -13,11 +14,12 @@ export default async function SelectionsPage({ searchParams }: { searchParams: P
   const { perms } = await requirePriceBookAdmin();
   const sp = await searchParams;
   const canDelete = can(perms, "settings", "delete") || can(perms, "quotes", "delete");
-  const [groups, sectionRows] = await Promise.all([
+  const [groups, sectionRows, allProducts] = await Promise.all([
     db.selectionGroup.findMany({ orderBy: [{ order: "asc" }, { name: "asc" }], include: {
       options: { orderBy: [{ order: "asc" }, { name: "asc" }], select: { id: true, name: true, description: true, unitPriceDiff: true, imageMime: true, updatedAt: true, active: true } },
       products: { orderBy: { name: "asc" }, select: { id: true, name: true, section: true } } } }),
     db.product.findMany({ where: { section: { not: null } }, distinct: ["section"], select: { section: true }, orderBy: { section: "asc" } }),
+    db.product.findMany({ where: { active: true }, orderBy: [{ name: "asc" }], select: { id: true, name: true, section: true } }),
   ]);
   const sections = sectionRows.map((r) => r.section!);
   return (
@@ -90,12 +92,13 @@ export default async function SelectionsPage({ searchParams }: { searchParams: P
                   <form action={unlinkProductAction}><input type="hidden" name="groupId" value={g.id} /><input type="hidden" name="productId" value={p.id} />
                     <button title="Unlink" className="rounded-full px-1.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700">×</button></form></li>))}</ul>
             ) : <p className="text-slate-500">No price book items yet.</p>}
+            <ProductPicker groupId={g.id} products={allProducts} linked={g.products.map((p) => p.id)} action={setLinkedProductsAction} />
             <form action={linkSectionAction} className="flex flex-wrap items-center gap-2">
               <input type="hidden" name="groupId" value={g.id} />
-              <span className="text-slate-600">Link every item in section</span>
+              <span className="text-slate-600">Or link every item in a section</span>
               <select name="section" className={input}><option value="">Choose…</option>{sections.map((x) => <option key={x}>{x}</option>)}</select>
               <button className="rounded-md border border-slate-300 px-3 py-1.5 text-sm">Link</button>
-              <span className="text-xs text-slate-500">or tick it on single items in the <Link href="/settings/price-book" className="text-violet-700 underline">price book</Link>.</span>
+              <span className="text-xs text-slate-500">You can also tick it on an item in the <Link href="/settings/price-book" className="text-violet-700 underline">price book</Link>.</span>
             </form>
           </div>
         </section>

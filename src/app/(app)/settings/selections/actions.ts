@@ -104,6 +104,17 @@ export async function linkSectionAction(f: FormData) {
   back(`Linked to ${items.length} item${items.length === 1 ? "" : "s"} in ${section}.`, "ok", `g-${groupId}`);
 }
 
+/** Offers the group with exactly the ticked price book items. */
+export async function setLinkedProductsAction(f: FormData) {
+  const { user } = await requirePriceBookAdmin();
+  const groupId = s(f, "groupId");
+  const ids = [...new Set(f.getAll("productId").map(String).filter(Boolean))];
+  await db.selectionGroup.update({ where: { id: groupId }, data: { products: { set: ids.map((id) => ({ id })) } } });
+  await audit(user.id, "selection_group", groupId, "set_products", { count: ids.length });
+  revalidatePath("/settings/selections");
+  back(`Linked to ${ids.length} item${ids.length === 1 ? "" : "s"}.`, "ok", `g-${groupId}`);
+}
+
 export async function unlinkProductAction(f: FormData) {
   await requirePriceBookAdmin();
   const groupId = s(f, "groupId");

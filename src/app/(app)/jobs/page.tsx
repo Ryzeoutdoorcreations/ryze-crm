@@ -2,37 +2,41 @@ import Link from "next/link";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
-import { jobScope } from "@/lib/scope";
+import { invoiceScope, jobScope } from "@/lib/scope";
 import { date, usd } from "@/lib/format";
 import { ParamSelect } from "@/components/param-select";
-import { JOB_OVERVIEW, jobOverview, type JobOverviewKey } from "@/lib/job-overview";
 
 const PAGE = 50;
 
-export default async function JobsPage({ searchParams }: { searchParams: Promise<{ q?: string; stage?: string; page?: string; mine?: string; status?: string }> }) {
+export default async function JobsPage({ searchParams }: { searchParams: Promise<{ q?: string; stage?: string; page?: string; mine?: string }> }) {
   const session = await requireAccess("production");
-  const { q = "", stage = "", page = "1", mine = "", status: rawStatus = "" } = await searchParams;
+  const { q = "", stage = "", page = "1", mine = "" } = await searchParams;
   const p = Math.max(1, Number(page) || 1);
   const term = q.trim();
   const stages = await db.pipelineStage.findMany({ where: { pipeline: "PRODUCTION" }, orderBy: { order: "asc" } });
   const closed = stages.filter((s) => s.isWon || s.isLost).map((s) => s.id);
   const scope: Prisma.JobWhereInput = { customer: { isTest: false }, AND: [jobScope(session)], ...(mine ? { projectManagerId: session.user.id } : {}) };
-  const overview = await jobOverview(scope);
-  const status = (JOB_OVERVIEW.some(([k]) => k === rawStatus) ? rawStatus : "") as JobOverviewKey | "";
   const where: Prisma.JobWhereInput = {
-    ...scope, ...(status ? { id: { in: overview[status] } } : {}),
+    ...scope,
     ...(stage === "active" ? { stageId: { notIn: closed } } : stage ? { stageId: stage } : {}),
     ...(term ? { OR: [{ title: { contains: term, mode: "insensitive" } }, { customer: { displayName: { contains: term, mode: "insensitive" } } },
       { property: { street1: { contains: term, mode: "insensitive" } } }, ...(Number(term) ? [{ number: Number(term) }] : [])] } : {}),
   };
-  const [rows, total, sums] = await Promise.all([
+  const [byStage, unpaid, rows, total, sums] = await Promise.all([
+    db.job.groupBy({ by: ["stageId"], where: scope, _count: true, _sum: { contractValue: true } }),
+    // Jobber's export doesn't tie invoices to jobs, so this is every open invoice the user can see.
+    db.invoice.aggregate({ where: { status: { in: ["sent", "partial", "past_due"] }, customer: { isTest: false }, AND: [invoiceScope(session)] }, _sum: { balance: true } }),
     db.job.findMany({ where, orderBy: { number: "desc" }, skip: (p - 1) * PAGE, take: PAGE, include: {
       customer: { select: { id: true, displayName: true } }, stage: true, property: { select: { street1: true, city: true } },
       projectManager: { select: { name: true } }, invoices: { where: { status: { not: "void" } }, select: { total: true, balance: true } } } }),
     db.job.count({ where }),
     db.job.aggregate({ where, _sum: { contractValue: true } }),
   ]);
-  const qs = (o: Record<string, string>) => `?${new URLSearchParams(Object.fromEntries(Object.entries({ q: term, stage, mine, status, ...o }).filter(([, v]) => v)))}`;
+  const stageStats = stages.map((st) => { const g = byStage.find((x) => x.stageId === st.id);
+    return { id: st.id, name: st.name, color: st.color, closed: st.isWon || st.isLost, count: g?._count ?? 0, value: Number(g?._sum.contractValue ?? 0) }; });
+  const activeCount = stageStats.filter((x) => !x.closed).reduce((n, x) => n + x.count, 0);
+  const activeValue = stageStats.filter((x) => !x.closed).reduce((n, x) => n + x.value, 0);
+  const qs = (o: Record<string, string>) => `?${new URLSearchParams(Object.fromEntries(Object.entries({ q: term, stage, mine, ...o }).filter(([, v]) => v)))}`;
   const chip = (on: boolean) => `rounded-full px-3 py-1 border text-sm ${on ? "bg-slate-900 text-white border-slate-900" : "border-slate-300 bg-white"}`;
   return (
     <div className="space-y-4">
@@ -41,24 +45,33 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
         <form className="flex gap-2 w-full sm:w-auto">
           {stage && <input type="hidden" name="stage" value={stage} />}
           {mine && <input type="hidden" name="mine" value={mine} />}
-          {status && <input type="hidden" name="status" value={status} />}
           <input name="q" defaultValue={term} placeholder="Customer, address, title or #" className="flex-1 sm:w-64 rounded-md border border-slate-300 px-3 py-2 text-sm" />
           <button className="rounded-md bg-slate-900 text-white px-4 text-sm">Search</button>
         </form>
       </div>
-      <div className="grid gap-3 grid-cols-2 sm:grid-cols-5">
-        {JOB_OVERVIEW.map(([k, label, hint]) => (
-          <Link key={k} href={qs({ status: status === k ? "" : k, page: "" })} title={hint}
-            className={`rounded-xl border p-4 ${status === k ? "border-violet-500 bg-violet-50" : "border-slate-200 bg-white hover:border-violet-300"}`}>
-            <p className="text-xs text-slate-500">{label}</p>
-            <p className={`text-2xl font-semibold tabular-nums ${overview[k].length ? (k === "late" ? "text-red-700" : "text-slate-900") : "text-slate-300"}`}>{overview[k].length}</p>
-          </Link>))}
-      </div>
+      <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-3">
+          <h2 className="font-semibold text-slate-900">Production pipeline</h2>
+          <Link href="/production" className="text-sm text-violet-700 hover:underline">Open the board →</Link>
+        </div>
+        <div className="grid grid-cols-3 gap-3 text-center">
+          <div><p className="text-xs text-slate-500">Active jobs</p><p className="text-2xl font-semibold tabular-nums">{activeCount}</p></div>
+          <div><p className="text-xs text-slate-500">Active value</p><p className="text-2xl font-semibold tabular-nums">{usd(activeValue)}</p></div>
+          <Link href="/invoices?status=open" className="hover:underline"><p className="text-xs text-slate-500">Unpaid invoices</p><p className="text-2xl font-semibold tabular-nums text-amber-700">{usd(unpaid._sum.balance ?? 0)}</p></Link>
+        </div>
+        <div className="grid gap-2 grid-cols-2 sm:grid-cols-4 lg:grid-cols-7">
+          {stageStats.map((s) => (
+            <Link key={s.id} href={qs({ stage: stage === s.id ? "" : s.id, page: "" })}
+              className={`rounded-lg border p-3 ${stage === s.id ? "border-violet-500 bg-violet-50" : "border-slate-200 hover:border-violet-300"} ${s.count ? "" : "opacity-50"}`}>
+              <p className="flex items-center gap-1.5 text-xs text-slate-600"><span className="h-2 w-2 shrink-0 rounded-full" style={{ background: s.color }} /><span className="truncate">{s.name}</span></p>
+              <p className="mt-1 text-lg font-semibold tabular-nums">{s.count}</p>
+              <p className="text-xs tabular-nums text-slate-500">{usd(s.value)}</p>
+            </Link>))}
+        </div>
+      </section>
       <div className="flex flex-wrap items-center gap-2">
         <ParamSelect name="stage" label="Stage" value={stage}
           options={[["", "All stages"], ["active", "All active"], ...stages.map((s) => [s.id, s.name] as [string, string])]} />
-        {status && <Link href={qs({ status: "", page: "" })} className="rounded-full border border-violet-300 bg-violet-50 px-3 py-1 text-sm text-violet-800">
-          {JOB_OVERVIEW.find(([k]) => k === status)?.[1]} ✕</Link>}
         <Link href={qs({ mine: mine ? "" : "1", page: "" })} className={`${chip(!!mine)} ml-auto`}>My jobs (PM)</Link>
       </div>
       <p className="text-sm text-slate-500">Jobs are created when a deal is won (deposit collected). Open one to see visits, crew and invoices.</p>

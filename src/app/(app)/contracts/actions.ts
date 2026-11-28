@@ -3,7 +3,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
 import { ownContract, ownQuote } from "@/lib/scope";
-import { createContractFromQuote, decideDepositWaiver, markFinancingApproved, recordDeposit, requestDepositWaiver, sendContract, voidContract } from "@/lib/contracts";
+import { createContractFromQuote, decideDepositWaiver, markFinancingApproved, recordDeposit, requestDepositWaiver, scheduleInstall, sendContract, voidContract } from "@/lib/contracts";
 import { can } from "@/lib/permissions";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -75,5 +75,14 @@ export async function depositWaiverAction(formData: FormData) {
     if (!can(session.perms, "quotes", "approve")) throw new Error("Only a manager can approve skipping the deposit.");
     await decideDepositWaiver(id, decision === "approve", session.user.id);
   } else await requestDepositWaiver(id, str(formData, "reason"), session.user.id);
+  refresh(id);
+}
+
+/** The rep picks the install date: the deal is won and the project lands in production (Scheduled By Rep). */
+export async function scheduleInstallAction(formData: FormData) {
+  const session = await requireAccess("contracts", "edit");
+  const id = str(formData, "contractId");
+  await ownContract(session, id);
+  await scheduleInstall(id, str(formData, "day"), session.user.id);
   refresh(id);
 }

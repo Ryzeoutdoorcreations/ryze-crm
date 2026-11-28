@@ -8,7 +8,7 @@
  */
 import { Prisma } from "@prisma/client";
 import { db } from "./db";
-import { depositFor } from "./contracts";
+import { advanceIfReady, depositFor } from "./contracts";
 import { audit } from "./audit";
 
 const base = () => (process.env.GOODLEAP_BASE_URL ?? "").trim().replace(/\/$/, "");
@@ -157,6 +157,11 @@ export async function refreshLoan(id: string) {
       raw: toJson(info.raw), rawStatus: toJson(info.rawStatus), lastCheckedAt: new Date(), lastError: null } });
     if (info.status && info.status !== l.status)
       await db.activity.create({ data: { type: "financing", body: `GoodLeap loan is now ${pretty(info.status)}${l.status ? ` (was ${pretty(l.status)})` : ""}`, customerId: l.customerId, opportunityId: l.opportunityId, jobId: l.jobId } });
+    // Approved by GoodLeap: the signed contract can move on to Schedule Install once the deposit is in.
+    if (l.quoteId && info.status !== l.status) {
+      const c = await db.contract.findUnique({ where: { quoteId: l.quoteId }, select: { id: true, status: true } });
+      if (c?.status === "signed") await advanceIfReady(c.id, null);
+    }
   } catch (e) {
     await db.financingLoan.update({ where: { id }, data: { lastCheckedAt: new Date(), lastError: (e as Error).message.slice(0, 300) } });
   }
@@ -177,7 +182,7 @@ export async function refreshOpenLoans() {
  * ShareApp: GoodLeap emails the customer a link to apply on GoodLeap's own site (their SSN and income never touch the CRM).
  * The quote's reference number ties the loan back here; the hourly check picks it up once they submit.
  */
-export async function sendApplication(p: { quoteId: string; offerId: string; email: string }, userId: string) {
+export async function sendApplication(p: { quoteId: string; offerId: string; email: string }, userId: string | null) {
   const q = await db.quote.findUniqueOrThrow({ where: { id: p.quoteId }, include: { customer: true, property: true } });
   const email = p.email.trim().toLowerCase();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error("Enter the customer's email address.");

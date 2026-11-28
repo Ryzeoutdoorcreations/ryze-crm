@@ -7,7 +7,9 @@ import { assertCustomer } from "@/lib/scope";
 import { can } from "@/lib/permissions";
 import { usd, date } from "@/lib/format";
 import { ContractBody } from "@/components/contract-body";
-import { depositWaiverAction, financingApprovedAction, recordDepositAction, sendContractAction, voidContractAction } from "../actions";
+import { contractReadiness } from "@/lib/contracts";
+import { INVOICE_KINDS, INVOICE_STATUS, STATUS_STYLE } from "@/lib/invoices";
+import { depositWaiverAction, financingApprovedAction, recordDepositAction, scheduleInstallAction, sendContractAction, voidContractAction } from "../actions";
 
 const btn = "rounded-md px-3 py-1.5 text-sm font-medium";
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
@@ -26,6 +28,8 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
   const link = c.publicToken ? `/c/${c.publicToken}` : null;
   const host = (await headers()).get("host") ?? "ryzecrm.netlify.app";
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
+  const ready = c.status === "signed" ? await contractReadiness(c.id) : null;
+  const installDay = c.installAt?.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
   return (
     <div className="max-w-4xl space-y-5">
       <div className="flex flex-wrap gap-3 justify-between items-start">
@@ -61,8 +65,22 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
                 <button className={`${btn} bg-green-700 text-white`}>Mark financing approved</button></form>}
             </div>)}
           <p className="text-sm">Deposit due: <b>{usd(c.depositAmount, 2)}</b> · Received: <b>{usd(paid, 2)}</b></p>
+          {ready && (
+            <ol className="grid gap-2 text-sm sm:grid-cols-4">
+              {([["Signed", true], ["Deposit in", ready.depositOk], ["Financing approved", ready.financingOk || c.paymentMethod !== "financing"], ["Install date picked", ready.scheduled]] as const)
+                .filter(([t]) => t !== "Financing approved" || c.paymentMethod === "financing")
+                .map(([t, ok]) => <li key={t} className={`rounded-md border px-3 py-2 ${ok ? "border-green-200 bg-green-50 text-green-800" : "border-slate-200 text-slate-600"}`}>{ok ? "✓" : "○"} {t}</li>)}
+            </ol>)}
+          {ready?.ready && edit && (
+            <form action={scheduleInstallAction} className="flex flex-wrap items-end gap-2 rounded-md border border-violet-200 bg-violet-50 px-3 py-2">
+              <input type="hidden" name="contractId" value={c.id} />
+              <label className="text-xs text-slate-700">Install date<input type="date" name="day" required min={today} defaultValue={installDay} className={`${input} block bg-white`} /></label>
+              <button className={`${btn} bg-violet-700 text-white`}>{ready.scheduled ? "Move install date" : "Schedule install"}</button>
+              <span className="text-xs text-slate-600">{ready.scheduled ? `Install is on ${date(c.installAt)}. ` : ""}Picking the date marks the deal Closed Won and puts the project in production as Scheduled By Rep.</span>
+            </form>)}
+          {ready?.ready && !edit && !ready.scheduled && <p className="text-sm text-slate-600">Ready to schedule: the rep picks the install date with the customer.</p>}
           {paid >= Number(c.depositAmount) && paid > 0 ? (
-            <p className="text-sm text-green-800">Deposit received. The deal is Closed Won and the project is in the production pipeline.</p>
+            <p className="text-sm text-green-800">Deposit received.</p>
           ) : can(perms, "financials", "create") ? (
             <form action={recordDepositAction} className="flex flex-wrap gap-2 items-end">
               <input type="hidden" name="contractId" value={c.id} />
@@ -74,7 +92,7 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
               <button className={`${btn} bg-green-700 text-white`}>Record deposit</button>
             </form>
           ) : <p className="text-sm text-slate-500">The office records the deposit.</p>}
-          <p className="text-xs text-slate-500">Recording the deposit marks the deal Closed Won and creates the project in the production pipeline.</p>
+          <p className="text-xs text-slate-500">Once the deposit is in{c.paymentMethod === "financing" ? " and GoodLeap approves the financing" : ""}, the deal moves to Schedule Install. Picking the install date creates the project in production.</p>
           {!(paid > 0) && c.depositWaiver === "pending" && (
             <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 flex flex-wrap items-center gap-3">
               <span className="flex-1">No deposit: the rep asked to go ahead without one ({c.depositWaiverReason}). A manager has to approve.</span>
@@ -89,6 +107,10 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
               <form action={depositWaiverAction} className="mt-2 flex flex-wrap gap-2 items-end"><input type="hidden" name="contractId" value={c.id} />
                 <input name="reason" required placeholder="Why no deposit?" className={`${input} w-72`} /><button className={`${btn} border border-slate-300`}>Send for approval</button></form>
               <p className="mt-1 text-xs text-slate-500">Every project puts a deposit down ({usd(c.depositAmount, 2)}), financed ones too. The deal stays at its stage until a manager approves.</p></details>)}
+          {c.invoices.length > 0 && <ul className="divide-y divide-slate-100 rounded-md border border-slate-200 text-sm">{c.invoices.map((i) => (
+            <li key={i.id} className="flex flex-wrap items-center gap-2 px-3 py-2"><Link href={`/invoices/${i.id}`} className="text-violet-700 hover:underline">Invoice #{i.number}</Link>
+              <span className="text-slate-600">{INVOICE_KINDS[i.kind] ?? i.kind}</span><span className="ml-auto font-medium">{usd(i.total, 2)}</span>
+              <span className={`rounded px-2 py-0.5 text-xs ${STATUS_STYLE[i.status] ?? ""}`}>{INVOICE_STATUS[i.status] ?? i.status}</span></li>))}</ul>}
           {c.invoices.length > 0 && <ul className="text-sm text-slate-600">{c.invoices.flatMap((i) => i.payments.map((p) =>
             <li key={p.id}>{date(p.receivedAt)}: {usd(p.amount, 2)} by {p.method}{p.reference ? ` (${p.reference})` : ""} · invoice #{i.number}</li>))}</ul>}
         </section>

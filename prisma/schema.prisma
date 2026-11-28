@@ -592,6 +592,8 @@ model Contract {
   depositWaiver       String?
   depositWaiverReason String?
   depositWaiverById   String?
+  /// Install day the rep picked with the customer (Arizona midnight); set when the deal moves to production
+  installAt           DateTime?
   createdById   String?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt

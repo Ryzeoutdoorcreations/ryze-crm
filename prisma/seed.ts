@@ -16,6 +16,7 @@ export const SALES_STAGES = [
   ["contract_pending", "Contract Pending", "#f59e0b", 3],
   ["financing_pending", "Financing Pending", "#f97316", 5],
   ["deposit_pending", "Deposit Pending", "#fb923c", 3],
+  ["schedule_install", "Schedule Install", "#8b5cf6", 2],
   ["rehash", "Rehash", "#a855f7", 14],
   ["closed_won", "Closed Won", "#16a34a", null],
   ["closed_lost", "Closed Lost", "#94a3b8", null],
@@ -91,6 +92,12 @@ async function main() {
       await db.pipelineStage.updateMany({ where: { pipeline: PipelineKind.PRODUCTION, key }, data: { name, order: i } });
     }
     await db.setting.upsert({ where: { key: "production.stageOrder" }, update: { value: stageOrder }, create: { key: "production.stageOrder", value: stageOrder } });
+  }
+  // Sales stage order follows the list above (2026-11-28: Schedule Install added after Deposit Pending). Names are left as they are.
+  const salesOrder = SALES_STAGES.map(([key]) => key).join("|");
+  if ((await db.setting.findUnique({ where: { key: "sales.stageOrder" } }))?.value !== salesOrder) {
+    for (const [i, [key]] of SALES_STAGES.entries()) await db.pipelineStage.updateMany({ where: { pipeline: PipelineKind.SALES, key }, data: { order: i } });
+    await db.setting.upsert({ where: { key: "sales.stageOrder" }, update: { value: salesOrder }, create: { key: "sales.stageOrder", value: salesOrder } });
   }
   // David (2026-11-28): clear out the crew list imported from Jobber; he adds subcontractors himself. Done once, and
   // only switched off, so past visits keep their names and anyone can be brought back on the Crews page.

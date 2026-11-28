@@ -83,24 +83,22 @@ async function respond(formData: FormData) {
     customerId: q.customerId, opportunityId: q.opportunityId } });
   await advanceDeal(q.opportunityId, "contract_pending", `customer approved quote #${q.number}`);
   await audit(null, "quote", q.id, "customer_approved", { name, ip, optionId: option.id, addOns: [...addOns], choices: [...choices], present: !!formData.get("present"), incentive });
-  // In Present mode the rep goes straight on to the contract, already filled in, on the same screen.
+  // The contract comes next, already filled in, on the same screen: in Present mode for the rep on the iPad,
+  // and on the customer's own device too (the contract is made by the system then).
   let next = back;
-  if (formData.get("present")) {
-    const s = await getSession();
-    if (s && can(s.perms, "contracts", "create")) {
-      try {
-        const c = await createContractFromQuote(q.id, { paymentMethod: "cash" }, s.user.id);
-        next = `/c/${await sendContract(c.id, s.user.id)}?present=1`;
-      } catch { /* fall back to the approved proposal */ }
-    }
-  }
+  const s = formData.get("present") ? await getSession() : null;
+  const rep = s && can(s.perms, "contracts", "create") ? s.user.id : null;
+  try {
+    const c = await createContractFromQuote(q.id, { paymentMethod: "cash" }, rep);
+    next = `/c/${await sendContract(c.id, rep)}${rep ? "?present=1" : ""}`;
+  } catch { /* fall back to the approved proposal; the office makes the contract */ }
   redirect(next);
 }
 
 export default async function PublicQuote({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ error?: string; present?: string }> }) {
   const { token } = await params;
   const { error, present } = await searchParams;
-  const q = await db.quote.findUnique({ where: { publicToken: token }, include: { customer: true, property: true,
+  const q = await db.quote.findUnique({ where: { publicToken: token }, include: { customer: true, property: true, contract: { select: { publicToken: true, status: true } },
     images: { select: { id: true, optionId: true, lineItemId: true, source: true }, orderBy: { createdAt: "desc" } },
     opportunity: { select: { owner: { select: { name: true, email: true, phone: true } } } },
     options: { orderBy: { order: "asc" }, include: { lineItems: { orderBy: { order: "asc" } } } } } });
@@ -150,6 +148,9 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
     <main style={{ ["--brand" as string]: BRAND }} className="min-h-screen bg-[#ecebe7] pb-10 print:bg-white">
       <div className="mx-auto max-w-5xl space-y-8 px-3 pt-4 sm:px-6 sm:pt-6">
         {present && <a href={`/quotes/${q.id}`} className="inline-block text-xs text-slate-500 underline print:hidden">← Back to CRM</a>}
+        {q.contract?.publicToken && q.contract.status !== "void" && (
+          <a href={`/c/${q.contract.publicToken}${present ? "?present=1" : ""}`} className="flex items-center justify-between gap-3 rounded-2xl bg-violet-700 px-5 py-4 font-medium text-white print:hidden">
+            <span>{q.contract.status === "signed" ? "Your contract is signed. See your next steps" : "Next step: review and sign your contract"}</span><span aria-hidden>→</span></a>)}
         <section className="overflow-hidden rounded-[2rem] bg-white">
           <div className="relative h-48 bg-[linear-gradient(120deg,#0b0b14,#3b0f7a_45%,#c2187a_80%,#22d3ee)] sm:h-72">
             {cover && <img src={cover} alt="" className="absolute inset-0 h-full w-full object-cover" />}

@@ -1,17 +1,19 @@
 "use client";
 import { useMemo, useRef, useState } from "react";
+import type { LineSelectionView } from "@/lib/selections";
 
 /**
  * The customer's interactive proposal: sections of item cards with photos, material choices that change the price,
  * upgrades, a project summary (printable as PDF) and a pinned total. Used for the emailed link and for Present mode.
  */
 export type ProposalLine = { id: string; name: string; description: string | null; amount: number; qty: number; unit: string; unitPrice: number;
-  isOptional: boolean; choiceGroup: string | null; section: string | null; imageUrl: string | null };
+  isOptional: boolean; choiceGroup: string | null; section: string | null; imageUrl: string | null; selections: LineSelectionView[] };
 export type ProposalOption = { id: string; name: string; imageUrl: string | null; lines: ProposalLine[] };
 type Props = {
   token: string; options: ProposalOption[]; discount: number; showLinePrices: boolean;
   monthlyFactor: number | null; locked: boolean; approvedOptionId: string | null; present: boolean;
   respond: (f: FormData) => Promise<void>;
+  onSelect?: (token: string, lineItemId: string, groupId: string, optionId: string) => Promise<void>;
 };
 
 const money = (n: number, cents = true) => n.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: cents ? 2 : 0 });
@@ -39,8 +41,21 @@ function build(opt: ProposalOption): { sections: Section[]; addOns: ProposalLine
   return { sections: sections.filter((s) => s.blocks.length), addOns, adjustments };
 }
 
-export function QuoteProposal({ token, options, discount, showLinePrices, monthlyFactor, locked, approvedOptionId, present, respond }: Props) {
-  const [optId, setOptId] = useState(approvedOptionId ?? options[0]?.id);
+export function QuoteProposal({ token, options: baseOptions, discount, showLinePrices, monthlyFactor, locked, approvedOptionId, present, respond, onSelect }: Props) {
+  const [optId, setOptId] = useState(approvedOptionId ?? baseOptions[0]?.id);
+  // Color/material picks: key "lineId|groupId" -> option id. Price differences are applied on top of what the server already added.
+  const [sel, setSel] = useState<Record<string, string>>({});
+  const options = useMemo(() => baseOptions.map((o) => ({ ...o, lines: o.lines.map((l) => {
+    if (!l.selections.length) return l;
+    const selections = l.selections.map((s) => ({ ...s, pickedId: sel[`${l.id}|${s.groupId}`] ?? s.pickedId }));
+    const delta = selections.reduce((a, s) => a + (s.options.find((x) => x.id === s.pickedId)?.unitDiff ?? 0) - s.applied, 0);
+    return delta ? { ...l, selections, unitPrice: l.unitPrice + delta, amount: Math.round((l.amount + delta * l.qty) * 100) / 100 } : { ...l, selections };
+  }) })), [baseOptions, sel]);
+  const choose = (lineId: string, groupId: string, optionId: string) => {
+    if (locked) return;
+    setSel((s) => ({ ...s, [`${lineId}|${groupId}`]: optionId }));
+    onSelect?.(token, lineId, groupId, optionId).catch(() => null);
+  };
   const opt = options.find((o) => o.id === optId) ?? options[0];
   const { sections, addOns, adjustments } = useMemo(() => build(opt), [opt]);
   const groups = sections.flatMap((s) => s.blocks).filter((b): b is Extract<Block, { kind: "group" }> => b.kind === "group");
@@ -119,8 +134,8 @@ export function QuoteProposal({ token, options, discount, showLinePrices, monthl
               </button>
               {open && (
                 <div className="ml-2 space-y-4 border-l border-slate-300 pl-4 pt-2 sm:ml-3 sm:pl-6">
-                  {s.blocks.map((b) => b.kind === "line" ? <ItemCard key={b.line.id} line={b.line} price={price(b.line.amount)} showLinePrices={showLinePrices} />
-                    : <ChoiceCard key={b.name} name={b.name} lines={b.lines} chosenId={pickedLine(b).id} onPick={(id) => pick(b.name, id)} locked={locked} showLinePrices={showLinePrices} />)}
+                  {s.blocks.map((b) => b.kind === "line" ? <ItemCard key={b.line.id} line={b.line} price={price(b.line.amount)} showLinePrices={showLinePrices} onChoose={choose} locked={locked} />
+                    : <ChoiceCard key={b.name} name={b.name} lines={b.lines} chosenId={pickedLine(b).id} onPick={(id) => pick(b.name, id)} locked={locked} showLinePrices={showLinePrices} onChoose={choose} />)}
                 </div>
               )}
             </div>
@@ -132,7 +147,7 @@ export function QuoteProposal({ token, options, discount, showLinePrices, monthl
             <h3 className="py-2 text-xl font-semibold text-slate-900">Optional upgrades</h3>
             <div className="ml-2 space-y-4 border-l border-slate-300 pl-4 pt-2 sm:ml-3 sm:pl-6">
               {addOns.map((l) => (
-                <ItemCard key={l.id} line={l} price={`+${money(l.amount)}`} showLinePrices={showLinePrices}
+                <ItemCard key={l.id} line={l} price={`+${money(l.amount)}`} showLinePrices={showLinePrices} onChoose={choose} locked={locked}
                   action={!locked && (
                     <button type="button" onClick={() => setAdded({ ...added, [l.id]: !added[l.id] })}
                       className={`rounded-full px-4 py-1.5 text-sm font-medium ${added[l.id] ? "bg-slate-900 text-white" : "bg-[var(--brand)]/10 text-[var(--brand)]"}`}>{added[l.id] ? "✓ Added" : "+ Add to project"}</button>)} />
@@ -179,6 +194,7 @@ export function QuoteProposal({ token, options, discount, showLinePrices, monthl
           <input type="hidden" name="optionId" value={opt.id} />
           {groups.map((g) => <input key={g.name} type="hidden" name="choice" value={pickedLine(g).id} />)}
           {chosenAddOns.map((l) => <input key={l.id} type="hidden" name="addOn" value={l.id} />)}
+          {opt.lines.flatMap((l) => l.selections.filter((s) => s.pickedId).map((s) => <input key={`${l.id}|${s.groupId}`} type="hidden" name="sel" value={`${l.id}|${s.groupId}|${s.pickedId}`} />))}
           {present && <input type="hidden" name="present" value="1" />}
           {step === "sign" ? (<>
             <h2 className="text-xl font-semibold text-slate-900">Approve {opt.name} for {money(total)}</h2>
@@ -234,7 +250,7 @@ function Price({ line, label, showLinePrices }: { line: ProposalLine; label: str
   );
 }
 
-function ItemCard({ line, price, showLinePrices, action }: { line: ProposalLine; price: string | null; showLinePrices: boolean; action?: React.ReactNode }) {
+function ItemCard({ line, price, showLinePrices, action, onChoose, locked }: { line: ProposalLine; price: string | null; showLinePrices: boolean; action?: React.ReactNode; onChoose: Choose; locked: boolean }) {
   const body = line.imageUrl || line.description;
   return (
     <article className="rounded-3xl bg-white p-5 sm:p-6">
@@ -248,12 +264,13 @@ function ItemCard({ line, price, showLinePrices, action }: { line: ProposalLine;
           {line.description && <p className="self-center whitespace-pre-line p-5 text-slate-700">{line.description}</p>}
         </div>
       )}
+      {line.selections.map((s) => <SelectionPicker key={s.groupId} line={line} s={s} onChoose={onChoose} locked={locked} />)}
       {action && <div className="mt-4">{action}</div>}
     </article>
   );
 }
 
-function ChoiceCard({ name, lines, chosenId, onPick, locked, showLinePrices }: { name: string; lines: ProposalLine[]; chosenId: string; onPick: (id: string) => void; locked: boolean; showLinePrices: boolean }) {
+function ChoiceCard({ name, lines, chosenId, onPick, locked, showLinePrices, onChoose }: { name: string; lines: ProposalLine[]; chosenId: string; onPick: (id: string) => void; locked: boolean; showLinePrices: boolean; onChoose: Choose }) {
   const [all, setAll] = useState(false);
   const sel = lines.find((l) => l.id === chosenId) ?? lines[0];
   const others = lines.filter((l) => l.id !== sel.id);
@@ -295,7 +312,48 @@ function ChoiceCard({ name, lines, chosenId, onPick, locked, showLinePrices }: {
           </div>
         )}
       </div>
+      {sel.selections.map((s) => <SelectionPicker key={s.groupId} line={sel} s={s} onChoose={onChoose} locked={locked} />)}
     </article>
+  );
+}
+
+type Choose = (lineId: string, groupId: string, optionId: string) => void;
+
+/** "Choose your paver color": a big preview of the pick and a row of swatches to tap through. */
+function SelectionPicker({ line, s, onChoose, locked }: { line: ProposalLine; s: LineSelectionView; onChoose: Choose; locked: boolean }) {
+  const picked = s.options.find((o) => o.id === s.pickedId) ?? null;
+  const [peek, setPeek] = useState<string | null>(null);
+  const shown = s.options.find((o) => o.id === peek) ?? picked;
+  const extra = (o: { unitDiff: number }) => Math.round(o.unitDiff * line.qty);
+  return (
+    <div className="mt-4 rounded-2xl bg-[#f3f2ef] p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <p className="font-medium text-slate-900">{s.groupName}: {picked ? <span className="text-[var(--brand)]">{picked.name}</span> : <span className="text-amber-700">{locked ? "to be decided" : "choose one"}</span>}</p>
+        {!locked && <p className="text-xs text-slate-500">Tap a swatch to choose</p>}
+      </div>
+      {shown && (shown.imageUrl || shown.description) && (
+        <div className="mt-3 flex items-center gap-4">
+          {shown.imageUrl && <img src={shown.imageUrl} alt={shown.name} className="h-28 w-28 shrink-0 rounded-xl object-cover sm:h-36 sm:w-36" />}
+          <div><p className="font-medium text-slate-900">{shown.name}</p>{shown.description && <p className="text-sm text-slate-600">{shown.description}</p>}
+            {extra(shown) !== 0 && <p className="text-sm text-slate-600">{extra(shown) > 0 ? "+" : "−"}{money(Math.abs(extra(shown)), false)}</p>}</div>
+        </div>
+      )}
+      {!locked && (
+        <div className="mt-3 grid grid-cols-4 gap-2 sm:grid-cols-6 lg:grid-cols-8" onMouseLeave={() => setPeek(null)}>
+          {s.options.map((o) => {
+            const on = o.id === s.pickedId;
+            return (
+              <button key={o.id} type="button" title={o.name} onClick={() => onChoose(line.id, s.groupId, o.id)} onMouseEnter={() => setPeek(o.id)}
+                className={`overflow-hidden rounded-xl bg-white text-left ring-offset-2 ${on ? "ring-2 ring-[var(--brand)]" : "hover:ring-2 hover:ring-slate-300"}`}>
+                {o.imageUrl ? <img src={o.imageUrl} alt="" className="aspect-square w-full object-cover" /> : <span className="grid aspect-square w-full place-items-center bg-slate-200 p-1 text-center text-[10px] text-slate-600">{o.name}</span>}
+                <span className="block truncate px-1.5 pt-1 text-[11px] font-medium text-slate-800">{o.name}</span>
+                <span className="block px-1.5 pb-1 text-[10px] text-slate-500">{on ? "✓ Selected" : extra(o) ? `${extra(o) > 0 ? "+" : "−"}${money(Math.abs(extra(o)), false)}` : "\u00a0"}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -304,7 +362,8 @@ function SummaryRow({ l, showLinePrices }: { l: ProposalLine; showLinePrices: bo
   return (
     <div className="flex items-center gap-3 py-2 pl-2 sm:pl-6">
       {l.imageUrl ? <img src={l.imageUrl} alt="" className="h-11 w-11 shrink-0 rounded-lg object-cover" /> : <span className="h-11 w-11 shrink-0 rounded-lg bg-[#f3f2ef]" />}
-      <div className="min-w-0 flex-1"><p className="text-slate-900">{l.name}</p>{l.description && <p className="truncate text-sm text-slate-500">{l.description}</p>}</div>
+      <div className="min-w-0 flex-1"><p className="text-slate-900">{l.name}</p>{l.description && <p className="truncate text-sm text-slate-500">{l.description}</p>}
+        {l.selections.map((s) => <p key={s.groupId} className="text-sm text-slate-600">{s.groupName}: {s.options.find((o) => o.id === s.pickedId)?.name ?? <span className="text-amber-700">not chosen yet</span>}</p>)}</div>
       {q && <span className="hidden text-sm text-slate-500 sm:block">{showLinePrices ? `${q.per}, ${q.qty}` : q.qty}</span>}
       {showLinePrices && <span className="w-28 text-right tabular-nums text-slate-900">{money(l.amount)}</span>}
     </div>

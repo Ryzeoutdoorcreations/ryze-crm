@@ -10,7 +10,8 @@ import { getSetting } from "@/lib/settings";
 import { optionTotals, applyDiscount } from "@/lib/quote-math";
 import { usd, date } from "@/lib/format";
 import { createContract } from "../../contracts/actions";
-import { addLine, addOption, approveDiscount, deleteLine, deleteOption, presentQuote, renameOption, sendQuote, setDiscount, updateLine } from "../actions";
+import { addLine, addOption, approveDiscount, deleteLine, deleteOption, presentQuote, renameOption, sendQuote, setDiscount, setLineSelection, updateLine } from "../actions";
+import { selectionsForLines, type LineSelectionView } from "@/lib/selections";
 
 const UNIT: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hour" };
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
@@ -33,6 +34,8 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
   const costs = canSeeCosts(perms);
   const approver = can(perms, "quotes", "approve");
   const opt = q.options.find((o) => o.id === optionParam) ?? q.options[0];
+  const [sels, lookGroups] = opt ? await Promise.all([selectionsForLines(opt.lineItems), db.selectionGroup.findMany({ orderBy: [{ order: "asc" }, { name: "asc" }], select: { id: true, name: true } })])
+    : [new Map<string, LineSelectionView[]>(), [] as { id: string; name: string }[]];
   const t = optionTotals(opt.lineItems);
   const tAll = optionTotals(opt.lineItems, true);
   const best = Math.max(0, ...q.options.map((o) => optionTotals(o.lineItems).price));
@@ -130,6 +133,24 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
                         {edit && <button className="text-violet-700 text-xs">Save</button>}
                         {edit && <button formAction={deleteLine} className="text-red-600 text-xs">Remove</button>}
                       </form>
+                      {(sels.get(l.id) ?? []).map((s) => (
+                        <form key={s.groupId} action={setLineSelection} className="mt-1 ml-1 flex flex-wrap items-center gap-2 text-xs">
+                          <input type="hidden" name="lineId" value={l.id} /><input type="hidden" name="groupId" value={s.groupId} />
+                          <span className="text-slate-500">{s.groupName}:</span>
+                          <select name="optionId" defaultValue={s.pickedId ?? ""} disabled={!edit} className={`${input} py-1 text-xs ${s.pickedId ? "" : "border-amber-300 bg-amber-50"}`}>
+                            <option value="">Customer chooses</option>{s.options.map((o) => <option key={o.id} value={o.id}>{o.name}{o.unitDiff ? ` (+$${o.unitDiff.toFixed(2)}/unit)` : ""}</option>)}</select>
+                          {edit && <button className="text-violet-700">Set</button>}
+                          {edit && <button name="drop" value="1" className="text-slate-400 hover:text-red-600" title="Stop offering this pick on this line">×</button>}
+                        </form>
+                      ))}
+                      {edit && lookGroups.some((g) => !(sels.get(l.id) ?? []).some((s) => s.groupId === g.id)) && (
+                        <form action={setLineSelection} className="mt-1 ml-1 flex items-center gap-2 text-xs">
+                          <input type="hidden" name="lineId" value={l.id} /><input type="hidden" name="groupId" value="" /><input type="hidden" name="add" value="1" />
+                          <select name="addGroupId" required className={`${input} py-1 text-xs text-slate-500`} defaultValue="">
+                            <option value="" disabled>+ Let the customer pick…</option>{lookGroups.filter((g) => !(sels.get(l.id) ?? []).some((s) => s.groupId === g.id)).map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
+                          <button className="text-violet-700">Add</button>
+                        </form>
+                      )}
                     </td>
                   </tr>
                 ))}

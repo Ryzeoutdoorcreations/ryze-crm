@@ -22,7 +22,7 @@ export default async function MyJobsPage() {
         customer: { select: { displayName: true } },
         property: { select: { street1: true, street2: true, city: true, state: true, zip: true } },
         quote: { select: { approvedOptionId: true, options: { select: { id: true, selected: true, lineItems: { where: { isOptional: false }, orderBy: { order: "asc" },
-          select: { id: true, name: true, description: true, quantity: true, unit: true } } } } } } } } },
+          select: { id: true, name: true, description: true, quantity: true, unit: true, selections: { select: { id: true, group: { select: { name: true } }, option: { select: { name: true } } } } } } } } } } } } },
   }) : [];
   const upcoming = visits.filter((v) => !v.completedAt && (!v.startAt || ymd(v.startAt) >= today));
   const done = visits.filter((v) => !upcoming.includes(v));
@@ -51,6 +51,7 @@ export default async function MyJobsPage() {
                 <li key={l.id} className="border-t border-slate-100 pt-1">
                   <span className="font-medium">{Number(l.quantity).toLocaleString()} {l.unit.toLowerCase()}</span> · {l.name}
                   {l.description && <p className="text-slate-500 whitespace-pre-wrap">{l.description}</p>}
+                  {l.selections.map((s) => <p key={s.id} className="font-medium text-violet-800">{s.group.name}: {s.option?.name ?? "not chosen yet (ask the office)"}</p>)}
                 </li>
               ))}
             </ul>

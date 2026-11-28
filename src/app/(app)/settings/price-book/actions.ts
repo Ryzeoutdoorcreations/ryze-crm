@@ -45,7 +45,8 @@ export async function saveProductAction(f: FormData) {
     const data = fields(f);
     if (!data.name) throw new Error("Give the item a name.");
     const img = f.get("removePhoto") === "on" ? { imageMime: null, imageData: null } : await photo(f);
-    const p = id ? await db.product.update({ where: { id }, data: { ...data, ...(img ?? {}) } }) : await db.product.create({ data: { ...data, ...(img ?? {}) } });
+    const looks = f.get("hasLooks") ? { selectionGroups: { [id ? "set" : "connect"]: f.getAll("look").map((g) => ({ id: String(g) })) } } : {};
+    const p = id ? await db.product.update({ where: { id }, data: { ...data, ...(img ?? {}), ...looks } }) : await db.product.create({ data: { ...data, ...(img ?? {}), ...looks } });
     await audit(user.id, "product", p.id, id ? "update" : "create", { name: p.name, price: data.price });
     msg = `Saved ${p.name}.`;
   } catch (e) { back((e as Error).message, "error"); }

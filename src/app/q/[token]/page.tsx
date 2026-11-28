@@ -8,6 +8,8 @@ import { date, phone as fmtPhone } from "@/lib/format";
 import { advanceDeal } from "@/lib/sales-flow";
 import { getSetting } from "@/lib/settings";
 import { paymentOptions } from "@/lib/goodleap";
+import { applyPick, selectionsForLines } from "@/lib/selections";
+import { recalc } from "@/app/(app)/quotes/actions";
 import { QuoteProposal, type ProposalOption } from "@/components/quote-proposal";
 
 // Public customer page for a quote. No login; the unguessable token is the key. ?present=1 is the rep's in-home mode.
@@ -15,6 +17,17 @@ import { QuoteProposal, type ProposalOption } from "@/components/quote-proposal"
 export const metadata: Metadata = { title: "Your Ryze proposal", robots: { index: false, follow: false } };
 const BRAND = "#6d28d9"; // Ryze purple, from the logo (cyan / purple / pink)
 const UNIT: Record<string, string> = { EACH: "", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hr" };
+
+/** Saves a color/material pick as the customer (or rep, in Present mode) taps a swatch. */
+async function pickSelection(token: string, lineItemId: string, groupId: string, optionId: string) {
+  "use server";
+  const q = await db.quote.findUnique({ where: { publicToken: token }, select: { id: true, status: true, expiresAt: true } });
+  if (!q || ["approved", "converted", "archived"].includes(q.status) || (q.expiresAt && q.expiresAt < new Date())) return;
+  const line = await db.quoteLineItem.findFirst({ where: { id: lineItemId, option: { quoteId: q.id } }, select: { id: true } });
+  if (!line) return;
+  await applyPick(line.id, groupId, optionId || null, "customer");
+  await recalc(q.id);
+}
 
 async function respond(formData: FormData) {
   "use server";
@@ -34,6 +47,12 @@ async function respond(formData: FormData) {
     redirect(back);
   }
   const optionId = String(formData.get("optionId"));
+  // Color/material picks ride along with the approval too (in case a tap's save hadn't finished).
+  for (const s of formData.getAll("sel").map(String)) {
+    const [lineId, groupId, pickId] = s.split("|");
+    const own = lineId && groupId && pickId ? await db.quoteLineItem.findFirst({ where: { id: lineId, option: { quoteId: q.id } }, select: { id: true } }) : null;
+    if (own) await applyPick(own.id, groupId, pickId, "customer").catch(() => null);
+  }
   const option = await db.quoteOption.findFirst({ where: { id: optionId, quoteId: q.id }, include: { lineItems: true } });
   const signature = String(formData.get("signature") ?? "");
   if (!option || !name || !signature.startsWith("data:image/png;base64,") || signature.length > 400_000) redirect(`${back}${back.includes("?") ? "&" : "?"}error=1`);
@@ -79,13 +98,14 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
   const withPhotos = productIds.length ? await db.product.findMany({ where: { id: { in: productIds }, imageMime: { not: null } }, select: { id: true, updatedAt: true } }) : [];
   const productImg = new Map(withPhotos.map((p) => [p.id, `${p.id}?v=${p.updatedAt.getTime()}`]));
 
+  const sels = await selectionsForLines(q.options.flatMap((o) => o.lineItems));
   // Once approved, show only what they picked.
   const shown = done && q.approvedOptionId ? q.options.filter((o) => o.id === q.approvedOptionId) : q.options;
   const options: ProposalOption[] = shown.filter((o) => o.lineItems.length).map((o) => ({
     id: o.id, name: o.name, imageUrl: (() => { const img = q.images.find((i) => i.optionId === o.id && !i.lineItemId); return img ? `/q/${token}/image/${img.id}` : null; })(),
     lines: o.lineItems.filter((l) => !(done && l.isOptional)).map((l) => ({ id: l.id, name: l.name, description: l.description, qty: Number(l.quantity), unit: UNIT[l.unit] ?? "",
       unitPrice: Number(l.unitPrice), amount: Math.round(Number(l.quantity) * Number(l.unitPrice) * 100) / 100, isOptional: done ? false : l.isOptional, choiceGroup: done ? null : l.choiceGroup,
-      section: l.section, imageUrl: (() => { const img = q.images.find((i) => i.lineItemId === l.id); return img ? `/q/${token}/image/${img.id}` : l.productId && productImg.get(l.productId) ? `/q/${token}/product/${productImg.get(l.productId)}` : null; })() })),
+      section: l.section, selections: sels.get(l.id) ?? [], imageUrl: (() => { const img = q.images.find((i) => i.lineItemId === l.id); return img ? `/q/${token}/image/${img.id}` : l.productId && productImg.get(l.productId) ? `/q/${token}/product/${productImg.get(l.productId)}` : null; })() })),
   }));
   // Monthly payment: GoodLeap's lowest payment for a typical total, scaled as choices change.
   let monthlyFactor: number | null = null;
@@ -142,7 +162,7 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
         {error && <div className="rounded-3xl bg-red-50 p-5 text-red-800">Please type your name and sign to approve.</div>}
         {options.length ? (
           <QuoteProposal token={token} options={options} discount={Number(q.discount)} showLinePrices={showLinePrices} monthlyFactor={monthlyFactor}
-            locked={done || expired} approvedOptionId={done ? q.approvedOptionId : null} present={!!present} respond={respond} />
+            locked={done || expired} approvedOptionId={done ? q.approvedOptionId : null} present={!!present} respond={respond} onSelect={pickSelection} />
         ) : <p className="text-slate-600">This proposal is still being prepared.</p>}
         <footer className="pt-2 text-center text-xs text-slate-500">Ryze Outdoor Creations · Arizona</footer>
       </div>

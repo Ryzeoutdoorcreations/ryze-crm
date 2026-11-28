@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 const UNIT: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hour" };
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
 
-function ProductForm({ p, sections, groups, q }: { p?: Awaited<ReturnType<typeof load>>[number]; sections: string[]; groups: string[]; q: string }) {
+function ProductForm({ p, sections, groups, q, looks }: { p?: Awaited<ReturnType<typeof load>>[number]; sections: string[]; groups: string[]; q: string; looks: { id: string; name: string }[] }) {
   return (
     <form action={saveProductAction} className="grid gap-3 sm:grid-cols-6">
       {p && <input type="hidden" name="id" value={p.id} />}
@@ -25,6 +25,13 @@ function ProductForm({ p, sections, groups, q }: { p?: Awaited<ReturnType<typeof
       <label className="text-xs text-slate-600">Choice group<input name="choiceGroup" list="pb-groups" defaultValue={p?.choiceGroup ?? ""} placeholder="e.g. Turf type" className={`${input} block w-full`} /></label>
       <label className="text-xs text-slate-600 sm:col-span-6">What the customer sees (description on the proposal)
         <textarea name="description" rows={2} defaultValue={p?.description ?? ""} className={`${input} block w-full`} /></label>
+      {looks.length > 0 && (
+        <fieldset className="sm:col-span-6 text-xs text-slate-600"><input type="hidden" name="hasLooks" value="1" />
+          <legend>Customer picks on the proposal (<a href="/settings/selections" className="text-violet-700 underline">Colors &amp; materials</a>)</legend>
+          <div className="mt-1 flex flex-wrap gap-3">{looks.map((g) => (
+            <label key={g.id} className="flex items-center gap-1"><input type="checkbox" name="look" value={g.id} defaultChecked={p?.selectionGroups.some((x) => x.id === g.id)} /> {g.name}</label>))}</div>
+        </fieldset>
+      )}
       <div className="flex flex-wrap items-end gap-3 sm:col-span-6">
         {p?.imageMime && <img src={`/settings/price-book/photo/${p.id}?v=${p.updatedAt.getTime()}`} alt="" className="h-16 w-16 rounded-lg object-cover" />}
         <label className="text-xs text-slate-600">{p?.imageMime ? "Replace photo" : "Photo"}<input name="photo" type="file" accept="image/*" className="block text-sm" /></label>
@@ -42,14 +49,14 @@ const load = (q: string, show: string) => db.product.findMany({
   where: { ...(show === "inactive" ? { active: false } : show === "all" ? {} : { active: true }),
     ...(q ? { OR: [{ name: { contains: q, mode: "insensitive" } }, { sku: { contains: q, mode: "insensitive" } }, { section: { contains: q, mode: "insensitive" } }] } : {}) },
   orderBy: [{ section: "asc" }, { name: "asc" }],
-  select: { id: true, name: true, sku: true, category: true, unit: true, price: true, materialCost: true, laborCost: true, section: true, choiceGroup: true, description: true, imageMime: true, active: true, updatedAt: true, arcsiteProductId: true } });
+  select: { id: true, name: true, sku: true, category: true, unit: true, price: true, materialCost: true, laborCost: true, section: true, choiceGroup: true, description: true, imageMime: true, active: true, updatedAt: true, arcsiteProductId: true, selectionGroups: { select: { id: true, name: true } } } });
 
 export default async function PriceBookPage({ searchParams }: { searchParams: Promise<{ q?: string; show?: string; ok?: string; error?: string }> }) {
   const { perms } = await requirePriceBookAdmin();
   const canDelete = can(perms, "settings", "delete") || can(perms, "quotes", "delete");
   const sp = await searchParams;
   const q = (sp.q ?? "").trim(), show = sp.show ?? "active";
-  const [items, meta] = await Promise.all([load(q, show), db.product.findMany({ select: { section: true, choiceGroup: true } })]);
+  const [items, meta, looks] = await Promise.all([load(q, show), db.product.findMany({ select: { section: true, choiceGroup: true } }), db.selectionGroup.findMany({ orderBy: [{ order: "asc" }, { name: "asc" }], select: { id: true, name: true } })]);
   const sections = [...new Set(meta.map((m) => m.section).filter(Boolean))] as string[];
   const groups = [...new Set(meta.map((m) => m.choiceGroup).filter(Boolean))] as string[];
   const bySection = new Map<string, typeof items>();
@@ -75,7 +82,7 @@ export default async function PriceBookPage({ searchParams }: { searchParams: Pr
 
       <details className="bg-white rounded-xl border border-slate-200 p-4">
         <summary className="cursor-pointer font-medium text-violet-700">+ Add an item</summary>
-        <div className="mt-3"><ProductForm sections={sections} groups={groups} q={q} /></div>
+        <div className="mt-3"><ProductForm sections={sections} groups={groups} q={q} looks={looks} /></div>
       </details>
 
       <form className="flex flex-wrap gap-2">
@@ -95,12 +102,12 @@ export default async function PriceBookPage({ searchParams }: { searchParams: Pr
                 <summary className="flex cursor-pointer items-center gap-3 px-4 py-2.5 text-sm hover:bg-slate-50">
                   {p.imageMime ? <img src={`/settings/price-book/photo/${p.id}?v=${p.updatedAt.getTime()}`} alt="" className="h-9 w-9 rounded object-cover" /> : <span className="h-9 w-9 rounded bg-slate-100" />}
                   <span className="min-w-0 flex-1"><span className={`block truncate font-medium ${p.active ? "text-slate-900" : "text-slate-400"}`}>{p.name}</span>
-                    <span className="block truncate text-xs text-slate-500">{[p.sku ? `SKU ${p.sku}` : null, p.choiceGroup ? `choice: ${p.choiceGroup}` : null, !p.description ? "no customer description" : null, !p.active ? "inactive" : null].filter(Boolean).join(" · ")}</span></span>
+                    <span className="block truncate text-xs text-slate-500">{[p.sku ? `SKU ${p.sku}` : null, p.choiceGroup ? `choice: ${p.choiceGroup}` : null, p.selectionGroups.length ? `picks: ${p.selectionGroups.map((g) => g.name).join(", ")}` : null, !p.description ? "no customer description" : null, !p.active ? "inactive" : null].filter(Boolean).join(" · ")}</span></span>
                   {p.arcsiteProductId && <span className="rounded bg-sky-100 px-1.5 text-xs text-sky-800">ArcSite</span>}
                   <span className="w-28 text-right tabular-nums">{usd(p.price, 2)}<span className="text-xs text-slate-500">/{UNIT[p.unit]}</span></span>
                   <span className="hidden w-24 text-right text-xs tabular-nums text-slate-500 sm:block">cost {usd(Number(p.materialCost) + Number(p.laborCost), 2)}</span>
                 </summary>
-                <div className="border-t border-slate-100 bg-slate-50 px-4 py-4"><ProductForm p={p} sections={sections} groups={groups} q={q} />
+                <div className="border-t border-slate-100 bg-slate-50 px-4 py-4"><ProductForm p={p} sections={sections} groups={groups} q={q} looks={looks} />
                   {canDelete && (
                     <details className="mt-3 text-sm">
                       <summary className="cursor-pointer text-red-700">Delete this item…</summary>

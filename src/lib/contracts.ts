@@ -10,6 +10,7 @@ import { randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { audit } from "./audit";
+import { selectionsForLines, selectionText } from "./selections";
 import { getSetting } from "./settings";
 import { applyDiscount } from "./quote-math";
 import { advanceDeal } from "./sales-flow";
@@ -38,8 +39,9 @@ export async function createContractFromQuote(quoteId: string, opts: { paymentMe
   if (!["approved", "converted"].includes(q.status)) throw new Error("The customer has to approve the quote first.");
   const option = q.options.find((o) => o.id === q.approvedOptionId) ?? q.options.find((o) => o.selected);
   if (!option) throw new Error("This quote has no approved option.");
+  const sels = await selectionsForLines(option.lineItems);
   const items: ScopeItem[] = option.lineItems.filter((l) => !l.isOptional).map((l) => ({
-    name: l.name, description: l.description, quantity: Number(l.quantity), unit: l.unit, unitPrice: Number(l.unitPrice), total: r2(Number(l.quantity) * Number(l.unitPrice)) }));
+    name: l.name, description: [l.description, selectionText(sels.get(l.id))].filter(Boolean).join("\n") || null, quantity: Number(l.quantity), unit: l.unit, unitPrice: Number(l.unitPrice), total: r2(Number(l.quantity) * Number(l.unitPrice)) }));
   const subtotal = r2(items.reduce((s, i) => s + i.total, 0));
   const { total } = applyDiscount(subtotal, Number(q.discount));
   const scope: Scope = { option: option.name, items, subtotal, discount: r2(subtotal - total), total };

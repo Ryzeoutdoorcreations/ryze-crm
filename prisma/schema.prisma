@@ -279,8 +279,54 @@ model Product {
   imageData    Bytes?
   updatedAt    DateTime    @default(now()) @updatedAt
   lineItems    QuoteLineItem[]
+  /// Color/material choices offered with this item on the proposal (e.g. "Paver color")
+  selectionGroups SelectionGroup[]
 
   @@index([sku])
+}
+
+/// A set of looks the customer picks from on the proposal, e.g. "Paver color", "Gravel color", "Stone type"
+model SelectionGroup {
+  id        String            @id @default(cuid())
+  name      String            @unique
+  order     Int               @default(0)
+  options   SelectionOption[]
+  products  Product[]
+  picks     LineSelection[]
+}
+
+/// One swatch in a group, e.g. "Toscana" in "Paver color"
+model SelectionOption {
+  id          String         @id @default(cuid())
+  groupId     String
+  group       SelectionGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  /// Added to the line's price per unit when picked (0 = no extra charge)
+  unitPriceDiff Decimal      @default(0) @db.Decimal(12, 2)
+  imageMime   String?
+  imageData   Bytes?
+  active      Boolean        @default(true)
+  order       Int            @default(0)
+  updatedAt   DateTime       @default(now()) @updatedAt
+  picks       LineSelection[]
+}
+
+/// A selection offered on a quote line, and what the customer or rep picked
+model LineSelection {
+  id          String           @id @default(cuid())
+  lineItemId  String
+  lineItem    QuoteLineItem    @relation(fields: [lineItemId], references: [id], onDelete: Cascade)
+  groupId     String
+  group       SelectionGroup   @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  optionId    String?
+  option      SelectionOption? @relation(fields: [optionId], references: [id], onDelete: SetNull)
+  /// Per-unit amount already added to the line's unitPrice for this pick
+  appliedDiff Decimal          @default(0) @db.Decimal(12, 2)
+  pickedBy    String?
+  updatedAt   DateTime         @default(now()) @updatedAt
+
+  @@unique([lineItemId, groupId])
 }
 
 model Quote {
@@ -355,6 +401,7 @@ model QuoteLineItem {
   /// Heading this line sits under on the customer's proposal (e.g. "Demolition", "Turf"); empty = the option's main section
   section     String?
   order       Int         @default(0)
+  selections  LineSelection[]
 }
 
 // ───────────── Production ─────────────

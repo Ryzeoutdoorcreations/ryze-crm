@@ -11,6 +11,7 @@ import { can } from "@/lib/permissions";
 import { getSetting } from "@/lib/settings";
 import { optionTotals, applyDiscount } from "@/lib/quote-math";
 import { advanceDeal } from "@/lib/sales-flow";
+import { applyPick, offerGroup, removeGroup } from "@/lib/selections";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const num = (f: FormData, k: string) => Number(str(f, k).replace(/[$,]/g, "")) || 0;
@@ -166,6 +167,18 @@ export async function presentQuote(formData: FormData) {
     await db.activity.create({ data: { type: "quote_sent", body: `Quote #${q.number} presented in person`, customerId: q.customerId, opportunityId: q.opportunityId, userId: session.user.id } });
   }
   redirect(`/q/${token}?present=1`);
+}
+
+/** Rep sets (or clears) a color/material pick on a line, adds a pick group to a line, or drops one. */
+export async function setLineSelection(formData: FormData) {
+  const session = await requireAccess("quotes", "edit");
+  const lineId = str(formData, "lineId"), groupId = str(formData, "groupId");
+  await ownLine(session, lineId);
+  const line = await db.quoteLineItem.findUniqueOrThrow({ where: { id: lineId }, include: { option: { select: { quoteId: true } } } });
+  if (formData.get("drop")) await removeGroup(lineId, groupId);
+  else if (formData.get("add")) await offerGroup(lineId, str(formData, "addGroupId"));
+  else await applyPick(lineId, groupId, str(formData, "optionId") || null, session.user.name ?? "rep");
+  await recalc(line.option.quoteId);
 }
 
 export async function sendQuote(formData: FormData) {

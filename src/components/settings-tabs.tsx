@@ -6,6 +6,7 @@ export const SETTINGS_TABS = [
   { href: "/settings/users", label: "Users" },
   { href: "/settings/roles", label: "Roles & permissions" },
   { href: "/settings/price-book", label: "Price book" },
+  { href: "/settings/selections", label: "Colors & materials" },
   { href: "/settings/crews", label: "Crews" },
   { href: "/settings/automations", label: "Automations" },
   { href: "/settings/integrations", label: "Integrations" },

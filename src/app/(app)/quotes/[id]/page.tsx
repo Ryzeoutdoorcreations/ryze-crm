@@ -10,7 +10,7 @@ import { getSetting } from "@/lib/settings";
 import { optionTotals, applyDiscount } from "@/lib/quote-math";
 import { usd, date } from "@/lib/format";
 import { createContract } from "../../contracts/actions";
-import { addLine, addOption, approveDiscount, deleteLine, deleteOption, renameOption, sendQuote, setDiscount, updateLine } from "../actions";
+import { addLine, addOption, approveDiscount, deleteLine, deleteOption, presentQuote, renameOption, sendQuote, setDiscount, updateLine } from "../actions";
 
 const UNIT: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hour" };
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
@@ -52,6 +52,9 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
         </div>
         <div className="flex gap-2 items-center">
           {publicUrl && <a href={publicUrl} target="_blank" className={`${btn} border border-slate-300`}>Customer view</a>}
+          {edit && !["converted", "archived"].includes(q.status) && (
+            <form action={presentQuote}><input type="hidden" name="quoteId" value={q.id} />
+              <button disabled={q.discountStatus === "pending"} className={`${btn} border border-violet-300 text-violet-800 disabled:opacity-40`}>▶ Present</button></form>)}
           {edit && !["converted", "archived"].includes(q.status) && (
             <form action={sendQuote}><input type="hidden" name="quoteId" value={q.id} />
               <button disabled={q.discountStatus === "pending"} className={`${btn} bg-violet-700 text-white disabled:opacity-40`}>{q.publicToken ? "Re-share link" : "Send to customer"}</button></form>)}
@@ -103,6 +106,8 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
               {q.options.length > 1 && <form action={deleteOption}><input type="hidden" name="optionId" value={opt.id} /><button className={`${btn} text-red-600`}>Delete option</button></form>}
             </div>
           )}
+          <datalist id={`groups-${opt.id}`}>{[...new Set(opt.lineItems.map((l) => l.choiceGroup).filter(Boolean))].map((g) => <option key={g} value={g!} />)}</datalist>
+          <p className="text-xs text-slate-500">Tip: give two or more lines the same <b>choice group</b> (e.g. &quot;Turf type&quot;) and the customer picks one on their proposal; the price updates as they pick. Tick &quot;not default&quot; on the ones that shouldn&apos;t be pre-selected.</p>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="text-left text-slate-500"><tr>
@@ -118,7 +123,9 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
                         <span className="flex items-center gap-1"><input name="quantity" type="number" step="0.01" defaultValue={Number(l.quantity)} disabled={!edit} className={`${input} w-24`} /><span className="text-xs text-slate-500">{UNIT[l.unit]}</span></span>
                         <input name="unitPrice" type="number" step="0.01" defaultValue={Number(l.unitPrice)} disabled={!edit} className={`${input} w-28`} />
                         {costs && <input name="unitCost" type="number" step="0.01" defaultValue={Number(l.unitCost)} disabled={!edit || !approver} className={`${input} w-28`} />}
-                        <label className="flex items-center gap-1 text-xs"><input type="checkbox" name="isOptional" defaultChecked={l.isOptional} disabled={!edit} /> optional</label>
+                        <label className="flex items-center gap-1 text-xs"><input type="checkbox" name="isOptional" defaultChecked={l.isOptional} disabled={!edit} /> {l.choiceGroup ? "not default" : "optional"}</label>
+                        <input name="choiceGroup" defaultValue={l.choiceGroup ?? ""} disabled={!edit} list={`groups-${opt.id}`} placeholder="Choice group" title="Lines with the same choice group are alternatives the customer picks between (e.g. Turf type). Leave one not optional as the default."
+                          className={`${input} w-32 ${l.choiceGroup ? "border-violet-300 bg-violet-50" : ""}`} />
                         <span className="ml-auto tabular-nums w-28 text-right">{usd(Number(l.quantity) * Number(l.unitPrice), 2)}</span>
                         {edit && <button className="text-violet-700 text-xs">Save</button>}
                         {edit && <button formAction={deleteLine} className="text-red-600 text-xs">Remove</button>}

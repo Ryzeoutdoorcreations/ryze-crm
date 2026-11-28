@@ -1,22 +1,28 @@
 import { notFound, redirect } from "next/navigation";
 import { headers } from "next/headers";
+import type { Metadata } from "next";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { optionTotals, applyDiscount } from "@/lib/quote-math";
-import { usd, date } from "@/lib/format";
+import { date, phone as fmtPhone } from "@/lib/format";
 import { advanceDeal } from "@/lib/sales-flow";
+import { getSetting } from "@/lib/settings";
+import { paymentOptions } from "@/lib/goodleap";
+import { QuoteProposal, type ProposalOption } from "@/components/quote-proposal";
 
-// Public customer page for a quote. No login; the unguessable token is the key.
+// Public customer page for a quote. No login; the unguessable token is the key. ?present=1 is the rep's in-home mode.
 
-const UNIT: Record<string, string> = { EACH: "", SQFT: " sq ft", LINFT: " lin ft", HOUR: " hr" };
-
+export const metadata: Metadata = { title: "Your Ryze proposal", robots: { index: false, follow: false } };
+const BRAND = "#6d28d9"; // Ryze purple, from the logo (cyan / purple / pink)
+const UNIT: Record<string, string> = { EACH: "", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hr" };
 
 async function respond(formData: FormData) {
   "use server";
   const token = String(formData.get("token"));
+  const back = `/q/${token}${formData.get("present") ? "?present=1" : ""}`;
   const q = await db.quote.findUnique({ where: { publicToken: token } });
-  if (!q || ["approved", "converted", "archived"].includes(q.status)) redirect(`/q/${token}`);
-  if (q.expiresAt && q.expiresAt < new Date()) redirect(`/q/${token}`);
+  if (!q || ["approved", "converted", "archived"].includes(q.status)) redirect(back);
+  if (q.expiresAt && q.expiresAt < new Date()) redirect(back);
   const name = String(formData.get("name") ?? "").trim().slice(0, 120);
   const ip = (await headers()).get("x-forwarded-for")?.split(",")[0] ?? null;
   if (formData.get("intent") === "changes") {
@@ -25,88 +31,120 @@ async function respond(formData: FormData) {
     await db.activity.create({ data: { type: "quote_changes_requested", body: `${name || "Customer"} asked for changes on quote #${q.number}: ${message}`, customerId: q.customerId, opportunityId: q.opportunityId } });
     await advanceDeal(q.opportunityId, "follow_up", `customer asked for changes on quote #${q.number}`);
     await audit(null, "quote", q.id, "customer_changes_requested", { name, ip });
-  } else {
-    const optionId = String(formData.get("optionId"));
-    const option = await db.quoteOption.findFirst({ where: { id: optionId, quoteId: q.id } });
-    if (!option || !name) redirect(`/q/${token}?error=1`);
-    const addOns = formData.getAll("addOn").map(String);
-    await db.$transaction([
-      db.quoteOption.updateMany({ where: { quoteId: q.id }, data: { selected: false } }),
-      db.quoteOption.update({ where: { id: option.id }, data: { selected: true } }),
-      db.quoteLineItem.updateMany({ where: { optionId: option.id, isOptional: true, id: { in: addOns } }, data: { isOptional: false } }),
-      db.quote.update({ where: { id: q.id }, data: { status: "approved", approvedAt: new Date(), approvedOptionId: option.id, approvedByName: name } }),
-    ]);
-    await db.activity.create({ data: { type: "quote_approved", body: `${name} approved ${option.name} on quote #${q.number}${addOns.length ? ` with ${addOns.length} add-on(s)` : ""}`, customerId: q.customerId, opportunityId: q.opportunityId } });
-    await advanceDeal(q.opportunityId, "contract_pending", `customer approved quote #${q.number}`);
-    await audit(null, "quote", q.id, "customer_approved", { name, ip, optionId: option.id, addOns });
+    redirect(back);
   }
-  redirect(`/q/${token}`);
+  const optionId = String(formData.get("optionId"));
+  const option = await db.quoteOption.findFirst({ where: { id: optionId, quoteId: q.id }, include: { lineItems: true } });
+  const signature = String(formData.get("signature") ?? "");
+  if (!option || !name || !signature.startsWith("data:image/png;base64,") || signature.length > 400_000) redirect(`${back}${back.includes("?") ? "&" : "?"}error=1`);
+  const addOns = new Set(formData.getAll("addOn").map(String));
+  const choices = new Set(formData.getAll("choice").map(String));
+  // Chosen lines become part of the job; unchosen alternatives and add-ons stay optional (kept for the record).
+  const keep = option.lineItems.filter((l) => (l.choiceGroup ? choices.has(l.id) : !l.isOptional || addOns.has(l.id)));
+  const groups = new Set(option.lineItems.filter((l) => l.choiceGroup).map((l) => l.choiceGroup));
+  for (const g of groups) if (!keep.some((l) => l.choiceGroup === g)) redirect(`${back}${back.includes("?") ? "&" : "?"}error=1`);
+  const total = applyDiscount(optionTotals(keep.map((l) => ({ ...l, isOptional: false }))).price, Number(q.discount)).total;
+  await db.$transaction([
+    db.quoteOption.updateMany({ where: { quoteId: q.id }, data: { selected: false } }),
+    db.quoteOption.update({ where: { id: option.id }, data: { selected: true } }),
+    ...option.lineItems.map((l) => db.quoteLineItem.update({ where: { id: l.id }, data: { isOptional: !keep.includes(l) } })),
+    db.quote.update({ where: { id: q.id }, data: { status: "approved", approvedAt: new Date(), approvedOptionId: option.id, approvedByName: name, approvedSignature: signature, total } }),
+    ...(q.opportunityId ? [db.opportunity.update({ where: { id: q.opportunityId }, data: { value: total } })] : []),
+  ]);
+  const extras = [addOns.size ? `${addOns.size} upgrade(s)` : null, choices.size ? `choices: ${keep.filter((l) => l.choiceGroup).map((l) => l.name).join(", ")}` : null].filter(Boolean).join("; ");
+  await db.activity.create({ data: { type: "quote_approved", body: `${name} signed and approved ${option.name} on quote #${q.number} for $${total.toLocaleString("en-US", { minimumFractionDigits: 2 })}${extras ? ` (${extras})` : ""}${formData.get("present") ? " in person" : ""}`,
+    customerId: q.customerId, opportunityId: q.opportunityId } });
+  await advanceDeal(q.opportunityId, "contract_pending", `customer approved quote #${q.number}`);
+  await audit(null, "quote", q.id, "customer_approved", { name, ip, optionId: option.id, addOns: [...addOns], choices: [...choices], present: !!formData.get("present") });
+  redirect(back);
 }
 
-export default async function PublicQuote({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ error?: string }> }) {
+export default async function PublicQuote({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ error?: string; present?: string }> }) {
   const { token } = await params;
-  const { error } = await searchParams;
+  const { error, present } = await searchParams;
   const q = await db.quote.findUnique({ where: { publicToken: token }, include: { customer: true, property: true,
+    images: { select: { id: true, optionId: true, lineItemId: true }, orderBy: { createdAt: "desc" } },
+    opportunity: { select: { owner: { select: { name: true, email: true, phone: true } } } },
     options: { orderBy: { order: "asc" }, include: { lineItems: { orderBy: { order: "asc" } } } } } });
   if (!q) notFound();
-  if (!q.viewedAt) {
+  if (!q.viewedAt && !present) {
     await db.quote.update({ where: { id: q.id }, data: { viewedAt: new Date(), status: q.status === "sent" ? "viewed" : q.status } });
     await db.activity.create({ data: { type: "quote_viewed", body: `Customer opened quote #${q.number}`, customerId: q.customerId, opportunityId: q.opportunityId } });
   }
   const done = ["approved", "converted"].includes(q.status);
-  const expired = !done && q.expiresAt && q.expiresAt < new Date();
-  const discount = Number(q.discount);
+  const expired = !done && !!q.expiresAt && q.expiresAt < new Date();
+  const rep = q.opportunity?.owner ?? (q.createdById ? await db.user.findUnique({ where: { id: q.createdById }, select: { name: true, email: true, phone: true } }) : null);
+  const showLinePrices = Number(await getSetting("quotes.showLinePrices")) === 1;
+  const productIds = [...new Set(q.options.flatMap((o) => o.lineItems.map((l) => l.productId)).filter((x): x is string => !!x))];
+  const withPhotos = productIds.length ? await db.product.findMany({ where: { id: { in: productIds }, imageMime: { not: null } }, select: { id: true, updatedAt: true } }) : [];
+  const productImg = new Map(withPhotos.map((p) => [p.id, `${p.id}?v=${p.updatedAt.getTime()}`]));
+
+  // Once approved, show only what they picked.
+  const shown = done && q.approvedOptionId ? q.options.filter((o) => o.id === q.approvedOptionId) : q.options;
+  const options: ProposalOption[] = shown.filter((o) => o.lineItems.length).map((o) => ({
+    id: o.id, name: o.name, imageUrl: (() => { const img = q.images.find((i) => i.optionId === o.id && !i.lineItemId); return img ? `/q/${token}/image/${img.id}` : null; })(),
+    lines: o.lineItems.filter((l) => !(done && l.isOptional)).map((l) => ({ id: l.id, name: l.name, description: l.description, qty: Number(l.quantity), unit: UNIT[l.unit] ?? "",
+      unitPrice: Number(l.unitPrice), amount: Math.round(Number(l.quantity) * Number(l.unitPrice) * 100) / 100, isOptional: done ? false : l.isOptional, choiceGroup: done ? null : l.choiceGroup,
+      section: l.section, imageUrl: (() => { const img = q.images.find((i) => i.lineItemId === l.id); return img ? `/q/${token}/image/${img.id}` : l.productId && productImg.get(l.productId) ? `/q/${token}/product/${productImg.get(l.productId)}` : null; })() })),
+  }));
+  // Monthly payment: GoodLeap's lowest payment for a typical total, scaled as choices change.
+  let monthlyFactor: number | null = null;
+  const ref = Math.max(...q.options.map((o) => optionTotals(o.lineItems).price), 0);
+  if (ref > 0 && !done) {
+    const po = await paymentOptions(ref).catch(() => null);
+    const best = po?.options.map((o) => o.monthly).filter((m): m is number => !!m).sort((a, b) => a - b)[0];
+    if (best) monthlyFactor = best / ref;
+  }
+  const addr = q.property?.street1 ? [q.property.street1, q.property.city].filter(Boolean).join(", ") : null;
+  const first = q.customer.firstName || q.customer.displayName.split(/\s+/)[0];
+
+  const cover = options.find((o) => o.imageUrl)?.imageUrl ?? options.flatMap((o) => o.lines).find((l) => l.imageUrl)?.imageUrl ?? null;
+
   return (
-    <main className="min-h-screen bg-slate-50 px-4 py-8">
-      <div className="max-w-3xl mx-auto space-y-6">
-        <header>
-          <p className="text-xs font-semibold tracking-widest text-violet-700 uppercase">Ryze Outdoor Creations</p>
-          <h1 className="text-2xl font-bold text-slate-900 mt-1">{q.title ?? `Quote #${q.number}`}</h1>
-          <p className="text-sm text-slate-600 mt-1">Prepared for {q.customer.displayName}{q.property?.street1 && ` · ${q.property.street1}, ${q.property.city ?? ""}`} · Quote #{q.number} · {date(q.sentAt ?? q.createdAt)}{q.expiresAt && ` · Valid until ${date(q.expiresAt)}`}</p>
-        </header>
-        {done && <div className="rounded-lg bg-green-50 border border-green-200 p-4 text-green-900">Thank you{q.approvedByName ? `, ${q.approvedByName}` : ""}! This quote was approved on {date(q.approvedAt)}. We&apos;ll be in touch about your contract and schedule.</div>}
-        {q.status === "changes_requested" && <div className="rounded-lg bg-amber-50 border border-amber-200 p-4 text-amber-900">Thanks, we got your change request and will send an updated quote.</div>}
-        {expired && <div className="rounded-lg bg-slate-100 border border-slate-200 p-4">This quote has expired. Please contact us for updated pricing.</div>}
-        {error && <div className="rounded-lg bg-red-50 border border-red-200 p-4 text-red-800">Please choose an option and type your name to approve.</div>}
-        <form action={respond} className="space-y-4">
-          <input type="hidden" name="token" value={token} />
-          {q.options.map((o) => {
-            const t = optionTotals(o.lineItems);
-            const { total } = applyDiscount(t.price, discount);
-            return (
-              <section key={o.id} className={`bg-white rounded-xl border p-5 ${q.approvedOptionId === o.id ? "border-green-500" : "border-slate-200"}`}>
-                <label className="flex items-center gap-3">
-                  {!done && !expired && <input type="radio" name="optionId" value={o.id} defaultChecked={q.options.length === 1} className="h-4 w-4" />}
-                  <h2 className="font-semibold text-lg text-slate-900">{o.name}</h2>
-                  <span className="ml-auto text-lg font-semibold tabular-nums">{usd(total, 2)}</span>
-                </label>
-                <ul className="mt-3 divide-y divide-slate-100 text-sm">
-                  {o.lineItems.map((l) => (
-                    <li key={l.id} className="py-2 flex gap-3">
-                      {l.isOptional && !done && !expired && <input type="checkbox" name="addOn" value={l.id} className="mt-1" />}
-                      <div className="flex-1"><p className="font-medium">{l.name}{l.isOptional && <span className="ml-2 text-xs text-violet-700">optional add-on</span>}</p>
-                        {l.description && <p className="text-slate-500">{l.description}</p>}
-                        <p className="text-slate-500">{Number(l.quantity)}{UNIT[l.unit]} × {usd(l.unitPrice, 2)}</p></div>
-                      <span className="tabular-nums">{usd(Number(l.quantity) * Number(l.unitPrice), 2)}</span>
-                    </li>
-                  ))}
-                </ul>
-                {discount > 0 && <p className="text-sm text-slate-600 text-right mt-2">Includes discount of {usd(discount, 2)}</p>}
-              </section>
-            );
-          })}
-          {!done && !expired && (
-            <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
-              <label className="block text-sm font-medium">Your full name<input name="name" className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" /></label>
-              <button name="intent" value="approve" className="w-full sm:w-auto rounded-md bg-violet-700 text-white px-6 py-2.5 font-medium">Approve selected option</button>
-              <details className="text-sm">
-                <summary className="cursor-pointer text-violet-700">Request changes instead</summary>
-                <textarea name="message" rows={3} placeholder="What would you like changed?" className="mt-2 w-full rounded-md border border-slate-300 px-3 py-2" />
-                <button name="intent" value="changes" className="mt-2 rounded-md border border-slate-300 px-4 py-2">Send request</button>
-              </details>
+    <main style={{ ["--brand" as string]: BRAND }} className="min-h-screen bg-[#ecebe7] pb-10 print:bg-white">
+      <div className="mx-auto max-w-5xl space-y-8 px-3 pt-4 sm:px-6 sm:pt-6">
+        {present && <a href={`/quotes/${q.id}`} className="inline-block text-xs text-slate-500 underline print:hidden">← Back to CRM</a>}
+        <section className="overflow-hidden rounded-[2rem] bg-white">
+          <div className="relative h-48 bg-[linear-gradient(120deg,#0b0b14,#3b0f7a_45%,#c2187a_80%,#22d3ee)] sm:h-72">
+            {cover && <img src={cover} alt="" className="absolute inset-0 h-full w-full object-cover" />}
+            <img src="/ryze-logo.png" alt="Ryze Outdoor Creations" className="absolute left-4 top-4 h-24 w-24 rounded-2xl bg-black object-contain shadow-lg ring-4 ring-white/90 sm:left-8 sm:top-8 sm:h-36 sm:w-36" />
+          </div>
+          <div className="grid gap-6 p-5 sm:grid-cols-[1fr_auto] sm:p-8">
+            <div className="space-y-4">
+              <h1 className="text-3xl font-semibold text-slate-900">{q.title ?? "Your outdoor project"}</h1>
+              {rep && (
+                <p className="flex flex-wrap items-center gap-3 text-slate-700"><span className="grid h-10 w-10 place-items-center rounded-full bg-slate-100">👤</span>Presented by
+                  <span className="rounded-full bg-[var(--brand)] px-3.5 py-1 font-medium text-white">{rep.name}</span></p>
+              )}
+              <p className="flex items-center gap-3 text-slate-700"><span className="grid h-10 w-10 place-items-center rounded-full bg-slate-100">📅</span>{date(q.sentAt ?? q.createdAt)}{q.expiresAt && !done ? <span className="text-slate-500">· valid until {date(q.expiresAt)}</span> : null}</p>
+              {addr && <p className="flex items-center gap-3 text-slate-700"><span className="grid h-10 w-10 place-items-center rounded-full bg-slate-100">📍</span>{addr}</p>}
             </div>
-          )}
-        </form>
+            <div className="space-y-1 text-sm sm:text-right">
+              <p className="text-slate-500">Prepared for</p><p className="text-lg font-medium text-slate-900">{q.customer.displayName}</p>
+              <p className="text-slate-500">Proposal #{q.number}</p>
+              {rep && (<div className="pt-3"><p className="font-medium text-slate-900">Contact</p>
+                {rep.phone && <p><a href={`tel:${rep.phone}`} className="text-[var(--brand)]">{fmtPhone(rep.phone)}</a></p>}
+                {rep.email && <p><a href={`mailto:${rep.email}`} className="text-[var(--brand)]">{rep.email}</a></p>}</div>)}
+            </div>
+          </div>
+        </section>
+
+        {!done && !expired && <p className="px-1 text-lg text-slate-700">Hi {first}, thanks for having us out. Here&apos;s your design and pricing. Try the options below and the price updates as you go. When you&apos;re ready, approve and sign.</p>}
+        {done && (
+          <div className="rounded-3xl bg-green-50 p-6 text-green-900">
+            <p className="text-lg font-semibold">Thank you{q.approvedByName ? `, ${q.approvedByName}` : ""}! 🎉</p>
+            <p>You approved this proposal on {date(q.approvedAt)}. We&apos;ll be in touch about your contract and schedule.</p>
+            {q.approvedSignature && <img src={q.approvedSignature} alt="Your signature" className="mt-3 h-16 rounded bg-white p-1" />}
+          </div>
+        )}
+        {q.status === "changes_requested" && <div className="rounded-3xl bg-amber-50 p-5 text-amber-900">Thanks, we got your change request and will send an updated proposal.</div>}
+        {expired && <div className="rounded-3xl bg-white p-5">This proposal has expired. Please contact us for updated pricing.</div>}
+        {error && <div className="rounded-3xl bg-red-50 p-5 text-red-800">Please type your name and sign to approve.</div>}
+        {options.length ? (
+          <QuoteProposal token={token} options={options} discount={Number(q.discount)} showLinePrices={showLinePrices} monthlyFactor={monthlyFactor}
+            locked={done || expired} approvedOptionId={done ? q.approvedOptionId : null} present={!!present} respond={respond} />
+        ) : <p className="text-slate-600">This proposal is still being prepared.</p>}
+        <footer className="pt-2 text-center text-xs text-slate-500">Ryze Outdoor Creations · Arizona</footer>
       </div>
     </main>
   );

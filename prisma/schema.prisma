@@ -268,7 +268,19 @@ model Product {
   minimumPrice Decimal?    @db.Decimal(12, 2)
   taxable      Boolean     @default(true)
   active       Boolean     @default(true)
+  /// Matches ArcSite line items (ArcSite SKU), so pushed designs pick up this item's photo, description, section and cost
+  sku          String?
+  arcsiteProductId String?
+  /// Heading on the customer's proposal (e.g. "Turf", "Demolition")
+  section      String?
+  /// Items in the same choice group are offered as alternatives (e.g. "Turf type")
+  choiceGroup  String?
+  imageMime    String?
+  imageData    Bytes?
+  updatedAt    DateTime    @default(now()) @updatedAt
   lineItems    QuoteLineItem[]
+
+  @@index([sku])
 }
 
 model Quote {
@@ -301,6 +313,9 @@ model Quote {
   approvedByName   String?
   /// Set when the quote was pushed from an ArcSite project (one quote per project)
   arcsiteProjectId String?   @unique
+  /// The customer's drawn signature (PNG data URL) when they approved
+  approvedSignature String?
+  images        QuoteImage[]
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
 
@@ -335,6 +350,10 @@ model QuoteLineItem {
   unitPrice   Decimal     @db.Decimal(12, 2)
   unitCost    Decimal     @default(0) @db.Decimal(12, 2)
   isOptional  Boolean     @default(false)
+  /// Lines sharing a group are alternatives the customer picks between (e.g. "Turf type"); the one not marked optional is the default
+  choiceGroup String?
+  /// Heading this line sits under on the customer's proposal (e.g. "Demolition", "Turf"); empty = the option's main section
+  section     String?
   order       Int         @default(0)
 }
 
@@ -629,4 +648,21 @@ model FinancingLoan {
 
   @@index([customerId])
   @@index([jobId])
+}
+
+/// A picture shown on the customer's quote (e.g. the ArcSite design for an option). Kept in the database so links never expire.
+model QuoteImage {
+  id        String   @id @default(cuid())
+  quoteId   String
+  quote     Quote    @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  optionId  String?
+  /// Set for a line item's photo (shown on its card and as its swatch)
+  lineItemId String?
+  /// Where it came from, e.g. "arcsite:<drawingId>"
+  source    String?
+  mime      String
+  data      Bytes
+  createdAt DateTime @default(now())
+
+  @@index([quoteId])
 }

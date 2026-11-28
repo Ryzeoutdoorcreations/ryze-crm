@@ -21,8 +21,8 @@ type Address = { street?: string | null; city?: string | null; state?: string | 
 export type ArcProject = { id: string; name?: string | null; job_number?: string | null;
   customer?: { name?: string | null; phone?: string | null; second_phone?: string | null; email?: string | null; second_email?: string | null; address?: Address } | null;
   work_site_address?: Address; sales_rep?: { name?: string | null; email?: string | null; phone?: string | null } | null };
-export type ArcDrawing = { id: string; project_id: string; name?: string | null };
-type ArcLine = { name?: string | null; description?: string | null; quantity?: number | null; total?: number | null; price?: number | null; cost?: number | null; unit?: string | null; sku?: string | null };
+export type ArcDrawing = { id: string; project_id: string; name?: string | null; png_url?: string | null };
+type ArcLine = { name?: string | null; description?: string | null; quantity?: number | null; total?: number | null; price?: number | null; cost?: number | null; unit?: string | null; sku?: string | null; product_id?: string | null };
 export type ArcLineItems = { line_items?: ArcLine[]; subtotal?: number; discount?: number | null; discount_description?: string | null;
   markup?: number | null; markup_description?: string | null; taxes?: { name?: string | null; total?: number | null }[]; total?: number };
 
@@ -68,17 +68,17 @@ function unitFor(u?: string | null): PricingUnit {
 
 /** Turns ArcSite's line items (plus its discount, markup and taxes) into CRM lines whose sum equals ArcSite's total. */
 export function linesFromArcsite(li: ArcLineItems) {
-  const lines: { name: string; description: string | null; quantity: number; unit: PricingUnit; unitPrice: number; unitCost: number; order: number }[] = [];
+  const lines: { name: string; description: string | null; quantity: number; unit: PricingUnit; unitPrice: number; unitCost: number; order: number; sku?: string | null; arcProductId?: string | null }[] = [];
   for (const l of li.line_items ?? []) {
     const total = Number(l.total ?? 0), qty = Number(l.quantity ?? 0), unit = unitFor(l.unit);
     const known = unit !== "EACH" || /^(ea|each|pcs?|units?)?$/i.test((l.unit ?? "").trim());
     // Our quantities keep 2 decimals; when that would change the price, bill it as 1 × the line total instead.
     const q2 = r2(qty), price = l.price != null ? Number(l.price) : qty ? total / qty : total;
     const exact = q2 > 0 && Math.abs(r2(q2 * r2(price)) - r2(total)) < 0.01;
-    const desc = [clean(l.description), !known && l.unit ? `${qty} ${l.unit}` : null, !exact && qty && qty !== 1 ? `${qty} ${l.unit ?? ""}`.trim() : null, l.sku ? `SKU ${l.sku}` : null]
+    const desc = [clean(l.description), !known && l.unit ? `${qty} ${l.unit}` : null, !exact && qty && qty !== 1 ? `${qty} ${l.unit ?? ""}`.trim() : null]
       .filter((v, i, a) => v && a.indexOf(v) === i).join(" · ") || null;
     const cost = Number(l.cost ?? 0);
-    lines.push({ name: clean(l.name) ?? "Item", description: desc, order: lines.length,
+    lines.push({ name: clean(l.name) ?? "Item", description: desc, order: lines.length, sku: clean(l.sku), arcProductId: clean(l.product_id),
       ...(exact ? { quantity: q2, unit, unitPrice: r2(price), unitCost: r2(cost) }
         : { quantity: 1, unit: "EACH" as PricingUnit, unitPrice: r2(total), unitCost: r2(cost * (qty || 1)) }) });
   }
@@ -87,6 +87,69 @@ export function linesFromArcsite(li: ArcLineItems) {
   extra(clean(li.markup_description) ?? "Markup", Number(li.markup ?? 0));
   for (const t of li.taxes ?? []) extra(clean(t.name) ?? "Tax", Number(t.total ?? 0));
   return lines;
+}
+
+/**
+ * Links ArcSite lines to the CRM price book by SKU (or ArcSite product id): the quote line gets the price book item, so the
+ * customer's proposal shows its photo, customer description, section and choice group, and margins use its real cost.
+ * The price stays ArcSite's unless Settings say the price book wins ("arcsite.priceSource" = "pricebook").
+ */
+export async function withPriceBook(lines: ReturnType<typeof linesFromArcsite>) {
+  const skus = [...new Set(lines.map((l) => l.sku).filter(Boolean))] as string[];
+  const ids = [...new Set(lines.map((l) => l.arcProductId).filter(Boolean))] as string[];
+  const products = skus.length || ids.length ? await db.product.findMany({ where: { OR: [{ sku: { in: skus, mode: "insensitive" } }, { arcsiteProductId: { in: ids } }] } }) : [];
+  const priceBookWins = String(await getSetting("arcsite.priceSource")) === "pricebook";
+  return lines.map(({ sku, arcProductId, ...l }) => {
+    const p = products.find((x) => (sku && x.sku?.toLowerCase() === sku.toLowerCase()) || (arcProductId && x.arcsiteProductId === arcProductId));
+    if (!p) return { ...l, productId: null as string | null, section: null as string | null, choiceGroup: null as string | null };
+    const cost = Number(p.materialCost) + Number(p.laborCost);
+    const sameUnit = p.unit === l.unit;
+    return { ...l, productId: p.id, section: p.section, choiceGroup: p.choiceGroup,
+      description: p.description || l.description,
+      unitCost: cost > 0 && sameUnit ? cost : l.unitCost,
+      unitPrice: priceBookWins && sameUnit && Number(p.price) > 0 ? Number(p.price) : l.unitPrice };
+  });
+}
+
+/**
+ * For a line whose price book item is in a choice group (e.g. "Turf type"), adds the group's other active items as
+ * alternatives the customer can switch to on their proposal (same quantity, price book price).
+ */
+export async function withAlternatives(lines: Awaited<ReturnType<typeof withPriceBook>>) {
+  const groups = [...new Set(lines.map((l) => l.choiceGroup).filter(Boolean))] as string[];
+  if (!groups.length) return lines;
+  const alts = await db.product.findMany({ where: { choiceGroup: { in: groups }, active: true }, orderBy: { price: "asc" } });
+  const out: typeof lines = [];
+  for (const l of lines) {
+    out.push(l);
+    if (!l.choiceGroup || lines.some((x) => x !== l && x.choiceGroup === l.choiceGroup && out.includes(x))) continue;
+    for (const p of alts.filter((a) => a.choiceGroup === l.choiceGroup && a.id !== l.productId && a.unit === l.unit && Number(a.price) > 0))
+      out.push({ ...l, productId: p.id, name: p.name, description: p.description, unitPrice: Number(p.price), unitCost: Number(p.materialCost) + Number(p.laborCost), isOptional: true } as typeof l);
+  }
+  return out.map((l, i) => ({ ...l, order: i }));
+}
+
+/** Copies ArcSite's product list into the price book: links existing items by SKU, adds missing ones (inactive, no price yet). */
+export async function importArcsiteProducts() {
+  let matched = 0, created = 0, skipped = 0;
+  for (let page = 1; page <= 50; page++) {
+    const list = await api<{ id: string; name?: string; sku?: string; description?: string; cost?: number | null }[]>(`/products?page=${page}&per_page=100`);
+    for (const ap of list) {
+      const sku = clean(ap.sku);
+      if (!sku) { skipped++; continue; }
+      const existing = await db.product.findFirst({ where: { OR: [{ arcsiteProductId: ap.id }, { sku: { equals: sku, mode: "insensitive" } }] } });
+      if (existing) {
+        await db.product.update({ where: { id: existing.id }, data: { arcsiteProductId: ap.id, sku: existing.sku ?? sku, description: existing.description || clean(ap.description) } });
+        matched++;
+      } else {
+        await db.product.create({ data: { name: clean(ap.name) ?? sku, sku, arcsiteProductId: ap.id, description: clean(ap.description), category: "product", unit: "EACH",
+          price: 0, materialCost: Number(ap.cost ?? 0) || 0, active: false } });
+        created++;
+      }
+    }
+    if (list.length < 100) break;
+  }
+  return { matched, created, skipped };
 }
 
 /** Finds the customer by email or phone, or creates them (with the work site as their property). */
@@ -154,7 +217,7 @@ async function quoteForProject(p: ArcProject) {
 export async function syncDrawing(drawingId: string) {
   const d = await api<ArcDrawing>(`/drawings/${encodeURIComponent(drawingId)}`);
   const li = await api<ArcLineItems>(`/drawings/${encodeURIComponent(drawingId)}/line_items`);
-  const lines = linesFromArcsite(li);
+  const lines = await withAlternatives(await withPriceBook(linesFromArcsite(li)));
   if (!lines.length) return { skipped: "The design has no priced items yet." };
   const p = await api<ArcProject>(`/projects/${encodeURIComponent(d.project_id)}`);
   const { quote, created } = await quoteForProject(p);
@@ -179,7 +242,24 @@ export async function syncDrawing(drawingId: string) {
   await db.quote.update({ where: { id: quote.id }, data: { total } });
   if (quote.opportunityId) await db.opportunity.update({ where: { id: quote.opportunityId }, data: { value: total } });
   if (!created) await audit(null, "quote", quote.id, "arcsite_sync", { drawingId: d.id, lines: lines.length, total });
+  await saveDrawingImage(quote.id, option.id, d).catch((e) => console.error("ArcSite image", d.id, (e as Error).message));
   return { quoteId: quote.id, created, total };
+}
+
+/** Keeps a copy of the drawing's picture for the customer's quote page (ArcSite's own links expire after 24 hours). */
+async function saveDrawingImage(quoteId: string, optionId: string, d: ArcDrawing) {
+  if (!d.png_url) return;
+  const res = await fetch(d.png_url, { cache: "no-store", signal: AbortSignal.timeout(8000) });
+  if (!res.ok) return;
+  const mime = res.headers.get("content-type")?.split(";")[0] || "image/png";
+  if (!mime.startsWith("image/")) return;
+  const data = Buffer.from(await res.arrayBuffer());
+  if (!data.length || data.length > 6_000_000) return;
+  const source = `arcsite:${d.id}`;
+  await db.$transaction([
+    db.quoteImage.deleteMany({ where: { quoteId, source } }),
+    db.quoteImage.create({ data: { quoteId, optionId, source, mime, data } }),
+  ]);
 }
 
 /** Every drawing in a project (for the "Pull from ArcSite" button). */

@@ -1,0 +1,332 @@
+"use client";
+import { useMemo, useRef, useState } from "react";
+
+/**
+ * The customer's interactive proposal: sections of item cards with photos, material choices that change the price,
+ * upgrades, a project summary (printable as PDF) and a pinned total. Used for the emailed link and for Present mode.
+ */
+export type ProposalLine = { id: string; name: string; description: string | null; amount: number; qty: number; unit: string; unitPrice: number;
+  isOptional: boolean; choiceGroup: string | null; section: string | null; imageUrl: string | null };
+export type ProposalOption = { id: string; name: string; imageUrl: string | null; lines: ProposalLine[] };
+type Props = {
+  token: string; options: ProposalOption[]; discount: number; showLinePrices: boolean;
+  monthlyFactor: number | null; locked: boolean; approvedOptionId: string | null; present: boolean;
+  respond: (f: FormData) => Promise<void>;
+};
+
+const money = (n: number, cents = true) => n.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: cents ? 2 : 0 });
+const qtyText = (l: ProposalLine) => (l.unit ? { per: `${money(l.unitPrice)} / ${l.unit}`, qty: `${l.qty.toLocaleString("en-US")} ${l.unit}` } : null);
+
+type Block = { kind: "line"; line: ProposalLine } | { kind: "group"; name: string; lines: ProposalLine[] };
+type Section = { name: string; blocks: Block[] };
+
+/** Sections in order of first appearance; a choice group is one block in its first line's section; add-ons go last. */
+const isAdjustment = (l: ProposalLine) => !l.choiceGroup && !l.isOptional && (l.amount < 0 || /\b(tax|tpt)\b/i.test(l.name));
+
+function build(opt: ProposalOption): { sections: Section[]; addOns: ProposalLine[]; adjustments: ProposalLine[] } {
+  const sections: Section[] = [], addOns: ProposalLine[] = [], adjustments = opt.lines.filter(isAdjustment);
+  const sec = (n: string | null) => { const name = n?.trim() || opt.name; let s = sections.find((x) => x.name === name); if (!s) sections.push(s = { name, blocks: [] }); return s; };
+  for (const l of opt.lines) {
+    if (isAdjustment(l)) continue;
+    if (l.choiceGroup) {
+      const s = sec(l.section);
+      const g = s.blocks.find((b): b is Extract<Block, { kind: "group" }> => b.kind === "group" && b.name === l.choiceGroup);
+      if (g) g.lines.push(l); else if (!sections.some((x) => x.blocks.some((b) => b.kind === "group" && b.name === l.choiceGroup))) s.blocks.push({ kind: "group", name: l.choiceGroup, lines: [l] });
+      else sections.flatMap((x) => x.blocks).forEach((b) => { if (b.kind === "group" && b.name === l.choiceGroup) b.lines.push(l); });
+    } else if (l.isOptional) addOns.push(l);
+    else sec(l.section).blocks.push({ kind: "line", line: l });
+  }
+  return { sections: sections.filter((s) => s.blocks.length), addOns, adjustments };
+}
+
+export function QuoteProposal({ token, options, discount, showLinePrices, monthlyFactor, locked, approvedOptionId, present, respond }: Props) {
+  const [optId, setOptId] = useState(approvedOptionId ?? options[0]?.id);
+  const opt = options.find((o) => o.id === optId) ?? options[0];
+  const { sections, addOns, adjustments } = useMemo(() => build(opt), [opt]);
+  const groups = sections.flatMap((s) => s.blocks).filter((b): b is Extract<Block, { kind: "group" }> => b.kind === "group");
+  const defaults = Object.fromEntries(groups.map((g) => [g.name, (g.lines.find((l) => !l.isOptional) ?? g.lines[0]).id]));
+  const [picks, setPicks] = useState<Record<string, Record<string, string>>>({});
+  const chosen: Record<string, string> = { ...defaults, ...(picks[opt.id] ?? {}) };
+  const [added, setAdded] = useState<Record<string, boolean>>({});
+  const [closed, setClosed] = useState<Record<string, boolean>>({});
+  const [step, setStep] = useState<"view" | "sign" | "changes">("view");
+  const [name, setName] = useState("");
+  const [sig, setSig] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const pickedLine = (g: { name: string; lines: ProposalLine[] }) => g.lines.find((l) => l.id === chosen[g.name]) ?? g.lines[0];
+  const blockLines = (b: Block) => (b.kind === "line" ? [b.line] : [pickedLine(b)]);
+  const sectionTotal = (s: Section) => s.blocks.flatMap(blockLines).reduce((a, l) => a + l.amount, 0);
+  const chosenAddOns = addOns.filter((l) => added[l.id]);
+  const work = sections.reduce((a, s) => a + sectionTotal(s), 0) + chosenAddOns.reduce((a, l) => a + l.amount, 0);
+  const subtotal = work + adjustments.reduce((a, l) => a + l.amount, 0);
+  const savings = Math.min(discount, subtotal);
+  const total = Math.max(0, Math.round((subtotal - savings) * 100) / 100);
+  const monthly = monthlyFactor ? total * monthlyFactor : null;
+  const pick = (g: string, id: string) => !locked && setPicks({ ...picks, [opt.id]: { ...(picks[opt.id] ?? {}), [g]: id } });
+  const itemCount = sections.reduce((a, s) => a + s.blocks.length, 0) + chosenAddOns.length;
+  const price = (n: number) => (showLinePrices ? money(n) : null);
+
+  return (
+    <div className={`space-y-8 ${present ? "text-[17px]" : ""}`}>
+      {options.length > 1 && (
+        <section className="print:hidden">
+          <h2 className="mb-3 text-2xl font-semibold text-slate-900">Choose your option</h2>
+          <div className={`grid gap-4 ${options.length === 2 ? "sm:grid-cols-2" : "sm:grid-cols-3"}`}>
+            {options.map((o) => {
+              const b = build(o);
+              const from = b.sections.flatMap((s) => s.blocks).reduce((a, bl) => a + (bl.kind === "line" ? bl.line.amount : Math.min(...bl.lines.map((l) => l.amount))), 0)
+                + b.adjustments.reduce((a, l) => a + l.amount, 0);
+              const on = o.id === opt.id;
+              return (
+                <button key={o.id} type="button" disabled={locked && o.id !== approvedOptionId} onClick={() => setOptId(o.id)}
+                  className={`overflow-hidden rounded-3xl border-2 bg-white text-left transition ${on ? "border-[var(--brand)] shadow-lg" : "border-transparent hover:border-slate-300"} disabled:opacity-50`}>
+                  {o.imageUrl && <img src={o.imageUrl} alt="" className="h-40 w-full bg-slate-100 object-cover" />}
+                  <div className="flex items-end justify-between gap-2 p-5">
+                    <div><p className="text-lg font-semibold text-slate-900">{o.name}</p>
+                      <p className="text-sm text-slate-500">from {money(Math.max(0, from - discount), false)}{monthlyFactor ? ` · ${money(Math.max(0, from - discount) * monthlyFactor, false)}/mo` : ""}</p></div>
+                    {on && <span className="rounded-full bg-slate-900 px-3 py-1 text-xs font-medium text-white">Selected</span>}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      <section className="space-y-5">
+        <h2 className="text-3xl font-semibold text-slate-900">Your project</h2>
+        {opt.imageUrl && (
+          <figure className="overflow-hidden rounded-3xl bg-white">
+            <img src={opt.imageUrl} alt={`Design for ${opt.name}`} className="max-h-[560px] w-full object-contain" />
+            <figcaption className="px-6 py-3 text-sm text-slate-500">Your design · {opt.name}</figcaption>
+          </figure>
+        )}
+
+        {sections.map((s) => {
+          const open = !closed[s.name];
+          const thumb = s.blocks.flatMap(blockLines).find((l) => l.imageUrl)?.imageUrl;
+          return (
+            <div key={s.name}>
+              <button type="button" onClick={() => setClosed({ ...closed, [s.name]: open })} className="flex w-full items-center gap-3 py-2 text-left">
+                <span className={`text-slate-500 transition ${open ? "" : "-rotate-90"}`}>⌄</span>
+                {thumb && <img src={thumb} alt="" className="h-12 w-12 rounded-lg object-cover" />}
+                <span className="flex-1 text-xl font-semibold text-slate-900">{s.name}</span>
+                <span className="flex flex-col items-end gap-1">
+                  <span className="rounded-full bg-white px-3 py-0.5 text-xs text-slate-700">{s.blocks.length} item{s.blocks.length === 1 ? "" : "s"}</span>
+                  {showLinePrices && <span className="font-semibold tabular-nums text-slate-900">{money(sectionTotal(s))}</span>}
+                </span>
+              </button>
+              {open && (
+                <div className="ml-2 space-y-4 border-l border-slate-300 pl-4 pt-2 sm:ml-3 sm:pl-6">
+                  {s.blocks.map((b) => b.kind === "line" ? <ItemCard key={b.line.id} line={b.line} price={price(b.line.amount)} showLinePrices={showLinePrices} />
+                    : <ChoiceCard key={b.name} name={b.name} lines={b.lines} chosenId={pickedLine(b).id} onPick={(id) => pick(b.name, id)} locked={locked} showLinePrices={showLinePrices} />)}
+                </div>
+              )}
+            </div>
+          );
+        })}
+
+        {addOns.length > 0 && (
+          <div>
+            <h3 className="py-2 text-xl font-semibold text-slate-900">Optional upgrades</h3>
+            <div className="ml-2 space-y-4 border-l border-slate-300 pl-4 pt-2 sm:ml-3 sm:pl-6">
+              {addOns.map((l) => (
+                <ItemCard key={l.id} line={l} price={`+${money(l.amount)}`} showLinePrices={showLinePrices}
+                  action={!locked && (
+                    <button type="button" onClick={() => setAdded({ ...added, [l.id]: !added[l.id] })}
+                      className={`rounded-full px-4 py-1.5 text-sm font-medium ${added[l.id] ? "bg-slate-900 text-white" : "bg-[var(--brand)]/10 text-[var(--brand)]"}`}>{added[l.id] ? "✓ Added" : "+ Add to project"}</button>)} />
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+
+      <section>
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-3xl font-semibold text-slate-900">Project summary</h2>
+          <button type="button" onClick={() => window.print()} className="text-sm font-medium text-[var(--brand)] print:hidden">Download PDF</button>
+        </div>
+        <div className="rounded-3xl bg-white p-5 sm:p-7">
+          <div className="flex justify-between border-b border-slate-100 pb-3 text-lg font-semibold"><span>{opt.name}</span>{showLinePrices && <span className="tabular-nums">{money(work)}</span>}</div>
+          {sections.map((s) => (
+            <div key={s.name} className="border-b border-slate-100 py-3">
+              {sections.length > 1 && <div className="flex justify-between font-medium text-slate-900"><span>{s.name}</span>{showLinePrices && <span className="tabular-nums">{money(sectionTotal(s))}</span>}</div>}
+              {s.blocks.flatMap(blockLines).map((l) => <SummaryRow key={l.id} l={l} showLinePrices={showLinePrices} />)}
+            </div>
+          ))}
+          {chosenAddOns.length > 0 && (
+            <div className="border-b border-slate-100 py-3">
+              <div className="font-medium text-slate-900">Upgrades</div>
+              {chosenAddOns.map((l) => <SummaryRow key={l.id} l={l} showLinePrices={showLinePrices} />)}
+            </div>
+          )}
+          <dl className="space-y-1 pt-3 text-sm">
+            <div className="flex justify-between text-slate-500"><dt>Items included</dt><dd>{itemCount}</dd></div>
+            {adjustments.length > 0 && <div className="flex justify-between text-slate-600"><dt>Subtotal</dt><dd className="tabular-nums">{money(work)}</dd></div>}
+            {adjustments.map((l) => (
+              <div key={l.id} className={`flex justify-between ${l.amount < 0 ? "text-green-700" : "text-slate-600"}`}><dt>{l.name}</dt><dd className="tabular-nums">{l.amount < 0 ? `−${money(-l.amount)}` : money(l.amount)}</dd></div>))}
+            {savings > 0 && <div className="flex justify-between text-green-700"><dt>Your savings</dt><dd className="tabular-nums">−{money(savings)}</dd></div>}
+            <div className="flex justify-between pt-1 text-lg font-semibold text-slate-900"><dt>Total</dt><dd className="tabular-nums">{money(total)}</dd></div>
+            {monthly && <div className="flex justify-between text-slate-600"><dt>Or with GoodLeap financing, as low as</dt><dd className="tabular-nums">{money(monthly, false)}/mo</dd></div>}
+          </dl>
+        </div>
+      </section>
+
+      {!locked && step !== "view" && (
+        <form action={async (f) => { setBusy(true); await respond(f); }} className="space-y-4 rounded-3xl border-2 border-[var(--brand)] bg-white p-6 print:hidden">
+          <input type="hidden" name="token" value={token} />
+          <input type="hidden" name="optionId" value={opt.id} />
+          {groups.map((g) => <input key={g.name} type="hidden" name="choice" value={pickedLine(g).id} />)}
+          {chosenAddOns.map((l) => <input key={l.id} type="hidden" name="addOn" value={l.id} />)}
+          {present && <input type="hidden" name="present" value="1" />}
+          {step === "sign" ? (<>
+            <h2 className="text-xl font-semibold text-slate-900">Approve {opt.name} for {money(total)}</h2>
+            <label className="block text-sm font-medium text-slate-700">Your full name
+              <input name="name" required value={name} onChange={(e) => setName(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5" /></label>
+            <SignaturePad onChange={setSig} />
+            <input type="hidden" name="signature" value={sig ?? ""} />
+            <p className="text-xs text-slate-500">By signing you approve this proposal. We&apos;ll send your contract next.</p>
+            <div className="flex gap-2">
+              <button disabled={!name.trim() || !sig || busy} name="intent" value="approve" className="rounded-full bg-[var(--brand)] px-7 py-3 font-semibold text-white disabled:opacity-40">{busy ? "Saving…" : "Approve"}</button>
+              <button type="button" onClick={() => setStep("view")} className="rounded-full px-4 py-3 text-sm text-slate-600">Back</button>
+            </div>
+          </>) : (<>
+            <h2 className="text-xl font-semibold text-slate-900">What would you like changed?</h2>
+            <label className="block text-sm font-medium text-slate-700">Your name<input name="name" className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5" /></label>
+            <textarea name="message" required rows={4} className="w-full rounded-xl border border-slate-300 px-3 py-2.5" placeholder="Tell us what to adjust and we'll send an updated proposal." />
+            <div className="flex gap-2">
+              <button disabled={busy} name="intent" value="changes" className="rounded-full bg-slate-900 px-7 py-3 font-semibold text-white disabled:opacity-40">Send request</button>
+              <button type="button" onClick={() => setStep("view")} className="rounded-full px-4 py-3 text-sm text-slate-600">Back</button>
+            </div>
+          </>)}
+        </form>
+      )}
+
+      {/* Pinned total */}
+      <div className="sticky bottom-3 z-20 print:hidden">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-3xl bg-white px-5 py-4 shadow-[0_8px_30px_rgba(0,0,0,0.12)]">
+          {!locked && step === "view" ? (
+            <div className="flex flex-1 flex-wrap gap-2">
+              <button type="button" onClick={() => setStep("sign")} className="rounded-full bg-[var(--brand)] px-6 py-3 font-semibold text-white">Approve &amp; sign</button>
+              <button type="button" onClick={() => setStep("changes")} className="rounded-full border border-slate-300 px-5 py-3 text-sm font-medium text-slate-700">Request changes</button>
+            </div>
+          ) : <p className="flex-1 text-sm text-slate-600">{locked ? "Approved. Thank you!" : "Finish below to approve."}</p>}
+          <div className="text-right">
+            <p className="text-xs text-slate-500">{locked ? "Approved price" : "Estimated price"}</p>
+            <p className="text-2xl font-bold tabular-nums text-slate-900 sm:text-3xl">{money(total)}</p>
+            {monthly && <p className="text-sm font-medium text-[var(--brand)]">or {money(monthly, false)}/mo with GoodLeap</p>}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Price({ line, label, showLinePrices }: { line: ProposalLine; label: string | null; showLinePrices: boolean }) {
+  const q = qtyText(line);
+  return (
+    <div className="shrink-0 text-right">
+      {label && <p className="text-xl font-semibold tabular-nums text-slate-900">{label}</p>}
+      {showLinePrices && q && line.qty !== 1 && <><p className="text-sm text-slate-500">{q.per}</p><p className="text-sm text-slate-500">{q.qty}</p></>}
+      {!showLinePrices && q && <p className="text-sm text-slate-500">{q.qty}</p>}
+    </div>
+  );
+}
+
+function ItemCard({ line, price, showLinePrices, action }: { line: ProposalLine; price: string | null; showLinePrices: boolean; action?: React.ReactNode }) {
+  const body = line.imageUrl || line.description;
+  return (
+    <article className="rounded-3xl bg-white p-5 sm:p-6">
+      <div className="flex items-start justify-between gap-4">
+        <h4 className="text-lg font-medium text-slate-900">{line.name}</h4>
+        <Price line={line} label={price} showLinePrices={showLinePrices} />
+      </div>
+      {body && (
+        <div className={`mt-4 grid overflow-hidden rounded-2xl bg-[#f3f2ef] ${line.imageUrl ? "sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]" : ""}`}>
+          {line.imageUrl && <img src={line.imageUrl} alt="" className="h-56 w-full object-cover sm:h-full sm:min-h-56" />}
+          {line.description && <p className="self-center whitespace-pre-line p-5 text-slate-700">{line.description}</p>}
+        </div>
+      )}
+      {action && <div className="mt-4">{action}</div>}
+    </article>
+  );
+}
+
+function ChoiceCard({ name, lines, chosenId, onPick, locked, showLinePrices }: { name: string; lines: ProposalLine[]; chosenId: string; onPick: (id: string) => void; locked: boolean; showLinePrices: boolean }) {
+  const [all, setAll] = useState(false);
+  const sel = lines.find((l) => l.id === chosenId) ?? lines[0];
+  const others = lines.filter((l) => l.id !== sel.id);
+  const tiles = all ? others : others.slice(0, others.length > 4 ? 3 : 4);
+  const more = others.length - tiles.length;
+  const diff = (l: ProposalLine) => l.amount - sel.amount;
+  return (
+    <article className="rounded-3xl bg-white p-5 sm:p-6">
+      <div className="flex items-start justify-between gap-4">
+        <h4 className="text-lg font-medium text-slate-900">{name}</h4>
+        <Price line={sel} label={showLinePrices ? money(sel.amount) : null} showLinePrices={showLinePrices} />
+      </div>
+      <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_15rem]">
+        <div className={`relative grid overflow-hidden rounded-2xl bg-[#f3f2ef] ${sel.imageUrl ? "sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]" : ""}`}>
+          {sel.imageUrl && <img src={sel.imageUrl} alt="" className="h-56 w-full object-cover sm:h-full sm:min-h-56" />}
+          <div className="self-center p-5 pt-10">
+            <span className="absolute right-3 top-3 rounded-full bg-slate-900 px-3 py-1 text-xs font-medium text-white">Selected</span>
+            <p className="text-lg font-medium text-slate-900">{sel.name}</p>
+            {sel.description && <p className="mt-1 whitespace-pre-line text-slate-700">{sel.description}</p>}
+            {!locked && others.length > 0 && <p className="mt-2 text-sm text-slate-500">Pick a different option to see the price change.</p>}
+          </div>
+        </div>
+        {!locked && others.length > 0 && (
+          <div className="rounded-2xl bg-[#f3f2ef] p-2">
+            <div className="grid grid-cols-2 gap-2">
+              {tiles.map((l) => (
+                <button key={l.id} type="button" onClick={() => onPick(l.id)} title={l.name}
+                  className="group relative h-24 overflow-hidden rounded-xl bg-white text-left ring-[var(--brand)] hover:ring-2">
+                  {l.imageUrl ? <img src={l.imageUrl} alt="" className="absolute inset-0 h-full w-full object-cover" /> : null}
+                  <span className={`absolute inset-x-0 bottom-0 p-1.5 text-xs font-medium ${l.imageUrl ? "bg-gradient-to-t from-black/70 to-transparent text-white" : "text-slate-800"}`}>
+                    <span className="line-clamp-2">{l.name}</span>
+                    <span className={l.imageUrl ? "text-white/90" : "text-slate-500"}>{diff(l) === 0 ? "same price" : `${diff(l) > 0 ? "+" : "−"}${money(Math.abs(diff(l)), false)}`}</span>
+                  </span>
+                </button>
+              ))}
+              {more > 0 && <button type="button" onClick={() => setAll(true)} className="h-24 rounded-xl bg-slate-600 text-xl font-semibold text-white">+{more}</button>}
+            </div>
+            <button type="button" onClick={() => setAll(!all)} className="mt-2 w-full rounded-xl bg-[var(--brand)]/10 py-2.5 text-sm font-medium text-[var(--brand)]">{all ? "Fewer" : "Other options"}</button>
+          </div>
+        )}
+      </div>
+    </article>
+  );
+}
+
+function SummaryRow({ l, showLinePrices }: { l: ProposalLine; showLinePrices: boolean }) {
+  const q = qtyText(l);
+  return (
+    <div className="flex items-center gap-3 py-2 pl-2 sm:pl-6">
+      {l.imageUrl ? <img src={l.imageUrl} alt="" className="h-11 w-11 shrink-0 rounded-lg object-cover" /> : <span className="h-11 w-11 shrink-0 rounded-lg bg-[#f3f2ef]" />}
+      <div className="min-w-0 flex-1"><p className="text-slate-900">{l.name}</p>{l.description && <p className="truncate text-sm text-slate-500">{l.description}</p>}</div>
+      {q && <span className="hidden text-sm text-slate-500 sm:block">{showLinePrices ? `${q.per}, ${q.qty}` : q.qty}</span>}
+      {showLinePrices && <span className="w-28 text-right tabular-nums text-slate-900">{money(l.amount)}</span>}
+    </div>
+  );
+}
+
+function SignaturePad({ onChange }: { onChange: (dataUrl: string | null) => void }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const drawing = useRef(false), drew = useRef(false);
+  const pos = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const c = ref.current!, r = c.getBoundingClientRect();
+    return { x: ((e.clientX - r.left) / r.width) * c.width, y: ((e.clientY - r.top) / r.height) * c.height };
+  };
+  const ctx = () => { const x = ref.current!.getContext("2d")!; x.lineWidth = 3; x.lineCap = "round"; x.lineJoin = "round"; x.strokeStyle = "#0f172a"; return x; };
+  return (
+    <div>
+      <div className="flex items-baseline justify-between"><span className="text-sm font-medium text-slate-700">Sign here</span>
+        <button type="button" className="text-xs text-slate-500 underline" onClick={() => { const c = ref.current!; c.getContext("2d")!.clearRect(0, 0, c.width, c.height); drew.current = false; onChange(null); }}>Clear</button></div>
+      <canvas ref={ref} width={900} height={240} className="mt-1 h-32 w-full touch-none rounded-xl border border-dashed border-slate-400 bg-slate-50 sm:h-40"
+        onPointerDown={(e) => { drawing.current = true; e.currentTarget.setPointerCapture(e.pointerId); const p = pos(e); const x = ctx(); x.beginPath(); x.moveTo(p.x, p.y); }}
+        onPointerMove={(e) => { if (!drawing.current) return; const p = pos(e); const x = ctx(); x.lineTo(p.x, p.y); x.stroke(); drew.current = true; }}
+        onPointerUp={() => { drawing.current = false; if (drew.current) onChange(ref.current!.toDataURL("image/png")); }} />
+    </div>
+  );
+}

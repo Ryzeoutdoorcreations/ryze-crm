@@ -1,0 +1,100 @@
+import Link from "next/link";
+import { db } from "@/lib/db";
+import { usd } from "@/lib/format";
+import { arcsiteReady } from "@/lib/arcsite";
+import { importArcsiteAction, requirePriceBookAdmin, saveProductAction } from "./actions";
+
+export const dynamic = "force-dynamic";
+const UNIT: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hour" };
+const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
+
+function ProductForm({ p, sections, groups, q }: { p?: Awaited<ReturnType<typeof load>>[number]; sections: string[]; groups: string[]; q: string }) {
+  return (
+    <form action={saveProductAction} className="grid gap-3 sm:grid-cols-6">
+      {p && <input type="hidden" name="id" value={p.id} />}
+      <input type="hidden" name="q" value={q} />
+      <label className="text-xs text-slate-600 sm:col-span-3">Name<input name="name" required defaultValue={p?.name} className={`${input} block w-full`} /></label>
+      <label className="text-xs text-slate-600">ArcSite SKU<input name="sku" defaultValue={p?.sku ?? ""} className={`${input} block w-full`} /></label>
+      <label className="text-xs text-slate-600">Type<select name="category" defaultValue={p?.category ?? "product"} className={`${input} block w-full`}><option value="product">Product</option><option value="service">Service</option></select></label>
+      <label className="text-xs text-slate-600">Unit<select name="unit" defaultValue={p?.unit ?? "EACH"} className={`${input} block w-full`}>{Object.entries(UNIT).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+      <label className="text-xs text-slate-600">Price<input name="price" type="number" step="0.01" defaultValue={p ? Number(p.price) : ""} className={`${input} block w-full`} /></label>
+      <label className="text-xs text-slate-600">Material cost<input name="materialCost" type="number" step="0.01" defaultValue={p ? Number(p.materialCost) : ""} className={`${input} block w-full`} /></label>
+      <label className="text-xs text-slate-600">Labor cost<input name="laborCost" type="number" step="0.01" defaultValue={p ? Number(p.laborCost) : ""} className={`${input} block w-full`} /></label>
+      <label className="text-xs text-slate-600 sm:col-span-2">Proposal section<input name="section" list="pb-sections" defaultValue={p?.section ?? ""} placeholder="e.g. Turf, Demolition" className={`${input} block w-full`} /></label>
+      <label className="text-xs text-slate-600">Choice group<input name="choiceGroup" list="pb-groups" defaultValue={p?.choiceGroup ?? ""} placeholder="e.g. Turf type" className={`${input} block w-full`} /></label>
+      <label className="text-xs text-slate-600 sm:col-span-6">What the customer sees (description on the proposal)
+        <textarea name="description" rows={2} defaultValue={p?.description ?? ""} className={`${input} block w-full`} /></label>
+      <div className="flex flex-wrap items-end gap-3 sm:col-span-6">
+        {p?.imageMime && <img src={`/settings/price-book/photo/${p.id}?v=${p.updatedAt.getTime()}`} alt="" className="h-16 w-16 rounded-lg object-cover" />}
+        <label className="text-xs text-slate-600">{p?.imageMime ? "Replace photo" : "Photo"}<input name="photo" type="file" accept="image/*" className="block text-sm" /></label>
+        {p?.imageMime && <label className="flex items-center gap-1 text-xs text-slate-600"><input type="checkbox" name="removePhoto" /> remove photo</label>}
+        {p && <label className="flex items-center gap-1 text-xs text-slate-600"><input type="checkbox" name="active" defaultChecked={p.active} /> active</label>}
+        <button className="ml-auto rounded-md bg-violet-700 px-4 py-1.5 text-sm font-medium text-white">{p ? "Save" : "Add item"}</button>
+      </div>
+      <datalist id="pb-sections">{sections.map((x) => <option key={x} value={x} />)}</datalist>
+      <datalist id="pb-groups">{groups.map((x) => <option key={x} value={x} />)}</datalist>
+    </form>
+  );
+}
+
+const load = (q: string, show: string) => db.product.findMany({
+  where: { ...(show === "inactive" ? { active: false } : show === "all" ? {} : { active: true }),
+    ...(q ? { OR: [{ name: { contains: q, mode: "insensitive" } }, { sku: { contains: q, mode: "insensitive" } }, { section: { contains: q, mode: "insensitive" } }] } : {}) },
+  orderBy: [{ section: "asc" }, { name: "asc" }],
+  select: { id: true, name: true, sku: true, category: true, unit: true, price: true, materialCost: true, laborCost: true, section: true, choiceGroup: true, description: true, imageMime: true, active: true, updatedAt: true, arcsiteProductId: true } });
+
+export default async function PriceBookPage({ searchParams }: { searchParams: Promise<{ q?: string; show?: string; ok?: string; error?: string }> }) {
+  await requirePriceBookAdmin();
+  const sp = await searchParams;
+  const q = (sp.q ?? "").trim(), show = sp.show ?? "active";
+  const [items, meta] = await Promise.all([load(q, show), db.product.findMany({ select: { section: true, choiceGroup: true } })]);
+  const sections = [...new Set(meta.map((m) => m.section).filter(Boolean))] as string[];
+  const groups = [...new Set(meta.map((m) => m.choiceGroup).filter(Boolean))] as string[];
+  const bySection = new Map<string, typeof items>();
+  for (const p of items) bySection.set(p.section ?? "No section", [...(bySection.get(p.section ?? "No section") ?? []), p]);
+  return (
+    <div className="space-y-5 max-w-5xl">
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="flex-1"><h1 className="text-2xl font-bold text-slate-900">Price book</h1>
+          <p className="text-sm text-slate-600">Items here fill in quotes. Give an item its <b>ArcSite SKU</b> and every ArcSite design that uses it gets this photo, description, section and cost. Items in the same <b>choice group</b> are offered to the customer as alternatives (e.g. different turf types).</p></div>
+        {arcsiteReady() && <form action={importArcsiteAction}><button className="rounded-md border border-slate-300 px-3 py-1.5 text-sm">Import products from ArcSite</button></form>}
+      </div>
+      {sp.ok && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">{sp.ok}</p>}
+      {sp.error && <p className="rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
+
+      <details className="bg-white rounded-xl border border-slate-200 p-4">
+        <summary className="cursor-pointer font-medium text-violet-700">+ Add an item</summary>
+        <div className="mt-3"><ProductForm sections={sections} groups={groups} q={q} /></div>
+      </details>
+
+      <form className="flex flex-wrap gap-2">
+        <input name="q" defaultValue={q} placeholder="Search name, SKU or section" className={`${input} w-72`} />
+        <select name="show" defaultValue={show} className={input}><option value="active">Active</option><option value="inactive">Inactive</option><option value="all">All</option></select>
+        <button className="rounded-md border border-slate-300 px-3 py-1.5 text-sm">Search</button>
+        {(q || show !== "active") && <Link href="/settings/price-book" className="px-2 py-1.5 text-sm text-slate-500">Clear</Link>}
+        <span className="ml-auto self-center text-sm text-slate-500">{items.length} item{items.length === 1 ? "" : "s"}</span>
+      </form>
+
+      {[...bySection.entries()].map(([sec, list]) => (
+        <section key={sec} className="bg-white rounded-xl border border-slate-200">
+          <h2 className="border-b border-slate-100 px-4 py-2.5 font-semibold text-slate-900">{sec} <span className="text-sm font-normal text-slate-400">{list.length}</span></h2>
+          <ul className="divide-y divide-slate-100">{list.map((p) => (
+            <li key={p.id}>
+              <details className="group">
+                <summary className="flex cursor-pointer items-center gap-3 px-4 py-2.5 text-sm hover:bg-slate-50">
+                  {p.imageMime ? <img src={`/settings/price-book/photo/${p.id}?v=${p.updatedAt.getTime()}`} alt="" className="h-9 w-9 rounded object-cover" /> : <span className="h-9 w-9 rounded bg-slate-100" />}
+                  <span className="min-w-0 flex-1"><span className={`block truncate font-medium ${p.active ? "text-slate-900" : "text-slate-400"}`}>{p.name}</span>
+                    <span className="block truncate text-xs text-slate-500">{[p.sku ? `SKU ${p.sku}` : null, p.choiceGroup ? `choice: ${p.choiceGroup}` : null, !p.description ? "no customer description" : null, !p.active ? "inactive" : null].filter(Boolean).join(" · ")}</span></span>
+                  {p.arcsiteProductId && <span className="rounded bg-sky-100 px-1.5 text-xs text-sky-800">ArcSite</span>}
+                  <span className="w-28 text-right tabular-nums">{usd(p.price, 2)}<span className="text-xs text-slate-500">/{UNIT[p.unit]}</span></span>
+                  <span className="hidden w-24 text-right text-xs tabular-nums text-slate-500 sm:block">cost {usd(Number(p.materialCost) + Number(p.laborCost), 2)}</span>
+                </summary>
+                <div className="border-t border-slate-100 bg-slate-50 px-4 py-4"><ProductForm p={p} sections={sections} groups={groups} q={q} /></div>
+              </details>
+            </li>))}</ul>
+        </section>
+      ))}
+      {!items.length && <p className="text-sm text-slate-500">No items match.</p>}
+    </div>
+  );
+}

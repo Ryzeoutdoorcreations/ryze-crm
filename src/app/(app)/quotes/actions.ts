@@ -96,7 +96,7 @@ export async function addLine(formData: FormData) {
   if (productId) {
     const p = await db.product.findUniqueOrThrow({ where: { id: productId } });
     await db.quoteLineItem.create({ data: { optionId, productId, name: p.name, description: p.description, unit: p.unit, quantity: qty,
-      unitPrice: p.price, unitCost: p.materialCost.add(p.laborCost), order, isOptional: formData.get("isOptional") === "on" } });
+      unitPrice: p.price, unitCost: p.materialCost.add(p.laborCost), order, isOptional: formData.get("isOptional") === "on", section: p.section, choiceGroup: p.choiceGroup } });
   } else {
     await db.quoteLineItem.create({ data: { optionId, name: str(formData, "name") || "Custom item", unit: (str(formData, "unit") || "EACH") as PricingUnit,
       quantity: qty, unitPrice: num(formData, "unitPrice"), unitCost: num(formData, "unitCost"), order, isOptional: formData.get("isOptional") === "on" } });
@@ -112,6 +112,7 @@ export async function updateLine(formData: FormData) {
   const line = await db.quoteLineItem.findUniqueOrThrow({ where: { id }, include: { option: true } });
   const data: Prisma.QuoteLineItemUpdateInput = { name: str(formData, "name") || line.name, quantity: num(formData, "quantity"),
     unitPrice: num(formData, "unitPrice"), isOptional: formData.get("isOptional") === "on" };
+  if (formData.has("choiceGroup")) data.choiceGroup = str(formData, "choiceGroup").slice(0, 60) || null;
   if (can(perms, "quotes", "approve") && formData.has("unitCost")) data.unitCost = num(formData, "unitCost");
   await db.quoteLineItem.update({ where: { id }, data });
   await recalc(line.option.quoteId);
@@ -148,6 +149,23 @@ export async function approveDiscount(formData: FormData) {
     ...(decision === "rejected" ? { discount: 0 } : {}) } });
   await audit(user.id, "quote", quoteId, `discount_${decision}`);
   await recalc(quoteId);
+}
+
+/** Opens the customer's proposal full screen for the rep to walk through in the home (makes the link if needed). */
+export async function presentQuote(formData: FormData) {
+  const session = await requireAccess("quotes", "edit");
+  const quoteId = str(formData, "quoteId");
+  await ownQuote(session, quoteId);
+  const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });
+  if (q.discountStatus === "pending") throw new Error("Discount is waiting for manager approval");
+  if (!q.options.some((o) => o.lineItems.length)) throw new Error("Add at least one line item first");
+  const token = q.publicToken ?? randomBytes(18).toString("base64url");
+  if (!q.publicToken || q.status === "draft") {
+    await db.quote.update({ where: { id: quoteId }, data: { publicToken: token, status: q.status === "draft" ? "sent" : q.status, sentAt: q.sentAt ?? new Date() } });
+    await advanceDeal(q.opportunityId, "quote_presented", `quote #${q.number} presented`, session.user.id);
+    await db.activity.create({ data: { type: "quote_sent", body: `Quote #${q.number} presented in person`, customerId: q.customerId, opportunityId: q.opportunityId, userId: session.user.id } });
+  }
+  redirect(`/q/${token}?present=1`);
 }
 
 export async function sendQuote(formData: FormData) {

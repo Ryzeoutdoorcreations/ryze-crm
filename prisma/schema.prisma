@@ -298,6 +298,8 @@ model Quote {
   notes         String?
   approvedOptionId String?
   approvedByName   String?
+  /// Set when the quote was pushed from an ArcSite project (one quote per project)
+  arcsiteProjectId String?   @unique
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
 
@@ -314,6 +316,8 @@ model QuoteOption {
   name      String
   order     Int      @default(0)
   selected  Boolean  @default(false)
+  /// The ArcSite drawing this option was built from
+  arcsiteDrawingId String?
   lineItems QuoteLineItem[]
 }
 

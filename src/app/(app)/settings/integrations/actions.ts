@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { sendText } from "@/lib/texting";
+import { syncProject } from "@/lib/arcsite";
 
 export async function testTextAction(f: FormData) {
   const { user } = await requireAccess("settings", "edit");
@@ -13,5 +14,25 @@ export async function testTextAction(f: FormData) {
     await audit(user.id, "integration", "ringcentral", "test_text");
     q = `ok=${encodeURIComponent("Test text sent. Check your phone.")}`;
   } catch (e) { q = `error=${encodeURIComponent((e as Error).message)}`; }
+  redirect(`/settings/integrations?${q}`);
+}
+
+export async function arcsitePullAction(f: FormData) {
+  const { user } = await requireAccess("settings", "edit");
+  const raw = String(f.get("project") ?? "").trim();
+  // Accept a bare ID or a pasted ArcSite link that ends in the project ID.
+  const id = raw.match(/(\d{6,})\/?(?:[?#].*)?$/)?.[1] ?? raw;
+  let q: string;
+  try {
+    if (!id) throw new Error("Paste the ArcSite project ID.");
+    const res = await syncProject(id);
+    await audit(user.id, "integration", "arcsite", "pull_project", { projectId: id });
+    const done = res.find((r) => "quoteId" in r && r.quoteId);
+    if (!done) throw new Error(res.map((r) => ("skipped" in r ? r.skipped : "")).filter(Boolean)[0] ?? "Nothing to pull.");
+    redirect(`/quotes/${done.quoteId}`);
+  } catch (e) {
+    if ((e as { digest?: string }).digest?.startsWith("NEXT_REDIRECT")) throw e;
+    q = `error=${encodeURIComponent((e as Error).message)}`;
+  }
   redirect(`/settings/integrations?${q}`);
 }

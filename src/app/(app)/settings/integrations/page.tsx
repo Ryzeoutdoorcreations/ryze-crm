@@ -1,6 +1,7 @@
 import { requireAccess } from "@/lib/auth";
 import { e164, textingNumbers, textingStatus } from "@/lib/ringcentral";
-import { testTextAction } from "./actions";
+import { arcsitePullAction, testTextAction } from "./actions";
+import { arcsiteStatus } from "@/lib/arcsite";
 import { ghlStatus } from "@/lib/highlevel";
 
 export const dynamic = "force-dynamic";
@@ -8,7 +9,7 @@ export const dynamic = "force-dynamic";
 export default async function IntegrationsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   await requireAccess("settings");
   const sp = await searchParams;
-  const [rc, ghl] = await Promise.all([textingStatus(), ghlStatus()]);
+  const [rc, ghl, arc] = await Promise.all([textingStatus(), ghlStatus(), arcsiteStatus()]);
   const allKeys = Object.values(rc.keys).every(Boolean);
   const nums = rc.signIn === "ok" ? await textingNumbers().catch((e: Error) => ({ error: e.message })) : null;
   const dot = (ok: boolean | null) => <span className={`inline-block h-2.5 w-2.5 rounded-full ${ok === null ? "bg-slate-300" : ok ? "bg-green-500" : "bg-red-500"}`} />;
@@ -17,6 +18,22 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
       <h1 className="text-2xl font-bold text-slate-900">Integrations</h1>
       {sp.ok && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">{sp.ok}</p>}
       {sp.error && <p className="rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
+      <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
+        <div className="flex items-center gap-2"><h2 className="font-semibold text-slate-900">ArcSite (designs → quotes)</h2>
+          <span className="ml-auto flex items-center gap-1.5 text-sm">{dot(arc.ok)}{arc.ok ? "Connected" : arc.ok === false ? "Key set, but ArcSite said no" : "Not connected"}</span></div>
+        <ul className="text-sm space-y-1">{Object.entries(arc.keys).map(([k, set]) => (
+          <li key={k} className="flex items-center gap-2">{dot(set)}<code className="text-xs">{k}</code><span className="text-slate-500">{set ? "set" : "missing"}</span></li>))}</ul>
+        {arc.error && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-800">{arc.error}</p>}
+        <p className="text-sm text-slate-600">When a rep saves a design in ArcSite, it shows up here as a draft quote: one quote per ArcSite project, one option per drawing, with ArcSite&apos;s items, prices, costs, discount and tax. The customer is matched by email or phone (or added), and the deal goes to the rep with the same email. If the quote was already sent, it isn&apos;t changed; a note is left instead.</p>
+        <p className="text-sm text-slate-600">Webhook address for ArcSite: <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs select-all">https://ryzecrm.netlify.app/api/public/arcsite</code> (events: drawing created, drawing updated, proposal status changed).</p>
+        {arc.ok && (
+          <form action={arcsitePullAction} className="flex flex-wrap items-end gap-2 border-t border-slate-100 pt-3">
+            <label className="text-xs text-slate-600">Pull a project now (ArcSite project ID or link)<input name="project" required placeholder="e.g. 36029621653385418" className="block w-72 rounded-md border border-slate-300 px-2 py-1.5 text-sm" /></label>
+            <button className="rounded-md bg-violet-700 px-4 py-1.5 text-sm font-medium text-white">Pull into a quote</button>
+          </form>
+        )}
+      </section>
+
       <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
         <div className="flex items-center gap-2"><h2 className="font-semibold text-slate-900">HighLevel (texting)</h2>
           <span className="ml-auto flex items-center gap-1.5 text-sm">{dot(ghl.ok)}{ghl.ok ? "Connected" : ghl.ok === false ? "Keys set, but HighLevel said no" : "Not connected"}</span></div>

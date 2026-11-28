@@ -1,0 +1,203 @@
+/**
+ * ArcSite → CRM. When a rep saves a design in ArcSite, ArcSite sends a drawing webhook and we build (or refresh)
+ * a draft quote here: one quote per ArcSite project, one option per drawing, line items copied from the drawing.
+ * Netlify env: ARCSITE_API_TOKEN (Admin → Developers → API tokens) and ARCSITE_WEBHOOK_SECRET (the webhook's secret).
+ * Docs: https://dev.arcsite.com
+ */
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { Prisma, type PricingUnit } from "@prisma/client";
+import { db } from "./db";
+import { audit } from "./audit";
+import { getSetting } from "./settings";
+import { salesStage } from "./sales-flow";
+import { optionTotals, applyDiscount } from "./quote-math";
+
+const BASE = (process.env.ARCSITE_BASE_URL ?? "https://api.arcsite.com/v1").replace(/\/$/, "");
+const token = () => (process.env.ARCSITE_API_TOKEN ?? "").trim();
+const secret = () => (process.env.ARCSITE_WEBHOOK_SECRET ?? "").trim();
+export const arcsiteReady = () => !!token();
+
+type Address = { street?: string | null; city?: string | null; state?: string | null; zip_code?: string | null } | null;
+export type ArcProject = { id: string; name?: string | null; job_number?: string | null;
+  customer?: { name?: string | null; phone?: string | null; second_phone?: string | null; email?: string | null; second_email?: string | null; address?: Address } | null;
+  work_site_address?: Address; sales_rep?: { name?: string | null; email?: string | null; phone?: string | null } | null };
+export type ArcDrawing = { id: string; project_id: string; name?: string | null };
+type ArcLine = { name?: string | null; description?: string | null; quantity?: number | null; total?: number | null; price?: number | null; cost?: number | null; unit?: string | null; sku?: string | null };
+export type ArcLineItems = { line_items?: ArcLine[]; subtotal?: number; discount?: number | null; discount_description?: string | null;
+  markup?: number | null; markup_description?: string | null; taxes?: { name?: string | null; total?: number | null }[]; total?: number };
+
+async function api<T>(path: string): Promise<T> {
+  if (!token()) throw new Error("ARCSITE_API_TOKEN isn't set in Netlify.");
+  const res = await fetch(`${BASE}${path}`, { headers: { Authorization: `Bearer ${token()}`, Accept: "application/json" }, cache: "no-store" });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({} as { message?: string }));
+    const why = res.status === 401 ? "the API token was rejected" : res.status === 403 ? "that belongs to another ArcSite company" : res.status === 404 ? "not found" : res.status === 429 ? "too many requests, try again next hour" : `error ${res.status}`;
+    throw new Error(`ArcSite: ${why}${body.message ? ` (${body.message})` : ""}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+/** ArcSite-Signature: t=<timestamp>,v=<hex HMAC-SHA256 of "t.body">. */
+export function arcsiteSignatureOk(header: string | null, raw: string) {
+  if (!secret() || !header) return false;
+  const parts = Object.fromEntries(header.split(",").map((p) => { const i = p.indexOf("="); return [p.slice(0, i).trim(), p.slice(i + 1).trim()]; }));
+  if (!parts.t || !parts.v) return false;
+  const want = createHmac("sha256", secret()).update(`${parts.t}.${raw}`).digest("hex");
+  const a = Buffer.from(want), b = Buffer.from(parts.v);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export async function arcsiteStatus() {
+  const keys = { ARCSITE_API_TOKEN: !!token(), ARCSITE_WEBHOOK_SECRET: !!secret() };
+  if (!token()) return { keys, ok: null as boolean | null, error: null as string | null };
+  try { await api("/projects?per_page=1"); return { keys, ok: true, error: null }; }
+  catch (e) { return { keys, ok: false, error: (e as Error).message }; }
+}
+
+const clean = (s?: string | null) => (s ?? "").trim() || null;
+const digits = (s?: string | null) => (s ?? "").replace(/\D/g, "").slice(-10);
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+function unitFor(u?: string | null): PricingUnit {
+  const s = (u ?? "").toLowerCase().replace(/[^a-z]/g, "");
+  if (/^(sqft|squarefeet|squarefoot|sf|ft2)$/.test(s)) return "SQFT";
+  if (/^(ft|feet|foot|lf|linft|linearfeet|linearfoot)$/.test(s)) return "LINFT";
+  if (/^(hr|hrs|hour|hours)$/.test(s)) return "HOUR";
+  return "EACH";
+}
+
+/** Turns ArcSite's line items (plus its discount, markup and taxes) into CRM lines whose sum equals ArcSite's total. */
+export function linesFromArcsite(li: ArcLineItems) {
+  const lines: { name: string; description: string | null; quantity: number; unit: PricingUnit; unitPrice: number; unitCost: number; order: number }[] = [];
+  for (const l of li.line_items ?? []) {
+    const total = Number(l.total ?? 0), qty = Number(l.quantity ?? 0), unit = unitFor(l.unit);
+    const known = unit !== "EACH" || /^(ea|each|pcs?|units?)?$/i.test((l.unit ?? "").trim());
+    // Our quantities keep 2 decimals; when that would change the price, bill it as 1 × the line total instead.
+    const q2 = r2(qty), price = l.price != null ? Number(l.price) : qty ? total / qty : total;
+    const exact = q2 > 0 && Math.abs(r2(q2 * r2(price)) - r2(total)) < 0.01;
+    const desc = [clean(l.description), !known && l.unit ? `${qty} ${l.unit}` : null, !exact && qty && qty !== 1 ? `${qty} ${l.unit ?? ""}`.trim() : null, l.sku ? `SKU ${l.sku}` : null]
+      .filter((v, i, a) => v && a.indexOf(v) === i).join(" · ") || null;
+    const cost = Number(l.cost ?? 0);
+    lines.push({ name: clean(l.name) ?? "Item", description: desc, order: lines.length,
+      ...(exact ? { quantity: q2, unit, unitPrice: r2(price), unitCost: r2(cost) }
+        : { quantity: 1, unit: "EACH" as PricingUnit, unitPrice: r2(total), unitCost: r2(cost * (qty || 1)) }) });
+  }
+  const extra = (name: string, amount: number) => { if (amount) lines.push({ name, description: null, quantity: 1, unit: "EACH", unitPrice: r2(amount), unitCost: 0, order: lines.length }); };
+  extra(clean(li.discount_description) ?? "Discount", -Math.abs(Number(li.discount ?? 0)));
+  extra(clean(li.markup_description) ?? "Markup", Number(li.markup ?? 0));
+  for (const t of li.taxes ?? []) extra(clean(t.name) ?? "Tax", Number(t.total ?? 0));
+  return lines;
+}
+
+/** Finds the customer by email or phone, or creates them (with the work site as their property). */
+async function customerFor(p: ArcProject) {
+  const c = p.customer ?? {};
+  const emails = [c.email, c.second_email].map((e) => clean(e)?.toLowerCase()).filter(Boolean) as string[];
+  const phones = [c.phone, c.second_phone].map(digits).filter((d) => d.length === 10);
+  const name = clean(c.name) ?? clean(p.name) ?? "ArcSite customer";
+  let customer = emails.length || phones.length ? await db.customer.findFirst({ where: { mergedIntoId: null, isTest: false,
+    OR: [...emails.map((email) => ({ email: { equals: email, mode: "insensitive" as const } })), ...phones.map((ph) => ({ phone: { endsWith: ph } }))] },
+    orderBy: { updatedAt: "desc" } }) : null;
+  const billing = c.address ?? p.work_site_address ?? null;
+  if (!customer) {
+    const [firstName, ...rest] = name.split(/\s+/);
+    customer = await db.customer.create({ data: { displayName: name, firstName, lastName: rest.join(" ") || null, email: emails[0] ?? null, phone: phones[0] ?? null,
+      billingStreet1: clean(billing?.street), billingCity: clean(billing?.city), billingState: clean(billing?.state) ?? "AZ", billingZip: clean(billing?.zip_code) } });
+  }
+  const site = p.work_site_address?.street ? p.work_site_address : billing;
+  let propertyId: string | null = null;
+  if (clean(site?.street)) {
+    const prop = await db.property.findFirst({ where: { customerId: customer.id, street1: { equals: clean(site!.street)!, mode: "insensitive" } } })
+      ?? await db.property.create({ data: { customerId: customer.id, street1: clean(site!.street), city: clean(site!.city), state: clean(site!.state) ?? "AZ", zip: clean(site!.zip_code) } });
+    propertyId = prop.id;
+  }
+  return { customer, propertyId };
+}
+
+const repFor = async (p: ArcProject) => {
+  const email = clean(p.sales_rep?.email);
+  return email ? db.user.findFirst({ where: { email: { equals: email, mode: "insensitive" } }, select: { id: true } }) : null;
+};
+
+/** Creates the CRM quote for an ArcSite project, or returns the one already made. */
+async function quoteForProject(p: ArcProject) {
+  const existing = await db.quote.findUnique({ where: { arcsiteProjectId: p.id } });
+  if (existing) return { quote: existing, created: false };
+  const [{ customer, propertyId }, rep] = await Promise.all([customerFor(p), repFor(p)]);
+  const title = clean(p.name) ?? `${customer.displayName} project`;
+  let opp = await db.opportunity.findFirst({ where: { customerId: customer.id, stage: { isWon: false, isLost: false } }, orderBy: { updatedAt: "desc" } });
+  if (!opp) {
+    const stage = await salesStage("appt_ran");
+    opp = await db.opportunity.create({ data: { title, customerId: customer.id, propertyId, stageId: stage.id, ownerId: rep?.id ?? null, leadSourceId: customer.leadSourceId } });
+    await db.activity.create({ data: { type: "stage_change", body: `New deal at ${stage.name} (design pushed from ArcSite)`, customerId: customer.id, opportunityId: opp.id, userId: rep?.id ?? null } });
+  } else if (!opp.ownerId && rep) await db.opportunity.update({ where: { id: opp.id }, data: { ownerId: rep.id } });
+  const expiryDays = await getSetting("quotes.expiryDays");
+  for (let attempt = 0; ; attempt++) {
+    const last = await db.quote.aggregate({ _max: { number: true } });
+    try {
+      const quote = await db.quote.create({ data: { number: (last._max.number ?? 0) + 1, title, status: "draft", customerId: customer.id, propertyId: propertyId ?? opp.propertyId,
+        opportunityId: opp.id, createdById: rep?.id ?? null, arcsiteProjectId: p.id, notes: p.job_number ? `ArcSite job #${p.job_number}` : null,
+        expiresAt: new Date(Date.now() + expiryDays * 86_400_000) } });
+      await db.activity.create({ data: { type: "note", body: `Quote #${quote.number} created from the ArcSite design "${title}"`, customerId: customer.id, opportunityId: opp.id, userId: rep?.id ?? null } });
+      await audit(rep?.id ?? null, "quote", quote.id, "create_from_arcsite", { arcsiteProjectId: p.id });
+      return { quote, created: true };
+    } catch (e) {
+      if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") || attempt > 4) throw e;
+      // Another delivery for the same project may have just created it.
+      const raced = await db.quote.findUnique({ where: { arcsiteProjectId: p.id } });
+      if (raced) return { quote: raced, created: false };
+    }
+  }
+}
+
+/** Pulls one ArcSite drawing into its project's quote as an option. Safe to repeat (ArcSite retries deliveries). */
+export async function syncDrawing(drawingId: string) {
+  const d = await api<ArcDrawing>(`/drawings/${encodeURIComponent(drawingId)}`);
+  const li = await api<ArcLineItems>(`/drawings/${encodeURIComponent(drawingId)}/line_items`);
+  const lines = linesFromArcsite(li);
+  if (!lines.length) return { skipped: "The design has no priced items yet." };
+  const p = await api<ArcProject>(`/projects/${encodeURIComponent(d.project_id)}`);
+  const { quote, created } = await quoteForProject(p);
+  const name = clean(d.name) ?? "ArcSite design";
+  if (quote.status !== "draft") {
+    // Don't change a quote the customer may already be looking at; tell the team instead.
+    await db.activity.create({ data: { type: "note", body: `ArcSite design "${name}" changed after quote #${quote.number} was ${quote.status}. The quote was not changed; update it by hand if needed.`,
+      customerId: quote.customerId, opportunityId: quote.opportunityId } });
+    return { quoteId: quote.id, skipped: `Quote #${quote.number} is already ${quote.status}.` };
+  }
+  const count = await db.quoteOption.count({ where: { quoteId: quote.id } });
+  const option = await db.quoteOption.findFirst({ where: { quoteId: quote.id, arcsiteDrawingId: d.id } })
+    ?? await db.quoteOption.create({ data: { quoteId: quote.id, name, order: count, arcsiteDrawingId: d.id } });
+  await db.$transaction([
+    db.quoteLineItem.deleteMany({ where: { optionId: option.id } }),
+    db.quoteOption.update({ where: { id: option.id }, data: { name } }),
+    db.quoteLineItem.createMany({ data: lines.map((l) => ({ ...l, optionId: option.id })) }),
+  ]);
+  const opts = await db.quoteOption.findMany({ where: { quoteId: quote.id }, include: { lineItems: true } });
+  const best = Math.max(0, ...opts.map((o) => optionTotals(o.lineItems).price));
+  const { total } = applyDiscount(best, Number(quote.discount));
+  await db.quote.update({ where: { id: quote.id }, data: { total } });
+  if (quote.opportunityId) await db.opportunity.update({ where: { id: quote.opportunityId }, data: { value: total } });
+  if (!created) await audit(null, "quote", quote.id, "arcsite_sync", { drawingId: d.id, lines: lines.length, total });
+  return { quoteId: quote.id, created, total };
+}
+
+/** Every drawing in a project (for the "Pull from ArcSite" button). */
+export async function syncProject(projectId: string) {
+  const drawings = await api<{ id: string }[]>(`/projects/${encodeURIComponent(projectId)}/drawings?per_page=100`);
+  if (!drawings.length) throw new Error("That ArcSite project has no drawings yet.");
+  const results = [];
+  for (const d of drawings) results.push(await syncDrawing(d.id));
+  return results;
+}
+
+export async function handleArcsiteEvent(event: string, data: Record<string, unknown>) {
+  if ((event === "drawing.created" || event === "drawing.updated") && typeof data.id === "string") return syncDrawing(data.id);
+  if (event === "proposal.status_changed" && typeof data.project_id === "string") {
+    const q = await db.quote.findUnique({ where: { arcsiteProjectId: data.project_id } });
+    if (q) await db.activity.create({ data: { type: "note", body: `ArcSite proposal "${String(data.name ?? "")}" is now ${String(data.status ?? "").toLowerCase().replace(/_/g, " ")}${data.total ? ` ($${data.total})` : ""}.`,
+      customerId: q.customerId, opportunityId: q.opportunityId } });
+    return { noted: !!q };
+  }
+  return { ignored: event };
+}

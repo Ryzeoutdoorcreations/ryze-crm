@@ -23,6 +23,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
         {rc.from && <p className="text-sm text-slate-600">Texts are sent from <b>{rc.from}</b>.</p>}
         {rc.signIn && rc.signIn !== "ok" && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-800">{rc.signIn}</p>}
         {!allKeys && <p className="text-sm text-slate-500">Add the missing keys in Netlify → Site configuration → Environment variables, then Deploys → Trigger deploy. Values are never shown here.</p>}
+        {rc.signIn === "ok" && <p className="text-xs text-slate-500">If the test says sent but nothing arrives, the number may still need RingCentral&apos;s texting registration (TCR) in the RingCentral admin portal.</p>}
         {rc.signIn === "ok" && (
           <form action={testTextAction} className="flex flex-wrap items-end gap-2 border-t border-slate-100 pt-3">
             <label className="text-xs text-slate-600">Send a test text to<input name="to" required placeholder="Your cell, e.g. 602-555-1234" className="block rounded-md border border-slate-300 px-2 py-1.5 text-sm" /></label>

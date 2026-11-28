@@ -4,6 +4,7 @@
  *   first call/text logged → Contact Attempted
  *   appointment booked → Appointment Scheduled, confirmed → Appointment Confirmed, ran → Appointment Ran
  */
+import { pushAppointmentToSiroQuietly } from "./siro";
 import { db } from "./db";
 import { audit } from "./audit";
 import { advanceDeal, moveDeal, salesStage } from "./sales-flow";
@@ -119,6 +120,7 @@ export async function bookAppointment(p: { opportunityId: string; repId?: string
     customerId: opp.customerId, opportunityId: opp.id, userId } });
   await audit(userId, "appointment", appt.id, "book", { repId, startAt: p.startAt.toISOString() });
   await advanceDeal(opp.id, "appt_scheduled", "appointment booked", userId);
+  await pushAppointmentToSiroQuietly(appt.id);
   return appt;
 }
 
@@ -133,6 +135,7 @@ export async function assignAppointmentRep(appointmentId: string, repId: string 
   await db.activity.create({ data: { type: "appointment", body: rep ? `${rep.name} assigned to the ${azTime(a.startAt)} appointment` : `Rep removed from the ${azTime(a.startAt)} appointment`,
     customerId: a.customerId, opportunityId: a.opportunityId, userId } });
   await audit(userId, "appointment", a.id, "assign", { from: a.assignedToId, to: repId });
+  await pushAppointmentToSiroQuietly(a.id);
   return updated;
 }
 
@@ -145,6 +148,7 @@ export async function setAppointmentStatus(appointmentId: string, status: keyof 
   await audit(userId, "appointment", a.id, "status", { status });
   if (status === "confirmed") await advanceDeal(a.opportunityId, "appt_confirmed", "appointment confirmed", userId);
   if (status === "ran") await advanceDeal(a.opportunityId, "appt_ran", "appointment ran", userId);
+  await pushAppointmentToSiroQuietly(a.id);
   return a;
 }
 
@@ -165,5 +169,6 @@ export async function rescheduleAppointment(appointmentId: string, startAt: Date
   await db.activity.create({ data: { type: "appointment", customerId: a.customerId, opportunityId: a.opportunityId, userId,
     body: [moved ? `Appointment moved from ${azTime(a.startAt)} to ${azTime(startAt)}` : null, repName ? `assigned to ${repName}` : null].filter(Boolean).join(", ") || "Appointment updated" } });
   await audit(userId, "appointment", a.id, "reschedule", { from: a.startAt.toISOString(), to: startAt.toISOString(), repFrom: a.assignedToId, repTo: rep });
+  await pushAppointmentToSiroQuietly(a.id);
   return updated;
 }

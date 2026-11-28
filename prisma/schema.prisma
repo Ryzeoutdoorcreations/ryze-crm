@@ -243,6 +243,7 @@ model Appointment {
   assignedTo    User?        @relation(fields: [assignedToId], references: [id])
   notes         String?
   createdAt     DateTime     @default(now())
+  recordings    CallRecording[]
 }
 
 // ───────────── Price book and quotes ─────────────
@@ -578,4 +579,25 @@ model TaskAssignee {
 
   @@id([taskId, userId])
   @@index([userId])
+}
+
+/// A sales appointment recording from Siro (summary and link; the audio stays in Siro)
+model CallRecording {
+  id             String       @id @default(cuid())
+  siroRecordingId String      @unique
+  appointmentId  String?
+  appointment    Appointment? @relation(fields: [appointmentId], references: [id])
+  customerId     String?
+  opportunityId  String?
+  title          String?
+  summary        String?
+  details        Json?
+  link           String?
+  durationMs     Int?
+  result         String?
+  recordedAt     DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([customerId])
 }

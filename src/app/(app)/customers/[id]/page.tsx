@@ -64,6 +64,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
     },
   });
   if (!c) notFound();
+  const recordings = await db.callRecording.findMany({ where: { customerId: c.id }, orderBy: { createdAt: "desc" }, take: 20, include: { appointment: { select: { startAt: true } } } });
   const notes = await db.activity.findMany({ where: { customerId: c.id, type: "note" }, include: { user: { select: { name: true } } }, orderBy: { occurredAt: "desc" }, take: 100 });
   // Ready-made texts: next appointment confirmation, running late, and a review ask.
   const nextAppt = await db.appointment.findFirst({ where: { customerId: c.id, status: { in: ["scheduled", "confirmed"] }, startAt: { gte: new Date() } }, orderBy: { startAt: "asc" }, include: { assignedTo: { select: { name: true } } } });
@@ -150,8 +151,22 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           </ul>
         ) : <p className="text-sm text-slate-500">No notes yet.</p>}
       </Collapsible>
+      {recordings.length > 0 && (
+        <Collapsible title="Sales recordings (Siro)" count={recordings.length}>
+          <ul className="space-y-3 text-sm">{recordings.map((r) => (
+            <li key={r.id} className="rounded-lg border border-slate-100 p-3">
+              <div className="flex flex-wrap items-center gap-2"><b className="text-slate-900">{r.title ?? "Recording"}</b>
+                <span className="text-slate-500">{date(r.appointment?.startAt ?? r.recordedAt ?? r.createdAt)}{r.durationMs ? ` · ${Math.round(r.durationMs / 60_000)} min` : ""}</span>
+                {r.link && <a href={r.link} target="_blank" rel="noreferrer" className="ml-auto text-violet-700 hover:underline">Listen in Siro ↗</a>}</div>
+              {r.summary && <p className="mt-1 whitespace-pre-wrap text-slate-700">{r.summary}</p>}
+              {Array.isArray(r.details) && r.details.length > 0 && (
+                <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-0.5 sm:grid-cols-2">{(r.details as { name: string; value: string }[]).map((d, i) => (
+                  <div key={i} className="flex gap-1"><dt className="text-slate-500">{d.name}:</dt><dd className="text-slate-800">{d.value}</dd></div>))}</dl>)}
+            </li>))}</ul>
+        </Collapsible>
+      )}
       <Collapsible title="Activity" count={c.activities.length}>
-        <ul className="text-sm space-y-2">{c.activities.map((a) => <li key={a.id}><span className="text-slate-500">{date(a.occurredAt)} · {a.user?.name ?? "System"} · {a.type.replaceAll("_", " ")}</span><p>{a.body}</p></li>)}</ul>
+        <ul className="text-sm space-y-2">{c.activities.map((a) => <li key={a.id}><span className="text-slate-500">{date(a.occurredAt)} · {a.user?.name ?? "System"} · {a.type.replaceAll("_", " ")}</span><p className="whitespace-pre-wrap">{a.body}</p></li>)}</ul>
         {!c.activities.length && <p className="text-sm text-slate-500">No activity yet.</p>}
       </Collapsible>
     </div>

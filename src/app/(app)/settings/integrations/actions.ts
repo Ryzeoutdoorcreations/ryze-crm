@@ -4,6 +4,7 @@ import { requireAccess } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { sendText } from "@/lib/texting";
 import { syncProject } from "@/lib/arcsite";
+import { pushUpcomingToSiro } from "@/lib/siro";
 
 export async function testTextAction(f: FormData) {
   const { user } = await requireAccess("settings", "edit");
@@ -34,5 +35,16 @@ export async function arcsitePullAction(f: FormData) {
     if ((e as { digest?: string }).digest?.startsWith("NEXT_REDIRECT")) throw e;
     q = `error=${encodeURIComponent((e as Error).message)}`;
   }
+  redirect(`/settings/integrations?${q}`);
+}
+
+export async function siroPushUpcomingAction() {
+  const { user } = await requireAccess("settings", "edit");
+  let q: string;
+  try {
+    const r = await pushUpcomingToSiro();
+    await audit(user.id, "integration", "siro", "push_upcoming", { sent: r.sent, total: r.total });
+    q = r.errors.length ? `error=${encodeURIComponent(`Sent ${r.sent} of ${r.total}. Siro said: ${r.errors[0]}`)}` : `ok=${encodeURIComponent(`Sent ${r.sent} upcoming appointment${r.sent === 1 ? "" : "s"} to Siro.`)}`;
+  } catch (e) { q = `error=${encodeURIComponent((e as Error).message)}`; }
   redirect(`/settings/integrations?${q}`);
 }

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
+import { fieldCrewWhere } from "@/lib/crews";
 import { requireAccess } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { assertCustomer } from "@/lib/scope";
@@ -36,7 +37,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
     showMoney ? jobBalanceToBill(job.id) : 0,
     db.activity.findMany({ where: { jobId: job.id, type: { in: ["job_note", "stage_change", "project_created", "visit_scheduled", "visit_moved"] } },
       include: { user: { select: { name: true } } }, orderBy: { occurredAt: "desc" }, take: 100 }),
-    editable ? db.crewMember.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [],
+    editable ? db.crewMember.findMany({ where: fieldCrewWhere, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [],
   ]);
   const noteCount = timeline.filter((a) => a.type === "job_note").length;
   const live = job.invoices.filter((i) => i.status !== "void");
@@ -151,7 +152,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                 <div className="flex flex-wrap gap-2">{crews.map((c) => (
                   <label key={c.id} className="flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-2.5 py-1 text-xs has-[:checked]:border-violet-500 has-[:checked]:bg-violet-100">
                     <input type="checkbox" name="crewIds" value={c.id} className="accent-violet-700" />{c.name}</label>))}
-                  {!crews.length && <span className="text-xs text-slate-500">No crew yet. Add them in Settings → Users.</span>}</div>
+                  {!crews.length && <span className="text-xs text-slate-500">No field crew yet. Add them in Settings → Crews.</span>}</div>
               </fieldset>
               <label className="block text-xs text-slate-600">Work order / notes for the crew<textarea name="instructions" rows={2} className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm" /></label>
               <button className="rounded-md bg-violet-700 px-3 py-1.5 font-medium text-white">Book visit</button>

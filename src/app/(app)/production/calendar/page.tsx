@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
+import { fieldCrewWhere } from "@/lib/crews";
 import { requireAccess } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { jobScope } from "@/lib/scope";
@@ -35,18 +36,20 @@ export default async function ProductionCalendar({ searchParams }: { searchParam
   const where: Prisma.VisitWhereInput = {
     startAt: { lt: rangeEnd }, OR: [{ endAt: { gt: rangeStart } }, { endAt: null, startAt: { gte: rangeStart } }],
     job: { customer: { isTest: false }, AND: [jobScope(session)], stage: { isLost: false } },
-    ...(crewId === "none" ? { assignments: { none: {} } } : crewId ? { assignments: { some: { crewMemberId: crewId } } } : {}),
+    ...(crewId === "none" ? { assignments: { none: { crewMember: fieldCrewWhere } } } : crewId ? { assignments: { some: { crewMemberId: crewId } } } : {}),
     ...(show === "open" ? { completedAt: null } : show === "done" ? { completedAt: { not: null } } : {}),
   };
   const [visits, crews] = await Promise.all([
     db.visit.findMany({ where, orderBy: { startAt: "asc" }, take: 1500, include: {
       assignments: { include: { crewMember: { select: { id: true, name: true } } } },
       job: { select: { id: true, number: true, title: true, customer: { select: { displayName: true } }, property: { select: { city: true } }, stage: { select: { name: true, color: true } } } } } }),
-    db.crewMember.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    db.crewMember.findMany({ where: fieldCrewWhere, orderBy: { name: "asc" }, select: { id: true, name: true } }),
   ]);
   const byDay = new Map<string, typeof visits>();
   for (const v of visits) for (const d of visitDays(v.startAt!, v.endAt)) byDay.set(d, [...(byDay.get(d) ?? []), v]);
   const color = (id: string | null | undefined) => colorForRep(crews, id);
+  const crewIds = new Set(crews.map((c) => c.id));
+  const fieldCrew = (v: (typeof visits)[number]) => v.assignments.filter((a) => crewIds.has(a.crewMember.id));
   const canMove = can(perms, "production", "edit");
 
   const step = view === "day" ? 1 : view === "week" ? 7 : 0;
@@ -62,11 +65,11 @@ export default async function ProductionCalendar({ searchParams }: { searchParam
     const all = visitDays(v.startAt!, v.endAt), n = all.indexOf(d) + 1;
     const movable = canMove && !v.completedAt;
     const crewNames = v.assignments.map((a) => a.crewMember.name).join(", ");
-    const c = color(v.assignments[0]?.crewMember.id);
+    const c = color(fieldCrew(v)[0]?.crewMember.id);
     return (
       <Link href={`/jobs/${v.job!.id}`} draggable={movable} data-visit={movable ? v.id : undefined} data-from-day={d} data-first-day={all[0]}
         title={`${v.job!.customer.displayName} · Job #${v.job!.number}${crewNames ? ` · ${crewNames}` : ""}${all.length > 1 ? ` · day ${n} of ${all.length}` : ""}`}
-        className={`block rounded-md px-1.5 py-1 text-[11px] leading-tight text-white shadow-sm hover:shadow-md ${movable ? "cursor-grab active:cursor-grabbing" : ""} ${v.completedAt ? "opacity-50" : ""} ${v.assignments.length ? "" : "ring-2 ring-amber-400"}`}
+        className={`block rounded-md px-1.5 py-1 text-[11px] leading-tight text-white shadow-sm hover:shadow-md ${movable ? "cursor-grab active:cursor-grabbing" : ""} ${v.completedAt ? "opacity-50" : ""} ${fieldCrew(v).length ? "" : "ring-2 ring-amber-400"}`}
         style={{ background: c }}>
         <p className="truncate font-semibold">{n === 1 && !v.allDay ? `${time(v.startAt!)} ` : ""}{v.job!.customer.displayName}{v.completedAt ? " ✓" : ""}</p>
         {!compact && <>
@@ -78,9 +81,9 @@ export default async function ProductionCalendar({ searchParams }: { searchParam
 
   // Day view: a column per crew member (and "No crew"), filtered by the crew picker.
   const dayList = byDay.get(day) ?? [];
-  const crewCols = [{ id: "none", name: "No crew" }, ...crews]
+  const crewCols = [{ id: "none", name: "No field crew" }, ...crews]
     .filter((c) => !crewId || crewId === c.id)
-    .map((c) => ({ ...c, list: dayList.filter((v) => c.id === "none" ? !v.assignments.length : v.assignments.some((a) => a.crewMember.id === c.id)) }))
+    .map((c) => ({ ...c, list: dayList.filter((v) => c.id === "none" ? !v.assignments.some((a) => crewIds.has(a.crewMember.id)) : v.assignments.some((a) => a.crewMember.id === c.id)) }))
     .filter((c) => c.list.length || crewId === c.id || (c.id !== "none" && !crewId && view === "day" && crews.length <= 8));
 
   return (
@@ -97,7 +100,7 @@ export default async function ProductionCalendar({ searchParams }: { searchParam
         </div>
       </div>
       <div className="flex flex-wrap gap-2 items-center">
-        <ParamSelect name="crew" label="Crew" value={crewId} options={[["", "All crews"], ["none", "No crew yet"], ...crews.map((c) => [c.id, c.name] as [string, string])]} />
+        <ParamSelect name="crew" label="Crew" value={crewId} options={[["", "All crews"], ["none", "No field crew yet"], ...crews.map((c) => [c.id, c.name] as [string, string])]} />
         <ParamSelect name="show" label="Show" value={show} options={[["", "All visits"], ["open", "Not done"], ["done", "Done"]]} />
         <span className="ml-auto text-sm text-slate-500">{visits.length} visit{visits.length === 1 ? "" : "s"} in view</span>
       </div>

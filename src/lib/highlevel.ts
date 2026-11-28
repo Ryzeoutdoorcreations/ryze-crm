@@ -27,7 +27,7 @@ async function call<T>(path: string, init: RequestInit = {}) {
 async function contactFor(phone: string, name?: string) {
   const [firstName, ...rest] = (name ?? "").split(/\s+/).filter(Boolean);
   const r = await call<{ contact?: { id: string } }>("/contacts/upsert", { method: "POST", body: JSON.stringify({
-    locationId: process.env.GHL_LOCATION_ID!.trim(), phone, ...(firstName ? { firstName, lastName: rest.join(" ") || undefined } : {}), source: "Ryze CRM" }) });
+    locationId: process.env.GHL_LOCATION_ID!.trim(), phone, ...(firstName ? { firstName, lastName: rest.join(" ") || undefined } : {}), source: "RyzeOS" }) });
   if (!r.contact?.id) throw new Error("HighLevel didn't return a contact for that number.");
   return r.contact.id;
 }

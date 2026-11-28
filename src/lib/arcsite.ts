@@ -338,7 +338,7 @@ export async function pushDealToArcsite(opportunityId: string, repId: string | n
   const site = addr(prop?.street1, prop?.city, prop?.state, prop?.zip) ?? addr(c.billingStreet1, c.billingCity, c.billingState, c.billingZip);
   const email = (v?: string | null) => (v && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.trim()) ? v.trim() : null);
   const base = [c.displayName, site?.street].filter(Boolean).join(" - ").replace(/[:/\\]/g, " ").replace(/^\.+/, "").slice(0, 180).trim() || "Ryze customer";
-  const body = { job_number: `CRM-${o.id.slice(-8).toUpperCase()}`, tags: ["Ryze CRM"], work_site_address: site,
+  const body = { job_number: `CRM-${o.id.slice(-8).toUpperCase()}`, tags: ["RyzeOS"], work_site_address: site,
     customer: { name: c.displayName, phone: c.phone || null, email: email(c.email), address: addr(c.billingStreet1, c.billingCity, c.billingState, c.billingZip) ?? site } };
   const owners = [...new Set([repEmail, fallback].filter(Boolean) as string[])];
   let made: ArcProject | null = null, lastErr: Error | null = null;

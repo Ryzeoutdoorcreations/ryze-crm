@@ -42,13 +42,22 @@ export async function createLead(input: LeadInput, userId: string | null) {
   if (!displayName && !phone && !email) throw new Error("A lead needs at least a name, phone or email.");
 
   const sourceId = await leadSourceId(input.source);
-  const match = phone || email ? await db.customer.findFirst({
+  const sameContact = phone || email ? await db.customer.findMany({
     where: { mergedIntoId: null, isTest: false, OR: [...(phone ? [{ phone: { endsWith: phone } }] : []), ...(email ? [{ email }] : [])] },
-    orderBy: { updatedAt: "desc" } }) : null;
+    orderBy: { updatedAt: "desc" }, take: 20 }) : [];
+  const same = sameContact[0] ?? null;
+  // Same phone or email is only the same person when the name agrees too (or no name was given). A different name
+  // (a spouse, a shared office line, or a test with your own number) gets its own customer, with a note pointing at the other.
+  const norm = (v?: string | null) => (v ?? "").toLowerCase().replace(/[^a-z]/g, "");
+  const nameAgrees = (c: (typeof sameContact)[number]) => !displayName || norm(c.displayName) === norm(displayName)
+    || (!!first && norm(c.firstName) === norm(first) && (!last || !c.lastName || norm(c.lastName) === norm(last)));
+  const match = sameContact.find(nameAgrees) ?? null;
   const customer = match ?? await db.customer.create({ data: {
     displayName: displayName ?? phone ?? email!, firstName: first, lastName: last, phone, email, leadSourceId: sourceId,
     billingStreet1: clean(input.street), billingCity: clean(input.city), billingState: clean(input.state) ?? "AZ", billingZip: clean(input.zip) } });
   if (match && !match.leadSourceId && sourceId) await db.customer.update({ where: { id: match.id }, data: { leadSourceId: sourceId } });
+  if (same && !match) await db.activity.create({ data: { type: "note", body: `Same ${same.phone && phone && same.phone.endsWith(phone) ? "phone number" : "email"} as existing customer ${same.displayName}. Added as a separate customer because the name is different.`,
+    customerId: customer.id, userId } });
 
   let propertyId: string | null = null;
   if (clean(input.street)) {

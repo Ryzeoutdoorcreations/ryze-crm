@@ -1,8 +1,9 @@
+import { BUILT_IN_QUOTES } from "@/lib/daily-quote";
 import { db } from "@/lib/db";
 import { getSetting } from "@/lib/settings";
 import { NextSteps } from "@/components/next-steps";
 import { requirePriceBookAdmin } from "../price-book/actions";
-import { deleteSlideAction, moveSlideAction, saveSlideAction, saveTimelineAction } from "./actions";
+import { deleteSlideAction, moveSlideAction, saveSlideAction, saveHomeQuotesAction, saveTimelineAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
@@ -32,9 +33,9 @@ function SlideForm({ x }: { x?: { id: string; title: string; body: string | null
 export default async function PresentationSettings({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string; s?: string }> }) {
   await requirePriceBookAdmin();
   const sp = await searchParams;
-  const [slides, timeline] = await Promise.all([
+  const [slides, timeline, homeQuotes] = await Promise.all([
     db.presentationSlide.findMany({ orderBy: [{ order: "asc" }, { updatedAt: "asc" }], select: { id: true, title: true, body: true, imageMime: true, active: true, updatedAt: true } }),
-    getSetting("proposal.timeline"),
+    getSetting("proposal.timeline"), getSetting("home.quotes"),
   ]);
   return (
     <div className="max-w-5xl space-y-5">
@@ -77,6 +78,15 @@ export default async function PresentationSettings({ searchParams }: { searchPar
           <button className={btn}>Save timeline</button>
         </form>
         <div className="rounded-xl bg-[#ecebe7] p-3"><NextSteps text={timeline} heading="Preview" /></div>
+      </section>
+
+      <section id="quotes" className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+        <h2 className="font-semibold text-slate-900">Quote of the day (RyzeOS home page)</h2>
+        <p className="text-sm text-slate-600">A new one shows every day at midnight, going through the list. One per line: <code className="rounded bg-slate-100 px-1">quote | who said it</code>. Leave it empty to use the {BUILT_IN_QUOTES.length} built-in quotes, listed below.</p>
+        <form action={saveHomeQuotesAction} className="space-y-2">
+          <textarea name="quotes" rows={8} defaultValue={homeQuotes || BUILT_IN_QUOTES.map(([q, by]) => `${q} | ${by}`).join("\n")} className={`${input} block w-full font-mono text-xs`} />
+          <button className={btn}>Save quotes</button>
+        </form>
       </section>
     </div>
   );

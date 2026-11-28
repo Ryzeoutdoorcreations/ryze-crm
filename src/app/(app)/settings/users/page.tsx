@@ -35,7 +35,7 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
       {fresh && (
         <div className="rounded-xl border border-green-300 bg-green-50 p-4 space-y-2">
           <p className="font-semibold text-green-900">{fresh.user.name}&apos;s login is ready. Send them this message:</p>
-          <CopyBox text={`Hi ${fresh.user.name.split(" ")[0]}, here is your login for the Ryze CRM.\n\nWebsite: ${SITE}/login\nEmail: ${fresh.user.email}\nTemporary password: ${fresh.password}\n\nYou'll be asked to choose your own password the first time you sign in.`} />
+          <CopyBox text={`Hi ${fresh.user.name.split(" ")[0]}, here is your login for RyzeOS.\n\nRyzeOS: ${SITE}/login\nEmail: ${fresh.user.email}\nTemporary password: ${fresh.password}\n\nYou'll be asked to choose your own password the first time you sign in.`} />
           <p className="text-xs text-green-900">This password is only shown here for a few minutes. If it gets lost, use Reset password to make a new one.</p>
         </div>
       )}

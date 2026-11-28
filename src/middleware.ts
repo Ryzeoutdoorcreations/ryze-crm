@@ -6,4 +6,4 @@ export function middleware(req: NextRequest) {
   return NextResponse.next();
 }
 
-export const config = { matcher: ["/((?!login|q/|c/|api/public|_next|favicon.ico|icon.png|apple-icon.png|ryze-logo.png).*)"] };
+export const config = { matcher: ["/((?!login|q/|c/|api/public|_next|favicon.ico|icon.png|apple-icon.png|ryze-logo.png|icon-192.png|icon-512.png|icon-maskable.png|manifest.webmanifest).*)"] };

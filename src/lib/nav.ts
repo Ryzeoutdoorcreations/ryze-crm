@@ -1,0 +1,33 @@
+import { can, type Module } from "./permissions";
+import { settingsTabsFor } from "./settings-access";
+import type { getSession } from "./auth";
+
+type Session = NonNullable<Awaited<ReturnType<typeof getSession>>>;
+
+export const NAV: { href: string; label: string; module: Module | null; icon: string }[] = [
+  { href: "/", label: "Home", module: null, icon: "🏠" },
+  { href: "/dashboard", label: "Dashboard", module: "dashboard", icon: "📊" },
+  { href: "/leads", label: "Book New Lead", module: "leads", icon: "➕" },
+  { href: "/schedule", label: "Calendar", module: "scheduling", icon: "📅" },
+  { href: "/calendar", label: "Assign Sales Appointment", module: "scheduling", icon: "🗂️" },
+  { href: "/pipeline", label: "Sales pipeline", module: "pipeline", icon: "💼" },
+  { href: "/production", label: "Production Pipeline", module: "production", icon: "🏗️" },
+  { href: "/jobs", label: "Jobs", module: "production", icon: "🧰" },
+  { href: "/customers", label: "Customers", module: "customers", icon: "👥" },
+  { href: "/quotes", label: "Quotes", module: "quotes", icon: "📝" },
+  { href: "/contracts", label: "Contracts", module: "contracts", icon: "✍️" },
+  { href: "/invoices", label: "Invoices", module: "financials", icon: "💵" },
+  { href: "/crew", label: "My jobs", module: "projects", icon: "🛠️" },
+  { href: "/settings", label: "Settings", module: "settings", icon: "⚙️" },
+];
+/** Bottom tabs on a phone, in order of preference; the first four the person can open are shown. */
+const TAB_ORDER = ["/", "/schedule", "/customers", "/quotes", "/pipeline", "/crew", "/leads", "/production"];
+
+/** The screens a person can open (menu and home page tiles), and the phone's bottom tabs. */
+export function navFor(session: Session) {
+  const items = NAV.filter((n) => (n.href === "/settings" ? settingsTabsFor(session.perms).length > 0
+    : n.href === "/crew" ? can(session.perms, "projects") && (!!session.user.crewMember || session.user.role.key === "installer")
+    : !n.module || can(session.perms, n.module))).map(({ href, label, icon }) => ({ href, label, icon }));
+  const tabs = TAB_ORDER.filter((h) => items.some((i) => i.href === h)).slice(0, 4);
+  return { items, tabs };
+}

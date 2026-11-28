@@ -64,3 +64,14 @@ export async function saveTimelineAction(f: FormData) {
   revalidatePath("/settings/presentation");
   back("Timeline saved.");
 }
+
+/** Home page quotes of the day: one per line, "quote | who said it". Empty goes back to the built-in list. */
+export async function saveHomeQuotesAction(f: FormData) {
+  const { user } = await requirePriceBookAdmin();
+  const text = s(f, "quotes").slice(0, 20000);
+  await setSetting("home.quotes", text, user.id);
+  await audit(user.id, "setting", "home.quotes", "update", { lines: text.split("\n").filter(Boolean).length });
+  revalidatePath("/settings/presentation");
+  revalidatePath("/");
+  back(text ? "Quotes of the day saved." : "Back to the built-in quotes of the day.");
+}

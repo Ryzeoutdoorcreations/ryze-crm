@@ -9,6 +9,8 @@ export const SETTING_DEFAULTS = {
   "quotes.taxRatePercent": 0, // Arizona TPT varies by city; set per company policy
   // "What happens next" on the proposal and after signing: one step per line, "Step | timing | details" (timing and details optional).
   "proposal.timeline": "Sign & deposit | Today | Your spot on the schedule is reserved.\nDesign check & HOA | Week 1 | We confirm measurements and send HOA paperwork if your community needs it.\nPermits & materials | Weeks 2–3 | We pull any permits and order your materials.\nInstall | Weeks 3–5 | Our crew builds your project. Most installs take 2–5 days.\nFinal walk-through | Install day | We walk the finished project with you and make sure it's perfect.",
+  // Home page "quote of the day": one per line, "quote | who said it". Empty = the built-in list.
+  "home.quotes": "",
   "contracts.depositPercent": 10, // suggested deposit on a new contract; editable per contract
   "arcsite.priceSource": "arcsite", // "arcsite" = keep the rep's ArcSite prices; "pricebook" = re-price matched lines from the price book
   "arcsite.projectOwner": "", // ArcSite user (email) who owns projects the CRM makes when the rep isn't an ArcSite user or no rep is assigned yet

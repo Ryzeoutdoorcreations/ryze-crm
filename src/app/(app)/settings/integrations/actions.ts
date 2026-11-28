@@ -18,7 +18,7 @@ export async function testTextAction(f: FormData) {
   const to = String(f.get("to") ?? "");
   let q: string;
   try {
-    await sendText(to, "Test from the Ryze CRM: texting is connected. 👍");
+    await sendText(to, "Test from RyzeOS: texting is connected. 👍");
     await audit(user.id, "integration", "ringcentral", "test_text");
     q = `ok=${encodeURIComponent("Test text sent. Check your phone.")}`;
   } catch (e) { q = `error=${encodeURIComponent((e as Error).message)}`; }

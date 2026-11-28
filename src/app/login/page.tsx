@@ -21,9 +21,11 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   return (
     <main className="min-h-screen grid place-items-center bg-slate-100 px-4">
       <form action={login} className="w-full max-w-sm bg-white rounded-xl shadow-sm border border-slate-200 p-8 space-y-4">
-        <div>
-          <p className="text-xs font-semibold tracking-widest text-violet-700 uppercase">Ryze Outdoor Creations</p>
-          <h1 className="text-2xl font-bold text-slate-900 mt-1">Sign in</h1>
+        <div className="text-center">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/ryze-logo.png" alt="Ryze Outdoor Creations" className="mx-auto h-20 w-20 rounded-2xl bg-black object-contain" />
+          <h1 className="mt-3 text-2xl font-bold text-slate-900">Ryze<span className="text-violet-700">OS</span></h1>
+          <p className="text-sm text-slate-500">Sign in to continue</p>
         </div>
         {error && <p className="text-sm text-red-600">That email and password didn&apos;t match.</p>}
         <label className="block text-sm font-medium text-slate-700">Email

@@ -42,7 +42,7 @@ export default async function CrewsPage({ searchParams }: { searchParams: Promis
       {fresh && j && (
         <div className="rounded-xl border border-green-300 bg-green-50 p-4 space-y-2">
           <p className="font-medium text-green-900">Login created for {fresh.name}. Send them this:</p>
-          <CopyBox text={`Hi ${fresh.name.split(" ")[0]}, here is your login for the Ryze CRM, where you'll see your jobs and work orders.\n\nWebsite: ${SITE}/login\nEmail: ${fresh.user!.email}\nTemporary password: ${j.password}\n\nYou'll be asked to choose your own password the first time you sign in.`} />
+          <CopyBox text={`Hi ${fresh.name.split(" ")[0]}, here is your login for RyzeOS, where you'll see your jobs and work orders.\n\nRyzeOS: ${SITE}/login\nEmail: ${fresh.user!.email}\nTemporary password: ${j.password}\n\nYou'll be asked to choose your own password the first time you sign in.`} />
           <p className="text-xs text-green-900">This password is only shown here for a few minutes. If it gets lost, use Reset password in Settings → Users.</p>
         </div>
       )}

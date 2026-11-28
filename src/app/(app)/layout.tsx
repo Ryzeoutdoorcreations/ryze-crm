@@ -12,7 +12,7 @@ const NAV: { href: string; label: string; module: Module }[] = [
   { href: "/schedule", label: "Calendar", module: "scheduling" },
   { href: "/calendar", label: "Assign Sales Appointment", module: "scheduling" },
   { href: "/pipeline", label: "Sales pipeline", module: "pipeline" },
-  { href: "/production", label: "Production", module: "production" },
+  { href: "/production", label: "Production Pipeline", module: "production" },
   { href: "/customers", label: "Customers", module: "customers" },
   { href: "/quotes", label: "Quotes", module: "quotes" },
   { href: "/contracts", label: "Contracts", module: "contracts" },

@@ -30,6 +30,17 @@ const Section = ({ title, children }: { title: string; children: React.ReactNode
   </section>
 );
 
+/** Same card, but it folds open and closed. */
+const Collapsible = ({ title, count, open, children }: { title: string; count: number; open?: boolean; children: React.ReactNode }) => (
+  <details open={open} className="group bg-white rounded-xl border border-slate-200 p-5">
+    <summary className="flex cursor-pointer list-none items-center gap-2 font-semibold text-slate-900">
+      <span className="text-slate-400 transition-transform group-open:rotate-90">▶</span>{title}
+      <span className="text-sm font-normal text-slate-400">{count}</span>
+    </summary>
+    <div className="mt-3">{children}</div>
+  </details>
+);
+
 export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string }> }) {
   const session = await requireAccess("customers");
   const { perms } = session;
@@ -99,7 +110,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       <Section title="Invoices">
         <ul className="text-sm divide-y divide-slate-100">{c.invoices.map((i) => <li key={i.id} className="py-2 flex justify-between gap-2"><span>#{i.number} {i.subject}</span><span className="text-slate-500">{i.status} · {usd(i.total, 2)} · balance {usd(i.balance, 2)}</span></li>)}</ul>
       </Section>
-      <Section title="Notes">
+      <Collapsible title="Notes" count={notes.length} open>
         {can(perms, "customers", "edit") && (
           <form action={addNote} className="flex gap-2 mb-3">
             <input type="hidden" name="customerId" value={c.id} />
@@ -115,11 +126,11 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             </li>))}
           </ul>
         ) : <p className="text-sm text-slate-500">No notes yet.</p>}
-      </Section>
-      <Section title="Activity">
+      </Collapsible>
+      <Collapsible title="Activity" count={c.activities.length}>
         <ul className="text-sm space-y-2">{c.activities.map((a) => <li key={a.id}><span className="text-slate-500">{date(a.occurredAt)} · {a.user?.name ?? "System"} · {a.type.replaceAll("_", " ")}</span><p>{a.body}</p></li>)}</ul>
         {!c.activities.length && <p className="text-sm text-slate-500">No activity yet.</p>}
-      </Section>
+      </Collapsible>
     </div>
   );
 }

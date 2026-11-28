@@ -44,10 +44,11 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       quotes: { orderBy: { number: "desc" } },
       jobs: { include: { stage: true }, orderBy: { number: "desc" } },
       invoices: { orderBy: { number: "desc" } },
-      activities: { include: { user: true }, orderBy: { occurredAt: "desc" }, take: 50 },
+      activities: { where: { type: { not: "note" } }, include: { user: true }, orderBy: { occurredAt: "desc" }, take: 50 },
     },
   });
   if (!c) notFound();
+  const notes = await db.activity.findMany({ where: { customerId: c.id, type: "note" }, include: { user: { select: { name: true } } }, orderBy: { occurredAt: "desc" }, take: 100 });
   const balance = c.invoices.reduce((s, i) => s + Number(i.balance), 0);
   const lifetime = c.invoices.filter((i) => i.status !== "void").reduce((s, i) => s + Number(i.paid), 0);
   return (
@@ -98,15 +99,26 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       <Section title="Invoices">
         <ul className="text-sm divide-y divide-slate-100">{c.invoices.map((i) => <li key={i.id} className="py-2 flex justify-between gap-2"><span>#{i.number} {i.subject}</span><span className="text-slate-500">{i.status} · {usd(i.total, 2)} · balance {usd(i.balance, 2)}</span></li>)}</ul>
       </Section>
-      <Section title="Notes and activity">
+      <Section title="Notes">
         {can(perms, "customers", "edit") && (
           <form action={addNote} className="flex gap-2 mb-3">
             <input type="hidden" name="customerId" value={c.id} />
-            <input name="body" placeholder="Add a note" className="flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm" />
+            <textarea name="body" rows={2} placeholder="Add a note about this client" className="flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm" />
             <button className="rounded-md bg-slate-900 text-white px-4 text-sm">Save</button>
           </form>
         )}
-        <ul className="text-sm space-y-2">{c.activities.map((a) => <li key={a.id}><span className="text-slate-500">{date(a.occurredAt)} · {a.user?.name ?? "System"} · {a.type.replace("_", " ")}</span><p>{a.body}</p></li>)}</ul>
+        {notes.length ? (
+          <ul className="text-sm space-y-3">{notes.map((n) => (
+            <li key={n.id} className="rounded-lg bg-amber-50/60 border border-amber-100 px-3 py-2">
+              <p className="whitespace-pre-wrap text-slate-800">{n.body}</p>
+              <p className="mt-1 text-xs text-slate-500">{n.user?.name ?? "System"} · {n.occurredAt.toLocaleString("en-US", { timeZone: "America/Phoenix", dateStyle: "medium", timeStyle: "short" })}</p>
+            </li>))}
+          </ul>
+        ) : <p className="text-sm text-slate-500">No notes yet.</p>}
+      </Section>
+      <Section title="Activity">
+        <ul className="text-sm space-y-2">{c.activities.map((a) => <li key={a.id}><span className="text-slate-500">{date(a.occurredAt)} · {a.user?.name ?? "System"} · {a.type.replaceAll("_", " ")}</span><p>{a.body}</p></li>)}</ul>
+        {!c.activities.length && <p className="text-sm text-slate-500">No activity yet.</p>}
       </Section>
     </div>
   );

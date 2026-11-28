@@ -50,3 +50,14 @@ export async function textingStatus() {
   try { await accessToken(); return { keys, app, signIn: "ok", from: e164(process.env.RINGCENTRAL_FROM_NUMBER) }; }
   catch (e) { return { keys, app, signIn: (e as Error).message, from: e164(process.env.RINGCENTRAL_FROM_NUMBER) }; }
 }
+
+/** Numbers on the signed-in RingCentral user, and whether each one can send texts (the "SmsSender" feature). */
+export async function textingNumbers() {
+  const res = await fetch(`${SERVER}/restapi/v1.0/account/~/extension/~/phone-number?perPage=100`, { headers: { Authorization: `Bearer ${await accessToken()}` }, signal: AbortSignal.timeout(10_000) });
+  const j = (await res.json().catch(() => ({}))) as { records?: { phoneNumber: string; usageType?: string; features?: string[] }[]; message?: string };
+  if (!res.ok) throw new Error(j.message ?? `RingCentral error ${res.status}`);
+  const me = await fetch(`${SERVER}/restapi/v1.0/account/~/extension/~`, { headers: { Authorization: `Bearer ${await accessToken()}` }, signal: AbortSignal.timeout(10_000) })
+    .then((r) => r.json() as Promise<{ name?: string; extensionNumber?: string }>).catch(() => ({} as { name?: string; extensionNumber?: string }));
+  return { user: [me.name, me.extensionNumber && `ext. ${me.extensionNumber}`].filter(Boolean).join(" · "),
+    numbers: (j.records ?? []).map((r) => ({ number: r.phoneNumber, usage: r.usageType ?? "", canText: (r.features ?? []).includes("SmsSender") })) };
+}

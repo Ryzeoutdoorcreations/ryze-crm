@@ -21,7 +21,9 @@ export const SETTING_DEFAULTS = {
   // (DMs and private channels), never the company-wide channels; "all" = same as staff; "none" = no Messages at all.
   "messages.fieldCrew": "added",
   "ai.enabled": 1, // 1 = the team's AI assistant is on; 0 = off for everyone (Settings > AI assistant)
-  "ai.voice": "coral", // David 2026-11-29: natural voice (OpenAI) for reading answers aloud; one of VOICES in src/lib/ai/voice.ts
+  "ai.voice": "Algenib", // David 2026-11-29 picked Algenib: Google Cloud voice for reading answers aloud; one of VOICES in src/lib/ai/voice.ts
+  // How the voice should sound (Google Gemini voices follow it). Empty = Google's Chirp 3 HD voice with no style.
+  "ai.voiceStyle": "Friendly, upbeat and natural, like a helpful coworker giving a quick update. Brisk pace, clear, American English. Not robotic or salesy.",
   "ai.monthlyBudget": 50, // David 2026-11-29: the assistant stops answering for the rest of the month once this many dollars are spent
   "commissions.ratePercent": 10, // David 2026-11-29: reps get 10% of the gross contract total, paid once the job is complete and the money is collected
   "commissions.maxConcessionPercent": 15, // David 2026-11-29: discount + GoodLeap dealer fee together can't pass this % of the project

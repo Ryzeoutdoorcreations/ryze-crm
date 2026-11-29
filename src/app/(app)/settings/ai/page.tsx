@@ -4,7 +4,7 @@ import { audit } from "@/lib/audit";
 import { db } from "@/lib/db";
 import { getSetting, setSetting } from "@/lib/settings";
 import { DEEP_MODEL, monthSpend, monthStart, QUICK_MODEL } from "@/lib/ai/assistant";
-import { naturalVoiceReady, TTS_MODEL, VOICE_LABELS, VOICES } from "@/lib/ai/voice";
+import { GEMINI_TTS_MODEL, naturalVoiceReady, VOICES } from "@/lib/ai/voice";
 
 async function save(formData: FormData) {
   "use server";
@@ -15,6 +15,7 @@ async function save(formData: FormData) {
   await setSetting("ai.enabled", enabled, user.id);
   const voice = String(formData.get("voice") ?? "");
   if ((VOICES as readonly string[]).includes(voice)) await setSetting("ai.voice", voice, user.id);
+  await setSetting("ai.voiceStyle", String(formData.get("voiceStyle") ?? "").trim().slice(0, 500), user.id);
   await audit(user.id, "setting", "ai", "update", { budget, enabled });
   revalidatePath("/settings/ai");
 }
@@ -24,8 +25,8 @@ const usd = (n: number) => `$${n.toFixed(n < 10 ? 2 : 0)}`;
 export default async function AiSettings() {
   await requireAccess("settings", "edit");
   const from = monthStart();
-  const [enabled, budget, voiceSetting, spent, byUser, asked, byModel] = await Promise.all([
-    getSetting("ai.enabled"), getSetting("ai.monthlyBudget"), getSetting("ai.voice"), monthSpend(),
+  const [enabled, budget, voiceSetting, voiceStyle, spent, byUser, asked, byModel] = await Promise.all([
+    getSetting("ai.enabled"), getSetting("ai.monthlyBudget"), getSetting("ai.voice"), getSetting("ai.voiceStyle"), monthSpend(),
     db.aiUsage.groupBy({ by: ["userId"], where: { createdAt: { gte: from } }, _sum: { costMicros: true }, orderBy: { _sum: { costMicros: "desc" } } }),
     db.aiUsage.groupBy({ by: ["userId"], where: { createdAt: { gte: from }, NOT: { model: { startsWith: "tts:" } } }, _count: { _all: true } }),
     db.aiUsage.groupBy({ by: ["model"], where: { createdAt: { gte: from } }, _count: { _all: true }, _sum: { costMicros: true } }),
@@ -62,12 +63,13 @@ export default async function AiSettings() {
 
       {!voiceReady && (
         <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700">
-          <p className="font-semibold text-slate-900">Turn on the natural voice (OpenAI)</p>
+          <p className="font-semibold text-slate-900">Turn on the natural voice (Google Cloud)</p>
           <ol className="list-decimal space-y-1 pl-5">
-            <li>Go to <a className="text-violet-700 underline" href="https://platform.openai.com" target="_blank" rel="noreferrer">platform.openai.com</a> and sign up or log in.</li>
-            <li>Click the gear (Settings), then <b>Billing</b>, add a card and buy some credit (for example $10).</li>
-            <li>Go to <b>API keys</b>, then <b>Create new secret key</b>. Name it &quot;RyzeOS voice&quot; and copy it (it starts with sk-). You only see it once.</li>
-            <li>In Netlify: <b>Site configuration</b>, then <b>Environment variables</b>, then <b>Add a variable</b>. Key: <code className="rounded bg-slate-100 px-1">OPENAI_API_KEY</code>, value: the key. Click <b>Create variable</b>.</li>
+            <li>Go to <a className="text-violet-700 underline" href="https://console.cloud.google.com" target="_blank" rel="noreferrer">console.cloud.google.com</a> and sign in. If it asks, create a project named &quot;RyzeOS&quot; and add billing (a card).</li>
+            <li>In the search bar at the top, type <b>Text-to-Speech API</b>, open it and click <b>Enable</b>.</li>
+            <li>Search for <b>Credentials</b>, then <b>Create credentials</b>, then <b>API key</b>. Copy the key.</li>
+            <li>Click the new key to edit it. Under <b>API restrictions</b>, choose <b>Restrict key</b>, tick <b>Cloud Text-to-Speech API</b>, and click <b>Save</b>.</li>
+            <li>In Netlify: <b>Site configuration</b>, then <b>Environment variables</b>, then <b>Add a variable</b>. Key: <code className="rounded bg-slate-100 px-1">GOOGLE_TTS_API_KEY</code>, value: the key. Click <b>Create variable</b>.</li>
             <li>Go to <b>Deploys</b>, then <b>Trigger deploy</b>, then <b>Deploy site</b>.</li>
           </ol>
         </div>
@@ -86,11 +88,13 @@ export default async function AiSettings() {
           <input name="budget" type="number" min={0} max={5000} step={1} defaultValue={budget} className="mt-1 block w-32 rounded-md border border-slate-300 px-2 py-1.5" />
           <span className="mt-1 block text-xs font-normal text-slate-500">When this month&apos;s spend reaches the limit, the assistant pauses until the 1st (Arizona time). Each person can ask up to 60 questions an hour.</span></label>
         <p className="text-xs text-slate-500">To turn it off for one role, use Settings, then Roles &amp; permissions (&quot;AI assistant&quot;).</p>
-        <label className="block text-sm font-medium">Voice for reading answers aloud
+        <label className="block text-sm font-medium">Voice for reading answers aloud (Google)
           <select name="voice" defaultValue={String(voiceSetting)} className="mt-1 block rounded-md border border-slate-300 px-2 py-1.5">
-            {VOICES.map((v) => <option key={v} value={v}>{VOICE_LABELS[v]}</option>)}
-          </select>
-          <span className="mt-1 block text-xs font-normal text-slate-500">{voiceReady ? "Natural voice is on (OpenAI). It also plays when an iPhone is on Silent. About 1¢ per answer read aloud, counted in the monthly limit." : "Natural voice isn't set up yet, so phones use their built-in voice. Steps are below."}</span></label>
+            {VOICES.map((v) => <option key={v} value={v}>{v}</option>)}
+          </select></label>
+        <label className="block text-sm font-medium">Style instructions
+          <textarea name="voiceStyle" rows={3} maxLength={500} defaultValue={String(voiceStyle)} className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm" />
+          <span className="mt-1 block text-xs font-normal text-slate-500">How the voice should sound. Leave empty to use Google&apos;s Chirp 3 HD voice without a style. {voiceReady ? "Natural voice is on. It also plays when an iPhone is on Silent. About 1¢ per answer read aloud, counted in the monthly limit." : "Natural voice isn't set up yet, so phones use their built-in voice. The steps are above."}</span></label>
         <button className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white">Save</button>
       </form>
 
@@ -105,7 +109,7 @@ export default async function AiSettings() {
           </ul>
         </div>
       )}
-      <p className="text-xs text-slate-400">Models: {QUICK_MODEL} and {DEEP_MODEL}; voice: {TTS_MODEL}. Costs here are estimates from Anthropic&apos;s list prices; your Anthropic bill is the final word. The questions themselves aren&apos;t saved.</p>
+      <p className="text-xs text-slate-400">Models: {QUICK_MODEL} and {DEEP_MODEL}; voice: Google Chirp 3 HD, or {GEMINI_TTS_MODEL} with style instructions. Costs here are estimates from Anthropic&apos;s list prices; your Anthropic bill is the final word. The questions themselves aren&apos;t saved.</p>
     </div>
   );
 }

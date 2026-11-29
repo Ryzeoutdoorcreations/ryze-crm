@@ -39,8 +39,8 @@ export async function synthesize(text: string, voiceName: string, style: string)
   const r = await fetch(`${base}/v1/text:synthesize`, { method: "POST", headers: { "Content-Type": "application/json", "X-Goog-Api-Key": key }, body: JSON.stringify(body) })
     .catch((e) => { console.error("Google TTS request failed", e); return null; });
   if (!r) return { error: "Couldn't reach Google for the voice.", status: 502 };
-  // If the Gemini voice is refused (for example not enabled on the Google project yet), use the same voice in Chirp 3 HD.
-  if (!r.ok && gemini && r.status !== 403) { console.error("Gemini TTS failed, using Chirp 3 HD", r.status, (await r.text().catch(() => "")).slice(0, 300)); return synthesize(text, name, ""); }
+  // If the Gemini voice is refused (for example the Vertex AI API is not enabled on the Google project), use the same voice in Chirp 3 HD.
+  if (!r.ok && gemini) { console.error("Gemini TTS failed, using Chirp 3 HD", r.status, (await r.text().catch(() => "")).slice(0, 300)); return synthesize(text, name, ""); }
   if (!r.ok) {
     const detail = await r.text().catch(() => "");
     console.error("Google TTS failed", r.status, detail.slice(0, 500));

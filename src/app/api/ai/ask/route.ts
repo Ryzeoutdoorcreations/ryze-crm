@@ -17,7 +17,7 @@ export async function POST(req: Request) {
   const body = await req.json().catch(() => null);
   const history = cleanHistory(body?.messages);
   if (!history) return Response.json({ error: "Type a question first." }, { status: 400 });
-  const recent = await db.aiUsage.count({ where: { userId: s.user.id, createdAt: { gte: new Date(Date.now() - 3600_000) } } });
+  const recent = await db.aiUsage.count({ where: { userId: s.user.id, NOT: { model: { startsWith: "tts:" } }, createdAt: { gte: new Date(Date.now() - 3600_000) } } });
   if (recent >= PER_HOUR) return Response.json({ error: `That's ${PER_HOUR} questions in the last hour, the most one person can ask. Try again a bit later.` }, { status: 429 });
 
   const enc = new TextEncoder();

@@ -1,6 +1,7 @@
 import { requireAccess } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { AssistantChat } from "@/components/assistant-chat";
+import { naturalVoiceReady } from "@/lib/ai/voice";
 
 export const metadata = { title: "Ryze AI" };
 
@@ -22,5 +23,5 @@ function suggestionsFor(perms: Parameters<typeof can>[0], ownOnly: boolean, crew
 export default async function AssistantPage() {
   const { user, perms } = await requireAccess("ai");
   const crew = !can(perms, "production") && can(perms, "projects") && !!user.crewMember;
-  return <AssistantChat userId={user.id} firstName={user.name.split(" ")[0]} suggestions={suggestionsFor(perms, user.role.ownRecordsOnly, crew)} />;
+  return <AssistantChat userId={user.id} firstName={user.name.split(" ")[0]} suggestions={suggestionsFor(perms, user.role.ownRecordsOnly, crew)} naturalVoice={naturalVoiceReady()} />;
 }

@@ -1,0 +1,102 @@
+/**
+ * Customer email, sent through Resend (resend.com) from Ryze's own domain.
+ * Netlify env: RESEND_API_KEY, EMAIL_FROM (e.g. "Ryze Outdoor Creations <office@ryzeoutdoorcreations.com>"),
+ * optional EMAIL_REPLY_TO: unset = replies go to the From address; an address = replies go there; "rep" = replies go to
+ * whoever pressed Send (their RyzeOS login email).
+ */
+import "server-only";
+import { db } from "./db";
+
+const API = "https://api.resend.com";
+/** The live site address (Netlify sets URL to the primary domain). */
+export const siteUrl = () => process.env.URL ?? "https://ryzeos.net";
+const BRAND = "#6d28d9";
+
+export const emailReady = () => !!(process.env.RESEND_API_KEY?.trim() && process.env.EMAIL_FROM?.trim());
+export const emailFrom = () => process.env.EMAIL_FROM?.trim() || null;
+const validEmail = (s: string | null | undefined) => !!s && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(s.trim());
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+async function resend<T>(path: string, init: RequestInit = {}) {
+  const res = await fetch(`${API}${path}`, { ...init, signal: AbortSignal.timeout(15_000),
+    headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY!.trim()}`, "Content-Type": "application/json" } });
+  const j = await res.json().catch(() => ({})) as { message?: string; name?: string };
+  if (!res.ok) throw Object.assign(new Error(`Email: ${j.message ?? `HTTP ${res.status}`}`), { status: res.status, name: j.name });
+  return j as T;
+}
+
+/** A plain, branded email: greeting, a few short paragraphs, one big button, then the link written out. */
+export function renderEmail(p: { greeting: string; paragraphs: string[]; button?: { label: string; url: string }; signoff?: string }) {
+  const paras = p.paragraphs.map((t) => `<p style="margin:0 0 14px;font-size:16px;line-height:1.5;color:#334155">${esc(t)}</p>`).join("");
+  const button = p.button ? `
+    <p style="margin:22px 0"><a href="${esc(p.button.url)}" style="display:inline-block;background:${BRAND};color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;padding:14px 26px;border-radius:10px">${esc(p.button.label)}</a></p>
+    <p style="margin:0 0 14px;font-size:13px;color:#64748b">Or open this link: <a href="${esc(p.button.url)}" style="color:${BRAND};word-break:break-all">${esc(p.button.url)}</a></p>` : "";
+  const html = `<!doctype html><html><body style="margin:0;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5f9;padding:24px 12px"><tr><td align="center">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:14px;overflow:hidden">
+      <tr><td style="background:#0b0b10;padding:18px 24px"><img src="${siteUrl()}/ryze-logo.png" alt="Ryze Outdoor Creations" width="64" height="64" style="display:block;border-radius:10px"></td></tr>
+      <tr><td style="padding:26px 24px 8px">
+        <p style="margin:0 0 14px;font-size:16px;color:#0f172a">${esc(p.greeting)}</p>${paras}${button}
+        <p style="margin:18px 0 0;font-size:16px;line-height:1.5;color:#334155">${esc(p.signoff ?? "Thank you,")}<br>Ryze Outdoor Creations</p>
+      </td></tr>
+      <tr><td style="padding:18px 24px 22px;font-size:12px;color:#94a3b8">Questions? Just reply to this email.</td></tr>
+    </table></td></tr></table></body></html>`;
+  const text = [p.greeting, "", ...p.paragraphs.flatMap((t) => [t, ""]), ...(p.button ? [`${p.button.label}: ${p.button.url}`, ""] : []), p.signoff ?? "Thank you,", "Ryze Outdoor Creations"].join("\n");
+  return { html, text };
+}
+
+export async function sendEmail(m: { to: string; subject: string; html: string; text: string; replyTo?: string | null }) {
+  if (!emailReady()) throw new Error("Email isn't connected yet. Add RESEND_API_KEY and EMAIL_FROM in Netlify (see Settings → Integrations).");
+  if (!validEmail(m.to)) throw new Error(`"${m.to}" doesn't look like an email address.`);
+  const setting = process.env.EMAIL_REPLY_TO?.trim();
+  const replyTo = setting?.toLowerCase() === "rep" ? m.replyTo : setting;
+  return resend<{ id: string }>("/emails", { method: "POST", body: JSON.stringify({
+    from: emailFrom(), to: [m.to.trim()], subject: m.subject, html: m.html, text: m.text,
+    ...(validEmail(replyTo) ? { reply_to: replyTo } : {}) }) });
+}
+
+export type EmailResult = { sent: true; to: string } | { sent: false; reason: string };
+
+/**
+ * Emails a customer one of their private links (quote, contract, invoice) and notes it on their history.
+ * Never throws: the caller has already marked the thing as sent, so a failed email only becomes a message for the rep.
+ */
+export async function emailCustomer(p: {
+  customerId: string; userId: string | null; subject: string; paragraphs: string[]; button: { label: string; url: string };
+  log: string; opportunityId?: string | null; jobId?: string | null;
+}): Promise<EmailResult> {
+  if (!emailReady()) return { sent: false, reason: "Email isn't connected yet, so nothing was emailed. Share the link yourself for now." };
+  const [c, u] = await Promise.all([
+    db.customer.findUniqueOrThrow({ where: { id: p.customerId }, select: { email: true, firstName: true, displayName: true } }),
+    p.userId ? db.user.findUnique({ where: { id: p.userId }, select: { email: true } }) : null]);
+  if (!validEmail(c.email)) return { sent: false, reason: "This customer has no email address on file, so nothing was emailed. Add one on their page, or text them the link." };
+  const first = c.firstName?.trim() || c.displayName.split(/\s+/)[0];
+  const { html, text } = renderEmail({ greeting: `Hi ${first},`, paragraphs: p.paragraphs, button: p.button });
+  try {
+    await sendEmail({ to: c.email!, subject: p.subject, html, text, replyTo: u?.email });
+  } catch (e) {
+    return { sent: false, reason: `The email didn't go out: ${(e as Error).message.replace(/^Email: /, "")}` };
+  }
+  await db.activity.create({ data: { type: "email", body: `Emailed ${c.email}: ${p.log}`, customerId: p.customerId, opportunityId: p.opportunityId ?? null, jobId: p.jobId ?? null, userId: p.userId } });
+  return { sent: true, to: c.email! };
+}
+
+/** For Settings → Integrations: are the keys set, and is the sending domain verified in Resend? */
+export async function emailStatus() {
+  const keys = { RESEND_API_KEY: !!process.env.RESEND_API_KEY?.trim(), EMAIL_FROM: !!process.env.EMAIL_FROM?.trim(), EMAIL_REPLY_TO: !!process.env.EMAIL_REPLY_TO?.trim() };
+  const from = emailFrom();
+  const domain = from?.match(/@([^\s>]+)/)?.[1]?.toLowerCase() ?? null;
+  if (!emailReady()) return { keys, from, domain, ok: null as boolean | null, domainStatus: null as string | null, error: null as string | null };
+  try {
+    const j = await resend<{ data?: { name: string; status: string }[] }>("/domains");
+    const d = j.data?.find((x) => x.name.toLowerCase() === domain);
+    if (!d) return { keys, from, domain, ok: false, domainStatus: null, error: `${domain ?? "The EMAIL_FROM domain"} isn't added in Resend yet (Resend → Domains → Add domain).` };
+    return { keys, from, domain, ok: d.status === "verified", domainStatus: d.status,
+      error: d.status === "verified" ? null : `Resend says ${domain} is "${d.status}". Check the DNS records in Resend → Domains (they can take up to an hour).` };
+  } catch (e) {
+    // A "sending access" key can send but can't list domains; that's fine, the test email will tell.
+    if ((e as { name?: string }).name === "restricted_api_key") return { keys, from, domain, ok: true, domainStatus: "unknown", error: null };
+    return { keys, from, domain, ok: false, domainStatus: null, error: (e as Error).message };
+  }
+}

@@ -5,6 +5,8 @@ import { requireAccess } from "@/lib/auth";
 import { ownContract, ownQuote } from "@/lib/scope";
 import { createContractFromQuote, decideDepositWaiver, markFinancingApproved, recordDeposit, requestDepositWaiver, scheduleInstall, sendContract, voidContract } from "@/lib/contracts";
 import { can } from "@/lib/permissions";
+import { db } from "@/lib/db";
+import { emailCustomer, siteUrl } from "@/lib/email";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const money = (f: FormData, k: string) => Number(str(f, k).replace(/[$,]/g, ""));
@@ -37,8 +39,14 @@ export async function sendContractAction(formData: FormData) {
   const { user } = session;
   const id = str(formData, "contractId");
   await ownContract(session, id);
-  await sendContract(id, user.id);
+  const token = await sendContract(id, user.id);
+  const c = await db.contract.findUniqueOrThrow({ where: { id }, select: { number: true, title: true, customerId: true, opportunityId: true } });
+  const r = await emailCustomer({ customerId: c.customerId, userId: user.id, opportunityId: c.opportunityId,
+    subject: `Your Ryze Outdoor Creations contract is ready to sign`,
+    paragraphs: [`Your contract${c.title ? ` for ${c.title}` : ""} is ready.`, "Open the link below to read it over, sign it on your phone or computer, and choose how you'd like to pay."],
+    button: { label: "Review and sign", url: `${siteUrl()}/c/${token}` }, log: `contract #${c.number} to sign` });
   refresh(id);
+  redirect(`/contracts/${id}?${r.sent ? `ok=${encodeURIComponent(`Emailed to ${r.to}.`)}` : `error=${encodeURIComponent(r.reason)}`}`);
 }
 
 export async function financingApprovedAction(formData: FormData) {

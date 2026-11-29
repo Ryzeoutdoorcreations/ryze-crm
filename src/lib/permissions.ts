@@ -27,15 +27,15 @@ export const DEFAULT_ROLES: { key: string; name: string; description: string; pe
     permissions: { dashboard: R, leads: ALL, pipeline: ALL, sales_performance: ["view", "export"], quotes: ["view", "create", "edit", "approve"], contracts: RW, customers: RW, financials: RW, commissions: R, marketing: R, communications: RW, reports: ["view", "export"], ai: R, scheduling: RW } },
   { key: "sales_rep", name: "Sales Rep", description: "Their own appointments, customers and deals; quotes and invoices; prices but not costs",
     ownRecordsOnly: true,
-    permissions: { scheduling: RW, pipeline: ["view", "edit"], customers: ["view", "edit"], quotes: RW, contracts: RW, financials: ["view", "create"], sales_performance: ["view"] } },
+    permissions: { scheduling: RW, pipeline: ["view", "edit"], customers: ["view", "edit"], quotes: RW, contracts: RW, financials: ["view", "create"], sales_performance: ["view"], ai: R } },
   { key: "setter", name: "Appointment Setter", description: "Leads and the calendar, for setting appointments",
-    permissions: { leads: RW, scheduling: RW } },
+    permissions: { leads: RW, scheduling: RW, ai: R } },
   { key: "office", name: "Office Staff", description: "Everything except Settings; can manage automations",
     permissions: Object.fromEntries(MODULES.filter((m) => m !== "settings").map((m) => [m, ALL])) as PermissionMap },
   { key: "production_manager", name: "Production Manager", description: "Production pipeline, all jobs, quotes and costs",
-    permissions: { customers: R, production: ALL, commissions: ALL, projects: ALL, scheduling: ALL, quotes: R, job_costing: R, crews: RW, purchasing: RW, warranty: RW, reports: R } },
+    permissions: { customers: R, production: ALL, commissions: ALL, projects: ALL, scheduling: ALL, quotes: R, job_costing: R, crews: RW, purchasing: RW, warranty: RW, reports: R, ai: R } },
   { key: "installer", name: "Field Crew", description: "Their jobs: customer name, address and work order. No pricing.",
-    permissions: { projects: R } },
+    permissions: { projects: R, ai: R } },
 ];
 
 export function can(perms: PermissionMap, module: Module, action: Action = "view"): boolean {
@@ -78,7 +78,7 @@ export const MODULE_INFO: Record<Module, { label: string; built: boolean; note?:
   customer_portal: { label: "Customer portal", built: false },
   automations: { label: "Automations", built: false, note: "Managed in Settings for now" },
   reports: { label: "Reports", built: false },
-  ai: { label: "AI assistant", built: false },
+  ai: { label: "AI assistant", built: true, note: "Ask questions about the CRM; it only sees what this role can see" },
   audit_log: { label: "Audit log", built: false },
 };
 

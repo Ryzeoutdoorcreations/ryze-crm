@@ -128,6 +128,15 @@ async function main() {
     }
     await db.setting.create({ data: { key: "roles.commissions2026-11-29", value: true } });
   }
+  // David (2026-11-29): everyone on the team can ask the AI assistant. Applied once; turn it off per role in Settings > Roles.
+  if (!(await db.setting.findUnique({ where: { key: "roles.ai2026-11-29" } }))) {
+    for (const role of await db.role.findMany()) {
+      const perms = { ...((role.permissions ?? {}) as Record<string, string[]>) };
+      perms.ai = Array.from(new Set([...(perms.ai ?? []), "view"]));
+      await db.role.update({ where: { id: role.id }, data: { permissions: perms } });
+    }
+    await db.setting.create({ data: { key: "roles.ai2026-11-29", value: true } });
+  }
   if (!(await db.setting.findUnique({ where: { key: "contracts.deposits2026-11-28" } }))) {
     for (const [key, value] of [["contracts.depositPercent", 10], ["contracts.cashDepositPercent", 50]] as const)
       await db.setting.upsert({ where: { key }, update: { value }, create: { key, value } });

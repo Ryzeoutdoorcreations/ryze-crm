@@ -1,0 +1,257 @@
+"use client";
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+type Msg = { role: "user" | "assistant"; text: string; status?: string; model?: "quick" | "deep"; error?: boolean; pending?: boolean };
+
+/* ───────── Voice: the phone's or computer's own speech, free ───────── */
+type Recognition = { lang: string; interimResults: boolean; continuous: boolean; start(): void; stop(): void; abort(): void;
+  onresult: ((e: { resultIndex: number; results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null;
+  onend: (() => void) | null; onerror: ((e: { error: string }) => void) | null };
+const recognitionClass = () => (typeof window === "undefined" ? null
+  : ((window as unknown as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition }).SpeechRecognition
+    ?? (window as unknown as { webkitSpeechRecognition?: new () => Recognition }).webkitSpeechRecognition ?? null));
+
+/** What gets read aloud: the answer without links, bullets or markdown symbols. */
+const speakable = (t: string) => t.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[*_`#>]/g, "").replace(/^\s*[-•]\s+/gm, "").replace(/\n{2,}/g, ". ").replace(/\s+/g, " ").trim();
+
+function pickVoice() {
+  const voices = window.speechSynthesis?.getVoices() ?? [];
+  const en = voices.filter((v) => v.lang?.toLowerCase().startsWith("en-us"));
+  // The nicer built-in voices first (Apple's Samantha / enhanced voices, Google's US English).
+  return en.find((v) => /enhanced|premium|natural/i.test(v.name)) ?? en.find((v) => /samantha|google us english|aria|jenny/i.test(v.name)) ?? en[0] ?? voices[0] ?? null;
+}
+
+/* ───────── Answer formatting: paragraphs, bullets, bold and in-app links ───────── */
+function inline(text: string, key: string) {
+  const out: React.ReactNode[] = [];
+  const re = /\[([^\]]+)\]\((\/[^)\s]*)\)|\*\*([^*]+)\*\*/g;
+  let last = 0, m: RegExpExecArray | null, i = 0;
+  while ((m = re.exec(text))) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    if (m[1]) out.push(<Link key={`${key}-${i++}`} href={m[2]} className="font-medium text-violet-700 underline decoration-violet-300 underline-offset-2">{m[1]}</Link>);
+    else out.push(<strong key={`${key}-${i++}`}>{m[3]}</strong>);
+    last = re.lastIndex;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+function Answer({ text }: { text: string }) {
+  const blocks = text.split(/\n{2,}/);
+  return (
+    <div className="space-y-2">
+      {blocks.map((b, bi) => {
+        const lines = b.split("\n").filter((l) => l.trim());
+        const bullets = lines.length > 0 && lines.every((l) => /^\s*([-•*]|\d+[.)])\s+/.test(l));
+        if (bullets) return (
+          <ul key={bi} className="space-y-1 pl-5 list-disc marker:text-violet-400">
+            {lines.map((l, li) => <li key={li}>{inline(l.replace(/^\s*([-•*]|\d+[.)])\s+/, ""), `${bi}-${li}`)}</li>)}
+          </ul>
+        );
+        return <p key={bi} className="whitespace-pre-wrap">{lines.map((l, li) => <span key={li}>{li > 0 && <br />}{inline(l.replace(/^\s*[-•*]\s+/, "• "), `${bi}-${li}`)}</span>)}</p>;
+      })}
+    </div>
+  );
+}
+
+export function AssistantChat({ userId, firstName, suggestions }: { userId: string; firstName: string; suggestions: string[] }) {
+  const storeKey = `ryze-ai:${userId}`;
+  const [msgs, setMsgs] = useState<Msg[]>([]);
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [readAloud, setReadAloud] = useState(false);
+  const [speakingIdx, setSpeakingIdx] = useState<number | null>(null);
+  const [micSupported, setMicSupported] = useState(true);
+  const [micHint, setMicHint] = useState("");
+  const recog = useRef<Recognition | null>(null);
+  const bottom = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const viaVoice = useRef(false);
+
+  // Keep the conversation on this device (per person) so it survives switching screens.
+  useEffect(() => {
+    try { const saved = JSON.parse(localStorage.getItem(storeKey) ?? "null"); if (Array.isArray(saved)) setMsgs(saved.filter((m: Msg) => !m.pending)); } catch {}
+    try { setReadAloud(localStorage.getItem("ryze-ai:readAloud") === "1"); } catch {}
+    setMicSupported(!!recognitionClass());
+    window.speechSynthesis?.getVoices(); // loads the voice list early on Chrome
+  }, [storeKey]);
+  useEffect(() => { try { localStorage.setItem(storeKey, JSON.stringify(msgs.filter((m) => !m.pending).slice(-40))); } catch {} }, [msgs, storeKey]);
+  useEffect(() => { bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [msgs]);
+  useEffect(() => () => { window.speechSynthesis?.cancel(); recog.current?.abort(); }, []);
+  useEffect(() => { const b = box.current; if (b) { b.style.height = "auto"; b.style.height = `${Math.min(b.scrollHeight, 140)}px`; } }, [input]);
+
+  const stopSpeaking = () => { window.speechSynthesis?.cancel(); setSpeakingIdx(null); };
+  const speak = useCallback((text: string, idx: number) => {
+    const synth = window.speechSynthesis;
+    if (!synth) return;
+    synth.cancel();
+    const u = new SpeechSynthesisUtterance(speakable(text));
+    const v = pickVoice();
+    if (v) u.voice = v;
+    u.lang = v?.lang ?? "en-US";
+    u.rate = 1.05;
+    u.onend = u.onerror = () => setSpeakingIdx((cur) => (cur === idx ? null : cur));
+    setSpeakingIdx(idx);
+    synth.speak(u);
+  }, []);
+  /** iPhone and iPad only let a page talk after a tap, so "unlock" speech on the tap that sends the question. */
+  const unlockSpeech = () => { try { const s = window.speechSynthesis; if (s && !s.speaking) s.speak(new SpeechSynthesisUtterance(" ")); } catch {} };
+
+  async function send(question: string, opts: { deep?: boolean; history?: Msg[] } = {}) {
+    const q = question.trim();
+    if (!q || busy) return;
+    stopSpeaking();
+    const spoken = viaVoice.current; viaVoice.current = false;
+    if (spoken || readAloud) unlockSpeech();
+    const base = (opts.history ?? msgs).filter((m) => !m.error);
+    const next: Msg[] = [...base, { role: "user", text: q }, { role: "assistant", text: "", pending: true, status: "Thinking…" }];
+    const idx = next.length - 1;
+    setMsgs(next); setInput(""); setBusy(true);
+    const update = (f: (m: Msg) => Msg) => setMsgs((all) => all.map((m, i) => (i === idx ? f(m) : m)));
+    let answer = "";
+    try {
+      const r = await fetch("/api/ai/ask", { method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
+        body: JSON.stringify({ deep: !!opts.deep, messages: next.slice(0, -1).map(({ role, text }) => ({ role, text })) }) });
+      if (!r.ok || !r.body) {
+        const err = await r.json().catch(() => ({}));
+        update((m) => ({ ...m, pending: false, error: true, status: undefined, text: err.error ?? "Couldn't reach the assistant. Check your connection and try again." }));
+        return;
+      }
+      const reader = r.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let nl: number;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+          if (!line) continue;
+          const e = JSON.parse(line);
+          if (e.type === "text") { answer += e.text; update((m) => ({ ...m, text: answer, status: undefined })); }
+          else if (e.type === "status") { if (answer && !answer.endsWith("\n\n")) answer += "\n\n"; update((m) => ({ ...m, status: e.text })); }
+          else if (e.type === "error") { answer = e.text; update((m) => ({ ...m, text: e.text, error: true, status: undefined })); }
+          else if (e.type === "done") update((m) => ({ ...m, model: e.model }));
+        }
+      }
+      answer = answer.trim();
+      update((m) => ({ ...m, pending: false, status: undefined, text: m.error ? m.text : answer || "I couldn't come up with an answer. Try asking another way." }));
+      if (answer && (spoken || readAloud)) speak(answer, idx);
+    } catch {
+      update((m) => ({ ...m, pending: false, error: true, status: undefined, text: answer || "Couldn't reach the assistant. Check your connection and try again." }));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function toggleMic() {
+    if (listening) { recog.current?.stop(); return; }
+    const R = recognitionClass();
+    if (!R) { setMicHint("Talking to the assistant isn't supported in this browser. Tap the microphone on your keyboard to dictate instead."); return; }
+    stopSpeaking();
+    unlockSpeech();
+    const r = new R();
+    r.lang = "en-US"; r.interimResults = true; r.continuous = false;
+    let finalText = "";
+    r.onresult = (e) => {
+      let interim = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const res = e.results[i];
+        if (res.isFinal) finalText += res[0].transcript; else interim += res[0].transcript;
+      }
+      setInput((finalText + interim).trimStart());
+    };
+    r.onerror = (e) => {
+      setMicHint(e.error === "not-allowed" || e.error === "service-not-allowed" ? "Microphone access is blocked. Allow the microphone for this site in your browser settings, then try again." : e.error === "no-speech" ? "I didn't hear anything. Tap the mic and try again." : "");
+    };
+    r.onend = () => {
+      setListening(false); recog.current = null;
+      const said = finalText.trim();
+      if (said) { viaVoice.current = true; void send(said); }
+    };
+    recog.current = r;
+    setMicHint(""); setListening(true);
+    try { r.start(); } catch { setListening(false); }
+  }
+
+  const toggleReadAloud = () => {
+    const v = !readAloud; setReadAloud(v);
+    try { localStorage.setItem("ryze-ai:readAloud", v ? "1" : "0"); } catch {}
+    if (!v) stopSpeaking(); else unlockSpeech();
+  };
+  const clear = () => { stopSpeaking(); setMsgs([]); setMicHint(""); };
+  const lastQuestion = [...msgs].reverse().find((m) => m.role === "user")?.text;
+
+  return (
+    <div className="mx-auto flex max-w-3xl flex-col">
+      <div className="flex items-center gap-2 pb-3">
+        <h1 className="text-xl font-bold text-slate-900">✨ Ryze AI</h1>
+        <div className="ml-auto flex items-center gap-1.5">
+          <button type="button" onClick={toggleReadAloud} aria-pressed={readAloud}
+            className={`rounded-full border px-3 py-1.5 text-sm ${readAloud ? "border-violet-300 bg-violet-50 text-violet-800" : "border-slate-300 text-slate-600"}`}>
+            {readAloud ? "🔊 Reading aloud" : "🔈 Read aloud"}</button>
+          {msgs.length > 0 && <button type="button" onClick={clear} className="rounded-full border border-slate-300 px-3 py-1.5 text-sm text-slate-600">New chat</button>}
+        </div>
+      </div>
+
+      {msgs.length === 0 && (
+        <div className="space-y-4 rounded-2xl bg-white p-5 border border-slate-200">
+          <p className="text-slate-800">Hi {firstName}. Ask me anything about your customers, calendar, deals, jobs or how to do something in RyzeOS. Tap 🎤 to talk instead of typing.</p>
+          <div className="flex flex-wrap gap-2">
+            {suggestions.map((s) => (
+              <button key={s} type="button" onClick={() => void send(s)} className="rounded-full bg-violet-50 px-3.5 py-2 text-left text-sm text-violet-800 active:bg-violet-100">{s}</button>
+            ))}
+          </div>
+          <p className="text-xs text-slate-500">It only sees what your login can see, and it can&apos;t change anything yet. Double-check anything important.</p>
+        </div>
+      )}
+
+      <ol className="space-y-3 pb-40">
+        {msgs.map((m, i) => (
+          <li key={i} className={m.role === "user" ? "flex justify-end" : "flex justify-start"}>
+            {m.role === "user" ? (
+              <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-violet-700 px-4 py-2.5 text-white">{m.text}</div>
+            ) : (
+              <div className={`max-w-[92%] rounded-2xl rounded-bl-md border px-4 py-3 text-[15px] leading-relaxed ${m.error ? "border-amber-200 bg-amber-50 text-amber-900" : "border-slate-200 bg-white text-slate-800"}`}>
+                {m.text ? <Answer text={m.text} /> : null}
+                {m.status && <p className="flex items-center gap-2 text-sm text-slate-500"><span className="inline-block h-2 w-2 animate-pulse rounded-full bg-violet-500" />{m.status}</p>}
+                {!m.pending && !m.error && m.text && (
+                  <div className="mt-2 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-2 text-xs text-slate-500">
+                    <button type="button" onClick={() => (speakingIdx === i ? stopSpeaking() : speak(m.text, i))} className="py-1 text-slate-600">
+                      {speakingIdx === i ? "⏹ Stop" : "🔊 Listen"}</button>
+                    {m.model === "quick" && i === msgs.length - 1 && lastQuestion && (
+                      <button type="button" disabled={busy} onClick={() => void send(lastQuestion, { deep: true, history: msgs.slice(0, i - 1) })} className="py-1 text-violet-700">🧠 Think harder</button>
+                    )}
+                    {m.model && <span className="ml-auto">{m.model === "deep" ? "Deep answer" : "Quick answer"}</span>}
+                  </div>
+                )}
+              </div>
+            )}
+          </li>
+        ))}
+        <div ref={bottom} />
+      </ol>
+
+      {/* Composer: sits just above the bottom tab bar, big targets for thumbs */}
+      <div className="fixed inset-x-0 bottom-[calc(3.6rem+env(safe-area-inset-bottom))] z-30 border-t border-slate-200 bg-slate-50/95 px-3 py-2 backdrop-blur md:px-8">
+        <div className="mx-auto max-w-3xl">
+          {micHint && <p className="mb-1.5 text-xs text-amber-800">{micHint}</p>}
+          {listening && <p className="mb-1.5 text-xs font-medium text-red-600">● Listening… tap the mic again when you&apos;re done</p>}
+          <form onSubmit={(e) => { e.preventDefault(); void send(input); }} className="flex items-end gap-2">
+            <button type="button" onClick={toggleMic} aria-label={listening ? "Stop listening" : "Ask by voice"} aria-pressed={listening}
+              title={micSupported ? "Ask by voice" : "Use your keyboard's dictation"}
+              className={`grid h-12 w-12 shrink-0 place-items-center rounded-full text-xl ${listening ? "animate-pulse bg-red-600 text-white" : "bg-white border border-slate-300"}`}>🎤</button>
+            <textarea ref={box} value={input} onChange={(e) => setInput(e.target.value)} rows={1} enterKeyHint="send"
+              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !("ontouchstart" in window)) { e.preventDefault(); void send(input); } }}
+              placeholder={listening ? "Listening…" : "Ask Ryze AI…"} aria-label="Your question"
+              className="min-h-12 flex-1 resize-none rounded-3xl border border-slate-300 bg-white px-4 py-3 text-base leading-6 outline-none focus:border-violet-500" />
+            <button type="submit" disabled={busy || !input.trim()} aria-label="Send"
+              className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-violet-700 text-xl text-white disabled:opacity-40">{busy ? "…" : "↑"}</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+}

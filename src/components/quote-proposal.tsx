@@ -354,38 +354,81 @@ function ChoiceCard({ name, lines, chosenId, onPick, locked, showLinePrices, onC
 
 type Choose = (lineId: string, groupId: string, optionId: string) => void;
 
-/** "Choose your paver color": a big preview of the pick and a row of swatches to tap through. */
+/** "Choose your paver color": a big preview of the pick and a row of swatches to tap through. Tapping the preview opens it full screen. */
 function SelectionPicker({ line, s, onChoose, locked }: { line: ProposalLine; s: LineSelectionView; onChoose: Choose; locked: boolean }) {
   const picked = s.options.find((o) => o.id === s.pickedId) ?? null;
   const [peek, setPeek] = useState<string | null>(null);
+  const [zoom, setZoom] = useState<number | null>(null);
   const shown = s.options.find((o) => o.id === peek) ?? picked;
   const extra = (o: { unitDiff: number }) => Math.round(o.unitDiff * line.qty);
+  const extraText = (o: { unitDiff: number }) => (extra(o) ? `${extra(o) > 0 ? "+" : "−"}${money(Math.abs(extra(o)), false)}` : "same price");
+  const z = zoom === null ? null : s.options[zoom];
+  useEffect(() => {
+    if (zoom === null) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setZoom(null);
+      if (e.key === "ArrowRight") setZoom((i) => (i === null ? i : (i + 1) % s.options.length));
+      if (e.key === "ArrowLeft") setZoom((i) => (i === null ? i : (i - 1 + s.options.length) % s.options.length));
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [zoom, s.options.length]);
   return (
     <div className="mt-4 rounded-2xl bg-[#f3f2ef] p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="font-medium text-slate-900">{s.groupName}: {picked ? <span className="text-[var(--brand)]">{picked.name}</span> : <span className="text-amber-700">{locked ? "to be decided" : "choose one"}</span>}</p>
-        {!locked && <p className="text-xs text-slate-500">Tap a swatch to choose</p>}
+        {!locked && <p className="text-xs text-slate-500">Tap a swatch to choose. Tap 🔍 to see it up close.</p>}
       </div>
       {shown && (shown.imageUrl || shown.description) && (
         <div className="mt-3 flex items-center gap-4">
-          {shown.imageUrl && <img src={shown.imageUrl} alt={shown.name} className="h-28 w-28 shrink-0 rounded-xl object-cover sm:h-36 sm:w-36" />}
+          {shown.imageUrl && (
+            <button type="button" onClick={() => setZoom(s.options.indexOf(shown))} className="group relative shrink-0" aria-label={`See ${shown.name} up close`}>
+              <img src={shown.imageUrl} alt={shown.name} className="h-32 w-32 rounded-xl object-cover sm:h-44 sm:w-44" />
+              <span className="absolute bottom-1.5 right-1.5 rounded-full bg-black/60 px-2 py-1 text-xs text-white">🔍 Zoom</span>
+            </button>
+          )}
           <div><p className="font-medium text-slate-900">{shown.name}</p>{shown.description && <p className="text-sm text-slate-600">{shown.description}</p>}
-            {extra(shown) !== 0 && <p className="text-sm text-slate-600">{extra(shown) > 0 ? "+" : "−"}{money(Math.abs(extra(shown)), false)}</p>}</div>
+            {extra(shown) !== 0 && <p className="text-sm text-slate-600">{extraText(shown)}</p>}</div>
         </div>
       )}
       {!locked && (
-        <div className="mt-3 grid grid-cols-4 gap-2 sm:grid-cols-6 lg:grid-cols-8" onMouseLeave={() => setPeek(null)}>
-          {s.options.map((o) => {
+        <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-5 lg:grid-cols-7" onPointerLeave={() => setPeek(null)}>
+          {s.options.map((o, i) => {
             const on = o.id === s.pickedId;
             return (
-              <button key={o.id} type="button" title={o.name} onClick={() => onChoose(line.id, s.groupId, o.id)} onMouseEnter={() => setPeek(o.id)}
-                className={`overflow-hidden rounded-xl bg-white text-left ring-offset-2 ${on ? "ring-2 ring-[var(--brand)]" : "hover:ring-2 hover:ring-slate-300"}`}>
-                {o.imageUrl ? <img src={o.imageUrl} alt="" className="aspect-square w-full object-cover" /> : <span className="grid aspect-square w-full place-items-center bg-slate-200 p-1 text-center text-[10px] text-slate-600">{o.name}</span>}
-                <span className="block truncate px-1.5 pt-1 text-[11px] font-medium text-slate-800">{o.name}</span>
-                <span className="block px-1.5 pb-1 text-[10px] text-slate-500">{on ? "✓ Selected" : extra(o) ? `${extra(o) > 0 ? "+" : "−"}${money(Math.abs(extra(o)), false)}` : "\u00a0"}</span>
-              </button>
+              <div key={o.id} className={`relative overflow-hidden rounded-xl bg-white ring-offset-2 ${on ? "ring-[3px] ring-[var(--brand)]" : "hover:ring-2 hover:ring-slate-300"}`}>
+                {/* Hover preview only for a mouse: on an iPad a hover effect makes Safari swallow the first tap. */}
+                <button type="button" title={o.name} onClick={() => onChoose(line.id, s.groupId, o.id)} onPointerEnter={(e) => e.pointerType === "mouse" && setPeek(o.id)}
+                  aria-pressed={on} className="block w-full text-left">
+                  {o.imageUrl ? <img src={o.imageUrl} alt="" className="aspect-square w-full object-cover" /> : <span className="grid aspect-square w-full place-items-center bg-slate-200 p-1 text-center text-xs text-slate-600">{o.name}</span>}
+                  <span className="block truncate px-2 pt-1.5 text-xs font-medium text-slate-800">{o.name}</span>
+                  <span className={`block px-2 pb-1.5 text-[11px] ${on ? "font-semibold text-[var(--brand)]" : "text-slate-500"}`}>{on ? "✓ Selected" : extra(o) ? extraText(o) : "\u00a0"}</span>
+                </button>
+                {on && <span className="pointer-events-none absolute left-1.5 top-1.5 grid h-7 w-7 place-items-center rounded-full bg-[var(--brand)] text-sm text-white shadow">✓</span>}
+                {o.imageUrl && <button type="button" onClick={() => setZoom(i)} aria-label={`See ${o.name} up close`}
+                  className="absolute right-1.5 top-1.5 grid h-9 w-9 place-items-center rounded-full bg-black/55 text-base text-white">🔍</button>}
+              </div>
             );
           })}
+        </div>
+      )}
+      {z && (
+        <div className="fixed inset-0 z-[60] flex flex-col bg-black/90 p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]" role="dialog" aria-modal="true" aria-label={z.name}>
+          <div className="flex items-center justify-between gap-3 text-white">
+            <div className="min-w-0"><p className="truncate text-lg font-semibold">{z.name}</p><p className="text-sm text-white/70">{s.groupName} · {extraText(z)}</p></div>
+            <button type="button" onClick={() => setZoom(null)} className="shrink-0 rounded-full bg-white/15 px-4 py-2 text-sm font-medium">Close ✕</button>
+          </div>
+          <div className="relative my-4 flex min-h-0 flex-1 items-center justify-center">
+            {z.imageUrl && <img src={z.imageUrl} alt={z.name} className="h-full w-full object-contain" />}
+            {s.options.length > 1 && <>
+              <button type="button" onClick={() => setZoom((zoom! - 1 + s.options.length) % s.options.length)} aria-label="Previous" className="absolute left-0 grid h-12 w-12 place-items-center rounded-full bg-white/20 text-2xl text-white">‹</button>
+              <button type="button" onClick={() => setZoom((zoom! + 1) % s.options.length)} aria-label="Next" className="absolute right-0 grid h-12 w-12 place-items-center rounded-full bg-white/20 text-2xl text-white">›</button>
+            </>}
+          </div>
+          {z.description && <p className="mb-3 text-center text-sm text-white/80">{z.description}</p>}
+          {!locked && (z.id === s.pickedId
+            ? <p className="rounded-xl bg-white/15 py-3 text-center font-semibold text-white">✓ Selected</p>
+            : <button type="button" onClick={() => { onChoose(line.id, s.groupId, z.id); setZoom(null); }} className="rounded-xl bg-[var(--brand)] py-3 text-base font-semibold text-white">Choose {z.name}</button>)}
         </div>
       )}
     </div>

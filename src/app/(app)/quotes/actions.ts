@@ -291,7 +291,7 @@ export async function copyQuote(formData: FormData) {
   const { user } = session;
   const quoteId = str(formData, "quoteId");
   await ownQuote(session, quoteId);
-  const src = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { orderBy: { order: "asc" }, include: { lineItems: { orderBy: { order: "asc" } } } } } });
+  const src = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { orderBy: { order: "asc" }, include: { lineItems: { orderBy: { order: "asc" }, include: { selections: true } } } } } });
   const opp = src.opportunityId ? await db.opportunity.findUnique({ where: { id: src.opportunityId }, include: { stage: true } }) : null;
   const expiryDays = await getSetting("quotes.expiryDays");
   const last = await db.quote.aggregate({ _max: { number: true } });
@@ -299,7 +299,8 @@ export async function copyQuote(formData: FormData) {
     opportunityId: opp && !opp.stage.isWon && !opp.stage.isLost ? opp.id : null, createdById: user.id, notes: `Copied from quote #${src.number}`,
     expiresAt: new Date(Date.now() + expiryDays * 86_400_000),
     options: { create: src.options.map((o) => ({ name: o.name, order: o.order, lineItems: { create: o.lineItems.map((l) => ({ productId: l.productId, name: l.name, description: l.description,
-      quantity: l.quantity, unit: l.unit, unitPrice: l.unitPrice, unitCost: l.unitCost, isOptional: l.isOptional, choiceGroup: l.choiceGroup, section: l.section, order: l.order })) } })) } } });
+      quantity: l.quantity, unit: l.unit, unitPrice: l.unitPrice, unitCost: l.unitCost, isOptional: l.isOptional, choiceGroup: l.choiceGroup, section: l.section, order: l.order,
+      selections: { create: l.selections.map((x) => ({ groupId: x.groupId, optionId: x.optionId, appliedDiff: x.appliedDiff, pickedBy: x.pickedBy })) } })) } })) } } });
   await audit(user.id, "quote", q.id, "copy", { from: src.id });
   await recalc(q.id);
   redirect(`/quotes/${q.id}`);

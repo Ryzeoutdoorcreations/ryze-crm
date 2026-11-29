@@ -66,6 +66,9 @@ model User {
   checklistTicks     JobChecklistItem[]
   jobPhotos          JobPhoto[]
   jobCheckIns        JobCheckIn[]
+  punchItemsAdded    PunchItem[]  @relation("PunchAddedBy")
+  punchItemsDone     PunchItem[]  @relation("PunchDoneBy")
+  signOffsTaken      JobSignOff[]
 }
 
 model AuditLog {
@@ -479,6 +482,8 @@ model Job {
   checklist   JobChecklistItem[]
   photos      JobPhoto[]
   checkIns    JobCheckIn[]
+  punchItems  PunchItem[]
+  signOffs    JobSignOff[]
   @@index([customerId])
   @@index([stageId])
   @@index([quoteId])
@@ -1121,6 +1126,9 @@ model JobPhoto {
   caption   String?
   checkInId String?
   checkIn   JobCheckIn? @relation(fields: [checkInId], references: [id], onDelete: SetNull)
+  /// A photo of a punch list item (shown on the item, not in the main grid)
+  punchItemId String?
+  punchItem   PunchItem? @relation(fields: [punchItemId], references: [id], onDelete: Cascade)
   mime      String
   data      Bytes
   thumb     Bytes?
@@ -1129,4 +1137,37 @@ model JobPhoto {
   createdAt DateTime @default(now())
 
   @@index([jobId, createdAt])
+}
+
+/// A fix-it item found at the final walkthrough.
+model PunchItem {
+  id          String    @id @default(cuid())
+  jobId       String
+  job         Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  text        String
+  createdById String
+  createdBy   User      @relation("PunchAddedBy", fields: [createdById], references: [id])
+  doneAt      DateTime?
+  doneById    String?
+  doneBy      User?     @relation("PunchDoneBy", fields: [doneById], references: [id])
+  createdAt   DateTime  @default(now())
+  photos      JobPhoto[]
+
+  @@index([jobId])
+}
+
+/// The customer's signature on the finished job, taken on the crew leader's phone or iPad.
+model JobSignOff {
+  id         String   @id @default(cuid())
+  jobId      String
+  job        Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  signerName String
+  /// PNG of the signature
+  signature  Bytes
+  note       String?
+  takenById  String
+  takenBy    User     @relation(fields: [takenById], references: [id])
+  signedAt   DateTime @default(now())
+
+  @@index([jobId])
 }

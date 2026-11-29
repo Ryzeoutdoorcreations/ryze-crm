@@ -3,7 +3,7 @@ import { revalidatePath } from "next/cache";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
-import { addCheckIn, jobAccess, setStep, PHASES } from "@/lib/projects";
+import { addCheckIn, addPunchItem, jobAccess, setPunchItem, setStep, signOffJob, PHASES } from "@/lib/projects";
 
 const MAX_PHOTO = 4_000_000;
 
@@ -38,14 +38,16 @@ export async function createCheckInAction(jobId: string, note: string): Promise<
 export async function uploadJobPhotoAction(f: FormData): Promise<{ error?: string }> {
   const s = await getSession();
   if (!s) return { error: "Please sign in again." };
-  const jobId = String(f.get("jobId") ?? ""), phase = String(f.get("phase") ?? "during"), checkInId = String(f.get("checkInId") ?? "") || null;
+  const jobId = String(f.get("jobId") ?? ""), checkInId = String(f.get("checkInId") ?? "") || null, punchItemId = String(f.get("punchItemId") ?? "") || null;
+  const phase = punchItemId ? "punch" : String(f.get("phase") ?? "during");
   const photo = f.get("photo"), thumb = f.get("thumb");
   if (!(await jobAccess(s, jobId))) return { error: "You're not on this job." };
   if (!(photo instanceof File) || !photo.type.startsWith("image/")) return { error: "That isn't a photo." };
   if (photo.size > MAX_PHOTO) return { error: "That photo is too big." };
-  if (!(phase in PHASES)) return { error: "Pick Before, During or After." };
+  if (!punchItemId && !(phase in PHASES)) return { error: "Pick Before, During or After." };
+  if (punchItemId && !(await db.punchItem.findFirst({ where: { id: punchItemId, jobId } }))) return { error: "Punch item not found." };
   if (checkInId && !(await db.jobCheckIn.findFirst({ where: { id: checkInId, jobId, userId: s.user.id } }))) return { error: "Check-in not found." };
-  const p = await db.jobPhoto.create({ data: { jobId, phase, checkInId, takenById: s.user.id, mime: photo.type, caption: String(f.get("caption") ?? "").trim().slice(0, 300) || null,
+  const p = await db.jobPhoto.create({ data: { jobId, phase, checkInId, punchItemId, takenById: s.user.id, mime: photo.type, caption: String(f.get("caption") ?? "").trim().slice(0, 300) || null,
     data: Buffer.from(await photo.arrayBuffer()), thumb: thumb instanceof File && thumb.size < 400_000 ? Buffer.from(await thumb.arrayBuffer()) : null } });
   await audit(s.user.id, "job", jobId, "photo_add", { id: p.id, phase });
   refresh(jobId);
@@ -64,4 +66,41 @@ export async function deleteJobPhotoAction(photoId: string): Promise<{ error?: s
   await audit(s.user.id, "job", p.jobId, "photo_delete", { id: photoId });
   refresh(p.jobId);
   return {};
+}
+
+/** Add a punch list item; its photos are uploaded after with uploadJobPhotoAction (punchItemId). */
+export async function addPunchItemAction(jobId: string, text: string): Promise<{ id?: string; error?: string }> {
+  const s = await getSession();
+  if (!s) return { error: "Please sign in again." };
+  if (!text.trim()) return { error: "Describe what needs fixing." };
+  try {
+    const id = await addPunchItem(s, jobId, text.trim());
+    refresh(jobId);
+    return { id };
+  } catch (e) { return { error: (e as Error).message }; }
+}
+
+export async function setPunchItemAction(id: string, done: boolean | "delete"): Promise<{ error?: string }> {
+  const s = await getSession();
+  if (!s) return { error: "Please sign in again." };
+  try {
+    const jobId = await setPunchItem(s, id, done);
+    if (jobId) refresh(jobId);
+    return {};
+  } catch (e) { return { error: (e as Error).message }; }
+}
+
+/** The customer's signature (PNG from the signature pad). */
+export async function signOffAction(f: FormData): Promise<{ error?: string; moved?: string | null }> {
+  const s = await getSession();
+  if (!s) return { error: "Please sign in again." };
+  const jobId = String(f.get("jobId") ?? ""), name = String(f.get("name") ?? "").trim().slice(0, 120), note = String(f.get("note") ?? "").trim().slice(0, 1000) || null;
+  const sig = f.get("signature");
+  if (!name) return { error: "Type the customer's name." };
+  if (!(sig instanceof File) || sig.type !== "image/png" || sig.size < 500 || sig.size > 1_000_000) return { error: "Ask the customer to sign in the box." };
+  try {
+    const moved = await signOffJob(s, jobId, { name, note, png: Buffer.from(await sig.arrayBuffer()) });
+    refresh(jobId);
+    return { moved };
+  } catch (e) { return { error: (e as Error).message }; }
 }

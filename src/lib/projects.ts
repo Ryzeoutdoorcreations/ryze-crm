@@ -165,10 +165,12 @@ export const shortWhen = (d: Date) => d.toLocaleString("en-US", { timeZone: TZ, 
 
 /** Everything the job page and My jobs need for the checklist, photos and check-ins. */
 export async function projectPanel(s: Session, jobId: string) {
-  const [lists, photos, checkIns] = await Promise.all([
+  const [lists, photos, checkIns, punch, signOffs] = await Promise.all([
     checklistsFor([jobId]),
-    db.jobPhoto.findMany({ where: { jobId }, orderBy: { createdAt: "desc" }, select: { id: true, phase: true, caption: true, createdAt: true, checkInId: true, takenById: true, takenBy: { select: { name: true } } } }),
+    db.jobPhoto.findMany({ where: { jobId, punchItemId: null }, orderBy: { createdAt: "desc" }, select: { id: true, phase: true, caption: true, createdAt: true, checkInId: true, takenById: true, takenBy: { select: { name: true } } } }),
     db.jobCheckIn.findMany({ where: { jobId }, orderBy: { createdAt: "desc" }, take: 60, include: { user: { select: { name: true } } } }),
+    db.punchItem.findMany({ where: { jobId }, orderBy: { createdAt: "asc" }, include: { createdBy: { select: { name: true } }, doneBy: { select: { name: true } }, photos: { select: { id: true } } } }),
+    db.jobSignOff.findMany({ where: { jobId }, orderBy: { signedAt: "desc" }, select: { id: true, signerName: true, signedAt: true, note: true, takenBy: { select: { name: true } } } }),
   ]);
   const c = lists.get(jobId)!;
   return {
@@ -180,5 +182,50 @@ export async function projectPanel(s: Session, jobId: string) {
     },
     photos: photos.map((p) => ({ id: p.id, phase: p.phase, caption: p.caption, when: shortWhen(p.createdAt), by: p.takenBy?.name ?? null, mine: p.takenById === s.user.id, checkInId: p.checkInId })),
     checkIns: checkIns.map((ci) => ({ id: ci.id, note: ci.note, when: shortWhen(ci.createdAt), by: ci.user.name })),
+    punch: punch.map((p) => ({ id: p.id, text: p.text, by: p.createdBy.name, when: shortWhen(p.createdAt), done: !!p.doneAt,
+      doneLine: p.doneAt ? `${p.doneBy?.name ?? "Someone"} · ${shortWhen(p.doneAt)}` : null, photoIds: p.photos.map((x) => x.id) })),
+    signOffs: signOffs.map((x) => ({ id: x.id, name: x.signerName, when: shortWhen(x.signedAt), note: x.note, by: x.takenBy.name })),
   };
+}
+
+// ───────────── Punch list and customer sign-off ─────────────
+
+export async function addPunchItem(s: Session, jobId: string, text: string) {
+  if (!(await jobAccess(s, jobId))) throw new Error("You're not on this job.");
+  const p = await db.punchItem.create({ data: { jobId, text: text.slice(0, 500), createdById: s.user.id } });
+  await audit(s.user.id, "job", jobId, "punch_add", { id: p.id, text });
+  return p.id;
+}
+
+export async function setPunchItem(s: Session, id: string, done: boolean | "delete") {
+  const p = await db.punchItem.findUnique({ where: { id }, select: { jobId: true, createdById: true, text: true } });
+  if (!p) return null;
+  const who = await jobAccess(s, p.jobId);
+  if (!who) throw new Error("You're not on this job.");
+  if (done === "delete") {
+    if (who !== "office" && p.createdById !== s.user.id) throw new Error("Only the office can delete this item.");
+    await db.punchItem.delete({ where: { id } });
+  } else {
+    await db.punchItem.update({ where: { id }, data: done ? { doneAt: new Date(), doneById: s.user.id } : { doneAt: null, doneById: null } });
+  }
+  await audit(s.user.id, "job", p.jobId, done === "delete" ? "punch_delete" : done ? "punch_done" : "punch_reopen", { id, text: p.text });
+  return p.jobId;
+}
+
+/** The customer signs off on the finished job. Every punch item must be done first. Also ticks the walkthrough step when it can. */
+export async function signOffJob(s: Session, jobId: string, p: { name: string; note: string | null; png: Buffer }) {
+  if (!(await jobAccess(s, jobId))) throw new Error("You're not on this job.");
+  const open = await db.punchItem.count({ where: { jobId, doneAt: null } });
+  if (open) throw new Error(`Finish the punch list first (${open} item${open === 1 ? "" : "s"} still open).`);
+  const so = await db.jobSignOff.create({ data: { jobId, signerName: p.name, note: p.note, signature: p.png, takenById: s.user.id } });
+  const job = await db.job.findUniqueOrThrow({ where: { id: jobId }, select: { customerId: true } });
+  await db.activity.create({ data: { type: "job_note", jobId, customerId: job.customerId, userId: s.user.id, body: `✍️ ${p.name} signed off on the finished job${p.note ? `: ${p.note}` : ""}` } });
+  await audit(s.user.id, "job", jobId, "sign_off", { id: so.id, name: p.name });
+  const walk = (await activeSteps()).find((x) => x.kind === "photos");
+  let moved: string | null = null;
+  if (walk && !(await db.jobChecklistItem.findUnique({ where: { jobId_stepId: { jobId, stepId: walk.id } } }))) {
+    // The office can tick every step; the crew can tick crew steps. Missing After photos just leaves it unticked.
+    moved = await setStep(s, jobId, walk.id, true).catch(() => null);
+  }
+  return moved;
 }

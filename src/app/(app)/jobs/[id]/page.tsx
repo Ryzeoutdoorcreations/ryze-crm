@@ -23,6 +23,7 @@ import { JobChecklist } from "@/components/job-checklist";
 import { JobPhotos } from "@/components/job-photos";
 import { CheckInForm } from "@/components/check-in-form";
 import { CheckInList } from "@/components/check-in-list";
+import { PunchList } from "@/components/punch-list";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm block";
 const ymd = (d: Date | null) => (d ? d.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }) : "");
@@ -113,6 +114,11 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         <h2 className="font-semibold text-slate-900">Crew check-ins <span className="text-sm font-normal text-slate-400">{pm.checkIns.length}</span></h2>
         <CheckInList checkIns={pm.checkIns} photos={pm.photos} />
         {editable && <CheckInForm jobId={job.id} compact />}
+      </section>
+
+      <section id="punch-list" className="bg-white rounded-xl border border-slate-200 p-5 space-y-2 scroll-mt-20">
+        <h2 className="font-semibold text-slate-900">Punch list &amp; sign-off <span className="text-sm font-normal text-slate-400">{pm.punch.filter((i) => !i.done).length} open</span></h2>
+        <PunchList jobId={job.id} items={pm.punch} signOffs={pm.signOffs} canEdit={editable} canDeleteAll={editable} customerName={job.customer.displayName} />
       </section>
 
       <JobWorkOrder jobId={job.id} quoteId={job.quoteId} visitNotes={job.visits.filter((v) => v.instructions).map((v) => ({ id: v.id, when: v.startAt ? date(v.startAt) : (v.title ?? "Visit"), text: v.instructions! }))} />

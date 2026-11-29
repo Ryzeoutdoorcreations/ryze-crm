@@ -7,6 +7,7 @@ import { JobChecklist } from "@/components/job-checklist";
 import { JobPhotos } from "@/components/job-photos";
 import { CheckInForm } from "@/components/check-in-form";
 import { CheckInList } from "@/components/check-in-list";
+import { PunchList } from "@/components/punch-list";
 
 const TZ = "America/Phoenix";
 const when = (d: Date | null, allDay: boolean) => !d ? "Not scheduled" : d.toLocaleString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", ...(allDay ? {} : { hour: "numeric", minute: "2-digit" }) });
@@ -65,6 +66,10 @@ export default async function MyJobsPage() {
               <details>
                 <summary className="cursor-pointer text-sm font-medium text-slate-800">Photos ({pm.photos.length})</summary>
                 <div className="mt-2"><JobPhotos jobId={jobId} photos={pm.photos} canAdd canDeleteAll={false} /></div>
+              </details>
+              <details open={pm.punch.length > 0 || pm.signOffs.length > 0}>
+                <summary className="cursor-pointer text-sm font-medium text-slate-800">Walkthrough: punch list &amp; customer sign-off{pm.signOffs.length ? " ✓" : ""}</summary>
+                <div className="mt-2"><PunchList jobId={jobId} items={pm.punch} signOffs={pm.signOffs} canEdit canDeleteAll={false} customerName={v.job.customer.displayName} /></div>
               </details>
               {pm.checkIns.length > 0 && (
                 <details>

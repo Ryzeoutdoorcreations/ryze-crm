@@ -16,13 +16,14 @@ async function thumbOf(file: File): Promise<Blob | null> {
 }
 
 /** Uploads photos one at a time (each request stays well under the 6 MB limit). Returns an error message, if any. */
-export async function uploadJobPhotos(files: File[], p: { jobId: string; phase: string; checkInId?: string; onProgress?: (done: number) => void }) {
+export async function uploadJobPhotos(files: File[], p: { jobId: string; phase: string; checkInId?: string; punchItemId?: string; onProgress?: (done: number) => void }) {
   let failed = 0, msg = "";
   for (const [i, raw] of files.entries()) {
     const photo = await shrinkImage(raw);
     const fd = new FormData();
     fd.set("jobId", p.jobId); fd.set("phase", p.phase);
     if (p.checkInId) fd.set("checkInId", p.checkInId);
+    if (p.punchItemId) fd.set("punchItemId", p.punchItemId);
     fd.set("photo", photo);
     const t = await thumbOf(photo);
     if (t) fd.set("thumb", new File([t], "thumb.jpg", { type: "image/jpeg" }));

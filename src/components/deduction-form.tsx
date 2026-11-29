@@ -13,6 +13,8 @@ export function DeductionForm({ jobId, lines, rep, crews }: {
   jobId: string; lines: DeductLine[]; rep: { id: string; name: string } | null; crews: { id: string; name: string }[];
 }) {
   const [line, setLine] = useState<DeductLine | null>(null);
+  // "Other": something missed that isn't on the quote (David 2026-11-28): a description and a total.
+  const [other, setOther] = useState(false);
   const [qty, setQty] = useState("");
   const [amount, setAmount] = useState("");
   const [chargeTo, setChargeTo] = useState<"rep" | "sub">(rep ? "rep" : "sub");
@@ -35,7 +37,7 @@ export function DeductionForm({ jobId, lines, rep, crews }: {
       <summary className="cursor-pointer py-1 font-medium text-rose-800">+ Add a deduction</summary>
       <form action={addAdjustmentAction} className="mt-3 space-y-3">
         <input type="hidden" name="jobId" value={jobId} />
-        <input type="hidden" name="item" value={line?.name ?? ""} />
+        {!other && <input type="hidden" name="item" value={line?.name ?? ""} />}
         <input type="hidden" name="unit" value={line?.unit ?? ""} />
         <fieldset>
           <legend className="mb-1 text-xs text-slate-600">Who pays for it?</legend>
@@ -59,6 +61,22 @@ export function DeductionForm({ jobId, lines, rep, crews }: {
             {!crews.length && <span className="mt-1 block text-slate-500">No field crews yet. Add them in Settings → Crews.</span>}
           </label>
         )}
+        <div className="grid grid-cols-2 gap-2">
+          {([false, true] as const).map((o) => (
+            <button key={String(o)} type="button" onClick={() => { setOther(o); setLine(null); setQty(""); setAmount(""); }}
+              className={`rounded-lg border px-3 py-2 text-left ${other === o ? "border-rose-500 bg-white ring-1 ring-rose-500" : "border-slate-300 bg-white"}`}>
+              <span className="block font-medium text-slate-900">{o ? "Other" : "On the quote"}</span>
+              <span className="block text-xs text-slate-500">{o ? "Something missed that isn't on the quote" : "A line from the contract"}</span>
+            </button>))}
+        </div>
+        {other ? (
+          <div className="grid gap-2 sm:grid-cols-[1fr_9rem]">
+            <label className="block text-xs text-slate-600">Description
+              <input name="item" required placeholder="e.g. Extra gravel, haul-away not quoted" className={input} /></label>
+            <label className="block text-xs text-slate-600">Total $
+              <input name="amount" inputMode="decimal" required value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" className={input} /></label>
+          </div>
+        ) : (
         <div className="grid gap-2 sm:grid-cols-[1fr_8rem_8rem]">
           <label className="block text-xs text-slate-600">Line item (optional)
             <select className={input} value={line?.name ?? ""} onChange={(e) => { const l = lines.find((x) => x.name === e.target.value) ?? null; setLine(l); fill(l, qty); }}>
@@ -73,7 +91,8 @@ export function DeductionForm({ jobId, lines, rep, crews }: {
             <input name="amount" inputMode="decimal" required value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" className={input} />
           </label>
         </div>
-        {line && (
+        )}
+        {line && !other && (
           <fieldset className="flex flex-wrap items-center gap-2 text-sm">
             <legend className="sr-only">Charge at</legend>
             <span className="text-xs text-slate-600">Charge at</span>
@@ -89,7 +108,7 @@ export function DeductionForm({ jobId, lines, rep, crews }: {
         )}
         {line && Number(qty) > 0 && rate !== null && <p className="text-xs text-slate-500">Filled in as {qty} {line.unit} × ${rate.toFixed(2)}. Change the amount if the deduction is different.</p>}
         <label className="block text-xs text-slate-600">What happened?
-          <textarea name="reason" required rows={2} placeholder="e.g. Rep measured turf 40 sq ft short, had to add on install day" className={input} />
+          <textarea name="reason" required={!other} rows={2} placeholder="e.g. Rep measured turf 40 sq ft short, had to add on install day" className={input} />
         </label>
         <button className="w-full rounded-md bg-rose-700 px-4 py-2.5 font-medium text-white sm:w-auto">Save deduction</button>
       </form>

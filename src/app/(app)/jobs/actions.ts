@@ -63,7 +63,7 @@ export async function addAdjustmentAction(f: FormData) {
   const session = await requireAccess("production", "edit");
   const jobId = str(f, "jobId");
   await ownJob(session, jobId);
-  const chargeTo = str(f, "chargeTo"), amount = money(str(f, "amount")), reason = str(f, "reason");
+  const chargeTo = str(f, "chargeTo"), amount = money(str(f, "amount")), reason = str(f, "reason") || str(f, "item");
   const qty = str(f, "quantity") ? money(str(f, "quantity")) : null;
   const back = (msg: string, ok = false) => redirect(`/jobs/${jobId}?${ok ? "adjok" : "adjerror"}=${encodeURIComponent(msg)}#deductions`);
   if (chargeTo !== "rep" && chargeTo !== "sub") back("Pick who pays for it: the rep or the sub.");

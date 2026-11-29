@@ -118,7 +118,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
             <ul className="space-y-2 text-sm">{adj.items.map((a) => (
               <li key={a.id} className={`flex flex-wrap items-start gap-3 rounded-lg border px-3 py-2 ${a.status === "void" ? "border-slate-200 bg-slate-50 text-slate-400 line-through" : "border-rose-100 bg-rose-50/50"}`}>
                 <div className="min-w-0 flex-1">
-                  <p className="font-medium text-slate-900">{a.item ? `${a.item}${a.quantity ? `: short ${a.quantity} ${a.unit ?? ""}` : ""}` : a.reason}</p>
+                  <p className="font-medium text-slate-900">{a.item ? `${a.item}${a.quantity ? `: short ${a.quantity} ${a.unit ?? ""}` : ""}${!a.quantity && !a.unit ? " (other)" : ""}` : a.reason}</p>
                   {a.item && <p className="whitespace-pre-wrap text-slate-700">{a.reason}</p>}
                   <p className="mt-0.5 text-xs text-slate-500">{CHARGE_TO[a.chargeTo as keyof typeof CHARGE_TO] ?? a.chargeTo}{a.chargedName ? ` · ${a.chargedName}` : ""} · logged by {a.byName ?? "System"} {date(a.createdAt)}</p>
                 </div>

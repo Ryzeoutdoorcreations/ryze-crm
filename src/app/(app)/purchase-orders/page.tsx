@@ -7,8 +7,8 @@ import { PO_STATUS } from "@/lib/purchasing";
 import { SimpleList, shortDate, type Chip, type Dot, type ListRow } from "@/components/simple-list";
 
 const PAGE = 50;
-const DOTS: Record<string, Dot> = { draft: "amber", sent: "blue", received: "green", cancelled: "gray" };
-const TABS = [["open", "To send", "draft"], ["sent", "Waiting on delivery", "sent"], ["received", "Delivered", "received"]] as const;
+const DOTS: Record<string, Dot> = { draft: "amber", sent: "blue", received: "green", will_call: "green", issue: "red", cancelled: "gray" };
+const TABS = [["open", "To send", ["draft"]], ["sent", "Waiting on delivery", ["sent", "issue"]], ["received", "Delivered", ["received", "will_call"]]] as const;
 
 /** Every purchase order, for the project manager: what still needs sending, and what's on its way. */
 export default async function PurchaseOrdersPage({ searchParams }: { searchParams: Promise<{ tab?: string; vendor?: string; q?: string; page?: string }> }) {
@@ -18,7 +18,7 @@ export default async function PurchaseOrdersPage({ searchParams }: { searchParam
   const term = q.trim();
   const base: Prisma.PurchaseOrderWhereInput = { job: { AND: [jobScope(session)] } };
   const status = TABS.find(([k]) => k === tab)?.[2];
-  const where: Prisma.PurchaseOrderWhereInput = { ...base, ...(vendor ? { vendorId: vendor } : {}), ...(status ? { status } : {}),
+  const where: Prisma.PurchaseOrderWhereInput = { ...base, ...(vendor ? { vendorId: vendor } : {}), ...(status ? { status: { in: [...status] } } : {}),
     ...(term ? { OR: [{ job: { customer: { displayName: { contains: term, mode: "insensitive" } } } }, { vendor: { name: { contains: term, mode: "insensitive" } } },
       { job: { property: { street1: { contains: term, mode: "insensitive" } } } },
       ...(Number(term) ? [{ number: Number(term) }, { job: { number: Number(term) } }] : [])] } : {}) };
@@ -38,14 +38,14 @@ export default async function PurchaseOrdersPage({ searchParams }: { searchParam
   const today = new Date();
   const rows: ListRow[] = pos.map((po) => {
     const late = po.status === "draft" && po.neededBy && po.neededBy < today;
-    const when = po.status === "received" ? `Delivered ${shortDate(po.receivedAt ?? po.createdAt)}`
+    const when = po.status === "received" || po.status === "will_call" ? `${po.status === "received" ? "Delivered" : "Will call"} ${shortDate(po.receivedAt ?? po.createdAt)}`
       : po.neededBy ? `Needed ${shortDate(po.neededBy)}` : po.status === "sent" && po.sentAt ? `Sent ${shortDate(po.sentAt)}` : shortDate(po.createdAt);
     return { id: po.id, href: `/purchase-orders/${po.id}`, name: po.job.customer.displayName,
       sub: [when, po.vendor?.name ?? "No vendor picked"],
       status: { label: PO_STATUS[po.status as keyof typeof PO_STATUS] ?? po.status, dot: DOTS[po.status] ?? "gray" },
-      right: `PO #${po.number}`, flag: late ? "Late" : !po.vendor ? "Pick a vendor" : null };
+      right: `PO #${po.number}`, flag: late ? "Late" : po.status === "issue" ? "Short / damaged" : !po.vendor ? "Pick a vendor" : null };
   });
-  const n = (s: string) => counts.find((c) => c.status === s)?._count ?? 0;
+  const n = (s: readonly string[]) => counts.filter((c) => s.includes(c.status)).reduce((a, c) => a + c._count, 0);
   const chips: Chip[] = [
     ...TABS.map(([k, label, s]) => ({ key: `tab:${k}`, label, count: n(s), on: tab === k, set: { tab: k }, unset: { tab: "" } })),
     ...vendors.map((v) => ({ key: `vendor:${v.id}`, label: v.name, on: vendor === v.id, set: { vendor: v.id }, unset: { vendor: "" } })),

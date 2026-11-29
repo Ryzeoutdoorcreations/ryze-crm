@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { date, usd } from "@/lib/format";
 import { PO_STATUS, PO_STYLE, planPurchaseOrders, poTotal } from "@/lib/purchasing";
 import { buildPosAction, newPoAction } from "@/app/(app)/purchase-orders/actions";
+import { PoDeliveryButtons } from "@/components/po-delivery-buttons";
 
 const btn = "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700";
 
@@ -20,7 +21,7 @@ export async function JobPurchaseOrders({ jobId, canEdit, showCost, stageKey }: 
     <section id="purchase-orders" className="bg-white rounded-xl border border-slate-200 p-5 space-y-3 scroll-mt-20">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h2 className="font-semibold text-slate-900">Purchase orders <span className="text-sm font-normal text-slate-400">{live.length}</span></h2>
-        {live.length > 0 && <span className="text-sm text-slate-500">{drafts ? `${drafts} to send` : "All sent"}</span>}
+        {live.length > 0 && <span className="text-sm text-slate-500">{drafts ? `${drafts} to send` : live.every((p) => p.status === "received" || p.status === "will_call") ? "All materials in" : live.some((p) => p.status === "issue") ? "Something's short" : "All sent"}</span>}
         <Link href="/purchase-orders" className="ml-auto text-sm text-violet-700 hover:underline">All POs →</Link>
       </div>
       {!live.length && (
@@ -38,6 +39,8 @@ export async function JobPurchaseOrders({ jobId, canEdit, showCost, stageKey }: 
               {showCost && poTotal(p.lines) > 0 && <span className="tabular-nums text-slate-500">{usd(poTotal(p.lines), 2)}</span>}
               <span className={`ml-auto rounded-full px-2.5 py-0.5 text-xs font-medium ${PO_STYLE[p.status]}`}>{PO_STATUS[p.status as keyof typeof PO_STATUS] ?? p.status}</span>
             </Link>
+            {p.deliveryNote && <p className={`px-3 pb-2 -mt-1 text-xs ${p.status === "issue" ? "text-red-700 font-medium" : "text-slate-500"}`}>{p.deliveryNote}</p>}
+            {canEdit && (p.status === "sent" || p.status === "issue") && <PoDeliveryButtons id={p.id} status={p.status} />}
           </li>))}</ul>
       )}
       {plan && (plan.drafts.length > 0 ? (

@@ -5,6 +5,7 @@ import { requireAccess } from "@/lib/auth";
 import { ownJob } from "@/lib/scope";
 import { db } from "@/lib/db";
 import { completeVisit, moveVisit, scheduleVisit } from "@/lib/visits";
+import { autoSendUpdates } from "@/lib/customer-updates";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const refresh = (jobId?: string | null) => { revalidatePath("/production/calendar"); revalidatePath("/crew"); revalidatePath("/jobs"); if (jobId) revalidatePath(`/jobs/${jobId}`); };
@@ -16,6 +17,7 @@ export async function moveVisitAction(visitId: string, toDay: string): Promise<{
   const jobId = await jobOf(visitId);
   if (jobId) await ownJob(session, jobId);
   try { await moveVisit(visitId, toDay, session.user.id); } catch (e) { return { error: (e as Error).message }; }
+  if (jobId) await autoSendUpdates(jobId, session.user.id);
   refresh(jobId);
   return {};
 }
@@ -30,6 +32,7 @@ export async function scheduleVisitAction(f: FormData) {
   } catch (e) {
     redirect(`/jobs/${jobId}?error=${encodeURIComponent((e as Error).message)}`);
   }
+  await autoSendUpdates(jobId, session.user.id);
   refresh(jobId);
   redirect(`/jobs/${jobId}?ok=${encodeURIComponent("Visit booked. It's on the production calendar.")}`);
 }

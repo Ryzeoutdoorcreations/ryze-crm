@@ -66,6 +66,9 @@ model User {
   checklistTicks     JobChecklistItem[]
   jobPhotos          JobPhoto[]
   jobCheckIns        JobCheckIn[]
+  punchItemsAdded    PunchItem[]  @relation("PunchAddedBy")
+  punchItemsDone     PunchItem[]  @relation("PunchDoneBy")
+  signOffsTaken      JobSignOff[]
 }
 
 model AuditLog {
@@ -479,6 +482,10 @@ model Job {
   checklist   JobChecklistItem[]
   photos      JobPhoto[]
   checkIns    JobCheckIn[]
+  punchItems  PunchItem[]
+  signOffs    JobSignOff[]
+  permits     JobPermit[]
+  customerUpdates JobCustomerUpdate[]
   @@index([customerId])
   @@index([stageId])
   @@index([quoteId])
@@ -1010,6 +1017,8 @@ model PurchaseOrder {
   notes       String?
   sentAt      DateTime?
   receivedAt  DateTime?
+  /// What was short or damaged (status issue), or a will-call note
+  deliveryNote String?
   /// Link the vendor opens to see the PO without a login (/po/<token>)
   publicToken String?   @unique
   createdById String?
@@ -1121,6 +1130,9 @@ model JobPhoto {
   caption   String?
   checkInId String?
   checkIn   JobCheckIn? @relation(fields: [checkInId], references: [id], onDelete: SetNull)
+  /// A photo of a punch list item (shown on the item, not in the main grid)
+  punchItemId String?
+  punchItem   PunchItem? @relation(fields: [punchItemId], references: [id], onDelete: Cascade)
   mime      String
   data      Bytes
   thumb     Bytes?
@@ -1129,4 +1141,91 @@ model JobPhoto {
   createdAt DateTime @default(now())
 
   @@index([jobId, createdAt])
+}
+
+/// A fix-it item found at the final walkthrough.
+model PunchItem {
+  id          String    @id @default(cuid())
+  jobId       String
+  job         Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  text        String
+  createdById String
+  createdBy   User      @relation("PunchAddedBy", fields: [createdById], references: [id])
+  doneAt      DateTime?
+  doneById    String?
+  doneBy      User?     @relation("PunchDoneBy", fields: [doneById], references: [id])
+  createdAt   DateTime  @default(now())
+  photos      JobPhoto[]
+
+  @@index([jobId])
+}
+
+/// The customer's signature on the finished job, taken on the crew leader's phone or iPad.
+model JobSignOff {
+  id         String   @id @default(cuid())
+  jobId      String
+  job        Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  signerName String
+  /// PNG of the signature
+  signature  Bytes
+  note       String?
+  takenById  String
+  takenBy    User     @relation(fields: [takenById], references: [id])
+  signedAt   DateTime @default(now())
+
+  @@index([jobId])
+}
+
+/// A permit or approval a job needs: HOA, city permit, 811 / Blue Stake, or anything else.
+model JobPermit {
+  id          String    @id @default(cuid())
+  jobId       String
+  job         Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  /// hoa, city, bluestake, other
+  kind        String
+  name        String
+  /// needed, submitted, approved, denied
+  status      String    @default("needed")
+  submittedAt DateTime?
+  approvedAt  DateTime?
+  /// Permit or ticket number
+  number      String?
+  notes       String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  files       JobPermitFile[]
+
+  @@index([jobId])
+  @@index([status])
+}
+
+/// A document on a permit (approval letter, permit PDF, photo of the stamped plan).
+model JobPermitFile {
+  id        String    @id @default(cuid())
+  permitId  String
+  permit    JobPermit @relation(fields: [permitId], references: [id], onDelete: Cascade)
+  name      String
+  mime      String
+  data      Bytes
+  createdAt DateTime  @default(now())
+
+  @@index([permitId])
+}
+
+/// A project update sent to the customer by text and email (install scheduled, project complete).
+model JobCustomerUpdate {
+  id        String   @id @default(cuid())
+  jobId     String
+  job       Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  /// scheduled, complete
+  kind      String
+  /// What it was about, e.g. the install start time, so a new date makes a new update
+  ref       String?
+  body      String
+  /// "text, email", or what failed
+  channels  String
+  sentById  String?
+  sentAt    DateTime @default(now())
+
+  @@index([jobId, kind])
 }

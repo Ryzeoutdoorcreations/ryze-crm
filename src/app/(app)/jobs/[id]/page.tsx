@@ -18,6 +18,11 @@ import { JobStage } from "@/components/job-stage";
 import { JobPurchaseOrders } from "@/components/job-purchase-orders";
 import { completeVisitAction, scheduleVisitAction } from "../../production/calendar/actions";
 import { ymd as azYmd } from "@/lib/day-map";
+import { projectPanel } from "@/lib/projects";
+import { JobChecklist } from "@/components/job-checklist";
+import { JobPhotos } from "@/components/job-photos";
+import { CheckInForm } from "@/components/check-in-form";
+import { CheckInList } from "@/components/check-in-list";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm block";
 const ymd = (d: Date | null) => (d ? d.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }) : "");
@@ -37,7 +42,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   await assertCustomer(session, job.customerId);
   const showMoney = can(perms, "financials");
   const editable = can(perms, "production", "edit");
-  const [stages, users, toBill, timeline, crews, adj] = await Promise.all([
+  const [stages, users, toBill, timeline, crews, adj, pm] = await Promise.all([
     editable ? db.pipelineStage.findMany({ where: { pipeline: "PRODUCTION" }, orderBy: { order: "asc" } }) : [],
     editable ? db.user.findMany({ where: { deletedAt: null, active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [],
     showMoney ? jobBalanceToBill(job.id) : 0,
@@ -45,6 +50,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
       include: { user: { select: { name: true } } }, orderBy: { occurredAt: "desc" }, take: 100 }),
     editable ? db.crewMember.findMany({ where: fieldCrewWhere, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [],
     editable || showMoney ? jobAdjustments(job.id) : null,
+    projectPanel(session, job.id),
   ]);
   const noteCount = timeline.filter((a) => a.type === "job_note").length;
   const live = job.invoices.filter((i) => i.status !== "void");
@@ -92,6 +98,22 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           </div>
         )}
       </div>
+
+      <section id="checklist" className="bg-white rounded-xl border border-slate-200 p-5 space-y-2 scroll-mt-20">
+        <h2 className="font-semibold text-slate-900">Checklist</h2>
+        <JobChecklist jobId={job.id} mode={editable ? "office" : "view"} {...pm.checklist} />
+      </section>
+
+      <section id="photos" className="bg-white rounded-xl border border-slate-200 p-5 space-y-2 scroll-mt-20">
+        <h2 className="font-semibold text-slate-900">Photos <span className="text-sm font-normal text-slate-400">{pm.photos.length}</span></h2>
+        <JobPhotos jobId={job.id} photos={pm.photos} canAdd={editable} canDeleteAll={editable} />
+      </section>
+
+      <section id="check-ins" className="bg-white rounded-xl border border-slate-200 p-5 space-y-3 scroll-mt-20">
+        <h2 className="font-semibold text-slate-900">Crew check-ins <span className="text-sm font-normal text-slate-400">{pm.checkIns.length}</span></h2>
+        <CheckInList checkIns={pm.checkIns} photos={pm.photos} />
+        {editable && <CheckInForm jobId={job.id} compact />}
+      </section>
 
       <JobWorkOrder jobId={job.id} quoteId={job.quoteId} visitNotes={job.visits.filter((v) => v.instructions).map((v) => ({ id: v.id, when: v.startAt ? date(v.startAt) : (v.title ?? "Visit"), text: v.instructions! }))} />
 

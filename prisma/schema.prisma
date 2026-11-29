@@ -63,6 +63,9 @@ model User {
   chatMessages       ChatMessage[]
   pushSubscriptions  PushSubscription[]
   aiUsage            AiUsage[]
+  checklistTicks     JobChecklistItem[]
+  jobPhotos          JobPhoto[]
+  jobCheckIns        JobCheckIn[]
 }
 
 model AuditLog {
@@ -473,6 +476,9 @@ model Job {
   adjustments JobAdjustment[]
   payouts     Payout[]
   purchaseOrders PurchaseOrder[]
+  checklist   JobChecklistItem[]
+  photos      JobPhoto[]
+  checkIns    JobCheckIn[]
   @@index([customerId])
   @@index([stageId])
   @@index([quoteId])
@@ -1052,4 +1058,75 @@ model AiUsage {
 
   @@index([createdAt])
   @@index([userId, createdAt])
+}
+
+// ───────────── Project management ─────────────
+
+/// A step on every job's checklist (Settings > Project checklist), in order. David's list, 2026-11-29.
+model ChecklistStep {
+  id        String   @id @default(cuid())
+  name      String
+  order     Int
+  /// Who does it: "pm" (office / project manager) or "crew" (crew leader can tick it from My jobs)
+  who       String   @default("pm")
+  /// "check" = a tick; "checkins" = the crew's daily check-ins; "photos" = needs at least one After photo before it can be ticked
+  kind      String   @default("check")
+  /// Counts as done on its own when this is true: crew_assigned, pos_sent, pos_received
+  auto      String?
+  /// Production stage key the job moves to when this is ticked (only ever forward)
+  movesToStageKey String?
+  /// A hint shown under the step
+  help      String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  items     JobChecklistItem[]
+}
+
+/// A ticked checklist step on one job.
+model JobChecklistItem {
+  id       String   @id @default(cuid())
+  jobId    String
+  job      Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  stepId   String
+  step     ChecklistStep @relation(fields: [stepId], references: [id], onDelete: Cascade)
+  doneAt   DateTime @default(now())
+  doneById String?
+  doneBy   User?    @relation(fields: [doneById], references: [id])
+  note     String?
+
+  @@unique([jobId, stepId])
+}
+
+/// A crew check-in: what got done today, with photos.
+model JobCheckIn {
+  id        String   @id @default(cuid())
+  jobId     String
+  job       Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  note      String
+  createdAt DateTime @default(now())
+  photos    JobPhoto[]
+
+  @@index([jobId, createdAt])
+}
+
+/// A job photo (before, during or after). Resized in the browser; thumb is a small copy for the grid.
+model JobPhoto {
+  id        String   @id @default(cuid())
+  jobId     String
+  job       Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  /// before, during, after
+  phase     String   @default("during")
+  caption   String?
+  checkInId String?
+  checkIn   JobCheckIn? @relation(fields: [checkInId], references: [id], onDelete: SetNull)
+  mime      String
+  data      Bytes
+  thumb     Bytes?
+  takenById String?
+  takenBy   User?    @relation(fields: [takenById], references: [id])
+  createdAt DateTime @default(now())
+
+  @@index([jobId, createdAt])
 }

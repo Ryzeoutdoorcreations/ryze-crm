@@ -14,6 +14,7 @@ export const NAV: { href: string; label: string; module: Module | null; icon: st
   { href: "/calendar", label: "Assign Sales Appointment", module: "scheduling", icon: "🗂️" },
   { href: "/pipeline", label: "Sales pipeline", module: "pipeline", icon: "💼" },
   { href: "/leaderboard", label: "Leaderboard", module: "sales_performance", icon: "🏆" },
+  { href: "/projects", label: "Projects", module: "projects", icon: "📋" },
   { href: "/production", label: "Production Pipeline", module: "production", icon: "🏗️" },
   { href: "/jobs", label: "Jobs", module: "production", icon: "🧰" },
   { href: "/purchase-orders", label: "Purchase orders", module: "purchasing", icon: "📦" },
@@ -31,8 +32,11 @@ const TAB_ORDER = ["/", "/schedule", "/customers", "/quotes", "/pipeline", "/cre
 /** The screens a person can open (menu and home page tiles), and the phone's bottom tabs. */
 export function navFor(session: Session, opts: { messages: boolean } = { messages: true }) {
   const items = NAV.filter((n) => (n.href === "/messages" ? opts.messages : n.href === "/settings" ? settingsTabsFor(session.perms).length > 0
+    : n.href === "/projects" ? can(session.perms, "projects") && can(session.perms, "production")
     : n.href === "/crew" ? can(session.perms, "projects") && (!!session.user.crewMember || session.user.role.key === "installer")
     : !n.module || can(session.perms, n.module))).map(({ href, label, icon }) => ({ href, label, icon }));
-  const tabs = TAB_ORDER.filter((h) => items.some((i) => i.href === h)).slice(0, 6);
+  // Production-side roles (no sales pipeline) get Projects as their second tab.
+  const order = can(session.perms, "pipeline") ? [...TAB_ORDER, "/projects"] : ["/", "/projects", ...TAB_ORDER.slice(1)];
+  const tabs = order.filter((h) => items.some((i) => i.href === h)).slice(0, 6);
   return { items, tabs };
 }

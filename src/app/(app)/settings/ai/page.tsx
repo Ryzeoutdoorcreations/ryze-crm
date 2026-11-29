@@ -4,6 +4,7 @@ import { audit } from "@/lib/audit";
 import { db } from "@/lib/db";
 import { getSetting, setSetting } from "@/lib/settings";
 import { DEEP_MODEL, monthSpend, monthStart, QUICK_MODEL } from "@/lib/ai/assistant";
+import { VoiceTest } from "@/components/voice-test";
 import { GEMINI_TTS_MODEL, naturalVoiceReady, VOICES } from "@/lib/ai/voice";
 
 async function save(formData: FormData) {
@@ -97,6 +98,7 @@ export default async function AiSettings() {
           <span className="mt-1 block text-xs font-normal text-slate-500">How the voice should sound. Leave empty to use Google&apos;s Chirp 3 HD voice without a style. {voiceReady ? "Natural voice is on. It also plays when an iPhone is on Silent. About 1¢ per answer read aloud, counted in the monthly limit." : "Natural voice isn't set up yet, so phones use their built-in voice. The steps are above."}</span></label>
         <button className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white">Save</button>
       </form>
+      <div className="rounded-xl border border-slate-200 bg-white p-4"><VoiceTest /></div>
 
       {byUser.length > 0 && (
         <div className="rounded-xl border border-slate-200 bg-white">

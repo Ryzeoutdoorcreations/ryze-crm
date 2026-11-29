@@ -2,6 +2,11 @@ import { db } from "@/lib/db";
 import { Directions } from "@/components/directions";
 import { requireAccess } from "@/lib/auth";
 import { addDays, azMidnight, ymd } from "@/lib/day-map";
+import { projectPanel } from "@/lib/projects";
+import { JobChecklist } from "@/components/job-checklist";
+import { JobPhotos } from "@/components/job-photos";
+import { CheckInForm } from "@/components/check-in-form";
+import { CheckInList } from "@/components/check-in-list";
 
 const TZ = "America/Phoenix";
 const when = (d: Date | null, allDay: boolean) => !d ? "Not scheduled" : d.toLocaleString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", ...(allDay ? {} : { hour: "numeric", minute: "2-digit" }) });
@@ -11,7 +16,8 @@ const when = (d: Date | null, allDay: boolean) => !d ? "Not scheduled" : d.toLoc
  * so nothing with money is even loaded from the database.
  */
 export default async function MyJobsPage() {
-  const { user } = await requireAccess("projects");
+  const session = await requireAccess("projects");
+  const { user } = session;
   const crew = await db.crewMember.findUnique({ where: { userId: user.id }, select: { id: true, name: true } });
   const today = ymd(new Date());
   const visits = crew ? await db.visit.findMany({
@@ -19,7 +25,7 @@ export default async function MyJobsPage() {
     orderBy: [{ startAt: "asc" }], take: 100,
     select: { id: true, title: true, status: true, allDay: true, startAt: true, completedAt: true, instructions: true,
       assignments: { select: { crewMember: { select: { name: true } } } },
-      job: { select: { number: true, title: true,
+      job: { select: { id: true, number: true, title: true,
         customer: { select: { displayName: true } },
         property: { select: { street1: true, street2: true, city: true, state: true, zip: true } },
         quote: { select: { approvedOptionId: true, options: { select: { id: true, selected: true, lineItems: { where: { isOptional: false }, orderBy: { order: "asc" },
@@ -27,6 +33,10 @@ export default async function MyJobsPage() {
   }) : [];
   const upcoming = visits.filter((v) => !v.completedAt && (!v.startAt || ymd(v.startAt) >= today));
   const done = visits.filter((v) => !upcoming.includes(v));
+  // Check-ins, photos and the crew's checklist steps, shown once per job (on its first card).
+  const jobIds = [...new Set([...upcoming, ...done].map((v) => v.job?.id).filter(Boolean))] as string[];
+  const panels = new Map(await Promise.all(jobIds.map(async (id) => [id, await projectPanel(session, id)] as const)));
+  const shownPanel = new Set<string>();
 
   const card = (v: (typeof visits)[number]) => {
     const p = v.job?.property;
@@ -44,6 +54,27 @@ export default async function MyJobsPage() {
         {address && <Directions address={address} className="block text-left text-violet-700">📍 {address}</Directions>}
         <p className="text-sm text-slate-600">{v.job?.title ?? v.title}{v.assignments.length > 1 ? ` · Crew: ${v.assignments.map((a) => a.crewMember.name).join(", ")}` : ""}</p>
         {v.instructions && <p className="text-sm whitespace-pre-wrap rounded-md bg-amber-50 border border-amber-200 p-2 text-amber-900">{v.instructions}</p>}
+        {v.job && panels.has(v.job.id) && !shownPanel.has(v.job.id) && (() => {
+          const jobId = v.job.id, pm = panels.get(jobId)!;
+          shownPanel.add(jobId);
+          const steps = pm.checklist.steps.filter((st) => st.who === "crew");
+          return (
+            <div className="space-y-3 border-t border-slate-100 pt-3">
+              <CheckInForm jobId={jobId} compact />
+              {steps.length > 0 && <JobChecklist jobId={jobId} mode="crew" {...pm.checklist} steps={steps} />}
+              <details>
+                <summary className="cursor-pointer text-sm font-medium text-slate-800">Photos ({pm.photos.length})</summary>
+                <div className="mt-2"><JobPhotos jobId={jobId} photos={pm.photos} canAdd canDeleteAll={false} /></div>
+              </details>
+              {pm.checkIns.length > 0 && (
+                <details>
+                  <summary className="cursor-pointer text-sm font-medium text-slate-800">Past check-ins ({pm.checkIns.length})</summary>
+                  <div className="mt-2"><CheckInList checkIns={pm.checkIns} photos={pm.photos} /></div>
+                </details>
+              )}
+            </div>
+          );
+        })()}
         {option && option.lineItems.length > 0 && (
           <details open={!v.completedAt}>
             <summary className="cursor-pointer text-sm font-medium text-slate-800">Work order ({option.lineItems.length} item{option.lineItems.length === 1 ? "" : "s"})</summary>

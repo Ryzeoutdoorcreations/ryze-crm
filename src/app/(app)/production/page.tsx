@@ -5,6 +5,7 @@ import { date } from "@/lib/format";
 import { Kanban, type Card, type Column } from "@/components/kanban";
 import { moveJob } from "./actions";
 import { AddRepair } from "@/components/add-repair";
+import { checklistsFor } from "@/lib/projects";
 
 const CLOSED_LIMIT = 30;
 
@@ -21,13 +22,15 @@ export default async function ProductionPage({ searchParams }: { searchParams: P
     db.job.findMany({ where: { ...base, stageId: { notIn: closedIds } }, orderBy: { stageEnteredAt: "asc" }, include }),
     ...closedIds.map((stageId) => db.job.findMany({ where: { ...base, stageId }, orderBy: { updatedAt: "desc" }, take: CLOSED_LIMIT, include })),
   ]);
+  const lists = await checklistsFor(open.map((j) => j.id));
   const byStage = new Map<string, typeof open>();
   for (const j of [...open, ...closedLists.flat()]) if (j.stageId) byStage.set(j.stageId, [...(byStage.get(j.stageId) ?? []), j]);
   const columns: Column[] = stages.map((s) => {
     const t = totals.find((x) => x.stageId === s.id);
     const cards: Card[] = (byStage.get(s.id) ?? []).map((j) => ({
       id: j.id, href: `/jobs/${j.id}`, title: j.customer.displayName, value: Number(j.contractValue),
-      meta: [`#${j.number}`, j.property?.city, j.projectManager?.name ?? "No PM", j.startAt ? `starts ${date(j.startAt)}` : null].filter(Boolean).join(" · "),
+      meta: [`#${j.number}`, j.property?.city, j.projectManager?.name ?? "No PM", j.startAt ? `starts ${date(j.startAt)}` : null,
+        lists.has(j.id) ? `✓ ${lists.get(j.id)!.done}/${lists.get(j.id)!.total}` : null].filter(Boolean).join(" · "),
       badge: j.jobberId ? "Jobber" : null, stageEnteredAt: j.stageEnteredAt.toISOString(),
     }));
     return { id: s.id, name: s.name, color: s.color, closed: s.isWon || s.isLost, staleAfterDays: s.staleAfterDays, count: t?._count ?? 0,

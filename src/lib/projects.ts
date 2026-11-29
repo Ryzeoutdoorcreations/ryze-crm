@@ -1,0 +1,184 @@
+import { db } from "@/lib/db";
+import { moveProject } from "@/lib/sales-flow";
+import { audit } from "@/lib/audit";
+import { can } from "@/lib/permissions";
+import type { getSession } from "@/lib/auth";
+
+type Session = NonNullable<Awaited<ReturnType<typeof getSession>>>;
+
+export const AUTO_RULES: Record<string, string> = {
+  crew_assigned: "Done by itself once a visit has crew on it",
+  pos_sent: "Done by itself once every purchase order is sent",
+  pos_received: "Done by itself once every purchase order is marked received",
+};
+export const STEP_KINDS: Record<string, string> = { check: "A tick", checkins: "Daily crew check-ins", photos: "Needs After photos" };
+export const PHASES = { before: "Before", during: "During", after: "After" } as const;
+export type Phase = keyof typeof PHASES;
+
+/** David's checklist, 2026-11-29. Seeded once; edited in Settings > Project checklist. */
+const DEFAULT_STEPS: { name: string; who: string; kind?: string; auto?: string; movesToStageKey?: string; help?: string }[] = [
+  { name: "Welcome call", who: "pm", movesToStageKey: "intro_call", help: "Call the customer, introduce yourself and go over next steps." },
+  { name: "Materials confirmed", who: "pm", movesToStageKey: "materials_pending", help: "Ticking this drafts the purchase orders." },
+  { name: "Materials ordered", who: "pm", auto: "pos_sent", movesToStageKey: "materials_ordered" },
+  { name: "Materials delivered / ready for will call", who: "pm", auto: "pos_received" },
+  { name: "Crew is assigned", who: "pm", auto: "crew_assigned" },
+  { name: "Crew check-ins with photos and notes daily", who: "crew", kind: "checkins", movesToStageKey: "in_progress", help: "The first check-in moves the job to In Progress." },
+  { name: "Completed photos and walkthrough with customer", who: "crew", kind: "photos", movesToStageKey: "payment_pending", help: "Crew leader adds After photos, walks the job with the customer, then ticks this." },
+  { name: "Final payment collected", who: "pm", movesToStageKey: "closed_out" },
+];
+
+export async function ensureChecklistSteps() {
+  if (await db.setting.findUnique({ where: { key: "projects.checklistSeeded" } })) return;
+  if (!(await db.checklistStep.count())) {
+    await db.checklistStep.createMany({ data: DEFAULT_STEPS.map((s, i) => ({ ...s, order: i })) });
+  }
+  await db.setting.upsert({ where: { key: "projects.checklistSeeded" }, update: {}, create: { key: "projects.checklistSeeded", value: true } });
+}
+
+export const activeSteps = async () => {
+  await ensureChecklistSteps();
+  return db.checklistStep.findMany({ where: { active: true }, orderBy: { order: "asc" } });
+};
+
+type Facts = { crew: boolean; pos: { status: string }[]; checkIns: number; afterPhotos: number };
+function autoDone(rule: string | null, f: Facts) {
+  const live = f.pos.filter((p) => p.status !== "cancelled");
+  if (rule === "crew_assigned") return f.crew;
+  if (rule === "pos_sent") return live.length > 0 && live.every((p) => p.status === "sent" || p.status === "received");
+  if (rule === "pos_received") return live.length > 0 && live.every((p) => p.status === "received");
+  return false;
+}
+
+/** Facts for many jobs at once (board, Projects home): a handful of queries, not one per job. */
+async function factsFor(jobIds: string[]) {
+  const [crewed, pos, checkIns, after] = await Promise.all([
+    db.visit.findMany({ where: { jobId: { in: jobIds }, assignments: { some: {} } }, select: { jobId: true }, distinct: ["jobId"] }),
+    db.purchaseOrder.findMany({ where: { jobId: { in: jobIds } }, select: { jobId: true, status: true } }),
+    db.jobCheckIn.groupBy({ by: ["jobId"], where: { jobId: { in: jobIds } }, _count: true, _max: { createdAt: true } }),
+    db.jobPhoto.groupBy({ by: ["jobId"], where: { jobId: { in: jobIds }, phase: "after" }, _count: true }),
+  ]);
+  const crewSet = new Set(crewed.map((v) => v.jobId));
+  const m = new Map<string, Facts & { lastCheckIn: Date | null }>();
+  for (const id of jobIds) {
+    const c = checkIns.find((x) => x.jobId === id);
+    m.set(id, { crew: crewSet.has(id), pos: pos.filter((p) => p.jobId === id), checkIns: c?._count ?? 0, lastCheckIn: c?._max.createdAt ?? null,
+      afterPhotos: after.find((x) => x.jobId === id)?._count ?? 0 });
+  }
+  return m;
+}
+
+export type StepState = { id: string; name: string; who: string; kind: string; auto: string | null; help: string | null; movesToStageKey: string | null;
+  done: boolean; automatic: boolean; byStage: boolean; doneAt: Date | null; doneBy: string | null };
+
+/** Every job's checklist, with done / not done. */
+export async function checklistsFor(jobIds: string[]) {
+  const out = new Map<string, { steps: StepState[]; done: number; total: number; next: StepState | null; checkIns: number; lastCheckIn: Date | null; afterPhotos: number }>();
+  if (!jobIds.length) return out;
+  const [steps, items, facts, jobs, stages] = await Promise.all([
+    activeSteps(),
+    db.jobChecklistItem.findMany({ where: { jobId: { in: jobIds } }, include: { doneBy: { select: { name: true } } } }),
+    factsFor(jobIds),
+    db.job.findMany({ where: { id: { in: jobIds } }, select: { id: true, stage: { select: { key: true, order: true } } } }),
+    db.pipelineStage.findMany({ where: { pipeline: "PRODUCTION" }, select: { key: true, order: true } }),
+  ]);
+  const stageOrder = new Map(stages.map((x) => [x.key, x.order]));
+  for (const jobId of jobIds) {
+    const f = facts.get(jobId)!;
+    // A job already at or past a step's stage (e.g. moved on the board, or imported from Jobber) counts that step as done.
+    const cur = jobs.find((j) => j.id === jobId)?.stage;
+    const past = (key: string | null) => !!key && !!cur && !PAUSED.includes(cur.key) && stageOrder.has(key) && cur.order >= stageOrder.get(key)!;
+    // Everything up to the last step whose stage the job has reached is behind it.
+    const pastUpTo = steps.reduce((m, s, i) => (past(s.movesToStageKey) ? i : m), -1);
+    const list = steps.map((s, idx): StepState => {
+      const it = items.find((i) => i.jobId === jobId && i.stepId === s.id);
+      const automatic = !it && (autoDone(s.auto, f) || idx <= pastUpTo);
+      return { id: s.id, name: s.name, who: s.who, kind: s.kind, auto: s.auto, help: s.help, movesToStageKey: s.movesToStageKey,
+        done: !!it || automatic, automatic, byStage: automatic && idx <= pastUpTo && !autoDone(s.auto, f), doneAt: it?.doneAt ?? null, doneBy: it?.doneBy?.name ?? null };
+    });
+    const done = list.filter((s) => s.done).length;
+    out.set(jobId, { steps: list, done, total: list.length, next: list.find((s) => !s.done) ?? null, checkIns: f.checkIns, lastCheckIn: f.lastCheckIn, afterPhotos: f.afterPhotos });
+  }
+  return out;
+}
+
+const PAUSED = ["on_hold", "repairs", "cancelled"];
+
+/** Move a job forward to a stage (never backward, and never out of On Hold, Cancelled or Closed Out). */
+export async function advanceTo(jobId: string, stageKey: string | null, userId: string, why: string) {
+  if (!stageKey) return null;
+  const [job, target] = await Promise.all([
+    db.job.findUniqueOrThrow({ where: { id: jobId }, select: { stage: true } }),
+    db.pipelineStage.findFirst({ where: { pipeline: "PRODUCTION", key: stageKey } }),
+  ]);
+  if (!target || (job.stage && (job.stage.order >= target.order || [...PAUSED, "closed_out"].includes(job.stage.key)))) return null;
+  await moveProject(jobId, target.id, { userId, reason: why });
+  return target.name;
+}
+
+/** Field crew on a visit for this job (any date). */
+export async function crewOnJob(s: Session, jobId: string) {
+  if (!s.user.crewMember) return false;
+  return !!(await db.visit.findFirst({ where: { jobId, assignments: { some: { crewMemberId: s.user.crewMember.id } } }, select: { id: true } }));
+}
+
+/** Office / PM with production edit, or the job's own crew. */
+export async function jobAccess(s: Session, jobId: string): Promise<"office" | "crew" | null> {
+  if (can(s.perms, "production", "edit")) return "office";
+  if (can(s.perms, "projects") && (await crewOnJob(s, jobId))) return "crew";
+  return null;
+}
+
+/** Tick or untick a step. Ticking can move the job forward. Returns the stage it moved to, if any. */
+export async function setStep(s: Session, jobId: string, stepId: string, done: boolean) {
+  const who = await jobAccess(s, jobId);
+  const step = await db.checklistStep.findUnique({ where: { id: stepId } });
+  if (!who || !step) throw new Error("You can't change this step.");
+  if (who === "crew" && step.who !== "crew") throw new Error("The office ticks this step.");
+  if (!done) {
+    await db.jobChecklistItem.deleteMany({ where: { jobId, stepId } });
+    await audit(s.user.id, "job", jobId, "checklist_untick", { step: step.name });
+    return null;
+  }
+  if (step.kind === "photos" && !(await db.jobPhoto.count({ where: { jobId, phase: "after" } }))) throw new Error("Add the After photos first.");
+  await db.jobChecklistItem.upsert({ where: { jobId_stepId: { jobId, stepId } }, update: {}, create: { jobId, stepId, doneById: s.user.id } });
+  const job = await db.job.findUniqueOrThrow({ where: { id: jobId }, select: { customerId: true } });
+  await db.activity.create({ data: { type: "job_note", jobId, customerId: job.customerId, userId: s.user.id, body: `✓ ${step.name}` } });
+  await audit(s.user.id, "job", jobId, "checklist_tick", { step: step.name });
+  return advanceTo(jobId, step.movesToStageKey, s.user.id, step.name);
+}
+
+/** A crew check-in. The first one moves the job along (Daily check-ins step). */
+export async function addCheckIn(s: Session, jobId: string, note: string) {
+  if (!(await jobAccess(s, jobId))) throw new Error("You're not on this job.");
+  const first = !(await db.jobCheckIn.count({ where: { jobId } }));
+  const c = await db.jobCheckIn.create({ data: { jobId, userId: s.user.id, note } });
+  await audit(s.user.id, "job", jobId, "check_in", { id: c.id });
+  if (first) {
+    const step = (await activeSteps()).find((x) => x.kind === "checkins");
+    if (step) await advanceTo(jobId, step.movesToStageKey, s.user.id, "First crew check-in").catch((e) => console.error("check-in move", e));
+  }
+  return c.id;
+}
+
+const TZ = "America/Phoenix";
+export const shortWhen = (d: Date) => d.toLocaleString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+/** Everything the job page and My jobs need for the checklist, photos and check-ins. */
+export async function projectPanel(s: Session, jobId: string) {
+  const [lists, photos, checkIns] = await Promise.all([
+    checklistsFor([jobId]),
+    db.jobPhoto.findMany({ where: { jobId }, orderBy: { createdAt: "desc" }, select: { id: true, phase: true, caption: true, createdAt: true, checkInId: true, takenById: true, takenBy: { select: { name: true } } } }),
+    db.jobCheckIn.findMany({ where: { jobId }, orderBy: { createdAt: "desc" }, take: 60, include: { user: { select: { name: true } } } }),
+  ]);
+  const c = lists.get(jobId)!;
+  return {
+    checklist: {
+      steps: c.steps.map((st) => ({ id: st.id, name: st.name, who: st.who, kind: st.kind, help: st.help, done: st.done, automatic: st.automatic,
+        autoNote: st.auto ? AUTO_RULES[st.auto] ?? null : null,
+        doneLine: st.byStage ? "The job is already past this step" : st.automatic ? "Done automatically" : st.doneAt ? `${st.doneBy ?? "Someone"} · ${shortWhen(st.doneAt)}` : null })),
+      checkIns: c.checkIns, lastCheckIn: c.lastCheckIn ? shortWhen(c.lastCheckIn) : null, afterPhotos: c.afterPhotos, done: c.done, total: c.total,
+    },
+    photos: photos.map((p) => ({ id: p.id, phase: p.phase, caption: p.caption, when: shortWhen(p.createdAt), by: p.takenBy?.name ?? null, mine: p.takenById === s.user.id, checkInId: p.checkInId })),
+    checkIns: checkIns.map((ci) => ({ id: ci.id, note: ci.note, when: shortWhen(ci.createdAt), by: ci.user.name })),
+  };
+}

@@ -3,6 +3,9 @@ import { revalidatePath } from "next/cache";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
+import { can } from "@/lib/permissions";
+import { ownJob } from "@/lib/scope";
+import { addPermit, updatePermit } from "@/lib/permits";
 import { addCheckIn, addPunchItem, jobAccess, setPunchItem, setStep, signOffJob, PHASES } from "@/lib/projects";
 
 const MAX_PHOTO = 4_000_000;
@@ -103,4 +106,54 @@ export async function signOffAction(f: FormData): Promise<{ error?: string; move
     refresh(jobId);
     return { moved };
   } catch (e) { return { error: (e as Error).message }; }
+}
+
+// ───────────── Permits and HOA ─────────────
+
+async function officeSession() {
+  const s = await getSession();
+  if (!s || !can(s.perms, "production", "edit")) return null;
+  return s;
+}
+
+export async function addPermitAction(jobId: string, kind: string): Promise<{ error?: string }> {
+  const s = await officeSession();
+  if (!s) return { error: "You can't change permits." };
+  await ownJob(s, jobId);
+  await addPermit(s.user.id, jobId, kind);
+  refresh(jobId);
+  return {};
+}
+
+export async function savePermitAction(f: FormData): Promise<{ error?: string }> {
+  const s = await officeSession();
+  if (!s) return { error: "You can't change permits." };
+  const id = String(f.get("id") ?? "");
+  const p = await db.jobPermit.findUnique({ where: { id }, select: { jobId: true } });
+  if (!p) return { error: "Not found." };
+  await ownJob(s, p.jobId);
+  const g = (k: string) => String(f.get(k) ?? "");
+  await updatePermit(s.user.id, id, { status: g("status"), submittedAt: g("submittedAt"), approvedAt: g("approvedAt"), number: g("number"), notes: g("notes"), name: g("name") });
+  const file = f.get("file");
+  if (file instanceof File && file.size > 0) {
+    if (file.size > 4_500_000) return { error: "That file is too big (4 MB max). Saved everything else." };
+    const ok = /^(image\/|application\/pdf$)/.test(file.type);
+    if (!ok) return { error: "Attach a PDF or a photo. Saved everything else." };
+    await db.jobPermitFile.create({ data: { permitId: id, name: file.name.slice(0, 200), mime: file.type, data: Buffer.from(await file.arrayBuffer()) } });
+  }
+  refresh(p.jobId);
+  return {};
+}
+
+export async function deletePermitAction(id: string, fileId?: string): Promise<{ error?: string }> {
+  const s = await officeSession();
+  if (!s) return { error: "You can't change permits." };
+  const p = await db.jobPermit.findUnique({ where: { id }, select: { jobId: true } });
+  if (!p) return {};
+  await ownJob(s, p.jobId);
+  if (fileId) await db.jobPermitFile.deleteMany({ where: { id: fileId, permitId: id } });
+  else await db.jobPermit.delete({ where: { id } });
+  await audit(s.user.id, "job", p.jobId, fileId ? "permit_file_delete" : "permit_delete", { id, fileId });
+  refresh(p.jobId);
+  return {};
 }

@@ -484,6 +484,7 @@ model Job {
   checkIns    JobCheckIn[]
   punchItems  PunchItem[]
   signOffs    JobSignOff[]
+  permits     JobPermit[]
   @@index([customerId])
   @@index([stageId])
   @@index([quoteId])
@@ -1170,4 +1171,40 @@ model JobSignOff {
   signedAt   DateTime @default(now())
 
   @@index([jobId])
+}
+
+/// A permit or approval a job needs: HOA, city permit, 811 / Blue Stake, or anything else.
+model JobPermit {
+  id          String    @id @default(cuid())
+  jobId       String
+  job         Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  /// hoa, city, bluestake, other
+  kind        String
+  name        String
+  /// needed, submitted, approved, denied
+  status      String    @default("needed")
+  submittedAt DateTime?
+  approvedAt  DateTime?
+  /// Permit or ticket number
+  number      String?
+  notes       String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  files       JobPermitFile[]
+
+  @@index([jobId])
+  @@index([status])
+}
+
+/// A document on a permit (approval letter, permit PDF, photo of the stamped plan).
+model JobPermitFile {
+  id        String    @id @default(cuid())
+  permitId  String
+  permit    JobPermit @relation(fields: [permitId], references: [id], onDelete: Cascade)
+  name      String
+  mime      String
+  data      Bytes
+  createdAt DateTime  @default(now())
+
+  @@index([permitId])
 }

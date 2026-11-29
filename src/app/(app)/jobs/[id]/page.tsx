@@ -6,7 +6,7 @@ import { fieldCrewWhere } from "@/lib/crews";
 import { requireAccess } from "@/lib/auth";
 import { can, canSeeCosts } from "@/lib/permissions";
 import { assertCustomer } from "@/lib/scope";
-import { date, phone, usd } from "@/lib/format";
+import { date, daysSince, phone, usd } from "@/lib/format";
 import { INVOICE_KINDS, INVOICE_STATUS, STATUS_STYLE, jobBalanceToBill } from "@/lib/invoices";
 import { NewInvoiceForm } from "@/components/new-invoice-form";
 import { FinancingCard } from "@/components/financing-card";
@@ -24,6 +24,8 @@ import { JobPhotos } from "@/components/job-photos";
 import { CheckInForm } from "@/components/check-in-form";
 import { CheckInList } from "@/components/check-in-list";
 import { PunchList } from "@/components/punch-list";
+import { JobPermits } from "@/components/job-permits";
+import { PERMIT_WAIT_DAYS } from "@/lib/permits";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm block";
 const ymd = (d: Date | null) => (d ? d.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }) : "");
@@ -43,7 +45,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   await assertCustomer(session, job.customerId);
   const showMoney = can(perms, "financials");
   const editable = can(perms, "production", "edit");
-  const [stages, users, toBill, timeline, crews, adj, pm] = await Promise.all([
+  const [stages, users, toBill, timeline, crews, adj, pm, permits] = await Promise.all([
     editable ? db.pipelineStage.findMany({ where: { pipeline: "PRODUCTION" }, orderBy: { order: "asc" } }) : [],
     editable ? db.user.findMany({ where: { deletedAt: null, active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [],
     showMoney ? jobBalanceToBill(job.id) : 0,
@@ -52,6 +54,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
     editable ? db.crewMember.findMany({ where: fieldCrewWhere, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [],
     editable || showMoney ? jobAdjustments(job.id) : null,
     projectPanel(session, job.id),
+    db.jobPermit.findMany({ where: { jobId: job.id }, orderBy: { createdAt: "asc" }, include: { files: { select: { id: true, name: true } } } }),
   ]);
   const noteCount = timeline.filter((a) => a.type === "job_note").length;
   const live = job.invoices.filter((i) => i.status !== "void");
@@ -103,6 +106,12 @@ export default async function JobPage({ params, searchParams }: { params: Promis
       <section id="checklist" className="bg-white rounded-xl border border-slate-200 p-5 space-y-2 scroll-mt-20">
         <h2 className="font-semibold text-slate-900">Checklist</h2>
         <JobChecklist jobId={job.id} mode={editable ? "office" : "view"} {...pm.checklist} />
+      </section>
+
+      <section id="permits" className="bg-white rounded-xl border border-slate-200 p-5 space-y-2 scroll-mt-20">
+        <h2 className="font-semibold text-slate-900">Permits &amp; approvals <span className="text-sm font-normal text-slate-400">{permits.filter((p) => p.status !== "approved").length || ""}</span></h2>
+        <JobPermits jobId={job.id} canEdit={editable} waitDays={PERMIT_WAIT_DAYS} permits={permits.map((p) => ({ id: p.id, kind: p.kind, name: p.name, status: p.status,
+          submitted: ymd(p.submittedAt), approved: ymd(p.approvedAt), number: p.number, notes: p.notes, waitingDays: p.submittedAt ? daysSince(p.submittedAt) : null, files: p.files }))} />
       </section>
 
       <section id="photos" className="bg-white rounded-xl border border-slate-200 p-5 space-y-2 scroll-mt-20">

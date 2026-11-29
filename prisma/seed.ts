@@ -191,6 +191,11 @@ async function main() {
     }
     await db.setting.create({ data: { key: "purchasing.seeded2026-11-29", value: true } });
   }
+  // David 2026-11-29: a "Misc." vendor for anything bought somewhere else (no email; the PM prints or shares the PDF).
+  if (!(await db.setting.findUnique({ where: { key: "purchasing.misc2026-11-29" } }))) {
+    await db.vendor.upsert({ where: { name: "Misc." }, update: {}, create: { name: "Misc.", notes: "Anything bought from other suppliers" } });
+    await db.setting.create({ data: { key: "purchasing.misc2026-11-29", value: true } });
+  }
   if (!(await db.setting.findUnique({ where: { key: "messages.seeded" } }))) {
     if (!(await db.chatChannel.count({ where: { kind: "channel" } }))) {
       await db.chatChannel.create({ data: { kind: "channel", name: "general", visibility: "team", description: "Company-wide news and questions" } });

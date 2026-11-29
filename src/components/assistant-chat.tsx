@@ -15,11 +15,24 @@ const recognitionClass = () => (typeof window === "undefined" ? null
 /** What gets read aloud: the answer without links, bullets or markdown symbols. */
 const speakable = (t: string) => t.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[*_`#>]/g, "").replace(/^\s*[-•]\s+/gm, "").replace(/\n{2,}/g, ". ").replace(/\s+/g, " ").trim();
 
-function pickVoice() {
+/** iPhone or iPad (iPadOS reports itself as a Mac with a touch screen). */
+const isApple = () => typeof navigator !== "undefined" && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
+
+function pickVoice(): SpeechSynthesisVoice | null {
   const voices = window.speechSynthesis?.getVoices() ?? [];
-  const en = voices.filter((v) => v.lang?.toLowerCase().startsWith("en-us"));
-  // The nicer built-in voices first (Apple's Samantha / enhanced voices, Google's US English).
-  return en.find((v) => /enhanced|premium|natural/i.test(v.name)) ?? en.find((v) => /samantha|google us english|aria|jenny/i.test(v.name)) ?? en[0] ?? voices[0] ?? null;
+  // Only voices already on the device: "Enhanced" voices that aren't downloaded, and some online voices, play nothing.
+  const en = voices.filter((v) => v.lang?.toLowerCase().replace("_", "-").startsWith("en-us") && v.localService !== false);
+  return en.find((v) => v.default) ?? en.find((v) => /samantha|google us english|aria|jenny/i.test(v.name) && !/enhanced|premium/i.test(v.name)) ?? en.find((v) => !/enhanced|premium/i.test(v.name)) ?? null;
+}
+
+/** Short pieces: Chrome stops reading after about 15 seconds of one long utterance. */
+function chunks(text: string) {
+  const out: string[] = [];
+  for (const sentence of text.match(/[^.!?]+[.!?]*\s*/g) ?? [text]) {
+    const last = out[out.length - 1];
+    if (last && last.length + sentence.length < 180) out[out.length - 1] = last + sentence; else out.push(sentence);
+  }
+  return out.map((c) => c.trim()).filter(Boolean);
 }
 
 /* ───────── Answer formatting: paragraphs, bullets, bold and in-app links ───────── */
@@ -81,22 +94,44 @@ export function AssistantChat({ userId, firstName, suggestions }: { userId: stri
   useEffect(() => () => { window.speechSynthesis?.cancel(); recog.current?.abort(); }, []);
   useEffect(() => { const b = box.current; if (b) { b.style.height = "auto"; b.style.height = `${Math.min(b.scrollHeight, 140)}px`; } }, [input]);
 
-  const stopSpeaking = () => { window.speechSynthesis?.cancel(); setSpeakingIdx(null); };
+  const speakRun = useRef(0);
+  const [soundHint, setSoundHint] = useState(false);
+  const stopSpeaking = () => { speakRun.current++; window.speechSynthesis?.cancel(); setSpeakingIdx(null); };
   const speak = useCallback((text: string, idx: number) => {
     const synth = window.speechSynthesis;
-    if (!synth) return;
-    synth.cancel();
-    const u = new SpeechSynthesisUtterance(speakable(text));
-    const v = pickVoice();
-    if (v) u.voice = v;
-    u.lang = v?.lang ?? "en-US";
-    u.rate = 1.05;
-    u.onend = u.onerror = () => setSpeakingIdx((cur) => (cur === idx ? null : cur));
+    if (!synth || typeof SpeechSynthesisUtterance === "undefined") { setMicHint("This browser can't read answers aloud."); return; }
+    const run = ++speakRun.current;
+    const parts = chunks(speakable(text));
+    if (!parts.length) return;
+    const voice = pickVoice();
+    let i = 0;
+    const next = () => {
+      if (run !== speakRun.current) return;
+      if (i >= parts.length) { setSpeakingIdx((cur) => (cur === idx ? null : cur)); return; }
+      const u = new SpeechSynthesisUtterance(parts[i++]);
+      if (voice) u.voice = voice;
+      u.lang = voice?.lang ?? "en-US";
+      u.rate = 1; u.volume = 1;
+      u.onend = next;
+      u.onerror = (e) => { if (e.error !== "interrupted" && e.error !== "canceled") next(); };
+      synth.speak(u);
+    };
     setSpeakingIdx(idx);
-    synth.speak(u);
+    if (isApple()) setSoundHint(true);
+    synth.resume(); // Chrome can get stuck "paused"
+    // Safari drops a speak() that comes right after cancel(), so only cancel when something is playing, then wait a moment.
+    if (synth.speaking || synth.pending) { synth.cancel(); setTimeout(next, 150); } else next();
   }, []);
   /** iPhone and iPad only let a page talk after a tap, so "unlock" speech on the tap that sends the question. */
-  const unlockSpeech = () => { try { const s = window.speechSynthesis; if (s && !s.speaking) s.speak(new SpeechSynthesisUtterance(" ")); } catch {} };
+  const unlockSpeech = () => {
+    try {
+      const s = window.speechSynthesis;
+      if (!s || s.speaking || s.pending) return;
+      const u = new SpeechSynthesisUtterance(" ");
+      u.volume = 0;
+      s.speak(u);
+    } catch {}
+  };
 
   async function send(question: string, opts: { deep?: boolean; history?: Msg[] } = {}) {
     const q = question.trim();
@@ -238,6 +273,7 @@ export function AssistantChat({ userId, firstName, suggestions }: { userId: stri
       <div className="fixed inset-x-0 bottom-[calc(3.6rem+env(safe-area-inset-bottom))] z-30 border-t border-slate-200 bg-slate-50/95 px-3 py-2 backdrop-blur md:px-8">
         <div className="mx-auto max-w-3xl">
           {micHint && <p className="mb-1.5 text-xs text-amber-800">{micHint}</p>}
+          {soundHint && speakingIdx !== null && <p className="mb-1.5 text-xs text-slate-600">🔊 Reading aloud. No sound? Turn off Silent mode (the switch or Action button on the side) and turn the volume up.</p>}
           {listening && <p className="mb-1.5 text-xs font-medium text-red-600">● Listening… tap the mic again when you&apos;re done</p>}
           <form onSubmit={(e) => { e.preventDefault(); void send(input); }} className="flex items-end gap-2">
             <button type="button" onClick={toggleMic} aria-label={listening ? "Stop listening" : "Ask by voice"} aria-pressed={listening}

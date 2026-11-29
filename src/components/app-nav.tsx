@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export type NavItem = { href: string; label: string; icon: string };
 
@@ -15,6 +15,31 @@ export function AppNav({ items, tabs, user, role, logout, messages }: { items: N
   const path = usePathname();
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [path]);
+  // Swipe the sheet down (from its top, or anywhere once its list is scrolled to the top) to close it.
+  const sheet = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ y: number; t: number; dy: number } | null>(null);
+  const [dy, setDy] = useState(0);
+  useEffect(() => {
+    if (!open) return setDy(0);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const body = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", esc);
+    return () => { window.removeEventListener("keydown", esc); document.body.style.overflow = body; };
+  }, [open]);
+  const onStart = (e: React.TouchEvent) => { drag.current = (sheet.current?.scrollTop ?? 0) <= 0 ? { y: e.touches[0].clientY, t: Date.now(), dy: 0 } : null; };
+  const onMove = (e: React.TouchEvent) => {
+    if (!drag.current) return;
+    const d = e.touches[0].clientY - drag.current.y;
+    if (d <= 0 && !drag.current.dy) { drag.current = null; return; } // scrolling up through the list: leave it alone
+    drag.current.dy = Math.max(d, 0); setDy(drag.current.dy);
+  };
+  const onEnd = () => {
+    const d = drag.current; drag.current = null;
+    if (!d) return;
+    const fast = d.dy / Math.max(Date.now() - d.t, 1) > 0.5;
+    if (d.dy > 90 || (fast && d.dy > 30)) setOpen(false); else setDy(0);
+  };
   const tabItems = tabs.map((h) => items.find((i) => i.href === h)).filter(Boolean) as NavItem[];
   const link = (n: NavItem, cls: string) => (
     <Link key={n.href} href={n.href} aria-current={active(path, n.href) ? "page" : undefined} className={cls}>
@@ -46,8 +71,13 @@ export function AppNav({ items, tabs, user, role, logout, messages }: { items: N
       {open && (
         <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label="Menu">
           <button type="button" aria-label="Close menu" onClick={() => setOpen(false)} className="absolute inset-0 bg-black/40" />
-          <div className="absolute inset-x-0 bottom-0 mx-auto max-h-[85vh] max-w-2xl overflow-y-auto rounded-t-3xl bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-            <div className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-slate-300" />
+          <div ref={sheet} onTouchStart={onStart} onTouchMove={onMove} onTouchEnd={onEnd} onTouchCancel={onEnd}
+            style={{ transform: dy ? `translateY(${dy}px)` : undefined, transition: drag.current ? "none" : "transform 0.2s ease-out", overscrollBehavior: "contain" }}
+            className="absolute inset-x-0 bottom-0 mx-auto max-h-[85vh] max-w-2xl overflow-y-auto rounded-t-3xl bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+            <div className="relative mb-3 flex justify-center">
+              <button type="button" aria-label="Close menu" onClick={() => setOpen(false)} className="-my-2 px-8 py-2"><span className="block h-1.5 w-10 rounded-full bg-slate-300" /></button>
+              <button type="button" aria-label="Close menu" onClick={() => setOpen(false)} className="absolute -top-1 right-0 grid h-8 w-8 place-items-center rounded-full bg-slate-100 text-sm text-slate-600">✕</button>
+            </div>
             <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
               {items.map((n) => link(n, "flex flex-col items-center gap-1 rounded-2xl bg-slate-50 px-2 py-3 text-center text-xs text-slate-700 aria-[current=page]:bg-violet-100 aria-[current=page]:text-violet-800"))}
             </div>

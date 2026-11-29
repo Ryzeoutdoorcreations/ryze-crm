@@ -12,6 +12,7 @@ import { FinancingCard } from "@/components/financing-card";
 import { addJobNoteAction, updateJobAction, voidAdjustmentAction } from "../actions";
 import { jobAdjustments, CHARGE_TO } from "@/lib/adjustments";
 import { DeductionForm } from "@/components/deduction-form";
+import { JobWorkOrder } from "@/components/job-work-order";
 import { JobStage } from "@/components/job-stage";
 import { completeVisitAction, scheduleVisitAction } from "../../production/calendar/actions";
 import { ymd as azYmd } from "@/lib/day-map";
@@ -89,6 +90,8 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           </div>
         )}
       </div>
+
+      <JobWorkOrder jobId={job.id} quoteId={job.quoteId} visitNotes={job.visits.filter((v) => v.instructions).map((v) => ({ id: v.id, when: v.startAt ? date(v.startAt) : (v.title ?? "Visit"), text: v.instructions! }))} />
 
       {editable && (
         <details className="bg-white rounded-xl border border-slate-200 p-5 text-sm">

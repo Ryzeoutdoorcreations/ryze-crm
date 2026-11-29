@@ -1,0 +1,69 @@
+import { db } from "@/lib/db";
+
+const UNIT: Record<string, string> = { EACH: "ea", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hr" };
+
+/**
+ * The work order on the job page, so the PM sees everything for the project in one place: the design and yard
+ * photos, every product with its quantity, description, picture and chosen colors, and the crew's visit notes.
+ * Same content the crew sees on My jobs (no prices).
+ */
+export async function JobWorkOrder({ jobId, quoteId, visitNotes }: { jobId: string; quoteId: string | null; visitNotes: { id: string; when: string; text: string }[] }) {
+  const q = quoteId ? await db.quote.findUnique({ where: { id: quoteId }, select: {
+    approvedOptionId: true,
+    options: { select: { id: true, name: true, selected: true, lineItems: { where: { isOptional: false }, orderBy: { order: "asc" }, select: {
+      id: true, name: true, description: true, quantity: true, unit: true, qtyNote: true, section: true, productId: true,
+      product: { select: { id: true, imageMime: true } },
+      selections: { select: { id: true, group: { select: { name: true } }, option: { select: { name: true, imageMime: true, id: true } } } } } } } },
+    images: { select: { id: true, optionId: true, lineItemId: true, source: true }, orderBy: { createdAt: "asc" } },
+  } }) : null;
+  const option = q?.options.find((o) => o.id === q.approvedOptionId) ?? q?.options.find((o) => o.selected) ?? q?.options[0];
+  const img = (id: string) => `/jobs/${jobId}/image/${id}`;
+  const lineImg = new Map((q?.images ?? []).filter((i) => i.lineItemId).map((i) => [i.lineItemId!, i.id]));
+  const photos = (q?.images ?? []).filter((i) => !i.lineItemId && (!i.optionId || i.optionId === option?.id));
+  const sections = new Map<string, NonNullable<typeof option>["lineItems"]>();
+  for (const l of option?.lineItems ?? []) sections.set(l.section || "", [...(sections.get(l.section || "") ?? []), l]);
+
+  return (
+    <section id="work-order" className="bg-white rounded-xl border border-slate-200 p-5 space-y-4 scroll-mt-20">
+      <div className="flex flex-wrap items-baseline gap-x-3">
+        <h2 className="font-semibold text-slate-900">Work order</h2>
+        {option && <span className="text-sm text-slate-500">{option.name} · {option.lineItems.length} item{option.lineItems.length === 1 ? "" : "s"}</span>}
+      </div>
+      {visitNotes.length > 0 && (
+        <div className="space-y-1">{visitNotes.map((v) => (
+          <p key={v.id} className="text-sm whitespace-pre-wrap rounded-md bg-amber-50 border border-amber-200 p-2 text-amber-900"><b className="font-medium">{v.when}:</b> {v.text}</p>))}</div>
+      )}
+      {photos.length > 0 && (
+        <div className="flex gap-2 overflow-x-auto pb-1">{photos.map((p) => (
+          <a key={p.id} href={img(p.id)} target="_blank" rel="noreferrer" className="shrink-0">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={img(p.id)} alt={p.source === "yard" ? "Yard photo" : "Design"} loading="lazy" className="h-40 w-auto max-w-[18rem] rounded-lg border border-slate-200 object-cover" />
+            <span className="mt-0.5 block text-xs text-slate-500">{p.source === "yard" ? "Yard photo" : p.source?.startsWith("arcsite") ? "ArcSite design" : "Photo"}</span>
+          </a>))}</div>
+      )}
+      {!option ? <p className="text-sm text-slate-500">No quote is linked to this job, so there&apos;s no product list.</p> : (
+        [...sections].map(([name, lines]) => (
+          <div key={name} className="space-y-2">
+            {name && <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">{name}</h3>}
+            <ul className="divide-y divide-slate-100 rounded-lg border border-slate-100">{lines.map((l) => {
+              const pic = lineImg.get(l.id) ? img(lineImg.get(l.id)!) : l.product?.imageMime ? `/settings/price-book/photo/${l.product.id}` : null;
+              const qty = l.qtyNote && Number(l.quantity) === 1 ? l.qtyNote : `${Number(l.quantity).toLocaleString()} ${UNIT[l.unit] ?? l.unit.toLowerCase()}`;
+              return (
+                <li key={l.id} className="flex gap-3 p-3 text-sm">
+                  {pic ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={pic} alt="" loading="lazy" className="h-16 w-16 shrink-0 rounded-md border border-slate-200 object-cover" />
+                  ) : <div className="h-16 w-16 shrink-0 rounded-md bg-slate-100" />}
+                  <div className="min-w-0 flex-1">
+                    <p><span className="font-semibold text-slate-900">{qty}</span> · {l.name}</p>
+                    {l.description && <p className="text-slate-500 whitespace-pre-wrap">{l.description}</p>}
+                    {l.selections.map((s) => <p key={s.id} className="font-medium text-violet-800">{s.group.name}: {s.option?.name ?? "not chosen yet"}</p>)}
+                  </div>
+                </li>);
+            })}</ul>
+          </div>
+        ))
+      )}
+    </section>
+  );
+}

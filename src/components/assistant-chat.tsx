@@ -287,7 +287,7 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
   return (
     <div className="mx-auto flex max-w-3xl flex-col">
       <div className="flex items-center gap-2 pb-3">
-        <h1 className="text-xl font-bold text-slate-900">✨ Ryze AI</h1>
+        <h1 className="text-xl font-bold text-slate-900">✨ AXIS</h1>
         <div className="ml-auto flex items-center gap-1.5">
           <button type="button" onClick={toggleReadAloud} aria-pressed={readAloud}
             className={`rounded-full border px-3 py-1.5 text-sm ${readAloud ? "border-violet-300 bg-violet-50 text-violet-800" : "border-slate-300 text-slate-600"}`}>
@@ -346,7 +346,7 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
               className={`grid h-12 w-12 shrink-0 place-items-center rounded-full text-xl ${listening ? "animate-pulse bg-red-600 text-white" : "bg-white border border-slate-300"}`}>🎤</button>
             <textarea ref={box} value={input} onChange={(e) => setInput(e.target.value)} rows={1} enterKeyHint="send"
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !("ontouchstart" in window)) { e.preventDefault(); void send(input); } }}
-              placeholder={listening ? "Listening…" : "Ask Ryze AI…"} aria-label="Your question"
+              placeholder={listening ? "Listening…" : "Ask AXIS…"} aria-label="Your question"
               className="min-h-12 flex-1 resize-none rounded-3xl border border-slate-300 bg-white px-4 py-3 text-base leading-6 outline-none focus:border-violet-500" />
             <button type="submit" disabled={busy || !input.trim()} aria-label="Send"
               className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-violet-700 text-xl text-white disabled:opacity-40">{busy ? "…" : "↑"}</button>

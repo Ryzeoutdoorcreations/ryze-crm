@@ -8,7 +8,7 @@ export const SETTING_DEFAULTS = {
   "quotes.showLinePrices": 0, // David 2026-11-28: customers see quantities only. 1 = customers see the price of each item on their proposal; 0 = only totals and upgrade prices
   "quotes.taxRatePercent": 0, // Arizona TPT varies by city; set per company policy
   // "What happens next" on the proposal and after signing: one step per line, "Step | timing | details" (timing and details optional).
-  "proposal.timeline": "Sign & deposit | Today | Your spot on the schedule is reserved.\nDesign check & HOA | Week 1 | We confirm measurements and send HOA paperwork if your community needs it.\nPermits & materials | Weeks 2–3 | We pull any permits and order your materials.\nInstall | Weeks 3–5 | Our crew builds your project. Most installs take 2–5 days.\nFinal walk-through | Install day | We walk the finished project with you and make sure it's perfect.",
+  "proposal.timeline": "Sign & deposit | Today | Your rep picks your install date with you.\nWelcome call | Within 2 days | Our project team calls to introduce themselves and go over next steps.\nPre-production | Before install | Your materials are ordered and sent to your home, typically the day before install (sometimes up to 2 days before).\nInstall | Your install date | Our crew builds your project.\nFinalized project | Install complete | Our crew walks your project with you to make sure everything is perfect.", // David's wording, 2026-11-28
   // Home page "quote of the day": one per line, "quote | who said it". Empty = the built-in list.
   "home.quotes": "",
   "contracts.depositPercent": 10, // suggested deposit on a new contract; editable per contract

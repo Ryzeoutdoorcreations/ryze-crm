@@ -26,12 +26,15 @@ function googleMessage(detail: string) {
   try { return String((JSON.parse(detail) as { error?: { message?: string } }).error?.message ?? "").slice(0, 300); } catch { return detail.slice(0, 200); }
 }
 
+/** After Google refuses the Gemini voice, skip straight to Chirp 3 HD for a while instead of asking twice for every clip. */
+let geminiOffUntil = 0;
+
 /** Turns text into an MP3 with Google. Returns the audio bytes, or an error message. */
 export async function synthesize(text: string, voiceName: string, style: string): Promise<{ audio: Buffer; model: string } | { error: string; status: number }> {
   const key = process.env.GOOGLE_TTS_API_KEY;
   if (!key) return { error: "Natural voice isn't set up.", status: 501 };
   const name = (VOICES as readonly string[]).includes(voiceName) ? voiceName : "Algenib";
-  const gemini = !!style.trim();
+  const gemini = !!style.trim() && Date.now() > geminiOffUntil;
   const body = gemini
     ? { input: { text, prompt: style.trim().slice(0, 500) }, voice: { languageCode: "en-US", name, modelName: GEMINI_TTS_MODEL }, audioConfig: { audioEncoding: "MP3" } }
     : { input: { text }, voice: { languageCode: "en-US", name: `en-US-Chirp3-HD-${name}` }, audioConfig: { audioEncoding: "MP3" } };
@@ -40,7 +43,7 @@ export async function synthesize(text: string, voiceName: string, style: string)
     .catch((e) => { console.error("Google TTS request failed", e); return null; });
   if (!r) return { error: "Couldn't reach Google for the voice.", status: 502 };
   // If the Gemini voice is refused (for example the Vertex AI API is not enabled on the Google project), use the same voice in Chirp 3 HD.
-  if (!r.ok && gemini) { console.error("Gemini TTS failed, using Chirp 3 HD", r.status, (await r.text().catch(() => "")).slice(0, 300)); return synthesize(text, name, ""); }
+  if (!r.ok && gemini) { geminiOffUntil = Date.now() + 15 * 60_000; console.error("Gemini TTS failed, using Chirp 3 HD", r.status, (await r.text().catch(() => "")).slice(0, 300)); return synthesize(text, name, ""); }
   if (!r.ok) {
     const detail = await r.text().catch(() => "");
     console.error("Google TTS failed", r.status, detail.slice(0, 500));

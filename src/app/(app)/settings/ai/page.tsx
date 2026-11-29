@@ -46,7 +46,7 @@ export default async function AiSettings() {
   return (
     <div className="max-w-3xl space-y-6">
       <h1 className="text-2xl font-bold text-slate-900">AI assistant</h1>
-      <p className="text-sm text-slate-600">Ryze AI answers the team&apos;s questions about the CRM (✨ Ask AI at the top of every screen). It only sees what each person&apos;s role can see, and it can&apos;t change anything. Quick lookups use Claude Haiku; harder questions use Claude Sonnet automatically.</p>
+      <p className="text-sm text-slate-600">AXIS answers the team&apos;s questions about the CRM (✨ Ask AXIS at the top of every screen). It only sees what each person&apos;s role can see, and it can&apos;t change anything. Quick lookups use Claude Haiku; harder questions use Claude Sonnet automatically.</p>
 
       {!keySet && (
         <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">

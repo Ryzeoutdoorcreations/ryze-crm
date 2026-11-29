@@ -57,9 +57,9 @@ export function AppNav({ items, tabs, user, role, logout, messages }: { items: N
           <span className="font-bold">Ryze<span className="text-violet-400">OS</span></span>
         </Link>
         {ai && (
-          <Link href="/assistant" aria-label="Ask Ryze AI" aria-current={path.startsWith("/assistant") ? "page" : undefined}
+          <Link href="/assistant" aria-label="Ask AXIS" aria-current={path.startsWith("/assistant") ? "page" : undefined}
             className="ml-auto flex h-9 items-center gap-1.5 rounded-full bg-white/10 px-3 text-sm font-medium hover:bg-white/15 aria-[current=page]:bg-violet-600">
-            <span aria-hidden>✨</span><span>Ask AI</span>
+            <span aria-hidden>✨</span><span>Ask AXIS</span>
           </Link>
         )}
         {messages && <MessagesButton path={path} first={!ai} />}

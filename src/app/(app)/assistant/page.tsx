@@ -3,7 +3,7 @@ import { can } from "@/lib/permissions";
 import { AssistantChat } from "@/components/assistant-chat";
 import { naturalVoiceReady } from "@/lib/ai/voice";
 
-export const metadata = { title: "Ryze AI" };
+export const metadata = { title: "AXIS" };
 
 /** Starter questions that fit what this person's role can see. */
 function suggestionsFor(perms: Parameters<typeof can>[0], ownOnly: boolean, crew: boolean) {

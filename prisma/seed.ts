@@ -107,6 +107,16 @@ async function main() {
   }
   // David (2026-11-28): card/check deals put 50% down, GoodLeap-financed deals 10%. The old single "suggested deposit"
   // setting had been saved at 50%, which made the GoodLeap option show 50%; set both once to his rule.
+  // Sales reps can see the leaderboard (2026-11-29), applied once to the existing Sales Rep role.
+  if (!(await db.setting.findUnique({ where: { key: "roles.leaderboard2026-11-29" } }))) {
+    const rep = await db.role.findUnique({ where: { key: "sales_rep" } });
+    if (rep) {
+      const perms = { ...((rep.permissions ?? {}) as Record<string, string[]>) };
+      perms.sales_performance = Array.from(new Set([...(perms.sales_performance ?? []), "view"]));
+      await db.role.update({ where: { key: "sales_rep" }, data: { permissions: perms } });
+    }
+    await db.setting.create({ data: { key: "roles.leaderboard2026-11-29", value: true } });
+  }
   if (!(await db.setting.findUnique({ where: { key: "contracts.deposits2026-11-28" } }))) {
     for (const [key, value] of [["contracts.depositPercent", 10], ["contracts.cashDepositPercent", 50]] as const)
       await db.setting.upsert({ where: { key }, update: { value }, create: { key, value } });

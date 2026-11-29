@@ -11,6 +11,7 @@ export const NAV: { href: string; label: string; module: Module | null; icon: st
   { href: "/schedule", label: "Calendar", module: "scheduling", icon: "📅" },
   { href: "/calendar", label: "Assign Sales Appointment", module: "scheduling", icon: "🗂️" },
   { href: "/pipeline", label: "Sales pipeline", module: "pipeline", icon: "💼" },
+  { href: "/leaderboard", label: "Leaderboard", module: "sales_performance", icon: "🏆" },
   { href: "/production", label: "Production Pipeline", module: "production", icon: "🏗️" },
   { href: "/jobs", label: "Jobs", module: "production", icon: "🧰" },
   { href: "/customers", label: "Customers", module: "customers", icon: "👥" },

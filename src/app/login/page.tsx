@@ -35,6 +35,11 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           <input name="password" type="password" required autoComplete="current-password" className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" />
         </label>
         <button className="w-full rounded-md bg-violet-700 text-white py-2 font-medium hover:bg-violet-800">Sign in</button>
+        <p className="pt-2 text-center text-xs text-slate-500">
+          RyzeOS is the private work app for the staff of{" "}
+          <a href="https://ryzeoutdoorcreations.com" className="text-violet-700 underline">Ryze Outdoor Creations</a>.
+          Customers never need to sign in here.
+        </p>
       </form>
     </main>
   );

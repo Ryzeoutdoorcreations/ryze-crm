@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Directions } from "@/components/directions";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { fieldCrewWhere } from "@/lib/crews";
@@ -70,7 +71,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         <div className="text-sm space-y-1">
           <p className="text-xs text-slate-500">Customer</p>
           <Link href={`/customers/${job.customer.id}`} className="font-medium text-slate-900 hover:text-violet-700">{job.customer.displayName}</Link>
-          {addr && <p><a className="text-slate-600 hover:underline" target="_blank" rel="noreferrer" href={`https://maps.google.com/?q=${encodeURIComponent(addr)}`}>{addr}</a></p>}
+          {addr && <p><Directions address={addr} className="text-left text-slate-600 hover:underline">{addr}</Directions></p>}
           <p className="text-slate-600">{[phone(job.customer.phone), job.customer.email].filter(Boolean).join(" · ")}</p>
         </div>
         <div className="text-sm space-y-1">

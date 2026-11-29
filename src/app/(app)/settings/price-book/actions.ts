@@ -1,4 +1,5 @@
 "use server";
+import { guessOnPo } from "@/lib/purchasing-defaults";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import type { Prisma, PricingUnit } from "@prisma/client";
@@ -34,7 +35,9 @@ function fields(f: FormData) {
   const unit = UNITS.includes(s(f, "unit")) ? (s(f, "unit") as PricingUnit) : "EACH";
   return { name: s(f, "name").slice(0, 200), description: s(f, "description").slice(0, 2000) || null, category: s(f, "category") === "service" ? "service" : "product", unit,
     price: n(f, "price"), materialCost: n(f, "materialCost"), laborCost: n(f, "laborCost"), sku: s(f, "sku") || null,
-    section: s(f, "section").slice(0, 60) || null, choiceGroup: s(f, "choiceGroup").slice(0, 60) || null, active: f.get("active") !== null ? f.get("active") === "on" : true };
+    section: s(f, "section").slice(0, 60) || null, choiceGroup: s(f, "choiceGroup").slice(0, 60) || null, active: f.get("active") !== null ? f.get("active") === "on" : true,
+    // Purchase orders: "Order on PO" switch and the vendor it's bought from (only when the form has the PO fields).
+    ...(f.get("hasPo") ? { onPo: f.get("onPo") === "on", vendor: s(f, "vendorId") ? { connect: { id: s(f, "vendorId") } } : s(f, "id") ? { disconnect: true } : undefined } : {}) };
 }
 
 export async function saveProductAction(f: FormData) {
@@ -114,7 +117,7 @@ export async function importProductFileAction(f: FormData) {
       if (id) { await db.product.update({ where: { id }, data }); updated++; }
       else {
         const p = await db.product.create({ data: { ...(data as Prisma.ProductCreateInput), name: it.name, category: it.category ?? "product", unit: it.unit ?? "EACH", price: it.price ?? 0,
-          materialCost: it.materialCost ?? 0, laborCost: it.laborCost ?? 0 } });
+          materialCost: it.materialCost ?? 0, laborCost: it.laborCost ?? 0, onPo: guessOnPo(it.name, it.category) } });
         if (it.sku) bySku.set(it.sku.toLowerCase(), p.id);
         byName.set(it.name.toLowerCase(), p.id);
         created++;

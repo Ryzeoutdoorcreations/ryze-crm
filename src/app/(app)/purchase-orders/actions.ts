@@ -37,7 +37,7 @@ export async function buildPosAction(f: FormData) {
   }
   refresh(jobId);
   redirect(msg(back, n ? "ok" : "error", n ? `${n} draft purchase order${n === 1 ? "" : "s"} ready. Check the quantities, then send each one.`
-    : "Nothing to order: no work order line matched a vendor or a base material. Set them up in Settings > Vendors & materials, or add a blank PO.") + "#purchase-orders");
+    : "Nothing to order: no work order item is switched to \"Order on purchase orders\" in the price book (Settings > Vendors & materials), and no base material applies. Or add a blank PO.") + "#purchase-orders");
 }
 
 /** A blank PO for the job (for anything the automatic build didn't cover). */

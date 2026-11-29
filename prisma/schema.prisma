@@ -297,6 +297,8 @@ model Product {
   /// Color/material choices offered with this item on the proposal (e.g. "Paver color")
   selectionGroups SelectionGroup[]
   /// Who Ryze buys this product from; purchase orders put it on this vendor's PO (Settings > Vendors & materials)
+  /// Goes on vendor purchase orders (real products). Off for installation, labor, demo and other work (David 2026-11-29)
+  onPo         Boolean     @default(false)
   vendorId     String?
   vendor       Vendor?     @relation(fields: [vendorId], references: [id], onDelete: SetNull)
 

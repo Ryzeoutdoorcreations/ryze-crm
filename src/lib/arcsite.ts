@@ -4,6 +4,7 @@
  * Netlify env: ARCSITE_API_TOKEN (Admin → Developers → API tokens) and ARCSITE_WEBHOOK_SECRET (the webhook's secret).
  * Docs: https://dev.arcsite.com
  */
+import { guessOnPo } from "./purchasing-defaults";
 import { unitFrom } from "./product-import";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Prisma, type PricingUnit } from "@prisma/client";
@@ -165,7 +166,7 @@ export async function importArcsiteProducts() {
         matched++;
       } else {
         await db.product.create({ data: { name: name ?? sku!, sku, arcsiteProductId: ap.id, description: about, category: "product",
-          unit: ap.unit ? unitFrom(ap.unit) ?? "EACH" : "EACH", price, materialCost: Number(ap.cost ?? 0) || 0, active: true } });
+          unit: ap.unit ? unitFrom(ap.unit) ?? "EACH" : "EACH", price, materialCost: Number(ap.cost ?? 0) || 0, active: true, onPo: guessOnPo(name ?? sku!, "product") } });
         created++;
       }
     }

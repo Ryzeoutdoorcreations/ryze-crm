@@ -1,7 +1,7 @@
 import { PrismaClient, PipelineKind } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { DEFAULT_ROLES } from "../src/lib/permissions";
-import { DEFAULT_MATERIALS, DEFAULT_VENDORS } from "../src/lib/purchasing-defaults";
+import { BASE_MATCH, DEFAULT_MATERIALS, DEFAULT_VENDORS } from "../src/lib/purchasing-defaults";
 
 const db = new PrismaClient();
 
@@ -190,6 +190,15 @@ async function main() {
         await db.baseMaterial.create({ data: { ...m, order: i, vendorId: (await db.vendor.findUnique({ where: { name: vendor } }))?.id ?? null } });
     }
     await db.setting.create({ data: { key: "purchasing.seeded2026-11-29", value: true } });
+  }
+  // David 2026-11-29 10:43: 1/4 minus is the only base material, 1 ton per 110 sq ft of turf/paver installation lines.
+  if (!(await db.setting.findUnique({ where: { key: "purchasing.stage1-2026-11-29" } }))) {
+    await db.baseMaterial.updateMany({ where: { name: "1/4 minus (base)" }, data: { amount: 1, perQty: 110, perUnit: "sq ft", matchText: BASE_MATCH } });
+    await db.baseMaterial.updateMany({ where: { name: { in: ["Infill sand", "Polymer sand"] } }, data: { active: false } });
+    // Infill is now ordered as a product off the quote, so the vendor words stop skipping it (only if David hasn't edited them).
+    for (const v of DEFAULT_VENDORS)
+      await db.vendor.updateMany({ where: { name: v.name, supplies: { endsWith: "-infill, -sand" } }, data: { supplies: v.supplies } });
+    await db.setting.create({ data: { key: "purchasing.stage1-2026-11-29", value: true } });
   }
   // David 2026-11-29: a "Misc." vendor for anything bought somewhere else (no email; the PM prints or shares the PDF).
   if (!(await db.setting.findUnique({ where: { key: "purchasing.misc2026-11-29" } }))) {

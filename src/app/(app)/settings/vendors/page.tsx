@@ -18,7 +18,7 @@ export default async function VendorsPage({ searchParams }: { searchParams: Prom
   const [vendors, materials, unpicked] = await Promise.all([
     db.vendor.findMany({ orderBy: [{ active: "desc" }, { name: "asc" }] }),
     db.baseMaterial.findMany({ orderBy: [{ order: "asc" }, { name: "asc" }] }),
-    db.product.count({ where: { active: true, category: { not: "service" }, vendorId: null } }),
+    db.product.count({ where: { active: true, onPo: true, vendorId: null } }),
   ]);
   return (
     <div className="space-y-6 max-w-4xl">
@@ -32,8 +32,8 @@ export default async function VendorsPage({ searchParams }: { searchParams: Prom
 
       <Link href="/settings/vendors/products" className="flex items-center gap-3 rounded-xl border border-violet-200 bg-violet-50 p-4 hover:border-violet-400">
         <span className="text-2xl">📦</span>
-        <span className="flex-1"><b className="block text-violet-900">Pick the vendor for each product</b>
-          <span className="text-sm text-slate-600">{unpicked ? `${unpicked} price book product${unpicked === 1 ? "" : "s"} still on Automatic.` : "Every product has a vendor."} This is the most reliable way to send items to the right vendor.</span></span>
+        <span className="flex-1"><b className="block text-violet-900">What goes on purchase orders, and from which vendor</b>
+          <span className="text-sm text-slate-600">{unpicked ? `${unpicked} ordered product${unpicked === 1 ? "" : "s"} still without a vendor.` : "Every ordered product has a vendor."} This is the most reliable way to send items to the right vendor.</span></span>
         <span className="text-violet-700">→</span>
       </Link>
 
@@ -51,7 +51,7 @@ export default async function VendorsPage({ searchParams }: { searchParams: Prom
       <section className="space-y-3">
         <h2 className="text-lg font-semibold text-slate-900">Base materials</h2>
         <p className="text-sm text-slate-600">Materials the install needs that aren&apos;t on the quote. For each one: how much to order for every so many sq ft (or lin ft) of matching work order items.
-          Lines with sand or infill in the name are skipped by default so they aren&apos;t counted twice.</p>
+          Use <i>&amp;</i> when a line needs two words, e.g. <i>turf &amp; install</i> counts &quot;Artificial Turf Installation&quot; but not the turf itself.</p>
         {materials.map((m) => <MaterialForm key={m.id} m={m} vendors={vendors} />)}
         <details className="rounded-xl border border-violet-200 bg-violet-50/40 p-4" open={!materials.length}>
           <summary className="cursor-pointer font-medium text-violet-800">+ Add a base material</summary>

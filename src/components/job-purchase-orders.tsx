@@ -42,10 +42,10 @@ export async function JobPurchaseOrders({ jobId, canEdit, showCost, stageKey }: 
       )}
       {plan && (plan.drafts.length > 0 ? (
         <p className="text-xs text-slate-500">Ready to draft: {plan.drafts.map((d) => `${d.lines.length} item${d.lines.length === 1 ? "" : "s"} for ${d.vendorId ? vendors.find((v) => v.id === d.vendorId)?.name ?? "a vendor" : "no vendor yet"}`).join(", ")}.
-          {plan.notOrdered.length > 0 && ` Not ordered (labor or no matching vendor): ${plan.notOrdered.map((l) => l.name).join(", ")}.`}</p>
+          {plan.notOrdered.length > 0 && ` Not ordered (set to Don't order in the price book, or not in it): ${plan.notOrdered.map((l) => l.name).join(", ")}.`}</p>
       ) : (
-        <p className="rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-900">Nothing on this work order matches a vendor or a base material yet. Add them in{" "}
-          <Link href="/settings/vendors" className="underline">Settings &gt; Vendors &amp; materials</Link>, or start a blank PO.</p>
+        <p className="rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-900">Nothing on this work order is set to be ordered yet. Switch products to &quot;Order on purchase orders&quot; in{" "}
+          <Link href="/settings/vendors/products" className="underline">Settings &gt; Vendors &amp; materials</Link>, or start a blank PO.</p>
       ))}
       {canEdit && (
         <div className="flex flex-wrap items-center gap-2">

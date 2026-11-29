@@ -55,19 +55,21 @@ export async function saveProductVendorsAction(f: FormData) {
   const session = await requireVendorAdmin();
   const back = str(f, "back") || "/settings/vendors/products";
   const vendorIds = new Set((await db.vendor.findMany({ select: { id: true } })).map((v) => v.id));
-  const ok = (v: string) => (v && vendorIds.has(v) ? v : null);
-  const changes = new Map<string, string | null>();
-  for (const [k, v] of f.entries()) if (k.startsWith("v_")) changes.set(k.slice(2), ok(String(v)));
+  // Each choice: "off" = don't order, "" = ordered with the vendor picked automatically, or a vendor id.
+  type Pick = { onPo: boolean; vendorId: string | null };
+  const read = (v: string): Pick => (v === "off" ? { onPo: false, vendorId: null } : { onPo: true, vendorId: v && vendorIds.has(v) ? v : null });
+  const changes = new Map<string, Pick>();
+  for (const [k, v] of f.entries()) if (k.startsWith("v_")) changes.set(k.slice(2), read(String(v)));
   // A section pick ("All Turf → TurfHub") wins over the rows under it.
-  const sections = [...f.entries()].filter(([k, v]) => k.startsWith("s_") && String(v)).map(([k, v]) => ({ section: k.slice(2), vendorId: String(v) === "none" ? null : ok(String(v)) }));
+  const sections = [...f.entries()].filter(([k, v]) => k.startsWith("s_") && String(v)).map(([k, v]) => ({ section: k.slice(2), pick: read(String(v) === "none" ? "" : String(v)) }));
   if (sections.length) {
     const rows = await db.product.findMany({ where: { id: { in: [...changes.keys()] } }, select: { id: true, section: true } });
-    for (const r of rows) { const s = sections.find((x) => x.section === (r.section ?? "")); if (s) changes.set(r.id, s.vendorId); }
+    for (const r of rows) { const s = sections.find((x) => x.section === (r.section ?? "")); if (s) changes.set(r.id, s.pick); }
   }
-  const current = await db.product.findMany({ where: { id: { in: [...changes.keys()] } }, select: { id: true, vendorId: true } });
-  const todo = current.filter((p) => (p.vendorId ?? null) !== changes.get(p.id));
-  await db.$transaction(todo.map((p) => db.product.update({ where: { id: p.id }, data: { vendorId: changes.get(p.id) ?? null } })));
+  const current = await db.product.findMany({ where: { id: { in: [...changes.keys()] } }, select: { id: true, vendorId: true, onPo: true } });
+  const todo = current.filter((p) => { const c = changes.get(p.id)!; return c.onPo !== p.onPo || (c.vendorId ?? null) !== (p.vendorId ?? null); });
+  await db.$transaction(todo.map((p) => db.product.update({ where: { id: p.id }, data: changes.get(p.id)! })));
   await audit(session.user.id, "product", "vendors", "set_vendors", { changed: todo.length });
-  revalidatePath("/settings/vendors"); revalidatePath("/settings/vendors/products");
+  revalidatePath("/settings/vendors"); revalidatePath("/settings/vendors/products"); revalidatePath("/settings/price-book");
   redirect(`${back}${back.includes("?") ? "&" : "?"}ok=${encodeURIComponent(todo.length ? `Saved ${todo.length} product${todo.length === 1 ? "" : "s"}.` : "No changes.")}`);
 }

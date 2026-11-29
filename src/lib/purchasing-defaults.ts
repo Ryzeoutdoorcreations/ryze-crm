@@ -1,20 +1,24 @@
 /**
  * Ryze's vendors and base-material rules as David gave them on 2026-11-29. Seeded once; edit in Settings > Vendors & materials.
- * - Base: 1 ton of 1/4 minus for every 100 sq ft of turf or pavers.
- * - Infill sand (turf only): sq ft / 25 = bags, rounded down to even bags. Silica or cooling tech, whichever the work order says.
- * - Polymer sand (pavers): 1 bag for every 110 sq ft.
- * "-word" skips lines (removal, demo, and the sand/infill lines themselves, so they don't count twice).
+ * - Base: 1 ton of 1/4 minus for every 110 sq ft of the turf installation and paver installation lines. It's the only
+ *   automatic base material (David, 2026-11-29 10:43; the earlier infill and polymer sand rules were turned off).
+ * "-word" skips lines; "a & b" needs both words. Only price book items switched to "Order on PO" are ordered at all.
  * Which vendor supplies what is a first guess; David confirms.
  */
-const SKIP = "-remov, -demo, -infill, -sand";
+/** David 2026-11-29: 1/4 minus comes only from the turf installation and paver installation lines. */
+export const BASE_MATCH = "turf & install, paver & install, travertine & install, -remov, -demo";
 export const DEFAULT_VENDORS = [
-  { name: "TurfHub", supplies: `turf, putting green, ${SKIP}` },
-  { name: "Ewing Landscape Products", supplies: `1/4 minus, base, rock, gravel, decomposed granite, paver, edging, irrigation, ${SKIP}` },
+  { name: "TurfHub", supplies: "turf, putting green, infill, -remov, -demo" },
+  { name: "Ewing Landscape Products", supplies: "1/4 minus, base, rock, gravel, decomposed granite, paver, edging, irrigation, -remov, -demo" },
   { name: "Moon Valley Nursery", supplies: "tree, plant, shrub, palm, cactus, sod, -remov, -demo" },
 ];
 export const DEFAULT_MATERIALS = [
-  { name: "1/4 minus (base)", matchText: `turf, paver, ${SKIP}`, amount: 1, orderUnit: "ton", perQty: 100, perUnit: "sq ft", rounding: "up", vendor: "Ewing Landscape Products" },
-  { name: "Infill sand", matchText: `turf, ${SKIP}`, amount: 1, orderUnit: "bag", perQty: 25, perUnit: "sq ft", rounding: "down", vendor: "TurfHub",
-    variants: "cool = Cooling tech infill sand\nsilica = Silica sand infill" },
-  { name: "Polymer sand", matchText: `paver, ${SKIP}`, amount: 1, orderUnit: "bag", perQty: 110, perUnit: "sq ft", rounding: "up", vendor: "Ewing Landscape Products" },
+  { name: "1/4 minus (base)", matchText: BASE_MATCH, amount: 1, orderUnit: "ton", perQty: 110, perUnit: "sq ft", rounding: "up", vendor: "Ewing Landscape Products" },
 ];
+
+/**
+ * First guess for "Order on PO" when an item is added (from ArcSite, a file, or by hand without choosing): products
+ * yes, unless the name says it's work rather than material. David can change any item in the price book.
+ */
+export const NOT_ORDERED = /install|demo|removal|remove|labor|labour|prep|grading|support|logistics|terms|maintenance|connection|permit|repair|cleanup|clean-up|haul/i;
+export const guessOnPo = (name: string, category: string | null | undefined) => (category ?? "product") !== "service" && !NOT_ORDERED.test(name);

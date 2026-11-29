@@ -296,6 +296,9 @@ model Product {
   lineItems    QuoteLineItem[]
   /// Color/material choices offered with this item on the proposal (e.g. "Paver color")
   selectionGroups SelectionGroup[]
+  /// Who Ryze buys this product from; purchase orders put it on this vendor's PO (Settings > Vendors & materials)
+  vendorId     String?
+  vendor       Vendor?     @relation(fields: [vendorId], references: [id], onDelete: SetNull)
 
   @@index([sku])
 }
@@ -956,6 +959,7 @@ model Vendor {
   createdAt   DateTime @default(now())
   materials      BaseMaterial[]
   purchaseOrders PurchaseOrder[]
+  products       Product[]
 }
 
 /// A base material the install needs that isn't on the quote, worked out from the work order's size.

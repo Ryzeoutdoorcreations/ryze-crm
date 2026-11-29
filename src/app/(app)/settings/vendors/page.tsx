@@ -15,9 +15,10 @@ type Material = { id: string; name: string; matchText: string; amount: unknown; 
 export default async function VendorsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   await requireVendorAdmin();
   const sp = await searchParams;
-  const [vendors, materials] = await Promise.all([
+  const [vendors, materials, unpicked] = await Promise.all([
     db.vendor.findMany({ orderBy: [{ active: "desc" }, { name: "asc" }] }),
     db.baseMaterial.findMany({ orderBy: [{ order: "asc" }, { name: "asc" }] }),
+    db.product.count({ where: { active: true, category: { not: "service" }, vendorId: null } }),
   ]);
   return (
     <div className="space-y-6 max-w-4xl">
@@ -29,9 +30,16 @@ export default async function VendorsPage({ searchParams }: { searchParams: Prom
       {sp.ok && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">{sp.ok}</p>}
       {sp.error && <p className="rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
 
+      <Link href="/settings/vendors/products" className="flex items-center gap-3 rounded-xl border border-violet-200 bg-violet-50 p-4 hover:border-violet-400">
+        <span className="text-2xl">📦</span>
+        <span className="flex-1"><b className="block text-violet-900">Pick the vendor for each product</b>
+          <span className="text-sm text-slate-600">{unpicked ? `${unpicked} price book product${unpicked === 1 ? "" : "s"} still on Automatic.` : "Every product has a vendor."} This is the most reliable way to send items to the right vendor.</span></span>
+        <span className="text-violet-700">→</span>
+      </Link>
+
       <section className="space-y-3">
         <h2 className="text-lg font-semibold text-slate-900">Vendors</h2>
-        <p className="text-sm text-slate-600"><b>Supplies</b> are words from the work order line or its section, separated by commas. A line with any of them goes on that vendor&apos;s PO.
+        <p className="text-sm text-slate-600"><b>Supplies</b> are the backup for items that aren&apos;t in the price book or are left on Automatic: words from the work order line or its section, separated by commas. A line with any of them goes on that vendor&apos;s PO.
           Put a minus in front to skip lines, e.g. <i>turf, -removal</i> orders turf but not &quot;Turf removal&quot;.</p>
         {vendors.map((v) => <VendorForm key={v.id} v={v} />)}
         <details className="rounded-xl border border-violet-200 bg-violet-50/40 p-4" open={!vendors.length}>

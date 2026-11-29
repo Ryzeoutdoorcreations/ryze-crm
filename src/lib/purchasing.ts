@@ -32,7 +32,7 @@ export function normUnit(u: string): string {
   return u.trim();
 }
 
-export type WorkLine = { id: string; name: string; description: string; section: string; quantity: number; unit: string; productId: string | null; picks: string[]; service: boolean };
+export type WorkLine = { id: string; name: string; description: string; section: string; quantity: number; unit: string; productId: string | null; vendorId: string | null; picks: string[]; service: boolean };
 
 /**
  * The job's work order lines (the approved option, without unpicked add-ons), with the real quantity: ArcSite lines are
@@ -44,7 +44,7 @@ export async function jobWorkLines(jobId: string): Promise<WorkLine[]> {
   const q = await db.quote.findUnique({ where: { id: job.quoteId }, select: {
     approvedOptionId: true,
     options: { select: { id: true, selected: true, lineItems: { where: { isOptional: false }, orderBy: { order: "asc" }, select: {
-      id: true, name: true, description: true, quantity: true, unit: true, qtyNote: true, section: true, productId: true, product: { select: { category: true } },
+      id: true, name: true, description: true, quantity: true, unit: true, qtyNote: true, section: true, productId: true, product: { select: { category: true, vendorId: true } },
       selections: { select: { group: { select: { name: true } }, option: { select: { name: true } } } } } } } } } });
   const option = q?.options.find((o) => o.id === q.approvedOptionId) ?? q?.options.find((o) => o.selected) ?? q?.options[0];
   return (option?.lineItems ?? []).map((l) => {
@@ -52,7 +52,7 @@ export async function jobWorkLines(jobId: string): Promise<WorkLine[]> {
     const noteQty = m ? Number(m[1].replace(/,/g, "")) : 0;
     const fromNote = noteQty > 0 && Number(l.quantity) === 1;
     return {
-      id: l.id, name: l.name, description: l.description ?? "", section: l.section ?? "", productId: l.productId,
+      id: l.id, name: l.name, description: l.description ?? "", section: l.section ?? "", productId: l.productId, vendorId: l.product?.vendorId ?? null,
       quantity: fromNote ? noteQty : Number(l.quantity),
       unit: normUnit(fromNote ? (m![2] || ENUM_UNIT[l.unit]) : ENUM_UNIT[l.unit] ?? l.unit),
       picks: l.selections.filter((s) => s.option).map((s) => `${s.group.name}: ${s.option!.name}`),
@@ -84,12 +84,18 @@ export async function planPurchaseOrders(jobId: string): Promise<{ drafts: Draft
     db.vendor.findMany({ where: { active: true }, orderBy: { name: "asc" } }),
     db.baseMaterial.findMany({ where: { active: true }, orderBy: [{ order: "asc" }, { name: "asc" }] }),
   ]);
+  const named = await db.product.findMany({ where: { vendorId: { not: null }, active: true, name: { in: lines.filter((l) => !l.productId).map((l) => l.name.trim()), mode: "insensitive" } },
+    select: { name: true, vendorId: true } });
+  const byName = new Map(named.map((p) => [p.name.trim().toLowerCase(), p.vendorId!]));
   const byVendor = new Map<string | null, DraftLine[]>();
   const add = (v: string | null, l: DraftLine) => byVendor.set(v, [...(byVendor.get(v) ?? []), l]);
   const notOrdered: WorkLine[] = [];
 
   for (const l of lines) {
-    const vendor = l.service ? null : vendors.find((v) => matches(l, words(v.supplies)));
+    // 1. The vendor picked for this product in Settings > Vendors & materials (the line's price book item, or one with the same name).
+    // 2. Otherwise the vendor whose "supplies" words match the line. Labor and services are never ordered unless a vendor is picked.
+    const picked = l.vendorId ?? (!l.productId ? byName.get(l.name.trim().toLowerCase()) : undefined);
+    const vendor = picked ? vendors.find((v) => v.id === picked) : l.service ? null : vendors.find((v) => matches(l, words(v.supplies)));
     if (!vendor) { notOrdered.push(l); continue; }
     add(vendor.id, { name: l.name, quantity: Math.round(l.quantity * 100) / 100, unit: l.unit, unitCost: 0, note: l.picks.join(" · ") || null, source: "product" });
   }

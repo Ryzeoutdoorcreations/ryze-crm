@@ -49,3 +49,25 @@ export async function removeMaterialAction(f: FormData) {
   await audit(session.user.id, "base_material", id, "delete", { name: m.name });
   done(`${m.name} removed.`);
 }
+
+/** Settings > Vendors & materials > Products: saves the vendor picked for each product (and "whole section" picks). */
+export async function saveProductVendorsAction(f: FormData) {
+  const session = await requireVendorAdmin();
+  const back = str(f, "back") || "/settings/vendors/products";
+  const vendorIds = new Set((await db.vendor.findMany({ select: { id: true } })).map((v) => v.id));
+  const ok = (v: string) => (v && vendorIds.has(v) ? v : null);
+  const changes = new Map<string, string | null>();
+  for (const [k, v] of f.entries()) if (k.startsWith("v_")) changes.set(k.slice(2), ok(String(v)));
+  // A section pick ("All Turf → TurfHub") wins over the rows under it.
+  const sections = [...f.entries()].filter(([k, v]) => k.startsWith("s_") && String(v)).map(([k, v]) => ({ section: k.slice(2), vendorId: String(v) === "none" ? null : ok(String(v)) }));
+  if (sections.length) {
+    const rows = await db.product.findMany({ where: { id: { in: [...changes.keys()] } }, select: { id: true, section: true } });
+    for (const r of rows) { const s = sections.find((x) => x.section === (r.section ?? "")); if (s) changes.set(r.id, s.vendorId); }
+  }
+  const current = await db.product.findMany({ where: { id: { in: [...changes.keys()] } }, select: { id: true, vendorId: true } });
+  const todo = current.filter((p) => (p.vendorId ?? null) !== changes.get(p.id));
+  await db.$transaction(todo.map((p) => db.product.update({ where: { id: p.id }, data: { vendorId: changes.get(p.id) ?? null } })));
+  await audit(session.user.id, "product", "vendors", "set_vendors", { changed: todo.length });
+  revalidatePath("/settings/vendors"); revalidatePath("/settings/vendors/products");
+  redirect(`${back}${back.includes("?") ? "&" : "?"}ok=${encodeURIComponent(todo.length ? `Saved ${todo.length} product${todo.length === 1 ? "" : "s"}.` : "No changes.")}`);
+}

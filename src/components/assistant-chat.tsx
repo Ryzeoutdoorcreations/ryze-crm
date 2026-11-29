@@ -13,7 +13,7 @@ const recognitionClass = () => (typeof window === "undefined" ? null
     ?? (window as unknown as { webkitSpeechRecognition?: new () => Recognition }).webkitSpeechRecognition ?? null));
 
 /** What gets read aloud: the answer without links, bullets or markdown symbols. */
-const speakable = (t: string) => t.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[*_`#>]/g, "").replace(/^\s*([-•]|\d+[.)])\s+/gm, "")
+const speakable = (t: string) => t.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/#(\d)/g, "number $1").replace(/[*_`#>]/g, "").replace(/\s*[·|]\s*|\s+[—–]\s+/g, ", ").replace(/^\s*([-•]|\d+[.)])\s+/gm, "")
   .split(/\n+/).map((l) => l.trim()).filter(Boolean).map((l) => (/[.!?:;,]$/.test(l) ? l : `${l}.`)).join(" ").replace(/\s+/g, " ").trim();
 
 /** iPhone or iPad (iPadOS reports itself as a Mac with a touch screen). */
@@ -60,19 +60,22 @@ function pickVoice(): SpeechSynthesisVoice | null {
   return en.find((v) => v.default) ?? en.find((v) => /samantha|google us english|aria|jenny/i.test(v.name) && !/enhanced|premium/i.test(v.name)) ?? en.find((v) => !/enhanced|premium/i.test(v.name)) ?? null;
 }
 
+/** Splits at the end of a sentence only, never inside "$1,234.50" or "3.5". */
+const sentencesOf = (text: string) => text.split(/(?<=[.!?])\s+(?=[A-Z"(])/).map((x) => x.trim()).filter(Boolean);
+
 /** Short pieces: Chrome stops reading after about 15 seconds of one long utterance. */
 function chunks(text: string) {
   const out: string[] = [];
-  for (const sentence of text.match(/[^.!?]+[.!?]*\s*/g) ?? [text]) {
+  for (const sentence of sentencesOf(text)) {
     const last = out[out.length - 1];
-    if (last && last.length + sentence.length < 180) out[out.length - 1] = last + sentence; else out.push(sentence);
+    if (last && last.length + sentence.length < 180) out[out.length - 1] = `${last} ${sentence}`; else out.push(sentence);
   }
   return out.map((c) => c.trim()).filter(Boolean);
 }
 
 /** Clips for the natural voice: a short first one so reading starts quickly, then bigger ones (at most 6). */
 function voiceParts(text: string) {
-  const sentences = (text.match(/[^.!?]+[.!?]*\s*/g) ?? [text]).map((x) => x.trim()).filter(Boolean);
+  const sentences = sentencesOf(text);
   if (!sentences.length) return [];
   const out = [sentences[0]];
   for (const sentence of sentences.slice(1)) {

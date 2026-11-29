@@ -172,6 +172,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
                           {cost === 0 ? "no cost entered" : `${margin}% margin`}</div>}
                       </div>
                     </div>
+                    {l.qtyNote && <p className="text-xs text-slate-500">Customer sees the quantity as <b>{l.qtyNote}</b> (billed as 1 × the ArcSite line total). Changing the quantity replaces it.</p>}
                     <div className={`grid grid-cols-2 gap-3 ${costs ? "md:grid-cols-4" : "md:grid-cols-3"}`}>
                       <Num label="Quantity" name="quantity" value={qty} suffix={UNIT[l.unit]} disabled={!edit} />
                       <Num label={`Price per ${UNIT[l.unit]}`} name="unitPrice" value={Number(l.unitPrice)} prefix="$" disabled={!edit} />

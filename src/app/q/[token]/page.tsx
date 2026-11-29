@@ -120,7 +120,7 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
   const shown = done && q.approvedOptionId ? q.options.filter((o) => o.id === q.approvedOptionId) : q.options;
   const options: ProposalOption[] = shown.filter((o) => o.lineItems.length).map((o) => ({
     id: o.id, name: o.name, imageUrl: (() => { const img = q.images.find((i) => i.optionId === o.id && !i.lineItemId); return img ? `/q/${token}/image/${img.id}` : null; })(),
-    lines: o.lineItems.filter((l) => !(done && l.isOptional)).map((l) => ({ id: l.id, name: l.name, description: l.description, qty: Number(l.quantity), unit: UNIT[l.unit] ?? "",
+    lines: o.lineItems.filter((l) => !(done && l.isOptional)).map((l) => ({ id: l.id, name: l.name, description: l.description, qty: Number(l.quantity), unit: UNIT[l.unit] ?? "", qtyNote: l.qtyNote,
       unitPrice: Number(l.unitPrice), amount: Math.round(Number(l.quantity) * Number(l.unitPrice) * 100) / 100, isOptional: done ? false : l.isOptional, choiceGroup: done ? null : l.choiceGroup,
       section: l.section, selections: sels.get(l.id) ?? [], imageUrl: (() => { const img = q.images.find((i) => i.lineItemId === l.id); return img ? `/q/${token}/image/${img.id}` : l.productId && productImg.get(l.productId) ? `/q/${token}/product/${productImg.get(l.productId)}` : null; })() })),
   }));

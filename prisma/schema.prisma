@@ -408,6 +408,8 @@ model QuoteLineItem {
   choiceGroup String?
   /// Heading this line sits under on the customer's proposal (e.g. "Demolition", "Turf"); empty = the option's main section
   section     String?
+  /// What the customer sees as the quantity when the line is billed as 1 × the total (e.g. ArcSite's "82.37 lin ft")
+  qtyNote     String?
   order       Int         @default(0)
   selections  LineSelection[]
 }

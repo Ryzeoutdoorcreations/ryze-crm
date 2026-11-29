@@ -113,6 +113,8 @@ export async function updateLine(formData: FormData) {
   const line = await db.quoteLineItem.findUniqueOrThrow({ where: { id }, include: { option: true } });
   const data: Prisma.QuoteLineItemUpdateInput = { name: str(formData, "name") || line.name, quantity: num(formData, "quantity"),
     unitPrice: num(formData, "unitPrice"), isOptional: formData.get("isOptional") === "on" };
+  // A changed quantity replaces the customer-facing quantity note (e.g. "82.37 lin ft" from ArcSite).
+  if (line.qtyNote && num(formData, "quantity") !== Number(line.quantity)) data.qtyNote = null;
   if (formData.has("choiceGroup")) data.choiceGroup = str(formData, "choiceGroup").slice(0, 60) || null;
   if (can(perms, "quotes", "approve") && formData.has("unitCost")) data.unitCost = num(formData, "unitCost");
   await db.quoteLineItem.update({ where: { id }, data });
@@ -299,7 +301,7 @@ export async function copyQuote(formData: FormData) {
     opportunityId: opp && !opp.stage.isWon && !opp.stage.isLost ? opp.id : null, createdById: user.id, notes: `Copied from quote #${src.number}`,
     expiresAt: new Date(Date.now() + expiryDays * 86_400_000),
     options: { create: src.options.map((o) => ({ name: o.name, order: o.order, lineItems: { create: o.lineItems.map((l) => ({ productId: l.productId, name: l.name, description: l.description,
-      quantity: l.quantity, unit: l.unit, unitPrice: l.unitPrice, unitCost: l.unitCost, isOptional: l.isOptional, choiceGroup: l.choiceGroup, section: l.section, order: l.order,
+      quantity: l.quantity, unit: l.unit, unitPrice: l.unitPrice, unitCost: l.unitCost, isOptional: l.isOptional, choiceGroup: l.choiceGroup, section: l.section, qtyNote: l.qtyNote, order: l.order,
       selections: { create: l.selections.map((x) => ({ groupId: x.groupId, optionId: x.optionId, appliedDiff: x.appliedDiff, pickedBy: x.pickedBy })) } })) } })) } } });
   await audit(user.id, "quote", q.id, "copy", { from: src.id });
   await recalc(q.id);

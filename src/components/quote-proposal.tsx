@@ -6,7 +6,7 @@ import type { LineSelectionView } from "@/lib/selections";
  * The customer's interactive proposal: sections of item cards with photos, material choices that change the price,
  * upgrades, a project summary (printable as PDF) and a pinned total. Used for the emailed link and for Present mode.
  */
-export type ProposalLine = { id: string; name: string; description: string | null; amount: number; qty: number; unit: string; unitPrice: number;
+export type ProposalLine = { id: string; name: string; description: string | null; amount: number; qty: number; unit: string; unitPrice: number; qtyNote?: string | null;
   isOptional: boolean; choiceGroup: string | null; section: string | null; imageUrl: string | null; selections: LineSelectionView[] };
 export type ProposalOption = { id: string; name: string; imageUrl: string | null; lines: ProposalLine[] };
 type Props = {
@@ -21,7 +21,8 @@ type Props = {
 };
 
 const money = (n: number, cents = true) => n.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: cents ? 2 : 0 });
-const qtyText = (l: ProposalLine) => (l.unit ? { per: `${money(l.unitPrice)} / ${l.unit}`, qty: `${l.qty.toLocaleString("en-US")} ${l.unit}` } : null);
+// Every line shows how many the customer gets: "650 sq ft", or "Qty 3" for items counted one by one.
+const qtyText = (l: ProposalLine) => ({ per: `${money(l.unitPrice)} / ${l.unit || "each"}`, qty: l.qtyNote ? l.qtyNote : l.unit ? `${l.qty.toLocaleString("en-US")} ${l.unit}` : `Qty ${l.qty.toLocaleString("en-US")}` });
 
 type Block = { kind: "line"; line: ProposalLine } | { kind: "group"; name: string; lines: ProposalLine[] };
 type Section = { name: string; blocks: Block[] };
@@ -279,8 +280,8 @@ function Price({ line, label, showLinePrices }: { line: ProposalLine; label: str
   return (
     <div className="shrink-0 text-right">
       {label && <p className="text-xl font-semibold tabular-nums text-slate-900">{label}</p>}
-      {showLinePrices && q && line.qty !== 1 && <><p className="text-sm text-slate-500">{q.per}</p><p className="text-sm text-slate-500">{q.qty}</p></>}
-      {!showLinePrices && q && <p className="text-sm text-slate-500">{q.qty}</p>}
+      {showLinePrices && line.qty !== 1 && !line.qtyNote && <p className="text-sm text-slate-500">{q.per}</p>}
+      <p className={label ? "text-sm text-slate-500" : "rounded-full bg-[#f3f2ef] px-3 py-1 text-sm font-medium text-slate-700"}>{q.qty}</p>
     </div>
   );
 }
@@ -442,7 +443,7 @@ function SummaryRow({ l, showLinePrices }: { l: ProposalLine; showLinePrices: bo
       {l.imageUrl ? <img src={l.imageUrl} alt="" className="h-11 w-11 shrink-0 rounded-lg object-cover" /> : <span className="h-11 w-11 shrink-0 rounded-lg bg-[#f3f2ef]" />}
       <div className="min-w-0 flex-1"><p className="text-slate-900">{l.name}</p>{l.description && <p className="truncate text-sm text-slate-500">{l.description}</p>}
         {l.selections.map((s) => <p key={s.groupId} className="text-sm text-slate-600">{s.groupName}: {s.options.find((o) => o.id === s.pickedId)?.name ?? <span className="text-amber-700">not chosen yet</span>}</p>)}</div>
-      {q && <span className="hidden text-sm text-slate-500 sm:block">{showLinePrices ? `${q.per}, ${q.qty}` : q.qty}</span>}
+      <span className="shrink-0 text-sm text-slate-500">{showLinePrices ? <><span className="hidden sm:inline">{q.per}, </span>{q.qty}</> : q.qty}</span>
       {showLinePrices && <span className="w-28 text-right tabular-nums text-slate-900">{money(l.amount)}</span>}
     </div>
   );

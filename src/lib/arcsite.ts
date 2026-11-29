@@ -72,7 +72,8 @@ function unitFor(u?: string | null): PricingUnit {
 
 /** Turns ArcSite's line items (plus its discount, markup and taxes) into CRM lines whose sum equals ArcSite's total. */
 export function linesFromArcsite(li: ArcLineItems) {
-  const lines: { name: string; description: string | null; quantity: number; unit: PricingUnit; unitPrice: number; unitCost: number; order: number; sku?: string | null; arcProductId?: string | null; arcDesc?: string | null }[] = [];
+  const lines: { name: string; description: string | null; quantity: number; unit: PricingUnit; unitPrice: number; unitCost: number; order: number; qtyNote?: string | null; sku?: string | null; arcProductId?: string | null; arcDesc?: string | null }[] = [];
+  const LABEL: Record<PricingUnit, string> = { SQFT: "sq ft", LINFT: "lin ft", HOUR: "hr", EACH: "" };
   for (const l of li.line_items ?? []) {
     // ArcSite's line "total" (what the customer pays, after per-item adjustments) and "cost" are both for the
     // WHOLE line (cost = unit cost × quantity), so per-unit amounts are those divided by the quantity.
@@ -81,9 +82,12 @@ export function linesFromArcsite(li: ArcLineItems) {
     // Our quantities keep 2 decimals; when that would change the price, bill it as 1 × the line total instead.
     const q2 = r2(qty), price = qty ? total / qty : total;
     const exact = q2 > 0 && Math.abs(r2(q2 * r2(price)) - r2(total)) < 0.01;
-    const desc = [clean(l.description), !known && l.unit ? `${qty} ${l.unit}` : null, !exact && qty && qty !== 1 ? `${qty} ${l.unit ?? ""}`.trim() : null]
-      .filter((v, i, a) => v && a.indexOf(v) === i).join(" · ") || null;
-    lines.push({ name: clean(l.name) ?? "Item", description: desc, order: lines.length, sku: clean(l.sku), arcProductId: clean(l.product_id), arcDesc: clean(l.description),
+    // The customer always sees how much they get: when the line is billed as 1 × the total, qtyNote carries the real amount.
+    const n = r2(qty).toLocaleString("en-US");
+    const qtyNote = !exact && qty && qty !== 1 ? (known ? (LABEL[unit] ? `${n} ${LABEL[unit]}` : `Qty ${n}`) : `${n} ${clean(l.unit) ?? ""}`.trim())
+      : exact && !known && l.unit ? `${n} ${clean(l.unit)}` : null;
+    const desc = clean(l.description);
+    lines.push({ name: clean(l.name) ?? "Item", description: desc, qtyNote, order: lines.length, sku: clean(l.sku), arcProductId: clean(l.product_id), arcDesc: clean(l.description),
       ...(exact ? { quantity: q2, unit, unitPrice: r2(price), unitCost: q2 ? r2(lineCost / q2) : 0 }
         : { quantity: 1, unit: "EACH" as PricingUnit, unitPrice: r2(total), unitCost: r2(lineCost) }) });
   }

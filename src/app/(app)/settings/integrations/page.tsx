@@ -1,6 +1,7 @@
 import { requireAccess } from "@/lib/auth";
 import { e164, textingNumbers, textingStatus } from "@/lib/ringcentral";
-import { arcsiteOwnerAction, arcsitePullAction, goodleapCategoryAction, siroPushUpcomingAction, testTextAction } from "./actions";
+import { arcsiteOwnerAction, arcsitePullAction, goodleapCategoryAction, siroPushUpcomingAction, testEmailAction, testTextAction } from "./actions";
+import { emailStatus } from "@/lib/email";
 import { goodleapStatus } from "@/lib/goodleap";
 import { getSetting } from "@/lib/settings";
 import { siroStatus } from "@/lib/siro";
@@ -15,9 +16,9 @@ const SITE = process.env.URL ?? "https://ryzecrm.netlify.app";
 export default async function IntegrationsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   await requireAccess("settings");
   const sp = await searchParams;
-  const [rc, ghl, arc, siro, recCount, lastRec, gl, glCategory, arcOwner] = await Promise.all([textingStatus(), ghlStatus(), arcsiteStatus(), siroStatus(),
+  const [rc, ghl, arc, siro, recCount, lastRec, gl, glCategory, arcOwner, mail] = await Promise.all([textingStatus(), ghlStatus(), arcsiteStatus(), siroStatus(),
     db.callRecording.count(), db.callRecording.findFirst({ orderBy: { createdAt: "desc" }, select: { createdAt: true } }),
-    goodleapStatus(), getSetting("goodleap.categoryId"), getSetting("arcsite.projectOwner")]);
+    goodleapStatus(), getSetting("goodleap.categoryId"), getSetting("arcsite.projectOwner"), emailStatus()]);
   const allKeys = Object.values(rc.keys).every(Boolean);
   const nums = rc.signIn === "ok" ? await textingNumbers().catch((e: Error) => ({ error: e.message })) : null;
   const dot = (ok: boolean | null) => <span className={`inline-block h-2.5 w-2.5 rounded-full ${ok === null ? "bg-slate-300" : ok ? "bg-green-500" : "bg-red-500"}`} />;
@@ -26,6 +27,22 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
       <h1 className="text-2xl font-bold text-slate-900">Integrations</h1>
       {sp.ok && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">{sp.ok}</p>}
       {sp.error && <p className="rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
+      <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
+        <div className="flex items-center gap-2"><h2 className="font-semibold text-slate-900">Email (Resend)</h2>
+          <span className="ml-auto flex items-center gap-1.5 text-sm">{dot(mail.ok)}{mail.ok ? "Connected" : mail.ok === false ? "Keys set, but not ready" : "Not connected"}</span></div>
+        <ul className="text-sm space-y-1">{Object.entries(mail.keys).map(([k, set]) => (
+          <li key={k} className="flex items-center gap-2">{dot(k === "EMAIL_REPLY_TO" && !set ? null : set)}<code className="text-xs">{k}</code><span className="text-slate-500">{set ? "set" : k === "EMAIL_REPLY_TO" ? "optional, not set" : "missing"}</span></li>))}</ul>
+        {mail.from && <p className="text-sm text-slate-600">Customers see emails from <b>{mail.from}</b>. Replies go to {!mail.keys.EMAIL_REPLY_TO ? "that same address" : process.env.EMAIL_REPLY_TO?.trim().toLowerCase() === "rep" ? "the person who pressed Send (their RyzeOS login email)" : <b>{process.env.EMAIL_REPLY_TO?.trim()}</b>}.</p>}
+        {mail.error && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-800">{mail.error}</p>}
+        <p className="text-sm text-slate-600">Pressing Send on a quote or contract, or Email on an invoice, emails the customer their private link. Each email is noted on the customer&apos;s history. If the customer has no email on file, the rep is told to text the link instead.</p>
+        {mail.keys.RESEND_API_KEY && mail.keys.EMAIL_FROM && (
+          <form action={testEmailAction} className="flex flex-wrap items-end gap-2 border-t border-slate-100 pt-3">
+            <label className="text-xs text-slate-600">Send a test email to<input name="to" type="email" required placeholder="you@example.com" className="block w-64 rounded-md border border-slate-300 px-2 py-1.5 text-sm" /></label>
+            <button className="rounded-md bg-violet-700 px-4 py-1.5 text-sm font-medium text-white">Send test</button>
+          </form>
+        )}
+      </section>
+
       <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
         <div className="flex items-center gap-2"><h2 className="font-semibold text-slate-900">GoodLeap (financing)</h2>
           <span className="ml-auto flex items-center gap-1.5 text-sm">{dot(gl.ok)}{gl.ok ? "Connected" : gl.ok === false ? "Keys set, but GoodLeap said no" : "Not connected"}</span></div>

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { emailReady } from "@/lib/email";
 import { notFound } from "next/navigation";
 import { headers } from "next/headers";
 import { db } from "@/lib/db";
@@ -15,7 +16,8 @@ const btn = "rounded-md px-3 py-1.5 text-sm font-medium";
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
 const STATUS: Record<string, string> = { draft: "Draft", sent: "Sent, waiting for signature", viewed: "Opened by customer", signed: "Signed", void: "Voided" };
 
-export default async function ContractPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ContractPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ ok?: string; error?: string }> }) {
+  const sp = await searchParams;
   const session = await requireAccess("contracts");
   const { perms } = session;
   const { id } = await params;
@@ -46,9 +48,11 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
           {link && <a href={link} target="_blank" className={`${btn} border border-slate-300`}>Customer view</a>}
           {edit && ["draft", "sent", "viewed"].includes(c.status) && (
             <form action={sendContractAction}><input type="hidden" name="contractId" value={c.id} />
-              <button className={`${btn} bg-violet-700 text-white`}>{c.publicToken ? "Re-share signing link" : "Send for signature"}</button></form>)}
+              <button className={`${btn} bg-violet-700 text-white`}>{emailReady() && c.customer.email ? (c.publicToken ? "Email signing link again" : "Email for signature") : c.publicToken ? "Re-share signing link" : "Send for signature"}</button></form>)}
         </div>
       </div>
+      {sp.ok && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">✉️ {sp.ok}</p>}
+      {sp.error && <p className="rounded-md bg-amber-50 border border-amber-200 px-4 py-2 text-sm text-amber-900">{sp.error}</p>}
 
       {link && c.status !== "signed" && c.status !== "void" && (
         <div className="rounded-md bg-violet-50 border border-violet-200 px-4 py-3 text-sm text-violet-900">

@@ -4,6 +4,9 @@ import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
 import { assertCustomer, ownInvoice, ownJob } from "@/lib/scope";
 import { createInvoice, markInvoiceSent, recordPayment, voidInvoice } from "@/lib/invoices";
+import { invoiceToken } from "@/lib/invoice-view";
+import { emailCustomer, siteUrl } from "@/lib/email";
+import { usd } from "@/lib/format";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const money = (f: FormData, k: string) => Number(str(f, k).replace(/[$,\s]/g, ""));
@@ -31,6 +34,24 @@ export async function sendInvoiceAction(f: FormData) {
   await ownInvoice(session, id);
   await markInvoiceSent(id, session.user.id);
   refresh(id);
+}
+
+/** Emails the customer their invoice link (and marks a draft as sent). */
+export async function emailInvoiceAction(f: FormData) {
+  const session = await requireAccess("financials", "edit");
+  const id = str(f, "invoiceId");
+  await ownInvoice(session, id);
+  const inv = await markInvoiceSent(id, session.user.id);
+  if (inv.status === "void") return fail(`/invoices/${id}`, new Error("This invoice was voided."));
+  const token = await invoiceToken(id);
+  const balance = Number(inv.balance);
+  const r = await emailCustomer({ customerId: inv.customerId, userId: session.user.id, jobId: inv.jobId,
+    subject: `Invoice #${inv.number} from Ryze Outdoor Creations`,
+    paragraphs: [balance > 0 ? `Here is invoice #${inv.number}. The balance due is ${usd(balance, 2)}.` : `Here is invoice #${inv.number} for your records. It's paid in full. Thank you!`,
+      "You can view or print it from the link below."],
+    button: { label: "View invoice", url: `${siteUrl()}/i/${token}` }, log: `invoice #${inv.number}` });
+  refresh(id);
+  redirect(`/invoices/${id}?${r.sent ? `ok=${encodeURIComponent(`Emailed to ${r.to}.`)}` : `error=${encodeURIComponent(r.reason)}`}`);
 }
 
 export async function recordPaymentAction(f: FormData) {

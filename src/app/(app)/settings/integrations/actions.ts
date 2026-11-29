@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { sendText } from "@/lib/texting";
+import { renderEmail, sendEmail } from "@/lib/email";
 import { syncProject } from "@/lib/arcsite";
 import { pushUpcomingToSiro } from "@/lib/siro";
 import { setSetting } from "@/lib/settings";
@@ -60,4 +61,18 @@ export async function arcsiteOwnerAction(f: FormData) {
   const { user } = await requireAccess("settings", "edit");
   await setSetting("arcsite.projectOwner", String(f.get("owner") ?? "").trim(), user.id);
   redirect(`/settings/integrations?ok=${encodeURIComponent("ArcSite settings saved.")}`);
+}
+
+export async function testEmailAction(f: FormData) {
+  const { user } = await requireAccess("settings", "edit");
+  const to = String(f.get("to") ?? "").trim();
+  let q: string;
+  try {
+    const { html, text } = renderEmail({ greeting: "Hi,", paragraphs: ["This is a test from RyzeOS. Customer email is connected, and this is what customers will see."],
+      button: { label: "Open RyzeOS", url: process.env.URL ?? "https://ryzeos.net" } });
+    await sendEmail({ to, subject: "Test email from RyzeOS", html, text, replyTo: user.email });
+    await audit(user.id, "integration", "email", "test_email");
+    q = `ok=${encodeURIComponent(`Test email sent to ${to}. Check that inbox (and the spam folder).`)}`;
+  } catch (e) { q = `error=${encodeURIComponent((e as Error).message)}`; }
+  redirect(`/settings/integrations?${q}`);
 }

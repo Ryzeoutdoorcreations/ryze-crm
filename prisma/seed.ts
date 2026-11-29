@@ -161,6 +161,13 @@ async function main() {
     const marker = await bcrypt.hash(`${ownerEmail}:${ownerPassword}`, 10);
     await db.setting.upsert({ where: { key: "seed.ownerPassword" }, update: { value: marker }, create: { key: "seed.ownerPassword", value: marker } });
   }
+  // Team messaging starts with a #general channel for everyone (once; after that, channels are managed in Messages).
+  if (!(await db.setting.findUnique({ where: { key: "messages.seeded" } }))) {
+    if (!(await db.chatChannel.count({ where: { kind: "channel" } }))) {
+      await db.chatChannel.create({ data: { kind: "channel", name: "general", visibility: "team", description: "Company-wide news and questions" } });
+    }
+    await db.setting.create({ data: { key: "messages.seeded", value: true } });
+  }
   console.log("Seeded roles, stages, lead sources and owner login", ownerEmail);
 }
 

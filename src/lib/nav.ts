@@ -6,6 +6,7 @@ type Session = NonNullable<Awaited<ReturnType<typeof getSession>>>;
 
 export const NAV: { href: string; label: string; module: Module | null; icon: string }[] = [
   { href: "/", label: "Home", module: null, icon: "🏠" },
+  { href: "/messages", label: "Messages", module: null, icon: "💬" },
   { href: "/dashboard", label: "Dashboard", module: "dashboard", icon: "📊" },
   { href: "/leads", label: "Book New Lead", module: "leads", icon: "➕" },
   { href: "/schedule", label: "Calendar", module: "scheduling", icon: "📅" },
@@ -25,8 +26,8 @@ export const NAV: { href: string; label: string; module: Module | null; icon: st
 const TAB_ORDER = ["/", "/schedule", "/customers", "/quotes", "/pipeline", "/crew", "/leads", "/production"];
 
 /** The screens a person can open (menu and home page tiles), and the phone's bottom tabs. */
-export function navFor(session: Session) {
-  const items = NAV.filter((n) => (n.href === "/settings" ? settingsTabsFor(session.perms).length > 0
+export function navFor(session: Session, opts: { messages: boolean } = { messages: true }) {
+  const items = NAV.filter((n) => (n.href === "/messages" ? opts.messages : n.href === "/settings" ? settingsTabsFor(session.perms).length > 0
     : n.href === "/crew" ? can(session.perms, "projects") && (!!session.user.crewMember || session.user.role.key === "installer")
     : !n.module || can(session.perms, n.module))).map(({ href, label, icon }) => ({ href, label, icon }));
   const tabs = TAB_ORDER.filter((h) => items.some((i) => i.href === h)).slice(0, 6);

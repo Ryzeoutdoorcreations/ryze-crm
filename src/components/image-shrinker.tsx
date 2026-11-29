@@ -3,7 +3,8 @@ import { useEffect } from "react";
 
 const MAX_SIDE = 1400, QUALITY = 0.82;
 
-async function shrink(file: File): Promise<File> {
+/** Resizes a phone photo for upload (also used by Messages). */
+export async function shrinkImage(file: File): Promise<File> {
   if (!file.type.startsWith("image/") || file.type === "image/gif" || file.type === "image/svg+xml" || file.size < 350_000) return file;
   try {
     const bmp = await createImageBitmap(file);
@@ -34,7 +35,7 @@ export function ImageShrinker() {
       note.textContent = " Preparing photos…"; note.className = "text-xs text-slate-500";
       input.after(note);
       try {
-        const files = await Promise.all([...input.files].map(shrink));
+        const files = await Promise.all([...input.files].map(shrinkImage));
         const dt = new DataTransfer();
         files.forEach((f) => dt.items.add(f));
         input.dataset.shrunk = "1";

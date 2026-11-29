@@ -1,0 +1,288 @@
+"use client";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ChatMsg } from "@/lib/chat";
+import { shrinkImage } from "@/components/image-shrinker";
+import { useShell } from "./messages-shell";
+import { Avatar, clock, dayLabel, getJson } from "./util";
+import { ChannelDetails, type Person } from "./channel-details";
+
+export type ConvChannel = {
+  id: string; kind: string; title: string; name: string; visibility: string; description: string; muted: boolean; team: boolean;
+  members: Person[]; memberCount: number | null;
+};
+type Local = ChatMsg & { state?: "sending" | "failed"; previews?: string[]; retry?: () => void };
+
+const MAX_FILES = 10, MAX_UPLOAD = 5_500_000;
+const URL_RE = /(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g;
+
+function Linkified({ text }: { text: string }) {
+  const parts = text.split(URL_RE);
+  return <>{parts.map((p, i) => (i % 2 ? <a key={i} href={p} target="_blank" rel="noopener noreferrer" className="underline [overflow-wrap:anywhere]">{p}</a> : p))}</>;
+}
+
+/** One conversation: messages (newest at the bottom), live updates, photos and the message box. */
+export function Conversation({ channel, me, initial, more: initialMore, loadedAt, canManage, isManager, people }: {
+  channel: ConvChannel; me: { id: string; name: string }; initial: ChatMsg[]; more: boolean; loadedAt: string; canManage: boolean; isManager: boolean; people: Person[];
+}) {
+  const router = useRouter();
+  const shell = useShell();
+  const [msgs, setMsgs] = useState<Local[]>(initial);
+  const [more, setMore] = useState(initialMore);
+  const [loadingOld, setLoadingOld] = useState(false);
+  const [text, setText] = useState("");
+  const [files, setFiles] = useState<{ file: File; url: string }[]>([]);
+  const [preparing, setPreparing] = useState(false);
+  const [err, setErr] = useState("");
+  const [newBelow, setNewBelow] = useState(0);
+  const [details, setDetails] = useState(false);
+  const [viewer, setViewer] = useState<string | null>(null);
+  const [menu, setMenu] = useState<string | null>(null);
+  const after = useRef(new Date(new Date(loadedAt).getTime() - 10_000).toISOString());
+  const scroller = useRef<HTMLDivElement>(null);
+  const atBottom = useRef(true);
+  const keepOffset = useRef<number | null>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  // Merge new and changed (deleted) messages from the live check.
+  const merge = useCallback((incoming: ChatMsg[]) => {
+    if (!incoming.length) return;
+    setMsgs((cur) => {
+      const byId = new Map(cur.map((m) => [m.id, m]));
+      let added = 0;
+      for (const m of incoming) { if (!byId.has(m.id) && !m.deleted) added++; if (byId.has(m.id) || !m.deleted) byId.set(m.id, m); }
+      if (added && !atBottom.current) setNewBelow((n) => n + added);
+      return [...byId.values()].sort((a, b) => a.at.localeCompare(b.at) || (a.state ? 1 : 0) - (b.state ? 1 : 0));
+    });
+  }, []);
+
+  useEffect(() => shell.watch({
+    channelId: channel.id,
+    after: () => after.current,
+    looking: () => !document.hidden && document.hasFocus(),
+    onMessages: (m, now) => { merge(m); after.current = new Date(new Date(now).getTime() - 10_000).toISOString(); },
+    onGone: () => router.push("/messages"),
+  }), [shell, channel.id, merge, router]);
+
+  // Stay at the newest message unless they've scrolled up to read.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    if (keepOffset.current != null) { el.scrollTop = el.scrollHeight - keepOffset.current; keepOffset.current = null; return; }
+    if (atBottom.current) el.scrollTop = el.scrollHeight;
+  }, [msgs]);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => { if (atBottom.current) el.scrollTop = el.scrollHeight; });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const onScroll = () => {
+    const el = scroller.current!;
+    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    if (atBottom.current && newBelow) setNewBelow(0);
+  };
+  const toBottom = () => { const el = scroller.current!; el.scrollTo({ top: el.scrollHeight, behavior: "smooth" }); setNewBelow(0); };
+
+  const loadOlder = async () => {
+    const first = msgs.find((m) => !m.state);
+    if (!first) return;
+    setLoadingOld(true);
+    try {
+      const r = await getJson<{ messages: ChatMsg[]; more: boolean }>(`/api/messages/history?c=${channel.id}&before=${encodeURIComponent(first.at)}`);
+      keepOffset.current = scroller.current!.scrollHeight - scroller.current!.scrollTop;
+      setMsgs((cur) => [...r.messages.filter((m) => !cur.some((c) => c.id === m.id)), ...cur]);
+      setMore(r.more);
+    } catch (e) { setErr((e as Error).message); } finally { setLoadingOld(false); }
+  };
+
+  const pick = async (list: FileList | null) => {
+    if (!list?.length) return;
+    setErr("");
+    setPreparing(true);
+    try {
+      const shrunk = await Promise.all([...list].map(shrinkImage));
+      setFiles((cur) => {
+        const next = [...cur, ...shrunk.map((file) => ({ file, url: URL.createObjectURL(file) }))].slice(0, MAX_FILES);
+        if (cur.length + shrunk.length > MAX_FILES) setErr(`Up to ${MAX_FILES} photos at a time.`);
+        return next;
+      });
+    } finally { setPreparing(false); if (fileInput.current) fileInput.current.value = ""; }
+  };
+
+  const send = async () => {
+    const body = text.trim();
+    if ((!body && !files.length) || preparing) return;
+    if (files.reduce((n, f) => n + f.file.size, 0) > MAX_UPLOAD) { setErr("Those photos are too big to send together. Send fewer at a time."); return; }
+    const tempId = `tmp-${Date.now()}`;
+    const picked = files;
+    const local: Local = { id: tempId, userId: me.id, userName: me.name, body, at: new Date().toISOString(), deleted: false, files: [], state: "sending", previews: picked.map((f) => f.url) };
+    const attempt = async () => {
+      setMsgs((cur) => cur.map((m) => (m.id === tempId ? { ...m, state: "sending" } : m)));
+      const fd = new FormData();
+      fd.set("channelId", channel.id); fd.set("body", body);
+      picked.forEach((f) => fd.append("files", f.file, f.file.name));
+      try {
+        const r = await getJson<{ message: ChatMsg }>("/api/messages/send", { method: "POST", body: fd });
+        setMsgs((cur) => [...cur.filter((m) => m.id !== tempId && m.id !== r.message.id), r.message as Local].sort((a, b) => a.at.localeCompare(b.at) || (a.state ? 1 : 0) - (b.state ? 1 : 0)));
+        picked.forEach((f) => URL.revokeObjectURL(f.url));
+        shell.pollNow();
+      } catch (e) {
+        setErr((e as Error).message);
+        setMsgs((cur) => cur.map((m) => (m.id === tempId ? { ...m, state: "failed" } : m)));
+      }
+    };
+    local.retry = attempt;
+    atBottom.current = true;
+    setMsgs((cur) => [...cur, local]);
+    setText(""); setFiles([]); setErr("");
+    box.current?.focus({ preventScroll: true });
+    await attempt();
+  };
+
+  const remove = async (id: string) => {
+    setMenu(null);
+    try {
+      await getJson("/api/messages/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
+      setMsgs((cur) => cur.map((m) => (m.id === id ? { ...m, deleted: true, body: "", files: [] } : m)));
+    } catch (e) { setErr((e as Error).message); }
+  };
+
+  // Grow the box with the text, up to about 6 lines.
+  useLayoutEffect(() => { const el = box.current; if (el) { el.style.height = "auto"; el.style.height = `${Math.min(el.scrollHeight, 150)}px`; } }, [text]);
+
+  const onKey = (e: React.KeyboardEvent) => {
+    // Enter sends on a keyboard; on a phone Enter is a new line and the Send button sends.
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !matchMedia("(pointer: coarse)").matches) { e.preventDefault(); void send(); }
+  };
+
+  const shown = msgs.filter((m) => !m.deleted);
+  const subtitle = channel.kind === "dm" ? (channel.members.length > 2 ? `${channel.members.length} people` : "Direct message")
+    : channel.team ? "Everyone on the team" : `🔒 Private · ${channel.memberCount} ${channel.memberCount === 1 ? "person" : "people"}`;
+
+  return (
+    <div className="relative flex h-full min-h-0 flex-col">
+      <div className="flex items-center gap-2 border-b border-slate-200 bg-white px-2 py-2 md:px-4">
+        <Link href="/messages" className="rounded-full px-2 py-1 text-2xl leading-none text-violet-700 md:hidden" aria-label="Back to all messages">‹</Link>
+        <button type="button" onClick={() => setDetails(true)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+          <Avatar id={channel.kind === "dm" ? (channel.members.find((m) => m.id !== me.id)?.id ?? channel.id) : channel.id} name={channel.title} size={34} channel={channel.kind === "channel"} />
+          <span className="min-w-0">
+            <span className="block truncate font-semibold text-slate-900">{channel.title}{channel.muted && <span className="ml-1 text-xs">🔕</span>}</span>
+            <span className="block truncate text-xs text-slate-500">{channel.description || subtitle}</span>
+          </span>
+        </button>
+        <button type="button" onClick={() => setDetails(true)} className="rounded-full px-3 py-1 text-xl text-slate-500" aria-label="Conversation details">ⓘ</button>
+      </div>
+
+      <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3 md:px-6">
+        {more && <div className="mb-3 text-center"><button type="button" onClick={loadOlder} disabled={loadingOld} className="rounded-full border border-slate-300 bg-white px-4 py-1.5 text-xs text-slate-600">{loadingOld ? "Loading…" : "Load earlier messages"}</button></div>}
+        {!shown.length && !more && (
+          <div className="mt-10 text-center text-sm text-slate-500">
+            <div className="text-4xl">👋</div>
+            <p className="mt-2">{channel.kind === "dm" ? `This is the start of your conversation with ${channel.title}.` : `This is the start of #${channel.name}.`}</p>
+          </div>
+        )}
+        {shown.map((m, i) => {
+          const prev = shown[i - 1];
+          const newDay = !prev || new Date(prev.at).toDateString() !== new Date(m.at).toDateString();
+          const grouped = !newDay && prev && prev.userId === m.userId && new Date(m.at).getTime() - new Date(prev.at).getTime() < 5 * 60_000;
+          const mine = m.userId === me.id;
+          const canDelete = !m.state && (mine || isManager);
+          const photos = m.state ? (m.previews ?? []) : m.files.filter((f) => f.mime.startsWith("image/")).map((f) => `/api/messages/file/${f.id}`);
+          const others = m.state ? [] : m.files.filter((f) => !f.mime.startsWith("image/"));
+          return (
+            <Fragment key={m.id}>
+              {newDay && <div className="my-3 flex items-center gap-3 text-xs font-medium text-slate-400"><span className="h-px flex-1 bg-slate-200" />{dayLabel(m.at)}<span className="h-px flex-1 bg-slate-200" /></div>}
+              <div className={`group flex gap-2 ${mine ? "flex-row-reverse" : ""} ${grouped ? "mt-0.5" : "mt-3"}`}>
+                {!mine && <div className="w-8 shrink-0">{!grouped && <Avatar id={m.userId} name={m.userName} size={32} />}</div>}
+                <div className={`flex min-w-0 max-w-[80%] flex-col md:max-w-[65%] ${mine ? "items-end" : "items-start"}`}>
+                  {!grouped && <div className={`mb-0.5 px-1 text-xs text-slate-500 ${mine ? "text-right" : ""}`}>{!mine && <b className="font-semibold text-slate-700">{m.userName} </b>}{clock(m.at)}</div>}
+                  {photos.length > 0 && (
+                    <div className={`mb-1 grid gap-1 ${photos.length === 1 ? "grid-cols-1" : "grid-cols-2"}`}>
+                      {photos.map((src) => (
+                        <button key={src} type="button" onClick={() => !m.state && setViewer(src)} className="overflow-hidden rounded-2xl bg-slate-200">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={src} alt="Photo" loading="lazy" className={`${photos.length === 1 ? "max-h-72 w-auto" : "h-32 w-32 object-cover md:h-40 md:w-40"} ${m.state === "sending" ? "opacity-60" : ""}`} />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {others.map((f) => <a key={f.id} href={`/api/messages/file/${f.id}?download`} className="mb-1 rounded-xl bg-white px-3 py-2 text-sm text-violet-700 shadow-sm">📎 {f.name}</a>)}
+                  {m.body && (
+                    <div className={`whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-[15px] leading-snug ${mine ? "bg-violet-600 text-white" : "bg-white text-slate-900 shadow-sm ring-1 ring-slate-100"} ${m.state === "sending" ? "opacity-70" : ""}`}>
+                      <Linkified text={m.body} />
+                    </div>
+                  )}
+                  {m.state === "sending" && <div className="px-1 text-[11px] text-slate-400">Sending…</div>}
+                  {m.state === "failed" && <button type="button" onClick={() => m.retry?.()} className="px-1 text-[11px] font-medium text-red-600">Not sent. Tap to try again</button>}
+                </div>
+                {canDelete && (
+                  <div className="relative self-center">
+                    <button type="button" onClick={() => setMenu(menu === m.id ? null : m.id)} aria-label="Message options"
+                      className="rounded-full px-1.5 text-slate-400 opacity-60 md:opacity-0 md:group-hover:opacity-100">⋯</button>
+                    {menu === m.id && (
+                      <div className={`absolute top-6 z-10 w-36 rounded-xl border border-slate-200 bg-white p-1 text-sm shadow-lg ${mine ? "right-0" : "left-0"}`}>
+                        <button type="button" onClick={() => remove(m.id)} className="w-full rounded-lg px-3 py-2 text-left text-red-600 hover:bg-red-50">Delete message</button>
+                        <button type="button" onClick={() => setMenu(null)} className="w-full rounded-lg px-3 py-2 text-left text-slate-600 hover:bg-slate-50">Cancel</button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </Fragment>
+          );
+        })}
+      </div>
+
+      {newBelow > 0 && (
+        <button type="button" onClick={toBottom} className="absolute bottom-20 left-1/2 z-10 -translate-x-1/2 rounded-full bg-violet-700 px-4 py-1.5 text-sm text-white shadow-lg">
+          {newBelow} new {newBelow === 1 ? "message" : "messages"} ↓
+        </button>
+      )}
+
+      <div className="border-t border-slate-200 bg-white px-2 pb-2 pt-2 md:px-4">
+        {err && <div className="mb-1 px-2 text-xs text-red-600">{err}</div>}
+        {(files.length > 0 || preparing) && (
+          <div className="mb-2 flex gap-2 overflow-x-auto px-1">
+            {files.map((f, i) => (
+              <div key={f.url} className="relative shrink-0">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={f.url} alt="" className="h-16 w-16 rounded-xl object-cover" />
+                <button type="button" aria-label="Remove photo" onClick={() => { URL.revokeObjectURL(f.url); setFiles((cur) => cur.filter((_, j) => j !== i)); }}
+                  className="absolute -right-1.5 -top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-slate-900 text-xs text-white">✕</button>
+              </div>
+            ))}
+            {preparing && <div className="flex h-16 items-center px-2 text-xs text-slate-500">Preparing photos…</div>}
+          </div>
+        )}
+        <div className="flex items-end gap-2">
+          <button type="button" onClick={() => fileInput.current?.click()} aria-label="Add photos" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xl">📷</button>
+          <input ref={fileInput} type="file" accept="image/*" multiple data-shrunk="1" className="hidden" onChange={(e) => void pick(e.target.files)} />
+          <textarea ref={box} rows={1} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey} maxLength={4000}
+            onPaste={(e) => { const imgs = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/")); if (imgs.length) { e.preventDefault(); const dt = new DataTransfer(); imgs.forEach((f) => dt.items.add(f)); void pick(dt.files); } }}
+            placeholder={channel.kind === "dm" ? `Message ${channel.title}` : `Message #${channel.name}`}
+            className="max-h-[150px] min-h-10 flex-1 resize-none rounded-2xl border border-slate-300 px-3.5 py-2 text-base leading-snug focus:border-violet-500 focus:outline-none" />
+          <button type="button" onClick={() => void send()} disabled={(!text.trim() && !files.length) || preparing}
+            className="h-10 shrink-0 rounded-full bg-violet-700 px-4 font-medium text-white disabled:bg-slate-300">Send</button>
+        </div>
+      </div>
+
+      {viewer && (
+        <div className="fixed inset-0 z-[60] flex flex-col bg-black/95" role="dialog" aria-modal="true" aria-label="Photo">
+          <div className="flex justify-between p-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
+            <a href={`${viewer}?download`} className="rounded-full bg-white/15 px-4 py-1.5 text-sm text-white">Save</a>
+            <button type="button" onClick={() => setViewer(null)} className="rounded-full bg-white/15 px-4 py-1.5 text-sm text-white">Close</button>
+          </div>
+          <button type="button" onClick={() => setViewer(null)} className="flex min-h-0 flex-1 items-center justify-center p-2" aria-label="Close photo">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={viewer} alt="Photo" className="max-h-full max-w-full object-contain" />
+          </button>
+        </div>
+      )}
+      {details && <ChannelDetails channel={channel} me={me} people={people} canManage={canManage} onClose={() => setDetails(false)} />}
+    </div>
+  );
+}

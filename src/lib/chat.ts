@@ -1,0 +1,210 @@
+/**
+ * Team messaging (David, 2026-11-29: so Ryze doesn't need Slack).
+ *
+ * - Channels: "team" channels include every staff member automatically; "private" channels only the people added.
+ * - Direct messages: one-to-one or a small group. The same people always land in the same conversation.
+ * - Field Crew (mostly subcontractors) follow the "messages.fieldCrew" setting: by default they only see DMs and the
+ *   private channels they're added to, never the company-wide channels.
+ */
+import "server-only";
+import { Prisma } from "@prisma/client";
+import { db } from "./db";
+import { can, type PermissionMap } from "./permissions";
+import { getSetting } from "./settings";
+
+export type ChatSession = { user: { id: string; name: string; role: { key: string } }; perms: PermissionMap };
+
+export const isFieldCrew = (s: ChatSession) => s.user.role.key === "installer";
+
+/** What this person may do in Messages. */
+export async function chatAccess(s: ChatSession) {
+  const crew = isFieldCrew(s);
+  const mode = crew ? await getSetting("messages.fieldCrew") : "all";
+  return {
+    allowed: mode !== "none",
+    teamChannels: mode === "all",
+    /** Start channels. Field crew can't. */
+    createChannels: !crew,
+    /** Rename, archive and remove people from any channel, and choose what field crew can see. */
+    manager: ["owner", "general_manager", "office"].includes(s.user.role.key) || can(s.perms, "settings"),
+  };
+}
+export type ChatAccess = Awaited<ReturnType<typeof chatAccess>>;
+
+/** Conversations this person can open. */
+export const visibleWhere = (userId: string, a: ChatAccess): Prisma.ChatChannelWhereInput => ({
+  archivedAt: null,
+  OR: [
+    { visibility: { not: "team" }, members: { some: { userId } } },
+    { kind: "dm", members: { some: { userId } } },
+    ...(a.teamChannels ? [{ kind: "channel", visibility: "team" }] : []),
+  ],
+});
+
+/**
+ * Puts this person in every team channel they're not in yet. What was said before their account was made counts as
+ * read; anything after (or everything, for a channel newer than them) shows as unread.
+ */
+export async function joinTeamChannels(userId: string, a: ChatAccess) {
+  if (!a.teamChannels) return;
+  const missing = await db.chatChannel.findMany({ where: { kind: "channel", visibility: "team", archivedAt: null, members: { none: { userId } } }, select: { id: true, createdAt: true } });
+  if (!missing.length) return;
+  const u = await db.user.findUnique({ where: { id: userId }, select: { createdAt: true } });
+  const since = u?.createdAt ?? new Date();
+  await db.chatMember.createMany({ data: missing.map((c) => ({ channelId: c.id, userId, lastReadAt: c.createdAt > since ? c.createdAt : since })), skipDuplicates: true });
+}
+
+/** Everyone on staff (and field crew, if they see everything) joins a new team channel right away, so they get alerts. */
+export async function fillTeamChannel(channelId: string) {
+  const crewAll = (await getSetting("messages.fieldCrew")) === "all";
+  const users = await db.user.findMany({ where: { active: true, deletedAt: null, ...(crewAll ? {} : { role: { key: { not: "installer" } } }) }, select: { id: true } });
+  await db.chatMember.createMany({ data: users.map((u) => ({ channelId, userId: u.id, lastReadAt: new Date(0) })), skipDuplicates: true });
+}
+
+/** Opens a conversation for this person, or null if they can't see it. */
+export async function openChannel(s: ChatSession, a: ChatAccess, channelId: string) {
+  return db.chatChannel.findFirst({ where: { id: channelId, AND: [visibleWhere(s.user.id, a)] },
+    include: { members: { include: { user: { select: { id: true, name: true, active: true, deletedAt: true, role: { select: { name: true, key: true } } } } }, orderBy: { joinedAt: "asc" } } } });
+}
+export type OpenChannel = NonNullable<Awaited<ReturnType<typeof openChannel>>>;
+
+/** What a conversation is called for this person: "# sales", or the other people's names for a DM. */
+export function channelTitle(c: { kind: string; name: string | null; members: { userId: string; user: { name: string } }[] }, meId: string) {
+  if (c.kind !== "dm") return c.name ?? "channel";
+  const others = c.members.filter((m) => m.userId !== meId).map((m) => m.user.name);
+  if (!others.length) return "Just you";
+  return others.length === 1 ? others[0] : others.map((n) => n.split(" ")[0]).join(", ");
+}
+
+export type ChatSummary = {
+  id: string; kind: string; title: string; visibility: string; unread: number; muted: boolean;
+  lastAt: string; preview: string; lastBy: string | null;
+};
+
+/** The conversation list: newest first, with unread counts and the last message. */
+export async function summaries(s: ChatSession, a: ChatAccess): Promise<{ channels: ChatSummary[]; total: number }> {
+  const me = s.user.id;
+  await joinTeamChannels(me, a);
+  const rows = await db.chatChannel.findMany({ where: visibleWhere(me, a), orderBy: { lastMessageAt: "desc" }, take: 200,
+    select: { id: true, kind: true, name: true, visibility: true, lastMessageAt: true,
+      members: { select: { userId: true, lastReadAt: true, muted: true, user: { select: { name: true } } } },
+      messages: { where: { deletedAt: null }, orderBy: { createdAt: "desc" }, take: 1, select: { body: true, userId: true, user: { select: { name: true } }, _count: { select: { attachments: true } } } } } });
+  const ids = rows.map((r) => r.id);
+  const counts = ids.length ? await db.$queryRaw<{ channelId: string; n: bigint }[]>`
+    SELECT m."channelId", COUNT(*)::bigint AS n FROM "ChatMessage" m
+    JOIN "ChatMember" cm ON cm."channelId" = m."channelId" AND cm."userId" = ${me}
+    WHERE m."channelId" IN (${Prisma.join(ids)}) AND m."userId" <> ${me} AND m."deletedAt" IS NULL AND m."createdAt" > cm."lastReadAt"
+    GROUP BY m."channelId"` : [];
+  const unread = new Map(counts.map((c) => [c.channelId, Number(c.n)]));
+  const channels = rows.map((r) => {
+    const mine = r.members.find((m) => m.userId === me);
+    const last = r.messages[0];
+    const preview = last ? (last.body.trim() || (last._count.attachments ? "📷 Photo" : "")) : r.kind === "dm" ? "Say hello" : "No messages yet";
+    return { id: r.id, kind: r.kind, title: channelTitle(r, me), visibility: r.visibility, unread: unread.get(r.id) ?? 0, muted: !!mine?.muted,
+      lastAt: r.lastMessageAt.toISOString(), preview: preview.slice(0, 120),
+      lastBy: last ? (last.userId === me ? "You" : last.user.name.split(" ")[0]) : null };
+  });
+  return { channels, total: channels.reduce((n, c) => n + (c.muted ? 0 : c.unread), 0) };
+}
+
+/** Unread messages for the badge on the top bar (muted conversations don't count). */
+export async function unreadTotal(s: ChatSession, a: ChatAccess) {
+  if (!a.allowed) return 0;
+  const me = s.user.id;
+  await joinTeamChannels(me, a);
+  const rows = await db.$queryRaw<{ n: bigint }[]>`
+    SELECT COUNT(*)::bigint AS n FROM "ChatMessage" m
+    JOIN "ChatMember" cm ON cm."channelId" = m."channelId" AND cm."userId" = ${me} AND cm.muted = false
+    JOIN "ChatChannel" c ON c.id = m."channelId" AND c."archivedAt" IS NULL
+    WHERE m."userId" <> ${me} AND m."deletedAt" IS NULL AND m."createdAt" > cm."lastReadAt"
+      AND (c.visibility <> 'team' OR c.kind = 'dm' OR ${a.teamChannels})`;
+  return Number(rows[0]?.n ?? 0);
+}
+
+export const MESSAGE_SELECT = {
+  id: true, channelId: true, userId: true, body: true, createdAt: true, deletedAt: true,
+  user: { select: { name: true } }, attachments: { select: { id: true, mime: true, name: true } },
+} satisfies Prisma.ChatMessageSelect;
+type MessageRow = Prisma.ChatMessageGetPayload<{ select: typeof MESSAGE_SELECT }>;
+
+export type ChatMsg = { id: string; userId: string; userName: string; body: string; at: string; deleted: boolean; files: { id: string; mime: string; name: string }[] };
+export const toMsg = (m: MessageRow): ChatMsg => ({ id: m.id, userId: m.userId, userName: m.user.name, body: m.deletedAt ? "" : m.body, at: m.createdAt.toISOString(),
+  deleted: !!m.deletedAt, files: m.deletedAt ? [] : m.attachments });
+
+export const PAGE = 50;
+
+/** The newest messages, or the ones before `before` (oldest first). */
+export async function history(channelId: string, before?: Date) {
+  const rows = await db.chatMessage.findMany({ where: { channelId, ...(before ? { createdAt: { lt: before } } : {}) },
+    orderBy: { createdAt: "desc" }, take: PAGE + 1, select: MESSAGE_SELECT });
+  return { messages: rows.slice(0, PAGE).reverse().map(toMsg), more: rows.length > PAGE };
+}
+
+/** Everything after `after`, plus messages deleted since then (so they disappear for everyone). */
+export async function since(channelId: string, after: Date) {
+  const rows = await db.chatMessage.findMany({ where: { channelId, OR: [{ createdAt: { gt: after } }, { deletedAt: { gt: after } }] },
+    orderBy: { createdAt: "asc" }, take: 200, select: MESSAGE_SELECT });
+  return rows.map(toMsg);
+}
+
+export async function markRead(channelId: string, userId: string) {
+  await db.chatMember.updateMany({ where: { channelId, userId }, data: { lastReadAt: new Date() } });
+}
+
+/** A DM with these people (plus me), created the first time. */
+export async function dmWith(meId: string, userIds: string[]) {
+  const ids = [...new Set([meId, ...userIds])].sort();
+  if (ids.length < 2) throw new Error("Pick someone to message.");
+  if (ids.length > 9) throw new Error("A group message can have up to 8 other people. Make a channel instead.");
+  const people = await db.user.count({ where: { id: { in: ids }, active: true, deletedAt: null } });
+  if (people !== ids.length) throw new Error("One of those people can't be messaged.");
+  const dmKey = ids.join(":");
+  const found = await db.chatChannel.findUnique({ where: { dmKey } });
+  if (found) return found;
+  return db.chatChannel.create({ data: { kind: "dm", dmKey, visibility: "private", createdById: meId,
+    members: { create: ids.map((userId) => ({ userId })) } } });
+}
+
+/** Channel names look like Slack's: lowercase, dashes, no spaces. */
+export const cleanName = (raw: string) => raw.trim().toLowerCase().replace(/^#/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+
+export const MAX_FILES = 10;
+export const MAX_UPLOAD = 5_500_000; // Netlify takes about 6 MB per request
+export const MAX_BODY = 4000;
+
+/** Saves a message (and its photos), then notifies everyone else in the conversation who isn't looking at it. */
+export async function sendMessage(s: ChatSession, ch: OpenChannel, body: string, files: File[]) {
+  const text = body.trim().slice(0, MAX_BODY);
+  const real = files.filter((f) => f.size > 0);
+  if (!text && !real.length) throw new Error("Type a message or add a photo.");
+  if (real.length > MAX_FILES) throw new Error(`Up to ${MAX_FILES} photos at a time.`);
+  if (real.reduce((n, f) => n + f.size, 0) > MAX_UPLOAD) throw new Error("Those photos are too big to send together. Send fewer at a time.");
+  const attachments = await Promise.all(real.map(async (f) => ({ name: (f.name || "photo").slice(0, 120), mime: f.type || "application/octet-stream", size: f.size, data: Buffer.from(await f.arrayBuffer()) })));
+  const now = new Date();
+  const [msg] = await db.$transaction([
+    db.chatMessage.create({ data: { channelId: ch.id, userId: s.user.id, body: text, createdAt: now, attachments: { create: attachments } }, select: MESSAGE_SELECT }),
+    db.chatChannel.update({ where: { id: ch.id }, data: { lastMessageAt: now } }),
+    db.chatMember.updateMany({ where: { channelId: ch.id, userId: s.user.id }, data: { lastReadAt: now } }),
+  ]);
+  await notify(s, ch, text, real.length).catch((e) => console.error("chat notify failed", e));
+  return toMsg(msg);
+}
+
+async function notify(s: ChatSession, ch: OpenChannel, text: string, photos: number) {
+  const { pushTo } = await import("./push");
+  const watching = new Date(Date.now() - 20_000); // looking at it right now (the screen marks it read every few seconds)
+  const crewSees = ch.kind !== "channel" || ch.visibility !== "team" || (await getSetting("messages.fieldCrew")) === "all";
+  const to = ch.members.filter((m) => m.userId !== s.user.id && !m.muted && m.lastReadAt < watching && m.user.active && !m.user.deletedAt
+    && (crewSees || m.user.role.key !== "installer")).map((m) => m.userId);
+  if (!to.length) return;
+  const badges = await db.$queryRaw<{ userId: string; n: bigint }[]>`
+    SELECT cm."userId", COUNT(m.id)::bigint AS n FROM "ChatMember" cm
+    JOIN "ChatChannel" c ON c.id = cm."channelId" AND c."archivedAt" IS NULL
+    JOIN "ChatMessage" m ON m."channelId" = cm."channelId" AND m."userId" <> cm."userId" AND m."deletedAt" IS NULL AND m."createdAt" > cm."lastReadAt"
+    WHERE cm."userId" IN (${Prisma.join(to)}) AND cm.muted = false GROUP BY cm."userId"`;
+  const badge = new Map(badges.map((b) => [b.userId, Number(b.n)]));
+  const what = text || (photos > 1 ? `📷 ${photos} photos` : "📷 Photo");
+  const first = s.user.name;
+  const title = ch.kind === "dm" ? (ch.members.length > 2 ? `${first} (group)` : first) : `#${ch.name}`;
+  await pushTo(to, (userId) => ({ title, body: ch.kind === "dm" && ch.members.length <= 2 ? what : `${first}: ${what}`, url: `/messages/${ch.id}`, tag: ch.id, badge: badge.get(userId) ?? 1 }));
+}

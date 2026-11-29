@@ -11,7 +11,7 @@ const active = (path: string, href: string) => (href === "/" ? path === "/" : pa
  * Every screen size: a slim top bar and a bottom bar with the main screens (4 on a phone, 6 on iPad and computer)
  * and a "More" sheet for the rest, so pages get the full width (David, 2026-11-28: no sidebar).
  */
-export function AppNav({ items, tabs, user, role, logout }: { items: NavItem[]; tabs: string[]; user: string; role: string; logout: () => Promise<void> }) {
+export function AppNav({ items, tabs, user, role, logout, messages }: { items: NavItem[]; tabs: string[]; user: string; role: string; logout: () => Promise<void>; messages?: boolean }) {
   const path = usePathname();
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [path]);
@@ -30,6 +30,7 @@ export function AppNav({ items, tabs, user, role, logout }: { items: NavItem[]; 
           <img src="/ryze-logo.png" alt="" className="h-8 w-8 rounded-md bg-black object-contain" />
           <span className="font-bold">Ryze<span className="text-violet-400">OS</span></span>
         </Link>
+        {messages && <MessagesButton path={path} />}
       </header>
 
       {/* Bottom bar (all screens): the main screens, big enough for a thumb, plus "More" */}
@@ -58,5 +59,31 @@ export function AppNav({ items, tabs, user, role, logout }: { items: NavItem[]; 
         </div>
       )}
     </>
+  );
+}
+
+/** Top-right 💬 with the unread count (team messages). Checks every 30 seconds; the Messages screen updates it live. */
+function MessagesButton({ path }: { path: string }) {
+  const [n, setN] = useState(0);
+  const inMessages = path.startsWith("/messages");
+  useEffect(() => {
+    const onCount = (e: Event) => setN(Number((e as CustomEvent).detail) || 0);
+    window.addEventListener("ryze:unread", onCount);
+    if (inMessages) return () => window.removeEventListener("ryze:unread", onCount);
+    const check = async () => {
+      if (document.hidden) return;
+      try { const r = await fetch("/api/messages/unread", { cache: "no-store" }); if (r.ok) setN((await r.json()).total ?? 0); } catch {}
+    };
+    void check();
+    const t = setInterval(check, 30_000);
+    document.addEventListener("visibilitychange", check);
+    return () => { window.removeEventListener("ryze:unread", onCount); clearInterval(t); document.removeEventListener("visibilitychange", check); };
+  }, [inMessages]);
+  return (
+    <Link href="/messages" aria-label={n ? `Messages, ${n} unread` : "Messages"} aria-current={inMessages ? "page" : undefined}
+      className="relative ml-auto flex h-9 w-9 items-center justify-center rounded-full text-xl hover:bg-white/10 aria-[current=page]:bg-white/15">
+      <span aria-hidden>💬</span>
+      {n > 0 && <span className="absolute -right-0.5 -top-0.5 min-w-5 rounded-full bg-red-500 px-1 text-center text-[11px] font-bold leading-5 text-white">{n > 99 ? "99+" : n}</span>}
+    </Link>
   );
 }

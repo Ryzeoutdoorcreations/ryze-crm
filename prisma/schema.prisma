@@ -59,6 +59,9 @@ model User {
   tasksCreated       Task[]        @relation("TaskCreator")
   taskAssignments    TaskAssignee[]
   crewMember         CrewMember?
+  chatMemberships    ChatMember[]
+  chatMessages       ChatMessage[]
+  pushSubscriptions  PushSubscription[]
 }
 
 model AuditLog {
@@ -770,4 +773,84 @@ model PresentationSlide {
   imageData Bytes?
   active    Boolean  @default(true)
   updatedAt DateTime @default(now()) @updatedAt
+}
+
+/// Team messaging (David, 2026-11-29: replaces Slack). A channel is a group conversation; a DM is a private one
+/// between two or more people.
+model ChatChannel {
+  id          String   @id @default(cuid())
+  /// "channel" or "dm"
+  kind        String   @default("channel")
+  name        String?
+  description String?
+  /// Channels only. "team" = every staff member is in it automatically; "private" = only the people added.
+  visibility  String   @default("team")
+  /// DMs only: the sorted user ids, so the same people always land in the same conversation.
+  dmKey       String?  @unique
+  createdById String?
+  archivedAt  DateTime?
+  createdAt   DateTime @default(now())
+  lastMessageAt DateTime @default(now())
+  members     ChatMember[]
+  messages    ChatMessage[]
+
+  @@index([lastMessageAt])
+}
+
+model ChatMember {
+  channelId  String
+  channel    ChatChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User        @relation(fields: [userId], references: [id])
+  /// Everything up to here has been seen (drives the unread counts).
+  lastReadAt DateTime    @default(now())
+  /// No phone notifications from this conversation.
+  muted      Boolean     @default(false)
+  joinedAt   DateTime    @default(now())
+
+  @@id([channelId, userId])
+  @@index([userId])
+}
+
+model ChatMessage {
+  id        String   @id @default(cuid())
+  channelId String
+  channel   ChatChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  body      String   @default("")
+  createdAt DateTime @default(now())
+  deletedAt DateTime?
+  attachments ChatAttachment[]
+
+  @@index([channelId, createdAt])
+}
+
+/// A photo (or file) on a message. Kept in the database like quote photos.
+model ChatAttachment {
+  id        String   @id @default(cuid())
+  messageId String
+  message   ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  name      String
+  mime      String
+  size      Int
+  data      Bytes
+  createdAt DateTime @default(now())
+
+  @@index([messageId])
+}
+
+/// A phone, iPad or computer that asked for notifications (Web Push).
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  userAgent String?
+  createdAt DateTime @default(now())
+  lastUsedAt DateTime @default(now())
+
+  @@index([userId])
 }

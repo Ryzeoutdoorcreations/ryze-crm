@@ -1,3 +1,4 @@
+import { onJobStage } from "./purchasing";
 import type { Prisma } from "@prisma/client";
 /**
  * Moving deals and projects between stages, in one place, so a drag on the board and an automatic
@@ -107,4 +108,6 @@ export async function moveProject(jobId: string, stageId: string, who: Who = {})
       body: `Moved to ${stage.name}: ${who.reason.trim()}` } })] : []),
   ]);
   await audit(who.userId ?? null, "job", jobId, "stage_change", { from: job.stage?.key ?? null, to: stage.key });
+  // Materials Pending drafts the job's purchase orders (src/lib/purchasing.ts). Never blocks the move.
+  await onJobStage(jobId, stage.key, who.userId ?? null).catch((e) => console.error("purchase orders", e));
 }

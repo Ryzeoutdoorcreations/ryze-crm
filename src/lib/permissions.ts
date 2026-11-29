@@ -68,7 +68,7 @@ export const MODULE_INFO: Record<Module, { label: string; built: boolean; note?:
   settings: { label: "Settings", built: true, note: "Users, roles, automations, contract terms, imports" },
   sales_performance: { label: "Sales performance", built: true, note: "View = the sales leaderboard (close rate and revenue)" },
   projects: { label: "Project management", built: false },
-  purchasing: { label: "Purchasing", built: false },
+  purchasing: { label: "Purchasing", built: true, note: "Purchase orders to vendors; Edit = build, change and send POs" },
   crews: { label: "Crews", built: false },
   financing: { label: "Financing (GoodLeap)", built: false },
   commissions: { label: "Commissions & sub pay", built: true, note: "Edit = finalize rep commissions and sub payouts" },

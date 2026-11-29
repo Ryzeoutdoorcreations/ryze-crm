@@ -9,6 +9,7 @@ export const SETTINGS_TABS = [
   { href: "/settings/selections", label: "Colors & materials" },
   { href: "/settings/presentation", label: "Presentation" },
   { href: "/settings/crews", label: "Crews" },
+  { href: "/settings/vendors", label: "Vendors & materials" },
   { href: "/settings/automations", label: "Automations" },
   { href: "/settings/integrations", label: "Integrations" },
   { href: "/settings/contracts", label: "Contract terms" },

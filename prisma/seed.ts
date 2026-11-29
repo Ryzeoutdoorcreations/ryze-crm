@@ -1,6 +1,7 @@
 import { PrismaClient, PipelineKind } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { DEFAULT_ROLES } from "../src/lib/permissions";
+import { DEFAULT_MATERIALS, DEFAULT_VENDORS } from "../src/lib/purchasing-defaults";
 
 const db = new PrismaClient();
 
@@ -172,6 +173,15 @@ async function main() {
     await db.setting.upsert({ where: { key: "seed.ownerPassword" }, update: { value: marker }, create: { key: "seed.ownerPassword", value: marker } });
   }
   // Team messaging starts with a #general channel for everyone (once; after that, channels are managed in Messages).
+  // Vendors and base materials for purchase orders (David, 2026-11-29). Once only, so his edits in Settings stay.
+  if (!(await db.setting.findUnique({ where: { key: "purchasing.seeded2026-11-29" } }))) {
+    for (const v of DEFAULT_VENDORS) await db.vendor.upsert({ where: { name: v.name }, update: {}, create: v });
+    if (!(await db.baseMaterial.count())) {
+      for (const [i, { vendor, ...m }] of DEFAULT_MATERIALS.entries())
+        await db.baseMaterial.create({ data: { ...m, order: i, vendorId: (await db.vendor.findUnique({ where: { name: vendor } }))?.id ?? null } });
+    }
+    await db.setting.create({ data: { key: "purchasing.seeded2026-11-29", value: true } });
+  }
   if (!(await db.setting.findUnique({ where: { key: "messages.seeded" } }))) {
     if (!(await db.chatChannel.count({ where: { kind: "channel" } }))) {
       await db.chatChannel.create({ data: { kind: "channel", name: "general", visibility: "team", description: "Company-wide news and questions" } });

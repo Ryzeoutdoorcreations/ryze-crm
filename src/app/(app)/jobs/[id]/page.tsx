@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { fieldCrewWhere } from "@/lib/crews";
 import { requireAccess } from "@/lib/auth";
-import { can } from "@/lib/permissions";
+import { can, canSeeCosts } from "@/lib/permissions";
 import { assertCustomer } from "@/lib/scope";
 import { date, phone, usd } from "@/lib/format";
 import { INVOICE_KINDS, INVOICE_STATUS, STATUS_STYLE, jobBalanceToBill } from "@/lib/invoices";
@@ -14,6 +14,7 @@ import { jobAdjustments, CHARGE_TO } from "@/lib/adjustments";
 import { DeductionForm } from "@/components/deduction-form";
 import { JobWorkOrder } from "@/components/job-work-order";
 import { JobStage } from "@/components/job-stage";
+import { JobPurchaseOrders } from "@/components/job-purchase-orders";
 import { completeVisitAction, scheduleVisitAction } from "../../production/calendar/actions";
 import { ymd as azYmd } from "@/lib/day-map";
 
@@ -92,6 +93,8 @@ export default async function JobPage({ params, searchParams }: { params: Promis
       </div>
 
       <JobWorkOrder jobId={job.id} quoteId={job.quoteId} visitNotes={job.visits.filter((v) => v.instructions).map((v) => ({ id: v.id, when: v.startAt ? date(v.startAt) : (v.title ?? "Visit"), text: v.instructions! }))} />
+
+      {can(perms, "purchasing") && <JobPurchaseOrders jobId={job.id} canEdit={can(perms, "purchasing", "edit")} showCost={canSeeCosts(perms)} stageKey={job.stage?.key ?? null} />}
 
       {editable && (
         <details className="bg-white rounded-xl border border-slate-200 p-5 text-sm">

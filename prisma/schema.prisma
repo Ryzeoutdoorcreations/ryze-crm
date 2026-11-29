@@ -299,6 +299,12 @@ model Product {
   /// Who Ryze buys this product from; purchase orders put it on this vendor's PO (Settings > Vendors & materials)
   /// Goes on vendor purchase orders (real products). Off for installation, labor, demo and other work (David 2026-11-29)
   onPo         Boolean     @default(false)
+  /// How the vendor sells it, when that differs from the quote: order 1 poUnit for every poPer of the quote's unit
+  /// (David 2026-11-29: infill = 1 bag per 25 sq ft). Empty = order the quote's quantity as is.
+  poUnit       String?
+  poPer        Decimal?    @db.Decimal(12, 3)
+  /// up, down (infill: even bags) or nearest
+  poRounding   String      @default("up")
   vendorId     String?
   vendor       Vendor?     @relation(fields: [vendorId], references: [id], onDelete: SetNull)
 

@@ -32,7 +32,11 @@ export function normUnit(u: string): string {
   return u.trim();
 }
 
-export type WorkLine = { id: string; name: string; description: string; section: string; quantity: number; unit: string; productId: string | null; vendorId: string | null; onPo: boolean; picks: string[]; service: boolean };
+export type WorkLine = { id: string; name: string; description: string; section: string; quantity: number; unit: string; productId: string | null; vendorId: string | null; onPo: boolean; conv: Conversion; picks: string[]; service: boolean };
+/** "Order as" on the price book item: 1 `unit` for every `per` of the quote's unit. */
+export type Conversion = { unit: string; per: number; rounding: string } | null;
+const toConv = (p: { poUnit: string | null; poPer: unknown; poRounding: string } | null | undefined): Conversion =>
+  p?.poUnit && Number(p.poPer) > 0 ? { unit: p.poUnit, per: Number(p.poPer), rounding: p.poRounding } : null;
 
 /**
  * The job's work order lines (the approved option, without unpicked add-ons), with the real quantity: ArcSite lines are
@@ -44,7 +48,7 @@ export async function jobWorkLines(jobId: string): Promise<WorkLine[]> {
   const q = await db.quote.findUnique({ where: { id: job.quoteId }, select: {
     approvedOptionId: true,
     options: { select: { id: true, selected: true, lineItems: { where: { isOptional: false }, orderBy: { order: "asc" }, select: {
-      id: true, name: true, description: true, quantity: true, unit: true, qtyNote: true, section: true, productId: true, product: { select: { category: true, vendorId: true, onPo: true } },
+      id: true, name: true, description: true, quantity: true, unit: true, qtyNote: true, section: true, productId: true, product: { select: { category: true, vendorId: true, onPo: true, poUnit: true, poPer: true, poRounding: true } },
       selections: { select: { group: { select: { name: true } }, option: { select: { name: true } } } } } } } } } });
   const option = q?.options.find((o) => o.id === q.approvedOptionId) ?? q?.options.find((o) => o.selected) ?? q?.options[0];
   return (option?.lineItems ?? []).map((l) => {
@@ -52,7 +56,7 @@ export async function jobWorkLines(jobId: string): Promise<WorkLine[]> {
     const noteQty = m ? Number(m[1].replace(/,/g, "")) : 0;
     const fromNote = noteQty > 0 && Number(l.quantity) === 1;
     return {
-      id: l.id, name: l.name, description: l.description ?? "", section: l.section ?? "", productId: l.productId, vendorId: l.product?.vendorId ?? null, onPo: l.product?.onPo ?? false,
+      id: l.id, name: l.name, description: l.description ?? "", section: l.section ?? "", productId: l.productId, vendorId: l.product?.vendorId ?? null, onPo: l.product?.onPo ?? false, conv: toConv(l.product),
       quantity: fromNote ? noteQty : Number(l.quantity),
       unit: normUnit(fromNote ? (m![2] || ENUM_UNIT[l.unit]) : ENUM_UNIT[l.unit] ?? l.unit),
       picks: l.selections.filter((s) => s.option).map((s) => `${s.group.name}: ${s.option!.name}`),
@@ -88,9 +92,9 @@ export async function planPurchaseOrders(jobId: string): Promise<{ drafts: Draft
   ]);
   // Lines not linked to a price book item use the item with the same name, if there is one.
   const named = await db.product.findMany({ where: { name: { in: lines.filter((l) => !l.productId).map((l) => l.name.trim()), mode: "insensitive" } },
-    orderBy: { active: "desc" }, select: { name: true, vendorId: true, onPo: true } });
-  const byName = new Map<string, { vendorId: string | null; onPo: boolean }>();
-  for (const p of named) if (!byName.has(p.name.trim().toLowerCase())) byName.set(p.name.trim().toLowerCase(), p);
+    orderBy: { active: "desc" }, select: { name: true, vendorId: true, onPo: true, poUnit: true, poPer: true, poRounding: true } });
+  const byName = new Map<string, { vendorId: string | null; onPo: boolean; conv: Conversion }>();
+  for (const p of named) if (!byName.has(p.name.trim().toLowerCase())) byName.set(p.name.trim().toLowerCase(), { vendorId: p.vendorId, onPo: p.onPo, conv: toConv(p) });
   const byVendor = new Map<string | null, DraftLine[]>();
   const add = (v: string | null, l: DraftLine) => byVendor.set(v, [...(byVendor.get(v) ?? []), l]);
   const notOrdered: WorkLine[] = [];
@@ -98,10 +102,15 @@ export async function planPurchaseOrders(jobId: string): Promise<{ drafts: Draft
   for (const l of lines) {
     // Only price book items switched to "Order on PO" are ordered (David 2026-11-29: products only, never installation or labor).
     // Vendor: the one picked on the item, else the vendor whose "supplies" words match, else a PO with no vendor yet.
-    const item = l.productId ? { vendorId: l.vendorId, onPo: l.onPo } : byName.get(l.name.trim().toLowerCase());
+    const item = l.productId ? { vendorId: l.vendorId, onPo: l.onPo, conv: l.conv } : byName.get(l.name.trim().toLowerCase());
     if (!item?.onPo) { notOrdered.push(l); continue; }
     const vendor = item.vendorId ? vendors.find((v) => v.id === item.vendorId) : vendors.find((v) => matches(l, words(v.supplies)));
-    add(vendor?.id ?? null, { name: l.name, quantity: Math.round(l.quantity * 100) / 100, unit: l.unit, unitCost: 0, note: l.picks.join(" · ") || null, source: "product" });
+    // Sold differently than quoted (infill: quoted by the sq ft, bought by the bag): convert, and keep the working-out in the note.
+    const c = item.conv;
+    const exact = c ? l.quantity / c.per : l.quantity;
+    const qty = !c ? Math.round(l.quantity * 100) / 100 : Math.max(1, c.rounding === "down" ? Math.floor(exact + 1e-9) : c.rounding === "nearest" ? Math.round(exact) : roundUp(exact));
+    const calc = c ? `For ${fmt(l.quantity)} ${l.unit}: 1 ${c.unit} per ${fmt(c.per)} ${l.unit}, rounded ${c.rounding === "nearest" ? "to nearest" : c.rounding}.` : "";
+    add(vendor?.id ?? null, { name: l.name, quantity: qty, unit: c ? c.unit : l.unit, unitCost: 0, note: [l.picks.join(" · "), calc].filter(Boolean).join(" · ") || null, source: "product" });
   }
 
   for (const m of materials) {
@@ -179,6 +188,9 @@ export async function allOrdered(jobId: string) {
 export const poTotal = (lines: { quantity: unknown; unitCost: unknown }[]) =>
   lines.reduce((s, l) => s + Number(l.quantity) * Number(l.unitCost), 0);
 
+/** The note as the vendor sees it: color picks and the PM's notes, without Ryze's working-out ("For 500 sq ft: …"). */
+export const vendorNote = (note: string | null) => note?.replace(/(^|\s·\s)For [^·]*$/, "").trim() || null;
+
 /** The email to the vendor, for the Mail app (mailto:). */
 export function poEmail(po: { number: number; neededBy: Date | null; deliverTo: string | null; notes: string | null;
   vendor: { contactName: string | null } | null; job: { number: number };
@@ -187,7 +199,7 @@ export function poEmail(po: { number: number; neededBy: Date | null; deliverTo: 
   const body = [
     `Hi${po.vendor?.contactName ? ` ${po.vendor.contactName.split(" ")[0]}` : ""},`, "",
     `Please fill Ryze Outdoor Creations purchase order #${po.number} (job #${po.job.number}):`, "",
-    ...po.lines.map((l) => `- ${fmt(Number(l.quantity))} ${l.unit}  ${l.name}${l.note && !l.note.startsWith("For ") ? ` (${l.note})` : ""}`), "",
+    ...po.lines.map((l) => `- ${fmt(Number(l.quantity))} ${l.unit}  ${l.name}${vendorNote(l.note) ? ` (${vendorNote(l.note)})` : ""}`), "",
     `Needed by: ${when}`,
     ...(po.deliverTo ? [`Deliver to: ${po.deliverTo}`] : []),
     ...(po.notes ? ["", po.notes] : []), "",

@@ -22,3 +22,5 @@ export const DEFAULT_MATERIALS = [
  */
 export const NOT_ORDERED = /install|demo|removal|remove|labor|labour|prep|grading|support|logistics|terms|maintenance|connection|permit|repair|cleanup|clean-up|haul/i;
 export const guessOnPo = (name: string, category: string | null | undefined) => (category ?? "product") !== "service" && !NOT_ORDERED.test(name);
+/** David 2026-11-29: infill is bought by the bag, 1 bag per 25 sq ft of the quote, rounded down. Applied to new items. */
+export const guessOrderAs = (name: string) => (/infill/i.test(name) ? { poUnit: "bag", poPer: 25, poRounding: "down" } : {});

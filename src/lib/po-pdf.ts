@@ -1,6 +1,7 @@
 /** The purchase order as a PDF file, for the PM to save, share to Mail, or for the vendor's link. */
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import { db } from "./db";
+import { vendorNote } from "./purchasing";
 
 const fmtQty = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 const day = (d: Date | null) => (d ? d.toLocaleDateString("en-US", { timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric", year: "numeric" }) : "");
@@ -85,7 +86,7 @@ export async function poPdf(id: string, opts: { showCost: boolean; logoUrl?: str
   for (const l of po.lines) {
     const nameRows = wrap(l.name, bold, 10, itemW);
     // The vendor doesn't need Ryze's working-out ("For 452 sq ft …: 1 bag per 25 sq ft"), only notes like colors.
-    const note = l.source === "material" && l.note?.startsWith("For ") ? null : l.note;
+    const note = vendorNote(l.note);
     const noteRows = note ? wrap(note, font, 9, itemW) : [];
     const h = nameRows.length * 13 + noteRows.length * 12 + 8;
     if (y - h < M + 40) { page = pdf.addPage([W, H]); y = H - M; head(); }

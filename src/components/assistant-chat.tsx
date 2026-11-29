@@ -18,6 +18,29 @@ const speakable = (t: string) => t.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").repla
 /** iPhone or iPad (iPadOS reports itself as a Mac with a touch screen). */
 const isApple = () => typeof navigator !== "undefined" && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
 
+/**
+ * iPhones mute web audio in Silent mode unless the page asks for "playback" audio (like a music app). Two ways, both free:
+ * Safari 16.4+'s audioSession setting, and quietly playing a silent clip, which switches older iPhones over too.
+ * Both have to start from a tap.
+ */
+let silentClip: HTMLAudioElement | null = null;
+function silentWavUrl() {
+  const rate = 8000, n = rate / 2; // half a second of silence
+  const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const str = (o: number, t: string) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); str(8, "WAVE"); str(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, "data"); v.setUint32(40, n * 2, true);
+  return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+}
+function playThroughSilentMode() {
+  try { const nav = navigator as Navigator & { audioSession?: { type: string } }; if (nav.audioSession) nav.audioSession.type = "playback"; } catch {}
+  try {
+    if (!silentClip) { silentClip = new Audio(silentWavUrl()); silentClip.loop = true; silentClip.setAttribute("playsinline", ""); }
+    void silentClip.play().catch(() => {});
+  } catch {}
+}
+function stopSilentClip() { try { silentClip?.pause(); } catch {} }
+
 function pickVoice(): SpeechSynthesisVoice | null {
   const voices = window.speechSynthesis?.getVoices() ?? [];
   // Only voices already on the device: "Enhanced" voices that aren't downloaded, and some online voices, play nothing.
@@ -96,7 +119,7 @@ export function AssistantChat({ userId, firstName, suggestions }: { userId: stri
 
   const speakRun = useRef(0);
   const [soundHint, setSoundHint] = useState(false);
-  const stopSpeaking = () => { speakRun.current++; window.speechSynthesis?.cancel(); setSpeakingIdx(null); };
+  const stopSpeaking = () => { speakRun.current++; window.speechSynthesis?.cancel(); stopSilentClip(); setSpeakingIdx(null); };
   const speak = useCallback((text: string, idx: number) => {
     const synth = window.speechSynthesis;
     if (!synth || typeof SpeechSynthesisUtterance === "undefined") { setMicHint("This browser can't read answers aloud."); return; }
@@ -107,7 +130,7 @@ export function AssistantChat({ userId, firstName, suggestions }: { userId: stri
     let i = 0;
     const next = () => {
       if (run !== speakRun.current) return;
-      if (i >= parts.length) { setSpeakingIdx((cur) => (cur === idx ? null : cur)); return; }
+      if (i >= parts.length) { stopSilentClip(); setSpeakingIdx((cur) => (cur === idx ? null : cur)); return; }
       const u = new SpeechSynthesisUtterance(parts[i++]);
       if (voice) u.voice = voice;
       u.lang = voice?.lang ?? "en-US";
@@ -117,7 +140,7 @@ export function AssistantChat({ userId, firstName, suggestions }: { userId: stri
       synth.speak(u);
     };
     setSpeakingIdx(idx);
-    if (isApple()) setSoundHint(true);
+    if (isApple()) { playThroughSilentMode(); setSoundHint(true); }
     synth.resume(); // Chrome can get stuck "paused"
     // Safari drops a speak() that comes right after cancel(), so only cancel when something is playing, then wait a moment.
     if (synth.speaking || synth.pending) { synth.cancel(); setTimeout(next, 150); } else next();
@@ -126,6 +149,7 @@ export function AssistantChat({ userId, firstName, suggestions }: { userId: stri
   const unlockSpeech = () => {
     try {
       const s = window.speechSynthesis;
+      if (isApple()) playThroughSilentMode();
       if (!s || s.speaking || s.pending) return;
       const u = new SpeechSynthesisUtterance(" ");
       u.volume = 0;
@@ -173,10 +197,11 @@ export function AssistantChat({ userId, firstName, suggestions }: { userId: stri
       }
       answer = answer.trim();
       update((m) => ({ ...m, pending: false, status: undefined, text: m.error ? m.text : answer || "I couldn't come up with an answer. Try asking another way." }));
-      if (answer && (spoken || readAloud)) speak(answer, idx);
+      if (answer && (spoken || readAloud)) speak(answer, idx); else stopSilentClip();
     } catch {
       update((m) => ({ ...m, pending: false, error: true, status: undefined, text: answer || "Couldn't reach the assistant. Check your connection and try again." }));
     } finally {
+      if (!answer) stopSilentClip();
       setBusy(false);
     }
   }
@@ -273,7 +298,7 @@ export function AssistantChat({ userId, firstName, suggestions }: { userId: stri
       <div className="fixed inset-x-0 bottom-[calc(3.6rem+env(safe-area-inset-bottom))] z-30 border-t border-slate-200 bg-slate-50/95 px-3 py-2 backdrop-blur md:px-8">
         <div className="mx-auto max-w-3xl">
           {micHint && <p className="mb-1.5 text-xs text-amber-800">{micHint}</p>}
-          {soundHint && speakingIdx !== null && <p className="mb-1.5 text-xs text-slate-600">🔊 Reading aloud. No sound? Turn off Silent mode (the switch or Action button on the side) and turn the volume up.</p>}
+          {soundHint && speakingIdx !== null && <p className="mb-1.5 text-xs text-slate-600">🔊 Reading aloud. No sound? Turn the volume up, and if it&apos;s still quiet, turn off Silent mode.</p>}
           {listening && <p className="mb-1.5 text-xs font-medium text-red-600">● Listening… tap the mic again when you&apos;re done</p>}
           <form onSubmit={(e) => { e.preventDefault(); void send(input); }} className="flex items-end gap-2">
             <button type="button" onClick={toggleMic} aria-label={listening ? "Stop listening" : "Ask by voice"} aria-pressed={listening}

@@ -62,6 +62,7 @@ model User {
   chatMemberships    ChatMember[]
   chatMessages       ChatMessage[]
   pushSubscriptions  PushSubscription[]
+  aiUsage            AiUsage[]
 }
 
 model AuditLog {
@@ -1021,4 +1022,28 @@ model PurchaseOrderLine {
   source    String        @default("manual")
   order     Int           @default(0)
   @@index([poId])
+}
+
+// ───────────── AI assistant ─────────────
+
+/// One question answered by the built-in assistant: which model, how many tokens, and what it cost.
+/// Used for the monthly spending cap and the usage table in Settings > AI assistant. The question itself isn't stored.
+model AiUsage {
+  id               String   @id @default(cuid())
+  userId           String?
+  user             User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  /// The model that answered (claude-haiku-5-5 or claude-sonnet-5-5)
+  model            String
+  inputTokens      Int      @default(0)
+  outputTokens     Int      @default(0)
+  cacheReadTokens  Int      @default(0)
+  cacheWriteTokens Int      @default(0)
+  /// Lookups the assistant ran in the CRM to answer
+  toolCalls        Int      @default(0)
+  /// Estimated cost in millionths of a dollar (1,000,000 = $1)
+  costMicros       Int      @default(0)
+  createdAt        DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([userId, createdAt])
 }

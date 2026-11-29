@@ -1,0 +1,324 @@
+import "server-only";
+/**
+ * What the AI assistant can look up. Every tool runs as the person asking: it is only offered when their role can
+ * open that part of the CRM, and each query uses the same "own records only" filters the screens use, so the
+ * assistant can never tell someone more than they could see by tapping around the app themselves.
+ * Field Crew get their own install schedule and work orders only, with no money loaded from the database at all.
+ */
+import { z } from "zod";
+import type Anthropic from "@anthropic-ai/sdk";
+import type { Prisma } from "@prisma/client";
+import { db } from "../db";
+import type { getSession } from "../auth";
+import { can, canSeeCosts } from "../permissions";
+import { appointmentScope, customerScope, invoiceScope, jobScope, opportunityScope, quoteScope } from "../scope";
+import { addDays, azMidnight, ymd } from "../day-map";
+import { companyTotals, leaderboard, PERIODS, type Period } from "../leaderboard";
+
+export type AiSession = NonNullable<Awaited<ReturnType<typeof getSession>>>;
+
+const TZ = "America/Phoenix";
+const when = (d: Date | null | undefined) => (d ? d.toLocaleString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : null);
+const day = (d: Date | null | undefined) => (d ? d.toLocaleDateString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", year: "numeric" }) : null);
+const money = (n: Prisma.Decimal | number | null | undefined) => (n == null ? null : Math.round(Number(n) * 100) / 100);
+const addr = (p?: { street1: string | null; city: string | null; state: string | null; zip: string | null } | null) =>
+  p ? [p.street1, [p.city, p.state].filter(Boolean).join(", "), p.zip].filter(Boolean).join(", ") || null : null;
+const contains = (q: string) => ({ contains: q, mode: "insensitive" as const });
+const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
+
+/** Customers matching a name, phone, email or street. */
+function customerSearch(q: string): Prisma.CustomerWhereInput {
+  const digits = q.replace(/\D/g, "");
+  return { OR: [
+    { displayName: contains(q) }, { email: contains(q) }, { companyName: contains(q) },
+    ...(digits.length >= 4 ? [{ phone: { contains: digits.slice(-10) } }] : []),
+    { properties: { some: { street1: contains(q) } } },
+  ] };
+}
+
+type Tool = {
+  def: Anthropic.Beta.BetaTool;
+  input: z.ZodTypeAny;
+  allowed: (s: AiSession) => boolean;
+  run: (s: AiSession, input: never) => Promise<unknown>;
+};
+
+const tool = <S extends z.ZodTypeAny>(t: { name: string; description: string; schema: Record<string, unknown>; input: S; allowed: (s: AiSession) => boolean; run: (s: AiSession, input: z.infer<S>) => Promise<unknown> }): Tool => ({
+  def: { name: t.name, description: t.description, input_schema: { type: "object", additionalProperties: false, ...t.schema } as Anthropic.Beta.BetaTool.InputSchema, eager_input_streaming: true },
+  input: t.input, allowed: t.allowed, run: t.run as Tool["run"],
+});
+
+const TOOLS: Tool[] = [
+  tool({
+    name: "search_customers",
+    description: "Find customers or leads by name, phone number, email or street address. Returns up to 10 matches with their id, which other tools take.",
+    schema: { properties: { query: { type: "string", description: "Name, phone, email or street" } }, required: ["query"] },
+    input: z.object({ query: z.string().min(1).max(100) }),
+    allowed: (s) => can(s.perms, "customers") || can(s.perms, "leads"),
+    run: async (s, { query }) => {
+      const full = can(s.perms, "customers");
+      const rows = await db.customer.findMany({
+        where: { AND: [customerSearch(query.trim()), customerScope(s), { mergedIntoId: null, isTest: false }] },
+        take: 10, orderBy: { updatedAt: "desc" },
+        select: { id: true, displayName: true, phone: true, email: true, billingCity: true, archived: true,
+          properties: { take: 1, select: { street1: true, city: true, state: true, zip: true } },
+          opportunities: { where: opportunityScope(s), orderBy: { updatedAt: "desc" }, take: 1, select: { stage: { select: { name: true } }, owner: { select: { name: true } } } } },
+      });
+      return { matches: rows.map((c) => ({
+        id: c.id, name: c.displayName, phone: c.phone, email: c.email, address: addr(c.properties[0]) ?? c.billingCity,
+        latestDealStage: c.opportunities[0]?.stage.name ?? null, salesRep: c.opportunities[0]?.owner?.name ?? null,
+        ...(full ? { link: `/customers/${c.id}` } : {}), ...(c.archived ? { archived: true } : {}),
+      })) };
+    },
+  }),
+
+  tool({
+    name: "get_customer",
+    description: "Everything about one customer that this person may see: contact info, addresses, deals, appointments, quotes, jobs, invoices and recent notes. Needs the id from search_customers.",
+    schema: { properties: { customerId: { type: "string" } }, required: ["customerId"] },
+    input: z.object({ customerId: z.string().min(1).max(40) }),
+    allowed: (s) => can(s.perms, "customers"),
+    run: async (s, { customerId }) => {
+      const c = await db.customer.findFirst({ where: { id: customerId, ...customerScope(s) },
+        select: { id: true, displayName: true, phone: true, email: true, notes: true, tags: true, createdAt: true,
+          leadSource: { select: { name: true } }, assignedTo: { select: { name: true } },
+          properties: { select: { street1: true, city: true, state: true, zip: true } } } });
+      if (!c) return { error: "No customer with that id that you can see." };
+      const p = s.perms;
+      const [deals, appts, quotes, jobs, invoices, notes] = await Promise.all([
+        can(p, "pipeline") ? db.opportunity.findMany({ where: { customerId, ...opportunityScope(s) }, orderBy: { updatedAt: "desc" }, take: 5,
+          select: { title: true, value: true, stageEnteredAt: true, nextActionAt: true, nextActionNote: true, lostReason: true, stage: { select: { name: true } }, owner: { select: { name: true } }, setter: { select: { name: true } }, leadSource: { select: { name: true } } } }) : null,
+        can(p, "scheduling") ? db.appointment.findMany({ where: { customerId, ...appointmentScope(s) }, orderBy: { startAt: "desc" }, take: 5,
+          select: { type: true, status: true, startAt: true, assignedTo: { select: { name: true } }, notes: true } }) : null,
+        can(p, "quotes") ? db.quote.findMany({ where: { customerId }, orderBy: { updatedAt: "desc" }, take: 5,
+          select: { id: true, number: true, title: true, status: true, total: true, discount: true, sentAt: true, approvedAt: true } }) : null,
+        can(p, "production") || can(p, "financials") ? db.job.findMany({ where: { customerId }, orderBy: { createdAt: "desc" }, take: 5,
+          select: { id: true, number: true, title: true, contractValue: true, startAt: true, completedAt: true, stage: { select: { name: true } }, projectManager: { select: { name: true } } } }) : null,
+        can(p, "financials") ? db.invoice.findMany({ where: { customerId }, orderBy: { createdAt: "desc" }, take: 5,
+          select: { id: true, number: true, subject: true, status: true, total: true, paid: true, balance: true, dueAt: true } }) : null,
+        db.activity.findMany({ where: { customerId, type: { in: ["note", "call", "text", "email", "contact_attempt"] } }, orderBy: { occurredAt: "desc" }, take: 8,
+          select: { type: true, body: true, occurredAt: true, user: { select: { name: true } } } }),
+      ]);
+      return {
+        customer: { name: c.displayName, phone: c.phone, email: c.email, addresses: c.properties.map(addr).filter(Boolean), leadSource: c.leadSource?.name, assignedRep: c.assignedTo?.name, tags: c.tags, notes: c.notes, customerSince: day(c.createdAt), link: `/customers/${c.id}` },
+        deals: deals?.map((d) => ({ title: d.title, stage: d.stage.name, inStageSince: day(d.stageEnteredAt), value: money(d.value), rep: d.owner?.name, setter: d.setter?.name, source: d.leadSource?.name, nextAction: d.nextActionAt ? `${day(d.nextActionAt)} ${d.nextActionNote ?? ""}`.trim() : null, lostReason: d.lostReason })),
+        appointments: appts?.map((a) => ({ when: when(a.startAt), type: a.type, status: a.status, rep: a.assignedTo?.name ?? "not assigned yet", notes: a.notes })),
+        quotes: quotes?.map((q) => ({ number: q.number, title: q.title, status: q.status, total: money(q.total), discount: money(q.discount), sent: day(q.sentAt), approved: day(q.approvedAt), link: `/quotes/${q.id}` })),
+        jobs: jobs?.map((j) => ({ number: j.number, title: j.title, stage: j.stage?.name, contractValue: money(j.contractValue), start: day(j.startAt), completed: day(j.completedAt), projectManager: j.projectManager?.name, ...(can(p, "production") ? { link: `/jobs/${j.id}` } : {}) })),
+        invoices: invoices?.map((i) => ({ number: i.number, subject: i.subject, status: i.status, total: money(i.total), paid: money(i.paid), balance: money(i.balance), due: day(i.dueAt), link: `/invoices/${i.id}` })),
+        recentNotes: notes.map((n) => ({ when: when(n.occurredAt), type: n.type, by: n.user?.name, text: n.body?.slice(0, 400) })),
+      };
+    },
+  }),
+
+  tool({
+    name: "list_appointments",
+    description: "Appointments on the calendar between two dates (Arizona time), optionally for one sales rep or only the ones with no rep assigned yet.",
+    schema: { properties: {
+      from: { type: "string", description: "First day, YYYY-MM-DD" }, to: { type: "string", description: "Last day, YYYY-MM-DD (inclusive)" },
+      repName: { type: "string", description: "Only this rep's appointments (part of their name is fine)" },
+      unassignedOnly: { type: "boolean", description: "Only appointments with no rep yet" },
+    }, required: ["from", "to"] },
+    input: z.object({ from: dateStr, to: dateStr, repName: z.string().max(60).optional(), unassignedOnly: z.boolean().optional() }),
+    allowed: (s) => can(s.perms, "scheduling"),
+    run: async (s, { from, to, repName, unassignedOnly }) => {
+      const rows = await db.appointment.findMany({
+        where: { AND: [appointmentScope(s), { startAt: { gte: azMidnight(from), lt: azMidnight(addDays(to, 1)) } },
+          unassignedOnly ? { assignedToId: null } : {}, repName ? { assignedTo: { name: contains(repName) } } : {}, { customer: { isTest: false } }] },
+        orderBy: { startAt: "asc" }, take: 60,
+        select: { type: true, status: true, startAt: true, notes: true, assignedTo: { select: { name: true } },
+          customer: { select: { id: true, displayName: true, phone: true, billingCity: true, properties: { take: 1, select: { street1: true, city: true, state: true, zip: true } } } } },
+      });
+      return { count: rows.length, appointments: rows.map((a) => ({ when: when(a.startAt), type: a.type, status: a.status, rep: a.assignedTo?.name ?? "not assigned yet",
+        customer: a.customer.displayName, phone: a.customer.phone, address: addr(a.customer.properties[0]) ?? a.customer.billingCity, notes: a.notes?.slice(0, 200),
+        ...(can(s.perms, "customers") ? { link: `/customers/${a.customer.id}` } : {}) })) };
+    },
+  }),
+
+  tool({
+    name: "sales_pipeline",
+    description: "Open sales deals: a count and dollar total for every stage, plus the deals in one stage or for one rep. Use staleOnly for deals stuck in their stage longer than the stage allows.",
+    schema: { properties: {
+      stage: { type: "string", description: "Stage name, e.g. 'Follow-Up' or 'Rehash'" },
+      repName: { type: "string", description: "Only this rep's deals" },
+      staleOnly: { type: "boolean" },
+    } },
+    input: z.object({ stage: z.string().max(60).optional(), repName: z.string().max(60).optional(), staleOnly: z.boolean().optional() }),
+    allowed: (s) => can(s.perms, "pipeline"),
+    run: async (s, { stage, repName, staleOnly }) => {
+      const base: Prisma.OpportunityWhereInput = { AND: [opportunityScope(s), { customer: { isTest: false } }, repName ? { owner: { name: contains(repName) } } : {}] };
+      const [stages, groups] = await Promise.all([
+        db.pipelineStage.findMany({ where: { pipeline: "SALES" }, orderBy: { order: "asc" } }),
+        db.opportunity.groupBy({ by: ["stageId"], where: base, _count: { _all: true }, _sum: { value: true } }),
+      ]);
+      const byStage = stages.map((st) => { const g = groups.find((x) => x.stageId === st.id); return { stage: st.name, deals: g?._count._all ?? 0, value: money(g?._sum.value ?? 0), closedStage: st.isWon || st.isLost }; });
+      const picked = stage ? stages.find((st) => st.name.toLowerCase().includes(stage.toLowerCase())) : null;
+      let deals = picked || staleOnly ? await db.opportunity.findMany({
+        where: { AND: [base, picked ? { stageId: picked.id } : { stage: { isWon: false, isLost: false } }] }, orderBy: { stageEnteredAt: "asc" }, take: staleOnly ? 200 : 30,
+        select: { title: true, value: true, stageEnteredAt: true, nextActionAt: true, stage: { select: { name: true, staleAfterDays: true } }, owner: { select: { name: true } }, customer: { select: { id: true, displayName: true } } },
+      }) : [];
+      if (staleOnly) deals = deals.filter((d) => d.stage.staleAfterDays != null && Date.now() - d.stageEnteredAt.getTime() > d.stage.staleAfterDays * 86_400_000).slice(0, 30);
+      return { byStage, ...(stage && !picked ? { note: `No stage called "${stage}". Stages: ${stages.map((x) => x.name).join(", ")}` } : {}),
+        deals: deals.map((d) => ({ customer: d.customer.displayName, title: d.title, stage: d.stage.name, value: money(d.value), rep: d.owner?.name ?? "none",
+          daysInStage: Math.floor((Date.now() - d.stageEnteredAt.getTime()) / 86_400_000), nextAction: day(d.nextActionAt), link: `/customers/${d.customer.id}` })) };
+    },
+  }),
+
+  tool({
+    name: "list_quotes",
+    description: "Recent quotes, optionally by status (draft, sent, viewed, approved, converted, changes_requested, lost) or customer name.",
+    schema: { properties: { status: { type: "string" }, customerName: { type: "string" }, days: { type: "integer", description: "Only quotes updated in the last N days (default 30)" } } },
+    input: z.object({ status: z.string().max(30).optional(), customerName: z.string().max(80).optional(), days: z.number().int().min(1).max(3650).optional() }),
+    allowed: (s) => can(s.perms, "quotes"),
+    run: async (s, { status, customerName, days }) => {
+      const costs = canSeeCosts(s.perms);
+      const rows = await db.quote.findMany({
+        where: { AND: [quoteScope(s), { customer: { isTest: false } }, status ? { status } : {}, customerName ? { customer: { displayName: contains(customerName) } } : {},
+          { updatedAt: { gte: new Date(Date.now() - (days ?? 30) * 86_400_000) } }] },
+        orderBy: { updatedAt: "desc" }, take: 25,
+        select: { id: true, number: true, title: true, status: true, total: true, discount: true, sentAt: true, viewedAt: true, approvedAt: true, approvedOptionId: true,
+          customer: { select: { displayName: true } }, opportunity: { select: { owner: { select: { name: true } } } },
+          // Costs are only read when this person may see them (managers); everyone else gets the customer price.
+          options: costs ? { select: { id: true, selected: true, lineItems: { where: { isOptional: false }, select: { quantity: true, unitCost: true } } } } : { take: 0, select: { id: true, selected: true, lineItems: { take: 0, select: { quantity: true, unitCost: true } } } } },
+      });
+      return { count: rows.length, quotes: rows.map((q) => {
+        let cost: number | undefined;
+        if (costs) {
+          const o = q.options.find((x) => x.id === q.approvedOptionId) ?? q.options.find((x) => x.selected) ?? q.options[0];
+          cost = o ? Math.round(o.lineItems.reduce((a, l) => a + Number(l.quantity) * Number(l.unitCost), 0)) : undefined;
+        }
+        const total = Number(q.total);
+        return { number: q.number, customer: q.customer.displayName, title: q.title, status: q.status, total: money(q.total), discount: money(q.discount), rep: q.opportunity?.owner?.name,
+          sent: day(q.sentAt), viewed: day(q.viewedAt), approved: day(q.approvedAt), link: `/quotes/${q.id}`,
+          ...(cost !== undefined ? { internalCost: cost, marginPercent: total ? Math.round(((total - cost) / total) * 1000) / 10 : null } : {}) };
+      }) };
+    },
+  }),
+
+  tool({
+    name: "production_jobs",
+    description: "Jobs in the production pipeline: a count for every stage, plus the jobs in one stage, for one customer, or managed by one project manager.",
+    schema: { properties: { stage: { type: "string" }, customerName: { type: "string" }, projectManager: { type: "string" } } },
+    input: z.object({ stage: z.string().max(60).optional(), customerName: z.string().max(80).optional(), projectManager: z.string().max(60).optional() }),
+    allowed: (s) => can(s.perms, "production"),
+    run: async (s, { stage, customerName, projectManager }) => {
+      const base: Prisma.JobWhereInput = { AND: [jobScope(s), { customer: { isTest: false } }] };
+      const [stages, groups] = await Promise.all([
+        db.pipelineStage.findMany({ where: { pipeline: "PRODUCTION" }, orderBy: { order: "asc" } }),
+        db.job.groupBy({ by: ["stageId"], where: base, _count: { _all: true } }),
+      ]);
+      const picked = stage ? stages.find((st) => st.name.toLowerCase().includes(stage.toLowerCase())) : null;
+      const jobs = picked || customerName || projectManager ? await db.job.findMany({
+        where: { AND: [base, picked ? { stageId: picked.id } : {}, customerName ? { customer: { displayName: contains(customerName) } } : {}, projectManager ? { projectManager: { name: contains(projectManager) } } : {}] },
+        orderBy: { stageEnteredAt: "asc" }, take: 30,
+        select: { id: true, number: true, title: true, contractValue: true, startAt: true, completedAt: true, stageEnteredAt: true, stage: { select: { name: true } },
+          projectManager: { select: { name: true } }, customer: { select: { displayName: true } }, property: { select: { street1: true, city: true, state: true, zip: true } } },
+      }) : [];
+      return { byStage: stages.map((st) => ({ stage: st.name, jobs: groups.find((g) => g.stageId === st.id)?._count._all ?? 0 })),
+        ...(stage && !picked ? { note: `No stage called "${stage}". Stages: ${stages.map((x) => x.name).join(", ")}` } : {}),
+        jobs: jobs.map((j) => ({ number: j.number, customer: j.customer.displayName, title: j.title, stage: j.stage?.name, daysInStage: Math.floor((Date.now() - j.stageEnteredAt.getTime()) / 86_400_000),
+          contractValue: money(j.contractValue), start: day(j.startAt), completed: day(j.completedAt), projectManager: j.projectManager?.name, address: addr(j.property), link: `/jobs/${j.id}` })) };
+    },
+  }),
+
+  tool({
+    name: "install_schedule",
+    description: "Install and crew visits between two dates (Arizona time): who is going where, and the work order (items and quantities, colors picked). Field crew only ever see their own visits.",
+    schema: { properties: { from: { type: "string", description: "YYYY-MM-DD" }, to: { type: "string", description: "YYYY-MM-DD (inclusive)" }, crewName: { type: "string" }, includeWorkOrder: { type: "boolean" } }, required: ["from", "to"] },
+    input: z.object({ from: dateStr, to: dateStr, crewName: z.string().max(60).optional(), includeWorkOrder: z.boolean().optional() }),
+    allowed: (s) => can(s.perms, "production") || (can(s.perms, "projects") && !!s.user.crewMember),
+    run: async (s, { from, to, crewName, includeWorkOrder }) => {
+      const crewOnly = !can(s.perms, "production");
+      const mine = crewOnly ? s.user.crewMember?.id : null;
+      if (crewOnly && !mine) return { error: "This login isn't linked to a crew name yet. Ask the office to link it in Settings, then Users." };
+      const rows = await db.visit.findMany({
+        where: { AND: [{ startAt: { gte: azMidnight(from), lt: azMidnight(addDays(to, 1)) } }, mine ? { assignments: { some: { crewMemberId: mine } } } : {},
+          crewName && !crewOnly ? { assignments: { some: { crewMember: { name: contains(crewName) } } } } : {}] },
+        orderBy: { startAt: "asc" }, take: 40,
+        select: { title: true, status: true, startAt: true, allDay: true, completedAt: true, instructions: true, assignments: { select: { crewMember: { select: { name: true } } } },
+          job: { select: { id: true, number: true, title: true, customer: { select: { displayName: true } }, property: { select: { street1: true, city: true, state: true, zip: true } },
+            // Work order lines: names, quantities and picks only. Prices and costs are never selected here.
+            quote: { select: { approvedOptionId: true, options: { select: { id: true, selected: true, lineItems: { where: { isOptional: false }, orderBy: { order: "asc" },
+              select: { name: true, quantity: true, unit: true, selections: { select: { group: { select: { name: true } }, option: { select: { name: true } } } } } } } } } } } } },
+      });
+      return { count: rows.length, visits: rows.map((v) => {
+        const q = v.job?.quote;
+        const o = q?.options.find((x) => x.id === q.approvedOptionId) ?? q?.options.find((x) => x.selected) ?? q?.options[0];
+        return { when: v.allDay ? day(v.startAt) : when(v.startAt), customer: v.job?.customer.displayName ?? v.title, job: v.job ? `#${v.job.number} ${v.job.title ?? ""}`.trim() : null,
+          address: addr(v.job?.property), crew: v.assignments.map((a) => a.crewMember.name), done: !!v.completedAt, instructions: v.instructions,
+          ...(includeWorkOrder && o ? { workOrder: o.lineItems.map((l) => ({ item: l.name, qty: `${Number(l.quantity)} ${l.unit.toLowerCase()}`, picks: l.selections.map((x) => `${x.group.name}: ${x.option?.name ?? "not chosen yet"}`) })) } : {}),
+          ...(crewOnly ? { link: "/crew" } : v.job ? { link: `/jobs/${v.job.id}` } : {}) };
+      }) };
+    },
+  }),
+
+  tool({
+    name: "list_invoices",
+    description: "Invoices and what's owed: optionally by status (draft, sent, past_due, partial, paid, void) or customer name. Returns the total outstanding balance too.",
+    schema: { properties: { status: { type: "string" }, customerName: { type: "string" } } },
+    input: z.object({ status: z.string().max(20).optional(), customerName: z.string().max(80).optional() }),
+    allowed: (s) => can(s.perms, "financials"),
+    run: async (s, { status, customerName }) => {
+      const where: Prisma.InvoiceWhereInput = { AND: [invoiceScope(s), { customer: { isTest: false } }, status ? { status } : { status: { not: "void" } }, customerName ? { customer: { displayName: contains(customerName) } } : {}] };
+      const [rows, sum] = await Promise.all([
+        db.invoice.findMany({ where, orderBy: { updatedAt: "desc" }, take: 25, select: { id: true, number: true, subject: true, status: true, total: true, paid: true, balance: true, dueAt: true, customer: { select: { displayName: true } } } }),
+        db.invoice.aggregate({ where, _sum: { balance: true }, _count: { _all: true } }),
+      ]);
+      return { matching: sum._count._all, totalBalanceOwed: money(sum._sum.balance ?? 0),
+        invoices: rows.map((i) => ({ number: i.number, customer: i.customer.displayName, subject: i.subject, status: i.status, total: money(i.total), paid: money(i.paid), balance: money(i.balance), due: day(i.dueAt), link: `/invoices/${i.id}` })) };
+    },
+  }),
+
+  tool({
+    name: "sales_numbers",
+    description: "Sales results for a period: the rep leaderboard (sits, sales, close rate, revenue) and, for people who can see the dashboard, the company's total sales.",
+    schema: { properties: { period: { type: "string", enum: Object.keys(PERIODS) } }, required: ["period"] },
+    input: z.object({ period: z.enum(Object.keys(PERIODS) as [Period, ...Period[]]) }),
+    allowed: (s) => can(s.perms, "sales_performance") || can(s.perms, "dashboard"),
+    run: async (s, { period }) => ({
+      period: PERIODS[period],
+      ...(can(s.perms, "sales_performance") ? { leaderboard: (await leaderboard(period)).map((r, i) => ({ rank: i + 1, rep: r.name, sits: r.sits, sales: r.sales, closeRatePercent: r.closeRate, revenue: r.revenue, avgSale: Math.round(r.avgSale) })) } : {}),
+      ...(can(s.perms, "dashboard") ? { company: await companyTotals(period) } : {}),
+    }),
+  }),
+
+  tool({
+    name: "my_tasks",
+    description: "This person's open tasks (to-dos), including overdue ones, with the customer each is about.",
+    schema: { properties: {} },
+    input: z.object({}),
+    allowed: () => true,
+    run: async (s) => {
+      const rows = await db.task.findMany({ where: { completedAt: null, assignees: { some: { userId: s.user.id } } }, orderBy: { dueAt: "asc" }, take: 30,
+        select: { title: true, notes: true, dueAt: true, hasTime: true, customer: { select: { id: true, displayName: true } } } });
+      const today = ymd(new Date());
+      return { tasks: rows.map((t) => ({ title: t.title, notes: t.notes?.slice(0, 200), due: t.hasTime ? when(t.dueAt) : day(t.dueAt), overdue: ymd(t.dueAt) < today,
+        customer: t.customer?.displayName, ...(t.customer && can(s.perms, "customers") ? { link: `/customers/${t.customer.id}` } : {}) })) };
+    },
+  }),
+];
+
+/** The tools this person's role can use, in a fixed order (keeps the prompt cache warm). */
+export const toolsFor = (s: AiSession) => TOOLS.filter((t) => t.allowed(s));
+
+/** Runs one tool call. Anything wrong comes back as an error the model can read and recover from. */
+export async function runTool(s: AiSession, name: string, input: unknown): Promise<{ content: string; isError: boolean }> {
+  const t = toolsFor(s).find((x) => x.def.name === name);
+  if (!t) return { content: "That lookup isn't available for this person's role.", isError: true };
+  const parsed = t.input.safeParse(input);
+  if (!parsed.success) return { content: `Invalid input: ${parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}`, isError: true };
+  try {
+    const out = await t.run(s, parsed.data as never);
+    return { content: JSON.stringify(out).slice(0, 30_000), isError: false };
+  } catch (e) {
+    console.error("AI tool failed", name, e);
+    return { content: "The lookup failed. Try a narrower question.", isError: true };
+  }
+}
+
+/** Human words for the "Looking up…" line while a tool runs. */
+export const TOOL_LABELS: Record<string, string> = {
+  search_customers: "Searching customers", get_customer: "Opening the customer", list_appointments: "Checking the calendar",
+  sales_pipeline: "Checking the sales pipeline", list_quotes: "Looking at quotes", production_jobs: "Checking production",
+  install_schedule: "Checking the install schedule", list_invoices: "Looking at invoices", sales_numbers: "Pulling sales numbers", my_tasks: "Checking your tasks",
+};

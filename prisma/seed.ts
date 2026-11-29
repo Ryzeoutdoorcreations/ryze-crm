@@ -105,6 +105,13 @@ async function main() {
     const r = await db.crewMember.updateMany({ where: { active: true }, data: { active: false } });
     await db.setting.create({ data: { key: "crews.cleared2026-11-28", value: { count: r.count } } });
   }
+  // David (2026-11-28): card/check deals put 50% down, GoodLeap-financed deals 10%. The old single "suggested deposit"
+  // setting had been saved at 50%, which made the GoodLeap option show 50%; set both once to his rule.
+  if (!(await db.setting.findUnique({ where: { key: "contracts.deposits2026-11-28" } }))) {
+    for (const [key, value] of [["contracts.depositPercent", 10], ["contracts.cashDepositPercent", 50]] as const)
+      await db.setting.upsert({ where: { key }, update: { value }, create: { key, value } });
+    await db.setting.create({ data: { key: "contracts.deposits2026-11-28", value: true } });
+  }
   // David (2026-11-28) rewrote "What happens next"; put his wording in once, over whatever was saved before.
   if (!(await db.setting.findUnique({ where: { key: "proposal.timeline2026-11-28" } }))) {
     const value = "Sign & deposit | Today | Your rep picks your install date with you.\nWelcome call | Within 2 days | Our project team calls to introduce themselves and go over next steps.\nPre-production | Before install | Your materials are ordered and sent to your home, typically the day before install (sometimes up to 2 days before).\nInstall | Your install date | Our crew builds your project.\nFinalized project | Install complete | Our crew walks your project with you to make sure everything is perfect."; // same as SETTING_DEFAULTS in src/lib/settings.ts

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
 import { ACTIONS, ACTION_LABELS, MODULE_INFO, MODULES, can, type PermissionMap } from "@/lib/permissions";
+import { BulkButtons, BulkCheckbox } from "@/components/bulk-check";
 import { addRole, deleteRole, saveRolePermissions } from "./actions";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
@@ -15,15 +16,18 @@ export default async function RolesPage({ searchParams }: { searchParams: Promis
   const locked = role?.key === "owner" || !can(myPerms, "settings", "edit");
   const built = MODULES.filter((m) => MODULE_INFO[m].built), later = MODULES.filter((m) => !MODULE_INFO[m].built);
 
-  const rows = (mods: typeof MODULES[number][]) => mods.map((m) => (
+  const rows = (mods: typeof MODULES[number][], section: string) => mods.map((m) => (
     <tr key={m} className="border-t border-slate-100">
       <td className="py-2 pr-3">
         <p className="font-medium text-slate-800">{MODULE_INFO[m].label}</p>
         {MODULE_INFO[m].note && <p className="text-xs text-slate-500">{MODULE_INFO[m].note}</p>}
       </td>
+      <td className="text-center border-r border-slate-100">
+        <BulkCheckbox group={`row-${m}`} label={`All of ${MODULE_INFO[m].label}`} disabled={locked} />
+      </td>
       {ACTIONS.map((a) => (
         <td key={a} className="text-center">
-          <input type="checkbox" name={`${m}:${a}`} defaultChecked={perms[m]?.includes(a)} disabled={locked} className="h-4 w-4 accent-violet-700" aria-label={`${MODULE_INFO[m].label}: ${ACTION_LABELS[a]}`} />
+          <input type="checkbox" name={`${m}:${a}`} defaultChecked={perms[m]?.includes(a)} disabled={locked} data-groups={`all ${section} row-${m} col-${a}`} className="h-5 w-5 accent-violet-700" aria-label={`${MODULE_INFO[m].label}: ${ACTION_LABELS[a]}`} />
         </td>
       ))}
     </tr>
@@ -56,20 +60,38 @@ export default async function RolesPage({ searchParams }: { searchParams: Promis
             <span><b>Only their own records.</b> They see only customers assigned to them, deals they own and appointments they run (and the quotes, contracts and invoices for those customers). Everyone else&apos;s are hidden.</span>
           </label>
           {role.key === "owner" && <p className="text-sm text-slate-600">The Owner role always has full access to everything, so nobody can get locked out.</p>}
+          {!locked && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 px-3 py-2">
+              <span className="text-sm font-medium text-slate-700">Every box for {role.name}:</span>
+              <BulkButtons group="all" />
+            </div>
+          )}
           <div className="overflow-x-auto">
-            <table className="w-full text-sm min-w-[640px]">
-              <thead><tr className="text-slate-500">
+            <table className="w-full text-sm min-w-[700px]">
+              <thead><tr className="text-slate-500 align-bottom">
                 <th className="text-left font-medium py-1">Area</th>
-                {ACTIONS.map((a) => <th key={a} className="font-medium w-20">{ACTION_LABELS[a]}</th>)}
+                <th className="font-medium w-14 border-r border-slate-100">All</th>
+                {ACTIONS.map((a) => (
+                  <th key={a} className="font-medium w-20 pb-1">
+                    <span className="block">{ACTION_LABELS[a]}</span>
+                    <BulkCheckbox group={`col-${a}`} label={`${ACTION_LABELS[a]} for every area`} disabled={locked} className="mt-1" />
+                  </th>
+                ))}
               </tr></thead>
-              <tbody>{rows(built)}</tbody>
               <tbody>
-                <tr><td colSpan={7} className="pt-5 pb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">Not built yet: set these now and they apply when each area goes live</td></tr>
-                {rows(later)}
+                {!locked && <tr><td colSpan={8} className="pt-2 pb-1"><span className="mr-2 text-xs font-semibold uppercase tracking-wide text-slate-400">Live areas</span><BulkButtons group="built" /></td></tr>}
+                {rows(built, "built")}
+              </tbody>
+              <tbody>
+                <tr><td colSpan={8} className="pt-5 pb-1">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Not built yet: set these now and they apply when each area goes live</p>
+                  {!locked && <div className="mt-1.5"><BulkButtons group="later" /></div>}
+                </td></tr>
+                {rows(later, "later")}
               </tbody>
             </table>
           </div>
-          <p className="text-xs text-slate-500">Ticking Add, Edit, Approve, Delete or Export also gives See. Untick everything in a row to hide that area from this role.</p>
+          <p className="text-xs text-slate-500">Ticking Add, Edit, Approve, Delete or Export also gives See. Untick everything in a row to hide that area from this role. The All column and the boxes under each heading tick or untick a whole row or column. Nothing changes until you press Save.</p>
           {!locked && <button className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white">Save {role.name}</button>}
         </form>
       )}

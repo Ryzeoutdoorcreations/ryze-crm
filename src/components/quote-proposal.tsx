@@ -92,6 +92,16 @@ export function QuoteProposal({ token, options: baseOptions, discount, showLineP
   const down = downPercent > 0 ? ` with ${downPercent}% down` : "";
   const pick = (g: string, id: string) => !locked && setPicks({ ...picks, [opt.id]: { ...(picks[opt.id] ?? {}), [g]: id } });
   const itemCount = sections.reduce((a, s) => a + s.blocks.length, 0) + chosenAddOns.length;
+  // Every color/material on the items they're getting must be picked before signing (David, 2026-11-28).
+  const missing = [...sections.flatMap((s) => s.blocks.flatMap(blockLines).map((l) => ({ l, section: s.name }))), ...chosenAddOns.map((l) => ({ l, section: null as string | null }))]
+    .flatMap(({ l, section }) => l.selections.filter((x) => !x.pickedId).map((x) => ({ lineId: l.id, line: l.name, group: x.groupName, groupId: x.groupId, section })));
+  const [warn, setWarn] = useState(false);
+  const startSigning = () => {
+    if (!missing.length) { setWarn(false); setStep("sign"); return; }
+    setWarn(true);
+    setExpanded((e) => ({ ...e, ...Object.fromEntries(missing.filter((m) => m.section).map((m) => [m.section!, true])) }));
+    setTimeout(() => document.getElementById(`pick-${missing[0].lineId}-${missing[0].groupId}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
+  };
   const price = (n: number) => (showLinePrices ? money(n) : null);
 
   return (
@@ -236,7 +246,7 @@ export function QuoteProposal({ token, options: baseOptions, discount, showLineP
               <input type="checkbox" name="agree" checked={agree} onChange={(e) => setAgree(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--brand)]" />
               <span>I approve this proposal and agree to the contract terms above. My signature signs the contract for {money(total)}.</span></label>
             <div className="flex gap-2">
-              <button disabled={!name.trim() || !sig || !agree || busy} name="intent" value="approve" className="rounded-full bg-[var(--brand)] px-7 py-3 font-semibold text-white disabled:opacity-40">{busy ? "Saving…" : "Approve & sign contract"}</button>
+              <button disabled={!name.trim() || !sig || !agree || busy || missing.length > 0} name="intent" value="approve" className="rounded-full bg-[var(--brand)] px-7 py-3 font-semibold text-white disabled:opacity-40">{busy ? "Saving…" : "Approve & sign contract"}</button>
               <button type="button" onClick={() => setStep("view")} className="rounded-full px-4 py-3 text-sm text-slate-600">Back</button>
             </div>
           </>) : (<>
@@ -253,10 +263,17 @@ export function QuoteProposal({ token, options: baseOptions, discount, showLineP
 
       {/* Pinned total */}
       <div className="sticky bottom-3 z-20 print:hidden">
+        {warn && missing.length > 0 && !locked && (
+          <div className="mb-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 shadow">
+            <p className="font-semibold">Choose {missing.length === 1 ? "this color" : "these colors"} before signing:</p>
+            <ul className="mt-1 space-y-0.5">{missing.map((m) => (
+              <li key={`${m.lineId}-${m.groupId}`}><button type="button" className="underline" onClick={() => document.getElementById(`pick-${m.lineId}-${m.groupId}`)?.scrollIntoView({ behavior: "smooth", block: "center" })}>{m.group} for {m.line}</button></li>))}</ul>
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-3xl bg-white px-5 py-4 shadow-[0_8px_30px_rgba(0,0,0,0.12)]">
           {!locked && step === "view" ? (
             <div className="flex flex-1 flex-wrap gap-2">
-              <button type="button" onClick={() => setStep("sign")} className="rounded-full bg-[var(--brand)] px-6 py-3 font-semibold text-white">Approve &amp; sign</button>
+              <button type="button" onClick={startSigning} className="rounded-full bg-[var(--brand)] px-6 py-3 font-semibold text-white">Approve &amp; sign</button>
               <button type="button" onClick={() => setStep("changes")} className="rounded-full border border-slate-300 px-5 py-3 text-sm font-medium text-slate-700">Request changes</button>
             </div>
           ) : <p className="flex-1 text-sm text-slate-600">{locked ? "Approved. Thank you!" : "Finish below to approve."}</p>}
@@ -382,7 +399,7 @@ function SelectionPicker({ line, s, onChoose, locked }: { line: ProposalLine; s:
     return () => window.removeEventListener("keydown", key);
   }, [zoom, s.options.length]);
   return (
-    <div className="mt-4 rounded-2xl bg-[#f3f2ef] p-4">
+    <div id={`pick-${line.id}-${s.groupId}`} className={`mt-4 scroll-mt-24 rounded-2xl p-4 ${!picked && !locked ? "bg-amber-50 ring-2 ring-amber-300" : "bg-[#f3f2ef]"}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="font-medium text-slate-900">{s.groupName}: {picked ? <span className="text-[var(--brand)]">{picked.name}</span> : <span className="text-amber-700">{locked ? "to be decided" : "choose one"}</span>}</p>
         {!locked && <p className="text-xs text-slate-500">Tap a swatch to choose. Tap 🔍 to see it up close.</p>}

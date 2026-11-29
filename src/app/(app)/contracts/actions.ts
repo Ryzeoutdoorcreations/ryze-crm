@@ -21,10 +21,15 @@ export async function createContract(formData: FormData) {
   const { user } = session;
   await ownQuote(session, str(formData, "quoteId"));
   const deposit = str(formData, "depositAmount");
-  const c = await createContractFromQuote(str(formData, "quoteId"), {
-    paymentMethod: str(formData, "paymentMethod") === "financing" ? "financing" : "cash",
-    depositAmount: deposit ? money(formData, "depositAmount") : undefined }, user.id);
-  redirect(`/contracts/${c.id}`);
+  let id: string;
+  try {
+    id = (await createContractFromQuote(str(formData, "quoteId"), {
+      paymentMethod: str(formData, "paymentMethod") === "financing" ? "financing" : "cash",
+      depositAmount: deposit ? money(formData, "depositAmount") : undefined }, user.id)).id;
+  } catch (e) {
+    redirect(`/quotes/${str(formData, "quoteId")}?delerror=${encodeURIComponent((e as Error).message)}`);
+  }
+  redirect(`/contracts/${id}`);
 }
 
 export async function sendContractAction(formData: FormData) {

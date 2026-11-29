@@ -66,6 +66,8 @@ async function respond(formData: FormData) {
   const keep = option.lineItems.filter((l) => (l.choiceGroup ? choices.has(l.id) : !l.isOptional || addOns.has(l.id)));
   const groups = new Set(option.lineItems.filter((l) => l.choiceGroup).map((l) => l.choiceGroup));
   for (const g of groups) if (!keep.some((l) => l.choiceGroup === g)) redirect(`${back}${back.includes("?") ? "&" : "?"}error=1`);
+  // Every color/material on what they're getting has to be picked before they can sign.
+  if (await db.lineSelection.count({ where: { lineItemId: { in: keep.map((l) => l.id) }, optionId: null } })) redirect(`${back}${back.includes("?") ? "&" : "?"}error=colors`);
   // A "sign today" offer counts if it's approved and still running; it becomes part of the discount.
   const incentive = q.incentiveAmount && q.incentiveStatus === "approved" && q.incentiveExpiresAt && q.incentiveExpiresAt > new Date() ? Number(q.incentiveAmount) : 0;
   const discount = Number(q.discount) + incentive;
@@ -191,7 +193,7 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
         )}
         {q.status === "changes_requested" && <div className="rounded-3xl bg-amber-50 p-5 text-amber-900">Thanks, we got your change request and will send an updated proposal.</div>}
         {expired && <div className="rounded-3xl bg-white p-5">This proposal has expired. Please contact us for updated pricing.</div>}
-        {error && <div className="rounded-3xl bg-red-50 p-5 text-red-800">Please type your name, sign, and tick the box to approve.</div>}
+        {error && <div className="rounded-3xl bg-red-50 p-5 text-red-800">{error === "colors" ? "Please choose every color and material before signing." : "Please type your name, sign, and tick the box to approve."}</div>}
         {options.length ? (
           <QuoteProposal token={token} options={options} discount={Number(q.discount)} showLinePrices={showLinePrices} monthlyFactor={monthlyFactor} downPercent={downPercent} incentive={incentive} yardUrl={yardImg ? `/q/${token}/image/${yardImg.id}` : null}
             nextSteps={<NextSteps text={timeline} done={done ? 1 : 0} />}

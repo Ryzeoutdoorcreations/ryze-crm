@@ -42,6 +42,8 @@ export async function createContractFromQuote(quoteId: string, opts: { paymentMe
   const option = q.options.find((o) => o.id === q.approvedOptionId) ?? q.options.find((o) => o.selected);
   if (!option) throw new Error("This quote has no approved option.");
   const sels = await selectionsForLines(option.lineItems);
+  const unpicked = option.lineItems.filter((l) => !l.isOptional).flatMap((l) => (sels.get(l.id) ?? []).filter((s) => !s.pickedId).map((s) => `${s.groupName} for ${l.name}`));
+  if (unpicked.length) throw new Error(`Choose the colors first: ${unpicked.join(", ")}.`);
   const items: ScopeItem[] = option.lineItems.filter((l) => !l.isOptional).map((l) => ({
     name: l.name, description: [l.description, selectionText(sels.get(l.id))].filter(Boolean).join("\n") || null, quantity: Number(l.quantity), unit: l.unit, unitPrice: Number(l.unitPrice), total: r2(Number(l.quantity) * Number(l.unitPrice)) }));
   const subtotal = r2(items.reduce((s, i) => s + i.total, 0));

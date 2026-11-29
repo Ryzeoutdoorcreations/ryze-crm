@@ -49,6 +49,7 @@ export default async function RolesPage({ searchParams }: { searchParams: Promis
       </div>
 
       {role && (
+        <div key={role.id}>
         <form action={saveRolePermissions} className="bg-white rounded-xl border border-slate-200 p-4 space-y-4">
           <input type="hidden" name="roleId" value={role.id} />
           <div className="flex flex-wrap gap-2">
@@ -94,6 +95,7 @@ export default async function RolesPage({ searchParams }: { searchParams: Promis
           <p className="text-xs text-slate-500">Ticking Add, Edit, Approve, Delete or Export also gives See. Untick everything in a row to hide that area from this role. The All column and the boxes under each heading tick or untick a whole row or column. Nothing changes until you press Save.</p>
           {!locked && <button className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white">Save {role.name}</button>}
         </form>
+        </div>
       )}
 
       {can(myPerms, "settings", "create") && (

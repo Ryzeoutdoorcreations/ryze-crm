@@ -8,3 +8,6 @@ body { background: #f8fafc; font-family: ui-sans-serif, system-ui, -apple-system
   0% { transform: translateX(-100%); }
   100% { transform: translateX(300%); }
 }
+
+/* Whole table rows open their record (see RowLinks). */
+main tbody tr:has(a[href]):not(:has(input, select, textarea, button, form)) { cursor: pointer; }

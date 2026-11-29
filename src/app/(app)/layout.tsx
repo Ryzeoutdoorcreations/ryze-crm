@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { NavProgress } from "@/components/nav-progress";
 import { ImageShrinker } from "@/components/image-shrinker";
+import { RowLinks } from "@/components/row-links";
 import { redirect } from "next/navigation";
 import { getSession, destroySession } from "@/lib/auth";
 import { navFor } from "@/lib/nav";
@@ -23,6 +24,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <div className="min-h-screen bg-slate-50">
       <Suspense><NavProgress /></Suspense>
       <ImageShrinker />
+      <RowLinks />
       <AppNav items={items} tabs={tabs} user={session.user.name} role={session.user.role.name} logout={logout} />
       <main className="min-w-0 px-4 pt-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:px-8 md:pt-6">{children}</main>
     </div>

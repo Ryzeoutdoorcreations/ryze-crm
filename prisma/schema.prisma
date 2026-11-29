@@ -120,6 +120,7 @@ model Customer {
   @@index([displayName])
   @@index([email])
   @@index([phone])
+  @@index([mergedIntoId, isTest, updatedAt])
 }
 
 model Property {
@@ -141,6 +142,7 @@ model Property {
   opportunities Opportunity[]
   quotes        Quote[]
   jobs          Job[]
+  @@index([customerId])
 }
 
 // ───────────── Leads and sales pipeline ─────────────
@@ -212,6 +214,7 @@ model Opportunity {
   contracts    Contract[]
 
   @@index([stageId])
+  @@index([customerId])
 }
 
 model Activity {
@@ -229,6 +232,8 @@ model Activity {
   occurredAt    DateTime     @default(now())
 
   @@index([customerId, occurredAt])
+  @@index([opportunityId])
+  @@index([jobId])
 }
 
 model Appointment {
@@ -246,6 +251,10 @@ model Appointment {
   notes         String?
   createdAt     DateTime     @default(now())
   recordings    CallRecording[]
+  @@index([startAt])
+  @@index([customerId])
+  @@index([assignedToId, startAt])
+  @@index([opportunityId])
 }
 
 // ───────────── Price book and quotes ─────────────
@@ -376,6 +385,9 @@ model Quote {
   options  QuoteOption[]
   jobs     Job[]
   contract Contract?
+  @@index([customerId])
+  @@index([opportunityId])
+  @@index([status, updatedAt])
 }
 
 /// A quote holds options (A, B, C) instead of separate "copy" quotes
@@ -389,6 +401,7 @@ model QuoteOption {
   /// The ArcSite drawing this option was built from
   arcsiteDrawingId String?
   lineItems QuoteLineItem[]
+  @@index([quoteId])
 }
 
 model QuoteLineItem {
@@ -412,6 +425,7 @@ model QuoteLineItem {
   qtyNote     String?
   order       Int         @default(0)
   selections  LineSelection[]
+  @@index([optionId])
 }
 
 // ───────────── Production ─────────────
@@ -447,6 +461,9 @@ model Job {
   visits     Visit[]
   invoices   Invoice[]
   activities Activity[]
+  @@index([customerId])
+  @@index([stageId])
+  @@index([quoteId])
 }
 
 model CrewMember {
@@ -476,6 +493,8 @@ model Visit {
   clientConfirmed Boolean @default(false)
   createdAt   DateTime  @default(now())
   assignments VisitAssignment[]
+  @@index([jobId])
+  @@index([startAt])
 }
 
 model VisitAssignment {
@@ -512,6 +531,10 @@ model Invoice {
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
   payments   Payment[]
+  @@index([customerId])
+  @@index([jobId])
+  @@index([contractId])
+  @@index([status])
 }
 
 model Payment {
@@ -523,6 +546,7 @@ model Payment {
   reference  String?
   receivedAt DateTime
   createdAt  DateTime @default(now())
+  @@index([invoiceId])
 }
 
 /// Company settings managers can change without a developer (thresholds, defaults, templates)
@@ -604,6 +628,8 @@ model Contract {
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
   invoices      Invoice[]
+  @@index([customerId])
+  @@index([opportunityId])
 }
 
 // ───────────── Automations ─────────────

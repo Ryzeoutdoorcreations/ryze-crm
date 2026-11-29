@@ -10,6 +10,8 @@ export const CHARGE_TO = { rep: "Sales rep commission", sub: "Subcontractor pay"
 export type ChargeTo = keyof typeof CHARGE_TO;
 
 export type AdjustLine = { name: string; quantity: number; unit: string; unitPrice: number };
+/** A contract line plus each crew's install rate for it (from that crew's rate sheet), for the deduction form. */
+export type DeductLine = AdjustLine & { installRates: Record<string, number> };
 
 const UNIT: Record<string, string> = { EACH: "ea", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hr" };
 
@@ -36,6 +38,10 @@ export async function jobAdjustments(jobId: string) {
     quote: { select: { contract: { select: { scope: true } } } },
     visits: { select: { assignments: { select: { crewMember: { select: { id: true, name: true } } } } } },
   } });
+  const [allCrews, rates] = await Promise.all([
+    db.crewMember.findMany({ where: { rateSheetId: { not: null } }, select: { id: true, rateSheetId: true } }),
+    db.installRate.findMany({ select: { sheetId: true, name: true, rate: true } }),
+  ]);
   const list = await db.jobAdjustment.findMany({ where: { jobId }, orderBy: { createdAt: "desc" } });
   const userIds = [...new Set(list.flatMap((a) => [a.repId, a.createdById]).filter(Boolean) as string[])];
   const crewIds = [...new Set(list.map((a) => a.crewMemberId).filter(Boolean) as string[])];
@@ -49,7 +55,10 @@ export async function jobAdjustments(jobId: string) {
   return {
     rep: job.opportunity?.owner ?? null,
     crews: [...crews].map(([id, n]) => ({ id, name: n })),
-    lines: scopeLines(job.quote?.contract?.scope),
+    lines: scopeLines(job.quote?.contract?.scope).map((l): DeductLine => ({ ...l, installRates: Object.fromEntries(allCrews.flatMap((c) => {
+      const r = rates.find((x) => x.sheetId === c.rateSheetId && x.name.trim().toLowerCase() === l.name.trim().toLowerCase());
+      return r ? [[c.id, Number(r.rate)]] : [];
+    })) })),
     items: list.map((a) => ({ ...a, quantity: a.quantity === null ? null : Number(a.quantity), amount: Number(a.amount),
       chargedName: a.chargeTo === "rep" ? name.get(a.repId ?? "") : name.get(a.crewMemberId ?? ""), byName: name.get(a.createdById ?? "") })),
     repTotal: open.filter((a) => a.chargeTo === "rep").reduce((s, a) => s + Number(a.amount), 0),

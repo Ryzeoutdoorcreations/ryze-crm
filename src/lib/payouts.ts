@@ -1,0 +1,134 @@
+/**
+ * Rep commissions and subcontractor pay, for the project manager to check and finalize (David, 2026-11-29):
+ *  - Rep: 10% (Settings) of the gross contract total, paid once the job is complete and the money is collected,
+ *    minus the deductions the PM logged on the job. The rep's discount + GoodLeap's dealer fee together can't
+ *    pass 15% of the project; jobs over it are flagged, and the PM can take the overage off the commission.
+ *  - Sub: each sub is on one of two install rate sheets. Expected pay = each contract line's quantity × that
+ *    sheet's install rate; the PM types the sub's invoice total, sees the difference, and the sub's deductions come off.
+ */
+import { db } from "./db";
+import { getSetting } from "./settings";
+import { scopeLines, type AdjustLine } from "./adjustments";
+import type { Scope } from "./contracts";
+
+const r2 = (v: number) => Math.round(v * 100) / 100;
+const key = (s: string) => s.trim().toLowerCase();
+
+/** GoodLeap's dealer fee as a % if its loan data carries one (field names vary), else null so the PM types it. */
+export function dealerFeePercent(raw: unknown): number | null {
+  let found: number | null = null;
+  const walk = (v: unknown, depth: number) => {
+    if (found !== null || !v || typeof v !== "object" || depth > 5) return;
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+      if (/dealer.?fee|fee.?(percent|rate|pct)|merchant.?fee/i.test(k) && x !== null && x !== "" && typeof x !== "object" && !isNaN(Number(x))) {
+        const n = Number(x);
+        found = n > 0 && n < 1 ? r2(n * 100) : r2(n);
+        return;
+      }
+      walk(x, depth + 1);
+    }
+  };
+  walk(raw, 0);
+  return found;
+}
+
+const jobInclude = {
+  customer: { select: { id: true, displayName: true } },
+  stage: { select: { name: true, color: true } },
+  opportunity: { select: { owner: { select: { id: true, name: true } } } },
+  quote: { select: { approvedOptionId: true, contract: { select: { total: true, scope: true, paymentMethod: true, status: true } },
+    options: { select: { id: true, selected: true, lineItems: { select: { name: true, productId: true } } } } } },
+  invoices: { where: { status: { not: "void" } }, select: { total: true, paid: true, balance: true } },
+  adjustments: { where: { status: "open" } },
+  payouts: true,
+  visits: { select: { assignments: { select: { crewMember: { select: { id: true, name: true, kind: true, rateSheetId: true } } } } } },
+} as const;
+
+async function loadJobs(jobIds?: string[]) {
+  return db.job.findMany({
+    where: { ...(jobIds ? { id: { in: jobIds } } : {}), quote: { contract: { status: "signed" } } },
+    include: jobInclude, orderBy: { number: "desc" }, take: jobIds ? undefined : 400,
+  });
+}
+type LoadedJob = Awaited<ReturnType<typeof loadJobs>>[number];
+
+const jobInfo = (j: LoadedJob) => ({ id: j.id, number: j.number, title: j.title, customer: j.customer.displayName, stage: j.stage, completedAt: j.completedAt });
+const dedInfo = (a: LoadedJob["adjustments"][number]) => ({ id: a.id, reason: a.reason, item: a.item, amount: Number(a.amount) });
+
+export type RepRow = Awaited<ReturnType<typeof repRows>>[number];
+export async function repRows(jobIds?: string[]) {
+  const [jobs, ratePct, maxPct] = await Promise.all([loadJobs(jobIds), getSetting("commissions.ratePercent"), getSetting("commissions.maxConcessionPercent")]);
+  const loans = await db.financingLoan.findMany({ where: { jobId: { in: jobs.map((j) => j.id) } }, select: { jobId: true, raw: true, rawStatus: true } });
+  return jobs.filter((j) => j.opportunity?.owner).map((j) => {
+    const c = j.quote!.contract!;
+    const rep = j.opportunity!.owner!;
+    const scope = c.scope as unknown as Scope | null;
+    const total = Number(c.total), subtotal = Number(scope?.subtotal ?? total), discount = Number(scope?.discount ?? 0);
+    const discountPct = subtotal > 0 ? r2((discount / subtotal) * 100) : 0;
+    const loan = loans.find((l) => l.jobId === j.id);
+    const feePct = c.paymentMethod === "financing" ? (loan ? dealerFeePercent(loan.raw) ?? dealerFeePercent(loan.rawStatus) : null) : 0;
+    const overPct = feePct === null ? null : r2(Math.max(0, discountPct + feePct - maxPct));
+    const commission = r2((ratePct / 100) * total);
+    const deductions = j.adjustments.filter((a) => a.chargeTo === "rep" && a.repId === rep.id);
+    const dedTotal = r2(deductions.reduce((s, a) => s + Number(a.amount), 0));
+    const invoiced = j.invoices.reduce((s, i) => s + Number(i.total), 0);
+    const balance = r2(j.invoices.reduce((s, i) => s + Number(i.balance), 0));
+    const payout = j.payouts.find((p) => p.kind === "rep") ?? null;
+    const waiting = !j.completedAt ? "Job not complete yet"
+      : !j.invoices.length || invoiced < total - 0.01 ? "Not fully invoiced yet"
+      : balance > 0.01 ? `$${balance.toLocaleString("en-US", { minimumFractionDigits: 2 })} still to collect` : null;
+    return {
+      job: jobInfo(j), rep, total, subtotal, discount, discountPct, paymentMethod: c.paymentMethod, feePct, maxPct, overPct,
+      ratePct, commission, deductions: deductions.map(dedInfo), dedTotal,
+      status: payout ? ("paid" as const) : waiting ? ("waiting" as const) : ("ready" as const), waiting, payout,
+    };
+  });
+}
+
+/** Commission math, shared by the page preview and the finalize action so they always agree. */
+export function repPay(row: Pick<RepRow, "commission" | "dedTotal" | "discountPct" | "maxPct" | "subtotal">, feePct: number, takeOverage: boolean, other: number) {
+  const overPct = r2(Math.max(0, row.discountPct + feePct - row.maxPct));
+  const overAmount = r2((overPct / 100) * row.subtotal);
+  const amount = r2(Math.max(0, row.commission - row.dedTotal - (takeOverage ? overAmount : 0) - other));
+  return { overPct, overAmount, amount };
+}
+
+type Rate = { name: string; productId: string | null; rate: number; unit: string };
+type SubLine = AdjustLine & { rate: number | null; expected: number };
+function subLinesFor(j: LoadedJob, rates: Map<string, Rate[]>, sheetId: string | null) {
+  const lines = scopeLines(j.quote?.contract?.scope);
+  const opt = j.quote?.options.find((o) => o.id === j.quote?.approvedOptionId) ?? j.quote?.options.find((o) => o.selected);
+  const productOf = new Map((opt?.lineItems ?? []).map((l) => [key(l.name), l.productId]));
+  const sheet = sheetId ? rates.get(sheetId) ?? [] : [];
+  return lines.map((l): SubLine => {
+    const pid = productOf.get(key(l.name));
+    const r = sheet.find((x) => key(x.name) === key(l.name)) ?? (pid ? sheet.find((x) => x.productId === pid) : undefined);
+    return { ...l, rate: r ? r.rate : null, expected: r ? r2(l.quantity * r.rate) : 0 };
+  });
+}
+
+export type SubRow = Awaited<ReturnType<typeof subRows>>[number];
+export async function subRows(jobIds?: string[]) {
+  const [jobs, rateRows, sheets] = await Promise.all([loadJobs(jobIds), db.installRate.findMany(), db.rateSheet.findMany({ select: { id: true, name: true } })]);
+  const rates = new Map<string, Rate[]>();
+  for (const r of rateRows) rates.set(r.sheetId, [...(rates.get(r.sheetId) ?? []), { name: r.name, productId: r.productId, rate: Number(r.rate), unit: r.unit }]);
+  const sheetName = new Map(sheets.map((s) => [s.id, s.name]));
+  return jobs.flatMap((j) => {
+    const crews = new Map(j.visits.flatMap((v) => v.assignments.map((a) => [a.crewMember.id, a.crewMember] as const)));
+    return [...crews.values()].filter((c) => c.kind === "subcontractor" || c.rateSheetId).map((crew) => {
+      const lines = subLinesFor(j, rates, crew.rateSheetId);
+      // A sub only installs what its sheet has a rate for (the turf crew's sheet has turf, etc.), so only those lines count.
+      const priced = lines.filter((l) => l.rate !== null);
+      const expected = r2(priced.reduce((s, l) => s + l.expected, 0));
+      const deductions = j.adjustments.filter((a) => a.chargeTo === "sub" && a.crewMemberId === crew.id);
+      const dedTotal = r2(deductions.reduce((s, a) => s + Number(a.amount), 0));
+      const payout = j.payouts.find((p) => p.kind === "sub" && p.crewMemberId === crew.id) ?? null;
+      return {
+        job: jobInfo(j), crew: { id: crew.id, name: crew.name, sheet: crew.rateSheetId ? sheetName.get(crew.rateSheetId) ?? null : null },
+        lines: priced, unpriced: lines.filter((l) => l.rate === null).map((l) => l.name), expected,
+        deductions: deductions.map(dedInfo), dedTotal,
+        status: payout ? ("paid" as const) : j.completedAt ? ("ready" as const) : ("waiting" as const), payout,
+      };
+    });
+  });
+}

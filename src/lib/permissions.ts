@@ -33,7 +33,7 @@ export const DEFAULT_ROLES: { key: string; name: string; description: string; pe
   { key: "office", name: "Office Staff", description: "Everything except Settings; can manage automations",
     permissions: Object.fromEntries(MODULES.filter((m) => m !== "settings").map((m) => [m, ALL])) as PermissionMap },
   { key: "production_manager", name: "Production Manager", description: "Production pipeline, all jobs, quotes and costs",
-    permissions: { customers: R, production: ALL, projects: ALL, scheduling: ALL, quotes: R, job_costing: R, crews: RW, purchasing: RW, warranty: RW, reports: R } },
+    permissions: { customers: R, production: ALL, commissions: ALL, projects: ALL, scheduling: ALL, quotes: R, job_costing: R, crews: RW, purchasing: RW, warranty: RW, reports: R } },
   { key: "installer", name: "Field Crew", description: "Their jobs: customer name, address and work order. No pricing.",
     permissions: { projects: R } },
 ];
@@ -71,7 +71,7 @@ export const MODULE_INFO: Record<Module, { label: string; built: boolean; note?:
   purchasing: { label: "Purchasing", built: false },
   crews: { label: "Crews", built: false },
   financing: { label: "Financing (GoodLeap)", built: false },
-  commissions: { label: "Commissions", built: false },
+  commissions: { label: "Commissions & sub pay", built: true, note: "Edit = finalize rep commissions and sub payouts" },
   marketing: { label: "Marketing", built: false },
   communications: { label: "Calls & texts", built: false },
   warranty: { label: "Warranty & service", built: false },

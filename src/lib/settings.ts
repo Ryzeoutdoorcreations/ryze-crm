@@ -20,6 +20,8 @@ export const SETTING_DEFAULTS = {
   // Team messaging for the Field Crew role (mostly subcontractors): "added" = only conversations they're added to
   // (DMs and private channels), never the company-wide channels; "all" = same as staff; "none" = no Messages at all.
   "messages.fieldCrew": "added",
+  "commissions.ratePercent": 10, // David 2026-11-29: reps get 10% of the gross contract total, paid once the job is complete and the money is collected
+  "commissions.maxConcessionPercent": 15, // David 2026-11-29: discount + GoodLeap dealer fee together can't pass this % of the project
   // Placeholder until Ryze supplies its own contract language (Settings > Contracts).
   "contracts.terms": "RYZE OUTDOOR CREATIONS STANDARD TERMS (placeholder: replace in Settings > Contracts before sending contracts)\n\n1. Scope. Ryze will perform the work listed above at the property shown.\n2. Price and payment. The customer agrees to the contract price. The deposit is due at signing; the balance is due as set out above.\n3. Changes. Changes to the scope must be agreed in writing and may change the price and schedule.\n4. Schedule. Start dates are estimates and may move for weather, permits, HOA approval or material availability.\n5. Warranty. Workmanship and product warranties are as provided separately by Ryze and the manufacturers.",
 } as const;

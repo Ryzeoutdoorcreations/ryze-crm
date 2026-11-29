@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { addAdjustmentAction } from "@/app/(app)/jobs/actions";
-import type { AdjustLine } from "@/lib/adjustments";
+import type { DeductLine } from "@/lib/adjustments";
 
 const input = "rounded-md border border-slate-300 px-3 py-2 text-base sm:text-sm block w-full";
 
@@ -10,16 +10,26 @@ const input = "rounded-md border border-slate-300 px-3 py-2 text-base sm:text-sm
  * type how much, and the amount fills in (short qty × the line's price), then pick rep or sub.
  */
 export function DeductionForm({ jobId, lines, rep, crews }: {
-  jobId: string; lines: AdjustLine[]; rep: { id: string; name: string } | null; crews: { id: string; name: string }[];
+  jobId: string; lines: DeductLine[]; rep: { id: string; name: string } | null; crews: { id: string; name: string }[];
 }) {
-  const [line, setLine] = useState<AdjustLine | null>(null);
+  const [line, setLine] = useState<DeductLine | null>(null);
   const [qty, setQty] = useState("");
   const [amount, setAmount] = useState("");
   const [chargeTo, setChargeTo] = useState<"rep" | "sub">(rep ? "rep" : "sub");
-  const fill = (l: AdjustLine | null, q: string) => {
-    const n = Number(q);
-    if (l && n > 0) setAmount((Math.round(n * l.unitPrice * 100) / 100).toFixed(2));
+  const [crewId, setCrewId] = useState(crews.length === 1 ? crews[0].id : "");
+  // David 2026-11-29: a deduction is charged at the install rate or the product (customer) price.
+  const [basis, setBasis] = useState<"price" | "install">("price");
+  const rateOf = (l: DeductLine | null, b = basis, c = crewId) => {
+    if (!l) return null;
+    if (b === "price") return l.unitPrice;
+    const own = c ? l.installRates[c] : undefined;
+    return own ?? Object.values(l.installRates)[0] ?? null;
   };
+  const fill = (l: DeductLine | null, q: string, b = basis, c = crewId) => {
+    const n = Number(q), r = rateOf(l, b, c);
+    if (l && n > 0 && r !== null) setAmount((Math.round(n * r * 100) / 100).toFixed(2));
+  };
+  const rate = rateOf(line);
   return (
     <details className="rounded-lg border border-rose-200 bg-rose-50/40 px-4 py-3 text-sm">
       <summary className="cursor-pointer py-1 font-medium text-rose-800">+ Add a deduction</summary>
@@ -32,7 +42,7 @@ export function DeductionForm({ jobId, lines, rep, crews }: {
           <div className="grid grid-cols-2 gap-2">
             {(["rep", "sub"] as const).map((k) => (
               <label key={k} className={`flex cursor-pointer flex-col rounded-lg border px-3 py-2.5 ${chargeTo === k ? "border-rose-500 bg-white ring-1 ring-rose-500" : "border-slate-300 bg-white"} ${k === "rep" && !rep ? "opacity-50" : ""}`}>
-                <input type="radio" name="chargeTo" value={k} checked={chargeTo === k} disabled={k === "rep" && !rep} onChange={() => setChargeTo(k)} className="sr-only" />
+                <input type="radio" name="chargeTo" value={k} checked={chargeTo === k} disabled={k === "rep" && !rep} onChange={() => { setChargeTo(k); const b = k === "sub" && rateOf(line, "install") !== null ? "install" : "price"; setBasis(b); fill(line, qty, b); }} className="sr-only" />
                 <span className="font-medium text-slate-900">{k === "rep" ? "Sales rep" : "Subcontractor"}</span>
                 <span className="text-xs text-slate-500">{k === "rep" ? (rep ? `Off ${rep.name}'s commission` : "No rep on this deal") : "Off the crew's pay"}</span>
               </label>
@@ -42,7 +52,7 @@ export function DeductionForm({ jobId, lines, rep, crews }: {
         {chargeTo === "rep" && rep && <input type="hidden" name="repId" value={rep.id} />}
         {chargeTo === "sub" && (
           <label className="block text-xs text-slate-600">Crew
-            <select name="crewMemberId" required defaultValue={crews.length === 1 ? crews[0].id : ""} className={input}>
+            <select name="crewMemberId" required value={crewId} onChange={(e) => { setCrewId(e.target.value); fill(line, qty, basis, e.target.value); }} className={input}>
               <option value="" disabled>Pick the crew</option>
               {crews.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
@@ -63,7 +73,21 @@ export function DeductionForm({ jobId, lines, rep, crews }: {
             <input name="amount" inputMode="decimal" required value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" className={input} />
           </label>
         </div>
-        {line && Number(qty) > 0 && <p className="text-xs text-slate-500">Filled in as {qty} {line.unit} × ${line.unitPrice.toFixed(2)} (the customer price per {line.unit || "unit"}). Change it if the deduction is different.</p>}
+        {line && (
+          <fieldset className="flex flex-wrap items-center gap-2 text-sm">
+            <legend className="sr-only">Charge at</legend>
+            <span className="text-xs text-slate-600">Charge at</span>
+            {(["price", "install"] as const).map((b) => {
+              const r = rateOf(line, b);
+              return (
+                <label key={b} className={`cursor-pointer rounded-full border px-3 py-1.5 ${basis === b ? "border-rose-500 bg-white ring-1 ring-rose-500" : "border-slate-300 bg-white"} ${r === null ? "opacity-50" : ""}`}>
+                  <input type="radio" className="sr-only" checked={basis === b} disabled={r === null} onChange={() => { setBasis(b); fill(line, qty, b); }} />
+                  {b === "price" ? "Product price" : "Install rate"} {r === null ? "(no rate)" : `$${r.toFixed(2)}/${line.unit || "unit"}`}
+                </label>);
+            })}
+          </fieldset>
+        )}
+        {line && Number(qty) > 0 && rate !== null && <p className="text-xs text-slate-500">Filled in as {qty} {line.unit} × ${rate.toFixed(2)}. Change the amount if the deduction is different.</p>}
         <label className="block text-xs text-slate-600">What happened?
           <textarea name="reason" required rows={2} placeholder="e.g. Rep measured turf 40 sq ft short, had to add on install day" className={input} />
         </label>

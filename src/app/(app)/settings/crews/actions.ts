@@ -33,7 +33,7 @@ async function giveLogin(crewId: string, name: string, email: string, phone: str
 export async function updateCrewAction(f: FormData) {
   const session = await requireCrewAdmin();
   const id = str(f, "id"), kind = str(f, "kind"), email = str(f, "email").toLowerCase();
-  const data = { kind: CREW_KINDS[kind] ? kind : "subcontractor", active: str(f, "active") === "1", phone: str(f, "phone") || null, name: str(f, "name") };
+  const data = { kind: CREW_KINDS[kind] ? kind : "subcontractor", active: str(f, "active") === "1", phone: str(f, "phone") || null, name: str(f, "name"), rateSheetId: str(f, "rateSheetId") || null };
   if (!data.name) fail("Name can't be empty.");
   try { await db.crewMember.update({ where: { id }, data }); }
   catch { fail("Another crew member already has that name."); }

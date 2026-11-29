@@ -117,6 +117,16 @@ async function main() {
     }
     await db.setting.create({ data: { key: "roles.leaderboard2026-11-29", value: true } });
   }
+  // David (2026-11-29): the project manager finalizes commissions and sub payouts. Applied once to the existing role.
+  if (!(await db.setting.findUnique({ where: { key: "roles.commissions2026-11-29" } }))) {
+    const pm = await db.role.findUnique({ where: { key: "production_manager" } });
+    if (pm) {
+      const perms = { ...((pm.permissions ?? {}) as Record<string, string[]>) };
+      perms.commissions = Array.from(new Set([...(perms.commissions ?? []), "view", "create", "edit", "approve", "export"]));
+      await db.role.update({ where: { key: "production_manager" }, data: { permissions: perms } });
+    }
+    await db.setting.create({ data: { key: "roles.commissions2026-11-29", value: true } });
+  }
   if (!(await db.setting.findUnique({ where: { key: "contracts.deposits2026-11-28" } }))) {
     for (const [key, value] of [["contracts.depositPercent", 10], ["contracts.cashDepositPercent", 50]] as const)
       await db.setting.upsert({ where: { key }, update: { value }, create: { key, value } });

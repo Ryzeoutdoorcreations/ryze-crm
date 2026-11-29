@@ -19,6 +19,7 @@ export const NAV: { href: string; label: string; module: Module | null; icon: st
   { href: "/quotes", label: "Quotes", module: "quotes", icon: "📝" },
   { href: "/contracts", label: "Contracts", module: "contracts", icon: "✍️" },
   { href: "/invoices", label: "Invoices", module: "financials", icon: "💵" },
+  { href: "/payouts", label: "Commissions & sub pay", module: "commissions", icon: "🧾" },
   { href: "/crew", label: "My jobs", module: "projects", icon: "🛠️" },
   { href: "/settings", label: "Settings", module: "settings", icon: "⚙️" },
 ];

@@ -465,6 +465,7 @@ model Job {
   invoices   Invoice[]
   activities Activity[]
   adjustments JobAdjustment[]
+  payouts     Payout[]
   @@index([customerId])
   @@index([stageId])
   @@index([quoteId])
@@ -508,7 +509,58 @@ model CrewMember {
   active  Boolean @default(true)
   userId  String? @unique
   user    User?   @relation(fields: [userId], references: [id])
+  /// Which install rate sheet this sub is paid from (Ryze has two)
+  rateSheetId String?
+  rateSheet   RateSheet? @relation(fields: [rateSheetId], references: [id])
   assignments VisitAssignment[]
+}
+
+/// A subcontractor install rate sheet (Ryze has two; each sub is on one). What a sub should bill per unit of each item.
+model RateSheet {
+  id    String        @id @default(cuid())
+  name  String        @unique
+  order Int           @default(0)
+  rates InstallRate[]
+  crews CrewMember[]
+}
+
+model InstallRate {
+  id        String    @id @default(cuid())
+  sheetId   String
+  sheet     RateSheet @relation(fields: [sheetId], references: [id], onDelete: Cascade)
+  /// Matches the contract line with this name (or the price book item below)
+  name      String
+  productId String?
+  /// sq ft, lin ft, ea, hr...
+  unit      String    @default("ea")
+  rate      Decimal   @db.Decimal(12, 2)
+  updatedAt DateTime  @default(now()) @updatedAt
+  @@unique([sheetId, name])
+}
+
+/// A commission or sub payout the project manager finalized for a job.
+model Payout {
+  id           String   @id @default(cuid())
+  /// rep (sales commission) or sub (subcontractor pay)
+  kind         String
+  jobId        String
+  job          Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  repId        String?
+  crewMemberId String?
+  /// What the numbers said (commission before deductions, or the sub's expected pay from the rate sheet)
+  expected     Decimal  @db.Decimal(12, 2)
+  /// The sub's invoice total, as entered by the PM
+  invoiced     Decimal? @db.Decimal(12, 2)
+  deductions   Decimal  @default(0) @db.Decimal(12, 2)
+  /// What gets paid
+  amount       Decimal  @db.Decimal(12, 2)
+  /// The breakdown at the time (lines, rates, discount and fee %, deductions)
+  details      Json?
+  note         String?
+  finalizedById String?
+  createdAt    DateTime @default(now())
+  @@index([jobId])
+  @@index([kind, createdAt])
 }
 
 model Visit {

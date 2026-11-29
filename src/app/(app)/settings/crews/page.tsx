@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { cookies } from "next/headers";
 import { db } from "@/lib/db";
 import { CREW_KINDS } from "@/lib/crews";
@@ -13,6 +14,7 @@ export default async function CrewsPage({ searchParams }: { searchParams: Promis
   const sp = await searchParams;
   const crews = await db.crewMember.findMany({ orderBy: { name: "asc" },
     include: { user: { select: { id: true, name: true, email: true } }, _count: { select: { assignments: true } } } });
+  const sheets = await db.rateSheet.findMany({ orderBy: { order: "asc" }, select: { id: true, name: true } });
   const active = crews.filter((c) => c.active), hidden = crews.filter((c) => !c.active);
   const raw = (await cookies()).get("ryze_crewpw")?.value;
   const j = raw ? (JSON.parse(raw) as { userId: string; password: string }) : null;
@@ -25,6 +27,8 @@ export default async function CrewsPage({ searchParams }: { searchParams: Promis
       <select name="kind" defaultValue={c.kind} className={input} aria-label="Type">
         {Object.entries(CREW_KINDS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
       <input name="phone" defaultValue={c.phone ?? ""} placeholder="Phone" className={`${input} w-32`} aria-label="Phone" />
+      <select name="rateSheetId" defaultValue={c.rateSheetId ?? ""} className={input} aria-label="Install rate sheet">
+        <option value="">No rate sheet</option>{sheets.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
       {c.user ? <span className="text-xs text-green-800 bg-green-50 rounded px-2 py-1">Login: {c.user.email}</span>
         : <input name="email" type="email" placeholder="Email to give a login" className={`${input} w-52`} aria-label="Email for login" />}
       <label className="flex items-center gap-1.5 text-slate-600"><input type="checkbox" name="active" value="1" defaultChecked={c.active} className="accent-violet-700" />Active</label>
@@ -35,7 +39,10 @@ export default async function CrewsPage({ searchParams }: { searchParams: Promis
 
   return (
     <div className="space-y-5 max-w-5xl">
-      <h1 className="text-2xl font-bold text-slate-900">Crews</h1>
+      <div className="flex flex-wrap items-baseline gap-3">
+        <h1 className="text-2xl font-bold text-slate-900">Crews</h1>
+        <Link href="/settings/crews/rates" className="ml-auto rounded-md border border-violet-300 px-3 py-1.5 text-sm text-violet-800 hover:bg-violet-50">Install rate sheets →</Link>
+      </div>
       <p className="text-sm text-slate-600">Add the subcontractors and installers you send to jobs. Only active <b>Field crew</b> and <b>Subcontractors</b> show in crew pickers and on the production calendar. Enter an email to give someone a login: they get the <b>Field Crew</b> role, so they only see their own jobs (customer name, address and work order) and never any prices.</p>
       {sp.ok && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">{sp.ok}</p>}
       {sp.error && <p className="rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800">{sp.error}</p>}

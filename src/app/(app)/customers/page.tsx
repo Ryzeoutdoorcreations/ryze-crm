@@ -5,7 +5,9 @@ import { customerScope } from "@/lib/scope";
 import { SimpleList, filterChips, shortDate, addressLine, type ListRow } from "@/components/simple-list";
 
 const PAGE = 50;
-const LABEL: Record<string, string> = { active: "Active customers", lead: "Leads", archived: "Archived customers", dup: "Possible duplicates" };
+/** A job still in progress: in a production stage that isn't completed or cancelled. */
+const OPEN_JOB: Prisma.JobWhereInput = { stage: { isWon: false, isLost: false } };
+const LABEL: Record<string, string> = { active: "Active customers", past: "Past customers", lead: "Leads", archived: "Archived customers", dup: "Possible duplicates" };
 
 export default async function Customers({ searchParams }: { searchParams: Promise<{ q?: string; page?: string; status?: string; dup?: string }> }) {
   const session = await requireAccess("customers");
@@ -14,10 +16,12 @@ export default async function Customers({ searchParams }: { searchParams: Promis
   const status = sp.status ?? (sp.dup ? "dup" : "");
   const p = Math.max(1, Number(page) || 1);
   const term = q.trim();
-  // Active = has a job with us; Lead = no job yet. Archived customers only show under their own chip.
+  // Active = a job in progress right now (its production stage isn't completed or cancelled); Past = only finished jobs;
+  // Lead = no job yet. Archived customers only show under their own chip.
   const byStatus: Prisma.CustomerWhereInput =
     status === "archived" ? { archived: true }
-    : status === "active" ? { archived: false, jobs: { some: {} } }
+    : status === "active" ? { archived: false, jobs: { some: OPEN_JOB } }
+    : status === "past" ? { archived: false, jobs: { some: {}, none: OPEN_JOB } }
     : status === "lead" ? { archived: false, jobs: { none: {} } }
     : status === "dup" ? { tags: { has: "possible-duplicate" } }
     : { archived: false };
@@ -35,7 +39,7 @@ export default async function Customers({ searchParams }: { searchParams: Promis
   const [found, total] = await Promise.all([
     db.customer.findMany({ where, orderBy: { updatedAt: "desc" }, skip: (p - 1) * PAGE, take: PAGE, select: {
       id: true, displayName: true, archived: true, tags: true, updatedAt: true, billingStreet1: true, billingCity: true,
-      properties: { take: 1, select: { street1: true, city: true } }, _count: { select: { jobs: true } },
+      properties: { take: 1, select: { street1: true, city: true } }, _count: { select: { jobs: true } }, jobs: { where: OPEN_JOB, take: 1, select: { id: true } },
       opportunities: { take: 1, orderBy: { updatedAt: "desc" }, select: { stage: { select: { name: true, color: true, isWon: true, isLost: true } } } } } }),
     db.customer.count({ where }),
   ]);
@@ -46,7 +50,8 @@ export default async function Customers({ searchParams }: { searchParams: Promis
       sub: [shortDate(c.updatedAt), addressLine(c.properties[0]) ?? addressLine({ street1: c.billingStreet1, city: c.billingCity })],
       // A lead in the sales pipeline shows its stage (e.g. "Rehash"), so reps see where it stands at a glance.
       status: c.archived ? { label: "Archived", dot: "gray" }
-        : c._count.jobs ? { label: "Active", dot: "green" }
+        : c.jobs.length ? { label: "Active", dot: "green" }
+        : c._count.jobs ? { label: "Past", dot: "violet" }
         : stage && !stage.isWon && !stage.isLost ? { label: stage.name, dot: stage.color as `#${string}` }
         : { label: "Lead", dot: "blue" },
       flag: c.tags.includes("possible-duplicate") ? "Duplicate?" : null,
@@ -55,7 +60,7 @@ export default async function Customers({ searchParams }: { searchParams: Promis
   return (
     <SimpleList title="Customers" total={total} base="/customers" icon="person" term={term}
       placeholder="Search name, phone, email or address" params={{ q: term, status }}
-      chips={filterChips("status", status, [["active", "Active"], ["lead", "Lead"], ["archived", "Archived"], ["dup", "Possible duplicates"]])}
+      chips={filterChips("status", status, [["active", "Active"], ["lead", "Lead"], ["past", "Past customers"], ["archived", "Archived"], ["dup", "Possible duplicates"]])}
       heading={term ? `Results (${total.toLocaleString()})` : LABEL[status] ?? "Recent customers"}
       rows={rows} page={p} pageSize={PAGE} empty={term ? "No customers match that search." : "No customers here yet."} />
   );

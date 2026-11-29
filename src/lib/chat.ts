@@ -99,7 +99,7 @@ export async function summaries(s: ChatSession, a: ChatAccess): Promise<{ channe
   const channels = rows.map((r) => {
     const mine = r.members.find((m) => m.userId === me);
     const last = r.messages[0];
-    const preview = last ? (last.body.trim() || (last._count.attachments ? "📷 Photo" : "")) : r.kind === "dm" ? "Say hello" : "No messages yet";
+    const preview = last ? (GIF_BODY.test(last.body.trim()) ? "GIF" : last.body.trim() || (last._count.attachments ? "📷 Photo" : "")) : r.kind === "dm" ? "Say hello" : "No messages yet";
     return { id: r.id, kind: r.kind, title: channelTitle(r, me), visibility: r.visibility, unread: unread.get(r.id) ?? 0, muted: !!mine?.muted,
       lastAt: r.lastMessageAt.toISOString(), preview: preview.slice(0, 120),
       lastBy: last ? (last.userId === me ? "You" : last.user.name.split(" ")[0]) : null };
@@ -168,6 +168,9 @@ export async function dmWith(meId: string, userIds: string[]) {
 /** Channel names look like Slack's: lowercase, dashes, no spaces. */
 export const cleanName = (raw: string) => raw.trim().toLowerCase().replace(/^#/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
 
+/** A message that's only a GIPHY link (the GIF button) shows as the GIF. Same rule as components/chat/gif.tsx. */
+export const GIF_BODY = /^https:\/\/(media\d*|i)\.giphy\.com\/\S+\.(gif|webp)$/i;
+
 export const MAX_FILES = 10;
 export const MAX_UPLOAD = 5_500_000; // Netlify takes about 6 MB per request
 export const MAX_BODY = 4000;
@@ -203,7 +206,7 @@ async function notify(s: ChatSession, ch: OpenChannel, text: string, photos: num
     JOIN "ChatMessage" m ON m."channelId" = cm."channelId" AND m."userId" <> cm."userId" AND m."deletedAt" IS NULL AND m."createdAt" > cm."lastReadAt"
     WHERE cm."userId" IN (${Prisma.join(to)}) AND cm.muted = false GROUP BY cm."userId"`;
   const badge = new Map(badges.map((b) => [b.userId, Number(b.n)]));
-  const what = text || (photos > 1 ? `📷 ${photos} photos` : "📷 Photo");
+  const what = (GIF_BODY.test(text) ? "sent a GIF" : text) || (photos > 1 ? `📷 ${photos} photos` : "📷 Photo");
   const first = s.user.name;
   const title = ch.kind === "dm" ? (ch.members.length > 2 ? `${first} (group)` : first) : `#${ch.name}`;
   await pushTo(to, (userId) => ({ title, body: ch.kind === "dm" && ch.members.length <= 2 ? what : `${first}: ${what}`, url: `/messages/${ch.id}`, tag: ch.id, badge: badge.get(userId) ?? 1 }));

@@ -7,6 +7,7 @@ import { shrinkImage } from "@/components/image-shrinker";
 import { useShell } from "./messages-shell";
 import { Avatar, clock, dayLabel, getJson } from "./util";
 import { ChannelDetails, type Person } from "./channel-details";
+import { GifPicker, isGif } from "./gif";
 
 export type ConvChannel = {
   id: string; kind: string; title: string; name: string; visibility: string; description: string; muted: boolean; team: boolean;
@@ -39,6 +40,7 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
   const [details, setDetails] = useState(false);
   const [viewer, setViewer] = useState<string | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
+  const [gifOpen, setGifOpen] = useState(false);
   const after = useRef(new Date(new Date(loadedAt).getTime() - 10_000).toISOString());
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
@@ -113,12 +115,12 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
     } finally { setPreparing(false); if (fileInput.current) fileInput.current.value = ""; }
   };
 
-  const send = async () => {
-    const body = text.trim();
+  const send = async (gifUrl?: string) => {
+    const body = gifUrl ?? text.trim();
     if ((!body && !files.length) || preparing) return;
     if (files.reduce((n, f) => n + f.file.size, 0) > MAX_UPLOAD) { setErr("Those photos are too big to send together. Send fewer at a time."); return; }
     const tempId = `tmp-${Date.now()}`;
-    const picked = files;
+    const picked = gifUrl ? [] : files;
     const local: Local = { id: tempId, userId: me.id, userName: me.name, body, at: new Date().toISOString(), deleted: false, files: [], state: "sending", previews: picked.map((f) => f.url) };
     const attempt = async () => {
       setMsgs((cur) => cur.map((m) => (m.id === tempId ? { ...m, state: "sending" } : m)));
@@ -138,8 +140,8 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
     local.retry = attempt;
     atBottom.current = true;
     setMsgs((cur) => [...cur, local]);
-    setText(""); setFiles([]); setErr("");
-    box.current?.focus({ preventScroll: true });
+    if (gifUrl) setGifOpen(false); else { setText(""); setFiles([]); box.current?.focus({ preventScroll: true }); }
+    setErr("");
     await attempt();
   };
 
@@ -211,7 +213,13 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
                     </div>
                   )}
                   {others.map((f) => <a key={f.id} href={`/api/messages/file/${f.id}?download`} className="mb-1 rounded-xl bg-white px-3 py-2 text-sm text-violet-700 shadow-sm">📎 {f.name}</a>)}
-                  {m.body && (
+                  {m.body && isGif(m.body) && (
+                    <a href={m.body.trim()} target="_blank" rel="noopener noreferrer" className={`overflow-hidden rounded-2xl bg-slate-200 ${m.state === "sending" ? "opacity-60" : ""}`}>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={m.body.trim()} alt="GIF" loading="lazy" className="max-h-60 w-auto max-w-full" />
+                    </a>
+                  )}
+                  {m.body && !isGif(m.body) && (
                     <div className={`whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-[15px] leading-snug ${mine ? "bg-violet-600 text-white" : "bg-white text-slate-900 shadow-sm ring-1 ring-slate-100"} ${m.state === "sending" ? "opacity-70" : ""}`}>
                       <Linkified text={m.body} />
                     </div>
@@ -243,6 +251,7 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
         </button>
       )}
 
+      {gifOpen && <GifPicker onPick={(url) => void send(url)} onClose={() => setGifOpen(false)} />}
       <div className="border-t border-slate-200 bg-white px-2 pb-2 pt-2 md:px-4">
         {err && <div className="mb-1 px-2 text-xs text-red-600">{err}</div>}
         {(files.length > 0 || preparing) && (
@@ -260,6 +269,8 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
         )}
         <div className="flex items-end gap-2">
           <button type="button" onClick={() => fileInput.current?.click()} aria-label="Add photos" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xl">📷</button>
+          <button type="button" onClick={() => setGifOpen((o) => !o)} aria-label="Send a GIF" aria-pressed={gifOpen}
+            className="flex h-10 shrink-0 items-center justify-center rounded-full bg-slate-100 px-2.5 text-xs font-bold text-slate-700 aria-pressed:bg-violet-100 aria-pressed:text-violet-800">GIF</button>
           <input ref={fileInput} type="file" accept="image/*" multiple data-shrunk="1" className="hidden" onChange={(e) => void pick(e.target.files)} />
           <textarea ref={box} rows={1} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey} maxLength={4000}
             onPaste={(e) => { const imgs = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/")); if (imgs.length) { e.preventDefault(); const dt = new DataTransfer(); imgs.forEach((f) => dt.items.add(f)); void pick(dt.files); } }}

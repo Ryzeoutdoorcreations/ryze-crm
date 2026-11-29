@@ -116,7 +116,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
           <input type="hidden" name="quoteId" value={q.id} />
           <p className="basis-full text-green-900">The customer approved this quote{q.approvedByName ? ` (${q.approvedByName})` : ""}. Next, make the contract for them to sign.</p>
           <label className="text-xs text-slate-600">Payment<select name="paymentMethod" className={`${input} block`}><option value="cash">Card, check or bank transfer</option><option value="financing">GoodLeap financing</option></select></label>
-          <label className="text-xs text-slate-600">Deposit (default {depositPercent}%)<input name="depositAmount" placeholder={(Number(q.total) * depositPercent / 100).toFixed(2)} className={`${input} block w-32`} /></label>
+          <label className="text-xs text-slate-600">Deposit (blank = the default for the payment type)<input name="depositAmount" placeholder="Default" className={`${input} block w-32`} /></label>
           <button className={`${btn} bg-green-700 text-white`}>Create contract</button>
         </form>
       )}

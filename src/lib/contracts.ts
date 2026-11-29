@@ -47,7 +47,7 @@ export async function createContractFromQuote(quoteId: string, opts: { paymentMe
   const subtotal = r2(items.reduce((s, i) => s + i.total, 0));
   const { total } = applyDiscount(subtotal, Number(q.discount));
   const scope: Scope = { option: option.name, items, subtotal, discount: r2(subtotal - total), total };
-  const [terms, depositPercent] = await Promise.all([getSetting("contracts.terms"), getSetting("contracts.depositPercent")]);
+  const [terms, depositPercent] = await Promise.all([getSetting("contracts.terms"), depositPercentFor(opts.paymentMethod)]);
   const deposit = opts.depositAmount ?? r2((total * depositPercent) / 100);
   const contract = await withNumber("contract", (number) => db.contract.create({ data: {
     number, quoteId, opportunityId: q.opportunityId, customerId: q.customerId, title: q.title ?? `Quote #${q.number}`,
@@ -234,4 +234,17 @@ export async function depositFor(quoteId: string) {
   const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, select: { total: true, contract: { select: { depositAmount: true, depositWaiver: true } } } });
   if (q.contract) return q.contract.depositWaiver === "approved" ? 0 : Number(q.contract.depositAmount);
   return r2((Number(q.total) * (await getSetting("contracts.depositPercent"))) / 100);
+}
+
+/** Deposit % by how the customer pays: GoodLeap financing (10%) or card/check (50%), both set in Settings > Contracts. */
+export async function depositPercentFor(method: string) {
+  return Number(await getSetting(method === "financing" ? "contracts.depositPercent" : "contracts.cashDepositPercent"));
+}
+
+/** Before signing: the customer (or rep) picks how they'll pay, and the deposit follows that choice. */
+export async function choosePaymentMethod(contractId: string, method: "cash" | "financing") {
+  const c = await db.contract.findUniqueOrThrow({ where: { id: contractId } });
+  if (!["sent", "viewed", "draft"].includes(c.status)) return c;
+  const depositAmount = r2((Number(c.total) * (await depositPercentFor(method))) / 100);
+  return db.contract.update({ where: { id: contractId }, data: { paymentMethod: method, depositAmount } });
 }

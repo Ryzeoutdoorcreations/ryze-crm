@@ -5,7 +5,7 @@ import { usd } from "@/lib/format";
 import { getSession } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { getSetting } from "@/lib/settings";
-import { contractReadiness, markFinancingApproved, recordDeposit, requestDepositWaiver, scheduleInstall, signContract } from "@/lib/contracts";
+import { contractReadiness, markFinancingApproved, recordDeposit, requestDepositWaiver, scheduleInstall, signContract, choosePaymentMethod, depositPercentFor } from "@/lib/contracts";
 import { goodleapReady, paymentOptions, refreshLoan, sendApplication } from "@/lib/goodleap";
 import { ContractBody } from "@/components/contract-body";
 import { NextSteps } from "@/components/next-steps";
@@ -49,8 +49,7 @@ async function sign(formData: FormData) {
 async function setPayment(formData: FormData) {
   "use server";
   const { token, present, c } = await load(formData);
-  if (c && ["sent", "viewed"].includes(c.status))
-    await db.contract.update({ where: { id: c.id }, data: { paymentMethod: formData.get("method") === "financing" ? "financing" : "cash" } });
+  if (c && ["sent", "viewed"].includes(c.status)) await choosePaymentMethod(c.id, formData.get("method") === "financing" ? "financing" : "cash");
   back(token, present, "step=sign");
 }
 
@@ -128,6 +127,8 @@ export default async function PublicContract({ params, searchParams }: { params:
   const signed = c.status === "signed";
   const financing = c.paymentMethod === "financing";
   const total = Number(c.total), deposit = Number(c.depositAmount);
+  const [cashPct, finPct] = await Promise.all([depositPercentFor("cash"), depositPercentFor("financing")]);
+  const cashDeposit = Math.round(total * cashPct) / 100, finDeposit = Math.round(total * finPct) / 100;
   const r = signed ? await contractReadiness(c.id) : null;
   const first = c.customer.firstName || c.customer.displayName.split(/\s+/)[0];
   const card = "rounded-2xl border border-slate-200 bg-white p-5";
@@ -206,14 +207,15 @@ export default async function PublicContract({ params, searchParams }: { params:
             {hidden}
             <div>
               <h1 className="text-2xl font-bold text-slate-900">How would you like to pay?</h1>
-              <p className="mt-1 text-slate-600">{rep ? "Proposal approved ✓ " : ""}Contract price {usd(total, 2)}, with a {usd(deposit, 2)} deposit.</p>
+              <p className="mt-1 text-slate-600">{rep ? "Proposal approved ✓ " : ""}Contract price {usd(total, 2)}.</p>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
-              {([["cash", "Pay with a deposit", `${usd(deposit, 2)} deposit, then the balance as set out in the contract.`],
-                ["financing", "Finance with GoodLeap", `${usd(deposit, 2)} deposit, and GoodLeap finances the other ${usd(total - deposit, 2)} with low monthly payments.`]] as const).map(([v, t, d]) => (
-                <button key={v} name="method" value={v} className={`rounded-2xl border-2 p-5 text-left ${c.paymentMethod === v ? "border-violet-700 bg-violet-50" : "border-slate-200 hover:border-slate-300"}`}>
-                  <span className="block text-lg font-semibold text-slate-900">{t}</span><span className="mt-1 block text-sm text-slate-600">{d}</span>
-                  <span className="mt-3 inline-block text-sm font-semibold text-violet-700">Choose →</span>
+              {([["cash", "Pay with a deposit", [`${cashPct}% deposit due now: ${usd(cashDeposit, 2)}`, "Credit card or check accepted (checks made out to Ryze Outdoor Creations)", `Balance of ${usd(total - cashDeposit, 2)} due as set out in the contract`]],
+                ["financing", "Finance with GoodLeap", [`${finPct}% deposit due now on the project total: ${usd(finDeposit, 2)}`, "Pre-approval, and approved loan documents signed", `GoodLeap funding set up for the other ${usd(total - finDeposit, 2)}`]]] as const).map(([v, t, items]) => (
+                <button key={v} name="method" value={v} className={`flex flex-col rounded-2xl border-2 p-5 text-left ${c.paymentMethod === v ? "border-violet-700 bg-violet-50" : "border-slate-200 hover:border-slate-300"}`}>
+                  <span className="block text-lg font-semibold text-slate-900">{t}</span>
+                  <ul className="mt-2 flex-1 space-y-1.5 text-sm text-slate-600">{items.map((i) => <li key={i} className="flex gap-2"><span className="text-violet-700">✓</span><span>{i}</span></li>)}</ul>
+                  <span className="mt-4 inline-block text-sm font-semibold text-violet-700">Choose →</span>
                 </button>))}
             </div>
           </form>

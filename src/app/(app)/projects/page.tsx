@@ -24,7 +24,8 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
 
   const stages = await db.pipelineStage.findMany({ where: { pipeline: "PRODUCTION" }, orderBy: { order: "asc" } });
   const openIds = stages.filter((s) => !s.isWon && !s.isLost).map((s) => s.id);
-  const openWhere = { ...jobScope(session), customer: { isTest: false }, stageId: { in: openIds } };
+  const openWhere = { ...jobScope(session), customer: { isTest: false }, stageId: { in: openIds }, serviceCall: { is: null } };
+  // Service calls live on their own page (/service), so they stay off the project list.
   const myCount = await db.job.count({ where: { ...openWhere, projectManagerId: user.id } });
   const mine = who === "mine" || (who !== "all" && myCount > 0);
   const where = { ...openWhere, ...(mine ? { projectManagerId: user.id } : {}) };

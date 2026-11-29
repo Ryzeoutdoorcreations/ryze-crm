@@ -28,7 +28,7 @@ export const SALES_STAGES = [
 export const PRODUCTION_STAGES = [
   ["newly_sold", "Scheduled By Rep"], ["intro_call", "Intro call made"], ["pre_production", "Pre-Production"],
   ["materials_pending", "Materials Pending"], ["materials_ordered", "Materials ordered"], ["in_progress", "In Progress"],
-  ["on_hold", "On Hold"], ["payment_pending", "Completed/Payment Pending"], ["repairs", "Repairs"], ["closed_out", "Closed Out"], ["cancelled", "Cancelled"],
+  ["on_hold", "On Hold"], ["payment_pending", "Completed/Payment Pending"], ["repairs", "Service Calls"], ["closed_out", "Closed Out"], ["cancelled", "Cancelled"],
 ] as const;
 
 /** Stages removed in that cleanup, and where their jobs went. Each job's old stage is saved in the setting below. */
@@ -204,6 +204,22 @@ async function main() {
   if (!(await db.setting.findUnique({ where: { key: "purchasing.misc2026-11-29" } }))) {
     await db.vendor.upsert({ where: { name: "Misc." }, update: {}, create: { name: "Misc.", notes: "Anything bought from other suppliers" } });
     await db.setting.create({ data: { key: "purchasing.misc2026-11-29", value: true } });
+  }
+  // David 2026-11-29: service calls replace the Repairs column. Rename it, and turn the repairs already there into service calls.
+  if (!(await db.setting.findUnique({ where: { key: "warranty.serviceCalls2026-11-29" } }))) {
+    const stage = await db.pipelineStage.findUnique({ where: { pipeline_key: { pipeline: PipelineKind.PRODUCTION, key: "repairs" } } });
+    if (stage) {
+      if (stage.name === "Repairs") await db.pipelineStage.update({ where: { id: stage.id }, data: { name: "Service Calls" } });
+      const jobs = await db.job.findMany({ where: { stageId: stage.id, serviceCall: { is: null } }, orderBy: { createdAt: "asc" },
+        select: { id: true, title: true, customerId: true, createdAt: true, projectManagerId: true,
+          activities: { where: { type: "job_note" }, orderBy: { occurredAt: "asc" }, take: 1, select: { body: true } } } });
+      let n = (await db.serviceCall.aggregate({ _max: { number: true } }))._max.number ?? 0;
+      for (const j of jobs) {
+        const issue = j.activities[0]?.body?.trim() || j.title?.replace(/^Repair:\s*/i, "").trim() || "Repair (moved from the Repairs column)";
+        await db.serviceCall.create({ data: { number: ++n, customerId: j.customerId, jobId: j.id, issue, createdAt: j.createdAt, createdById: j.projectManagerId } });
+      }
+    }
+    await db.setting.create({ data: { key: "warranty.serviceCalls2026-11-29", value: true } });
   }
   if (!(await db.setting.findUnique({ where: { key: "messages.seeded" } }))) {
     if (!(await db.chatChannel.count({ where: { kind: "channel" } }))) {

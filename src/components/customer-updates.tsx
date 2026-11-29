@@ -7,13 +7,13 @@ export type UpdateView = { kind: string; label: string; body: string };
 export type SentUpdateView = { id: string; label: string; body: string; when: string; channels: string; by: string | null };
 
 /** Project updates for the customer: ones ready to send (editable), then what was sent. */
-export function CustomerUpdates({ jobId, pending, sent, canSend, mode, channels }: { jobId: string; pending: UpdateView[]; sent: SentUpdateView[]; canSend: boolean;
-  mode: string; channels: string }) {
+export function CustomerUpdates({ jobId, pending, sent, canSend, mode, channels, emptyText }: { jobId: string; pending: UpdateView[]; sent: SentUpdateView[]; canSend: boolean;
+  mode: string; channels: string; emptyText?: string }) {
   return (
     <div className="space-y-3">
       {pending.map((p) => <PendingUpdate key={p.kind} jobId={jobId} p={p} canSend={canSend} channels={channels} />)}
       {!pending.length && !sent.length && <p className="text-sm text-slate-500">{mode === "off" ? "Customer updates are switched off in Settings > Project checklist."
-        : "Nothing to send yet. An \"Install scheduled\" update is ready once a crew visit is booked, and \"Project complete\" after the walkthrough."}</p>}
+        : emptyText ?? "Nothing to send yet. An \"Install scheduled\" update is ready once a crew visit is booked, and \"Project complete\" after the walkthrough."}</p>}
       {sent.length > 0 && (
         <ul className="space-y-2">{sent.map((u) => (
           <li key={u.id} className="text-sm border-l-2 border-green-300 pl-3">

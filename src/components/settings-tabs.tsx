@@ -11,6 +11,7 @@ export const SETTINGS_TABS = [
   { href: "/settings/crews", label: "Crews" },
   { href: "/settings/vendors", label: "Vendors & materials" },
   { href: "/settings/checklist", label: "Project checklist" },
+  { href: "/settings/warranty", label: "Warranty" },
   { href: "/settings/automations", label: "Automations" },
   { href: "/settings/integrations", label: "Integrations" },
   { href: "/settings/ai", label: "AI assistant" },

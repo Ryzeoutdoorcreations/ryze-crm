@@ -2,6 +2,7 @@
  * Project updates to the customer, by text (HighLevel) and email (Resend):
  *  - scheduled: "Your install starts <day> at <time>" once the job's first crew visit is booked (again if that date changes)
  *  - complete:  "Your project is complete" once the walkthrough is ticked or the customer signs off
+ *  - service:   "Your service visit is scheduled for <day>" on a service call's job (instead of the two above)
  * Settings > Project checklist picks the mode: they go out on their own (auto, David's pick and the default), the PM presses Send (manual), or off.
  */
 import { db } from "./db";
@@ -10,7 +11,7 @@ import { sendText, textingReady } from "./texting";
 import { emailReady, renderEmail, sendEmail } from "./email";
 import { activeSteps } from "./projects";
 
-export const UPDATE_KINDS = { scheduled: "Install scheduled", complete: "Project complete" } as const;
+export const UPDATE_KINDS = { scheduled: "Install scheduled", complete: "Project complete", service: "Service visit scheduled" } as const;
 export type UpdateKind = keyof typeof UPDATE_KINDS;
 export type UpdateMode = "manual" | "auto" | "off";
 export const UPDATE_MODES: Record<UpdateMode, string> = { manual: "The PM presses Send", auto: "Send automatically", off: "Off" };
@@ -18,6 +19,7 @@ export const UPDATE_MODES: Record<UpdateMode, string> = { manual: "The PM presse
 export const DEFAULT_TEMPLATES: Record<UpdateKind, string> = {
   scheduled: "Hi {first}, this is Ryze Outdoor Creations. Your install is scheduled to start {day} at {time}. Your crew will text if anything changes. Reply here with any questions!",
   complete: "Hi {first}, your Ryze Outdoor Creations project is complete! Thank you for choosing us. We'd love to hear how it turned out, and reply here if anything needs attention.",
+  service: "Hi {first}, this is Ryze Outdoor Creations. Your service visit is scheduled for {day} at {time}. Reply here with any questions!",
 };
 const KEY = "projects.customerUpdates";
 const TZ = "America/Phoenix";
@@ -40,14 +42,24 @@ export async function pendingUpdates(jobId: string): Promise<Pending[]> {
   const [job, sent, walk] = await Promise.all([
     db.job.findUniqueOrThrow({ where: { id: jobId }, select: { stage: { select: { key: true } }, customer: { select: { firstName: true, displayName: true } },
       visits: { where: { startAt: { not: null } }, orderBy: { startAt: "asc" }, take: 1, select: { startAt: true, allDay: true } },
-      signOffs: { select: { id: true }, take: 1 } } }),
+      signOffs: { select: { id: true }, take: 1 }, serviceCall: { select: { id: true } } } }),
     db.jobCustomerUpdate.findMany({ where: { jobId }, select: { kind: true, ref: true } }),
     activeSteps().then((s) => s.find((x) => x.kind === "photos")),
   ]);
   if (job.stage && ["cancelled", "closed_out"].includes(job.stage.key)) return [];
   const first = job.customer.firstName?.trim() || job.customer.displayName.split(/\s+/)[0];
   const out: Pending[] = [];
-  const v = job.visits[0];
+  const service = !!job.serviceCall;
+  // A service call's next visit (not its first: a call can need a second trip).
+  const v = service ? (await db.visit.findFirst({ where: { jobId, startAt: { gt: new Date() }, completedAt: null }, orderBy: { startAt: "asc" }, select: { startAt: true, allDay: true } })) : job.visits[0];
+  if (service && v?.startAt) {
+    const ref = v.startAt.toISOString();
+    if (!sent.some((x) => x.kind === "service" && x.ref === ref)) out.push({ kind: "service", ref, body: fill(templates.service, { first,
+      day: v.startAt.toLocaleDateString("en-US", { timeZone: TZ, weekday: "long", month: "long", day: "numeric" }),
+      time: v.allDay ? "the start of the day" : v.startAt.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" }) }) });
+    return out;
+  }
+  if (service) return out;
   if (v?.startAt && v.startAt > new Date()) {
     const ref = v.startAt.toISOString();
     const already = sent.some((x) => x.kind === "complete") || sent.some((x) => x.kind === "scheduled" && x.ref === ref);
@@ -75,7 +87,7 @@ export async function sendUpdate(jobId: string, kind: UpdateKind, body: string, 
     // The email repeats the text without its own greeting.
     const paragraphs = body.replace(new RegExp(`^Hi ${first.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")},\\s*`), "").split(/\n+/).filter(Boolean);
     const { html, text } = renderEmail({ greeting: `Hi ${first},`, paragraphs });
-    try { await sendEmail({ to: c.email, subject: kind === "scheduled" ? "Your Ryze install is scheduled" : "Your Ryze project is complete", html, text }); done.push("email"); }
+    try { await sendEmail({ to: c.email, subject: kind === "scheduled" ? "Your Ryze install is scheduled" : kind === "service" ? "Your Ryze service visit is scheduled" : "Your Ryze project is complete", html, text }); done.push("email"); }
     catch (e) { failed.push(`email failed (${(e as Error).message.replace(/^Email: /, "")})`); }
   } else failed.push(c.email ? "email isn't connected" : "no email address");
   if (!done.length) return { error: `Nothing was sent: ${failed.join(", ")}.` };

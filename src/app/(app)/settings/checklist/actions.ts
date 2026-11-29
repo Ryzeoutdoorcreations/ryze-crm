@@ -69,7 +69,8 @@ export async function removeStepAction(f: FormData) {
 export async function saveCustomerUpdatesAction(f: FormData) {
   const s = await requireChecklistAdmin();
   const mode = str(f, "mode") as UpdateMode;
-  const templates = { scheduled: str(f, "scheduled") || DEFAULT_TEMPLATES.scheduled, complete: str(f, "complete") || DEFAULT_TEMPLATES.complete };
+  const templates = { scheduled: str(f, "scheduled") || DEFAULT_TEMPLATES.scheduled, complete: str(f, "complete") || DEFAULT_TEMPLATES.complete,
+    service: str(f, "service") || DEFAULT_TEMPLATES.service };
   await saveUpdateSettings(mode in UPDATE_MODES ? mode : "auto", templates);
   await audit(s.user.id, "setting", "projects.customerUpdates", "update", { mode });
   done("Customer updates saved.");

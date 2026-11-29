@@ -1,4 +1,5 @@
 import { db } from "@/lib/db";
+import { Directions } from "@/components/directions";
 import { requireAccess } from "@/lib/auth";
 import { addDays, azMidnight, ymd } from "@/lib/day-map";
 
@@ -40,7 +41,7 @@ export default async function MyJobsPage() {
           {v.job && <span className="text-xs text-slate-500">Job #{v.job.number}</span>}
           {v.completedAt && <span className="ml-auto text-xs rounded bg-green-100 text-green-800 px-2 py-0.5">Done</span>}
         </div>
-        {address && <a href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}`} target="_blank" rel="noreferrer" className="block text-violet-700">📍 {address}</a>}
+        {address && <Directions address={address} className="block text-left text-violet-700">📍 {address}</Directions>}
         <p className="text-sm text-slate-600">{v.job?.title ?? v.title}{v.assignments.length > 1 ? ` · Crew: ${v.assignments.map((a) => a.crewMember.name).join(", ")}` : ""}</p>
         {v.instructions && <p className="text-sm whitespace-pre-wrap rounded-md bg-amber-50 border border-amber-200 p-2 text-amber-900">{v.instructions}</p>}
         {option && option.lineItems.length > 0 && (

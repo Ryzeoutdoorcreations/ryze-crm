@@ -9,6 +9,8 @@ import { listReps } from "@/lib/reps";
 import { CONTACT_OUTCOMES } from "@/lib/leads";
 import { regionOf } from "@/lib/geo";
 import { BookForm } from "@/components/book-form";
+import { AddressFields } from "@/components/address-fields";
+import { placesReady } from "@/lib/places";
 import { BookNowFields } from "@/components/book-now-fields";
 import { addLead, logContactAction, lostAction } from "./actions";
 
@@ -57,8 +59,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
             <input name="lastName" placeholder="Last name" className={input} />
             <input name="phone" placeholder="Phone" inputMode="tel" className={input} />
             <input name="email" placeholder="Email" type="email" className={input} />
-            <input name="street" placeholder="Street address" className={input} />
-            <div className="flex gap-2"><input name="city" placeholder="City" className={`${input} w-full`} /><input name="zip" placeholder="Zip" className={`${input} w-24`} /></div>
+            <AddressFields lookup={placesReady()} />
             <select name="source" required defaultValue="" className={input}><option value="" disabled>Lead source…</option>{sources.map((s) => <option key={s.id}>{s.name}</option>)}</select>
             <input name="campaign" placeholder="Campaign or event (optional)" className={input} />
             <input name="notes" placeholder="What are they interested in?" className={input} />

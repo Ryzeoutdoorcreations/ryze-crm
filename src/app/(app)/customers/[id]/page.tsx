@@ -14,6 +14,7 @@ import { TextBox } from "@/components/text-box";
 import { textingReady } from "@/lib/texting";
 import { NewInvoiceForm } from "@/components/new-invoice-form";
 import { INVOICE_STATUS } from "@/lib/invoices";
+import { Directions } from "@/components/directions";
 import { RowList, shortDate, addressLine, type ListRow } from "@/components/simple-list";
 import { QUOTE_STATUS, CONTRACT_STATUS, INVOICE_DOTS } from "@/lib/status-labels";
 import { arcsiteReady } from "@/lib/arcsite";
@@ -52,7 +53,6 @@ const ICON = {
 const Svg = ({ d }: { d: React.ReactNode }) => (
   <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>{d}</svg>
 );
-const mapsUrl = (address: string) => `https://maps.apple.com/?q=${encodeURIComponent(address)}`;
 
 /** Same card, but it folds open and closed. */
 const Collapsible = ({ title, count, open, children }: { title: string; count: number; open?: boolean; children: React.ReactNode }) => (
@@ -122,8 +122,6 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       status: { label: INVOICE_STATUS[i.status] ?? i.status, dot: INVOICE_DOTS[i.status] ?? "gray" }, right: open ? `${usd(i.balance, 2)} due` : usd(i.total, 2) }; });
   const dealRows: ListRow[] = c.opportunities.map((o) => ({ id: o.id, name: o.title,
     sub: [shortDate(o.createdAt), o.owner?.name], status: { label: o.stage.name, dot: o.stage.color as `#${string}` }, right: Number(o.value) ? usd(o.value) : null }));
-  const propertyRows: ListRow[] = c.properties.map((pr) => { const a = [pr.street1, pr.street2, pr.city, pr.state, pr.zip].filter(Boolean).join(", ");
-    return { id: pr.id, href: a ? mapsUrl(a) : undefined, name: pr.street1 ?? pr.name ?? "Property", sub: [[pr.city, pr.state, pr.zip].filter(Boolean).join(" ")], right: pr.isBilling ? "Billing" : null }; });
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
@@ -134,7 +132,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           <h1 className="text-2xl font-bold leading-tight text-slate-900">{c.displayName}</h1>
           <span className={`mt-1 shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold ${badge.cls}`}>{badge.label}</span>
         </div>
-        {fullAddress && <a href={mapsUrl(fullAddress)} target="_blank" rel="noreferrer" className="mt-1 block text-slate-600 hover:text-violet-700">{fullAddress}</a>}
+        {fullAddress && <Directions address={fullAddress} className="mt-1 block text-left text-slate-600 hover:text-violet-700">{fullAddress}</Directions>}
         <p className="mt-1 text-sm text-slate-500">{[phone(c.phone), c.email].filter(Boolean).join(" · ")}</p>
         {(c.leadSource || c.tags.length > 0) && <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
           {c.leadSource && <span className="rounded-full bg-violet-50 px-2 py-0.5 text-violet-800">Source: {c.leadSource.name}</span>}
@@ -144,7 +142,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           {c.phone && canEdit ? <TextBox customerId={c.id} phone={phone(c.phone) ?? c.phone} ready={textingReady()} templates={textTemplates} tile={<><Svg d={ICON.text} />Text</>} />
             : <span className={off}><Svg d={ICON.text} />Text</span>}
           {c.email ? <a href={`mailto:${c.email}`} className={tile}><Svg d={ICON.email} />Email</a> : <span className={off}><Svg d={ICON.email} />Email</span>}
-          {fullAddress ? <a href={mapsUrl(fullAddress)} target="_blank" rel="noreferrer" className={tile}><Svg d={ICON.map} />Directions</a> : <span className={off}><Svg d={ICON.map} />Directions</span>}
+          {fullAddress ? <Directions address={fullAddress} className={tile}><Svg d={ICON.map} />Directions</Directions> : <span className={off}><Svg d={ICON.map} />Directions</span>}
         </div>
       </section>
 
@@ -207,7 +205,15 @@ export default async function CustomerPage({ params, searchParams }: { params: P
 
       {c.opportunities.length > 0 && <Group title="Sales pipeline" count={c.opportunities.length}><RowList rows={dealRows.map((r) => ({ ...r, name: bare(r.name) ?? r.name }))} icon="deal" /></Group>}
       <Group title="Properties" count={c.properties.length}>
-        {c.properties.length ? <RowList rows={propertyRows} icon="pin" /> : <p className="px-1 text-sm text-slate-500">No property on file yet.</p>}
+        {c.properties.length ? (
+          <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">{c.properties.map((pr) => {
+            const a = [pr.street1, pr.street2, pr.city, pr.state, pr.zip].filter(Boolean).join(", ");
+            const body = <><Svg d={ICON.map} /><span className="min-w-0 flex-1"><span className="block truncate font-semibold text-slate-900">{pr.street1 ?? pr.name ?? "Property"}</span>
+              <span className="block truncate text-sm text-slate-500">{[pr.city, pr.state, pr.zip].filter(Boolean).join(" ")}</span></span>
+              {pr.isBilling && <span className="text-sm text-slate-500">Billing</span>}</>;
+            const row = "flex w-full items-center gap-3 px-4 py-3 text-left text-slate-400";
+            return <li key={pr.id}>{a ? <Directions address={a} className={`${row} hover:bg-slate-50 active:bg-slate-100`}>{body}</Directions> : <div className={row}>{body}</div>}</li>;
+          })}</ul>) : <p className="px-1 text-sm text-slate-500">No property on file yet.</p>}
       </Group>
 
       {can(perms, "financials") && <FinancingCard customerId={c.id} back={`/customers/${c.id}`} ok={sp.finok} error={sp.finerror}

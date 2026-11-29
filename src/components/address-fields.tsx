@@ -1,0 +1,85 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+
+type Suggestion = { id: string; main: string; rest: string };
+
+/**
+ * Street, city and zip boxes. When address lookup is on, typing in the street box shows suggested addresses;
+ * tapping one fills in all three. You can always just type the address by hand.
+ */
+export function AddressFields({ lookup, big }: { lookup: boolean; big?: boolean }) {
+  const cls = big ? "w-full rounded-lg border border-slate-300 px-4 py-3 text-lg" : "w-full rounded-md border border-slate-300 px-2 py-1.5 text-base sm:text-sm";
+  const [street, setStreet] = useState(""), [city, setCity] = useState(""), [zip, setZip] = useState("");
+  const [list, setList] = useState<Suggestion[]>([]);
+  const [open, setOpen] = useState(false);
+  const session = useRef("");
+  const picked = useRef(false);
+  const box = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!lookup || picked.current) { picked.current = false; return; }
+    if (street.trim().length < 3) { setList([]); return; }
+    if (!session.current) session.current = crypto.randomUUID();
+    const ctl = new AbortController();
+    const t = setTimeout(async () => {
+      try {
+        const r = await fetch(`/api/address?${new URLSearchParams({ q: street, session: session.current })}`, { signal: ctl.signal });
+        const j = await r.json();
+        setList(j.suggestions ?? []); setOpen(true);
+      } catch { /* typing on, or offline: the box still works by hand */ }
+    }, 250);
+    return () => { clearTimeout(t); ctl.abort(); };
+  }, [street, lookup]);
+
+  // After "Save and next" React clears the form; clear these boxes with it.
+  useEffect(() => {
+    const form = box.current?.closest("form");
+    const clear = () => { setStreet(""); setCity(""); setZip(""); setList([]); };
+    form?.addEventListener("reset", clear);
+    return () => form?.removeEventListener("reset", clear);
+  }, []);
+
+  useEffect(() => {
+    const close = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, []);
+
+  async function pick(s: Suggestion) {
+    setOpen(false); setList([]);
+    picked.current = true; setStreet(s.main);
+    try {
+      const r = await fetch(`/api/address?${new URLSearchParams({ id: s.id, session: session.current })}`);
+      const { address } = await r.json();
+      if (address) { picked.current = true; setStreet(address.street || s.main); setCity(address.city); setZip(address.zip); }
+    } catch { /* keep what they picked; city and zip can be typed */ }
+    session.current = ""; // the next address is a new lookup
+  }
+
+  return (
+    <>
+      <div ref={box} className="relative">
+        <input name="street" value={street} onChange={(e) => setStreet(e.target.value)} onFocus={() => list.length && setOpen(true)}
+          placeholder={lookup ? "Start typing the address…" : "Street address"} autoComplete="off" className={cls}
+          role="combobox" aria-expanded={open && list.length > 0} aria-autocomplete="list" />
+        {open && list.length > 0 && (
+          <ul role="listbox" className="absolute inset-x-0 top-full z-30 mt-1 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg">
+            {list.map((s) => (
+              <li key={s.id} role="option" aria-selected={false}>
+                <button type="button" onClick={() => pick(s)} className={`block w-full px-4 text-left hover:bg-violet-50 active:bg-violet-100 ${big ? "py-3" : "py-2.5"}`}>
+                  <span className={`block font-medium text-slate-900 ${big ? "text-lg" : "text-sm"}`}>{s.main}</span>
+                  <span className={`block text-slate-500 ${big ? "text-base" : "text-xs"}`}>{s.rest}</span>
+                </button>
+              </li>
+            ))}
+            <li className="px-4 py-1.5 text-right text-[10px] text-slate-400">powered by Google</li>
+          </ul>
+        )}
+      </div>
+      <div className={big ? "grid grid-cols-[1fr_8rem] gap-3" : "flex gap-2"}>
+        <input name="city" value={city} onChange={(e) => setCity(e.target.value)} placeholder="City" autoComplete="off" className={cls} />
+        <input name="zip" value={zip} onChange={(e) => setZip(e.target.value)} placeholder="Zip" inputMode="numeric" autoComplete="off" className={big ? cls : `${cls} !w-24`} />
+      </div>
+    </>
+  );
+}

@@ -2,6 +2,8 @@ import { requireAccess } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { listReps } from "@/lib/reps";
 import { BookNowFields } from "@/components/book-now-fields";
+import { AddressFields } from "@/components/address-fields";
+import { placesReady } from "@/lib/places";
 import { addEventLead } from "../actions";
 
 const big = "w-full rounded-lg border border-slate-300 px-4 py-3 text-lg";
@@ -24,8 +26,7 @@ export default async function EventLeadPage({ searchParams }: { searchParams: Pr
         </div>
         <input name="phone" placeholder="Phone" inputMode="tel" required autoComplete="off" className={big} />
         <input name="email" placeholder="Email" type="email" autoComplete="off" className={big} />
-        <input name="street" placeholder="Street address" autoComplete="off" className={big} />
-        <div className="grid grid-cols-[1fr_8rem] gap-3"><input name="city" placeholder="City" autoComplete="off" className={big} /><input name="zip" placeholder="Zip" inputMode="numeric" autoComplete="off" className={big} /></div>
+        <AddressFields lookup={placesReady()} big />
         <textarea name="notes" placeholder="What are they interested in? (turf, pavers, pergola…)" rows={2} className={big} />
         <BookNowFields reps={reps} large />
         <button className="w-full rounded-lg bg-violet-700 py-4 text-lg font-semibold text-white">Save and next</button>

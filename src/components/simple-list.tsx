@@ -38,12 +38,14 @@ export function addressLine(p?: { street1?: string | null; city?: string | null 
 const ICONS = {
   person: <path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8a7 7 0 0 1 14 0" />,
   quote: <><path d="M7 3h7l5 5v13H7z" /><path d="M14 3v5h5M10 13h6M10 17h6" /></>,
+  contract: <><path d="M7 3h7l5 5v13H7z" /><path d="M14 3v5h5M10 12h6M9.5 18c1-1.5 2-1.5 2.5 0s1.5 1.5 3-.5" /></>,
+  po: <><path d="M3 7h11v10H3zM14 10h4l3 3v4h-7" /><circle cx="7" cy="18" r="1.6" /><circle cx="17" cy="18" r="1.6" /></>,
   job: <><path d="M3 21h18M5 21V9l7-5 7 5v12" /><path d="M10 21v-6h4v6" /></>,
   invoice: <><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z" /><path d="M9 8h6M9 12h6M9 16h3" /></>,
 };
 
 /**
- * The phone-friendly list used for customers, quotes, invoices and jobs: a search box, filter chips,
+ * The phone-friendly list used for customers, quotes, invoices, jobs, contracts and purchase orders: a search box, filter chips,
  * then one tidy row per record (bold name, a grey line under it, a status with a coloured dot).
  * Tapping a row opens the full record.
  */

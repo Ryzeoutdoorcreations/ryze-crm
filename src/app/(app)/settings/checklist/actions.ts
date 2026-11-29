@@ -6,6 +6,7 @@ import { can } from "@/lib/permissions";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { AUTO_RULES, STEP_KINDS, ensureChecklistSteps } from "@/lib/projects";
+import { DEFAULT_TEMPLATES, UPDATE_MODES, saveUpdateSettings, type UpdateMode } from "@/lib/customer-updates";
 
 export async function requireChecklistAdmin() {
   const s = await getSession();
@@ -62,4 +63,14 @@ export async function removeStepAction(f: FormData) {
   const st = await db.checklistStep.update({ where: { id }, data: { active: false } });
   await audit(s.user.id, "checklist_step", id, "remove", {});
   done(`Removed “${st.name}”.`);
+}
+
+/** Customer update texts / emails: on (automatic), PM presses Send, or off; and the wording. */
+export async function saveCustomerUpdatesAction(f: FormData) {
+  const s = await requireChecklistAdmin();
+  const mode = str(f, "mode") as UpdateMode;
+  const templates = { scheduled: str(f, "scheduled") || DEFAULT_TEMPLATES.scheduled, complete: str(f, "complete") || DEFAULT_TEMPLATES.complete };
+  await saveUpdateSettings(mode in UPDATE_MODES ? mode : "auto", templates);
+  await audit(s.user.id, "setting", "projects.customerUpdates", "update", { mode });
+  done("Customer updates saved.");
 }

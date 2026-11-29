@@ -1,15 +1,19 @@
 import { db } from "@/lib/db";
 import { AUTO_RULES, STEP_KINDS, activeSteps } from "@/lib/projects";
-import { addStepAction, moveStepAction, removeStepAction, requireChecklistAdmin, saveStepAction } from "./actions";
+import { addStepAction, moveStepAction, removeStepAction, requireChecklistAdmin, saveCustomerUpdatesAction, saveStepAction } from "./actions";
+import { UPDATE_KINDS, UPDATE_MODES, updateSettings } from "@/lib/customer-updates";
+import { textingReady } from "@/lib/texting";
+import { emailReady } from "@/lib/email";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-base sm:text-sm bg-white";
 
 export default async function ChecklistSettingsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   await requireChecklistAdmin();
   const sp = await searchParams;
-  const [steps, stages] = await Promise.all([
+  const [steps, stages, ups] = await Promise.all([
     activeSteps(),
     db.pipelineStage.findMany({ where: { pipeline: "PRODUCTION" }, orderBy: { order: "asc" }, select: { key: true, name: true } }),
+    updateSettings(),
   ]);
 
   const Fields = ({ s }: { s?: (typeof steps)[number] }) => (
@@ -66,6 +70,24 @@ export default async function ChecklistSettingsPage({ searchParams }: { searchPa
         <summary className="cursor-pointer font-medium text-violet-800">+ Add a step</summary>
         <form action={addStepAction} className="mt-3 space-y-3"><Fields /><button className="rounded-md bg-violet-700 px-4 py-1.5 text-sm font-medium text-white">Add step</button></form>
       </details>
+
+      <form id="customer-updates" action={saveCustomerUpdatesAction} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 scroll-mt-20">
+        <div>
+          <h2 className="text-lg font-bold text-slate-900">Customer updates</h2>
+          <p className="text-sm text-slate-600">Texts (and an email copy) to the customer when their install is booked and when the project is complete.
+            {" "}Texting: <b>{textingReady() ? "connected" : "not connected"}</b> · Email: <b>{emailReady() ? "connected" : "not connected"}</b>.</p>
+        </div>
+        <fieldset className="flex flex-wrap gap-2">
+          {Object.entries(UPDATE_MODES).map(([k, l]) => (
+            <label key={k} className="flex items-center gap-2 rounded-full border border-slate-300 px-3 py-1.5 text-sm has-[:checked]:border-violet-500 has-[:checked]:bg-violet-50">
+              <input type="radio" name="mode" value={k} defaultChecked={ups.mode === k} className="accent-violet-700" />{l}</label>))}
+        </fieldset>
+        {(Object.keys(UPDATE_KINDS) as (keyof typeof UPDATE_KINDS)[]).map((k) => (
+          <label key={k} className="block text-xs text-slate-600">{UPDATE_KINDS[k]}{k === "scheduled" ? " (sent when the first crew visit is booked, and again if its date changes)" : " (sent when the walkthrough is ticked or the customer signs off)"}
+            <textarea name={k} rows={3} defaultValue={ups.templates[k]} className={`${input} mt-1 block w-full`} /></label>))}
+        <p className="text-xs text-slate-500">{"{first}"} is the customer&apos;s first name, {"{day}"} and {"{time}"} the install start.</p>
+        <button className="rounded-md bg-violet-700 px-4 py-1.5 text-sm font-medium text-white">Save customer updates</button>
+      </form>
     </div>
   );
 }

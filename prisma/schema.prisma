@@ -485,6 +485,7 @@ model Job {
   punchItems  PunchItem[]
   signOffs    JobSignOff[]
   permits     JobPermit[]
+  customerUpdates JobCustomerUpdate[]
   @@index([customerId])
   @@index([stageId])
   @@index([quoteId])
@@ -1209,4 +1210,22 @@ model JobPermitFile {
   createdAt DateTime  @default(now())
 
   @@index([permitId])
+}
+
+/// A project update sent to the customer by text and email (install scheduled, project complete).
+model JobCustomerUpdate {
+  id        String   @id @default(cuid())
+  jobId     String
+  job       Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  /// scheduled, complete
+  kind      String
+  /// What it was about, e.g. the install start time, so a new date makes a new update
+  ref       String?
+  body      String
+  /// "text, email", or what failed
+  channels  String
+  sentById  String?
+  sentAt    DateTime @default(now())
+
+  @@index([jobId, kind])
 }

@@ -6,6 +6,7 @@ import { audit } from "@/lib/audit";
 import { can } from "@/lib/permissions";
 import { ownJob } from "@/lib/scope";
 import { addPermit, updatePermit } from "@/lib/permits";
+import { autoSendUpdates, sendUpdate, UPDATE_KINDS, type UpdateKind } from "@/lib/customer-updates";
 import { addCheckIn, addPunchItem, jobAccess, setPunchItem, setStep, signOffJob, PHASES } from "@/lib/projects";
 
 const MAX_PHOTO = 4_000_000;
@@ -20,6 +21,7 @@ export async function toggleStepAction(jobId: string, stepId: string, done: bool
   if (!s) return { error: "Please sign in again." };
   try {
     const moved = await setStep(s, jobId, stepId, done);
+    if (done) await autoSendUpdates(jobId, s.user.id);
     refresh(jobId);
     return { moved };
   } catch (e) { return { error: (e as Error).message }; }
@@ -103,6 +105,7 @@ export async function signOffAction(f: FormData): Promise<{ error?: string; move
   if (!(sig instanceof File) || sig.type !== "image/png" || sig.size < 500 || sig.size > 1_000_000) return { error: "Ask the customer to sign in the box." };
   try {
     const moved = await signOffJob(s, jobId, { name, note, png: Buffer.from(await sig.arrayBuffer()) });
+    await autoSendUpdates(jobId, s.user.id);
     refresh(jobId);
     return { moved };
   } catch (e) { return { error: (e as Error).message }; }
@@ -156,4 +159,19 @@ export async function deletePermitAction(id: string, fileId?: string): Promise<{
   await audit(s.user.id, "job", p.jobId, fileId ? "permit_file_delete" : "permit_delete", { id, fileId });
   refresh(p.jobId);
   return {};
+}
+
+// ───────────── Customer updates ─────────────
+
+/** The PM presses Send on a project update (text + email). */
+export async function sendCustomerUpdateAction(jobId: string, kind: string, body: string): Promise<{ error?: string; ok?: string }> {
+  const s = await officeSession();
+  if (!s) return { error: "You can't send customer updates." };
+  await ownJob(s, jobId);
+  if (!(kind in UPDATE_KINDS)) return { error: "Unknown update." };
+  if (!body.trim()) return { error: "Type the message." };
+  const r = await sendUpdate(jobId, kind as UpdateKind, body.trim().slice(0, 1500), s.user.id);
+  refresh(jobId); revalidatePath(`/customers`);
+  if ("error" in r) return { error: r.error };
+  return { ok: `Sent by ${r.sent.join(" and ")}.${r.skipped.length ? ` Not sent by ${r.skipped.join(", ")}.` : ""}` };
 }

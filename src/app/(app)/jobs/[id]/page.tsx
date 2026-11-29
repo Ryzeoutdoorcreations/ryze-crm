@@ -26,6 +26,11 @@ import { CheckInList } from "@/components/check-in-list";
 import { PunchList } from "@/components/punch-list";
 import { JobPermits } from "@/components/job-permits";
 import { PERMIT_WAIT_DAYS } from "@/lib/permits";
+import { CustomerUpdates } from "@/components/customer-updates";
+import { pendingUpdates, updateSettings, UPDATE_KINDS } from "@/lib/customer-updates";
+import { textingReady } from "@/lib/texting";
+import { emailReady } from "@/lib/email";
+import { shortWhen } from "@/lib/projects";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm block";
 const ymd = (d: Date | null) => (d ? d.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }) : "");
@@ -45,7 +50,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   await assertCustomer(session, job.customerId);
   const showMoney = can(perms, "financials");
   const editable = can(perms, "production", "edit");
-  const [stages, users, toBill, timeline, crews, adj, pm, permits] = await Promise.all([
+  const [stages, users, toBill, timeline, crews, adj, pm, permits, pendingUps, sentUps, upSettings] = await Promise.all([
     editable ? db.pipelineStage.findMany({ where: { pipeline: "PRODUCTION" }, orderBy: { order: "asc" } }) : [],
     editable ? db.user.findMany({ where: { deletedAt: null, active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [],
     showMoney ? jobBalanceToBill(job.id) : 0,
@@ -55,7 +60,12 @@ export default async function JobPage({ params, searchParams }: { params: Promis
     editable || showMoney ? jobAdjustments(job.id) : null,
     projectPanel(session, job.id),
     db.jobPermit.findMany({ where: { jobId: job.id }, orderBy: { createdAt: "asc" }, include: { files: { select: { id: true, name: true } } } }),
+    pendingUpdates(job.id),
+    db.jobCustomerUpdate.findMany({ where: { jobId: job.id }, orderBy: { sentAt: "desc" } }),
+    updateSettings(),
   ]);
+  const senders = sentUps.length ? await db.user.findMany({ where: { id: { in: sentUps.map((u) => u.sentById).filter(Boolean) as string[] } }, select: { id: true, name: true } }) : [];
+  const via = [job.customer.phone && textingReady() ? "text" : null, job.customer.email && emailReady() ? "email" : null].filter(Boolean).join(" + ") || (job.customer.phone || job.customer.email ? "text / email (not connected here)" : "(no phone or email on file)");
   const noteCount = timeline.filter((a) => a.type === "job_note").length;
   const live = job.invoices.filter((i) => i.status !== "void");
   const invoiced = live.reduce((s, i) => s + Number(i.total), 0), paid = live.reduce((s, i) => s + Number(i.paid), 0);
@@ -108,10 +118,18 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         <JobChecklist jobId={job.id} mode={editable ? "office" : "view"} {...pm.checklist} />
       </section>
 
-      <section id="permits" className="bg-white rounded-xl border border-slate-200 p-5 space-y-2 scroll-mt-20">
-        <h2 className="font-semibold text-slate-900">Permits &amp; approvals <span className="text-sm font-normal text-slate-400">{permits.filter((p) => p.status !== "approved").length || ""}</span></h2>
+      <details id="permits" open={permits.length > 0} className="bg-white rounded-xl border border-slate-200 px-5 py-3 space-y-2 scroll-mt-20">
+        <summary className="cursor-pointer text-sm font-semibold text-slate-700">Permits &amp; approvals <span className="text-sm font-normal text-slate-400">{permits.length ? permits.filter((p) => p.status !== "approved").length || "" : "(rare, add only if needed)"}</span></summary>
         <JobPermits jobId={job.id} canEdit={editable} waitDays={PERMIT_WAIT_DAYS} permits={permits.map((p) => ({ id: p.id, kind: p.kind, name: p.name, status: p.status,
           submitted: ymd(p.submittedAt), approved: ymd(p.approvedAt), number: p.number, notes: p.notes, waitingDays: p.submittedAt ? daysSince(p.submittedAt) : null, files: p.files }))} />
+      </details>
+
+      <section id="customer-updates" className="bg-white rounded-xl border border-slate-200 p-5 space-y-2 scroll-mt-20">
+        <h2 className="font-semibold text-slate-900">Customer updates {pendingUps.length > 0 && <span className="ml-1 rounded-full bg-violet-100 px-2 py-0.5 text-xs font-medium text-violet-800">{pendingUps.length} ready</span>}</h2>
+        <CustomerUpdates jobId={job.id} canSend={editable} mode={upSettings.mode} channels={`by ${via}`}
+          pending={pendingUps.map((p) => ({ kind: p.kind, label: UPDATE_KINDS[p.kind], body: p.body }))}
+          sent={sentUps.map((u) => ({ id: u.id, label: UPDATE_KINDS[u.kind as keyof typeof UPDATE_KINDS] ?? u.kind, body: u.body, when: shortWhen(u.sentAt), channels: u.channels,
+            by: senders.find((x) => x.id === u.sentById)?.name ?? null }))} />
       </section>
 
       <section id="photos" className="bg-white rounded-xl border border-slate-200 p-5 space-y-2 scroll-mt-20">

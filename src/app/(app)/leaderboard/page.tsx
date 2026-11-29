@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { requireAccess } from "@/lib/auth";
-import { leaderboard, PERIODS, type Period } from "@/lib/leaderboard";
+import { companyTotals, leaderboard, PERIODS, type Period } from "@/lib/leaderboard";
 import { usd } from "@/lib/format";
 
 export const metadata: Metadata = { title: "Leaderboard" };
@@ -11,7 +11,7 @@ export default async function Leaderboard({ searchParams }: { searchParams: Prom
   const session = await requireAccess("sales_performance");
   const sp = await searchParams;
   const period = (sp.period && sp.period in PERIODS ? sp.period : "month") as Period;
-  const rows = await leaderboard(period);
+  const [rows, company] = await Promise.all([leaderboard(period), companyTotals(period)]);
   const team = rows.reduce((a, r) => ({ sits: a.sits + r.sits, sales: a.sales + r.sales, revenue: a.revenue + r.revenue }), { sits: 0, sales: 0, revenue: 0 });
   const top = rows.slice(0, 3).filter((r) => r.revenue > 0 || r.sales > 0);
   return (
@@ -23,6 +23,15 @@ export default async function Leaderboard({ searchParams }: { searchParams: Prom
           {Object.entries(PERIODS).map(([k, v]) => (
             <Link key={k} href={`?period=${k}`} className={`rounded-lg px-3 py-1.5 text-sm ${k === period ? "bg-violet-700 font-medium text-white" : "text-slate-600 hover:bg-slate-50"}`}>{v}</Link>))}
         </nav>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-slate-900 px-5 py-4 text-white">
+        <div><p className="text-xs font-medium uppercase tracking-wide text-white/60">Company revenue · {PERIODS[period]}</p>
+          <p className="text-3xl font-bold tabular-nums">{usd(company.revenue)}</p></div>
+        <div className="flex gap-6 text-right text-sm">
+          <div><p className="text-white/60">Sales</p><p className="text-lg font-semibold tabular-nums">{company.sales}</p></div>
+          <div><p className="text-white/60">Avg sale</p><p className="text-lg font-semibold tabular-nums">{company.sales ? usd(company.avgSale) : "—"}</p></div>
+        </div>
       </div>
 
       {top.length > 0 && (
@@ -59,13 +68,13 @@ export default async function Leaderboard({ searchParams }: { searchParams: Prom
             {!rows.length && <tr><td colSpan={7} className="px-4 py-8 text-center text-slate-500">No sales reps yet. Users with the Sales Rep role show up here.</td></tr>}
           </tbody>
           {rows.length > 1 && <tfoot className="border-t-2 border-slate-200 bg-slate-50 text-slate-700"><tr>
-            <td /><td className="px-4 py-2 font-medium">Team</td><td className="px-4 py-2 text-right tabular-nums font-semibold">{usd(team.revenue)}</td>
+            <td /><td className="px-4 py-2 font-medium">Sales reps</td><td className="px-4 py-2 text-right tabular-nums font-semibold">{usd(team.revenue)}</td>
             <td className="px-4 py-2 text-right tabular-nums">{team.sits ? Math.round((team.sales / team.sits) * 1000) / 10 : 0}%</td>
             <td className="px-4 py-2 text-right tabular-nums">{team.sales}</td><td className="px-4 py-2 text-right tabular-nums">{team.sits}</td>
             <td className="px-4 py-2 text-right tabular-nums">{team.sales ? usd(team.revenue / team.sales) : "—"}</td></tr></tfoot>}
         </table>
       </div>
-      <p className="text-xs text-slate-500">Revenue is the total of contracts signed in the period on each rep&apos;s deals (voided contracts don&apos;t count). Sits are their sales appointments that weren&apos;t cancelled or a no-show.</p>
+      <p className="text-xs text-slate-500">Revenue is the total of contracts signed in the period on each rep&apos;s deals. Company revenue counts every signed contract, whoever owns the deal. A sale comes off every total if its contract is voided, its deal is moved to Cancelled or Closed Lost, or its project is moved to Cancelled. Sits are their sales appointments that weren&apos;t cancelled or a no-show.</p>
     </div>
   );
 }

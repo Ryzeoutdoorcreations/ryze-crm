@@ -17,12 +17,30 @@ export function periodRange(p: Period, now = new Date()): { from: Date | null; t
   return { from: null, to: now };
 }
 
+/**
+ * A sale counts while its contract is signed (not voided) and its deal hasn't been moved to Cancelled or Closed Lost,
+ * and its project hasn't been moved to Cancelled in production. Moving it there takes it off every total.
+ */
+const counted = (span: { gte?: Date; lt: Date }) => ({
+  status: "signed" as const, signedAt: span,
+  opportunity: { stage: { isLost: false }, NOT: { job: { is: { stage: { is: { key: "cancelled" } } } } } },
+});
+
+/** Every sale the company signed in the period, whoever owns the deal (owners and office staff included). */
+export async function companyTotals(p: Period) {
+  const { from, to } = periodRange(p);
+  const span = { ...(from ? { gte: from } : {}), lt: to };
+  const r = await db.contract.aggregate({ where: counted(span), _sum: { total: true }, _count: { _all: true } });
+  const revenue = Math.round(Number(r._sum.total ?? 0) * 100) / 100;
+  return { revenue, sales: r._count._all, avgSale: r._count._all ? revenue / r._count._all : 0 };
+}
+
 export type RepRow = { id: string; name: string; sits: number; sales: number; closeRate: number; revenue: number; avgSale: number };
 
 /**
  * One row per active sales rep:
  * - sits: their sales appointments in the period that weren't cancelled or a no-show (and have already happened)
- * - sales: contracts signed in the period on deals they own (voided contracts don't count)
+ * - sales: contracts signed in the period on deals they own (voided or cancelled sales don't count)
  * - close rate: sales ÷ sits; revenue: the signed contract totals; ranked by revenue.
  */
 export async function leaderboard(p: Period): Promise<RepRow[]> {
@@ -33,7 +51,7 @@ export async function leaderboard(p: Period): Promise<RepRow[]> {
   const [sits, contracts] = await Promise.all([
     db.appointment.groupBy({ by: ["assignedToId"], _count: { _all: true },
       where: { assignedToId: { in: ids }, type: "sales", status: { notIn: ["cancelled", "no_show"] }, startAt: span } }),
-    db.contract.findMany({ where: { status: "signed", signedAt: span, opportunity: { ownerId: { in: ids } } }, select: { total: true, opportunity: { select: { ownerId: true } } } }),
+    db.contract.findMany({ where: { ...counted(span), opportunity: { ...counted(span).opportunity, ownerId: { in: ids } } }, select: { total: true, opportunity: { select: { ownerId: true } } } }),
   ]);
   const rows = reps.map((r) => {
     const mine = contracts.filter((c) => c.opportunity?.ownerId === r.id);

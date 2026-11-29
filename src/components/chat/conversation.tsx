@@ -75,11 +75,13 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
     if (keepOffset.current != null) { el.scrollTop = el.scrollHeight - keepOffset.current; keepOffset.current = null; return; }
     if (atBottom.current) el.scrollTop = el.scrollHeight;
   }, [msgs]);
+  // Photos and GIFs finish loading after the first draw: keep the newest message in view as they grow.
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
     const ro = new ResizeObserver(() => { if (atBottom.current) el.scrollTop = el.scrollHeight; });
     ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
     return () => ro.disconnect();
   }, []);
   const onScroll = () => {
@@ -154,7 +156,7 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
   };
 
   // Grow the box with the text, up to about 6 lines.
-  useLayoutEffect(() => { const el = box.current; if (el) { el.style.height = "auto"; el.style.height = `${Math.min(el.scrollHeight, 150)}px`; } }, [text]);
+  useLayoutEffect(() => { const el = box.current; if (el) { el.style.height = "auto"; if (text) el.style.height = `${Math.min(el.scrollHeight, 150)}px`; } }, [text]);
 
   const onKey = (e: React.KeyboardEvent) => {
     // Enter sends on a keyboard; on a phone Enter is a new line and the Send button sends.
@@ -179,7 +181,8 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
         <button type="button" onClick={() => setDetails(true)} className="rounded-full px-3 py-1 text-xl text-slate-500" aria-label="Conversation details">ⓘ</button>
       </div>
 
-      <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3 md:px-6">
+      <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+       <div className="px-3 py-3 md:px-6">
         {more && <div className="mb-3 text-center"><button type="button" onClick={loadOlder} disabled={loadingOld} className="rounded-full border border-slate-300 bg-white px-4 py-1.5 text-xs text-slate-600">{loadingOld ? "Loading…" : "Load earlier messages"}</button></div>}
         {!shown.length && !more && (
           <div className="mt-10 text-center text-sm text-slate-500">
@@ -243,6 +246,7 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
             </Fragment>
           );
         })}
+       </div>
       </div>
 
       {newBelow > 0 && (
@@ -274,7 +278,7 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
           <input ref={fileInput} type="file" accept="image/*" multiple data-shrunk="1" className="hidden" onChange={(e) => void pick(e.target.files)} />
           <textarea ref={box} rows={1} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey} maxLength={4000}
             onPaste={(e) => { const imgs = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/")); if (imgs.length) { e.preventDefault(); const dt = new DataTransfer(); imgs.forEach((f) => dt.items.add(f)); void pick(dt.files); } }}
-            placeholder={channel.kind === "dm" ? `Message ${channel.title}` : `Message #${channel.name}`}
+            placeholder="Message"
             className="max-h-[150px] min-h-10 flex-1 resize-none rounded-2xl border border-slate-300 px-3.5 py-2 text-base leading-snug focus:border-violet-500 focus:outline-none" />
           <button type="button" onClick={() => void send()} disabled={(!text.trim() && !files.length) || preparing}
             className="h-10 shrink-0 rounded-full bg-violet-700 px-4 font-medium text-white disabled:bg-slate-300">Send</button>

@@ -90,11 +90,11 @@ export async function summaries(s: ChatSession, a: ChatAccess): Promise<{ channe
       members: { select: { userId: true, lastReadAt: true, muted: true, user: { select: { name: true } } } },
       messages: { where: { deletedAt: null }, orderBy: { createdAt: "desc" }, take: 1, select: { body: true, userId: true, user: { select: { name: true } }, _count: { select: { attachments: true } } } } } });
   const ids = rows.map((r) => r.id);
+  // Counted up to 100 per conversation (shown as "99+"), so a long-unread channel never slows this down.
   const counts = ids.length ? await db.$queryRaw<{ channelId: string; n: bigint }[]>`
-    SELECT m."channelId", COUNT(*)::bigint AS n FROM "ChatMessage" m
-    JOIN "ChatMember" cm ON cm."channelId" = m."channelId" AND cm."userId" = ${me}
-    WHERE m."channelId" IN (${Prisma.join(ids)}) AND m."userId" <> ${me} AND m."deletedAt" IS NULL AND m."createdAt" > cm."lastReadAt"
-    GROUP BY m."channelId"` : [];
+    SELECT cm."channelId", (SELECT COUNT(*) FROM (SELECT 1 FROM "ChatMessage" m
+      WHERE m."channelId" = cm."channelId" AND m."createdAt" > cm."lastReadAt" AND m."userId" <> ${me} AND m."deletedAt" IS NULL LIMIT ${UNREAD_CAP}) x)::bigint AS n
+    FROM "ChatMember" cm WHERE cm."userId" = ${me} AND cm."channelId" IN (${Prisma.join(ids)})` : [];
   const unread = new Map(counts.map((c) => [c.channelId, Number(c.n)]));
   const channels = rows.map((r) => {
     const mine = r.members.find((m) => m.userId === me);
@@ -107,18 +107,29 @@ export async function summaries(s: ChatSession, a: ChatAccess): Promise<{ channe
   return { channels, total: channels.reduce((n, c) => n + (c.muted ? 0 : c.unread), 0) };
 }
 
+const UNREAD_CAP = 100;
+
+/**
+ * Unread messages per person across their (unmuted) conversations, for the top bar and the app icon badge.
+ * Counted up to 100 per conversation so it stays fast however far behind someone is.
+ */
+async function badgeCounts(userIds: string[], teamChannels: boolean) {
+  const rows = await db.$queryRaw<{ userId: string; n: bigint }[]>`
+    SELECT cm."userId", SUM((SELECT COUNT(*) FROM (SELECT 1 FROM "ChatMessage" m
+      WHERE m."channelId" = cm."channelId" AND m."createdAt" > cm."lastReadAt" AND m."userId" <> cm."userId" AND m."deletedAt" IS NULL LIMIT ${UNREAD_CAP}) x))::bigint AS n
+    FROM "ChatMember" cm JOIN "ChatChannel" c ON c.id = cm."channelId" AND c."archivedAt" IS NULL
+    WHERE cm."userId" IN (${Prisma.join(userIds)}) AND cm.muted = false AND (c.visibility <> 'team' OR c.kind = 'dm' OR ${teamChannels})
+    GROUP BY cm."userId"`;
+  return new Map(rows.map((r) => [r.userId, Number(r.n)]));
+}
+
 /** Unread messages for the badge on the top bar (muted conversations don't count). */
 export async function unreadTotal(s: ChatSession, a: ChatAccess) {
   if (!a.allowed) return 0;
   const me = s.user.id;
   await joinTeamChannels(me, a);
-  const rows = await db.$queryRaw<{ n: bigint }[]>`
-    SELECT COUNT(*)::bigint AS n FROM "ChatMessage" m
-    JOIN "ChatMember" cm ON cm."channelId" = m."channelId" AND cm."userId" = ${me} AND cm.muted = false
-    JOIN "ChatChannel" c ON c.id = m."channelId" AND c."archivedAt" IS NULL
-    WHERE m."userId" <> ${me} AND m."deletedAt" IS NULL AND m."createdAt" > cm."lastReadAt"
-      AND (c.visibility <> 'team' OR c.kind = 'dm' OR ${a.teamChannels})`;
-  return Number(rows[0]?.n ?? 0);
+  const n = await badgeCounts([me], a.teamChannels);
+  return n.get(me) ?? 0;
 }
 
 export const MESSAGE_SELECT = {
@@ -200,14 +211,12 @@ async function notify(s: ChatSession, ch: OpenChannel, text: string, photos: num
   const to = ch.members.filter((m) => m.userId !== s.user.id && !m.muted && m.lastReadAt < watching && m.user.active && !m.user.deletedAt
     && (crewSees || m.user.role.key !== "installer")).map((m) => m.userId);
   if (!to.length) return;
-  const badges = await db.$queryRaw<{ userId: string; n: bigint }[]>`
-    SELECT cm."userId", COUNT(m.id)::bigint AS n FROM "ChatMember" cm
-    JOIN "ChatChannel" c ON c.id = cm."channelId" AND c."archivedAt" IS NULL
-    JOIN "ChatMessage" m ON m."channelId" = cm."channelId" AND m."userId" <> cm."userId" AND m."deletedAt" IS NULL AND m."createdAt" > cm."lastReadAt"
-    WHERE cm."userId" IN (${Prisma.join(to)}) AND cm.muted = false GROUP BY cm."userId"`;
-  const badge = new Map(badges.map((b) => [b.userId, Number(b.n)]));
+  // Only people with notifications turned on need their badge number.
+  const withDevices = (await db.pushSubscription.findMany({ where: { userId: { in: to } }, select: { userId: true }, distinct: ["userId"] })).map((d) => d.userId);
+  if (!withDevices.length) return;
+  const badge = await badgeCounts(withDevices, true);
   const what = (GIF_BODY.test(text) ? "sent a GIF" : text) || (photos > 1 ? `📷 ${photos} photos` : "📷 Photo");
   const first = s.user.name;
   const title = ch.kind === "dm" ? (ch.members.length > 2 ? `${first} (group)` : first) : `#${ch.name}`;
-  await pushTo(to, (userId) => ({ title, body: ch.kind === "dm" && ch.members.length <= 2 ? what : `${first}: ${what}`, url: `/messages/${ch.id}`, tag: ch.id, badge: badge.get(userId) ?? 1 }));
+  await pushTo(withDevices, (userId) => ({ title, body: ch.kind === "dm" && ch.members.length <= 2 ? what : `${first}: ${what}`, url: `/messages/${ch.id}`, tag: ch.id, badge: badge.get(userId) ?? 1 }));
 }

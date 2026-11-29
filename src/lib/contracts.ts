@@ -78,8 +78,11 @@ export async function signContract(token: string, sig: { name: string; signature
   await db.activity.create({ data: { type: "contract_signed", body: `${sig.name.trim()} signed contract #${c.number}`, customerId: c.customerId, opportunityId: c.opportunityId } });
   await audit(null, "contract", c.id, "customer_signed", { name: sig.name.trim(), ip: sig.ip });
   await ensureContractInvoice(c.id);
-  await advanceDeal(c.opportunityId, c.paymentMethod === "financing" ? "financing_pending" : "deposit_pending", `contract #${c.number} signed`);
-  await advanceIfReady(c.id, null);
+  // The customer picks how to pay right after signing; the deal moves on once they have.
+  if (c.paymentChosenAt) {
+    await advanceDeal(c.opportunityId, c.paymentMethod === "financing" ? "financing_pending" : "deposit_pending", `contract #${c.number} signed`);
+    await advanceIfReady(c.id, null);
+  }
   return c;
 }
 
@@ -241,10 +244,23 @@ export async function depositPercentFor(method: string) {
   return Number(await getSetting(method === "financing" ? "contracts.depositPercent" : "contracts.cashDepositPercent"));
 }
 
-/** Before signing: the customer (or rep) picks how they'll pay, and the deposit follows that choice. */
+/** Whether the customer can still pick (or change) how they pay: before signing, or after it until money or a loan approval is in. */
+export async function canChoosePayment(c: { id: string; status: string; financingApprovedAt: Date | null; depositWaiver?: string | null }) {
+  if (["sent", "viewed", "draft"].includes(c.status)) return true;
+  if (c.status !== "signed" || c.financingApprovedAt || c.depositWaiver === "approved") return false;
+  return !(await db.payment.count({ where: { invoice: { contractId: c.id, status: { not: "void" } } } }));
+}
+
+/** The customer (or rep) picks how they'll pay; the deposit follows that choice. After signing, the deal moves on. */
 export async function choosePaymentMethod(contractId: string, method: "cash" | "financing") {
   const c = await db.contract.findUniqueOrThrow({ where: { id: contractId } });
-  if (!["sent", "viewed", "draft"].includes(c.status)) return c;
+  if (!(await canChoosePayment(c))) return c;
   const depositAmount = r2((Number(c.total) * (await depositPercentFor(method))) / 100);
-  return db.contract.update({ where: { id: contractId }, data: { paymentMethod: method, depositAmount } });
+  const u = await db.contract.update({ where: { id: contractId }, data: { paymentMethod: method, depositAmount, paymentChosenAt: new Date() } });
+  if (u.status === "signed") {
+    await db.activity.create({ data: { type: "note", body: `Customer chose ${method === "financing" ? "GoodLeap financing" : "to pay by card or check"} on contract #${u.number} (deposit $${depositAmount.toFixed(2)})`, customerId: u.customerId, opportunityId: u.opportunityId } });
+    await advanceDeal(u.opportunityId, method === "financing" ? "financing_pending" : "deposit_pending", `payment chosen on contract #${u.number}`);
+    await advanceIfReady(u.id, null);
+  }
+  return u;
 }

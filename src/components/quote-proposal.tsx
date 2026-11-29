@@ -18,6 +18,8 @@ type Props = {
   incentive?: { amount: number; label: string; endsAt: string } | null;
   yardUrl?: string | null;
   nextSteps?: React.ReactNode;
+  /** The contract terms and deposit rules, shown at the signature: signing the proposal signs the contract too. */
+  terms?: React.ReactNode;
 };
 
 const money = (n: number, cents = true) => n.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: cents ? 2 : 0 });
@@ -46,7 +48,7 @@ function build(opt: ProposalOption): { sections: Section[]; addOns: ProposalLine
   return { sections: sections.filter((s) => s.blocks.length), addOns, adjustments };
 }
 
-export function QuoteProposal({ token, options: baseOptions, discount, showLinePrices, monthlyFactor, locked, approvedOptionId, present, respond, onSelect, downPercent = 0, incentive = null, yardUrl = null, nextSteps }: Props) {
+export function QuoteProposal({ token, options: baseOptions, discount, showLinePrices, monthlyFactor, locked, approvedOptionId, present, respond, onSelect, downPercent = 0, incentive = null, yardUrl = null, nextSteps, terms }: Props) {
   const [optId, setOptId] = useState(approvedOptionId ?? baseOptions[0]?.id);
   // Color/material picks: key "lineId|groupId" -> option id. Price differences are applied on top of what the server already added.
   const [sel, setSel] = useState<Record<string, string>>({});
@@ -68,11 +70,13 @@ export function QuoteProposal({ token, options: baseOptions, discount, showLineP
   const [picks, setPicks] = useState<Record<string, Record<string, string>>>({});
   const chosen: Record<string, string> = { ...defaults, ...(picks[opt.id] ?? {}) };
   const [added, setAdded] = useState<Record<string, boolean>>({});
-  const [closed, setClosed] = useState<Record<string, boolean>>({});
+  // Sections start collapsed (David, 2026-11-28: a cleaner first look); tap one to open it.
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [step, setStep] = useState<"view" | "sign" | "changes">("view");
   const [name, setName] = useState("");
   const [sig, setSig] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [agree, setAgree] = useState(false);
 
   const pickedLine = (g: { name: string; lines: ProposalLine[] }) => g.lines.find((l) => l.id === chosen[g.name]) ?? g.lines[0];
   const blockLines = (b: Block) => (b.kind === "line" ? [b.line] : [pickedLine(b)]);
@@ -141,11 +145,11 @@ export function QuoteProposal({ token, options: baseOptions, discount, showLineP
         )}
 
         {sections.map((s) => {
-          const open = !closed[s.name];
+          const open = !!expanded[s.name];
           const thumb = s.blocks.flatMap(blockLines).find((l) => l.imageUrl)?.imageUrl;
           return (
             <div key={s.name}>
-              <button type="button" onClick={() => setClosed({ ...closed, [s.name]: open })} className="flex w-full items-center gap-3 py-2 text-left">
+              <button type="button" onClick={() => setExpanded({ ...expanded, [s.name]: !open })} aria-expanded={open} className="flex w-full items-center gap-3 py-2 text-left">
                 <span className={`text-slate-500 transition ${open ? "" : "-rotate-90"}`}>⌄</span>
                 {thumb && <img src={thumb} alt="" className="h-12 w-12 rounded-lg object-cover" />}
                 <span className="flex-1 text-xl font-semibold text-slate-900">{s.name}</span>
@@ -227,9 +231,12 @@ export function QuoteProposal({ token, options: baseOptions, discount, showLineP
               <input name="name" required value={name} onChange={(e) => setName(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5" /></label>
             <SignaturePad onChange={setSig} />
             <input type="hidden" name="signature" value={sig ?? ""} />
-            <p className="text-xs text-slate-500">By signing you approve this proposal. We&apos;ll send your contract next.</p>
+            {terms}
+            <label className="flex items-start gap-3 rounded-xl bg-[#f3f2ef] p-3 text-sm text-slate-700">
+              <input type="checkbox" name="agree" checked={agree} onChange={(e) => setAgree(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--brand)]" />
+              <span>I approve this proposal and agree to the contract terms above. My signature signs the contract for {money(total)}.</span></label>
             <div className="flex gap-2">
-              <button disabled={!name.trim() || !sig || busy} name="intent" value="approve" className="rounded-full bg-[var(--brand)] px-7 py-3 font-semibold text-white disabled:opacity-40">{busy ? "Saving…" : "Approve"}</button>
+              <button disabled={!name.trim() || !sig || !agree || busy} name="intent" value="approve" className="rounded-full bg-[var(--brand)] px-7 py-3 font-semibold text-white disabled:opacity-40">{busy ? "Saving…" : "Approve & sign contract"}</button>
               <button type="button" onClick={() => setStep("view")} className="rounded-full px-4 py-3 text-sm text-slate-600">Back</button>
             </div>
           </>) : (<>

@@ -4,7 +4,9 @@ import { usd } from "@/lib/format";
 const UNIT: Record<string, string> = { EACH: "", SQFT: " sq ft", LINFT: " lin ft", HOUR: " hr" };
 
 /** The contract as the customer reads and signs it; shared by the office view and the signing page. */
-export function ContractBody({ c }: { c: { number: number; title: string; scope: unknown; terms: string; total: unknown; depositAmount: unknown; paymentMethod: string } }) {
+export function ContractBody({ c, choices }: { c: { number: number; title: string; scope: unknown; terms: string; total: unknown; depositAmount: unknown; paymentMethod: string; paymentChosenAt?: Date | null };
+  choices?: { cashPct: number; finPct: number } }) {
+  const undecided = !!choices && !c.paymentChosenAt;
   const scope = c.scope as Scope;
   const total = Number(c.total), deposit = Number(c.depositAmount);
   return (
@@ -23,9 +25,15 @@ export function ContractBody({ c }: { c: { number: number; title: string; scope:
         <dl className="mt-2 text-sm space-y-1 border-t border-slate-200 pt-2">
           {scope.discount > 0 && <div className="flex justify-between"><dt>Discount</dt><dd className="tabular-nums">−{usd(scope.discount, 2)}</dd></div>}
           <div className="flex justify-between font-semibold text-base"><dt>Contract price</dt><dd className="tabular-nums">{usd(total, 2)}</dd></div>
-          <div className="flex justify-between"><dt>Deposit due at signing</dt><dd className="tabular-nums">{usd(deposit, 2)}</dd></div>
-          <div className="flex justify-between"><dt>Balance</dt><dd className="tabular-nums">{usd(total - deposit, 2)}</dd></div>
-          <div className="flex justify-between text-slate-600"><dt>Payment</dt><dd>{c.paymentMethod === "financing" ? "Financing through GoodLeap" : "Card, check or bank transfer"}</dd></div>
+          {undecided ? <>
+            <div className="flex justify-between gap-3"><dt>Deposit if paying by card or check</dt><dd className="tabular-nums">{choices!.cashPct}% ({usd(Math.round(total * choices!.cashPct) / 100, 2)})</dd></div>
+            <div className="flex justify-between gap-3"><dt>Deposit if financing with GoodLeap</dt><dd className="tabular-nums">{choices!.finPct}% ({usd(Math.round(total * choices!.finPct) / 100, 2)})</dd></div>
+            <p className="text-slate-600">The customer chooses how to pay right after signing. The deposit is due then, and the balance as set out in the terms.</p>
+          </> : <>
+            <div className="flex justify-between"><dt>Deposit due at signing</dt><dd className="tabular-nums">{usd(deposit, 2)}</dd></div>
+            <div className="flex justify-between"><dt>Balance</dt><dd className="tabular-nums">{usd(total - deposit, 2)}</dd></div>
+            <div className="flex justify-between text-slate-600"><dt>Payment</dt><dd>{c.paymentMethod === "financing" ? "Financing through GoodLeap" : "Card, check or bank transfer"}</dd></div>
+          </>}
         </dl>
       </section>
       <section>

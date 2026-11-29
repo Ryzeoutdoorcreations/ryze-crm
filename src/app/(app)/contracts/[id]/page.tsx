@@ -7,7 +7,7 @@ import { assertCustomer } from "@/lib/scope";
 import { can } from "@/lib/permissions";
 import { usd, date } from "@/lib/format";
 import { ContractBody } from "@/components/contract-body";
-import { contractReadiness } from "@/lib/contracts";
+import { contractReadiness, depositPercentFor } from "@/lib/contracts";
 import { INVOICE_KINDS, INVOICE_STATUS, STATUS_STYLE } from "@/lib/invoices";
 import { depositWaiverAction, financingApprovedAction, recordDepositAction, scheduleInstallAction, sendContractAction, voidContractAction } from "../actions";
 
@@ -117,7 +117,7 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
       )}
 
       <article className="bg-white rounded-xl border border-slate-200 p-5">
-        <ContractBody c={c} />
+        <ContractBody c={c} choices={{ cashPct: await depositPercentFor("cash"), finPct: await depositPercentFor("financing") }} />
         {c.signature && (
           <div className="mt-5 border-t border-slate-200 pt-4 text-sm">
             {/* eslint-disable-next-line @next/next/no-img-element */}

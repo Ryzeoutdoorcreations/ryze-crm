@@ -12,7 +12,7 @@ import { applyPick, selectionsForLines } from "@/lib/selections";
 import { recalc } from "@/app/(app)/quotes/actions";
 import { getSession } from "@/lib/auth";
 import { can } from "@/lib/permissions";
-import { createContractFromQuote, sendContract } from "@/lib/contracts";
+import { createContractFromQuote, sendContract, signContract, depositPercentFor } from "@/lib/contracts";
 import { NextSteps } from "@/components/next-steps";
 import { QuoteProposal, type ProposalOption } from "@/components/quote-proposal";
 
@@ -59,7 +59,7 @@ async function respond(formData: FormData) {
   }
   const option = await db.quoteOption.findFirst({ where: { id: optionId, quoteId: q.id }, include: { lineItems: true } });
   const signature = String(formData.get("signature") ?? "");
-  if (!option || !name || !signature.startsWith("data:image/png;base64,") || signature.length > 400_000) redirect(`${back}${back.includes("?") ? "&" : "?"}error=1`);
+  if (!option || !name || !signature.startsWith("data:image/png;base64,") || signature.length > 400_000 || formData.get("agree") !== "on") redirect(`${back}${back.includes("?") ? "&" : "?"}error=1`);
   const addOns = new Set(formData.getAll("addOn").map(String));
   const choices = new Set(formData.getAll("choice").map(String));
   // Chosen lines become part of the job; unchosen alternatives and add-ons stay optional (kept for the record).
@@ -89,8 +89,12 @@ async function respond(formData: FormData) {
   const s = formData.get("present") ? await getSession() : null;
   const rep = s && can(s.perms, "contracts", "create") ? s.user.id : null;
   try {
+    // One signature: the signature on the proposal also signs the contract (same scope, price and terms they just read).
     const c = await createContractFromQuote(q.id, { paymentMethod: "cash" }, rep);
-    next = `/c/${await sendContract(c.id, rep)}${rep ? "?present=1" : ""}`;
+    const ctoken = await sendContract(c.id, rep);
+    const h = await headers();
+    await signContract(ctoken, { name, signature, ip, agent: h.get("user-agent") });
+    next = `/c/${ctoken}${rep ? "?present=1" : ""}`;
   } catch { /* fall back to the approved proposal; the office makes the contract */ }
   redirect(next);
 }
@@ -115,6 +119,7 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
   const withPhotos = productIds.length ? await db.product.findMany({ where: { id: { in: productIds }, imageMime: { not: null } }, select: { id: true, updatedAt: true } }) : [];
   const productImg = new Map(withPhotos.map((p) => [p.id, `${p.id}?v=${p.updatedAt.getTime()}`]));
 
+  const [cashPct, finPct, contractTerms] = await Promise.all([depositPercentFor("cash"), depositPercentFor("financing"), getSetting("contracts.terms")]);
   const sels = await selectionsForLines(q.options.flatMap((o) => o.lineItems));
   // Once approved, show only what they picked.
   const shown = done && q.approvedOptionId ? q.options.filter((o) => o.id === q.approvedOptionId) : q.options;
@@ -186,10 +191,15 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
         )}
         {q.status === "changes_requested" && <div className="rounded-3xl bg-amber-50 p-5 text-amber-900">Thanks, we got your change request and will send an updated proposal.</div>}
         {expired && <div className="rounded-3xl bg-white p-5">This proposal has expired. Please contact us for updated pricing.</div>}
-        {error && <div className="rounded-3xl bg-red-50 p-5 text-red-800">Please type your name and sign to approve.</div>}
+        {error && <div className="rounded-3xl bg-red-50 p-5 text-red-800">Please type your name, sign, and tick the box to approve.</div>}
         {options.length ? (
           <QuoteProposal token={token} options={options} discount={Number(q.discount)} showLinePrices={showLinePrices} monthlyFactor={monthlyFactor} downPercent={downPercent} incentive={incentive} yardUrl={yardImg ? `/q/${token}/image/${yardImg.id}` : null}
             nextSteps={<NextSteps text={timeline} done={done ? 1 : 0} />}
+            terms={<div className="space-y-2 text-sm">
+              <p className="font-medium text-slate-900">Deposit: {cashPct}% if paying by card or check, or {finPct}% if financing with GoodLeap. You&apos;ll choose right after signing.</p>
+              <details className="rounded-xl border border-slate-200 bg-white"><summary className="cursor-pointer px-3 py-2.5 font-medium text-[var(--brand)]">Read the contract terms</summary>
+                <div className="max-h-72 overflow-y-auto whitespace-pre-wrap border-t border-slate-100 px-3 py-2 text-slate-700">{contractTerms}</div></details>
+            </div>}
             locked={done || expired} approvedOptionId={done ? q.approvedOptionId : null} present={!!present} respond={respond} onSelect={pickSelection} />
         ) : <p className="text-slate-600">This proposal is still being prepared.</p>}
         <footer className="pt-2 text-center text-xs text-slate-500">Ryze Outdoor Creations · Arizona</footer>

@@ -581,6 +581,8 @@ model Contract {
   total         Decimal   @db.Decimal(12, 2)
   depositAmount Decimal   @default(0) @db.Decimal(12, 2)
   paymentMethod String    @default("cash") // cash (card, check, ACH) or financing (GoodLeap)
+  /// When the customer picked how to pay (after signing, since 2026-11-28 they sign once on the proposal)
+  paymentChosenAt DateTime?
   /// Secret for the customer signing link (/c/<token>)
   publicToken   String?   @unique
   sentAt        DateTime?

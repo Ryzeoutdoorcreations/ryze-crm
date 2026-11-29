@@ -5,7 +5,7 @@ import { usd } from "@/lib/format";
 import { getSession } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { getSetting } from "@/lib/settings";
-import { contractReadiness, markFinancingApproved, recordDeposit, requestDepositWaiver, scheduleInstall, signContract, choosePaymentMethod, depositPercentFor } from "@/lib/contracts";
+import { contractReadiness, markFinancingApproved, recordDeposit, requestDepositWaiver, scheduleInstall, signContract, canChoosePayment, choosePaymentMethod, depositPercentFor } from "@/lib/contracts";
 import { goodleapReady, paymentOptions, refreshLoan, sendApplication } from "@/lib/goodleap";
 import { ContractBody } from "@/components/contract-body";
 import { NextSteps } from "@/components/next-steps";
@@ -40,17 +40,17 @@ async function sign(formData: FormData) {
     await signContract(token, { name: String(formData.get("name") ?? ""), signature: String(formData.get("signature") ?? ""),
       ip: h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? null, agent: h.get("user-agent") });
   } catch {
-    back(token, present, "error=1&step=sign");
+    back(token, present, "error=1");
   }
   back(token, present);
 }
 
-/** Before signing: deposit only, or GoodLeap financing. The customer or the rep can choose. */
+/** Right after signing: deposit only, or GoodLeap financing. The customer or the rep can choose. */
 async function setPayment(formData: FormData) {
   "use server";
   const { token, present, c } = await load(formData);
-  if (c && ["sent", "viewed"].includes(c.status)) await choosePaymentMethod(c.id, formData.get("method") === "financing" ? "financing" : "cash");
-  back(token, present, "step=sign");
+  if (c) await choosePaymentMethod(c.id, formData.get("method") === "financing" ? "financing" : "cash");
+  back(token, present);
 }
 
 /** Rep only: the deposit taken in the home (card reader, check, cash). */
@@ -165,10 +165,12 @@ export default async function PublicContract({ params, searchParams }: { params:
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
   const pretty = (s: string | null) => (s ?? "").toLowerCase().replace(/_/g, " ");
 
-  // One step per screen: pay → sign → deposit → financing → install date (then the welcome page above).
-  const current = open ? (sp.step === "sign" ? "sign" : "pay")
-    : !r ? "none" : !r.depositOk ? "deposit" : financing && !r.financingOk ? "financing" : "install";
-  const flow = ["pay", "sign", "deposit", ...(financing ? ["financing"] : []), "install"];
+  // One step per screen: sign → how to pay → deposit → financing → install date (then the welcome page above).
+  // Proposals signed in the app arrive here already signed, so the customer signs only once.
+  const changeable = signed && await canChoosePayment(c);
+  const current = open ? "sign" : !r ? "none" : (!c.paymentChosenAt || (sp.step === "pay" && changeable)) ? "pay"
+    : !r.depositOk ? "deposit" : financing && !r.financingOk ? "financing" : "install";
+  const flow = ["sign", "pay", "deposit", ...(financing ? ["financing"] : []), "install"];
   const names: Record<string, string> = { pay: "Payment", sign: "Sign", deposit: "Deposit", financing: "Financing", install: "Install date" };
   const at = flow.indexOf(current);
   const btn = "rounded-xl bg-violet-700 px-6 py-3 text-base font-semibold text-white";
@@ -197,6 +199,9 @@ export default async function PublicContract({ params, searchParams }: { params:
           </ol>
         )}
 
+        {changeable && (current === "deposit" || current === "financing") && (
+          <p className="text-right text-sm text-slate-600">{financing ? "Financing with GoodLeap" : "Paying by card or check"} ·{" "}
+            <a href={`/c/${token}?${rep ? "present=1&" : ""}step=pay#top`} className="font-medium text-violet-700 underline">Change how you&apos;ll pay</a></p>)}
         {c.status === "void" && <div className="rounded-lg bg-slate-100 border border-slate-200 p-4">This contract is no longer active. Please contact us.</div>}
         {sp.error && <div className="rounded-lg bg-red-50 border border-red-200 p-4 text-red-800">Please type your name, sign in the box and tick the agreement to sign.</div>}
         {sp.payerror && <div className="rounded-lg bg-red-50 border border-red-200 p-4 text-red-800">{sp.payerror}</div>}
@@ -206,8 +211,9 @@ export default async function PublicContract({ params, searchParams }: { params:
           <form action={setPayment} className={`${card} space-y-4`}>
             {hidden}
             <div>
+              {signed && <p className="text-sm font-medium text-green-700">✓ Signed by {c.signerName}</p>}
               <h1 className="text-2xl font-bold text-slate-900">How would you like to pay?</h1>
-              <p className="mt-1 text-slate-600">{rep ? "Proposal approved ✓ " : ""}Contract price {usd(total, 2)}.</p>
+              <p className="mt-1 text-slate-600">Contract price {usd(total, 2)}.</p>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               {([["cash", "Pay with a deposit", [`${cashPct}% deposit due now: ${usd(cashDeposit, 2)}`, "Credit card or check accepted (checks made out to Ryze Outdoor Creations)", `Balance of ${usd(total - cashDeposit, 2)} due as set out in the contract`]],
@@ -225,10 +231,9 @@ export default async function PublicContract({ params, searchParams }: { params:
         {current === "sign" && (<>
           <div className="flex items-end justify-between gap-3">
             <div><h1 className="text-2xl font-bold text-slate-900">Review and sign</h1>
-              <p className="text-slate-600">{financing ? `GoodLeap financing with a ${usd(deposit, 2)} deposit` : `Paying with a ${usd(deposit, 2)} deposit`}.</p></div>
-            <a href={`/c/${token}${rep ? "?present=1" : ""}#top`} className="shrink-0 text-sm text-violet-700 underline">Change</a>
+              <p className="text-slate-600">You&apos;ll choose how to pay right after signing.</p></div>
           </div>
-          <article className="bg-white rounded-xl border border-slate-200 p-5"><ContractBody c={c} /></article>
+          <article className="bg-white rounded-xl border border-slate-200 p-5"><ContractBody c={c} choices={{ cashPct, finPct }} /></article>
           <SignForm action={sign} token={token} present={rep} />
         </>)}
 
@@ -318,7 +323,7 @@ export default async function PublicContract({ params, searchParams }: { params:
         {signed && (
           <details className="rounded-xl border border-slate-200 bg-white p-4">
             <summary className="cursor-pointer text-sm font-medium text-slate-700">View the signed contract</summary>
-            <div className="mt-4"><ContractBody c={c} /></div>
+            <div className="mt-4"><ContractBody c={c} choices={{ cashPct, finPct }} /></div>
           </details>
         )}
       </div>

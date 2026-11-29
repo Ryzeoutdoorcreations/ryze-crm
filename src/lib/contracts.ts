@@ -17,7 +17,7 @@ import { getSetting } from "./settings";
 import { applyDiscount } from "./quote-math";
 import { advanceDeal, moveDeal, salesStage, productionStage } from "./sales-flow";
 
-export type ScopeItem = { name: string; description: string | null; quantity: number; unit: string; unitPrice: number; total: number };
+export type ScopeItem = { name: string; description: string | null; quantity: number; unit: string; unitPrice: number; total: number; qtyNote?: string | null };
 export type Scope = { option: string; items: ScopeItem[]; subtotal: number; discount: number; total: number };
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -45,7 +45,7 @@ export async function createContractFromQuote(quoteId: string, opts: { paymentMe
   const unpicked = option.lineItems.filter((l) => !l.isOptional).flatMap((l) => (sels.get(l.id) ?? []).filter((s) => !s.pickedId).map((s) => `${s.groupName} for ${l.name}`));
   if (unpicked.length) throw new Error(`Choose the colors first: ${unpicked.join(", ")}.`);
   const items: ScopeItem[] = option.lineItems.filter((l) => !l.isOptional).map((l) => ({
-    name: l.name, description: [l.description, selectionText(sels.get(l.id))].filter(Boolean).join("\n") || null, quantity: Number(l.quantity), unit: l.unit, unitPrice: Number(l.unitPrice), total: r2(Number(l.quantity) * Number(l.unitPrice)) }));
+    name: l.name, description: [l.description, selectionText(sels.get(l.id))].filter(Boolean).join("\n") || null, quantity: Number(l.quantity), unit: l.unit, unitPrice: Number(l.unitPrice), total: r2(Number(l.quantity) * Number(l.unitPrice)), qtyNote: l.qtyNote }));
   const subtotal = r2(items.reduce((s, i) => s + i.total, 0));
   const { total } = applyDiscount(subtotal, Number(q.discount));
   const scope: Scope = { option: option.name, items, subtotal, discount: r2(subtotal - total), total };
@@ -134,6 +134,7 @@ export async function ensureContractInvoice(contractId: string) {
   const total = r2(Number(c.total));
   return withNumber("invoice", (number) => db.invoice.create({ data: {
     number, subject: `Contract #${c.number}: ${c.title}`, status: "sent", kind: "project", customerId: c.customerId, contractId: c.id, jobId: job?.id ?? null,
+    publicToken: randomBytes(18).toString("base64url"),
     total, paid: 0, balance: total, issuedAt: new Date(), dueAt: null } }));
 }
 

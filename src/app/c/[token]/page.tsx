@@ -153,6 +153,7 @@ export default async function PublicContract({ params, searchParams }: { params:
             </p>
           </section>
           <NextSteps text={timeline} heading="Here's what happens next" done={1} />
+          {c.invoices[0]?.publicToken && <p className="text-center"><a href={`/i/${c.invoices[0].publicToken}`} className="inline-block rounded-full bg-white px-6 py-3 font-semibold text-violet-800 shadow-sm">View your invoice</a></p>}
           {rep && <p className="text-center text-sm text-slate-500">Need a different day? <a href={`/contracts/${c.id}`} className="underline">Move the install date in the CRM</a>.</p>}
         </div>
       </main>
@@ -243,7 +244,7 @@ export default async function PublicContract({ params, searchParams }: { params:
             <div>
               <p className="text-sm font-medium text-green-700">✓ Signed by {c.signerName}</p>
               <h1 className="mt-1 text-2xl font-bold text-slate-900">Deposit: {usd(deposit - r.depositPaid, 2)}</h1>
-              <p className="text-slate-600">{inv ? `Invoice #${inv.number}. ` : ""}{financing ? "Financed projects still put the deposit down; GoodLeap covers the rest after the job is done." : "The balance is due as set out in the contract."}</p>
+              <p className="text-slate-600">{inv && (inv.publicToken ? <><a href={`/i/${inv.publicToken}`} className="text-violet-700 underline">Invoice #{inv.number}</a>. </> : `Invoice #${inv.number}. `)}{financing ? "Financed projects still put the deposit down; GoodLeap covers the rest after the job is done." : "The balance is due as set out in the contract."}</p>
             </div>
             {c.depositWaiver === "pending" ? (
               <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">{rep ? "Waiting for a manager to approve going ahead without a deposit. This screen moves on once they approve." : "Our office is reviewing your deposit. We'll be in touch."}</p>

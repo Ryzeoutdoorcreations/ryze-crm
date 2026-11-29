@@ -528,6 +528,8 @@ model Invoice {
   issuedAt   DateTime?
   dueAt      DateTime?
   jobberUrl  String?
+  /// The customer's private link (/i/<token>)
+  publicToken String?  @unique
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
   payments   Payment[]

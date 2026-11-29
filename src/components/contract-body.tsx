@@ -17,7 +17,7 @@ export function ContractBody({ c, choices }: { c: { number: number; title: strin
           {scope.items.map((l, i) => (
             <li key={i} className="py-2 flex gap-3">
               <div className="flex-1"><p className="font-medium">{l.name}</p>{l.description && <p className="whitespace-pre-line text-slate-500">{l.description}</p>}
-                <p className="text-slate-500">{l.quantity}{UNIT[l.unit] ?? ""} × {usd(l.unitPrice, 2)}</p></div>
+                <p className="text-slate-500">{l.qtyNote ?? <>{l.quantity}{UNIT[l.unit] ?? ""} × {usd(l.unitPrice, 2)}</>}</p></div>
               <span className="tabular-nums">{usd(l.total, 2)}</span>
             </li>
           ))}

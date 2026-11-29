@@ -21,6 +21,11 @@ export const DEFAULT_STYLE = "Friendly, upbeat and natural, like a helpful cowor
 export const ttsCostMicros = (chars: number) => Math.ceil(chars * 30);
 export const naturalVoiceReady = () => !!process.env.GOOGLE_TTS_API_KEY;
 
+/** Google's own error text (for example "Text-to-Speech API has not been used in project ..."), shortened. */
+function googleMessage(detail: string) {
+  try { return String((JSON.parse(detail) as { error?: { message?: string } }).error?.message ?? "").slice(0, 300); } catch { return detail.slice(0, 200); }
+}
+
 /** Turns text into an MP3 with Google. Returns the audio bytes, or an error message. */
 export async function synthesize(text: string, voiceName: string, style: string): Promise<{ audio: Buffer; model: string } | { error: string; status: number }> {
   const key = process.env.GOOGLE_TTS_API_KEY;
@@ -39,7 +44,7 @@ export async function synthesize(text: string, voiceName: string, style: string)
   if (!r.ok) {
     const detail = await r.text().catch(() => "");
     console.error("Google TTS failed", r.status, detail.slice(0, 500));
-    return { error: r.status === 403 || r.status === 400 && /API key/i.test(detail) ? "The Google voice key isn't working." : "Couldn't make the voice clip.", status: 502 };
+    return { error: `Google said: ${googleMessage(detail) || `error ${r.status}`}`, status: 502 };
   }
   const j = (await r.json().catch(() => null)) as { audioContent?: string } | null;
   if (!j?.audioContent) return { error: "Couldn't make the voice clip.", status: 502 };

@@ -167,15 +167,20 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
     void (async () => {
       try {
         const r = await fetch("/api/ai/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: speakable(text) }) });
-        if (!r.ok) throw new Error(String(r.status));
+        if (!r.ok) throw new Error(((await r.json().catch(() => null)) as { error?: string } | null)?.error || `Error ${r.status}`);
         const url = URL.createObjectURL(await r.blob());
         if (run !== speakRun.current || !voiceEl) return;
         const el = voiceEl;
         el.onended = () => { URL.revokeObjectURL(url); setSpeakingIdx((cur) => (cur === idx ? null : cur)); };
         el.src = url;
         await el.play();
-      } catch {
-        if (run === speakRun.current) speakBuiltIn(text, idx);
+        setMicHint("");
+      } catch (e) {
+        if (run !== speakRun.current) return;
+        // Say why, so a broken natural voice doesn't hide behind the phone's voice.
+        const why = e instanceof Error ? e.message : String(e);
+        setMicHint(`Natural voice didn't play (${/NotAllowed/i.test(why) ? "the phone blocked it, tap Listen again" : why}). Using the phone's voice.`);
+        speakBuiltIn(text, idx);
       }
     })();
   }, [naturalVoice, speakBuiltIn]);

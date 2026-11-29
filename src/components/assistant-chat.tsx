@@ -70,6 +70,18 @@ function chunks(text: string) {
   return out.map((c) => c.trim()).filter(Boolean);
 }
 
+/** Clips for the natural voice: a short first one so reading starts quickly, then bigger ones (at most 6). */
+function voiceParts(text: string) {
+  const sentences = (text.match(/[^.!?]+[.!?]*\s*/g) ?? [text]).map((x) => x.trim()).filter(Boolean);
+  if (!sentences.length) return [];
+  const out = [sentences[0]];
+  for (const sentence of sentences.slice(1)) {
+    const last = out[out.length - 1];
+    if (out.length > 1 && (last.length + sentence.length < 450 || out.length >= 6)) out[out.length - 1] = `${last} ${sentence}`; else out.push(sentence);
+  }
+  return out;
+}
+
 /* ───────── Answer formatting: paragraphs, bullets, bold and in-app links ───────── */
 function inline(text: string, key: string) {
   const out: React.ReactNode[] = [];
@@ -157,31 +169,48 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
     // Safari drops a speak() that comes right after cancel(), so only cancel when something is playing, then wait a moment.
     if (synth.speaking || synth.pending) { synth.cancel(); setTimeout(next, 150); } else next();
   }, []);
-  /** Natural voice (OpenAI) when it's set up: plays as a normal audio clip, so it works on Silent too. Falls back to the built-in voice. */
+  /**
+   * Natural voice (Google) when it's set up: plays as a normal audio clip, so it works on Silent too.
+   * To start fast, the first sentence is its own short clip, and all clips are made at the same time while the first plays.
+   * Falls back to the built-in voice and says why.
+   */
   const speak = useCallback((text: string, idx: number) => {
     if (!naturalVoice) return speakBuiltIn(text, idx);
     window.speechSynthesis?.cancel();
     unlockVoiceEl();
     const run = ++speakRun.current;
     setSpeakingIdx(idx);
-    void (async () => {
-      try {
-        const r = await fetch("/api/ai/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: speakable(text) }) });
+    const parts = voiceParts(speakable(text));
+    if (!parts.length) { setSpeakingIdx(null); return; }
+    const clips = parts.map((t) => fetch("/api/ai/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: t }) })
+      .then(async (r) => {
         if (!r.ok) throw new Error(((await r.json().catch(() => null)) as { error?: string } | null)?.error || `Error ${r.status}`);
-        const url = URL.createObjectURL(await r.blob());
-        if (run !== speakRun.current || !voiceEl) return;
-        const el = voiceEl;
-        el.onended = () => { URL.revokeObjectURL(url); setSpeakingIdx((cur) => (cur === idx ? null : cur)); };
-        el.src = url;
-        await el.play();
-        setMicHint("");
-      } catch (e) {
-        if (run !== speakRun.current) return;
-        // Say why, so a broken natural voice doesn't hide behind the phone's voice.
-        const why = e instanceof Error ? e.message : String(e);
-        setMicHint(`Natural voice didn't play (${/NotAllowed/i.test(why) ? "the phone blocked it, tap Listen again" : why}). Using the phone's voice.`);
-        speakBuiltIn(text, idx);
+        return URL.createObjectURL(await r.blob());
+      }));
+    clips.forEach((c) => c.catch(() => {})); // failures are handled when each clip's turn comes
+    void (async () => {
+      for (let i = 0; i < clips.length; i++) {
+        try {
+          const url = await clips[i];
+          if (run !== speakRun.current || !voiceEl) return;
+          const el = voiceEl;
+          await new Promise<void>((done, fail) => {
+            el.onended = () => { URL.revokeObjectURL(url); done(); };
+            el.onerror = () => fail(new Error("the clip wouldn't play"));
+            el.src = url;
+            el.play().catch(fail);
+          });
+          if (i === 0) setMicHint("");
+        } catch (e) {
+          if (run !== speakRun.current) return;
+          // Say why, so a broken natural voice doesn't hide behind the phone's voice.
+          const why = e instanceof Error ? e.message : String(e);
+          setMicHint(`Natural voice didn't play (${/NotAllowed/i.test(why) ? "the phone blocked it, tap Listen again" : why}). Using the phone's voice.`);
+          speakBuiltIn(parts.slice(i).join(" "), idx);
+          return;
+        }
       }
+      if (run === speakRun.current) setSpeakingIdx((cur) => (cur === idx ? null : cur));
     })();
   }, [naturalVoice, speakBuiltIn]);
   /** iPhone and iPad only let a page talk after a tap, so "unlock" speech on the tap that sends the question. */

@@ -79,7 +79,7 @@ export default async function AiSettings() {
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-xs text-slate-500">Spent this month</p><p className="text-2xl font-bold">{usd(spent)}</p><p className="text-xs text-slate-500">of {usd(budget)} limit</p></div>
         <div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-xs text-slate-500">Questions this month</p><p className="text-2xl font-bold">{questions.toLocaleString()}</p><p className="text-xs text-slate-500">{!questions ? "none yet" : spent / questions < 0.01 ? "less than 1¢ each" : `about ${usd(spent / questions)} each`}</p></div>
-        <div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-xs text-slate-500">Quick / deep answers</p><p className="text-2xl font-bold">{quick.n} / {deep.n}</p><p className="text-xs text-slate-500">{usd(quick.c)} Haiku · {usd(deep.c)} Sonnet{tts.n ? ` · ${usd(tts.c)} voice (${tts.n} read-alouds)` : ""}</p></div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-xs text-slate-500">Quick / deep answers</p><p className="text-2xl font-bold">{quick.n} / {deep.n}</p><p className="text-xs text-slate-500">{usd(quick.c)} Haiku · {usd(deep.c)} Sonnet{tts.n ? ` · ${usd(tts.c)} voice (${tts.n} voice clips)` : ""}</p></div>
       </div>
       <div className="h-2 overflow-hidden rounded-full bg-slate-200"><div className={`h-full ${pct >= 90 ? "bg-red-500" : pct >= 70 ? "bg-amber-500" : "bg-violet-600"}`} style={{ width: `${pct}%` }} /></div>
 

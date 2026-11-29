@@ -18,12 +18,17 @@ export async function POST(req: Request) {
   // Google takes up to 5,000 bytes per request; answers are much shorter than this.
   const text = typeof body?.text === "string" ? body.text.trim().slice(0, 3000) : "";
   if (!text) return Response.json({ error: "Nothing to read." }, { status: 400 });
-  if (!(await getSetting("ai.enabled"))) return Response.json({ error: "The assistant is turned off." }, { status: 403 });
-  if ((await monthSpend()) >= (Number(await getSetting("ai.monthlyBudget")) || 0)) return Response.json({ error: "This month's AI spending limit is reached." }, { status: 402 });
-  const recent = await db.aiUsage.count({ where: { userId: s.user.id, model: { startsWith: "tts:" }, createdAt: { gte: new Date(Date.now() - 3600_000) } } });
-  if (recent >= 120) return Response.json({ error: "Too many read-alouds this hour." }, { status: 429 });
+  // All checks at once, so the clip starts sooner.
+  const [enabled, budget, spent, recent, voice, style] = await Promise.all([
+    getSetting("ai.enabled"), getSetting("ai.monthlyBudget"), monthSpend(),
+    db.aiUsage.count({ where: { userId: s.user.id, model: { startsWith: "tts:" }, createdAt: { gte: new Date(Date.now() - 3600_000) } } }),
+    getSetting("ai.voice"), getSetting("ai.voiceStyle"),
+  ]);
+  if (!enabled) return Response.json({ error: "The assistant is turned off." }, { status: 403 });
+  if (spent >= (Number(budget) || 0)) return Response.json({ error: "This month's AI spending limit is reached." }, { status: 402 });
+  // Answers are read in a few clips each, so this allows about 100 answers an hour.
+  if (recent >= 400) return Response.json({ error: "Too many read-alouds this hour." }, { status: 429 });
 
-  const [voice, style] = await Promise.all([getSetting("ai.voice"), getSetting("ai.voiceStyle")]);
   const r = await synthesize(text, String(voice), String(style));
   if ("error" in r) return Response.json({ error: r.error }, { status: r.status });
   await db.aiUsage.create({ data: { userId: s.user.id, model: r.model, inputTokens: text.length, costMicros: ttsCostMicros(text.length) } }).catch(() => {});

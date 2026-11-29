@@ -9,7 +9,9 @@ import { date, phone, usd } from "@/lib/format";
 import { INVOICE_KINDS, INVOICE_STATUS, STATUS_STYLE, jobBalanceToBill } from "@/lib/invoices";
 import { NewInvoiceForm } from "@/components/new-invoice-form";
 import { FinancingCard } from "@/components/financing-card";
-import { addJobNoteAction, updateJobAction } from "../actions";
+import { addJobNoteAction, updateJobAction, voidAdjustmentAction } from "../actions";
+import { jobAdjustments, CHARGE_TO } from "@/lib/adjustments";
+import { DeductionForm } from "@/components/deduction-form";
 import { JobStage } from "@/components/job-stage";
 import { completeVisitAction, scheduleVisitAction } from "../../production/calendar/actions";
 import { ymd as azYmd } from "@/lib/day-map";
@@ -18,7 +20,7 @@ const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm block";
 const ymd = (d: Date | null) => (d ? d.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }) : "");
 const time = (d: Date | null) => (d ? d.toLocaleTimeString("en-US", { timeZone: "America/Phoenix", hour: "numeric", minute: "2-digit" }) : "");
 
-export default async function JobPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ ok?: string; error?: string; finok?: string; finerror?: string }> }) {
+export default async function JobPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ ok?: string; error?: string; finok?: string; finerror?: string; adjok?: string; adjerror?: string }> }) {
   const session = await requireAccess("production");
   const { perms } = session;
   const { id } = await params;
@@ -32,13 +34,14 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   await assertCustomer(session, job.customerId);
   const showMoney = can(perms, "financials");
   const editable = can(perms, "production", "edit");
-  const [stages, users, toBill, timeline, crews] = await Promise.all([
+  const [stages, users, toBill, timeline, crews, adj] = await Promise.all([
     editable ? db.pipelineStage.findMany({ where: { pipeline: "PRODUCTION" }, orderBy: { order: "asc" } }) : [],
     editable ? db.user.findMany({ where: { deletedAt: null, active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [],
     showMoney ? jobBalanceToBill(job.id) : 0,
     db.activity.findMany({ where: { jobId: job.id, type: { in: ["job_note", "stage_change", "project_created", "visit_scheduled", "visit_moved"] } },
       include: { user: { select: { name: true } } }, orderBy: { occurredAt: "desc" }, take: 100 }),
     editable ? db.crewMember.findMany({ where: fieldCrewWhere, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [],
+    editable || showMoney ? jobAdjustments(job.id) : null,
   ]);
   const noteCount = timeline.filter((a) => a.type === "job_note").length;
   const live = job.invoices.filter((i) => i.status !== "void");
@@ -99,6 +102,33 @@ export default async function JobPage({ params, searchParams }: { params: Promis
             <button className="rounded-md bg-slate-900 px-3 py-1.5 font-medium text-white">Save</button>
           </form>
         </details>
+      )}
+
+      {adj && (
+        <section id="deductions" className="bg-white rounded-xl border border-slate-200 p-5 space-y-3 scroll-mt-20">
+          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+            <h2 className="font-semibold text-slate-900">Deductions <span className="text-sm font-normal text-slate-400">{adj.items.filter((a) => a.status === "open").length}</span></h2>
+            <span className="text-sm text-slate-500">Off rep commission <b className="tabular-nums text-slate-900">{usd(adj.repTotal, 2)}</b></span>
+            <span className="text-sm text-slate-500">Off sub pay <b className="tabular-nums text-slate-900">{usd(adj.subTotal, 2)}</b></span>
+          </div>
+          <p className="text-xs text-slate-500">Log anything that changes what the rep or the crew gets paid, like turf short on square feet, as it happens. It comes off their pay when commissions and sub invoices are settled.</p>
+          {sp.adjok && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">{sp.adjok}</p>}
+          {sp.adjerror && <p className="rounded-md bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-800">{sp.adjerror}</p>}
+          {adj.items.length > 0 && (
+            <ul className="space-y-2 text-sm">{adj.items.map((a) => (
+              <li key={a.id} className={`flex flex-wrap items-start gap-3 rounded-lg border px-3 py-2 ${a.status === "void" ? "border-slate-200 bg-slate-50 text-slate-400 line-through" : "border-rose-100 bg-rose-50/50"}`}>
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium text-slate-900">{a.item ? `${a.item}${a.quantity ? `: short ${a.quantity} ${a.unit ?? ""}` : ""}` : a.reason}</p>
+                  {a.item && <p className="whitespace-pre-wrap text-slate-700">{a.reason}</p>}
+                  <p className="mt-0.5 text-xs text-slate-500">{CHARGE_TO[a.chargeTo as keyof typeof CHARGE_TO] ?? a.chargeTo}{a.chargedName ? ` · ${a.chargedName}` : ""} · logged by {a.byName ?? "System"} {date(a.createdAt)}</p>
+                </div>
+                <span className="font-semibold tabular-nums text-rose-800">−{usd(a.amount, 2)}</span>
+                {editable && <form action={voidAdjustmentAction}><input type="hidden" name="id" value={a.id} />
+                  <button className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-700 no-underline hover:border-rose-400">{a.status === "void" ? "Restore" : "Remove"}</button></form>}
+              </li>))}</ul>
+          )}
+          {editable && <DeductionForm jobId={job.id} lines={adj.lines} rep={adj.rep} crews={adj.crews.length ? adj.crews : crews} />}
+        </section>
       )}
 
       <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">

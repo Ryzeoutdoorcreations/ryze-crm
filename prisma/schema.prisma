@@ -464,9 +464,40 @@ model Job {
   visits     Visit[]
   invoices   Invoice[]
   activities Activity[]
+  adjustments JobAdjustment[]
   @@index([customerId])
   @@index([stageId])
   @@index([quoteId])
+}
+
+/// A deduction the project manager logs while the job is in progress (e.g. "Turf short 40 sq ft").
+/// It comes off the sales rep's commission (rep error) or the subcontractor's pay (sub error).
+model JobAdjustment {
+  id           String   @id @default(cuid())
+  jobId        String
+  job          Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  /// rep (off the rep's commission) or sub (off the crew's pay)
+  chargeTo     String
+  /// The rep charged (a User) when chargeTo = rep
+  repId        String?
+  /// The crew charged when chargeTo = sub
+  crewMemberId String?
+  /// The contract line it's about, if any (e.g. "Artificial turf")
+  item         String?
+  /// How much was short / wrong, in the line's unit
+  quantity     Decimal? @db.Decimal(12, 2)
+  unit         String?
+  amount       Decimal  @db.Decimal(12, 2)
+  reason       String
+  /// open, then void if it was entered by mistake
+  status       String   @default("open")
+  createdById  String?
+  voidedById   String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  @@index([jobId])
+  @@index([repId])
+  @@index([crewMemberId])
 }
 
 model CrewMember {

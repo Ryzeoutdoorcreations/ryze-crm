@@ -13,7 +13,8 @@ const recognitionClass = () => (typeof window === "undefined" ? null
     ?? (window as unknown as { webkitSpeechRecognition?: new () => Recognition }).webkitSpeechRecognition ?? null));
 
 /** What gets read aloud: the answer without links, bullets or markdown symbols. */
-const speakable = (t: string) => t.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[*_`#>]/g, "").replace(/^\s*[-•]\s+/gm, "").replace(/\n{2,}/g, ". ").replace(/\s+/g, " ").trim();
+const speakable = (t: string) => t.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[*_`#>]/g, "").replace(/^\s*([-•]|\d+[.)])\s+/gm, "")
+  .split(/\n+/).map((l) => l.trim()).filter(Boolean).map((l) => (/[.!?:;,]$/.test(l) ? l : `${l}.`)).join(" ").replace(/\s+/g, " ").trim();
 
 /** iPhone or iPad (iPadOS reports itself as a Mac with a touch screen). */
 const isApple = () => typeof navigator !== "undefined" && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
@@ -40,6 +41,17 @@ function playThroughSilentMode() {
   } catch {}
 }
 function stopSilentClip() { try { silentClip?.pause(); } catch {} }
+
+/** One audio player for the natural voice. iPhones only let it play later if it was started by a tap, so taps "unlock" it. */
+let voiceEl: HTMLAudioElement | null = null;
+function unlockVoiceEl() {
+  try {
+    if (!voiceEl) { voiceEl = new Audio(); voiceEl.setAttribute("playsinline", ""); }
+    if (!voiceEl.paused) return;
+    voiceEl.src = silentWavUrl();
+    void voiceEl.play().then(() => voiceEl?.pause()).catch(() => {});
+  } catch {}
+}
 
 function pickVoice(): SpeechSynthesisVoice | null {
   const voices = window.speechSynthesis?.getVoices() ?? [];
@@ -90,7 +102,7 @@ function Answer({ text }: { text: string }) {
   );
 }
 
-export function AssistantChat({ userId, firstName, suggestions }: { userId: string; firstName: string; suggestions: string[] }) {
+export function AssistantChat({ userId, firstName, suggestions, naturalVoice = false }: { userId: string; firstName: string; suggestions: string[]; naturalVoice?: boolean }) {
   const storeKey = `ryze-ai:${userId}`;
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
@@ -119,8 +131,8 @@ export function AssistantChat({ userId, firstName, suggestions }: { userId: stri
 
   const speakRun = useRef(0);
   const [soundHint, setSoundHint] = useState(false);
-  const stopSpeaking = () => { speakRun.current++; window.speechSynthesis?.cancel(); stopSilentClip(); setSpeakingIdx(null); };
-  const speak = useCallback((text: string, idx: number) => {
+  const stopSpeaking = () => { speakRun.current++; window.speechSynthesis?.cancel(); stopSilentClip(); try { voiceEl?.pause(); } catch {} setSpeakingIdx(null); };
+  const speakBuiltIn = useCallback((text: string, idx: number) => {
     const synth = window.speechSynthesis;
     if (!synth || typeof SpeechSynthesisUtterance === "undefined") { setMicHint("This browser can't read answers aloud."); return; }
     const run = ++speakRun.current;
@@ -145,10 +157,33 @@ export function AssistantChat({ userId, firstName, suggestions }: { userId: stri
     // Safari drops a speak() that comes right after cancel(), so only cancel when something is playing, then wait a moment.
     if (synth.speaking || synth.pending) { synth.cancel(); setTimeout(next, 150); } else next();
   }, []);
+  /** Natural voice (OpenAI) when it's set up: plays as a normal audio clip, so it works on Silent too. Falls back to the built-in voice. */
+  const speak = useCallback((text: string, idx: number) => {
+    if (!naturalVoice) return speakBuiltIn(text, idx);
+    window.speechSynthesis?.cancel();
+    unlockVoiceEl();
+    const run = ++speakRun.current;
+    setSpeakingIdx(idx);
+    void (async () => {
+      try {
+        const r = await fetch("/api/ai/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: speakable(text) }) });
+        if (!r.ok) throw new Error(String(r.status));
+        const url = URL.createObjectURL(await r.blob());
+        if (run !== speakRun.current || !voiceEl) return;
+        const el = voiceEl;
+        el.onended = () => { URL.revokeObjectURL(url); setSpeakingIdx((cur) => (cur === idx ? null : cur)); };
+        el.src = url;
+        await el.play();
+      } catch {
+        if (run === speakRun.current) speakBuiltIn(text, idx);
+      }
+    })();
+  }, [naturalVoice, speakBuiltIn]);
   /** iPhone and iPad only let a page talk after a tap, so "unlock" speech on the tap that sends the question. */
   const unlockSpeech = () => {
     try {
       const s = window.speechSynthesis;
+      if (naturalVoice) { unlockVoiceEl(); return; }
       if (isApple()) playThroughSilentMode();
       if (!s || s.speaking || s.pending) return;
       const u = new SpeechSynthesisUtterance(" ");

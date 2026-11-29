@@ -162,6 +162,10 @@ export async function presentQuote(formData: FormData) {
   const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });
   if (q.discountStatus === "pending") throw new Error("Discount is waiting for manager approval");
   if (!q.options.some((o) => o.lineItems.length)) throw new Error("Add at least one line item first");
+  const minYard = Number(await getSetting("quotes.minYardPhotos"));
+  const yard = await db.quoteImage.count({ where: { quoteId, source: "yard" } });
+  if (yard < minYard) redirect(`/quotes/${quoteId}?delerror=${encodeURIComponent(`Add at least ${minYard} photos of the yard first (${yard} so far).`)}`);
+
   const token = q.publicToken ?? randomBytes(18).toString("base64url");
   if (!q.publicToken || q.status === "draft") {
     await db.quote.update({ where: { id: quoteId }, data: { publicToken: token, status: q.status === "draft" ? "sent" : q.status, sentAt: q.sentAt ?? new Date() } });
@@ -192,6 +196,10 @@ export async function sendQuote(formData: FormData) {
   const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });
   if (q.discountStatus === "pending") throw new Error("Discount is waiting for manager approval");
   if (!q.options.some((o) => o.lineItems.length)) throw new Error("Add at least one line item before sending");
+  const minYard = Number(await getSetting("quotes.minYardPhotos"));
+  const yard = await db.quoteImage.count({ where: { quoteId, source: "yard" } });
+  if (yard < minYard) redirect(`/quotes/${quoteId}?delerror=${encodeURIComponent(`Add at least ${minYard} photos of the yard first (${yard} so far).`)}`);
+
   const token = q.publicToken ?? randomBytes(18).toString("base64url");
   await db.quote.update({ where: { id: quoteId }, data: { publicToken: token, status: q.status === "draft" ? "sent" : q.status, sentAt: q.sentAt ?? new Date() } });
   await advanceDeal(q.opportunityId, "quote_presented", `quote #${q.number} sent`, user.id);
@@ -244,14 +252,18 @@ export async function uploadYardPhoto(formData: FormData) {
     await db.quoteImage.deleteMany({ where: { quoteId, source: "yard" } });
     return revalidatePath(`/quotes/${quoteId}`);
   }
-  const file = formData.get("photo");
-  if (!(file instanceof File) || !file.size || !file.type.startsWith("image/") || file.size > 6_000_000) return;
-  await db.$transaction([
-    db.quoteImage.deleteMany({ where: { quoteId, source: "yard" } }),
-    db.quoteImage.create({ data: { quoteId, source: "yard", mime: file.type, data: Buffer.from(await file.arrayBuffer()) } }),
-  ]);
-  await audit(session.user.id, "quote", quoteId, "yard_photo");
+  const removeId = str(formData, "removeId");
+  if (removeId) {
+    await db.quoteImage.deleteMany({ where: { id: removeId, quoteId, source: "yard" } });
+    revalidatePath(`/quotes/${quoteId}`);
+    redirect(`/quotes/${quoteId}?photos=${Date.now()}#yard-photos`);
+  }
+  // Several photos at once (the browser shrinks each one first); each is added to the quote's yard photos.
+  const files = formData.getAll("photo").filter((f): f is File => f instanceof File && f.size > 0 && f.type.startsWith("image/") && f.size <= 6_000_000).slice(0, 12);
+  for (const file of files) await db.quoteImage.create({ data: { quoteId, source: "yard", mime: file.type, data: Buffer.from(await file.arrayBuffer()) } });
+  if (files.length) await audit(session.user.id, "quote", quoteId, "yard_photo", { added: files.length });
   revalidatePath(`/quotes/${quoteId}`);
+  redirect(`/quotes/${quoteId}?photos=${Date.now()}#yard-photos`);
 }
 
 export async function deleteQuote(formData: FormData) {

@@ -53,7 +53,10 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
   const opt = q.options.find((o) => o.id === optionParam) ?? q.options[0];
   const [sels, lookGroups] = opt ? await Promise.all([selectionsForLines(opt.lineItems), db.selectionGroup.findMany({ orderBy: [{ order: "asc" }, { name: "asc" }], select: { id: true, name: true } })])
     : [new Map<string, LineSelectionView[]>(), [] as { id: string; name: string }[]];
-  const yard = await db.quoteImage.findFirst({ where: { quoteId: q.id, source: "yard" }, select: { id: true } });
+  const [yardPhotos, minYard] = await Promise.all([
+    db.quoteImage.findMany({ where: { quoteId: q.id, source: "yard" }, select: { id: true }, orderBy: { createdAt: "asc" } }),
+    getSetting("quotes.minYardPhotos").then(Number)]);
+  const needPhotos = Math.max(minYard - yardPhotos.length, 0);
   const incentiveLive = !!q.incentiveAmount && !!q.incentiveExpiresAt && q.incentiveExpiresAt > new Date();
   const ends = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const t = optionTotals(opt.lineItems);
@@ -77,10 +80,10 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
           {publicUrl && <a href={publicUrl} target="_blank" className={`${btn} border border-slate-300`}>Customer view</a>}
           {edit && !["converted", "archived"].includes(q.status) && (
             <form action={presentQuote}><input type="hidden" name="quoteId" value={q.id} />
-              <button disabled={q.discountStatus === "pending"} className={`${btn} border border-violet-300 text-violet-800 disabled:opacity-40`}>▶ Present</button></form>)}
+              <button disabled={q.discountStatus === "pending" || needPhotos > 0} className={`${btn} border border-violet-300 text-violet-800 disabled:opacity-40`}>▶ Present</button></form>)}
           {edit && !["converted", "archived"].includes(q.status) && (
             <form action={sendQuote}><input type="hidden" name="quoteId" value={q.id} />
-              <button disabled={q.discountStatus === "pending"} className={`${btn} bg-violet-700 text-white disabled:opacity-40`}>{q.publicToken ? "Re-share link" : "Send to customer"}</button></form>)}
+              <button disabled={q.discountStatus === "pending" || needPhotos > 0} className={`${btn} bg-violet-700 text-white disabled:opacity-40`}>{q.publicToken ? "Re-share link" : "Send to customer"}</button></form>)}
           {canDeleteQuote(perms, q) && (
             <details className="relative">
               <summary className={`${btn} list-none cursor-pointer border border-red-200 text-red-700 [&::-webkit-details-marker]:hidden`}>🗑 Delete</summary>
@@ -101,6 +104,9 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
         </div>
       </div>
       {delerror && <p className="rounded-md bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-800">{delerror}</p>}
+      {edit && needPhotos > 0 && !["converted", "archived", "approved"].includes(q.status) && (
+        <a href="#yard-photos" className="block rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-900">
+          📷 Add {needPhotos} more yard photo{needPhotos === 1 ? "" : "s"} ({yardPhotos.length} of {minYard}) before you can present or send this quote. <span className="underline">Add photos</span></a>)}
 
       {q.contract ? (
         <div className="rounded-md bg-slate-50 border border-slate-200 px-4 py-3 text-sm flex flex-wrap gap-3 items-center justify-between">
@@ -305,14 +311,25 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
               </form>
             ) : <p className="text-slate-500">None</p>}
           </div>
-          <div className="bg-white rounded-xl border border-slate-200 p-4 text-sm space-y-2">
-            <h2 className="font-semibold text-slate-900">Customer&apos;s yard today</h2>
-            {yard && <img src={`/quotes/${q.id}/image/${yard.id}`} alt="Yard before" className="w-full rounded-lg object-cover" />}
+          <div id="yard-photos" className="scroll-mt-20 bg-white rounded-xl border border-slate-200 p-4 text-sm space-y-3">
+            <div className="flex items-baseline justify-between gap-2">
+              <h2 className="font-semibold text-slate-900">Yard photos</h2>
+              <span className={`text-xs font-medium ${needPhotos ? "text-amber-700" : "text-green-700"}`}>{needPhotos ? `${yardPhotos.length} of ${minYard} required` : `${yardPhotos.length} photos ✓`}</span>
+            </div>
+            {yardPhotos.length > 0 && (
+              <div className="grid grid-cols-3 gap-2">
+                {yardPhotos.map((y, i) => (
+                  <div key={y.id} className="relative">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={`/quotes/${q.id}/image/${y.id}`} alt={`Yard photo ${i + 1}`} className="aspect-square w-full rounded-lg object-cover" />
+                    {edit && <form action={uploadYardPhoto} className="absolute right-1 top-1"><input type="hidden" name="quoteId" value={q.id} /><input type="hidden" name="removeId" value={y.id} />
+                      <button aria-label="Remove photo" className="grid h-7 w-7 place-items-center rounded-full bg-black/60 text-xs text-white">✕</button></form>}
+                  </div>))}
+              </div>)}
             {edit && <form action={uploadYardPhoto} className="space-y-2"><input type="hidden" name="quoteId" value={q.id} />
-              <p className="text-xs text-slate-500">Snap the yard at the appointment. The proposal shows it next to the design as a before and after.</p>
-              <input name="photo" type="file" accept="image/*" capture="environment" required className="block w-full text-xs" />
-              <div className="flex gap-3"><button className={`${btn} border border-slate-300`}>{yard ? "Replace photo" : "Add photo"}</button></div></form>}
-            {edit && yard && <form action={uploadYardPhoto}><input type="hidden" name="quoteId" value={q.id} /><button name="clear" value="1" className="text-xs text-red-700 underline">Remove photo</button></form>}
+              <p className="text-xs text-slate-500">Take at least {minYard} photos of the yard at the appointment (you can pick several at once). The first one shows on the proposal next to the design as a before and after.</p>
+              <input name="photo" type="file" accept="image/*" multiple required className="block w-full text-xs file:mr-3 file:rounded-lg file:border-0 file:bg-violet-50 file:px-3 file:py-2 file:font-medium file:text-violet-800" />
+              <button className={`${btn} w-full bg-slate-900 text-white`}>Upload photos</button></form>}
           </div>
           {finok && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">{finok}</p>}
           {finerror && <p className="rounded-md bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-800">{finerror}</p>}

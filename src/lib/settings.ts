@@ -11,6 +11,7 @@ export const SETTING_DEFAULTS = {
   "proposal.timeline": "Sign & deposit | Today | Your rep picks your install date with you.\nWelcome call | Within 2 days | Our project team calls to introduce themselves and go over next steps.\nPre-production | Before install | Your materials are ordered and sent to your home, typically the day before install (sometimes up to 2 days before).\nInstall | Your install date | Our crew builds your project.\nFinalized project | Install complete | Our crew walks your project with you to make sure everything is perfect.", // David's wording, 2026-11-28
   // Home page "quote of the day": one per line, "quote | who said it". Empty = the built-in list.
   "home.quotes": "",
+  "quotes.minYardPhotos": 3, // David 2026-11-28: yard photos the rep must add before presenting or sending a quote
   "contracts.depositPercent": 10, // deposit for GoodLeap-financed contracts (% of the contract price)
   "contracts.cashDepositPercent": 50, // David 2026-11-28: deposit when paying by card/check, due at signing (% of the contract price)
   "arcsite.priceSource": "arcsite", // "arcsite" = keep the rep's ArcSite prices; "pricebook" = re-price matched lines from the price book

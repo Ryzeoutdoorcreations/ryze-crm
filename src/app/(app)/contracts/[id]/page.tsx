@@ -127,10 +127,16 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
         )}
       </article>
 
-      {can(perms, "contracts", "delete") && c.status !== "void" && !c.opportunity?.job && (
-        <details className="text-sm"><summary className="cursor-pointer text-red-700">Void this contract</summary>
-          <form action={voidContractAction} className="mt-2 flex gap-2"><input type="hidden" name="contractId" value={c.id} />
-            <input name="reason" placeholder="Reason" className={input} /><button className={`${btn} border border-red-300 text-red-700`}>Void</button></form>
+      {can(perms, "contracts", "delete") && c.status !== "void" && (
+        <details className="rounded-xl border border-red-200 bg-white p-4 text-sm"><summary className="cursor-pointer font-medium text-red-700">Void this contract</summary>
+          <form action={voidContractAction} className="mt-3 space-y-3"><input type="hidden" name="contractId" value={c.id} />
+            <ul className="list-disc space-y-1 pl-5 text-slate-600">
+              <li>The contract and its invoice are voided. Payments already recorded stay on record, so refund them outside RyzeOS if needed.</li>
+              {c.opportunity?.job && <li>Project #{c.opportunity.job.number} moves to Cancelled and its install visit is cancelled.</li>}
+              <li>The quote is archived and the deal goes back to Appointment Ran, so you can make a new quote and contract.</li>
+            </ul>
+            <div className="flex flex-wrap gap-2"><input name="reason" placeholder="Reason (e.g. customer cancelled, test)" className={`${input} min-w-64 flex-1`} />
+              <button className={`${btn} bg-red-600 text-white`}>Void contract</button></div></form>
         </details>)}
     </div>
   );

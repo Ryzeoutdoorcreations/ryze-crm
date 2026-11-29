@@ -257,11 +257,23 @@ export async function deleteQuote(formData: FormData) {
   const { user, perms } = session;
   const quoteId = str(formData, "quoteId");
   await ownQuote(session, quoteId);
-  const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { contract: { select: { id: true } } } });
+  const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { contract: { select: { id: true, number: true, status: true } } } });
   if (!canDeleteQuote(perms, q)) redirect(`/quotes/${q.id}?delerror=${encodeURIComponent("Only a manager can delete a quote that was already sent.")}`);
-  if (q.contract || (await db.job.count({ where: { quoteId } })))
-    redirect(`/quotes/${q.id}?delerror=${encodeURIComponent("This quote has a contract or job made from it, so it can't be deleted. Archive it instead.")}`);
+  if (q.contract && q.contract.status !== "void")
+    redirect(`/quotes/${q.id}?delerror=${encodeURIComponent(`Void contract #${q.contract.number} first, then you can delete this quote.`)}`);
+  const live = await db.job.findFirst({ where: { quoteId, stage: { isLost: false } }, select: { number: true } });
+  if (live) redirect(`/quotes/${q.id}?delerror=${encodeURIComponent(`Project #${live.number} was made from this quote, so it can't be deleted.`)}`);
   await db.financingLoan.updateMany({ where: { quoteId }, data: { quoteId: null } });
+  await db.job.updateMany({ where: { quoteId }, data: { quoteId: null } });
+  if (q.contract) {
+    // A voided contract goes with its quote, along with its voided invoices and any payments recorded on them.
+    const invoices = await db.invoice.findMany({ where: { contractId: q.contract.id }, select: { id: true } });
+    await db.$transaction([
+      db.payment.deleteMany({ where: { invoiceId: { in: invoices.map((i) => i.id) } } }),
+      db.invoice.deleteMany({ where: { id: { in: invoices.map((i) => i.id) } } }),
+      db.contract.delete({ where: { id: q.contract.id } }),
+    ]);
+  }
   await db.quote.delete({ where: { id: quoteId } });
   await audit(user.id, "quote", quoteId, "delete", { number: q.number, title: q.title, total: Number(q.total) });
   await db.activity.create({ data: { type: "note", body: `Quote #${q.number}${q.title ? ` (${q.title})` : ""} was deleted.`, customerId: q.customerId, userId: user.id } });
@@ -271,4 +283,24 @@ export async function deleteQuote(formData: FormData) {
   }
   revalidatePath("/quotes");
   redirect(`/customers/${q.customerId}?deleted=quote`);
+}
+
+/** Copies a quote (all options and lines) into a new draft quote on the same deal, e.g. to start again after a contract was voided. */
+export async function copyQuote(formData: FormData) {
+  const session = await requireAccess("quotes", "create");
+  const { user } = session;
+  const quoteId = str(formData, "quoteId");
+  await ownQuote(session, quoteId);
+  const src = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { orderBy: { order: "asc" }, include: { lineItems: { orderBy: { order: "asc" } } } } } });
+  const opp = src.opportunityId ? await db.opportunity.findUnique({ where: { id: src.opportunityId }, include: { stage: true } }) : null;
+  const expiryDays = await getSetting("quotes.expiryDays");
+  const last = await db.quote.aggregate({ _max: { number: true } });
+  const q = await db.quote.create({ data: { number: (last._max.number ?? 0) + 1, title: src.title, status: "draft", customerId: src.customerId, propertyId: src.propertyId,
+    opportunityId: opp && !opp.stage.isWon && !opp.stage.isLost ? opp.id : null, createdById: user.id, notes: `Copied from quote #${src.number}`,
+    expiresAt: new Date(Date.now() + expiryDays * 86_400_000),
+    options: { create: src.options.map((o) => ({ name: o.name, order: o.order, lineItems: { create: o.lineItems.map((l) => ({ productId: l.productId, name: l.name, description: l.description,
+      quantity: l.quantity, unit: l.unit, unitPrice: l.unitPrice, unitCost: l.unitCost, isOptional: l.isOptional, choiceGroup: l.choiceGroup, section: l.section, order: l.order })) } })) } } });
+  await audit(user.id, "quote", q.id, "copy", { from: src.id });
+  await recalc(q.id);
+  redirect(`/quotes/${q.id}`);
 }

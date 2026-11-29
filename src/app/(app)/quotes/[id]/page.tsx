@@ -10,7 +10,7 @@ import { getSetting } from "@/lib/settings";
 import { optionTotals, applyDiscount } from "@/lib/quote-math";
 import { usd, date } from "@/lib/format";
 import { createContract } from "../../contracts/actions";
-import { addLine, addOption, approveDiscount, deleteLine, deleteQuote, deleteOption, approveIncentive, presentQuote, renameOption, sendQuote, setDiscount, setIncentive, setLineSelection, updateLine, uploadYardPhoto } from "../actions";
+import { addLine, addOption, approveDiscount, copyQuote, deleteLine, deleteQuote, deleteOption, approveIncentive, presentQuote, renameOption, sendQuote, setDiscount, setIncentive, setLineSelection, updateLine, uploadYardPhoto } from "../actions";
 import { selectionsForLines, type LineSelectionView } from "@/lib/selections";
 
 const UNIT: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hour" };
@@ -86,12 +86,13 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
               <summary className={`${btn} list-none cursor-pointer border border-red-200 text-red-700 [&::-webkit-details-marker]:hidden`}>🗑 Delete</summary>
               <form action={deleteQuote} className="absolute right-0 z-20 mt-2 w-72 rounded-xl border border-slate-200 bg-white p-4 text-sm shadow-lg">
                 <input type="hidden" name="quoteId" value={q.id} />
-                {q.contract ? <>
-                  <p className="font-medium text-slate-900">This quote can&apos;t be deleted</p>
-                  <p className="mt-1 text-slate-500">Contract #{q.contract.number} was made from it, and the contract, invoice and payments depend on it.</p>
+                {q.contract && q.contract.status !== "void" ? <>
+                  <p className="font-medium text-slate-900">Void the contract first</p>
+                  <p className="mt-1 text-slate-500">Contract #{q.contract.number} was made from this quote. Open it and use &quot;Void this contract&quot; at the bottom, then come back to delete the quote.</p>
+                  <Link href={`/contracts/${q.contract.id}`} className={`${btn} mt-3 block w-full border border-slate-300 text-center`}>Open contract #{q.contract.number}</Link>
                 </> : <>
                   <p className="font-medium text-slate-900">Delete quote #{q.number}?</p>
-                  <p className="mt-1 text-slate-500">All its options and line items go with it. This can&apos;t be undone.</p>
+                  <p className="mt-1 text-slate-500">All its options and line items go with it{q.contract ? `, along with voided contract #${q.contract.number}, its invoice and any payments recorded on it` : ""}. This can&apos;t be undone.</p>
                   <button className={`${btn} mt-3 w-full bg-red-600 text-white`}>Yes, delete this quote</button>
                 </>}
               </form>
@@ -103,8 +104,12 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
 
       {q.contract ? (
         <div className="rounded-md bg-slate-50 border border-slate-200 px-4 py-3 text-sm flex flex-wrap gap-3 items-center justify-between">
-          <span>Contract #{q.contract.number} ({q.contract.status}) was made from this quote.</span>
-          <Link href={`/contracts/${q.contract.id}`} className={`${btn} border border-slate-300`}>Open contract</Link>
+          <span>{q.contract.status === "void" ? `Contract #${q.contract.number} was voided. Copy this quote to start again, or delete it.` : `Contract #${q.contract.number} (${q.contract.status}) was made from this quote.`}</span>
+          <span className="flex gap-2">
+            <Link href={`/contracts/${q.contract.id}`} className={`${btn} border border-slate-300`}>Open contract</Link>
+            {q.contract.status === "void" && can(perms, "quotes", "create") && <form action={copyQuote}><input type="hidden" name="quoteId" value={q.id} />
+              <button className={`${btn} bg-violet-700 text-white`}>Copy to a new quote</button></form>}
+          </span>
         </div>
       ) : ["approved", "converted"].includes(q.status) && q.approvedOptionId && can(perms, "contracts", "create") && (
         <form action={createContract} className="rounded-md bg-green-50 border border-green-200 px-4 py-3 text-sm flex flex-wrap gap-3 items-end">

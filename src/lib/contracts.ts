@@ -15,7 +15,7 @@ import { audit } from "./audit";
 import { selectionsForLines, selectionText } from "./selections";
 import { getSetting } from "./settings";
 import { applyDiscount } from "./quote-math";
-import { advanceDeal } from "./sales-flow";
+import { advanceDeal, moveDeal, salesStage, productionStage } from "./sales-flow";
 
 export type ScopeItem = { name: string; description: string | null; quantity: number; unit: string; unitPrice: number; total: number };
 export type Scope = { option: string; items: ScopeItem[]; subtotal: number; discount: number; total: number };
@@ -187,10 +187,25 @@ export async function scheduleInstall(contractId: string, day: string, userId: s
   return job;
 }
 
+/**
+ * Voids a contract and undoes the sale around it, so the rep can start again with a new quote:
+ * its invoices are voided (payments already recorded stay on record; refund them outside RyzeOS if needed), the project
+ * moves to Cancelled with its upcoming visits cancelled, the quote is archived, and the deal goes back to Appointment Ran.
+ */
 export async function voidContract(contractId: string, reason: string, userId: string) {
-  const c = await db.contract.update({ where: { id: contractId }, data: { status: "void" } });
-  await db.activity.create({ data: { type: "contract_void", body: `Contract #${c.number} voided${reason ? `: ${reason}` : ""}`, customerId: c.customerId, opportunityId: c.opportunityId, userId } });
-  await audit(userId, "contract", contractId, "void", { reason });
+  const c = await db.contract.update({ where: { id: contractId }, data: { status: "void", installAt: null } });
+  await db.invoice.updateMany({ where: { contractId, status: { not: "void" } }, data: { status: "void", balance: 0 } });
+  const job = await db.job.findFirst({ where: { OR: [{ quoteId: c.quoteId }, ...(c.opportunityId ? [{ opportunityId: c.opportunityId }] : [])] } });
+  if (job) {
+    const cancelled = await productionStage("cancelled").catch(() => null);
+    if (cancelled) await db.job.update({ where: { id: job.id }, data: { stageId: cancelled.id, stageEnteredAt: new Date() } });
+    await db.visit.updateMany({ where: { jobId: job.id, status: "upcoming" }, data: { status: "cancelled" } });
+  }
+  await db.quote.update({ where: { id: c.quoteId }, data: { status: "archived" } });
+  if (c.opportunityId) await moveDeal(c.opportunityId, (await salesStage("appt_ran")).id, { userId, reason: `contract #${c.number} voided` });
+  await db.activity.create({ data: { type: "contract_void", body: `Contract #${c.number} voided${reason ? `: ${reason}` : ""}. Its invoice was voided${job ? `, project #${job.number} was cancelled` : ""} and the deal went back to Appointment Ran.`,
+    customerId: c.customerId, opportunityId: c.opportunityId, jobId: job?.id ?? null, userId } });
+  await audit(userId, "contract", contractId, "void", { reason, jobId: job?.id ?? null });
 }
 
 /** The rep asks to go ahead without the deposit (every deal, financed or not, normally puts 10% down). A manager decides. */

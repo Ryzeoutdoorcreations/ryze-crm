@@ -56,3 +56,15 @@ by side. Changing that setting only takes effect on the next deploy.
   `x-ryze-key` header (or `?key=`). The key is the Netlify environment variable `LEAD_WEBHOOK_SECRET`.
 - Automations (Settings > Automations) run hourly from `netlify/functions/run-automations.mts`, and also when someone
   opens the Leads or Sales pipeline page (at most every 10 minutes).
+
+## Team messages
+
+Messages (`/messages`) is Ryze's built-in team chat, replacing Slack: team channels, private channels, direct messages,
+photos and GIFs. New messages show up every few seconds. Phones, iPads and computers can get notifications through
+Web Push. On iPhone and iPad these only work once RyzeOS is added to the Home Screen.
+
+- Field Crew see only direct messages and channels they're added to. Managers can change this on the Messages screen
+  (setting `messages.fieldCrew`).
+- Notification keys are created automatically and stored in the database. To use your own, set `VAPID_PUBLIC_KEY` and
+  `VAPID_PRIVATE_KEY`.
+- GIF search uses GIPHY: set `GIPHY_API_KEY` (a free key from developers.giphy.com, platform Web, type API).

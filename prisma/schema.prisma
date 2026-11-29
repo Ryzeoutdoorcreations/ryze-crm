@@ -1016,6 +1016,8 @@ model PurchaseOrder {
   notes       String?
   sentAt      DateTime?
   receivedAt  DateTime?
+  /// What was short or damaged (status issue), or a will-call note
+  deliveryNote String?
   /// Link the vendor opens to see the PO without a login (/po/<token>)
   publicToken String?   @unique
   createdById String?

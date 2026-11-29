@@ -14,7 +14,7 @@ const msg = (path: string, key: "ok" | "error", text: string) => `${path}${path.
 const site = () => process.env.URL ?? "https://ryzecrm.netlify.app";
 
 function refresh(jobId: string, poId?: string) {
-  revalidatePath(`/jobs/${jobId}`); revalidatePath("/purchase-orders"); revalidatePath("/production");
+  revalidatePath(`/jobs/${jobId}`); revalidatePath("/purchase-orders"); revalidatePath("/production"); revalidatePath("/projects");
   if (poId) revalidatePath(`/purchase-orders/${poId}`);
 }
 
@@ -64,7 +64,7 @@ export async function savePoAction(f: FormData) {
   await ownJob(session, po.jobId);
   const back = `/purchase-orders/${id}`;
   try {
-    if (po.status === "received" || po.status === "cancelled") throw new Error("This PO is closed. Reopen it to change it.");
+    if (["received", "will_call", "cancelled"].includes(po.status)) throw new Error("This PO is closed. Reopen it to change it.");
     const lines = await db.purchaseOrderLine.findMany({ where: { poId: id }, orderBy: { order: "asc" } });
     const ops = [];
     for (const l of lines) {
@@ -145,7 +145,7 @@ async function markSent(po: { id: string; jobId: string; number: number; status:
 export async function setPoStatusAction(f: FormData) {
   const session = await requireAccess("purchasing", "edit");
   const id = str(f, "id"), status = str(f, "status");
-  if (!["draft", "received", "cancelled", "sent"].includes(status)) throw new Error("Unknown status");
+  if (!["draft", "received", "will_call", "issue", "cancelled", "sent"].includes(status)) throw new Error("Unknown status");
   const po = await loadPo(id);
   await ownJob(session, po.jobId);
   if (status === "sent" && po.status === "draft") {
@@ -155,12 +155,33 @@ export async function setPoStatusAction(f: FormData) {
     refresh(po.jobId, id);
     redirect(msg(`/purchase-orders/${id}`, "ok", moved ? "Marked sent. Every PO for this job is out, so the job moved to Materials ordered." : "Marked sent."));
   }
-  await db.purchaseOrder.update({ where: { id }, data: { status,
-    receivedAt: status === "received" ? new Date() : null, ...(status === "draft" ? { sentAt: null } : {}) } });
-  await audit(session.user.id, "purchase_order", id, "status", { from: po.status, to: status });
+  await deliveryStatus(id, status, str(f, "deliveryNote"), session.user.id);
   refresh(po.jobId, id);
-  const label = { draft: "Back to draft.", received: "Marked received.", cancelled: "PO cancelled.", sent: "Reopened as sent." }[status];
+  const label = { draft: "Back to draft.", received: "Marked delivered.", will_call: "Marked ready for will call.", issue: "Marked short / damaged.", cancelled: "PO cancelled.", sent: "Reopened as sent." }[status];
   redirect(msg(`/purchase-orders/${id}`, "ok", label!));
+}
+
+/** Sets a PO's delivery status, with a note on the job's timeline for delivered / will call / short. */
+async function deliveryStatus(id: string, status: string, note: string, userId: string) {
+  const po = await db.purchaseOrder.update({ where: { id }, data: { status, deliveryNote: status === "issue" || status === "will_call" ? note || null : null,
+    receivedAt: status === "received" || status === "will_call" ? new Date() : null, ...(status === "draft" ? { sentAt: null } : {}) },
+    select: { jobId: true, number: true, vendor: { select: { name: true } }, job: { select: { customerId: true } } } });
+  await audit(userId, "purchase_order", id, "status", { to: status, note });
+  const what = { received: "delivered", will_call: "ready for will call", issue: "short / damaged" }[status as "received"];
+  if (what) await db.activity.create({ data: { type: "job_note", jobId: po.jobId, customerId: po.job.customerId, userId,
+    body: `PO #${po.number}${po.vendor ? ` (${po.vendor.name})` : ""} ${what}${note ? `: ${note}` : ""}` } });
+}
+
+/** Quick delivery buttons on the job page. */
+export async function setDeliveryAction(id: string, status: "received" | "will_call" | "issue" | "sent", note: string): Promise<{ error?: string }> {
+  const session = await requireAccess("purchasing", "edit");
+  const po = await loadPo(id);
+  await ownJob(session, po.jobId);
+  if (!["sent", "issue", "received", "will_call"].includes(po.status)) return { error: "Send the PO first." };
+  if (status === "issue" && !note.trim()) return { error: "Say what was short or damaged." };
+  await deliveryStatus(id, status, note.trim().slice(0, 500), session.user.id);
+  refresh(po.jobId, id);
+  return {};
 }
 
 /** Deletes a draft PO (sent ones are cancelled instead, so the vendor history stays). */

@@ -10,10 +10,13 @@
 import { randomBytes } from "crypto";
 import { db } from "./db";
 
-export const PO_STATUS = { draft: "Draft", sent: "Sent", received: "Received", cancelled: "Cancelled" } as const;
+export const PO_STATUS = { draft: "Draft", sent: "Sent", received: "Delivered", will_call: "Ready for will call", issue: "Short / damaged", cancelled: "Cancelled" } as const;
+/** Ordered (sent or further along), and materials in hand. */
+export const PO_ORDERED = ["sent", "received", "will_call", "issue"];
+export const PO_IN_HAND = ["received", "will_call"];
 export type PoStatus = keyof typeof PO_STATUS;
 export const PO_STYLE: Record<string, string> = {
-  draft: "bg-amber-100 text-amber-900", sent: "bg-blue-100 text-blue-900", received: "bg-green-100 text-green-900", cancelled: "bg-slate-100 text-slate-500",
+  draft: "bg-amber-100 text-amber-900", sent: "bg-blue-100 text-blue-900", received: "bg-green-100 text-green-900", will_call: "bg-teal-100 text-teal-900", issue: "bg-red-100 text-red-800", cancelled: "bg-slate-100 text-slate-500",
 };
 /** Units offered on recipes and PO lines. */
 export const ORDER_UNITS = ["ea", "sq ft", "lin ft", "ton", "cu yd", "bag", "roll", "box", "pallet", "lb", "gal"];
@@ -150,7 +153,7 @@ export async function buildPurchaseOrders(jobId: string, userId: string | null):
     jobAddress(jobId),
     db.job.findUniqueOrThrow({ where: { id: jobId }, select: { startAt: true } }),
   ]);
-  const ordered = new Set(existing.filter((p) => p.status === "sent" || p.status === "received").map((p) => p.vendorId));
+  const ordered = new Set(existing.filter((p) => PO_ORDERED.includes(p.status)).map((p) => p.vendorId));
   const todo = drafts.filter((d) => !ordered.has(d.vendorId) && d.lines.length);
   await db.$transaction([
     db.purchaseOrder.deleteMany({ where: { jobId, status: "draft" } }),
@@ -173,7 +176,7 @@ export async function onJobStage(jobId: string, stageKey: string, userId: string
 /** True when the job has POs and every one that isn't cancelled has gone to its vendor. */
 export async function allOrdered(jobId: string) {
   const pos = await db.purchaseOrder.findMany({ where: { jobId, status: { not: "cancelled" } }, select: { status: true } });
-  return pos.length > 0 && pos.every((p) => p.status === "sent" || p.status === "received");
+  return pos.length > 0 && pos.every((p) => PO_ORDERED.includes(p.status));
 }
 
 export const poTotal = (lines: { quantity: unknown; unitCost: unknown }[]) =>

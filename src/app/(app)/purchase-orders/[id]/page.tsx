@@ -44,6 +44,7 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
           <Link href={`/jobs/${po.job.id}#purchase-orders`} className="text-violet-700 hover:underline">← Job #{po.job.number} · {po.job.customer.displayName}</Link>
           {po.job.stage && ` · ${po.job.stage.name}`}</p>
         <span className={`rounded-full px-3 py-1 text-xs font-medium ${PO_STYLE[po.status]}`}>{PO_STATUS[po.status as keyof typeof PO_STATUS] ?? po.status}{po.sentAt ? ` ${date(po.sentAt)}` : ""}</span>
+        {po.deliveryNote && <span className={`text-sm ${po.status === "issue" ? "text-red-700 font-medium" : "text-slate-600"}`}>{po.deliveryNote}</span>}
         {token && <CopyLink text={`${site}/po/${token}`} label="Copy vendor link" className={btn} />}
         <a href={`/purchase-orders/${po.id}/pdf`} target="_blank" rel="noreferrer" className={btn}>Open PDF</a>
         <PrintButton label="Print" className={btn} />
@@ -117,9 +118,20 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
             filename={`Ryze-PO-${po.number}${po.vendor ? `-${po.vendor.name.replace(/[^A-Za-z0-9]+/g, "-")}` : ""}.pdf`}
             text={poEmail(po, "").body} />
           {po.status === "draft" && po.lines.length > 0 && <StatusButton id={po.id} status="sent" label="Mark as sent" />}
-          {po.status === "sent" && <StatusButton id={po.id} status="received" label="Mark delivered" primary />}
+          {(po.status === "sent" || po.status === "issue") && <StatusButton id={po.id} status="received" label="Mark delivered" primary />}
+          {(po.status === "sent" || po.status === "issue") && <StatusButton id={po.id} status="will_call" label="Ready for will call" />}
+          {(po.status === "sent" || po.status === "issue") && (
+            <details className="rounded-lg border border-red-200 bg-red-50/50 px-3 py-2">
+              <summary className="cursor-pointer text-sm font-medium text-red-800">{po.status === "issue" ? "Update what's short" : "Short / damaged"}</summary>
+              <form action={setPoStatusAction} className="mt-2 flex flex-wrap gap-2">
+                <input type="hidden" name="id" value={po.id} /><input type="hidden" name="status" value="issue" />
+                <input name="deliveryNote" required defaultValue={po.deliveryNote ?? ""} placeholder="e.g. 3 pallets of pavers short, 1 roll torn" className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-base sm:text-sm" />
+                <button className="rounded-md bg-red-700 px-3 py-1.5 text-sm font-medium text-white">Save</button>
+              </form>
+            </details>
+          )}
           {po.status === "sent" && <StatusButton id={po.id} status="draft" label="Back to draft" />}
-          {(po.status === "received" || po.status === "cancelled") && <StatusButton id={po.id} status={po.sentAt ? "sent" : "draft"} label="Reopen" />}
+          {(po.status === "received" || po.status === "will_call" || po.status === "cancelled") && <StatusButton id={po.id} status={po.sentAt ? "sent" : "draft"} label="Reopen" />}
           {po.status === "sent" && <StatusButton id={po.id} status="cancelled" label="Cancel PO" />}
           {po.status === "draft" && (
             <form action={deletePoAction}><input type="hidden" name="id" value={po.id} />

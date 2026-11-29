@@ -36,12 +36,13 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
     select: { id: true, number: true, title: true, stageEnteredAt: true, startAt: true, projectManagerId: true, stage: true,
       customer: { select: { displayName: true } }, property: { select: { city: true } }, projectManager: { select: { name: true } } } });
   const ids = jobs.map((j) => j.id);
-  const [lists, visits, todaysCheckIns, permits] = await Promise.all([
+  const [lists, visits, todaysCheckIns, permits, poIssues] = await Promise.all([
     checklistsFor(ids),
     db.visit.findMany({ where: { jobId: { in: ids }, startAt: { gte: azMidnight(weekStart), lt: azMidnight(addDays(weekEnd, 7)) } }, orderBy: { startAt: "asc" },
       select: { id: true, jobId: true, startAt: true, allDay: true, completedAt: true, title: true, assignments: { select: { crewMember: { select: { name: true } } } } } }),
     db.jobCheckIn.findMany({ where: { jobId: { in: ids }, createdAt: { gte: azMidnight(today) } }, select: { jobId: true }, distinct: ["jobId"] }),
     db.jobPermit.findMany({ where: { jobId: { in: ids }, status: { not: "approved" } }, select: { jobId: true, name: true, status: true, submittedAt: true } }),
+    db.purchaseOrder.findMany({ where: { jobId: { in: ids }, status: "issue" }, select: { jobId: true, number: true, deliveryNote: true, vendor: { select: { name: true } } } }),
   ]);
   const byId = new Map(jobs.map((j) => [j.id, j]));
   const checkedInToday = new Set(todaysCheckIns.map((c) => c.jobId));
@@ -58,6 +59,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
     const nextVisit = visits.find((v) => v.jobId === j.id && v.startAt && ymd(v.startAt) >= today)?.startAt ?? null;
     const startsOn = nextVisit ?? (j.startAt && ymd(j.startAt) >= today ? j.startAt : null);
     if (startsOn && delivered && !delivered.done && ymd(startsOn) <= addDays(today, 3)) flags.push({ jobId: j.id, tone: "red", text: `Starts ${dayLabel(ymd(startsOn))}, materials not delivered yet` });
+    for (const po of poIssues.filter((x) => x.jobId === j.id)) flags.push({ jobId: j.id, tone: "red", text: `PO #${po.number}${po.vendor ? ` (${po.vendor.name})` : ""} short / damaged${po.deliveryNote ? `: ${po.deliveryNote}` : ""}` });
     for (const p of permits.filter((x) => x.jobId === j.id)) {
       if (p.status === "denied") flags.push({ jobId: j.id, tone: "red", text: `${p.name} was denied` });
       else if (p.status === "needed" && startsOn && ymd(startsOn) <= addDays(today, 7)) flags.push({ jobId: j.id, tone: "red", text: `Starts ${dayLabel(ymd(startsOn))}, ${p.name} not submitted yet` });

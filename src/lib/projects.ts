@@ -1,6 +1,7 @@
 import { db } from "@/lib/db";
 import { moveProject } from "@/lib/sales-flow";
 import { audit } from "@/lib/audit";
+import { PO_IN_HAND, PO_ORDERED } from "@/lib/purchasing";
 import { can } from "@/lib/permissions";
 import type { getSession } from "@/lib/auth";
 
@@ -9,7 +10,7 @@ type Session = NonNullable<Awaited<ReturnType<typeof getSession>>>;
 export const AUTO_RULES: Record<string, string> = {
   crew_assigned: "Done by itself once a visit has crew on it",
   pos_sent: "Done by itself once every purchase order is sent",
-  pos_received: "Done by itself once every purchase order is marked received",
+  pos_received: "Done by itself once every purchase order is delivered or ready for will call",
 };
 export const STEP_KINDS: Record<string, string> = { check: "A tick", checkins: "Daily crew check-ins", photos: "Needs After photos" };
 export const PHASES = { before: "Before", during: "During", after: "After" } as const;
@@ -44,8 +45,8 @@ type Facts = { crew: boolean; pos: { status: string }[]; checkIns: number; after
 function autoDone(rule: string | null, f: Facts) {
   const live = f.pos.filter((p) => p.status !== "cancelled");
   if (rule === "crew_assigned") return f.crew;
-  if (rule === "pos_sent") return live.length > 0 && live.every((p) => p.status === "sent" || p.status === "received");
-  if (rule === "pos_received") return live.length > 0 && live.every((p) => p.status === "received");
+  if (rule === "pos_sent") return live.length > 0 && live.every((p) => PO_ORDERED.includes(p.status));
+  if (rule === "pos_received") return live.length > 0 && live.every((p) => PO_IN_HAND.includes(p.status));
   return false;
 }
 

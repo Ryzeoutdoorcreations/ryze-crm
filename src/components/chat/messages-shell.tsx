@@ -33,8 +33,13 @@ export function MessagesShell({ initial, initialTotal, canCreate, children }: { 
   const watcher = useRef<Watcher | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const busy = useRef(false);
+  const lastActivity = useRef(Date.now());
+  const lastTop = useRef("");
   const activeId = path.match(/^\/messages\/([^/]+)/)?.[1];
   const inConv = !!activeId;
+  const inConvRef = useRef(inConv);
+  const fitRef = useRef<() => void>(() => {});
+  useEffect(() => { inConvRef.current = inConv; fitRef.current(); }, [inConv]);
 
   useEffect(() => { setChannels(initial); }, [initial]);
   useEffect(() => { announceUnread(initialTotal); }, [initialTotal]);
@@ -49,6 +54,8 @@ export function MessagesShell({ initial, initialTotal, canCreate, children }: { 
         const q = new URLSearchParams();
         if (w) { q.set("c", w.channelId); const a = w.after(); if (a) q.set("after", a); if (w.looking()) q.set("v", "1"); }
         const r = await getJson<Poll>(`/api/messages/poll?${q}`);
+        const top = r.channels.reduce((m, c) => (c.lastAt > m ? c.lastAt : m), "");
+        if (top !== lastTop.current) { if (lastTop.current) lastActivity.current = Date.now(); lastTop.current = top; }
         setChannels(r.channels);
         announceUnread(r.total);
         if (w && w === watcher.current && r.messages) w.onMessages(r.messages, r.now);
@@ -57,19 +64,22 @@ export function MessagesShell({ initial, initialTotal, canCreate, children }: { 
         if ((e as Error).message === "Please sign in again.") { router.push("/login"); return; }
       } finally { busy.current = false; }
     }
-    timer.current = setTimeout(poll, watcher.current ? 3000 : 6000);
+    // Check often while people are chatting, and ease off when it's quiet (saves phone battery and server time).
+    const quiet = Date.now() - lastActivity.current;
+    const every = watcher.current ? (quiet < 120_000 ? 2000 : quiet < 600_000 ? 4000 : 8000) : (quiet < 120_000 ? 4000 : 10_000);
+    timer.current = setTimeout(poll, every);
   }, [router]);
 
   useEffect(() => {
     timer.current = setTimeout(poll, 3000);
-    const wake = () => { if (!document.hidden) void poll(); };
+    const wake = () => { if (!document.hidden) { lastActivity.current = Date.now(); void poll(); } };
     document.addEventListener("visibilitychange", wake);
     window.addEventListener("focus", wake);
     window.addEventListener("online", wake);
     return () => { clearTimeout(timer.current); document.removeEventListener("visibilitychange", wake); window.removeEventListener("focus", wake); window.removeEventListener("online", wake); };
   }, [poll]);
 
-  const watch = useCallback((w: Watcher) => { watcher.current = w; return () => { if (watcher.current === w) watcher.current = null; }; }, []);
+  const watch = useCallback((w: Watcher) => { watcher.current = w; lastActivity.current = Date.now(); return () => { if (watcher.current === w) watcher.current = null; }; }, []);
 
   // Fit between the top bar and the bottom tabs; take the whole visible screen while the keyboard is open.
   useEffect(() => {
@@ -80,9 +90,14 @@ export function MessagesShell({ initial, initialTotal, canCreate, children }: { 
       const touch = matchMedia("(pointer: coarse)").matches;
       const typing = touch && document.activeElement?.tagName === "TEXTAREA";
       const keyboard = vv ? window.innerHeight - vv.height > 120 : false;
-      if (vv && (keyboard || typing)) { setFull(true); setBox({ top: vv.offsetTop, height: vv.height }); }
+      const safeTop = "env(safe-area-inset-top)", safeBottom = "env(safe-area-inset-bottom)";
+      // On a phone, an open conversation uses the whole screen like a texting app (‹ goes back to the list).
+      const phoneChat = inConvRef.current && window.innerWidth < 768;
+      if (vv && (keyboard || typing)) { setFull(true); setBox({ top: vv.offsetTop, height: vv.height, paddingTop: vv.offsetTop ? 0 : safeTop }); }
+      else if (phoneChat) { setFull(true); setBox({ top: 0, bottom: 0, paddingTop: safeTop, paddingBottom: safeBottom }); }
       else { setFull(false); setBox({ top, bottom }); }
     };
+    fitRef.current = fit;
     fit();
     const late = () => setTimeout(fit, 60);
     vv?.addEventListener("resize", fit); vv?.addEventListener("scroll", fit); window.addEventListener("resize", fit);
@@ -95,7 +110,7 @@ export function MessagesShell({ initial, initialTotal, canCreate, children }: { 
   useEffect(() => { void import("./push-toggle").then((m) => m.refreshPush()); }, []);
 
   return (
-    <ShellCtx.Provider value={{ watch, pollNow: () => void poll(), channels }}>
+    <ShellCtx.Provider value={{ watch, pollNow: () => { lastActivity.current = Date.now(); void poll(); }, channels }}>
       <div className={`fixed inset-x-0 flex bg-white ${full ? "z-50" : "z-20"}`} style={box}>
         <aside className={`${inConv ? "hidden md:flex" : "flex"} w-full flex-col border-r border-slate-200 bg-white md:w-80 lg:w-96`}>
           <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Directions } from "@/components/directions";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { fieldCrewWhere } from "@/lib/crews";
 import { requireAccess } from "@/lib/auth";
@@ -31,6 +31,8 @@ import { pendingUpdates, updateSettings, UPDATE_KINDS } from "@/lib/customer-upd
 import { textingReady } from "@/lib/texting";
 import { emailReady } from "@/lib/email";
 import { shortWhen } from "@/lib/projects";
+import { jobCoverage } from "@/lib/warranty";
+import { shortDate } from "@/components/simple-list";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm block";
 const ymd = (d: Date | null) => (d ? d.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }) : "");
@@ -45,9 +47,13 @@ export default async function JobPage({ params, searchParams }: { params: Promis
     customer: { select: { id: true, displayName: true, phone: true, email: true } }, property: true, stage: true,
     projectManager: { select: { id: true, name: true } }, quote: { select: { id: true, number: true, title: true, contract: { select: { id: true, number: true } } } },
     visits: { orderBy: { startAt: "asc" }, include: { assignments: { include: { crewMember: { select: { name: true } } } } } },
-    invoices: { orderBy: { number: "asc" } } } });
+    invoices: { orderBy: { number: "asc" } }, serviceCall: { select: { id: true } },
+    serviceCallsAbout: { orderBy: { createdAt: "desc" }, select: { id: true, number: true, issue: true, status: true, createdAt: true } } } });
   if (!job) notFound();
   await assertCustomer(session, job.customerId);
+  // A service call's work job: the service call page is the one to use.
+  if (job.serviceCall && can(perms, "warranty")) redirect(`/service/${job.serviceCall.id}`);
+  const cover = can(perms, "warranty") && !job.serviceCall ? await jobCoverage(job.id) : null;
   const showMoney = can(perms, "financials");
   const editable = can(perms, "production", "edit");
   const [stages, users, toBill, timeline, crews, adj, pm, permits, pendingUps, sentUps, upSettings] = await Promise.all([
@@ -112,6 +118,25 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           </div>
         )}
       </div>
+
+      {cover && (cover.start || job.serviceCallsAbout.length > 0) && (
+        <section id="warranty" className="bg-white rounded-xl border border-slate-200 p-5 space-y-2 scroll-mt-20">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="font-semibold text-slate-900">Warranty {cover.start && <span className="text-sm font-normal text-slate-500">from {shortDate(cover.start)}</span>}</h2>
+            {can(perms, "warranty", "create") && <Link href={`/service/new?customer=${job.customerId}&job=${job.id}`} className="rounded-md bg-violet-700 px-3 py-1.5 text-sm font-medium text-white">+ Service call</Link>}
+          </div>
+          {cover.rows.length ? (
+            <ul className="flex flex-wrap gap-1.5 text-xs">{cover.rows.map((r) => (
+              <li key={r.key} className={`rounded-full px-2.5 py-1 ${r.covered ? "bg-green-100 text-green-800" : "bg-slate-100 text-slate-600"}`}>
+                {r.label.replace(/ \(.*\)$/, "")}: {!cover.start ? r.length : r.endsAt ? `${r.covered ? "until" : "ended"} ${shortDate(r.endsAt)}` : "lifetime"}</li>))}</ul>
+          ) : <p className="text-sm text-slate-500">No warranty products found on this job&apos;s quote. Pick the product when you open a service call.</p>}
+          {job.serviceCallsAbout.length > 0 && (
+            <ul className="divide-y divide-slate-100 border-t border-slate-100 pt-1 text-sm">{job.serviceCallsAbout.map((c) => (
+              <li key={c.id} className="py-1.5"><Link href={`/service/${c.id}`} className="text-violet-700 hover:underline">Service #{c.number}</Link>
+                <span className="text-slate-600"> · {c.issue.split("\n")[0]} · {c.status === "done" ? "Fixed" : c.status === "cancelled" ? "Cancelled" : "Open"} · {shortDate(c.createdAt)}</span></li>))}</ul>
+          )}
+        </section>
+      )}
 
       <section id="checklist" className="bg-white rounded-xl border border-slate-200 p-5 space-y-2 scroll-mt-20">
         <h2 className="font-semibold text-slate-900">Checklist</h2>

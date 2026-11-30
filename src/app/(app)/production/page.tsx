@@ -4,7 +4,7 @@ import { can } from "@/lib/permissions";
 import { date } from "@/lib/format";
 import { Kanban, type Card, type Column } from "@/components/kanban";
 import { moveJob } from "./actions";
-import { AddRepair } from "@/components/add-repair";
+import Link from "next/link";
 import { checklistsFor } from "@/lib/projects";
 
 const CLOSED_LIMIT = 30;
@@ -14,7 +14,7 @@ export default async function ProductionPage({ searchParams }: { searchParams: P
   const { mine } = await searchParams;
   // A few queries for the whole board, not two per column (see the sales pipeline page).
   const base = { customer: { isTest: false }, ...(mine ? { projectManagerId: user.id } : {}) };
-  const include = { customer: { select: { displayName: true } }, projectManager: { select: { name: true } }, property: { select: { city: true } } } as const;
+  const include = { customer: { select: { displayName: true } }, projectManager: { select: { name: true } }, property: { select: { city: true } }, serviceCall: { select: { id: true, number: true } } } as const;
   const stages = await db.pipelineStage.findMany({ where: { pipeline: "PRODUCTION" }, orderBy: { order: "asc" } });
   const closedIds = stages.filter((s) => s.isWon || s.isLost).map((s) => s.id);
   const [totals, open, ...closedLists] = await Promise.all([
@@ -28,9 +28,9 @@ export default async function ProductionPage({ searchParams }: { searchParams: P
   const columns: Column[] = stages.map((s) => {
     const t = totals.find((x) => x.stageId === s.id);
     const cards: Card[] = (byStage.get(s.id) ?? []).map((j) => ({
-      id: j.id, href: `/jobs/${j.id}`, title: j.customer.displayName, value: Number(j.contractValue),
-      meta: [`#${j.number}`, j.property?.city, j.projectManager?.name ?? "No PM", j.startAt ? `starts ${date(j.startAt)}` : null,
-        lists.has(j.id) ? `✓ ${lists.get(j.id)!.done}/${lists.get(j.id)!.total}` : null].filter(Boolean).join(" · "),
+      id: j.id, href: j.serviceCall ? `/service/${j.serviceCall.id}` : `/jobs/${j.id}`, title: j.customer.displayName, value: Number(j.contractValue),
+      meta: [j.serviceCall ? `Service #${j.serviceCall.number}` : `#${j.number}`, j.property?.city, j.projectManager?.name ?? "No PM", j.startAt ? `starts ${date(j.startAt)}` : null,
+        !j.serviceCall && lists.has(j.id) ? `✓ ${lists.get(j.id)!.done}/${lists.get(j.id)!.total}` : null].filter(Boolean).join(" · "),
       badge: j.jobberId ? "Jobber" : null, stageEnteredAt: j.stageEnteredAt.toISOString(),
     }));
     return { id: s.id, name: s.name, color: s.color, closed: s.isWon || s.isLost, staleAfterDays: s.staleAfterDays, count: t?._count ?? 0,
@@ -46,7 +46,7 @@ export default async function ProductionPage({ searchParams }: { searchParams: P
         </div>
         <div className="flex flex-wrap items-start gap-3">
           <a href={mine ? "/production" : "/production?mine=1"} className="py-1.5 text-sm text-violet-700 hover:underline">{mine ? "Show all projects" : "Show only mine"}</a>
-          {can(perms, "production", "create") && <AddRepair />}
+          {can(perms, "warranty", "create") && <Link href="/service/new" className="rounded-md bg-violet-700 px-3 py-1.5 text-sm font-medium text-white">+ Service call</Link>}
         </div>
       </div>
       <Kanban columns={columns} canEdit={can(perms, "production", "edit")} onMove={moveJob} />

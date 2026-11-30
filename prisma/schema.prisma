@@ -126,6 +126,7 @@ model Customer {
   appointments  Appointment[]
   contracts     Contract[]
   tasks         Task[]
+  serviceCalls  ServiceCall[]
 
   @@index([displayName])
   @@index([email])
@@ -486,6 +487,10 @@ model Job {
   signOffs    JobSignOff[]
   permits     JobPermit[]
   customerUpdates JobCustomerUpdate[]
+  /// Set when this job is the work for a service call (it sits in the Service Calls column)
+  serviceCall ServiceCall? @relation("ServiceWork")
+  /// Service calls about this finished project
+  serviceCallsAbout ServiceCall[] @relation("ServiceOriginal")
   @@index([customerId])
   @@index([stageId])
   @@index([quoteId])
@@ -1228,4 +1233,37 @@ model JobCustomerUpdate {
   sentAt    DateTime @default(now())
 
   @@index([jobId, kind])
+}
+
+// ───────────── Warranty & service ─────────────
+
+/// A warranty claim or service call on a finished project (David 2026-11-29). Its work lives on its own job (jobId),
+/// which sits in the Service Calls production column and carries the visits, photos, crew work order and any invoice.
+model ServiceCall {
+  id            String   @id @default(cuid())
+  number        Int      @unique
+  customerId    String
+  customer      Customer @relation(fields: [customerId], references: [id])
+  /// The finished project the problem is on (its completion date starts the warranty)
+  originalJobId String?
+  originalJob   Job?     @relation("ServiceOriginal", fields: [originalJobId], references: [id], onDelete: SetNull)
+  jobId         String   @unique
+  job           Job      @relation("ServiceWork", fields: [jobId], references: [id], onDelete: Cascade)
+  /// Warranty category key from Settings > Warranty (turf, pavers...)
+  category      String?
+  issue         String
+  /// check (PM hasn't decided), warranty (no charge) or billable (assessment fee + labor and materials)
+  coverage      String   @default("check")
+  /// open, done, cancelled
+  status        String   @default("open")
+  /// call, text, email, in_person, crew
+  reportedVia   String?
+  resolution    String?
+  createdById   String?
+  closedAt      DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  @@index([customerId])
+  @@index([originalJobId])
+  @@index([status, createdAt])
 }

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
@@ -15,6 +16,7 @@ import { textingReady } from "@/lib/texting";
 import { NewInvoiceForm } from "@/components/new-invoice-form";
 import { INVOICE_STATUS } from "@/lib/invoices";
 import { Directions } from "@/components/directions";
+import { serviceState } from "@/lib/warranty";
 import { RowList, shortDate, addressLine, type ListRow } from "@/components/simple-list";
 import { QUOTE_STATUS, CONTRACT_STATUS, INVOICE_DOTS } from "@/lib/status-labels";
 import { arcsiteReady } from "@/lib/arcsite";
@@ -77,7 +79,8 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       properties: true, leadSource: true,
       opportunities: { include: { stage: true, owner: true }, orderBy: { createdAt: "desc" } },
       quotes: { orderBy: { number: "desc" } },
-      jobs: { include: { stage: true, property: { select: { street1: true, city: true } } }, orderBy: { number: "desc" } },
+      jobs: { where: { serviceCall: { is: null } }, include: { stage: true, property: { select: { street1: true, city: true } } }, orderBy: { number: "desc" } },
+      serviceCalls: { orderBy: { createdAt: "desc" }, include: { job: { select: { visits: { select: { startAt: true, completedAt: true } } } } } },
       contracts: { select: { id: true, number: true, status: true, total: true, createdAt: true, sentAt: true, signedAt: true }, orderBy: { createdAt: "desc" } },
       invoices: { orderBy: { number: "desc" } },
       activities: { where: { type: { not: "note" } }, include: { user: true }, orderBy: { occurredAt: "desc" }, take: 50 },
@@ -117,6 +120,9 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const jobRows: ListRow[] = c.jobs.map((j) => ({ id: j.id, href: can(perms, "production") ? `/jobs/${j.id}` : undefined, name: bare(j.title) ?? `Job #${j.number}`,
     sub: [j.startAt ? `Starts ${shortDate(j.startAt)}` : shortDate(j.createdAt), addressLine(j.property)], right: usd(j.contractValue),
     status: j.stage ? { label: j.stage.name, dot: j.stage.color as `#${string}` } : null }));
+  const serviceRows: ListRow[] = c.serviceCalls.map((x) => { const st = serviceState(x);
+    return { id: x.id, href: can(perms, "warranty") ? `/service/${x.id}` : undefined, name: x.issue.split("\n")[0], sub: [`Service #${x.number}`, shortDate(x.createdAt)],
+      status: { label: st.label, dot: st.dot }, flag: x.status === "open" && x.coverage === "billable" ? "Billable" : null }; });
   const invoiceRows: ListRow[] = c.invoices.map((i) => { const open = Number(i.balance) > 0 && !["draft", "void", "paid"].includes(i.status);
     return { id: i.id, href: `/invoices/${i.id}`, name: bare(i.subject) ?? `Invoice #${i.number}`, sub: [open && i.dueAt ? `Due ${shortDate(i.dueAt)}` : shortDate(i.issuedAt ?? i.createdAt), `#${i.number}`],
       status: { label: INVOICE_STATUS[i.status] ?? i.status, dot: INVOICE_DOTS[i.status] ?? "gray" }, right: open ? `${usd(i.balance, 2)} due` : usd(i.total, 2) }; });
@@ -177,6 +183,12 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       <Group title="Jobs" count={c.jobs.length}>
         {c.jobs.length ? <RowList rows={jobRows} icon="job" /> : <p className="px-1 text-sm text-slate-500">No jobs yet. A job is created when a deal is won.</p>}
       </Group>
+      {(c.serviceCalls.length > 0 || (can(perms, "warranty", "create") && c.jobs.length > 0)) && (
+        <Group title="Service calls" count={c.serviceCalls.length}>
+          {can(perms, "warranty", "create") && <Link href={`/service/new?customer=${c.id}`} className="mb-2 block rounded-lg border border-dashed border-violet-300 px-4 py-2.5 text-center text-sm font-medium text-violet-700 hover:bg-violet-50">+ New service call</Link>}
+          {c.serviceCalls.length > 0 && <RowList rows={serviceRows} icon="service" />}
+        </Group>
+      )}
       {can(perms, "financials") && (
         <Group title="Invoices" count={c.invoices.length}>
           {c.invoices.length ? <RowList rows={invoiceRows} icon="invoice" /> : <p className="px-1 text-sm text-slate-500">No invoices yet.</p>}

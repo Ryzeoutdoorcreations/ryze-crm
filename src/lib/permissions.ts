@@ -74,7 +74,7 @@ export const MODULE_INFO: Record<Module, { label: string; built: boolean; note?:
   commissions: { label: "Commissions & sub pay", built: true, note: "Edit = finalize rep commissions and sub payouts" },
   marketing: { label: "Marketing", built: false },
   communications: { label: "Calls & texts", built: false },
-  warranty: { label: "Warranty & service", built: false },
+  warranty: { label: "Warranty & service", built: true, note: "Service calls and warranty checks. Add = open a call; Edit = book visits, close calls and change Settings › Warranty" },
   customer_portal: { label: "Customer portal", built: false },
   automations: { label: "Automations", built: false, note: "Managed in Settings for now" },
   reports: { label: "Reports", built: false },

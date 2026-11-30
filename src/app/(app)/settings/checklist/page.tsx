@@ -83,7 +83,7 @@ export default async function ChecklistSettingsPage({ searchParams }: { searchPa
               <input type="radio" name="mode" value={k} defaultChecked={ups.mode === k} className="accent-violet-700" />{l}</label>))}
         </fieldset>
         {(Object.keys(UPDATE_KINDS) as (keyof typeof UPDATE_KINDS)[]).map((k) => (
-          <label key={k} className="block text-xs text-slate-600">{UPDATE_KINDS[k]}{k === "scheduled" ? " (sent when the first crew visit is booked, and again if its date changes)" : " (sent when the walkthrough is ticked or the customer signs off)"}
+          <label key={k} className="block text-xs text-slate-600">{UPDATE_KINDS[k]}{k === "scheduled" ? " (sent when the first crew visit is booked, and again if its date changes)" : k === "service" ? " (service calls: sent when a service visit is booked)" : " (sent when the walkthrough is ticked or the customer signs off)"}
             <textarea name={k} rows={3} defaultValue={ups.templates[k]} className={`${input} mt-1 block w-full`} /></label>))}
         <p className="text-xs text-slate-500">{"{first}"} is the customer&apos;s first name, {"{day}"} and {"{time}"} the install start.</p>
         <button className="rounded-md bg-violet-700 px-4 py-1.5 text-sm font-medium text-white">Save customer updates</button>

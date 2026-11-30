@@ -6,7 +6,8 @@ import { SimpleList, filterChips, shortDate, addressLine, type ListRow } from "@
 
 const PAGE = 50;
 /** A job still in progress: in a production stage that isn't completed or cancelled. */
-const OPEN_JOB: Prisma.JobWhereInput = { stage: { isWon: false, isLost: false } };
+const OPEN_JOB: Prisma.JobWhereInput = { stage: { isWon: false, isLost: false }, serviceCall: { is: null } };
+// (Service calls are left out: a past customer with an open service call is still a past customer.)
 const LABEL: Record<string, string> = { active: "Active customers", past: "Past customers", lead: "Leads", archived: "Archived customers", dup: "Possible duplicates" };
 
 export default async function Customers({ searchParams }: { searchParams: Promise<{ q?: string; page?: string; status?: string; dup?: string }> }) {

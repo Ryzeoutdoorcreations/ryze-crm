@@ -96,6 +96,13 @@ export function QuoteProposal({ token, options: baseOptions, discount, showLineP
   const missing = [...sections.flatMap((s) => s.blocks.flatMap(blockLines).map((l) => ({ l, section: s.name }))), ...chosenAddOns.map((l) => ({ l, section: null as string | null }))]
     .flatMap(({ l, section }) => l.selections.filter((x) => !x.pickedId).map((x) => ({ lineId: l.id, line: l.name, group: x.groupName, groupId: x.groupId, section })));
   const [warn, setWarn] = useState(false);
+  // Opens the item's section (they start collapsed) and scrolls to its color/material picker.
+  const goToPick = (lineId: string, groupId: string) => {
+    const m = missing.find((x) => x.lineId === lineId && x.groupId === groupId) ?? sections.flatMap((sec) => sec.blocks.flatMap(blockLines).filter((l) => l.id === lineId).map(() => ({ section: sec.name })))[0];
+    if (m?.section) setExpanded((e) => ({ ...e, [m.section!]: true }));
+    setTimeout(() => document.getElementById(`pick-${lineId}-${groupId}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
+  };
+  const missingIn = (section: string) => missing.filter((m) => m.section === section).length;
   const startSigning = () => {
     if (!missing.length) { setWarn(false); setStep("sign"); return; }
     setWarn(true);
@@ -154,8 +161,20 @@ export function QuoteProposal({ token, options: baseOptions, discount, showLineP
           </figure>
         )}
 
+        {!locked && missing.length > 0 && (
+          <div className="flex flex-wrap items-center gap-3 rounded-3xl bg-amber-50 px-5 py-4 ring-2 ring-amber-300 print:hidden">
+            <span className="text-2xl" aria-hidden>🎨</span>
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold text-slate-900">Choose your colors &amp; materials</p>
+              <p className="text-sm text-slate-600">{missing.length} still to pick: {missing.slice(0, 3).map((m) => m.group).join(", ")}{missing.length > 3 ? "…" : ""}</p>
+            </div>
+            <button type="button" onClick={() => goToPick(missing[0].lineId, missing[0].groupId)} className="rounded-full bg-[var(--brand)] px-5 py-2.5 font-semibold text-white">Choose now →</button>
+          </div>
+        )}
+
         {sections.map((s) => {
           const open = !!expanded[s.name];
+          const toPick = locked ? 0 : missingIn(s.name);
           const thumb = s.blocks.flatMap(blockLines).find((l) => l.imageUrl)?.imageUrl;
           return (
             <div key={s.name}>
@@ -164,6 +183,7 @@ export function QuoteProposal({ token, options: baseOptions, discount, showLineP
                 {thumb && <img src={thumb} alt="" className="h-12 w-12 rounded-lg object-cover" />}
                 <span className="flex-1 text-xl font-semibold text-slate-900">{s.name}</span>
                 <span className="flex flex-col items-end gap-1">
+                  {toPick > 0 && <span className="rounded-full bg-amber-100 px-3 py-0.5 text-xs font-medium text-amber-800">🎨 {toPick} to choose</span>}
                   <span className="rounded-full bg-white px-3 py-0.5 text-xs text-slate-700">{s.blocks.length} item{s.blocks.length === 1 ? "" : "s"}</span>
                   {showLinePrices && <span className="font-semibold tabular-nums text-slate-900">{money(sectionTotal(s))}</span>}
                 </span>
@@ -205,13 +225,13 @@ export function QuoteProposal({ token, options: baseOptions, discount, showLineP
           {sections.map((s) => (
             <div key={s.name} className="border-b border-slate-100 py-3">
               {sections.length > 1 && <div className="flex justify-between font-medium text-slate-900"><span>{s.name}</span>{showLinePrices && <span className="tabular-nums">{money(sectionTotal(s))}</span>}</div>}
-              {s.blocks.flatMap(blockLines).map((l) => <SummaryRow key={l.id} l={l} showLinePrices={showLinePrices} />)}
+              {s.blocks.flatMap(blockLines).map((l) => <SummaryRow key={l.id} l={l} showLinePrices={showLinePrices} onGo={locked ? undefined : goToPick} />)}
             </div>
           ))}
           {chosenAddOns.length > 0 && (
             <div className="border-b border-slate-100 py-3">
               <div className="font-medium text-slate-900">Upgrades</div>
-              {chosenAddOns.map((l) => <SummaryRow key={l.id} l={l} showLinePrices={showLinePrices} />)}
+              {chosenAddOns.map((l) => <SummaryRow key={l.id} l={l} showLinePrices={showLinePrices} onGo={locked ? undefined : goToPick} />)}
             </div>
           )}
           <dl className="space-y-1 pt-3 text-sm">
@@ -267,7 +287,7 @@ export function QuoteProposal({ token, options: baseOptions, discount, showLineP
           <div className="mb-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 shadow">
             <p className="font-semibold">Choose {missing.length === 1 ? "this color" : "these colors"} before signing:</p>
             <ul className="mt-1 space-y-0.5">{missing.map((m) => (
-              <li key={`${m.lineId}-${m.groupId}`}><button type="button" className="underline" onClick={() => document.getElementById(`pick-${m.lineId}-${m.groupId}`)?.scrollIntoView({ behavior: "smooth", block: "center" })}>{m.group} for {m.line}</button></li>))}</ul>
+              <li key={`${m.lineId}-${m.groupId}`}><button type="button" className="underline" onClick={() => goToPick(m.lineId, m.groupId)}>{m.group} for {m.line}</button></li>))}</ul>
           </div>
         )}
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-3xl bg-white px-5 py-4 shadow-[0_8px_30px_rgba(0,0,0,0.12)]">
@@ -460,13 +480,15 @@ function SelectionPicker({ line, s, onChoose, locked }: { line: ProposalLine; s:
   );
 }
 
-function SummaryRow({ l, showLinePrices }: { l: ProposalLine; showLinePrices: boolean }) {
+function SummaryRow({ l, showLinePrices, onGo }: { l: ProposalLine; showLinePrices: boolean; onGo?: (lineId: string, groupId: string) => void }) {
   const q = qtyText(l);
   return (
     <div className="flex items-center gap-3 py-2 pl-2 sm:pl-6">
       {l.imageUrl ? <img src={l.imageUrl} alt="" className="h-11 w-11 shrink-0 rounded-lg object-cover" /> : <span className="h-11 w-11 shrink-0 rounded-lg bg-[#f3f2ef]" />}
       <div className="min-w-0 flex-1"><p className="text-slate-900">{l.name}</p>{l.description && <p className="truncate text-sm text-slate-500">{l.description}</p>}
-        {l.selections.map((s) => <p key={s.groupId} className="text-sm text-slate-600">{s.groupName}: {s.options.find((o) => o.id === s.pickedId)?.name ?? <span className="text-amber-700">not chosen yet</span>}</p>)}</div>
+        {l.selections.map((s) => <p key={s.groupId} className="text-sm text-slate-600">{s.groupName}: {s.options.find((o) => o.id === s.pickedId)?.name ?? (onGo
+          ? <button type="button" onClick={() => onGo(l.id, s.groupId)} className="font-medium text-amber-700 underline print:no-underline">not chosen yet · tap to choose →</button>
+          : <span className="text-amber-700">not chosen yet</span>)}</p>)}</div>
       <span className="shrink-0 text-sm text-slate-500">{showLinePrices ? <><span className="hidden sm:inline">{q.per}, </span>{q.qty}</> : q.qty}</span>
       {showLinePrices && <span className="w-28 text-right tabular-nums text-slate-900">{money(l.amount)}</span>}
     </div>

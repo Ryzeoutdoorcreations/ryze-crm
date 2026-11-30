@@ -9,7 +9,7 @@ import { requireAccess } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { setSetting } from "@/lib/settings";
 import { tempPassword } from "@/lib/temp-password";
-import { EVENT_STATUS, azAt, clockIn, clockOut, eventConfig, geocodeEvent, ping } from "@/lib/events";
+import { eventToRepeat, EVENT_STATUS, azAt, clockIn, clockOut, eventConfig, geocodeEvent, ping } from "@/lib/events";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const money = (v: string) => { const n = Number(v.replace(/[$,\s]/g, "")); return v === "" || !Number.isFinite(n) || n < 0 ? null : Math.round(n * 100) / 100; };
@@ -92,11 +92,18 @@ export async function saveEventAction(f: FormData) {
   try {
     const data = eventFields(f);
     const before = id ? await db.event.findUniqueOrThrow({ where: { id } }) : null;
-    const moved = !before || before.street !== data.street || before.city !== data.city || before.zip !== data.zip;
+    // "Book again" from the directory: copy the earlier event's contacts, and its spot if the address is the same.
+    const copyFrom = !id && str(f, "copyFrom") ? await eventToRepeat(str(f, "copyFrom")) : null;
+    const same = (e: { street: string | null; city: string | null; zip: string | null } | null) => !!e && e.street === data.street && e.city === data.city && e.zip === data.zip;
+    const moved = before ? !same(before) : !same(copyFrom);
     // A spot set at the venue ("Use my location here") wins until the address changes.
-    const geo = moved ? await geocodeEvent(data) : {};
+    const geo = moved ? await geocodeEvent(data)
+      : !before && copyFrom ? { latitude: copyFrom.latitude, longitude: copyFrom.longitude, locationSource: copyFrom.locationSource } : {};
     saved = before ? await db.event.update({ where: { id }, data: { ...data, ...geo } })
       : await db.event.create({ data: { ...data, ...geo, createdById: session.user.id } });
+    if (copyFrom) {
+      await db.eventContact.createMany({ data: copyFrom.contacts.map((c, i) => ({ eventId: saved.id, name: c.name, role: c.role, phone: c.phone, email: c.email, notes: c.notes, order: i })) });
+    }
     if (!before) {
       const name = str(f, "contactName");
       if (name) await db.eventContact.create({ data: { eventId: saved.id, name, role: str(f, "contactRole") || null, phone: str(f, "contactPhone").replace(/[^\d+]/g, "") || null, email: str(f, "contactEmail") || null } });

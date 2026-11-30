@@ -68,6 +68,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <Link href="/events" className="text-sm text-violet-700 hover:underline">‹ Events</Link>
         <span className="ml-auto flex items-center gap-1.5 text-sm text-slate-600"><span className={`h-2.5 w-2.5 rounded-sm ${dot}`} />{st.label}</span>
+        {can(perms, "events", "create") && <Link href={`/events/new?from=${ev.id}`} className="rounded-full bg-violet-700 px-3 py-1.5 text-sm font-medium text-white">Book again</Link>}
       </div>
       <div>
         <h1 className="text-2xl font-bold text-slate-900">{ev.name}</h1>

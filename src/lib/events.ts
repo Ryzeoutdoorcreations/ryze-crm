@@ -288,3 +288,19 @@ export async function clockCardFor(userId: string) {
     defaultEventId: mine?.eventId ?? null,
   };
 }
+
+/** Events with the same name are the same event in different years ("Home Show 2025" = "Home Show 2026"). */
+export const eventKey = (name: string) => name.toLowerCase().replace(/\b(19|20)\d{2}\b/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+
+/** An event to book again, with every contact from all its past years (newest first, no repeats). */
+export async function eventToRepeat(id: string) {
+  const ev = await db.event.findUnique({ where: { id } });
+  if (!ev) return null;
+  const word = eventKey(ev.name).split(" ").sort((a, b) => b.length - a.length)[0] ?? "";
+  const family = (await db.event.findMany({ where: { name: { contains: word, mode: "insensitive" } }, orderBy: { startDay: "desc" }, include: { contacts: { orderBy: { order: "asc" } } } }))
+    .filter((e) => eventKey(e.name) === eventKey(ev.name));
+  const seen = new Set<string>();
+  const contacts = [...family.filter((e) => e.id === id), ...family.filter((e) => e.id !== id)].flatMap((e) => e.contacts)
+    .filter((c) => { const k = `${c.name.toLowerCase()}|${c.phone ?? c.email ?? ""}`; if (seen.has(k)) return false; seen.add(k); return true; });
+  return { ...ev, contacts };
+}

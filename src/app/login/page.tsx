@@ -40,6 +40,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           <a href="https://ryzeoutdoorcreations.com" className="text-violet-700 underline">Ryze Outdoor Creations</a>.
           Customers never need to sign in here.
         </p>
+        <p className="text-center text-xs text-slate-400"><a href="/privacy" className="underline">Privacy</a> · <a href="/support" className="underline">Support</a></p>
       </form>
     </main>
   );

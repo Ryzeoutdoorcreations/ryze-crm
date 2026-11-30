@@ -223,18 +223,6 @@ export function QuoteProposal({ token, options: baseOptions, discount, showLineP
 
       {nextSteps}
 
-      {termsText?.trim() && (
-        <section className="print:break-before-page">
-          <button type="button" onClick={() => setTermsOpen(!termsOpen)} aria-expanded={termsOpen} className="flex w-full items-center gap-3 py-2 text-left print:hidden">
-            <span className={`text-slate-500 transition ${termsOpen ? "" : "-rotate-90"}`}>⌄</span>
-            <span className="flex-1 text-xl font-semibold text-slate-900">Contract terms</span>
-            <span className="text-sm text-[var(--brand)]">{termsOpen ? "Hide" : "Read"}</span>
-          </button>
-          <h2 className="hidden text-xl font-semibold text-slate-900 print:block">Contract terms</h2>
-          <div className={`${termsOpen ? "" : "hidden"} mt-2 whitespace-pre-wrap rounded-3xl bg-white p-5 text-sm leading-relaxed text-slate-700 print:block sm:p-7`}>{termsText}</div>
-        </section>
-      )}
-
       <section>
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-3xl font-semibold text-slate-900">Project summary</h2>
@@ -266,6 +254,18 @@ export function QuoteProposal({ token, options: baseOptions, discount, showLineP
           </dl>
         </div>
       </section>
+
+      {termsText?.trim() && (
+        <section className="print:break-before-page">
+          <button type="button" onClick={() => setTermsOpen(!termsOpen)} aria-expanded={termsOpen} className="flex w-full items-center gap-3 py-2 text-left print:hidden">
+            <span className={`text-slate-500 transition ${termsOpen ? "" : "-rotate-90"}`}>⌄</span>
+            <span className="flex-1 text-xl font-semibold text-slate-900">Contract terms</span>
+            <span className="text-sm text-[var(--brand)]">{termsOpen ? "Hide" : "Read"}</span>
+          </button>
+          <h2 className="hidden text-xl font-semibold text-slate-900 print:block">Contract terms</h2>
+          <div className={`${termsOpen ? "" : "hidden"} mt-2 whitespace-pre-wrap rounded-3xl bg-white p-5 text-sm leading-relaxed text-slate-700 print:block sm:p-7`}>{termsText}</div>
+        </section>
+      )}
 
       {!locked && step !== "view" && (
         <form id="respond-form" action={async (f) => { setBusy(true); await respond(f); }} className="scroll-mt-4 space-y-4 rounded-3xl border-2 border-[var(--brand)] bg-white p-6 print:hidden">

@@ -10,6 +10,7 @@ import { db } from "./db";
 import { getSetting } from "./settings";
 import { scopeLines, type AdjustLine } from "./adjustments";
 import type { Scope } from "./contracts";
+import { isOutOfTown, loadLinks, rateFor, toRateRow, type Links, type RateRow } from "./install-rates";
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 const key = (s: string) => s.trim().toLowerCase();
@@ -34,6 +35,7 @@ export function dealerFeePercent(raw: unknown): number | null {
 
 const jobInclude = {
   customer: { select: { id: true, displayName: true } },
+  property: { select: { city: true } },
   stage: { select: { name: true, color: true } },
   opportunity: { select: { owner: { select: { id: true, name: true } } } },
   quote: { select: { approvedOptionId: true, goodleapPlan: true, dealerFeePercent: true, contract: { select: { total: true, scope: true, paymentMethod: true, status: true } },
@@ -94,30 +96,31 @@ export function repPay(row: Pick<RepRow, "commission" | "dedTotal" | "discountPc
   return { overPct, overAmount, amount };
 }
 
-type Rate = { name: string; productId: string | null; rate: number; unit: string };
-type SubLine = AdjustLine & { rate: number | null; expected: number };
-function subLinesFor(j: LoadedJob, rates: Map<string, Rate[]>, sheetId: string | null) {
+type SubLine = AdjustLine & { rate: number | null; expected: number; service: string | null; outOfTown: boolean };
+function subLinesFor(j: LoadedJob, rates: Map<string, RateRow[]>, sheet: { id: string; outOfTownCities: string } | null, links: Links) {
   const lines = scopeLines(j.quote?.contract?.scope);
   const opt = j.quote?.options.find((o) => o.id === j.quote?.approvedOptionId) ?? j.quote?.options.find((o) => o.selected);
   const productOf = new Map((opt?.lineItems ?? []).map((l) => [key(l.name), l.productId]));
-  const sheet = sheetId ? rates.get(sheetId) ?? [] : [];
+  const rows = sheet ? rates.get(sheet.id) ?? [] : [];
+  const away = sheet ? isOutOfTown(sheet.outOfTownCities, j.property?.city) : false;
   return lines.map((l): SubLine => {
-    const pid = productOf.get(key(l.name));
-    const r = sheet.find((x) => key(x.name) === key(l.name)) ?? (pid ? sheet.find((x) => x.productId === pid) : undefined);
-    return { ...l, rate: r ? r.rate : null, expected: r ? r2(l.quantity * r.rate) : 0 };
+    const hit = rateFor(rows, { name: l.name, productId: productOf.get(key(l.name)) ?? null, quantity: l.quantity }, away, links);
+    return { ...l, rate: hit ? hit.rate : null, expected: hit ? r2(l.quantity * hit.rate) : 0, service: hit?.row.name ?? null, outOfTown: !!hit?.outOfTown };
   });
 }
 
 export type SubRow = Awaited<ReturnType<typeof subRows>>[number];
 export async function subRows(jobIds?: string[]) {
-  const [jobs, rateRows, sheets] = await Promise.all([loadJobs(jobIds), db.installRate.findMany(), db.rateSheet.findMany({ select: { id: true, name: true } })]);
-  const rates = new Map<string, Rate[]>();
-  for (const r of rateRows) rates.set(r.sheetId, [...(rates.get(r.sheetId) ?? []), { name: r.name, productId: r.productId, rate: Number(r.rate), unit: r.unit }]);
+  const [jobs, rateRows, sheets, links] = await Promise.all([loadJobs(jobIds), db.installRate.findMany(),
+    db.rateSheet.findMany({ select: { id: true, name: true, outOfTownCities: true } }), loadLinks()]);
+  const rates = new Map<string, RateRow[]>();
+  for (const r of rateRows) rates.set(r.sheetId, [...(rates.get(r.sheetId) ?? []), toRateRow(r)]);
   const sheetName = new Map(sheets.map((s) => [s.id, s.name]));
+  const sheetById = new Map(sheets.map((s) => [s.id, s]));
   return jobs.flatMap((j) => {
     const crews = new Map(j.visits.flatMap((v) => v.assignments.map((a) => [a.crewMember.id, a.crewMember] as const)));
     return [...crews.values()].filter((c) => c.kind === "subcontractor" || c.rateSheetId).map((crew) => {
-      const lines = subLinesFor(j, rates, crew.rateSheetId);
+      const lines = subLinesFor(j, rates, crew.rateSheetId ? sheetById.get(crew.rateSheetId) ?? null : null, links);
       // A sub only installs what its sheet has a rate for (the turf crew's sheet has turf, etc.), so only those lines count.
       const priced = lines.filter((l) => l.rate !== null);
       const expected = r2(priced.reduce((s, l) => s + l.expected, 0));

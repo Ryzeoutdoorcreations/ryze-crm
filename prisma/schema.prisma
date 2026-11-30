@@ -565,6 +565,8 @@ model RateSheet {
   id    String        @id @default(cuid())
   name  String        @unique
   order Int           @default(0)
+  /// Cities paid at the out-of-town rate, comma separated (matched against the job address's city)
+  outOfTownCities String @default("")
   rates InstallRate[]
   crews CrewMember[]
 }
@@ -573,14 +575,35 @@ model InstallRate {
   id        String    @id @default(cuid())
   sheetId   String
   sheet     RateSheet @relation(fields: [sheetId], references: [id], onDelete: Cascade)
-  /// Matches the contract line with this name (or the price book item below)
+  /// The service as it reads on the sheet (e.g. "Turf installation (1-1500 sq ft)")
   name      String
+  /// The service it belongs to, the same on both sheets (e.g. "Turf installation"); quote items are linked to a service (ServiceLink)
+  service   String    @default("")
+  /// Words that find it on a contract line, comma separated (e.g. "turf, synthetic grass"); the longest match wins
+  matches   String    @default("")
   productId String?
-  /// sq ft, lin ft, ea, hr...
+  /// sq ft, lin ft, ea, ton, hr...
   unit      String    @default("ea")
+  /// Size tier: this rate applies when the line's quantity is in [minQty, maxQty] (e.g. turf 1-1500 sq ft)
+  minQty    Decimal?  @db.Decimal(12, 2)
+  maxQty    Decimal?  @db.Decimal(12, 2)
+  /// In-valley rate
   rate      Decimal   @db.Decimal(12, 2)
+  /// Out-of-town rate (the sheet's outOfTownCities); empty = same as in valley
+  rateOutOfTown Decimal? @db.Decimal(12, 2)
+  order     Int       @default(0)
   updatedAt DateTime  @default(now()) @updatedAt
-  @@unique([sheetId, name])
+  @@index([sheetId])
+}
+
+/// Which rate sheet service a quote item counts as (David 2026-11-29: reps' wording differs from the sheets).
+/// Either a price book item (productId) or a line name as it appears on quotes (lineName, lowercased).
+model ServiceLink {
+  id        String   @id @default(cuid())
+  productId String?  @unique
+  lineName  String?  @unique
+  service   String
+  updatedAt DateTime @default(now()) @updatedAt
 }
 
 /// A commission or sub payout the project manager finalized for a job.

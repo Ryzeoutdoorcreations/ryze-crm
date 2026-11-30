@@ -3,44 +3,42 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
+import { lineKey } from "@/lib/install-rates";
 import { requireCrewAdmin } from "../access";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const money = (v: string) => { const n = Number(v.replace(/[$,\s]/g, "")); return isFinite(n) && n >= 0 && v.trim() !== "" ? Math.round(n * 100) / 100 : null; };
-const done = (msg: string, ok = true): never => { revalidatePath("/settings/crews/rates"); revalidatePath("/payouts"); redirect(`/settings/crews/rates?${ok ? "ok" : "error"}=${encodeURIComponent(msg)}`); };
+const done = (msg: string, ok = true, to = "/settings/crews/rates"): never => {
+  revalidatePath("/settings/crews/rates"); revalidatePath("/settings/crews/rates/links"); revalidatePath("/payouts");
+  redirect(`${to}?${ok ? "ok" : "error"}=${encodeURIComponent(msg)}`);
+};
 
-export async function addRatesAction(f: FormData) {
+/** One row's fields from the form (shared by add and save). */
+function rowData(f: FormData) {
+  const name = str(f, "name"), rate = money(str(f, "rate"));
+  if (!name) done("Give the service a name.", false);
+  if (rate === null) done(`Enter the in-valley rate for ${name}.`, false);
+  return {
+    name, service: str(f, "service") || name.replace(/ \([^)]*sq ft\)$/, ""), matches: str(f, "matches"), unit: str(f, "unit") || "ea",
+    minQty: money(str(f, "minQty")), maxQty: money(str(f, "maxQty")), rate: rate!, rateOutOfTown: money(str(f, "rateOutOfTown")),
+  };
+}
+
+export async function addRateAction(f: FormData) {
   const session = await requireCrewAdmin();
   const sheetId = str(f, "sheetId");
-  const rows: { name: string; rate: number; unit: string }[] = [];
-  const bad: string[] = [];
-  if (str(f, "name")) {
-    const rate = money(str(f, "rate"));
-    if (rate === null) done("Enter the rate.", false);
-    rows.push({ name: str(f, "name"), rate: rate!, unit: str(f, "unit") || "ea" });
-  }
-  for (const line of str(f, "bulk").split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
-    const [name, rate, unit] = line.split(/\t|\|/).map((x) => x.trim());
-    const r = money(rate ?? "");
-    if (!name || r === null) { bad.push(line); continue; }
-    rows.push({ name, rate: r, unit: unit || "ea" });
-  }
-  if (!rows.length) done(bad.length ? `Couldn't read: ${bad.join("; ")}` : "Enter an item and a rate.", false);
-  const products = await db.product.findMany({ where: { name: { in: rows.map((r) => r.name), mode: "insensitive" } }, select: { id: true, name: true } });
-  for (const r of rows) {
-    const productId = products.find((p) => p.name.toLowerCase() === r.name.toLowerCase())?.id ?? null;
-    await db.installRate.upsert({ where: { sheetId_name: { sheetId, name: r.name } }, update: { rate: r.rate, unit: r.unit, productId }, create: { sheetId, ...r, productId } });
-  }
-  await audit(session.user.id, "rateSheet", sheetId, "update", { added: rows.length });
-  done(`${rows.length} rate${rows.length === 1 ? "" : "s"} saved.${bad.length ? ` Couldn't read: ${bad.join("; ")}` : ""}`);
+  const data = rowData(f);
+  const last = await db.installRate.aggregate({ where: { sheetId }, _max: { order: true } });
+  const r = await db.installRate.create({ data: { sheetId, ...data, order: (last._max.order ?? 0) + 1 } });
+  await audit(session.user.id, "installRate", r.id, "create", data);
+  done(`${data.name} added.`);
 }
 
 export async function saveRateAction(f: FormData) {
   const session = await requireCrewAdmin();
-  const rate = money(str(f, "rate"));
-  if (rate === null) done("Enter the rate.", false);
-  const r = await db.installRate.update({ where: { id: str(f, "id") }, data: { rate: rate!, unit: str(f, "unit") || "ea" } });
-  await audit(session.user.id, "installRate", r.id, "update", { rate, unit: r.unit });
+  const data = rowData(f);
+  const r = await db.installRate.update({ where: { id: str(f, "id") }, data });
+  await audit(session.user.id, "installRate", r.id, "update", data);
   done(`${r.name} saved.`);
 }
 
@@ -51,12 +49,32 @@ export async function removeRateAction(f: FormData) {
   done(`${r.name} removed.`);
 }
 
-export async function renameSheetAction(f: FormData) {
+export async function saveSheetAction(f: FormData) {
   const session = await requireCrewAdmin();
   const name = str(f, "name");
   if (!name) done("The sheet needs a name.", false);
-  try { await db.rateSheet.update({ where: { id: str(f, "id") }, data: { name } }); }
+  const data = { name, outOfTownCities: str(f, "outOfTownCities") };
+  try { await db.rateSheet.update({ where: { id: str(f, "id") }, data }); }
   catch { done("Another sheet already has that name.", false); }
-  await audit(session.user.id, "rateSheet", str(f, "id"), "update", { name });
-  done("Sheet renamed.");
+  await audit(session.user.id, "rateSheet", str(f, "id"), "update", data);
+  done(`${name} saved.`);
+}
+
+/** Link quote items (price book items and line names reps use) to a rate sheet service. Empty = automatic (keywords). */
+export async function saveLinksAction(f: FormData) {
+  const session = await requireCrewAdmin();
+  let changed = 0;
+  for (const [k, v] of f.entries()) {
+    const service = String(v).trim();
+    const productId = k.startsWith("p:") ? k.slice(2) : null, lineName = k.startsWith("n:") ? lineKey(k.slice(2)) : null;
+    if (!productId && !lineName) continue;
+    const where = productId ? { productId } : { lineName: lineName! };
+    const existing = await db.serviceLink.findUnique({ where });
+    if (!service) { if (existing) { await db.serviceLink.delete({ where }); changed++; } continue; }
+    if (existing?.service === service) continue;
+    await db.serviceLink.upsert({ where, update: { service }, create: { ...where, service } });
+    changed++;
+  }
+  await audit(session.user.id, "serviceLink", "bulk", "update", { changed });
+  done(changed ? `${changed} link${changed === 1 ? "" : "s"} saved.` : "No changes.", true, "/settings/crews/rates/links");
 }

@@ -102,7 +102,7 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
               {r.lines.length ? (
                 <table className="w-full text-sm"><thead><tr className="text-left text-xs text-slate-500"><th className="font-normal">Line</th><th className="text-right font-normal">Qty</th><th className="text-right font-normal">Rate</th><th className="text-right font-normal">Expected</th></tr></thead>
                   <tbody>{r.lines.map((l) => (
-                    <tr key={l.name} className="border-t border-slate-100"><td className="py-1 pr-2">{l.name}</td><td className="py-1 text-right tabular-nums">{l.quantity} {l.unit}</td>
+                    <tr key={l.name} className="border-t border-slate-100"><td className="py-1 pr-2">{l.name}{l.service && <span className="block text-xs text-slate-500">{l.service}{l.outOfTown ? " · out of town" : ""}</span>}</td><td className="py-1 text-right tabular-nums">{l.quantity} {l.unit}</td>
                       <td className="py-1 text-right tabular-nums">{usd(l.rate ?? 0, 2)}</td><td className="py-1 text-right tabular-nums">{usd(l.expected, 2)}</td></tr>))}
                     <tr className="border-t border-slate-200 font-medium"><td colSpan={3} className="py-1">Rate sheet total</td><td className="py-1 text-right tabular-nums">{usd(r.expected, 2)}</td></tr></tbody></table>
               ) : <p className="text-sm text-slate-500">No line on this contract has a rate on {r.crew.sheet ?? "a rate sheet"} yet.</p>}

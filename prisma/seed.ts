@@ -1,6 +1,7 @@
 import { PrismaClient, PipelineKind } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { DEFAULT_ROLES } from "../src/lib/permissions";
+import { RATE_SHEETS, serviceOf } from "../src/lib/rate-sheet-data";
 import { BASE_MATCH, DEFAULT_MATERIALS, DEFAULT_VENDORS } from "../src/lib/purchasing-defaults";
 
 const db = new PrismaClient();
@@ -119,6 +120,20 @@ async function main() {
     await db.setting.create({ data: { key: "roles.leaderboard2026-11-29", value: true } });
   }
   // David (2026-11-29): the project manager finalizes commissions and sub payouts. Applied once to the existing role.
+  // David's two sub install rate sheets (2026-11-29), loaded once into sheets that are still empty. Edited in the app after that.
+  if (!(await db.setting.findUnique({ where: { key: "rates.loaded2026-11-29" } }))) {
+    for (const sh of RATE_SHEETS) {
+      const sheet = await db.rateSheet.findUnique({ where: { id: sh.id }, include: { _count: { select: { rates: true } } } });
+      if (!sheet) continue;
+      const taken = await db.rateSheet.findUnique({ where: { name: sh.name } });
+      await db.rateSheet.update({ where: { id: sh.id }, data: { outOfTownCities: sh.outOfTownCities,
+        ...(/^Rate sheet \d$/.test(sheet.name) && (!taken || taken.id === sh.id) ? { name: sh.name } : {}) } });
+      if (sheet._count.rates) continue;
+      await db.installRate.createMany({ data: sh.rows.map(([name, matches, unit, minQty, maxQty, rate, rateOutOfTown], i) => ({
+        sheetId: sh.id, name, service: serviceOf(name), matches, unit, minQty, maxQty, rate, rateOutOfTown, order: i })) });
+    }
+    await db.setting.create({ data: { key: "rates.loaded2026-11-29", value: true } });
+  }
   if (!(await db.setting.findUnique({ where: { key: "roles.commissions2026-11-29" } }))) {
     const pm = await db.role.findUnique({ where: { key: "production_manager" } });
     if (pm) {

@@ -7,6 +7,9 @@ import { getSession, destroySession } from "@/lib/auth";
 import { navFor } from "@/lib/nav";
 import { AppNav } from "@/components/app-nav";
 import { chatAccess } from "@/lib/chat";
+import { can } from "@/lib/permissions";
+import { db } from "@/lib/db";
+import { EventGeofence } from "@/components/events/geofence";
 
 
 
@@ -22,11 +25,16 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   if (session.user.mustChangePassword) redirect("/account/password");
   const messages = (await chatAccess(session)).allowed;
   const { items, tabs } = navFor(session, { messages });
+  // On the clock at an event with a geofence: watch the phone's location on every screen.
+  const clock = can(session.perms, "events") ? await db.timeEntry.findFirst({ where: { userId: session.user.id, clockOutAt: null }, select: { id: true, event: { select: { latitude: true, locationSource: true } } } }) : null;
+  const fenced = clock?.event?.latitude != null && clock.event.locationSource !== "approx";
   return (
     <div className="min-h-screen bg-slate-50">
       <Suspense><NavProgress /></Suspense>
       <ImageShrinker />
       <RowLinks />
+      {/* Stays mounted after an auto clock-out so its notice survives the refresh. */}
+      {can(session.perms, "events") && <EventGeofence entryId={clock && fenced ? clock.id : null} />}
       <AppNav items={items} tabs={tabs} user={session.user.name} role={session.user.role.name} logout={logout} messages={messages} />
       <main className="min-w-0 px-4 pt-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:px-8 md:pt-6">{children}</main>
     </div>

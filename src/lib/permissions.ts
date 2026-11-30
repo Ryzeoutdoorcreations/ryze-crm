@@ -3,7 +3,7 @@ export const MODULES = [
   "dashboard", "leads", "pipeline", "sales_performance", "quotes", "contracts", "customers",
   "production", "scheduling", "projects", "purchasing", "crews", "job_costing", "financials",
   "financing", "commissions", "marketing", "communications", "warranty", "settings",
-  "customer_portal", "automations", "reports", "ai", "audit_log",
+  "customer_portal", "automations", "reports", "ai", "audit_log", "events",
 ] as const;
 export type Module = (typeof MODULES)[number];
 
@@ -34,6 +34,11 @@ export const DEFAULT_ROLES: { key: string; name: string; description: string; pe
     permissions: Object.fromEntries(MODULES.filter((m) => m !== "settings").map((m) => [m, ALL])) as PermissionMap },
   { key: "production_manager", name: "Production Manager", description: "Production pipeline, all jobs, quotes and costs",
     permissions: { customers: R, production: ALL, commissions: ALL, projects: ALL, scheduling: ALL, quotes: R, job_costing: R, crews: RW, purchasing: RW, warranty: RW, reports: R, ai: R } },
+  // Events team (2026-11-30): the manager runs events, the team and their pay; the team clock in and sign people up at the booth.
+  { key: "events_manager", name: "Events Manager", description: "Events, the events team, their hours and pay, and leads from events",
+    permissions: { events: ALL, leads: RW, scheduling: ["view", "create"], customers: R, ai: R } },
+  { key: "event_staff", name: "Brand Ambassador", description: "Events team: clock in at events, sign customers up at the booth, see their own hours, mileage and bonuses",
+    permissions: { events: R, leads: ["create"], scheduling: ["create"], ai: R } },
   { key: "installer", name: "Field Crew", description: "Their jobs: customer name, address and work order. No pricing.",
     permissions: { projects: R, ai: R } },
 ];
@@ -80,6 +85,7 @@ export const MODULE_INFO: Record<Module, { label: string; built: boolean; note?:
   reports: { label: "Reports", built: false },
   ai: { label: "AI assistant", built: true, note: "Ask questions about the CRM; it only sees what this role can see" },
   audit_log: { label: "Audit log", built: false },
+  events: { label: "Events team", built: true, note: "See = events, the events calendar, clocking in and your own hours. Add/Edit = run events and the brand ambassadors. Approve = everyone's pay, rates, mileage and bonuses" },
 };
 
 export const ACTION_LABELS: Record<Action, string> = { view: "See", create: "Add", edit: "Edit", approve: "Approve", delete: "Delete", export: "Export" };

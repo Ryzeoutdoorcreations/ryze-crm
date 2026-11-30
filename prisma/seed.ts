@@ -128,6 +128,15 @@ async function main() {
     }
     await db.setting.create({ data: { key: "roles.commissions2026-11-29", value: true } });
   }
+  // Events team (2026-11-30): Admin and Office Staff get the new Events area too. Applied once.
+  if (!(await db.setting.findUnique({ where: { key: "roles.events2026-11-30" } }))) {
+    for (const [key, actions] of [["general_manager", ["view", "create", "edit", "approve", "export"]], ["office", ["view", "create", "edit", "approve", "delete", "export"]]] as const) {
+      const role = await db.role.findUnique({ where: { key } });
+      if (!role) continue;
+      await db.role.update({ where: { key }, data: { permissions: { ...((role.permissions ?? {}) as Record<string, string[]>), events: [...actions] } } });
+    }
+    await db.setting.create({ data: { key: "roles.events2026-11-30", value: true } });
+  }
   // David (2026-11-29): everyone on the team can ask the AI assistant. Applied once; turn it off per role in Settings > Roles.
   if (!(await db.setting.findUnique({ where: { key: "roles.ai2026-11-29" } }))) {
     for (const role of await db.role.findMany()) {

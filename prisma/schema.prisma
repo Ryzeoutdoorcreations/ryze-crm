@@ -69,6 +69,10 @@ model User {
   punchItemsAdded    PunchItem[]  @relation("PunchAddedBy")
   punchItemsDone     PunchItem[]  @relation("PunchDoneBy")
   signOffsTaken      JobSignOff[]
+  eventStaff         EventStaff?
+  eventShifts        EventShift[]
+  timeEntries        TimeEntry[]   @relation("TimeEntryWorker")
+  eventLeads         Opportunity[] @relation("OpportunityEventWorker")
 }
 
 model AuditLog {
@@ -214,6 +218,11 @@ model Opportunity {
   lostReason     String?
   firstContactAt DateTime?
   closedAt       DateTime?
+  /// The event this lead came from (events team), and the event worker credited with it for bonuses
+  eventId        String?
+  event          Event?    @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  eventWorkerId  String?
+  eventWorker    User?     @relation("OpportunityEventWorker", fields: [eventWorkerId], references: [id], onDelete: SetNull)
   jobberRequestId String?  @unique
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
@@ -226,6 +235,8 @@ model Opportunity {
 
   @@index([stageId])
   @@index([customerId])
+  @@index([eventId])
+  @@index([eventWorkerId])
 }
 
 model Activity {
@@ -1266,4 +1277,118 @@ model ServiceCall {
   @@index([customerId])
   @@index([originalJobId])
   @@index([status, createdAt])
+}
+
+// ───────────── Events team (home shows, fairs, store events) ─────────────
+
+model Event {
+  id             String   @id @default(cuid())
+  name           String
+  /// planned, confirmed, done, cancelled
+  status         String   @default("planned")
+  /// Arizona days, YYYY-MM-DD; a home show over a weekend runs startDay to endDay
+  startDay       String
+  endDay         String
+  /// Daily hours at the booth, "HH:MM" Arizona time. Anyone still on the clock after closing (plus the grace in Settings) is clocked out.
+  opensAt        String   @default("09:00")
+  closesAt       String   @default("17:00")
+  venue          String?
+  street         String?
+  city           String?
+  state          String?  @default("AZ")
+  zip            String?
+  /// Where the booth is, for the clock-out geofence. Set from the address or with "Use my location here" at the venue.
+  latitude       Float?
+  longitude      Float?
+  /// census (from the address), device (set at the venue) or approx (city centre only, so no geofence)
+  locationSource String?
+  /// Leaving farther than this from the booth clocks a worker out
+  radiusFeet     Int      @default(1000)
+  /// Booth or entry fee, for cost per lead
+  cost           Decimal? @db.Decimal(12, 2)
+  /// Booth number, load-in times, parking, what to bring...
+  notes          String?
+  createdById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  contacts       EventContact[]
+  shifts         EventShift[]
+  timeEntries    TimeEntry[]
+  opportunities  Opportunity[]
+  @@index([startDay])
+  @@index([endDay])
+}
+
+/// A person to call about an event: the organizer, the venue coordinator...
+model EventContact {
+  id      String  @id @default(cuid())
+  eventId String
+  event   Event   @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name    String
+  /// Organizer, venue, billing...
+  role    String?
+  phone   String?
+  email   String?
+  notes   String?
+  order   Int     @default(0)
+  @@index([eventId])
+}
+
+/// Someone on the events team, with their pay. Bonuses left empty use Settings > Events.
+model EventStaff {
+  id         String   @id @default(cuid())
+  userId     String   @unique
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  hourlyRate Decimal  @default(0) @db.Decimal(8, 2)
+  ranBonus   Decimal? @db.Decimal(8, 2)
+  soldBonus  Decimal? @db.Decimal(8, 2)
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+/// Who is scheduled to work an event.
+model EventShift {
+  id      String @id @default(cuid())
+  eventId String
+  event   Event  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  userId  String
+  user    User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([eventId, userId])
+  @@index([userId])
+}
+
+/// One clock-in to clock-out at an event.
+model TimeEntry {
+  id               String    @id @default(cuid())
+  userId           String
+  user             User      @relation("TimeEntryWorker", fields: [userId], references: [id], onDelete: Cascade)
+  eventId          String?
+  event            Event?    @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  clockInAt        DateTime
+  clockOutAt       DateTime?
+  /// manual (they tapped Clock out), left_area (geofence), event_closed (still on the clock after closing), manager (added or fixed by a manager)
+  outReason        String?
+  /// Hourly rate when they clocked in, so a raise doesn't change past pay
+  hourlyRate       Decimal   @default(0) @db.Decimal(8, 2)
+  inLat            Float?
+  inLng            Float?
+  /// How far from the booth they clocked in, in feet (null = the phone gave no location)
+  inDistanceFt     Int?
+  outLat           Float?
+  outLng           Float?
+  /// Miles driven that day, home → event → home (mileage pay takes off the first miles set in Settings > Events)
+  miles            Float?
+  /// The last time the app saw them, and the last time it saw them at the booth
+  lastSeenAt       DateTime?
+  lastSeenInsideAt DateTime?
+  /// Why a manager should look at it (no location at clock-in, the app lost track before they left...)
+  flag             String?
+  note             String?
+  editedById       String?
+  editedAt         DateTime?
+  createdAt        DateTime  @default(now())
+  @@index([userId, clockInAt])
+  @@index([eventId])
+  @@index([clockOutAt])
 }

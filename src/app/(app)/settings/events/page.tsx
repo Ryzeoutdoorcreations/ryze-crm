@@ -1,0 +1,50 @@
+import Link from "next/link";
+import { requireAccess } from "@/lib/auth";
+import { eventConfig } from "@/lib/events";
+import { usd } from "@/lib/format";
+import { saveEventSettingsAction } from "@/app/(app)/events/actions";
+
+const input = "mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-base sm:text-sm";
+
+/** Settings › Events: brand ambassador bonuses, mileage, pay period and auto clock-out. */
+export default async function EventSettingsPage({ searchParams }: { searchParams: Promise<{ ok?: string }> }) {
+  await requireAccess("events", "approve");
+  const sp = await searchParams;
+  const c = await eventConfig();
+  return (
+    <div className="max-w-2xl space-y-4">
+      <div>
+        <h1 className="text-2xl font-bold text-slate-900">Events</h1>
+        <p className="text-sm text-slate-600">Pay rules for brand ambassadors. Each person&apos;s hourly rate (and a different bonus, if they get one) is on their page under <Link href="/events/team" className="text-violet-700 hover:underline">Events › Team &amp; pay</Link>.</p>
+      </div>
+      {sp.ok && <p className="rounded-md border border-green-200 bg-green-50 px-4 py-2 text-sm text-green-900">{sp.ok}</p>}
+      <form action={saveEventSettingsAction} className="space-y-4">
+        <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+          <h2 className="font-semibold text-slate-900">Bonuses</h2>
+          <p className="text-sm text-slate-600">Paid to the brand ambassador who booked the lead. One or the other: the ran bonus when the appointment runs, or the sold bonus when it sells.</p>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="text-sm text-slate-700">Ran (demo) ($)<input name="ranBonus" inputMode="decimal" defaultValue={c.ranBonus} className={input} /></label>
+            <label className="text-sm text-slate-700">Sold ($)<input name="soldBonus" inputMode="decimal" defaultValue={c.soldBonus} className={input} /></label>
+          </div>
+        </section>
+        <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+          <h2 className="font-semibold text-slate-900">Mileage</h2>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="text-sm text-slate-700">Per mile ($)<input name="mileageRate" inputMode="decimal" defaultValue={c.mileageRate} className={input} /></label>
+            <label className="text-sm text-slate-700">Miles not paid, each day<input name="deductMiles" inputMode="decimal" defaultValue={c.deductMiles} className={input} /></label>
+          </div>
+          <p className="text-xs text-slate-500">Brand ambassadors enter their round trip (home → event → home). Example: 40 miles − {c.deductMiles} = {Math.max(0, 40 - c.deductMiles)} miles × ${c.mileageRate} = {usd(Math.max(0, 40 - c.deductMiles) * c.mileageRate, 2)}.</p>
+        </section>
+        <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+          <h2 className="font-semibold text-slate-900">Pay period and clocking out</h2>
+          <label className="block text-sm text-slate-700">Pay period<select name="payPeriod" defaultValue={c.payPeriod} className={input}>
+            <option value="biweekly">Every two weeks (Monday to Sunday)</option><option value="weekly">Every week (Monday to Sunday)</option></select></label>
+          <label className="block text-sm text-slate-700">Clock people out this many minutes after an event closes<input name="graceMinutes" type="number" min={0} max={240} defaultValue={c.graceMinutes} className={input} /></label>
+          <label className="block text-sm text-slate-700">Auto clock-out distance for new events (feet)<input name="radiusFeet" type="number" min={200} max={10000} step={100} defaultValue={c.radiusFeet} className={input} /></label>
+          <p className="text-xs text-slate-500">They&apos;re clocked out at closing time, not when the grace ends.</p>
+        </section>
+        <button className="rounded-lg bg-violet-700 px-5 py-2.5 font-medium text-white">Save</button>
+      </form>
+    </div>
+  );
+}

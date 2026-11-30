@@ -20,6 +20,8 @@ type Props = {
   nextSteps?: React.ReactNode;
   /** The contract terms and deposit rules, shown at the signature: signing the proposal signs the contract too. */
   terms?: React.ReactNode;
+  /** The full contract terms, shown as a collapsible section on the proposal itself. */
+  termsText?: string | null;
 };
 
 const money = (n: number, cents = true) => n.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: cents ? 2 : 0 });
@@ -48,7 +50,7 @@ function build(opt: ProposalOption): { sections: Section[]; addOns: ProposalLine
   return { sections: sections.filter((s) => s.blocks.length), addOns, adjustments };
 }
 
-export function QuoteProposal({ token, options: baseOptions, discount, showLinePrices, monthlyFactor, locked, approvedOptionId, present, respond, onSelect, downPercent = 0, incentive = null, yardUrl = null, nextSteps, terms }: Props) {
+export function QuoteProposal({ token, options: baseOptions, discount, showLinePrices, monthlyFactor, locked, approvedOptionId, present, respond, onSelect, downPercent = 0, incentive = null, yardUrl = null, nextSteps, terms, termsText = null }: Props) {
   const [optId, setOptId] = useState(approvedOptionId ?? baseOptions[0]?.id);
   // Color/material picks: key "lineId|groupId" -> option id. Price differences are applied on top of what the server already added.
   const [sel, setSel] = useState<Record<string, string>>({});
@@ -103,8 +105,14 @@ export function QuoteProposal({ token, options: baseOptions, discount, showLineP
     setTimeout(() => document.getElementById(`pick-${lineId}-${groupId}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
   };
   const missingIn = (section: string) => missing.filter((m) => m.section === section).length;
+  const [termsOpen, setTermsOpen] = useState(false);
+  // Opens the sign / request-changes form and jumps down to it.
+  const openStep = (next: "sign" | "changes") => {
+    setStep(next);
+    setTimeout(() => document.getElementById("respond-form")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+  };
   const startSigning = () => {
-    if (!missing.length) { setWarn(false); setStep("sign"); return; }
+    if (!missing.length) { setWarn(false); openStep("sign"); return; }
     setWarn(true);
     setExpanded((e) => ({ ...e, ...Object.fromEntries(missing.filter((m) => m.section).map((m) => [m.section!, true])) }));
     setTimeout(() => document.getElementById(`pick-${missing[0].lineId}-${missing[0].groupId}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
@@ -215,6 +223,18 @@ export function QuoteProposal({ token, options: baseOptions, discount, showLineP
 
       {nextSteps}
 
+      {termsText?.trim() && (
+        <section className="print:break-before-page">
+          <button type="button" onClick={() => setTermsOpen(!termsOpen)} aria-expanded={termsOpen} className="flex w-full items-center gap-3 py-2 text-left print:hidden">
+            <span className={`text-slate-500 transition ${termsOpen ? "" : "-rotate-90"}`}>⌄</span>
+            <span className="flex-1 text-xl font-semibold text-slate-900">Contract terms</span>
+            <span className="text-sm text-[var(--brand)]">{termsOpen ? "Hide" : "Read"}</span>
+          </button>
+          <h2 className="hidden text-xl font-semibold text-slate-900 print:block">Contract terms</h2>
+          <div className={`${termsOpen ? "" : "hidden"} mt-2 whitespace-pre-wrap rounded-3xl bg-white p-5 text-sm leading-relaxed text-slate-700 print:block sm:p-7`}>{termsText}</div>
+        </section>
+      )}
+
       <section>
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-3xl font-semibold text-slate-900">Project summary</h2>
@@ -248,7 +268,7 @@ export function QuoteProposal({ token, options: baseOptions, discount, showLineP
       </section>
 
       {!locked && step !== "view" && (
-        <form action={async (f) => { setBusy(true); await respond(f); }} className="space-y-4 rounded-3xl border-2 border-[var(--brand)] bg-white p-6 print:hidden">
+        <form id="respond-form" action={async (f) => { setBusy(true); await respond(f); }} className="scroll-mt-4 space-y-4 rounded-3xl border-2 border-[var(--brand)] bg-white p-6 print:hidden">
           <input type="hidden" name="token" value={token} />
           <input type="hidden" name="optionId" value={opt.id} />
           {groups.map((g) => <input key={g.name} type="hidden" name="choice" value={pickedLine(g).id} />)}
@@ -294,7 +314,7 @@ export function QuoteProposal({ token, options: baseOptions, discount, showLineP
           {!locked && step === "view" ? (
             <div className="flex flex-1 flex-wrap gap-2">
               <button type="button" onClick={startSigning} className="rounded-full bg-[var(--brand)] px-6 py-3 font-semibold text-white">Approve &amp; sign</button>
-              <button type="button" onClick={() => setStep("changes")} className="rounded-full border border-slate-300 px-5 py-3 text-sm font-medium text-slate-700">Request changes</button>
+              <button type="button" onClick={() => openStep("changes")} className="rounded-full border border-slate-300 px-5 py-3 text-sm font-medium text-slate-700">Request changes</button>
             </div>
           ) : <p className="flex-1 text-sm text-slate-600">{locked ? "Approved. Thank you!" : "Finish below to approve."}</p>}
           <div className="text-right">

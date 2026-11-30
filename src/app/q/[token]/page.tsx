@@ -197,6 +197,7 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
         {options.length ? (
           <QuoteProposal token={token} options={options} discount={Number(q.discount)} showLinePrices={showLinePrices} monthlyFactor={monthlyFactor} downPercent={downPercent} incentive={incentive} yardUrl={yardImg ? `/q/${token}/image/${yardImg.id}` : null}
             nextSteps={<NextSteps text={timeline} done={done ? 1 : 0} />}
+            termsText={contractTerms}
             terms={<div className="space-y-2 text-sm">
               <p className="font-medium text-slate-900">Deposit: {cashPct}% if paying by card or check, or {finPct}% if financing with GoodLeap. You&apos;ll choose right after signing.</p>
               <details className="rounded-xl border border-slate-200 bg-white"><summary className="cursor-pointer px-3 py-2.5 font-medium text-[var(--brand)]">Read the contract terms</summary>

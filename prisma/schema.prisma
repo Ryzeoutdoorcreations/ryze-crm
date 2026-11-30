@@ -62,6 +62,17 @@ model User {
   chatMemberships    ChatMember[]
   chatMessages       ChatMessage[]
   pushSubscriptions  PushSubscription[]
+  aiUsage            AiUsage[]
+  checklistTicks     JobChecklistItem[]
+  jobPhotos          JobPhoto[]
+  jobCheckIns        JobCheckIn[]
+  punchItemsAdded    PunchItem[]  @relation("PunchAddedBy")
+  punchItemsDone     PunchItem[]  @relation("PunchDoneBy")
+  signOffsTaken      JobSignOff[]
+  eventStaff         EventStaff?
+  eventShifts        EventShift[]
+  timeEntries        TimeEntry[]   @relation("TimeEntryWorker")
+  eventLeads         Opportunity[] @relation("OpportunityEventWorker")
 }
 
 model AuditLog {
@@ -119,6 +130,7 @@ model Customer {
   appointments  Appointment[]
   contracts     Contract[]
   tasks         Task[]
+  serviceCalls  ServiceCall[]
 
   @@index([displayName])
   @@index([email])
@@ -206,6 +218,11 @@ model Opportunity {
   lostReason     String?
   firstContactAt DateTime?
   closedAt       DateTime?
+  /// The event this lead came from (events team), and the event worker credited with it for bonuses
+  eventId        String?
+  event          Event?    @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  eventWorkerId  String?
+  eventWorker    User?     @relation("OpportunityEventWorker", fields: [eventWorkerId], references: [id], onDelete: SetNull)
   jobberRequestId String?  @unique
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
@@ -218,6 +235,8 @@ model Opportunity {
 
   @@index([stageId])
   @@index([customerId])
+  @@index([eventId])
+  @@index([eventWorkerId])
 }
 
 model Activity {
@@ -295,6 +314,17 @@ model Product {
   lineItems    QuoteLineItem[]
   /// Color/material choices offered with this item on the proposal (e.g. "Paver color")
   selectionGroups SelectionGroup[]
+  /// Who Ryze buys this product from; purchase orders put it on this vendor's PO (Settings > Vendors & materials)
+  /// Goes on vendor purchase orders (real products). Off for installation, labor, demo and other work (David 2026-11-29)
+  onPo         Boolean     @default(false)
+  /// How the vendor sells it, when that differs from the quote: order 1 poUnit for every poPer of the quote's unit
+  /// (David 2026-11-29: infill = 1 bag per 25 sq ft). Empty = order the quote's quantity as is.
+  poUnit       String?
+  poPer        Decimal?    @db.Decimal(12, 3)
+  /// up, down (infill: even bags) or nearest
+  poRounding   String      @default("up")
+  vendorId     String?
+  vendor       Vendor?     @relation(fields: [vendorId], references: [id], onDelete: SetNull)
 
   @@index([sku])
 }
@@ -466,6 +496,18 @@ model Job {
   activities Activity[]
   adjustments JobAdjustment[]
   payouts     Payout[]
+  purchaseOrders PurchaseOrder[]
+  checklist   JobChecklistItem[]
+  photos      JobPhoto[]
+  checkIns    JobCheckIn[]
+  punchItems  PunchItem[]
+  signOffs    JobSignOff[]
+  permits     JobPermit[]
+  customerUpdates JobCustomerUpdate[]
+  /// Set when this job is the work for a service call (it sits in the Service Calls column)
+  serviceCall ServiceCall? @relation("ServiceWork")
+  /// Service calls about this finished project
+  serviceCallsAbout ServiceCall[] @relation("ServiceOriginal")
   @@index([customerId])
   @@index([stageId])
   @@index([quoteId])
@@ -936,4 +978,423 @@ model PushSubscription {
   lastUsedAt DateTime @default(now())
 
   @@index([userId])
+}
+
+// ───────────── Purchasing ─────────────
+
+/// Who Ryze buys from. `supplies` are words matched against work order lines (e.g. "turf, putting green")
+/// so the job's products land on that vendor's purchase order automatically.
+model Vendor {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  contactName String?
+  email       String?
+  phone       String?
+  supplies    String?
+  notes       String?
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  materials      BaseMaterial[]
+  purchaseOrders PurchaseOrder[]
+  products       Product[]
+}
+
+/// A base material the install needs that isn't on the quote, worked out from the work order's size.
+/// E.g. "Class II base rock: 1 ton per 80 sq ft of anything matching 'turf', +10% waste".
+model BaseMaterial {
+  id           String   @id @default(cuid())
+  name         String
+  /// Words matched against the work order line name or section (comma-separated), e.g. "turf, putting green"
+  matchText    String
+  /// How much to order (amount, in orderUnit) for every `perQty` of the line's `perUnit`
+  amount       Decimal  @db.Decimal(12, 3)
+  orderUnit    String
+  perQty       Decimal  @db.Decimal(12, 3)
+  perUnit      String   @default("sq ft")
+  wastePercent Decimal  @default(0) @db.Decimal(6, 2)
+  /// up (never short), down (David: infill sand rounds down to even bags) or nearest whole unit
+  rounding     String   @default("up")
+  /// Which kind to order, read off the work order: one per line, "word = name", e.g. "cool = Cooling tech infill sand"
+  variants     String?
+  unitCost     Decimal  @default(0) @db.Decimal(12, 2)
+  vendorId     String?
+  vendor       Vendor?  @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  active       Boolean  @default(true)
+  order        Int      @default(0)
+  createdAt    DateTime @default(now())
+}
+
+/// What the project manager sends a vendor for one job: draft, then sent, then received (or cancelled).
+model PurchaseOrder {
+  id          String    @id @default(cuid())
+  number      Int       @unique @default(autoincrement())
+  jobId       String
+  job         Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  vendorId    String?
+  vendor      Vendor?   @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  /// draft, sent, received, cancelled
+  status      String    @default("draft")
+  neededBy    DateTime?
+  deliverTo   String?
+  notes       String?
+  sentAt      DateTime?
+  receivedAt  DateTime?
+  /// What was short or damaged (status issue), or a will-call note
+  deliveryNote String?
+  /// Link the vendor opens to see the PO without a login (/po/<token>)
+  publicToken String?   @unique
+  createdById String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  lines       PurchaseOrderLine[]
+  @@index([jobId])
+  @@index([status])
+}
+
+model PurchaseOrderLine {
+  id        String        @id @default(cuid())
+  poId      String
+  po        PurchaseOrder @relation(fields: [poId], references: [id], onDelete: Cascade)
+  name      String
+  quantity  Decimal       @db.Decimal(12, 2)
+  unit      String        @default("ea")
+  unitCost  Decimal       @default(0) @db.Decimal(12, 2)
+  /// Color/style picks and how a base-material amount was worked out
+  note      String?
+  /// product (from the work order), material (base material from sq ft), manual
+  source    String        @default("manual")
+  order     Int           @default(0)
+  @@index([poId])
+}
+
+// ───────────── AI assistant ─────────────
+
+/// One question answered by the built-in assistant: which model, how many tokens, and what it cost.
+/// Used for the monthly spending cap and the usage table in Settings > AI assistant. The question itself isn't stored.
+model AiUsage {
+  id               String   @id @default(cuid())
+  userId           String?
+  user             User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  /// The model that answered (claude-haiku-5-5 or claude-sonnet-5-5)
+  model            String
+  inputTokens      Int      @default(0)
+  outputTokens     Int      @default(0)
+  cacheReadTokens  Int      @default(0)
+  cacheWriteTokens Int      @default(0)
+  /// Lookups the assistant ran in the CRM to answer
+  toolCalls        Int      @default(0)
+  /// Estimated cost in millionths of a dollar (1,000,000 = $1)
+  costMicros       Int      @default(0)
+  createdAt        DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([userId, createdAt])
+}
+
+// ───────────── Project management ─────────────
+
+/// A step on every job's checklist (Settings > Project checklist), in order. David's list, 2026-11-29.
+model ChecklistStep {
+  id        String   @id @default(cuid())
+  name      String
+  order     Int
+  /// Who does it: "pm" (office / project manager) or "crew" (crew leader can tick it from My jobs)
+  who       String   @default("pm")
+  /// "check" = a tick; "checkins" = the crew's daily check-ins; "photos" = needs at least one After photo before it can be ticked
+  kind      String   @default("check")
+  /// Counts as done on its own when this is true: crew_assigned, pos_sent, pos_received
+  auto      String?
+  /// Production stage key the job moves to when this is ticked (only ever forward)
+  movesToStageKey String?
+  /// A hint shown under the step
+  help      String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  items     JobChecklistItem[]
+}
+
+/// A ticked checklist step on one job.
+model JobChecklistItem {
+  id       String   @id @default(cuid())
+  jobId    String
+  job      Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  stepId   String
+  step     ChecklistStep @relation(fields: [stepId], references: [id], onDelete: Cascade)
+  doneAt   DateTime @default(now())
+  doneById String?
+  doneBy   User?    @relation(fields: [doneById], references: [id])
+  note     String?
+
+  @@unique([jobId, stepId])
+}
+
+/// A crew check-in: what got done today, with photos.
+model JobCheckIn {
+  id        String   @id @default(cuid())
+  jobId     String
+  job       Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  note      String
+  createdAt DateTime @default(now())
+  photos    JobPhoto[]
+
+  @@index([jobId, createdAt])
+}
+
+/// A job photo (before, during or after). Resized in the browser; thumb is a small copy for the grid.
+model JobPhoto {
+  id        String   @id @default(cuid())
+  jobId     String
+  job       Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  /// before, during, after
+  phase     String   @default("during")
+  caption   String?
+  checkInId String?
+  checkIn   JobCheckIn? @relation(fields: [checkInId], references: [id], onDelete: SetNull)
+  /// A photo of a punch list item (shown on the item, not in the main grid)
+  punchItemId String?
+  punchItem   PunchItem? @relation(fields: [punchItemId], references: [id], onDelete: Cascade)
+  mime      String
+  data      Bytes
+  thumb     Bytes?
+  takenById String?
+  takenBy   User?    @relation(fields: [takenById], references: [id])
+  createdAt DateTime @default(now())
+
+  @@index([jobId, createdAt])
+}
+
+/// A fix-it item found at the final walkthrough.
+model PunchItem {
+  id          String    @id @default(cuid())
+  jobId       String
+  job         Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  text        String
+  createdById String
+  createdBy   User      @relation("PunchAddedBy", fields: [createdById], references: [id])
+  doneAt      DateTime?
+  doneById    String?
+  doneBy      User?     @relation("PunchDoneBy", fields: [doneById], references: [id])
+  createdAt   DateTime  @default(now())
+  photos      JobPhoto[]
+
+  @@index([jobId])
+}
+
+/// The customer's signature on the finished job, taken on the crew leader's phone or iPad.
+model JobSignOff {
+  id         String   @id @default(cuid())
+  jobId      String
+  job        Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  signerName String
+  /// PNG of the signature
+  signature  Bytes
+  note       String?
+  takenById  String
+  takenBy    User     @relation(fields: [takenById], references: [id])
+  signedAt   DateTime @default(now())
+
+  @@index([jobId])
+}
+
+/// A permit or approval a job needs: HOA, city permit, 811 / Blue Stake, or anything else.
+model JobPermit {
+  id          String    @id @default(cuid())
+  jobId       String
+  job         Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  /// hoa, city, bluestake, other
+  kind        String
+  name        String
+  /// needed, submitted, approved, denied
+  status      String    @default("needed")
+  submittedAt DateTime?
+  approvedAt  DateTime?
+  /// Permit or ticket number
+  number      String?
+  notes       String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  files       JobPermitFile[]
+
+  @@index([jobId])
+  @@index([status])
+}
+
+/// A document on a permit (approval letter, permit PDF, photo of the stamped plan).
+model JobPermitFile {
+  id        String    @id @default(cuid())
+  permitId  String
+  permit    JobPermit @relation(fields: [permitId], references: [id], onDelete: Cascade)
+  name      String
+  mime      String
+  data      Bytes
+  createdAt DateTime  @default(now())
+
+  @@index([permitId])
+}
+
+/// A project update sent to the customer by text and email (install scheduled, project complete).
+model JobCustomerUpdate {
+  id        String   @id @default(cuid())
+  jobId     String
+  job       Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  /// scheduled, complete
+  kind      String
+  /// What it was about, e.g. the install start time, so a new date makes a new update
+  ref       String?
+  body      String
+  /// "text, email", or what failed
+  channels  String
+  sentById  String?
+  sentAt    DateTime @default(now())
+
+  @@index([jobId, kind])
+}
+
+// ───────────── Warranty & service ─────────────
+
+/// A warranty claim or service call on a finished project (David 2026-11-29). Its work lives on its own job (jobId),
+/// which sits in the Service Calls production column and carries the visits, photos, crew work order and any invoice.
+model ServiceCall {
+  id            String   @id @default(cuid())
+  number        Int      @unique
+  customerId    String
+  customer      Customer @relation(fields: [customerId], references: [id])
+  /// The finished project the problem is on (its completion date starts the warranty)
+  originalJobId String?
+  originalJob   Job?     @relation("ServiceOriginal", fields: [originalJobId], references: [id], onDelete: SetNull)
+  jobId         String   @unique
+  job           Job      @relation("ServiceWork", fields: [jobId], references: [id], onDelete: Cascade)
+  /// Warranty category key from Settings > Warranty (turf, pavers...)
+  category      String?
+  issue         String
+  /// check (PM hasn't decided), warranty (no charge) or billable (assessment fee + labor and materials)
+  coverage      String   @default("check")
+  /// open, done, cancelled
+  status        String   @default("open")
+  /// call, text, email, in_person, crew
+  reportedVia   String?
+  resolution    String?
+  createdById   String?
+  closedAt      DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  @@index([customerId])
+  @@index([originalJobId])
+  @@index([status, createdAt])
+}
+
+// ───────────── Events team (home shows, fairs, store events) ─────────────
+
+model Event {
+  id             String   @id @default(cuid())
+  name           String
+  /// planned, confirmed, done, cancelled
+  status         String   @default("planned")
+  /// Arizona days, YYYY-MM-DD; a home show over a weekend runs startDay to endDay
+  startDay       String
+  endDay         String
+  /// Daily hours at the booth, "HH:MM" Arizona time. Anyone still on the clock after closing (plus the grace in Settings) is clocked out.
+  opensAt        String   @default("09:00")
+  closesAt       String   @default("17:00")
+  venue          String?
+  street         String?
+  city           String?
+  state          String?  @default("AZ")
+  zip            String?
+  /// Where the booth is, for the clock-out geofence. Set from the address or with "Use my location here" at the venue.
+  latitude       Float?
+  longitude      Float?
+  /// census (from the address), device (set at the venue) or approx (city centre only, so no geofence)
+  locationSource String?
+  /// Leaving farther than this from the booth clocks a worker out
+  radiusFeet     Int      @default(1000)
+  /// Booth or entry fee, for cost per lead
+  cost           Decimal? @db.Decimal(12, 2)
+  /// Booth number, load-in times, parking, what to bring...
+  notes          String?
+  createdById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  contacts       EventContact[]
+  shifts         EventShift[]
+  timeEntries    TimeEntry[]
+  opportunities  Opportunity[]
+  @@index([startDay])
+  @@index([endDay])
+}
+
+/// A person to call about an event: the organizer, the venue coordinator...
+model EventContact {
+  id      String  @id @default(cuid())
+  eventId String
+  event   Event   @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name    String
+  /// Organizer, venue, billing...
+  role    String?
+  phone   String?
+  email   String?
+  notes   String?
+  order   Int     @default(0)
+  @@index([eventId])
+}
+
+/// Someone on the events team, with their pay. Bonuses left empty use Settings > Events.
+model EventStaff {
+  id         String   @id @default(cuid())
+  userId     String   @unique
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  hourlyRate Decimal  @default(0) @db.Decimal(8, 2)
+  ranBonus   Decimal? @db.Decimal(8, 2)
+  soldBonus  Decimal? @db.Decimal(8, 2)
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+/// Who is scheduled to work an event.
+model EventShift {
+  id      String @id @default(cuid())
+  eventId String
+  event   Event  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  userId  String
+  user    User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([eventId, userId])
+  @@index([userId])
+}
+
+/// One clock-in to clock-out at an event.
+model TimeEntry {
+  id               String    @id @default(cuid())
+  userId           String
+  user             User      @relation("TimeEntryWorker", fields: [userId], references: [id], onDelete: Cascade)
+  eventId          String?
+  event            Event?    @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  clockInAt        DateTime
+  clockOutAt       DateTime?
+  /// manual (they tapped Clock out), left_area (geofence), event_closed (still on the clock after closing), manager (added or fixed by a manager)
+  outReason        String?
+  /// Hourly rate when they clocked in, so a raise doesn't change past pay
+  hourlyRate       Decimal   @default(0) @db.Decimal(8, 2)
+  inLat            Float?
+  inLng            Float?
+  /// How far from the booth they clocked in, in feet (null = the phone gave no location)
+  inDistanceFt     Int?
+  outLat           Float?
+  outLng           Float?
+  /// Miles driven that day, home → event → home (mileage pay takes off the first miles set in Settings > Events)
+  miles            Float?
+  /// The last time the app saw them, and the last time it saw them at the booth
+  lastSeenAt       DateTime?
+  lastSeenInsideAt DateTime?
+  /// Why a manager should look at it (no location at clock-in, the app lost track before they left...)
+  flag             String?
+  note             String?
+  editedById       String?
+  editedAt         DateTime?
+  createdAt        DateTime  @default(now())
+  @@index([userId, clockInAt])
+  @@index([eventId])
+  @@index([clockOutAt])
 }

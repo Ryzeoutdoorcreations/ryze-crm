@@ -12,6 +12,7 @@ const active = (path: string, href: string) => (href === "/" ? path === "/" : pa
  * and a "More" sheet for the rest, so pages get the full width (David, 2026-11-28: no sidebar).
  */
 export function AppNav({ items, tabs, user, role, logout, messages }: { items: NavItem[]; tabs: string[]; user: string; role: string; logout: () => Promise<void>; messages?: boolean }) {
+  const ai = items.some((i) => i.href === "/assistant");
   const path = usePathname();
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [path]);
@@ -55,7 +56,13 @@ export function AppNav({ items, tabs, user, role, logout, messages }: { items: N
           <img src="/ryze-logo.png" alt="" className="h-8 w-8 rounded-md bg-black object-contain" />
           <span className="font-bold">Ryze<span className="text-violet-400">OS</span></span>
         </Link>
-        {messages && <MessagesButton path={path} />}
+        {ai && (
+          <Link href="/assistant" aria-label="Ask AXIS" aria-current={path.startsWith("/assistant") ? "page" : undefined}
+            className="ml-auto flex h-9 items-center gap-1.5 rounded-full bg-white/10 px-3 text-sm font-medium hover:bg-white/15 aria-[current=page]:bg-violet-600">
+            <span aria-hidden>✨</span><span>Ask AXIS</span>
+          </Link>
+        )}
+        {messages && <MessagesButton path={path} first={!ai} />}
       </header>
 
       {/* Bottom bar (all screens): the main screens, big enough for a thumb, plus "More" */}
@@ -93,7 +100,7 @@ export function AppNav({ items, tabs, user, role, logout, messages }: { items: N
 }
 
 /** Top-right 💬 with the unread count (team messages). Checks every 30 seconds; the Messages screen updates it live. */
-function MessagesButton({ path }: { path: string }) {
+function MessagesButton({ path, first }: { path: string; first: boolean }) {
   const [n, setN] = useState(0);
   const inMessages = path.startsWith("/messages");
   useEffect(() => {
@@ -111,7 +118,7 @@ function MessagesButton({ path }: { path: string }) {
   }, [inMessages]);
   return (
     <Link href="/messages" aria-label={n ? `Messages, ${n} unread` : "Messages"} aria-current={inMessages ? "page" : undefined}
-      className="relative ml-auto flex h-9 w-9 items-center justify-center rounded-full text-xl hover:bg-white/10 aria-[current=page]:bg-white/15">
+      className={`relative ${first ? "ml-auto" : ""} flex h-9 w-9 items-center justify-center rounded-full text-xl hover:bg-white/10 aria-[current=page]:bg-white/15`}>
       <span aria-hidden>💬</span>
       {n > 0 && <span className="absolute -right-0.5 -top-0.5 min-w-5 rounded-full bg-red-500 px-1 text-center text-[11px] font-bold leading-5 text-white">{n > 99 ? "99+" : n}</span>}
     </Link>

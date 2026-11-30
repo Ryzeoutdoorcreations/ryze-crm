@@ -1,0 +1,222 @@
+/**
+ * Purchase orders (module: purchasing). When a job reaches the "Materials Pending" stage, the CRM drafts one purchase
+ * order per vendor from the job's work order:
+ *  - products: every work order line whose name or section matches a vendor's "supplies" words (turf → the turf vendor)
+ *  - base materials: Settings > Vendors & materials recipes, e.g. "1 ton of base rock for every 80 sq ft of turf, +10% waste",
+ *    worked out from the matching lines' square feet (or linear feet / each)
+ * The project manager checks quantities, sends each PO to its vendor, and once every PO is sent the job moves to
+ * "Materials ordered" by itself.
+ */
+import { randomBytes } from "crypto";
+import { db } from "./db";
+
+export const PO_STATUS = { draft: "Draft", sent: "Sent", received: "Delivered", will_call: "Ready for will call", issue: "Short / damaged", cancelled: "Cancelled" } as const;
+/** Ordered (sent or further along), and materials in hand. */
+export const PO_ORDERED = ["sent", "received", "will_call", "issue"];
+export const PO_IN_HAND = ["received", "will_call"];
+export type PoStatus = keyof typeof PO_STATUS;
+export const PO_STYLE: Record<string, string> = {
+  draft: "bg-amber-100 text-amber-900", sent: "bg-blue-100 text-blue-900", received: "bg-green-100 text-green-900", will_call: "bg-teal-100 text-teal-900", issue: "bg-red-100 text-red-800", cancelled: "bg-slate-100 text-slate-500",
+};
+/** Units offered on recipes and PO lines. */
+export const ORDER_UNITS = ["ea", "sq ft", "lin ft", "ton", "cu yd", "bag", "roll", "box", "pallet", "lb", "gal"];
+export const PER_UNITS = ["sq ft", "lin ft", "ea"];
+export const ROUNDING = { up: "Round up", down: "Round down", nearest: "Nearest" } as const;
+
+
+const ENUM_UNIT: Record<string, string> = { EACH: "ea", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hr" };
+
+/** "sf", "sqft", "sq. ft", "square feet" → "sq ft"; "lf", "lin ft", "linear feet" → "lin ft"; anything else as typed. */
+export function normUnit(u: string): string {
+  const s = u.toLowerCase().replace(/[.\s_-]+/g, "");
+  if (/^(sf|sqft|sqfeet|squarefeet|squarefoot|ft2|sqf)$/.test(s)) return "sq ft";
+  if (/^(lf|linft|linearfeet|linearfoot|lnft|linealfeet|lft)$/.test(s)) return "lin ft";
+  if (/^(ea|each|pc|pcs|unit|units|qty)$/.test(s) || !s) return "ea";
+  return u.trim();
+}
+
+export type WorkLine = { id: string; name: string; description: string; section: string; quantity: number; unit: string; productId: string | null; vendorId: string | null; onPo: boolean; conv: Conversion; picks: string[]; service: boolean };
+/** "Order as" on the price book item: 1 `unit` for every `per` of the quote's unit. */
+export type Conversion = { unit: string; per: number; rounding: string } | null;
+const toConv = (p: { poUnit: string | null; poPer: unknown; poRounding: string } | null | undefined): Conversion =>
+  p?.poUnit && Number(p.poPer) > 0 ? { unit: p.poUnit, per: Number(p.poPer), rounding: p.poRounding } : null;
+
+/**
+ * The job's work order lines (the approved option, without unpicked add-ons), with the real quantity: ArcSite lines are
+ * often 1 × the total with the size in qtyNote ("450.5 sq ft"), so that number is used.
+ */
+export async function jobWorkLines(jobId: string): Promise<WorkLine[]> {
+  const job = await db.job.findUnique({ where: { id: jobId }, select: { quoteId: true } });
+  if (!job?.quoteId) return [];
+  const q = await db.quote.findUnique({ where: { id: job.quoteId }, select: {
+    approvedOptionId: true,
+    options: { select: { id: true, selected: true, lineItems: { where: { isOptional: false }, orderBy: { order: "asc" }, select: {
+      id: true, name: true, description: true, quantity: true, unit: true, qtyNote: true, section: true, productId: true, product: { select: { category: true, vendorId: true, onPo: true, poUnit: true, poPer: true, poRounding: true } },
+      selections: { select: { group: { select: { name: true } }, option: { select: { name: true } } } } } } } } } });
+  const option = q?.options.find((o) => o.id === q.approvedOptionId) ?? q?.options.find((o) => o.selected) ?? q?.options[0];
+  return (option?.lineItems ?? []).map((l) => {
+    const m = l.qtyNote?.match(/([\d,]*\.?\d+)\s*(.*)/);
+    const noteQty = m ? Number(m[1].replace(/,/g, "")) : 0;
+    const fromNote = noteQty > 0 && Number(l.quantity) === 1;
+    return {
+      id: l.id, name: l.name, description: l.description ?? "", section: l.section ?? "", productId: l.productId, vendorId: l.product?.vendorId ?? null, onPo: l.product?.onPo ?? false, conv: toConv(l.product),
+      quantity: fromNote ? noteQty : Number(l.quantity),
+      unit: normUnit(fromNote ? (m![2] || ENUM_UNIT[l.unit]) : ENUM_UNIT[l.unit] ?? l.unit),
+      picks: l.selections.filter((s) => s.option).map((s) => `${s.group.name}: ${s.option!.name}`),
+      service: l.product?.category === "service" || l.unit === "HOUR",
+    };
+  });
+}
+
+/** "turf, putting green" → ["turf", "putting green"] */
+export const words = (s: string | null | undefined) => (s ?? "").split(/[,\n;]+/).map((w) => w.trim().toLowerCase()).filter(Boolean);
+/** Any word matches the line's name or section, and no "-word" does ("turf, -removal" skips "Turf removal"). */
+export const matches = (line: { name: string; section: string }, ws: string[]) => {
+  const hay = `${line.name} ${line.section}`.toLowerCase();
+  // "turf & install" needs both words in the line ("Artificial Turf Installation").
+  const has = (w: string) => w.split("&").map((x) => x.trim()).filter(Boolean).every((x) => hay.includes(x));
+  const no = ws.filter((w) => w.startsWith("-")).map((w) => w.slice(1).trim()).filter(Boolean);
+  return ws.some((w) => !w.startsWith("-") && has(w)) && !no.some((w) => has(w));
+};
+
+/** Round an order quantity up to a whole unit (you can't order 2.3 bags). */
+const roundUp = (n: number) => Math.ceil(n - 1e-9);
+const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+
+export type DraftLine = { name: string; quantity: number; unit: string; unitCost: number; note: string | null; source: "product" | "material" };
+export type Draft = { vendorId: string | null; lines: DraftLine[] };
+
+/** Works out what to order for a job, grouped by vendor (vendorId null = no vendor picked yet). Doesn't save anything. */
+export async function planPurchaseOrders(jobId: string): Promise<{ drafts: Draft[]; notOrdered: WorkLine[] }> {
+  const [lines, vendors, materials] = await Promise.all([
+    jobWorkLines(jobId),
+    db.vendor.findMany({ where: { active: true }, orderBy: { name: "asc" } }),
+    db.baseMaterial.findMany({ where: { active: true }, orderBy: [{ order: "asc" }, { name: "asc" }] }),
+  ]);
+  // Lines not linked to a price book item use the item with the same name, if there is one.
+  const named = await db.product.findMany({ where: { name: { in: lines.filter((l) => !l.productId).map((l) => l.name.trim()), mode: "insensitive" } },
+    orderBy: { active: "desc" }, select: { name: true, vendorId: true, onPo: true, poUnit: true, poPer: true, poRounding: true } });
+  const byName = new Map<string, { vendorId: string | null; onPo: boolean; conv: Conversion }>();
+  for (const p of named) if (!byName.has(p.name.trim().toLowerCase())) byName.set(p.name.trim().toLowerCase(), { vendorId: p.vendorId, onPo: p.onPo, conv: toConv(p) });
+  const byVendor = new Map<string | null, DraftLine[]>();
+  const add = (v: string | null, l: DraftLine) => byVendor.set(v, [...(byVendor.get(v) ?? []), l]);
+  const notOrdered: WorkLine[] = [];
+
+  for (const l of lines) {
+    // Only price book items switched to "Order on PO" are ordered (David 2026-11-29: products only, never installation or labor).
+    // Vendor: the one picked on the item, else the vendor whose "supplies" words match, else a PO with no vendor yet.
+    const item = l.productId ? { vendorId: l.vendorId, onPo: l.onPo, conv: l.conv } : byName.get(l.name.trim().toLowerCase());
+    if (!item?.onPo) { notOrdered.push(l); continue; }
+    const vendor = item.vendorId ? vendors.find((v) => v.id === item.vendorId) : vendors.find((v) => matches(l, words(v.supplies)));
+    // Sold differently than quoted (infill: quoted by the sq ft, bought by the bag): convert, and keep the working-out in the note.
+    const c = item.conv;
+    const exact = c ? l.quantity / c.per : l.quantity;
+    const qty = !c ? Math.round(l.quantity * 100) / 100 : Math.max(1, c.rounding === "down" ? Math.floor(exact + 1e-9) : c.rounding === "nearest" ? Math.round(exact) : roundUp(exact));
+    const calc = c ? `For ${fmt(l.quantity)} ${l.unit}: 1 ${c.unit} per ${fmt(c.per)} ${l.unit}, rounded ${c.rounding === "nearest" ? "to nearest" : c.rounding}.` : "";
+    add(vendor?.id ?? null, { name: l.name, quantity: qty, unit: c ? c.unit : l.unit, unitCost: 0, note: [l.picks.join(" · "), calc].filter(Boolean).join(" · ") || null, source: "product" });
+  }
+
+  for (const m of materials) {
+    const ws = words(m.matchText);
+    const perUnit = normUnit(m.perUnit);
+    const hit = lines.filter((l) => matches(l, ws) && l.unit === perUnit);
+    const size = hit.reduce((s, l) => s + l.quantity, 0);
+    if (!size || Number(m.perQty) <= 0) continue;
+    const waste = Number(m.wastePercent);
+    const exact = (size / Number(m.perQty)) * Number(m.amount) * (1 + waste / 100);
+    // Rounding down can't go below 1 (a small turf job still needs a bag of infill).
+    const qty = m.rounding === "down" ? Math.max(1, Math.floor(exact + 1e-9)) : m.rounding === "nearest" ? Math.max(1, Math.round(exact)) : roundUp(exact);
+    const rule = `${fmt(Number(m.amount))} ${m.orderUnit} per ${fmt(Number(m.perQty))} ${perUnit}${waste ? ` + ${fmt(waste)}% waste` : ""}, rounded ${m.rounding === "down" ? "down" : m.rounding === "nearest" ? "to nearest" : "up"}`;
+    // Pick the kind off the work order (e.g. silica vs cooling tech infill), from any line's name, description or color picks.
+    const variants = (m.variants ?? "").split("\n").map((v) => v.split("=")).filter((v) => v.length === 2 && v[0].trim() && v[1].trim())
+      .map(([w, n]) => ({ word: w.trim().toLowerCase(), name: n.trim() }));
+    const variant = variants.find((v) => lines.some((l) => `${l.name} ${l.description} ${l.section} ${l.picks.join(" ")}`.toLowerCase().includes(v.word)));
+    const kindNote = variants.length && !variant ? ` The work order doesn't say which kind (${variants.map((v) => v.word).join(" or ")}), so check before sending.` : "";
+    add(m.vendorId, { name: variant?.name ?? m.name, quantity: qty, unit: m.orderUnit, unitCost: Number(m.unitCost), source: "material",
+      note: `For ${fmt(size)} ${perUnit} (${[...new Set(hit.map((h) => h.name))].join(", ")}): ${rule}.${kindNote}` });
+  }
+
+  // Vendors in name order, "no vendor" last.
+  const order = (id: string | null) => (id === null ? 1e9 : vendors.findIndex((v) => v.id === id));
+  const drafts = [...byVendor].sort((a, b) => order(a[0]) - order(b[0])).map(([vendorId, ls]) => ({ vendorId, lines: ls }));
+  return { drafts, notOrdered };
+}
+
+/** The job site address, for "Deliver to". */
+async function jobAddress(jobId: string) {
+  const job = await db.job.findUnique({ where: { id: jobId }, select: { customer: { select: { displayName: true } },
+    property: { select: { street1: true, street2: true, city: true, state: true, zip: true } } } });
+  const p = job?.property;
+  const addr = p ? [p.street1, p.street2, [p.city, p.state, p.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ") : "";
+  return [job?.customer.displayName, addr].filter(Boolean).join(" · ") || null;
+}
+
+/**
+ * Saves the plan as draft POs. Existing drafts for the job are replaced; sent or received POs are never touched,
+ * and their vendors are skipped so nothing is ordered twice. Returns how many drafts were made.
+ */
+export async function buildPurchaseOrders(jobId: string, userId: string | null): Promise<number> {
+  const [{ drafts }, existing, deliverTo, job] = await Promise.all([
+    planPurchaseOrders(jobId),
+    db.purchaseOrder.findMany({ where: { jobId }, select: { id: true, status: true, vendorId: true } }),
+    jobAddress(jobId),
+    db.job.findUniqueOrThrow({ where: { id: jobId }, select: { startAt: true } }),
+  ]);
+  const ordered = new Set(existing.filter((p) => PO_ORDERED.includes(p.status)).map((p) => p.vendorId));
+  const todo = drafts.filter((d) => !ordered.has(d.vendorId) && d.lines.length);
+  await db.$transaction([
+    db.purchaseOrder.deleteMany({ where: { jobId, status: "draft" } }),
+    ...todo.map((d) => db.purchaseOrder.create({ data: {
+      jobId, vendorId: d.vendorId, deliverTo, createdById: userId,
+      // Materials go out the day before the install, per Ryze's proposal timeline.
+      neededBy: job.startAt ? new Date(job.startAt.getTime() - 86_400_000) : null,
+      lines: { create: d.lines.map((l, i) => ({ ...l, order: i })) } } })),
+  ]);
+  return todo.length;
+}
+
+/** Called when a job moves stage: reaching Materials Pending drafts the POs (once; the PM can rebuild them on the job page). */
+export async function onJobStage(jobId: string, stageKey: string, userId: string | null) {
+  if (stageKey !== "materials_pending") return;
+  if (await db.purchaseOrder.count({ where: { jobId } })) return;
+  await buildPurchaseOrders(jobId, userId);
+}
+
+/** True when the job has POs and every one that isn't cancelled has gone to its vendor. */
+export async function allOrdered(jobId: string) {
+  const pos = await db.purchaseOrder.findMany({ where: { jobId, status: { not: "cancelled" } }, select: { status: true } });
+  return pos.length > 0 && pos.every((p) => PO_ORDERED.includes(p.status));
+}
+
+export const poTotal = (lines: { quantity: unknown; unitCost: unknown }[]) =>
+  lines.reduce((s, l) => s + Number(l.quantity) * Number(l.unitCost), 0);
+
+/** The note as the vendor sees it: color picks and the PM's notes, without Ryze's working-out ("For 500 sq ft: …"). */
+export const vendorNote = (note: string | null) => note?.replace(/(^|\s·\s)For [^·]*$/, "").trim() || null;
+
+/** The email to the vendor, for the Mail app (mailto:). */
+export function poEmail(po: { number: number; neededBy: Date | null; deliverTo: string | null; notes: string | null;
+  vendor: { contactName: string | null } | null; job: { number: number };
+  lines: { name: string; quantity: unknown; unit: string; note: string | null }[] }, link: string) {
+  const when = po.neededBy ? po.neededBy.toLocaleDateString("en-US", { timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric" }) : "as soon as possible";
+  const body = [
+    `Hi${po.vendor?.contactName ? ` ${po.vendor.contactName.split(" ")[0]}` : ""},`, "",
+    `Please fill Ryze Outdoor Creations purchase order #${po.number} (job #${po.job.number}):`, "",
+    ...po.lines.map((l) => `- ${fmt(Number(l.quantity))} ${l.unit}  ${l.name}${vendorNote(l.note) ? ` (${vendorNote(l.note)})` : ""}`), "",
+    `Needed by: ${when}`,
+    ...(po.deliverTo ? [`Deliver to: ${po.deliverTo}`] : []),
+    ...(po.notes ? ["", po.notes] : []), "",
+    ...(link ? [`PDF copy of this order: ${link}`, ""] : []),
+    "Please reply to confirm. Thank you!", "Ryze Outdoor Creations",
+  ].join("\n");
+  return { subject: `Ryze purchase order #${po.number}`, body };
+}
+
+/** The vendor's no-login link token for a PO, made the first time it's needed. */
+export async function poToken(poId: string) {
+  const po = await db.purchaseOrder.findUniqueOrThrow({ where: { id: poId }, select: { publicToken: true } });
+  if (po.publicToken) return po.publicToken;
+  const publicToken = randomBytes(18).toString("base64url");
+  await db.purchaseOrder.update({ where: { id: poId }, data: { publicToken } });
+  return publicToken;
+}

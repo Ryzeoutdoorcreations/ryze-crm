@@ -1,31 +1,61 @@
 import { requireAccess } from "@/lib/auth";
+import { db } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { listReps } from "@/lib/reps";
 import { BookNowFields } from "@/components/book-now-fields";
+import { AddressFields } from "@/components/address-fields";
+import { placesReady } from "@/lib/places";
+import { addDay, eventDays, eventTeam, todayAz } from "@/lib/events";
 import { addEventLead } from "../actions";
 
-const big = "w-full rounded-lg border border-slate-300 px-4 py-3 text-lg";
+const big = "w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-lg";
 
 /** Tablet form for the events team: big fields, saves, and clears for the next person. */
-export default async function EventLeadPage({ searchParams }: { searchParams: Promise<{ event?: string; saved?: string; error?: string; booked?: string }> }) {
-  const { perms } = await requireAccess("leads", "create");
-  const { event = "", saved, error, booked } = await searchParams;
-  const reps = can(perms, "scheduling", "create") ? await listReps() : [];
+export default async function EventLeadPage({ searchParams }: { searchParams: Promise<{ event?: string; eventId?: string; workerId?: string; saved?: string; error?: string; booked?: string; dup?: string }> }) {
+  const { perms, user } = await requireAccess("leads", "create");
+  const sp = await searchParams;
+  const today = todayAz();
+  const [reps, events, team, clock] = await Promise.all([
+    can(perms, "scheduling", "create") ? listReps() : [],
+    // Today's events first, then the rest of the week, and a few days back for late entries.
+    db.event.findMany({ where: { status: { not: "cancelled" }, endDay: { gte: addDay(today, -3) }, startDay: { lte: addDay(today, 7) } }, orderBy: [{ startDay: "asc" }, { opensAt: "asc" }] }),
+    eventTeam({ activeOnly: true }),
+    db.timeEntry.findFirst({ where: { userId: user.id, clockOutAt: null }, select: { eventId: true } }),
+  ]);
+  const running = events.filter((e) => e.startDay <= today && e.endDay >= today);
+  const eventId = sp.eventId ?? clock?.eventId ?? (running.length === 1 ? running[0].id : "");
+  const workerId = sp.workerId ?? (team.some((t) => t.userId === user.id) ? user.id : "");
   return (
-    <div className="max-w-xl mx-auto space-y-4">
+    <div className="mx-auto max-w-xl space-y-4">
       <h1 className="text-2xl font-bold text-slate-900">Event sign-up</h1>
-      {saved && <p className="rounded-lg bg-green-50 border border-green-200 px-4 py-3 text-green-900">Thanks! {saved} is saved{booked ? `, with an appointment ${booked}` : ""}. Ready for the next person.</p>}
-      {error && <p className="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-red-800">{error}</p>}
+      {sp.saved && <p className="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-green-900">Thanks! {sp.saved} is saved{sp.booked ? `, with an appointment ${sp.booked}` : ""}. Ready for the next person.
+        {sp.dup ? " They were already in RyzeOS with an open deal, so this was added to their history and doesn't count as a new event lead." : ""}</p>}
+      {sp.error && <p className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-red-800">{sp.error}</p>}
       <form action={addEventLead} className="space-y-3">
-        <label className="block text-sm font-medium text-slate-700">Event<input name="campaign" defaultValue={event} required placeholder="e.g. Tucson Home Show 2026" className={big} /></label>
+        {events.length ? (
+          <label className="block text-sm font-medium text-slate-700">Event
+            <select name="eventId" defaultValue={eventId} required className={big}>
+              <option value="" disabled>Pick the event…</option>
+              {events.map((e) => <option key={e.id} value={e.id}>{e.name} · {e.startDay <= today && e.endDay >= today ? "today" : eventDays(e)}</option>)}
+            </select></label>
+        ) : (
+          <label className="block text-sm font-medium text-slate-700">Event<input name="campaign" defaultValue={sp.event ?? ""} required placeholder="e.g. Tucson Home Show 2026" className={big} />
+            <span className="mt-1 block text-xs font-normal text-slate-500">Add the event on the Events page so its leads are counted there.</span></label>
+        )}
+        {team.length > 0 && (
+          <label className="block text-sm font-medium text-slate-700">Booked by (gets the bonus)
+            <select name="workerId" defaultValue={workerId} className={big}>
+              <option value="">Not a brand ambassador</option>
+              {team.map((t) => <option key={t.userId} value={t.userId}>{t.user.name}</option>)}
+            </select></label>
+        )}
         <div className="grid grid-cols-2 gap-3">
           <input name="firstName" placeholder="First name" required autoComplete="off" className={big} />
           <input name="lastName" placeholder="Last name" autoComplete="off" className={big} />
         </div>
         <input name="phone" placeholder="Phone" inputMode="tel" required autoComplete="off" className={big} />
         <input name="email" placeholder="Email" type="email" autoComplete="off" className={big} />
-        <input name="street" placeholder="Street address" autoComplete="off" className={big} />
-        <div className="grid grid-cols-[1fr_8rem] gap-3"><input name="city" placeholder="City" autoComplete="off" className={big} /><input name="zip" placeholder="Zip" inputMode="numeric" autoComplete="off" className={big} /></div>
+        <AddressFields lookup={placesReady()} big />
         <textarea name="notes" placeholder="What are they interested in? (turf, pavers, pergola…)" rows={2} className={big} />
         <BookNowFields reps={reps} large />
         <button className="w-full rounded-lg bg-violet-700 py-4 text-lg font-semibold text-white">Save and next</button>

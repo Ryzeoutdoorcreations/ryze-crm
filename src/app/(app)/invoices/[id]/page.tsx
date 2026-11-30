@@ -9,7 +9,8 @@ import { invoiceToken, loadInvoice } from "@/lib/invoice-view";
 import { InvoiceDocument } from "@/components/invoice-document";
 import { PrintButton } from "@/components/print-button";
 import { CopyLink } from "@/components/copy-link";
-import { recordPaymentAction, sendInvoiceAction, voidInvoiceAction } from "../actions";
+import { emailInvoiceAction, recordPaymentAction, sendInvoiceAction, voidInvoiceAction } from "../actions";
+import { emailReady } from "@/lib/email";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm block";
 const btn = "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700";
@@ -26,6 +27,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
   const token = inv.status === "draft" || inv.status === "void" ? null : await invoiceToken(inv.id);
   const site = process.env.URL ?? "https://ryzecrm.netlify.app";
+  const emailOn = emailReady();
   return (
     <div className="space-y-4 max-w-3xl">
       <div className="flex flex-wrap items-center gap-2 print:hidden">
@@ -44,12 +46,16 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
       <InvoiceDocument inv={inv} internal />
       {inv.financed && open && <p className="text-xs text-slate-500 print:hidden">When GoodLeap pays, record it below with the method GoodLeap. It isn&apos;t counted as paid before then.</p>}
 
-      {inv.status === "draft" && can(perms, "financials", "edit") && (
-        <form action={sendInvoiceAction} className="flex items-center gap-3 text-sm print:hidden">
-          <input type="hidden" name="invoiceId" value={inv.id} />
-          <button className="rounded-md bg-sky-700 px-3 py-1.5 font-medium text-white">Mark as sent</button>
-          <span className="text-slate-500">Use this once the customer has the invoice (sending it from the CRM comes with GoodLeap/email).</span>
-        </form>
+      {inv.status !== "void" && can(perms, "financials", "edit") && (emailOn || inv.status === "draft") && (
+        <div className="flex flex-wrap items-center gap-3 text-sm print:hidden">
+          {emailOn && (inv.customer.email
+            ? <form action={emailInvoiceAction}><input type="hidden" name="invoiceId" value={inv.id} />
+                <button className="rounded-md bg-violet-700 px-3 py-1.5 font-medium text-white">{inv.status === "draft" ? "Email to customer" : "Email again"}</button></form>
+            : <span className="text-slate-500">Add an email address on the customer&apos;s page to email this invoice.</span>)}
+          {inv.status === "draft" && <form action={sendInvoiceAction}><input type="hidden" name="invoiceId" value={inv.id} />
+            <button className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700">Mark as sent</button></form>}
+          {inv.status === "draft" && <span className="text-slate-500">{emailOn ? "Mark as sent if you gave it to them another way." : "Use this once the customer has the invoice."}</span>}
+        </div>
       )}
 
       <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-3 print:hidden">

@@ -1,66 +1,68 @@
-import Link from "next/link";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
 import { customerScope } from "@/lib/scope";
-import { phone } from "@/lib/format";
+import { SimpleList, filterChips, shortDate, addressLine, type ListRow } from "@/components/simple-list";
 
 const PAGE = 50;
+/** A job still in progress: in a production stage that isn't completed or cancelled. */
+const OPEN_JOB: Prisma.JobWhereInput = { stage: { isWon: false, isLost: false }, serviceCall: { is: null } };
+// (Service calls are left out: a past customer with an open service call is still a past customer.)
+const LABEL: Record<string, string> = { active: "Active customers", past: "Past customers", lead: "Leads", archived: "Archived customers", dup: "Possible duplicates" };
 
-export default async function Customers({ searchParams }: { searchParams: Promise<{ q?: string; page?: string; dup?: string }> }) {
+export default async function Customers({ searchParams }: { searchParams: Promise<{ q?: string; page?: string; status?: string; dup?: string }> }) {
   const session = await requireAccess("customers");
-  const { q = "", page = "1", dup } = await searchParams;
+  const sp = await searchParams;
+  const { q = "", page = "1" } = sp;
+  const status = sp.status ?? (sp.dup ? "dup" : "");
   const p = Math.max(1, Number(page) || 1);
   const term = q.trim();
+  // Active = a job in progress right now (its production stage isn't completed or cancelled); Past = only finished jobs;
+  // Lead = no job yet. Archived customers only show under their own chip.
+  const byStatus: Prisma.CustomerWhereInput =
+    status === "archived" ? { archived: true }
+    : status === "active" ? { archived: false, jobs: { some: OPEN_JOB } }
+    : status === "past" ? { archived: false, jobs: { some: {}, none: OPEN_JOB } }
+    : status === "lead" ? { archived: false, jobs: { none: {} } }
+    : status === "dup" ? { tags: { has: "possible-duplicate" } }
+    : { archived: false };
+  const digits = term.replace(/\D/g, "");
   const where: Prisma.CustomerWhereInput = {
-    isTest: false, mergedIntoId: null, AND: [customerScope(session)],
-    ...(dup ? { tags: { has: "possible-duplicate" } } : {}),
+    isTest: false, mergedIntoId: null, AND: [customerScope(session), byStatus],
     ...(term ? { OR: [
       { displayName: { contains: term, mode: "insensitive" } },
       { email: { contains: term, mode: "insensitive" } },
-      { phone: { contains: term.replace(/\D/g, "") || term } },
+      ...(digits.length >= 3 ? [{ phone: { contains: digits } }] : []),
+      { billingStreet1: { contains: term, mode: "insensitive" } },
       { properties: { some: { OR: [{ street1: { contains: term, mode: "insensitive" } }, { city: { contains: term, mode: "insensitive" } }] } } },
     ] } : {}),
   };
-  const [rows, total] = await Promise.all([
-    db.customer.findMany({ where, orderBy: { updatedAt: "desc" }, skip: (p - 1) * PAGE, take: PAGE,
-      include: { properties: { take: 1 }, opportunities: { take: 1, orderBy: { updatedAt: "desc" }, include: { stage: true } } } }),
+  const [found, total] = await Promise.all([
+    db.customer.findMany({ where, orderBy: { updatedAt: "desc" }, skip: (p - 1) * PAGE, take: PAGE, select: {
+      id: true, displayName: true, archived: true, tags: true, updatedAt: true, billingStreet1: true, billingCity: true,
+      properties: { take: 1, select: { street1: true, city: true } }, _count: { select: { jobs: true } }, jobs: { where: OPEN_JOB, take: 1, select: { id: true } },
+      opportunities: { take: 1, orderBy: { updatedAt: "desc" }, select: { stage: { select: { name: true, color: true, isWon: true, isLost: true } } } } } }),
     db.customer.count({ where }),
   ]);
-  const qs = (n: number) => `?${new URLSearchParams({ ...(term ? { q: term } : {}), ...(dup ? { dup } : {}), page: String(n) })}`;
+  const rows: ListRow[] = found.map((c) => {
+    const stage = c.opportunities[0]?.stage;
+    return {
+      id: c.id, href: `/customers/${c.id}`, name: c.displayName,
+      sub: [shortDate(c.updatedAt), addressLine(c.properties[0]) ?? addressLine({ street1: c.billingStreet1, city: c.billingCity })],
+      // A lead in the sales pipeline shows its stage (e.g. "Rehash"), so reps see where it stands at a glance.
+      status: c.archived ? { label: "Archived", dot: "gray" }
+        : c.jobs.length ? { label: "Active", dot: "green" }
+        : c._count.jobs ? { label: "Past", dot: "violet" }
+        : stage && !stage.isWon && !stage.isLost ? { label: stage.name, dot: stage.color as `#${string}` }
+        : { label: "Lead", dot: "blue" },
+      flag: c.tags.includes("possible-duplicate") ? "Duplicate?" : null,
+    };
+  });
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-end gap-3 justify-between">
-        <h1 className="text-2xl font-bold text-slate-900">Customers <span className="text-slate-400 font-normal text-lg">{total.toLocaleString()}</span></h1>
-        <form className="flex gap-2 w-full sm:w-auto">
-          <input name="q" defaultValue={term} placeholder="Name, phone, email or address" className="flex-1 sm:w-72 rounded-md border border-slate-300 px-3 py-2 text-sm" />
-          <button className="rounded-md bg-slate-900 text-white px-4 text-sm">Search</button>
-        </form>
-      </div>
-      <div className="text-sm"><Link href={dup ? "/customers" : "/customers?dup=1"} className="text-violet-700 hover:underline">{dup ? "Show all customers" : "Show possible duplicates"}</Link></div>
-      <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead className="bg-slate-50 text-left text-slate-500">
-            <tr><th className="px-4 py-2 font-medium">Name</th><th className="px-4 py-2 font-medium">Phone</th><th className="px-4 py-2 font-medium">Email</th><th className="px-4 py-2 font-medium">City</th><th className="px-4 py-2 font-medium">Stage</th></tr>
-          </thead>
-          <tbody>
-            {rows.map((c) => (
-              <tr key={c.id} className="border-t border-slate-100 hover:bg-slate-50">
-                <td className="px-4 py-2"><Link className="font-medium text-slate-900 hover:text-violet-700" href={`/customers/${c.id}`}>{c.displayName}</Link>
-                  {c.tags.includes("possible-duplicate") && <span className="ml-2 text-xs rounded bg-amber-100 text-amber-800 px-1.5 py-0.5">possible duplicate</span>}</td>
-                <td className="px-4 py-2 whitespace-nowrap">{phone(c.phone)}</td>
-                <td className="px-4 py-2">{c.email}</td>
-                <td className="px-4 py-2">{c.properties[0]?.city ?? c.billingCity}</td>
-                <td className="px-4 py-2">{c.opportunities[0] && <span className="text-xs rounded-full px-2 py-0.5 text-white" style={{ background: c.opportunities[0].stage.color }}>{c.opportunities[0].stage.name}</span>}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <div className="flex gap-3 text-sm">
-        {p > 1 && <Link href={qs(p - 1)} className="text-violet-700">← Previous</Link>}
-        {p * PAGE < total && <Link href={qs(p + 1)} className="text-violet-700">Next →</Link>}
-      </div>
-    </div>
+    <SimpleList title="Customers" total={total} base="/customers" icon="person" term={term}
+      placeholder="Search name, phone, email or address" params={{ q: term, status }}
+      chips={filterChips("status", status, [["active", "Active"], ["lead", "Lead"], ["past", "Past customers"], ["archived", "Archived"], ["dup", "Possible duplicates"]])}
+      heading={term ? `Results (${total.toLocaleString()})` : LABEL[status] ?? "Recent customers"}
+      rows={rows} page={p} pageSize={PAGE} empty={term ? "No customers match that search." : "No customers here yet."} />
   );
 }

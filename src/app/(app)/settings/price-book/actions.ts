@@ -1,4 +1,5 @@
 "use server";
+import { guessOnPo, guessOrderAs } from "@/lib/purchasing-defaults";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import type { Prisma, PricingUnit } from "@prisma/client";
@@ -30,11 +31,21 @@ async function photo(f: FormData) {
   return { imageMime: file.type, imageData: Buffer.from(await file.arrayBuffer()) };
 }
 
+/** "Order as": 1 poUnit per poPer of the quote's unit (blank = order the quote's quantity). */
+function orderAs(f: FormData) {
+  const per = Number(s(f, "poPer").replace(/,/g, ""));
+  const unit = s(f, "poUnit");
+  if (!unit || !(per > 0)) return { poUnit: null, poPer: null, poRounding: "up" };
+  return { poUnit: unit.slice(0, 20), poPer: per, poRounding: ["up", "down", "nearest"].includes(s(f, "poRounding")) ? s(f, "poRounding") : "up" };
+}
+
 function fields(f: FormData) {
   const unit = UNITS.includes(s(f, "unit")) ? (s(f, "unit") as PricingUnit) : "EACH";
   return { name: s(f, "name").slice(0, 200), description: s(f, "description").slice(0, 2000) || null, category: s(f, "category") === "service" ? "service" : "product", unit,
     price: n(f, "price"), materialCost: n(f, "materialCost"), laborCost: n(f, "laborCost"), sku: s(f, "sku") || null,
-    section: s(f, "section").slice(0, 60) || null, choiceGroup: s(f, "choiceGroup").slice(0, 60) || null, active: f.get("active") !== null ? f.get("active") === "on" : true };
+    section: s(f, "section").slice(0, 60) || null, choiceGroup: s(f, "choiceGroup").slice(0, 60) || null, active: f.get("active") !== null ? f.get("active") === "on" : true,
+    // Purchase orders: "Order on PO" switch and the vendor it's bought from (only when the form has the PO fields).
+    ...(f.get("hasPo") ? { onPo: f.get("onPo") === "on", ...orderAs(f), vendor: s(f, "vendorId") ? { connect: { id: s(f, "vendorId") } } : s(f, "id") ? { disconnect: true } : undefined } : {}) };
 }
 
 export async function saveProductAction(f: FormData) {
@@ -114,7 +125,7 @@ export async function importProductFileAction(f: FormData) {
       if (id) { await db.product.update({ where: { id }, data }); updated++; }
       else {
         const p = await db.product.create({ data: { ...(data as Prisma.ProductCreateInput), name: it.name, category: it.category ?? "product", unit: it.unit ?? "EACH", price: it.price ?? 0,
-          materialCost: it.materialCost ?? 0, laborCost: it.laborCost ?? 0 } });
+          materialCost: it.materialCost ?? 0, laborCost: it.laborCost ?? 0, onPo: guessOnPo(it.name, it.category), ...guessOrderAs(it.name) } });
         if (it.sku) bySku.set(it.sku.toLowerCase(), p.id);
         byName.set(it.name.toLowerCase(), p.id);
         created++;

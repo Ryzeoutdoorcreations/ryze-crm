@@ -8,8 +8,9 @@ import { deleteAllProductsAction, deleteProductAction, importArcsiteAction, impo
 export const dynamic = "force-dynamic";
 const UNIT: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hour" };
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
+const PO_UNITS = ["bag", "ton", "roll", "pallet", "box", "ea", "cu yd", "lin ft", "sq ft"];
 
-function ProductForm({ p, sections, groups, q, looks }: { p?: Awaited<ReturnType<typeof load>>[number]; sections: string[]; groups: string[]; q: string; looks: { id: string; name: string }[] }) {
+function ProductForm({ p, sections, groups, q, looks, vendors }: { p?: Awaited<ReturnType<typeof load>>[number]; sections: string[]; groups: string[]; q: string; looks: { id: string; name: string }[]; vendors: { id: string; name: string }[] }) {
   return (
     <form action={saveProductAction} className="grid gap-3 sm:grid-cols-6">
       {p && <input type="hidden" name="id" value={p.id} />}
@@ -25,6 +26,17 @@ function ProductForm({ p, sections, groups, q, looks }: { p?: Awaited<ReturnType
       <label className="text-xs text-slate-600">Choice group<input name="choiceGroup" list="pb-groups" defaultValue={p?.choiceGroup ?? ""} placeholder="e.g. Turf type" className={`${input} block w-full`} /></label>
       <label className="text-xs text-slate-600 sm:col-span-6">What the customer sees (description on the proposal)
         <textarea name="description" rows={2} defaultValue={p?.description ?? ""} className={`${input} block w-full`} /></label>
+      <fieldset className="sm:col-span-6 flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"><input type="hidden" name="hasPo" value="1" />
+        <label className="flex items-center gap-2 font-medium text-slate-800"><input type="checkbox" name="onPo" defaultChecked={p ? p.onPo : true} className="h-5 w-5" /> Order on purchase orders</label>
+        <label className="flex items-center gap-2 text-xs text-slate-600">from
+          <select name="vendorId" defaultValue={p?.vendorId ?? ""} className={input}><option value="">Vendor: automatic</option>{vendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</select></label>
+        <span className="flex flex-wrap items-center gap-2 text-xs text-slate-600">Order as 1
+          <select name="poUnit" defaultValue={p?.poUnit ?? ""} className={input}><option value="">same as quote</option>{[...new Set([p?.poUnit ?? "bag", ...PO_UNITS])].filter(Boolean).map((u) => <option key={u}>{u}</option>)}</select>
+          per <input name="poPer" inputMode="decimal" defaultValue={p?.poPer ? Number(p.poPer) : ""} placeholder="25" className={`${input} w-20`} />
+          {UNIT[p?.unit ?? "SQFT"] ?? "units"} on the quote,
+          <select name="poRounding" defaultValue={p?.poRounding ?? "up"} className={input}><option value="up">round up</option><option value="down">round down</option><option value="nearest">nearest</option></select></span>
+        <span className="w-full text-xs text-slate-500">Turn this off for installation, labor and demo items. Only items that are on get sent to vendors. Use &quot;Order as&quot; when the vendor sells it differently than you quote it (infill: 1 bag per 25 sq ft).</span>
+      </fieldset>
       {looks.length > 0 && (
         <fieldset className="sm:col-span-6 text-xs text-slate-600"><input type="hidden" name="hasLooks" value="1" />
           <legend>Customer picks on the proposal (<a href="/settings/selections" className="text-violet-700 underline">Colors &amp; materials</a>)</legend>
@@ -49,14 +61,15 @@ const load = (q: string, show: string) => db.product.findMany({
   where: { ...(show === "inactive" ? { active: false } : show === "all" ? {} : { active: true }),
     ...(q ? { OR: [{ name: { contains: q, mode: "insensitive" } }, { sku: { contains: q, mode: "insensitive" } }, { section: { contains: q, mode: "insensitive" } }] } : {}) },
   orderBy: [{ section: "asc" }, { name: "asc" }],
-  select: { id: true, name: true, sku: true, category: true, unit: true, price: true, materialCost: true, laborCost: true, section: true, choiceGroup: true, description: true, imageMime: true, active: true, updatedAt: true, arcsiteProductId: true, selectionGroups: { select: { id: true, name: true } } } });
+  select: { id: true, name: true, sku: true, category: true, unit: true, price: true, materialCost: true, laborCost: true, section: true, choiceGroup: true, description: true, imageMime: true, active: true, updatedAt: true, arcsiteProductId: true, onPo: true, vendorId: true, vendor: { select: { name: true } }, poUnit: true, poPer: true, poRounding: true, selectionGroups: { select: { id: true, name: true } } } });
 
 export default async function PriceBookPage({ searchParams }: { searchParams: Promise<{ q?: string; show?: string; ok?: string; error?: string }> }) {
   const { perms } = await requirePriceBookAdmin();
   const canDelete = can(perms, "settings", "delete") || can(perms, "quotes", "delete");
   const sp = await searchParams;
   const q = (sp.q ?? "").trim(), show = sp.show ?? "active";
-  const [items, meta, looks] = await Promise.all([load(q, show), db.product.findMany({ select: { section: true, choiceGroup: true } }), db.selectionGroup.findMany({ orderBy: [{ order: "asc" }, { name: "asc" }], select: { id: true, name: true } })]);
+  const [items, meta, looks, vendors] = await Promise.all([load(q, show), db.product.findMany({ select: { section: true, choiceGroup: true } }), db.selectionGroup.findMany({ orderBy: [{ order: "asc" }, { name: "asc" }], select: { id: true, name: true } }),
+    db.vendor.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } })]);
   const sections = [...new Set(meta.map((m) => m.section).filter(Boolean))] as string[];
   const groups = [...new Set(meta.map((m) => m.choiceGroup).filter(Boolean))] as string[];
   const bySection = new Map<string, typeof items>();
@@ -82,7 +95,7 @@ export default async function PriceBookPage({ searchParams }: { searchParams: Pr
 
       <details className="bg-white rounded-xl border border-slate-200 p-4">
         <summary className="cursor-pointer font-medium text-violet-700">+ Add an item</summary>
-        <div className="mt-3"><ProductForm sections={sections} groups={groups} q={q} looks={looks} /></div>
+        <div className="mt-3"><ProductForm sections={sections} groups={groups} q={q} looks={looks} vendors={vendors} /></div>
       </details>
 
       <form className="flex flex-wrap gap-2">
@@ -103,11 +116,13 @@ export default async function PriceBookPage({ searchParams }: { searchParams: Pr
                   {p.imageMime ? <img src={`/settings/price-book/photo/${p.id}?v=${p.updatedAt.getTime()}`} alt="" className="h-9 w-9 rounded object-cover" /> : <span className="h-9 w-9 rounded bg-slate-100" />}
                   <span className="min-w-0 flex-1"><span className={`block truncate font-medium ${p.active ? "text-slate-900" : "text-slate-400"}`}>{p.name}</span>
                     <span className="block truncate text-xs text-slate-500">{[p.sku ? `SKU ${p.sku}` : null, p.choiceGroup ? `choice: ${p.choiceGroup}` : null, p.selectionGroups.length ? `picks: ${p.selectionGroups.map((g) => g.name).join(", ")}` : null, !p.description ? "no customer description" : null, !p.active ? "inactive" : null].filter(Boolean).join(" · ")}</span></span>
+                  {p.onPo ? <span className="rounded bg-emerald-100 px-1.5 text-xs text-emerald-800" title="Goes on purchase orders">PO{p.vendor ? `: ${p.vendor.name}` : ""}{p.poUnit && Number(p.poPer) ? ` · ${p.poUnit} per ${Number(p.poPer)}` : ""}</span>
+                    : <span className="rounded bg-slate-100 px-1.5 text-xs text-slate-500" title="Not ordered from a vendor">Not on PO</span>}
                   {p.arcsiteProductId && <span className="rounded bg-sky-100 px-1.5 text-xs text-sky-800">ArcSite</span>}
                   <span className="w-28 text-right tabular-nums">{usd(p.price, 2)}<span className="text-xs text-slate-500">/{UNIT[p.unit]}</span></span>
                   <span className="hidden w-24 text-right text-xs tabular-nums text-slate-500 sm:block">cost {usd(Number(p.materialCost) + Number(p.laborCost), 2)}</span>
                 </summary>
-                <div className="border-t border-slate-100 bg-slate-50 px-4 py-4"><ProductForm p={p} sections={sections} groups={groups} q={q} looks={looks} />
+                <div className="border-t border-slate-100 bg-slate-50 px-4 py-4"><ProductForm p={p} sections={sections} groups={groups} q={q} looks={looks} vendors={vendors} />
                   {canDelete && (
                     <details className="mt-3 text-sm">
                       <summary className="cursor-pointer text-red-700">Delete this item…</summary>

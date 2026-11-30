@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { emailReady, siteUrl } from "@/lib/email";
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { PaymentOptions } from "@/components/payment-options";
@@ -34,11 +35,12 @@ function Num({ label, name, value, prefix, suffix, disabled, placeholder, requir
   );
 }
 
-export default async function QuoteEditor({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ option?: string; finok?: string; finerror?: string; delerror?: string }> }) {
+export default async function QuoteEditor({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ option?: string; finok?: string; finerror?: string; delerror?: string; sendok?: string; senderror?: string }> }) {
   const session = await requireAccess("quotes");
   const { perms } = session;
   const { id } = await params;
-  const { option: optionParam, finok, finerror, delerror } = await searchParams;
+  const { option: optionParam, finok, finerror, delerror, sendok, senderror } = await searchParams;
+  const emailOn = emailReady();
   const q = await db.quote.findUnique({ where: { id }, include: { customer: true, property: true, contract: { select: { id: true, number: true, status: true } },
     options: { orderBy: { order: "asc" }, include: { lineItems: { orderBy: { order: "asc" } } } } } });
   if (!q) notFound();
@@ -83,7 +85,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
               <button disabled={q.discountStatus === "pending" || needPhotos > 0} className={`${btn} border border-violet-300 text-violet-800 disabled:opacity-40`}>▶ Present</button></form>)}
           {edit && !["converted", "archived"].includes(q.status) && (
             <form action={sendQuote}><input type="hidden" name="quoteId" value={q.id} />
-              <button disabled={q.discountStatus === "pending" || needPhotos > 0} className={`${btn} bg-violet-700 text-white disabled:opacity-40`}>{q.publicToken ? "Re-share link" : "Send to customer"}</button></form>)}
+              <button disabled={q.discountStatus === "pending" || needPhotos > 0} className={`${btn} bg-violet-700 text-white disabled:opacity-40`}>{emailOn && q.customer.email ? (q.publicToken ? "Email again" : "Email to customer") : q.publicToken ? "Re-share link" : "Send to customer"}</button></form>)}
           {canDeleteQuote(perms, q) && (
             <details className="relative">
               <summary className={`${btn} list-none cursor-pointer border border-red-200 text-red-700 [&::-webkit-details-marker]:hidden`}>🗑 Delete</summary>
@@ -103,6 +105,8 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
           )}
         </div>
       </div>
+      {sendok && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">✉️ {sendok}</p>}
+      {senderror && <p className="rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-900">{senderror}{publicUrl && <> Link: <span className="font-mono break-all select-all">{`${siteUrl()}${publicUrl}`}</span></>}</p>}
       {delerror && <p className="rounded-md bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-800">{delerror}</p>}
       {edit && needPhotos > 0 && !["converted", "archived", "approved"].includes(q.status) && (
         <a href="#yard-photos" className="block rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-900">

@@ -1,6 +1,7 @@
 import { PrismaClient, PipelineKind } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { DEFAULT_ROLES } from "../src/lib/permissions";
+import { BASE_MATCH, DEFAULT_MATERIALS, DEFAULT_VENDORS } from "../src/lib/purchasing-defaults";
 
 const db = new PrismaClient();
 
@@ -27,7 +28,7 @@ export const SALES_STAGES = [
 export const PRODUCTION_STAGES = [
   ["newly_sold", "Scheduled By Rep"], ["intro_call", "Intro call made"], ["pre_production", "Pre-Production"],
   ["materials_pending", "Materials Pending"], ["materials_ordered", "Materials ordered"], ["in_progress", "In Progress"],
-  ["on_hold", "On Hold"], ["payment_pending", "Completed/Payment Pending"], ["repairs", "Repairs"], ["closed_out", "Closed Out"], ["cancelled", "Cancelled"],
+  ["on_hold", "On Hold"], ["payment_pending", "Completed/Payment Pending"], ["repairs", "Service Calls"], ["closed_out", "Closed Out"], ["cancelled", "Cancelled"],
 ] as const;
 
 /** Stages removed in that cleanup, and where their jobs went. Each job's old stage is saved in the setting below. */
@@ -127,6 +128,24 @@ async function main() {
     }
     await db.setting.create({ data: { key: "roles.commissions2026-11-29", value: true } });
   }
+  // Events team (2026-11-30): Admin and Office Staff get the new Events area too. Applied once.
+  if (!(await db.setting.findUnique({ where: { key: "roles.events2026-11-30" } }))) {
+    for (const [key, actions] of [["general_manager", ["view", "create", "edit", "approve", "export"]], ["office", ["view", "create", "edit", "approve", "delete", "export"]]] as const) {
+      const role = await db.role.findUnique({ where: { key } });
+      if (!role) continue;
+      await db.role.update({ where: { key }, data: { permissions: { ...((role.permissions ?? {}) as Record<string, string[]>), events: [...actions] } } });
+    }
+    await db.setting.create({ data: { key: "roles.events2026-11-30", value: true } });
+  }
+  // David (2026-11-29): everyone on the team can ask the AI assistant. Applied once; turn it off per role in Settings > Roles.
+  if (!(await db.setting.findUnique({ where: { key: "roles.ai2026-11-29" } }))) {
+    for (const role of await db.role.findMany()) {
+      const perms = { ...((role.permissions ?? {}) as Record<string, string[]>) };
+      perms.ai = Array.from(new Set([...(perms.ai ?? []), "view"]));
+      await db.role.update({ where: { id: role.id }, data: { permissions: perms } });
+    }
+    await db.setting.create({ data: { key: "roles.ai2026-11-29", value: true } });
+  }
   if (!(await db.setting.findUnique({ where: { key: "contracts.deposits2026-11-28" } }))) {
     for (const [key, value] of [["contracts.depositPercent", 10], ["contracts.cashDepositPercent", 50]] as const)
       await db.setting.upsert({ where: { key }, update: { value }, create: { key, value } });
@@ -172,6 +191,45 @@ async function main() {
     await db.setting.upsert({ where: { key: "seed.ownerPassword" }, update: { value: marker }, create: { key: "seed.ownerPassword", value: marker } });
   }
   // Team messaging starts with a #general channel for everyone (once; after that, channels are managed in Messages).
+  // Vendors and base materials for purchase orders (David, 2026-11-29). Once only, so his edits in Settings stay.
+  if (!(await db.setting.findUnique({ where: { key: "purchasing.seeded2026-11-29" } }))) {
+    for (const v of DEFAULT_VENDORS) await db.vendor.upsert({ where: { name: v.name }, update: {}, create: v });
+    if (!(await db.baseMaterial.count())) {
+      for (const [i, { vendor, ...m }] of DEFAULT_MATERIALS.entries())
+        await db.baseMaterial.create({ data: { ...m, order: i, vendorId: (await db.vendor.findUnique({ where: { name: vendor } }))?.id ?? null } });
+    }
+    await db.setting.create({ data: { key: "purchasing.seeded2026-11-29", value: true } });
+  }
+  // David 2026-11-29 10:43: 1/4 minus is the only base material, 1 ton per 110 sq ft of turf/paver installation lines.
+  if (!(await db.setting.findUnique({ where: { key: "purchasing.stage1-2026-11-29" } }))) {
+    await db.baseMaterial.updateMany({ where: { name: "1/4 minus (base)" }, data: { amount: 1, perQty: 110, perUnit: "sq ft", matchText: BASE_MATCH } });
+    await db.baseMaterial.updateMany({ where: { name: { in: ["Infill sand", "Polymer sand"] } }, data: { active: false } });
+    // Infill is now ordered as a product off the quote, so the vendor words stop skipping it (only if David hasn't edited them).
+    for (const v of DEFAULT_VENDORS)
+      await db.vendor.updateMany({ where: { name: v.name, supplies: { endsWith: "-infill, -sand" } }, data: { supplies: v.supplies } });
+    await db.setting.create({ data: { key: "purchasing.stage1-2026-11-29", value: true } });
+  }
+  // David 2026-11-29: a "Misc." vendor for anything bought somewhere else (no email; the PM prints or shares the PDF).
+  if (!(await db.setting.findUnique({ where: { key: "purchasing.misc2026-11-29" } }))) {
+    await db.vendor.upsert({ where: { name: "Misc." }, update: {}, create: { name: "Misc.", notes: "Anything bought from other suppliers" } });
+    await db.setting.create({ data: { key: "purchasing.misc2026-11-29", value: true } });
+  }
+  // David 2026-11-29: service calls replace the Repairs column. Rename it, and turn the repairs already there into service calls.
+  if (!(await db.setting.findUnique({ where: { key: "warranty.serviceCalls2026-11-29" } }))) {
+    const stage = await db.pipelineStage.findUnique({ where: { pipeline_key: { pipeline: PipelineKind.PRODUCTION, key: "repairs" } } });
+    if (stage) {
+      if (stage.name === "Repairs") await db.pipelineStage.update({ where: { id: stage.id }, data: { name: "Service Calls" } });
+      const jobs = await db.job.findMany({ where: { stageId: stage.id, serviceCall: { is: null } }, orderBy: { createdAt: "asc" },
+        select: { id: true, title: true, customerId: true, createdAt: true, projectManagerId: true,
+          activities: { where: { type: "job_note" }, orderBy: { occurredAt: "asc" }, take: 1, select: { body: true } } } });
+      let n = (await db.serviceCall.aggregate({ _max: { number: true } }))._max.number ?? 0;
+      for (const j of jobs) {
+        const issue = j.activities[0]?.body?.trim() || j.title?.replace(/^Repair:\s*/i, "").trim() || "Repair (moved from the Repairs column)";
+        await db.serviceCall.create({ data: { number: ++n, customerId: j.customerId, jobId: j.id, issue, createdAt: j.createdAt, createdById: j.projectManagerId } });
+      }
+    }
+    await db.setting.create({ data: { key: "warranty.serviceCalls2026-11-29", value: true } });
+  }
   if (!(await db.setting.findUnique({ where: { key: "messages.seeded" } }))) {
     if (!(await db.chatChannel.count({ where: { kind: "channel" } }))) {
       await db.chatChannel.create({ data: { kind: "channel", name: "general", visibility: "team", description: "Company-wide news and questions" } });

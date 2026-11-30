@@ -2,6 +2,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
+import { db } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { ownAppointment, ownOpportunity } from "@/lib/scope";
 import { assignAppointmentRep, rescheduleAppointment, bookAppointment, createLead, logContact, markLeadLost, setAppointmentStatus, CONTACT_OUTCOMES, APPOINTMENT_STATUS, type ContactOutcome } from "@/lib/leads";
@@ -47,16 +48,27 @@ export async function addLead(formData: FormData) {
   redirect(`/leads?${q}`);
 }
 
-/** Event tablet: same lead, then straight back to an empty form for the next person. */
+/**
+ * Event tablet: same lead, then straight back to an empty form for the next person.
+ * The lead is tied to the event, and credited to the brand ambassador who booked it (David, 2026-11-29: they get the ran or sold bonus).
+ */
 export async function addEventLead(formData: FormData) {
   const session = await requireAccess("leads", "create");
-  const event = str(formData, "campaign");
+  const eventId = str(formData, "eventId");
+  const ev = eventId ? await db.event.findUnique({ where: { id: eventId }, select: { id: true, name: true } }) : null;
+  const event = ev?.name ?? str(formData, "campaign");
+  const workerId = str(formData, "workerId");
+  const worker = workerId ? await db.eventStaff.findUnique({ where: { userId: workerId }, select: { userId: true } }) : null;
+  const keep = { ...(ev ? { eventId: ev.id } : { event }), ...(worker ? { workerId: worker.userId } : {}) };
   let res;
-  try { res = await createLead({ ...leadFrom(formData), source: "Events" }, session.user.id); }
-  catch (e) { redirect(`/leads/event?event=${encodeURIComponent(event)}&error=${encodeURIComponent((e as Error).message)}`); }
+  try { res = await createLead({ ...leadFrom(formData), campaign: event, source: "Events" }, session.user.id); }
+  catch (e) { redirect(`/leads/event?${new URLSearchParams({ ...keep, error: (e as Error).message })}`); }
+  // A brand-new deal gets the event and the credit. An existing customer's open deal keeps whoever it already had.
+  if (!res.duplicate) await db.opportunity.update({ where: { id: res.opportunity.id }, data: { eventId: ev?.id ?? null, eventWorkerId: worker?.userId ?? null, setterId: worker?.userId ?? undefined } });
   const appt = await bookFromLeadForm(formData, res.opportunity.id, session);
   refresh();
-  const q = new URLSearchParams({ event, saved: res.customer.displayName });
+  revalidatePath("/events", "layout");
+  const q = new URLSearchParams({ ...keep, saved: res.customer.displayName, ...(res.duplicate ? { dup: "1" } : {}) });
   if (appt.booked) q.set("booked", appt.booked);
   if (appt.error) q.set("error", appt.error);
   redirect(`/leads/event?${q}`);

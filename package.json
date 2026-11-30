@@ -12,12 +12,14 @@
     "postinstall": "prisma generate"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
     "@prisma/client": "^6.2.1",
     "bcryptjs": "^2.4.3",
     "jose": "^5.9.6",
     "leaflet": "^1.9.4",
     "next": "15.5.29",
     "papaparse": "5.5.5",
+    "pdf-lib": "^1.17.1",
     "react": "19.2.9",
     "react-dom": "19.2.9",
     "read-excel-file": "9.3.14",

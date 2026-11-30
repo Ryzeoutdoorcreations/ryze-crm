@@ -46,6 +46,8 @@ export default async function ContractPage({ params, searchParams }: { params: P
         </div>
         <div className="flex flex-wrap gap-2">
           {link && <a href={link} target="_blank" className={`${btn} border border-slate-300`}>Customer view</a>}
+          {c.status === "signed" && <a href={`/contracts/${c.id}/hic`} target="_blank" className={`${btn} ${c.paymentMethod === "financing" ? "bg-emerald-700 text-white" : "border border-slate-300"}`}
+            title="The signed Home Improvement Contract as a PDF: customer, address, price, deposit, amount financed and signature">📄 HIC for GoodLeap (PDF)</a>}
           {edit && ["draft", "sent", "viewed"].includes(c.status) && (
             <form action={sendContractAction}><input type="hidden" name="contractId" value={c.id} />
               <button className={`${btn} bg-violet-700 text-white`}>{emailReady() && c.customer.email ? (c.publicToken ? "Email signing link again" : "Email for signature") : c.publicToken ? "Re-share signing link" : "Send for signature"}</button></form>)}

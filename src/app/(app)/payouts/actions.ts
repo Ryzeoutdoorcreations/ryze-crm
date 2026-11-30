@@ -24,7 +24,7 @@ export async function finalizeRepAction(f: FormData) {
   const pay = repPay(row, feePct, takeOverage, other);
   const p = await db.payout.create({ data: {
     kind: "rep", jobId, repId: row.rep.id, expected: row.commission, deductions: row.dedTotal, amount: pay.amount, note: str(f, "note") || null, finalizedById: session.user.id,
-    details: { ratePct: row.ratePct, contractTotal: row.total, discountPct: row.discountPct, feePct, maxPct: row.maxPct, overPct: pay.overPct,
+    details: { plan: str(f, "plan") || null, ratePct: row.ratePct, contractTotal: row.total, discountPct: row.discountPct, feePct, maxPct: row.maxPct, overPct: pay.overPct,
       overageTaken: takeOverage ? pay.overAmount : 0, other, deductions: row.deductions } as Prisma.InputJsonValue } });
   await audit(session.user.id, "payout", p.id, "create", { kind: "rep", jobId, amount: pay.amount });
   revalidatePath("/payouts");
@@ -67,6 +67,7 @@ export async function saveCommissionRulesAction(f: FormData) {
   if (rate < 0 || rate > 100 || cap < 0 || cap > 100) back("rep", "Percentages have to be between 0 and 100.", false);
   await setSetting("commissions.ratePercent", rate, session.user.id);
   await setSetting("commissions.maxConcessionPercent", cap, session.user.id);
+  if (f.has("dealerFees")) await setSetting("goodleap.dealerFees", str(f, "dealerFees"), session.user.id);
   await audit(session.user.id, "setting", "commissions", "update", { rate, cap });
   revalidatePath("/payouts");
   back("rep", "Commission rules saved.");

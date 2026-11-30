@@ -17,8 +17,9 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
   const tab = sp.tab === "sub" ? "sub" : "rep";
   const show: Show = sp.show === "waiting" || sp.show === "paid" ? sp.show : "ready";
   const canEdit = can(session.perms, "commissions", "edit");
-  const [reps, subs, sheets, ratePct, capPct] = await Promise.all([repRows(), subRows(), db.rateSheet.count({ where: { rates: { some: {} } } }),
-    getSetting("commissions.ratePercent"), getSetting("commissions.maxConcessionPercent")]);
+  const [reps, subs, sheets, ratePct, capPct, feeText] = await Promise.all([repRows(), subRows(), db.rateSheet.count({ where: { rates: { some: {} } } }),
+    getSetting("commissions.ratePercent"), getSetting("commissions.maxConcessionPercent"), getSetting("goodleap.dealerFees")]);
+  const plans = feeText.split(/\r?\n/).map((l) => l.split("|").map((x) => x.trim())).filter(([n, f]) => n && f !== undefined && f !== "" && isFinite(Number(f))).map(([name, f]) => ({ name, fee: Number(f) }));
   const rows = tab === "rep" ? reps : subs;
   const counts = Object.fromEntries((Object.keys(SHOW) as Show[]).map((k) => [k, rows.filter((r) => r.status === k).length])) as Record<Show, number>;
   const href = (t: string, s: string) => `/payouts?tab=${t}&show=${s}`;
@@ -80,7 +81,7 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
               {r.waiting && !r.payout && <p className="rounded-md bg-slate-50 px-3 py-2 text-sm text-slate-600">Waiting: {r.waiting}.</p>}
               {r.payout ? <Paid p={r.payout} /> : r.status === "ready" && canEdit && (
                 <RepFinalizeForm jobId={r.job.id} commission={r.commission} dedTotal={r.dedTotal} discountPct={r.discountPct} maxPct={r.maxPct}
-                  subtotal={r.subtotal} financed={r.paymentMethod === "financing"} feePct={r.feePct} />)}
+                  subtotal={r.subtotal} financed={r.paymentMethod === "financing"} feePct={r.feePct} plans={plans} />)}
               <Link href={`/jobs/${r.job.id}#deductions`} className="inline-block text-sm text-violet-700 hover:underline">Open job #{r.job.number}</Link>
             </div>
           </details>
@@ -120,6 +121,8 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
           <form action={saveCommissionRulesAction} className="mt-3 flex flex-wrap items-end gap-2">
             <label className="text-xs text-slate-600">Rep commission % of contract total<input name="ratePercent" inputMode="decimal" defaultValue={ratePct} className="block w-32 rounded-md border border-slate-300 px-3 py-2" /></label>
             <label className="text-xs text-slate-600">Max discount + GoodLeap fee %<input name="maxConcessionPercent" inputMode="decimal" defaultValue={capPct} className="block w-32 rounded-md border border-slate-300 px-3 py-2" /></label>
+            <label className="block w-full text-xs text-slate-600">GoodLeap dealer fees, one plan per line: <i>Plan | fee %</i> (update when GoodLeap sends a new rate sheet)
+              <textarea name="dealerFees" rows={6} defaultValue={feeText} className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-xs" /></label>
             <button className="rounded-md bg-slate-900 px-4 py-2 font-medium text-white">Save</button>
           </form>
         </details>

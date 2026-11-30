@@ -12,6 +12,8 @@ import { BookForm } from "@/components/book-form";
 import { AddressFields } from "@/components/address-fields";
 import { placesReady } from "@/lib/places";
 import { BookNowFields } from "@/components/book-now-fields";
+import { LeadSourceFields } from "@/components/lead-source-fields";
+import { addDay, eventTeam, todayAz } from "@/lib/events";
 import { addLead, logContactAction, lostAction } from "./actions";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
@@ -27,7 +29,8 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
   const { perms } = await requireAccess("leads");
   after(runAutomationsIfDue);
   const sp = await searchParams;
-  const [leads, sources, reps] = await Promise.all([
+  const today = todayAz();
+  const [leads, sources, reps, events, team] = await Promise.all([
     db.opportunity.findMany({
       where: { stage: { key: { in: ["new_lead", "contact_attempted"] } }, customer: { isTest: false }, ...(sp.source ? { leadSourceId: sp.source } : {}) },
       orderBy: { createdAt: "desc" }, take: 200,
@@ -35,6 +38,8 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
         activities: { where: { type: "contact_attempt" }, orderBy: { occurredAt: "desc" }, select: { body: true, occurredAt: true } } } }),
     db.leadSource.findMany({ where: { active: true, NOT: { name: { startsWith: "Jobber" } } }, orderBy: { name: "asc" } }),
     listReps(),
+    db.event.findMany({ where: { status: { not: "cancelled" }, endDay: { gte: addDay(today, -14) }, startDay: { lte: addDay(today, 7) } }, orderBy: [{ startDay: "desc" }], select: { id: true, name: true } }),
+    eventTeam({ activeOnly: true }),
   ]);
   const edit = can(perms, "leads", "edit");
   const book = can(perms, "scheduling", "create");
@@ -60,8 +65,8 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
             <input name="phone" placeholder="Phone" inputMode="tel" className={input} />
             <input name="email" placeholder="Email" type="email" className={input} />
             <AddressFields lookup={placesReady()} />
-            <select name="source" required defaultValue="" className={input}><option value="" disabled>Lead source…</option>{sources.map((s) => <option key={s.id}>{s.name}</option>)}</select>
-            <input name="campaign" placeholder="Campaign or event (optional)" className={input} />
+            <LeadSourceFields sources={sources.map((s) => ({ id: s.id, name: s.name }))} events={events}
+              ambassadors={team.map((t) => ({ id: t.userId, name: t.user.name }))} className={input} />
             <input name="notes" placeholder="What are they interested in?" className={input} />
             {book && <BookNowFields reps={reps} />}
             <button className="sm:col-span-3 justify-self-start rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white">Add lead</button>

@@ -8,7 +8,8 @@ export const DOT = {
 export type Dot = keyof typeof DOT;
 
 export type ListRow = {
-  id: string; href: string; name: string;
+  /** No href = a row you can read but not open (e.g. a job for someone without production access). */
+  id: string; href?: string; name: string;
   /** Small grey bits under the name, joined with a divider (e.g. date | address). */
   sub: (string | null | undefined)[];
   /** dot is a named colour or a hex colour (pipeline stages have their own). */
@@ -16,6 +17,8 @@ export type ListRow = {
   /** Small text under the status, such as a total or balance. */
   right?: string | null;
   flag?: string | null;
+  /** Overrides the list's icon for this row. */
+  icon?: Icon;
 };
 
 /** A filter chip. Tapping it applies `set` to the page address; tapping it again (when on) applies `unset`. */
@@ -35,13 +38,19 @@ export function addressLine(p?: { street1?: string | null; city?: string | null 
   return [p.street1, p.city].filter(Boolean).join(", ") || null;
 }
 
+export type Icon = keyof typeof ICONS;
 const ICONS = {
   person: <path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8a7 7 0 0 1 14 0" />,
   quote: <><path d="M7 3h7l5 5v13H7z" /><path d="M14 3v5h5M10 13h6M10 17h6" /></>,
   contract: <><path d="M7 3h7l5 5v13H7z" /><path d="M14 3v5h5M10 12h6M9.5 18c1-1.5 2-1.5 2.5 0s1.5 1.5 3-.5" /></>,
   po: <><path d="M3 7h11v10H3zM14 10h4l3 3v4h-7" /><circle cx="7" cy="18" r="1.6" /><circle cx="17" cy="18" r="1.6" /></>,
   job: <><path d="M3 21h18M5 21V9l7-5 7 5v12" /><path d="M10 21v-6h4v6" /></>,
+  pin: <><path d="M12 21s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10Z" /><circle cx="12" cy="11" r="2.2" /></>,
+  deal: <><path d="M4 7h16v12H4z" /><path d="M9 7V5h6v2M4 12h16" /></>,
   invoice: <><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z" /><path d="M9 8h6M9 12h6M9 16h3" /></>,
+  service: <><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z" /><path d="m9 12 2 2 4-4" /></>,
+  event: <><path d="M5 21V4" /><path d="M5 4h12l-2.5 4L17 12H5" /></>,
+  clock: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></>,
 };
 
 /**
@@ -75,27 +84,7 @@ export function SimpleList(p: {
       {p.top}
       <section>
         <h2 className="mb-1 px-1 text-sm font-semibold text-slate-500">{p.heading}</h2>
-        <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">
-          {p.rows.map((r) => (
-            <li key={r.id}>
-              <Link href={r.href} className="flex items-center gap-3 px-4 py-3 active:bg-slate-100 hover:bg-slate-50">
-                <svg viewBox="0 0 24 24" className="h-6 w-6 shrink-0 text-slate-400" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden>{ICONS[p.icon]}</svg>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-semibold text-slate-900">{r.name}</p>
-                  <p className="truncate text-sm text-slate-500">{r.sub.filter(Boolean).join("  |  ") || " "}</p>
-                </div>
-                {(r.status || r.right || r.flag) && (
-                  <div className="max-w-[40%] shrink-0 text-right sm:max-w-none">
-                    {r.status && <p className="flex items-center justify-end gap-1.5 text-sm text-slate-600"><span className="truncate">{r.status.label}</span><span className={`h-2.5 w-2.5 shrink-0 rounded-sm ${r.status.dot.startsWith("#") ? "" : DOT[r.status.dot as Dot]}`} style={r.status.dot.startsWith("#") ? { background: r.status.dot } : undefined} /></p>}
-                    {r.right && <p className="text-sm font-medium tabular-nums text-slate-900">{r.right}</p>}
-                    {r.flag && <p className="text-xs font-medium text-amber-700">{r.flag}</p>}
-                  </div>
-                )}
-              </Link>
-            </li>
-          ))}
-          {!p.rows.length && <li className="px-4 py-10 text-center text-sm text-slate-500">{p.empty}</li>}
-        </ul>
+        <RowList rows={p.rows} icon={p.icon} empty={p.empty} />
       </section>
       {(p.page > 1 || p.page * p.pageSize < p.total) && (
         <div className="flex justify-between text-sm">
@@ -105,6 +94,41 @@ export function SimpleList(p: {
       )}
       {p.note && <p className="text-sm text-slate-500">{p.note}</p>}
     </div>
+  );
+}
+
+function RowLink({ href, children }: { href?: string; children: React.ReactNode }) {
+  const cls = "flex items-center gap-3 px-4 py-3";
+  if (!href) return <div className={cls}>{children}</div>;
+  // Map links open the phone's maps app rather than a page inside RyzeOS.
+  if (/^https?:/.test(href)) return <a href={href} target="_blank" rel="noreferrer" className={`${cls} active:bg-slate-100 hover:bg-slate-50`}>{children}</a>;
+  return <Link href={href} className={`${cls} active:bg-slate-100 hover:bg-slate-50`}>{children}</Link>;
+}
+
+/** The tidy rows on their own, for pages that show a few records (e.g. a customer's quotes and jobs). */
+export function RowList({ rows, icon, empty }: { rows: ListRow[]; icon: Icon; empty?: string }) {
+  return (
+    <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">
+      {rows.map((r) => (
+        <li key={r.id}>
+          <RowLink href={r.href}>
+            <svg viewBox="0 0 24 24" className="h-6 w-6 shrink-0 text-slate-400" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden>{ICONS[r.icon ?? icon]}</svg>
+            <div className="min-w-0 flex-1">
+              <p className="truncate font-semibold text-slate-900">{r.name}</p>
+              <p className="truncate text-sm text-slate-500">{r.sub.filter(Boolean).join("  |  ") || " "}</p>
+            </div>
+            {(r.status || r.right || r.flag) && (
+              <div className="max-w-[40%] shrink-0 text-right sm:max-w-none">
+                {r.status && <p className="flex items-center justify-end gap-1.5 text-sm text-slate-600"><span className="truncate">{r.status.label}</span><span className={`h-2.5 w-2.5 shrink-0 rounded-sm ${r.status.dot.startsWith("#") ? "" : DOT[r.status.dot as Dot]}`} style={r.status.dot.startsWith("#") ? { background: r.status.dot } : undefined} /></p>}
+                {r.right && <p className="text-sm font-medium tabular-nums text-slate-900">{r.right}</p>}
+                {r.flag && <p className="text-xs font-medium text-amber-700">{r.flag}</p>}
+              </div>
+            )}
+          </RowLink>
+        </li>
+      ))}
+      {!rows.length && empty && <li className="px-4 py-6 text-center text-sm text-slate-500">{empty}</li>}
+    </ul>
   );
 }
 

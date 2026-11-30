@@ -4,13 +4,9 @@ import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
 import { quoteScope } from "@/lib/scope";
 import { usd } from "@/lib/format";
-import { SimpleList, filterChips, shortDate, addressLine, type ListRow, type Dot } from "@/components/simple-list";
+import { SimpleList, filterChips, shortDate, addressLine, type ListRow } from "@/components/simple-list";
+import { QUOTE_STATUS } from "@/lib/status-labels";
 
-/** How each quote status reads in the list, and its dot colour. */
-const STATUS: Record<string, [string, Dot]> = {
-  draft: ["Draft", "gray"], sent: ["Awaiting response", "amber"], viewed: ["Viewed", "amber"], changes_requested: ["Changes requested", "red"],
-  approved: ["Approved", "green"], converted: ["Converted", "blue"], archived: ["Archived", "gray"], lost: ["Lost", "gray"],
-};
 const HEADING: Record<string, string> = { draft: "Drafts", awaiting: "Awaiting response", won: "Approved", archived: "Archived", discount: "Waiting for discount approval",
   approved_month: "Approved this month", sent_month: "Sent this month" };
 const PAGE = 50;
@@ -63,7 +59,7 @@ export default async function Quotes({ searchParams }: { searchParams: Promise<{
     db.quote.count({ where: { discountStatus: "pending", ...quoteScope(session) } }),
   ]);
   const list: ListRow[] = rows.map((r) => {
-    const [label, dot] = STATUS[r.status] ?? [r.status, "gray"];
+    const [label, dot] = QUOTE_STATUS[r.status] ?? [r.status, "gray"];
     return { id: r.id, href: `/quotes/${r.id}`, name: r.customer.displayName,
       sub: [shortDate(r.sentAt ?? r.createdAt), addressLine(r.property ?? r.customer.properties[0]) ?? r.title],
       status: { label, dot }, right: usd(r.total), flag: r.discountStatus === "pending" ? "Discount approval" : null };

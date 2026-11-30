@@ -4,10 +4,10 @@ import { requireAccess } from "@/lib/auth";
 import { invoiceScope } from "@/lib/scope";
 import { usd } from "@/lib/format";
 import { INVOICE_STATUS } from "@/lib/invoices";
-import { SimpleList, filterChips, shortDate, addressLine, type ListRow, type Dot } from "@/components/simple-list";
+import { SimpleList, filterChips, shortDate, addressLine, type ListRow } from "@/components/simple-list";
+import { INVOICE_DOTS } from "@/lib/status-labels";
 
 const PAGE = 50;
-const DOTS: Record<string, Dot> = { draft: "gray", sent: "blue", partial: "amber", past_due: "red", paid: "green", void: "gray" };
 const HEADING: Record<string, string> = { open: "Unpaid invoices", past_due: "Past due", paid: "Paid", draft: "Drafts", void: "Void" };
 
 export default async function InvoicesPage({ searchParams }: { searchParams: Promise<{ q?: string; status?: string; page?: string }> }) {
@@ -36,7 +36,7 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
     const open = Number(r.balance) > 0 && !["draft", "void", "paid"].includes(r.status);
     return { id: r.id, href: `/invoices/${r.id}`, name: r.customer.displayName,
       sub: [open && r.dueAt ? `Due ${shortDate(r.dueAt)}` : shortDate(r.issuedAt ?? r.createdAt), addressLine(r.job?.property ?? r.customer.properties[0]) ?? r.subject],
-      status: { label: INVOICE_STATUS[r.status] ?? r.status, dot: DOTS[r.status] ?? "gray" },
+      status: { label: INVOICE_STATUS[r.status] ?? r.status, dot: INVOICE_DOTS[r.status] ?? "gray" },
       // Unpaid ones show what's still owed; the rest show the invoice total.
       right: open ? `${usd(r.balance, 2)} due` : usd(r.total, 2) };
   });

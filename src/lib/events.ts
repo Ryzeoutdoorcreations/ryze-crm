@@ -1,0 +1,306 @@
+/**
+ * Events team (David, 2026-11-30): events with their contacts, a separate events calendar, clocking in at the booth,
+ * auto clock-out when a worker leaves (a geofence while the app is open, and at closing time as the backstop),
+ * hours × hourly rate, and bonuses for appointments that ran and sold from leads the worker signed up.
+ *
+ * All days and times are Arizona time (UTC-7 all year, no daylight saving).
+ */
+import "server-only";
+import type { Prisma } from "@prisma/client";
+import { db } from "./db";
+import { audit } from "./audit";
+import { getSetting } from "./settings";
+import { locate, miles } from "./geo";
+
+export const TZ = "America/Phoenix";
+export const todayAz = (now = new Date()) => now.toLocaleDateString("en-CA", { timeZone: TZ });
+/** "2026-12-05" + "17:00" → that moment in Arizona. */
+export const azAt = (day: string, hhmm: string) => new Date(`${day}T${hhmm}:00-07:00`);
+export const addDay = (day: string, n: number) => new Date(azAt(day, "12:00").getTime() + n * 86_400_000).toLocaleDateString("en-CA", { timeZone: TZ });
+export const feetBetween = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => Math.round(miles(a, b) * 5280);
+
+export const EVENT_STATUS = {
+  planned: { label: "Planned", dot: "blue" },
+  confirmed: { label: "Confirmed", dot: "green" },
+  done: { label: "Done", dot: "gray" },
+  cancelled: { label: "Cancelled", dot: "red" },
+} as const;
+export type EventStatus = keyof typeof EVENT_STATUS;
+
+export const OUT_REASON: Record<string, string> = {
+  manual: "Clocked out", left_area: "Auto: left the event", event_closed: "Auto: event closed", manager: "Set by a manager",
+};
+
+export async function eventConfig() {
+  const [ranBonus, soldBonus, payPeriod, graceMinutes, radiusFeet, mileageRate, deductMiles] = await Promise.all([
+    getSetting("events.ranBonus"), getSetting("events.soldBonus"), getSetting("events.payPeriod"), getSetting("events.closeGraceMinutes"), getSetting("events.radiusFeet"),
+    getSetting("events.mileageRate"), getSetting("events.mileageDeductMiles"),
+  ]);
+  return { ranBonus: Number(ranBonus) || 0, soldBonus: Number(soldBonus) || 0, payPeriod: payPeriod === "weekly" ? "weekly" as const : "biweekly" as const,
+    graceMinutes: Math.max(0, Number(graceMinutes) || 0), radiusFeet: Math.max(100, Number(radiusFeet) || 1000),
+    mileageRate: Math.max(0, Number(mileageRate) || 0), deductMiles: Math.max(0, Number(deductMiles) || 0) };
+}
+
+/** "Dec 5" or "Dec 5 – 7" (Arizona). */
+export function eventDays(e: { startDay: string; endDay: string }) {
+  const f = (d: string, o: Intl.DateTimeFormatOptions) => azAt(d, "12:00").toLocaleDateString("en-US", { timeZone: TZ, ...o });
+  if (e.startDay === e.endDay) return f(e.startDay, { weekday: "short", month: "short", day: "numeric" });
+  const sameMonth = e.startDay.slice(0, 7) === e.endDay.slice(0, 7);
+  return `${f(e.startDay, { month: "short", day: "numeric" })} – ${f(e.endDay, sameMonth ? { day: "numeric" } : { month: "short", day: "numeric" })}`;
+}
+export const hhmmLabel = (hhmm: string) => azAt("2026-01-01", hhmm).toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
+export const timeLabel = (d: Date) => d.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
+export const hoursOf = (e: { clockInAt: Date; clockOutAt: Date | null }, now = new Date()) => Math.max(0, ((e.clockOutAt ?? now).getTime() - e.clockInAt.getTime()) / 3_600_000);
+export const hoursLabel = (h: number) => `${Math.floor(h)}h ${String(Math.round((h % 1) * 60)).padStart(2, "0")}m`;
+
+/** Where the event is, from its address. Approximate (city centre) spots are kept for the map but don't get a geofence. */
+export async function geocodeEvent(e: { street?: string | null; city?: string | null; state?: string | null; zip?: string | null }) {
+  if (!e.street && !e.city && !e.zip) return { latitude: null, longitude: null, locationSource: null };
+  const spots = await locate([e], 1);
+  const spot = [...spots.values()][0];
+  if (!spot) return { latitude: null, longitude: null, locationSource: null };
+  return { latitude: spot.lat, longitude: spot.lng, locationSource: spot.approx ? "approx" : "census" };
+}
+/** A geofence only counts when we know where the booth really is. */
+export const hasFence = (e: { latitude: number | null; longitude: number | null; locationSource: string | null }) =>
+  e.latitude != null && e.longitude != null && e.locationSource !== "approx";
+
+/** Events someone can clock in to right now: running today, not cancelled. */
+export function eventsToday(now = new Date()) {
+  const day = todayAz(now);
+  return db.event.findMany({ where: { startDay: { lte: day }, endDay: { gte: day }, status: { not: "cancelled" } }, orderBy: [{ opensAt: "asc" }, { name: "asc" }] });
+}
+
+export const openEntry = (userId: string) => db.timeEntry.findFirst({ where: { userId, clockOutAt: null }, orderBy: { clockInAt: "desc" }, include: { event: true } });
+
+type Pos = { lat: number; lng: number; accuracy: number } | null;
+
+/** Clock in at an event. Refuses when the phone says they're clearly somewhere else; no location at all is allowed but flagged. */
+export async function clockIn(userId: string, eventId: string, pos: Pos) {
+  if (await db.timeEntry.findFirst({ where: { userId, clockOutAt: null } })) throw new Error("You're already clocked in.");
+  const event = (await eventsToday()).find((e) => e.id === eventId);
+  if (!event) throw new Error("That event isn't running today.");
+  const now = new Date(), day = todayAz(now);
+  if (now >= new Date(azAt(day, event.closesAt).getTime())) throw new Error(`${event.name} closed at ${hhmmLabel(event.closesAt)} today.`);
+  let distance: number | null = null;
+  if (pos && hasFence(event)) {
+    distance = feetBetween(pos, { lat: event.latitude!, lng: event.longitude! });
+    if (distance - Math.min(pos.accuracy * 3.28, 1500) > event.radiusFeet) {
+      throw new Error(`You're about ${distance >= 5280 ? `${(distance / 5280).toFixed(1)} miles` : `${distance.toLocaleString()} ft`} from ${event.venue || event.name}. Clock in when you get there.`);
+    }
+  }
+  const staff = await db.eventStaff.findUnique({ where: { userId } });
+  const flag = pos ? null : "No location at clock-in (location was off or blocked)";
+  const entry = await db.timeEntry.create({ data: { userId, eventId, clockInAt: now, hourlyRate: staff?.hourlyRate ?? 0,
+    inLat: pos?.lat ?? null, inLng: pos?.lng ?? null, inDistanceFt: distance, lastSeenAt: pos ? now : null, lastSeenInsideAt: pos ? now : null, flag } });
+  await db.eventShift.upsert({ where: { eventId_userId: { eventId, userId } }, update: {}, create: { eventId, userId } });
+  await audit(userId, "time_entry", entry.id, "clock_in", { eventId, distance });
+  return entry;
+}
+
+export async function clockOut(entryId: string, by: string | null, reason: keyof typeof OUT_REASON, opts: { at?: Date; pos?: Pos; flag?: string | null; miles?: number | null } = {}) {
+  const entry = await db.timeEntry.findUnique({ where: { id: entryId } });
+  if (!entry || entry.clockOutAt) return entry;
+  const at = new Date(Math.max(entry.clockInAt.getTime(), (opts.at ?? new Date()).getTime()));
+  const flag = [entry.flag, opts.flag].filter(Boolean).join(" · ") || null;
+  const done = await db.timeEntry.update({ where: { id: entryId }, data: { clockOutAt: at, outReason: reason, outLat: opts.pos?.lat ?? null, outLng: opts.pos?.lng ?? null, flag,
+    ...(opts.miles != null ? { miles: opts.miles } : {}) } });
+  await audit(by, "time_entry", entryId, "clock_out", { reason, at: at.toISOString() });
+  return done;
+}
+
+/** After this long without hearing from the phone, we can't say when they left. */
+const LOST_TRACK_MINUTES = 15;
+
+/**
+ * The phone reports where it is while the app is open. Inside the geofence: remember it. Outside: clock them out.
+ * If the app hadn't seen them for a while (phone locked or the app closed), we can't know exactly when they left,
+ * so they're clocked out now (or at closing time, if that came first) and the entry is flagged for the manager.
+ */
+export async function ping(userId: string, entryId: string, pos: { lat: number; lng: number; accuracy: number }) {
+  const entry = await db.timeEntry.findFirst({ where: { id: entryId, userId }, include: { event: true } });
+  if (!entry || entry.clockOutAt) return { clockedOut: true as const, why: null };
+  const now = new Date();
+  const ev = entry.event;
+  if (!ev || !hasFence(ev)) { await db.timeEntry.update({ where: { id: entryId }, data: { lastSeenAt: now } }); return { clockedOut: false as const, distance: null }; }
+  const distance = feetBetween(pos, { lat: ev.latitude!, lng: ev.longitude! });
+  // Phone locations wobble, so a reading only counts as "gone" when even its error margin is outside the fence.
+  const slack = Math.min(Math.max(pos.accuracy * 3.28, 150), 1500);
+  if (distance <= ev.radiusFeet + slack || pos.accuracy > 2000) {
+    await db.timeEntry.update({ where: { id: entryId }, data: { lastSeenAt: now, ...(distance <= ev.radiusFeet + slack && pos.accuracy <= 2000 ? { lastSeenInsideAt: now } : {}) } });
+    return { clockedOut: false as const, distance };
+  }
+  const lastInside = entry.lastSeenInsideAt ?? entry.clockInAt;
+  const close = azAt(todayAz(entry.clockInAt), ev.closesAt);
+  const gapMin = (now.getTime() - lastInside.getTime()) / 60_000;
+  const at = now < close ? now : close;
+  const flag = gapMin > LOST_TRACK_MINUTES
+    ? `The app last saw them at the event at ${timeLabel(lastInside)} and next saw them away at ${timeLabel(now)}. Check when they really left.` : null;
+  await clockOut(entryId, null, "left_area", { at, pos, flag });
+  return { clockedOut: true as const, why: `You left ${ev.venue || ev.name}, so you were clocked out at ${timeLabel(at)}.` };
+}
+
+/** The backstop for locked phones: anyone still on the clock after closing time (plus the grace) is clocked out at closing time. */
+export async function closeOverdueClocks(now = new Date()) {
+  const { graceMinutes } = await eventConfig();
+  const open = await db.timeEntry.findMany({ where: { clockOutAt: null }, include: { event: true } });
+  let n = 0;
+  for (const e of open) {
+    const close = e.event ? azAt(todayAz(e.clockInAt), e.event.closesAt) : new Date(e.clockInAt.getTime() + 12 * 3_600_000);
+    if (now.getTime() < close.getTime() + graceMinutes * 60_000) continue;
+    await clockOut(e.id, null, "event_closed", { at: close < e.clockInAt ? e.clockInAt : close, flag: "Didn't clock out; clocked out at closing time" });
+    n++;
+  }
+  return n;
+}
+
+// ───────────── Pay periods ─────────────
+
+/** Biweekly periods count from this Monday. */
+const BIWEEKLY_ANCHOR = "2026-11-30";
+
+export type PayPeriod = { from: string; to: string; label: string; offset: number };
+/** offset 0 = the current period, -1 = the one before... `to` is the last day (inclusive). */
+export function payPeriod(kind: "weekly" | "biweekly", offset = 0, now = new Date()): PayPeriod {
+  const today = todayAz(now);
+  const dow = (azAt(today, "12:00").getUTCDay() + 6) % 7; // Monday = 0
+  let start = addDay(today, -dow);
+  const len = kind === "biweekly" ? 14 : 7;
+  if (kind === "biweekly") {
+    const weeks = Math.round((azAt(start, "12:00").getTime() - azAt(BIWEEKLY_ANCHOR, "12:00").getTime()) / (7 * 86_400_000));
+    if (((weeks % 2) + 2) % 2 === 1) start = addDay(start, -7);
+  }
+  const from = addDay(start, offset * len), to = addDay(from, len - 1);
+  return { from, to, offset, label: offset === 0 ? "This pay period" : offset === -1 ? "Last pay period" : eventDays({ startDay: from, endDay: to }) };
+}
+export const periodLabel = (p: PayPeriod) => eventDays({ startDay: p.from, endDay: p.to });
+
+// ───────────── Bonuses and pay ─────────────
+
+/**
+ * Ran = the deal's first sales appointment that wasn't cancelled or a no-show, once its time has passed (the leaderboard's "sit").
+ * Sold = the deal's first contract that still counts (signed, not voided; deal not Cancelled/Closed Lost; project not cancelled).
+ * Each pays once per deal, in the period it happened.
+ */
+const ranAppt = (now: Date): Prisma.AppointmentWhereInput => ({ type: "sales", status: { notIn: ["cancelled", "no_show"] }, startAt: { lt: now } });
+const countedContract: Prisma.ContractWhereInput = { status: "signed", opportunity: { stage: { isLost: false }, NOT: { job: { is: { stage: { is: { key: "cancelled" } } } } } } };
+
+export async function eventDeals(where: Prisma.OpportunityWhereInput, now = new Date()) {
+  const opps = await db.opportunity.findMany({ where: { ...where, customer: { isTest: false } }, orderBy: { createdAt: "desc" },
+    select: { id: true, createdAt: true, eventId: true, eventWorkerId: true, customerId: true, stage: { select: { name: true, color: true, isLost: true } },
+      customer: { select: { displayName: true, billingCity: true } }, event: { select: { id: true, name: true } }, eventWorker: { select: { id: true, name: true } },
+      appointments: { where: ranAppt(now), orderBy: { startAt: "asc" }, take: 1, select: { startAt: true } },
+      contracts: { where: countedContract, orderBy: { signedAt: "asc" }, take: 1, select: { signedAt: true, total: true } } } });
+  return opps.map((o) => ({ ...o, ranAt: o.appointments[0]?.startAt ?? null, soldAt: o.contracts[0]?.signedAt ?? null, soldTotal: o.contracts[0] ? Number(o.contracts[0].total) : 0 }));
+}
+export type EventDeal = Awaited<ReturnType<typeof eventDeals>>[number];
+
+export type PayRow = {
+  userId: string; name: string; active: boolean; hourlyRate: number; ranBonus: number; soldBonus: number;
+  hours: number; hourlyPay: number; miles: number; paidMiles: number; mileagePay: number; missingMiles: number;
+  leads: number; ran: number; sold: number; bonus: number; total: number; flags: number; onClock: boolean;
+};
+
+/**
+ * David's bonus rule: one or the other per lead, $40 if it ran (a demo) or $100 if it sold.
+ * A demo is paid in the period it ran; if it sells in a later period, that period pays the rest of the sold bonus
+ * ($100 − $40 = $60), so each lead never pays more than the sold bonus in total.
+ */
+export function dealBonus(d: { ranAt: Date | null; soldAt: Date | null }, inP: (x: Date | null) => boolean, before: (x: Date | null) => boolean, b: { ranBonus: number; soldBonus: number }) {
+  if (inP(d.soldAt)) {
+    const ranEarlier = before(d.ranAt);
+    return { kind: "sold" as const, amount: Math.max(0, b.soldBonus - (ranEarlier ? b.ranBonus : 0)), topUp: ranEarlier };
+  }
+  if (inP(d.ranAt) && !before(d.soldAt)) return { kind: "ran" as const, amount: b.ranBonus, topUp: false };
+  return null;
+}
+
+/** Mileage for one person: per day, miles driven minus the free miles, at the mileage rate. */
+export function mileage(entries: { clockInAt: Date; miles: number | null }[], cfg: { mileageRate: number; deductMiles: number }) {
+  const byDay = new Map<string, number>();
+  for (const e of entries) byDay.set(todayAz(e.clockInAt), (byDay.get(todayAz(e.clockInAt)) ?? 0) + (e.miles ?? 0));
+  let miles = 0, paid = 0;
+  for (const m of byDay.values()) { miles += m; paid += Math.max(0, m - cfg.deductMiles); }
+  const missing = [...byDay.entries()].filter(([day]) => !entries.some((e) => todayAz(e.clockInAt) === day && e.miles != null)).length;
+  return { miles, paidMiles: paid, pay: Math.round(paid * cfg.mileageRate * 100) / 100, missingDays: missing };
+}
+
+/** One row per events team member for the period: hours × rate (each entry at the rate it was clocked in at) + bonuses. */
+export async function payReport(period: { from: string; to: string }, opts: { userId?: string } = {}) {
+  const cfg = await eventConfig();
+  const start = azAt(period.from, "00:00"), end = azAt(addDay(period.to, 1), "00:00");
+  const now = new Date();
+  const staff = await db.eventStaff.findMany({ where: opts.userId ? { userId: opts.userId } : {}, include: { user: { select: { id: true, name: true, active: true, deletedAt: true } } } });
+  const ids = staff.map((s) => s.userId);
+  const [entries, deals] = await Promise.all([
+    db.timeEntry.findMany({ where: { userId: { in: ids }, clockInAt: { gte: start, lt: end } }, orderBy: { clockInAt: "asc" }, include: { event: { select: { id: true, name: true } } } }),
+    eventDeals({ eventWorkerId: { in: ids } }, now),
+  ]);
+  const inP = (d: Date | null) => !!d && d >= start && d < end;
+  const before = (d: Date | null) => !!d && d < start;
+  const rows: PayRow[] = staff.filter((s) => !s.user.deletedAt).map((s) => {
+    const mine = entries.filter((e) => e.userId === s.userId);
+    const hours = mine.reduce((a, e) => a + hoursOf(e, now), 0);
+    const hourlyPay = mine.reduce((a, e) => a + hoursOf(e, now) * Number(e.hourlyRate), 0);
+    const myDeals = deals.filter((d) => d.eventWorkerId === s.userId);
+    const ranBonus = s.ranBonus != null ? Number(s.ranBonus) : cfg.ranBonus, soldBonus = s.soldBonus != null ? Number(s.soldBonus) : cfg.soldBonus;
+    const paid = myDeals.map((d) => dealBonus(d, inP, before, { ranBonus, soldBonus })).filter((x) => !!x);
+    const ran = paid.filter((x) => x.kind === "ran").length, sold = paid.filter((x) => x.kind === "sold").length;
+    const bonus = paid.reduce((a, x) => a + x.amount, 0);
+    const miles = mileage(mine, cfg);
+    const r2 = (n: number) => Math.round(n * 100) / 100;
+    return { userId: s.userId, name: s.user.name, active: s.active && s.user.active, hourlyRate: Number(s.hourlyRate), ranBonus, soldBonus,
+      hours: r2(hours), hourlyPay: r2(hourlyPay), miles: r2(miles.miles), paidMiles: r2(miles.paidMiles), mileagePay: miles.pay, missingMiles: miles.missingDays,
+      leads: myDeals.filter((d) => inP(d.createdAt)).length, ran, sold, bonus: r2(bonus), total: r2(hourlyPay + bonus + miles.pay),
+      flags: mine.filter((e) => e.flag).length, onClock: mine.some((e) => !e.clockOutAt) };
+  }).sort((a, b) => Number(b.active) - Number(a.active) || b.total - a.total || a.name.localeCompare(b.name));
+  return { rows, entries, deals: deals.filter((d) => inP(d.createdAt) || inP(d.ranAt) || inP(d.soldAt)), inPeriod: inP, before, cfg };
+}
+
+/** Leads, ran, sold and revenue for one event or many. */
+export async function eventStats(eventIds: string[]) {
+  const deals = await eventDeals({ eventId: { in: eventIds } });
+  const by = new Map<string, { leads: number; ran: number; sold: number; revenue: number }>();
+  for (const id of eventIds) by.set(id, { leads: 0, ran: 0, sold: 0, revenue: 0 });
+  for (const d of deals) {
+    const s = by.get(d.eventId!);
+    if (!s) continue;
+    s.leads++; if (d.ranAt) s.ran++; if (d.soldAt) { s.sold++; s.revenue += d.soldTotal; }
+  }
+  return { by, deals };
+}
+
+/** The events team: everyone with pay set up, active first. */
+export const eventTeam = (opts: { activeOnly?: boolean } = {}) => db.eventStaff.findMany({
+  where: { user: { deletedAt: null, ...(opts.activeOnly ? { active: true } : {}) }, ...(opts.activeOnly ? { active: true } : {}) },
+  include: { user: { select: { id: true, name: true, phone: true, email: true, active: true, role: { select: { name: true } } } } }, orderBy: { user: { name: "asc" } } });
+
+/** Everything the clock in / clock out card needs, or null for people who aren't on the events team. */
+export async function clockCardFor(userId: string) {
+  const [staff, entry, events] = await Promise.all([db.eventStaff.findUnique({ where: { userId } }), openEntry(userId), eventsToday()]);
+  if (!entry && !staff?.active) return null;
+  const now = new Date(), day = todayAz(now);
+  const open = events.filter((e) => now < azAt(day, e.closesAt));
+  const mine = open.length ? await db.eventShift.findFirst({ where: { userId, eventId: { in: open.map((e) => e.id) } } }) : null;
+  return {
+    entry: entry ? { id: entry.id, eventName: entry.event?.name ?? "Event", since: entry.clockInAt.toISOString(), sinceLabel: timeLabel(entry.clockInAt), fenced: !!entry.event && hasFence(entry.event) } : null,
+    events: open.map((e) => ({ id: e.id, name: e.name, venue: e.venue, hours: `${hhmmLabel(e.opensAt)}–${hhmmLabel(e.closesAt)}` })),
+    defaultEventId: mine?.eventId ?? null,
+  };
+}
+
+/** Events with the same name are the same event in different years ("Home Show 2025" = "Home Show 2026"). */
+export const eventKey = (name: string) => name.toLowerCase().replace(/\b(19|20)\d{2}\b/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+
+/** An event to book again, with every contact from all its past years (newest first, no repeats). */
+export async function eventToRepeat(id: string) {
+  const ev = await db.event.findUnique({ where: { id } });
+  if (!ev) return null;
+  const word = eventKey(ev.name).split(" ").sort((a, b) => b.length - a.length)[0] ?? "";
+  const family = (await db.event.findMany({ where: { name: { contains: word, mode: "insensitive" } }, orderBy: { startDay: "desc" }, include: { contacts: { orderBy: { order: "asc" } } } }))
+    .filter((e) => eventKey(e.name) === eventKey(ev.name));
+  const seen = new Set<string>();
+  const contacts = [...family.filter((e) => e.id === id), ...family.filter((e) => e.id !== id)].flatMap((e) => e.contacts)
+    .filter((c) => { const k = `${c.name.toLowerCase()}|${c.phone ?? c.email ?? ""}`; if (seen.has(k)) return false; seen.add(k); return true; });
+  return { ...ev, contacts };
+}

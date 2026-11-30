@@ -3,10 +3,10 @@ import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
 import { contractScope } from "@/lib/scope";
 import { usd } from "@/lib/format";
-import { SimpleList, filterChips, shortDate, addressLine, type ListRow, type Dot } from "@/components/simple-list";
+import { SimpleList, filterChips, shortDate, addressLine, type ListRow } from "@/components/simple-list";
+import { CONTRACT_STATUS } from "@/lib/status-labels";
 
 const PAGE = 50;
-const STATUS: Record<string, [string, Dot]> = { draft: ["Draft", "gray"], sent: ["Sent", "amber"], viewed: ["Opened", "amber"], signed: ["Signed", "green"], void: ["Voided", "gray"] };
 const HEADING: Record<string, string> = { draft: "Drafts", waiting: "Waiting to be signed", signed: "Signed", void: "Voided" };
 
 export default async function ContractsPage({ searchParams }: { searchParams: Promise<{ q?: string; status?: string; page?: string }> }) {
@@ -27,7 +27,7 @@ export default async function ContractsPage({ searchParams }: { searchParams: Pr
     db.contract.count({ where }),
   ]);
   const rows: ListRow[] = found.map((c) => {
-    const [label, dot] = STATUS[c.status] ?? [c.status, "gray"];
+    const [label, dot] = CONTRACT_STATUS[c.status] ?? [c.status, "gray"];
     const paid = c.invoices.filter((i) => i.status !== "void").reduce((s, i) => s + Number(i.paid), 0);
     return { id: c.id, href: `/contracts/${c.id}`, name: c.customer.displayName,
       sub: [shortDate(c.signedAt ?? c.sentAt ?? c.createdAt), addressLine(c.quote.property ?? c.customer.properties[0])],

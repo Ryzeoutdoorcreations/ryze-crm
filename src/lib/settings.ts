@@ -26,6 +26,16 @@ export const SETTING_DEFAULTS = {
   "ai.voiceStyle": "Friendly, upbeat and natural, like a helpful coworker giving a quick update. Brisk pace, clear, American English. Not robotic or salesy.",
   "ai.monthlyBudget": 50, // David 2026-11-29: the assistant stops answering for the rest of the month once this many dollars are spent
   "commissions.ratePercent": 10, // David 2026-11-29: reps get 10% of the gross contract total, paid once the job is complete and the money is collected
+  // Events team (2026-11-30). Bonuses are paid to the event worker credited with the lead; a worker's own amount on the Team page wins.
+  // David 2026-11-29: one or the other per lead: $40 when the appointment ran (demo), or $100 when it sold.
+  "events.ranBonus": 40,
+  "events.soldBonus": 100,
+  "events.payPeriod": "biweekly", // David 2026-11-29: every two weeks. "weekly" (Monday to Sunday) or "biweekly" (every other Monday from 2026-11-30)
+  // David 2026-11-29: mileage is home → event → home, minus 12 miles, at $0.655 a mile (so the 12 miles take off $7.86). Per day worked.
+  "events.mileageRate": 0.655,
+  "events.mileageDeductMiles": 12,
+  "events.closeGraceMinutes": 30, // anyone still on the clock this long after an event closes is clocked out at closing time
+  "events.radiusFeet": 1000, // default geofence for new events: farther than this from the booth clocks a worker out
   "commissions.maxConcessionPercent": 15, // David 2026-11-29: discount + GoodLeap dealer fee together can't pass this % of the project
   // Placeholder until Ryze supplies its own contract language (Settings > Contracts).
   "contracts.terms": "RYZE OUTDOOR CREATIONS STANDARD TERMS (placeholder: replace in Settings > Contracts before sending contracts)\n\n1. Scope. Ryze will perform the work listed above at the property shown.\n2. Price and payment. The customer agrees to the contract price. The deposit is due at signing; the balance is due as set out above.\n3. Changes. Changes to the scope must be agreed in writing and may change the price and schedule.\n4. Schedule. Start dates are estimates and may move for weather, permits, HOA approval or material availability.\n5. Warranty. Workmanship and product warranties are as provided separately by Ryze and the manufacturers.",

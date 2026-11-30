@@ -11,6 +11,7 @@ import { can, canDeleteQuote } from "@/lib/permissions";
 import { getSetting } from "@/lib/settings";
 import { optionTotals, applyDiscount } from "@/lib/quote-math";
 import { advanceDeal } from "@/lib/sales-flow";
+import { emailCustomer, siteUrl as site } from "@/lib/email";
 import { applyPick, offerGroup, removeGroup } from "@/lib/selections";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -205,7 +206,12 @@ export async function sendQuote(formData: FormData) {
   await advanceDeal(q.opportunityId, "quote_presented", `quote #${q.number} sent`, user.id);
   await db.activity.create({ data: { type: "quote_sent", body: `Quote #${q.number} sent`, customerId: q.customerId, opportunityId: q.opportunityId, userId: user.id } });
   await audit(user.id, "quote", quoteId, "send");
+  const r = await emailCustomer({ customerId: q.customerId, userId: user.id, opportunityId: q.opportunityId,
+    subject: `Your Ryze Outdoor Creations proposal${q.title ? `: ${q.title}` : ""}`,
+    paragraphs: ["Thank you for meeting with us. Your proposal is ready to view.", "You can look over your options, pick colors and materials, and approve it right from the link below."],
+    button: { label: "View my proposal", url: `${site()}/q/${token}` }, log: `quote #${q.number}` });
   revalidatePath(`/quotes/${quoteId}`);
+  redirect(`/quotes/${quoteId}?${r.sent ? `sendok=${encodeURIComponent(`Emailed to ${r.to}.`)}` : `senderror=${encodeURIComponent(r.reason)}`}`);
 }
 
 /** "Sign today" offer: an extra amount off if they sign before it ends. Over the discount limit (with the discount) it needs a manager. */

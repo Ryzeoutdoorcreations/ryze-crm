@@ -1,11 +1,12 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { Directions } from "@/components/directions";
+import { notFound, redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { fieldCrewWhere } from "@/lib/crews";
 import { requireAccess } from "@/lib/auth";
 import { can, canSeeCosts } from "@/lib/permissions";
 import { assertCustomer } from "@/lib/scope";
-import { date, phone, usd } from "@/lib/format";
+import { date, daysSince, phone, usd } from "@/lib/format";
 import { INVOICE_KINDS, INVOICE_STATUS, STATUS_STYLE, jobBalanceToBill } from "@/lib/invoices";
 import { NewInvoiceForm } from "@/components/new-invoice-form";
 import { FinancingCard } from "@/components/financing-card";
@@ -17,6 +18,21 @@ import { JobStage } from "@/components/job-stage";
 import { JobPurchaseOrders } from "@/components/job-purchase-orders";
 import { completeVisitAction, scheduleVisitAction } from "../../production/calendar/actions";
 import { ymd as azYmd } from "@/lib/day-map";
+import { projectPanel } from "@/lib/projects";
+import { JobChecklist } from "@/components/job-checklist";
+import { JobPhotos } from "@/components/job-photos";
+import { CheckInForm } from "@/components/check-in-form";
+import { CheckInList } from "@/components/check-in-list";
+import { PunchList } from "@/components/punch-list";
+import { JobPermits } from "@/components/job-permits";
+import { PERMIT_WAIT_DAYS } from "@/lib/permits";
+import { CustomerUpdates } from "@/components/customer-updates";
+import { pendingUpdates, updateSettings, UPDATE_KINDS } from "@/lib/customer-updates";
+import { textingReady } from "@/lib/texting";
+import { emailReady } from "@/lib/email";
+import { shortWhen } from "@/lib/projects";
+import { jobCoverage } from "@/lib/warranty";
+import { shortDate } from "@/components/simple-list";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm block";
 const ymd = (d: Date | null) => (d ? d.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }) : "");
@@ -31,12 +47,16 @@ export default async function JobPage({ params, searchParams }: { params: Promis
     customer: { select: { id: true, displayName: true, phone: true, email: true } }, property: true, stage: true,
     projectManager: { select: { id: true, name: true } }, quote: { select: { id: true, number: true, title: true, contract: { select: { id: true, number: true } } } },
     visits: { orderBy: { startAt: "asc" }, include: { assignments: { include: { crewMember: { select: { name: true } } } } } },
-    invoices: { orderBy: { number: "asc" } } } });
+    invoices: { orderBy: { number: "asc" } }, serviceCall: { select: { id: true } },
+    serviceCallsAbout: { orderBy: { createdAt: "desc" }, select: { id: true, number: true, issue: true, status: true, createdAt: true } } } });
   if (!job) notFound();
   await assertCustomer(session, job.customerId);
+  // A service call's work job: the service call page is the one to use.
+  if (job.serviceCall && can(perms, "warranty")) redirect(`/service/${job.serviceCall.id}`);
+  const cover = can(perms, "warranty") && !job.serviceCall ? await jobCoverage(job.id) : null;
   const showMoney = can(perms, "financials");
   const editable = can(perms, "production", "edit");
-  const [stages, users, toBill, timeline, crews, adj] = await Promise.all([
+  const [stages, users, toBill, timeline, crews, adj, pm, permits, pendingUps, sentUps, upSettings] = await Promise.all([
     editable ? db.pipelineStage.findMany({ where: { pipeline: "PRODUCTION" }, orderBy: { order: "asc" } }) : [],
     editable ? db.user.findMany({ where: { deletedAt: null, active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [],
     showMoney ? jobBalanceToBill(job.id) : 0,
@@ -44,7 +64,14 @@ export default async function JobPage({ params, searchParams }: { params: Promis
       include: { user: { select: { name: true } } }, orderBy: { occurredAt: "desc" }, take: 100 }),
     editable ? db.crewMember.findMany({ where: fieldCrewWhere, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [],
     editable || showMoney ? jobAdjustments(job.id) : null,
+    projectPanel(session, job.id),
+    db.jobPermit.findMany({ where: { jobId: job.id }, orderBy: { createdAt: "asc" }, include: { files: { select: { id: true, name: true } } } }),
+    pendingUpdates(job.id),
+    db.jobCustomerUpdate.findMany({ where: { jobId: job.id }, orderBy: { sentAt: "desc" } }),
+    updateSettings(),
   ]);
+  const senders = sentUps.length ? await db.user.findMany({ where: { id: { in: sentUps.map((u) => u.sentById).filter(Boolean) as string[] } }, select: { id: true, name: true } }) : [];
+  const via = [job.customer.phone && textingReady() ? "text" : null, job.customer.email && emailReady() ? "email" : null].filter(Boolean).join(" + ") || (job.customer.phone || job.customer.email ? "text / email (not connected here)" : "(no phone or email on file)");
   const noteCount = timeline.filter((a) => a.type === "job_note").length;
   const live = job.invoices.filter((i) => i.status !== "void");
   const invoiced = live.reduce((s, i) => s + Number(i.total), 0), paid = live.reduce((s, i) => s + Number(i.paid), 0);
@@ -70,7 +97,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         <div className="text-sm space-y-1">
           <p className="text-xs text-slate-500">Customer</p>
           <Link href={`/customers/${job.customer.id}`} className="font-medium text-slate-900 hover:text-violet-700">{job.customer.displayName}</Link>
-          {addr && <p><a className="text-slate-600 hover:underline" target="_blank" rel="noreferrer" href={`https://maps.google.com/?q=${encodeURIComponent(addr)}`}>{addr}</a></p>}
+          {addr && <p><Directions address={addr} className="text-left text-slate-600 hover:underline">{addr}</Directions></p>}
           <p className="text-slate-600">{[phone(job.customer.phone), job.customer.email].filter(Boolean).join(" · ")}</p>
         </div>
         <div className="text-sm space-y-1">
@@ -91,6 +118,60 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           </div>
         )}
       </div>
+
+      {cover && (cover.start || job.serviceCallsAbout.length > 0) && (
+        <section id="warranty" className="bg-white rounded-xl border border-slate-200 p-5 space-y-2 scroll-mt-20">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="font-semibold text-slate-900">Warranty {cover.start && <span className="text-sm font-normal text-slate-500">from {shortDate(cover.start)}</span>}</h2>
+            {can(perms, "warranty", "create") && <Link href={`/service/new?customer=${job.customerId}&job=${job.id}`} className="rounded-md bg-violet-700 px-3 py-1.5 text-sm font-medium text-white">+ Service call</Link>}
+          </div>
+          {cover.rows.length ? (
+            <ul className="flex flex-wrap gap-1.5 text-xs">{cover.rows.map((r) => (
+              <li key={r.key} className={`rounded-full px-2.5 py-1 ${r.covered ? "bg-green-100 text-green-800" : "bg-slate-100 text-slate-600"}`}>
+                {r.label.replace(/ \(.*\)$/, "")}: {!cover.start ? r.length : r.endsAt ? `${r.covered ? "until" : "ended"} ${shortDate(r.endsAt)}` : "lifetime"}</li>))}</ul>
+          ) : <p className="text-sm text-slate-500">No warranty products found on this job&apos;s quote. Pick the product when you open a service call.</p>}
+          {job.serviceCallsAbout.length > 0 && (
+            <ul className="divide-y divide-slate-100 border-t border-slate-100 pt-1 text-sm">{job.serviceCallsAbout.map((c) => (
+              <li key={c.id} className="py-1.5"><Link href={`/service/${c.id}`} className="text-violet-700 hover:underline">Service #{c.number}</Link>
+                <span className="text-slate-600"> · {c.issue.split("\n")[0]} · {c.status === "done" ? "Fixed" : c.status === "cancelled" ? "Cancelled" : "Open"} · {shortDate(c.createdAt)}</span></li>))}</ul>
+          )}
+        </section>
+      )}
+
+      <section id="checklist" className="bg-white rounded-xl border border-slate-200 p-5 space-y-2 scroll-mt-20">
+        <h2 className="font-semibold text-slate-900">Checklist</h2>
+        <JobChecklist jobId={job.id} mode={editable ? "office" : "view"} {...pm.checklist} />
+      </section>
+
+      <details id="permits" open={permits.length > 0} className="bg-white rounded-xl border border-slate-200 px-5 py-3 space-y-2 scroll-mt-20">
+        <summary className="cursor-pointer text-sm font-semibold text-slate-700">Permits &amp; approvals <span className="text-sm font-normal text-slate-400">{permits.length ? permits.filter((p) => p.status !== "approved").length || "" : "(rare, add only if needed)"}</span></summary>
+        <JobPermits jobId={job.id} canEdit={editable} waitDays={PERMIT_WAIT_DAYS} permits={permits.map((p) => ({ id: p.id, kind: p.kind, name: p.name, status: p.status,
+          submitted: ymd(p.submittedAt), approved: ymd(p.approvedAt), number: p.number, notes: p.notes, waitingDays: p.submittedAt ? daysSince(p.submittedAt) : null, files: p.files }))} />
+      </details>
+
+      <section id="customer-updates" className="bg-white rounded-xl border border-slate-200 p-5 space-y-2 scroll-mt-20">
+        <h2 className="font-semibold text-slate-900">Customer updates {pendingUps.length > 0 && <span className="ml-1 rounded-full bg-violet-100 px-2 py-0.5 text-xs font-medium text-violet-800">{pendingUps.length} ready</span>}</h2>
+        <CustomerUpdates jobId={job.id} canSend={editable} mode={upSettings.mode} channels={`by ${via}`}
+          pending={pendingUps.map((p) => ({ kind: p.kind, label: UPDATE_KINDS[p.kind], body: p.body }))}
+          sent={sentUps.map((u) => ({ id: u.id, label: UPDATE_KINDS[u.kind as keyof typeof UPDATE_KINDS] ?? u.kind, body: u.body, when: shortWhen(u.sentAt), channels: u.channels,
+            by: senders.find((x) => x.id === u.sentById)?.name ?? null }))} />
+      </section>
+
+      <section id="photos" className="bg-white rounded-xl border border-slate-200 p-5 space-y-2 scroll-mt-20">
+        <h2 className="font-semibold text-slate-900">Photos <span className="text-sm font-normal text-slate-400">{pm.photos.length}</span></h2>
+        <JobPhotos jobId={job.id} photos={pm.photos} canAdd={editable} canDeleteAll={editable} />
+      </section>
+
+      <section id="check-ins" className="bg-white rounded-xl border border-slate-200 p-5 space-y-3 scroll-mt-20">
+        <h2 className="font-semibold text-slate-900">Crew check-ins <span className="text-sm font-normal text-slate-400">{pm.checkIns.length}</span></h2>
+        <CheckInList checkIns={pm.checkIns} photos={pm.photos} />
+        {editable && <CheckInForm jobId={job.id} compact />}
+      </section>
+
+      <section id="punch-list" className="bg-white rounded-xl border border-slate-200 p-5 space-y-2 scroll-mt-20">
+        <h2 className="font-semibold text-slate-900">Punch list &amp; sign-off <span className="text-sm font-normal text-slate-400">{pm.punch.filter((i) => !i.done).length} open</span></h2>
+        <PunchList jobId={job.id} items={pm.punch} signOffs={pm.signOffs} canEdit={editable} canDeleteAll={editable} customerName={job.customer.displayName} />
+      </section>
 
       <JobWorkOrder jobId={job.id} quoteId={job.quoteId} visitNotes={job.visits.filter((v) => v.instructions).map((v) => ({ id: v.id, when: v.startAt ? date(v.startAt) : (v.title ?? "Visit"), text: v.instructions! }))} />
 

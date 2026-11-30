@@ -1,8 +1,8 @@
 import { can, type PermissionMap } from "./permissions";
 
 /** Settings tabs a person can open: everything with Settings access; otherwise Automations (Office Staff), Crews, Vendors and Project checklist (Production Manager). */
-export function settingsTabsFor(perms: PermissionMap) {
+export function settingsTabsFor(perms: PermissionMap, isOwner = false) {
   const all = ["/settings/users", "/settings/roles", "/settings/price-book", "/settings/selections", "/settings/presentation", "/settings/crews", "/settings/vendors", "/settings/checklist", "/settings/warranty", "/settings/events", "/settings/automations", "/settings/contracts", "/settings/integrations", "/settings/ai", "/settings/import"];
-  if (can(perms, "settings")) return all;
+  if (can(perms, "settings")) return isOwner ? [...all, "/settings/backup"] : all;
   return [...(can(perms, "quotes", "approve") ? ["/settings/price-book", "/settings/selections", "/settings/presentation"] : []), ...(can(perms, "crews", "edit") ? ["/settings/crews"] : []), ...(can(perms, "purchasing", "edit") ? ["/settings/vendors"] : []), ...(can(perms, "projects", "edit") ? ["/settings/checklist"] : []), ...(can(perms, "warranty", "edit") ? ["/settings/warranty"] : []), ...(can(perms, "events", "approve") ? ["/settings/events"] : []), ...(can(perms, "automations") ? ["/settings/automations"] : [])];
 }

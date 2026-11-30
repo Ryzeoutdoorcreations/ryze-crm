@@ -18,6 +18,7 @@ export const SETTINGS_TABS = [
   { href: "/settings/ai", label: "AI assistant" },
   { href: "/settings/contracts", label: "Contract terms" },
   { href: "/settings/import", label: "Import from Jobber" },
+  { href: "/settings/backup", label: "Backup" },
 ];
 
 export function SettingsTabs({ allowed }: { allowed: string[] }) {

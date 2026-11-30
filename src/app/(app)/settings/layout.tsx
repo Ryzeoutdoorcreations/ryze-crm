@@ -7,7 +7,7 @@ export default async function SettingsLayout({ children }: { children: React.Rea
   const session = await getSession();
   if (!session) redirect("/login");
   // Each page checks its own permission; this only builds the tab bar.
-  const allowed = settingsTabsFor(session.perms);
+  const allowed = settingsTabsFor(session.perms, session.user.role.key === "owner");
   return (
     <div className="space-y-5">
       <div>

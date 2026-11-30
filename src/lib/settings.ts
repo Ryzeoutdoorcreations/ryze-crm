@@ -3,7 +3,7 @@ import { db } from "./db";
 /** Defaults; any key can be overridden by a row in the Setting table (Settings screen). */
 export const SETTING_DEFAULTS = {
   "quotes.discountApprovalPercent": 10, // discounts above this % of the subtotal need a manager
-  "quotes.expiryDays": 30,
+  "quotes.expiryDays": 15, // David 2026-11-29: a proposal is good for 15 days from the date it was sent (or presented)
   "quotes.minMarginPercent": 35, // margin warning threshold
   "quotes.showLinePrices": 0, // David 2026-11-28: customers see quantities only. 1 = customers see the price of each item on their proposal; 0 = only totals and upgrade prices
   "quotes.taxRatePercent": 0, // Arizona TPT varies by city; set per company policy

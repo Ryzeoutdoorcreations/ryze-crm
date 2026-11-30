@@ -169,7 +169,7 @@ export async function presentQuote(formData: FormData) {
 
   const token = q.publicToken ?? randomBytes(18).toString("base64url");
   if (!q.publicToken || q.status === "draft") {
-    await db.quote.update({ where: { id: quoteId }, data: { publicToken: token, status: q.status === "draft" ? "sent" : q.status, sentAt: q.sentAt ?? new Date() } });
+    await db.quote.update({ where: { id: quoteId }, data: { publicToken: token, status: q.status === "draft" ? "sent" : q.status, sentAt: q.sentAt ?? new Date(), ...(q.sentAt ? {} : { expiresAt: new Date(Date.now() + (await getSetting("quotes.expiryDays")) * 86_400_000) }) } });
     await advanceDeal(q.opportunityId, "quote_presented", `quote #${q.number} presented`, session.user.id);
     await db.activity.create({ data: { type: "quote_sent", body: `Quote #${q.number} presented in person`, customerId: q.customerId, opportunityId: q.opportunityId, userId: session.user.id } });
   }
@@ -202,7 +202,7 @@ export async function sendQuote(formData: FormData) {
   if (yard < minYard) redirect(`/quotes/${quoteId}?delerror=${encodeURIComponent(`Add at least ${minYard} photos of the yard first (${yard} so far).`)}`);
 
   const token = q.publicToken ?? randomBytes(18).toString("base64url");
-  await db.quote.update({ where: { id: quoteId }, data: { publicToken: token, status: q.status === "draft" ? "sent" : q.status, sentAt: q.sentAt ?? new Date() } });
+  await db.quote.update({ where: { id: quoteId }, data: { publicToken: token, status: q.status === "draft" ? "sent" : q.status, sentAt: q.sentAt ?? new Date(), ...(q.sentAt ? {} : { expiresAt: new Date(Date.now() + (await getSetting("quotes.expiryDays")) * 86_400_000) }) } });
   await advanceDeal(q.opportunityId, "quote_presented", `quote #${q.number} sent`, user.id);
   await db.activity.create({ data: { type: "quote_sent", body: `Quote #${q.number} sent`, customerId: q.customerId, opportunityId: q.opportunityId, userId: user.id } });
   await audit(user.id, "quote", quoteId, "send");

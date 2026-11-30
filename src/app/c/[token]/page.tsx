@@ -177,6 +177,8 @@ export default async function PublicContract({ params, searchParams }: { params:
   const btn = "rounded-xl bg-violet-700 px-6 py-3 text-base font-semibold text-white";
   const field = "mt-1 block w-full rounded-xl border border-slate-300 px-3 py-3 text-base";
 
+  const [coAddress, coPhone, coRoc] = await Promise.all([getSetting("company.address"), getSetting("company.phone"), getSetting("company.roc")]);
+  const company = ["Ryze Outdoor Creations", coAddress, coPhone, coRoc && `ROC #${coRoc.replace(/^#/, "")}`].filter(Boolean).join(" · ");
   return (
     <main id="top" className="min-h-screen bg-slate-50 px-4 py-6">
       <div className="mx-auto max-w-3xl space-y-5">
@@ -185,7 +187,8 @@ export default async function PublicContract({ params, searchParams }: { params:
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/ryze-logo.png" alt="Ryze Outdoor Creations" className="h-10 w-10 rounded-lg bg-black object-contain" />
             <div><p className="font-semibold text-slate-900">{c.title}</p>
-              <p className="text-xs text-slate-500">Contract #{c.number} · {c.customer.displayName}{p?.street1 && ` · ${p.street1}`}</p></div>
+              <p className="text-xs text-slate-500">Contract #{c.number} · {c.customer.displayName}{p?.street1 && ` · ${p.street1}`}</p>
+              <p className="text-xs text-slate-500">{company}</p></div>
           </div>
           {rep && <a href={`/contracts/${c.id}`} className="shrink-0 text-xs text-slate-500 underline">Back to CRM</a>}
         </div>

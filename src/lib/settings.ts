@@ -12,6 +12,10 @@ export const SETTING_DEFAULTS = {
   // Home page "quote of the day": one per line, "quote | who said it". Empty = the built-in list.
   "home.quotes": "",
   "quotes.minYardPhotos": 3, // David 2026-11-28: yard photos the rep must add before presenting or sending a quote
+  // Company details in the header of every customer proposal (David 2026-11-29). Edit in Settings > Contracts.
+  "company.address": "190 E Corporate Pl, Suite 4, Chandler, AZ 85225",
+  "company.phone": "480-431-6497",
+  "company.roc": "343847",
   "contracts.depositPercent": 10, // deposit for GoodLeap-financed contracts (% of the contract price)
   "contracts.cashDepositPercent": 50, // David 2026-11-28: deposit when paying by card/check, due at signing (% of the contract price)
   "arcsite.priceSource": "arcsite", // "arcsite" = keep the rep's ArcSite prices; "pricebook" = re-price matched lines from the price book

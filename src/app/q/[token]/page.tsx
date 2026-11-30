@@ -121,7 +121,8 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
   const withPhotos = productIds.length ? await db.product.findMany({ where: { id: { in: productIds }, imageMime: { not: null } }, select: { id: true, updatedAt: true } }) : [];
   const productImg = new Map(withPhotos.map((p) => [p.id, `${p.id}?v=${p.updatedAt.getTime()}`]));
 
-  const [cashPct, finPct, contractTerms] = await Promise.all([depositPercentFor("cash"), depositPercentFor("financing"), getSetting("contracts.terms")]);
+  const [cashPct, finPct, contractTerms, coAddress, coPhone, coRoc] = await Promise.all([depositPercentFor("cash"), depositPercentFor("financing"), getSetting("contracts.terms"),
+    getSetting("company.address"), getSetting("company.phone"), getSetting("company.roc")]);
   const sels = await selectionsForLines(q.options.flatMap((o) => o.lineItems));
   // Once approved, show only what they picked.
   const shown = done && q.approvedOptionId ? q.options.filter((o) => o.id === q.approvedOptionId) : q.options;
@@ -163,6 +164,14 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
             {cover && <img src={cover} alt="" className="absolute inset-0 h-full w-full object-cover" />}
             <img src="/ryze-logo.png" alt="Ryze Outdoor Creations" className="absolute left-4 top-4 h-24 w-24 rounded-2xl bg-black object-contain shadow-lg ring-4 ring-white/90 sm:left-8 sm:top-8 sm:h-36 sm:w-36" />
           </div>
+          {(coAddress || coPhone || coRoc) && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-slate-100 px-5 py-3 text-sm text-slate-600 sm:px-8">
+              <span className="font-semibold text-slate-900">Ryze Outdoor Creations</span>
+              {coAddress && <a href={`https://maps.google.com/?q=${encodeURIComponent(coAddress)}`} target="_blank" rel="noreferrer" className="hover:underline">📍 {coAddress}</a>}
+              {coPhone && <a href={`tel:${coPhone.replace(/[^\d+]/g, "")}`} className="text-[var(--brand)]">📞 {fmtPhone(coPhone)}</a>}
+              {coRoc && <span>ROC #{coRoc.replace(/^#/, "")}</span>}
+            </div>
+          )}
           <div className="grid gap-6 p-5 sm:grid-cols-[1fr_auto] sm:p-8">
             <div className="space-y-4">
               <h1 className="text-3xl font-semibold text-slate-900">{q.title ?? "Your outdoor project"}</h1>

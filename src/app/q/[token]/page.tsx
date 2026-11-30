@@ -1,5 +1,5 @@
 import { notFound, redirect } from "next/navigation";
-import { alertQuoteApproved } from "@/lib/alerts";
+import { alertChangesRequested, alertQuoteApproved } from "@/lib/alerts";
 import { headers } from "next/headers";
 import type { Metadata } from "next";
 import { db } from "@/lib/db";
@@ -48,6 +48,7 @@ async function respond(formData: FormData) {
     await db.quote.update({ where: { id: q.id }, data: { status: "changes_requested" } });
     await db.activity.create({ data: { type: "quote_changes_requested", body: `${name || "Customer"} asked for changes on quote #${q.number}: ${message}`, customerId: q.customerId, opportunityId: q.opportunityId } });
     await advanceDeal(q.opportunityId, "follow_up", `customer asked for changes on quote #${q.number}`);
+    await alertChangesRequested(q.id, { name, message }).catch((e) => console.error("changes alert failed", e));
     await audit(null, "quote", q.id, "customer_changes_requested", { name, ip });
     redirect(back);
   }

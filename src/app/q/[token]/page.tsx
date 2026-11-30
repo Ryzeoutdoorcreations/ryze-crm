@@ -1,4 +1,5 @@
 import { notFound, redirect } from "next/navigation";
+import { alertQuoteApproved } from "@/lib/alerts";
 import { headers } from "next/headers";
 import type { Metadata } from "next";
 import { db } from "@/lib/db";
@@ -84,6 +85,7 @@ async function respond(formData: FormData) {
   await db.activity.create({ data: { type: "quote_approved", body: `${name} signed and approved ${option.name} on quote #${q.number} for $${total.toLocaleString("en-US", { minimumFractionDigits: 2 })}${extras ? ` (${extras})` : ""}${formData.get("present") ? " in person" : ""}`,
     customerId: q.customerId, opportunityId: q.opportunityId } });
   await advanceDeal(q.opportunityId, "contract_pending", `customer approved quote #${q.number}`);
+  await alertQuoteApproved(q.id, { total, signer: name, inPerson: !!formData.get("present") }).catch((e) => console.error("approval alert failed", e));
   await audit(null, "quote", q.id, "customer_approved", { name, ip, optionId: option.id, addOns: [...addOns], choices: [...choices], present: !!formData.get("present"), incentive });
   // The contract comes next, already filled in, on the same screen: in Present mode for the rep on the iPad,
   // and on the customer's own device too (the contract is made by the system then).

@@ -7,13 +7,13 @@ type Suggestion = { id: string; main: string; rest: string };
  * Street, city and zip boxes. When address lookup is on, typing in the street box shows suggested addresses;
  * tapping one fills in all three. You can always just type the address by hand.
  */
-export function AddressFields({ lookup, big }: { lookup: boolean; big?: boolean }) {
+export function AddressFields({ lookup, big, initial }: { lookup: boolean; big?: boolean; initial?: { street?: string | null; city?: string | null; zip?: string | null } }) {
   const cls = big ? "w-full rounded-lg border border-slate-300 px-4 py-3 text-lg" : "w-full rounded-md border border-slate-300 px-2 py-1.5 text-base sm:text-sm";
-  const [street, setStreet] = useState(""), [city, setCity] = useState(""), [zip, setZip] = useState("");
+  const [street, setStreet] = useState(initial?.street ?? ""), [city, setCity] = useState(initial?.city ?? ""), [zip, setZip] = useState(initial?.zip ?? "");
   const [list, setList] = useState<Suggestion[]>([]);
   const [open, setOpen] = useState(false);
   const session = useRef("");
-  const picked = useRef(false);
+  const picked = useRef(!!initial?.street); // a filled-in address shouldn't pop up suggestions
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {

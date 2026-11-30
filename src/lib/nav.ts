@@ -18,6 +18,7 @@ export const NAV: { href: string; label: string; module: Module | null; icon: st
   { href: "/production", label: "Production Pipeline", module: "production", icon: "🏗️" },
   { href: "/jobs", label: "Jobs", module: "production", icon: "🧰" },
   { href: "/service", label: "Service calls", module: "warranty", icon: "🛡️" },
+  { href: "/events", label: "Events", module: "events", icon: "🎪" },
   { href: "/purchase-orders", label: "Purchase orders", module: "purchasing", icon: "📦" },
   { href: "/customers", label: "Customers", module: "customers", icon: "👥" },
   { href: "/quotes", label: "Quotes", module: "quotes", icon: "📝" },
@@ -28,7 +29,7 @@ export const NAV: { href: string; label: string; module: Module | null; icon: st
   { href: "/settings", label: "Settings", module: "settings", icon: "⚙️" },
 ];
 /** Bottom tabs on a phone, in order of preference; the first four the person can open are shown. */
-const TAB_ORDER = ["/", "/schedule", "/customers", "/quotes", "/pipeline", "/crew", "/leads", "/production"];
+const TAB_ORDER = ["/", "/schedule", "/customers", "/quotes", "/pipeline", "/crew", "/leads", "/production", "/events"];
 
 /** The screens a person can open (menu and home page tiles), and the phone's bottom tabs. */
 export function navFor(session: Session, opts: { messages: boolean } = { messages: true }) {

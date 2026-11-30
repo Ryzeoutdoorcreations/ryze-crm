@@ -37,9 +37,17 @@ async function bookFromLeadForm(f: FormData, opportunityId: string, session: Awa
 
 export async function addLead(formData: FormData) {
   const session = await requireAccess("leads", "create");
+  // Events leads: which event, and the brand ambassador who booked it (gets the ran / sold bonus).
+  const ev = str(formData, "eventId") ? await db.event.findUnique({ where: { id: str(formData, "eventId") }, select: { id: true, name: true } }) : null;
+  const worker = str(formData, "workerId") ? await db.eventStaff.findUnique({ where: { userId: str(formData, "workerId") }, select: { userId: true } }) : null;
+  const lead = leadFrom(formData);
   let res;
-  try { res = await createLead(leadFrom(formData), session.user.id); }
+  try { res = await createLead(ev ? { ...lead, campaign: ev.name } : lead, session.user.id); }
   catch (e) { redirect(`/leads?error=${encodeURIComponent((e as Error).message)}`); }
+  if (!res.duplicate && (ev || worker)) {
+    await db.opportunity.update({ where: { id: res.opportunity.id }, data: { eventId: ev?.id ?? null, eventWorkerId: worker?.userId ?? null, setterId: worker?.userId ?? undefined } });
+    revalidatePath("/events", "layout");
+  }
   const appt = await bookFromLeadForm(formData, res.opportunity.id, session);
   refresh();
   const q = new URLSearchParams({ added: res.duplicate ? "existing" : "new", name: res.customer.displayName });

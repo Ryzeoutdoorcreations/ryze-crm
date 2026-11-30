@@ -42,13 +42,12 @@ export default async function EventLeadPage({ searchParams }: { searchParams: Pr
           <label className="block text-sm font-medium text-slate-700">Event<input name="campaign" defaultValue={sp.event ?? ""} required placeholder="e.g. Tucson Home Show 2026" className={big} />
             <span className="mt-1 block text-xs font-normal text-slate-500">Add the event on the Events page so its leads are counted there.</span></label>
         )}
-        {team.length > 0 && (
-          <label className="block text-sm font-medium text-slate-700">Booked by (gets the bonus)
-            <select name="workerId" defaultValue={workerId} className={big}>
-              <option value="">Not a brand ambassador</option>
-              {team.map((t) => <option key={t.userId} value={t.userId}>{t.user.name}</option>)}
-            </select></label>
-        )}
+        <label className="block text-sm font-medium text-slate-700">Brand ambassador who booked it (gets the bonus)
+          <select name="workerId" defaultValue={workerId} className={big}>
+            <option value="">{team.length ? "Not a brand ambassador" : "No brand ambassadors yet"}</option>
+            {team.map((t) => <option key={t.userId} value={t.userId}>{t.user.name}</option>)}
+          </select>
+          {!team.length && <span className="mt-1 block text-xs font-normal text-slate-500">Add brand ambassadors on Events › Team and they&apos;ll show up here.</span>}</label>
         <div className="grid grid-cols-2 gap-3">
           <input name="firstName" placeholder="First name" required autoComplete="off" className={big} />
           <input name="lastName" placeholder="Last name" autoComplete="off" className={big} />

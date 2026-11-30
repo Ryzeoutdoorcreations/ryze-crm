@@ -2,9 +2,10 @@ import Link from "next/link";
 import { can, type PermissionMap } from "@/lib/permissions";
 
 /** The tabs across the top of the Events area. */
-export function EventsTabs({ perms, on, onTeam }: { perms: PermissionMap; on: "events" | "calendar" | "team" | "me"; onTeam: boolean }) {
+export function EventsTabs({ perms, on, onTeam }: { perms: PermissionMap; on: "events" | "directory" | "calendar" | "team" | "me"; onTeam: boolean }) {
   const tabs = [
     { key: "events", href: "/events", label: "Events", show: true },
+    { key: "directory", href: "/events/directory", label: "Directory", show: true },
     { key: "calendar", href: "/events/calendar", label: "Calendar", show: true },
     { key: "team", href: "/events/team", label: can(perms, "events", "approve") ? "Team & pay" : "Team", show: can(perms, "events", "edit") },
     { key: "me", href: "/events/me", label: "My hours", show: onTeam },

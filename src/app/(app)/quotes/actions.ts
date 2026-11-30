@@ -325,3 +325,16 @@ export async function copyQuote(formData: FormData) {
   await recalc(q.id);
   redirect(`/quotes/${q.id}`);
 }
+
+/** The GoodLeap plan the rep expects the customer to take, so the dealer fee is known before signing. Internal only. */
+export async function setGoodleapPlan(formData: FormData) {
+  const session = await requireAccess("quotes", "edit");
+  const quoteId = str(formData, "quoteId");
+  await ownQuote(session, quoteId);
+  const { goodleapPlans } = await import("@/lib/goodleap-plans");
+  const name = str(formData, "plan");
+  const plan = name ? (await goodleapPlans()).find((p) => p.name === name) : null;
+  await db.quote.update({ where: { id: quoteId }, data: { goodleapPlan: plan?.name ?? null, dealerFeePercent: plan?.fee ?? null } });
+  await audit(session.user.id, "quote", quoteId, "goodleap_plan", { plan: plan?.name ?? null, fee: plan?.fee ?? null });
+  revalidatePath(`/quotes/${quoteId}`);
+}

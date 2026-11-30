@@ -8,12 +8,12 @@ const r2 = (v: number) => Math.round(v * 100) / 100;
 const n = (v: string) => { const x = Number(v.replace(/[$,%\s]/g, "")); return isFinite(x) ? x : 0; };
 
 /** Rep commission: confirm GoodLeap's fee, choose whether the over-15% part comes off, then finalize. */
-export function RepFinalizeForm({ jobId, commission, dedTotal, discountPct, maxPct, subtotal, financed, feePct, plans = [] }: {
+export function RepFinalizeForm({ jobId, commission, dedTotal, discountPct, maxPct, subtotal, financed, feePct, plans = [], defaultPlan = null }: {
   jobId: string; commission: number; dedTotal: number; discountPct: number; maxPct: number; subtotal: number; financed: boolean; feePct: number | null;
-  plans?: { name: string; fee: number }[];
+  plans?: { name: string; fee: number }[]; defaultPlan?: string | null;
 }) {
   const [fee, setFee] = useState(feePct === null ? "" : String(feePct));
-  const [plan, setPlan] = useState("");
+  const [plan, setPlan] = useState(defaultPlan && plans.some((p) => p.name === defaultPlan) ? defaultPlan : "");
   const [take, setTake] = useState(true);
   const [other, setOther] = useState("");
   const overPct = r2(Math.max(0, discountPct + (financed ? n(fee) : 0) - maxPct));

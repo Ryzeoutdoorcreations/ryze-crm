@@ -411,6 +411,9 @@ model Quote {
   incentiveExpiresAt DateTime?
   /// approved, or pending when it pushes the total discount over the approval limit
   incentiveStatus    String?
+  /// GoodLeap loan plan the rep expects the customer to take (internal; customers never see it) and its dealer fee
+  goodleapPlan       String?
+  dealerFeePercent   Decimal?  @db.Decimal(5, 2)
   images        QuoteImage[]
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt

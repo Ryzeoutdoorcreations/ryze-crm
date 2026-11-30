@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { date, usd } from "@/lib/format";
 import { getSetting } from "@/lib/settings";
 import { repRows, subRows } from "@/lib/payouts";
+import { parsePlans } from "@/lib/goodleap-plans";
 import { RepFinalizeForm, SubFinalizeForm } from "@/components/payout-forms";
 import { reopenPayoutAction, saveCommissionRulesAction } from "./actions";
 
@@ -19,7 +20,7 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
   const canEdit = can(session.perms, "commissions", "edit");
   const [reps, subs, sheets, ratePct, capPct, feeText] = await Promise.all([repRows(), subRows(), db.rateSheet.count({ where: { rates: { some: {} } } }),
     getSetting("commissions.ratePercent"), getSetting("commissions.maxConcessionPercent"), getSetting("goodleap.dealerFees")]);
-  const plans = feeText.split(/\r?\n/).map((l) => l.split("|").map((x) => x.trim())).filter(([n, f]) => n && f !== undefined && f !== "" && isFinite(Number(f))).map(([name, f]) => ({ name, fee: Number(f) }));
+  const plans = parsePlans(feeText);
   const rows = tab === "rep" ? reps : subs;
   const counts = Object.fromEntries((Object.keys(SHOW) as Show[]).map((k) => [k, rows.filter((r) => r.status === k).length])) as Record<Show, number>;
   const href = (t: string, s: string) => `/payouts?tab=${t}&show=${s}`;
@@ -75,13 +76,13 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
                 <div><p className="text-xs text-slate-500">Contract total</p><p className="tabular-nums">{usd(r.total, 2)}</p></div>
                 <div><p className="text-xs text-slate-500">Commission {r.ratePct}%</p><p className="tabular-nums">{usd(r.commission, 2)}</p></div>
                 <div><p className="text-xs text-slate-500">Discount</p><p className="tabular-nums">{usd(r.discount, 2)} ({r.discountPct}%)</p></div>
-                <div><p className="text-xs text-slate-500">Paid with</p><p>{r.paymentMethod === "financing" ? `GoodLeap${r.feePct !== null ? ` · fee ${r.feePct}%` : ""}` : "Card / check"}</p></div>
+                <div><p className="text-xs text-slate-500">Paid with</p><p>{r.paymentMethod === "financing" ? `GoodLeap${r.plan ? ` · ${r.plan}` : ""}${r.feePct !== null ? ` · fee ${r.feePct}%` : ""}` : "Card / check"}</p></div>
               </div>
               <Deds list={r.deductions} />
               {r.waiting && !r.payout && <p className="rounded-md bg-slate-50 px-3 py-2 text-sm text-slate-600">Waiting: {r.waiting}.</p>}
               {r.payout ? <Paid p={r.payout} /> : r.status === "ready" && canEdit && (
                 <RepFinalizeForm jobId={r.job.id} commission={r.commission} dedTotal={r.dedTotal} discountPct={r.discountPct} maxPct={r.maxPct}
-                  subtotal={r.subtotal} financed={r.paymentMethod === "financing"} feePct={r.feePct} plans={plans} />)}
+                  subtotal={r.subtotal} financed={r.paymentMethod === "financing"} feePct={r.feePct} plans={plans} defaultPlan={r.plan} />)}
               <Link href={`/jobs/${r.job.id}#deductions`} className="inline-block text-sm text-violet-700 hover:underline">Open job #{r.job.number}</Link>
             </div>
           </details>

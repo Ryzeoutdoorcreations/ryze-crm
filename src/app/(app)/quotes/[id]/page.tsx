@@ -11,7 +11,8 @@ import { getSetting } from "@/lib/settings";
 import { optionTotals, applyDiscount } from "@/lib/quote-math";
 import { usd, date } from "@/lib/format";
 import { createContract } from "../../contracts/actions";
-import { addLine, addOption, approveDiscount, copyQuote, deleteLine, deleteQuote, deleteOption, approveIncentive, presentQuote, renameOption, sendQuote, setDiscount, setIncentive, setLineSelection, updateLine, uploadYardPhoto } from "../actions";
+import { goodleapPlans, concession } from "@/lib/goodleap-plans";
+import { addLine, addOption, approveDiscount, copyQuote, deleteLine, deleteQuote, deleteOption, approveIncentive, presentQuote, renameOption, sendQuote, setDiscount, setGoodleapPlan, setIncentive, setLineSelection, updateLine, uploadYardPhoto } from "../actions";
 import { selectionsForLines, type LineSelectionView } from "@/lib/selections";
 
 const UNIT: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hour" };
@@ -65,6 +66,11 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
   const tAll = optionTotals(opt.lineItems, true);
   const best = Math.max(0, ...q.options.map((o) => optionTotals(o.lineItems).price));
   const disc = applyDiscount(best, Number(q.discount));
+  // Discount + sign-today offer + GoodLeap dealer fee against the cap (David 2026-11-29: over it only warns the rep).
+  const [plans, capPct] = await Promise.all([goodleapPlans(), getSetting("commissions.maxConcessionPercent")]);
+  const offOff = Number(q.discount) + (q.incentiveAmount && q.incentiveStatus !== null ? Number(q.incentiveAmount) : 0);
+  const offPct = best > 0 ? Math.round((offOff / best) * 10000) / 100 : 0;
+  const conc = q.dealerFeePercent !== null ? concession(offPct, Number(q.dealerFeePercent), capPct) : null;
   const publicUrl = q.publicToken ? `/q/${q.publicToken}` : null;
 
   return (
@@ -294,6 +300,27 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
             ) : <p>{usd(q.discount, 2)}</p>}
             <p className="text-xs text-slate-500">Over {discountLimit}% needs manager approval.</p>
             <div className="flex justify-between font-semibold pt-2 border-t border-slate-100"><span>Quote total</span><span className="tabular-nums">{usd(q.total, 2)}</span></div>
+          </div>
+          <div id="goodleap-plan" className="scroll-mt-20 bg-white rounded-xl border border-slate-200 p-4 text-sm space-y-2">
+            <h2 className="font-semibold text-slate-900">GoodLeap plan</h2>
+            <p className="text-xs text-slate-500">If they&apos;re financing, pick the plan they&apos;ll likely take. Only Ryze sees this; it checks your discount plus GoodLeap&apos;s fee against the {capPct}% limit.</p>
+            {edit ? (
+              <form action={setGoodleapPlan} className="space-y-2">
+                <input type="hidden" name="quoteId" value={q.id} />
+                <select name="plan" defaultValue={q.goodleapPlan ?? ""} className={`${input} w-full`}>
+                  <option value="">Not financing / not picked</option>
+                  {q.goodleapPlan && !plans.some((p) => p.name === q.goodleapPlan) && <option value={q.goodleapPlan}>{q.goodleapPlan}</option>}
+                  {plans.map((p) => <option key={p.name} value={p.name}>{p.name} · fee {p.fee}%</option>)}
+                </select>
+                <button className={`${btn} border border-slate-300`}>Save plan</button>
+              </form>
+            ) : <p>{q.goodleapPlan ?? "Not picked"}</p>}
+            {conc && (
+              <p className={`rounded px-2 py-1.5 text-xs ${conc.overPct > 0 ? "bg-red-50 text-red-800" : "bg-green-50 text-green-900"}`}>
+                Discount {offPct}% + GoodLeap fee {Number(q.dealerFeePercent)}% = {conc.totalPct}%.{" "}
+                {conc.overPct > 0 ? `That's ${conc.overPct}% over the ${capPct}% limit, about ${usd((conc.overPct / 100) * best, 2)}, which can come off your commission. Lower the discount or pick a lower-fee plan.` : `Within the ${capPct}% limit.`}
+              </p>
+            )}
           </div>
           <div className="bg-white rounded-xl border border-slate-200 p-4 text-sm space-y-2">
             <h2 className="font-semibold text-slate-900">Sign-today offer</h2>

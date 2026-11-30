@@ -1,14 +1,16 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { pingAction } from "@/app/(app)/events/actions";
+import { clockPingPassAction, pingAction } from "@/app/(app)/events/actions";
+import { ClockTracker, inApp } from "@/lib/native-app";
 
 const EVERY_MS = 60_000;
 
 /**
  * While someone is on the clock at an event with a geofence, this watches the phone's location on every screen of the app
  * and tells the server about once a minute. The server clocks them out when they've left.
- * A web app can only do this while it's open: when the phone is locked or RyzeOS is closed, the phone stops reporting,
+ * In the RyzeOS iPhone/iPad app, native code does the watching, so it keeps working when the phone is locked.
+ * In a browser it only works while the page is open: when the phone is locked, the phone stops reporting,
  * so the server also clocks people out at the event's closing time, and checks again as soon as the app is opened.
  */
 export function EventGeofence({ entryId }: { entryId: string | null }) {
@@ -16,8 +18,23 @@ export function EventGeofence({ entryId }: { entryId: string | null }) {
   const [notice, setNotice] = useState<string | null>(null);
   const last = useRef(0), busy = useRef(false), done = useRef(false);
 
+  // The App Store app: hand the job to the phone.
   useEffect(() => {
-    if (!entryId || !navigator.geolocation) return;
+    if (!inApp()) return;
+    if (!entryId) { void ClockTracker.stop().catch(() => {}); return; }
+    let off = false;
+    const sub = ClockTracker.addListener("clockedOut", (e) => { if (e.why) setNotice(e.why); router.refresh(); });
+    void (async () => {
+      const token = await clockPingPassAction(entryId).catch(() => null);
+      if (off || !token) return;
+      await ClockTracker.start({ url: `${location.origin}/api/public/clock-ping`, token, everySeconds: EVERY_MS / 1000 }).catch(() => {});
+    })();
+    return () => { off = true; void sub.then((s) => s.remove()); };
+  }, [entryId, router]);
+
+  // A browser or Home Screen web app.
+  useEffect(() => {
+    if (inApp() || !entryId || !navigator.geolocation) return;
     done.current = false;
     const send = async (p: GeolocationPosition, force = false) => {
       if (done.current || busy.current || (!force && Date.now() - last.current < EVERY_MS)) return;

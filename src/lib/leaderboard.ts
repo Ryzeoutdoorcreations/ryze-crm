@@ -1,5 +1,6 @@
 /** Sales rep leaderboard: sits, sales, close rate and revenue for a period (Arizona time). */
 import { db } from "./db";
+import { APP_REVIEW_EMAIL } from "./app-review";
 
 export const PERIODS = { month: "This month", last_month: "Last month", quarter: "This quarter", year: "This year", all: "All time" } as const;
 export type Period = keyof typeof PERIODS;
@@ -53,7 +54,7 @@ export async function leaderboard(p: Period): Promise<RepRow[]> {
   const old = (await carryover(span)).filter((c) => c.onBoard);
   const oldNames = [...new Set(old.map((c) => c.repName))];
   // Sales reps, plus anyone with carried-over sales (David sells too, and his role isn't Sales Rep).
-  const reps = await db.user.findMany({ where: { active: true, OR: [{ role: { key: "sales_rep" } }, ...oldNames.map((n) => ({ name: { equals: n, mode: "insensitive" as const } }))] }, select: { id: true, name: true } });
+  const reps = await db.user.findMany({ where: { active: true, email: { not: APP_REVIEW_EMAIL }, OR: [{ role: { key: "sales_rep" } }, ...oldNames.map((n) => ({ name: { equals: n, mode: "insensitive" as const } }))] }, select: { id: true, name: true } });
   const key = (n: string) => n.trim().toLowerCase();
   const userOf = new Map(reps.map((r) => [key(r.name), r]));
   // Carried-over reps without a RyzeOS login yet still show, under their name.

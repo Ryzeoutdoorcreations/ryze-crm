@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { requireAccess } from "@/lib/auth";
+import { clockPingPass } from "@/lib/clock-pass";
 import { can } from "@/lib/permissions";
 import { setSetting } from "@/lib/settings";
 import { tempPassword } from "@/lib/temp-password";
@@ -50,6 +51,17 @@ export async function pingAction(entryId: string, pos: Pos) {
   const r = await ping(user.id, entryId, p);
   if (r.clockedOut) refresh();
   return { clockedOut: r.clockedOut, why: "why" in r ? r.why : null };
+}
+
+/**
+ * The iPhone/iPad app keeps reporting location while the phone is locked, from native code that has no login cookie.
+ * This hands it a pass that only works for pinging this one time entry, for 16 hours.
+ */
+export async function clockPingPassAction(entryId: string) {
+  const { user } = await requireAccess("events");
+  const entry = await db.timeEntry.findFirst({ where: { id: entryId, userId: user.id, clockOutAt: null }, select: { id: true } });
+  if (!entry) return null;
+  return clockPingPass(user.id, entry.id);
 }
 
 /** Miles for a day, round trip home → event → home. Brand ambassadors fix their own in the current or last pay period; managers any. */

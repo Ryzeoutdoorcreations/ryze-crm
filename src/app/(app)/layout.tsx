@@ -10,6 +10,7 @@ import { chatAccess } from "@/lib/chat";
 import { can } from "@/lib/permissions";
 import { db } from "@/lib/db";
 import { EventGeofence } from "@/components/events/geofence";
+import { NativeApp } from "@/components/native-app";
 
 
 
@@ -33,6 +34,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <Suspense><NavProgress /></Suspense>
       <ImageShrinker />
       <RowLinks />
+      <NativeApp />
       {/* Stays mounted after an auto clock-out so its notice survives the refresh. */}
       {can(session.perms, "events") && <EventGeofence entryId={clock && fenced ? clock.id : null} />}
       <AppNav items={items} tabs={tabs} user={session.user.name} role={session.user.role.name} logout={logout} messages={messages} />

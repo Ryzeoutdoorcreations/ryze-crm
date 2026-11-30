@@ -1,0 +1,48 @@
+"use client";
+/**
+ * The RyzeOS iPhone/iPad App Store app (ios/ in this repo) opens ryzeos.net and adds native powers.
+ * Everything here does nothing in a normal browser, so the website works exactly as before.
+ */
+import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor/core";
+
+export const inApp = () => Capacitor.isNativePlatform();
+
+/** Native location tracking that keeps going while the phone is locked (ios/App/App/ClockTracker.swift). */
+export interface ClockTrackerPlugin {
+  start(o: { url: string; token: string; everySeconds: number }): Promise<{ permission: "granted" | "denied" | "prompt" }>;
+  stop(): Promise<void>;
+  addListener(event: "clockedOut", fn: (e: { why: string | null }) => void): Promise<PluginListenerHandle>;
+}
+export const ClockTracker = registerPlugin<ClockTrackerPlugin>("ClockTracker");
+
+/** App notifications (Apple push). Returns the permission after asking, if `ask`. Saves this phone for whoever is signed in. */
+export async function registerAppPush(ask: boolean): Promise<"granted" | "denied" | "prompt"> {
+  const { PushNotifications } = await import("@capacitor/push-notifications");
+  let { receive } = await PushNotifications.checkPermissions();
+  if (receive !== "granted" && receive !== "denied" && ask) receive = (await PushNotifications.requestPermissions()).receive;
+  if (receive !== "granted") return receive === "denied" ? "denied" : "prompt";
+  await new Promise<void>((resolve, reject) => {
+    const subs: Promise<PluginListenerHandle>[] = [];
+    const done = (fn: () => void) => { subs.forEach((s) => void s.then((h) => h.remove())); fn(); };
+    subs.push(PushNotifications.addListener("registration", async ({ value }) => {
+      const r = await fetch("/api/push/app", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: value }) }).catch(() => null);
+      try { localStorage.setItem("ryze.appPushToken", value); } catch { /* private mode */ }
+      done(r?.ok ? resolve : () => reject(new Error("Couldn't save this device.")));
+    }));
+    subs.push(PushNotifications.addListener("registrationError", (e) => done(() => reject(new Error(e.error || "Apple didn't give this device a notification address.")))));
+    void PushNotifications.register();
+  });
+  return "granted";
+}
+
+export async function unregisterAppPush() {
+  let token: string | null = null;
+  try { token = localStorage.getItem("ryze.appPushToken"); } catch { /* private mode */ }
+  if (token) await fetch("/api/push/app", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }) }).catch(() => {});
+  const { PushNotifications } = await import("@capacitor/push-notifications");
+  await PushNotifications.unregister().catch(() => {});
+  try { localStorage.removeItem("ryze.appPushToken"); localStorage.setItem("ryze.appPushOff", "1"); } catch { /* private mode */ }
+}
+
+export const appPushTurnedOff = () => { try { return localStorage.getItem("ryze.appPushOff") === "1"; } catch { return false; } };
+export const clearAppPushOff = () => { try { localStorage.removeItem("ryze.appPushOff"); } catch { /* private mode */ } };

@@ -18,7 +18,7 @@ export default async function Leaderboard({ searchParams }: { searchParams: Prom
     <div className="mx-auto max-w-4xl space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div><h1 className="text-2xl font-bold text-slate-900">🏆 Sales leaderboard</h1>
-          <p className="text-sm text-slate-500">Sales reps ranked by revenue. Close rate = signed contracts ÷ appointments sat.</p></div>
+          <p className="text-sm text-slate-500">Sales reps ranked by revenue. Close rate = signed contracts ÷ appointments sat. Includes sales carried over from the old commission app (through Nov 29, 2026).</p></div>
         <nav className="flex flex-wrap gap-1 rounded-xl bg-white p-1 ring-1 ring-slate-200">
           {Object.entries(PERIODS).map(([k, v]) => (
             <Link key={k} href={`?period=${k}`} className={`rounded-lg px-3 py-1.5 text-sm ${k === period ? "bg-violet-700 font-medium text-white" : "text-slate-600 hover:bg-slate-50"}`}>{v}</Link>))}

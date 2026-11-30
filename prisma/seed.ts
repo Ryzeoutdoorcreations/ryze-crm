@@ -120,6 +120,28 @@ async function main() {
     await db.setting.create({ data: { key: "roles.leaderboard2026-11-29", value: true } });
   }
   // David (2026-11-29): the project manager finalizes commissions and sub payouts. Applied once to the existing role.
+  // Sales sold before RyzeOS, from the old commission app's leaderboard (David's screenshots, 2026-11-29). Only the reps
+  // who are staying (Jordan Britt, Brian Magoka, Matt Sessa, David Ponce) get leaderboard rows; the rest only add to company revenue. "Before November" = all time minus this month.
+  // Sits are worked back from deals ÷ close rate. Applied once.
+  if (!(await db.setting.findUnique({ where: { key: "sales.carryover2026-11-29" } }))) {
+    const oct = new Date("2026-10-31T19:00:00Z"), nov = new Date("2026-11-01T19:00:00Z");
+    const note = "Carried over from the old commission app";
+    await db.salesCarryover.createMany({ data: [
+      { repName: "Jordan Britt", soldOn: oct, revenue: 604253.65, sales: 46, sits: 116, note },
+      { repName: "Jordan Britt", soldOn: nov, revenue: 101735.56, sales: 14, sits: 70, note },
+      { repName: "Brian Magoka", soldOn: oct, revenue: 199041.31, sales: 23, sits: 105, note },
+      { repName: "Brian Magoka", soldOn: nov, revenue: 292564.81, sales: 21, sits: 93, note },
+      { repName: "Matt Sessa", soldOn: nov, revenue: 158975.23, sales: 7, sits: 11, note },
+      { repName: "David Ponce", soldOn: oct, revenue: 526727.35, sales: 24, sits: 61, note },
+      // Reps who've left: their sales still count toward company revenue, but they get no leaderboard row (David 2026-11-29).
+      { repName: "Taylor Upshaw", soldOn: oct, revenue: 263532.00, sales: 22, onBoard: false, note },
+      { repName: "Taylor Upshaw", soldOn: nov, revenue: 11997.00, sales: 1, onBoard: false, note },
+      { repName: "Cameron Owens", soldOn: oct, revenue: 141110.48, sales: 13, onBoard: false, note },
+      { repName: "Ricky Ramirez", soldOn: oct, revenue: 105816.24, sales: 12, onBoard: false, note },
+      { repName: "Rich Lambert", soldOn: oct, revenue: 6000.00, sales: 1, onBoard: false, note },
+    ] });
+    await db.setting.create({ data: { key: "sales.carryover2026-11-29", value: true } });
+  }
   // David's two sub install rate sheets (2026-11-29), loaded once into sheets that are still empty. Edited in the app after that.
   if (!(await db.setting.findUnique({ where: { key: "rates.loaded2026-11-29" } }))) {
     for (const sh of RATE_SHEETS) {

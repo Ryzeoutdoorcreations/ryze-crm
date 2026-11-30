@@ -1424,3 +1424,19 @@ model TimeEntry {
   @@index([eventId])
   @@index([clockOutAt])
 }
+
+/// Sales sold before RyzeOS, carried over from the old commission app (David 2026-11-29: Jordan, Brian, Matt and David only).
+/// Counted on the leaderboard and company revenue for the period holding `soldOn`. Matched to a user by name.
+model SalesCarryover {
+  id        String   @id @default(cuid())
+  repName   String
+  soldOn    DateTime
+  revenue   Decimal  @db.Decimal(12, 2)
+  sales     Int
+  sits      Int      @default(0)
+  /// false = counts toward company revenue only, no row on the leaderboard (reps who've left)
+  onBoard   Boolean  @default(true)
+  note      String?
+  createdAt DateTime @default(now())
+  @@index([soldOn])
+}

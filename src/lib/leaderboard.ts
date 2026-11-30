@@ -26,13 +26,17 @@ const counted = (span: { gte?: Date; lt: Date }) => ({
   opportunity: { stage: { isLost: false }, NOT: { job: { is: { stage: { is: { key: "cancelled" } } } } } },
 });
 
-/** Every sale the company signed in the period, whoever owns the deal (owners and office staff included). */
+/** Sales carried over from the old commission app that fall in the period. */
+const carryover = (span: { gte?: Date; lt: Date }) => db.salesCarryover.findMany({ where: { soldOn: span } });
+
+/** Every sale the company signed in the period, whoever owns the deal (owners and office staff included), plus carried-over sales. */
 export async function companyTotals(p: Period) {
   const { from, to } = periodRange(p);
   const span = { ...(from ? { gte: from } : {}), lt: to };
-  const r = await db.contract.aggregate({ where: counted(span), _sum: { total: true }, _count: { _all: true } });
-  const revenue = Math.round(Number(r._sum.total ?? 0) * 100) / 100;
-  return { revenue, sales: r._count._all, avgSale: r._count._all ? revenue / r._count._all : 0 };
+  const [r, old] = await Promise.all([db.contract.aggregate({ where: counted(span), _sum: { total: true }, _count: { _all: true } }), carryover(span)]);
+  const revenue = Math.round((Number(r._sum.total ?? 0) + old.reduce((a, c) => a + Number(c.revenue), 0)) * 100) / 100;
+  const sales = r._count._all + old.reduce((a, c) => a + c.sales, 0);
+  return { revenue, sales, avgSale: sales ? revenue / sales : 0 };
 }
 
 export type RepRow = { id: string; name: string; sits: number; sales: number; closeRate: number; revenue: number; avgSale: number };
@@ -46,7 +50,14 @@ export type RepRow = { id: string; name: string; sits: number; sales: number; cl
 export async function leaderboard(p: Period): Promise<RepRow[]> {
   const { from, to } = periodRange(p);
   const span = { ...(from ? { gte: from } : {}), lt: to };
-  const reps = await db.user.findMany({ where: { active: true, role: { key: "sales_rep" } }, select: { id: true, name: true } });
+  const old = (await carryover(span)).filter((c) => c.onBoard);
+  const oldNames = [...new Set(old.map((c) => c.repName))];
+  // Sales reps, plus anyone with carried-over sales (David sells too, and his role isn't Sales Rep).
+  const reps = await db.user.findMany({ where: { active: true, OR: [{ role: { key: "sales_rep" } }, ...oldNames.map((n) => ({ name: { equals: n, mode: "insensitive" as const } }))] }, select: { id: true, name: true } });
+  const key = (n: string) => n.trim().toLowerCase();
+  const userOf = new Map(reps.map((r) => [key(r.name), r]));
+  // Carried-over reps without a RyzeOS login yet still show, under their name.
+  for (const n of oldNames) if (!userOf.has(key(n))) { const u = { id: `carryover:${key(n)}`, name: n }; reps.push(u); userOf.set(key(n), u); }
   const ids = reps.map((r) => r.id);
   const [sits, contracts] = await Promise.all([
     db.appointment.groupBy({ by: ["assignedToId"], _count: { _all: true },
@@ -55,9 +66,11 @@ export async function leaderboard(p: Period): Promise<RepRow[]> {
   ]);
   const rows = reps.map((r) => {
     const mine = contracts.filter((c) => c.opportunity?.ownerId === r.id);
-    const s = sits.find((x) => x.assignedToId === r.id)?._count._all ?? 0;
-    const revenue = Math.round(mine.reduce((a, c) => a + Number(c.total), 0) * 100) / 100;
-    return { id: r.id, name: r.name, sits: s, sales: mine.length, closeRate: s ? Math.round((mine.length / s) * 1000) / 10 : 0, revenue, avgSale: mine.length ? revenue / mine.length : 0 };
+    const carried = old.filter((c) => userOf.get(key(c.repName))?.id === r.id);
+    const s = (sits.find((x) => x.assignedToId === r.id)?._count._all ?? 0) + carried.reduce((a, c) => a + c.sits, 0);
+    const sales = mine.length + carried.reduce((a, c) => a + c.sales, 0);
+    const revenue = Math.round((mine.reduce((a, c) => a + Number(c.total), 0) + carried.reduce((a, c) => a + Number(c.revenue), 0)) * 100) / 100;
+    return { id: r.id, name: r.name, sits: s, sales, closeRate: s ? Math.round((sales / s) * 1000) / 10 : 0, revenue, avgSale: sales ? revenue / sales : 0 };
   });
   return rows.sort((a, b) => b.revenue - a.revenue || b.closeRate - a.closeRate || a.name.localeCompare(b.name));
 }

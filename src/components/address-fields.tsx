@@ -7,8 +7,12 @@ type Suggestion = { id: string; main: string; rest: string };
  * Street, city and zip boxes. When address lookup is on, typing in the street box shows suggested addresses;
  * tapping one fills in all three. You can always just type the address by hand.
  */
-export function AddressFields({ lookup, big, initial }: { lookup: boolean; big?: boolean; initial?: { street?: string | null; city?: string | null; zip?: string | null } }) {
-  const cls = big ? "w-full rounded-lg border border-slate-300 px-4 py-3 text-lg" : "w-full rounded-md border border-slate-300 px-2 py-1.5 text-base sm:text-sm";
+export function AddressFields({ lookup, big, initial, endpoint = "/api/address", extra, inputClass }: {
+  lookup: boolean; big?: boolean; initial?: { street?: string | null; city?: string | null; zip?: string | null };
+  /** The public booking page uses /api/public/address with its signed form ticket in `extra`. */
+  endpoint?: string; extra?: Record<string, string>; inputClass?: string;
+}) {
+  const cls = inputClass ?? (big ? "w-full rounded-lg border border-slate-300 px-4 py-3 text-lg" : "w-full rounded-md border border-slate-300 px-2 py-1.5 text-base sm:text-sm");
   const [street, setStreet] = useState(initial?.street ?? ""), [city, setCity] = useState(initial?.city ?? ""), [zip, setZip] = useState(initial?.zip ?? "");
   const [list, setList] = useState<Suggestion[]>([]);
   const [open, setOpen] = useState(false);
@@ -23,13 +27,13 @@ export function AddressFields({ lookup, big, initial }: { lookup: boolean; big?:
     const ctl = new AbortController();
     const t = setTimeout(async () => {
       try {
-        const r = await fetch(`/api/address?${new URLSearchParams({ q: street, session: session.current })}`, { signal: ctl.signal });
+        const r = await fetch(`${endpoint}?${new URLSearchParams({ ...extra, q: street, session: session.current })}`, { signal: ctl.signal });
         const j = await r.json();
         setList(j.suggestions ?? []); setOpen(true);
       } catch { /* typing on, or offline: the box still works by hand */ }
     }, 250);
     return () => { clearTimeout(t); ctl.abort(); };
-  }, [street, lookup]);
+  }, [street, lookup, endpoint]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // After "Save and next" React clears the form; clear these boxes with it.
   useEffect(() => {
@@ -49,7 +53,7 @@ export function AddressFields({ lookup, big, initial }: { lookup: boolean; big?:
     setOpen(false); setList([]);
     picked.current = true; setStreet(s.main);
     try {
-      const r = await fetch(`/api/address?${new URLSearchParams({ id: s.id, session: session.current })}`);
+      const r = await fetch(`${endpoint}?${new URLSearchParams({ ...extra, id: s.id, session: session.current })}`);
       const { address } = await r.json();
       if (address) { picked.current = true; setStreet(address.street || s.main); setCity(address.city); setZip(address.zip); }
     } catch { /* keep what they picked; city and zip can be typed */ }

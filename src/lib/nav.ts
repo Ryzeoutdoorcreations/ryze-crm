@@ -2,6 +2,7 @@ import { can, type Module } from "./permissions";
 import { settingsTabsFor } from "./settings-access";
 import { reportTabsFor } from "./report-tabs";
 import { canSeeGallery } from "./gallery-access";
+import { canSeeSlots } from "./slot-access";
 import type { getSession } from "./auth";
 
 type Session = NonNullable<Awaited<ReturnType<typeof getSession>>>;
@@ -23,6 +24,7 @@ export const NAV: { href: string; label: string; module: Module | null; icon: st
   { href: "/jobs", label: "Jobs", module: "production", icon: "🧰" },
   { href: "/service", label: "Service calls", module: "warranty", icon: "🛡️" },
   { href: "/events", label: "Events", module: "events", icon: "🎪" },
+  { href: "/slots", label: "Open slots", module: null, icon: "🎯" },
   { href: "/purchase-orders", label: "Purchase orders", module: "purchasing", icon: "📦" },
   { href: "/gallery", label: "Gallery", module: null, icon: "🖼️" },
   { href: "/customers", label: "Customers", module: "customers", icon: "👥" },
@@ -34,7 +36,7 @@ export const NAV: { href: string; label: string; module: Module | null; icon: st
   { href: "/settings", label: "Settings", module: "settings", icon: "⚙️" },
 ];
 /** Bottom tabs on a phone, in order of preference; the first four the person can open are shown. */
-const TAB_ORDER = ["/", "/schedule", "/customers", "/quotes", "/pipeline", "/crew", "/leads", "/production", "/events"];
+const TAB_ORDER = ["/", "/schedule", "/customers", "/quotes", "/pipeline", "/crew", "/leads", "/production", "/events", "/slots"];
 
 /** Same rule as textsAllowed in customer-texts.ts: anyone who works with customers or leads. */
 export const textsVisible = (p: Session["perms"]) => can(p, "customers") || can(p, "leads") || can(p, "communications");
@@ -45,6 +47,7 @@ export function navFor(session: Session, opts: { messages: boolean } = { message
     : n.href === "/texts" ? textsVisible(session.perms) : n.href === "/settings" ? settingsTabsFor(session.perms).length > 0
     : n.href === "/projects" ? can(session.perms, "projects") && can(session.perms, "production")
     : n.href === "/gallery" ? canSeeGallery(session.perms)
+    : n.href === "/slots" ? canSeeSlots(session.perms)
     : n.href === "/reports" ? reportTabsFor(session.perms).length > 0
     : n.href === "/crew" ? can(session.perms, "projects") && (!!session.user.crewMember || session.user.role.key === "installer")
     : !n.module || can(session.perms, n.module))).map(({ href, label, icon }) => ({ href, label, icon }));

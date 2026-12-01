@@ -146,7 +146,7 @@ const azTime = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoen
  * Books a sales appointment and moves the deal to Appointment Scheduled. The rep can be left empty and
  * assigned later (Ryze assigns reps the night before).
  */
-export async function bookAppointment(p: { opportunityId: string; repId?: string | null; startAt: Date; minutes: number; notes?: string | null }, userId: string) {
+export async function bookAppointment(p: { opportunityId: string; repId?: string | null; startAt: Date; minutes: number; notes?: string | null }, userId: string | null) {
   const opp = await db.opportunity.findUniqueOrThrow({ where: { id: p.opportunityId } });
   const endAt = new Date(p.startAt.getTime() + p.minutes * 60_000);
   const repId = p.repId || null;

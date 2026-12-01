@@ -31,13 +31,13 @@ export const JOB_TAGS: PhotoTag[] = ["before", "during", "after"];
 const DEFAULT_REQUIREMENTS: { name: string; phase: PhotoTag; help?: string; requiredToBook?: boolean }[] = [
   // David (2026-11-30): the install can't be booked without the design screenshot.
   { name: "Design screenshot", phase: "site_survey", help: "Upload a screenshot of the design (ArcSite). Needed before the install can be booked", requiredToBook: true },
-  { name: "Front yard", phase: "site_survey", help: "Wide shot from the street" },
-  { name: "Back yard", phase: "site_survey", help: "Wide shot from the back door" },
-  { name: "Side yard and gate width", phase: "site_survey", help: "Show how wide the gate or side access is" },
-  { name: "Sprinkler valves and timer", phase: "site_survey" },
-  { name: "Problem areas", phase: "site_survey", help: "Drainage, dead spots, damage, anything we'll need to fix" },
-  { name: "Every work area", phase: "before", help: "Before demo starts. Stand where you'll stand for the After photo" },
-  { name: "Every work area", phase: "after", help: "Same angles as the Before photos" },
+  // David (2026-11-30): plain numbered areas instead of named spots, and no required Before photos.
+  { name: "Area 1", phase: "site_survey" },
+  { name: "Area 2", phase: "site_survey" },
+  { name: "Area 3", phase: "site_survey" },
+  { name: "Area 4", phase: "site_survey" },
+  { name: "Area 5", phase: "site_survey" },
+  { name: "Every work area", phase: "after", help: "Same angles as the site survey photos" },
   { name: "Wide shot of the finished project", phase: "after" },
 ];
 

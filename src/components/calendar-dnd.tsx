@@ -8,11 +8,12 @@ import { moveAppointmentAction } from "@/app/(app)/leads/actions";
  *   appointments: [data-appt] with data-start (ISO) and data-day (YYYY-MM-DD)
  *   time columns: [data-drop-day] (+ data-drop-rep in the day view), with data-start-hour and data-hour-px
  *   month cells:  [data-drop-month-day]
+ *   rep columns:  [data-drop-day] with data-keep-time (Day board): same time, new rep
  * Times snap to 15 minutes. Arizona is always UTC-7.
  */
 export function CalendarDnd({ children }: { children: React.ReactNode }) {
   const router = useRouter();
-  const drag = useRef<{ id: string; start: string; grabMin: number } | null>(null);
+  const drag = useRef<{ id: string; start: string; rep?: string; grabMin: number } | null>(null);
   const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null);
   const [pending, start] = useTransition();
 
@@ -30,7 +31,7 @@ export function CalendarDnd({ children }: { children: React.ReactNode }) {
         const col = el.closest<HTMLElement>("[data-drop-day]");
         const azStart = new Date(el.dataset.start!);
         const startMin = (azStart.getUTCHours() * 60 + azStart.getUTCMinutes() - 7 * 60 + 1440) % 1440;
-        drag.current = { id: el.dataset.appt!, start: el.dataset.start!, grabMin: col ? minutesAt(col, e.clientY) - startMin : 0 };
+        drag.current = { id: el.dataset.appt!, start: el.dataset.start!, rep: el.dataset.rep, grabMin: col ? minutesAt(col, e.clientY) - startMin : 0 };
         e.dataTransfer.effectAllowed = "move";
         e.dataTransfer.setData("text/plain", el.dataset.appt!);
       }}
@@ -52,6 +53,9 @@ export function CalendarDnd({ children }: { children: React.ReactNode }) {
           const old = new Date(d.start);
           const hhmm = new Date(old.getTime() - 7 * 3_600_000).toISOString().slice(11, 16);
           iso = new Date(`${target.dataset.dropMonthDay}T${hhmm}:00-07:00`).toISOString();
+        } else if (target.dataset.keepTime !== undefined) {
+          iso = new Date(d.start).toISOString();
+          rep = target.dataset.dropRep;
         } else {
           let m = Math.round((minutesAt(target, e.clientY) - d.grabMin) / 15) * 15;
           m = Math.max(0, Math.min(23 * 60 + 45, m));
@@ -59,13 +63,13 @@ export function CalendarDnd({ children }: { children: React.ReactNode }) {
           iso = new Date(`${target.dataset.dropDay}T${hh}:${mm}:00-07:00`).toISOString();
           rep = target.dataset.dropRep;
         }
-        if (iso === new Date(d.start).toISOString() && rep === undefined) return;
+        if (iso === new Date(d.start).toISOString() && (rep === undefined || rep === d.rep)) return;
         start(async () => {
           const res = await moveAppointmentAction(d.id, iso, rep);
           if ("error" in res && res.error) setMsg({ text: res.error, bad: true });
           else {
             const when = new Date(iso).toLocaleString("en-US", { timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-            setMsg({ text: `Moved to ${when}`, bad: false });
+            setMsg({ text: rep !== undefined && iso === new Date(d.start).toISOString() ? "Rep changed" : `Moved to ${when}`, bad: false });
             router.refresh();
           }
           setTimeout(() => setMsg(null), 4000);

@@ -241,6 +241,25 @@ export async function decideDepositWaiver(contractId: string, approve: boolean, 
   }
 }
 
+/**
+ * The rep takes back a "no deposit" request (David, 2026-12-01): the customer changed their mind and will pay the
+ * deposit after all. Works whether the manager hasn't decided yet, declined, or already approved. The deposit is
+ * due again, and a deal that hasn't had its install booked goes back to Deposit Pending until it's paid.
+ */
+export async function withdrawDepositWaiver(contractId: string, userId: string) {
+  const c = await db.contract.findUniqueOrThrow({ where: { id: contractId } });
+  if (!c.depositWaiver) return;
+  await db.contract.update({ where: { id: contractId }, data: { depositWaiver: null, depositWaiverReason: null, depositWaiverById: null } });
+  await db.activity.create({ data: { type: "note", body: `No-deposit request on contract #${c.number} cancelled: the customer will pay the deposit ($${Number(c.depositAmount).toFixed(2)})`, customerId: c.customerId, opportunityId: c.opportunityId, userId } });
+  await audit(userId, "contract", contractId, "deposit_waiver_withdrawn", { was: c.depositWaiver, reason: c.depositWaiverReason });
+  if (c.depositWaiver === "approved" && c.opportunityId && !c.installAt) {
+    const r = await contractReadiness(contractId);
+    const opp = await db.opportunity.findUnique({ where: { id: c.opportunityId }, include: { stage: true } });
+    if (!r.depositOk && opp && !opp.stage.isWon && !opp.stage.isLost && opp.stage.key === "schedule_install")
+      await moveDeal(c.opportunityId, (await salesStage("deposit_pending")).id, { userId, note: `contract #${c.number}: deposit due after all` });
+  }
+}
+
 /** The deposit for a quote: its contract's, or the default percent of the total. GoodLeap finances the rest. */
 export async function depositFor(quoteId: string) {
   const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, select: { total: true, contract: { select: { depositAmount: true, depositWaiver: true } } } });
@@ -272,4 +291,58 @@ export async function choosePaymentMethod(contractId: string, method: "cash" | "
     await advanceIfReady(u.id, null);
   }
   return u;
+}
+
+/**
+ * A rep switches a signed deal between card/check and GoodLeap financing (David, 2026-12-01), e.g. the customer
+ * picked GoodLeap but now pays by card, or the other way round. The price stays the same (both use the contract
+ * total); what changes is the deposit (cash 50% / financing 10%, from Settings > Contracts), whether GoodLeap
+ * approval is needed, the GoodLeap fee in commissions and job profit (those read the contract's payment method),
+ * and the invoice's wording. Money already collected stays on the invoice:
+ *   - more than the new deposit (e.g. 50% paid, now financing): it all counts as the down payment, so the deposit
+ *     on the contract becomes what was paid and GoodLeap finances the rest;
+ *   - less (e.g. 10% paid, now cash): the difference is still owed before the install can be booked.
+ * A manager's approved "no deposit" stays approved. Who switched it and when is logged on the contract.
+ */
+export async function switchPaymentMethod(contractId: string, method: "cash" | "financing", reason: string, userId: string) {
+  const c = await db.contract.findUniqueOrThrow({ where: { id: contractId }, include: { invoices: { where: { status: { not: "void" } }, select: { paid: true } } } });
+  if (c.status !== "signed") throw new Error("Only a signed contract can be switched here. Before signing, the customer picks how they'll pay.");
+  if (c.paymentMethod === method) return { changed: false as const };
+  const paid = r2(c.invoices.reduce((s, i) => s + Number(i.paid), 0));
+  const pct = await depositPercentFor(method);
+  const standard = r2((Number(c.total) * pct) / 100);
+  const depositAmount = Math.min(Math.max(standard, paid), Number(c.total));
+  const was = { paymentMethod: c.paymentMethod, depositAmount: Number(c.depositAmount), financingApprovedAt: c.financingApprovedAt };
+  await db.contract.update({ where: { id: contractId }, data: { paymentMethod: method, depositAmount, paymentChosenAt: c.paymentChosenAt ?? new Date(),
+    // Cash deals need no GoodLeap approval; a switch to financing needs a fresh one (a GoodLeap loan that shows approved still counts).
+    financingApprovedAt: null } });
+  const label = (m: string) => (m === "financing" ? "GoodLeap financing" : "card/check");
+  const owed = r2(Math.max(depositAmount - paid, 0));
+  const money = c.depositWaiver === "approved" ? "a manager already approved no deposit"
+    : paid > standard ? `$${paid.toFixed(2)} already paid counts as the down payment (the usual ${pct}% is $${standard.toFixed(2)})`
+    : owed > 0 ? `deposit now $${depositAmount.toFixed(2)}${paid > 0 ? `, $${owed.toFixed(2)} more owed` : ""}`
+    : `deposit $${depositAmount.toFixed(2)}, already paid`;
+  await db.activity.create({ data: { type: "note", body: `Contract #${c.number} changed from ${label(c.paymentMethod)} to ${label(method)}: ${money}${reason ? `. Reason: ${reason}` : ""}`,
+    customerId: c.customerId, opportunityId: c.opportunityId, userId } });
+  await audit(userId, "contract", contractId, "payment_method_changed", { from: was.paymentMethod, to: method, depositFrom: was.depositAmount, depositTo: depositAmount, paid, reason: reason || null,
+    financingApprovedAtWas: was.financingApprovedAt });
+  // Before the install is booked, put the deal at the stage that matches what's still needed (it can move back).
+  const r = await contractReadiness(contractId);
+  if (c.opportunityId && !c.installAt) {
+    const opp = await db.opportunity.findUnique({ where: { id: c.opportunityId }, include: { stage: true } });
+    if (opp && !opp.stage.isWon && !opp.stage.isLost) {
+      const key = r.ready ? "schedule_install" : method === "financing" && !r.financingOk ? "financing_pending" : "deposit_pending";
+      await moveDeal(c.opportunityId, (await salesStage(key)).id, { userId, note: `contract #${c.number} switched to ${label(method)}` });
+    }
+  }
+  await advanceIfReady(contractId, userId);
+  return { changed: true as const, depositAmount, paid, owed };
+}
+
+/** The latest payment-type switch on a contract: who made it and when (for the contract page). */
+export async function lastPaymentSwitch(contractId: string) {
+  const a = await db.auditLog.findFirst({ where: { entity: "contract", entityId: contractId, action: "payment_method_changed" }, orderBy: { createdAt: "desc" }, include: { user: { select: { name: true } } } });
+  if (!a) return null;
+  const ch = (a.changes ?? {}) as { from?: string; to?: string; reason?: string | null };
+  return { at: a.createdAt, by: a.user?.name ?? "Someone", from: ch.from ?? "", to: ch.to ?? "", reason: ch.reason ?? null };
 }

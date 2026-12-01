@@ -10,9 +10,9 @@ import { usd, date } from "@/lib/format";
 import { ContractBody } from "@/components/contract-body";
 import { InstallPhotos } from "@/components/photos/install-photos";
 import { installPhotoGate } from "@/lib/photos";
-import { contractReadiness, depositPercentFor } from "@/lib/contracts";
+import { contractReadiness, depositPercentFor, lastPaymentSwitch } from "@/lib/contracts";
 import { INVOICE_KINDS, INVOICE_STATUS, STATUS_STYLE } from "@/lib/invoices";
-import { depositWaiverAction, financingApprovedAction, recordDepositAction, scheduleInstallAction, sendContractAction, voidContractAction } from "../actions";
+import { depositWaiverAction, financingApprovedAction, recordDepositAction, scheduleInstallAction, sendContractAction, switchPaymentAction, voidContractAction } from "../actions";
 
 const btn = "rounded-md px-3 py-1.5 text-sm font-medium";
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
@@ -35,6 +35,20 @@ export default async function ContractPage({ params, searchParams }: { params: P
   const ready = c.status === "signed" ? await contractReadiness(c.id) : null;
   const gate = ready?.ready && !ready.scheduled ? await installPhotoGate(c.customerId) : null;
   const installDay = c.installAt?.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
+  // Switching between card/check and GoodLeap after signing (David, 2026-12-01): what the deposit would become.
+  const financed = c.paymentMethod === "financing";
+  const switchTo = c.status === "signed" ? await (async () => {
+    const method = financed ? "cash" as const : "financing" as const;
+    const pct = await depositPercentFor(method);
+    const standard = Math.round(Number(c.total) * pct) / 100;
+    const deposit = Math.min(Math.max(standard, paid), Number(c.total));
+    return { method, pct, standard, deposit, owed: Math.max(deposit - paid, 0) };
+  })() : null;
+  const switched = c.status === "signed" ? await lastPaymentSwitch(c.id) : null;
+  // The customer changed their mind and will pay the deposit after all: the rep takes back the no-deposit request.
+  const withdraw = edit && c.depositWaiver ? (
+    <form action={depositWaiverAction}><input type="hidden" name="contractId" value={c.id} />
+      <button name="decision" value="withdraw" className={`${btn} border border-slate-300 bg-white text-slate-800`}>Customer will pay the deposit: cancel request</button></form>) : null;
   return (
     <div className="max-w-4xl space-y-5">
       <div className="flex flex-wrap gap-3 justify-between items-start">
@@ -56,7 +70,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
               <button className={`${btn} bg-violet-700 text-white`}>{emailReady() && c.customer.email ? (c.publicToken ? "Email signing link again" : "Email for signature") : c.publicToken ? "Re-share signing link" : "Send for signature"}</button></form>)}
         </div>
       </div>
-      {sp.ok && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">✉️ {sp.ok}</p>}
+      {sp.ok && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">{sp.ok.startsWith("Emailed") ? "✉️" : "✓"} {sp.ok}</p>}
       {sp.error && <p className="rounded-md bg-amber-50 border border-amber-200 px-4 py-2 text-sm text-amber-900">{sp.error}</p>}
 
       {link && c.status !== "signed" && c.status !== "void" && (
@@ -67,12 +81,32 @@ export default async function ContractPage({ params, searchParams }: { params: P
       {c.status === "signed" && (
         <section className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
           <h2 className="font-semibold text-slate-900">Next step</h2>
-          {c.paymentMethod === "financing" && !c.financingApprovedAt && (
-            <div className="flex flex-wrap gap-3 items-center text-sm">
-              <span>Waiting on GoodLeap financing approval.</span>
-              {edit && <form action={financingApprovedAction}><input type="hidden" name="contractId" value={c.id} />
-                <button className={`${btn} bg-green-700 text-white`}>Mark financing approved</button></form>}
-            </div>)}
+          <div className="flex flex-wrap gap-2 items-center text-sm">
+            <span className="mr-1">Paying with: <b>{financed ? "GoodLeap financing" : "Card or check"}</b>
+              {financed && (c.financingApprovedAt || ready?.financingOk ? <span className="text-green-700"> · approved</span> : <span className="text-slate-600"> · waiting on GoodLeap approval</span>)}</span>
+            {edit && financed && !c.financingApprovedAt && !ready?.financingOk && <form action={financingApprovedAction}><input type="hidden" name="contractId" value={c.id} />
+              <button className={`${btn} bg-green-700 text-white`}>Mark financing approved</button></form>}
+            {edit && switchTo && (
+              <details className="group basis-full sm:basis-auto">
+                <summary className={`${btn} inline-block cursor-pointer list-none border border-slate-300 bg-white`}>{financed ? "Change to cash" : "Change to financing"}</summary>
+                <form action={switchPaymentAction} className="mt-2 space-y-2 rounded-md border border-slate-300 bg-slate-50 p-3">
+                  <input type="hidden" name="contractId" value={c.id} /><input type="hidden" name="method" value={switchTo.method} />
+                  <p className="font-medium text-slate-900">Switch this deal to {switchTo.method === "financing" ? "GoodLeap financing" : "card or check"}?</p>
+                  <ul className="list-disc space-y-1 pl-5 text-slate-700">
+                    <li>The price stays {usd(c.total, 2)}.</li>
+                    {c.depositWaiver === "approved" ? <li>A manager already approved going ahead with no deposit. That stays.</li>
+                      : paid > switchTo.standard ? <li>{usd(paid, 2)} is already paid, more than the usual {switchTo.pct}% ({usd(switchTo.standard, 2)}). It all counts as the down payment{switchTo.method === "financing" ? `, so GoodLeap finances the other ${usd(Number(c.total) - paid, 2)}` : ""}. Refund any of it outside RyzeOS if the customer asks.</li>
+                      : <li>Deposit becomes {usd(switchTo.deposit, 2)} ({switchTo.pct}%).{paid > 0 && switchTo.owed > 0 ? ` ${usd(paid, 2)} is already paid, so ${usd(switchTo.owed, 2)} more is due before the install can be booked.` : ""}</li>}
+                    {switchTo.method === "financing" ? <li>GoodLeap has to approve the loan before the install can be booked, and the GoodLeap fee comes out of commission and job profit.</li>
+                      : <li>No GoodLeap approval or fee. If the customer started a GoodLeap application, cancel it in GoodLeap.</li>}
+                    {c.installAt && <li>The install stays booked for {date(c.installAt)}.</li>}
+                  </ul>
+                  <input name="reason" placeholder="Why? (optional, e.g. customer paying by card instead)" className={`${input} w-full bg-white`} />
+                  <button className={`${btn} bg-violet-700 text-white`}>Yes, change to {switchTo.method === "financing" ? "financing" : "cash"}</button>
+                </form>
+              </details>)}
+          </div>
+          {switched && <p className="text-xs text-slate-500">Changed from {switched.from === "financing" ? "GoodLeap financing" : "card/check"} to {switched.to === "financing" ? "GoodLeap financing" : "card/check"} by {switched.by} on {switched.at.toLocaleString("en-US", { timeZone: "America/Phoenix", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })}{switched.reason ? ` (${switched.reason})` : ""}.</p>}
           <p className="text-sm">Deposit due: <b>{usd(c.depositAmount, 2)}</b> · Paid so far: <b>{usd(paid, 2)}</b></p>
           {ready && (
             <ol className="grid gap-2 text-sm sm:grid-cols-4">
@@ -109,9 +143,10 @@ export default async function ContractPage({ params, searchParams }: { params: P
               {can(perms, "quotes", "approve") && <form action={depositWaiverAction} className="flex gap-2"><input type="hidden" name="contractId" value={c.id} />
                 <button name="decision" value="approve" className={`${btn} bg-green-700 text-white`}>Approve, no deposit</button>
                 <button name="decision" value="reject" className={`${btn} border border-amber-400`}>Deposit still due</button></form>}
+              {withdraw}
             </div>)}
-          {c.depositWaiver === "approved" && !(paid > 0) && <p className="text-sm text-green-800">A manager approved going ahead without a deposit ({c.depositWaiverReason}).</p>}
-          {c.depositWaiver === "rejected" && !(paid > 0) && <p className="text-sm text-red-700">A manager declined skipping the deposit. It&apos;s still due.</p>}
+          {c.depositWaiver === "approved" && !(paid > 0) && <div className="flex flex-wrap items-center gap-3 text-sm"><p className="flex-1 text-green-800">A manager approved going ahead without a deposit ({c.depositWaiverReason}).</p>{withdraw}</div>}
+          {c.depositWaiver === "rejected" && !(paid > 0) && <div className="flex flex-wrap items-center gap-3 text-sm"><p className="flex-1 text-red-700">A manager declined skipping the deposit. It&apos;s still due.</p>{withdraw}</div>}
           {edit && !(paid > 0) && !c.depositWaiver && (
             <details className="text-sm"><summary className="cursor-pointer text-slate-600">No deposit? Ask a manager</summary>
               <form action={depositWaiverAction} className="mt-2 flex flex-wrap gap-2 items-end"><input type="hidden" name="contractId" value={c.id} />

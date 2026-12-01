@@ -56,9 +56,11 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
   const opt = q.options.find((o) => o.id === optionParam) ?? q.options[0];
   const [sels, lookGroups] = opt ? await Promise.all([selectionsForLines(opt.lineItems), db.selectionGroup.findMany({ orderBy: [{ order: "asc" }, { name: "asc" }], select: { id: true, name: true } })])
     : [new Map<string, LineSelectionView[]>(), [] as { id: string; name: string }[]];
-  const [yardPhotos, minYard] = await Promise.all([
+  const [yardPhotos, minYard, drawing] = await Promise.all([
     db.quoteImage.findMany({ where: { quoteId: q.id, source: "yard" }, select: { id: true }, orderBy: { createdAt: "asc" } }),
-    getSetting("quotes.minYardPhotos").then(Number)]);
+    getSetting("quotes.minYardPhotos").then(Number),
+    // The ArcSite drawing picture for the option on screen (saved when the design came over).
+    opt ? db.quoteImage.findFirst({ where: { quoteId: q.id, optionId: opt.id, lineItemId: null, source: { startsWith: "arcsite:" } }, select: { id: true }, orderBy: { createdAt: "desc" } }) : null]);
   const needPhotos = Math.max(minYard - yardPhotos.length, 0);
   const incentiveLive = !!q.incentiveAmount && !!q.incentiveExpiresAt && q.incentiveExpiresAt > new Date();
   const ends = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -167,6 +169,12 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
               {q.options.length > 1 && <form action={deleteOption}><input type="hidden" name="optionId" value={opt.id} /><button className={`${btn} text-red-600`}>Delete option</button></form>}
             </div>
           )}
+          {drawing ? (
+            <a href={`/quotes/${q.id}/image/${drawing.id}`} target="_blank" rel="noreferrer" className="block">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={`/quotes/${q.id}/image/${drawing.id}`} alt={`ArcSite drawing for ${opt.name}`} className="max-h-96 w-full rounded-lg border border-slate-200 bg-white object-contain" />
+              <span className="mt-1 block text-xs text-slate-500">ArcSite drawing · tap to open full size</span></a>
+          ) : q.arcsiteProjectId ? <p className="text-xs text-slate-500">No drawing picture yet. Save the drawing again in ArcSite, or use Pull latest design on the customer page.</p> : null}
           <datalist id={`groups-${opt.id}`}>{[...new Set(opt.lineItems.map((l) => l.choiceGroup).filter(Boolean))].map((g) => <option key={g} value={g!} />)}</datalist>
           <ul className="space-y-3">
             {opt.lineItems.map((l) => {

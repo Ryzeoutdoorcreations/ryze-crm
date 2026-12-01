@@ -4,14 +4,13 @@ import { slotConfig, timeLabel } from "@/lib/open-slots";
 import { siteUrl } from "@/lib/email";
 import { placesReady } from "@/lib/places";
 import { CopyLink } from "@/components/copy-link";
-import { requireMessagesAdmin } from "../customer-messages/actions";
-import { saveBookingAction } from "./actions";
+import { requireBookingAdmin, saveBookingAction } from "./actions";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-base sm:text-sm bg-white";
 const copyBtn = "rounded-md bg-violet-700 px-3 py-1.5 text-sm font-medium text-white";
 
 export default async function BookingSettingsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
-  await requireMessagesAdmin();
+  await requireBookingAdmin();
   const sp = await searchParams;
   const cfg = await bookingConfig();
   const [slots, open] = await Promise.all([slotConfig(), openSlots(cfg)]);

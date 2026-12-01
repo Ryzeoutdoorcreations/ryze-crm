@@ -63,6 +63,7 @@ model User {
   chatMessages       ChatMessage[]
   pushSubscriptions  PushSubscription[]
   deviceTokens       DeviceToken[]
+  notifications      Notification[]
   aiUsage            AiUsage[]
   checklistTicks     JobChecklistItem[]
   jobPhotos          JobPhoto[]
@@ -1641,4 +1642,22 @@ model VendorBillLine {
   order       Int        @default(0)
 
   @@index([billId])
+}
+
+/// The bell in the top bar: every phone/iPad notification also lands here, for the people it was meant for (2026-12-01).
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// lead, text_reminder, quote, job_complete, approval, approval_decision
+  kind      String
+  title     String
+  body      String
+  url       String
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, createdAt])
+  @@index([userId, readAt])
+  @@index([createdAt])
 }

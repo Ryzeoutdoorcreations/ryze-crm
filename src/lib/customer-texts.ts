@@ -18,6 +18,7 @@ import { db } from "./db";
 import { can, type PermissionMap } from "./permissions";
 import { customerScope } from "./scope";
 import { pushTo } from "./push";
+import { notify } from "./notifications";
 import { getSetting } from "./settings";
 import { e164 } from "./ringcentral";
 import { ghlConversations, ghlMessages, ghlContactByPhone, ghlReady, ghlSendText, isSms, type GhlMessage } from "./highlevel";
@@ -256,7 +257,7 @@ export async function alertNewLead(customerId: string, source: string) {
   const c = await db.customer.findUnique({ where: { id: customerId }, select: { displayName: true } });
   let ids = await activeUsers({ role: { key: "setter" } });
   if (!ids.length) ids = await replyAudience(null);
-  await pushTo(ids, () => ({ title: `➕ New lead from ${source}`, body: `${c?.displayName ?? "New lead"} is waiting for a call.`, url: "/leads", tag: `lead-${customerId}` }));
+  await notify(ids, "lead", { title: `➕ New lead from ${source}`, body: `${c?.displayName ?? "New lead"} is waiting for a call.`, url: "/leads", tag: `lead-${customerId}` });
 }
 
 /** Business hours in Arizona: Monday to Saturday, 7 AM to 6 PM. */
@@ -281,7 +282,7 @@ async function remindUnanswered() {
     seen.add(m.customerId!);
     const answered = await db.textMessage.count({ where: { customerId: m.customerId, direction: "out", sentAt: { gt: m.sentAt } } });
     if (answered) continue;
-    await pushTo(office, () => ({ title: `⏰ No answer yet: ${m.customer?.displayName ?? m.phone}`, body: `Texted ${minutes} min ago: "${short(m.body, 100)}"`, url: conversationUrl(m), tag: `text-remind-${m.customerId}` }));
+    await notify(office, "text_reminder", { title: `⏰ No answer yet: ${m.customer?.displayName ?? m.phone}`, body: `Texted ${minutes} min ago: "${short(m.body, 100)}"`, url: conversationUrl(m), tag: `text-remind-${m.customerId}` });
     sent++;
   }
   return sent;

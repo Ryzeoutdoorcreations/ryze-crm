@@ -8,6 +8,7 @@
  *   rep picks the install date → Closed Won: the project is created in production (Scheduled By Rep) with
  *            its install visit on the calendar and the invoices attached, then the customer sees the welcome page.
  */
+import { alertDepositWaiverDecision, alertDepositWaiverNeedsApproval } from "./approval-alerts";
 import { randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { db } from "./db";
@@ -228,6 +229,7 @@ export async function requestDepositWaiver(contractId: string, reason: string, u
   await db.contract.update({ where: { id: contractId }, data: { depositWaiver: "pending", depositWaiverReason: reason.trim().slice(0, 500), depositWaiverById: null } });
   await db.activity.create({ data: { type: "approval_needed", body: `No deposit on contract #${c.number}: manager approval needed (${reason.trim().slice(0, 200)})`, customerId: c.customerId, opportunityId: c.opportunityId, userId } });
   await audit(userId, "contract", contractId, "deposit_waiver_requested", { reason });
+  await alertDepositWaiverNeedsApproval(contractId, userId, reason).catch((e) => console.error("approval alert", e));
 }
 
 /** Manager approves (the deal moves on to Closed Won without a deposit) or rejects (the deposit is still due). */
@@ -236,6 +238,7 @@ export async function decideDepositWaiver(contractId: string, approve: boolean, 
   await db.contract.update({ where: { id: contractId }, data: { depositWaiver: approve ? "approved" : "rejected", depositWaiverById: userId } });
   await db.activity.create({ data: { type: "approval", body: `Manager ${approve ? "approved going ahead without" : "declined skipping"} the deposit on contract #${c.number}`, customerId: c.customerId, opportunityId: c.opportunityId, userId } });
   await audit(userId, "contract", contractId, approve ? "deposit_waiver_approved" : "deposit_waiver_rejected");
+  await alertDepositWaiverDecision(contractId, userId, approve).catch((e) => console.error("approval alert", e));
   if (approve) {
     await advanceIfReady(contractId, userId);
   }

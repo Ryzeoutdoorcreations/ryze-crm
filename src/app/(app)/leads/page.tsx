@@ -25,7 +25,7 @@ function age(d: Date) {
   return m < 60 ? `${m}m` : m < 48 * 60 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`;
 }
 
-export default async function LeadsPage({ searchParams }: { searchParams: Promise<{ added?: string; name?: string; error?: string; source?: string; booked?: string }> }) {
+export default async function LeadsPage({ searchParams }: { searchParams: Promise<{ added?: string; name?: string; error?: string; source?: string; booked?: string; add?: string }> }) {
   const { perms } = await requireAccess("leads");
   after(runAutomationsIfDue);
   const sp = await searchParams;
@@ -57,7 +57,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
       {sp.error && <p className="rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
 
       {can(perms, "leads", "create") && (
-        <details className="bg-white rounded-xl border border-slate-200 p-4" open={!leads.length}>
+        <details id="add-lead" className="bg-white rounded-xl border border-slate-200 p-4" open={!leads.length || sp.add === "1"}>
           <summary className="cursor-pointer font-semibold text-slate-900">+ Add a lead</summary>
           <form action={addLead} className="mt-3 grid gap-2 sm:grid-cols-3">
             <input name="firstName" placeholder="First name" className={input} />

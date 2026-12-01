@@ -3,7 +3,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
 import { ownContract, ownQuote } from "@/lib/scope";
-import { createContractFromQuote, decideDepositWaiver, markFinancingApproved, recordDeposit, requestDepositWaiver, scheduleInstall, sendContract, voidContract } from "@/lib/contracts";
+import { createContractFromQuote, decideDepositWaiver, markFinancingApproved, recordDeposit, requestDepositWaiver, scheduleInstall, sendContract, switchPaymentMethod, voidContract, withdrawDepositWaiver } from "@/lib/contracts";
 import { can } from "@/lib/permissions";
 import { db } from "@/lib/db";
 import { emailCustomer, siteUrl } from "@/lib/email";
@@ -69,6 +69,24 @@ export async function recordDepositAction(formData: FormData) {
   refresh(id);
 }
 
+/** A rep switches a signed deal between card/check and GoodLeap financing (deposit, invoice and fees follow). */
+export async function switchPaymentAction(formData: FormData) {
+  const session = await requireAccess("contracts", "edit");
+  const { user } = session;
+  const id = str(formData, "contractId");
+  await ownContract(session, id);
+  const method = str(formData, "method") === "financing" ? "financing" : "cash";
+  let msg = "";
+  try {
+    const r = await switchPaymentMethod(id, method, str(formData, "reason").slice(0, 300), user.id);
+    if (r.changed) msg = `ok=${encodeURIComponent(`Changed to ${method === "financing" ? "GoodLeap financing" : "card/check"}. ${r.owed > 0 ? `${r.paid > 0 ? "$" + r.owed.toFixed(2) + " more" : "A $" + r.owed.toFixed(2)} deposit is due.` : "The deposit is covered."}`)}`;
+  } catch (e) {
+    msg = `error=${encodeURIComponent((e as Error).message)}`;
+  }
+  refresh(id);
+  redirect(`/contracts/${id}${msg ? `?${msg}` : ""}`);
+}
+
 export async function voidContractAction(formData: FormData) {
   const session = await requireAccess("contracts", "delete");
   const { user } = session;
@@ -81,10 +99,11 @@ export async function voidContractAction(formData: FormData) {
 /** Ask to go ahead without the deposit, or (managers) approve / decline that. */
 export async function depositWaiverAction(formData: FormData) {
   const decision = str(formData, "decision");
-  const session = await requireAccess("contracts", decision ? "view" : "edit");
+  const session = await requireAccess("contracts", decision && decision !== "withdraw" ? "view" : "edit");
   const id = str(formData, "contractId");
   await ownContract(session, id);
-  if (decision) {
+  if (decision === "withdraw") await withdrawDepositWaiver(id, session.user.id);
+  else if (decision) {
     if (!can(session.perms, "quotes", "approve")) throw new Error("Only a manager can approve skipping the deposit.");
     await decideDepositWaiver(id, decision === "approve", session.user.id);
   } else await requestDepositWaiver(id, str(formData, "reason"), session.user.id);

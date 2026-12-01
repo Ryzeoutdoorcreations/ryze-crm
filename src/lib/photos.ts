@@ -28,7 +28,9 @@ export const isTag = (t: string): t is PhotoTag => t in PHOTO_TAGS;
 export const JOB_TAGS: PhotoTag[] = ["before", "during", "after"];
 
 /** The starting list (2026-12-01). David edits it in Settings > Required photos. */
-const DEFAULT_REQUIREMENTS: { name: string; phase: PhotoTag; help?: string }[] = [
+const DEFAULT_REQUIREMENTS: { name: string; phase: PhotoTag; help?: string; requiredToBook?: boolean }[] = [
+  // David (2026-11-30): the install can't be booked without the design screenshot.
+  { name: "Design screenshot", phase: "site_survey", help: "Upload a screenshot of the design (ArcSite). Needed before the install can be booked", requiredToBook: true },
   { name: "Front yard", phase: "site_survey", help: "Wide shot from the street" },
   { name: "Back yard", phase: "site_survey", help: "Wide shot from the back door" },
   { name: "Side yard and gate width", phase: "site_survey", help: "Show how wide the gate or side access is" },
@@ -167,7 +169,7 @@ export type PhotoView = {
   when: string; day: string; by: string | null; mine: boolean; jobId: string | null; jobLabel: string | null;
   lat: number | null; lng: number | null; markedUp: boolean; shared: boolean; v: number; video: boolean; duration: number | null;
 };
-export type RequirementView = { id: string; name: string; phase: string; help: string | null };
+export type RequirementView = { id: string; name: string; phase: string; help: string | null; requiredToBook?: boolean };
 
 /** Finished uploads only (a video still uploading has no pieces yet). */
 export const READY = { OR: [{ kind: "photo" }, { chunks: { gt: 0 } }] } satisfies Prisma.JobPhotoWhereInput;
@@ -198,7 +200,7 @@ export async function customerPhotos(s: Session, customerId: string) {
   ]);
   return {
     photos: rows.map((r) => photoView(r, s.user.id)),
-    requirements: reqs.map((r) => ({ id: r.id, name: r.name, phase: r.phase, help: r.help })),
+    requirements: reqs.map((r) => ({ id: r.id, name: r.name, phase: r.phase, help: r.help, requiredToBook: r.requiredToBook })),
     jobs: jobs.map((j) => ({ id: j.id, label: `Job #${j.number}${j.title ? ` · ${j.title}` : ""}`, open: !!j.stage && !j.stage.isWon && !j.stage.isLost })),
     share: share && !share.revokedAt ? { token: share.token, viewedAt: share.viewedAt ? when(share.viewedAt) : null } : null,
   };
@@ -252,13 +254,27 @@ export async function installPhotoCount(customerId: string) {
   return photos + yard;
 }
 
-/** The install can't be scheduled until the customer has this many photos (David, 2026-11-30). */
+/**
+ * The install can't be booked until the customer has enough photos, and every photo marked "Required to book the install"
+ * (the design screenshot) is in (David, 2026-11-30).
+ */
 export async function installPhotoGate(customerId: string) {
   const { getSetting } = await import("@/lib/settings");
-  const [need, have, reqs] = await Promise.all([
+  const [need, have, reqs, filled] = await Promise.all([
     getSetting("photos.minBeforeInstall").then((n) => Math.max(0, Number(n) || 0)),
     installPhotoCount(customerId),
     activeRequirements(),
+    db.jobPhoto.findMany({ where: { customerId, requirementId: { not: null }, ...READY }, select: { requirementId: true }, distinct: ["requirementId"] }),
   ]);
-  return { need, have, ok: have >= need, requirements: reqs.filter((r) => r.phase === "site_survey").map((r) => ({ id: r.id, name: r.name, phase: r.phase, help: r.help })) };
+  const got = new Set(filled.map((f) => f.requirementId));
+  const missing = reqs.filter((r) => r.requiredToBook && !got.has(r.id)).map((r) => ({ id: r.id, name: r.name, help: r.help }));
+  return { need, have, missing, ok: have >= need && !missing.length,
+    requirements: reqs.filter((r) => r.phase === "site_survey").map((r) => ({ id: r.id, name: r.name, phase: r.phase, help: r.help, requiredToBook: r.requiredToBook })) };
+}
+
+/** Why the install can't be booked yet, in a sentence (or null). */
+export function gateMessage(g: { need: number; have: number; missing: { name: string }[] }) {
+  const parts = [...(g.missing.length ? [`add the ${g.missing.map((m) => m.name.toLowerCase()).join(" and ")}`] : []),
+    ...(g.have < g.need ? [`take at least ${g.need} job site photos (${g.have} so far)`] : [])];
+  return parts.length ? `Before booking the install, ${parts.join(" and ")}.` : null;
 }

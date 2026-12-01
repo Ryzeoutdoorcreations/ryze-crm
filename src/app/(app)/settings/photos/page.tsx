@@ -17,6 +17,8 @@ export default async function PhotoSettingsPage({ searchParams }: { searchParams
       <label className="text-xs text-slate-600">When<select name="phase" defaultValue={r?.phase ?? "site_survey"} className={`${input} mt-1 block w-full`}>
         {Object.entries(WHEN).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
       <label className="text-xs text-slate-600 sm:col-span-2">Tip shown in the camera (optional)<input name="help" defaultValue={r?.help ?? ""} className={`${input} mt-1 block w-full`} /></label>
+      <label className="flex items-center gap-2 text-sm text-slate-700 sm:col-span-2"><input type="checkbox" name="requiredToBook" defaultChecked={r?.requiredToBook} className="h-5 w-5" />
+        Needed before the install can be booked (site survey photos only)</label>
     </div>
   );
   return (
@@ -32,7 +34,7 @@ export default async function PhotoSettingsPage({ searchParams }: { searchParams
         <label className="text-sm font-medium text-slate-800">Photos needed before a rep can book the install
           <input name="min" type="number" min={0} max={50} defaultValue={Number(min)} className={`${input} mt-1 block w-24`} /></label>
         <button className="rounded-lg bg-violet-700 px-4 py-2 text-sm font-medium text-white">Save</button>
-        <p className="w-full text-xs text-slate-500">Counted from the customer&apos;s Photos tab (and any yard photos on their quotes). 0 turns this off.</p>
+        <p className="w-full text-xs text-slate-500">Counted from the customer&apos;s Photos tab (and any yard photos on their quotes). 0 turns this off. Photos marked &ldquo;Needed to book install&rdquo; below (like the design screenshot) are needed too.</p>
       </form>
 
       {Object.keys(WHEN).map((phase) => {
@@ -47,7 +49,8 @@ export default async function PhotoSettingsPage({ searchParams }: { searchParams
                   <details>
                     <summary className="flex cursor-pointer items-center gap-3 px-4 py-3">
                       <span aria-hidden>📷</span>
-                      <span className="min-w-0 flex-1"><span className="font-medium text-slate-900">{r.name}</span>{r.help && <span className="block text-xs text-slate-500">{r.help}</span>}</span>
+                      <span className="min-w-0 flex-1"><span className="font-medium text-slate-900">{r.name}</span>
+                        {r.requiredToBook && <span className="ml-1.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">Needed to book install</span>}{r.help && <span className="block text-xs text-slate-500">{r.help}</span>}</span>
                       <span className="text-sm text-violet-700">Edit</span>
                     </summary>
                     <div className="space-y-3 border-t border-slate-100 px-4 py-3">

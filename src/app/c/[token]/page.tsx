@@ -316,7 +316,7 @@ export default async function PublicContract({ params, searchParams }: { params:
               <h1 className="mt-1 text-2xl font-bold text-slate-900">{rep ? "Pick the install date" : "You're all set to schedule!"}</h1>
               <p className="text-slate-600">{rep ? "Choose the day together. This wins the deal and puts the project in production as Scheduled By Rep, with the install on the calendar." : "Your project consultant will reach out to pick your install date."}</p>
             </div>
-            {rep && gate && <InstallPhotos customerId={c.customerId} have={gate.have} need={gate.need} requirements={gate.requirements} big />}
+            {rep && gate && <InstallPhotos customerId={c.customerId} have={gate.have} need={gate.need} requirements={gate.requirements} missing={gate.missing} big />}
             {rep && (
               <form action={pickInstallDate} className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
                 {hidden}

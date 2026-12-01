@@ -80,7 +80,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
                 .filter(([t]) => t !== "Financing approved" || c.paymentMethod === "financing")
                 .map(([t, ok]) => <li key={t} className={`rounded-md border px-3 py-2 ${ok ? "border-green-200 bg-green-50 text-green-800" : "border-slate-200 text-slate-600"}`}>{ok ? "✓" : "○"} {t}</li>)}
             </ol>)}
-          {ready?.ready && edit && gate && !ready.scheduled && <InstallPhotos customerId={c.customerId} have={gate.have} need={gate.need} requirements={gate.requirements} />}
+          {ready?.ready && edit && gate && !ready.scheduled && <InstallPhotos customerId={c.customerId} have={gate.have} need={gate.need} requirements={gate.requirements} missing={gate.missing} />}
           {ready?.ready && edit && (
             <form action={scheduleInstallAction} className="flex flex-wrap items-end gap-2 rounded-md border border-violet-200 bg-violet-50 px-3 py-2">
               <input type="hidden" name="contractId" value={c.id} />

@@ -60,11 +60,12 @@ export function PhotoBoard({ photos, requirements, customerId, jobs = [], jobId,
   const idx = open ? shown.findIndex((p) => p.id === open) : -1;
   const cur = idx >= 0 ? shown[idx] : null;
 
-  const upload = async (files: FileList | null) => {
+  const upload = (files: FileList | null) => uploadFor(files, defaultTag ?? tags[0], null);
+  const uploadFor = async (files: FileList | null, tag: string, requirementId: string | null) => {
     if (!files?.length) return;
-    const list = [...files], tag = defaultTag ?? tags[0];
+    const list = [...files];
     setError(""); setStatus(`Uploading 0 of ${list.length}…`);
-    const err = await uploadMedia(list, { ...target(tag), tag }, { onProgress: (n, f) => setStatus(f === undefined ? `Uploading ${n} of ${list.length}…` : `Uploading video… ${Math.round(f * 100)}%`) });
+    const err = await uploadMedia(list, { ...target(tag), tag, requirementId }, { onProgress: (n, f) => setStatus(f === undefined ? `Uploading ${n} of ${list.length}…` : `Uploading video… ${Math.round(f * 100)}%`) });
     setStatus(""); setError(err); router.refresh();
   };
 
@@ -102,10 +103,15 @@ export function PhotoBoard({ photos, requirements, customerId, jobs = [], jobId,
                   return (
                     <li key={r.id} className="flex items-center gap-3 py-2">
                       <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-xs font-bold ${n ? "bg-green-600 text-white" : "border-2 border-slate-300"}`}>{n ? "✓" : ""}</span>
-                      <span className="min-w-0 flex-1"><span className="block text-sm font-medium text-slate-900">{r.name}</span>
+                      <span className="min-w-0 flex-1"><span className="block text-sm font-medium text-slate-900">{r.name}
+                        {r.requiredToBook && <span className={`ml-1.5 rounded-full px-1.5 py-0.5 align-middle text-[10px] font-semibold ${n ? "bg-green-100 text-green-800" : "bg-amber-100 text-amber-800"}`}>Needed to book install</span>}</span>
                         {r.help && <span className="block text-xs text-slate-500">{r.help}</span>}</span>
                       {n > 0 && <button type="button" onClick={() => setFilter(t)} className="text-xs text-slate-500">{n} photo{n === 1 ? "" : "s"}</button>}
-                      {canAdd && <button type="button" onClick={() => setCamera({ tag: t, requirementId: r.id })} className="shrink-0 rounded-lg bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-800 active:bg-slate-200">📷 {n ? "More" : "Take"}</button>}
+                      {canAdd && (r.requiredToBook
+                        // A screenshot comes from the photo library, not the camera.
+                        ? <label className={`shrink-0 cursor-pointer rounded-lg bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-800 active:bg-slate-200 ${status ? "opacity-60" : ""}`}>⬆ {n ? "Another" : "Upload"}
+                            <input type="file" accept="image/*" className="sr-only" data-shrunk="1" disabled={!!status} onChange={(e) => { uploadFor(e.target.files, t, r.id); e.target.value = ""; }} /></label>
+                        : <button type="button" onClick={() => setCamera({ tag: t, requirementId: r.id })} className="shrink-0 rounded-lg bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-800 active:bg-slate-200">📷 {n ? "More" : "Take"}</button>)}
                     </li>);
                 })}</ul>
               </div>))}

@@ -1276,6 +1276,8 @@ model PhotoRequirement {
   help      String?
   order     Int
   active    Boolean  @default(true)
+  /// The install can't be booked until this photo is in (David 2026-11-30: the design screenshot)
+  requiredToBook Boolean @default(false)
   createdAt DateTime @default(now())
   photos    JobPhoto[]
 }

@@ -15,7 +15,7 @@ function fields(f: FormData) {
   const name = str(f, "name").slice(0, 120), phase = str(f, "phase");
   if (!name) fail("Give the photo a name.");
   if (!isTag(phase) || phase === "issue") fail("Pick when it's taken.");
-  return { name, phase, help: str(f, "help").slice(0, 300) || null };
+  return { name, phase, help: str(f, "help").slice(0, 300) || null, requiredToBook: phase === "site_survey" && f.get("requiredToBook") === "on" };
 }
 
 export async function saveRequirementAction(f: FormData) {

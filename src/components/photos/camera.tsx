@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { uploadMedia, uploadPhoto, type PhotoTarget, type Spot } from "@/components/job-photo-upload";
 
 export type TagOption = { key: string; label: string };
-export type ReqOption = { id: string; name: string; phase: string; help: string | null };
+export type ReqOption = { id: string; name: string; phase: string; help: string | null; requiredToBook?: boolean };
 
 /**
  * The quick camera: full screen, tap the shutter as many times as you like. Each shot uploads in the background

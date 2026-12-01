@@ -23,7 +23,7 @@ type Address = { street?: string | null; city?: string | null; state?: string | 
 export type ArcProject = { id: string; name?: string | null; job_number?: string | null;
   customer?: { name?: string | null; phone?: string | null; second_phone?: string | null; email?: string | null; second_email?: string | null; address?: Address } | null;
   work_site_address?: Address; sales_rep?: { name?: string | null; email?: string | null; phone?: string | null } | null };
-export type ArcDrawing = { id: string; project_id: string; name?: string | null; png_url?: string | null };
+export type ArcDrawing = { id: string; project_id: string; name?: string | null; png_url?: string | null; pdf_url?: string | null };
 type ArcLine = { name?: string | null; description?: string | null; quantity?: number | null; total?: number | null; price?: number | null; cost?: number | null; unit?: string | null; sku?: string | null; product_id?: string | null };
 export type ArcLineItems = { line_items?: ArcLine[]; subtotal?: number; discount?: number | null; discount_description?: string | null;
   markup?: number | null; markup_description?: string | null; taxes?: { name?: string | null; total?: number | null }[]; total?: number };
@@ -280,20 +280,29 @@ export async function syncDrawing(drawingId: string) {
   return { quoteId: quote.id, created, total };
 }
 
-/** Keeps a copy of the drawing's picture for the customer's quote page (ArcSite's own links expire after 24 hours). */
+/** Keeps a copy of the drawing's picture and PDF for the quote (ArcSite's own links expire after 24 hours).
+ * ArcSite leaves png_url empty for drawings made from an uploaded PDF, and pdf_url can be null for a minute while it renders. */
 async function saveDrawingImage(quoteId: string, optionId: string, d: ArcDrawing) {
-  if (!d.png_url) return;
-  const res = await fetch(d.png_url, { cache: "no-store", signal: AbortSignal.timeout(8000) });
-  if (!res.ok) return;
-  const mime = res.headers.get("content-type")?.split(";")[0] || "image/png";
-  if (!mime.startsWith("image/")) return;
-  const data = Buffer.from(await res.arrayBuffer());
-  if (!data.length || data.length > 6_000_000) return;
-  const source = `arcsite:${d.id}`;
-  await db.$transaction([
-    db.quoteImage.deleteMany({ where: { quoteId, source } }),
-    db.quoteImage.create({ data: { quoteId, optionId, source, mime, data } }),
+  const grab = async (url: string | null | undefined, ok: (mime: string) => boolean, max: number) => {
+    if (!url) return null;
+    const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(8000) });
+    if (!res.ok) { console.error("ArcSite file", d.id, res.status); return null; }
+    const mime = res.headers.get("content-type")?.split(";")[0] || "";
+    const data = Buffer.from(await res.arrayBuffer());
+    const kind = mime && mime !== "application/octet-stream" ? mime : url.split("?")[0].toLowerCase().endsWith(".pdf") ? "application/pdf" : "image/png";
+    return data.length && data.length <= max && ok(kind) ? { mime: kind, data } : null;
+  };
+  const [png, pdf] = await Promise.all([
+    grab(d.png_url, (m) => m.startsWith("image/"), 6_000_000).catch((e) => { console.error("ArcSite png", d.id, (e as Error).message); return null; }),
+    grab(d.pdf_url, (m) => m === "application/pdf", 12_000_000).catch((e) => { console.error("ArcSite pdf", d.id, (e as Error).message); return null; }),
   ]);
+  for (const [source, file] of [[`arcsite:${d.id}`, png], [`arcsitepdf:${d.id}`, pdf]] as const) {
+    if (!file) continue;
+    await db.$transaction([
+      db.quoteImage.deleteMany({ where: { quoteId, source } }),
+      db.quoteImage.create({ data: { quoteId, optionId, source, mime: file.mime, data: file.data } }),
+    ]);
+  }
 }
 
 /** Every drawing in a project (for the "Pull from ArcSite" button). */

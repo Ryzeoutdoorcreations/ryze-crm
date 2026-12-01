@@ -7,6 +7,7 @@ type Session = NonNullable<Awaited<ReturnType<typeof getSession>>>;
 export const NAV: { href: string; label: string; module: Module | null; icon: string }[] = [
   { href: "/", label: "Home", module: null, icon: "🏠" },
   { href: "/messages", label: "Messages", module: null, icon: "💬" },
+  { href: "/texts", label: "Customer texts", module: null, icon: "📱" },
   { href: "/assistant", label: "AXIS", module: "ai", icon: "✨" },
   { href: "/dashboard", label: "Dashboard", module: "dashboard", icon: "📊" },
   { href: "/leads", label: "Book New Lead", module: "leads", icon: "➕" },
@@ -31,9 +32,13 @@ export const NAV: { href: string; label: string; module: Module | null; icon: st
 /** Bottom tabs on a phone, in order of preference; the first four the person can open are shown. */
 const TAB_ORDER = ["/", "/schedule", "/customers", "/quotes", "/pipeline", "/crew", "/leads", "/production", "/events"];
 
+/** Same rule as textsAllowed in customer-texts.ts: anyone who works with customers or leads. */
+export const textsVisible = (p: Session["perms"]) => can(p, "customers") || can(p, "leads") || can(p, "communications");
+
 /** The screens a person can open (menu and home page tiles), and the phone's bottom tabs. */
 export function navFor(session: Session, opts: { messages: boolean } = { messages: true }) {
-  const items = NAV.filter((n) => (n.href === "/messages" ? opts.messages : n.href === "/settings" ? settingsTabsFor(session.perms).length > 0
+  const items = NAV.filter((n) => (n.href === "/messages" ? opts.messages
+    : n.href === "/texts" ? textsVisible(session.perms) : n.href === "/settings" ? settingsTabsFor(session.perms).length > 0
     : n.href === "/projects" ? can(session.perms, "projects") && can(session.perms, "production")
     : n.href === "/crew" ? can(session.perms, "projects") && (!!session.user.crewMember || session.user.role.key === "installer")
     : !n.module || can(session.perms, n.module))).map(({ href, label, icon }) => ({ href, label, icon }));

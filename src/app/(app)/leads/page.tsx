@@ -88,6 +88,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
               <div className="flex flex-wrap gap-x-4 gap-y-1 items-baseline">
                 <Link href={`/customers/${o.customerId}`} className="font-semibold text-slate-900 hover:text-violet-700">{o.customer.displayName}</Link>
                 {o.customer.phone && <a href={`tel:${o.customer.phone}`} className="text-violet-700">{phone(o.customer.phone)}</a>}
+                {o.customer.phone && <Link href={`/texts/${o.customerId}`} className="rounded-full bg-violet-50 px-2.5 py-0.5 text-sm text-violet-700">💬 Text</Link>}
                 {o.customer.email && <a href={`mailto:${o.customer.email}`} className="text-slate-600 text-sm">{o.customer.email}</a>}
                 <span className="text-sm text-slate-500">{[o.customer.billingCity && `${o.customer.billingCity} (${regionOf(o.customer.billingCity)})`, o.leadSource?.name, o.campaign].filter(Boolean).join(" · ")}</span>
                 <span className={`ml-auto text-xs rounded px-2 py-0.5 ${fresh ? (late ? "bg-red-100 text-red-800" : "bg-sky-100 text-sky-800") : "bg-slate-100 text-slate-700"}`}>

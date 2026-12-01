@@ -24,6 +24,7 @@ export const SETTING_DEFAULTS = {
   // Team messaging for the Field Crew role (mostly subcontractors): "added" = only conversations they're added to
   // (DMs and private channels), never the company-wide channels; "all" = same as staff; "none" = no Messages at all.
   "messages.fieldCrew": "added",
+  "texts.reminderMinutes": 30, // a customer's text nobody has answered for this long (business hours) reminds office staff once; 0 = off
   "ai.enabled": 1, // 1 = the team's AI assistant is on; 0 = off for everyone (Settings > AI assistant)
   "ai.voice": "Algenib", // David 2026-11-29 picked Algenib: Google Cloud voice for reading answers aloud; one of VOICES in src/lib/ai/voice.ts
   // How the voice should sound (Google Gemini voices follow it). Empty = Google's Chirp 3 HD voice with no style.

@@ -8,6 +8,8 @@ import { siroStatus } from "@/lib/siro";
 import { db } from "@/lib/db";
 import { arcsiteStatus } from "@/lib/arcsite";
 import { ghlStatus } from "@/lib/highlevel";
+import { highlevelKey } from "@/lib/customer-texts";
+import { CopyLink } from "@/components/copy-link";
 
 export const dynamic = "force-dynamic";
 // Netlify sets URL to the primary domain, so webhook addresses follow a domain change.
@@ -107,7 +109,22 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
         <ul className="text-sm space-y-1">{Object.entries(ghl.keys).map(([k, set]) => (
           <li key={k} className="flex items-center gap-2">{dot(set)}<code className="text-xs">{k}</code><span className="text-slate-500">{set ? "set" : "missing"}</span></li>))}</ul>
         {ghl.error && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-800">{ghl.error}</p>}
-        <p className="text-sm text-slate-600">Texts go out from your HighLevel sub-account&apos;s number to the matching HighLevel contact (found or created by phone), so they also show in HighLevel&apos;s Conversations.</p>
+        <p className="text-sm text-slate-600">Texts go out from your HighLevel sub-account&apos;s number to the matching HighLevel contact (found or created by phone), so they also show in HighLevel&apos;s Conversations. Replies show on each customer&apos;s page and under Customer texts.</p>
+        {ghl.ok && <p className="flex items-center gap-2 text-sm">{dot(ghl.readTexts)}{ghl.readTexts ? "Can read conversations (two-way texting works)"
+          : <span>Can&apos;t read conversations yet: in HighLevel, edit the Private Integration and tick View Conversations and View Conversation Messages.{ghl.readError ? ` (${ghl.readError})` : ""}</span>}</p>}
+        <div className="space-y-2 border-t border-slate-100 pt-3">
+          <p className="text-sm font-medium text-slate-900">Links for your two HighLevel workflows (Automation → Workflows → Webhook action, method POST)</p>
+          {([["Lead link", "new Meta, Google LSA and website leads become New Leads", "lead"], ["Replies link", "a customer's text shows in RyzeOS right away", "text"]] as const).map(([label, what, path]) => {
+            const link = `${SITE}/api/public/highlevel/${path}?key=${highlevelKey()}`;
+            return (
+              <div key={path} className="rounded-lg border border-slate-200 p-3">
+                <div className="flex flex-wrap items-center gap-2"><b className="text-sm">{label}</b><span className="text-xs text-slate-500">{what}</span>
+                  <CopyLink text={link} label="Copy" className="ml-auto rounded-md bg-violet-700 px-3 py-1 text-sm font-medium text-white" /></div>
+                <code className="mt-1 block break-all text-xs text-slate-600 select-all">{link}</code>
+              </div>);
+          })}
+          <p className="text-xs text-slate-500">Keep these links private: anyone with one could send RyzeOS fake leads. Texts sent from the HighLevel app also show up here within about 2 minutes.</p>
+        </div>
         {ghl.ok && (
           <form action={testTextAction} className="flex flex-wrap items-end gap-2 border-t border-slate-100 pt-3">
             <label className="text-xs text-slate-600">Send a test text to<input name="to" required placeholder="Your cell, e.g. 602-555-1234" className="block rounded-md border border-slate-300 px-2 py-1.5 text-sm" /></label>

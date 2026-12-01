@@ -129,6 +129,12 @@ model Customer {
   /// Texted STOP: GoHighLevel won't deliver texts until they text START
   textOptOut   Boolean   @default(false)
   autoMessages CustomerMessage[]
+  /// "Don't send review request": NiceJob never gets this customer (e.g. after a bad experience)
+  reviewOptOut     Boolean   @default(false)
+  reviewOptOutNote String?
+  reviewOptOutAt   DateTime?
+  reviewOptOutById String?
+  reviewRequests   ReviewRequest[]
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
@@ -548,6 +554,7 @@ model Job {
   signOffs    JobSignOff[]
   permits     JobPermit[]
   customerUpdates JobCustomerUpdate[]
+  reviewRequest   ReviewRequest?
   /// Set when this job is the work for a service call (it sits in the Service Calls column)
   serviceCall ServiceCall? @relation("ServiceWork")
   /// Service calls about this finished project
@@ -1702,4 +1709,31 @@ model CustomerMessage {
 
   @@unique([kind, ref])
   @@index([customerId, sentAt])
+}
+
+/// A Google review request handed to NiceJob (through Zapier) when a job is completed. See src/lib/reviews.ts.
+model ReviewRequest {
+  id          String    @id @default(cuid())
+  customerId  String?
+  customer    Customer? @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  /// The completed job; empty for one sent by hand from the customer page or a Settings test
+  jobId       String?   @unique
+  job         Job?      @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  /// waiting, sent, blocked (customer switched off), skipped (no email, turned off), expired, failed
+  status      String
+  reason      String?
+  /// When it may go out (job completed + the delay in Settings)
+  dueAt       DateTime
+  sentAt      DateTime?
+  /// "zapier-hook" (pushed) or "zapier-poll" (Zapier picked it up)
+  via         String?
+  /// Settings > Google reviews > Send a test: goes to this name/email instead of a customer
+  test        Boolean   @default(false)
+  testEmail   String?
+  testName    String?
+  createdById String?
+  createdAt   DateTime  @default(now())
+
+  @@index([status, dueAt])
+  @@index([customerId, createdAt])
 }

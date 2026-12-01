@@ -89,7 +89,7 @@ const TOOLS: Tool[] = [
         can(p, "pipeline") ? db.opportunity.findMany({ where: { customerId, ...opportunityScope(s) }, orderBy: { updatedAt: "desc" }, take: 5,
           select: { title: true, value: true, stageEnteredAt: true, nextActionAt: true, nextActionNote: true, lostReason: true, stage: { select: { name: true } }, owner: { select: { name: true } }, setter: { select: { name: true } }, leadSource: { select: { name: true } } } }) : null,
         can(p, "scheduling") ? db.appointment.findMany({ where: { customerId, ...appointmentScope(s) }, orderBy: { startAt: "desc" }, take: 5,
-          select: { type: true, status: true, startAt: true, assignedTo: { select: { name: true } }, notes: true } }) : null,
+          select: { type: true, status: true, startAt: true, assignedTo: { select: { name: true } }, shadows: { select: { name: true } }, notes: true } }) : null,
         can(p, "quotes") ? db.quote.findMany({ where: { customerId }, orderBy: { updatedAt: "desc" }, take: 5,
           select: { id: true, number: true, title: true, status: true, total: true, discount: true, sentAt: true, approvedAt: true } }) : null,
         can(p, "production") || can(p, "financials") ? db.job.findMany({ where: { customerId }, orderBy: { createdAt: "desc" }, take: 5,
@@ -102,7 +102,7 @@ const TOOLS: Tool[] = [
       return {
         customer: { name: c.displayName, phone: c.phone, email: c.email, addresses: c.properties.map(addr).filter(Boolean), leadSource: c.leadSource?.name, assignedRep: c.assignedTo?.name, tags: c.tags, notes: c.notes, customerSince: day(c.createdAt), link: `/customers/${c.id}` },
         deals: deals?.map((d) => ({ title: d.title, stage: d.stage.name, inStageSince: day(d.stageEnteredAt), value: money(d.value), rep: d.owner?.name, setter: d.setter?.name, source: d.leadSource?.name, nextAction: d.nextActionAt ? `${day(d.nextActionAt)} ${d.nextActionNote ?? ""}`.trim() : null, lostReason: d.lostReason })),
-        appointments: appts?.map((a) => ({ when: when(a.startAt), type: a.type, status: a.status, rep: a.assignedTo?.name ?? "not assigned yet", notes: a.notes })),
+        appointments: appts?.map((a) => ({ when: when(a.startAt), type: a.type, status: a.status, rep: a.assignedTo?.name ?? "not assigned yet", shadowing: a.shadows.map((x) => x.name), notes: a.notes })),
         quotes: quotes?.map((q) => ({ number: q.number, title: q.title, status: q.status, total: money(q.total), discount: money(q.discount), sent: day(q.sentAt), approved: day(q.approvedAt), link: `/quotes/${q.id}` })),
         jobs: jobs?.map((j) => ({ number: j.number, title: j.title, stage: j.stage?.name, contractValue: money(j.contractValue), start: day(j.startAt), completed: day(j.completedAt), projectManager: j.projectManager?.name, ...(can(p, "production") ? { link: `/jobs/${j.id}` } : {}) })),
         invoices: invoices?.map((i) => ({ number: i.number, subject: i.subject, status: i.status, total: money(i.total), paid: money(i.paid), balance: money(i.balance), due: day(i.dueAt), link: `/invoices/${i.id}` })),
@@ -124,12 +124,12 @@ const TOOLS: Tool[] = [
     run: async (s, { from, to, repName, unassignedOnly }) => {
       const rows = await db.appointment.findMany({
         where: { AND: [appointmentScope(s), { startAt: { gte: azMidnight(from), lt: azMidnight(addDays(to, 1)) } },
-          unassignedOnly ? { assignedToId: null } : {}, repName ? { assignedTo: { name: contains(repName) } } : {}, { customer: { isTest: false } }] },
+          unassignedOnly ? { assignedToId: null } : {}, repName ? { OR: [{ assignedTo: { name: contains(repName) } }, { shadows: { some: { name: contains(repName) } } }] } : {}, { customer: { isTest: false } }] },
         orderBy: { startAt: "asc" }, take: 60,
-        select: { type: true, status: true, startAt: true, notes: true, assignedTo: { select: { name: true } },
+        select: { type: true, status: true, startAt: true, notes: true, assignedTo: { select: { name: true } }, shadows: { select: { name: true } },
           customer: { select: { id: true, displayName: true, phone: true, billingCity: true, properties: { take: 1, select: { street1: true, city: true, state: true, zip: true } } } } },
       });
-      return { count: rows.length, appointments: rows.map((a) => ({ when: when(a.startAt), type: a.type, status: a.status, rep: a.assignedTo?.name ?? "not assigned yet",
+      return { count: rows.length, appointments: rows.map((a) => ({ when: when(a.startAt), type: a.type, status: a.status, rep: a.assignedTo?.name ?? "not assigned yet", shadowing: a.shadows.map((x) => x.name),
         customer: a.customer.displayName, phone: a.customer.phone, address: addr(a.customer.properties[0]) ?? a.customer.billingCity, notes: a.notes?.slice(0, 200),
         ...(can(s.perms, "customers") ? { link: `/customers/${a.customer.id}` } : {}) })) };
     },

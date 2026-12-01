@@ -54,11 +54,11 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     completed: { status: "ran" },
   };
   const show = sp.show && SHOW[sp.show] ? sp.show : "";
-  const repWhere = picked.length ? { OR: [...(pickedIds.length ? [{ assignedToId: { in: pickedIds } }] : []), ...(picked.includes("none") ? [{ assignedToId: null }] : [])] } : {};
+  const repWhere = picked.length ? { OR: [...(pickedIds.length ? [{ assignedToId: { in: pickedIds } }, { shadows: { some: { id: { in: pickedIds } } } }] : []), ...(picked.includes("none") ? [{ assignedToId: null }] : [])] } : {};
   const [appts, reps, taskMap] = await Promise.all([
     db.appointment.findMany({ where: { ...appointmentScope(session), status: { not: "cancelled" }, startAt: { gte: azMidnight(from), lt: azMidnight(addDays(from, count)) }, AND: [repWhere, show ? SHOW[show] : {}] },
       orderBy: { startAt: "asc" }, take: 1500,
-      include: { assignedTo: { select: { id: true, name: true } }, customer: { select: { id: true, displayName: true, billingCity: true } } } }),
+      include: { assignedTo: { select: { id: true, name: true } }, shadows: { select: { id: true, name: true } }, customer: { select: { id: true, displayName: true, billingCity: true } } } }),
     listReps(),
     tasksByDay(session, from, count, sp.tasks === "all"),
   ]);
@@ -82,7 +82,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const dayList = byDay.get(day) ?? [];
   const cols: Col[] = view === "day"
     ? [{ id: null as string | null, name: "No rep yet" }, ...reps].filter((r) => !picked.length || picked.includes(r.id ?? "none"))
-        .map((r) => ({ key: r.id ?? "none", today: day === today, list: dayList.filter((a) => (a.assignedToId ?? null) === r.id),
+        .map((r) => ({ key: r.id ?? "none", today: day === today, list: dayList.filter((a) => (a.assignedToId ?? null) === r.id || (!!r.id && a.shadows.some((x) => x.id === r.id))),
           head: <><span className="inline-block w-2.5 h-2.5 rounded-full mr-1.5" style={{ background: color(r.id) }} />{r.name}</> }))
         .filter((c, i) => i > 0 || c.list.length || picked.includes("none"))
     : days.map((d) => ({ key: d, today: d === today, list: byDay.get(d) ?? [], href: q({ view: "day", day: d }),
@@ -90,7 +90,9 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const canMove = can(perms, "scheduling", "edit");
   const apptHref = (a: { id: string; startAt: Date; customer: { id: string } }) =>
     can(perms, "customers") ? `/customers/${a.customer.id}?appt=${a.id}` : `/calendar?day=${ymd(a.startAt)}&days=1`;
-  const movable = (a: { status: string }) => canMove && (a.status === "scheduled" || a.status === "confirmed");
+  const movable = (a: { status: string; assignedToId: string | null }) => canMove && (a.status === "scheduled" || a.status === "confirmed")
+    && (!session.user.role.ownRecordsOnly || a.assignedToId === user.id);
+  const shadowNote = (a: { shadows: { name: string }[] }) => (a.shadows.length ? ` · +${a.shadows.map((x) => x.name.split(" ")[0]).join(", ")}` : "");
   const unassigned = appts.filter((a) => !a.assignedToId && a.status !== "ran" && a.status !== "no_show").length;
 
   return (
@@ -181,16 +183,18 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                     {Array.from({ length: END_HOUR - START_HOUR }, (_, i) => <div key={i} className="border-t border-slate-100" style={{ height: HOUR_PX }} />)}
                     {nowMin >= START_HOUR * 60 && nowMin < END_HOUR * 60 && <div className="absolute inset-x-0 border-t-2 border-red-500 z-10" style={{ top: ((nowMin - START_HOUR * 60) / 60) * HOUR_PX }} />}
                     {list.map((a) => {
+                      // In a rep's own column (Day view), an appointment they're only shadowing shows as an outline.
+                      const riding = view === "day" && col.key !== "none" && (a.assignedToId ?? "none") !== col.key;
                       const s = Math.max(azMinutes(a.startAt), START_HOUR * 60);
                       const mins = Math.max(30, (a.endAt.getTime() - a.startAt.getTime()) / 60_000);
                       const c = color(a.assignedToId);
                       const faded = a.status === "no_show";
                       return (
-                        <Link key={a.id} href={apptHref(a)} draggable={movable(a)} data-appt={movable(a) ? a.id : undefined} data-start={a.startAt.toISOString()} title={`${time(a.startAt)}–${time(a.endAt)} ${a.customer.displayName} · ${a.assignedTo?.name ?? "No rep yet"} · ${a.status}`}
-                          className={`absolute rounded-md px-1.5 py-1 text-[11px] leading-tight text-white overflow-hidden shadow-sm hover:z-20 hover:shadow-md ${movable(a) ? "cursor-grab active:cursor-grabbing" : ""} ${faded ? "opacity-50 line-through" : ""} ${a.assignedToId ? "" : "ring-2 ring-amber-400"}`}
-                          style={{ top: ((s - START_HOUR * 60) / 60) * HOUR_PX + 1, height: (mins / 60) * HOUR_PX - 2, left: `calc(${lane.get(a.id)! * width}% + 2px)`, width: `calc(${width}% - 4px)`, background: c }}>
+                        <Link key={a.id} href={apptHref(a)} draggable={!riding && movable(a)} data-appt={!riding && movable(a) ? a.id : undefined} data-start={a.startAt.toISOString()} title={`${time(a.startAt)}–${time(a.endAt)} ${a.customer.displayName} · ${a.assignedTo?.name ?? "No rep yet"}${shadowNote(a)} · ${a.status}`}
+                          className={`absolute rounded-md px-1.5 py-1 text-[11px] leading-tight overflow-hidden shadow-sm hover:z-20 hover:shadow-md ${riding ? "bg-white border-2 border-dashed" : "text-white"} ${!riding && movable(a) ? "cursor-grab active:cursor-grabbing" : ""} ${faded ? "opacity-50 line-through" : ""} ${a.assignedToId || riding ? "" : "ring-2 ring-amber-400"}`}
+                          style={{ top: ((s - START_HOUR * 60) / 60) * HOUR_PX + 1, height: (mins / 60) * HOUR_PX - 2, left: `calc(${lane.get(a.id)! * width}% + 2px)`, width: `calc(${width}% - 4px)`, ...(riding ? { borderColor: color(col.key), color: color(col.key) } : { background: c }) }}>
                           <p className="font-semibold truncate">{time(a.startAt)} {a.customer.displayName}</p>
-                          <p className="truncate opacity-90">{a.assignedTo?.name ?? "No rep yet"}{a.status === "confirmed" ? " · ✓" : a.status === "ran" ? " · ran" : ""}</p>
+                          <p className="truncate opacity-90">{riding ? `Shadowing ${a.assignedTo?.name ?? "(no rep yet)"}` : `${a.assignedTo?.name ?? "No rep yet"}${shadowNote(a)}`}{a.status === "confirmed" ? " · ✓" : a.status === "ran" ? " · ran" : ""}</p>
                           {a.customer.billingCity && <p className="truncate opacity-80">{a.customer.billingCity} · {regionOf(a.customer.billingCity)}</p>}
                         </Link>
                       );
@@ -219,7 +223,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         </div>
       )}
       {show && !appts.length && <p className="text-center text-slate-500 py-4">No {show === "unassigned" ? "appointments without a rep" : `${show} appointments`} in this view.</p>}
-      <p className="text-xs text-slate-500">Colours are reps; an amber outline means no rep yet. ✓ = confirmed. Click an appointment to open the customer{canMove ? "; drag it to move it (in Day view, drop it in another rep's column to reassign)" : ""}.</p>
+      <p className="text-xs text-slate-500">Colours are reps; an amber outline means no rep yet; a dashed outline means that rep is shadowing. ✓ = confirmed. Click an appointment to open the customer{canMove ? "; drag it to move it (in Day view, drop it in another rep's column to reassign)" : ""}.</p>
     </div>
   );
 }

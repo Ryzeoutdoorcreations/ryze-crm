@@ -9,7 +9,8 @@ import { appointmentStatusAction } from "@/app/(app)/leads/actions";
 import { AssignRep } from "@/components/assign-rep";
 import { regionOf } from "@/lib/geo";
 import { dayMap } from "@/lib/day-map";
-import { appointmentScope } from "@/lib/scope";
+import { appointmentScope, myAppointments } from "@/lib/scope";
+import { ShadowPicker } from "@/components/shadow-picker";
 import { DayMapPanel } from "@/components/day-map-panel";
 
 const TZ = "America/Phoenix";
@@ -40,8 +41,8 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const from = azMidnight(day), to = azMidnight(addDays(day, span));
   const tomorrow = addDays(today, 1);
   const [appts, reps, tomorrowOpen, map] = await Promise.all([
-    db.appointment.findMany({ where: { ...appointmentScope(session), startAt: { gte: from, lt: to }, ...(rep !== undefined ? { assignedToId: rep } : {}) }, orderBy: { startAt: "asc" },
-      include: { assignedTo: { select: { name: true } }, opportunity: { select: { id: true, stage: { select: { name: true } } } },
+    db.appointment.findMany({ where: { ...appointmentScope(session), startAt: { gte: from, lt: to }, ...(rep === null ? { assignedToId: null } : rep !== undefined ? { AND: [myAppointments(rep)] } : {}) }, orderBy: { startAt: "asc" },
+      include: { assignedTo: { select: { name: true } }, shadows: { select: { id: true, name: true }, orderBy: { name: "asc" } }, opportunity: { select: { id: true, stage: { select: { name: true } } } },
         customer: { select: { id: true, displayName: true, phone: true, billingStreet1: true, billingCity: true } } } }),
     listReps(),
     db.appointment.count({ where: { ...appointmentScope(session), assignedToId: null, status: { in: ["scheduled", "confirmed"] }, startAt: { gte: azMidnight(tomorrow), lt: azMidnight(addDays(tomorrow, 1)) } } }),
@@ -109,10 +110,13 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                   {edit && !own && (a.status === "scheduled" || a.status === "confirmed")
                     ? <AssignRep key={`${a.id}-${a.assignedToId ?? ""}`} appointmentId={a.id} repId={a.assignedToId} reps={reps} />
                     : <span className={`text-sm ${a.assignedTo ? "text-slate-600" : "text-amber-700"}`}>{a.assignedTo?.name ?? "No rep yet"}</span>}
+                  {edit && !own && (a.status === "scheduled" || a.status === "confirmed")
+                    ? <ShadowPicker key={`sh-${a.id}-${a.assignedToId ?? ""}-${a.shadows.map((x) => x.id).join()}`} appointmentId={a.id} primaryId={a.assignedToId} shadows={a.shadows} reps={reps} />
+                    : a.shadows.length > 0 && <span className="text-sm text-indigo-700">{a.shadows.some((x) => x.id === user.id) ? "You're shadowing" : `+ ${a.shadows.map((x) => x.name).join(", ")} shadowing`}</span>}
                   <span className={`ml-auto text-xs rounded px-2 py-0.5 ${STATUS_STYLE[a.status] ?? ""}`}>{APPOINTMENT_STATUS[a.status as keyof typeof APPOINTMENT_STATUS] ?? a.status}</span>
                   {a.notes && <p className="basis-full text-sm text-slate-600">{a.notes}</p>}
                   <div className="basis-full flex flex-wrap gap-2 items-center">
-                    {edit && (NEXT[a.status] ?? []).map((s) => (
+                    {edit && (!own || a.assignedToId === user.id) && (NEXT[a.status] ?? []).map((s) => (
                       <form key={s} action={appointmentStatusAction}><input type="hidden" name="appointmentId" value={a.id} /><input type="hidden" name="status" value={s} />
                         <button className={`rounded-md border px-2.5 py-1 text-xs ${s === "cancelled" || s === "no_show" ? "border-slate-300 text-slate-600" : "border-teal-300 text-teal-800 hover:bg-teal-50"}`}>{BUTTON_LABEL[s]}</button></form>
                     ))}

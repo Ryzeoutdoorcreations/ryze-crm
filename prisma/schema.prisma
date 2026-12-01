@@ -54,6 +54,7 @@ model User {
   assignedCustomers  Customer[]
   activities         Activity[]
   appointments       Appointment[]
+  shadowAppointments Appointment[] @relation("AppointmentShadows")
   auditLogs          AuditLog[]
   managedJobs        Job[]         @relation("JobProjectManager")
   tasksCreated       Task[]        @relation("TaskCreator")
@@ -297,6 +298,8 @@ model Appointment {
   assignedToId  String?
   assignedTo    User?        @relation(fields: [assignedToId], references: [id])
   notes         String?
+  /// Extra reps riding along (e.g. a new rep shadowing). They see the appointment; credit stays with assignedTo.
+  shadows       User[]       @relation("AppointmentShadows")
   createdAt     DateTime     @default(now())
   recordings    CallRecording[]
   @@index([startAt])

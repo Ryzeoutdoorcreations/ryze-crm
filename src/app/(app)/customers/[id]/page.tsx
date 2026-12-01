@@ -247,7 +247,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
 
       {tab === "overview" && (<>
         {can(perms, "scheduling") && (
-          <CustomerAppointments customerId={c.id} focusId={sp.appt} canEdit={can(perms, "scheduling", "edit")} canPickRep={!session.user.role.ownRecordsOnly}
+          <CustomerAppointments customerId={c.id} focusId={sp.appt} canEdit={can(perms, "scheduling", "edit")} canPickRep={!session.user.role.ownRecordsOnly} userId={session.user.id}
             back={`/customers/${c.id}${sp.appt ? `?appt=${sp.appt}` : ""}`} saved={!!sp.apptSaved} error={sp.apptError} />
         )}
         <TasksPanel customer={{ id: c.id, name: c.displayName }} />

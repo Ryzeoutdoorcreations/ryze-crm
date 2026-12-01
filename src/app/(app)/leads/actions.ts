@@ -5,7 +5,7 @@ import { requireAccess } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { ownAppointment, ownOpportunity } from "@/lib/scope";
-import { assignAppointmentRep, rescheduleAppointment, bookAppointment, createLead, logContact, markLeadLost, setAppointmentStatus, CONTACT_OUTCOMES, APPOINTMENT_STATUS, type ContactOutcome } from "@/lib/leads";
+import { assignAppointmentRep, setAppointmentShadows, rescheduleAppointment, bookAppointment, createLead, logContact, markLeadLost, setAppointmentStatus, CONTACT_OUTCOMES, APPOINTMENT_STATUS, type ContactOutcome } from "@/lib/leads";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const refresh = () => { revalidatePath("/leads"); revalidatePath("/pipeline"); revalidatePath("/calendar"); revalidatePath("/schedule"); revalidatePath("/customers", "layout"); };
@@ -117,7 +117,7 @@ export async function bookAction(formData: FormData) {
 export async function appointmentStatusAction(formData: FormData) {
   const session = await requireAccess("scheduling", "edit");
   const { user } = session;
-  await ownAppointment(session, str(formData, "appointmentId"));
+  await ownAppointment(session, str(formData, "appointmentId"), { running: true });
   const status = str(formData, "status") as keyof typeof APPOINTMENT_STATUS;
   if (!(status in APPOINTMENT_STATUS)) throw new Error("Unknown status");
   await setAppointmentStatus(str(formData, "appointmentId"), status, user.id);
@@ -135,10 +135,20 @@ export async function assignRepAction(_prev: { error?: string; ok?: boolean } | 
   return { ok: true };
 }
 
+/** Sets the reps shadowing an appointment. Office / managers only, like changing the rep. */
+export async function setShadowsAction(appointmentId: string, shadowIds: string[]) {
+  const session = await requireAccess("scheduling", "edit");
+  if (session.user.role.ownRecordsOnly) return { error: "Ask the office to change who's shadowing." };
+  try { await setAppointmentShadows(appointmentId, shadowIds, session.user.id); }
+  catch (e) { return { error: (e as Error).message }; }
+  refresh();
+  return { ok: true };
+}
+
 /** Drag and drop on the calendar. `repId`: undefined keeps the rep, "none" clears it. */
 export async function moveAppointmentAction(appointmentId: string, startIso: string, repId?: string) {
   const session = await requireAccess("scheduling", "edit");
-  await ownAppointment(session, appointmentId);
+  await ownAppointment(session, appointmentId, { running: true });
   if (session.user.role.ownRecordsOnly && repId !== undefined) return { error: "Ask the office to change the rep." };
   try {
     const start = new Date(startIso);
@@ -153,7 +163,7 @@ export async function moveAppointmentAction(appointmentId: string, startIso: str
 export async function updateAppointmentAction(formData: FormData) {
   const session = await requireAccess("scheduling", "edit");
   const id = str(formData, "appointmentId"), back = str(formData, "back") || "/schedule";
-  await ownAppointment(session, id);
+  await ownAppointment(session, id, { running: true });
   const date = str(formData, "date"), time = str(formData, "time");
   const sep = back.includes("?") ? "&" : "?";
   try {

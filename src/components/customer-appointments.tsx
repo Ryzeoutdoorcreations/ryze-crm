@@ -1,4 +1,5 @@
 import { TimeSelect } from "./time-select";
+import { ShadowPicker } from "./shadow-picker";
 import { db } from "@/lib/db";
 import { siroReady } from "@/lib/siro";
 import { listReps } from "@/lib/reps";
@@ -19,16 +20,16 @@ const NEXT: Record<string, [keyof typeof APPOINTMENT_STATUS, string][]> = {
  * The customer's sales appointments at the top of their page: upcoming ones (and the one opened from the
  * calendar, `focusId`), with details and an edit form for day, time, length, rep and notes.
  */
-export async function CustomerAppointments({ customerId, focusId, canEdit, canPickRep, back, saved, error }:
-  { customerId: string; focusId?: string; canEdit: boolean; canPickRep: boolean; back: string; saved?: boolean; error?: string }) {
+export async function CustomerAppointments({ customerId, focusId, canEdit: canEditAny, canPickRep, userId, back, saved, error }:
+  { customerId: string; focusId?: string; canEdit: boolean; canPickRep: boolean; userId?: string; back: string; saved?: boolean; error?: string }) {
   const [appts, reps] = await Promise.all([
     db.appointment.findMany({
       where: { customerId, OR: [{ status: { in: ["scheduled", "confirmed"] } }, ...(focusId ? [{ id: focusId }] : [])] },
       orderBy: { startAt: "asc" }, take: 5,
-      include: { assignedTo: { select: { name: true } }, opportunity: { select: { stage: { select: { name: true } }, property: { select: { street1: true, city: true } } } },
+      include: { assignedTo: { select: { name: true } }, shadows: { select: { id: true, name: true }, orderBy: { name: "asc" } }, opportunity: { select: { stage: { select: { name: true } }, property: { select: { street1: true, city: true } } } },
         customer: { select: { billingStreet1: true, billingCity: true } } },
     }),
-    canEdit ? listReps() : Promise.resolve([]),
+    canEditAny ? listReps() : Promise.resolve([]),
   ]);
   if (!appts.length) return null;
   return (
@@ -40,6 +41,8 @@ export async function CustomerAppointments({ customerId, focusId, canEdit, canPi
         const hhmm = a.startAt.toLocaleTimeString("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hour12: false });
         const minutes = Math.round((a.endAt.getTime() - a.startAt.getTime()) / 60_000);
         const addr = a.opportunity?.property?.street1 || a.opportunity?.property?.city ? a.opportunity!.property! : { street1: a.customer.billingStreet1, city: a.customer.billingCity };
+        // A rep limited to their own records who is only shadowing can see it, not change it.
+        const canEdit = canEditAny && (canPickRep || a.assignedToId === userId);
         const editable = canEdit && (a.status === "scheduled" || a.status === "confirmed");
         return (
           <div key={a.id} className={`rounded-xl border-2 p-4 space-y-3 bg-white ${a.id === focusId ? "border-violet-500" : "border-teal-200"}`}>
@@ -53,10 +56,15 @@ export async function CustomerAppointments({ customerId, focusId, canEdit, canPi
             </div>
             <dl className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
               <div><dt className="inline text-slate-500">Rep: </dt><dd className={`inline ${a.assignedTo ? "" : "text-amber-700"}`}>{a.assignedTo?.name ?? "No rep yet"}</dd></div>
+              {a.shadows.length > 0 && !(editable && canPickRep) && <div><dt className="inline text-slate-500">Shadowing: </dt><dd className="inline">{a.shadows.map((s) => s.name).join(", ")}</dd></div>}
               <div><dt className="inline text-slate-500">Where: </dt><dd className="inline">{[addr.street1, addr.city].filter(Boolean).join(", ") || "No address"}{addr.city ? ` · ${regionOf(addr.city)}` : ""}</dd></div>
               {a.opportunity && <div><dt className="inline text-slate-500">Deal: </dt><dd className="inline">{a.opportunity.stage.name}</dd></div>}
               {a.notes && <div className="sm:col-span-2"><dt className="inline text-slate-500">Notes: </dt><dd className="inline whitespace-pre-wrap">{a.notes}</dd></div>}
             </dl>
+            {editable && canPickRep && (
+              <div className="flex flex-wrap items-center gap-2 text-sm"><span className="text-slate-500">Shadowing:</span>
+                <ShadowPicker appointmentId={a.id} primaryId={a.assignedToId} shadows={a.shadows} reps={reps} /></div>
+            )}
             {siroReady() && (a.status === "scheduled" || a.status === "confirmed") && (
               <a href={`siro://record?${new URLSearchParams({ appointmentId: a.id, ...(a.opportunityId ? { opportunityId: a.opportunityId } : {}) })}`}
                 className="flex w-full items-center justify-center gap-2 rounded-lg bg-red-600 px-4 py-3 text-base font-semibold text-white shadow-sm hover:bg-red-700 sm:w-auto sm:inline-flex">

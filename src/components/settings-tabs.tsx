@@ -15,6 +15,7 @@ export const SETTINGS_GROUPS: { title: string; items: { href: string; label: str
     { href: "/settings/selections", label: "Colors & materials", icon: "🎨", blurb: "Choices customers pick from" },
     { href: "/settings/presentation", label: "Presentation", icon: "🖼️", blurb: "The sales deck slides" },
     { href: "/settings/contracts", label: "Contract terms", icon: "📜", blurb: "Terms, deposits, company info" },
+    { href: "/settings/booking", label: "Online booking", icon: "📅", blurb: "Customers book themselves: website and Google" },
   ] },
   { title: "Production", items: [
     { href: "/settings/vendors", label: "Vendors & materials", icon: "🚚", blurb: "Who we order from, purchase orders" },

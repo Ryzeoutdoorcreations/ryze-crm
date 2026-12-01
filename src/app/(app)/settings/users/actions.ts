@@ -8,14 +8,19 @@ import { audit } from "@/lib/audit";
 import { requireAccess } from "@/lib/auth";
 import { randomBytes } from "node:crypto";
 import { tempPassword } from "@/lib/temp-password";
+import { sendWelcomeEmail, type WelcomeResult } from "@/lib/welcome-email";
+import { setSetting } from "@/lib/settings";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const back = (msg: string, ok = false) => redirect(`/settings/users?${ok ? "ok" : "error"}=${encodeURIComponent(msg)}`);
 const validEmail = (e: string) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e);
 
-/** The temporary password is shown once, from a short-lived cookie, never in the address bar. */
-async function showOnce(userId: string, password: string) {
-  (await cookies()).set("ryze_newpw", JSON.stringify({ userId, password }), { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "strict", path: "/settings/users", maxAge: 300 });
+/**
+ * The temporary password is shown once, from a short-lived cookie, never in the address bar, along with whether
+ * the login email went out (the copy-and-send message stays as a fallback).
+ */
+async function showOnce(userId: string, password: string, email: WelcomeResult) {
+  (await cookies()).set("ryze_newpw", JSON.stringify({ userId, password, email }), { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "strict", path: "/settings/users", maxAge: 300 });
 }
 
 export async function addUser(f: FormData) {
@@ -28,7 +33,7 @@ export async function addUser(f: FormData) {
   const password = tempPassword();
   const u = await db.user.create({ data: { name, email, phone: str(f, "phone") || null, roleId: role!.id, passwordHash: await bcrypt.hash(password, 10), mustChangePassword: true } });
   await audit(user.id, "user", u.id, "create", { role: role!.key });
-  await showOnce(u.id, password);
+  await showOnce(u.id, password, await sendWelcomeEmail(u.id, password, user.id));
   revalidatePath("/settings/users");
   redirect("/settings/users");
 }
@@ -53,11 +58,15 @@ export async function updateUser(f: FormData) {
   } else if (op === "deactivate" || op === "activate") {
     if (id === user.id) back("You can't turn off your own login.");
     await db.user.update({ where: { id }, data: { active: op === "activate" } });
-  } else if (op === "password") {
+  } else if (op === "password" || op === "welcome") {
+    // "welcome" = Resend welcome email for someone who hasn't signed in yet. We only keep a hash of the old
+    // temporary password, so both make a new one and email it; the old one stops working.
+    if (!target.active) back(`${target.name}'s login is turned off. Turn it back on first.`);
     const password = tempPassword();
     await db.user.update({ where: { id }, data: { passwordHash: await bcrypt.hash(password, 10), mustChangePassword: true } });
-    await audit(user.id, "user", id, "password_reset");
-    await showOnce(id, password);
+    const email = await sendWelcomeEmail(id, password, user.id);
+    await audit(user.id, "user", id, op === "welcome" ? "welcome_resent" : "password_reset", { emailed: email.sent });
+    await showOnce(id, password, email);
     revalidatePath("/settings/users");
     redirect("/settings/users");
   } else return;
@@ -97,4 +106,15 @@ export async function deleteUser(f: FormData) {
   await audit(user.id, "user", id, "delete", { name: target.name, email: target.email });
   revalidatePath("/", "layout");
   back(`${target.name} was deleted. Their upcoming appointments now show "No rep yet".`, true);
+}
+
+/** The iPhone/iPad app link (App Store or TestFlight invite) that goes in login emails. */
+export async function saveAppLink(f: FormData) {
+  const { user } = await requireAccess("settings", "edit");
+  const link = str(f, "appLink");
+  if (link && !/^https:\/\/\S+$/.test(link)) back("The app link should start with https://");
+  await setSetting("users.appLink", link, user.id);
+  await audit(user.id, "setting", "users.appLink", "update", { link });
+  revalidatePath("/settings/users");
+  back(link ? "App link saved. It goes in every login email." : "App link removed. Login emails will say to add RyzeOS to the Home Screen.", true);
 }

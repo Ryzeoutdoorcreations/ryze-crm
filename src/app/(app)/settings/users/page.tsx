@@ -3,27 +3,33 @@ import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
 import { CopyBox } from "@/components/copy-box";
 import { can } from "@/lib/permissions";
-import { addUser, deleteUser, updateUser } from "./actions";
+import { getSetting } from "@/lib/settings";
+import { emailReady } from "@/lib/email";
+import type { WelcomeResult } from "@/lib/welcome-email";
+import { addUser, deleteUser, saveAppLink, updateUser } from "./actions";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
-const SITE = process.env.URL ?? "https://ryzecrm.netlify.app";
+const SITE = process.env.URL ?? "https://ryzeos.net";
+const when = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoenix", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 export default async function UsersPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   const { user: me, perms } = await requireAccess("settings");
   const canDelete = can(perms, "settings", "delete");
   const sp = await searchParams;
-  const [users, roles, crew] = await Promise.all([
+  const [users, roles, crew, appLink] = await Promise.all([
     db.user.findMany({ where: { deletedAt: null }, orderBy: [{ active: "desc" }, { name: "asc" }], include: { role: true, crewMember: { select: { id: true } } } }),
     db.role.findMany({ orderBy: { name: "asc" } }),
     db.crewMember.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true, userId: true } }),
+    getSetting("users.appLink"),
   ]);
+  const canEmail = emailReady();
   // A temporary password just made: shown once (it lives in a cookie for 5 minutes, only for this page).
-  let fresh: { user: (typeof users)[number]; password: string } | null = null;
+  let fresh: { user: (typeof users)[number]; password: string; email?: WelcomeResult } | null = null;
   try {
     const raw = (await cookies()).get("ryze_newpw")?.value;
-    const j = raw ? (JSON.parse(raw) as { userId: string; password: string }) : null;
+    const j = raw ? (JSON.parse(raw) as { userId: string; password: string; email?: WelcomeResult }) : null;
     const u = j && users.find((x) => x.id === j.userId);
-    if (u && j) fresh = { user: u, password: j.password };
+    if (u && j) fresh = { user: u, password: j.password, email: j.email };
   } catch { /* ignore */ }
 
   return (
@@ -32,11 +38,22 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
       {sp.ok && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">{sp.ok}</p>}
       {sp.error && <p className="rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
 
-      {fresh && (
+      {fresh && fresh.email?.sent && (
         <div className="rounded-xl border border-green-300 bg-green-50 p-4 space-y-2">
-          <p className="font-semibold text-green-900">{fresh.user.name}&apos;s login is ready. Send them this message:</p>
+          <p className="font-semibold text-green-900">✓ {fresh.user.name}&apos;s login was emailed to {fresh.email.to}.</p>
+          <p className="text-sm text-green-900">It has the sign-in link, their email and a temporary password. If it doesn&apos;t show up (check spam), you can text them this instead:</p>
+          <details className="text-sm"><summary className="cursor-pointer text-violet-700">Show the message to copy</summary>
+            <div className="mt-2"><CopyBox text={`Hi ${fresh.user.name.split(" ")[0]}, here is your login for RyzeOS.\n\nRyzeOS: ${SITE}/login\nEmail: ${fresh.user.email}\nTemporary password: ${fresh.password}\n\nYou'll be asked to choose your own password the first time you sign in.`} /></div>
+          </details>
+          <p className="text-xs text-green-900">This password is only shown here for a few minutes.</p>
+        </div>
+      )}
+      {fresh && !fresh.email?.sent && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 space-y-2">
+          <p className="font-semibold text-amber-900">{fresh.user.name}&apos;s login is ready, but the email didn&apos;t go out. Send them this message instead:</p>
+          {fresh.email && !fresh.email.sent && <p className="text-sm text-amber-900">Why: {fresh.email.reason}</p>}
           <CopyBox text={`Hi ${fresh.user.name.split(" ")[0]}, here is your login for RyzeOS.\n\nRyzeOS: ${SITE}/login\nEmail: ${fresh.user.email}\nTemporary password: ${fresh.password}\n\nYou'll be asked to choose your own password the first time you sign in.`} />
-          <p className="text-xs text-green-900">This password is only shown here for a few minutes. If it gets lost, use Reset password to make a new one.</p>
+          <p className="text-xs text-amber-900">This password is only shown here for a few minutes. If it gets lost, use Reset password to make a new one.</p>
         </div>
       )}
 
@@ -48,7 +65,9 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
         <select name="roleId" required defaultValue="" className={input}><option value="" disabled>Role…</option>
           {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
         <button className="justify-self-start rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white">Add user</button>
-        <p className="sm:col-span-3 self-center text-xs text-slate-500">A temporary password is made for them automatically, with a message you can copy and send.</p>
+        <p className="sm:col-span-3 self-center text-xs text-slate-500">{canEmail
+          ? "We email them the sign-in link and a temporary password right away. You'll also get a message you can copy, just in case."
+          : "A temporary password is made for them, with a message you can copy and send. (Connect email in Settings → Integrations to send it automatically.)"}</p>
       </form>
 
       <ul className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100">
@@ -60,6 +79,9 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
                   {!u.active && <span className="ml-2 text-xs text-red-700">Turned off</span>}
                   {u.mustChangePassword && u.active && <span className="ml-2 text-xs text-amber-700">Hasn&apos;t set their password yet</span>}</p>
                 <p className="text-sm text-slate-500">{u.email}</p>
+                {u.mustChangePassword && u.active && (u.welcomeEmailError
+                  ? <p className="text-xs text-red-700">Login email didn&apos;t send: {u.welcomeEmailError}</p>
+                  : u.welcomeEmailAt ? <p className="text-xs text-slate-500">Login emailed {when(u.welcomeEmailAt)}</p> : null)}
               </div>
               {u.id === me.id ? <span className="text-sm text-slate-600">{u.role.name}</span> : (
                 <form action={updateUser} className="flex gap-1"><input type="hidden" name="userId" value={u.id} /><input type="hidden" name="op" value="role" />
@@ -100,14 +122,28 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
                   <input name="phone" defaultValue={u.phone ?? ""} placeholder="Phone" className={input} aria-label="Phone" />
                   <button className="rounded-md border border-slate-300 px-2">Save</button></form>
               </details>
-              {u.id !== me.id && (
+              {u.id !== me.id && u.active && u.mustChangePassword && (
+                <form action={updateUser}><input type="hidden" name="userId" value={u.id} /><input type="hidden" name="op" value="welcome" />
+                  <button className="text-violet-700 hover:underline" title="Makes a new temporary password and emails it. The old one stops working.">
+                    {canEmail ? "Resend welcome email" : "Make a new temporary password"}</button></form>
+              )}
+              {u.id !== me.id && u.active && !u.mustChangePassword && (
                 <form action={updateUser}><input type="hidden" name="userId" value={u.id} /><input type="hidden" name="op" value="password" />
-                  <button className="text-violet-700 hover:underline">Reset password (makes a new temporary one)</button></form>
+                  <button className="text-violet-700 hover:underline">{canEmail ? "Reset password (emails them a new temporary one)" : "Reset password (makes a new temporary one)"}</button></form>
               )}
             </div>
           </li>
         ))}
       </ul>
+
+      <form action={saveAppLink} className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
+        <p className="font-semibold text-slate-900">iPhone / iPad app link in login emails</p>
+        <p className="text-xs text-slate-500">Paste the App Store link (or the TestFlight invite link) once the RyzeOS app is out. Until then, login emails tell people to add RyzeOS to their Home Screen.</p>
+        <div className="flex flex-wrap gap-2">
+          <input name="appLink" type="url" defaultValue={appLink} placeholder="https://apps.apple.com/…" className={`${input} min-w-0 flex-1`} aria-label="App link" />
+          <button className="rounded-md border border-slate-300 px-3 py-1.5 text-sm">Save</button>
+        </div>
+      </form>
     </div>
   );
 }

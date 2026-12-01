@@ -3,11 +3,12 @@ import { cookies } from "next/headers";
 import { db } from "@/lib/db";
 import { CREW_KINDS } from "@/lib/crews";
 import { CopyBox } from "@/components/copy-box";
+import type { WelcomeResult } from "@/lib/welcome-email";
 import { requireCrewAdmin } from "./access";
 import { addCrewAction, updateCrewAction } from "./actions";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
-const SITE = process.env.URL ?? "https://ryzecrm.netlify.app";
+const SITE = process.env.URL ?? "https://ryzeos.net";
 
 export default async function CrewsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   await requireCrewAdmin();
@@ -17,7 +18,7 @@ export default async function CrewsPage({ searchParams }: { searchParams: Promis
   const sheets = await db.rateSheet.findMany({ orderBy: { order: "asc" }, select: { id: true, name: true } });
   const active = crews.filter((c) => c.active), hidden = crews.filter((c) => !c.active);
   const raw = (await cookies()).get("ryze_crewpw")?.value;
-  const j = raw ? (JSON.parse(raw) as { userId: string; password: string }) : null;
+  const j = raw ? (JSON.parse(raw) as { userId: string; password: string; email?: WelcomeResult }) : null;
   const fresh = j ? crews.find((c) => c.user?.id === j.userId) : null;
 
   const Row = ({ c }: { c: (typeof crews)[number] }) => (
@@ -48,7 +49,8 @@ export default async function CrewsPage({ searchParams }: { searchParams: Promis
       {sp.error && <p className="rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
       {fresh && j && (
         <div className="rounded-xl border border-green-300 bg-green-50 p-4 space-y-2">
-          <p className="font-medium text-green-900">Login created for {fresh.name}. Send them this:</p>
+          <p className="font-medium text-green-900">{j.email?.sent ? `✓ Login created for ${fresh.name} and emailed to ${j.email.to}. If it doesn't arrive, send them this:`
+            : `Login created for ${fresh.name}${j.email && !j.email.sent ? `, but the email didn't go out (${j.email.reason})` : ""}. Send them this:`}</p>
           <CopyBox text={`Hi ${fresh.name.split(" ")[0]}, here is your login for RyzeOS, where you'll see your jobs and work orders.\n\nRyzeOS: ${SITE}/login\nEmail: ${fresh.user!.email}\nTemporary password: ${j.password}\n\nYou'll be asked to choose your own password the first time you sign in.`} />
           <p className="text-xs text-green-900">This password is only shown here for a few minutes. If it gets lost, use Reset password in Settings → Users.</p>
         </div>

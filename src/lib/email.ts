@@ -28,10 +28,16 @@ async function resend<T>(path: string, init: RequestInit = {}) {
 }
 
 /** A plain, branded email: greeting, a few short paragraphs, one big button, then the link written out. */
-export function renderEmail(p: { greeting: string; paragraphs: string[]; button?: { label: string; url: string }; signoff?: string; footer?: string;
+export function renderEmail(p: { greeting: string; paragraphs: string[]; details?: [string, string][]; button?: { label: string; url: string };
+  after?: string[]; signoff?: string; footer?: string;
   /** A link to the customer's portal (signs them in), shown as one line above the footer. */
   portal?: string | null }) {
-  const paras = p.paragraphs.map((t) => `<p style="margin:0 0 14px;font-size:16px;line-height:1.5;color:#334155">${esc(t)}</p>`).join("");
+  const para = (t: string) => `<p style="margin:0 0 14px;font-size:16px;line-height:1.5;color:#334155">${esc(t)}</p>`;
+  // A gray box of "Label: value" rows (e.g. a login's email and temporary password), values big and easy to copy.
+  const details = p.details?.length ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 14px;background:#f1f5f9;border-radius:10px">${
+    p.details.map(([k, v]) => `<tr><td style="padding:10px 14px 0;font-size:13px;color:#64748b">${esc(k)}</td></tr><tr><td style="padding:2px 14px 10px;font-size:18px;font-weight:600;color:#0f172a;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all">${esc(v)}</td></tr>`).join("")}</table>` : "";
+  const paras = p.paragraphs.map(para).join("") + details;
+  const after = (p.after ?? []).map(para).join("");
   const button = p.button ? `
     <p style="margin:22px 0"><a href="${esc(p.button.url)}" style="display:inline-block;background:${BRAND};color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;padding:14px 26px;border-radius:10px">${esc(p.button.label)}</a></p>
     <p style="margin:0 0 14px;font-size:13px;color:#64748b">Or open this link: <a href="${esc(p.button.url)}" style="color:${BRAND};word-break:break-all">${esc(p.button.url)}</a></p>` : "";
@@ -40,13 +46,14 @@ export function renderEmail(p: { greeting: string; paragraphs: string[]; button?
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:14px;overflow:hidden">
       <tr><td style="background:#0b0b10;padding:18px 24px"><img src="${siteUrl()}/ryze-logo.png" alt="Ryze Outdoor Creations" width="64" height="64" style="display:block;border-radius:10px"></td></tr>
       <tr><td style="padding:26px 24px 8px">
-        <p style="margin:0 0 14px;font-size:16px;color:#0f172a">${esc(p.greeting)}</p>${paras}${button}
+        <p style="margin:0 0 14px;font-size:16px;color:#0f172a">${esc(p.greeting)}</p>${paras}${button}${after}
         <p style="margin:18px 0 0;font-size:16px;line-height:1.5;color:#334155">${esc(p.signoff ?? "Thank you,")}<br>Ryze Outdoor Creations</p>
       </td></tr>
       ${p.portal ? `<tr><td style="padding:14px 24px 0"><p style="margin:0;padding:12px 14px;border-radius:10px;background:#f5f3ff;font-size:14px;line-height:1.5;color:#4c1d95">Your project, documents, photos and payments, all in one place: <a href="${esc(p.portal)}" style="color:${BRAND};font-weight:600">open your Ryze portal</a></p></td></tr>` : ""}
       <tr><td style="padding:18px 24px 22px;font-size:12px;line-height:1.5;color:#94a3b8">Questions? Just reply to this email.${p.footer ? `<br>${esc(p.footer)}` : ""}</td></tr>
     </table></td></tr></table></body></html>`;
-  const text = [p.greeting, "", ...p.paragraphs.flatMap((t) => [t, ""]), ...(p.button ? [`${p.button.label}: ${p.button.url}`, ""] : []), p.signoff ?? "Thank you,", "Ryze Outdoor Creations", ...(p.portal ? ["", `Your Ryze portal (project, documents, photos, payments): ${p.portal}`] : []), ...(p.footer ? ["", p.footer] : [])].join("\n");
+  const text = [p.greeting, "", ...p.paragraphs.flatMap((t) => [t, ""]), ...(p.details?.length ? [...p.details.map(([k, v]) => `${k}: ${v}`), ""] : []),
+    ...(p.button ? [`${p.button.label}: ${p.button.url}`, ""] : []), ...(p.after ?? []).flatMap((t) => [t, ""]), p.signoff ?? "Thank you,", "Ryze Outdoor Creations", ...(p.portal ? ["", `Your Ryze portal (project, documents, photos, payments): ${p.portal}`] : []), ...(p.footer ? ["", p.footer] : [])].join("\n");
   return { html, text };
 }
 

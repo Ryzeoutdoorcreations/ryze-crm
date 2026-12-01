@@ -23,7 +23,7 @@ export default async function EventsTeamPage({ searchParams }: { searchParams: P
     db.user.findMany({ where: { active: true, deletedAt: null, eventStaff: { is: null } }, orderBy: { name: "asc" }, select: { id: true, name: true, role: { select: { name: true } } } }),
     db.eventStaff.findUnique({ where: { userId: user.id } }),
   ]);
-  let fresh: { name: string; email: string; password: string } | null = null;
+  let fresh: { name: string; email: string; password: string; sent?: boolean; reason?: string | null } | null = null;
   try { const raw = (await cookies()).get("ryze_event_newpw")?.value; fresh = raw ? JSON.parse(raw) : null; } catch { /* ignore */ }
   const active = rows.filter((r) => r.active), inactive = rows.filter((r) => !r.active);
   const sum = (k: "hours" | "hourlyPay" | "mileagePay" | "bonus" | "total") => active.reduce((a, r) => a + r[k], 0);
@@ -38,7 +38,8 @@ export default async function EventsTeamPage({ searchParams }: { searchParams: P
         <div className="rounded-xl border border-violet-200 bg-violet-50 p-4 text-sm text-violet-950">
           <p className="font-semibold">Login for {fresh.name}</p>
           <p className="mt-1">Email: <b>{fresh.email}</b><br />Temporary password: <b className="font-mono text-base">{fresh.password}</b></p>
-          <p className="mt-1 text-xs">Send these to them. They sign in at ryzeos.net and pick their own password. This shows only for a few minutes.</p>
+          <p className="mt-1 text-xs">{fresh.sent ? `✓ We emailed this to ${fresh.email}. If it doesn't arrive, send it to them yourself.`
+            : `${fresh.reason ? `The email didn't go out (${fresh.reason}). ` : ""}Send these to them.`} They sign in at ryzeos.net and pick their own password. This shows only for a few minutes.</p>
         </div>
       )}
 

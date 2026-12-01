@@ -1,10 +1,10 @@
 /**
  * Team alerts for big moments (David 2026-11-29): when a customer approves a quote or asks for changes,
- * the rep on the deal plus every Sales Manager, Admin and Owner get a phone/iPad notification (if they turned them on) and an email.
+ * the rep on the deal plus every Sales Manager, Admin and Owner get it in their 🔔 inbox, a phone/iPad notification (if they turned them on) and an email.
  */
 import "server-only";
 import { db } from "./db";
-import { pushTo } from "./push";
+import { notify } from "./notifications";
 import { emailReady, renderEmail, sendEmail, siteUrl } from "./email";
 
 const MANAGER_ROLES = ["owner", "general_manager", "sales_manager"];
@@ -22,7 +22,7 @@ async function quoteAudience(quoteId: string) {
 
 async function send(people: { id: string; email: string; name: string }[], a: { title: string; body: string; url: string; tag: string; subject: string; paragraphs: string[]; button: string }) {
   await Promise.allSettled([
-    pushTo(people.map((u) => u.id), () => ({ title: a.title, body: a.body, url: a.url, tag: a.tag })),
+    notify(people.map((u) => u.id), "quote", { title: a.title, body: a.body, url: a.url, tag: a.tag }),
     ...(emailReady() ? people.map((u) => {
       const { html, text } = renderEmail({ greeting: `Hi ${u.name.split(/\s+/)[0]},`, signoff: "RyzeOS", paragraphs: a.paragraphs, button: { label: a.button, url: `${siteUrl()}${a.url}` } });
       return sendEmail({ to: u.email, subject: a.subject, html, text });

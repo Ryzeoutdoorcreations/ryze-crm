@@ -7,7 +7,7 @@ import { audit } from "./audit";
 import { activeSteps, jobAccess, setStep } from "./projects";
 import { missingAfterPhotos } from "./photos";
 import { completeVisit } from "./visits";
-import { pushTo } from "./push";
+import { notify } from "./notifications";
 import { azMidnight, addDays, ymd } from "./day-map";
 import type { getSession } from "./auth";
 
@@ -42,10 +42,10 @@ export async function completeJob(s: Session, jobId: string) {
   await db.activity.create({ data: { type: "job_note", jobId, customerId: job.customerId, userId: s.user.id,
     body: `🏁 ${s.user.name} marked the job complete${signed ? " (customer signed off)" : " (no customer signature)"}` } });
   await audit(s.user.id, "job", jobId, "crew_complete", { signed, visits: visits.length });
-  const notify = job.projectManagerId ? [job.projectManagerId]
+  const pms = job.projectManagerId ? [job.projectManagerId]
     : (await db.user.findMany({ where: { active: true, deletedAt: null, role: { key: "production_manager" } }, select: { id: true } })).map((u) => u.id);
-  await pushTo(notify.filter((id) => id !== s.user.id), () => ({ title: "Job complete 🏁",
+  await notify(pms.filter((id) => id !== s.user.id), "job_complete", { title: "Job complete 🏁",
     body: `${s.user.name} finished ${job.customer.displayName} (#${job.number}). ${signed ? "Customer signed off. " : ""}Ready for final payment.`,
-    url: `/jobs/${jobId}`, tag: `job-complete-${jobId}` })).catch((e) => console.error("job complete push", e));
+    url: `/jobs/${jobId}`, tag: `job-complete-${jobId}` }).catch((e) => console.error("job complete push", e));
   return { moved, signed };
 }

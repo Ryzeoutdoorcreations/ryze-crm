@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 export type NavItem = { href: string; label: string; icon: string };
@@ -50,7 +50,7 @@ export function AppNav({ items, tabs, user, role, logout, messages, texts }: { i
   return (
     <>
       {/* Top bar (all screens) */}
-      <header className="sticky top-0 z-30 flex items-center gap-3 bg-slate-900 px-4 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] text-white">
+      <header className="sticky top-0 z-30 flex items-center gap-2 sm:gap-3 bg-slate-900 px-4 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] text-white">
         <Link href="/" className="flex items-center gap-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/ryze-logo.png" alt="" className="h-8 w-8 rounded-md bg-black object-contain" />
@@ -59,11 +59,12 @@ export function AppNav({ items, tabs, user, role, logout, messages, texts }: { i
         {ai && (
           <Link href="/assistant" aria-label="Ask AXIS" aria-current={path.startsWith("/assistant") ? "page" : undefined}
             className="ml-auto flex h-9 items-center gap-1.5 rounded-full bg-white/10 px-3 text-sm font-medium hover:bg-white/15 aria-[current=page]:bg-violet-600">
-            <span aria-hidden>✨</span><span>Ask AXIS</span>
+            <span aria-hidden>✨</span><span className="max-[389px]:hidden">Ask AXIS</span>
           </Link>
         )}
         {texts && <TextsButton path={path} first={!ai} />}
         {messages && <MessagesButton path={path} first={!ai && !texts} />}
+        <NotificationBell path={path} first={!ai && !texts && !messages} />
       </header>
 
       {/* Bottom bar (all screens): the main screens, big enough for a thumb, plus "More" */}
@@ -146,5 +147,115 @@ function TextsButton({ path, first }: { path: string; first: boolean }) {
       <span aria-hidden>📱</span>
       {n > 0 && <span className="absolute -right-0.5 -top-0.5 min-w-5 rounded-full bg-red-500 px-1 text-center text-[11px] font-bold leading-5 text-white">{n > 99 ? "99+" : n}</span>}
     </Link>
+  );
+}
+
+type Note = { id: string; kind: string; title: string; body: string; url: string; readAt: string | null; createdAt: string };
+
+function ago(iso: string) {
+  const d = new Date(iso);
+  const mins = Math.round((Date.now() - d.getTime()) / 60_000);
+  if (mins < 1) return "Just now";
+  if (mins < 60) return `${mins}m ago`;
+  if (mins < 24 * 60) return `${Math.round(mins / 60)}h ago`;
+  if (mins < 48 * 60) return "Yesterday";
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+/**
+ * Top-right 🔔 (David, 2026-12-01): every notification meant for this person (new leads, approvals, finished jobs,
+ * approved quotes…) with the unread count. Tap one to open it; opening a page also clears the ones pointing at it.
+ */
+function NotificationBell({ path, first }: { path: string; first: boolean }) {
+  const router = useRouter();
+  const [n, setN] = useState(0);
+  const [open, setOpen] = useState(false);
+  const [items, setItems] = useState<Note[] | null>(null);
+  useEffect(() => {
+    const check = async (withPath = false) => {
+      if (document.hidden) return;
+      try {
+        const r = await fetch(`/api/notifications/unread${withPath ? `?path=${encodeURIComponent(path)}` : ""}`, { cache: "no-store" });
+        if (r.ok) setN((await r.json()).total ?? 0);
+      } catch {}
+    };
+    void check(true);
+    const tick = () => void check();
+    const t = setInterval(tick, 30_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", tick); };
+  }, [path]);
+  useEffect(() => setOpen(false), [path]);
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    fetch("/api/notifications", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((d) => { if (live && d) { setItems(d.items); setN(d.unread); } }).catch(() => {});
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("keydown", esc);
+    return () => { live = false; window.removeEventListener("keydown", esc); };
+  }, [open]);
+  const mark = async (body: { ids: string[] } | { all: true }) => {
+    try { const r = await fetch("/api/notifications", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); if (r.ok) setN((await r.json()).unread ?? 0); } catch {}
+  };
+  const openOne = (x: Note) => {
+    if (!x.readAt) {
+      setItems((l) => l?.map((y) => (y.id === x.id ? { ...y, readAt: new Date().toISOString() } : y)) ?? null);
+      void mark({ ids: [x.id] });
+    }
+    setOpen(false);
+    if (x.url !== path) router.push(x.url);
+  };
+  const markAll = () => {
+    setItems((l) => l?.map((y) => (y.readAt ? y : { ...y, readAt: new Date().toISOString() })) ?? null);
+    setN(0);
+    void mark({ all: true });
+  };
+  return (
+    <>
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-label={n ? `Notifications, ${n} unread` : "Notifications"} aria-expanded={open}
+        className={`relative ${first ? "ml-auto" : ""} flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xl hover:bg-white/10 aria-expanded:bg-white/15`}>
+        <span aria-hidden>🔔</span>
+        {n > 0 && <span className="absolute -right-0.5 -top-0.5 min-w-5 rounded-full bg-red-500 px-1 text-center text-[11px] font-bold leading-5 text-white">{n > 99 ? "99+" : n}</span>}
+      </button>
+      {open && (
+        <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label="Notifications">
+          <button type="button" aria-label="Close notifications" onClick={() => setOpen(false)} className="absolute inset-0 bg-black/30 md:bg-transparent" />
+          <div className="absolute inset-x-2 top-[calc(max(0.625rem,env(safe-area-inset-top))+2.75rem)] flex max-h-[calc(100dvh-max(0.625rem,env(safe-area-inset-top))-8.5rem)] flex-col overflow-hidden rounded-2xl bg-white text-slate-900 shadow-2xl ring-1 ring-black/5 md:left-auto md:right-4 md:w-[24rem] md:max-h-[70vh]">
+            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+              <h2 className="font-semibold">Notifications</h2>
+              <div className="flex items-center gap-1">
+                {n > 0 && <button type="button" onClick={markAll} className="rounded-full px-3 py-1.5 text-sm font-medium text-violet-700 hover:bg-violet-50">Mark all read</button>}
+                <button type="button" aria-label="Close notifications" onClick={() => setOpen(false)} className="grid h-8 w-8 place-items-center rounded-full bg-slate-100 text-sm text-slate-600">✕</button>
+              </div>
+            </div>
+            <div className="overflow-y-auto overscroll-contain">
+              {items === null ? <p className="px-4 py-8 text-center text-sm text-slate-500">Loading…</p>
+                : !items.length ? (
+                  <div className="px-6 py-10 text-center">
+                    <p className="text-3xl" aria-hidden>🔔</p>
+                    <p className="mt-2 font-medium">You&apos;re all caught up</p>
+                    <p className="mt-1 text-sm text-slate-500">New leads, approvals, finished jobs and approved quotes meant for you show up here.</p>
+                  </div>
+                ) : (
+                  <ul className="divide-y divide-slate-100">
+                    {items.map((x) => (
+                      <li key={x.id}>
+                        <button type="button" onClick={() => openOne(x)} className={`flex w-full gap-3 px-4 py-3 text-left hover:bg-slate-50 ${x.readAt ? "" : "bg-violet-50/60"}`}>
+                          <span aria-hidden className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${x.readAt ? "bg-transparent" : "bg-violet-600"}`} />
+                          <span className="min-w-0 flex-1">
+                            <span className={`block text-sm ${x.readAt ? "text-slate-700" : "font-semibold"}`}>{x.title}</span>
+                            <span className="mt-0.5 line-clamp-2 block text-sm text-slate-500">{x.body}</span>
+                            <span className="mt-1 block text-xs text-slate-400">{ago(x.createdAt)}</span>
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }

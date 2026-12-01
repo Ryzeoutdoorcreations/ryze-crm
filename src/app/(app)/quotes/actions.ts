@@ -1,4 +1,5 @@
 "use server";
+import { alertDiscountNeedsApproval, alertIncentiveNeedsApproval, alertQuoteDecision } from "@/lib/approval-alerts";
 import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -142,6 +143,7 @@ export async function setDiscount(formData: FormData) {
   await db.quote.update({ where: { id: quoteId }, data: { discount: amount, discountStatus: amount <= 0 ? "none" : needsApproval ? "pending" : "approved",
     discountApprovedById: needsApproval || amount <= 0 ? null : user.id } });
   await audit(user.id, "quote", quoteId, "discount", { amount, percent: Math.round(percent * 10) / 10, needsApproval });
+  if (needsApproval && amount > 0) await alertDiscountNeedsApproval(quoteId, user.id, { amount, percent, limit }).catch((e) => console.error("approval alert", e));
   await recalc(quoteId);
 }
 
@@ -152,6 +154,7 @@ export async function approveDiscount(formData: FormData) {
   await db.quote.update({ where: { id: quoteId }, data: { discountStatus: decision, discountApprovedById: user.id,
     ...(decision === "rejected" ? { discount: 0 } : {}) } });
   await audit(user.id, "quote", quoteId, `discount_${decision}`);
+  await alertQuoteDecision(quoteId, user.id, "discount", decision === "approved").catch((e) => console.error("approval alert", e));
   await recalc(quoteId);
 }
 
@@ -231,6 +234,7 @@ export async function setIncentive(formData: FormData) {
   const status = percent > limit && !can(perms, "quotes", "approve") ? "pending" : "approved";
   await db.quote.update({ where: { id: quoteId }, data: { incentiveAmount: amount, incentiveLabel: str(formData, "label").slice(0, 80) || "Sign today and save", incentiveExpiresAt: expires, incentiveStatus: status } });
   await audit(user.id, "quote", quoteId, "incentive", { amount, expires, status });
+  if (status === "pending") await alertIncentiveNeedsApproval(quoteId, user.id, { amount, label: str(formData, "label").slice(0, 80) || "Sign today and save" }).catch((e) => console.error("approval alert", e));
   revalidatePath(`/quotes/${quoteId}`);
 }
 
@@ -240,6 +244,7 @@ export async function approveIncentive(formData: FormData) {
   const ok = str(formData, "decision") !== "reject";
   await db.quote.update({ where: { id: quoteId }, data: ok ? { incentiveStatus: "approved" } : { incentiveAmount: null, incentiveLabel: null, incentiveExpiresAt: null, incentiveStatus: null } });
   await audit(user.id, "quote", quoteId, ok ? "incentive_approved" : "incentive_rejected");
+  await alertQuoteDecision(quoteId, user.id, "savings offer", ok).catch((e) => console.error("approval alert", e));
   revalidatePath(`/quotes/${quoteId}`);
 }
 

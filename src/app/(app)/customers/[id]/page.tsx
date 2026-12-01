@@ -23,7 +23,7 @@ import { serviceState } from "@/lib/warranty";
 import { RowList, shortDate, addressLine, type ListRow } from "@/components/simple-list";
 import { QUOTE_STATUS, CONTRACT_STATUS, INVOICE_DOTS } from "@/lib/status-labels";
 import { arcsiteReady } from "@/lib/arcsite";
-import { createArcsiteProjectAction } from "./arcsite-actions";
+import { createArcsiteProjectAction, pullArcsiteProjectAction } from "./arcsite-actions";
 
 /** Fix a customer's name, phone or email. A new phone number also re-sorts their texts (see phoneChanged). */
 async function updateContact(formData: FormData) {
@@ -329,7 +329,9 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             <Collapsible title="ArcSite" count={projects.length}>
               {projects.length ? <ul className="space-y-2 text-sm">{projects.map(([pid, title]) => (
                 <li key={pid} className="flex flex-wrap items-center gap-3"><span className="flex-1">{title} <span className="text-xs text-slate-500">· project {pid}</span></span>
-                  <span className="text-xs text-slate-500">In the ArcSite app, look for {c.displayName}</span></li>))}</ul>
+                  <span className="text-xs text-slate-500">In the ArcSite app, look for {c.displayName}</span>
+                  {canQuote && <form action={pullArcsiteProjectAction}><input type="hidden" name="customerId" value={c.id} /><input type="hidden" name="projectId" value={pid} />
+                    <button className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium">Pull latest design</button></form>}</li>))}</ul>
                 : <p className="text-sm text-slate-500">No ArcSite project yet. One is made automatically when a sales appointment is booked.</p>}
               {!projects.length && open.length > 0 && canQuote && (
                 <form action={createArcsiteProjectAction} className="mt-3"><input type="hidden" name="customerId" value={c.id} />

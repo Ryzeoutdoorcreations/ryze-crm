@@ -20,7 +20,7 @@ import { completeVisitAction, scheduleVisitAction } from "../../production/calen
 import { ymd as azYmd } from "@/lib/day-map";
 import { projectPanel } from "@/lib/projects";
 import { JobChecklist } from "@/components/job-checklist";
-import { JobPhotos } from "@/components/job-photos";
+import { PhotoBoard } from "@/components/photos/photo-board";
 import { CheckInForm } from "@/components/check-in-form";
 import { CheckInList } from "@/components/check-in-list";
 import { PunchList } from "@/components/punch-list";
@@ -158,8 +158,8 @@ export default async function JobPage({ params, searchParams }: { params: Promis
       </section>
 
       <section id="photos" className="bg-white rounded-xl border border-slate-200 p-5 space-y-2 scroll-mt-20">
-        <h2 className="font-semibold text-slate-900">Photos <span className="text-sm font-normal text-slate-400">{pm.photos.length}</span></h2>
-        <JobPhotos jobId={job.id} photos={pm.photos} canAdd={editable} canDeleteAll={editable} />
+        <h2 className="font-semibold text-slate-900">Photos <span className="text-sm font-normal text-slate-400">{pm.board.photos.length}</span></h2>
+        <PhotoBoard photos={pm.board.photos} requirements={pm.board.requirements} customerId={pm.board.customerId} jobId={job.id} access={editable ? "manage" : "view"} tags={["before", "during", "after", "issue"]} defaultTag="during" />
       </section>
 
       <section id="check-ins" className="bg-white rounded-xl border border-slate-200 p-5 space-y-3 scroll-mt-20">

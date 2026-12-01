@@ -4,7 +4,7 @@ import { requireAccess } from "@/lib/auth";
 import { addDays, azMidnight, ymd } from "@/lib/day-map";
 import { projectPanel } from "@/lib/projects";
 import { JobChecklist } from "@/components/job-checklist";
-import { JobPhotos } from "@/components/job-photos";
+import { PhotoBoard } from "@/components/photos/photo-board";
 import { CheckInForm } from "@/components/check-in-form";
 import { CheckInList } from "@/components/check-in-list";
 import { PunchList } from "@/components/punch-list";
@@ -64,8 +64,8 @@ export default async function MyJobsPage() {
               <CheckInForm jobId={jobId} compact />
               {steps.length > 0 && <JobChecklist jobId={jobId} mode="crew" {...pm.checklist} steps={steps} />}
               <details>
-                <summary className="cursor-pointer text-sm font-medium text-slate-800">Photos ({pm.photos.length})</summary>
-                <div className="mt-2"><JobPhotos jobId={jobId} photos={pm.photos} canAdd canDeleteAll={false} /></div>
+                <summary className="cursor-pointer text-sm font-medium text-slate-800">Photos ({pm.board.photos.length})</summary>
+                <div className="mt-2"><PhotoBoard photos={pm.board.photos} requirements={pm.board.requirements} customerId={pm.board.customerId} jobId={jobId} access={"add"} tags={["before", "during", "after", "issue"]} defaultTag="during" /></div>
               </details>
               <details open={pm.punch.length > 0 || pm.signOffs.length > 0}>
                 <summary className="cursor-pointer text-sm font-medium text-slate-800">Walkthrough: punch list &amp; customer sign-off{pm.signOffs.length ? " ✓" : ""}</summary>

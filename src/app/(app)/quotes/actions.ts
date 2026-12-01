@@ -163,9 +163,6 @@ export async function presentQuote(formData: FormData) {
   const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });
   if (q.discountStatus === "pending") throw new Error("Discount is waiting for manager approval");
   if (!q.options.some((o) => o.lineItems.length)) throw new Error("Add at least one line item first");
-  const minYard = Number(await getSetting("quotes.minYardPhotos"));
-  const yard = await db.quoteImage.count({ where: { quoteId, source: "yard" } });
-  if (yard < minYard) redirect(`/quotes/${quoteId}?delerror=${encodeURIComponent(`Add at least ${minYard} photos of the yard first (${yard} so far).`)}`);
 
   const token = q.publicToken ?? randomBytes(18).toString("base64url");
   if (!q.publicToken || q.status === "draft") {
@@ -197,9 +194,6 @@ export async function sendQuote(formData: FormData) {
   const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });
   if (q.discountStatus === "pending") throw new Error("Discount is waiting for manager approval");
   if (!q.options.some((o) => o.lineItems.length)) throw new Error("Add at least one line item before sending");
-  const minYard = Number(await getSetting("quotes.minYardPhotos"));
-  const yard = await db.quoteImage.count({ where: { quoteId, source: "yard" } });
-  if (yard < minYard) redirect(`/quotes/${quoteId}?delerror=${encodeURIComponent(`Add at least ${minYard} photos of the yard first (${yard} so far).`)}`);
 
   const token = q.publicToken ?? randomBytes(18).toString("base64url");
   await db.quote.update({ where: { id: quoteId }, data: { publicToken: token, status: q.status === "draft" ? "sent" : q.status, sentAt: q.sentAt ?? new Date(), ...(q.sentAt ? {} : { expiresAt: new Date(Date.now() + (await getSetting("quotes.expiryDays")) * 86_400_000) }) } });

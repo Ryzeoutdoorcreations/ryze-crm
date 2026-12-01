@@ -96,6 +96,7 @@ export async function scheduleInstallAction(formData: FormData) {
   const session = await requireAccess("contracts", "edit");
   const id = str(formData, "contractId");
   await ownContract(session, id);
-  await scheduleInstall(id, str(formData, "day"), session.user.id);
+  try { await scheduleInstall(id, str(formData, "day"), session.user.id); }
+  catch (e) { redirect(`/contracts/${id}?error=${encodeURIComponent((e as Error).message)}`); }
   refresh(id);
 }

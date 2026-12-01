@@ -24,6 +24,8 @@ import { RowList, shortDate, addressLine, type ListRow } from "@/components/simp
 import { QUOTE_STATUS, CONTRACT_STATUS, INVOICE_DOTS } from "@/lib/status-labels";
 import { arcsiteReady } from "@/lib/arcsite";
 import { createArcsiteProjectAction, pullArcsiteProjectAction } from "./arcsite-actions";
+import { PhotoBoard } from "@/components/photos/photo-board";
+import { customerPhotoAccess, customerPhotos, PHOTO_TAGS } from "@/lib/photos";
 
 /** Fix a customer's name, phone or email. A new phone number also re-sorts their texts (see phoneChanged). */
 async function updateContact(formData: FormData) {
@@ -93,7 +95,7 @@ const Collapsible = ({ title, count, open, children }: { title: string; count: n
 
 /** How many rows a section shows before "Show all" (one extra row is shown rather than a "Show all" for just one). */
 const FEW = 3;
-const TABS = ["overview", "texts", "notes", "details"] as const;
+const TABS = ["overview", "texts", "notes", "photos", "details"] as const;
 type Tab = (typeof TABS)[number];
 
 export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; tab?: string; edit?: string; new?: string; all?: string }> }) {
@@ -123,6 +125,8 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const unreadTexts = showTexts ? await db.textMessage.count({ where: { customerId: c.id, direction: "in", readAt: null } }) : 0;
   const texts = showTexts ? await customerTexts(c.id) : null;
   const textTemplates = showTexts ? await templatesFor(c.id, c.displayName) : [];
+  const photoAccess = await customerPhotoAccess(session, c.id);
+  const photoCount = photoAccess ? await db.jobPhoto.count({ where: { customerId: c.id, punchItemId: null, OR: [{ kind: "photo" }, { chunks: { gt: 0 } }] } }) : 0;
   const balance = c.invoices.reduce((s, i) => s + Number(i.balance), 0);
   const lifetime = c.invoices.filter((i) => i.status !== "void").reduce((s, i) => s + Number(i.paid), 0);
   const home = c.properties[0];
@@ -160,6 +164,8 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const tab: Tab = (TABS as readonly string[]).includes(sp.tab ?? "") ? sp.tab as Tab
     : sp.finok || sp.finerror ? "details" : "overview";
   if (tab === "texts" && !texts) redirect(`/customers/${c.id}`);
+  if (tab === "photos" && !photoAccess) redirect(`/customers/${c.id}`);
+  const photoData = tab === "photos" ? await customerPhotos(session, c.id) : null;
   const base = `/customers/${c.id}`;
   const tabHref = (t: Tab) => (t === "overview" ? base : `${base}?tab=${t}`);
   const editing = canEdit && sp.edit === "1";
@@ -177,8 +183,9 @@ export default async function CustomerPage({ params, searchParams }: { params: P
     </>
   );
   const input = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm";
-  const counts: Record<Tab, number | null> = { overview: null, texts: unreadTexts || null, notes: notes.length || null, details: null };
-  const labels: Record<Tab, string> = { overview: "Overview", texts: "Texts", notes: "Notes", details: "Details" };
+  const counts: Record<Tab, number | null> = { overview: null, texts: unreadTexts || null, notes: notes.length || null, photos: photoCount || null, details: null };
+  const labels: Record<Tab, string> = { overview: "Overview", texts: "Texts", notes: "Notes", photos: "Photos", details: "Details" };
+  const shownTabs = TABS.filter((t) => (t !== "texts" || texts) && (t !== "photos" || photoAccess));
 
   return (
     <div className="mx-auto max-w-3xl space-y-4">
@@ -229,10 +236,10 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         </>)}
       </section>
 
-      <nav className={`grid gap-1 rounded-xl bg-slate-200/70 p-1 ${texts ? "grid-cols-4" : "grid-cols-3"}`} aria-label="Customer sections">
-        {TABS.filter((t) => t !== "texts" || texts).map((t) => (
+      <nav className={`grid gap-1 rounded-xl bg-slate-200/70 p-1 ${["", "grid-cols-1", "grid-cols-2", "grid-cols-3", "grid-cols-4", "grid-cols-5"][shownTabs.length]}`} aria-label="Customer sections">
+        {shownTabs.map((t) => (
           <Link key={t} href={tabHref(t)} scroll={false} aria-current={t === tab ? "page" : undefined}
-            className={`flex items-center justify-center gap-1 rounded-lg py-2 text-sm font-medium ${t === tab ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}>
+            className={`flex min-w-0 items-center justify-center gap-1 rounded-lg px-0.5 py-2 text-[13px] font-medium sm:text-sm ${t === tab ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}>
             {labels[t]}{counts[t] && <span className={`rounded-full px-1.5 text-xs ${t === "texts" ? "bg-violet-600 text-white" : "text-slate-400"}`}>{counts[t]}</span>}
           </Link>
         ))}
@@ -303,6 +310,11 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             </ul>
           ) : <p className="px-1 text-sm text-slate-500">No notes yet.</p>}
         </section>
+      )}
+
+      {tab === "photos" && photoData && photoAccess && (
+        <PhotoBoard photos={photoData.photos} requirements={photoData.requirements} customerId={c.id} jobs={photoData.jobs} access={photoAccess}
+          tags={Object.keys(PHOTO_TAGS)} share={photoData.share} defaultTag={photoData.jobs.some((j) => j.open) ? "during" : "site_survey"} />
       )}
 
       {tab === "details" && (<>

@@ -11,7 +11,8 @@ export const SETTING_DEFAULTS = {
   "proposal.timeline": "Sign & deposit | Today | Your rep picks your install date with you.\nWelcome call | Within 2 days | Our project team calls to introduce themselves and go over next steps.\nPre-production | Before install | Your materials are ordered and sent to your home, typically the day before install (sometimes up to 2 days before).\nInstall | Your install date | Our crew builds your project.\nFinalized project | Install complete | Our crew walks your project with you to make sure everything is perfect.", // David's wording, 2026-11-28
   // Home page "quote of the day": one per line, "quote | who said it". Empty = the built-in list.
   "home.quotes": "",
-  "quotes.minYardPhotos": 3, // David 2026-11-28: yard photos the rep must add before presenting or sending a quote
+  "quotes.minYardPhotos": 3, // No longer used (2026-11-30): replaced by photos.minBeforeInstall
+  "photos.minBeforeInstall": 3, // David 2026-11-30: photos the customer must have before the rep can schedule the install
   // Company details in the header of every customer proposal (David 2026-11-29). Edit in Settings > Contracts.
   "company.address": "190 E Corporate Pl, Suite 4, Chandler, AZ 85225",
   "company.phone": "480-431-6497",

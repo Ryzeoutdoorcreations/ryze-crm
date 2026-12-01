@@ -138,6 +138,8 @@ model Customer {
   tasks         Task[]
   serviceCalls  ServiceCall[]
   texts         TextMessage[]
+  photos        JobPhoto[]
+  photoShare    PhotoShare?
 
   @@index([displayName])
   @@index([email])
@@ -1205,27 +1207,91 @@ model JobCheckIn {
   @@index([jobId, createdAt])
 }
 
-/// A job photo (before, during or after). Resized in the browser; thumb is a small copy for the grid.
+/// A photo on a customer (CompanyCam style, 2026-12-01): sales site survey photos before there is a job, then the crew's
+/// before / during / after photos on the job, check-in and punch list photos. Resized in the browser; thumb is a small copy for the grid.
+/// The bytes live in Netlify Blobs when the site runs on Netlify (blob = true), otherwise in data.
 model JobPhoto {
-  id        String   @id @default(cuid())
-  jobId     String
-  job       Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
-  /// before, during, after
+  id         String   @id @default(cuid())
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  /// Empty for photos taken before there is a job (site survey)
+  jobId      String?
+  job        Job?     @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  /// The tag: site_survey, before, during, after, issue (or punch for punch list photos)
   phase     String   @default("during")
+  /// The required photo this one fills (Settings > Required photos), e.g. "Back yard"
+  requirementId String?
+  requirement   PhotoRequirement? @relation(fields: [requirementId], references: [id], onDelete: SetNull)
   caption   String?
   checkInId String?
   checkIn   JobCheckIn? @relation(fields: [checkInId], references: [id], onDelete: SetNull)
   /// A photo of a punch list item (shown on the item, not in the main grid)
   punchItemId String?
   punchItem   PunchItem? @relation(fields: [punchItemId], references: [id], onDelete: Cascade)
+  /// photo or video. A video's bytes are saved in pieces of up to 4 MB (chunks), each its own blob (or MediaChunk row);
+  /// thumb is a still frame from it.
+  kind      String   @default("photo")
+  chunks    Int      @default(0)
+  sizeBytes Int?
+  durationS Float?
   mime      String
-  data      Bytes
+  data      Bytes?
   thumb     Bytes?
+  /// Stored in Netlify Blobs (keys photo/<id>, photo/<id>/thumb, photo/<id>/original)
+  blob      Boolean  @default(false)
+  /// The photo before markup was drawn on it (data then holds the marked-up copy); kept in the database or Blobs like data
+  original  Bytes?
+  markedUp  Boolean  @default(false)
+  /// Where the phone was when the photo was taken
+  lat       Float?
+  lng       Float?
+  accuracyM Float?
+  /// When the shutter was pressed (or the file's date for a photo picked from the library)
+  takenAt   DateTime?
+  /// Picked to show on the customer's photo page (PhotoShare)
+  shared    Boolean  @default(false)
   takenById String?
   takenBy   User?    @relation(fields: [takenById], references: [id])
   createdAt DateTime @default(now())
 
   @@index([jobId, createdAt])
+  @@index([customerId, createdAt])
+}
+
+/// A piece of a video, when Netlify Blobs isn't there to hold it (local, or a Blobs failure).
+model MediaChunk {
+  photoId String
+  idx     Int
+  data    Bytes
+
+  @@id([photoId, idx])
+}
+
+/// A photo the team must take (Settings > Required photos). David can edit the list; the defaults are from 2026-12-01.
+model PhotoRequirement {
+  id        String   @id @default(cuid())
+  name      String
+  /// site_survey (sales, before there's a job), before, during, after (on the job)
+  phase     String
+  help      String?
+  order     Int
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  photos    JobPhoto[]
+}
+
+/// The customer's photo page link (/p/<token>): shows the photos marked shared. One per customer.
+model PhotoShare {
+  id          String    @id @default(cuid())
+  customerId  String    @unique
+  customer    Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  token       String    @unique
+  title       String?
+  createdById String?
+  createdAt   DateTime  @default(now())
+  /// Turned off: the link shows "no longer available"
+  revokedAt   DateTime?
+  viewedAt    DateTime?
 }
 
 /// A fix-it item found at the final walkthrough.

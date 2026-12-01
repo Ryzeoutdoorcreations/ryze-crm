@@ -10,7 +10,7 @@ import { Directions } from "@/components/directions";
 import { shortDate } from "@/components/simple-list";
 import { INVOICE_STATUS, STATUS_STYLE } from "@/lib/invoices";
 import { NewInvoiceForm } from "@/components/new-invoice-form";
-import { JobPhotos } from "@/components/job-photos";
+import { PhotoBoard } from "@/components/photos/photo-board";
 import { CheckInList } from "@/components/check-in-list";
 import { CustomerUpdates } from "@/components/customer-updates";
 import { pendingUpdates, updateSettings, UPDATE_KINDS } from "@/lib/customer-updates";
@@ -202,8 +202,8 @@ export default async function ServiceCallPage({ params, searchParams }: { params
       )}
 
       <section id="photos" className={`${card} space-y-2`}>
-        <h2 className="font-semibold text-slate-900">Photos <span className="text-sm font-normal text-slate-400">{panel.photos.length}</span></h2>
-        <JobPhotos jobId={call.jobId} photos={panel.photos} canAdd={edit && can(perms, "production", "edit")} canDeleteAll={edit && can(perms, "production", "edit")} />
+        <h2 className="font-semibold text-slate-900">Photos <span className="text-sm font-normal text-slate-400">{panel.board.photos.length}</span></h2>
+        <PhotoBoard photos={panel.board.photos} requirements={panel.board.requirements} customerId={panel.board.customerId} jobId={call.jobId} access={edit && can(perms, "production", "edit") ? "manage" : "view"} tags={["before", "during", "after", "issue"]} defaultTag="before" />
         {panel.checkIns.length > 0 && <CheckInList checkIns={panel.checkIns} photos={panel.photos} />}
       </section>
 

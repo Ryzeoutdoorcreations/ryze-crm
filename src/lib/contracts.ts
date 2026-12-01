@@ -14,6 +14,7 @@ import { db } from "./db";
 import { audit } from "./audit";
 import { selectionsForLines, selectionText } from "./selections";
 import { getSetting } from "./settings";
+import { installPhotoGate } from "./photos";
 import { applyDiscount } from "./quote-math";
 import { advanceDeal, moveDeal, salesStage, productionStage } from "./sales-flow";
 
@@ -176,6 +177,11 @@ export async function scheduleInstall(contractId: string, day: string, userId: s
   if (!r.depositOk) throw new Error(c.depositWaiver === "pending" ? "A manager has to approve going ahead without the deposit first." : "Record the deposit first.");
   if (!r.financingOk) throw new Error("GoodLeap financing has to be approved first.");
   if (!c.opportunityId) throw new Error("This contract isn't linked to a sales deal.");
+  // David (2026-11-30): no install date until the job site photos are in. Moving the date later doesn't ask again.
+  if (!c.installAt) {
+    const gate = await installPhotoGate(c.customerId);
+    if (!gate.ok) throw new Error(`Take at least ${gate.need} photos of the job site first (${gate.have} so far). Tap Take photos.`);
+  }
   await advanceDeal(c.opportunityId, "schedule_install", `contract #${c.number}`, userId);
   const won = await advanceDeal(c.opportunityId, "closed_won", `install date picked on contract #${c.number}`, userId);
   const job = won ?? (await db.job.findUnique({ where: { opportunityId: c.opportunityId } }));

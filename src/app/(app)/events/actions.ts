@@ -10,7 +10,7 @@ import { clockPingPass } from "@/lib/clock-pass";
 import { can } from "@/lib/permissions";
 import { setSetting } from "@/lib/settings";
 import { tempPassword } from "@/lib/temp-password";
-import { eventToRepeat, EVENT_STATUS, azAt, clockIn, clockOut, eventConfig, geocodeEvent, ping } from "@/lib/events";
+import { eventToRepeat, EVENT_STATUS, azAt, clockIn, clockOut, eventConfig, geocodeEvent, hasFence, ping } from "@/lib/events";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const money = (v: string) => { const n = Number(v.replace(/[$,\s]/g, "")); return v === "" || !Number.isFinite(n) || n < 0 ? null : Math.round(n * 100) / 100; };
@@ -109,7 +109,9 @@ export async function saveEventAction(f: FormData) {
     const same = (e: { street: string | null; city: string | null; zip: string | null } | null) => !!e && e.street === data.street && e.city === data.city && e.zip === data.zip;
     const moved = before ? !same(before) : !same(copyFrom);
     // A spot set at the venue ("Use my location here") wins until the address changes.
-    const geo = moved ? await geocodeEvent(data)
+    // Also look again when the last lookup missed (Google now backs up the Census lookup).
+    const missed = !!before && !hasFence(before);
+    const geo = moved || missed ? await geocodeEvent(data)
       : !before && copyFrom ? { latitude: copyFrom.latitude, longitude: copyFrom.longitude, locationSource: copyFrom.locationSource } : {};
     saved = before ? await db.event.update({ where: { id }, data: { ...data, ...geo } })
       : await db.event.create({ data: { ...data, ...geo, createdById: session.user.id } });
@@ -307,4 +309,17 @@ export async function saveEventSettingsAction(f: FormData) {
   refresh();
   revalidatePath("/settings/events");
   go("/settings/events", { ok: "Saved." });
+}
+
+/** "Look up the address again" on an event whose address the map couldn't find. */
+export async function relocateEventAction(f: FormData) {
+  const session = await requireAccess("events", "edit");
+  const id = str(f, "id");
+  const ev = await db.event.findUniqueOrThrow({ where: { id } });
+  const geo = await geocodeEvent(ev);
+  if (geo.latitude == null || geo.locationSource === "approx") go(`/events/${id}`, { error: "The map still couldn't find that address. Check it, or tap Use my location here at the venue." });
+  await db.event.update({ where: { id }, data: geo });
+  await audit(session.user.id, "event", id, "relocated", { source: geo.locationSource });
+  refresh();
+  go(`/events/${id}`, { ok: "Found it. Auto clock-out is on for this event." });
 }

@@ -87,9 +87,13 @@ jobs:
           AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
           # Every upload needs a bigger build number than the last.
           BUILD=$((GITHUB_RUN_NUMBER + 100))
+          # Archive with a placeholder signature (Xcode's automatic signing wants a registered test iPhone for this step);
+          # the export below signs it properly for the App Store with Apple's cloud signing.
           xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/RyzeOS.xcarchive" -derivedDataPath build \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CURRENT_PROJECT_VERSION="$BUILD" "${AUTH[@]}" archive | tail -80
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CURRENT_PROJECT_VERSION="$BUILD" \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES PROVISIONING_PROFILE_SPECIFIER= archive | tail -80
+          echo "Archived entitlements:"; codesign -d --entitlements - "$RUNNER_TEMP/RyzeOS.xcarchive/Products/Applications/App.app" || true
           cat > "$RUNNER_TEMP/export.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -105,4 +109,6 @@ jobs:
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/RyzeOS.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/export.plist" \
             -exportPath "$RUNNER_TEMP/export" "${AUTH[@]}" | tail -80
           rm -f "$KEY"
+          IPA=$(ls "$RUNNER_TEMP"/export/*.ipa 2>/dev/null | head -1 || true)
+          if [ -n "$IPA" ]; then mkdir -p "$RUNNER_TEMP/ipa" && unzip -q "$IPA" -d "$RUNNER_TEMP/ipa" && echo "Signed entitlements:" && codesign -d --entitlements - "$RUNNER_TEMP"/ipa/Payload/*.app; fi
           echo "### Uploaded build $BUILD to App Store Connect. It shows up in TestFlight in about 15 minutes." >> "$GITHUB_STEP_SUMMARY"

@@ -25,7 +25,7 @@ function age(d: Date) {
   return m < 60 ? `${m}m` : m < 48 * 60 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`;
 }
 
-export default async function LeadsPage({ searchParams }: { searchParams: Promise<{ added?: string; name?: string; error?: string; source?: string; booked?: string; add?: string }> }) {
+export default async function LeadsPage({ searchParams }: { searchParams: Promise<{ added?: string; name?: string; error?: string; source?: string; booked?: string; add?: string; apptDate?: string; apptTime?: string }> }) {
   const { perms } = await requireAccess("leads");
   after(runAutomationsIfDue);
   const sp = await searchParams;
@@ -68,7 +68,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
             <LeadSourceFields sources={sources.map((s) => ({ id: s.id, name: s.name }))} events={events}
               ambassadors={team.map((t) => ({ id: t.userId, name: t.user.name }))} className={input} />
             <input name="notes" placeholder="What are they interested in?" className={input} />
-            {book && <BookNowFields reps={reps} />}
+            {book && <BookNowFields reps={reps} date={sp.apptDate} time={sp.apptTime} />}
             <button className="sm:col-span-3 justify-self-start rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white">Add lead</button>
           </form>
         </details>

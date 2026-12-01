@@ -5,7 +5,7 @@
 /* iPhone/iPad app: the screen never slides sideways or stretches past the top and bottom. Wide things (pipeline board,
    tables) scroll inside their own boxes. */
 html.in-app, html.in-app body { overflow-x: clip; overscroll-behavior: none; -webkit-text-size-adjust: 100%; }
-body { background: #f8fafc; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+body { background: rgb(var(--page)); font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 
 @keyframes navprogress {
   0% { transform: translateX(-100%); }
@@ -14,3 +14,6 @@ body { background: #f8fafc; font-family: ui-sans-serif, system-ui, -apple-system
 
 /* Whole table rows open their record (see RowLinks). */
 main tbody tr:has(a[href]):not(:has(input, select, textarea, button, form)) { cursor: pointer; }
+
+/* Customer pages stay light even when the team member viewing them uses dark mode. */
+body:has(.theme-light-page) { background: #f8fafc; color-scheme: light; }

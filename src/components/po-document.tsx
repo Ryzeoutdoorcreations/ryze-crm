@@ -12,7 +12,7 @@ export function PoDocument({ po, showCost }: { po: Po; showCost: boolean }) {
   const total = po.lines.reduce((s, l) => s + Number(l.quantity) * Number(l.unitCost), 0);
   const costs = showCost && total > 0;
   return (
-    <article className="overflow-hidden rounded-2xl border border-slate-200 bg-white print:rounded-none print:border-0">
+    <article className="theme-light overflow-hidden rounded-2xl border border-slate-200 bg-white print:rounded-none print:border-0">
       <header className="flex flex-wrap items-start justify-between gap-4 bg-slate-900 px-6 py-5 text-white print:bg-white print:text-slate-900">
         <div className="flex items-center gap-3">
           {/* eslint-disable-next-line @next/next/no-img-element */}

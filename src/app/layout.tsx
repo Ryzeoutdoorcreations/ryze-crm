@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { THEME_COOKIE, asTheme, themeClass } from "@/lib/theme";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -25,8 +26,10 @@ export async function generateViewport(): Promise<Viewport> {
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const app = IN_APP.test((await headers()).get("user-agent") ?? "");
+  // Dark mode: chosen per person (My account or the More menu); the cookie makes the first paint the right colors.
+  const theme = themeClass(asTheme((await cookies()).get(THEME_COOKIE)?.value));
   return (
-    <html lang="en" className={app ? "in-app" : undefined}>
+    <html lang="en" className={[app ? "in-app" : "", theme].filter(Boolean).join(" ") || undefined} suppressHydrationWarning>
       <body className="antialiased text-slate-800">{children}</body>
     </html>
   );

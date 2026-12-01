@@ -19,7 +19,7 @@ export async function JobWorkOrder({ jobId, quoteId, visitNotes }: { jobId: stri
   const option = q?.options.find((o) => o.id === q.approvedOptionId) ?? q?.options.find((o) => o.selected) ?? q?.options[0];
   const img = (id: string) => `/jobs/${jobId}/image/${id}`;
   const lineImg = new Map((q?.images ?? []).filter((i) => i.lineItemId).map((i) => [i.lineItemId!, i.id]));
-  const photos = (q?.images ?? []).filter((i) => !i.lineItemId && (!i.optionId || i.optionId === option?.id));
+  const photos = (q?.images ?? []).filter((i) => !i.lineItemId && !i.source?.startsWith("arcsitepdf:") && (!i.optionId || i.optionId === option?.id));
   const sections = new Map<string, NonNullable<typeof option>["lineItems"]>();
   for (const l of option?.lineItems ?? []) sections.set(l.section || "", [...(sections.get(l.section || "") ?? []), l]);
 

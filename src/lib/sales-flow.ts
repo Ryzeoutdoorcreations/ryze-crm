@@ -1,4 +1,5 @@
 import { onJobStage } from "./purchasing";
+import { queueJobReview } from "./reviews";
 import type { Prisma } from "@prisma/client";
 /**
  * Moving deals and projects between stages, in one place, so a drag on the board and an automatic
@@ -110,4 +111,7 @@ export async function moveProject(jobId: string, stageId: string, who: Who = {})
   await audit(who.userId ?? null, "job", jobId, "stage_change", { from: job.stage?.key ?? null, to: stage.key });
   // Materials Pending drafts the job's purchase orders (src/lib/purchasing.ts). Never blocks the move.
   await onJobStage(jobId, stage.key, who.userId ?? null).catch((e) => console.error("purchase orders", e));
+  // A finished job lines up its Google review request (NiceJob). Closed Out counts too when the job skipped Completed.
+  if (stage.key === "payment_pending" || (stage.key === "closed_out" && !job.completedAt && !["repairs", "cancelled"].includes(job.stage?.key ?? "")))
+    await queueJobReview(jobId, { userId: who.userId ?? null });
 }

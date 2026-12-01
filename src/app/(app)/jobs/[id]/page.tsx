@@ -34,6 +34,7 @@ import { jobCoverage } from "@/lib/warranty";
 import { shortDate } from "@/components/simple-list";
 import { JobBills, JobProfitCard } from "@/components/job-bills";
 import { canManageBills, canSeeBills } from "@/lib/vendor-bills";
+import { reviewStatusLabel } from "@/lib/reviews";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm block";
 const ymd = (d: Date | null) => (d ? d.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }) : "");
@@ -45,7 +46,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   const { id } = await params;
   const sp = await searchParams;
   const job = await db.job.findUnique({ where: { id }, include: {
-    customer: { select: { id: true, displayName: true, phone: true, email: true } }, property: true, stage: true,
+    customer: { select: { id: true, displayName: true, phone: true, email: true, reviewOptOut: true } }, property: true, stage: true, reviewRequest: true,
     projectManager: { select: { id: true, name: true } }, quote: { select: { id: true, number: true, title: true, contract: { select: { id: true, number: true } } } },
     visits: { orderBy: { startAt: "asc" }, include: { assignments: { include: { crewMember: { select: { name: true } } } } } },
     invoices: { orderBy: { number: "asc" } }, serviceCall: { select: { id: true } },
@@ -156,6 +157,13 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           pending={pendingUps.map((p) => ({ kind: p.kind, label: UPDATE_KINDS[p.kind], body: p.body }))}
           sent={sentUps.map((u) => ({ id: u.id, label: UPDATE_KINDS[u.kind as keyof typeof UPDATE_KINDS] ?? u.kind, body: u.body, when: shortWhen(u.sentAt), channels: u.channels,
             by: senders.find((x) => x.id === u.sentById)?.name ?? null }))} />
+        <p className="flex items-start gap-2 border-t border-slate-100 pt-2 text-sm text-slate-600">
+          <span aria-hidden>⭐</span>
+          <span>Google review (NiceJob): {job.reviewRequest ? reviewStatusLabel(job.reviewRequest).text
+            : job.customer.reviewOptOut ? "switched off for this customer"
+            : job.completedAt ? "none for this job" : "goes out when the job is completed"}
+            {" "}<Link href={`/customers/${job.customer.id}#review`} className="text-violet-700 hover:underline">Change</Link></span>
+        </p>
       </section>
 
       <section id="photos" className="bg-white rounded-xl border border-slate-200 p-5 space-y-2 scroll-mt-20">

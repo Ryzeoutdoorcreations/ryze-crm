@@ -10,6 +10,7 @@ import { audit } from "./audit";
 import { textingReady } from "./texting";
 import { sendCustomerText } from "./customer-texts";
 import { companyLine, emailReady, renderEmail, sendEmail } from "./email";
+import { portalFooterLink } from "./portal";
 import { activeSteps } from "./projects";
 
 export const UPDATE_KINDS = { scheduled: "Install scheduled", complete: "Project complete", service: "Service visit scheduled" } as const;
@@ -88,7 +89,7 @@ export async function sendUpdate(jobId: string, kind: UpdateKind, body: string, 
     const first = c.firstName?.trim() || c.displayName.split(/\s+/)[0];
     // The email repeats the text without its own greeting.
     const paragraphs = body.replace(new RegExp(`^Hi ${first.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")},\\s*`), "").split(/\n+/).filter(Boolean);
-    const { html, text } = renderEmail({ greeting: `Hi ${first},`, paragraphs, footer: await companyLine() });
+    const { html, text } = renderEmail({ greeting: `Hi ${first},`, paragraphs, footer: await companyLine(), portal: await portalFooterLink(job.customerId) });
     try { await sendEmail({ to: c.email, subject: kind === "scheduled" ? "Your Ryze install is scheduled" : kind === "service" ? "Your Ryze service visit is scheduled" : "Your Ryze project is complete", html, text }); done.push("email"); }
     catch (e) { failed.push(`email failed (${(e as Error).message.replace(/^Email: /, "")})`); }
   } else failed.push(c.email ? "email isn't connected" : "no email address");

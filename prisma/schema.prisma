@@ -128,6 +128,10 @@ model Customer {
   ghlContactId String?   @unique
   /// Texted STOP: GoHighLevel won't deliver texts until they text START
   textOptOut   Boolean   @default(false)
+  /// Customer portal (/portal): bumped by "Sign out everywhere" so old login links and sessions stop working
+  portalVersion Int      @default(0)
+  /// When they last opened their portal
+  portalSeenAt DateTime?
   autoMessages CustomerMessage[]
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt

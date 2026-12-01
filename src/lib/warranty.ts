@@ -115,7 +115,7 @@ export function checkCategory(start: Date | null, key: string | null, terms: War
 }
 
 export const COVERAGE = { check: "Needs a look", warranty: "Warranty (no charge)", billable: "Not covered (billable)" } as const;
-export const REPORTED_VIA = { call: "Phone call", text: "Text", email: "Email", in_person: "In person", crew: "Crew noticed it" } as const;
+export const REPORTED_VIA = { call: "Phone call", text: "Text", email: "Email", in_person: "In person", crew: "Crew noticed it", portal: "Customer portal" } as const;
 export const SERVICE_STATUS = { open: "Open", done: "Fixed", cancelled: "Cancelled" } as const;
 
 /** Where a call is: done / cancelled, or open and either booked or still needing a visit. */

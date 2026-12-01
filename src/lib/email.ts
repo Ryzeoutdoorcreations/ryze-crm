@@ -28,7 +28,9 @@ async function resend<T>(path: string, init: RequestInit = {}) {
 }
 
 /** A plain, branded email: greeting, a few short paragraphs, one big button, then the link written out. */
-export function renderEmail(p: { greeting: string; paragraphs: string[]; button?: { label: string; url: string }; signoff?: string; footer?: string }) {
+export function renderEmail(p: { greeting: string; paragraphs: string[]; button?: { label: string; url: string }; signoff?: string; footer?: string;
+  /** A link to the customer's portal (signs them in), shown as one line above the footer. */
+  portal?: string | null }) {
   const paras = p.paragraphs.map((t) => `<p style="margin:0 0 14px;font-size:16px;line-height:1.5;color:#334155">${esc(t)}</p>`).join("");
   const button = p.button ? `
     <p style="margin:22px 0"><a href="${esc(p.button.url)}" style="display:inline-block;background:${BRAND};color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;padding:14px 26px;border-radius:10px">${esc(p.button.label)}</a></p>
@@ -41,9 +43,10 @@ export function renderEmail(p: { greeting: string; paragraphs: string[]; button?
         <p style="margin:0 0 14px;font-size:16px;color:#0f172a">${esc(p.greeting)}</p>${paras}${button}
         <p style="margin:18px 0 0;font-size:16px;line-height:1.5;color:#334155">${esc(p.signoff ?? "Thank you,")}<br>Ryze Outdoor Creations</p>
       </td></tr>
+      ${p.portal ? `<tr><td style="padding:14px 24px 0"><p style="margin:0;padding:12px 14px;border-radius:10px;background:#f5f3ff;font-size:14px;line-height:1.5;color:#4c1d95">Your project, documents, photos and payments, all in one place: <a href="${esc(p.portal)}" style="color:${BRAND};font-weight:600">open your Ryze portal</a></p></td></tr>` : ""}
       <tr><td style="padding:18px 24px 22px;font-size:12px;line-height:1.5;color:#94a3b8">Questions? Just reply to this email.${p.footer ? `<br>${esc(p.footer)}` : ""}</td></tr>
     </table></td></tr></table></body></html>`;
-  const text = [p.greeting, "", ...p.paragraphs.flatMap((t) => [t, ""]), ...(p.button ? [`${p.button.label}: ${p.button.url}`, ""] : []), p.signoff ?? "Thank you,", "Ryze Outdoor Creations", ...(p.footer ? ["", p.footer] : [])].join("\n");
+  const text = [p.greeting, "", ...p.paragraphs.flatMap((t) => [t, ""]), ...(p.button ? [`${p.button.label}: ${p.button.url}`, ""] : []), p.signoff ?? "Thank you,", "Ryze Outdoor Creations", ...(p.portal ? ["", `Your Ryze portal (project, documents, photos, payments): ${p.portal}`] : []), ...(p.footer ? ["", p.footer] : [])].join("\n");
   return { html, text };
 }
 

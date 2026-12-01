@@ -72,6 +72,7 @@ export function TextConversation({ customerId, initial, optOut: optOut0, canSend
               </div>
               {mine && <p className={`mt-0.5 text-right text-[11px] ${m.status === "failed" || m.status === "undelivered" ? "text-red-600" : "text-slate-400"}`}>
                 {[m.by ?? "Sent from GoHighLevel", STATUS[m.status ?? ""] ?? m.status].filter(Boolean).join(" · ")}{m.error ? `: ${m.error}` : ""}</p>}
+              {!mine && m.status === "portal" && <p className="mt-0.5 text-[11px] text-slate-400">Sent from their customer portal · your reply goes by text</p>}
             </div>
           );
         })}

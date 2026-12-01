@@ -252,6 +252,19 @@ async function alertTextReceived(textId: string) {
   await pushTo(ids, () => ({ title: `💬 ${who}`, body: short(m.body || (m.mediaUrls.length ? "Sent a picture" : "New text")), url: conversationUrl(m), tag: `text-${m.customerId ?? m.phone}` }));
 }
 
+/**
+ * A message the customer wrote in their portal. It lands on their Texts conversation like a text reply (unread, same
+ * alerts and "nobody answered" reminders), marked "portal" so the team knows where it came from. The team answers by text.
+ */
+export async function recordPortalMessage(customerId: string, body: string) {
+  const text = body.trim().slice(0, 2000);
+  if (!text) throw new Error("Type a message.");
+  const c = await db.customer.findUniqueOrThrow({ where: { id: customerId }, select: { phone: true } });
+  const saved = await db.textMessage.create({ data: { customerId, phone: e164(c.phone) ?? c.phone ?? "", direction: "in", body: text, status: "portal", sentAt: new Date() } });
+  await alertTextReceived(saved.id).catch((e) => console.error("portal message alert failed", e));
+  return saved;
+}
+
 /** A new lead from GoHighLevel: setters (office staff if there are no setters). */
 export async function alertNewLead(customerId: string, source: string) {
   const c = await db.customer.findUnique({ where: { id: customerId }, select: { displayName: true } });

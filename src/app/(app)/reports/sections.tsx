@@ -199,7 +199,8 @@ export async function ProfitSection({ p }: { p: ReportPeriod }) {
         <Table head={["Job", "Customer", "Price", "Materials", "Crew pay", "Commission", "GoodLeap fee", "Profit", "Margin", "Not final yet"]}
           foot={r.rows.length > 1 ? <Row foot cells={["All jobs", "", usd(t.price), usd(t.materials), usd(t.crewPay), usd(t.commission), usd(t.fee), usd(t.profit), pc(t.margin), ""]} /> : undefined}>
           {r.rows.map((j) => (
-            <Row key={j.id} cells={[<Link key="j" href={`/jobs/${j.id}`} className="text-violet-700 underline">#{j.number}</Link>, j.customer, usd(j.price), usd(j.materials),
+            <Row key={j.id} cells={[<Link key="j" href={`/jobs/${j.id}`} className="text-violet-700 underline">#{j.number}</Link>, j.customer, usd(j.price),
+              <span key="mat" className={j.materialsFinal ? "" : "text-amber-700"}>{usd(j.materials)}</span>,
               <span key="c" className={j.crewFinal ? "" : "text-amber-700"}>{usd(j.crewPay)}</span>,
               <span key="m" className={j.commissionFinal ? "" : "text-amber-700"}>{usd(j.commission)}</span>,
               j.financed ? (j.feePct === null ? "?" : `${usd(j.fee)} (${j.feePct}%)`) : "—",
@@ -209,7 +210,7 @@ export async function ProfitSection({ p }: { p: ReportPeriod }) {
         </Table>
       </Card>
       <Note>
-        Jobs finished in the period. Price = the signed contract total. Materials = the job&apos;s purchase orders (not cancelled), quantity × unit cost. Crew pay = the
+        Jobs finished in the period. Price = the signed contract total. Materials = each purchase order (not cancelled) at its approved vendor bill, or at the PO&apos;s quantity × unit cost until a bill is approved, plus approved vendor bills that aren&apos;t for a PO (dump fees, store runs). Crew pay = the
         sub payouts the PM finalized, or the rate sheet amount less deductions until then. Commission = the rep payout the PM finalized, or 10% of the contract less
         deductions until then. GoodLeap fee = the plan&apos;s dealer fee % × the amount financed (the loan amount, or the contract less the deposit). Amber numbers aren&apos;t final yet.
         Jobs imported from Jobber aren&apos;t counted.

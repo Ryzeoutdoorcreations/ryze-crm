@@ -6,11 +6,11 @@ import { can } from "@/lib/permissions";
 import { audit } from "@/lib/audit";
 import { CHANNELS, DEFAULT_MESSAGES, MESSAGE_KINDS, saveMessageSettings, type Channel, type MessageKind, type MessageTemplate } from "@/lib/customer-messages";
 
-/** Owners/Admins (Settings) and Office Staff (who control automations). */
+/** Owners/Admins (Settings), Office Staff (who control automations) and the Marketing Manager (Marketing edit). */
 export async function requireMessagesAdmin() {
   const s = await getSession();
   if (!s) redirect("/login");
-  if (!can(s.perms, "settings") && !can(s.perms, "automations", "edit")) redirect("/");
+  if (!can(s.perms, "settings") && !can(s.perms, "automations", "edit") && !can(s.perms, "marketing", "edit")) redirect("/");
   return s;
 }
 

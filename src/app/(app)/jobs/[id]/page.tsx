@@ -33,6 +33,8 @@ import { emailReady } from "@/lib/email";
 import { shortWhen } from "@/lib/projects";
 import { jobCoverage } from "@/lib/warranty";
 import { shortDate } from "@/components/simple-list";
+import { JobBills, JobProfitCard } from "@/components/job-bills";
+import { canManageBills, canSeeBills } from "@/lib/vendor-bills";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm block";
 const ymd = (d: Date | null) => (d ? d.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }) : "");
@@ -176,6 +178,9 @@ export default async function JobPage({ params, searchParams }: { params: Promis
       <JobWorkOrder jobId={job.id} quoteId={job.quoteId} visitNotes={job.visits.filter((v) => v.instructions).map((v) => ({ id: v.id, when: v.startAt ? date(v.startAt) : (v.title ?? "Visit"), text: v.instructions! }))} />
 
       {can(perms, "purchasing") && <JobPurchaseOrders jobId={job.id} canEdit={can(perms, "purchasing", "edit")} showCost={canSeeCosts(perms)} stageKey={job.stage?.key ?? null} />}
+
+      {canSeeBills(perms) && <JobBills jobId={job.id} canManage={canManageBills(perms)} />}
+      {can(perms, "reports_profit") && canSeeCosts(perms) && <JobProfitCard jobId={job.id} />}
 
       {editable && (
         <details className="bg-white rounded-xl border border-slate-200 p-5 text-sm">

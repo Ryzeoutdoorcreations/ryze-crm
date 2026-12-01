@@ -10,6 +10,7 @@ import type { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { carryover, counted, leaderboardFor, type Span } from "./leaderboard";
 import { repRows, subRows } from "./payouts";
+import { jobMaterials } from "./vendor-bills";
 
 const DAY = 86_400_000;
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -293,35 +294,37 @@ export async function productionReport(p: ReportPeriod) {
 // ───────────── Profit per job ─────────────
 
 export type ProfitRow = {
-  id: string; number: number; customer: string; title: string | null; completedAt: Date; price: number;
-  materials: number; poCount: number; crewPay: number; crewFinal: boolean; commission: number; commissionFinal: boolean;
+  id: string; number: number; customer: string; title: string | null; completedAt: Date | null; price: number;
+  materials: number; poCount: number; materialsFinal: boolean; billed: number; billCount: number;
+  crewPay: number; crewFinal: boolean; commission: number; commissionFinal: boolean;
   feePct: number | null; fee: number; financed: boolean; cost: number; profit: number; margin: number; notes: string[];
 };
 
+const profitSelect = { id: true, number: true, title: true, completedAt: true, customer: { select: { displayName: true } },
+  quote: { select: { contract: { select: { total: true, depositAmount: true, paymentMethod: true } } } } } satisfies Prisma.JobSelect;
+
 /**
- * Jobs finished in the period: contract price minus
- * - materials: the purchase orders for the job (not cancelled), quantity × unit cost
+ * Contract price minus
+ * - materials: each purchase order (not cancelled) at its approved vendor bill once there is one, otherwise quantity × unit cost
+ *   (estimate), plus approved vendor bills that aren't for a PO (src/lib/vendor-bills.ts)
  * - crew pay: sub payouts the PM finalized, or what the rate sheet says the sub should get until then (estimate)
  * - commission: the rep payout the PM finalized, or 10% of the contract less deductions until then (estimate)
  * - GoodLeap fee: the dealer fee % × the amount financed (financed deals only).
  */
-export async function profitReport(p: ReportPeriod) {
-  const jobs = await db.job.findMany({
-    where: { ...realJob, completedAt: p.span, NOT: { stage: { is: { key: "cancelled" } } }, quote: { contract: { status: "signed" } } },
-    select: { id: true, number: true, title: true, completedAt: true, customer: { select: { displayName: true } },
-      quote: { select: { contract: { select: { total: true, depositAmount: true, paymentMethod: true } } } },
-      purchaseOrders: { where: { status: { not: "cancelled" } }, select: { lines: { select: { quantity: true, unitCost: true } } } } },
-    orderBy: { completedAt: "desc" },
-  });
+async function profitRows(jobs: Prisma.JobGetPayload<{ select: typeof profitSelect }>[]): Promise<ProfitRow[]> {
   const ids = jobs.map((j) => j.id);
-  const [reps, subs, loans] = await Promise.all([ids.length ? repRows(ids) : [], ids.length ? subRows(ids) : [],
-    db.financingLoan.findMany({ where: { jobId: { in: ids } }, select: { jobId: true, amount: true } })]);
-  const rows: ProfitRow[] = jobs.map((j) => {
+  if (!ids.length) return [];
+  const [reps, subs, loans, mats] = await Promise.all([repRows(ids), subRows(ids),
+    db.financingLoan.findMany({ where: { jobId: { in: ids } }, select: { jobId: true, amount: true } }), jobMaterials(ids)]);
+  return jobs.filter((j) => j.quote?.contract).map((j) => {
     const c = j.quote!.contract!;
     const price = Number(c.total), notes: string[] = [];
-    const materials = sum(j.purchaseOrders.flatMap((po) => po.lines), (l) => Number(l.quantity) * Number(l.unitCost));
-    if (!j.purchaseOrders.length) notes.push("No purchase orders");
-    else if (j.purchaseOrders.some((po) => po.lines.some((l) => Number(l.unitCost) === 0))) notes.push("A PO line has no cost");
+    const m = mats.get(j.id)!;
+    const materials = m.materials;
+    if (!m.poCount && !m.billCount) notes.push("No purchase orders or vendor bills");
+    else if (m.estimatedPos) notes.push(m.zeroCostPos ? "A PO line has no cost" : `${m.estimatedPos === 1 ? "A PO has" : `${m.estimatedPos} POs have`} no approved vendor bill yet`);
+    if (m.waiting) notes.push(`${m.waiting} vendor bill${m.waiting === 1 ? "" : "s"} to check`);
+    const materialsFinal = (m.poCount > 0 || m.billCount > 0) && !m.estimatedPos && !m.waiting;
     const mySubs = subs.filter((s) => s.job.id === j.id);
     const crewPay = sum(mySubs, (s) => (s.payout ? Number(s.payout.amount) : s.expected - s.dedTotal));
     const crewFinal = mySubs.length > 0 && mySubs.every((s) => s.payout);
@@ -340,9 +343,24 @@ export async function profitReport(p: ReportPeriod) {
     const fee = feePct ? r2((feePct / 100) * financedAmount) : 0;
     if (financed && feePct === null) notes.push("GoodLeap plan not picked, so no fee counted");
     const cost = r2(materials + crewPay + commission + fee);
-    return { id: j.id, number: j.number, customer: j.customer.displayName, title: j.title, completedAt: j.completedAt!, price, materials, poCount: j.purchaseOrders.length,
-      crewPay, crewFinal, commission, commissionFinal, feePct, fee, financed, cost, profit: r2(price - cost), margin: pct(price - cost, price), notes };
+    return { id: j.id, number: j.number, customer: j.customer.displayName, title: j.title, completedAt: j.completedAt, price, materials, poCount: m.poCount, materialsFinal,
+      billed: m.billed, billCount: m.billCount, crewPay, crewFinal, commission, commissionFinal, feePct, fee, financed, cost, profit: r2(price - cost), margin: pct(price - cost, price), notes };
   });
+}
+
+/** Jobs finished in the period. */
+export async function profitReport(p: ReportPeriod) {
+  const jobs = await db.job.findMany({
+    where: { ...realJob, completedAt: p.span, NOT: { stage: { is: { key: "cancelled" } } }, quote: { contract: { status: "signed" } } },
+    select: profitSelect, orderBy: { completedAt: "desc" },
+  });
+  const rows = await profitRows(jobs);
   const t = { price: sum(rows, (r) => r.price), materials: sum(rows, (r) => r.materials), crewPay: sum(rows, (r) => r.crewPay), commission: sum(rows, (r) => r.commission), fee: sum(rows, (r) => r.fee), cost: sum(rows, (r) => r.cost), profit: sum(rows, (r) => r.profit) };
   return { rows, total: { ...t, margin: pct(t.profit, t.price) }, estimates: rows.filter((r) => r.notes.length).length };
+}
+
+/** One job's profit and loss, finished or not (the job page's Profit card). Null when the job has no signed contract. */
+export async function jobProfit(jobId: string): Promise<ProfitRow | null> {
+  const job = await db.job.findFirst({ where: { id: jobId, quote: { contract: { status: "signed" } } }, select: profitSelect });
+  return job ? (await profitRows([job]))[0] ?? null : null;
 }

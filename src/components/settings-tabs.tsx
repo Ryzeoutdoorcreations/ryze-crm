@@ -15,11 +15,13 @@ export const SETTINGS_GROUPS: { title: string; items: { href: string; label: str
     { href: "/settings/selections", label: "Colors & materials", icon: "🎨", blurb: "Choices customers pick from" },
     { href: "/settings/presentation", label: "Presentation", icon: "🖼️", blurb: "The sales deck slides" },
     { href: "/settings/contracts", label: "Contract terms", icon: "📜", blurb: "Terms, deposits, company info" },
+    { href: "/settings/booking", label: "Online booking", icon: "📅", blurb: "Customers book themselves: website and Google" },
   ] },
   { title: "Production", items: [
     { href: "/settings/vendors", label: "Vendors & materials", icon: "🚚", blurb: "Who we order from, purchase orders" },
     { href: "/settings/checklist", label: "Project checklist", icon: "✅", blurb: "Job steps and customer updates" },
     { href: "/settings/photos", label: "Required photos", icon: "📷", blurb: "Photos to take at each stage" },
+    { href: "/settings/gallery", label: "Gallery", icon: "🖼️", blurb: "Product styles for past work" },
     { href: "/settings/warranty", label: "Warranty", icon: "🛡️", blurb: "Coverage lengths and fees" },
   ] },
   { title: "Events", items: [

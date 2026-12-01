@@ -530,6 +530,13 @@ model Job {
   endAt         DateTime?
   completedAt   DateTime?
   jobberUrl     String?
+  /// Gallery (2026-12-01): product styles picked by hand (Settings > Gallery keys). Empty with galleryStylesManual off = found from the quote.
+  galleryStyles       String[] @default([])
+  galleryStylesManual Boolean  @default(false)
+  /// Kept out of the Gallery by a manager
+  galleryHidden       Boolean  @default(false)
+  /// The photo shown on the job's Gallery card (empty = the newest After photo)
+  galleryCoverId      String?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
@@ -1274,6 +1281,8 @@ model JobPhoto {
   takenAt   DateTime?
   /// Picked to show on the customer's photo page (PhotoShare)
   shared    Boolean  @default(false)
+  /// Kept out of the Gallery by a manager (still on the customer's Photos tab)
+  galleryHidden Boolean @default(false)
   takenById String?
   takenBy   User?    @relation(fields: [takenById], references: [id])
   createdAt DateTime @default(now())

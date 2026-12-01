@@ -11,7 +11,7 @@ import { addEventLead } from "../actions";
 const big = "w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-lg";
 
 /** Tablet form for the events team: big fields, saves, and clears for the next person. */
-export default async function EventLeadPage({ searchParams }: { searchParams: Promise<{ event?: string; eventId?: string; workerId?: string; saved?: string; error?: string; booked?: string; dup?: string }> }) {
+export default async function EventLeadPage({ searchParams }: { searchParams: Promise<{ event?: string; eventId?: string; workerId?: string; saved?: string; error?: string; booked?: string; dup?: string; apptDate?: string; apptTime?: string }> }) {
   const { perms, user } = await requireAccess("leads", "create");
   const sp = await searchParams;
   const today = todayAz();
@@ -56,7 +56,7 @@ export default async function EventLeadPage({ searchParams }: { searchParams: Pr
         <input name="email" placeholder="Email" type="email" autoComplete="off" className={big} />
         <AddressFields lookup={placesReady()} big />
         <textarea name="notes" placeholder="What are they interested in? (turf, pavers, pergola…)" rows={2} className={big} />
-        <BookNowFields reps={reps} large />
+        <BookNowFields reps={reps} large date={sp.apptDate} time={sp.apptTime} />
         <button className="w-full rounded-lg bg-violet-700 py-4 text-lg font-semibold text-white">Save and next</button>
       </form>
     </div>

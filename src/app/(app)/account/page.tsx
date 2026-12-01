@@ -1,6 +1,8 @@
 import { getSession } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import { changeOwnPassword, updateOwnName } from "@/lib/account-actions";
+import { ThemePicker } from "@/components/theme-picker";
+import { asTheme } from "@/lib/theme";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
 
@@ -23,6 +25,11 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
           <button className="rounded-md bg-violet-700 px-3 py-1.5 text-sm font-medium text-white">Save</button>
         </div>
       </form>
+      <section className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
+        <p className="font-semibold text-slate-900">Appearance</p>
+        <p className="text-sm text-slate-500">Dark mode is easier on the eyes at night. &quot;Match device&quot; follows your phone or iPad setting. Customer proposals and contracts always stay light.</p>
+        <ThemePicker theme={asTheme(user.theme)} />
+      </section>
       <form action={changeOwnPassword} className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
         <input type="hidden" name="from" value="account" />
         <p className="font-semibold text-slate-900">Change password</p>

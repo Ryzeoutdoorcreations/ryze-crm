@@ -2,6 +2,8 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { ThemePicker } from "@/components/theme-picker";
+import type { Theme } from "@/lib/theme";
 
 export type NavItem = { href: string; label: string; icon: string };
 
@@ -11,7 +13,7 @@ const active = (path: string, href: string) => (href === "/" ? path === "/" : pa
  * Every screen size: a slim top bar and a bottom bar with the main screens (4 on a phone, 6 on iPad and computer)
  * and a "More" sheet for the rest, so pages get the full width (David, 2026-11-28: no sidebar).
  */
-export function AppNav({ items, tabs, user, role, logout, messages, texts }: { items: NavItem[]; tabs: string[]; user: string; role: string; logout: () => Promise<void>; messages?: boolean; texts?: boolean }) {
+export function AppNav({ items, tabs, user, role, logout, messages, texts, theme = "light" }: { items: NavItem[]; tabs: string[]; user: string; role: string; logout: () => Promise<void>; messages?: boolean; texts?: boolean; theme?: Theme }) {
   const ai = items.some((i) => i.href === "/assistant");
   const path = usePathname();
   const [open, setOpen] = useState(false);
@@ -50,7 +52,7 @@ export function AppNav({ items, tabs, user, role, logout, messages, texts }: { i
   return (
     <>
       {/* Top bar (all screens) */}
-      <header className="sticky top-0 z-30 flex items-center gap-2 sm:gap-3 bg-slate-900 px-4 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] text-white">
+      <header className="sticky top-0 z-30 flex items-center gap-2 sm:gap-3 border-b border-white/10 bg-slate-900 px-4 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] text-white">
         <Link href="/" className="flex items-center gap-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/ryze-logo.png" alt="" className="h-8 w-8 rounded-md bg-black object-contain" />
@@ -90,7 +92,8 @@ export function AppNav({ items, tabs, user, role, logout, messages, texts }: { i
             <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
               {items.map((n) => link(n, "flex flex-col items-center gap-1 rounded-2xl bg-slate-50 px-2 py-3 text-center text-xs text-slate-700 aria-[current=page]:bg-violet-100 aria-[current=page]:text-violet-800"))}
             </div>
-            <form action={logout} className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 text-sm">
+            <div className="mt-4"><ThemePicker theme={theme} compact /></div>
+            <form action={logout} className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3 text-sm">
               <Link href="/account" className="text-slate-700">{user} <span className="text-xs text-slate-500">· {role}</span></Link>
               <button className="rounded-full border border-slate-300 px-4 py-1.5 text-slate-600">Sign out</button>
             </form>

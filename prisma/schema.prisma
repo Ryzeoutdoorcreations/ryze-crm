@@ -46,6 +46,8 @@ model User {
   role         Role     @relation(fields: [roleId], references: [id])
   /// Per-person overrides on top of the role, same shape as Role.permissions
   permissionOverrides Json?
+  /// Appearance: "light", "dark" or "system" (match the device). Mirrored in the ryze_theme cookie.
+  theme        String   @default("light")
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 

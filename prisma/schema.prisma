@@ -62,6 +62,7 @@ model User {
   chatMemberships    ChatMember[]
   chatMessages       ChatMessage[]
   pushSubscriptions  PushSubscription[]
+  deviceTokens       DeviceToken[]
   aiUsage            AiUsage[]
   checklistTicks     JobChecklistItem[]
   jobPhotos          JobPhoto[]
@@ -1001,6 +1002,19 @@ model PushSubscription {
   auth      String
   userAgent String?
   createdAt DateTime @default(now())
+  lastUsedAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+/// The RyzeOS iPhone/iPad app's notification address (Apple Push Notification service device token).
+model DeviceToken {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token      String   @unique
+  platform   String   @default("ios")
+  createdAt  DateTime @default(now())
   lastUsedAt DateTime @default(now())
 
   @@index([userId])

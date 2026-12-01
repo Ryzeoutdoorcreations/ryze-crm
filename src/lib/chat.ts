@@ -212,7 +212,11 @@ async function notify(s: ChatSession, ch: OpenChannel, text: string, photos: num
     && (crewSees || m.user.role.key !== "installer")).map((m) => m.userId);
   if (!to.length) return;
   // Only people with notifications turned on need their badge number.
-  const withDevices = (await db.pushSubscription.findMany({ where: { userId: { in: to } }, select: { userId: true }, distinct: ["userId"] })).map((d) => d.userId);
+  const [web, app] = await Promise.all([
+    db.pushSubscription.findMany({ where: { userId: { in: to } }, select: { userId: true }, distinct: ["userId"] }),
+    db.deviceToken.findMany({ where: { userId: { in: to } }, select: { userId: true }, distinct: ["userId"] }),
+  ]);
+  const withDevices = [...new Set([...web, ...app].map((d) => d.userId))];
   if (!withDevices.length) return;
   const badge = await badgeCounts(withDevices, true);
   const what = (GIF_BODY.test(text) ? "sent a GIF" : text) || (photos > 1 ? `📷 ${photos} photos` : "📷 Photo");

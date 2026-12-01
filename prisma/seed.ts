@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import { DEFAULT_ROLES } from "../src/lib/permissions";
 import { RATE_SHEETS, serviceOf } from "../src/lib/rate-sheet-data";
 import { BASE_MATCH, DEFAULT_MATERIALS, DEFAULT_VENDORS } from "../src/lib/purchasing-defaults";
+import { APP_REVIEW_EMAIL } from "../src/lib/app-review";
 
 const db = new PrismaClient();
 
@@ -204,6 +205,21 @@ async function main() {
       db.pipelineStage.findUniqueOrThrow({ where: { pipeline_key: { pipeline: PipelineKind.SALES, key } } })));
     await db.automationRule.create({ data: { name: "No reply 72 hours after the quote → Rehash", fromStageId: from.id, toStageId: to.id, hours: 72 } });
     await db.setting.create({ data: { key: "automations.seeded", value: true } });
+  }
+  // Apple's App Review login for the iPhone/iPad app (src/lib/app-review.ts). Its password follows APP_REVIEW_PASSWORD;
+  // removing the variable switches the account off.
+  {
+    const reviewPassword = process.env.APP_REVIEW_PASSWORD?.trim();
+    const existing = await db.user.findUnique({ where: { email: APP_REVIEW_EMAIL } });
+    if (reviewPassword && reviewPassword.length >= 10) {
+      const rep = await db.role.findUniqueOrThrow({ where: { key: "sales_rep" } });
+      const passwordHash = existing && (await bcrypt.compare(reviewPassword, existing.passwordHash)) ? existing.passwordHash : await bcrypt.hash(reviewPassword, 10);
+      await db.user.upsert({ where: { email: APP_REVIEW_EMAIL },
+        update: { passwordHash, roleId: rep.id, active: true, deletedAt: null, mustChangePassword: false },
+        create: { name: "Apple App Review", email: APP_REVIEW_EMAIL, passwordHash, roleId: rep.id } });
+    } else if (existing?.active) {
+      await db.user.update({ where: { id: existing.id }, data: { active: false } });
+    }
   }
   const ownerEmail = process.env.SEED_OWNER_EMAIL?.trim().toLowerCase();
   const ownerPassword = process.env.SEED_OWNER_PASSWORD?.trim();

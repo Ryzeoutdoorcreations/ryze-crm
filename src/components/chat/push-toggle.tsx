@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { appPushTurnedOff, clearAppPushOff, inApp, registerAppPush, unregisterAppPush } from "@/lib/native-app";
 
 type State = "loading" | "unsupported" | "install" | "off" | "on" | "blocked";
 
@@ -28,6 +29,7 @@ async function subscribe() {
 
 /** Called when Messages opens: if notifications were allowed on this device, make sure the server still has it. */
 export async function refreshPush() {
+  if (inApp()) { if (!appPushTurnedOff()) await registerAppPush(false).catch(() => {}); return; }
   try { if (supported() && Notification.permission === "granted") await subscribe(); } catch { /* try again next time */ }
 }
 
@@ -37,6 +39,11 @@ export function PushToggle() {
   const [err, setErr] = useState("");
   useEffect(() => {
     (async () => {
+      if (inApp()) {
+        const { PushNotifications } = await import("@capacitor/push-notifications");
+        const { receive } = await PushNotifications.checkPermissions();
+        return setState(receive === "denied" ? "blocked" : receive === "granted" && !appPushTurnedOff() ? "on" : "off");
+      }
       if (isIOS() && !standalone()) return setState("install");
       if (!supported()) return setState("unsupported");
       if (Notification.permission === "denied") return setState("blocked");
@@ -48,6 +55,7 @@ export function PushToggle() {
   const turnOn = async () => {
     setErr("");
     try {
+      if (inApp()) { clearAppPushOff(); const r = await registerAppPush(true); return setState(r === "granted" ? "on" : r === "denied" ? "blocked" : "off"); }
       const p = await Notification.requestPermission();
       if (p !== "granted") return setState(p === "denied" ? "blocked" : "off");
       await subscribe();
@@ -55,6 +63,7 @@ export function PushToggle() {
     } catch (e) { setErr((e as Error).message || "Couldn't turn on notifications."); }
   };
   const turnOff = async () => {
+    if (inApp()) { await unregisterAppPush(); return setState("off"); }
     const sub = await (await navigator.serviceWorker.getRegistration("/"))?.pushManager.getSubscription();
     if (sub) { await fetch("/api/push", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) }); await sub.unsubscribe(); }
     setState("off");

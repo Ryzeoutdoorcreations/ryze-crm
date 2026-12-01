@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
@@ -43,6 +43,7 @@ async function updateContact(formData: FormData) {
   if (oldDigits !== (newPhone ?? "").slice(-10)) await phoneChanged(id, newPhone);
   await audit(session.user.id, "customer", id, "update_contact", { before, after: { displayName, phone: newPhone, email } });
   revalidatePath(`/customers/${id}`);
+  redirect(`/customers/${id}`);
 }
 
 async function addNote(formData: FormData) {
@@ -59,8 +60,8 @@ async function addNote(formData: FormData) {
 }
 
 /** A titled group of rows, styled like the list pages (grey heading above a white card). */
-const Group = ({ title, count, action, children }: { title: string; count?: number; action?: React.ReactNode; children: React.ReactNode }) => (
-  <section>
+const Group = ({ id, title, count, action, children }: { id?: string; title: string; count?: number; action?: React.ReactNode; children: React.ReactNode }) => (
+  <section id={id} className="scroll-mt-20">
     <div className="mb-1 flex items-end justify-between gap-2 px-1">
       <h2 className="text-sm font-semibold text-slate-500">{title}{count !== undefined && <span className="ml-1.5 font-normal text-slate-400">{count}</span>}</h2>
       {action}
@@ -79,18 +80,23 @@ const Svg = ({ d }: { d: React.ReactNode }) => (
   <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>{d}</svg>
 );
 
-/** Same card, but it folds open and closed. */
+/** A white card that folds open and closed (for the less-used things on the Details tab). */
 const Collapsible = ({ title, count, open, children }: { title: string; count: number; open?: boolean; children: React.ReactNode }) => (
-  <details open={open} className="group bg-white rounded-xl border border-slate-200 p-5">
-    <summary className="flex cursor-pointer list-none items-center gap-2 font-semibold text-slate-900">
-      <span className="text-slate-400 transition-transform group-open:rotate-90">▶</span>{title}
-      <span className="text-sm font-normal text-slate-400">{count}</span>
+  <details open={open} className="group rounded-xl border border-slate-200 bg-white">
+    <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 font-semibold text-slate-900">
+      {title}<span className="text-sm font-normal text-slate-400">{count}</span>
+      <span className="ml-auto text-slate-400 transition-transform group-open:rotate-90" aria-hidden>›</span>
     </summary>
-    <div className="mt-3">{children}</div>
+    <div className="border-t border-slate-100 px-4 py-3">{children}</div>
   </details>
 );
 
-export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string }> }) {
+/** How many rows a section shows before "Show all" (one extra row is shown rather than a "Show all" for just one). */
+const FEW = 3;
+const TABS = ["overview", "texts", "notes", "details"] as const;
+type Tab = (typeof TABS)[number];
+
+export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; tab?: string; edit?: string; new?: string; all?: string }> }) {
   const session = await requireAccess("customers");
   const { perms } = session;
   const { id } = await params;
@@ -149,164 +155,206 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const dealRows: ListRow[] = c.opportunities.map((o) => ({ id: o.id, name: o.title,
     sub: [shortDate(o.createdAt), o.owner?.name], status: { label: o.stage.name, dot: o.stage.color as `#${string}` }, right: Number(o.value) ? usd(o.value) : null }));
 
+  // The page is split into tabs so the first screen is just who they are and what's going on.
+  // Financing messages come back to the Details tab, where the GoodLeap card lives.
+  const tab: Tab = (TABS as readonly string[]).includes(sp.tab ?? "") ? sp.tab as Tab
+    : sp.finok || sp.finerror ? "details" : "overview";
+  if (tab === "texts" && !texts) redirect(`/customers/${c.id}`);
+  const base = `/customers/${c.id}`;
+  const tabHref = (t: Tab) => (t === "overview" ? base : `${base}?tab=${t}`);
+  const editing = canEdit && sp.edit === "1";
+  const canQuote = can(perms, "quotes", "create");
+  const canService = can(perms, "warranty", "create");
+  const canInvoice = can(perms, "financials", "create");
+  const newLink = (what: string) => <Link href={sp.new === what ? base : `${base}?new=${what}#${what}s`} scroll={false} className="text-sm font-medium text-violet-700">{sp.new === what ? "Cancel" : "＋ New"}</Link>;
+  /** The first few rows of a section, with "Show all" for the rest. */
+  const few = (key: string, rows: ListRow[], icon: Parameters<typeof RowList>[0]["icon"]) => (
+    <>
+      <RowList rows={sp.all === key || rows.length <= FEW + 1 ? rows : rows.slice(0, FEW)} icon={icon} />
+      {rows.length > FEW + 1 && (
+        <Link href={sp.all === key ? `${base}#${key}` : `${base}?all=${key}#${key}`} scroll={false} className="mt-1 block px-1 py-1 text-sm font-medium text-violet-700">
+          {sp.all === key ? "Show fewer" : `Show all ${rows.length}`}</Link>)}
+    </>
+  );
+  const input = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm";
+  const counts: Record<Tab, number | null> = { overview: null, texts: unreadTexts || null, notes: notes.length || null, details: null };
+  const labels: Record<Tab, string> = { overview: "Overview", texts: "Texts", notes: "Notes", details: "Details" };
+
   return (
-    <div className="mx-auto max-w-3xl space-y-5">
+    <div className="mx-auto max-w-3xl space-y-4">
       {sp.deleted === "quote" && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">Quote deleted.</p>}
 
       <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
-        <div className="flex items-start justify-between gap-3">
-          <h1 className="text-2xl font-bold leading-tight text-slate-900">{c.displayName}</h1>
-          <span className={`mt-1 shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold ${badge.cls}`}>{badge.label}</span>
-        </div>
-        {fullAddress && <Directions address={fullAddress} className="mt-1 block text-left text-slate-600 hover:text-violet-700">{fullAddress}</Directions>}
-        <p className="mt-1 text-sm text-slate-500">{[phone(c.phone), c.email].filter(Boolean).join(" · ")}</p>
-        {canEdit && (
-          <details className="mt-2 text-sm">
-            <summary className="cursor-pointer list-none text-violet-700">Edit name, phone or email</summary>
-            <form action={updateContact} className="mt-2 grid gap-2 sm:grid-cols-3">
-              <input type="hidden" name="customerId" value={c.id} />
-              <input name="displayName" defaultValue={c.displayName} placeholder="Name" className="rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm" />
-              <input name="phone" type="tel" defaultValue={c.phone ?? ""} placeholder="Phone" className="rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm" />
-              <input name="email" type="email" defaultValue={c.email ?? ""} placeholder="Email" className="rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm" />
-              <button className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white sm:col-span-3 sm:justify-self-start">Save</button>
-              <p className="text-xs text-slate-500 sm:col-span-3">Changing the phone moves texts from the old number off this customer (to Unknown numbers, or to whoever has that number).</p>
-            </form>
-          </details>
-        )}
-        {(c.leadSource || c.tags.length > 0) && <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
-          {c.leadSource && <span className="rounded-full bg-violet-50 px-2 py-0.5 text-violet-800">Source: {c.leadSource.name}</span>}
-          {c.tags.map((t) => <span key={t} className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-600">{t}</span>)}</div>}
-        <div className="mt-4 grid grid-cols-4 gap-2">
-          {c.phone ? <a href={`tel:${c.phone}`} className={tile}><Svg d={ICON.call} />Call</a> : <span className={off}><Svg d={ICON.call} />Call</span>}
-          {showTexts ? <a href="#texts" className={`${tile} relative`}><Svg d={ICON.text} />Text
-            {unreadTexts > 0 && <span className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-violet-600" aria-label="New texts" />}</a>
-            : <span className={off}><Svg d={ICON.text} />Text</span>}
-          {c.email ? <a href={`mailto:${c.email}`} className={tile}><Svg d={ICON.email} />Email</a> : <span className={off}><Svg d={ICON.email} />Email</span>}
-          {fullAddress ? <Directions address={fullAddress} className={tile}><Svg d={ICON.map} />Directions</Directions> : <span className={off}><Svg d={ICON.map} />Directions</span>}
-        </div>
+        {editing ? (
+          <form action={updateContact} className="space-y-2">
+            <input type="hidden" name="customerId" value={c.id} />
+            <h1 className="text-lg font-semibold text-slate-900">Edit contact</h1>
+            <label className="block text-sm text-slate-600">Name<input name="displayName" defaultValue={c.displayName} className={`mt-1 ${input}`} /></label>
+            <label className="block text-sm text-slate-600">Phone<input name="phone" type="tel" defaultValue={c.phone ?? ""} className={`mt-1 ${input}`} /></label>
+            <label className="block text-sm text-slate-600">Email<input name="email" type="email" defaultValue={c.email ?? ""} className={`mt-1 ${input}`} /></label>
+            <p className="text-xs text-slate-500">Changing the phone moves texts from the old number off this customer (to Unknown numbers, or to whoever has that number).</p>
+            <div className="flex gap-2 pt-1">
+              <button className="rounded-lg bg-slate-900 px-5 py-2 text-sm font-medium text-white">Save</button>
+              <Link href={base} className="rounded-lg px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100">Cancel</Link>
+            </div>
+          </form>
+        ) : (<>
+          <div className="flex items-start justify-between gap-3">
+            <h1 className="min-w-0 text-2xl font-bold leading-tight text-slate-900">{c.displayName}</h1>
+            {canEdit && <Link href={`${base}?edit=1`} className="-mr-1 shrink-0 rounded-lg px-2 py-1 text-sm font-medium text-violet-700 hover:bg-violet-50">Edit</Link>}
+          </div>
+          <div className="mt-1.5 flex flex-wrap gap-1.5 text-xs">
+            <span className={`rounded-full px-2.5 py-0.5 font-semibold ${badge.cls}`}>{badge.label}</span>
+            {c.leadSource && <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-600">{c.leadSource.name}</span>}
+            {c.tags.map((t) => <span key={t} className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-600">{t}</span>)}
+          </div>
+          <div className="mt-3 space-y-0.5 text-sm text-slate-600">
+            {fullAddress && <p>{fullAddress}</p>}
+            {(c.phone || c.email) && <p className="truncate">{[phone(c.phone), c.email].filter(Boolean).join(" · ")}</p>}
+          </div>
+          <div className="mt-4 grid grid-cols-4 gap-2">
+            {c.phone ? <a href={`tel:${c.phone}`} className={tile}><Svg d={ICON.call} />Call</a> : <span className={off}><Svg d={ICON.call} />Call</span>}
+            {showTexts ? <Link href={tabHref("texts")} scroll={false} className={`${tile} relative`}><Svg d={ICON.text} />Text
+              {unreadTexts > 0 && <span className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-violet-600" aria-label="New texts" />}</Link>
+              : <span className={off}><Svg d={ICON.text} />Text</span>}
+            {c.email ? <a href={`mailto:${c.email}`} className={tile}><Svg d={ICON.email} />Email</a> : <span className={off}><Svg d={ICON.email} />Email</span>}
+            {fullAddress ? <Directions address={fullAddress} className={tile}><Svg d={ICON.map} />Directions</Directions> : <span className={off}><Svg d={ICON.map} />Directions</span>}
+          </div>
+          {c.invoices.length > 0 && (
+            <div className="mt-4 flex justify-between border-t border-slate-100 pt-3 text-sm">
+              <span className="text-slate-500">Balance due <b className={`ml-1 tabular-nums ${balance > 0 ? "text-amber-700" : "text-slate-900"}`}>{usd(balance, 2)}</b></span>
+              <span className="text-slate-500">Paid <b className="ml-1 tabular-nums text-green-700">{usd(lifetime, 2)}</b></span>
+            </div>
+          )}
+        </>)}
       </section>
 
-      {(c.invoices.length > 0 || c.quotes.length > 0) && (
-        <div className="grid grid-cols-3 divide-x divide-slate-100 rounded-xl border border-slate-200 bg-white text-center">
-          <div className="p-3"><p className="text-xs text-slate-500">Balance due</p><p className={`font-semibold tabular-nums ${balance > 0 ? "text-amber-700" : ""}`}>{usd(balance, 2)}</p></div>
-          <div className="p-3"><p className="text-xs text-slate-500">Paid to date</p><p className="font-semibold tabular-nums text-green-700">{usd(lifetime, 2)}</p></div>
-          <div className="p-3"><p className="text-xs text-slate-500">Quotes · Jobs</p><p className="font-semibold tabular-nums">{c.quotes.length} · {c.jobs.length}</p></div>
-        </div>
-      )}
+      <nav className={`grid gap-1 rounded-xl bg-slate-200/70 p-1 ${texts ? "grid-cols-4" : "grid-cols-3"}`} aria-label="Customer sections">
+        {TABS.filter((t) => t !== "texts" || texts).map((t) => (
+          <Link key={t} href={tabHref(t)} scroll={false} aria-current={t === tab ? "page" : undefined}
+            className={`flex items-center justify-center gap-1 rounded-lg py-2 text-sm font-medium ${t === tab ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}>
+            {labels[t]}{counts[t] && <span className={`rounded-full px-1.5 text-xs ${t === "texts" ? "bg-violet-600 text-white" : "text-slate-400"}`}>{counts[t]}</span>}
+          </Link>
+        ))}
+      </nav>
 
-      {texts && (
-        <section id="texts" className="scroll-mt-20">
-          <div className="mb-1 flex items-end justify-between gap-2 px-1">
-            <h2 className="text-sm font-semibold text-slate-500">Texts{texts.rows.length > 0 && <span className="ml-1.5 font-normal text-slate-400">{texts.rows.length}</span>}</h2>
-            <Link href={`/texts/${c.id}`} className="text-sm text-violet-700">Full screen</Link>
-          </div>
+      {tab === "overview" && (<>
+        {can(perms, "scheduling") && (
+          <CustomerAppointments customerId={c.id} focusId={sp.appt} canEdit={can(perms, "scheduling", "edit")} canPickRep={!session.user.role.ownRecordsOnly}
+            back={`/customers/${c.id}${sp.appt ? `?appt=${sp.appt}` : ""}`} saved={!!sp.apptSaved} error={sp.apptError} />
+        )}
+        <TasksPanel customer={{ id: c.id, name: c.displayName }} />
+
+        {(c.quotes.length > 0 || canQuote) && (
+          <Group id="quotes" title="Quotes" count={c.quotes.length} action={canQuote && c.quotes.length > 0 && newLink("quote")}>
+            {canQuote && (sp.new === "quote" || !c.quotes.length) && (
+              <form action={createQuote} className="mb-2 flex gap-2 rounded-xl border border-slate-200 bg-white p-3">
+                <input type="hidden" name="customerId" value={c.id} />
+                <input name="title" autoFocus={sp.new === "quote"} placeholder="Project title, e.g. Backyard turf and pavers" className={`min-w-0 flex-1 ${input}`} />
+                <button className="rounded-lg bg-violet-700 px-4 text-sm font-medium text-white">Create quote</button>
+              </form>
+            )}
+            {c.quotes.length > 0 && few("quotes", quoteRows, "quote")}
+          </Group>
+        )}
+        {c.contracts.length > 0 && <Group id="contracts" title="Contracts" count={c.contracts.length}>{few("contracts", contractRows, "contract")}</Group>}
+        {c.jobs.length > 0 && <Group id="jobs" title="Jobs" count={c.jobs.length}>{few("jobs", jobRows, "job")}</Group>}
+        {can(perms, "financials") && (c.invoices.length > 0 || canInvoice) && (
+          <Group id="invoices" title="Invoices" count={c.invoices.length} action={canInvoice && newLink("invoice")}>
+            {canInvoice && sp.new === "invoice" && (
+              <div className="mb-2">
+                <NewInvoiceForm customerId={c.id} back={`${base}?new=invoice`} defaultKind="standard" open />
+                {c.jobs.length > 0 && <p className="mt-1 px-1 text-xs text-slate-500">To bill against a job (and see what is left to bill), open the job first.</p>}
+              </div>
+            )}
+            {c.invoices.length > 0 ? few("invoices", invoiceRows, "invoice") : sp.new !== "invoice" && <p className="px-1 text-sm text-slate-500">No invoices yet.</p>}
+          </Group>
+        )}
+        {(c.serviceCalls.length > 0 || (canService && c.jobs.length > 0)) && (
+          <Group id="service" title="Service calls" count={c.serviceCalls.length}
+            action={canService && <Link href={`/service/new?customer=${c.id}`} className="text-sm font-medium text-violet-700">＋ New</Link>}>
+            {c.serviceCalls.length > 0 ? few("service", serviceRows, "service") : <p className="px-1 text-sm text-slate-500">No service calls.</p>}
+          </Group>
+        )}
+      </>)}
+
+      {tab === "texts" && texts && (
+        <section id="texts">
+          <div className="mb-1 flex justify-end px-1"><Link href={`/texts/${c.id}`} className="text-sm text-violet-700">Full screen</Link></div>
           <TextConversation customerId={c.id} initial={texts.rows} optOut={texts.optOut} canSend={canSendTexts(perms)} ready={textingReady()} templates={textTemplates} />
         </section>
       )}
 
-      {can(perms, "scheduling") && (
-        <CustomerAppointments customerId={c.id} focusId={sp.appt} canEdit={can(perms, "scheduling", "edit")} canPickRep={!session.user.role.ownRecordsOnly}
-          back={`/customers/${c.id}${sp.appt ? `?appt=${sp.appt}` : ""}`} saved={!!sp.apptSaved} error={sp.apptError} />
-      )}
-      <TasksPanel customer={{ id: c.id, name: c.displayName }} />
-
-      <Group title="Quotes" count={c.quotes.length}>
-        {can(perms, "quotes", "create") && (
-          <details className="group mb-2 rounded-xl border border-violet-200 bg-violet-50/60" open={!c.quotes.length}>
-            <summary className="cursor-pointer list-none px-4 py-3 text-sm font-semibold text-violet-800">＋ New quote</summary>
-            <form action={createQuote} className="flex gap-2 px-4 pb-3">
+      {tab === "notes" && (
+        <section className="space-y-3">
+          {canEdit && (
+            <form action={addNote} className="flex gap-2 rounded-xl border border-slate-200 bg-white p-3">
               <input type="hidden" name="customerId" value={c.id} />
-              <input name="title" placeholder="Project title, e.g. Backyard turf and pavers" className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm" />
-              <button className="rounded-lg bg-violet-700 px-4 text-sm font-medium text-white">Create</button>
+              <textarea name="body" rows={2} placeholder="Add a note about this client" className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm" />
+              <button className="self-end rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white">Save</button>
             </form>
-          </details>
-        )}
-        {c.quotes.length > 0 ? <RowList rows={quoteRows} icon="quote" /> : !can(perms, "quotes", "create") && <p className="px-1 text-sm text-slate-500">No quotes yet.</p>}
-      </Group>
-      {c.contracts.length > 0 && <Group title="Contracts" count={c.contracts.length}><RowList rows={contractRows} icon="contract" /></Group>}
-      <Group title="Jobs" count={c.jobs.length}>
-        {c.jobs.length ? <RowList rows={jobRows} icon="job" /> : <p className="px-1 text-sm text-slate-500">No jobs yet. A job is created when a deal is won.</p>}
-      </Group>
-      {(c.serviceCalls.length > 0 || (can(perms, "warranty", "create") && c.jobs.length > 0)) && (
-        <Group title="Service calls" count={c.serviceCalls.length}>
-          {can(perms, "warranty", "create") && <Link href={`/service/new?customer=${c.id}`} className="mb-2 block rounded-lg border border-dashed border-violet-300 px-4 py-2.5 text-center text-sm font-medium text-violet-700 hover:bg-violet-50">+ New service call</Link>}
-          {c.serviceCalls.length > 0 && <RowList rows={serviceRows} icon="service" />}
-        </Group>
-      )}
-      {can(perms, "financials") && (
-        <Group title="Invoices" count={c.invoices.length}>
-          {c.invoices.length ? <RowList rows={invoiceRows} icon="invoice" /> : <p className="px-1 text-sm text-slate-500">No invoices yet.</p>}
-          {can(perms, "financials", "create") && <div className="mt-2"><NewInvoiceForm customerId={c.id} back={`/customers/${c.id}`} defaultKind="standard" /></div>}
-          {can(perms, "financials", "create") && c.jobs.length > 0 && <p className="mt-2 px-1 text-xs text-slate-500">To bill against a job (and see what is left to bill), open the job first.</p>}
-        </Group>
+          )}
+          {notes.length ? (
+            <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white text-sm">{notes.map((n) => (
+              <li key={n.id} className="px-4 py-3">
+                <p className="whitespace-pre-wrap text-slate-800">{n.body}</p>
+                <p className="mt-1 text-xs text-slate-500">{n.user?.name ?? "System"} · {n.occurredAt.toLocaleString("en-US", { timeZone: "America/Phoenix", dateStyle: "medium", timeStyle: "short" })}</p>
+              </li>))}
+            </ul>
+          ) : <p className="px-1 text-sm text-slate-500">No notes yet.</p>}
+        </section>
       )}
 
-      <Collapsible title="Notes" count={notes.length} open>
-        {canEdit && (
-          <form action={addNote} className="flex gap-2 mb-3">
-            <input type="hidden" name="customerId" value={c.id} />
-            <textarea name="body" rows={2} placeholder="Add a note about this client" className="flex-1 rounded-md border border-slate-300 px-3 py-2 text-base sm:text-sm" />
-            <button className="rounded-md bg-slate-900 text-white px-4 text-sm">Save</button>
-          </form>
+      {tab === "details" && (<>
+        {c.opportunities.length > 0 && <Group title="Sales pipeline" count={c.opportunities.length}><RowList rows={dealRows.map((r) => ({ ...r, name: bare(r.name) ?? r.name }))} icon="deal" /></Group>}
+        <Group title="Properties" count={c.properties.length}>
+          {c.properties.length ? (
+            <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">{c.properties.map((pr) => {
+              const a = [pr.street1, pr.street2, pr.city, pr.state, pr.zip].filter(Boolean).join(", ");
+              const body = <><Svg d={ICON.map} /><span className="min-w-0 flex-1"><span className="block truncate font-semibold text-slate-900">{pr.street1 ?? pr.name ?? "Property"}</span>
+                <span className="block truncate text-sm text-slate-500">{[pr.city, pr.state, pr.zip].filter(Boolean).join(" ")}</span></span>
+                {pr.isBilling && <span className="text-sm text-slate-500">Billing</span>}</>;
+              const row = "flex w-full items-center gap-3 px-4 py-3 text-left text-slate-400";
+              return <li key={pr.id}>{a ? <Directions address={a} className={`${row} hover:bg-slate-50 active:bg-slate-100`}>{body}</Directions> : <div className={row}>{body}</div>}</li>;
+            })}</ul>) : <p className="px-1 text-sm text-slate-500">No property on file yet.</p>}
+        </Group>
+
+        {can(perms, "financials") && <FinancingCard customerId={c.id} back={tabHref("details")} ok={sp.finok} error={sp.finerror}
+          canLink={can(perms, "financials", "create") || can(perms, "financials", "edit")} canInstall={can(perms, "financials", "edit") || can(perms, "production", "edit")} />}
+        {arcsiteReady() && (() => {
+          const open = c.opportunities.filter((o) => !o.stage.isLost);
+          const projects = [...new Map([...c.opportunities.filter((o) => o.arcsiteProjectId).map((o) => [o.arcsiteProjectId!, o.title] as const),
+            ...c.quotes.filter((q) => q.arcsiteProjectId).map((q) => [q.arcsiteProjectId!, q.title ?? "ArcSite project"] as const)])];
+          return (
+            <Collapsible title="ArcSite" count={projects.length}>
+              {projects.length ? <ul className="space-y-2 text-sm">{projects.map(([pid, title]) => (
+                <li key={pid} className="flex flex-wrap items-center gap-3"><span className="flex-1">{title} <span className="text-xs text-slate-500">· project {pid}</span></span>
+                  <span className="text-xs text-slate-500">In the ArcSite app, look for {c.displayName}</span></li>))}</ul>
+                : <p className="text-sm text-slate-500">No ArcSite project yet. One is made automatically when a sales appointment is booked.</p>}
+              {!projects.length && open.length > 0 && canQuote && (
+                <form action={createArcsiteProjectAction} className="mt-3"><input type="hidden" name="customerId" value={c.id} />
+                  <button className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium">Create ArcSite project now</button></form>)}
+            </Collapsible>);
+        })()}
+        {recordings.length > 0 && (
+          <Collapsible title="Sales recordings (Siro)" count={recordings.length}>
+            <ul className="space-y-3 text-sm">{recordings.map((r) => (
+              <li key={r.id} className="rounded-lg border border-slate-100 p-3">
+                <div className="flex flex-wrap items-center gap-2"><b className="text-slate-900">{r.title ?? "Recording"}</b>
+                  <span className="text-slate-500">{date(r.appointment?.startAt ?? r.recordedAt ?? r.createdAt)}{r.durationMs ? ` · ${Math.round(r.durationMs / 60_000)} min` : ""}</span>
+                  {r.link && <a href={r.link} target="_blank" rel="noreferrer" className="ml-auto text-violet-700 hover:underline">Listen in Siro ↗</a>}</div>
+                {r.summary && <p className="mt-1 whitespace-pre-wrap text-slate-700">{r.summary}</p>}
+                {Array.isArray(r.details) && r.details.length > 0 && (
+                  <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-0.5 sm:grid-cols-2">{(r.details as { name: string; value: string }[]).map((d, i) => (
+                    <div key={i} className="flex gap-1"><dt className="text-slate-500">{d.name}:</dt><dd className="text-slate-800">{d.value}</dd></div>))}</dl>)}
+              </li>))}</ul>
+          </Collapsible>
         )}
-        {notes.length ? (
-          <ul className="text-sm space-y-3">{notes.map((n) => (
-            <li key={n.id} className="rounded-lg bg-amber-50/60 border border-amber-100 px-3 py-2">
-              <p className="whitespace-pre-wrap text-slate-800">{n.body}</p>
-              <p className="mt-1 text-xs text-slate-500">{n.user?.name ?? "System"} · {n.occurredAt.toLocaleString("en-US", { timeZone: "America/Phoenix", dateStyle: "medium", timeStyle: "short" })}</p>
-            </li>))}
-          </ul>
-        ) : <p className="text-sm text-slate-500">No notes yet.</p>}
-      </Collapsible>
-
-      {c.opportunities.length > 0 && <Group title="Sales pipeline" count={c.opportunities.length}><RowList rows={dealRows.map((r) => ({ ...r, name: bare(r.name) ?? r.name }))} icon="deal" /></Group>}
-      <Group title="Properties" count={c.properties.length}>
-        {c.properties.length ? (
-          <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">{c.properties.map((pr) => {
-            const a = [pr.street1, pr.street2, pr.city, pr.state, pr.zip].filter(Boolean).join(", ");
-            const body = <><Svg d={ICON.map} /><span className="min-w-0 flex-1"><span className="block truncate font-semibold text-slate-900">{pr.street1 ?? pr.name ?? "Property"}</span>
-              <span className="block truncate text-sm text-slate-500">{[pr.city, pr.state, pr.zip].filter(Boolean).join(" ")}</span></span>
-              {pr.isBilling && <span className="text-sm text-slate-500">Billing</span>}</>;
-            const row = "flex w-full items-center gap-3 px-4 py-3 text-left text-slate-400";
-            return <li key={pr.id}>{a ? <Directions address={a} className={`${row} hover:bg-slate-50 active:bg-slate-100`}>{body}</Directions> : <div className={row}>{body}</div>}</li>;
-          })}</ul>) : <p className="px-1 text-sm text-slate-500">No property on file yet.</p>}
-      </Group>
-
-      {can(perms, "financials") && <FinancingCard customerId={c.id} back={`/customers/${c.id}`} ok={sp.finok} error={sp.finerror}
-        canLink={can(perms, "financials", "create") || can(perms, "financials", "edit")} canInstall={can(perms, "financials", "edit") || can(perms, "production", "edit")} />}
-      {arcsiteReady() && (() => {
-        const open = c.opportunities.filter((o) => !o.stage.isLost);
-        const projects = [...new Map([...c.opportunities.filter((o) => o.arcsiteProjectId).map((o) => [o.arcsiteProjectId!, o.title] as const),
-          ...c.quotes.filter((q) => q.arcsiteProjectId).map((q) => [q.arcsiteProjectId!, q.title ?? "ArcSite project"] as const)])];
-        return (
-          <Collapsible title="ArcSite" count={projects.length}>
-            {projects.length ? <ul className="space-y-2 text-sm">{projects.map(([pid, title]) => (
-              <li key={pid} className="flex flex-wrap items-center gap-3"><span className="flex-1">{title} <span className="text-xs text-slate-500">· project {pid}</span></span>
-                <span className="text-xs text-slate-500">In the ArcSite app, look for {c.displayName}</span></li>))}</ul>
-              : <p className="text-sm text-slate-500">No ArcSite project yet. One is made automatically when a sales appointment is booked.</p>}
-            {!projects.length && open.length > 0 && can(perms, "quotes", "create") && (
-              <form action={createArcsiteProjectAction} className="mt-3"><input type="hidden" name="customerId" value={c.id} />
-                <button className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium">Create ArcSite project now</button></form>)}
-          </Collapsible>);
-      })()}
-      {recordings.length > 0 && (
-        <Collapsible title="Sales recordings (Siro)" count={recordings.length}>
-          <ul className="space-y-3 text-sm">{recordings.map((r) => (
-            <li key={r.id} className="rounded-lg border border-slate-100 p-3">
-              <div className="flex flex-wrap items-center gap-2"><b className="text-slate-900">{r.title ?? "Recording"}</b>
-                <span className="text-slate-500">{date(r.appointment?.startAt ?? r.recordedAt ?? r.createdAt)}{r.durationMs ? ` · ${Math.round(r.durationMs / 60_000)} min` : ""}</span>
-                {r.link && <a href={r.link} target="_blank" rel="noreferrer" className="ml-auto text-violet-700 hover:underline">Listen in Siro ↗</a>}</div>
-              {r.summary && <p className="mt-1 whitespace-pre-wrap text-slate-700">{r.summary}</p>}
-              {Array.isArray(r.details) && r.details.length > 0 && (
-                <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-0.5 sm:grid-cols-2">{(r.details as { name: string; value: string }[]).map((d, i) => (
-                  <div key={i} className="flex gap-1"><dt className="text-slate-500">{d.name}:</dt><dd className="text-slate-800">{d.value}</dd></div>))}</dl>)}
-            </li>))}</ul>
+        <Collapsible title="Activity" count={c.activities.length}>
+          <ul className="text-sm space-y-2">{c.activities.map((a) => <li key={a.id}><span className="text-slate-500">{date(a.occurredAt)} · {a.user?.name ?? "System"} · {a.type.replaceAll("_", " ")}</span><p className="whitespace-pre-wrap">{a.body}</p></li>)}</ul>
+          {!c.activities.length && <p className="text-sm text-slate-500">No activity yet.</p>}
         </Collapsible>
-      )}
-      <Collapsible title="Activity" count={c.activities.length}>
-        <ul className="text-sm space-y-2">{c.activities.map((a) => <li key={a.id}><span className="text-slate-500">{date(a.occurredAt)} · {a.user?.name ?? "System"} · {a.type.replaceAll("_", " ")}</span><p className="whitespace-pre-wrap">{a.body}</p></li>)}</ul>
-        {!c.activities.length && <p className="text-sm text-slate-500">No activity yet.</p>}
-      </Collapsible>
+      </>)}
     </div>
   );
 }

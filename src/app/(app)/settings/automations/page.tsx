@@ -1,7 +1,9 @@
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
 import { dealsMatching } from "@/lib/automations";
-import { addRule, runNow, updateRule } from "./actions";
+import { addRule, addSoldWithRule, runNow, updateRule, updateSoldWithRule } from "./actions";
+import { soldWithRules } from "@/lib/order-ahead";
+import { galleryStyles } from "@/lib/gallery";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
 const wait = (h: number) => (h % 24 === 0 ? `${h / 24} day${h === 24 ? "" : "s"}` : `${h} hour${h === 1 ? "" : "s"}`);
@@ -9,11 +11,16 @@ const wait = (h: number) => (h % 24 === 0 ? `${h / 24} day${h === 24 ? "" : "s"}
 export default async function AutomationsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   await requireAccess("automations");
   const sp = await searchParams;
-  const [rules, stages, last] = await Promise.all([
+  const [rules, stages, last, soldWith, styles, prodStages] = await Promise.all([
     db.automationRule.findMany({ orderBy: { createdAt: "asc" } }),
     db.pipelineStage.findMany({ where: { pipeline: "SALES" }, orderBy: { order: "asc" } }),
     db.setting.findUnique({ where: { key: "automations.lastRunAt" } }),
+    soldWithRules(), galleryStyles(),
+    db.pipelineStage.findMany({ where: { pipeline: "PRODUCTION" }, orderBy: { order: "asc" } }),
   ]);
+  const styleName = (k: string) => styles.find((s) => s.key === k)?.label ?? k;
+  const prodName = (k: string) => prodStages.find((s) => s.key === k)?.name ?? "(deleted stage)";
+  const list = (xs: string[]) => (xs.length < 3 ? xs.join(" or ") : `${xs.slice(0, -1).join(", ")} or ${xs.at(-1)}`);
   const name = (id: string) => stages.find((s) => s.id === id)?.name ?? "(deleted stage)";
   const due = await Promise.all(rules.map((r) => (r.active ? dealsMatching(r, 500).then((d) => d.length) : 0)));
   return (
@@ -62,6 +69,38 @@ export default async function AutomationsPage({ searchParams }: { searchParams: 
         <input name="name" placeholder="Name (optional)" className={`${input} w-full`} />
         <button className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white">Add automation</button>
       </form>
+
+      <h2 className="pt-4 text-lg font-semibold text-slate-900">When a project is sold with…</h2>
+      <p className="text-sm text-slate-600">When a deal is won and its quote has one of these products, the new project starts in the stage you pick instead of Scheduled By Rep. Products are found by the words in <a href="/settings/gallery" className="text-violet-700 hover:underline">Settings › Gallery</a>. Lines that remove or demo something don&apos;t count.</p>
+      <ul className="space-y-2">
+        {soldWith.map((r) => (
+          <li key={r.id} className={`bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap gap-x-4 gap-y-2 items-center ${r.active ? "" : "opacity-60"}`}>
+            <div className="grow min-w-60">
+              <p className="text-sm text-slate-700">Sold with <b>{list(r.styles.map(styleName))}</b> → start in <b>{prodName(r.stageKey)}</b>
+                {!r.active && <span className="ml-2 text-xs text-amber-700">Paused</span>}</p>
+            </div>
+            <form action={updateSoldWithRule}><input type="hidden" name="ruleId" value={r.id} /><input type="hidden" name="op" value={r.active ? "pause" : "resume"} />
+              <button className="rounded-md border border-slate-300 px-2.5 py-1 text-xs">{r.active ? "Pause" : "Turn on"}</button></form>
+            <form action={updateSoldWithRule}><input type="hidden" name="ruleId" value={r.id} /><input type="hidden" name="op" value="delete" />
+              <button className="rounded-md border border-red-300 px-2.5 py-1 text-xs text-red-700">Delete</button></form>
+          </li>
+        ))}
+        {!soldWith.length && <li className="text-center text-slate-500 py-6">None yet.</li>}
+      </ul>
+      <form action={addSoldWithRule} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+        <p className="font-semibold text-slate-900">Add a “sold with” automation</p>
+        <div className="space-y-2 text-sm text-slate-700">
+          <p>When a project is sold with</p>
+          <div className="flex flex-wrap gap-2">{styles.map((st) => (
+            <label key={st.key} className="flex items-center gap-1.5 rounded-full border border-slate-300 px-3 py-1.5">
+              <input type="checkbox" name="styles" value={st.key} /> {st.label}</label>))}</div>
+          <div className="flex flex-wrap items-center gap-2"><span>start it in</span>
+            <select name="stageKey" required defaultValue="" className={input}><option value="" disabled>Stage…</option>
+              {prodStages.filter((s) => !s.isWon && !s.isLost).map((s) => <option key={s.id} value={s.key}>{s.name}</option>)}</select></div>
+        </div>
+        <button className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white">Add automation</button>
+      </form>
+
     </div>
   );
 }

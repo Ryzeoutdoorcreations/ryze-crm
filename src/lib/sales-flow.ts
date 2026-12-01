@@ -50,7 +50,8 @@ export async function advanceDeal(opportunityId: string | null | undefined, key:
 
 /**
  * Creates the production project for a won deal: customer, property, the approved quote and its
- * value carry over, and it starts in the first production stage (Scheduled By Rep). Does nothing if the deal already has a project.
+ * value carry over, and it starts in the first production stage (Scheduled By Rep). A "sold with" automation can start it
+ * somewhere else instead (BBQ islands and pergolas go to To Order, src/lib/order-ahead.ts). Does nothing if the deal already has a project.
  */
 export async function createProjectFromDeal(opportunityId: string, userId: string | null) {
   const existing = await db.job.findUnique({ where: { opportunityId }, include: { stage: true } });
@@ -58,13 +59,16 @@ export async function createProjectFromDeal(opportunityId: string, userId: strin
   const opp = await db.opportunity.findUniqueOrThrow({ where: { id: opportunityId },
     include: { quotes: { where: { status: { in: ["approved", "converted"] } }, orderBy: { approvedAt: "desc" }, take: 1 } } });
   const quote = opp.quotes[0] ?? null;
-  const stage = await productionStage("newly_sold");
+  // Loaded here, not at the top: order-ahead reaches back into this file through the gallery and projects code.
+  const special = await import("./order-ahead").then((m) => m.startStageFor(quote?.id)).catch((e) => { console.error("sold-with automation", e); return null; });
+  const stage = special?.stage ?? await productionStage("newly_sold");
+  const why = special ? ` (${special.why}, order ahead)` : "";
   if (existing) {
     // The deal's project was cancelled (its contract voided) and the deal was won again: bring the project back with the new quote.
     const job = await db.job.update({ where: { id: existing.id }, data: { stageId: stage.id, stageEnteredAt: new Date(), quoteId: quote?.id ?? existing.quoteId,
       title: quote?.title || existing.title, contractValue: quote?.total ?? opp.value, startAt: null } });
     if (quote && quote.status === "approved") await db.quote.update({ where: { id: quote.id }, data: { status: "converted" } });
-    await db.activity.create({ data: { type: "project_created", body: `Project #${job.number} reopened in ${stage.name}`, customerId: opp.customerId, opportunityId, jobId: job.id, userId } });
+    await db.activity.create({ data: { type: "project_created", body: `Project #${job.number} reopened in ${stage.name}${why}`, customerId: opp.customerId, opportunityId, jobId: job.id, userId } });
     await audit(userId, "job", job.id, "reopen_from_deal", { opportunityId, quoteId: quote?.id ?? null });
     return job;
   }
@@ -72,7 +76,7 @@ export async function createProjectFromDeal(opportunityId: string, userId: strin
     propertyId: quote?.propertyId ?? opp.propertyId, quoteId: quote?.id ?? null, opportunityId,
     stageId: stage.id, contractValue: quote?.total ?? opp.value });
   if (quote && quote.status === "approved") await db.quote.update({ where: { id: quote.id }, data: { status: "converted" } });
-  await db.activity.create({ data: { type: "project_created", body: `Project #${job.number} created in ${stage.name}`, customerId: opp.customerId, opportunityId, jobId: job.id, userId } });
+  await db.activity.create({ data: { type: "project_created", body: `Project #${job.number} created in ${stage.name}${why}`, customerId: opp.customerId, opportunityId, jobId: job.id, userId } });
   await audit(userId, "job", job.id, "create_from_deal", { opportunityId, quoteId: quote?.id ?? null });
   return job;
 }

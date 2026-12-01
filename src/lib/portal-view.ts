@@ -15,6 +15,7 @@ export const TZ = "America/Phoenix";
 export const PORTAL_STEPS = ["Agreement signed", "Welcome call", "Getting ready", "Install", "Final walkthrough", "Complete"] as const;
 const STAGE_STEP: Record<string, { step: number; say: string }> = {
   newly_sold: { step: 1, say: "Your project is booked! Our project team will call to introduce themselves and go over next steps." },
+  to_order: { step: 1, say: "Your project is booked! Some of your items are made to order, so we're placing that order now. Our project team will call to go over next steps." },
   intro_call: { step: 2, say: "Thanks for the welcome call. Next we get everything ready for your install." },
   pre_production: { step: 2, say: "We're getting your project ready: design details, any HOA or city approvals, and materials." },
   materials_pending: { step: 2, say: "We're ordering your materials. They usually arrive the day before your install." },

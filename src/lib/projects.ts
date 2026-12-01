@@ -140,6 +140,8 @@ export async function advanceTo(jobId: string, stageKey: string | null, userId: 
     db.pipelineStage.findFirst({ where: { pipeline: "PRODUCTION", key: stageKey } }),
   ]);
   if (!target || (job.stage && (job.stage.order >= target.order || [...PAUSED, "closed_out"].includes(job.stage.key)))) return null;
+  // To Order holds the job until the PM taps "Items ordered" on the job page; only the install day starting moves it on.
+  if (job.stage?.key === "to_order" && stageKey !== "in_progress") return null;
   await moveProject(jobId, target.id, { userId, reason: why });
   return target.name;
 }

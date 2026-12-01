@@ -10,7 +10,8 @@ import { date, daysSince, phone, usd } from "@/lib/format";
 import { INVOICE_KINDS, INVOICE_STATUS, STATUS_STYLE, jobBalanceToBill } from "@/lib/invoices";
 import { NewInvoiceForm } from "@/components/new-invoice-form";
 import { FinancingCard } from "@/components/financing-card";
-import { addJobNoteAction, updateJobAction, voidAdjustmentAction } from "../actions";
+import { addJobNoteAction, itemsOrderedAction, updateJobAction, voidAdjustmentAction } from "../actions";
+import { orderAheadFor, TO_ORDER } from "@/lib/order-ahead";
 import { jobAdjustments, CHARGE_TO } from "@/lib/adjustments";
 import { DeductionForm } from "@/components/deduction-form";
 import { JobWorkOrder } from "@/components/job-work-order";
@@ -72,6 +73,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
     db.jobCustomerUpdate.findMany({ where: { jobId: job.id }, orderBy: { sentAt: "desc" } }),
     updateSettings(),
   ]);
+  const toOrder = job.stage?.key === TO_ORDER ? await orderAheadFor(job.quoteId) : null;
   const senders = sentUps.length ? await db.user.findMany({ where: { id: { in: sentUps.map((u) => u.sentById).filter(Boolean) as string[] } }, select: { id: true, name: true } }) : [];
   const via = [job.customer.phone && textingReady() ? "text" : null, job.customer.email && emailReady() ? "email" : null].filter(Boolean).join(" + ") || (job.customer.phone || job.customer.email ? "text / email (not connected here)" : "(no phone or email on file)");
   const noteCount = timeline.filter((a) => a.type === "job_note").length;
@@ -91,6 +93,28 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           <JobStage jobId={job.id} stageId={job.stageId} showNext stages={stages.map((st) => ({ id: st.id, name: st.name, color: st.color,
             ask: st.key === "on_hold" ? "Why is this on hold? (waiting on HOA, materials, customer...)" : st.isLost ? "Why was this cancelled?" : undefined }))} />
         </div>
+      )}
+      {toOrder && (
+        <section id="to-order" className="rounded-xl border border-amber-300 bg-amber-50 p-5 space-y-3 scroll-mt-20">
+          <div>
+            <h2 className="font-semibold text-amber-900">📦 Order these ahead of the install</h2>
+            <p className="text-sm text-amber-800">This job sold with items that take a while to arrive, so it starts in To Order. Order them, then tap the button to move the job on.</p>
+          </div>
+          {toOrder.length ? (
+            <ul className="space-y-2">{toOrder.map((g) => (
+              <li key={g.label} className="rounded-lg bg-white border border-amber-200 px-3 py-2 text-sm">
+                <p className="font-medium text-slate-900">{g.label}</p>
+                <ul className="list-disc pl-5 text-slate-700">{g.items.map((it) => <li key={it}>{it}</li>)}</ul>
+              </li>))}</ul>
+          ) : <p className="text-sm text-amber-800">No matching items found on the quote any more. Check the quote, then move the job on.</p>}
+          {editable && (
+            <form action={itemsOrderedAction} className="flex flex-wrap items-center gap-2">
+              <input type="hidden" name="jobId" value={job.id} />
+              <input name="note" placeholder="Note (optional): supplier, order #, ETA" className="grow min-w-0 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm" />
+              <button className="w-full sm:w-auto rounded-md bg-amber-600 px-4 py-2 text-sm font-medium text-white">✓ Items ordered</button>
+            </form>
+          )}
+        </section>
       )}
       {sp.ok && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">{sp.ok}</p>}
       {sp.error && <p className="rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800">{sp.error}</p>}

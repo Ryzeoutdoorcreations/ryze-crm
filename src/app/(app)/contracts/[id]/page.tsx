@@ -8,6 +8,8 @@ import { assertCustomer } from "@/lib/scope";
 import { can } from "@/lib/permissions";
 import { usd, date } from "@/lib/format";
 import { ContractBody } from "@/components/contract-body";
+import { InstallPhotos } from "@/components/photos/install-photos";
+import { installPhotoGate } from "@/lib/photos";
 import { contractReadiness, depositPercentFor } from "@/lib/contracts";
 import { INVOICE_KINDS, INVOICE_STATUS, STATUS_STYLE } from "@/lib/invoices";
 import { depositWaiverAction, financingApprovedAction, recordDepositAction, scheduleInstallAction, sendContractAction, voidContractAction } from "../actions";
@@ -31,6 +33,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
   const host = (await headers()).get("host") ?? "ryzecrm.netlify.app";
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
   const ready = c.status === "signed" ? await contractReadiness(c.id) : null;
+  const gate = ready?.ready && !ready.scheduled ? await installPhotoGate(c.customerId) : null;
   const installDay = c.installAt?.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
   return (
     <div className="max-w-4xl space-y-5">
@@ -77,11 +80,12 @@ export default async function ContractPage({ params, searchParams }: { params: P
                 .filter(([t]) => t !== "Financing approved" || c.paymentMethod === "financing")
                 .map(([t, ok]) => <li key={t} className={`rounded-md border px-3 py-2 ${ok ? "border-green-200 bg-green-50 text-green-800" : "border-slate-200 text-slate-600"}`}>{ok ? "✓" : "○"} {t}</li>)}
             </ol>)}
+          {ready?.ready && edit && gate && !ready.scheduled && <InstallPhotos customerId={c.customerId} have={gate.have} need={gate.need} requirements={gate.requirements} missing={gate.missing} />}
           {ready?.ready && edit && (
             <form action={scheduleInstallAction} className="flex flex-wrap items-end gap-2 rounded-md border border-violet-200 bg-violet-50 px-3 py-2">
               <input type="hidden" name="contractId" value={c.id} />
               <label className="text-xs text-slate-700">Install date<input type="date" name="day" required min={today} defaultValue={installDay} className={`${input} block bg-white`} /></label>
-              <button className={`${btn} bg-violet-700 text-white`}>{ready.scheduled ? "Move install date" : "Schedule install"}</button>
+              <button disabled={!ready.scheduled && !gate?.ok} className={`${btn} bg-violet-700 text-white disabled:opacity-40`}>{ready.scheduled ? "Move install date" : "Schedule install"}</button>
               <span className="text-xs text-slate-600">{ready.scheduled ? `Install is on ${date(c.installAt)}. ` : ""}Picking the date marks the deal Closed Won and puts the project in production as Scheduled By Rep.</span>
             </form>)}
           {ready?.ready && !edit && !ready.scheduled && <p className="text-sm text-slate-600">Ready to schedule: the rep picks the install date with the customer.</p>}

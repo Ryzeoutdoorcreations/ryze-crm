@@ -56,13 +56,12 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
   const opt = q.options.find((o) => o.id === optionParam) ?? q.options[0];
   const [sels, lookGroups] = opt ? await Promise.all([selectionsForLines(opt.lineItems), db.selectionGroup.findMany({ orderBy: [{ order: "asc" }, { name: "asc" }], select: { id: true, name: true } })])
     : [new Map<string, LineSelectionView[]>(), [] as { id: string; name: string }[]];
-  const [yardPhotos, minYard, drawing, drawingPdf] = await Promise.all([
+  // Yard photos are optional since 2026-11-30 (David): photos are required when the install is scheduled instead.
+  const [yardPhotos, drawing, drawingPdf] = await Promise.all([
     db.quoteImage.findMany({ where: { quoteId: q.id, source: "yard" }, select: { id: true }, orderBy: { createdAt: "asc" } }),
-    getSetting("quotes.minYardPhotos").then(Number),
     // The ArcSite drawing picture for the option on screen (saved when the design came over).
     opt ? db.quoteImage.findFirst({ where: { quoteId: q.id, optionId: opt.id, lineItemId: null, source: { startsWith: "arcsite:" } }, select: { id: true }, orderBy: { createdAt: "desc" } }) : null,
     opt ? db.quoteImage.findFirst({ where: { quoteId: q.id, optionId: opt.id, lineItemId: null, source: { startsWith: "arcsitepdf:" } }, select: { id: true }, orderBy: { createdAt: "desc" } }) : null]);
-  const needPhotos = Math.max(minYard - yardPhotos.length, 0);
   const incentiveLive = !!q.incentiveAmount && !!q.incentiveExpiresAt && q.incentiveExpiresAt > new Date();
   const ends = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const t = optionTotals(opt.lineItems);
@@ -91,10 +90,10 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
           {publicUrl && <a href={publicUrl} target="_blank" className={`${btn} border border-slate-300`}>Customer view</a>}
           {edit && !["converted", "archived"].includes(q.status) && (
             <form action={presentQuote}><input type="hidden" name="quoteId" value={q.id} />
-              <button disabled={q.discountStatus === "pending" || needPhotos > 0} className={`${btn} border border-violet-300 text-violet-800 disabled:opacity-40`}>▶ Present</button></form>)}
+              <button disabled={q.discountStatus === "pending"} className={`${btn} border border-violet-300 text-violet-800 disabled:opacity-40`}>▶ Present</button></form>)}
           {edit && !["converted", "archived"].includes(q.status) && (
             <form action={sendQuote}><input type="hidden" name="quoteId" value={q.id} />
-              <button disabled={q.discountStatus === "pending" || needPhotos > 0} className={`${btn} bg-violet-700 text-white disabled:opacity-40`}>{emailOn && q.customer.email ? (q.publicToken ? "Email again" : "Email to customer") : q.publicToken ? "Re-share link" : "Send to customer"}</button></form>)}
+              <button disabled={q.discountStatus === "pending"} className={`${btn} bg-violet-700 text-white disabled:opacity-40`}>{emailOn && q.customer.email ? (q.publicToken ? "Email again" : "Email to customer") : q.publicToken ? "Re-share link" : "Send to customer"}</button></form>)}
           {canDeleteQuote(perms, q) && (
             <details className="relative">
               <summary className={`${btn} list-none cursor-pointer border border-red-200 text-red-700 [&::-webkit-details-marker]:hidden`}>🗑 Delete</summary>
@@ -117,9 +116,6 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
       {sendok && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">✉️ {sendok}</p>}
       {senderror && <p className="rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-900">{senderror}{publicUrl && <> Link: <span className="font-mono break-all select-all">{`${siteUrl()}${publicUrl}`}</span></>}</p>}
       {delerror && <p className="rounded-md bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-800">{delerror}</p>}
-      {edit && needPhotos > 0 && !["converted", "archived", "approved"].includes(q.status) && (
-        <a href="#yard-photos" className="block rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-900">
-          📷 Add {needPhotos} more yard photo{needPhotos === 1 ? "" : "s"} ({yardPhotos.length} of {minYard}) before you can present or send this quote. <span className="underline">Add photos</span></a>)}
 
       {q.contract ? (
         <div className="rounded-md bg-slate-50 border border-slate-200 px-4 py-3 text-sm flex flex-wrap gap-3 items-center justify-between">
@@ -357,7 +353,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
           <div id="yard-photos" className="scroll-mt-20 bg-white rounded-xl border border-slate-200 p-4 text-sm space-y-3">
             <div className="flex items-baseline justify-between gap-2">
               <h2 className="font-semibold text-slate-900">Yard photos</h2>
-              <span className={`text-xs font-medium ${needPhotos ? "text-amber-700" : "text-green-700"}`}>{needPhotos ? `${yardPhotos.length} of ${minYard} required` : `${yardPhotos.length} photos ✓`}</span>
+              <span className="text-xs text-slate-500">Optional</span>
             </div>
             {yardPhotos.length > 0 && (
               <div className="grid grid-cols-3 gap-2">
@@ -370,7 +366,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
                   </div>))}
               </div>)}
             {edit && <form action={uploadYardPhoto} className="space-y-2"><input type="hidden" name="quoteId" value={q.id} />
-              <p className="text-xs text-slate-500">Take at least {minYard} photos of the yard at the appointment (you can pick several at once). The first one shows on the proposal next to the design as a before and after.</p>
+              <p className="text-xs text-slate-500">Optional. The first photo shows on the proposal next to the design as a before and after. Photos for the job go on the customer&apos;s Photos tab, and the install can&apos;t be scheduled until there are at least a few.</p>
               <input name="photo" type="file" accept="image/*" multiple required className="block w-full text-xs file:mr-3 file:rounded-lg file:border-0 file:bg-violet-50 file:px-3 file:py-2 file:font-medium file:text-violet-800" />
               <button className={`${btn} w-full bg-slate-900 text-white`}>Upload photos</button></form>}
           </div>

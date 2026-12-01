@@ -4,6 +4,7 @@ import { audit } from "@/lib/audit";
 import { PO_IN_HAND, PO_ORDERED } from "@/lib/purchasing";
 import { can } from "@/lib/permissions";
 import type { getSession } from "@/lib/auth";
+import { jobPhotos, missingAfterPhotos } from "@/lib/photos";
 
 type Session = NonNullable<Awaited<ReturnType<typeof getSession>>>;
 
@@ -12,7 +13,7 @@ export const AUTO_RULES: Record<string, string> = {
   pos_sent: "Done by itself once every purchase order is sent",
   pos_received: "Done by itself once every purchase order is delivered or ready for will call",
 };
-export const STEP_KINDS: Record<string, string> = { check: "A tick", checkins: "Daily crew check-ins", photos: "Needs After photos" };
+export const STEP_KINDS: Record<string, string> = { check: "A tick", checkins: "Daily crew check-ins", photos: "Needs the required After photos" };
 export const PHASES = { before: "Before", during: "During", after: "After" } as const;
 export type Phase = keyof typeof PHASES;
 
@@ -140,7 +141,10 @@ export async function setStep(s: Session, jobId: string, stepId: string, done: b
     await audit(s.user.id, "job", jobId, "checklist_untick", { step: step.name });
     return null;
   }
-  if (step.kind === "photos" && !(await db.jobPhoto.count({ where: { jobId, phase: "after" } }))) throw new Error("Add the After photos first.");
+  if (step.kind === "photos") {
+    const missing = await missingAfterPhotos(jobId);
+    if (missing.length) throw new Error(`Add the After photos first: ${missing.join(", ")}.`);
+  }
   await db.jobChecklistItem.upsert({ where: { jobId_stepId: { jobId, stepId } }, update: {}, create: { jobId, stepId, doneById: s.user.id } });
   const job = await db.job.findUniqueOrThrow({ where: { id: jobId }, select: { customerId: true } });
   await db.activity.create({ data: { type: "job_note", jobId, customerId: job.customerId, userId: s.user.id, body: `✓ ${step.name}` } });
@@ -166,12 +170,14 @@ export const shortWhen = (d: Date) => d.toLocaleString("en-US", { timeZone: TZ, 
 
 /** Everything the job page and My jobs need for the checklist, photos and check-ins. */
 export async function projectPanel(s: Session, jobId: string) {
-  const [lists, photos, checkIns, punch, signOffs] = await Promise.all([
+  const [lists, photos, checkIns, punch, signOffs, board, job] = await Promise.all([
     checklistsFor([jobId]),
     db.jobPhoto.findMany({ where: { jobId, punchItemId: null }, orderBy: { createdAt: "desc" }, select: { id: true, phase: true, caption: true, createdAt: true, checkInId: true, takenById: true, takenBy: { select: { name: true } } } }),
     db.jobCheckIn.findMany({ where: { jobId }, orderBy: { createdAt: "desc" }, take: 60, include: { user: { select: { name: true } } } }),
     db.punchItem.findMany({ where: { jobId }, orderBy: { createdAt: "asc" }, include: { createdBy: { select: { name: true } }, doneBy: { select: { name: true } }, photos: { select: { id: true } } } }),
     db.jobSignOff.findMany({ where: { jobId }, orderBy: { signedAt: "desc" }, select: { id: true, signerName: true, signedAt: true, note: true, takenBy: { select: { name: true } } } }),
+    jobPhotos(s, jobId),
+    db.job.findUniqueOrThrow({ where: { id: jobId }, select: { customerId: true } }),
   ]);
   const c = lists.get(jobId)!;
   return {
@@ -186,6 +192,8 @@ export async function projectPanel(s: Session, jobId: string) {
     punch: punch.map((p) => ({ id: p.id, text: p.text, by: p.createdBy.name, when: shortWhen(p.createdAt), done: !!p.doneAt,
       doneLine: p.doneAt ? `${p.doneBy?.name ?? "Someone"} · ${shortWhen(p.doneAt)}` : null, photoIds: p.photos.map((x) => x.id) })),
     signOffs: signOffs.map((x) => ({ id: x.id, name: x.signerName, when: shortWhen(x.signedAt), note: x.note, by: x.takenBy.name })),
+    /** For the photo board (PhotoBoard): tags, required photos, GPS, videos */
+    board: { ...board, customerId: job.customerId },
   };
 }
 

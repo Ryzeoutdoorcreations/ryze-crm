@@ -7,9 +7,7 @@ import { can } from "@/lib/permissions";
 import { ownJob } from "@/lib/scope";
 import { addPermit, updatePermit } from "@/lib/permits";
 import { autoSendUpdates, sendUpdate, UPDATE_KINDS, type UpdateKind } from "@/lib/customer-updates";
-import { addCheckIn, addPunchItem, jobAccess, setPunchItem, setStep, signOffJob, PHASES } from "@/lib/projects";
-
-const MAX_PHOTO = 4_000_000;
+import { addCheckIn, addPunchItem, setPunchItem, setStep, signOffJob } from "@/lib/projects";
 
 function refresh(jobId: string) {
   revalidatePath(`/jobs/${jobId}`); revalidatePath("/crew"); revalidatePath("/projects"); revalidatePath("/production"); revalidatePath("/jobs");
@@ -37,40 +35,6 @@ export async function createCheckInAction(jobId: string, note: string): Promise<
     refresh(jobId);
     return { id };
   } catch (e) { return { error: (e as Error).message }; }
-}
-
-/** One photo (already resized in the browser) plus its small copy for the grid. */
-export async function uploadJobPhotoAction(f: FormData): Promise<{ error?: string }> {
-  const s = await getSession();
-  if (!s) return { error: "Please sign in again." };
-  const jobId = String(f.get("jobId") ?? ""), checkInId = String(f.get("checkInId") ?? "") || null, punchItemId = String(f.get("punchItemId") ?? "") || null;
-  const phase = punchItemId ? "punch" : String(f.get("phase") ?? "during");
-  const photo = f.get("photo"), thumb = f.get("thumb");
-  if (!(await jobAccess(s, jobId))) return { error: "You're not on this job." };
-  if (!(photo instanceof File) || !photo.type.startsWith("image/")) return { error: "That isn't a photo." };
-  if (photo.size > MAX_PHOTO) return { error: "That photo is too big." };
-  if (!punchItemId && !(phase in PHASES)) return { error: "Pick Before, During or After." };
-  if (punchItemId && !(await db.punchItem.findFirst({ where: { id: punchItemId, jobId } }))) return { error: "Punch item not found." };
-  if (checkInId && !(await db.jobCheckIn.findFirst({ where: { id: checkInId, jobId, userId: s.user.id } }))) return { error: "Check-in not found." };
-  const p = await db.jobPhoto.create({ data: { jobId, phase, checkInId, punchItemId, takenById: s.user.id, mime: photo.type, caption: String(f.get("caption") ?? "").trim().slice(0, 300) || null,
-    data: Buffer.from(await photo.arrayBuffer()), thumb: thumb instanceof File && thumb.size < 400_000 ? Buffer.from(await thumb.arrayBuffer()) : null } });
-  await audit(s.user.id, "job", jobId, "photo_add", { id: p.id, phase });
-  refresh(jobId);
-  return {};
-}
-
-/** Office, or whoever took it. */
-export async function deleteJobPhotoAction(photoId: string): Promise<{ error?: string }> {
-  const s = await getSession();
-  if (!s) return { error: "Please sign in again." };
-  const p = await db.jobPhoto.findUnique({ where: { id: photoId }, select: { jobId: true, takenById: true } });
-  if (!p) return {};
-  const who = await jobAccess(s, p.jobId);
-  if (who !== "office" && !(who === "crew" && p.takenById === s.user.id)) return { error: "You can't delete this photo." };
-  await db.jobPhoto.delete({ where: { id: photoId } });
-  await audit(s.user.id, "job", p.jobId, "photo_delete", { id: photoId });
-  refresh(p.jobId);
-  return {};
 }
 
 /** Add a punch list item; its photos are uploaded after with uploadJobPhotoAction (punchItemId). */

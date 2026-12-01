@@ -19,6 +19,7 @@ export const SETTINGS_GROUPS: { title: string; items: { href: string; label: str
   { title: "Production", items: [
     { href: "/settings/vendors", label: "Vendors & materials", icon: "🚚", blurb: "Who we order from, purchase orders" },
     { href: "/settings/checklist", label: "Project checklist", icon: "✅", blurb: "Job steps and customer updates" },
+    { href: "/settings/photos", label: "Required photos", icon: "📷", blurb: "Photos to take at each stage" },
     { href: "/settings/warranty", label: "Warranty", icon: "🛡️", blurb: "Coverage lengths and fees" },
   ] },
   { title: "Events", items: [

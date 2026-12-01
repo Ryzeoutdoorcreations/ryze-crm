@@ -1,19 +1,14 @@
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
-import { settingsTabsFor } from "@/lib/settings-access";
-import { SettingsTabs } from "@/components/settings-tabs";
+import { SettingsBack } from "@/components/settings-tabs";
 
 export default async function SettingsLayout({ children }: { children: React.ReactNode }) {
   const session = await getSession();
   if (!session) redirect("/login");
-  // Each page checks its own permission; this only builds the tab bar.
-  const allowed = settingsTabsFor(session.perms, session.user.role.key === "owner");
+  // Each page checks its own permission; /settings itself shows the tiles, and each section gets a way back to them.
   return (
-    <div className="space-y-5">
-      <div>
-        <p className="text-sm font-medium text-slate-500 mb-2">Settings</p>
-        <SettingsTabs allowed={allowed} />
-      </div>
+    <div className="space-y-4">
+      <SettingsBack />
       {children}
     </div>
   );

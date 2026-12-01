@@ -21,7 +21,6 @@ import { ymd as azYmd } from "@/lib/day-map";
 import { projectPanel } from "@/lib/projects";
 import { JobChecklist } from "@/components/job-checklist";
 import { PhotoBoard } from "@/components/photos/photo-board";
-import { CheckInForm } from "@/components/check-in-form";
 import { CheckInList } from "@/components/check-in-list";
 import { PunchList } from "@/components/punch-list";
 import { JobPermits } from "@/components/job-permits";
@@ -162,11 +161,12 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         <PhotoBoard photos={pm.board.photos} requirements={pm.board.requirements} customerId={pm.board.customerId} jobId={job.id} access={editable ? "manage" : "view"} tags={["before", "during", "after", "issue"]} defaultTag="during" />
       </section>
 
-      <section id="check-ins" className="bg-white rounded-xl border border-slate-200 p-5 space-y-3 scroll-mt-20">
-        <h2 className="font-semibold text-slate-900">Crew check-ins <span className="text-sm font-normal text-slate-400">{pm.checkIns.length}</span></h2>
-        <CheckInList checkIns={pm.checkIns} photos={pm.photos} />
-        {editable && <CheckInForm jobId={job.id} compact />}
-      </section>
+      {pm.checkIns.length > 0 && (
+        <section id="check-ins" className="bg-white rounded-xl border border-slate-200 p-5 space-y-3 scroll-mt-20">
+          <h2 className="font-semibold text-slate-900">Past crew check-ins <span className="text-sm font-normal text-slate-400">{pm.checkIns.length}</span></h2>
+          <CheckInList checkIns={pm.checkIns} photos={pm.photos} />
+        </section>
+      )}
 
       <section id="punch-list" className="bg-white rounded-xl border border-slate-200 p-5 space-y-2 scroll-mt-20">
         <h2 className="font-semibold text-slate-900">Punch list &amp; sign-off <span className="text-sm font-normal text-slate-400">{pm.punch.filter((i) => !i.done).length} open</span></h2>

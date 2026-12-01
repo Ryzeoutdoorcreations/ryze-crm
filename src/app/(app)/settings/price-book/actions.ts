@@ -60,6 +60,14 @@ export async function saveProductAction(f: FormData) {
     const looks = f.get("hasLooks") ? { selectionGroups: { [id ? "set" : "connect"]: f.getAll("look").map((g) => ({ id: String(g) })) } } : {};
     const p = id ? await db.product.update({ where: { id }, data: { ...data, ...(img ?? {}), ...looks } }) : await db.product.create({ data: { ...data, ...(img ?? {}), ...looks } });
     await audit(user.id, "product", p.id, id ? "update" : "create", { name: p.name, price: data.price });
+    // Install labor: which service on the sub rate sheets this item is paid at (same link as Settings > Crews > rates > links).
+    if (f.get("hasLabor")) {
+      const service = s(f, "laborService");
+      const link = await db.serviceLink.findUnique({ where: { productId: p.id } });
+      if (!service && link) await db.serviceLink.delete({ where: { productId: p.id } });
+      else if (service && link?.service !== service) await db.serviceLink.upsert({ where: { productId: p.id }, update: { service }, create: { productId: p.id, service } });
+      revalidatePath("/payouts");
+    }
     msg = `Saved ${p.name}.`;
   } catch (e) { back((e as Error).message, "error"); }
   revalidatePath("/settings/price-book");

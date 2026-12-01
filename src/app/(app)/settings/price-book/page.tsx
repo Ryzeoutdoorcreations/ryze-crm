@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { PoFormula } from "@/components/po-formula";
+import { allServices } from "@/lib/install-rates";
 import { db } from "@/lib/db";
 import { usd } from "@/lib/format";
 import { arcsiteReady } from "@/lib/arcsite";
@@ -10,13 +11,22 @@ export const dynamic = "force-dynamic";
 const UNIT: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hour" };
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
 
-function ProductForm({ p, sections, groups, q, looks, vendors }: { p?: Awaited<ReturnType<typeof load>>[number]; sections: string[]; groups: string[]; q: string; looks: { id: string; name: string }[]; vendors: { id: string; name: string }[] }) {
+function ProductForm({ p, sections, groups, q, looks, vendors, services, labor }: { p?: Awaited<ReturnType<typeof load>>[number]; sections: string[]; groups: string[]; q: string; looks: { id: string; name: string }[]; vendors: { id: string; name: string }[]; services: string[]; labor?: string }) {
   return (
     <form action={saveProductAction} className="grid gap-3 sm:grid-cols-6">
       {p && <input type="hidden" name="id" value={p.id} />}
       <input type="hidden" name="q" value={q} />
       <PoFormula onPo={p ? p.onPo : true} vendorId={p?.vendorId ?? null} vendors={vendors} unit={p?.unit} poUnit={p?.poUnit ?? null} poPer={p?.poPer ? Number(p.poPer) : null}
         poOp={p?.poOp ?? "divide"} poRounding={p?.poRounding ?? "up"} quoteUnit={UNIT[p?.unit ?? "SQFT"] === "each" ? "ea" : UNIT[p?.unit ?? "SQFT"] ?? "units"} />
+      {services.length > 0 && (
+        <fieldset className="sm:col-span-6 flex flex-wrap items-center gap-3 rounded-xl border-2 border-sky-200 bg-sky-50/50 p-3"><input type="hidden" name="hasLabor" value="1" />
+          <legend className="px-1 text-sm font-semibold text-slate-900">Install labor</legend>
+          <label className="flex grow items-center gap-2 text-sm text-slate-700">Paid to the sub as
+            <select name="laborService" defaultValue={labor ?? ""} className="grow rounded-md border border-slate-300 bg-white px-2 py-2 text-base sm:text-sm">
+              <option value="">Automatic (by the rate sheet&apos;s match words)</option>{[...new Set([...(labor ? [labor] : []), ...services])].map((x) => <option key={x} value={x}>{x}</option>)}</select></label>
+          <span className="w-full text-xs text-slate-500">The service on the <a href="/settings/crews/rates" className="text-violet-700 underline">install rate sheets</a> this item is paid at. Sub pay and deductions use that sheet&apos;s rate (and size tier) for it.</span>
+        </fieldset>
+      )}
       <label className="text-xs text-slate-600 sm:col-span-3">Name<input name="name" required defaultValue={p?.name} className={`${input} block w-full`} /></label>
       <label className="text-xs text-slate-600">ArcSite SKU<input name="sku" defaultValue={p?.sku ?? ""} className={`${input} block w-full`} /></label>
       <label className="text-xs text-slate-600">Type<select name="category" defaultValue={p?.category ?? "product"} className={`${input} block w-full`}><option value="product">Product</option><option value="service">Service</option></select></label>
@@ -61,6 +71,8 @@ export default async function PriceBookPage({ searchParams }: { searchParams: Pr
   const q = (sp.q ?? "").trim(), show = sp.show ?? "active";
   const [items, meta, looks, vendors] = await Promise.all([load(q, show), db.product.findMany({ select: { section: true, choiceGroup: true } }), db.selectionGroup.findMany({ orderBy: [{ order: "asc" }, { name: "asc" }], select: { id: true, name: true } }),
     db.vendor.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } })]);
+  const [services, linkRows] = await Promise.all([allServices(), db.serviceLink.findMany({ where: { productId: { in: items.map((i) => i.id) } }, select: { productId: true, service: true } })]);
+  const laborOf = new Map(linkRows.map((r) => [r.productId!, r.service]));
   const sections = [...new Set(meta.map((m) => m.section).filter(Boolean))] as string[];
   const groups = [...new Set(meta.map((m) => m.choiceGroup).filter(Boolean))] as string[];
   const bySection = new Map<string, typeof items>();
@@ -86,7 +98,7 @@ export default async function PriceBookPage({ searchParams }: { searchParams: Pr
 
       <details className="bg-white rounded-xl border border-slate-200 p-4">
         <summary className="cursor-pointer font-medium text-violet-700">+ Add an item</summary>
-        <div className="mt-3"><ProductForm sections={sections} groups={groups} q={q} looks={looks} vendors={vendors} /></div>
+        <div className="mt-3"><ProductForm sections={sections} groups={groups} q={q} looks={looks} vendors={vendors} services={services} /></div>
       </details>
 
       <form className="flex flex-wrap gap-2">
@@ -109,11 +121,12 @@ export default async function PriceBookPage({ searchParams }: { searchParams: Pr
                     <span className="block truncate text-xs text-slate-500">{[p.sku ? `SKU ${p.sku}` : null, p.choiceGroup ? `choice: ${p.choiceGroup}` : null, p.selectionGroups.length ? `picks: ${p.selectionGroups.map((g) => g.name).join(", ")}` : null, !p.description ? "no customer description" : null, !p.active ? "inactive" : null].filter(Boolean).join(" · ")}</span></span>
                   {p.onPo ? <span className="rounded bg-emerald-100 px-1.5 text-xs text-emerald-800" title="Goes on purchase orders">PO{p.vendor ? `: ${p.vendor.name}` : ""}{p.poUnit && Number(p.poPer) ? ` · ${p.poOp === "multiply" ? "×" : "÷"}${Number(p.poPer)} = ${p.poUnit}` : ""}</span>
                     : <span className="rounded bg-slate-100 px-1.5 text-xs text-slate-500" title="Not ordered from a vendor">Not on PO</span>}
+                  {laborOf.get(p.id) && <span className="hidden rounded bg-sky-100 px-1.5 text-xs text-sky-800 sm:inline" title="Install labor on the sub rate sheets">Labor: {laborOf.get(p.id)}</span>}
                   {p.arcsiteProductId && <span className="rounded bg-sky-100 px-1.5 text-xs text-sky-800">ArcSite</span>}
                   <span className="w-28 text-right tabular-nums">{usd(p.price, 2)}<span className="text-xs text-slate-500">/{UNIT[p.unit]}</span></span>
                   <span className="hidden w-24 text-right text-xs tabular-nums text-slate-500 sm:block">cost {usd(Number(p.materialCost) + Number(p.laborCost), 2)}</span>
                 </summary>
-                <div className="border-t border-slate-100 bg-slate-50 px-4 py-4"><ProductForm p={p} sections={sections} groups={groups} q={q} looks={looks} vendors={vendors} />
+                <div className="border-t border-slate-100 bg-slate-50 px-4 py-4"><ProductForm p={p} sections={sections} groups={groups} q={q} looks={looks} vendors={vendors} services={services} labor={laborOf.get(p.id)} />
                   {canDelete && (
                     <details className="mt-3 text-sm">
                       <summary className="cursor-pointer text-red-700">Delete this item…</summary>

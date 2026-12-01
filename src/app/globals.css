@@ -2,6 +2,9 @@
 @tailwind components;
 @tailwind utilities;
 
+/* iPhone/iPad app: the screen never slides sideways or stretches past the top and bottom. Wide things (pipeline board,
+   tables) scroll inside their own boxes. */
+html.in-app, html.in-app body { overflow-x: clip; overscroll-behavior: none; -webkit-text-size-adjust: 100%; }
 body { background: #f8fafc; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 
 @keyframes navprogress {

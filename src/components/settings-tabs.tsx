@@ -27,6 +27,7 @@ export const SETTINGS_GROUPS: { title: string; items: { href: string; label: str
   ] },
   { title: "System", items: [
     { href: "/settings/automations", label: "Automations", icon: "⚡", blurb: "Rules that run on their own" },
+    { href: "/settings/customer-messages", label: "Customer messages", icon: "📨", blurb: "Automatic texts and emails to customers" },
     { href: "/settings/integrations", label: "Integrations", icon: "🔌", blurb: "Email, phones, financing and more" },
     { href: "/settings/ai", label: "AI assistant", icon: "✨", blurb: "AXIS, voice and monthly budget" },
     { href: "/settings/import", label: "Import from Jobber", icon: "📥", blurb: "Bring in old Jobber data" },

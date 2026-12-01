@@ -14,7 +14,7 @@ export default async function MessagesHome() {
       <div className="text-5xl">💬</div>
       <div>
         <h2 className="text-lg font-semibold text-slate-900">Team messages</h2>
-        <p className="mt-1 text-sm text-slate-500">Pick a conversation, or tap <b>+</b> to message someone or start a channel. Type <b>@</b> and a name to get someone's attention, and tap ☆ to star a conversation.</p>
+        <p className="mt-1 text-sm text-slate-500">Pick a conversation, or tap <b>+</b> to message someone or start a channel. Type <b>@</b> and a name to get someone&apos;s attention, and tap ☆ to star a conversation.</p>
       </div>
       <PushToggle />
       {crew && (

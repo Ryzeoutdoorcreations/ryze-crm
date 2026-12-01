@@ -1,7 +1,7 @@
 import { PrismaClient, PipelineKind } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { DEFAULT_ROLES } from "../src/lib/permissions";
-import { RATE_SHEETS, serviceOf } from "../src/lib/rate-sheet-data";
+import { RATE_SHEETS, TIER1_ID, TIER1_NAME, TIER1_ROWS, serviceOf } from "../src/lib/rate-sheet-data";
 import { BASE_MATCH, DEFAULT_MATERIALS, DEFAULT_VENDORS } from "../src/lib/purchasing-defaults";
 import { APP_REVIEW_EMAIL } from "../src/lib/app-review";
 
@@ -156,6 +156,20 @@ async function main() {
         sheetId: sh.id, name, service: serviceOf(name), matches, unit, minQty, maxQty, rate, rateOutOfTown, order: i })) });
     }
     await db.setting.create({ data: { key: "rates.loaded2026-11-29", value: true } });
+  }
+  // Pricing Tier 1 (David 2026-12-01): his approved standard sub payout sheet replaces the old "Subcontractor" sheet's rows.
+  // Runs after the 2026-11-29 load above; crews already on that sheet stay on it. Applied once.
+  if (!(await db.setting.findUnique({ where: { key: "rates.tier1-2026-12-01" } }))) {
+    const exists = await db.rateSheet.findUnique({ where: { id: TIER1_ID } });
+    const taken = await db.rateSheet.findUnique({ where: { name: TIER1_NAME } });
+    if (!exists) await db.rateSheet.create({ data: { id: TIER1_ID, name: taken ? `${TIER1_NAME} (new)` : TIER1_NAME, order: 1 } });
+    else if (!taken || taken.id === TIER1_ID) await db.rateSheet.update({ where: { id: TIER1_ID }, data: { name: TIER1_NAME } });
+    await db.$transaction([
+      db.installRate.deleteMany({ where: { sheetId: TIER1_ID } }),
+      db.installRate.createMany({ data: TIER1_ROWS.map(([name, service, matches, unit, minQty, maxQty, rate, rateOutOfTown], i) => ({
+        sheetId: TIER1_ID, name, service, matches, unit, minQty, maxQty, rate, rateOutOfTown, order: i })) }),
+    ]);
+    await db.setting.create({ data: { key: "rates.tier1-2026-12-01", value: { rows: TIER1_ROWS.length } } });
   }
   if (!(await db.setting.findUnique({ where: { key: "roles.commissions2026-11-29" } }))) {
     const pm = await db.role.findUnique({ where: { key: "production_manager" } });

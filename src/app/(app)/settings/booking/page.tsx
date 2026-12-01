@@ -1,21 +1,19 @@
 import Link from "next/link";
-import { bookingConfig, openSlots, slotCapacity } from "@/lib/booking";
+import { bookingConfig, openSlots } from "@/lib/booking";
+import { slotConfig, timeLabel } from "@/lib/open-slots";
 import { siteUrl } from "@/lib/email";
 import { placesReady } from "@/lib/places";
 import { CopyLink } from "@/components/copy-link";
-import { requireMessagesAdmin } from "../customer-messages/actions";
-import { saveBookingAction } from "./actions";
+import { requireBookingAdmin, saveBookingAction } from "./actions";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-base sm:text-sm bg-white";
-const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const label12 = (hhmm: string) => { const [h, m] = hhmm.split(":").map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`; };
 const copyBtn = "rounded-md bg-violet-700 px-3 py-1.5 text-sm font-medium text-white";
 
 export default async function BookingSettingsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
-  await requireMessagesAdmin();
+  await requireBookingAdmin();
   const sp = await searchParams;
   const cfg = await bookingConfig();
-  const [capacity, open] = await Promise.all([slotCapacity(cfg), openSlots(cfg)]);
+  const [slots, open] = await Promise.all([slotConfig(), openSlots(cfg)]);
   const base = `${siteUrl()}/book`;
   const websiteLink = `${base}?src=website`, googleLink = `${base}?src=google`;
   const button = `<a href="${websiteLink}" target="_blank" rel="noopener" style="display:inline-block;background:#6d28d9;color:#fff;font:600 18px/1.2 system-ui,sans-serif;padding:14px 26px;border-radius:12px;text-decoration:none">Book a free design consultation</a>`;
@@ -65,28 +63,14 @@ export default async function BookingSettingsPage({ searchParams }: { searchPara
         <label className="flex items-center gap-2 text-sm font-medium text-slate-800">
           <input type="checkbox" name="enabled" value="1" defaultChecked={cfg.enabled} className="h-5 w-5" /> Online booking is on
         </label>
-        <fieldset>
-          <legend className="text-xs text-slate-600">Days</legend>
-          <div className="mt-1 flex flex-wrap gap-2">
-            {DAYS.map((d, i) => (
-              <label key={d} className="flex items-center gap-1.5 rounded-md border border-slate-300 px-2.5 py-1.5 text-sm">
-                <input type="checkbox" name="days" value={i} defaultChecked={cfg.days.includes(i)} /> {d}
-              </label>
-            ))}
-          </div>
-        </fieldset>
+        <p className="rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-sm text-violet-900">
+          Times and how many appointments each one takes come from <Link href="/slots/edit" className="font-medium underline">Open slots</Link>
+          {" "}({slots.times.map(timeLabel).join(", ")}). Customers only see times that still have room there, and their bookings fill the same board the setters and brand ambassadors use.</p>
         <div className="grid gap-4 sm:grid-cols-2">
-          <label className="block text-xs text-slate-600">Appointment times customers can pick (one per line)
-            <textarea name="times" rows={5} defaultValue={cfg.times.map(label12).join("\n")} className={`${input} mt-1 block w-full`} /></label>
-          <div className="space-y-3">
-            <label className="block text-xs text-slate-600">Appointments allowed at the same time
-              <input name="perSlot" type="number" min={0} max={50} defaultValue={cfg.perSlot} className={`${input} mt-1 block w-28`} />
-              <span className="mt-1 block text-slate-500">0 = one per active sales rep (right now {capacity}). Booked appointments from setters count too.</span></label>
-            <label className="block text-xs text-slate-600">Appointment length
-              <select name="minutes" defaultValue={cfg.minutes} className={`${input} mt-1 block`}>
-                {[60, 90, 120].includes(cfg.minutes) ? null : <option value={cfg.minutes}>{cfg.minutes} min</option>}
-                <option value="60">1 hr</option><option value="90">1.5 hr</option><option value="120">2 hr</option></select></label>
-          </div>
+          <label className="block text-xs text-slate-600">Appointment length
+            <select name="minutes" defaultValue={cfg.minutes} className={`${input} mt-1 block`}>
+              {[60, 90, 120].includes(cfg.minutes) ? null : <option value={cfg.minutes}>{cfg.minutes} min</option>}
+              <option value="60">1 hr</option><option value="90">1.5 hr</option><option value="120">2 hr</option></select></label>
           <label className="block text-xs text-slate-600">Earliest booking, hours from now
             <input name="minNoticeHours" type="number" min={0} max={336} defaultValue={cfg.minNoticeHours} className={`${input} mt-1 block w-28`} />
             <span className="mt-1 block text-slate-500">Gives you time to assign a rep the night before.</span></label>

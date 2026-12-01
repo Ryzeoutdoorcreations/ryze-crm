@@ -126,6 +126,7 @@ model Customer {
   ghlContactId String?   @unique
   /// Texted STOP: GoHighLevel won't deliver texts until they text START
   textOptOut   Boolean   @default(false)
+  autoMessages CustomerMessage[]
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
@@ -1668,4 +1669,24 @@ model Notification {
   @@index([userId, createdAt])
   @@index([userId, readAt])
   @@index([createdAt])
+}
+
+/// Automatic texts/emails to a customer about their sale (appointment booked, quote approved, payment received).
+/// One row per thing it was about, so the same message never goes out twice.
+model CustomerMessage {
+  id         String   @id @default(cuid())
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  /// appointment_booked, appointment_moved, quote_approved, payment_received
+  kind       String
+  /// What it was about, e.g. "appt:<id>:<start>", "quote:<id>", "payment:<id>"
+  ref        String
+  body       String
+  /// "text + email"; "pending" while it is going out
+  channels   String
+  sentById   String?
+  sentAt     DateTime @default(now())
+
+  @@unique([kind, ref])
+  @@index([customerId, sentAt])
 }

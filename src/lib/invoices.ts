@@ -1,5 +1,6 @@
 /** Invoices beyond the contract deposit: create, send, record payments, void. Amounts are whole invoices (no line items yet). */
 import { db } from "./db";
+import { paymentReceivedMessage } from "./customer-messages";
 import { audit } from "./audit";
 import { withNumber } from "./contracts";
 
@@ -55,12 +56,13 @@ export async function recordPayment(invoiceId: string, p: { amount: number; meth
   if (!(p.amount > 0)) throw new Error("Enter the payment amount.");
   const paid = r2(Number(inv.paid) + p.amount), total = Number(inv.total);
   if (paid > total + 0.005) throw new Error(`That's more than the $${(total - Number(inv.paid)).toFixed(2)} still owed.`);
-  await db.$transaction([
+  const [payment] = await db.$transaction([
     db.payment.create({ data: { invoiceId, amount: p.amount, method: p.method, reference: p.reference || null, receivedAt: p.receivedAt } }),
     db.invoice.update({ where: { id: invoiceId }, data: { paid, balance: r2(total - paid), status: statusFor({ status: inv.status === "draft" ? "sent" : inv.status, total, paid, dueAt: inv.dueAt }) } }),
   ]);
   await db.activity.create({ data: { type: "payment", body: `Payment of $${p.amount.toFixed(2)} (${p.method}) on invoice #${inv.number}`, customerId: inv.customerId, jobId: inv.jobId, userId } });
   await audit(userId, "invoice", inv.id, "payment", { amount: p.amount, method: p.method });
+  await paymentReceivedMessage(payment.id, userId);
 }
 
 export async function voidInvoice(invoiceId: string, reason: string, userId: string) {

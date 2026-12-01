@@ -3,6 +3,7 @@ import { alertChangesRequested, alertQuoteApproved } from "@/lib/alerts";
 import { headers } from "next/headers";
 import type { Metadata } from "next";
 import { db } from "@/lib/db";
+import { quoteApprovedMessage } from "@/lib/customer-messages";
 import { audit } from "@/lib/audit";
 import { optionTotals, applyDiscount } from "@/lib/quote-math";
 import { date, phone as fmtPhone } from "@/lib/format";
@@ -101,6 +102,8 @@ async function respond(formData: FormData) {
     await signContract(ctoken, { name, signature, ip, agent: h.get("user-agent") });
     next = `/c/${ctoken}${rep ? "?present=1" : ""}`;
   } catch { /* fall back to the approved proposal; the office makes the contract */ }
+  // "Thank you, your proposal is approved" text/email (Settings > Customer messages), with the signed agreement's link.
+  await quoteApprovedMessage(q.id, rep);
   redirect(next);
 }
 

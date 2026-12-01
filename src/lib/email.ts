@@ -6,6 +6,7 @@
  */
 import "server-only";
 import { db } from "./db";
+import { getSetting } from "./settings";
 
 const API = "https://api.resend.com";
 /** The live site address (Netlify sets URL to the primary domain). */
@@ -27,7 +28,7 @@ async function resend<T>(path: string, init: RequestInit = {}) {
 }
 
 /** A plain, branded email: greeting, a few short paragraphs, one big button, then the link written out. */
-export function renderEmail(p: { greeting: string; paragraphs: string[]; button?: { label: string; url: string }; signoff?: string }) {
+export function renderEmail(p: { greeting: string; paragraphs: string[]; button?: { label: string; url: string }; signoff?: string; footer?: string }) {
   const paras = p.paragraphs.map((t) => `<p style="margin:0 0 14px;font-size:16px;line-height:1.5;color:#334155">${esc(t)}</p>`).join("");
   const button = p.button ? `
     <p style="margin:22px 0"><a href="${esc(p.button.url)}" style="display:inline-block;background:${BRAND};color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;padding:14px 26px;border-radius:10px">${esc(p.button.label)}</a></p>
@@ -40,10 +41,16 @@ export function renderEmail(p: { greeting: string; paragraphs: string[]; button?
         <p style="margin:0 0 14px;font-size:16px;color:#0f172a">${esc(p.greeting)}</p>${paras}${button}
         <p style="margin:18px 0 0;font-size:16px;line-height:1.5;color:#334155">${esc(p.signoff ?? "Thank you,")}<br>Ryze Outdoor Creations</p>
       </td></tr>
-      <tr><td style="padding:18px 24px 22px;font-size:12px;color:#94a3b8">Questions? Just reply to this email.</td></tr>
+      <tr><td style="padding:18px 24px 22px;font-size:12px;line-height:1.5;color:#94a3b8">Questions? Just reply to this email.${p.footer ? `<br>${esc(p.footer)}` : ""}</td></tr>
     </table></td></tr></table></body></html>`;
-  const text = [p.greeting, "", ...p.paragraphs.flatMap((t) => [t, ""]), ...(p.button ? [`${p.button.label}: ${p.button.url}`, ""] : []), p.signoff ?? "Thank you,", "Ryze Outdoor Creations"].join("\n");
+  const text = [p.greeting, "", ...p.paragraphs.flatMap((t) => [t, ""]), ...(p.button ? [`${p.button.label}: ${p.button.url}`, ""] : []), p.signoff ?? "Thank you,", "Ryze Outdoor Creations", ...(p.footer ? ["", p.footer] : [])].join("\n");
   return { html, text };
+}
+
+/** "Ryze Outdoor Creations · 190 E Corporate Pl… · 480-431-6497 · ROC #343847" (Settings > Contracts), for the bottom of customer emails. */
+export async function companyLine() {
+  const [address, phone, roc] = await Promise.all([getSetting("company.address"), getSetting("company.phone"), getSetting("company.roc")]);
+  return ["Ryze Outdoor Creations", address, phone, roc ? `ROC #${roc}` : ""].filter(Boolean).join(" · ");
 }
 
 export async function sendEmail(m: { to: string; subject: string; html: string; text: string; replyTo?: string | null }) {
@@ -72,7 +79,7 @@ export async function emailCustomer(p: {
     p.userId ? db.user.findUnique({ where: { id: p.userId }, select: { email: true } }) : null]);
   if (!validEmail(c.email)) return { sent: false, reason: "This customer has no email address on file, so nothing was emailed. Add one on their page, or text them the link." };
   const first = c.firstName?.trim() || c.displayName.split(/\s+/)[0];
-  const { html, text } = renderEmail({ greeting: `Hi ${first},`, paragraphs: p.paragraphs, button: p.button });
+  const { html, text } = renderEmail({ greeting: `Hi ${first},`, paragraphs: p.paragraphs, button: p.button, footer: await companyLine() });
   try {
     await sendEmail({ to: c.email!, subject: p.subject, html, text, replyTo: u?.email });
   } catch (e) {

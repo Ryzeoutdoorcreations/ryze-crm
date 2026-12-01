@@ -7,6 +7,7 @@
 import { pushAppointmentToSiroQuietly } from "./siro";
 import { pushAppointmentToArcsiteQuietly } from "./arcsite";
 import { db } from "./db";
+import { appointmentBookedMessage, appointmentMovedMessage } from "./customer-messages";
 import { audit } from "./audit";
 import { advanceDeal, moveDeal, salesStage } from "./sales-flow";
 import { claimTexts } from "./customer-texts";
@@ -160,6 +161,7 @@ export async function bookAppointment(p: { opportunityId: string; repId?: string
   await advanceDeal(opp.id, "appt_scheduled", "appointment booked", userId);
   await pushAppointmentToSiroQuietly(appt.id);
   await pushAppointmentToArcsiteQuietly(appt.id);
+  await appointmentBookedMessage(appt.id, userId);
   return appt;
 }
 
@@ -212,5 +214,6 @@ export async function rescheduleAppointment(appointmentId: string, startAt: Date
   await audit(userId, "appointment", a.id, "reschedule", { from: a.startAt.toISOString(), to: startAt.toISOString(), repFrom: a.assignedToId, repTo: rep });
   await pushAppointmentToSiroQuietly(a.id);
   if (rep && rep !== a.assignedToId) await pushAppointmentToArcsiteQuietly(a.id);
+  if (moved) await appointmentMovedMessage(a.id, userId);
   return updated;
 }

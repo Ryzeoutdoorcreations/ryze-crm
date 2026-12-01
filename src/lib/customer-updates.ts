@@ -7,8 +7,9 @@
  */
 import { db } from "./db";
 import { audit } from "./audit";
-import { sendText, textingReady } from "./texting";
-import { emailReady, renderEmail, sendEmail } from "./email";
+import { textingReady } from "./texting";
+import { sendCustomerText } from "./customer-texts";
+import { companyLine, emailReady, renderEmail, sendEmail } from "./email";
 import { activeSteps } from "./projects";
 
 export const UPDATE_KINDS = { scheduled: "Install scheduled", complete: "Project complete", service: "Service visit scheduled" } as const;
@@ -76,17 +77,18 @@ const fill = (t: string, v: Record<string, string>) => t.replace(/\{(\w+)\}/g, (
 
 /** Sends one update by text and email (whichever the customer has and Ryze has connected). Never throws. */
 export async function sendUpdate(jobId: string, kind: UpdateKind, body: string, userId: string | null, ref?: string) {
-  const job = await db.job.findUniqueOrThrow({ where: { id: jobId }, select: { customerId: true, customer: { select: { phone: true, email: true, displayName: true, firstName: true } } } });
+  const job = await db.job.findUniqueOrThrow({ where: { id: jobId }, select: { customerId: true, customer: { select: { phone: true, email: true, displayName: true, firstName: true, textOptOut: true } } } });
   const c = job.customer;
   const done: string[] = [], failed: string[] = [];
-  if (c.phone && textingReady()) {
-    try { await sendText(c.phone, body, c.displayName); done.push("text"); } catch (e) { failed.push(`text failed (${(e as Error).message})`); }
-  } else failed.push(c.phone ? "texting isn't connected" : "no phone number");
+  // Through the customer's text thread, so it shows on their Texts tab and a STOP is honored.
+  if (c.phone && !c.textOptOut && textingReady()) {
+    try { await sendCustomerText(job.customerId, body, userId); done.push("text"); } catch (e) { failed.push(`text failed (${(e as Error).message})`); }
+  } else failed.push(!c.phone ? "no phone number" : c.textOptOut ? "texted STOP" : "texting isn't connected");
   if (c.email && emailReady()) {
     const first = c.firstName?.trim() || c.displayName.split(/\s+/)[0];
     // The email repeats the text without its own greeting.
     const paragraphs = body.replace(new RegExp(`^Hi ${first.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")},\\s*`), "").split(/\n+/).filter(Boolean);
-    const { html, text } = renderEmail({ greeting: `Hi ${first},`, paragraphs });
+    const { html, text } = renderEmail({ greeting: `Hi ${first},`, paragraphs, footer: await companyLine() });
     try { await sendEmail({ to: c.email, subject: kind === "scheduled" ? "Your Ryze install is scheduled" : kind === "service" ? "Your Ryze service visit is scheduled" : "Your Ryze project is complete", html, text }); done.push("email"); }
     catch (e) { failed.push(`email failed (${(e as Error).message.replace(/^Email: /, "")})`); }
   } else failed.push(c.email ? "email isn't connected" : "no email address");

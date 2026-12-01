@@ -12,6 +12,8 @@ import { alertDepositWaiverDecision, alertDepositWaiverNeedsApproval } from "./a
 import { randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { db } from "./db";
+import { paymentReceivedMessage } from "./customer-messages";
+import { autoSendUpdates } from "./customer-updates";
 import { audit } from "./audit";
 import { selectionsForLines, selectionText } from "./selections";
 import { getSetting } from "./settings";
@@ -149,11 +151,14 @@ export async function recordDeposit(contractId: string, p: { amount: number; met
   const inv = await ensureContractInvoice(contractId);
   if (!inv) throw new Error("This contract has no invoice.");
   const paid = r2(Number(inv.paid) + p.amount), total = Math.max(Number(inv.total), paid);
-  const invoice = await db.invoice.update({ where: { id: inv.id }, data: { total, paid, balance: r2(total - paid), status: paid >= total ? "paid" : "partial",
-    payments: { create: { amount: p.amount, method: p.method, reference: p.reference || null, receivedAt: p.receivedAt } } } });
+  const [payment, invoice] = await db.$transaction([
+    db.payment.create({ data: { invoiceId: inv.id, amount: p.amount, method: p.method, reference: p.reference || null, receivedAt: p.receivedAt } }),
+    db.invoice.update({ where: { id: inv.id }, data: { total, paid, balance: r2(total - paid), status: paid >= total ? "paid" : "partial" } }),
+  ]);
   await db.activity.create({ data: { type: "payment", body: `Deposit of $${p.amount.toFixed(2)} received (${p.method}) on invoice #${invoice.number} for contract #${c.number}`, customerId: c.customerId, opportunityId: c.opportunityId, userId } });
   await audit(userId, "invoice", invoice.id, "deposit_recorded", { contractId, amount: p.amount, method: p.method });
   await advanceIfReady(contractId, userId);
+  await paymentReceivedMessage(payment.id, userId);
   const job = c.opportunityId ? await db.job.findUnique({ where: { opportunityId: c.opportunityId } }) : null;
   return { invoice, job };
 }
@@ -233,6 +238,8 @@ export async function scheduleInstall(contractId: string, day: string, userId: s
   await db.financingLoan.updateMany({ where: { quoteId: c.quoteId, jobId: null }, data: { jobId: job.id } });
   await db.activity.create({ data: { type: "visit_scheduled", body: `Install ${c.installAt ? "moved to" : "scheduled for"} ${label}`, customerId: c.customerId, opportunityId: c.opportunityId, jobId: job.id, userId } });
   await audit(userId, "contract", contractId, "install_scheduled", { day, jobId: job.id });
+  // "Your install is scheduled" text/email (Settings > Project checklist > Customer updates).
+  await autoSendUpdates(job.id, userId);
   return job;
 }
 

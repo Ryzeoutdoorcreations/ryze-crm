@@ -59,7 +59,7 @@ export function MessagesSidebar({ channels, activeId, canCreate, view, setView, 
       </div>
 
       {(view === "home" || view === "dms") && <NewButton canCreate={canCreate} />}
-      <nav aria-label="Messages" className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end gap-2 bg-gradient-to-t from-white via-white/90 to-transparent px-3 pb-3 pt-6">
+      <nav aria-label="Messages" className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end gap-2 px-3 pb-3 pt-6">
         <div className="pointer-events-auto flex flex-1 rounded-full border border-slate-200 bg-white p-1 shadow-lg">
           <TabButton label="Home" icon={<HomeIcon />} on={view === "home" || view === "catchup"} dot={dots.home} onClick={() => setView("home")} />
           <TabButton label="DMs" icon={<DmIcon />} on={view === "dms"} dot={dots.dms} onClick={() => setView("dms")} />
@@ -77,7 +77,8 @@ export function MessagesSidebar({ channels, activeId, canCreate, view, setView, 
 function Header({ view, setView }: { view: View; setView: (v: View) => void }) {
   const title = { home: "Ryze Outdoor Creations", dms: "Direct messages", activity: "Activity", search: "Search", catchup: "Catch up" }[view];
   return (
-    <div className="flex items-center gap-3 bg-gradient-to-r from-violet-950 to-violet-800 px-4 py-2.5 text-white">
+    // Always Ryze purple, in light and dark mode (gradient colors don't flip, so they're set here).
+    <div className="flex items-center gap-3 px-4 py-2.5 text-white" style={{ background: "linear-gradient(90deg, #2e1065, #5b21b6)" }}>
       {view === "catchup" ? (
         <button type="button" onClick={() => setView("home")} className="-ml-1 rounded-full px-1 text-2xl leading-none" aria-label="Back to home">‹</button>
       ) : (

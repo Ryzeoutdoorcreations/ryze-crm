@@ -35,8 +35,9 @@ async function photo(f: FormData) {
 function orderAs(f: FormData) {
   const per = Number(s(f, "poPer").replace(/,/g, ""));
   const unit = s(f, "poUnit");
-  if (!unit || !(per > 0)) return { poUnit: null, poPer: null, poRounding: "up" };
-  return { poUnit: unit.slice(0, 20), poPer: per, poRounding: ["up", "down", "nearest"].includes(s(f, "poRounding")) ? s(f, "poRounding") : "up" };
+  if (!unit || !(per > 0)) return { poUnit: null, poPer: null, poOp: "divide", poRounding: "up" };
+  return { poUnit: unit.slice(0, 20), poPer: per, poOp: s(f, "poOp") === "multiply" ? "multiply" : "divide",
+    poRounding: ["up", "down", "nearest"].includes(s(f, "poRounding")) ? s(f, "poRounding") : "up" };
 }
 
 function fields(f: FormData) {

@@ -22,5 +22,8 @@ export const DEFAULT_MATERIALS = [
  */
 export const NOT_ORDERED = /install|demo|removal|remove|labor|labour|prep|grading|support|logistics|terms|maintenance|connection|permit|repair|cleanup|clean-up|haul/i;
 export const guessOnPo = (name: string, category: string | null | undefined) => (category ?? "product") !== "service" && !NOT_ORDERED.test(name);
-/** David 2026-11-29: infill is bought by the bag, 1 bag per 25 sq ft of the quote, rounded down. Applied to new items. */
-export const guessOrderAs = (name: string) => (/infill/i.test(name) ? { poUnit: "bag", poPer: 25, poRounding: "down" } : {});
+/** Order formulas for new items: infill = sq ft ÷ 25 bags, rounded down (David 2026-11-29); turf = sq ft ÷ 15 lin ft of roll. */
+export const guessOrderAs = (name: string) => (/infill/i.test(name) ? { poUnit: "bag", poPer: 25, poOp: "divide", poRounding: "down" }
+  // David 2026-12-01: turf by roll length, sq ft ÷ 15 = lin ft, rounded up. Same exclusions as the 20261201180000 migration.
+  : /turf/i.test(name) && !/install|remov|demo|sand|cup|flag|kit|maintenance|package|tool|nail|staple|tape|glue|edging/i.test(name)
+    ? { poUnit: "lin ft", poPer: 15, poOp: "divide", poRounding: "up" } : {});

@@ -368,6 +368,8 @@ model Product {
   /// (David 2026-11-29: infill = 1 bag per 25 sq ft). Empty = order the quote's quantity as is.
   poUnit       String?
   poPer        Decimal?    @db.Decimal(12, 3)
+  /// divide (sq ft ÷ 25 = bags) or multiply (each × 4 = bags)
+  poOp         String      @default("divide")
   /// up, down (infill: even bags) or nearest
   poRounding   String      @default("up")
   vendorId     String?

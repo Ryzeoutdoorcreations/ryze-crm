@@ -286,3 +286,19 @@ async function remindUnanswered() {
   }
   return sent;
 }
+
+/**
+ * A customer's phone number changed: the old GoHighLevel link and texts from the old number no longer belong to them.
+ * Those texts go back to "Unknown numbers" (or to whichever customer has that number), and texts already saved from the
+ * new number move onto this customer.
+ */
+export async function phoneChanged(customerId: string, newPhone: string | null) {
+  await db.customer.update({ where: { id: customerId }, data: { ghlContactId: null, textOptOut: false } });
+  const keep = newPhone ? e164(newPhone) : null;
+  const moved = await db.textMessage.findMany({ where: { customerId, ...(keep ? { phone: { not: keep } } : {}) }, select: { phone: true }, distinct: ["phone"] });
+  for (const { phone } of moved) {
+    const other = await customerIdByPhone(phone);
+    await db.textMessage.updateMany({ where: { customerId, phone }, data: { customerId: other && other !== customerId ? other : null } });
+  }
+  if (keep) await claimTexts(customerId, keep);
+}

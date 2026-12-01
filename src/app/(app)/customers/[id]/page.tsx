@@ -12,7 +12,7 @@ import { createQuote } from "../../quotes/actions";
 import { CustomerAppointments } from "@/components/customer-appointments";
 import { TasksPanel } from "@/components/tasks-panel";
 import { TextConversation } from "@/components/text-conversation";
-import { canSendTexts, textsAllowed } from "@/lib/customer-texts";
+import { canSendTexts, phoneChanged, textsAllowed } from "@/lib/customer-texts";
 import { textTemplates as templatesFor } from "@/lib/text-templates";
 import { customerTexts } from "../../texts/actions";
 import { textingReady } from "@/lib/texting";
@@ -24,6 +24,26 @@ import { RowList, shortDate, addressLine, type ListRow } from "@/components/simp
 import { QUOTE_STATUS, CONTRACT_STATUS, INVOICE_DOTS } from "@/lib/status-labels";
 import { arcsiteReady } from "@/lib/arcsite";
 import { createArcsiteProjectAction } from "./arcsite-actions";
+
+/** Fix a customer's name, phone or email. A new phone number also re-sorts their texts (see phoneChanged). */
+async function updateContact(formData: FormData) {
+  "use server";
+  const session = await requireAccess("customers", "edit");
+  const id = String(formData.get("customerId"));
+  await assertCustomer(session, id);
+  const before = await db.customer.findUnique({ where: { id }, select: { displayName: true, phone: true, email: true } });
+  if (!before) return;
+  const t = (k: string) => String(formData.get(k) ?? "").trim();
+  const displayName = t("displayName") || before.displayName;
+  const digits = t("phone").replace(/\D/g, "");
+  const newPhone = digits ? (digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits) : null;
+  const email = t("email").toLowerCase() || null;
+  await db.customer.update({ where: { id }, data: { displayName, phone: newPhone, email } });
+  const oldDigits = (before.phone ?? "").replace(/\D/g, "").slice(-10);
+  if (oldDigits !== (newPhone ?? "").slice(-10)) await phoneChanged(id, newPhone);
+  await audit(session.user.id, "customer", id, "update_contact", { before, after: { displayName, phone: newPhone, email } });
+  revalidatePath(`/customers/${id}`);
+}
 
 async function addNote(formData: FormData) {
   "use server";
@@ -140,6 +160,19 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         </div>
         {fullAddress && <Directions address={fullAddress} className="mt-1 block text-left text-slate-600 hover:text-violet-700">{fullAddress}</Directions>}
         <p className="mt-1 text-sm text-slate-500">{[phone(c.phone), c.email].filter(Boolean).join(" · ")}</p>
+        {canEdit && (
+          <details className="mt-2 text-sm">
+            <summary className="cursor-pointer list-none text-violet-700">Edit name, phone or email</summary>
+            <form action={updateContact} className="mt-2 grid gap-2 sm:grid-cols-3">
+              <input type="hidden" name="customerId" value={c.id} />
+              <input name="displayName" defaultValue={c.displayName} placeholder="Name" className="rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm" />
+              <input name="phone" type="tel" defaultValue={c.phone ?? ""} placeholder="Phone" className="rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm" />
+              <input name="email" type="email" defaultValue={c.email ?? ""} placeholder="Email" className="rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm" />
+              <button className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white sm:col-span-3 sm:justify-self-start">Save</button>
+              <p className="text-xs text-slate-500 sm:col-span-3">Changing the phone moves texts from the old number off this customer (to Unknown numbers, or to whoever has that number).</p>
+            </form>
+          </details>
+        )}
         {(c.leadSource || c.tags.length > 0) && <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
           {c.leadSource && <span className="rounded-full bg-violet-50 px-2 py-0.5 text-violet-800">Source: {c.leadSource.name}</span>}
           {c.tags.map((t) => <span key={t} className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-600">{t}</span>)}</div>}

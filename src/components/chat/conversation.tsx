@@ -8,6 +8,7 @@ import { useShell } from "./messages-shell";
 import { Avatar, clock, dayLabel, getJson } from "./util";
 import { ChannelDetails, type Person } from "./channel-details";
 import { GifPicker, isGif } from "./gif";
+import { StarIcon } from "./icons";
 
 export type ConvChannel = {
   id: string; kind: string; title: string; name: string; visibility: string; description: string; muted: boolean; team: boolean;
@@ -18,9 +19,34 @@ type Local = ChatMsg & { state?: "sending" | "failed"; previews?: string[]; retr
 const MAX_FILES = 10, MAX_UPLOAD = 5_500_000;
 const URL_RE = /(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g;
 
-function Linkified({ text }: { text: string }) {
+const MENTION_RE = /(@(?:here|channel|everyone|[A-Z][\w'-]*(?: [A-Z][\w'-]*)?))/g;
+
+/** Links, and @mentions in bold (a mention of you also gets a yellow mark, like Slack). */
+function Linkified({ text, meName }: { text: string; meName?: string }) {
   const parts = text.split(URL_RE);
-  return <>{parts.map((p, i) => (i % 2 ? <a key={i} href={p} target="_blank" rel="noopener noreferrer" className="underline [overflow-wrap:anywhere]">{p}</a> : p))}</>;
+  const first = meName?.split(" ")[0]?.toLowerCase();
+  const isMe = (t: string) => { const n = t.slice(1).toLowerCase(); return ["here", "channel", "everyone"].includes(n) || n === meName?.toLowerCase() || n === first || n.split(" ")[0] === first; };
+  return <>{parts.map((p, i) => (i % 2 ? <a key={i} href={p} target="_blank" rel="noopener noreferrer" className="underline [overflow-wrap:anywhere]">{p}</a>
+    : p.split(MENTION_RE).map((t, j) => (j % 2 ? <b key={`${i}-${j}`} className={isMe(t) ? "rounded bg-amber-200 px-0.5 font-semibold text-slate-900" : "font-semibold"}>{t}</b> : t))))}</>;
+}
+
+/** The @ list above the message box: shows people whose name starts with what's typed after @. */
+function useMentions(text: string, box: React.RefObject<HTMLTextAreaElement | null>, people: { id: string; name: string }[], setText: (t: string) => void, wholeRoom: boolean) {
+  const [caret, setCaret] = useState(0);
+  const before = text.slice(0, caret);
+  const m = before.match(/(^|\s)@([\w'-]*(?: [\w'-]*)?)$/);
+  const q = m ? m[2].toLowerCase() : null;
+  const extra = wholeRoom ? [{ id: "@here", name: "here" }, { id: "@channel", name: "channel" }] : [];
+  const list = q === null ? [] : [...people, ...extra].filter((p) => p.name.toLowerCase().startsWith(q) || p.name.toLowerCase().split(" ").some((w) => w.startsWith(q))).slice(0, 6);
+  const pick = (name: string) => {
+    const start = before.length - (m![2].length + 1);
+    const next = `${text.slice(0, start)}@${name} ${text.slice(caret)}`;
+    setText(next);
+    const pos = start + name.length + 2;
+    requestAnimationFrame(() => { const el = box.current; if (el) { el.focus(); el.setSelectionRange(pos, pos); setCaret(pos); } });
+  };
+  const track = () => setCaret(box.current?.selectionStart ?? 0);
+  return { list, pick, track };
 }
 
 /** One conversation: messages (newest at the bottom), live updates, photos and the message box. */
@@ -159,9 +185,13 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
   useLayoutEffect(() => { const el = box.current; if (el) { el.style.height = "auto"; if (text) el.style.height = `${Math.min(el.scrollHeight, 150)}px`; } }, [text]);
 
   const onKey = (e: React.KeyboardEvent) => {
+    if ((e.key === "Enter" || e.key === "Tab") && mention.list.length) { e.preventDefault(); mention.pick(mention.list[0].name); return; }
     // Enter sends on a keyboard; on a phone Enter is a new line and the Send button sends.
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !matchMedia("(pointer: coarse)").matches) { e.preventDefault(); void send(); }
   };
+
+  const mention = useMentions(text, box, (channel.team || !channel.members.length ? people : channel.members).filter((p) => p.id !== me.id), setText, channel.kind === "channel");
+  const starred = !!shell.channels.find((c) => c.id === channel.id)?.starred;
 
   const shown = msgs.filter((m) => !m.deleted);
   const subtitle = channel.kind === "dm" ? (channel.members.length > 2 ? `${channel.members.length} people` : "Direct message")
@@ -178,7 +208,9 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
             <span className="block truncate text-xs text-slate-500">{channel.description || subtitle}</span>
           </span>
         </button>
-        <button type="button" onClick={() => setDetails(true)} className="rounded-full px-3 py-1 text-xl text-slate-500" aria-label="Conversation details">ⓘ</button>
+        <button type="button" onClick={() => void shell.setStarred(channel.id, !starred)} aria-pressed={starred} aria-label={starred ? "Remove from Starred" : "Star this conversation"}
+          title={starred ? "Starred" : "Star"} className="rounded-full p-2 text-slate-400 aria-pressed:text-amber-500"><StarIcon filled={starred} className="h-5 w-5" /></button>
+        <button type="button" onClick={() => setDetails(true)} className="rounded-full px-2 py-1 text-xl text-slate-500" aria-label="Conversation details">ⓘ</button>
       </div>
 
       <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
@@ -224,7 +256,7 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
                   )}
                   {m.body && !isGif(m.body) && (
                     <div className={`whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-[15px] leading-snug ${mine ? "bg-violet-600 text-white" : "bg-white text-slate-900 shadow-sm ring-1 ring-slate-100"} ${m.state === "sending" ? "opacity-70" : ""}`}>
-                      <Linkified text={m.body} />
+                      <Linkified text={m.body} meName={mine ? undefined : me.name} />
                     </div>
                   )}
                   {m.state === "sending" && <div className="px-1 text-[11px] text-slate-400">Sending…</div>}
@@ -258,6 +290,18 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
       {gifOpen && <GifPicker onPick={(url) => void send(url)} onClose={() => setGifOpen(false)} />}
       <div className="border-t border-slate-200 bg-white px-2 pb-2 pt-2 md:px-4">
         {err && <div className="mb-1 px-2 text-xs text-red-600">{err}</div>}
+        {mention.list.length > 0 && (
+          <div className="mb-2 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-lg" role="listbox" aria-label="Mention someone">
+            {mention.list.map((p) => (
+              <button key={p.id} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => mention.pick(p.name)}
+                className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm hover:bg-slate-50">
+                {p.id.startsWith("@") ? <span className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-100 font-bold text-slate-600">@</span> : <Avatar id={p.id} name={p.name} size={28} />}
+                <span className="font-medium text-slate-900">{p.id.startsWith("@") ? `@${p.name}` : p.name}</span>
+                {p.id === "@here" && <span className="text-xs text-slate-500">Alerts everyone in this channel</span>}
+              </button>
+            ))}
+          </div>
+        )}
         {(files.length > 0 || preparing) && (
           <div className="mb-2 flex gap-2 overflow-x-auto px-1">
             {files.map((f, i) => (
@@ -276,7 +320,7 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
           <button type="button" onClick={() => setGifOpen((o) => !o)} aria-label="Send a GIF" aria-pressed={gifOpen}
             className="flex h-10 shrink-0 items-center justify-center rounded-full bg-slate-100 px-2.5 text-xs font-bold text-slate-700 aria-pressed:bg-violet-100 aria-pressed:text-violet-800">GIF</button>
           <input ref={fileInput} type="file" accept="image/*" multiple data-shrunk="1" className="hidden" onChange={(e) => void pick(e.target.files)} />
-          <textarea ref={box} rows={1} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey} maxLength={4000}
+          <textarea ref={box} rows={1} value={text} onChange={(e) => { setText(e.target.value); mention.track(); }} onKeyDown={onKey} onKeyUp={mention.track} onClick={mention.track} maxLength={4000}
             onPaste={(e) => { const imgs = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/")); if (imgs.length) { e.preventDefault(); const dt = new DataTransfer(); imgs.forEach((f) => dt.items.add(f)); void pick(dt.files); } }}
             placeholder="Message"
             className="max-h-[150px] min-h-10 flex-1 resize-none rounded-2xl border border-slate-300 px-3.5 py-2 text-base leading-snug focus:border-violet-500 focus:outline-none" />

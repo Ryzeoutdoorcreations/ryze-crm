@@ -77,9 +77,27 @@ export function channelTitle(c: { kind: string; name: string | null; members: { 
 }
 
 export type ChatSummary = {
-  id: string; kind: string; title: string; visibility: string; unread: number; muted: boolean;
+  id: string; kind: string; title: string; visibility: string; unread: number; muted: boolean; starred: boolean;
+  /** Unread messages that @mention this person (or @here / @channel / @everyone). */
+  mentions: number;
+  /** For a one-to-one DM, the other person (their avatar color). */
+  otherId: string | null;
   lastAt: string; preview: string; lastBy: string | null;
 };
+
+const escapeRe = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/**
+ * A Postgres regex (used with ~*) that finds an @mention of this person: "@David", "@David Ponce", or the whole-room
+ * words @here, @channel and @everyone.
+ */
+export function mentionRegex(name: string) {
+  const full = name.trim().replace(/\s+/g, " ");
+  const first = full.split(" ")[0] ?? full;
+  const names = [...new Set([full, first].filter(Boolean).map(escapeRe))].map((n) => n.replace(/ /g, "\\s+"));
+  return `@(${[...names, "here", "channel", "everyone"].join("|")})([^a-z0-9]|$)`;
+}
+/** Same test in JavaScript (for the push alert and for highlighting). */
+export const mentions = (body: string, name: string) => new RegExp(mentionRegex(name), "i").test(body);
 
 /** The conversation list: newest first, with unread counts and the last message. */
 export async function summaries(s: ChatSession, a: ChatAccess): Promise<{ channels: ChatSummary[]; total: number }> {
@@ -87,24 +105,82 @@ export async function summaries(s: ChatSession, a: ChatAccess): Promise<{ channe
   await joinTeamChannels(me, a);
   const rows = await db.chatChannel.findMany({ where: visibleWhere(me, a), orderBy: { lastMessageAt: "desc" }, take: 200,
     select: { id: true, kind: true, name: true, visibility: true, lastMessageAt: true,
-      members: { select: { userId: true, lastReadAt: true, muted: true, user: { select: { name: true } } } },
+      members: { select: { userId: true, lastReadAt: true, muted: true, starred: true, user: { select: { name: true } } } },
       messages: { where: { deletedAt: null }, orderBy: { createdAt: "desc" }, take: 1, select: { body: true, userId: true, user: { select: { name: true } }, _count: { select: { attachments: true } } } } } });
   const ids = rows.map((r) => r.id);
   // Counted up to 100 per conversation (shown as "99+"), so a long-unread channel never slows this down.
-  const counts = ids.length ? await db.$queryRaw<{ channelId: string; n: bigint }[]>`
+  const mention = mentionRegex(s.user.name);
+  const counts = ids.length ? await db.$queryRaw<{ channelId: string; n: bigint; at: bigint }[]>`
     SELECT cm."channelId", (SELECT COUNT(*) FROM (SELECT 1 FROM "ChatMessage" m
-      WHERE m."channelId" = cm."channelId" AND m."createdAt" > cm."lastReadAt" AND m."userId" <> ${me} AND m."deletedAt" IS NULL LIMIT ${UNREAD_CAP}) x)::bigint AS n
+      WHERE m."channelId" = cm."channelId" AND m."createdAt" > cm."lastReadAt" AND m."userId" <> ${me} AND m."deletedAt" IS NULL LIMIT ${UNREAD_CAP}) x)::bigint AS n,
+      (SELECT COUNT(*) FROM (SELECT 1 FROM "ChatMessage" m
+      WHERE m."channelId" = cm."channelId" AND m."createdAt" > cm."lastReadAt" AND m."userId" <> ${me} AND m."deletedAt" IS NULL AND m.body ~* ${mention} LIMIT ${UNREAD_CAP}) y)::bigint AS at
     FROM "ChatMember" cm WHERE cm."userId" = ${me} AND cm."channelId" IN (${Prisma.join(ids)})` : [];
   const unread = new Map(counts.map((c) => [c.channelId, Number(c.n)]));
+  const mentioned = new Map(counts.map((c) => [c.channelId, Number(c.at)]));
   const channels = rows.map((r) => {
     const mine = r.members.find((m) => m.userId === me);
     const last = r.messages[0];
     const preview = last ? (GIF_BODY.test(last.body.trim()) ? "GIF" : last.body.trim() || (last._count.attachments ? "📷 Photo" : "")) : r.kind === "dm" ? "Say hello" : "No messages yet";
+    const others = r.members.filter((m) => m.userId !== me);
     return { id: r.id, kind: r.kind, title: channelTitle(r, me), visibility: r.visibility, unread: unread.get(r.id) ?? 0, muted: !!mine?.muted,
+      starred: !!mine?.starred, mentions: mentioned.get(r.id) ?? 0, otherId: r.kind === "dm" && others.length === 1 ? others[0].userId : null,
       lastAt: r.lastMessageAt.toISOString(), preview: preview.slice(0, 120),
       lastBy: last ? (last.userId === me ? "You" : last.user.name.split(" ")[0]) : null };
   });
   return { channels, total: channels.reduce((n, c) => n + (c.muted ? 0 : c.unread), 0) };
+}
+
+export type ActivityItem = {
+  id: string; channelId: string; channelKind: string; channelTitle: string; private: boolean; groupDm: boolean;
+  userId: string; userName: string; body: string; at: string; unread: boolean; mention: boolean;
+};
+
+/** Ids of the conversations this person can open, and when they last read each. */
+async function myChannels(s: ChatSession, a: ChatAccess) {
+  await joinTeamChannels(s.user.id, a);
+  return db.chatChannel.findMany({ where: visibleWhere(s.user.id, a), select: { id: true, kind: true, name: true, visibility: true,
+    members: { select: { userId: true, lastReadAt: true, user: { select: { name: true } } } } } });
+}
+
+const toItem = (meId: string, name: string, chans: Awaited<ReturnType<typeof myChannels>>) => {
+  const byId = new Map(chans.map((c) => [c.id, c]));
+  return (m: { id: string; channelId: string; userId: string; body: string; createdAt: Date; user: { name: string }; _count: { attachments: number } }): ActivityItem => {
+    const c = byId.get(m.channelId)!;
+    const read = c.members.find((x) => x.userId === meId)?.lastReadAt;
+    const body = GIF_BODY.test(m.body.trim()) ? "GIF" : m.body.trim() || (m._count.attachments ? "📷 Photo" : "");
+    return { id: m.id, channelId: m.channelId, channelKind: c.kind, channelTitle: channelTitle(c, meId), private: c.kind === "channel" && c.visibility !== "team",
+      groupDm: c.kind === "dm" && c.members.length > 2, userId: m.userId, userName: m.user.name, body: body.slice(0, 300), at: m.createdAt.toISOString(),
+      unread: m.userId !== meId && (!read || m.createdAt > read), mention: m.userId !== meId && mentions(m.body, name) };
+  };
+};
+const ITEM_SELECT = { id: true, channelId: true, userId: true, body: true, createdAt: true, user: { select: { name: true } }, _count: { select: { attachments: true } } } as const;
+
+/** The Activity tab: the last 30 days of @mentions and direct messages sent to this person, newest first. */
+export async function activity(s: ChatSession, a: ChatAccess): Promise<ActivityItem[]> {
+  const me = s.user.id;
+  const chans = await myChannels(s, a);
+  if (!chans.length) return [];
+  const dmIds = chans.filter((c) => c.kind === "dm").map((c) => c.id);
+  const chanIds = chans.filter((c) => c.kind !== "dm").map((c) => c.id);
+  const since = new Date(Date.now() - 30 * 86_400_000);
+  const hits = chanIds.length ? await db.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "ChatMessage" WHERE "channelId" IN (${Prisma.join(chanIds)}) AND "userId" <> ${me} AND "deletedAt" IS NULL
+      AND "createdAt" > ${since} AND body ~* ${mentionRegex(s.user.name)} ORDER BY "createdAt" DESC LIMIT 60` : [];
+  const rows = await db.chatMessage.findMany({ where: { deletedAt: null, userId: { not: me }, createdAt: { gt: since },
+    OR: [{ id: { in: hits.map((h) => h.id) } }, { channelId: { in: dmIds } }] }, orderBy: { createdAt: "desc" }, take: 60, select: ITEM_SELECT });
+  return rows.map(toItem(me, s.user.name, chans));
+}
+
+/** The Search tab: messages containing the words, in conversations this person can open, newest first. */
+export async function searchMessages(s: ChatSession, a: ChatAccess, q: string): Promise<ActivityItem[]> {
+  const words = q.trim().split(/\s+/).filter((w) => w.length > 1).slice(0, 6);
+  if (!words.length) return [];
+  const chans = await myChannels(s, a);
+  if (!chans.length) return [];
+  const rows = await db.chatMessage.findMany({ where: { deletedAt: null, channelId: { in: chans.map((c) => c.id) },
+    AND: words.map((w) => ({ body: { contains: w, mode: "insensitive" as const } })) }, orderBy: { createdAt: "desc" }, take: 40, select: ITEM_SELECT });
+  return rows.map(toItem(s.user.id, s.user.name, chans));
 }
 
 const UNREAD_CAP = 100;
@@ -208,7 +284,8 @@ async function notify(s: ChatSession, ch: OpenChannel, text: string, photos: num
   const { pushTo } = await import("./push");
   const watching = new Date(Date.now() - 20_000); // looking at it right now (the screen marks it read every few seconds)
   const crewSees = ch.kind !== "channel" || ch.visibility !== "team" || (await getSetting("messages.fieldCrew")) === "all";
-  const to = ch.members.filter((m) => m.userId !== s.user.id && !m.muted && m.lastReadAt < watching && m.user.active && !m.user.deletedAt
+  // A muted conversation still alerts someone who is @mentioned in it (like Slack).
+  const to = ch.members.filter((m) => m.userId !== s.user.id && (!m.muted || mentions(text, m.user.name)) && m.lastReadAt < watching && m.user.active && !m.user.deletedAt
     && (crewSees || m.user.role.key !== "installer")).map((m) => m.userId);
   if (!to.length) return;
   // Only people with notifications turned on need their badge number.

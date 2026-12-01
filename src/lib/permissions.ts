@@ -4,6 +4,8 @@ export const MODULES = [
   "production", "scheduling", "projects", "purchasing", "crews", "job_costing", "financials",
   "financing", "commissions", "marketing", "communications", "warranty", "settings",
   "customer_portal", "automations", "reports", "ai", "audit_log", "events",
+  // Reports (2026-11-30): each group can be given to a role on its own.
+  "reports_money", "reports_production", "reports_profit", "my_reports",
 ] as const;
 export type Module = (typeof MODULES)[number];
 
@@ -27,13 +29,13 @@ export const DEFAULT_ROLES: { key: string; name: string; description: string; pe
     permissions: { dashboard: R, leads: ALL, pipeline: ALL, sales_performance: ["view", "export"], quotes: ["view", "create", "edit", "approve"], contracts: RW, customers: RW, financials: RW, commissions: R, marketing: R, communications: RW, reports: ["view", "export"], ai: R, scheduling: RW } },
   { key: "sales_rep", name: "Sales Rep", description: "Their own appointments, customers and deals; quotes and invoices; prices but not costs",
     ownRecordsOnly: true,
-    permissions: { scheduling: RW, pipeline: ["view", "edit"], customers: ["view", "edit"], quotes: RW, contracts: RW, financials: ["view", "create"], sales_performance: ["view"], ai: R } },
+    permissions: { scheduling: RW, pipeline: ["view", "edit"], customers: ["view", "edit"], quotes: RW, contracts: RW, financials: ["view", "create"], sales_performance: ["view"], my_reports: R, ai: R } },
   { key: "setter", name: "Appointment Setter", description: "Leads and the calendar, for setting appointments",
-    permissions: { leads: RW, scheduling: RW, ai: R } },
+    permissions: { leads: RW, scheduling: RW, my_reports: R, ai: R } },
   { key: "office", name: "Office Staff", description: "Everything except Settings; can manage automations",
-    permissions: Object.fromEntries(MODULES.filter((m) => m !== "settings").map((m) => [m, ALL])) as PermissionMap },
+    permissions: Object.fromEntries(MODULES.filter((m) => m !== "settings" && m !== "reports_profit").map((m) => [m, ALL])) as PermissionMap },
   { key: "production_manager", name: "Production Manager", description: "Production pipeline, all jobs, quotes and costs",
-    permissions: { customers: R, production: ALL, commissions: ALL, projects: ALL, scheduling: ALL, quotes: R, job_costing: R, crews: RW, purchasing: RW, warranty: RW, reports: R, ai: R } },
+    permissions: { customers: R, production: ALL, commissions: ALL, projects: ALL, scheduling: ALL, quotes: R, job_costing: R, crews: RW, purchasing: RW, warranty: RW, reports_production: ["view", "export"], reports_profit: ["view", "export"], ai: R } },
   // Events team (2026-11-30): the manager runs events, the team and their pay; the team clock in and sign people up at the booth.
   { key: "events_manager", name: "Events Manager", description: "Events, the events team, their hours and pay, and leads from events",
     permissions: { events: ALL, leads: RW, scheduling: ["view", "create"], customers: R, ai: R } },
@@ -82,7 +84,11 @@ export const MODULE_INFO: Record<Module, { label: string; built: boolean; note?:
   warranty: { label: "Warranty & service", built: true, note: "Service calls and warranty checks. Add = open a call; Edit = book visits, close calls and change Settings › Warranty" },
   customer_portal: { label: "Customer portal", built: false },
   automations: { label: "Automations", built: false, note: "Managed in Settings for now" },
-  reports: { label: "Reports", built: false },
+  reports: { label: "Reports: sales, setters & lead sources", built: true, note: "See = the whole team's sales, setter and lead source reports; Edit = type the monthly ad spend" },
+  reports_money: { label: "Reports: money", built: true, note: "Sold vs. invoiced vs. collected, and who owes us money" },
+  reports_production: { label: "Reports: production", built: true, note: "Jobs in each stage, jobs finished, days from signing to install" },
+  reports_profit: { label: "Reports: profit per job", built: true, note: "Contract price minus materials, crew pay, commission and GoodLeap fee" },
+  my_reports: { label: "Reports: my own numbers", built: true, note: "A rep's own sits, sales and close rate; a setter's own appointments set, sat and sold" },
   ai: { label: "AI assistant", built: true, note: "Ask questions about the CRM; it only sees what this role can see" },
   audit_log: { label: "Audit log", built: false },
   events: { label: "Events team", built: true, note: "See = events, the events calendar, clocking in and your own hours. Add/Edit = run events and the brand ambassadors. Approve = everyone's pay, rates, mileage and bonuses" },

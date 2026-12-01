@@ -1,0 +1,219 @@
+/** One component per report. Each loads its own numbers from src/lib/reports.ts. */
+import Link from "next/link";
+import { date, usd } from "@/lib/format";
+import {
+  leadSourceReport, monthLabel, moneyReport, productionReport, profitReport, salesReport, setterReport, type ReportPeriod,
+} from "@/lib/reports";
+import { Bars, Card, Empty, Note, Row, Stat, Stats, Table } from "./ui";
+
+const pc = (n: number) => `${n}%`;
+const money = (n: number | null) => (n === null ? "—" : usd(n));
+const roi = (n: number | null) => (n === null ? "—" : `$${n.toFixed(2)}`);
+/** Bars by month read best newest first on a phone. */
+const recent = <T extends { month: string }>(m: T[]) => [...m].reverse();
+
+export async function SalesSection({ p, meId, repId }: { p: ReportPeriod; meId: string; repId?: string }) {
+  const r = await salesReport(p, repId);
+  return (
+    <div className="space-y-6">
+      <Stats>
+        <Stat tone="dark" label={repId ? "My sales" : "Sold"} value={usd(r.total.revenue)} sub={`${r.total.sales} sale${r.total.sales === 1 ? "" : "s"}`} />
+        <Stat label="Close rate" value={pc(r.total.closeRate)} sub={`${r.total.sales} of ${r.total.sits} sits`} />
+        <Stat label="Average sale" value={r.total.sales ? usd(r.total.avgSale) : "—"} />
+        <Stat label="Sits" value={r.total.sits} sub="Sales appointments that happened" />
+      </Stats>
+      {!repId && (
+        <Card title="By rep" note="The same numbers as the leaderboard.">
+          <Table head={["Rep", "Sold", "Sales", "Sits", "Close rate", "Avg sale"]}>
+            {r.rows.map((x) => <Row key={x.id} highlight={x.id === meId} cells={[x.name, usd(x.revenue), x.sales, x.sits, pc(x.closeRate), x.sales ? usd(x.avgSale) : "—"]} />)}
+            {!r.rows.length && <Empty cols={6} text="No sales reps yet." />}
+          </Table>
+        </Card>
+      )}
+      <Card title="By month">
+        <Table head={["Month", "Sold", "Sales", "Sits", "Close rate", "Avg sale"]}>
+          {recent(r.months).map((m) => <Row key={m.month} cells={[monthLabel(m.month), usd(m.revenue), m.sales, m.sits, pc(m.closeRate), m.sales ? usd(m.avgSale) : "—"]} />)}
+        </Table>
+      </Card>
+      <Note>
+        A sale counts on the day its contract is signed, at the full contract total. It comes off every total if the contract is voided, the deal moves to Cancelled or
+        Closed Lost, or the project moves to Cancelled. Close rate = sales ÷ sits; a sit is a sales appointment that already happened and wasn&apos;t cancelled or a no-show.
+        {r.carried.sales > 0 && <> Includes {r.carried.sales} sales ({usd(r.carried.revenue)}) carried over from the old commission app, so these match the leaderboard.</>}
+        {" "}Jobber history isn&apos;t counted.
+      </Note>
+    </div>
+  );
+}
+
+export async function SettersSection({ p, setterId }: { p: ReportPeriod; setterId?: string }) {
+  const r = await setterReport(p, setterId);
+  const t = r.total;
+  return (
+    <div className="space-y-6">
+      <Stats>
+        <Stat tone="dark" label={setterId ? "Appointments I set" : "Appointments set"} value={t.set} sub={t.upcoming ? `${t.upcoming} still coming up` : undefined} />
+        <Stat label="Sat" value={t.sat} sub={`${pc(t.sitRate)} of those that happened`} />
+        <Stat label="Sold" value={t.sold} sub={`${pc(t.closeRate)} of sits`} />
+        <Stat label="Sold revenue" value={usd(t.revenue)} />
+      </Stats>
+      {!setterId && (
+        <Card title="By setter">
+          <Table head={["Setter", "Set", "Sat", "Sit rate", "No-show", "Cancelled", "Upcoming", "Sold", "Close rate", "Revenue"]}
+            foot={r.rows.length > 1 ? <Row foot cells={["Everyone", t.set, t.sat, pc(t.sitRate), t.noShow, t.cancelled, t.upcoming, t.sold, pc(t.closeRate), usd(t.revenue)]} /> : undefined}>
+            {r.rows.map((x) => <Row key={x.id} cells={[x.name, x.set, x.sat, pc(x.sitRate), x.noShow, x.cancelled, x.upcoming, x.sold, pc(x.closeRate), usd(x.revenue)]} />)}
+            {!r.rows.length && <Empty cols={10} text="No appointments were booked in this period." />}
+          </Table>
+        </Card>
+      )}
+      {setterId && t.set > 0 && (
+        <Stats>
+          <Stat label="No-shows" value={t.noShow} /><Stat label="Cancelled" value={t.cancelled} /><Stat label="Coming up" value={t.upcoming} /><Stat label="Close rate" value={pc(t.closeRate)} />
+        </Stats>
+      )}
+      <Note>
+        Counts sales appointments booked in this period (by the day they were booked), credited to the deal&apos;s setter: whoever booked it, or the brand ambassador for
+        event leads. Sat = the appointment happened and wasn&apos;t cancelled or a no-show. Sit rate leaves out appointments still coming up. Sold = that deal has a signed
+        sale that still counts, whenever it signed.
+      </Note>
+    </div>
+  );
+}
+
+export async function SourcesSection({ p, canEdit }: { p: ReportPeriod; canEdit: boolean }) {
+  const r = await leadSourceReport(p);
+  const t = r.total;
+  return (
+    <div className="space-y-6">
+      <Stats>
+        <Stat tone="dark" label="New leads" value={t.leads} />
+        <Stat label="Sold from them" value={usd(t.revenue)} sub={`${t.sold} sale${t.sold === 1 ? "" : "s"}`} />
+        <Stat label="Spend" value={usd(t.spend)} sub={t.costPerLead !== null ? `${usd(t.costPerLead)} per lead` : undefined} />
+        <Stat label="Back per $1 spent" value={roi(t.roi)} sub={t.costPerSale !== null ? `${usd(t.costPerSale)} per sale` : undefined} />
+      </Stats>
+      <Card title="By lead source" right={canEdit ? <Link href={`/reports/spend?month=${r.months[r.months.length - 1] ?? ""}`} className="rounded-lg bg-violet-700 px-3 py-2 text-sm font-medium text-white">Enter ad spend</Link> : undefined}>
+        <Table head={["Source", "Leads", "Sat", "Sold", "Close rate", "Revenue", "Spend", "Per lead", "Per sale", "Back per $1"]}
+          foot={<Row foot cells={["All sources", t.leads, t.sat, t.sold, pc(t.closeRate), usd(t.revenue), usd(t.spend), money(t.costPerLead), money(t.costPerSale), roi(t.roi)]} />}>
+          {r.rows.map((x) => (
+            <Row key={x.id ?? "none"} cells={[x.name, x.leads, x.sat, x.sold, pc(x.closeRate), usd(x.revenue),
+              <span key="s">{usd(x.spend)}{x.boothFees > 0 && <span className="block text-xs text-slate-500">incl. {usd(x.boothFees)} booth fees</span>}</span>,
+              money(x.costPerLead), money(x.costPerSale), roi(x.roi)]} />))}
+          {!r.rows.length && <Empty cols={10} text="No leads in this period." />}
+        </Table>
+      </Card>
+      <Note>
+        Leads that came in during this period, by the lead source on the deal (or on the customer if the deal has none), and what came of them: sat = had a sales
+        appointment that happened; sold and revenue = signed sales that still count, whenever they signed. Spend = what was entered for each month this period touches
+        (spend is entered by the month, so a custom date range counts whole months), plus booth fees from the Events page for events in the period.
+        &ldquo;Back per $1&rdquo; = revenue ÷ spend. Leads imported from Jobber aren&apos;t counted.
+      </Note>
+    </div>
+  );
+}
+
+export async function MoneySection({ p }: { p: ReportPeriod }) {
+  const r = await moneyReport(p);
+  return (
+    <div className="space-y-6">
+      <Stats>
+        <Stat tone="dark" label="Sold" value={usd(r.sold)} sub={`${r.soldCount} signed contract${r.soldCount === 1 ? "" : "s"}`} />
+        <Stat label="Invoiced" value={usd(r.invoiced)} sub={`${r.invoiceCount} invoice${r.invoiceCount === 1 ? "" : "s"}`} />
+        <Stat tone="green" label="Collected" value={usd(r.collected)} sub={r.byMethod.map(([k, v]) => `${k} ${usd(v)}`).join(" · ") || "No payments"} />
+        <Stat tone="amber" label="Owed to us today" value={usd(r.owedTotal)} sub={`${usd(r.owedCustomer)} customers · ${usd(r.owedGoodleap)} GoodLeap`} />
+      </Stats>
+      <Card title="By month">
+        <Table head={["Month", "Sold", "Invoiced", "Collected"]}>
+          {recent(r.months).map((m) => <Row key={m.month} cells={[monthLabel(m.month), usd(m.sold), usd(m.invoiced), usd(m.collected)]} />)}
+        </Table>
+      </Card>
+      <Card title="Who owes us money" note="As of today, whatever period is picked above. GoodLeap-financed jobs are shown apart, since GoodLeap pays once the job is finished and submitted for funding.">
+        <div className="grid gap-3 sm:grid-cols-2">
+          {[["Customers (card, check, cash)", r.customerAging], ["Waiting on GoodLeap", r.goodleapAging]].map(([label, rows]) => (
+            <Table key={label as string} head={[label as string, "Owed", "Invoices"]}>
+              {(rows as typeof r.customerAging).map((b) => <Row key={b.label} cells={[b.label, usd(b.amount), b.count]} />)}
+            </Table>))}
+        </div>
+        <Table head={["Customer", "Invoice", "Job", "Owed", "Days late", "Due", "Paid by"]}>
+          {[...r.owed].sort((a, b) => b.daysLate - a.daysLate || b.balance - a.balance).map((x) => (
+            <Row key={x.id} cells={[<Link key="c" href={`/customers/${x.customerId}`} className="text-violet-700 underline">{x.customer}</Link>,
+              <Link key="i" href={`/invoices/${x.id}`} className="text-violet-700 underline">#{x.number}</Link>, x.job ? `#${x.job}` : "—", usd(x.balance, 2),
+              x.daysLate > 0 ? <span key="d" className={x.daysLate > 60 ? "font-semibold text-red-700" : x.daysLate > 30 ? "text-amber-700" : ""}>{x.daysLate}</span> : "—",
+              x.due ? date(x.due) : "When job is finished", x.goodleap ? "GoodLeap" : "Customer"]} />))}
+          {!r.owed.length && <Empty cols={7} text="Nobody owes anything right now." />}
+        </Table>
+      </Card>
+      <Note>
+        Sold = contracts signed in the period (full total; voided or cancelled sales don&apos;t count). Invoiced = invoices sent in the period (not drafts or voided); each
+        job&apos;s invoice is made for the full price when the contract is signed. Collected = payments received in the period, by the date received; GoodLeap funding counts
+        only once the office records it. The job&apos;s invoice isn&apos;t late until the job is finished. Days late count from the due date in Arizona time. Jobber invoices
+        and their payments aren&apos;t counted.
+      </Note>
+    </div>
+  );
+}
+
+export async function ProductionSection({ p }: { p: ReportPeriod }) {
+  const r = await productionReport(p);
+  return (
+    <div className="space-y-6">
+      <Stats>
+        <Stat tone="dark" label="Jobs finished" value={r.finished} sub={usd(r.finishedValue)} />
+        <Stat label="Open jobs today" value={r.open.jobs} sub={usd(r.open.value)} />
+        <Stat label="Signed → install day" value={r.avgToInstall === null ? "—" : `${r.avgToInstall} days`} sub="Average, jobs finished in the period" />
+        <Stat label="Signed → finished" value={r.avgToFinish === null ? "—" : `${r.avgToFinish} days`} sub="Average, jobs finished in the period" />
+      </Stats>
+      <Card title="Jobs in each stage today">
+        <Table head={["Stage", "Jobs", "Contract value", "Avg days in stage"]}>
+          {r.byStage.map((s) => <Row key={s.key} cells={[<span key="n" className="inline-flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full" style={{ background: s.color }} />{s.name}</span>, s.jobs, usd(s.value), s.jobs ? s.avgDaysInStage : "—"]} />)}
+        </Table>
+      </Card>
+      <Card title="Jobs finished by month">
+        <Bars rows={recent(r.months).map((m) => ({ label: monthLabel(m.month), value: m.finished, sub: usd(m.value), color: "#0d9488" }))} format={(n) => String(n)} />
+      </Card>
+      <Card title="Jobs finished in this period">
+        <Table head={["Job", "Customer", "Value", "Signed", "Install day", "Finished", "Days to install", "Days to finish"]}>
+          {r.rows.map((j) => <Row key={j.id} cells={[<Link key="j" href={`/jobs/${j.id}`} className="text-violet-700 underline">#{j.number}</Link>, j.customer, usd(j.value), date(j.signedAt), date(j.installAt), date(j.completedAt), j.toInstall ?? "—", j.toFinish ?? "—"]} />)}
+          {!r.rows.length && <Empty cols={8} text="No jobs were finished in this period." />}
+        </Table>
+      </Card>
+      <Note>
+        Finished = the job moved to Completed/Payment Pending in the period (cancelled jobs left out). Install day is the date the rep picked with the customer. Days are
+        Arizona calendar days. Jobs imported from Jobber aren&apos;t counted.
+      </Note>
+    </div>
+  );
+}
+
+export async function ProfitSection({ p }: { p: ReportPeriod }) {
+  const r = await profitReport(p);
+  const t = r.total;
+  return (
+    <div className="space-y-6">
+      <Stats>
+        <Stat tone="dark" label="Profit" value={usd(t.profit)} sub={`${pc(t.margin)} margin on ${usd(t.price)}`} />
+        <Stat label="Materials" value={usd(t.materials)} />
+        <Stat label="Crew pay" value={usd(t.crewPay)} />
+        <Stat label="Commission + GoodLeap fee" value={usd(t.commission + t.fee)} sub={`${usd(t.commission)} + ${usd(t.fee)}`} />
+      </Stats>
+      {r.estimates > 0 && <p className="rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900">{r.estimates} job{r.estimates === 1 ? " has" : "s have"} a number that isn&apos;t final yet (see the last column). Those use what the numbers say it should be until the PM finalizes it.</p>}
+      <Card title="Jobs finished in this period">
+        <Table head={["Job", "Customer", "Price", "Materials", "Crew pay", "Commission", "GoodLeap fee", "Profit", "Margin", "Not final yet"]}
+          foot={r.rows.length > 1 ? <Row foot cells={["All jobs", "", usd(t.price), usd(t.materials), usd(t.crewPay), usd(t.commission), usd(t.fee), usd(t.profit), pc(t.margin), ""]} /> : undefined}>
+          {r.rows.map((j) => (
+            <Row key={j.id} cells={[<Link key="j" href={`/jobs/${j.id}`} className="text-violet-700 underline">#{j.number}</Link>, j.customer, usd(j.price), usd(j.materials),
+              <span key="c" className={j.crewFinal ? "" : "text-amber-700"}>{usd(j.crewPay)}</span>,
+              <span key="m" className={j.commissionFinal ? "" : "text-amber-700"}>{usd(j.commission)}</span>,
+              j.financed ? (j.feePct === null ? "?" : `${usd(j.fee)} (${j.feePct}%)`) : "—",
+              <span key="p" className={j.profit < 0 ? "font-semibold text-red-700" : "font-semibold"}>{usd(j.profit)}</span>, pc(j.margin),
+              <span key="n" className="whitespace-normal text-left text-xs text-amber-800">{j.notes.join(" · ")}</span>]} />))}
+          {!r.rows.length && <Empty cols={10} text="No jobs were finished in this period." />}
+        </Table>
+      </Card>
+      <Note>
+        Jobs finished in the period. Price = the signed contract total. Materials = the job&apos;s purchase orders (not cancelled), quantity × unit cost. Crew pay = the
+        sub payouts the PM finalized, or the rate sheet amount less deductions until then. Commission = the rep payout the PM finalized, or 10% of the contract less
+        deductions until then. GoodLeap fee = the plan&apos;s dealer fee % × the amount financed (the loan amount, or the contract less the deposit). Amber numbers aren&apos;t final yet.
+        Jobs imported from Jobber aren&apos;t counted.
+      </Note>
+    </div>
+  );
+}

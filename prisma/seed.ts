@@ -175,6 +175,29 @@ async function main() {
     }
     await db.setting.create({ data: { key: "roles.events2026-11-30", value: true } });
   }
+  // Reports (David, 2026-11-30): Owner and Admin see every report; Sales Manager sales, setters and lead sources;
+  // Office everything except profit; Production Manager production and profit; reps and setters only their own numbers.
+  // Applied once; after that Settings > Roles & permissions decides.
+  if (!(await db.setting.findUnique({ where: { key: "roles.reports2026-11-30" } }))) {
+    const ALLA = ["view", "create", "edit", "approve", "delete", "export"], NODEL = ["view", "create", "edit", "approve", "export"], VE = ["view", "export"];
+    const plan: Record<string, { add: Record<string, string[]>; remove?: string[] }> = {
+      general_manager: { add: { reports: NODEL, reports_money: NODEL, reports_production: NODEL, reports_profit: NODEL } },
+      sales_manager: { add: { reports: VE }, remove: ["reports_money", "reports_production", "reports_profit"] },
+      office: { add: { reports: ALLA, reports_money: ALLA, reports_production: ALLA }, remove: ["reports_profit"] },
+      production_manager: { add: { reports_production: VE, reports_profit: VE }, remove: ["reports", "reports_money"] },
+      sales_rep: { add: { my_reports: ["view"] }, remove: ["reports", "reports_money", "reports_production", "reports_profit"] },
+      setter: { add: { my_reports: ["view"] }, remove: ["reports", "reports_money", "reports_production", "reports_profit"] },
+    };
+    for (const [key, p] of Object.entries(plan)) {
+      const role = await db.role.findUnique({ where: { key } });
+      if (!role) continue;
+      const perms = { ...((role.permissions ?? {}) as Record<string, string[]>) };
+      for (const m of p.remove ?? []) delete perms[m];
+      Object.assign(perms, p.add);
+      await db.role.update({ where: { key }, data: { permissions: perms } });
+    }
+    await db.setting.create({ data: { key: "roles.reports2026-11-30", value: true } });
+  }
   // David (2026-11-29): everyone on the team can ask the AI assistant. Applied once; turn it off per role in Settings > Roles.
   if (!(await db.setting.findUnique({ where: { key: "roles.ai2026-11-29" } }))) {
     for (const role of await db.role.findMany()) {

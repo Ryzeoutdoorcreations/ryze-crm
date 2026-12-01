@@ -1,0 +1,83 @@
+/** The report on screen as a spreadsheet (CSV). Same numbers and the same permissions as the Reports page. */
+import { getSession } from "@/lib/auth";
+import { audit } from "@/lib/audit";
+import {
+  AGING, REPORT_TABS, leadSourceReport, monthLabel, moneyReport, productionReport, profitReport, reportPeriod, reportTabsFor,
+  salesReport, setterReport, type ReportTab,
+} from "@/lib/reports";
+
+export const dynamic = "force-dynamic";
+
+type Cell = string | number | null | undefined | Date;
+function cell(v: Cell): string {
+  if (v === null || v === undefined) return "";
+  let s = v instanceof Date ? v.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }) : typeof v === "number" ? String(Math.round(v * 100) / 100) : v;
+  // Stop spreadsheet apps from running a cell as a formula.
+  if (/^[=+\-@\t\r]/.test(s) && !/^-?\d/.test(s)) s = "'" + s;
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+const csv = (rows: Cell[][]) => rows.map((r) => r.map(cell).join(",")).join("\r\n") + "\r\n";
+
+async function build(tab: ReportTab, p: ReturnType<typeof reportPeriod>, me: { id: string; roleKey: string }): Promise<Cell[][]> {
+  const blank: Cell[] = [];
+  if (tab === "sales" || tab === "mine") {
+    const out: Cell[][] = [];
+    if (tab === "sales" || me.roleKey === "sales_rep") {
+      const r = await salesReport(p, tab === "mine" ? me.id : undefined);
+      if (tab === "sales") out.push(["Rep", "Sold ($)", "Sales", "Sits", "Close rate (%)", "Avg sale ($)"], ...r.rows.map((x) => [x.name, x.revenue, x.sales, x.sits, x.closeRate, x.sales ? x.avgSale : null]), blank);
+      out.push(["Month", "Sold ($)", "Sales", "Sits", "Close rate (%)", "Avg sale ($)"], ...r.months.map((m) => [monthLabel(m.month), m.revenue, m.sales, m.sits, m.closeRate, m.sales ? m.avgSale : null]),
+        ["Total", r.total.revenue, r.total.sales, r.total.sits, r.total.closeRate, r.total.sales ? r.total.avgSale : null]);
+    }
+    if (tab === "mine" && me.roleKey !== "sales_rep") {
+      const r = await setterReport(p, me.id);
+      out.push(["Appointments set", "Sat", "Sit rate (%)", "No-show", "Cancelled", "Upcoming", "Sold", "Close rate (%)", "Revenue ($)"],
+        [r.total.set, r.total.sat, r.total.sitRate, r.total.noShow, r.total.cancelled, r.total.upcoming, r.total.sold, r.total.closeRate, r.total.revenue]);
+    }
+    return out;
+  }
+  if (tab === "setters") {
+    const r = await setterReport(p);
+    return [["Setter", "Set", "Sat", "Sit rate (%)", "No-show", "Cancelled", "Upcoming", "Sold", "Close rate (%)", "Revenue ($)"],
+      ...r.rows.map((x) => [x.name, x.set, x.sat, x.sitRate, x.noShow, x.cancelled, x.upcoming, x.sold, x.closeRate, x.revenue]),
+      ["Everyone", r.total.set, r.total.sat, r.total.sitRate, r.total.noShow, r.total.cancelled, r.total.upcoming, r.total.sold, r.total.closeRate, r.total.revenue]];
+  }
+  if (tab === "sources") {
+    const r = await leadSourceReport(p);
+    return [["Source", "Leads", "Sat", "Sold", "Close rate (%)", "Revenue ($)", "Spend ($)", "of which booth fees ($)", "Cost per lead ($)", "Cost per sale ($)", "Revenue per $1 spent"],
+      ...r.rows.map((x) => [x.name, x.leads, x.sat, x.sold, x.closeRate, x.revenue, x.spend, x.boothFees, x.costPerLead, x.costPerSale, x.roi]),
+      ["All sources", r.total.leads, r.total.sat, r.total.sold, r.total.closeRate, r.total.revenue, r.total.spend, null, r.total.costPerLead, r.total.costPerSale, r.total.roi]];
+  }
+  if (tab === "money") {
+    const r = await moneyReport(p);
+    return [["Month", "Sold ($)", "Invoiced ($)", "Collected ($)"], ...r.months.map((m) => [monthLabel(m.month), m.sold, m.invoiced, m.collected]), ["Total", r.sold, r.invoiced, r.collected], blank,
+      ["Owed today", "Customers ($)", "GoodLeap ($)"], ...AGING.map((a, i) => [a, r.customerAging[i].amount, r.goodleapAging[i].amount]), ["Total", r.owedCustomer, r.owedGoodleap], blank,
+      ["Customer", "Invoice", "Job", "Invoice total ($)", "Owed ($)", "Due", "Days late", "Paid by"],
+      ...r.owed.map((x) => [x.customer, x.number, x.job, x.total, x.balance, x.due ?? "When job is finished", x.daysLate, x.goodleap ? "GoodLeap" : "Customer"])];
+  }
+  if (tab === "production") {
+    const r = await productionReport(p);
+    return [["Stage (today)", "Jobs", "Contract value ($)", "Avg days in stage"], ...r.byStage.map((s) => [s.name, s.jobs, s.value, s.jobs ? s.avgDaysInStage : null]), blank,
+      ["Job", "Customer", "Value ($)", "Signed", "Install day", "Finished", "Days to install", "Days to finish"],
+      ...r.rows.map((j) => [j.number, j.customer, j.value, j.signedAt, j.installAt, j.completedAt, j.toInstall, j.toFinish]),
+      ["Average", null, null, null, null, null, r.avgToInstall, r.avgToFinish]];
+  }
+  const r = await profitReport(p);
+  return [["Job", "Customer", "Finished", "Price ($)", "Materials ($)", "Crew pay ($)", "Commission ($)", "GoodLeap fee (%)", "GoodLeap fee ($)", "Profit ($)", "Margin (%)", "Not final yet"],
+    ...r.rows.map((j) => [j.number, j.customer, j.completedAt, j.price, j.materials, j.crewPay, j.commission, j.financed ? j.feePct : null, j.fee, j.profit, j.margin, j.notes.join("; ")]),
+    ["Total", null, null, r.total.price, r.total.materials, r.total.crewPay, r.total.commission, null, r.total.fee, r.total.profit, r.total.margin, null]];
+}
+
+export async function GET(req: Request) {
+  const s = await getSession();
+  if (!s) return new Response("Not found", { status: 404 });
+  const url = new URL(req.url);
+  const tabs = reportTabsFor(s.perms);
+  const tab = url.searchParams.get("tab") as ReportTab;
+  if (!tabs.includes(tab)) return new Response("Not found", { status: 404 });
+  const p = reportPeriod(url.searchParams.get("period") ?? undefined, url.searchParams.get("from") ?? undefined, url.searchParams.get("to") ?? undefined);
+  const rows = await build(tab, p, { id: s.user.id, roleKey: s.user.role.key });
+  await audit(s.user.id, "Report", tab, "download", { period: p.label }).catch(() => {});
+  const name = `ryzeos-${REPORT_TABS[tab].toLowerCase().replace(/[^a-z]+/g, "-")}-${p.fromDay ?? "all"}-to-${p.toDay}.csv`;
+  return new Response("﻿" + csv([[`${REPORT_TABS[tab]} · ${p.label} · Arizona time · RyzeOS records only (Jobber history not counted)`], [], ...rows]),
+    { headers: { "Content-Type": "text/csv; charset=utf-8", "Cache-Control": "no-store", "Content-Disposition": `attachment; filename="${name}"` } });
+}

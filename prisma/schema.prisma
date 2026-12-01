@@ -170,6 +170,23 @@ model LeadSource {
   active    Boolean  @default(true)
   customers     Customer[]
   opportunities Opportunity[]
+  spend         MarketingSpend[]
+}
+
+/// What Ryze spent on a lead source in one month (typed by the office on Reports > Lead sources), for cost per lead and ROI.
+model MarketingSpend {
+  id           String     @id @default(cuid())
+  leadSourceId String
+  leadSource   LeadSource @relation(fields: [leadSourceId], references: [id], onDelete: Cascade)
+  /// Arizona month, YYYY-MM
+  month        String
+  amount       Decimal    @db.Decimal(12, 2)
+  note         String?
+  updatedById  String?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  @@unique([leadSourceId, month])
+  @@index([month])
 }
 
 enum PipelineKind {

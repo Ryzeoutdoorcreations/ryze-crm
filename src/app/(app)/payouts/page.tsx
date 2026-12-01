@@ -76,7 +76,7 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
                 <div><p className="text-xs text-slate-500">Contract total</p><p className="tabular-nums">{usd(r.total, 2)}</p></div>
                 <div><p className="text-xs text-slate-500">Commission {r.ratePct}%</p><p className="tabular-nums">{usd(r.commission, 2)}</p></div>
                 <div><p className="text-xs text-slate-500">Discount</p><p className="tabular-nums">{usd(r.discount, 2)} ({r.discountPct}%)</p></div>
-                <div><p className="text-xs text-slate-500">Paid with</p><p>{r.paymentMethod === "financing" ? `GoodLeap${r.plan ? ` · ${r.plan}` : ""}${r.feePct !== null ? ` · fee ${r.feePct}%` : ""}` : "Card / check"}</p></div>
+                <div><p className="text-xs text-slate-500">Paid with</p><p>{r.paymentMethod === "financing" ? `${r.lender}${r.plan && r.lender === "GoodLeap" ? ` · ${r.plan}` : ""}${r.feePct !== null ? ` · fee ${r.feePct}%` : ""}` : "Card / check"}</p></div>
               </div>
               <Deds list={r.deductions} />
               {r.waiting && !r.payout && <p className="rounded-md bg-slate-50 px-3 py-2 text-sm text-slate-600">Waiting: {r.waiting}.</p>}

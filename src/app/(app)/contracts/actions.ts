@@ -3,7 +3,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
 import { ownContract, ownQuote } from "@/lib/scope";
-import { createContractFromQuote, decideDepositWaiver, markFinancingApproved, recordDeposit, requestDepositWaiver, scheduleInstall, sendContract, switchPaymentMethod, voidContract, withdrawDepositWaiver } from "@/lib/contracts";
+import { createContractFromQuote, decideDepositWaiver, markFinancingApproved, recordDeposit, requestDepositWaiver, markFinancingDeclined, scheduleInstall, sendContract, switchPaymentMethod, voidContract, withdrawDepositWaiver } from "@/lib/contracts";
 import { can } from "@/lib/permissions";
 import { db } from "@/lib/db";
 import { emailCustomer, siteUrl } from "@/lib/email";
@@ -67,6 +67,23 @@ export async function recordDepositAction(formData: FormData) {
   await recordDeposit(id, { amount: money(formData, "amount"), method: str(formData, "method") || "card", reference: str(formData, "reference"),
     receivedAt: when ? new Date(`${when}T12:00:00-07:00`) : new Date() }, user.id);
   refresh(id);
+}
+
+/** The lender didn't approve the customer: switch to cash, or try another lender. */
+export async function financingDeclinedAction(formData: FormData) {
+  const session = await requireAccess("contracts", "edit");
+  const id = str(formData, "contractId");
+  await ownContract(session, id);
+  const next = str(formData, "next");
+  let msg = "";
+  try {
+    await markFinancingDeclined(id, next === "cash" ? { cash: true } : { lender: next }, session.user.id);
+    msg = `ok=${encodeURIComponent(next === "cash" ? "Switched to a cash deal." : `Now financing with ${next}. Mark it approved once ${next} approves.`)}`;
+  } catch (e) {
+    msg = `error=${encodeURIComponent((e as Error).message)}`;
+  }
+  refresh(id);
+  redirect(`/contracts/${id}?${msg}`);
 }
 
 /** A rep switches a signed deal between card/check and GoodLeap financing (deposit, invoice and fees follow). */

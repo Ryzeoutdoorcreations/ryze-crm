@@ -805,6 +805,11 @@ model Contract {
   /// The drawn signature as a PNG data URL
   signature     String?
   financingApprovedAt DateTime?
+  /// Who finances it when paymentMethod is "financing": null = GoodLeap, else another lender's name (from setting financing.otherLenders),
+  /// picked after GoodLeap (or another lender) didn't approve the customer (David, 2026-12-01)
+  financingLender     String?
+  /// Lenders that turned this customer down, newest last, e.g. ["GoodLeap"]
+  financingDeclined   String[]  @default([])
   /// Skipping the deposit needs a manager: pending (asked), approved or rejected
   depositWaiver       String?
   depositWaiverReason String?

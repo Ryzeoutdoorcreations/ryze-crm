@@ -7,7 +7,7 @@ import type { Scope } from "./contracts";
 const include = {
   customer: { select: { id: true, displayName: true, phone: true, email: true, billingStreet1: true, billingCity: true, billingState: true, billingZip: true } },
   job: { select: { id: true, number: true, title: true, property: { select: { street1: true, city: true, state: true, zip: true } } } },
-  contract: { select: { id: true, number: true, title: true, quoteId: true, scope: true, paymentMethod: true, paymentChosenAt: true, depositAmount: true, depositWaiver: true,
+  contract: { select: { id: true, number: true, title: true, quoteId: true, scope: true, paymentMethod: true, financingLender: true, paymentChosenAt: true, depositAmount: true, depositWaiver: true,
     signedAt: true, signerName: true, publicToken: true, installAt: true, quote: { select: { property: { select: { street1: true, city: true, state: true, zip: true } } } } } },
   payments: { orderBy: { receivedAt: "asc" } },
 } satisfies Prisma.InvoiceInclude;
@@ -42,8 +42,8 @@ export async function loadInvoice(where: Prisma.InvoiceWhereUniqueInput) {
       note: depositDue <= 0 ? "Waived" : custPaid >= depositDue - 0.005 ? "Paid" : `${(depositDue - Math.max(custPaid, 0)).toLocaleString("en-US", { style: "currency", currency: "USD" })} due now` });
     if (financed) {
       const funded = rest > 0 && glPaid >= rest - 0.005;
-      rows.push({ label: "GoodLeap financing", amount: rest, done: funded,
-        note: funded ? "Funded" : loan?.installCompleteAt ? `Submitted for funding ${fmt(loan.installCompleteAt)}` : "Paid by GoodLeap after your project is complete" });
+      rows.push({ label: `${ct.financingLender || "GoodLeap"} financing`, amount: rest, done: funded,
+        note: funded ? "Funded" : loan?.installCompleteAt ? `Submitted for funding ${fmt(loan.installCompleteAt)}` : `Paid by ${ct.financingLender || "GoodLeap"} after your project is complete` });
     } else {
       const paidRest = custPaid - depositDue >= rest - 0.005;
       rows.push({ label: "Balance, due when your project is complete", amount: rest, done: rest <= 0 || paidRest, note: paidRest ? "Paid" : "Due at completion" });

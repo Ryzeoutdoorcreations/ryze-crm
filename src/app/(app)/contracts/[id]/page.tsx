@@ -10,9 +10,9 @@ import { usd, date } from "@/lib/format";
 import { ContractBody } from "@/components/contract-body";
 import { InstallPhotos } from "@/components/photos/install-photos";
 import { installPhotoGate } from "@/lib/photos";
-import { contractReadiness, depositPercentFor, lastPaymentSwitch } from "@/lib/contracts";
+import { contractReadiness, depositPercentFor, lastPaymentSwitch, lenderName, otherLenders } from "@/lib/contracts";
 import { INVOICE_KINDS, INVOICE_STATUS, STATUS_STYLE } from "@/lib/invoices";
-import { depositWaiverAction, financingApprovedAction, recordDepositAction, scheduleInstallAction, sendContractAction, switchPaymentAction, voidContractAction } from "../actions";
+import { depositWaiverAction, financingApprovedAction, financingDeclinedAction, recordDepositAction, scheduleInstallAction, sendContractAction, switchPaymentAction, voidContractAction } from "../actions";
 
 const btn = "rounded-md px-3 py-1.5 text-sm font-medium";
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
@@ -37,6 +37,9 @@ export default async function ContractPage({ params, searchParams }: { params: P
   const installDay = c.installAt?.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
   // Switching between card/check and GoodLeap after signing (David, 2026-12-01): what the deposit would become.
   const financed = c.paymentMethod === "financing";
+  // The lender didn't approve (David, 2026-12-01): go cash, or try a lender nobody has tried yet.
+  const lender = lenderName(c);
+  const nextLenders = financed ? ["GoodLeap", ...(await otherLenders())].filter((l) => l !== lender && !c.financingDeclined.includes(l)) : [];
   const switchTo = c.status === "signed" ? await (async () => {
     const method = financed ? "cash" as const : "financing" as const;
     const pct = await depositPercentFor(method);
@@ -82,10 +85,24 @@ export default async function ContractPage({ params, searchParams }: { params: P
         <section className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
           <h2 className="font-semibold text-slate-900">Next step</h2>
           <div className="flex flex-wrap gap-2 items-center text-sm">
-            <span className="mr-1">Paying with: <b>{financed ? "GoodLeap financing" : "Card or check"}</b>
-              {financed && (c.financingApprovedAt || ready?.financingOk ? <span className="text-green-700"> · approved</span> : <span className="text-slate-600"> · waiting on GoodLeap approval</span>)}</span>
+            <span className="mr-1">Paying with: <b>{financed ? `${lender} financing` : "Card or check"}</b>
+              {financed && (c.financingApprovedAt || ready?.financingOk ? <span className="text-green-700"> · approved</span> : <span className="text-slate-600"> · waiting on {lender} approval</span>)}</span>
             {edit && financed && !c.financingApprovedAt && !ready?.financingOk && <form action={financingApprovedAction}><input type="hidden" name="contractId" value={c.id} />
               <button className={`${btn} bg-green-700 text-white`}>Mark financing approved</button></form>}
+            {edit && financed && !c.financingApprovedAt && !ready?.financingOk && (
+              <details className="basis-full sm:basis-auto">
+                <summary className={`${btn} inline-block cursor-pointer list-none border border-red-300 bg-white text-red-700`}>{lender} didn&apos;t approve</summary>
+                <form action={financingDeclinedAction} className="mt-2 space-y-2 rounded-md border border-red-200 bg-red-50 p-3">
+                  <input type="hidden" name="contractId" value={c.id} />
+                  <p className="font-medium text-slate-900">{lender} didn&apos;t approve. What&apos;s next?</p>
+                  <div className="flex flex-wrap gap-2">
+                    <button name="next" value="cash" className={`${btn} bg-violet-700 text-white`}>Switch to cash</button>
+                    {nextLenders.map((l) => <button key={l} name="next" value={l} className={`${btn} border border-slate-300 bg-white`}>Try {l}</button>)}
+                  </div>
+                  <p className="text-xs text-slate-600">Cash: the deposit becomes {usd(switchTo?.deposit ?? 0, 2)} ({switchTo?.pct ?? 0}%) and no lender approval is needed.
+                    {nextLenders.length ? ` Another lender: the deposit stays the same and that lender has to approve before the install can be booked.` : " To try another lender, add them in Settings > Contracts."}</p>
+                </form>
+              </details>)}
             {edit && switchTo && (
               <details className="group basis-full sm:basis-auto">
                 <summary className={`${btn} inline-block cursor-pointer list-none border border-slate-300 bg-white`}>{financed ? "Change to cash" : "Change to financing"}</summary>
@@ -107,6 +124,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
               </details>)}
           </div>
           {switched && <p className="text-xs text-slate-500">Changed from {switched.from === "financing" ? "GoodLeap financing" : "card/check"} to {switched.to === "financing" ? "GoodLeap financing" : "card/check"} by {switched.by} on {switched.at.toLocaleString("en-US", { timeZone: "America/Phoenix", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })}{switched.reason ? ` (${switched.reason})` : ""}.</p>}
+          {c.financingDeclined.length > 0 && <p className="text-xs text-red-700">Didn&apos;t approve: {c.financingDeclined.join(", ")}.</p>}
           <p className="text-sm">Deposit due: <b>{usd(c.depositAmount, 2)}</b> · Paid so far: <b>{usd(paid, 2)}</b></p>
           {ready && (
             <ol className="grid gap-2 text-sm sm:grid-cols-4">
@@ -136,7 +154,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
               <button className={`${btn} bg-green-700 text-white`}>Record deposit</button>
             </form>
           ) : <p className="text-sm text-slate-500">The office records the deposit.</p>}
-          <p className="text-xs text-slate-500">Once the deposit is in{c.paymentMethod === "financing" ? " and GoodLeap approves the financing" : ""}, the deal moves to Schedule Install. Picking the install date creates the project in production.</p>
+          <p className="text-xs text-slate-500">Once the deposit is in{c.paymentMethod === "financing" ? ` and ${lender} approves the financing` : ""}, the deal moves to Schedule Install. Picking the install date creates the project in production.</p>
           {!(paid > 0) && c.depositWaiver === "pending" && (
             <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 flex flex-wrap items-center gap-3">
               <span className="flex-1">No deposit: the rep asked to go ahead without one ({c.depositWaiverReason}). A manager has to approve.</span>

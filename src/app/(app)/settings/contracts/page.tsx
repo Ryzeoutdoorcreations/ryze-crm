@@ -12,6 +12,7 @@ async function save(formData: FormData) {
   await setSetting("contracts.cashDepositPercent", cashPercent, user.id);
   if (terms) await setSetting("contracts.terms", terms, user.id);
   await setSetting("contracts.depositPercent", percent, user.id);
+  await setSetting("financing.otherLenders", String(formData.get("otherLenders") ?? "").split("\n").map((s) => s.trim()).filter((s) => s && s.toLowerCase() !== "goodleap").join("\n"), user.id);
   for (const k of ["address", "phone", "roc"] as const) await setSetting(`company.${k}`, String(formData.get(k) ?? "").trim(), user.id);
   await audit(user.id, "setting", "contracts", "update", { depositPercent: percent, termsLength: terms.length });
   revalidatePath("/settings/contracts");
@@ -19,8 +20,8 @@ async function save(formData: FormData) {
 
 export default async function ContractSettings() {
   await requireAccess("settings", "edit");
-  const [terms, percent, cashPercent, address, phone, roc] = await Promise.all([getSetting("contracts.terms"), getSetting("contracts.depositPercent"), getSetting("contracts.cashDepositPercent"),
-    getSetting("company.address"), getSetting("company.phone"), getSetting("company.roc")]);
+  const [terms, percent, cashPercent, address, phone, roc, lenders] = await Promise.all([getSetting("contracts.terms"), getSetting("contracts.depositPercent"), getSetting("contracts.cashDepositPercent"),
+    getSetting("company.address"), getSetting("company.phone"), getSetting("company.roc"), getSetting("financing.otherLenders")]);
   return (
     <form action={save} className="max-w-3xl space-y-4">
       <h1 className="text-2xl font-bold text-slate-900">Contract terms</h1>
@@ -41,6 +42,9 @@ export default async function ContractSettings() {
         <label className="block text-sm font-medium">Deposit when financing with GoodLeap (% of contract price)
           <input name="depositPercent" type="number" min={0} max={100} step="0.5" defaultValue={percent} className="mt-1 block w-28 rounded-md border border-slate-300 px-2 py-1.5" /></label>
       </div>
+      <label className="block text-sm font-medium">Other financing companies (one per line)
+        <span className="block text-xs font-normal text-slate-500">When GoodLeap doesn&apos;t approve a customer, the rep can switch the deal to cash or try one of these. They use the same deposit as GoodLeap.</span>
+        <textarea name="otherLenders" rows={3} defaultValue={lenders} placeholder={"e.g. Service Finance\nHearth"} className="mt-1 block w-full max-w-md rounded-md border border-slate-300 px-3 py-2 text-sm" /></label>
       <label className="block text-sm font-medium">Terms and conditions
         <textarea name="terms" rows={22} defaultValue={terms} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-xs" /></label>
       <button className="rounded-md bg-violet-700 text-white px-4 py-2 text-sm font-medium">Save</button>

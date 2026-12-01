@@ -18,22 +18,25 @@ export function periodRange(p: Period, now = new Date()): { from: Date | null; t
   return { from: null, to: now };
 }
 
+export type Span = { gte?: Date; lt: Date };
+export const spanOf = (p: Period): Span => { const { from, to } = periodRange(p); return { ...(from ? { gte: from } : {}), lt: to }; };
+
 /**
  * A sale counts while its contract is signed (not voided) and its deal hasn't been moved to Cancelled or Closed Lost,
  * and its project hasn't been moved to Cancelled in production. Moving it there takes it off every total.
+ * Test customers never count. Used by the leaderboard and every report, so they always agree.
  */
-const counted = (span: { gte?: Date; lt: Date }) => ({
-  status: "signed" as const, signedAt: span,
+export const counted = (span: Span) => ({
+  status: "signed" as const, signedAt: span, customer: { isTest: false },
   opportunity: { stage: { isLost: false }, NOT: { job: { is: { stage: { is: { key: "cancelled" } } } } } },
 });
 
 /** Sales carried over from the old commission app that fall in the period. */
-const carryover = (span: { gte?: Date; lt: Date }) => db.salesCarryover.findMany({ where: { soldOn: span } });
+export const carryover = (span: Span) => db.salesCarryover.findMany({ where: { soldOn: span } });
 
 /** Every sale the company signed in the period, whoever owns the deal (owners and office staff included), plus carried-over sales. */
-export async function companyTotals(p: Period) {
-  const { from, to } = periodRange(p);
-  const span = { ...(from ? { gte: from } : {}), lt: to };
+export const companyTotals = (p: Period) => companyTotalsFor(spanOf(p));
+export async function companyTotalsFor(span: Span) {
   const [r, old] = await Promise.all([db.contract.aggregate({ where: counted(span), _sum: { total: true }, _count: { _all: true } }), carryover(span)]);
   const revenue = Math.round((Number(r._sum.total ?? 0) + old.reduce((a, c) => a + Number(c.revenue), 0)) * 100) / 100;
   const sales = r._count._all + old.reduce((a, c) => a + c.sales, 0);
@@ -48,9 +51,10 @@ export type RepRow = { id: string; name: string; sits: number; sales: number; cl
  * - sales: contracts signed in the period on deals they own (voided or cancelled sales don't count)
  * - close rate: sales ÷ sits; revenue: the signed contract totals; ranked by revenue.
  */
-export async function leaderboard(p: Period): Promise<RepRow[]> {
-  const { from, to } = periodRange(p);
-  const span = { ...(from ? { gte: from } : {}), lt: to };
+export const leaderboard = (p: Period) => leaderboardFor(spanOf(p));
+export async function leaderboardFor(span: Span): Promise<RepRow[]> {
+  // A sit is an appointment that already happened, so a date range reaching into the future stops at now.
+  const sitSpan = { ...span, lt: new Date(Math.min(span.lt.getTime(), Date.now())) };
   const old = (await carryover(span)).filter((c) => c.onBoard);
   const oldNames = [...new Set(old.map((c) => c.repName))];
   // Sales reps, plus anyone with carried-over sales (David sells too, and his role isn't Sales Rep).
@@ -62,7 +66,7 @@ export async function leaderboard(p: Period): Promise<RepRow[]> {
   const ids = reps.map((r) => r.id);
   const [sits, contracts] = await Promise.all([
     db.appointment.groupBy({ by: ["assignedToId"], _count: { _all: true },
-      where: { assignedToId: { in: ids }, type: "sales", status: { notIn: ["cancelled", "no_show"] }, startAt: span } }),
+      where: { assignedToId: { in: ids }, type: "sales", status: { notIn: ["cancelled", "no_show"] }, startAt: sitSpan, customer: { isTest: false } } }),
     db.contract.findMany({ where: { ...counted(span), opportunity: { ...counted(span).opportunity, ownerId: { in: ids } } }, select: { total: true, opportunity: { select: { ownerId: true } } } }),
   ]);
   const rows = reps.map((r) => {

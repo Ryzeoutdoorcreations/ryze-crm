@@ -1,0 +1,348 @@
+/**
+ * Reports (David, 2026-11-30). Every number here is worked out from RyzeOS records only:
+ * - Jobber history never counts (David: "dont count the jobber info"): imported jobs, invoices, quotes and requests are left out.
+ * - Test customers never count.
+ * - A sale = a signed contract, on the day it was signed, at its full total; voided or cancelled sales drop off
+ *   (the same rule as the leaderboard, `counted` in leaderboard.ts, so the two always agree).
+ * - Dates are Arizona time.
+ */
+import type { Prisma } from "@prisma/client";
+import { db } from "./db";
+import { carryover, counted, leaderboardFor, type Span } from "./leaderboard";
+import { repRows, subRows } from "./payouts";
+
+const DAY = 86_400_000;
+const r2 = (v: number) => Math.round(v * 100) / 100;
+const pct = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : 0);
+const sum = <T,>(xs: T[], f: (x: T) => number) => r2(xs.reduce((a, x) => a + f(x), 0));
+
+// ───────────── Periods ─────────────
+
+export const REPORT_PERIODS = { month: "This month", last_month: "Last month", quarter: "This quarter", year: "This year", all: "All time", custom: "Pick dates" } as const;
+export type ReportPeriodKey = keyof typeof REPORT_PERIODS;
+export type ReportPeriod = { key: ReportPeriodKey; label: string; span: Span; fromDay: string | null; toDay: string };
+
+/** Arizona is UTC-7 all year. */
+const azDay = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
+const azStart = (day: string) => new Date(`${day}T00:00:00-07:00`);
+export const azMonth = (d: Date) => azDay(d).slice(0, 7);
+const isDay = (s?: string | null): s is string => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(azStart(s).getTime());
+const prettyDay = (day: string) => azStart(day).toLocaleDateString("en-US", { timeZone: "America/Phoenix", month: "short", day: "numeric", year: "numeric" });
+
+export function reportPeriod(key?: string, from?: string, to?: string, now = new Date()): ReportPeriod {
+  const today = azDay(now);
+  const [y, m] = today.split("-").map(Number);
+  const first = (yy: number, mm: number) => { const d = new Date(Date.UTC(yy, mm - 1, 1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-01`; };
+  const k = (key && key in REPORT_PERIODS ? key : "month") as ReportPeriodKey;
+  const make = (fromDay: string | null, toDay: string, lt: Date, label: string): ReportPeriod =>
+    ({ key: k, label, fromDay, toDay, span: { ...(fromDay ? { gte: azStart(fromDay) } : {}), lt } });
+  if (k === "custom" && isDay(from) && isDay(to)) {
+    const [a, b] = from <= to ? [from, to] : [to, from];
+    // The end day counts in full.
+    return make(a, b, new Date(azStart(b).getTime() + DAY), `${prettyDay(a)} – ${prettyDay(b)}`);
+  }
+  if (k === "last_month") { const s = first(y, m - 1), e = first(y, m); return make(s, azDay(new Date(azStart(e).getTime() - DAY / 2)), azStart(e), "Last month"); }
+  if (k === "quarter") return make(first(y, m - ((m - 1) % 3)), today, now, "This quarter");
+  if (k === "year") return make(`${y}-01-01`, today, now, "This year");
+  if (k === "all") return make(null, today, now, "All time");
+  return { ...make(first(y, m), today, now, "This month"), key: k === "custom" ? "month" : k };
+}
+
+/** "Nov 1, 2026 – Nov 30, 2026" */
+export const rangeText = (p: ReportPeriod) => (p.fromDay ? `${prettyDay(p.fromDay)} – ${prettyDay(p.toDay)}` : `Through ${prettyDay(p.toDay)}`);
+
+/** The Arizona months a period covers (YYYY-MM), oldest first. "All time" starts at `earliest`. */
+export function monthsIn(p: ReportPeriod, earliest?: Date | null): string[] {
+  const start = p.span.gte ?? earliest ?? new Date();
+  const end = new Date(p.span.lt.getTime() - 1);
+  const out: string[] = [];
+  let [y, m] = azMonth(start).split("-").map(Number);
+  const last = azMonth(end);
+  for (let i = 0; i < 120; i++) {
+    const key = `${y}-${String(m).padStart(2, "0")}`;
+    out.push(key);
+    if (key >= last) break;
+    m++; if (m > 12) { m = 1; y++; }
+  }
+  return out;
+}
+export const monthLabel = (ym: string) => new Date(`${ym}-15T12:00:00Z`).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+
+/** Sits only count once they've happened, so a range ending in the future stops at now. */
+const pastOnly = (span: Span): Span => ({ ...span, lt: new Date(Math.min(span.lt.getTime(), Date.now())) });
+
+// ───────────── Who sees which report ─────────────
+
+export { REPORT_TABS, reportTabsFor, type ReportTab } from "./report-tabs";
+
+// Records that count: made in RyzeOS (not imported from Jobber), for real customers.
+const realOpp: Prisma.OpportunityWhereInput = { jobberRequestId: null, customer: { isTest: false } };
+const realInvoice: Prisma.InvoiceWhereInput = { jobberId: null, customer: { isTest: false } };
+const realJob: Prisma.JobWhereInput = { jobberId: null, customer: { isTest: false } };
+
+// ───────────── Sales ─────────────
+
+export type SalesMonth = { month: string; sales: number; revenue: number; sits: number; closeRate: number; avgSale: number };
+
+/**
+ * Sales by rep (the leaderboard's numbers, so the two always match: it includes sales carried over from the old
+ * commission app) and company sales by month. Pass repId for one rep's own numbers.
+ */
+export async function salesReport(p: ReportPeriod, repId?: string) {
+  const rows = (await leaderboardFor(p.span)).filter((r) => !repId || r.id === repId);
+  const old = await carryover(p.span);
+  const [contracts, sits] = await Promise.all([
+    db.contract.findMany({ where: { ...counted(p.span), ...(repId ? { opportunity: { ...counted(p.span).opportunity, ownerId: repId } } : {}) },
+      select: { total: true, signedAt: true } }),
+    db.appointment.findMany({ where: { type: "sales", status: { notIn: ["cancelled", "no_show"] }, startAt: pastOnly(p.span), customer: { isTest: false }, ...(repId ? { assignedToId: repId } : {}) },
+      select: { startAt: true } }),
+  ]);
+  const repName = repId ? rows[0]?.name : null;
+  const oldMine = repId ? old.filter((o) => o.onBoard && repName && o.repName.trim().toLowerCase() === repName.trim().toLowerCase()) : old;
+  const earliest = [...contracts.map((c) => c.signedAt!), ...sits.map((s) => s.startAt), ...oldMine.map((o) => o.soldOn)].sort((a, b) => +a - +b)[0];
+  const months: SalesMonth[] = monthsIn(p, earliest).map((month) => {
+    const c = contracts.filter((x) => azMonth(x.signedAt!) === month), o = oldMine.filter((x) => azMonth(x.soldOn) === month);
+    const sales = c.length + o.reduce((a, x) => a + x.sales, 0);
+    const revenue = r2(sum(c, (x) => Number(x.total)) + sum(o, (x) => Number(x.revenue)));
+    // Carried-over sales bring their sits with them, so the close rate compares like with like.
+    const s = sits.filter((x) => azMonth(x.startAt) === month).length + o.reduce((a, x) => a + x.sits, 0);
+    return { month, sales, revenue, sits: s, closeRate: pct(sales, s), avgSale: sales ? revenue / sales : 0 };
+  });
+  const total = months.reduce((a, m) => ({ sales: a.sales + m.sales, revenue: r2(a.revenue + m.revenue), sits: a.sits + m.sits }), { sales: 0, revenue: 0, sits: 0 });
+  const carried = { sales: oldMine.reduce((a, x) => a + x.sales, 0), revenue: sum(oldMine, (x) => Number(x.revenue)) };
+  return { rows, months, total: { ...total, closeRate: pct(total.sales, total.sits), avgSale: total.sales ? total.revenue / total.sales : 0 }, carried };
+}
+
+// ───────────── Setters ─────────────
+
+export type SetterRow = { id: string; name: string; set: number; upcoming: number; cancelled: number; noShow: number; sat: number; sold: number; revenue: number; sitRate: number; closeRate: number };
+
+/**
+ * Sales appointments booked in the period, by who set them (the deal's setter: whoever booked it, or the brand
+ * ambassador for event leads), and how they turned out. Sold = the deal has a sale that still counts, whenever it signed.
+ */
+export async function setterReport(p: ReportPeriod, setterId?: string) {
+  const appts = await db.appointment.findMany({
+    where: { type: "sales", createdAt: p.span, customer: { isTest: false }, opportunity: { ...realOpp, setterId: setterId ?? { not: null } } },
+    select: { status: true, startAt: true, opportunityId: true, opportunity: { select: { setterId: true, setter: { select: { name: true } } } } },
+  });
+  const oppIds = [...new Set(appts.map((a) => a.opportunityId!))];
+  const sales = await db.contract.findMany({ where: { ...counted({ lt: new Date() }), opportunityId: { in: oppIds } }, select: { opportunityId: true, total: true } });
+  const soldBy = new Map<string, number>();
+  for (const c of sales) soldBy.set(c.opportunityId!, (soldBy.get(c.opportunityId!) ?? 0) + Number(c.total));
+  const now = Date.now();
+  const by = new Map<string, SetterRow & { opps: Set<string> }>();
+  for (const a of appts) {
+    const id = a.opportunity!.setterId!;
+    const r = by.get(id) ?? { id, name: a.opportunity!.setter?.name ?? "Unknown", set: 0, upcoming: 0, cancelled: 0, noShow: 0, sat: 0, sold: 0, revenue: 0, sitRate: 0, closeRate: 0, opps: new Set<string>() };
+    r.set++;
+    if (a.status === "cancelled") r.cancelled++;
+    else if (a.status === "no_show") r.noShow++;
+    else if (a.startAt.getTime() > now) r.upcoming++;
+    else r.sat++;
+    r.opps.add(a.opportunityId!);
+    by.set(id, r);
+  }
+  const rows: SetterRow[] = [...by.values()].map(({ opps, ...r }) => {
+    const sold = [...opps].filter((o) => soldBy.has(o));
+    const happened = r.set - r.upcoming;
+    return { ...r, sold: sold.length, revenue: r2(sold.reduce((a, o) => a + (soldBy.get(o) ?? 0), 0)), sitRate: pct(r.sat, happened), closeRate: pct(sold.length, r.sat) };
+  }).sort((a, b) => b.set - a.set || a.name.localeCompare(b.name));
+  const t = rows.reduce((a, r) => ({ set: a.set + r.set, upcoming: a.upcoming + r.upcoming, cancelled: a.cancelled + r.cancelled, noShow: a.noShow + r.noShow, sat: a.sat + r.sat, sold: a.sold + r.sold, revenue: r2(a.revenue + r.revenue) }),
+    { set: 0, upcoming: 0, cancelled: 0, noShow: 0, sat: 0, sold: 0, revenue: 0 });
+  return { rows, total: { ...t, sitRate: pct(t.sat, t.set - t.upcoming), closeRate: pct(t.sold, t.sat) } };
+}
+
+// ───────────── Lead sources ─────────────
+
+export type SourceRow = { id: string | null; name: string; leads: number; sat: number; sold: number; revenue: number; spend: number; typedSpend: number; boothFees: number; costPerLead: number | null; costPerSale: number | null; roi: number | null; closeRate: number };
+
+/**
+ * Leads that came in during the period, by lead source, and what came of them (sat = had a sales appointment that
+ * happened; sold = has a sale that still counts, whenever it signed). Spend = what the office typed for each month
+ * the period touches, plus booth fees from the Events page for events in the period (Events source).
+ */
+export async function leadSourceReport(p: ReportPeriod) {
+  const months = monthsIn(p, (await db.opportunity.findFirst({ where: realOpp, orderBy: { createdAt: "asc" }, select: { createdAt: true } }))?.createdAt);
+  const [opps, sources, spend, events] = await Promise.all([
+    db.opportunity.findMany({ where: { ...realOpp, createdAt: p.span },
+      select: { id: true, leadSourceId: true, customer: { select: { leadSourceId: true } },
+        appointments: { where: { type: "sales", status: { notIn: ["cancelled", "no_show"] }, startAt: { lt: new Date() } }, select: { id: true }, take: 1 } } }),
+    db.leadSource.findMany({ orderBy: { name: "asc" } }),
+    db.marketingSpend.findMany({ where: p.span.gte ? { month: { in: months } } : {} }),
+    db.event.findMany({ where: { status: { not: "cancelled" }, cost: { not: null }, startDay: { gte: p.fromDay ?? "0000-00-00", lte: p.toDay } }, select: { cost: true } }),
+  ]);
+  const sales = await db.contract.findMany({ where: { ...counted({ lt: new Date() }), opportunityId: { in: opps.map((o) => o.id) } }, select: { opportunityId: true, total: true } });
+  const soldBy = new Map<string, number>();
+  for (const c of sales) soldBy.set(c.opportunityId!, (soldBy.get(c.opportunityId!) ?? 0) + Number(c.total));
+  const eventsSource = sources.find((s) => s.channel === "events")?.id ?? null;
+  const booth = sum(events, (e) => Number(e.cost));
+  const all = [...sources.map((s) => ({ id: s.id as string | null, name: s.name, active: s.active })), { id: null, name: "No source picked", active: true }].map((s) => {
+    const mine = opps.filter((o) => (o.leadSourceId ?? o.customer.leadSourceId ?? null) === s.id);
+    const sold = mine.filter((o) => soldBy.has(o.id));
+    const typedSpend = s.id ? sum(spend.filter((x) => x.leadSourceId === s.id), (x) => Number(x.amount)) : 0;
+    const boothFees = s.id && s.id === eventsSource ? booth : 0;
+    const total = r2(typedSpend + boothFees), revenue = r2(sold.reduce((a, o) => a + (soldBy.get(o.id) ?? 0), 0));
+    return { id: s.id, name: s.name, leads: mine.length, sat: mine.filter((o) => o.appointments.length).length, sold: sold.length, revenue, spend: total, typedSpend, boothFees,
+      costPerLead: total && mine.length ? total / mine.length : null, costPerSale: total && sold.length ? total / sold.length : null,
+      roi: total ? revenue / total : null, closeRate: pct(sold.length, mine.filter((o) => o.appointments.length).length), active: s.active };
+  });
+  // Show every active source (so the office sees where spend is missing), and any other source with leads or spend.
+  const rows: SourceRow[] = all.filter((r) => r.leads || r.spend || (r.active && r.id !== null && !/jobber/i.test(r.name)))
+    .map(({ active, ...r }) => (void active, r))
+    .sort((a, b) => b.revenue - a.revenue || b.leads - a.leads);
+  const t = rows.reduce((a, r) => ({ leads: a.leads + r.leads, sat: a.sat + r.sat, sold: a.sold + r.sold, revenue: r2(a.revenue + r.revenue), spend: r2(a.spend + r.spend) }), { leads: 0, sat: 0, sold: 0, revenue: 0, spend: 0 });
+  return { rows, months, total: { ...t, costPerLead: t.spend && t.leads ? t.spend / t.leads : null, costPerSale: t.spend && t.sold ? t.spend / t.sold : null, roi: t.spend ? t.revenue / t.spend : null, closeRate: pct(t.sold, t.sat) } };
+}
+
+/** The spend grid: each lead source × month, for the office to fill in. */
+export async function spendGrid(months: string[]) {
+  const [sources, spend] = await Promise.all([
+    db.leadSource.findMany({ where: { NOT: { name: { contains: "Jobber", mode: "insensitive" } } }, orderBy: { name: "asc" } }),
+    db.marketingSpend.findMany({ where: { month: { in: months } } }),
+  ]);
+  return { sources: sources.filter((s) => s.active || spend.some((x) => x.leadSourceId === s.id)), spend };
+}
+
+// ───────────── Money ─────────────
+
+/** How a payment was taken, in words. */
+export const METHOD_LABELS: Record<string, string> = { goodleap: "GoodLeap", financing: "GoodLeap", card: "Card", ach: "ACH / bank", check: "Check", cash: "Cash" };
+export const AGING = ["Not due yet", "1–30 days late", "31–60 days late", "61–90 days late", "90+ days late"] as const;
+
+/**
+ * Sold (signed contracts) vs. invoiced (invoices sent in the period, not drafts or voided) vs. collected (payments
+ * received in the period), plus every unpaid balance as of today, grouped by how late it is. Balances on GoodLeap-financed
+ * jobs are shown apart, since GoodLeap only pays once the job is complete and submitted for funding.
+ */
+export async function moneyReport(p: ReportPeriod) {
+  const [sold, invoices, payments, open] = await Promise.all([
+    db.contract.findMany({ where: counted(p.span), select: { total: true, signedAt: true } }),
+    db.invoice.findMany({ where: { ...realInvoice, status: { notIn: ["void", "draft"] }, issuedAt: p.span }, select: { total: true, issuedAt: true } }),
+    db.payment.findMany({ where: { receivedAt: p.span, invoice: realInvoice }, select: { amount: true, method: true, receivedAt: true } }),
+    db.invoice.findMany({ where: { ...realInvoice, status: { notIn: ["void", "draft"] }, balance: { gt: 0 } },
+      select: { id: true, number: true, kind: true, total: true, balance: true, dueAt: true, issuedAt: true, customer: { select: { id: true, displayName: true } },
+        contract: { select: { paymentMethod: true } }, job: { select: { number: true, completedAt: true, quote: { select: { contract: { select: { paymentMethod: true } } } } } } },
+      orderBy: { dueAt: "asc" } }),
+  ]);
+  const earliest = [...sold.map((c) => c.signedAt!), ...invoices.map((i) => i.issuedAt!), ...payments.map((x) => x.receivedAt)].sort((a, b) => +a - +b)[0];
+  const months = monthsIn(p, earliest).map((month) => ({
+    month,
+    sold: sum(sold.filter((c) => azMonth(c.signedAt!) === month), (c) => Number(c.total)),
+    invoiced: sum(invoices.filter((i) => azMonth(i.issuedAt!) === month), (i) => Number(i.total)),
+    collected: sum(payments.filter((x) => azMonth(x.receivedAt) === month), (x) => Number(x.amount)),
+  }));
+  const byMethod = new Map<string, number>();
+  for (const x of payments) { const k = METHOD_LABELS[x.method] ?? x.method; byMethod.set(k, r2((byMethod.get(k) ?? 0) + Number(x.amount))); }
+  const today = azStart(azDay(new Date())).getTime();
+  const owed = open.map((i) => {
+    // The job's one invoice (made at signing) has no due date: what's left after the deposit is due once the job is
+    // finished, so it isn't late before then. Other invoices without a due date are due when sent.
+    const due = i.dueAt ?? (i.kind === "project" ? i.job?.completedAt ?? null : i.issuedAt);
+    const late = due ? Math.floor((today - azStart(azDay(due)).getTime()) / DAY) : -1;
+    const bucket = late <= 0 ? 0 : late <= 30 ? 1 : late <= 60 ? 2 : late <= 90 ? 3 : 4;
+    const goodleap = (i.contract?.paymentMethod ?? i.job?.quote?.contract?.paymentMethod) === "financing";
+    return { id: i.id, number: i.number, customer: i.customer.displayName, customerId: i.customer.id, job: i.job?.number ?? null, jobDone: !!i.job?.completedAt,
+      total: Number(i.total), balance: Number(i.balance), due, daysLate: Math.max(0, late), bucket, goodleap };
+  });
+  const aging = (rows: typeof owed) => AGING.map((label, b) => ({ label, amount: sum(rows.filter((r) => r.bucket === b), (r) => r.balance), count: rows.filter((r) => r.bucket === b).length }));
+  return {
+    months,
+    sold: sum(sold, (c) => Number(c.total)), soldCount: sold.length,
+    invoiced: sum(invoices, (i) => Number(i.total)), invoiceCount: invoices.length,
+    collected: sum(payments, (x) => Number(x.amount)), byMethod: [...byMethod.entries()].sort((a, b) => b[1] - a[1]),
+    owed, customerAging: aging(owed.filter((r) => !r.goodleap)), goodleapAging: aging(owed.filter((r) => r.goodleap)),
+    owedTotal: sum(owed, (r) => r.balance), owedCustomer: sum(owed.filter((r) => !r.goodleap), (r) => r.balance), owedGoodleap: sum(owed.filter((r) => r.goodleap), (r) => r.balance),
+  };
+}
+
+// ───────────── Production ─────────────
+
+/**
+ * Jobs in each production stage today, jobs finished in the period (moved to Completed/Payment Pending), and how long
+ * jobs took: days from the contract being signed to the install day the rep picked, and to the job being finished.
+ */
+export async function productionReport(p: ReportPeriod) {
+  const [stages, finished] = await Promise.all([
+    db.pipelineStage.findMany({ where: { pipeline: "PRODUCTION" }, orderBy: { order: "asc" },
+      select: { id: true, key: true, name: true, color: true, jobs: { where: realJob, select: { contractValue: true, stageEnteredAt: true } } } }),
+    db.job.findMany({ where: { ...realJob, completedAt: p.span, NOT: { stage: { is: { key: "cancelled" } } } },
+      select: { id: true, number: true, title: true, contractValue: true, completedAt: true, customer: { select: { displayName: true } },
+        quote: { select: { contract: { select: { signedAt: true, installAt: true } } } } }, orderBy: { completedAt: "desc" } }),
+  ]);
+  const now = Date.now();
+  const byStage = stages.map((s) => ({ key: s.key, name: s.name, color: s.color, jobs: s.jobs.length, value: sum(s.jobs, (j) => Number(j.contractValue)),
+    avgDaysInStage: s.jobs.length ? Math.round(s.jobs.reduce((a, j) => a + (now - j.stageEnteredAt.getTime()) / DAY, 0) / s.jobs.length) : 0 }));
+  const days = (a?: Date | null, b?: Date | null) => (a && b ? Math.max(0, Math.round((azStart(azDay(b)).getTime() - azStart(azDay(a)).getTime()) / DAY)) : null);
+  const rows = finished.map((j) => {
+    const c = j.quote?.contract;
+    return { id: j.id, number: j.number, title: j.title, customer: j.customer.displayName, value: Number(j.contractValue), completedAt: j.completedAt!,
+      signedAt: c?.signedAt ?? null, installAt: c?.installAt ?? null, toInstall: days(c?.signedAt, c?.installAt), toFinish: days(c?.signedAt, j.completedAt) };
+  });
+  const avg = (xs: (number | null)[]) => { const v = xs.filter((x): x is number => x !== null); return v.length ? Math.round((v.reduce((a, x) => a + x, 0) / v.length) * 10) / 10 : null; };
+  const earliest = rows.map((r) => r.completedAt).sort((a, b) => +a - +b)[0];
+  const months = monthsIn(p, earliest).map((month) => {
+    const m = rows.filter((r) => azMonth(r.completedAt) === month);
+    return { month, finished: m.length, value: sum(m, (r) => r.value) };
+  });
+  const open = byStage.filter((s) => !["closed_out", "cancelled"].includes(s.key));
+  return { byStage, open: { jobs: open.reduce((a, s) => a + s.jobs, 0), value: sum(open, (s) => s.value) }, rows, months,
+    finished: rows.length, finishedValue: sum(rows, (r) => r.value), avgToInstall: avg(rows.map((r) => r.toInstall)), avgToFinish: avg(rows.map((r) => r.toFinish)) };
+}
+
+// ───────────── Profit per job ─────────────
+
+export type ProfitRow = {
+  id: string; number: number; customer: string; title: string | null; completedAt: Date; price: number;
+  materials: number; poCount: number; crewPay: number; crewFinal: boolean; commission: number; commissionFinal: boolean;
+  feePct: number | null; fee: number; financed: boolean; cost: number; profit: number; margin: number; notes: string[];
+};
+
+/**
+ * Jobs finished in the period: contract price minus
+ * - materials: the purchase orders for the job (not cancelled), quantity × unit cost
+ * - crew pay: sub payouts the PM finalized, or what the rate sheet says the sub should get until then (estimate)
+ * - commission: the rep payout the PM finalized, or 10% of the contract less deductions until then (estimate)
+ * - GoodLeap fee: the dealer fee % × the amount financed (financed deals only).
+ */
+export async function profitReport(p: ReportPeriod) {
+  const jobs = await db.job.findMany({
+    where: { ...realJob, completedAt: p.span, NOT: { stage: { is: { key: "cancelled" } } }, quote: { contract: { status: "signed" } } },
+    select: { id: true, number: true, title: true, completedAt: true, customer: { select: { displayName: true } },
+      quote: { select: { contract: { select: { total: true, depositAmount: true, paymentMethod: true } } } },
+      purchaseOrders: { where: { status: { not: "cancelled" } }, select: { lines: { select: { quantity: true, unitCost: true } } } } },
+    orderBy: { completedAt: "desc" },
+  });
+  const ids = jobs.map((j) => j.id);
+  const [reps, subs, loans] = await Promise.all([ids.length ? repRows(ids) : [], ids.length ? subRows(ids) : [],
+    db.financingLoan.findMany({ where: { jobId: { in: ids } }, select: { jobId: true, amount: true } })]);
+  const rows: ProfitRow[] = jobs.map((j) => {
+    const c = j.quote!.contract!;
+    const price = Number(c.total), notes: string[] = [];
+    const materials = sum(j.purchaseOrders.flatMap((po) => po.lines), (l) => Number(l.quantity) * Number(l.unitCost));
+    if (!j.purchaseOrders.length) notes.push("No purchase orders");
+    else if (j.purchaseOrders.some((po) => po.lines.some((l) => Number(l.unitCost) === 0))) notes.push("A PO line has no cost");
+    const mySubs = subs.filter((s) => s.job.id === j.id);
+    const crewPay = sum(mySubs, (s) => (s.payout ? Number(s.payout.amount) : s.expected - s.dedTotal));
+    const crewFinal = mySubs.length > 0 && mySubs.every((s) => s.payout);
+    if (!mySubs.length) notes.push("No sub crew on the job");
+    else if (!crewFinal) notes.push("Crew pay not finalized");
+    const rep = reps.find((r) => r.job.id === j.id);
+    const commission = rep ? (rep.payout ? Number(rep.payout.amount) : r2(rep.commission - rep.dedTotal)) : 0;
+    const commissionFinal = !!rep?.payout;
+    if (!rep) notes.push("No rep on the deal");
+    else if (!commissionFinal) notes.push("Commission not finalized");
+    const financed = c.paymentMethod === "financing";
+    const paidFee = rep?.payout?.details && typeof rep.payout.details === "object" ? (rep.payout.details as { feePct?: number }).feePct : undefined;
+    const feePct = financed ? (typeof paidFee === "number" ? paidFee : rep?.feePct ?? null) : 0;
+    const loan = loans.find((l) => l.jobId === j.id);
+    const financedAmount = loan?.amount ? Number(loan.amount) : price - Number(c.depositAmount);
+    const fee = feePct ? r2((feePct / 100) * financedAmount) : 0;
+    if (financed && feePct === null) notes.push("GoodLeap plan not picked, so no fee counted");
+    const cost = r2(materials + crewPay + commission + fee);
+    return { id: j.id, number: j.number, customer: j.customer.displayName, title: j.title, completedAt: j.completedAt!, price, materials, poCount: j.purchaseOrders.length,
+      crewPay, crewFinal, commission, commissionFinal, feePct, fee, financed, cost, profit: r2(price - cost), margin: pct(price - cost, price), notes };
+  });
+  const t = { price: sum(rows, (r) => r.price), materials: sum(rows, (r) => r.materials), crewPay: sum(rows, (r) => r.crewPay), commission: sum(rows, (r) => r.commission), fee: sum(rows, (r) => r.fee), cost: sum(rows, (r) => r.cost), profit: sum(rows, (r) => r.profit) };
+  return { rows, total: { ...t, margin: pct(t.profit, t.price) }, estimates: rows.filter((r) => r.notes.length).length };
+}

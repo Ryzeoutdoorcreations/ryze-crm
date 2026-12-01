@@ -132,6 +132,10 @@ model Customer {
   ghlContactId String?   @unique
   /// Texted STOP: GoHighLevel won't deliver texts until they text START
   textOptOut   Boolean   @default(false)
+  /// Customer portal (/portal): bumped by "Sign out everywhere" so old login links and sessions stop working
+  portalVersion Int      @default(0)
+  /// When they last opened their portal
+  portalSeenAt DateTime?
   autoMessages CustomerMessage[]
   /// "Don't send review request": NiceJob never gets this customer (e.g. after a bad experience)
   reviewOptOut     Boolean   @default(false)

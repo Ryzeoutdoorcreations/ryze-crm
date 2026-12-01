@@ -26,6 +26,9 @@ import { arcsiteReady } from "@/lib/arcsite";
 import { createArcsiteProjectAction, pullArcsiteProjectAction } from "./arcsite-actions";
 import { PhotoBoard } from "@/components/photos/photo-board";
 import { customerPhotoAccess, customerPhotos, PHOTO_TAGS } from "@/lib/photos";
+import { portalLink, revokePortal, sendPortalLink } from "@/lib/portal";
+import { emailReady } from "@/lib/email";
+import { CopyLink } from "@/components/copy-link";
 import { reviewStatusLabel, sendReviewNow, setReviewOptOut } from "@/lib/reviews";
 
 /** Fix a customer's name, phone or email. A new phone number also re-sorts their texts (see phoneChanged). */
@@ -47,6 +50,29 @@ async function updateContact(formData: FormData) {
   await audit(session.user.id, "customer", id, "update_contact", { before, after: { displayName, phone: newPhone, email } });
   revalidatePath(`/customers/${id}`);
   redirect(`/customers/${id}`);
+}
+
+/** Customer portal: text and/or email the customer a link that signs them in. */
+async function sendPortalLinkAction(formData: FormData) {
+  "use server";
+  const session = await requireAccess("customers", "edit");
+  const id = String(formData.get("customerId"));
+  await assertCustomer(session, id);
+  const by = String(formData.get("by"));
+  const r = await sendPortalLink(id, by === "text" ? "text" : by === "email" ? "email" : "both", session.user.id);
+  const msg = r.sent.length ? `Portal link sent by ${r.sent.join(" and ")}${r.missed.length ? ` (${r.missed.join(", ")})` : ""}.` : `Not sent: ${r.missed.join(", ")}.`;
+  if (r.sent.length) await db.activity.create({ data: { type: r.sent.includes("text") ? "text" : "email", customerId: id, userId: session.user.id, body: `Customer portal link sent by ${r.sent.join(" and ")}` } });
+  redirect(`/customers/${id}?tab=details&portal=${encodeURIComponent(msg)}#portal`);
+}
+
+/** Customer portal: every link and sign-in already out stops working (e.g. a shared phone or a wrong email). */
+async function revokePortalAction(formData: FormData) {
+  "use server";
+  const session = await requireAccess("customers", "edit");
+  const id = String(formData.get("customerId"));
+  await assertCustomer(session, id);
+  await revokePortal(id, session.user.id);
+  redirect(`/customers/${id}?tab=details&portal=${encodeURIComponent("Signed out everywhere. Old portal links no longer work; send a new one when they need it.")}#portal`);
 }
 
 async function addNote(formData: FormData) {
@@ -122,7 +148,7 @@ const FEW = 3;
 const TABS = ["overview", "texts", "notes", "photos", "details"] as const;
 type Tab = (typeof TABS)[number];
 
-export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; tab?: string; edit?: string; new?: string; all?: string; reviewSent?: string; reviewError?: string }> }) {
+export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; tab?: string; edit?: string; new?: string; all?: string; reviewSent?: string; reviewError?: string; portal?: string }> }) {
   const session = await requireAccess("customers");
   const { perms } = session;
   const { id } = await params;
@@ -427,6 +453,26 @@ export default async function CustomerPage({ params, searchParams }: { params: P
               </li>))}</ul>
           </Collapsible>
         )}
+        {canEdit && await (async () => {
+          const link = await portalLink(c.id);
+          const small = "rounded-md border border-slate-300 px-3 py-2 text-sm font-medium";
+          return (
+            <div id="portal" className="scroll-mt-20 rounded-xl border border-slate-200 bg-white px-4 py-3">
+              <div className="flex flex-wrap items-center gap-2"><p className="font-semibold text-slate-900">Customer portal</p>
+                <span className="text-sm text-slate-500">{c.portalSeenAt ? `Last opened ${date(c.portalSeenAt)}` : "Not opened yet"}</span></div>
+              <p className="mt-1 text-sm text-slate-600">Their project status, schedule, documents, photos, warranty and messages in one place. They sign in at ryzeos.net/portal with their email or mobile number, or with the link in any Ryze email.</p>
+              {sp.portal && <p className="mt-2 rounded-lg bg-slate-50 p-2 text-sm text-slate-700">{sp.portal}</p>}
+              <form action={sendPortalLinkAction} className="mt-3 flex flex-wrap gap-2">
+                <input type="hidden" name="customerId" value={c.id} />
+                {c.phone && textingReady() && !c.textOptOut && <button name="by" value="text" className={small}>Text link</button>}
+                {c.email && emailReady() && <button name="by" value="email" className={small}>Email link</button>}
+                <CopyLink text={link} label="Copy link" className={small} />
+                <a href={link} target="_blank" rel="noreferrer" className={small}>Open as customer ↗</a>
+              </form>
+              <form action={revokePortalAction} className="mt-2"><input type="hidden" name="customerId" value={c.id} />
+                <button className="text-xs text-slate-500 underline">Sign out everywhere</button></form>
+            </div>);
+        })()}
         <Collapsible title="Activity" count={c.activities.length}>
           <ul className="text-sm space-y-2">{c.activities.map((a) => <li key={a.id}><span className="text-slate-500">{date(a.occurredAt)} · {a.user?.name ?? "System"} · {a.type.replaceAll("_", " ")}</span><p className="whitespace-pre-wrap">{a.body}</p></li>)}</ul>
           {!c.activities.length && <p className="text-sm text-slate-500">No activity yet.</p>}

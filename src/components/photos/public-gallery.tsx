@@ -4,10 +4,10 @@ import { useState } from "react";
 type Item = { id: string; video: boolean; caption: string | null; v: number };
 
 /** The customer photo page grid with a full-screen viewer. */
-export function PublicGallery({ token, groups }: { token: string; groups: { title: string; items: Item[] }[] }) {
+export function PublicGallery({ token, groups, base }: { token: string; groups: { title: string; items: Item[] }[]; base?: string }) {
   const all = groups.flatMap((g) => g.items);
   const [open, setOpen] = useState<number | null>(null);
-  const url = (p: Item, thumb = false) => `/api/public/photos/${token}/${p.id}?v=${p.v}${thumb ? "&thumb=1" : ""}`;
+  const url = (p: Item, thumb = false) => `${base ?? `/api/public/photos/${token}`}/${p.id}?v=${p.v}${thumb ? "&thumb=1" : ""}`;
   const cur = open !== null ? all[open] : null;
   return (
     <div className="mt-6 space-y-8">

@@ -19,6 +19,7 @@ import { textingReady } from "./texting";
 import { sendCustomerText } from "./customer-texts";
 import { getSetting } from "./settings";
 import { invoiceToken } from "./invoice-view";
+import { portalFooterLink } from "./portal";
 
 const TZ = "America/Phoenix";
 const KEY = "customers.autoMessages";
@@ -30,16 +31,16 @@ export const CHANNELS: Record<Channel, string> = { both: "Text + email", text: "
 export type MessageTemplate = { channel: Channel; text: string; subject: string; email: string };
 
 export const MESSAGE_KINDS: Record<MessageKind, { label: string; when: string; vars: string[]; button?: string }> = {
-  appointment_booked: { label: "Appointment booked", when: "Goes out when a setter or rep books a design appointment.", vars: ["first", "day", "time", "address", "rep", "phone"] },
-  appointment_moved: { label: "Appointment moved", when: "Goes out when that appointment is moved to a new day or time.", vars: ["first", "day", "time", "address", "rep", "phone"] },
-  quote_approved: { label: "Proposal approved", when: "Goes out when the customer approves and signs their proposal.", vars: ["first", "total", "link", "phone"], button: "View your agreement" },
-  payment_received: { label: "Payment received", when: "Goes out when a payment (the deposit too) is recorded on their invoice. Payments from GoodLeap are skipped.", vars: ["first", "amount", "method", "invoice", "balance", "link", "phone"], button: "View your invoice" },
+  appointment_booked: { label: "Appointment booked", when: "Goes out when a setter or rep books a design appointment.", vars: ["first", "day", "time", "address", "rep", "phone", "portal"] },
+  appointment_moved: { label: "Appointment moved", when: "Goes out when that appointment is moved to a new day or time.", vars: ["first", "day", "time", "address", "rep", "phone", "portal"] },
+  quote_approved: { label: "Proposal approved", when: "Goes out when the customer approves and signs their proposal.", vars: ["first", "total", "link", "phone", "portal"], button: "View your agreement" },
+  payment_received: { label: "Payment received", when: "Goes out when a payment (the deposit too) is recorded on their invoice. Payments from GoodLeap are skipped.", vars: ["first", "amount", "method", "invoice", "balance", "link", "phone", "portal"], button: "View your invoice" },
 };
 
 export const VAR_HELP: Record<string, string> = {
   first: "first name", day: "e.g. Tuesday, December 8", time: "e.g. 3:00 PM", address: "the appointment address", rep: "the rep's first name, or \"your design consultant\"",
   total: "the approved total", link: "their private link", amount: "the payment amount", method: "card, check, cash…", invoice: "invoice number",
-  balance: "what's still owed", phone: "Ryze's phone number",
+  balance: "what's still owed", phone: "Ryze's phone number", portal: "a link that opens their customer portal (signed in)",
 };
 
 export const DEFAULT_MESSAGES: Record<MessageKind, MessageTemplate> = {
@@ -96,6 +97,7 @@ async function deliver(p: { kind: MessageKind; ref: string; customer: Customer; 
     const t = all[p.kind];
     if (t.channel === "off" || p.customer.isTest) return { skipped: t.channel === "off" ? "off" : "test customer" };
     const vars = { phone: await getSetting("company.phone"), ...p.vars, first: firstName(p.customer), link: p.link ?? "" };
+    if (`${t.text}${t.email}`.includes("{portal}")) Object.assign(vars, { portal: (await portalFooterLink(p.customer.id)) ?? "" });
     const text = fillTemplate(t.text, vars).replace(/\s+([.!?])/g, "$1").trim();
     // Claim it first: the unique (kind, ref) makes a second attempt (a double tap, a retry) a no-op.
     let row;
@@ -118,7 +120,7 @@ async function deliver(p: { kind: MessageKind; ref: string; customer: Customer; 
       else {
         const paragraphs = fillTemplate(t.email, vars).split(/\n+/).map((s) => s.trim()).filter(Boolean);
         const button = p.link && MESSAGE_KINDS[p.kind].button ? { label: MESSAGE_KINDS[p.kind].button!, url: p.link } : undefined;
-        const { html, text: plain } = renderEmail({ greeting: `Hi ${vars.first},`, paragraphs, button, footer: await companyLine() });
+        const { html, text: plain } = renderEmail({ greeting: `Hi ${vars.first},`, paragraphs, button, footer: await companyLine(), portal: await portalFooterLink(p.customer.id) });
         try { await sendEmail({ to: p.customer.email, subject: fillTemplate(t.subject, vars), html, text: plain }); done.push("email"); }
         catch (e) { missed.push(`email failed (${(e as Error).message.replace(/^Email: /, "")})`); }
       }

@@ -4,8 +4,9 @@
  * matched), the appointment is booked with no rep (reps are assigned the night before), the lead source is set
  * (Website / Google Business Profile), and the usual "appointment booked" text and email go out.
  *
- * Only open times are shown: each time on the list takes up to `perSlot` appointments at once (0 = one per active
- * sales rep). Settings > Online booking sets the days, times, notice, how far ahead, closed days and services.
+ * Only open times are shown, straight from the Open slots board (/slots): the same start times and the same number
+ * of appointments per time that the setters and brand ambassadors book into, so the two can never overbook each other.
+ * Settings > Online booking sets on/off, notice, how far ahead, closed days, length and services.
  */
 import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -13,15 +14,13 @@ import { db } from "./db";
 import { audit } from "./audit";
 import { notify } from "./notifications";
 import { bookAppointment, createLead } from "./leads";
+import { slotBoard, slotConfig } from "./open-slots";
 
 const TZ = "America/Phoenix"; // Arizona: no daylight saving time, always -07:00
 const KEY = "booking.online";
 
 export type BookingConfig = {
   enabled: boolean;
-  days: number[]; // 0 = Sunday … 6 = Saturday
-  times: string[]; // "HH:MM", 24-hour, Arizona time
-  perSlot: number; // appointments allowed at the same time; 0 = one per active sales rep
   minNoticeHours: number;
   daysAhead: number;
   minutes: number;
@@ -31,9 +30,6 @@ export type BookingConfig = {
 
 export const DEFAULT_BOOKING: BookingConfig = {
   enabled: true,
-  days: [1, 2, 3, 4, 5, 6],
-  times: ["09:00", "12:00", "15:00", "17:30"],
-  perSlot: 0,
   minNoticeHours: 18,
   daysAhead: 21,
   minutes: 90,
@@ -41,7 +37,6 @@ export const DEFAULT_BOOKING: BookingConfig = {
   services: ["Artificial turf", "Pavers", "Putting green", "Pergola or patio cover", "Outdoor kitchen", "Fire pit or fire feature", "Outdoor lighting", "Landscaping, trees and plants", "Not sure yet"],
 };
 
-const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 const num = (v: unknown, d: number, lo: number, hi: number) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.round(n))) : d; };
 
@@ -50,9 +45,6 @@ export function normalizeBooking(v: Partial<BookingConfig> | null | undefined): 
   const list = (x: unknown) => (Array.isArray(x) ? x.map(String).map((s) => s.trim()).filter(Boolean) : null);
   return {
     enabled: typeof v?.enabled === "boolean" ? v.enabled : d.enabled,
-    days: Array.isArray(v?.days) ? [...new Set(v.days.map(Number).filter((n) => n >= 0 && n <= 6))].sort() : d.days,
-    times: list(v?.times) ? [...new Set(list(v?.times)!.filter((t) => HHMM.test(t)))].sort() : d.times,
-    perSlot: num(v?.perSlot, d.perSlot, 0, 50),
     minNoticeHours: num(v?.minNoticeHours, d.minNoticeHours, 0, 24 * 14),
     daysAhead: num(v?.daysAhead, d.daysAhead, 1, 90),
     minutes: num(v?.minutes, d.minutes, 15, 480),
@@ -72,43 +64,25 @@ export async function saveBookingConfig(c: BookingConfig, userId: string) {
   return value;
 }
 
-/** Appointments allowed at the same time: the setting, or one per active sales rep (at least 1). */
-export async function slotCapacity(c: BookingConfig) {
-  if (c.perSlot > 0) return c.perSlot;
-  const reps = await db.user.count({ where: { active: true, deletedAt: null, role: { key: "sales_rep" } } });
-  return Math.max(1, reps);
-}
-
 export const azDate = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: TZ });
-const azDow = (ymd: string) => new Date(`${ymd}T12:00:00-07:00`).getUTCDay();
-const addDays = (ymd: string, n: number) => azDate(new Date(new Date(`${ymd}T12:00:00-07:00`).getTime() + n * 86_400_000));
-export const slotStart = (ymd: string, hhmm: string) => new Date(`${ymd}T${hhmm}:00-07:00`);
 
 export type OpenDay = { date: string; slots: { time: string; iso: string }[] };
 
-/** Open times from today through daysAhead, grouped by day. Days with nothing open are left out. */
+/**
+ * Open times from today through daysAhead, grouped by day (days with nothing open are left out). A time is open when
+ * the Open slots board still has room at it; online bookings then count against that board like any other.
+ */
 export async function openSlots(c?: BookingConfig, now = new Date()): Promise<OpenDay[]> {
   const cfg = c ?? (await bookingConfig());
-  if (!cfg.enabled || !cfg.times.length || !cfg.days.length) return [];
-  const capacity = await slotCapacity(cfg);
+  if (!cfg.enabled) return [];
+  const slots = await slotConfig();
   const earliest = new Date(now.getTime() + cfg.minNoticeHours * 3_600_000);
-  const today = azDate(now);
-  const last = slotStart(addDays(today, cfg.daysAhead), "23:59");
-  const booked = await db.appointment.findMany({ where: { type: "sales", status: { in: ["scheduled", "confirmed"] }, startAt: { lt: last }, endAt: { gt: now } },
-    select: { startAt: true, endAt: true } });
-  const out: OpenDay[] = [];
-  for (let i = 0; i <= cfg.daysAhead; i++) {
-    const ymd = addDays(today, i);
-    if (!cfg.days.includes(azDow(ymd)) || cfg.closedDates.includes(ymd)) continue;
-    const slots = cfg.times.flatMap((t) => {
-      const start = slotStart(ymd, t), end = new Date(start.getTime() + cfg.minutes * 60_000);
-      if (start < earliest) return [];
-      const taken = booked.filter((a) => a.startAt < end && a.endAt > start).length;
-      return taken < capacity ? [{ time: t, iso: start.toISOString() }] : [];
-    });
-    if (slots.length) out.push({ date: ymd, slots });
-  }
-  return out;
+  const board = await slotBoard({ ...slots, daysAhead: cfg.daysAhead }, now);
+  return board.filter((d) => !cfg.closedDates.includes(d.date)).map((d) => ({
+    date: d.date,
+    slots: d.slots.filter((s) => s.open > 0 && new Date(`${d.date}T${s.time}:00-07:00`) >= earliest)
+      .map((s) => ({ time: s.time, iso: new Date(`${d.date}T${s.time}:00-07:00`).toISOString() })),
+  })).filter((d) => d.slots.length);
 }
 
 // ───────── Spam protection ─────────

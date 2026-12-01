@@ -10,6 +10,7 @@ import type { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { audit } from "./audit";
 import { getSetting } from "./settings";
+import { findPlace } from "./places";
 import { locate, miles } from "./geo";
 
 export const TZ = "America/Phoenix";
@@ -54,12 +55,20 @@ export const hoursOf = (e: { clockInAt: Date; clockOutAt: Date | null }, now = n
 export const hoursLabel = (h: number) => `${Math.floor(h)}h ${String(Math.round((h % 1) * 60)).padStart(2, "0")}m`;
 
 /** Where the event is, from its address. Approximate (city centre) spots are kept for the map but don't get a geofence. */
-export async function geocodeEvent(e: { street?: string | null; city?: string | null; state?: string | null; zip?: string | null }) {
+/**
+ * Where the booth is, for the auto clock-out fence. The free Census lookup first; it misses many venue and business
+ * addresses, so then Google (needs GOOGLE_MAPS_API_KEY with Places API (New)), with the venue name to help it.
+ */
+export async function geocodeEvent(e: { venue?: string | null; street?: string | null; city?: string | null; state?: string | null; zip?: string | null }) {
   if (!e.street && !e.city && !e.zip) return { latitude: null, longitude: null, locationSource: null };
   const spots = await locate([e], 1);
   const spot = [...spots.values()][0];
+  if (spot && !spot.approx) return { latitude: spot.lat, longitude: spot.lng, locationSource: "census" };
+  const address = [e.street, e.city, [e.state || "AZ", e.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+  const g = (e.street ? await findPlace(address) : null) ?? (e.venue ? await findPlace(`${e.venue}, ${address}`) : null);
+  if (g) return { latitude: g.lat, longitude: g.lng, locationSource: "google" };
   if (!spot) return { latitude: null, longitude: null, locationSource: null };
-  return { latitude: spot.lat, longitude: spot.lng, locationSource: spot.approx ? "approx" : "census" };
+  return { latitude: spot.lat, longitude: spot.lng, locationSource: "approx" };
 }
 /** A geofence only counts when we know where the booth really is. */
 export const hasFence = (e: { latitude: number | null; longitude: number | null; locationSource: string | null }) =>

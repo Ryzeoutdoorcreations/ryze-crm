@@ -41,3 +41,19 @@ export async function addressDetails(placeId: string, session: string): Promise<
     state: part("administrative_area_level_1", true), zip: part("postal_code"),
   };
 }
+
+/** Map spot for an address or venue name, from Google (Places API (New) Text Search). Null without a key or a match. */
+export async function findPlace(text: string): Promise<{ lat: number; lng: number } | null> {
+  if (!key() || text.trim().length < 5) return null;
+  try {
+    const r = await fetch(`${BASE}/places:searchText`, {
+      method: "POST", signal: AbortSignal.timeout(6000),
+      headers: { "Content-Type": "application/json", "X-Goog-Api-Key": key(), "X-Goog-FieldMask": "places.location" },
+      body: JSON.stringify({ textQuery: text, pageSize: 1, regionCode: "us",
+        locationBias: { rectangle: { low: { latitude: 31.3, longitude: -114.9 }, high: { latitude: 37.0, longitude: -109.0 } } } }),
+    });
+    if (!r.ok) { console.error("Google place lookup", r.status, (await r.text()).slice(0, 200)); return null; }
+    const loc = ((await r.json()) as { places?: { location?: { latitude: number; longitude: number } }[] }).places?.[0]?.location;
+    return loc && Number.isFinite(loc.latitude) ? { lat: loc.latitude, lng: loc.longitude } : null;
+  } catch { return null; }
+}

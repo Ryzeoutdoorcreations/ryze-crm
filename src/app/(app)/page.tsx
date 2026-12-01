@@ -4,6 +4,7 @@ import { getSession } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import { can } from "@/lib/permissions";
 import { navFor } from "@/lib/nav";
+import { myAppointments } from "@/lib/scope";
 import { quoteOfTheDay } from "@/lib/daily-quote";
 import { azMidnight, addDays } from "@/lib/day-map";
 
@@ -24,8 +25,8 @@ export default async function Home() {
 
   const [quote, appts, tasks] = await Promise.all([
     quoteOfTheDay(now),
-    can(perms, "scheduling") ? db.appointment.findMany({ where: { assignedToId: user.id, startAt: { gte: dayStart, lt: dayEnd }, status: { not: "cancelled" } },
-      orderBy: { startAt: "asc" }, include: { customer: { select: { id: true, displayName: true, billingStreet1: true, billingCity: true } } } }) : [],
+    can(perms, "scheduling") ? db.appointment.findMany({ where: { ...myAppointments(user.id), startAt: { gte: dayStart, lt: dayEnd }, status: { not: "cancelled" } },
+      orderBy: { startAt: "asc" }, include: { assignedTo: { select: { name: true } }, customer: { select: { id: true, displayName: true, billingStreet1: true, billingCity: true } } } }) : [],
     db.task.findMany({ where: { completedAt: null, dueAt: { lt: dayEnd }, assignees: { some: { userId: user.id } } }, orderBy: { dueAt: "asc" }, take: 8,
       include: { customer: { select: { id: true, displayName: true } } } }),
   ]);
@@ -53,6 +54,7 @@ export default async function Home() {
                 <li key={a.id}><Link href={`/customers/${a.customer.id}?appt=${a.id}`} className="flex items-center gap-3 py-3">
                   <span className="w-20 shrink-0 font-semibold tabular-nums text-violet-700">{time(a.startAt)}</span>
                   <span className="min-w-0"><span className="block truncate font-medium text-slate-900">{a.customer.displayName}</span>
+                    {a.assignedToId !== user.id && <span className="block truncate text-xs font-medium text-indigo-700">Shadowing {a.assignedTo?.name ?? "(no rep yet)"}</span>}
                     <span className="block truncate text-sm text-slate-500">{[a.customer.billingStreet1, a.customer.billingCity].filter(Boolean).join(", ")}</span></span>
                 </Link></li>))}</ul>
             </section>)}

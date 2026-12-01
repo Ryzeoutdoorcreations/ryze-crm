@@ -106,11 +106,37 @@ export async function markLeadLost(opportunityId: string, reason: string, userId
   await moveDeal(opportunityId, stage.id, { userId, reason: reason || "Not interested" });
 }
 
-/** Throws if the rep already has an open appointment overlapping this time. */
-async function checkClash(repId: string, startAt: Date, endAt: Date, exceptId?: string) {
-  const clash = await db.appointment.findFirst({ where: { assignedToId: repId, status: { in: ["scheduled", "confirmed"] }, startAt: { lt: endAt }, endAt: { gt: startAt },
+/** Throws if the rep already has an open appointment overlapping this time (running it or shadowing on it). */
+async function checkClash(repId: string, startAt: Date, endAt: Date, exceptId?: string, who = "That rep") {
+  const clash = await db.appointment.findFirst({ where: { OR: [{ assignedToId: repId }, { shadows: { some: { id: repId } } }], status: { in: ["scheduled", "confirmed"] }, startAt: { lt: endAt }, endAt: { gt: startAt },
     ...(exceptId ? { NOT: { id: exceptId } } : {}) }, include: { customer: { select: { displayName: true } } } });
-  if (clash) throw new Error(`That rep already has ${clash.customer.displayName} at that time.`);
+  if (clash) throw new Error(`${who} already has ${clash.customer.displayName} at that time.`);
+}
+
+/** Shadows on an appointment, checked for clashes; the primary rep is never also a shadow. */
+async function checkShadows(appointmentId: string, primaryId: string | null, startAt: Date, endAt: Date) {
+  const a = await db.appointment.findUniqueOrThrow({ where: { id: appointmentId }, select: { shadows: { select: { id: true, name: true } } } });
+  for (const sh of a.shadows) if (sh.id !== primaryId) await checkClash(sh.id, startAt, endAt, appointmentId, sh.name);
+  return a.shadows;
+}
+
+/**
+ * Sets the reps shadowing (riding along on) an appointment. They see it on their calendar and the customer's
+ * page, but the appointment, the deal and any credit (sits, close rate, commission) stay with the main rep.
+ */
+export async function setAppointmentShadows(appointmentId: string, shadowIds: string[], userId: string) {
+  const a = await db.appointment.findUniqueOrThrow({ where: { id: appointmentId }, include: { shadows: { select: { id: true } } } });
+  const ids = [...new Set(shadowIds.filter((id) => id && id !== a.assignedToId))];
+  const before = a.shadows.map((s) => s.id);
+  const added = ids.filter((id) => !before.includes(id)), removed = before.filter((id) => !ids.includes(id));
+  if (!added.length && !removed.length) return a;
+  const names = new Map((await db.user.findMany({ where: { id: { in: [...added, ...removed] } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
+  for (const id of added) await checkClash(id, a.startAt, a.endAt, a.id, names.get(id) ?? "That rep");
+  const updated = await db.appointment.update({ where: { id: a.id }, data: { shadows: { set: ids.map((id) => ({ id })) } } });
+  const parts = [added.length ? `${added.map((id) => names.get(id)).join(" and ")} shadowing` : null, removed.length ? `${removed.map((id) => names.get(id)).join(" and ")} no longer shadowing` : null];
+  await db.activity.create({ data: { type: "appointment", body: `${parts.filter(Boolean).join("; ")} on the ${azTime(a.startAt)} appointment`, customerId: a.customerId, opportunityId: a.opportunityId, userId } });
+  await audit(userId, "appointment", a.id, "shadows", { from: before, to: ids });
+  return updated;
 }
 
 const azTime = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoenix", dateStyle: "medium", timeStyle: "short" });
@@ -142,7 +168,7 @@ export async function assignAppointmentRep(appointmentId: string, repId: string 
   const a = await db.appointment.findUniqueOrThrow({ where: { id: appointmentId } });
   if ((a.assignedToId ?? null) === repId) return a;
   if (repId) await checkClash(repId, a.startAt, a.endAt, a.id);
-  const updated = await db.appointment.update({ where: { id: a.id }, data: { assignedToId: repId } });
+  const updated = await db.appointment.update({ where: { id: a.id }, data: { assignedToId: repId, ...(repId ? { shadows: { disconnect: { id: repId } } } : {}) } });
   if (a.opportunityId && repId) await db.opportunity.update({ where: { id: a.opportunityId }, data: { ownerId: repId } });
   const rep = repId ? await db.user.findUnique({ where: { id: repId }, select: { name: true } }) : null;
   await db.activity.create({ data: { type: "appointment", body: rep ? `${rep.name} assigned to the ${azTime(a.startAt)} appointment` : `Rep removed from the ${azTime(a.startAt)} appointment`,
@@ -176,7 +202,8 @@ export async function rescheduleAppointment(appointmentId: string, startAt: Date
   const endAt = new Date(startAt.getTime() + (opts.minutes ? opts.minutes * 60_000 : a.endAt.getTime() - a.startAt.getTime()));
   const rep = repId === undefined ? a.assignedToId : repId;
   if (rep) await checkClash(rep, startAt, endAt, a.id);
-  const updated = await db.appointment.update({ where: { id: a.id }, data: { startAt, endAt, assignedToId: rep, ...(opts.notes !== undefined ? { notes: opts.notes } : {}) } });
+  if (startAt.getTime() !== a.startAt.getTime() || endAt.getTime() !== a.endAt.getTime()) await checkShadows(a.id, rep, startAt, endAt);
+  const updated = await db.appointment.update({ where: { id: a.id }, data: { startAt, endAt, assignedToId: rep, ...(rep ? { shadows: { disconnect: { id: rep } } } : {}), ...(opts.notes !== undefined ? { notes: opts.notes } : {}) } });
   if (a.opportunityId && rep && rep !== a.assignedToId) await db.opportunity.update({ where: { id: a.opportunityId }, data: { ownerId: rep } });
   const repName = rep !== a.assignedToId ? (rep ? (await db.user.findUnique({ where: { id: rep }, select: { name: true } }))?.name : "no rep yet") : null;
   const moved = startAt.getTime() !== a.startAt.getTime();

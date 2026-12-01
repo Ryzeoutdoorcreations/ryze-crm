@@ -79,6 +79,7 @@ export async function deleteUser(f: FormData) {
   if (target.role.key === "owner" && (await db.user.count({ where: { role: { key: "owner" }, deletedAt: null, active: true } })) <= 1) back("This is the only Owner login.");
   await db.$transaction([
     db.appointment.updateMany({ where: { assignedToId: id, status: { in: ["scheduled", "confirmed"] } }, data: { assignedToId: null } }),
+    db.user.update({ where: { id }, data: { shadowAppointments: { set: [] } } }),
     db.customer.updateMany({ where: { assignedToId: id }, data: { assignedToId: null } }),
     db.opportunity.updateMany({ where: { ownerId: id, stage: { isWon: false, isLost: false } }, data: { ownerId: null } }),
     db.job.updateMany({ where: { projectManagerId: id, completedAt: null }, data: { projectManagerId: null } }),

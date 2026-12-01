@@ -11,6 +11,12 @@ name: iPhone app
 
 on:
   workflow_dispatch:
+    inputs:
+      mac:
+        description: "Which GitHub Mac to build on (try another if a build is cancelled for no free Mac)"
+        default: macos-15-intel
+        type: choice
+        options: [macos-15-intel, macos-15, macos-26]
   push:
     branches: [main]
     paths: ["ios/**", "capacitor.config.ts", "mobile/**", ".github/workflows/ios-app.yml"]
@@ -23,7 +29,8 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-26
+    # Apple-chip Macs are often all busy (builds got cancelled after 15 minutes in the queue), so Intel Macs are the default.
+    runs-on: ${{ inputs.mac || 'macos-15-intel' }}
     timeout-minutes: 45
     env:
       UPLOAD: ${{ github.event_name != 'pull_request' }}

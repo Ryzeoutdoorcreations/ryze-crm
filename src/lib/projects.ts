@@ -24,17 +24,33 @@ const DEFAULT_STEPS: { name: string; who: string; kind?: string; auto?: string; 
   { name: "Materials ordered", who: "pm", auto: "pos_sent", movesToStageKey: "materials_ordered" },
   { name: "Materials delivered / ready for will call", who: "pm", auto: "pos_received" },
   { name: "Crew is assigned", who: "pm", auto: "crew_assigned" },
-  { name: "Crew check-ins with photos and notes daily", who: "crew", kind: "checkins", movesToStageKey: "in_progress", help: "The first check-in moves the job to In Progress." },
+  // David (2026-11-30): no daily check-ins; the rep's site survey photos are the Before photos. The job moves to In Progress on its first install day.
   { name: "Completed photos and walkthrough with customer", who: "crew", kind: "photos", movesToStageKey: "payment_pending", help: "Crew leader adds After photos, walks the job with the customer, then ticks this." },
   { name: "Final payment collected", who: "pm", movesToStageKey: "closed_out" },
 ];
 
 export async function ensureChecklistSteps() {
-  if (await db.setting.findUnique({ where: { key: "projects.checklistSeeded" } })) return;
-  if (!(await db.checklistStep.count())) {
-    await db.checklistStep.createMany({ data: DEFAULT_STEPS.map((s, i) => ({ ...s, order: i })) });
+  if (await db.setting.findUnique({ where: { key: "projects.checklistSeeded" } })) return dropCheckInsStep();
+  // Pages load several things at once; the lock makes sure only one of them adds the defaults.
+  await db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('projects.checklistSeeded'))`;
+    if (await tx.setting.findUnique({ where: { key: "projects.checklistSeeded" } })) return;
+    if (!(await tx.checklistStep.count())) await tx.checklistStep.createMany({ data: DEFAULT_STEPS.map((s, i) => ({ ...s, order: i })) });
+    await tx.setting.create({ data: { key: "projects.checklistSeeded", value: true } });
+  });
+  await dropCheckInsStep();
+}
+
+/** David (2026-11-30): turns off the daily check-ins step on checklists seeded before then (once; it can be turned back on in Settings). */
+let dropped = false;
+async function dropCheckInsStep() {
+  if (dropped) return;
+  const KEY = "projects.checkInsStepDropped";
+  if (!(await db.setting.findUnique({ where: { key: KEY } }))) {
+    await db.checklistStep.updateMany({ where: { kind: "checkins" }, data: { active: false } });
+    await db.setting.upsert({ where: { key: KEY }, update: {}, create: { key: KEY, value: true } }).catch(() => {});
   }
-  await db.setting.upsert({ where: { key: "projects.checklistSeeded" }, update: {}, create: { key: "projects.checklistSeeded", value: true } });
+  dropped = true;
 }
 
 export const activeSteps = async () => {
@@ -105,8 +121,19 @@ export async function checklistsFor(jobIds: string[]) {
 
 const PAUSED = ["on_hold", "repairs", "cancelled"];
 
+/** Hourly: a job whose first crew visit has started moves to In Progress (this used to happen on the first daily check-in). */
+export async function startInstallDays() {
+  const target = await db.pipelineStage.findFirst({ where: { pipeline: "PRODUCTION", key: "in_progress" } });
+  if (!target) return 0;
+  const jobs = await db.job.findMany({ where: { stage: { pipeline: "PRODUCTION", order: { lt: target.order }, key: { notIn: [...PAUSED, "closed_out"] } },
+    serviceCall: null, visits: { some: { startAt: { lte: new Date() }, assignments: { some: {} } } } }, select: { id: true }, take: 200 });
+  let moved = 0;
+  for (const j of jobs) if (await advanceTo(j.id, "in_progress", null, "Install day started").catch(() => null)) moved++;
+  return moved;
+}
+
 /** Move a job forward to a stage (never backward, and never out of On Hold, Cancelled or Closed Out). */
-export async function advanceTo(jobId: string, stageKey: string | null, userId: string, why: string) {
+export async function advanceTo(jobId: string, stageKey: string | null, userId: string | null, why: string) {
   if (!stageKey) return null;
   const [job, target] = await Promise.all([
     db.job.findUniqueOrThrow({ where: { id: jobId }, select: { stage: true } }),
@@ -160,7 +187,7 @@ export async function addCheckIn(s: Session, jobId: string, note: string) {
   await audit(s.user.id, "job", jobId, "check_in", { id: c.id });
   if (first) {
     const step = (await activeSteps()).find((x) => x.kind === "checkins");
-    if (step) await advanceTo(jobId, step.movesToStageKey, s.user.id, "First crew check-in").catch((e) => console.error("check-in move", e));
+    if (step?.active) await advanceTo(jobId, step.movesToStageKey, s.user.id, "First crew check-in").catch((e) => console.error("check-in move", e));
   }
   return c.id;
 }

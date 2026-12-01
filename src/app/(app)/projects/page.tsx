@@ -37,23 +37,17 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
     select: { id: true, number: true, title: true, stageEnteredAt: true, startAt: true, projectManagerId: true, stage: true,
       customer: { select: { displayName: true } }, property: { select: { city: true } }, projectManager: { select: { name: true } } } });
   const ids = jobs.map((j) => j.id);
-  const [lists, visits, todaysCheckIns, permits, poIssues] = await Promise.all([
+  const [lists, visits, permits, poIssues] = await Promise.all([
     checklistsFor(ids),
     db.visit.findMany({ where: { jobId: { in: ids }, startAt: { gte: azMidnight(weekStart), lt: azMidnight(addDays(weekEnd, 7)) } }, orderBy: { startAt: "asc" },
       select: { id: true, jobId: true, startAt: true, allDay: true, completedAt: true, title: true, assignments: { select: { crewMember: { select: { name: true } } } } } }),
-    db.jobCheckIn.findMany({ where: { jobId: { in: ids }, createdAt: { gte: azMidnight(today) } }, select: { jobId: true }, distinct: ["jobId"] }),
     db.jobPermit.findMany({ where: { jobId: { in: ids }, status: { not: "approved" } }, select: { jobId: true, name: true, status: true, submittedAt: true } }),
     db.purchaseOrder.findMany({ where: { jobId: { in: ids }, status: "issue" }, select: { jobId: true, number: true, deliveryNote: true, vendor: { select: { name: true } } } }),
   ]);
   const byId = new Map(jobs.map((j) => [j.id, j]));
-  const checkedInToday = new Set(todaysCheckIns.map((c) => c.jobId));
 
   // What needs the PM's attention, most urgent first.
   const flags: Flag[] = [];
-  for (const v of visits) {
-    if (!v.jobId || !v.startAt || ymd(v.startAt) !== today || v.completedAt) continue;
-    if (!checkedInToday.has(v.jobId) && !flags.some((f) => f.jobId === v.jobId && f.text.startsWith("Crew"))) flags.push({ jobId: v.jobId, tone: "amber", text: "Crew on site today, no check-in yet" });
-  }
   for (const j of jobs) {
     const c = lists.get(j.id)!;
     const delivered = c.steps.find((s) => s.auto === "pos_received");
@@ -131,7 +125,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
                   <li key={v.id}><Link href={`/jobs/${j.id}`} className="block text-sm leading-tight">
                     <span className="font-medium text-slate-900">{j.customer.displayName}</span>
                     <span className="block text-xs text-slate-500">{v.allDay ? "All day" : time(v.startAt!)} · {v.assignments.map((a) => a.crewMember.name).join(", ") || "No crew"}
-                      {d === today && (checkedInToday.has(j.id) ? <span className="text-green-700"> · checked in ✓</span> : !v.completedAt && <span className="text-amber-700"> · no check-in</span>)}</span>
+                      {v.completedAt && <span className="text-green-700"> · done ✓</span>}</span>
                   </Link></li>); })}</ul> : <p className="mt-1 text-sm text-slate-400">Nothing booked</p>}
               </div>
             );

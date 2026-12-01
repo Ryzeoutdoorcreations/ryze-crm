@@ -8,6 +8,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { db } from "./db";
 import { moveDeal } from "./sales-flow";
 import { refreshOpenLoans } from "./goodleap";
+import { startInstallDays } from "./projects";
 
 const THROTTLE_MS = 10 * 60_000;
 
@@ -45,6 +46,9 @@ export async function runAutomations(userId: string | null = null) {
   // GoodLeap has no webhooks, so loan statuses are checked here (hourly).
   const loans = await refreshOpenLoans().catch((e) => { console.error("GoodLeap refresh", e); return 0; });
   if (loans) results.push({ rule: "GoodLeap loan status check", moved: loans });
+  // Projects: a job moves to In Progress once its first crew visit has started.
+  const started = await startInstallDays().catch((e) => { console.error("install day start", e); return 0; });
+  if (started) results.push({ rule: "Jobs moved to In Progress on install day", moved: started });
   await db.setting.upsert({ where: { key: "automations.lastRunAt" }, update: { value: new Date().toISOString() }, create: { key: "automations.lastRunAt", value: new Date().toISOString() } });
   return results;
 }

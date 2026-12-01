@@ -6,6 +6,7 @@ import { audit } from "@/lib/audit";
 import { can } from "@/lib/permissions";
 import { ownJob } from "@/lib/scope";
 import { addPermit, updatePermit } from "@/lib/permits";
+import { completeJob } from "@/lib/job-complete";
 import { autoSendUpdates, sendUpdate, UPDATE_KINDS, type UpdateKind } from "@/lib/customer-updates";
 import { addCheckIn, addPunchItem, setPunchItem, setStep, signOffJob } from "@/lib/projects";
 
@@ -138,4 +139,16 @@ export async function sendCustomerUpdateAction(jobId: string, kind: string, body
   refresh(jobId); revalidatePath(`/customers`);
   if ("error" in r) return { error: r.error };
   return { ok: `Sent by ${r.sent.join(" and ")}.${r.skipped.length ? ` Not sent by ${r.skipped.join(", ")}.` : ""}` };
+}
+
+/** The crew's "Job complete" button on My jobs. */
+export async function completeJobAction(jobId: string): Promise<{ error?: string; ok?: string }> {
+  const s = await getSession();
+  if (!s) return { error: "Please sign in again." };
+  try {
+    const r = await completeJob(s, jobId);
+    await autoSendUpdates(jobId, s.user.id);
+    refresh(jobId); revalidatePath("/production/calendar");
+    return { ok: `Job complete${r.moved ? `, moved to ${r.moved}` : ""}. The office has been told. Nice work!` };
+  } catch (e) { return { error: (e as Error).message }; }
 }

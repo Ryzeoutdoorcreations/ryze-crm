@@ -5,9 +5,10 @@ import { addDays, azMidnight, ymd } from "@/lib/day-map";
 import { projectPanel } from "@/lib/projects";
 import { JobChecklist } from "@/components/job-checklist";
 import { PhotoBoard } from "@/components/photos/photo-board";
-import { CheckInForm } from "@/components/check-in-form";
 import { CheckInList } from "@/components/check-in-list";
 import { PunchList } from "@/components/punch-list";
+import { JobCompleteButton } from "@/components/job-complete-button";
+import { completeBlockers } from "@/lib/job-complete";
 
 const TZ = "America/Phoenix";
 const when = (d: Date | null, allDay: boolean) => !d ? "Not scheduled" : d.toLocaleString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", ...(allDay ? {} : { hour: "numeric", minute: "2-digit" }) });
@@ -37,6 +38,7 @@ export default async function MyJobsPage() {
   // Check-ins, photos and the crew's checklist steps, shown once per job (on its first card).
   const jobIds = [...new Set([...upcoming, ...done].map((v) => v.job?.id).filter(Boolean))] as string[];
   const panels = new Map(await Promise.all(jobIds.map(async (id) => [id, await projectPanel(session, id)] as const)));
+  const blockers = new Map(await Promise.all(jobIds.map(async (id) => [id, await completeBlockers(id)] as const)));
   const shownPanel = new Set<string>();
 
   const card = (v: (typeof visits)[number]) => {
@@ -61,16 +63,18 @@ export default async function MyJobsPage() {
           const steps = pm.checklist.steps.filter((st) => st.who === "crew");
           return (
             <div className="space-y-3 border-t border-slate-100 pt-3">
-              <CheckInForm jobId={jobId} compact />
               {steps.length > 0 && <JobChecklist jobId={jobId} mode="crew" {...pm.checklist} steps={steps} />}
               <details>
                 <summary className="cursor-pointer text-sm font-medium text-slate-800">Photos ({pm.board.photos.length})</summary>
-                <div className="mt-2"><PhotoBoard photos={pm.board.photos} requirements={pm.board.requirements} customerId={pm.board.customerId} jobId={jobId} access={"add"} tags={["before", "during", "after", "issue"]} defaultTag="during" /></div>
+                <div className="mt-2"><PhotoBoard photos={pm.board.photos} requirements={pm.board.requirements} customerId={pm.board.customerId} jobId={jobId} access={"add"} tags={["after", "before", "issue"]} defaultTag="after" /></div>
               </details>
               <details open={pm.punch.length > 0 || pm.signOffs.length > 0}>
                 <summary className="cursor-pointer text-sm font-medium text-slate-800">Walkthrough: punch list &amp; customer sign-off{pm.signOffs.length ? " ✓" : ""}</summary>
                 <div className="mt-2"><PunchList jobId={jobId} items={pm.punch} signOffs={pm.signOffs} canEdit canDeleteAll={false} customerName={v.job.customer.displayName} /></div>
               </details>
+              {(() => { const b = blockers.get(jobId)!, walk = pm.checklist.steps.find((st) => st.kind === "photos");
+                return <JobCompleteButton jobId={jobId} customerName={v.job.customer.displayName} missing={b.missing} openPunch={b.openPunch}
+                  signed={pm.signOffs.length > 0} done={!!walk?.done && !walk.automatic} />; })()}
               {pm.checkIns.length > 0 && (
                 <details>
                   <summary className="cursor-pointer text-sm font-medium text-slate-800">Past check-ins ({pm.checkIns.length})</summary>

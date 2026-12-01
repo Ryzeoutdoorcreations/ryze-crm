@@ -42,11 +42,32 @@ const DEFAULT_REQUIREMENTS: { name: string; phase: PhotoTag; help?: string; requ
 ];
 
 export async function ensureRequirements() {
-  if (await db.setting.findUnique({ where: { key: "photos.requirementsSeeded" } })) return;
-  if (!(await db.photoRequirement.count())) {
-    await db.photoRequirement.createMany({ data: DEFAULT_REQUIREMENTS.map((r, i) => ({ ...r, order: i })) });
+  if (await db.setting.findUnique({ where: { key: "photos.requirementsSeeded" } })) return dedupeRequirements();
+  // Pages load several things at once; the lock makes sure only one of them adds the defaults.
+  await db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('photos.requirementsSeeded'))`;
+    if (await tx.setting.findUnique({ where: { key: "photos.requirementsSeeded" } })) return;
+    if (!(await tx.photoRequirement.count())) await tx.photoRequirement.createMany({ data: DEFAULT_REQUIREMENTS.map((r, i) => ({ ...r, order: i })) });
+    await tx.setting.create({ data: { key: "photos.requirementsSeeded", value: true } });
+  });
+  await dedupeRequirements();
+}
+
+/** Before the lock above, two page loads at once could add the defaults twice. Removes exact copies no photo uses (once). */
+let deduped = false;
+async function dedupeRequirements() {
+  if (deduped) return;
+  if (await db.setting.findUnique({ where: { key: "photos.requirementsDeduped" } })) { deduped = true; return; }
+  const all = await db.photoRequirement.findMany({ orderBy: [{ createdAt: "asc" }, { id: "asc" }], include: { _count: { select: { photos: true } } } });
+  const seen = new Set<string>(), drop: string[] = [];
+  for (const r of all) {
+    const k = [r.name, r.phase, r.help ?? "", r.order, r.active, r.requiredToBook].join("|");
+    if (seen.has(k) && r._count.photos === 0) drop.push(r.id); else seen.add(k);
   }
-  await db.setting.upsert({ where: { key: "photos.requirementsSeeded" }, update: {}, create: { key: "photos.requirementsSeeded", value: true } });
+  if (drop.length) await db.photoRequirement.deleteMany({ where: { id: { in: drop } } });
+  // Two page loads at once can both get here; the second's create just loses the race.
+  await db.setting.upsert({ where: { key: "photos.requirementsDeduped" }, update: {}, create: { key: "photos.requirementsDeduped", value: { removed: drop.length } } }).catch(() => {});
+  deduped = true;
 }
 
 export async function activeRequirements() {

@@ -31,10 +31,13 @@ const DEFAULT_STEPS: { name: string; who: string; kind?: string; auto?: string; 
 
 export async function ensureChecklistSteps() {
   if (await db.setting.findUnique({ where: { key: "projects.checklistSeeded" } })) return;
-  if (!(await db.checklistStep.count())) {
-    await db.checklistStep.createMany({ data: DEFAULT_STEPS.map((s, i) => ({ ...s, order: i })) });
-  }
-  await db.setting.upsert({ where: { key: "projects.checklistSeeded" }, update: {}, create: { key: "projects.checklistSeeded", value: true } });
+  // Pages load several things at once; the lock makes sure only one of them adds the defaults.
+  await db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('projects.checklistSeeded'))`;
+    if (await tx.setting.findUnique({ where: { key: "projects.checklistSeeded" } })) return;
+    if (!(await tx.checklistStep.count())) await tx.checklistStep.createMany({ data: DEFAULT_STEPS.map((s, i) => ({ ...s, order: i })) });
+    await tx.setting.create({ data: { key: "projects.checklistSeeded", value: true } });
+  });
 }
 
 export const activeSteps = async () => {

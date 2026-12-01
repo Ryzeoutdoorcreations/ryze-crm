@@ -91,7 +91,7 @@ export function PunchList({ jobId, items, signOffs, canEdit, canDeleteAll, custo
 }
 
 /** Full-screen signature pad for the customer. */
-function SignaturePad({ jobId, defaultName, onClose }: { jobId: string; defaultName: string; onClose: (msg?: string) => void }) {
+export function SignaturePad({ jobId, defaultName, onClose }: { jobId: string; defaultName: string; onClose: (msg?: string) => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [name, setName] = useState(defaultName);
   const [note, setNote] = useState("");

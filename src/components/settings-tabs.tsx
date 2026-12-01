@@ -21,6 +21,7 @@ export const SETTINGS_GROUPS: { title: string; items: { href: string; label: str
     { href: "/settings/vendors", label: "Vendors & materials", icon: "🚚", blurb: "Who we order from, purchase orders" },
     { href: "/settings/checklist", label: "Project checklist", icon: "✅", blurb: "Job steps and customer updates" },
     { href: "/settings/photos", label: "Required photos", icon: "📷", blurb: "Photos to take at each stage" },
+    { href: "/settings/gallery", label: "Gallery", icon: "🖼️", blurb: "Product styles for past work" },
     { href: "/settings/warranty", label: "Warranty", icon: "🛡️", blurb: "Coverage lengths and fees" },
   ] },
   { title: "Events", items: [
@@ -29,6 +30,7 @@ export const SETTINGS_GROUPS: { title: string; items: { href: string; label: str
   { title: "System", items: [
     { href: "/settings/automations", label: "Automations", icon: "⚡", blurb: "Rules that run on their own" },
     { href: "/settings/customer-messages", label: "Customer messages", icon: "📨", blurb: "Automatic texts and emails to customers" },
+    { href: "/settings/reviews", label: "Google reviews", icon: "⭐", blurb: "NiceJob review requests after a job" },
     { href: "/settings/integrations", label: "Integrations", icon: "🔌", blurb: "Email, phones, financing and more" },
     { href: "/settings/ai", label: "AI assistant", icon: "✨", blurb: "AXIS, voice and monthly budget" },
     { href: "/settings/import", label: "Import from Jobber", icon: "📥", blurb: "Bring in old Jobber data" },

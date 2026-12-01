@@ -1,6 +1,7 @@
 import { can, type Module } from "./permissions";
 import { settingsTabsFor } from "./settings-access";
 import { reportTabsFor } from "./report-tabs";
+import { canSeeGallery } from "./gallery-access";
 import { canSeeSlots } from "./slot-access";
 import type { getSession } from "./auth";
 
@@ -25,6 +26,7 @@ export const NAV: { href: string; label: string; module: Module | null; icon: st
   { href: "/events", label: "Events", module: "events", icon: "🎪" },
   { href: "/slots", label: "Open slots", module: null, icon: "🎯" },
   { href: "/purchase-orders", label: "Purchase orders", module: "purchasing", icon: "📦" },
+  { href: "/gallery", label: "Gallery", module: null, icon: "🖼️" },
   { href: "/customers", label: "Customers", module: "customers", icon: "👥" },
   { href: "/quotes", label: "Quotes", module: "quotes", icon: "📝" },
   { href: "/contracts", label: "Contracts", module: "contracts", icon: "✍️" },
@@ -44,6 +46,7 @@ export function navFor(session: Session, opts: { messages: boolean } = { message
   const items = NAV.filter((n) => (n.href === "/messages" ? opts.messages
     : n.href === "/texts" ? textsVisible(session.perms) : n.href === "/settings" ? settingsTabsFor(session.perms).length > 0
     : n.href === "/projects" ? can(session.perms, "projects") && can(session.perms, "production")
+    : n.href === "/gallery" ? canSeeGallery(session.perms)
     : n.href === "/slots" ? canSeeSlots(session.perms)
     : n.href === "/reports" ? reportTabsFor(session.perms).length > 0
     : n.href === "/crew" ? can(session.perms, "projects") && (!!session.user.crewMember || session.user.role.key === "installer")

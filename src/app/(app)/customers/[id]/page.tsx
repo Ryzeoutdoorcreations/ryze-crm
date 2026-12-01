@@ -29,6 +29,7 @@ import { customerPhotoAccess, customerPhotos, PHOTO_TAGS } from "@/lib/photos";
 import { portalLink, revokePortal, sendPortalLink } from "@/lib/portal";
 import { emailReady } from "@/lib/email";
 import { CopyLink } from "@/components/copy-link";
+import { reviewStatusLabel, sendReviewNow, setReviewOptOut } from "@/lib/reviews";
 
 /** Fix a customer's name, phone or email. A new phone number also re-sorts their texts (see phoneChanged). */
 async function updateContact(formData: FormData) {
@@ -87,6 +88,29 @@ async function addNote(formData: FormData) {
   revalidatePath(`/customers/${customerId}`);
 }
 
+/** "Don't send review request" (e.g. after a bad experience), and switching it back on. */
+async function reviewOptOutAction(formData: FormData) {
+  "use server";
+  const session = await requireAccess("customers", "edit");
+  const id = String(formData.get("customerId"));
+  await assertCustomer(session, id);
+  await setReviewOptOut(id, formData.get("off") === "1", String(formData.get("note") ?? ""), session.user.id);
+  revalidatePath(`/customers/${id}`);
+  redirect(`/customers/${id}#review`);
+}
+
+/** "Send review request now": hands this customer to NiceJob today (e.g. a customer from before RyzeOS). */
+async function reviewNowAction(formData: FormData) {
+  "use server";
+  const session = await requireAccess("customers", "edit");
+  const id = String(formData.get("customerId"));
+  await assertCustomer(session, id);
+  let msg = "";
+  try { await sendReviewNow(id, session.user.id); } catch (e) { msg = (e as Error).message; }
+  revalidatePath(`/customers/${id}`);
+  redirect(`/customers/${id}?${msg ? `reviewError=${encodeURIComponent(msg)}` : "reviewSent=1"}#review`);
+}
+
 /** A titled group of rows, styled like the list pages (grey heading above a white card). */
 const Group = ({ id, title, count, action, children }: { id?: string; title: string; count?: number; action?: React.ReactNode; children: React.ReactNode }) => (
   <section id={id} className="scroll-mt-20">
@@ -124,7 +148,7 @@ const FEW = 3;
 const TABS = ["overview", "texts", "notes", "photos", "details"] as const;
 type Tab = (typeof TABS)[number];
 
-export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; tab?: string; edit?: string; new?: string; all?: string; portal?: string }> }) {
+export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; tab?: string; edit?: string; new?: string; all?: string; reviewSent?: string; reviewError?: string; portal?: string }> }) {
   const session = await requireAccess("customers");
   const { perms } = session;
   const { id } = await params;
@@ -153,6 +177,8 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const textTemplates = showTexts ? await templatesFor(c.id, c.displayName) : [];
   const photoAccess = await customerPhotoAccess(session, c.id);
   const photoCount = photoAccess ? await db.jobPhoto.count({ where: { customerId: c.id, punchItemId: null, OR: [{ kind: "photo" }, { chunks: { gt: 0 } }] } }) : 0;
+  const reviews = await db.reviewRequest.findMany({ where: { customerId: c.id }, orderBy: { createdAt: "desc" }, take: 5, include: { job: { select: { number: true } } } });
+  const optOutBy = c.reviewOptOutById ? await db.user.findUnique({ where: { id: c.reviewOptOutById }, select: { name: true } }) : null;
   const balance = c.invoices.reduce((s, i) => s + Number(i.balance), 0);
   const lifetime = c.invoices.filter((i) => i.status !== "void").reduce((s, i) => s + Number(i.paid), 0);
   const home = c.properties[0];
@@ -238,6 +264,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           </div>
           <div className="mt-1.5 flex flex-wrap gap-1.5 text-xs">
             <span className={`rounded-full px-2.5 py-0.5 font-semibold ${badge.cls}`}>{badge.label}</span>
+            {c.reviewOptOut && <Link href={`${base}#review`} className="rounded-full bg-amber-100 px-2.5 py-0.5 font-medium text-amber-800">No review request</Link>}
             {c.leadSource && <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-600">{c.leadSource.name}</span>}
             {c.tags.map((t) => <span key={t} className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-600">{t}</span>)}
           </div>
@@ -292,6 +319,42 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         )}
         {c.contracts.length > 0 && <Group id="contracts" title="Contracts" count={c.contracts.length}>{few("contracts", contractRows, "contract")}</Group>}
         {c.jobs.length > 0 && <Group id="jobs" title="Jobs" count={c.jobs.length}>{few("jobs", jobRows, "job")}</Group>}
+        {(c.jobs.length > 0 || c.reviewOptOut || reviews.length > 0) && (
+          <Group id="review" title="Google review">
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 text-sm">
+              {sp.reviewSent && <p className="rounded-md border border-green-200 bg-green-50 px-3 py-2 text-green-900">Review request sent to NiceJob.</p>}
+              {sp.reviewError && <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-red-800">{sp.reviewError}</p>}
+              {reviews.length ? (
+                <ul className="space-y-1.5">{reviews.map((r) => { const st = reviewStatusLabel(r);
+                  return <li key={r.id} className="flex items-start gap-2"><span className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${{ green: "bg-green-500", amber: "bg-amber-400", red: "bg-red-500", slate: "bg-slate-300" }[st.tone]}`} />
+                    <span className="text-slate-700">{st.text}<span className="text-slate-400">{r.job ? ` · Job #${r.job.number}` : " · sent by hand"}</span></span></li>; })}</ul>
+              ) : <p className="text-slate-500">No review request yet. One goes to NiceJob when their job is completed.</p>}
+              {c.reviewOptOut ? (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">
+                  <p><b>Review requests are switched off</b> for this customer{c.reviewOptOutNote ? `: “${c.reviewOptOutNote}”` : "."}</p>
+                  {c.reviewOptOutAt && <p className="mt-0.5 text-xs text-amber-800">{optOutBy?.name ?? "Someone"} · {date(c.reviewOptOutAt)}</p>}
+                  {canEdit && <form action={reviewOptOutAction} className="mt-2"><input type="hidden" name="customerId" value={c.id} />
+                    <button className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-sm font-medium text-amber-900">Turn review requests back on</button></form>}
+                </div>
+              ) : canEdit && (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap gap-2">
+                    {c.email && <form action={reviewNowAction}><input type="hidden" name="customerId" value={c.id} />
+                      <button className="rounded-lg border border-slate-300 px-3 py-1.5 font-medium text-violet-700">Send review request now</button></form>}
+                  </div>
+                  <details className="group">
+                    <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 font-medium text-slate-700">🚫 Don&apos;t send review request</summary>
+                    <form action={reviewOptOutAction} className="mt-2 flex flex-col gap-2 sm:flex-row">
+                      <input type="hidden" name="customerId" value={c.id} /><input type="hidden" name="off" value="1" />
+                      <input name="note" placeholder="Why? (optional, e.g. unhappy with install)" className={`min-w-0 flex-1 ${input}`} />
+                      <button className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-medium text-white">Switch off review requests</button>
+                    </form>
+                  </details>
+                </div>
+              )}
+            </div>
+          </Group>
+        )}
         {can(perms, "financials") && (c.invoices.length > 0 || canInvoice) && (
           <Group id="invoices" title="Invoices" count={c.invoices.length} action={canInvoice && newLink("invoice")}>
             {canInvoice && sp.new === "invoice" && (

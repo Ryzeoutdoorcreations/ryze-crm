@@ -9,6 +9,7 @@ import { db } from "./db";
 import { moveDeal } from "./sales-flow";
 import { refreshOpenLoans } from "./goodleap";
 import { startInstallDays } from "./projects";
+import { sweepReviewRequests } from "./reviews";
 
 const THROTTLE_MS = 10 * 60_000;
 
@@ -49,6 +50,9 @@ export async function runAutomations(userId: string | null = null) {
   // Projects: a job moves to In Progress once its first crew visit has started.
   const started = await startInstallDays().catch((e) => { console.error("install day start", e); return 0; });
   if (started) results.push({ rule: "Jobs moved to In Progress on install day", moved: started });
+  // Google review requests (NiceJob through Zapier): push what's due, expire what nobody picked up.
+  const reviews = await sweepReviewRequests().catch((e) => { console.error("review requests", e); return 0; });
+  if (reviews) results.push({ rule: "Google review requests sent to NiceJob", moved: reviews });
   await db.setting.upsert({ where: { key: "automations.lastRunAt" }, update: { value: new Date().toISOString() }, create: { key: "automations.lastRunAt", value: new Date().toISOString() } });
   return results;
 }

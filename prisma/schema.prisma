@@ -133,6 +133,12 @@ model Customer {
   /// When they last opened their portal
   portalSeenAt DateTime?
   autoMessages CustomerMessage[]
+  /// "Don't send review request": NiceJob never gets this customer (e.g. after a bad experience)
+  reviewOptOut     Boolean   @default(false)
+  reviewOptOutNote String?
+  reviewOptOutAt   DateTime?
+  reviewOptOutById String?
+  reviewRequests   ReviewRequest[]
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
@@ -528,6 +534,13 @@ model Job {
   endAt         DateTime?
   completedAt   DateTime?
   jobberUrl     String?
+  /// Gallery (2026-12-01): product styles picked by hand (Settings > Gallery keys). Empty with galleryStylesManual off = found from the quote.
+  galleryStyles       String[] @default([])
+  galleryStylesManual Boolean  @default(false)
+  /// Kept out of the Gallery by a manager
+  galleryHidden       Boolean  @default(false)
+  /// The photo shown on the job's Gallery card (empty = the newest After photo)
+  galleryCoverId      String?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
@@ -545,6 +558,7 @@ model Job {
   signOffs    JobSignOff[]
   permits     JobPermit[]
   customerUpdates JobCustomerUpdate[]
+  reviewRequest   ReviewRequest?
   /// Set when this job is the work for a service call (it sits in the Service Calls column)
   serviceCall ServiceCall? @relation("ServiceWork")
   /// Service calls about this finished project
@@ -1271,6 +1285,8 @@ model JobPhoto {
   takenAt   DateTime?
   /// Picked to show on the customer's photo page (PhotoShare)
   shared    Boolean  @default(false)
+  /// Kept out of the Gallery by a manager (still on the customer's Photos tab)
+  galleryHidden Boolean @default(false)
   takenById String?
   takenBy   User?    @relation(fields: [takenById], references: [id])
   createdAt DateTime @default(now())
@@ -1697,4 +1713,31 @@ model CustomerMessage {
 
   @@unique([kind, ref])
   @@index([customerId, sentAt])
+}
+
+/// A Google review request handed to NiceJob (through Zapier) when a job is completed. See src/lib/reviews.ts.
+model ReviewRequest {
+  id          String    @id @default(cuid())
+  customerId  String?
+  customer    Customer? @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  /// The completed job; empty for one sent by hand from the customer page or a Settings test
+  jobId       String?   @unique
+  job         Job?      @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  /// waiting, sent, blocked (customer switched off), skipped (no email, turned off), expired, failed
+  status      String
+  reason      String?
+  /// When it may go out (job completed + the delay in Settings)
+  dueAt       DateTime
+  sentAt      DateTime?
+  /// "zapier-hook" (pushed) or "zapier-poll" (Zapier picked it up)
+  via         String?
+  /// Settings > Google reviews > Send a test: goes to this name/email instead of a customer
+  test        Boolean   @default(false)
+  testEmail   String?
+  testName    String?
+  createdById String?
+  createdAt   DateTime  @default(now())
+
+  @@index([status, dueAt])
+  @@index([customerId, createdAt])
 }

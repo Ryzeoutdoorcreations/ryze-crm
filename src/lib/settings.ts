@@ -18,6 +18,8 @@ export const SETTING_DEFAULTS = {
   "company.phone": "480-431-6497",
   "company.roc": "343847",
   "contracts.depositPercent": 10, // deposit for GoodLeap-financed contracts (% of the contract price)
+  // David 2026-12-01: other financing companies to try when GoodLeap doesn't approve a customer, one per line. Edit in Settings > Contracts.
+  "financing.otherLenders": "",
   "contracts.cashDepositPercent": 50, // David 2026-11-28: deposit when paying by card/check, due at signing (% of the contract price)
   "arcsite.priceSource": "arcsite", // "arcsite" = keep the rep's ArcSite prices; "pricebook" = re-price matched lines from the price book
   "arcsite.projectOwner": "", // ArcSite user (email) who owns projects the CRM makes when the rep isn't an ArcSite user or no rep is assigned yet

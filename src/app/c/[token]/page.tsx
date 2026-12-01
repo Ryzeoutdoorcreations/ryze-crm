@@ -5,7 +5,7 @@ import { usd } from "@/lib/format";
 import { getSession } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { getSetting } from "@/lib/settings";
-import { contractReadiness, markFinancingApproved, recordDeposit, requestDepositWaiver, scheduleInstall, signContract, canChoosePayment, choosePaymentMethod, depositPercentFor } from "@/lib/contracts";
+import { contractReadiness, lenderName, markFinancingApproved, markFinancingDeclined, otherLenders, recordDeposit, requestDepositWaiver, scheduleInstall, signContract, canChoosePayment, choosePaymentMethod, depositPercentFor } from "@/lib/contracts";
 import { goodleapReady, paymentOptions, refreshLoan, sendApplication } from "@/lib/goodleap";
 import { ContractBody } from "@/components/contract-body";
 import { InstallPhotos } from "@/components/photos/install-photos";
@@ -100,6 +100,17 @@ async function financingStatus(formData: FormData) {
   back(token, present);
 }
 
+/** Rep only: the lender didn't approve. Switch to card/check, or try another lender (Settings > Contracts). */
+async function financingDeclined(formData: FormData) {
+  "use server";
+  const { token, present, c, s, rep } = await load(formData);
+  if (!rep || !c) return back(token, present);
+  const next = String(formData.get("next") ?? "");
+  try { await markFinancingDeclined(c.id, next === "cash" ? { cash: true } : { lender: next }, s!.user.id); }
+  catch (e) { back(token, present, err((e as Error).message)); }
+  back(token, present);
+}
+
 /** Rep only: the install date picked with the customer. Wins the deal and puts the project in production. */
 async function pickInstallDate(formData: FormData) {
   "use server";
@@ -149,7 +160,7 @@ export default async function PublicContract({ params, searchParams }: { params:
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/ryze-logo.png" alt="Ryze Outdoor Creations" className="mx-auto h-28 w-28 rounded-2xl bg-black object-contain ring-4 ring-white/80" />
             <h1 className="mt-6 text-3xl font-bold sm:text-4xl">Welcome to the Ryze family, {first}! 🎉</h1>
-            <p className="mt-3 text-lg text-white/90">Your project is booked. Contract #{c.number} is signed{r.depositPaid > 0 ? ", your deposit is in" : ""}{financing ? " and your GoodLeap financing is approved" : ""}.</p>
+            <p className="mt-3 text-lg text-white/90">Your project is booked. Contract #{c.number} is signed{r.depositPaid > 0 ? ", your deposit is in" : ""}{financing ? ` and your ${lenderName(c)} financing is approved` : ""}.</p>
             <p className="mx-auto mt-6 inline-block rounded-2xl bg-white/15 px-6 py-4 text-left ring-1 ring-white/30">
               <span className="block text-xs font-semibold uppercase tracking-widest text-white/70">Install day</span>
               <span className="block text-2xl font-bold">{longDay(c.installAt)}</span>
@@ -164,8 +175,10 @@ export default async function PublicContract({ params, searchParams }: { params:
   }
 
   const inv = c.invoices[0];
-  const loan = signed && financing ? await db.financingLoan.findFirst({ where: { quoteId: c.quoteId }, orderBy: { createdAt: "desc" } }) : null;
-  const offers = signed && financing && !r?.financingOk && (!loan || rep) && goodleapReady() ? (await paymentOptions(Math.max(total - deposit, 0)).catch(() => null))?.options ?? [] : [];
+  const lender = lenderName(c), goodleap = !c.financingLender;
+  const nextLenders = rep && signed && financing ? ["GoodLeap", ...(await otherLenders())].filter((l) => l !== lender && !c.financingDeclined.includes(l)) : [];
+  const loan = signed && financing && goodleap ? await db.financingLoan.findFirst({ where: { quoteId: c.quoteId }, orderBy: { createdAt: "desc" } }) : null;
+  const offers = signed && financing && goodleap && !r?.financingOk && (!loan || rep) && goodleapReady() ? (await paymentOptions(Math.max(total - deposit, 0)).catch(() => null))?.options ?? [] : [];
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
   const pretty = (s: string | null) => (s ?? "").toLowerCase().replace(/_/g, " ");
 
@@ -182,6 +195,20 @@ export default async function PublicContract({ params, searchParams }: { params:
 
   const [coAddress, coPhone, coRoc] = await Promise.all([getSetting("company.address"), getSetting("company.phone"), getSetting("company.roc")]);
   const company = ["Ryze Outdoor Creations", coAddress, coPhone, coRoc && `ROC #${coRoc.replace(/^#/, "")}`].filter(Boolean).join(" · ");
+  // Rep only, on a financed deal: the lender turned the customer down (David, 2026-12-01). Go cash, or try another lender.
+  const declinedBox = rep && financing && r ? (
+    <details className="rounded-xl border border-red-200">
+      <summary className="cursor-pointer list-none px-5 py-3 font-medium text-red-700">{lender} didn&apos;t approve</summary>
+      <form action={financingDeclined} className="space-y-3 border-t border-red-100 px-5 py-4">
+        {hidden}
+        <p className="text-slate-700">What&apos;s next?</p>
+        <div className="flex flex-wrap gap-2">
+          <button name="next" value="cash" className={btn}>Pay with card or check ({cashPct}% deposit: {usd(Math.max(cashDeposit, r.depositPaid), 2)})</button>
+          {nextLenders.map((l) => <button key={l} name="next" value={l} className="rounded-xl border border-slate-300 px-6 py-3 text-base font-semibold">Try {l}</button>)}
+        </div>
+        {!nextLenders.length && <p className="text-sm text-slate-500">To try another lender, add them in Settings &gt; Contracts.</p>}
+      </form>
+    </details>) : null;
   return (
     <main id="top" className="min-h-screen bg-slate-50 px-4 py-6">
       <div className="mx-auto max-w-3xl space-y-5">
@@ -207,7 +234,7 @@ export default async function PublicContract({ params, searchParams }: { params:
         )}
 
         {changeable && (current === "deposit" || current === "financing") && (
-          <p className="text-right text-sm text-slate-600">{financing ? "Financing with GoodLeap" : "Paying by card or check"} ·{" "}
+          <p className="text-right text-sm text-slate-600">{financing ? `Financing with ${lender}` : "Paying by card or check"} ·{" "}
             <a href={`/c/${token}?${rep ? "present=1&" : ""}step=pay#top`} className="font-medium text-violet-700 underline">Change how you&apos;ll pay</a></p>)}
         {c.status === "void" && <div className="rounded-lg bg-slate-100 border border-slate-200 p-4">This contract is no longer active. Please contact us.</div>}
         {sp.error && <div className="rounded-lg bg-red-50 border border-red-200 p-4 text-red-800">Please type your name, sign in the box and tick the agreement to sign.</div>}
@@ -250,7 +277,7 @@ export default async function PublicContract({ params, searchParams }: { params:
             <div>
               <p className="text-sm font-medium text-green-700">✓ Signed by {c.signerName}</p>
               <h1 className="mt-1 text-2xl font-bold text-slate-900">Deposit: {usd(deposit - r.depositPaid, 2)}</h1>
-              <p className="text-slate-600">{inv && (inv.publicToken ? <><a href={`/i/${inv.publicToken}`} className="text-violet-700 underline">Invoice #{inv.number}</a>. </> : `Invoice #${inv.number}. `)}{financing ? "Financed projects still put the deposit down; GoodLeap covers the rest after the job is done." : "The balance is due as set out in the contract."}</p>
+              <p className="text-slate-600">{inv && (inv.publicToken ? <><a href={`/i/${inv.publicToken}`} className="text-violet-700 underline">Invoice #{inv.number}</a>. </> : `Invoice #${inv.number}. `)}{financing ? `Financed projects still put the deposit down; ${lender} covers the rest after the job is done.` : "The balance is due as set out in the contract."}</p>
             </div>
             {c.depositWaiver === "pending" ? (
               <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">{rep ? "Waiting for a manager to approve going ahead without a deposit. This screen moves on once they approve." : "Our office is reviewing your deposit. We'll be in touch."}</p>
@@ -272,6 +299,7 @@ export default async function PublicContract({ params, searchParams }: { params:
                 <p className="mt-2 text-xs text-slate-500">The deal stays at its current stage until a manager approves.</p>
               </details>
             </>) : <p className="text-slate-600">Thank you, {first}! Your project consultant will collect the deposit by card, check or bank transfer. Questions? Just reply to the message we sent you.</p>}
+            {financing && !r.financingOk && declinedBox}
           </section>
         )}
 
@@ -280,8 +308,11 @@ export default async function PublicContract({ params, searchParams }: { params:
           <section className={`${card} space-y-4`}>
             <div>
               <p className="text-sm font-medium text-green-700">✓ Signed{r.depositPaid > 0 ? ` · ✓ Deposit of ${usd(r.depositPaid, 2)} received` : ""}</p>
-              <h1 className="mt-1 text-2xl font-bold text-slate-900">GoodLeap financing: {usd(total - (c.depositWaiver === "approved" ? 0 : deposit), 2)}</h1>
-              {loan ? (
+              <h1 className="mt-1 text-2xl font-bold text-slate-900">{lender} financing: {usd(total - (c.depositWaiver === "approved" ? 0 : deposit), 2)}</h1>
+              {c.financingDeclined.length > 0 && rep && <p className="text-sm text-red-700">Didn&apos;t approve: {c.financingDeclined.join(", ")}.</p>}
+              {!goodleap ? (
+                <p className="text-slate-600">{rep ? `Apply with ${lender} as usual, then mark it approved below.` : `Your project consultant will help you apply with ${lender}. We'll move ahead as soon as they approve it.`}</p>
+              ) : loan ? (
                 <p className="text-slate-600">{loan.goodleapLoanId ? `Application received by GoodLeap (${pretty(loan.status)}).` : `Application emailed to ${loan.shareEmail}.`}{" "}
                   {rep ? "Once GoodLeap approves it, this moves on by itself, or mark it approved below." : "Check your email to finish it. We'll move ahead as soon as GoodLeap approves it."}
                   {!rep && loan.shareLink && !loan.goodleapLoanId && <> <a href={loan.shareLink} className="font-medium text-violet-700 underline">Open your application</a></>}</p>
@@ -297,14 +328,15 @@ export default async function PublicContract({ params, searchParams }: { params:
                 <button className={`${btn} sm:col-span-2`}>{loan ? "Send again" : "Email application"}</button>
               </form>
             )}
-            {!offers.length && !loan && <p className="text-sm text-slate-500">{rep ? "GoodLeap isn't connected yet, so send the application from GoodLeap as usual, then mark it approved here." : "Your project consultant will send your GoodLeap application."}</p>}
+            {goodleap && !offers.length && !loan && <p className="text-sm text-slate-500">{rep ? "GoodLeap isn't connected yet, so send the application from GoodLeap as usual, then mark it approved here." : "Your project consultant will send your GoodLeap application."}</p>}
             {rep && (
               <form action={financingStatus} className="flex flex-wrap gap-2 border-t border-slate-100 pt-4">
                 {hidden}
                 {loan && <button className="rounded-xl border border-slate-300 px-5 py-3 font-medium">Check GoodLeap now</button>}
-                <button name="approved" value="1" className="rounded-xl bg-green-700 px-5 py-3 font-semibold text-white">GoodLeap approved it → continue</button>
+                <button name="approved" value="1" className="rounded-xl bg-green-700 px-5 py-3 font-semibold text-white">{lender} approved it → continue</button>
               </form>
             )}
+            {declinedBox}
           </section>
         )}
 

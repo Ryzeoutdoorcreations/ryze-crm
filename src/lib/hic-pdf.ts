@@ -86,14 +86,14 @@ export async function hicPdf(contractId: string, opts: { logoUrl?: string } = {}
     ...(scope.discount > 0 ? [["Subtotal", usd(scope.subtotal), false], ["Discount", `-${usd(scope.discount)}`, false]] as [string, string, boolean][] : []),
     ["Contract price", usd(total), true],
     ["Deposit (down payment)", usd(deposit), false],
-    [c.paymentMethod === "financing" ? "Amount financed through GoodLeap" : "Balance due", usd(financed), true],
+    [c.paymentMethod === "financing" ? `Amount financed through ${c.financingLender || "GoodLeap"}` : "Balance due", usd(financed), true],
   ];
   const boxH = rows.length * 18 + 34;
   room(boxH);
   page.drawRectangle({ x: M, y: y - boxH + 12, width: CW, height: boxH, color: tint });
   y -= 6;
   for (const [k, v, strong] of rows) { text(k, M + 12, y, { f: strong ? bold : font, size: strong ? 11 : 10 }); right(v, W - M - 12, y, { f: strong ? bold : font, size: strong ? 11 : 10 }); y -= 18; }
-  text(`Payment method: ${c.paymentMethod === "financing" ? "Financing through GoodLeap" : "Card, check or bank transfer"}`, M + 12, y, { size: 9, color: grey });
+  text(`Payment method: ${c.paymentMethod === "financing" ? `Financing through ${c.financingLender || "GoodLeap"}` : "Card, check or bank transfer"}`, M + 12, y, { size: 9, color: grey });
   if (paid > 0) right(`Deposit received so far: ${usd(paid)}`, W - M - 12, y, { size: 9, color: grey });
   y -= 26;
 

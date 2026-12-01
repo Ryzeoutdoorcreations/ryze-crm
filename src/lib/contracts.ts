@@ -96,10 +96,46 @@ export async function markFinancingApproved(contractId: string, userId: string |
   if (c.status !== "signed") throw new Error("The contract has to be signed first.");
   if (c.financingApprovedAt) return;
   await db.contract.update({ where: { id: contractId }, data: { financingApprovedAt: c.financingApprovedAt ?? new Date() } });
-  await db.activity.create({ data: { type: "financing_approved", body: `Financing approved for contract #${c.number}`, customerId: c.customerId, opportunityId: c.opportunityId, userId } });
-  await audit(userId, "contract", contractId, "financing_approved");
+  await db.activity.create({ data: { type: "financing_approved", body: `Financing approved by ${lenderName(c)} for contract #${c.number}`, customerId: c.customerId, opportunityId: c.opportunityId, userId } });
+  await audit(userId, "contract", contractId, "financing_approved", { lender: lenderName(c) });
   await advanceDeal(c.opportunityId, "deposit_pending", "financing approved", userId);
   await advanceIfReady(contractId, userId);
+}
+
+/** Who finances a financed contract: GoodLeap unless another lender was picked after a decline. */
+export const lenderName = (c: { financingLender?: string | null }) => c.financingLender || "GoodLeap";
+
+/** The other financing companies Ryze can send a customer to (Settings > Contracts), one per line. */
+export async function otherLenders() {
+  return (await getSetting("financing.otherLenders")).split("\n").map((s) => s.trim()).filter(Boolean);
+}
+
+/**
+ * The lender didn't approve the customer (David, 2026-12-01). The rep picks what's next: a cash deal (card/check,
+ * 50% deposit, see switchPaymentMethod) or another financing company from Settings > Contracts, which then has to
+ * approve it before the install can be booked. Logged with who and when; the declined lenders stay on the contract.
+ */
+export async function markFinancingDeclined(contractId: string, next: { cash: true } | { lender: string }, userId: string) {
+  const c = await db.contract.findUniqueOrThrow({ where: { id: contractId } });
+  if (c.status !== "signed") throw new Error("The contract has to be signed first.");
+  if (c.paymentMethod !== "financing") throw new Error("This contract isn't financed.");
+  const declined = lenderName(c);
+  const choices = ["GoodLeap", ...(await otherLenders())].filter((l) => l !== declined && !c.financingDeclined.includes(l));
+  if ("lender" in next && !choices.includes(next.lender)) throw new Error(`Pick a lender from the list (Settings > Contracts).`);
+  await db.contract.update({ where: { id: contractId }, data: { financingDeclined: [...c.financingDeclined.filter((l) => l !== declined), declined] } });
+  await audit(userId, "contract", contractId, "financing_declined", { lender: declined, next: "cash" in next ? "cash" : next.lender });
+  if ("cash" in next) {
+    await db.activity.create({ data: { type: "note", body: `${declined} didn't approve the financing on contract #${c.number}. Switching to a cash deal.`, customerId: c.customerId, opportunityId: c.opportunityId, userId } });
+    await switchPaymentMethod(contractId, "cash", `${declined} didn't approve`, userId);
+    return;
+  }
+  await db.contract.update({ where: { id: contractId }, data: { financingLender: next.lender === "GoodLeap" ? null : next.lender, financingApprovedAt: null } });
+  await db.activity.create({ data: { type: "note", body: `${declined} didn't approve the financing on contract #${c.number}. Trying ${next.lender} next.`, customerId: c.customerId, opportunityId: c.opportunityId, userId } });
+  if (c.opportunityId && !c.installAt) {
+    const opp = await db.opportunity.findUnique({ where: { id: c.opportunityId }, include: { stage: true } });
+    if (opp && !opp.stage.isWon && !opp.stage.isLost)
+      await moveDeal(c.opportunityId, (await salesStage("financing_pending")).id, { userId, note: `contract #${c.number}: ${declined} declined, trying ${next.lender}` });
+  }
 }
 
 /**
@@ -144,7 +180,7 @@ export async function ensureContractInvoice(contractId: string) {
 export async function contractReadiness(contractId: string) {
   const c = await db.contract.findUniqueOrThrow({ where: { id: contractId }, include: {
     invoices: { where: { status: { not: "void" } }, select: { paid: true } } } });
-  const loans = c.paymentMethod === "financing" ? await db.financingLoan.findMany({ where: { quoteId: c.quoteId }, select: { status: true } }) : [];
+  const loans = c.paymentMethod === "financing" && !c.financingLender ? await db.financingLoan.findMany({ where: { quoteId: c.quoteId }, select: { status: true } }) : [];
   const paid = c.invoices.reduce((s, i) => s + Number(i.paid), 0);
   const depositOk = c.depositWaiver === "approved" || Number(c.depositAmount) <= 0 || paid >= Number(c.depositAmount) - 0.005;
   const loanApproved = loans.some((l) => l.status && /approv|fund/i.test(l.status) && !/not.?approv|pending.?approv/i.test(l.status));
@@ -318,14 +354,14 @@ export async function switchPaymentMethod(contractId: string, method: "cash" | "
   const was = { paymentMethod: c.paymentMethod, depositAmount: Number(c.depositAmount), financingApprovedAt: c.financingApprovedAt };
   await db.contract.update({ where: { id: contractId }, data: { paymentMethod: method, depositAmount, paymentChosenAt: c.paymentChosenAt ?? new Date(),
     // Cash deals need no GoodLeap approval; a switch to financing needs a fresh one (a GoodLeap loan that shows approved still counts).
-    financingApprovedAt: null } });
-  const label = (m: string) => (m === "financing" ? "GoodLeap financing" : "card/check");
+    financingApprovedAt: null, financingLender: null } });
+  const label = (m: string, from = false) => (m === "financing" ? `${from ? lenderName(c) : "GoodLeap"} financing` : "card/check");
   const owed = r2(Math.max(depositAmount - paid, 0));
   const money = c.depositWaiver === "approved" ? "a manager already approved no deposit"
     : paid > standard ? `$${paid.toFixed(2)} already paid counts as the down payment (the usual ${pct}% is $${standard.toFixed(2)})`
     : owed > 0 ? `deposit now $${depositAmount.toFixed(2)}${paid > 0 ? `, $${owed.toFixed(2)} more owed` : ""}`
     : `deposit $${depositAmount.toFixed(2)}, already paid`;
-  await db.activity.create({ data: { type: "note", body: `Contract #${c.number} changed from ${label(c.paymentMethod)} to ${label(method)}: ${money}${reason ? `. Reason: ${reason}` : ""}`,
+  await db.activity.create({ data: { type: "note", body: `Contract #${c.number} changed from ${label(c.paymentMethod, true)} to ${label(method)}: ${money}${reason ? `. Reason: ${reason}` : ""}`,
     customerId: c.customerId, opportunityId: c.opportunityId, userId } });
   await audit(userId, "contract", contractId, "payment_method_changed", { from: was.paymentMethod, to: method, depositFrom: was.depositAmount, depositTo: depositAmount, paid, reason: reason || null,
     financingApprovedAtWas: was.financingApprovedAt });

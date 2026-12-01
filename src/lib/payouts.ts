@@ -38,7 +38,7 @@ const jobInclude = {
   property: { select: { city: true } },
   stage: { select: { name: true, color: true } },
   opportunity: { select: { owner: { select: { id: true, name: true } } } },
-  quote: { select: { approvedOptionId: true, goodleapPlan: true, dealerFeePercent: true, contract: { select: { total: true, scope: true, paymentMethod: true, status: true } },
+  quote: { select: { approvedOptionId: true, goodleapPlan: true, dealerFeePercent: true, contract: { select: { total: true, scope: true, paymentMethod: true, financingLender: true, status: true } },
     options: { select: { id: true, selected: true, lineItems: { select: { name: true, productId: true } } } } } },
   invoices: { where: { status: { not: "void" } }, select: { total: true, paid: true, balance: true } },
   adjustments: { where: { status: "open" } },
@@ -69,7 +69,7 @@ export async function repRows(jobIds?: string[]) {
     const discountPct = subtotal > 0 ? r2((discount / subtotal) * 100) : 0;
     const loan = loans.find((l) => l.jobId === j.id);
     const quoteFee = j.quote!.dealerFeePercent !== null ? Number(j.quote!.dealerFeePercent) : null;
-    const feePct = c.paymentMethod === "financing" ? (quoteFee ?? (loan ? dealerFeePercent(loan.raw) ?? dealerFeePercent(loan.rawStatus) : null)) : 0;
+    const feePct = c.paymentMethod === "financing" ? c.financingLender ? null : (quoteFee ?? (loan ? dealerFeePercent(loan.raw) ?? dealerFeePercent(loan.rawStatus) : null)) : 0;
     const overPct = feePct === null ? null : r2(Math.max(0, discountPct + feePct - maxPct));
     const commission = r2((ratePct / 100) * total);
     const deductions = j.adjustments.filter((a) => a.chargeTo === "rep" && a.repId === rep.id);
@@ -81,7 +81,7 @@ export async function repRows(jobIds?: string[]) {
       : !j.invoices.length || invoiced < total - 0.01 ? "Not fully invoiced yet"
       : balance > 0.01 ? `$${balance.toLocaleString("en-US", { minimumFractionDigits: 2 })} still to collect` : null;
     return {
-      job: jobInfo(j), rep, plan: j.quote!.goodleapPlan, total, subtotal, discount, discountPct, paymentMethod: c.paymentMethod, feePct, maxPct, overPct,
+      job: jobInfo(j), rep, plan: j.quote!.goodleapPlan, total, subtotal, discount, discountPct, paymentMethod: c.paymentMethod, lender: c.financingLender ?? "GoodLeap", feePct, maxPct, overPct,
       ratePct, commission, deductions: deductions.map(dedInfo), dedTotal,
       status: payout ? ("paid" as const) : waiting ? ("waiting" as const) : ("ready" as const), waiting, payout,
     };

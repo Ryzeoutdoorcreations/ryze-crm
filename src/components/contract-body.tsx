@@ -4,7 +4,7 @@ import { usd } from "@/lib/format";
 const UNIT: Record<string, string> = { EACH: "", SQFT: " sq ft", LINFT: " lin ft", HOUR: " hr" };
 
 /** The contract as the customer reads and signs it; shared by the office view and the signing page. */
-export function ContractBody({ c, choices }: { c: { number: number; title: string; scope: unknown; terms: string; total: unknown; depositAmount: unknown; paymentMethod: string; paymentChosenAt?: Date | null };
+export function ContractBody({ c, choices }: { c: { number: number; title: string; scope: unknown; terms: string; total: unknown; depositAmount: unknown; paymentMethod: string; paymentChosenAt?: Date | null; financingLender?: string | null };
   choices?: { cashPct: number; finPct: number } }) {
   const undecided = !!choices && !c.paymentChosenAt;
   const scope = c.scope as Scope;
@@ -32,7 +32,7 @@ export function ContractBody({ c, choices }: { c: { number: number; title: strin
           </> : <>
             <div className="flex justify-between"><dt>Deposit due at signing</dt><dd className="tabular-nums">{usd(deposit, 2)}</dd></div>
             <div className="flex justify-between"><dt>Balance</dt><dd className="tabular-nums">{usd(total - deposit, 2)}</dd></div>
-            <div className="flex justify-between text-slate-600"><dt>Payment</dt><dd>{c.paymentMethod === "financing" ? "Financing through GoodLeap" : "Card, check or bank transfer"}</dd></div>
+            <div className="flex justify-between text-slate-600"><dt>Payment</dt><dd>{c.paymentMethod === "financing" ? `Financing through ${c.financingLender || "GoodLeap"}` : "Card, check or bank transfer"}</dd></div>
           </>}
         </dl>
       </section>

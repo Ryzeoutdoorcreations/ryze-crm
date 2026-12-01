@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -13,11 +14,19 @@ export const metadata: Metadata = {
   ...(process.env.GOOGLE_SITE_VERIFICATION ? { verification: { google: process.env.GOOGLE_SITE_VERIFICATION } } : {}),
 };
 
-export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: "#0f172a" };
+const IN_APP = /RyzeOSApp\//;
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+/** In the iPhone/iPad app (its user agent ends in RyzeOSApp/1) the page is locked to the screen width, like a real app:
+ *  no pinch zoom, and no zooming in when a text box is tapped, which left the screen zoomed and loose. */
+export async function generateViewport(): Promise<Viewport> {
+  const app = IN_APP.test((await headers()).get("user-agent") ?? "");
+  return { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: "#0f172a", ...(app ? { maximumScale: 1, userScalable: false } : {}) };
+}
+
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  const app = IN_APP.test((await headers()).get("user-agent") ?? "");
   return (
-    <html lang="en">
+    <html lang="en" className={app ? "in-app" : undefined}>
       <body className="antialiased text-slate-800">{children}</body>
     </html>
   );

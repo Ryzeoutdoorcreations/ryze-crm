@@ -5,5 +5,12 @@ import Capacitor
 class MainViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
         bridge?.registerPluginInstance(ClockTrackerPlugin())
+        // Feel like an app, not a web page: no rubber-band stretching or sideways sliding of the whole screen.
+        if let scroll = webView?.scrollView {
+            scroll.bounces = false
+            scroll.alwaysBounceHorizontal = false
+            scroll.showsHorizontalScrollIndicator = false
+            scroll.contentInsetAdjustmentBehavior = .never
+        }
     }
 }

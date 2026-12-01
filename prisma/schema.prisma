@@ -994,6 +994,8 @@ model ChatMember {
   lastReadAt DateTime    @default(now())
   /// No phone notifications from this conversation.
   muted      Boolean     @default(false)
+  /// Pinned to the Starred section at the top of their Messages home.
+  starred    Boolean     @default(false)
   joinedAt   DateTime    @default(now())
 
   @@id([channelId, userId])

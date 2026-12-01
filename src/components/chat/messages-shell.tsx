@@ -1,12 +1,12 @@
 "use client";
-import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { ChatMsg, ChatSummary } from "@/lib/chat";
-import { Avatar, getJson, shortTime } from "./util";
+import { getJson } from "./util";
+import { MessagesSidebar, useView } from "./messages-home";
 
 type Watcher = { channelId: string; after: () => string | null; looking: () => boolean; onMessages: (m: ChatMsg[], now: string) => void; onGone: () => void };
-type Ctx = { watch: (w: Watcher) => () => void; pollNow: () => void; channels: ChatSummary[] };
+type Ctx = { watch: (w: Watcher) => () => void; pollNow: () => void; channels: ChatSummary[]; setStarred: (id: string, starred: boolean) => Promise<void> };
 const ShellCtx = createContext<Ctx | null>(null);
 export const useShell = () => useContext(ShellCtx)!;
 
@@ -30,6 +30,9 @@ export function MessagesShell({ initial, initialTotal, canCreate, children }: { 
   const [channels, setChannels] = useState(initial);
   const [box, setBox] = useState<React.CSSProperties>({ top: 56, bottom: 64 });
   const [full, setFull] = useState(false);
+  const [view, setView] = useView();
+  // Bumped when new messages arrive, so the Activity tab reloads.
+  const [activityTick, setActivityTick] = useState(0);
   const watcher = useRef<Watcher | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const busy = useRef(false);
@@ -55,7 +58,7 @@ export function MessagesShell({ initial, initialTotal, canCreate, children }: { 
         if (w) { q.set("c", w.channelId); const a = w.after(); if (a) q.set("after", a); if (w.looking()) q.set("v", "1"); }
         const r = await getJson<Poll>(`/api/messages/poll?${q}`);
         const top = r.channels.reduce((m, c) => (c.lastAt > m ? c.lastAt : m), "");
-        if (top !== lastTop.current) { if (lastTop.current) lastActivity.current = Date.now(); lastTop.current = top; }
+        if (top !== lastTop.current) { if (lastTop.current) { lastActivity.current = Date.now(); setActivityTick((n) => n + 1); } lastTop.current = top; }
         setChannels(r.channels);
         announceUnread(r.total);
         if (w && w === watcher.current && r.messages) w.onMessages(r.messages, r.now);
@@ -106,64 +109,30 @@ export function MessagesShell({ initial, initialTotal, canCreate, children }: { 
       document.removeEventListener("focusin", late); document.removeEventListener("focusout", late); };
   }, []);
 
+  const setStarred = useCallback(async (id: string, starred: boolean) => {
+    setChannels((cur) => cur.map((c) => (c.id === id ? { ...c, starred } : c)));
+    try { await getJson("/api/messages/star", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ channelId: id, starred }) }); }
+    catch { setChannels((cur) => cur.map((c) => (c.id === id ? { ...c, starred: !starred } : c))); }
+  }, []);
+  const readAll = useCallback(async () => {
+    await getJson("/api/messages/read-all", { method: "POST" });
+    setChannels((cur) => cur.map((c) => ({ ...c, unread: 0, mentions: 0 })));
+    announceUnread(0);
+  }, []);
+
   // Keep this device's notifications working (re-registers quietly if they were turned on before).
   useEffect(() => { void import("./push-toggle").then((m) => m.refreshPush()); }, []);
 
   return (
-    <ShellCtx.Provider value={{ watch, pollNow: () => { lastActivity.current = Date.now(); void poll(); }, channels }}>
+    <ShellCtx.Provider value={{ watch, pollNow: () => { lastActivity.current = Date.now(); void poll(); }, channels, setStarred }}>
       <div className={`fixed inset-x-0 flex bg-white ${full ? "z-50" : "z-20"}`} style={box}>
         <aside className={`${inConv ? "hidden md:flex" : "flex"} w-full flex-col border-r border-slate-200 bg-white md:w-80 lg:w-96`}>
-          <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
-            <h1 className="text-xl font-bold text-slate-900">Messages</h1>
-            <Link href="/messages/new" className="rounded-full bg-violet-700 px-4 py-1.5 text-sm font-medium text-white">+ New</Link>
-          </div>
-          <div className="flex-1 overflow-y-auto overscroll-contain">
-            <ChannelList channels={channels} activeId={activeId} canCreate={canCreate} />
+          <MessagesSidebar channels={channels} activeId={activeId} canCreate={canCreate} view={view} setView={setView} onReadAll={readAll} onActivity={activityTick}>
             {!inConv && <div className="md:hidden">{children}</div>}
-          </div>
+          </MessagesSidebar>
         </aside>
         <section className={`${inConv ? "flex" : "hidden md:flex"} min-w-0 flex-1 flex-col bg-slate-50`}>{children}</section>
       </div>
     </ShellCtx.Provider>
-  );
-}
-
-function ChannelList({ channels, activeId, canCreate }: { channels: ChatSummary[]; activeId?: string; canCreate: boolean }) {
-  const groups = [
-    { label: "Channels", rows: channels.filter((c) => c.kind === "channel").sort((a, b) => (b.unread ? 1 : 0) - (a.unread ? 1 : 0) || a.title.localeCompare(b.title)) },
-    { label: "Direct messages", rows: channels.filter((c) => c.kind === "dm") },
-  ];
-  return (
-    <div className="pb-2">
-      {groups.map((g) => (
-        <div key={g.label}>
-          <div className="px-4 pb-1 pt-3 text-xs font-semibold uppercase tracking-wide text-slate-400">{g.label}</div>
-          {!g.rows.length && (
-            <Link href="/messages/new" className="block px-4 py-2 text-sm text-violet-700">
-              {g.label === "Channels" ? (canCreate ? "+ Start a channel" : "You haven't been added to a channel yet") : "+ Message someone"}
-            </Link>
-          )}
-          {g.rows.map((c) => (
-            <Link key={c.id} href={`/messages/${c.id}`} aria-current={c.id === activeId ? "page" : undefined}
-              className="flex items-center gap-3 px-4 py-2.5 hover:bg-slate-50 aria-[current=page]:bg-violet-50">
-              <Avatar id={c.id} name={c.title} size={40} channel={c.kind === "channel"} />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-baseline gap-2">
-                  <span className={`truncate ${c.unread && !c.muted ? "font-bold text-slate-900" : "font-medium text-slate-800"}`}>
-                    {c.title}{c.visibility === "private" && c.kind === "channel" && <span className="ml-1 text-xs" title="Private">🔒</span>}
-                  </span>
-                  <span className="ml-auto shrink-0 text-xs text-slate-400">{shortTime(c.lastAt)}</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className={`truncate text-sm ${c.unread && !c.muted ? "text-slate-800" : "text-slate-500"}`}>{c.lastBy && c.kind === "channel" ? `${c.lastBy}: ` : c.lastBy === "You" ? "You: " : ""}{c.preview}</span>
-                  {c.muted && <span className="ml-auto shrink-0 text-xs" title="Muted">🔕</span>}
-                  {c.unread > 0 && <span className={`ml-auto shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold text-white ${c.muted ? "bg-slate-400" : "bg-violet-600"}`}>{c.unread > 99 ? "99+" : c.unread}</span>}
-                </div>
-              </div>
-            </Link>
-          ))}
-        </div>
-      ))}
-    </div>
   );
 }

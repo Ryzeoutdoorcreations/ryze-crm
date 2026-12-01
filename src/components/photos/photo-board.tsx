@@ -104,7 +104,7 @@ export function PhotoBoard({ photos, requirements, customerId, jobs = [], jobId,
                     <li key={r.id} className="flex items-center gap-3 py-2">
                       <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-xs font-bold ${n ? "bg-green-600 text-white" : "border-2 border-slate-300"}`}>{n ? "✓" : ""}</span>
                       <span className="min-w-0 flex-1"><span className="block text-sm font-medium text-slate-900">{r.name}
-                        {r.requiredToBook && <span className={`ml-1.5 rounded-full px-1.5 py-0.5 align-middle text-[10px] font-semibold ${n ? "bg-green-100 text-green-800" : "bg-amber-100 text-amber-800"}`}>Needed to book install</span>}</span>
+                        {r.requiredToBook && <span className={`ml-1.5 inline-block whitespace-nowrap rounded-full px-1.5 py-0.5 align-middle text-[10px] font-semibold ${n ? "bg-green-100 text-green-800" : "bg-amber-100 text-amber-800"}`}>Needed to book install</span>}</span>
                         {r.help && <span className="block text-xs text-slate-500">{r.help}</span>}</span>
                       {n > 0 && <button type="button" onClick={() => setFilter(t)} className="text-xs text-slate-500">{n} photo{n === 1 ? "" : "s"}</button>}
                       {canAdd && (r.requiredToBook

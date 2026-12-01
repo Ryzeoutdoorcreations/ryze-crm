@@ -74,6 +74,7 @@ model User {
   eventShifts        EventShift[]
   timeEntries        TimeEntry[]   @relation("TimeEntryWorker")
   eventLeads         Opportunity[] @relation("OpportunityEventWorker")
+  textsSent          TextMessage[]
 }
 
 model AuditLog {
@@ -119,6 +120,10 @@ model Customer {
   assignedTo   User?      @relation(fields: [assignedToId], references: [id])
   /// When duplicates are merged the loser points at the survivor
   mergedIntoId String?
+  /// The matching contact in GoHighLevel (texting and leads)
+  ghlContactId String?   @unique
+  /// Texted STOP: GoHighLevel won't deliver texts until they text START
+  textOptOut   Boolean   @default(false)
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
@@ -132,6 +137,7 @@ model Customer {
   contracts     Contract[]
   tasks         Task[]
   serviceCalls  ServiceCall[]
+  texts         TextMessage[]
 
   @@index([displayName])
   @@index([email])
@@ -1453,4 +1459,36 @@ model SalesCarryover {
   note      String?
   createdAt DateTime @default(now())
   @@index([soldOn])
+}
+
+// ───────────── Customer texts (GoHighLevel) ─────────────
+/// Every text with a customer, sent from RyzeOS or GoHighLevel, or received. customerId empty = a number RyzeOS doesn't know yet.
+model TextMessage {
+  id                String    @id @default(cuid())
+  customerId        String?
+  customer          Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  /// The customer's number, +1XXXXXXXXXX
+  phone             String
+  /// "in" (from the customer) or "out" (from Ryze)
+  direction         String
+  body              String    @default("")
+  mediaUrls         String[]  @default([])
+  /// sent, delivered, failed, received
+  status            String?
+  error             String?
+  ghlMessageId      String?   @unique
+  ghlConversationId String?
+  /// Who sent it from RyzeOS (empty for texts sent in GoHighLevel or by its automations)
+  userId            String?
+  user              User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  sentAt            DateTime  @default(now())
+  /// Incoming texts: when someone at Ryze opened the conversation (empty = unread)
+  readAt            DateTime?
+  /// Incoming texts: when office staff were reminded nobody had answered
+  remindedAt        DateTime?
+  createdAt         DateTime  @default(now())
+
+  @@index([customerId, sentAt])
+  @@index([phone, sentAt])
+  @@index([direction, readAt])
 }

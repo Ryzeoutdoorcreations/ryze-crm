@@ -9,6 +9,7 @@ import { pushAppointmentToArcsiteQuietly } from "./arcsite";
 import { db } from "./db";
 import { audit } from "./audit";
 import { advanceDeal, moveDeal, salesStage } from "./sales-flow";
+import { claimTexts } from "./customer-texts";
 
 export type LeadInput = {
   firstName?: string; lastName?: string; name?: string; phone?: string; email?: string;
@@ -55,6 +56,7 @@ export async function createLead(input: LeadInput, userId: string | null) {
   const customer = match ?? await db.customer.create({ data: {
     displayName: displayName ?? phone ?? email!, firstName: first, lastName: last, phone, email, leadSourceId: sourceId,
     billingStreet1: clean(input.street), billingCity: clean(input.city), billingState: clean(input.state) ?? "AZ", billingZip: clean(input.zip) } });
+  if (!match && phone) await claimTexts(customer.id, phone);
   if (match && !match.leadSourceId && sourceId) await db.customer.update({ where: { id: match.id }, data: { leadSourceId: sourceId } });
   if (same && !match) await db.activity.create({ data: { type: "note", body: `Same ${same.phone && phone && same.phone.endsWith(phone) ? "phone number" : "email"} as existing customer ${same.displayName}. Added as a separate customer because the name is different.`,
     customerId: customer.id, userId } });

@@ -24,7 +24,7 @@ async function call<T>(path: string, init: RequestInit = {}) {
 }
 
 /** Finds or creates the HighLevel contact for this phone number. */
-async function contactFor(phone: string, name?: string) {
+export async function contactFor(phone: string, name?: string) {
   const [firstName, ...rest] = (name ?? "").split(/\s+/).filter(Boolean);
   const r = await call<{ contact?: { id: string } }>("/contacts/upsert", { method: "POST", body: JSON.stringify({
     locationId: process.env.GHL_LOCATION_ID!.trim(), phone, ...(firstName ? { firstName, lastName: rest.join(" ") || undefined } : {}), source: "RyzeOS" }) });
@@ -32,21 +32,55 @@ async function contactFor(phone: string, name?: string) {
   return r.contact.id;
 }
 
-export async function ghlSendText(to: string, text: string, name?: string) {
+export async function ghlSendText(to: string, text: string, name?: string, knownContactId?: string | null) {
   const num = e164(to);
   if (!num) throw new Error("That phone number doesn't look right.");
-  const contactId = await contactFor(num, name);
+  const contactId = knownContactId || await contactFor(num, name);
   const r = await call<{ messageId?: string; conversationId?: string }>("/conversations/messages", { method: "POST",
     body: JSON.stringify({ type: "SMS", contactId, message: text.trim().slice(0, 1000) }) });
-  return { id: r.messageId ?? "" };
+  return { id: r.messageId ?? "", contactId, conversationId: r.conversationId ?? null, phone: num };
+}
+
+// ── Reading texts back (two-way texting). Needs the token's "View Conversations" and "View Conversation Messages" scopes.
+export type GhlConversation = { id: string; contactId: string; phone?: string | null; fullName?: string | null; contactName?: string | null; lastMessageDate?: number | string | null; type?: string | null };
+export type GhlMessage = { id: string; direction?: string; status?: string; type?: number; messageType?: string; body?: string; attachments?: string[];
+  dateAdded?: string; userId?: string; contactId?: string; conversationId?: string; source?: string; meta?: { error?: string } };
+const loc = () => encodeURIComponent(process.env.GHL_LOCATION_ID!.trim());
+
+/** Conversations, newest first; for one contact when contactId is given. */
+export async function ghlConversations(p: { contactId?: string; limit?: number } = {}) {
+  const q = `locationId=${loc()}&limit=${p.limit ?? 20}&sortBy=last_message_date&sort=desc${p.contactId ? `&contactId=${encodeURIComponent(p.contactId)}` : ""}`;
+  return (await call<{ conversations?: GhlConversation[] }>(`/conversations/search?${q}`)).conversations ?? [];
+}
+
+/** The latest messages in one conversation (any channel; the caller keeps the texts). */
+export async function ghlMessages(conversationId: string, limit = 50) {
+  const r = await call<{ messages?: { messages?: GhlMessage[] } | GhlMessage[] }>(`/conversations/${encodeURIComponent(conversationId)}/messages?limit=${limit}`);
+  const list = Array.isArray(r.messages) ? r.messages : r.messages?.messages ?? [];
+  return list;
+}
+export const isSms = (m: GhlMessage) => m.messageType ? m.messageType === "TYPE_SMS" : m.type === 2;
+
+export type GhlContact = { id: string; phone?: string | null; firstName?: string | null; lastName?: string | null; contactName?: string | null; email?: string | null; source?: string | null; dnd?: boolean };
+export async function ghlContact(id: string) {
+  return (await call<{ contact?: GhlContact }>(`/contacts/${encodeURIComponent(id)}`)).contact ?? null;
+}
+/** The contact with this phone number, without creating one. */
+export async function ghlContactByPhone(phone: string) {
+  const num = e164(phone);
+  if (!num) return null;
+  try { return (await call<{ contact?: GhlContact | null }>(`/contacts/search/duplicate?locationId=${loc()}&number=${encodeURIComponent(num)}`)).contact ?? null; }
+  catch { return null; }
 }
 
 /** For Settings → Integrations: are the keys set, and does HighLevel accept them? */
 export async function ghlStatus() {
   const keys = { GHL_TOKEN: !!process.env.GHL_TOKEN?.trim(), GHL_LOCATION_ID: !!process.env.GHL_LOCATION_ID?.trim() };
-  if (!ghlReady()) return { keys, ok: null as boolean | null, error: null as string | null };
+  if (!ghlReady()) return { keys, ok: null as boolean | null, error: null as string | null, readTexts: false, readError: null as string | null };
   try {
     await call(`/contacts/?locationId=${encodeURIComponent(process.env.GHL_LOCATION_ID!.trim())}&limit=1`);
-    return { keys, ok: true, error: null };
-  } catch (e) { return { keys, ok: false, error: (e as Error).message }; }
+    // Two-way texting also needs to read conversations; an older token may only have contact and send scopes.
+    const read = await ghlConversations({ limit: 1 }).then(() => null, (e: Error) => e.message);
+    return { keys, ok: true, error: null, readTexts: read === null, readError: read };
+  } catch (e) { return { keys, ok: false, error: (e as Error).message, readTexts: false, readError: null }; }
 }

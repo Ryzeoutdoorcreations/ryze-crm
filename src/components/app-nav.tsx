@@ -11,7 +11,7 @@ const active = (path: string, href: string) => (href === "/" ? path === "/" : pa
  * Every screen size: a slim top bar and a bottom bar with the main screens (4 on a phone, 6 on iPad and computer)
  * and a "More" sheet for the rest, so pages get the full width (David, 2026-11-28: no sidebar).
  */
-export function AppNav({ items, tabs, user, role, logout, messages }: { items: NavItem[]; tabs: string[]; user: string; role: string; logout: () => Promise<void>; messages?: boolean }) {
+export function AppNav({ items, tabs, user, role, logout, messages, texts }: { items: NavItem[]; tabs: string[]; user: string; role: string; logout: () => Promise<void>; messages?: boolean; texts?: boolean }) {
   const ai = items.some((i) => i.href === "/assistant");
   const path = usePathname();
   const [open, setOpen] = useState(false);
@@ -62,7 +62,8 @@ export function AppNav({ items, tabs, user, role, logout, messages }: { items: N
             <span aria-hidden>✨</span><span>Ask AXIS</span>
           </Link>
         )}
-        {messages && <MessagesButton path={path} first={!ai} />}
+        {texts && <TextsButton path={path} first={!ai} />}
+        {messages && <MessagesButton path={path} first={!ai && !texts} />}
       </header>
 
       {/* Bottom bar (all screens): the main screens, big enough for a thumb, plus "More" */}
@@ -120,6 +121,29 @@ function MessagesButton({ path, first }: { path: string; first: boolean }) {
     <Link href="/messages" aria-label={n ? `Messages, ${n} unread` : "Messages"} aria-current={inMessages ? "page" : undefined}
       className={`relative ${first ? "ml-auto" : ""} flex h-9 w-9 items-center justify-center rounded-full text-xl hover:bg-white/10 aria-[current=page]:bg-white/15`}>
       <span aria-hidden>💬</span>
+      {n > 0 && <span className="absolute -right-0.5 -top-0.5 min-w-5 rounded-full bg-red-500 px-1 text-center text-[11px] font-bold leading-5 text-white">{n > 99 ? "99+" : n}</span>}
+    </Link>
+  );
+}
+
+/** Top-right 📱 with unread customer texts (GoHighLevel). Checks every 30 seconds. */
+function TextsButton({ path, first }: { path: string; first: boolean }) {
+  const [n, setN] = useState(0);
+  const here = path.startsWith("/texts");
+  useEffect(() => {
+    const check = async () => {
+      if (document.hidden) return;
+      try { const r = await fetch("/api/texts/unread", { cache: "no-store" }); if (r.ok) setN((await r.json()).total ?? 0); } catch {}
+    };
+    void check();
+    const t = setInterval(check, 30_000);
+    document.addEventListener("visibilitychange", check);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", check); };
+  }, [path]);
+  return (
+    <Link href="/texts" aria-label={n ? `Customer texts, ${n} unread` : "Customer texts"} aria-current={here ? "page" : undefined}
+      className={`relative ${first ? "ml-auto" : ""} flex h-9 w-9 items-center justify-center rounded-full text-xl hover:bg-white/10 aria-[current=page]:bg-white/15`}>
+      <span aria-hidden>📱</span>
       {n > 0 && <span className="absolute -right-0.5 -top-0.5 min-w-5 rounded-full bg-red-500 px-1 text-center text-[11px] font-bold leading-5 text-white">{n > 99 ? "99+" : n}</span>}
     </Link>
   );

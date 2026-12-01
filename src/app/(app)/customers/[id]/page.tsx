@@ -11,7 +11,10 @@ import { FinancingCard } from "@/components/financing-card";
 import { createQuote } from "../../quotes/actions";
 import { CustomerAppointments } from "@/components/customer-appointments";
 import { TasksPanel } from "@/components/tasks-panel";
-import { TextBox } from "@/components/text-box";
+import { TextConversation } from "@/components/text-conversation";
+import { canSendTexts, textsAllowed } from "@/lib/customer-texts";
+import { textTemplates as templatesFor } from "@/lib/text-templates";
+import { customerTexts } from "../../texts/actions";
 import { textingReady } from "@/lib/texting";
 import { NewInvoiceForm } from "@/components/new-invoice-form";
 import { INVOICE_STATUS } from "@/lib/invoices";
@@ -89,14 +92,11 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   if (!c) notFound();
   const recordings = await db.callRecording.findMany({ where: { customerId: c.id }, orderBy: { createdAt: "desc" }, take: 20, include: { appointment: { select: { startAt: true } } } });
   const notes = await db.activity.findMany({ where: { customerId: c.id, type: "note" }, include: { user: { select: { name: true } } }, orderBy: { occurredAt: "desc" }, take: 100 });
-  // Ready-made texts: next appointment confirmation, running late, and a review ask.
-  const nextAppt = await db.appointment.findFirst({ where: { customerId: c.id, status: { in: ["scheduled", "confirmed"] }, startAt: { gte: new Date() } }, orderBy: { startAt: "asc" }, include: { assignedTo: { select: { name: true } } } });
-  const first = c.displayName.split(/[ /&]/)[0];
-  const textTemplates: [string, string][] = [
-    ...(nextAppt ? [["Confirm appointment", `Hi ${first}, this is Ryze Outdoor Creations confirming your design appointment on ${nextAppt.startAt.toLocaleString("en-US", { timeZone: "America/Phoenix", weekday: "long", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}${nextAppt.assignedTo ? ` with ${nextAppt.assignedTo.name.split(" ")[0]}` : ""}. Reply YES to confirm or let us know if you need a different time.`] as [string, string]] : []),
-    ["Running late", `Hi ${first}, this is Ryze Outdoor Creations. We're running about 15 minutes behind, sorry for the wait! We'll be there shortly.`],
-    ["Thank you / review", `Hi ${first}, thank you for choosing Ryze Outdoor Creations! If you're happy with your project, a quick Google review would mean a lot to our team.`],
-  ];
+  // Texts with the customer (through GoHighLevel), with ready-made messages to start from.
+  const showTexts = textsAllowed(perms) && !!c.phone;
+  const unreadTexts = showTexts ? await db.textMessage.count({ where: { customerId: c.id, direction: "in", readAt: null } }) : 0;
+  const texts = showTexts ? await customerTexts(c.id) : null;
+  const textTemplates = showTexts ? await templatesFor(c.id, c.displayName) : [];
   const balance = c.invoices.reduce((s, i) => s + Number(i.balance), 0);
   const lifetime = c.invoices.filter((i) => i.status !== "void").reduce((s, i) => s + Number(i.paid), 0);
   const home = c.properties[0];
@@ -145,7 +145,8 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           {c.tags.map((t) => <span key={t} className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-600">{t}</span>)}</div>}
         <div className="mt-4 grid grid-cols-4 gap-2">
           {c.phone ? <a href={`tel:${c.phone}`} className={tile}><Svg d={ICON.call} />Call</a> : <span className={off}><Svg d={ICON.call} />Call</span>}
-          {c.phone && canEdit ? <TextBox customerId={c.id} phone={phone(c.phone) ?? c.phone} ready={textingReady()} templates={textTemplates} tile={<><Svg d={ICON.text} />Text</>} />
+          {showTexts ? <a href="#texts" className={`${tile} relative`}><Svg d={ICON.text} />Text
+            {unreadTexts > 0 && <span className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-violet-600" aria-label="New texts" />}</a>
             : <span className={off}><Svg d={ICON.text} />Text</span>}
           {c.email ? <a href={`mailto:${c.email}`} className={tile}><Svg d={ICON.email} />Email</a> : <span className={off}><Svg d={ICON.email} />Email</span>}
           {fullAddress ? <Directions address={fullAddress} className={tile}><Svg d={ICON.map} />Directions</Directions> : <span className={off}><Svg d={ICON.map} />Directions</span>}
@@ -158,6 +159,16 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           <div className="p-3"><p className="text-xs text-slate-500">Paid to date</p><p className="font-semibold tabular-nums text-green-700">{usd(lifetime, 2)}</p></div>
           <div className="p-3"><p className="text-xs text-slate-500">Quotes · Jobs</p><p className="font-semibold tabular-nums">{c.quotes.length} · {c.jobs.length}</p></div>
         </div>
+      )}
+
+      {texts && (
+        <section id="texts" className="scroll-mt-20">
+          <div className="mb-1 flex items-end justify-between gap-2 px-1">
+            <h2 className="text-sm font-semibold text-slate-500">Texts{texts.rows.length > 0 && <span className="ml-1.5 font-normal text-slate-400">{texts.rows.length}</span>}</h2>
+            <Link href={`/texts/${c.id}`} className="text-sm text-violet-700">Full screen</Link>
+          </div>
+          <TextConversation customerId={c.id} initial={texts.rows} optOut={texts.optOut} canSend={canSendTexts(perms)} ready={textingReady()} templates={textTemplates} />
+        </section>
       )}
 
       {can(perms, "scheduling") && (

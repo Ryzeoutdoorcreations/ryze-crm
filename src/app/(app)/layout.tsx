@@ -4,7 +4,7 @@ import { ImageShrinker } from "@/components/image-shrinker";
 import { RowLinks } from "@/components/row-links";
 import { redirect } from "next/navigation";
 import { getSession, destroySession } from "@/lib/auth";
-import { navFor } from "@/lib/nav";
+import { navFor, textsVisible } from "@/lib/nav";
 import { AppNav } from "@/components/app-nav";
 import { chatAccess } from "@/lib/chat";
 import { can } from "@/lib/permissions";
@@ -37,7 +37,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <NativeApp />
       {/* Stays mounted after an auto clock-out so its notice survives the refresh. */}
       {can(session.perms, "events") && <EventGeofence entryId={clock && fenced ? clock.id : null} />}
-      <AppNav items={items} tabs={tabs} user={session.user.name} role={session.user.role.name} logout={logout} messages={messages} />
+      <AppNav items={items} tabs={tabs} user={session.user.name} role={session.user.role.name} logout={logout} messages={messages} texts={textsVisible(session.perms)} />
       <main className="min-w-0 px-4 pt-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:px-8 md:pt-6">{children}</main>
     </div>
   );

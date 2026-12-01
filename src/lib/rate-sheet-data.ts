@@ -140,3 +140,47 @@ export const TIER1_ROWS: TierRow[] = [
   ["Poor Access Fee (per job)", "Poor access fee", "poor access, access fee", "ea", null, null, 250, 250],
   ["Will Call Pickup & Delivery (one payout per installation)", "Will call pickup and delivery to jobsite (one per install)", "will call, pickup, material pickup", "ea", null, null, 100, 100],
 ];
+
+/**
+ * Pricing Tier 2: Ryze's luxury subcontractor payout sheet, "Approved pricing, December 1, 2026" (David's PDF, 2026-12-01).
+ * Replaces the rows of the old "Luxury" sheet (ratesheet_1), which is renamed "Pricing Tier 2".
+ * Same services and match words as Tier 1, in the same order, with the luxury prices [local, out of town];
+ * plus the masonry, stucco and specialty services only this sheet has. French drain is paid as drain pipe (same row).
+ * Routine cleanup is included on this sheet, so the old "Clean up" row is gone.
+ */
+export const TIER2_ID = "ratesheet_1";
+export const TIER2_NAME = "Pricing Tier 2";
+const TIER2_PRICES: [number, number][] = [
+  // 01 Demolition & site preparation
+  [1.00, 1.50], [2.00, 3.00], [1.00, 2.00], [1.00, 2.00], [2.00, 3.00], [350, 350], [450, 450], [25, 30], [0.90, 1.50],
+  // 02 Turf & putting greens
+  [1.85, 2.85], [1.70, 2.70], [1.55, 2.55], [2.25, 3.25],
+  // 03 Pavers, travertine & concrete
+  [3.15, 4.15], [3.50, 4.50], [6.00, 7.00], [3.15, 4.15], [25, 35], [10, 10],
+  // 04 Walls, borders & edging
+  [2.75, 3.75], [2.75, 3.75], [3.50, 4.50], [4.00, 5.00],
+  // 05 Gravel, plants & trees
+  [40, 50], [25, 35], [45, 55],
+  // 06 Irrigation & drainage
+  [3.25, 3.75], [5.00, 6.00], [3.25, 4.00], [45, 55], [50, 50],
+  // 07 Landscape lighting
+  [40, 45],
+  // 08 Pergolas & accessories
+  [28, 28], [28, 28], [250, 250], [250, 250],
+  // 09 Outdoor kitchens & fire features
+  [300, 300], [200, 250],
+  // 10 Sport courts
+  [19900, 19900], [26000, 26000], [500, 500],
+  // 11 Additional fees & services
+  [250, 250], [100, 100],
+];
+if (TIER2_PRICES.length !== TIER1_ROWS.length) throw new Error("Tier 2 prices must line up with Tier 1 rows");
+export const TIER2_ROWS: TierRow[] = [
+  ...TIER1_ROWS.map(([name, service, matches, unit, min, max], i): TierRow => [name, service, matches, unit, min, max, ...TIER2_PRICES[i]]),
+  // 12 Masonry, stucco & specialty services (Ryze supplies materials); services keep the old Luxury names
+  ["3 FT CMU Block Wall (8x8x16; footing, rebar and grout labor included)", "Stucco 3 ft 8x8x16 block wall", "3 ft block, 3ft block, 3' block, short block wall, 3 ft cmu, 3ft cmu", "lin ft", null, null, 25, 35],
+  ["6 FT CMU Block Wall (footing, rebar and grout labor included)", "Stucco 6 ft block wall", "6 ft block, 6ft block, 6' block, block wall, 6 ft cmu, 6ft cmu, cmu", "lin ft", null, null, 40, 50],
+  ["Block Column", "Stucco block columns", "column, columns, pillar, block column", "ea", null, null, 60, 80],
+  ["Stack Stone Installation", "Stack stone", "stack stone, stacked stone, stone veneer", "sq ft", null, null, 6, 6],
+  ["Stucco Application (separate payout)", "Stucco application", "stucco", "sq ft", null, null, 1, 2],
+];

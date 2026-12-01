@@ -1,7 +1,7 @@
 import { PrismaClient, PipelineKind } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { DEFAULT_ROLES } from "../src/lib/permissions";
-import { RATE_SHEETS, TIER1_ID, TIER1_NAME, TIER1_ROWS, serviceOf } from "../src/lib/rate-sheet-data";
+import { RATE_SHEETS, TIER1_ID, TIER1_NAME, TIER1_ROWS, TIER2_ID, TIER2_NAME, TIER2_ROWS, serviceOf } from "../src/lib/rate-sheet-data";
 import { BASE_MATCH, DEFAULT_MATERIALS, DEFAULT_VENDORS } from "../src/lib/purchasing-defaults";
 import { APP_REVIEW_EMAIL } from "../src/lib/app-review";
 
@@ -170,6 +170,20 @@ async function main() {
         sheetId: TIER1_ID, name, service, matches, unit, minQty, maxQty, rate, rateOutOfTown, order: i })) }),
     ]);
     await db.setting.create({ data: { key: "rates.tier1-2026-12-01", value: { rows: TIER1_ROWS.length } } });
+  }
+  // Pricing Tier 2 (David, 2026-12-01): the luxury sheet's rows are replaced by his approved Tier 2 sheet. Applied once.
+  if (!(await db.setting.findUnique({ where: { key: "rates.tier2-2026-12-01" } }))) {
+    const cities = "Tucson, Tuscon, Prescott, Show Low, Showlow, Eloy, Arizona City, Az City, Wickenburg, Wickenburge, Casa Grande, Florence";
+    const exists = await db.rateSheet.findUnique({ where: { id: TIER2_ID } });
+    const taken = await db.rateSheet.findUnique({ where: { name: TIER2_NAME } });
+    if (!exists) await db.rateSheet.create({ data: { id: TIER2_ID, name: taken ? `${TIER2_NAME} (new)` : TIER2_NAME, order: 2, outOfTownCities: cities } });
+    else await db.rateSheet.update({ where: { id: TIER2_ID }, data: { ...(!taken || taken.id === TIER2_ID ? { name: TIER2_NAME } : {}), order: 2, outOfTownCities: cities } });
+    await db.$transaction([
+      db.installRate.deleteMany({ where: { sheetId: TIER2_ID } }),
+      db.installRate.createMany({ data: TIER2_ROWS.map(([name, service, matches, unit, minQty, maxQty, rate, rateOutOfTown], i) => ({
+        sheetId: TIER2_ID, name, service, matches, unit, minQty, maxQty, rate, rateOutOfTown, order: i })) }),
+    ]);
+    await db.setting.create({ data: { key: "rates.tier2-2026-12-01", value: { rows: TIER2_ROWS.length } } });
   }
   if (!(await db.setting.findUnique({ where: { key: "roles.commissions2026-11-29" } }))) {
     const pm = await db.role.findUnique({ where: { key: "production_manager" } });

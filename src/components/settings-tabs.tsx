@@ -2,33 +2,69 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-export const SETTINGS_TABS = [
-  { href: "/settings/users", label: "Users" },
-  { href: "/settings/roles", label: "Roles & permissions" },
-  { href: "/settings/price-book", label: "Price book" },
-  { href: "/settings/selections", label: "Colors & materials" },
-  { href: "/settings/presentation", label: "Presentation" },
-  { href: "/settings/crews", label: "Crews" },
-  { href: "/settings/vendors", label: "Vendors & materials" },
-  { href: "/settings/checklist", label: "Project checklist" },
-  { href: "/settings/warranty", label: "Warranty" },
-  { href: "/settings/events", label: "Events" },
-  { href: "/settings/automations", label: "Automations" },
-  { href: "/settings/integrations", label: "Integrations" },
-  { href: "/settings/ai", label: "AI assistant" },
-  { href: "/settings/contracts", label: "Contract terms" },
-  { href: "/settings/import", label: "Import from Jobber" },
-  { href: "/settings/backup", label: "Backup" },
+/** Every Settings screen, grouped for the tile grid on /settings. `access` is the path whose permission decides whether it shows. */
+export const SETTINGS_GROUPS: { title: string; items: { href: string; label: string; icon: string; blurb: string; access?: string }[] }[] = [
+  { title: "Team", items: [
+    { href: "/settings/users", label: "Users", icon: "👤", blurb: "Add people, reset passwords" },
+    { href: "/settings/roles", label: "Roles & permissions", icon: "🔐", blurb: "What each role can see and do" },
+    { href: "/settings/crews", label: "Crews", icon: "👷", blurb: "Install crews and subs" },
+    { href: "/settings/crews/rates", label: "Install rate sheets", icon: "💲", blurb: "What subs are paid per service", access: "/settings/crews" },
+  ] },
+  { title: "Sales", items: [
+    { href: "/settings/price-book", label: "Price book", icon: "📖", blurb: "Products, photos, costs" },
+    { href: "/settings/selections", label: "Colors & materials", icon: "🎨", blurb: "Choices customers pick from" },
+    { href: "/settings/presentation", label: "Presentation", icon: "🖼️", blurb: "The sales deck slides" },
+    { href: "/settings/contracts", label: "Contract terms", icon: "📜", blurb: "Terms, deposits, company info" },
+  ] },
+  { title: "Production", items: [
+    { href: "/settings/vendors", label: "Vendors & materials", icon: "🚚", blurb: "Who we order from, purchase orders" },
+    { href: "/settings/checklist", label: "Project checklist", icon: "✅", blurb: "Job steps and customer updates" },
+    { href: "/settings/warranty", label: "Warranty", icon: "🛡️", blurb: "Coverage lengths and fees" },
+  ] },
+  { title: "Events", items: [
+    { href: "/settings/events", label: "Events", icon: "🎪", blurb: "Ambassador bonuses and pay" },
+  ] },
+  { title: "System", items: [
+    { href: "/settings/automations", label: "Automations", icon: "⚡", blurb: "Rules that run on their own" },
+    { href: "/settings/integrations", label: "Integrations", icon: "🔌", blurb: "Email, phones, financing and more" },
+    { href: "/settings/ai", label: "AI assistant", icon: "✨", blurb: "AXIS, voice and monthly budget" },
+    { href: "/settings/import", label: "Import from Jobber", icon: "📥", blurb: "Bring in old Jobber data" },
+    { href: "/settings/backup", label: "Backup", icon: "💾", blurb: "Download a copy of everything" },
+  ] },
 ];
 
-export function SettingsTabs({ allowed }: { allowed: string[] }) {
-  const path = usePathname();
+export const SETTINGS_TABS = SETTINGS_GROUPS.flatMap((g) => g.items);
+
+/** The tile grid on /settings: the same big buttons as the home screen, one per section the person can open. */
+export function SettingsGrid({ allowed }: { allowed: string[] }) {
+  const groups = SETTINGS_GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => allowed.includes(i.access ?? i.href)) })).filter((g) => g.items.length);
   return (
-    <nav className="flex gap-1 overflow-x-auto border-b border-slate-200">
-      {SETTINGS_TABS.filter((t) => allowed.includes(t.href)).map((t) => {
-        const on = path.startsWith(t.href);
-        return <Link key={t.href} href={t.href} className={`whitespace-nowrap px-3 py-2 text-sm -mb-px border-b-2 ${on ? "border-violet-700 text-violet-800 font-medium" : "border-transparent text-slate-600 hover:text-slate-900"}`}>{t.label}</Link>;
-      })}
-    </nav>
+    <div className="space-y-5">
+      {groups.map((g) => (
+        <section key={g.title}>
+          {groups.length > 1 && <h2 className="mb-2 font-semibold text-slate-900">{g.title}</h2>}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+            {g.items.map((t) => (
+              <Link key={t.href} href={t.href} className="flex min-h-28 flex-col justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-4 transition active:scale-[0.98] hover:border-violet-300 hover:shadow-sm">
+                <span aria-hidden className="text-2xl">{t.icon}</span>
+                <span>
+                  <span className="block font-medium text-slate-900">{t.label}</span>
+                  <span className="mt-0.5 block text-xs leading-snug text-slate-500">{t.blurb}</span>
+                </span>
+              </Link>))}
+          </div>
+        </section>))}
+    </div>
+  );
+}
+
+/** "← Settings" above a section's own page. Deeper pages (rate sheets, PO items) already link back to their parent. */
+export function SettingsBack() {
+  const path = usePathname();
+  if (path.split("/").filter(Boolean).length !== 2) return null;
+  return (
+    <Link href="/settings" className="-ml-1 inline-flex items-center gap-1 rounded-lg px-1 py-1 text-sm font-medium text-violet-700 hover:underline">
+      <span aria-hidden className="text-lg leading-none">‹</span> Settings
+    </Link>
   );
 }

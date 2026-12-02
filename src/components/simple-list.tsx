@@ -53,6 +53,11 @@ const ICONS = {
   clock: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></>,
 };
 
+/** One of the list icons on its own (e.g. the item column of the desktop customer page). */
+export const ListIcon = ({ icon, className = "h-6 w-6" }: { icon: Icon; className?: string }) => (
+  <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden>{ICONS[icon]}</svg>
+);
+
 /**
  * The phone-friendly list used for customers, quotes, invoices, jobs, contracts and purchase orders: a search box, filter chips,
  * then one tidy row per record (bold name, a grey line under it, a status with a coloured dot).

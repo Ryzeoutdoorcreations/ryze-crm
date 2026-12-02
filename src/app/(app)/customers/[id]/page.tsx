@@ -30,6 +30,8 @@ import { portalLink, revokePortal, sendPortalLink } from "@/lib/portal";
 import { emailReady } from "@/lib/email";
 import { CopyLink } from "@/components/copy-link";
 import { reviewStatusLabel, sendReviewNow, setReviewOptOut } from "@/lib/reviews";
+import { DesktopHeader, InfoRow, linkCls, PropertiesCard, WorkOverview, BillingCard, PlusMenu, MoneyCard, TagsCard, LastCommunicationCard, NotesCard,
+  WORK_KINDS, type WorkKind, type WorkRow } from "@/components/customer-desktop";
 
 /** Fix a customer's name, phone or email. A new phone number also re-sorts their texts (see phoneChanged). */
 async function updateContact(formData: FormData) {
@@ -148,7 +150,7 @@ const FEW = 3;
 const TABS = ["overview", "texts", "notes", "photos", "details"] as const;
 type Tab = (typeof TABS)[number];
 
-export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; tab?: string; edit?: string; new?: string; all?: string; reviewSent?: string; reviewError?: string; portal?: string }> }) {
+export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; tab?: string; edit?: string; new?: string; all?: string; work?: string; reviewSent?: string; reviewError?: string; portal?: string }> }) {
   const session = await requireAccess("customers");
   const { perms } = session;
   const { id } = await params;
@@ -157,7 +159,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const c = await db.customer.findUnique({
     where: { id },
     include: {
-      properties: true, leadSource: true,
+      properties: true, leadSource: true, assignedTo: { select: { name: true } }, referredBy: { select: { id: true, displayName: true } },
       opportunities: { include: { stage: true, owner: true }, orderBy: { createdAt: "desc" } },
       quotes: { orderBy: { number: "desc" } },
       jobs: { where: { serviceCall: { is: null } }, include: { stage: true, property: { select: { street1: true, city: true } } }, orderBy: { number: "desc" } },
@@ -179,6 +181,14 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const photoCount = photoAccess ? await db.jobPhoto.count({ where: { customerId: c.id, punchItemId: null, OR: [{ kind: "photo" }, { chunks: { gt: 0 } }] } }) : 0;
   const reviews = await db.reviewRequest.findMany({ where: { customerId: c.id }, orderBy: { createdAt: "desc" }, take: 5, include: { job: { select: { number: true } } } });
   const optOutBy = c.reviewOptOutById ? await db.user.findUnique({ where: { id: c.reviewOptOutById }, select: { name: true } }) : null;
+  // Wide screens only: payments for the Billing card and the newest text/email for "Last communication".
+  const payments = can(perms, "financials") && c.invoices.length
+    ? await db.payment.findMany({ where: { invoice: { customerId: c.id } }, orderBy: { receivedAt: "desc" }, take: 25, include: { invoice: { select: { id: true, number: true } } } }) : [];
+  const [lastText, lastAuto] = await Promise.all([
+    textsAllowed(perms) ? db.textMessage.findFirst({ where: { customerId: c.id }, orderBy: { sentAt: "desc" }, select: { body: true, direction: true, sentAt: true } }) : null,
+    db.customerMessage.findFirst({ where: { customerId: c.id, channels: { not: "pending" } }, orderBy: { sentAt: "desc" }, select: { body: true, kind: true, channels: true, sentAt: true } }),
+  ]);
+  const lastAct = c.activities.find((a) => ["text", "email", "call", "contact_attempt", "quote_sent"].includes(a.type));
   const balance = c.invoices.reduce((s, i) => s + Number(i.balance), 0);
   const lifetime = c.invoices.filter((i) => i.status !== "void").reduce((s, i) => s + Number(i.paid), 0);
   const home = c.properties[0];
@@ -211,6 +221,30 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const dealRows: ListRow[] = c.opportunities.map((o) => ({ id: o.id, name: o.title,
     sub: [shortDate(o.createdAt), o.owner?.name], status: { label: o.stage.name, dot: o.stage.color as `#${string}` }, right: Number(o.value) ? usd(o.value) : null }));
 
+  // Wide screens: everything in one "Work overview" table (like Jobber), newest first.
+  const t = (d?: Date | null) => (d ? new Date(d).getTime() : 0);
+  const workRows: WorkRow[] = [
+    ...c.quotes.map((q, i): WorkRow => ({ id: q.id, kind: "quote", href: quoteRows[i].href, title: `Quote #${q.number}`, sub: bare(q.title),
+      dateLabel: q.sentAt ? "Sent" : "Created", date: shortDate(q.sentAt ?? q.createdAt), sort: t(q.sentAt ?? q.createdAt), status: quoteRows[i].status ?? null, amount: [usd(q.total, 2)], flag: quoteRows[i].flag })),
+    ...c.contracts.map((k, i): WorkRow => ({ id: k.id, kind: "contract", href: contractRows[i].href, title: `Contract #${k.number}`, sub: null,
+      dateLabel: k.signedAt ? "Signed" : k.sentAt ? "Sent" : "Created", date: shortDate(k.signedAt ?? k.sentAt ?? k.createdAt), sort: t(k.signedAt ?? k.sentAt ?? k.createdAt), status: contractRows[i].status ?? null, amount: [usd(k.total, 2)] })),
+    ...c.jobs.map((j, i): WorkRow => ({ id: j.id, kind: "job", href: jobRows[i].href, title: `Job #${j.number}`, sub: bare(j.title),
+      dateLabel: j.startAt ? "Scheduled for" : "Created", date: shortDate(j.startAt ?? j.createdAt), sort: t(j.createdAt), status: jobRows[i].status ?? null, amount: [usd(j.contractValue, 2)] })),
+    ...(can(perms, "financials") ? c.invoices.map((inv, i): WorkRow => { const open = Number(inv.balance) > 0 && !["draft", "void", "paid"].includes(inv.status);
+      return { id: inv.id, kind: "invoice", href: invoiceRows[i].href, title: `Invoice #${inv.number}`, sub: bare(inv.subject),
+        dateLabel: open && inv.dueAt ? "Due on" : inv.issuedAt ? "Issued" : "Created", date: shortDate(open && inv.dueAt ? inv.dueAt : inv.issuedAt ?? inv.createdAt), sort: t(inv.issuedAt ?? inv.createdAt),
+        status: invoiceRows[i].status ?? null, amount: open ? [`Total ${usd(inv.total, 2)}`, `Balance ${usd(inv.balance, 2)}`] : [usd(inv.total, 2)] }; }) : []),
+    ...c.serviceCalls.map((x, i): WorkRow => ({ id: x.id, kind: "service", href: serviceRows[i].href, title: `Service #${x.number}`, sub: x.issue.split("\n")[0],
+      dateLabel: "Opened", date: shortDate(x.createdAt), sort: t(x.createdAt), status: serviceRows[i].status ?? null, amount: [], flag: serviceRows[i].flag })),
+  ].sort((a, b) => b.sort - a.sort);
+  const workFilter = WORK_KINDS.some((k) => k.kind === sp.work) ? sp.work as WorkKind : null;
+  const lastComm = [
+    lastText && { at: lastText.sentAt, what: lastText.direction === "in" ? "Text from customer" : "Text", body: lastText.body || "(picture)", href: texts ? "texts" : null },
+    lastAuto && { at: lastAuto.sentAt, what: `Automatic ${lastAuto.channels}`, body: lastAuto.body, href: "details" },
+    lastAct && { at: lastAct.occurredAt, what: `${lastAct.type.replaceAll("_", " ")}${lastAct.user ? ` by ${lastAct.user.name}` : ""}`, body: lastAct.body, href: "details" },
+  ].filter((x) => !!x).sort((a, b) => t(b.at) - t(a.at))[0] ?? null;
+  const stamp = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoenix", dateStyle: "medium", timeStyle: "short" });
+
   // The page is split into tabs so the first screen is just who they are and what's going on.
   // Financing messages come back to the Details tab, where the GoodLeap card lives.
   const tab: Tab = (TABS as readonly string[]).includes(sp.tab ?? "") ? sp.tab as Tab
@@ -237,13 +271,24 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const input = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm";
   const counts: Record<Tab, number | null> = { overview: null, texts: unreadTexts || null, notes: notes.length || null, photos: photoCount || null, details: null };
   const labels: Record<Tab, string> = { overview: "Overview", texts: "Texts", notes: "Notes", photos: "Photos", details: "Details" };
+  const wideLabels: Record<Tab, string> = { overview: "Client information", texts: "Communication", notes: "Notes", photos: "Files and media", details: "More details" };
   const shownTabs = TABS.filter((t) => (t !== "texts" || texts) && (t !== "photos" || photoAccess));
 
+  const reviewLine = c.reviewOptOut ? "Switched off" : reviews[0] ? reviewStatusLabel(reviews[0]).text : c.jobs.length ? "Not sent yet" : null;
+  const createItems = [
+    canQuote && { label: "Quote", href: `${base}?new=quote#work` },
+    canInvoice && can(perms, "financials") && { label: "Invoice", href: `${base}?new=invoice#work` },
+    can(perms, "scheduling", "edit") && { label: "Appointment", href: `${base}#appointments` },
+    canService && c.jobs.length > 0 && { label: "Service call", href: `/service/new?customer=${c.id}` },
+    canEdit && { label: "Note", href: `${base}#notes` },
+  ];
+
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
+    <div className="mx-auto max-w-3xl xl:grid xl:max-w-[1440px] xl:grid-cols-[minmax(0,1fr)_340px] xl:items-start xl:gap-6">
+    <div className="min-w-0 space-y-4 xl:space-y-6">
       {sp.deleted === "quote" && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">Quote deleted.</p>}
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
+      <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 xl:p-7">
         {editing ? (
           <form action={updateContact} className="space-y-2">
             <input type="hidden" name="customerId" value={c.id} />
@@ -258,6 +303,35 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             </div>
           </form>
         ) : (<>
+          <DesktopHeader name={c.displayName} editHref={canEdit ? `${base}?edit=1` : undefined}
+            badges={<>
+              <span className={`rounded-full px-3 py-1 font-semibold ${badge.cls}`}>{badge.label}</span>
+              {c.reviewOptOut && <Link href={`${base}#review`} className="rounded-full bg-amber-100 px-3 py-1 font-medium text-amber-800">No review request</Link>}
+            </>}
+            actions={{ email: c.email, textHref: showTexts ? tabHref("texts") : null, unread: unreadTexts, phone: c.phone }}
+            more={[
+              canEdit && { label: "Edit contact", href: `${base}?edit=1` },
+              !!fullAddress && { label: "Directions (Google Maps)", href: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(fullAddress)}`, external: true },
+              { label: "Sales pipeline and more", href: tabHref("details") },
+              canEdit && { label: "Customer portal", href: `${tabHref("details")}#portal` },
+              photoAccess && { label: "Photos", href: tabHref("photos") },
+            ]}
+            create={createItems}
+            left={<>
+              <InfoRow label="Main phone">{c.phone ? <a href={`tel:${c.phone}`} className={linkCls}>{phone(c.phone)}</a> : <span className="text-slate-400">None</span>}</InfoRow>
+              <InfoRow label="Main email">{c.email ? <a href={`mailto:${c.email}`} className={linkCls}>{c.email}</a> : <span className="text-slate-400">None</span>}</InfoRow>
+              {fullAddress && <InfoRow label="Address"><Directions address={fullAddress} className={`${linkCls} text-left`}>{fullAddress}</Directions></InfoRow>}
+            </>}
+            right={<>
+              <InfoRow label="Lead source">{c.leadSource?.name ?? <span className="text-slate-400">Not set</span>}</InfoRow>
+              {c.assignedTo && <InfoRow label="Sales rep">{c.assignedTo.name}</InfoRow>}
+              {c.referredBy && <InfoRow label="Referred by"><Link href={`/customers/${c.referredBy.id}`} className={linkCls}>{c.referredBy.displayName}</Link></InfoRow>}
+              {reviewLine && <InfoRow label="Google review"><Link href={`${base}#review`} className="hover:underline">{reviewLine}</Link></InfoRow>}
+              {canEdit && <InfoRow label="Customer portal"><Link href={`${tabHref("details")}#portal`} className="hover:underline">{c.portalSeenAt ? `Last opened ${date(c.portalSeenAt)}` : "Not opened yet"}</Link></InfoRow>}
+              <InfoRow label="Customer since">{date(c.createdAt)}</InfoRow>
+            </>}
+          />
+          <div className="xl:hidden">
           <div className="flex items-start justify-between gap-3">
             <h1 className="min-w-0 text-2xl font-bold leading-tight text-slate-900">{c.displayName}</h1>
             {canEdit && <Link href={`${base}?edit=1`} className="-mr-1 shrink-0 rounded-lg px-2 py-1 text-sm font-medium text-violet-700 hover:bg-violet-50">Edit</Link>}
@@ -286,25 +360,50 @@ export default async function CustomerPage({ params, searchParams }: { params: P
               <span className="text-slate-500">Paid <b className="ml-1 tabular-nums text-green-700">{usd(lifetime, 2)}</b></span>
             </div>
           )}
+          </div>
         </>)}
       </section>
 
-      <nav className={`grid gap-1 rounded-xl bg-slate-200/70 p-1 ${["", "grid-cols-1", "grid-cols-2", "grid-cols-3", "grid-cols-4", "grid-cols-5"][shownTabs.length]}`} aria-label="Customer sections">
+      {/* Phones and iPads: grey pill tabs. Wide screens: underlined tabs named like Jobber's (notes live in the sidebar there). */}
+      <nav className={`grid gap-1 rounded-xl bg-slate-200/70 p-1 xl:flex xl:gap-8 xl:rounded-none xl:border-b xl:border-slate-200 xl:bg-transparent xl:p-0 xl:px-2 ${["", "grid-cols-1", "grid-cols-2", "grid-cols-3", "grid-cols-4", "grid-cols-5"][shownTabs.length]}`} aria-label="Customer sections">
         {shownTabs.map((t) => (
           <Link key={t} href={tabHref(t)} scroll={false} aria-current={t === tab ? "page" : undefined}
-            className={`flex min-w-0 items-center justify-center gap-1 rounded-lg px-0.5 py-2 text-[13px] font-medium sm:text-sm ${t === tab ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}>
-            {labels[t]}{counts[t] && <span className={`rounded-full px-1.5 text-xs ${t === "texts" ? "bg-violet-600 text-white" : "text-slate-400"}`}>{counts[t]}</span>}
+            className={`flex min-w-0 items-center justify-center gap-1 rounded-lg px-0.5 py-2 text-[13px] font-medium sm:text-sm xl:-mb-px xl:rounded-none xl:border-b-[3px] xl:px-1 xl:py-3 xl:text-base xl:font-semibold xl:shadow-none ${t === "notes" ? "xl:hidden" : ""} ${t === tab ? "bg-white text-slate-900 shadow-sm xl:border-violet-700 xl:bg-transparent" : "text-slate-600 hover:text-slate-900 xl:border-transparent"}`}>
+            <span className="xl:hidden">{labels[t]}</span><span className="hidden xl:inline">{wideLabels[t]}</span>
+            {counts[t] && <span className={`rounded-full px-1.5 text-xs ${t === "texts" ? "bg-violet-600 text-white" : "text-slate-400"}`}>{counts[t]}</span>}
           </Link>
         ))}
       </nav>
 
       {tab === "overview" && (<>
+        <div className="hidden space-y-6 xl:block">
+          <PropertiesCard properties={c.properties.map((pr) => ({ id: pr.id, billing: pr.isBilling,
+            address: [pr.street1, pr.street2, pr.city, pr.state, pr.zip].filter(Boolean).join(", "),
+            label: [pr.street1, pr.street2, pr.city, [pr.state, pr.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ") || pr.name || "Property" }))} />
+          <WorkOverview rows={workRows} filter={workFilter} limit={8}
+            filterHref={(k) => `${base}${k ? `?work=${k}` : ""}#work`}
+            showAllHref={sp.all === "work" ? null : `${base}?all=work${workFilter ? `&work=${workFilter}` : ""}#work`}
+            action={<PlusMenu label="New" items={createItems.slice(0, 2)} />}
+            top={canQuote && sp.new === "quote" ? (
+              <form action={createQuote} className="flex gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <input type="hidden" name="customerId" value={c.id} />
+                <input name="title" placeholder="Project title, e.g. Backyard turf and pavers" className={`min-w-0 flex-1 ${input}`} />
+                <button className="rounded-lg bg-violet-700 px-4 text-sm font-medium text-white">Create quote</button>
+                <Link href={base} scroll={false} className="rounded-lg px-3 py-2 text-sm text-slate-600 hover:bg-slate-100">Cancel</Link>
+              </form>
+            ) : canInvoice && sp.new === "invoice" && can(perms, "financials") ? <NewInvoiceForm customerId={c.id} back={`${base}?new=invoice`} defaultKind="standard" open /> : null} />
+          {can(perms, "financials") && c.invoices.length > 0 && (
+            <BillingCard rows={payments.map((pm) => ({ id: pm.id, item: `Payment · ${pm.method === "goodleap" ? "GoodLeap" : pm.method.toUpperCase() === "ACH" ? "ACH" : pm.method[0].toUpperCase() + pm.method.slice(1)}`,
+              appliedTo: `Invoice #${pm.invoice.number}`, href: `/invoices/${pm.invoice.id}`, date: shortDate(pm.receivedAt), amount: usd(pm.amount, 2) }))} />
+          )}
+        </div>
         {can(perms, "scheduling") && (
           <CustomerAppointments customerId={c.id} focusId={sp.appt} canEdit={can(perms, "scheduling", "edit")} canPickRep={!session.user.role.ownRecordsOnly} userId={session.user.id}
             back={`/customers/${c.id}${sp.appt ? `?appt=${sp.appt}` : ""}`} saved={!!sp.apptSaved} error={sp.apptError} />
         )}
         <TasksPanel customer={{ id: c.id, name: c.displayName }} />
 
+        <div className="space-y-4 xl:hidden">
         {(c.quotes.length > 0 || canQuote) && (
           <Group id="quotes" title="Quotes" count={c.quotes.length} action={canQuote && c.quotes.length > 0 && newLink("quote")}>
             {canQuote && (sp.new === "quote" || !c.quotes.length) && (
@@ -319,6 +418,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         )}
         {c.contracts.length > 0 && <Group id="contracts" title="Contracts" count={c.contracts.length}>{few("contracts", contractRows, "contract")}</Group>}
         {c.jobs.length > 0 && <Group id="jobs" title="Jobs" count={c.jobs.length}>{few("jobs", jobRows, "job")}</Group>}
+        </div>
         {(c.jobs.length > 0 || c.reviewOptOut || reviews.length > 0) && (
           <Group id="review" title="Google review">
             <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 text-sm">
@@ -355,6 +455,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             </div>
           </Group>
         )}
+        <div className="space-y-4 xl:hidden">
         {can(perms, "financials") && (c.invoices.length > 0 || canInvoice) && (
           <Group id="invoices" title="Invoices" count={c.invoices.length} action={canInvoice && newLink("invoice")}>
             {canInvoice && sp.new === "invoice" && (
@@ -372,6 +473,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             {c.serviceCalls.length > 0 ? few("service", serviceRows, "service") : <p className="px-1 text-sm text-slate-500">No service calls.</p>}
           </Group>
         )}
+        </div>
       </>)}
 
       {tab === "texts" && texts && (
@@ -408,7 +510,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
 
       {tab === "details" && (<>
         {c.opportunities.length > 0 && <Group title="Sales pipeline" count={c.opportunities.length}><RowList rows={dealRows.map((r) => ({ ...r, name: bare(r.name) ?? r.name }))} icon="deal" /></Group>}
-        <Group title="Properties" count={c.properties.length}>
+        <div className="xl:hidden"><Group title="Properties" count={c.properties.length}>
           {c.properties.length ? (
             <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">{c.properties.map((pr) => {
               const a = [pr.street1, pr.street2, pr.city, pr.state, pr.zip].filter(Boolean).join(", ");
@@ -418,7 +520,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
               const row = "flex w-full items-center gap-3 px-4 py-3 text-left text-slate-400";
               return <li key={pr.id}>{a ? <Directions address={a} className={`${row} hover:bg-slate-50 active:bg-slate-100`}>{body}</Directions> : <div className={row}>{body}</div>}</li>;
             })}</ul>) : <p className="px-1 text-sm text-slate-500">No property on file yet.</p>}
-        </Group>
+        </Group></div>
 
         {can(perms, "financials") && <FinancingCard customerId={c.id} back={tabHref("details")} ok={sp.finok} error={sp.finerror}
           canLink={can(perms, "financials", "create") || can(perms, "financials", "edit")} canInstall={can(perms, "financials", "edit") || can(perms, "production", "edit")} />}
@@ -478,6 +580,24 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           {!c.activities.length && <p className="text-sm text-slate-500">No activity yet.</p>}
         </Collapsible>
       </>)}
+    </div>
+
+      {/* Wide screens: Jobber-style sidebar. */}
+      <aside className="hidden space-y-6 xl:block">
+        <MoneyCard lifetime={usd(lifetime, 2)} balance={usd(balance, 2)} owing={balance > 0} />
+        <TagsCard leadSource={c.leadSource?.name} tags={c.tags} />
+        <LastCommunicationCard when={lastComm ? stamp(lastComm.at) : null} what={lastComm?.what ?? null} body={lastComm?.body ?? null}
+          href={lastComm?.href ? tabHref(lastComm.href as Tab) : null} />
+        <NotesCard total={notes.length} allHref={tabHref("notes")}
+          notes={notes.slice(0, 3).map((n) => ({ id: n.id, body: n.body ?? "", author: n.user?.name ?? null, when: stamp(n.occurredAt) }))}
+          add={canEdit && (
+            <form action={addNote} className="space-y-2">
+              <input type="hidden" name="customerId" value={c.id} />
+              <textarea name="body" rows={3} placeholder="Add a note about this client" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              <button className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white">Save note</button>
+            </form>
+          )} />
+      </aside>
     </div>
   );
 }

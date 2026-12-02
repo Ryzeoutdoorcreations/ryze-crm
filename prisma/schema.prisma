@@ -2,14 +2,14 @@
 // Money is Decimal(12,2). Every table that came from Jobber keeps `jobberId` so imports can be re-run safely.
 
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
   // Loads related records (customer, owner, stage…) in the same database query instead of one query
   // each; every query is a round trip to Supabase, so this makes pages noticeably faster.
   previewFeatures = ["relationJoins"]
 }
 
 datasource db {
-  provider = "postgresql"
+  provider  = "postgresql"
   url       = env("DATABASE_URL")
   /// Used only by migrations. scripts/netlify-build.sh derives it from DATABASE_URL when unset.
   directUrl = env("DIRECT_URL")
@@ -18,59 +18,59 @@ datasource db {
 // ───────────── People, roles, permissions ─────────────
 
 model Role {
-  id          String   @id @default(cuid())
-  key         String   @unique // owner, sales_manager, sales_rep, setter, office, production_manager, ...
-  name        String
-  description String?
+  id             String   @id @default(cuid())
+  key            String   @unique // owner, sales_manager, sales_rep, setter, office, production_manager, ...
+  name           String
+  description    String?
   /// { "<module>": ["view","create","edit","approve","delete","export"] }
-  permissions Json
+  permissions    Json
   /// Only their own customers, deals, quotes, contracts and appointments (Sales Rep)
-  ownRecordsOnly Boolean @default(false)
-  users       User[]
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  ownRecordsOnly Boolean  @default(false)
+  users          User[]
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 }
 
 model User {
-  id           String   @id @default(cuid())
-  name         String
-  email        String   @unique
-  phone        String?
-  passwordHash String
+  id                  String    @id @default(cuid())
+  name                String
+  email               String    @unique
+  phone               String?
+  passwordHash        String
   /// Set for a temporary password; they choose their own at next sign-in
-  mustChangePassword Boolean @default(false)
+  mustChangePassword  Boolean   @default(false)
   /// Last time their login (with a temporary password) was emailed to them from Settings > Users, Crews or the Events team
-  welcomeEmailAt    DateTime?
+  welcomeEmailAt      DateTime?
   /// Why the last login email didn't go out (null when it did)
-  welcomeEmailError String?
-  active       Boolean  @default(true)
+  welcomeEmailError   String?
+  active              Boolean   @default(true)
   /// Deleted in Settings > Users. Kept only so their name still shows on past history.
-  deletedAt    DateTime?
-  roleId       String
-  role         Role     @relation(fields: [roleId], references: [id])
+  deletedAt           DateTime?
+  roleId              String
+  role                Role      @relation(fields: [roleId], references: [id])
   /// Per-person overrides on top of the role, same shape as Role.permissions
   permissionOverrides Json?
   /// Appearance: "light", "dark" or "system" (match the device). Mirrored in the ryze_theme cookie.
-  theme        String   @default("light")
+  theme               String    @default("light")
   /// Customer-facing profile (the "Meet your rep" text/email and the /meet/<id> page). Editable by the person and by Owner/Admin.
-  jobTitle     String?
-  bio          String?
+  jobTitle            String?
+  bio                 String?
   /// When their profile photo (UserPhoto) last changed; null = no photo. Used to bust the photo's cache.
-  photoAt      DateTime?
+  photoAt             DateTime?
   /// The matching Jobber user (Jobber migration), matched by email
-  jobberId     String?  @unique
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  jobberId            String?   @unique
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
 
-  ownedOpportunities Opportunity[] @relation("OpportunityOwner")
-  setOpportunities   Opportunity[] @relation("OpportunitySetter")
+  ownedOpportunities Opportunity[]      @relation("OpportunityOwner")
+  setOpportunities   Opportunity[]      @relation("OpportunitySetter")
   assignedCustomers  Customer[]
   activities         Activity[]
   appointments       Appointment[]
-  shadowAppointments Appointment[] @relation("AppointmentShadows")
+  shadowAppointments Appointment[]      @relation("AppointmentShadows")
   auditLogs          AuditLog[]
-  managedJobs        Job[]         @relation("JobProjectManager")
-  tasksCreated       Task[]        @relation("TaskCreator")
+  managedJobs        Job[]              @relation("JobProjectManager")
+  tasksCreated       Task[]             @relation("TaskCreator")
   taskAssignments    TaskAssignee[]
   crewMember         CrewMember?
   chatMemberships    ChatMember[]
@@ -82,13 +82,13 @@ model User {
   checklistTicks     JobChecklistItem[]
   jobPhotos          JobPhoto[]
   jobCheckIns        JobCheckIn[]
-  punchItemsAdded    PunchItem[]  @relation("PunchAddedBy")
-  punchItemsDone     PunchItem[]  @relation("PunchDoneBy")
+  punchItemsAdded    PunchItem[]        @relation("PunchAddedBy")
+  punchItemsDone     PunchItem[]        @relation("PunchDoneBy")
   signOffsTaken      JobSignOff[]
   eventStaff         EventStaff?
   eventShifts        EventShift[]
-  timeEntries        TimeEntry[]   @relation("TimeEntryWorker")
-  eventLeads         Opportunity[] @relation("OpportunityEventWorker")
+  timeEntries        TimeEntry[]        @relation("TimeEntryWorker")
+  eventLeads         Opportunity[]      @relation("OpportunityEventWorker")
   textsSent          TextMessage[]
   photo              UserPhoto?
 }
@@ -119,52 +119,53 @@ model AuditLog {
 // ───────────── Customers ─────────────
 
 model Customer {
-  id           String    @id @default(cuid())
-  jobberId     String?   @unique
-  displayName  String
-  firstName    String?
-  lastName     String?
-  companyName  String?
-  email        String?
-  phone        String?
-  billingStreet1 String?
-  billingStreet2 String?
-  billingCity    String?
-  billingState   String?
-  billingZip     String?
-  tags         String[]  @default([])
-  notes        String?
-  isTest       Boolean   @default(false)
-  archived     Boolean   @default(false)
-  leadSourceId String?
-  leadSource   LeadSource? @relation(fields: [leadSourceId], references: [id])
-  referredById String?
-  referredBy   Customer?  @relation("Referral", fields: [referredById], references: [id])
-  referrals    Customer[] @relation("Referral")
-  assignedToId String?
-  assignedTo   User?      @relation(fields: [assignedToId], references: [id])
+  id               String            @id @default(cuid())
+  jobberId         String?           @unique
+  displayName      String
+  firstName        String?
+  lastName         String?
+  companyName      String?
+  email            String?
+  phone            String?
+  billingStreet1   String?
+  billingStreet2   String?
+  billingCity      String?
+  billingState     String?
+  billingZip       String?
+  tags             String[]          @default([])
+  notes            String?
+  isTest           Boolean           @default(false)
+  archived         Boolean           @default(false)
+  leadSourceId     String?
+  leadSource       LeadSource?       @relation(fields: [leadSourceId], references: [id])
+  referredById     String?
+  referredBy       Customer?         @relation("Referral", fields: [referredById], references: [id])
+  referrals        Customer[]        @relation("Referral")
+  assignedToId     String?
+  assignedTo       User?             @relation(fields: [assignedToId], references: [id])
   /// When duplicates are merged the loser points at the survivor
-  mergedIntoId String?
+  mergedIntoId     String?
   /// The matching contact in GoHighLevel (texting and leads)
-  ghlContactId String?   @unique
+  ghlContactId     String?           @unique
   /// Texted STOP: GoHighLevel won't deliver texts until they text START
-  textOptOut   Boolean   @default(false)
+  textOptOut       Boolean           @default(false)
   /// Customer portal (/portal): bumped by "Sign out everywhere" so old login links and sessions stop working
-  portalVersion Int      @default(0)
+  portalVersion    Int               @default(0)
   /// When they last opened their portal
-  portalSeenAt DateTime?
-  autoMessages CustomerMessage[]
+  portalSeenAt     DateTime?
+  autoMessages     CustomerMessage[]
   /// "Don't send review request": NiceJob never gets this customer (e.g. after a bad experience)
-  reviewOptOut     Boolean   @default(false)
+  reviewOptOut     Boolean           @default(false)
   reviewOptOutNote String?
   reviewOptOutAt   DateTime?
   reviewOptOutById String?
   /// Jobber custom fields as [{ label, value }] (Jobber migration)
-  customFields Json?
-  jobberFiles  JobberFile[]
+  customFields     Json?
+  jobberFiles      JobberFile[]
   reviewRequests   ReviewRequest[]
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  reviews          Review[]
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
 
   properties    Property[]
   opportunities Opportunity[]
@@ -179,6 +180,7 @@ model Customer {
   texts         TextMessage[]
   photos        JobPhoto[]
   photoShare    PhotoShare?
+  changeOrders  ChangeOrder[]
 
   @@index([displayName])
   @@index([email])
@@ -188,35 +190,36 @@ model Customer {
 }
 
 model Property {
-  id         String   @id @default(cuid())
-  jobberId   String?  @unique
-  customerId String
-  customer   Customer @relation(fields: [customerId], references: [id])
-  name       String?
-  street1    String?
-  street2    String?
-  city       String?
-  state      String?
-  zip        String?
-  isBilling  Boolean  @default(false)
-  latitude   Float?
-  longitude  Float?
+  id           String   @id @default(cuid())
+  jobberId     String?  @unique
+  customerId   String
+  customer     Customer @relation(fields: [customerId], references: [id])
+  name         String?
+  street1      String?
+  street2      String?
+  city         String?
+  state        String?
+  zip          String?
+  isBilling    Boolean  @default(false)
+  latitude     Float?
+  longitude    Float?
   customFields Json?
-  createdAt  DateTime @default(now())
+  createdAt    DateTime @default(now())
 
   opportunities Opportunity[]
   quotes        Quote[]
   jobs          Job[]
+
   @@index([customerId])
 }
 
 // ───────────── Leads and sales pipeline ─────────────
 
 model LeadSource {
-  id        String   @id @default(cuid())
-  name      String   @unique // Events, Google LSA, Meta, Referral, Website, Jobber (imported)
-  channel   String? // events, google, meta, referral, web, other
-  active    Boolean  @default(true)
+  id            String           @id @default(cuid())
+  name          String           @unique // Events, Google LSA, Meta, Referral, Website, Jobber (imported)
+  channel       String? // events, google, meta, referral, web, other
+  active        Boolean          @default(true)
   customers     Customer[]
   opportunities Opportunity[]
   spend         MarketingSpend[]
@@ -234,6 +237,7 @@ model MarketingSpend {
   updatedById  String?
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
+
   @@unique([leadSourceId, month])
   @@index([month])
 }
@@ -244,55 +248,55 @@ enum PipelineKind {
 }
 
 model PipelineStage {
-  id       String       @id @default(cuid())
-  pipeline PipelineKind
-  key      String
-  name     String
-  order    Int
-  color    String       @default("#64748b")
-  isWon    Boolean      @default(false)
-  isLost   Boolean      @default(false)
+  id             String        @id @default(cuid())
+  pipeline       PipelineKind
+  key            String
+  name           String
+  order          Int
+  color          String        @default("#64748b")
+  isWon          Boolean       @default(false)
+  isLost         Boolean       @default(false)
   /// Days in stage before the card is flagged as stale
   staleAfterDays Int?
-  opportunities Opportunity[]
-  jobs          Job[]
+  opportunities  Opportunity[]
+  jobs           Job[]
 
   @@unique([pipeline, key])
 }
 
 model Opportunity {
-  id             String    @id @default(cuid())
-  title          String
-  customerId     String
-  customer       Customer  @relation(fields: [customerId], references: [id])
-  propertyId     String?
-  property       Property? @relation(fields: [propertyId], references: [id])
-  stageId        String
-  stage          PipelineStage @relation(fields: [stageId], references: [id])
-  stageEnteredAt DateTime  @default(now())
-  ownerId        String?
-  owner          User?     @relation("OpportunityOwner", fields: [ownerId], references: [id])
-  setterId       String?
-  setter         User?     @relation("OpportunitySetter", fields: [setterId], references: [id])
+  id               String        @id @default(cuid())
+  title            String
+  customerId       String
+  customer         Customer      @relation(fields: [customerId], references: [id])
+  propertyId       String?
+  property         Property?     @relation(fields: [propertyId], references: [id])
+  stageId          String
+  stage            PipelineStage @relation(fields: [stageId], references: [id])
+  stageEnteredAt   DateTime      @default(now())
+  ownerId          String?
+  owner            User?         @relation("OpportunityOwner", fields: [ownerId], references: [id])
+  setterId         String?
+  setter           User?         @relation("OpportunitySetter", fields: [setterId], references: [id])
   /// The ArcSite project made for this deal when its appointment was booked (CRM → ArcSite)
-  arcsiteProjectId String?  @unique
-  leadSourceId   String?
-  leadSource     LeadSource? @relation(fields: [leadSourceId], references: [id])
-  campaign       String?
-  value          Decimal   @default(0) @db.Decimal(12, 2)
-  nextActionAt   DateTime?
-  nextActionNote String?
-  lostReason     String?
-  firstContactAt DateTime?
-  closedAt       DateTime?
+  arcsiteProjectId String?       @unique
+  leadSourceId     String?
+  leadSource       LeadSource?   @relation(fields: [leadSourceId], references: [id])
+  campaign         String?
+  value            Decimal       @default(0) @db.Decimal(12, 2)
+  nextActionAt     DateTime?
+  nextActionNote   String?
+  lostReason       String?
+  firstContactAt   DateTime?
+  closedAt         DateTime?
   /// The event this lead came from (events team), and the event worker credited with it for bonuses
-  eventId        String?
-  event          Event?    @relation(fields: [eventId], references: [id], onDelete: SetNull)
-  eventWorkerId  String?
-  eventWorker    User?     @relation("OpportunityEventWorker", fields: [eventWorkerId], references: [id], onDelete: SetNull)
-  jobberRequestId String?  @unique
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  eventId          String?
+  event            Event?        @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  eventWorkerId    String?
+  eventWorker      User?         @relation("OpportunityEventWorker", fields: [eventWorkerId], references: [id], onDelete: SetNull)
+  jobberRequestId  String?       @unique
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
 
   quotes       Quote[]
   activities   Activity[]
@@ -330,22 +334,23 @@ model Activity {
 }
 
 model Appointment {
-  id            String       @id @default(cuid())
+  id            String          @id @default(cuid())
   type          String // sales, measure, install, service
-  status        String       @default("scheduled") // scheduled, confirmed, ran, no_show, cancelled
+  status        String          @default("scheduled") // scheduled, confirmed, ran, no_show, cancelled
   startAt       DateTime
   endAt         DateTime
   customerId    String
-  customer      Customer     @relation(fields: [customerId], references: [id])
+  customer      Customer        @relation(fields: [customerId], references: [id])
   opportunityId String?
-  opportunity   Opportunity? @relation(fields: [opportunityId], references: [id])
+  opportunity   Opportunity?    @relation(fields: [opportunityId], references: [id])
   assignedToId  String?
-  assignedTo    User?        @relation(fields: [assignedToId], references: [id])
+  assignedTo    User?           @relation(fields: [assignedToId], references: [id])
   notes         String?
   /// Extra reps riding along (e.g. a new rep shadowing). They see the appointment; credit stays with assignedTo.
-  shadows       User[]       @relation("AppointmentShadows")
-  createdAt     DateTime     @default(now())
+  shadows       User[]          @relation("AppointmentShadows")
+  createdAt     DateTime        @default(now())
   recordings    CallRecording[]
+
   @@index([startAt])
   @@index([customerId])
   @@index([assignedToId, startAt])
@@ -362,73 +367,74 @@ enum PricingUnit {
 }
 
 model Product {
-  id           String      @id @default(cuid())
-  jobberId     String?     @unique
-  name         String
-  description  String?
-  category     String // product, service
-  unit         PricingUnit @default(EACH)
-  price        Decimal     @db.Decimal(12, 2)
-  materialCost Decimal     @default(0) @db.Decimal(12, 2)
-  laborCost    Decimal     @default(0) @db.Decimal(12, 2)
-  minimumPrice Decimal?    @db.Decimal(12, 2)
-  taxable      Boolean     @default(true)
-  active       Boolean     @default(true)
+  id               String            @id @default(cuid())
+  jobberId         String?           @unique
+  name             String
+  description      String?
+  category         String // product, service
+  unit             PricingUnit       @default(EACH)
+  price            Decimal           @db.Decimal(12, 2)
+  materialCost     Decimal           @default(0) @db.Decimal(12, 2)
+  laborCost        Decimal           @default(0) @db.Decimal(12, 2)
+  minimumPrice     Decimal?          @db.Decimal(12, 2)
+  taxable          Boolean           @default(true)
+  active           Boolean           @default(true)
   /// Matches ArcSite line items (ArcSite SKU), so pushed designs pick up this item's photo, description, section and cost
-  sku          String?
+  sku              String?
   arcsiteProductId String?
   /// Heading on the customer's proposal (e.g. "Turf", "Demolition")
-  section      String?
+  section          String?
   /// Items in the same choice group are offered as alternatives (e.g. "Turf type")
-  choiceGroup  String?
-  imageMime    String?
-  imageData    Bytes?
-  updatedAt    DateTime    @default(now()) @updatedAt
-  lineItems    QuoteLineItem[]
+  choiceGroup      String?
+  imageMime        String?
+  imageData        Bytes?
+  updatedAt        DateTime          @default(now()) @updatedAt
+  lineItems        QuoteLineItem[]
+  changeOrderLines ChangeOrderLine[]
   /// Color/material choices offered with this item on the proposal (e.g. "Paver color")
-  selectionGroups SelectionGroup[]
+  selectionGroups  SelectionGroup[]
   /// Who Ryze buys this product from; purchase orders put it on this vendor's PO (Settings > Vendors & materials)
   /// Goes on vendor purchase orders (real products). Off for installation, labor, demo and other work (David 2026-11-29)
-  onPo         Boolean     @default(false)
+  onPo             Boolean           @default(false)
   /// How the vendor sells it, when that differs from the quote: order 1 poUnit for every poPer of the quote's unit
   /// (David 2026-11-29: infill = 1 bag per 25 sq ft). Empty = order the quote's quantity as is.
-  poUnit       String?
-  poPer        Decimal?    @db.Decimal(12, 3)
+  poUnit           String?
+  poPer            Decimal?          @db.Decimal(12, 3)
   /// divide (sq ft ÷ 25 = bags) or multiply (each × 4 = bags)
-  poOp         String      @default("divide")
+  poOp             String            @default("divide")
   /// up, down (infill: even bags) or nearest
-  poRounding   String      @default("up")
-  vendorId     String?
-  vendor       Vendor?     @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  poRounding       String            @default("up")
+  vendorId         String?
+  vendor           Vendor?           @relation(fields: [vendorId], references: [id], onDelete: SetNull)
 
   @@index([sku])
 }
 
 /// A set of looks the customer picks from on the proposal, e.g. "Paver color", "Gravel color", "Stone type"
 model SelectionGroup {
-  id        String            @id @default(cuid())
-  name      String            @unique
-  order     Int               @default(0)
-  options   SelectionOption[]
-  products  Product[]
-  picks     LineSelection[]
+  id       String            @id @default(cuid())
+  name     String            @unique
+  order    Int               @default(0)
+  options  SelectionOption[]
+  products Product[]
+  picks    LineSelection[]
 }
 
 /// One swatch in a group, e.g. "Toscana" in "Paver color"
 model SelectionOption {
-  id          String         @id @default(cuid())
-  groupId     String
-  group       SelectionGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
-  name        String
-  description String?
+  id            String          @id @default(cuid())
+  groupId       String
+  group         SelectionGroup  @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  name          String
+  description   String?
   /// Added to the line's price per unit when picked (0 = no extra charge)
-  unitPriceDiff Decimal      @default(0) @db.Decimal(12, 2)
-  imageMime   String?
-  imageData   Bytes?
-  active      Boolean        @default(true)
-  order       Int            @default(0)
-  updatedAt   DateTime       @default(now()) @updatedAt
-  picks       LineSelection[]
+  unitPriceDiff Decimal         @default(0) @db.Decimal(12, 2)
+  imageMime     String?
+  imageData     Bytes?
+  active        Boolean         @default(true)
+  order         Int             @default(0)
+  updatedAt     DateTime        @default(now()) @updatedAt
+  picks         LineSelection[]
 }
 
 /// A selection offered on a quote line, and what the customer or rep picked
@@ -449,57 +455,58 @@ model LineSelection {
 }
 
 model Quote {
-  id            String       @id @default(cuid())
-  jobberId      String?      @unique
-  number        Int          @unique
-  title         String?
-  status        String // draft, sent, viewed, approved, converted, changes_requested, archived, lost
-  customerId    String
-  customer      Customer     @relation(fields: [customerId], references: [id])
-  propertyId    String?
-  property      Property?    @relation(fields: [propertyId], references: [id])
-  opportunityId String?
-  opportunity   Opportunity? @relation(fields: [opportunityId], references: [id])
-  total         Decimal      @default(0) @db.Decimal(12, 2)
-  discount      Decimal      @default(0) @db.Decimal(12, 2)
-  sentAt        DateTime?
-  viewedAt      DateTime?
-  approvedAt    DateTime?
-  expiresAt     DateTime?
-  jobberUrl     String?
+  id                   String       @id @default(cuid())
+  jobberId             String?      @unique
+  number               Int          @unique
+  title                String?
+  status               String // draft, sent, viewed, approved, converted, changes_requested, archived, lost
+  customerId           String
+  customer             Customer     @relation(fields: [customerId], references: [id])
+  propertyId           String?
+  property             Property?    @relation(fields: [propertyId], references: [id])
+  opportunityId        String?
+  opportunity          Opportunity? @relation(fields: [opportunityId], references: [id])
+  total                Decimal      @default(0) @db.Decimal(12, 2)
+  discount             Decimal      @default(0) @db.Decimal(12, 2)
+  sentAt               DateTime?
+  viewedAt             DateTime?
+  approvedAt           DateTime?
+  expiresAt            DateTime?
+  jobberUrl            String?
   /// Secret for the customer approval link (/q/<token>)
-  publicToken   String?      @unique
+  publicToken          String?      @unique
   /// none, pending, approved, rejected — discounts over the threshold in Settings need a manager
-  discountStatus String      @default("none")
+  discountStatus       String       @default("none")
   discountApprovedById String?
-  createdById   String?
-  notes         String?
-  approvedOptionId String?
-  approvedByName   String?
+  createdById          String?
+  notes                String?
+  approvedOptionId     String?
+  approvedByName       String?
   /// Set when the quote was pushed from an ArcSite project (one quote per project)
-  arcsiteProjectId String?   @unique
+  arcsiteProjectId     String?      @unique
   /// The customer's drawn signature (PNG data URL) when they approved
-  approvedSignature String?
+  approvedSignature    String?
   /// "Sign today" offer shown with a countdown on the proposal; folded into the discount if they sign before it ends
-  incentiveAmount    Decimal?  @db.Decimal(12, 2)
-  incentiveLabel     String?
-  incentiveExpiresAt DateTime?
+  incentiveAmount      Decimal?     @db.Decimal(12, 2)
+  incentiveLabel       String?
+  incentiveExpiresAt   DateTime?
   /// approved, or pending when it pushes the total discount over the approval limit
-  incentiveStatus    String?
+  incentiveStatus      String?
   /// GoodLeap loan plan the rep expects the customer to take (internal; customers never see it) and its dealer fee
-  goodleapPlan       String?
-  dealerFeePercent   Decimal?  @db.Decimal(5, 2)
+  goodleapPlan         String?
+  dealerFeePercent     Decimal?     @db.Decimal(5, 2)
   /// Jobber migration: Jobber's own status word, salesperson name and custom fields
-  jobberStatus       String?
-  jobberSalesperson  String?
-  customFields       Json?
-  images        QuoteImage[]
-  createdAt     DateTime     @default(now())
-  updatedAt     DateTime     @updatedAt
+  jobberStatus         String?
+  jobberSalesperson    String?
+  customFields         Json?
+  images               QuoteImage[]
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
 
   options  QuoteOption[]
   jobs     Job[]
   contract Contract?
+
   @@index([customerId])
   @@index([opportunityId])
   @@index([status, updatedAt])
@@ -507,75 +514,77 @@ model Quote {
 
 /// A quote holds options (A, B, C) instead of separate "copy" quotes
 model QuoteOption {
-  id        String   @id @default(cuid())
-  quoteId   String
-  quote     Quote    @relation(fields: [quoteId], references: [id], onDelete: Cascade)
-  name      String
-  order     Int      @default(0)
-  selected  Boolean  @default(false)
+  id               String          @id @default(cuid())
+  quoteId          String
+  quote            Quote           @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  name             String
+  order            Int             @default(0)
+  selected         Boolean         @default(false)
   /// The ArcSite drawing this option was built from
   arcsiteDrawingId String?
-  lineItems QuoteLineItem[]
+  lineItems        QuoteLineItem[]
+
   @@index([quoteId])
 }
 
 model QuoteLineItem {
-  id          String      @id @default(cuid())
+  id          String          @id @default(cuid())
   optionId    String
-  option      QuoteOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+  option      QuoteOption     @relation(fields: [optionId], references: [id], onDelete: Cascade)
   productId   String?
-  product     Product?    @relation(fields: [productId], references: [id])
+  product     Product?        @relation(fields: [productId], references: [id])
   name        String
   description String?
-  quantity    Decimal     @db.Decimal(12, 2)
-  unit        PricingUnit @default(EACH)
-  unitPrice   Decimal     @db.Decimal(12, 2)
-  unitCost    Decimal     @default(0) @db.Decimal(12, 2)
-  isOptional  Boolean     @default(false)
+  quantity    Decimal         @db.Decimal(12, 2)
+  unit        PricingUnit     @default(EACH)
+  unitPrice   Decimal         @db.Decimal(12, 2)
+  unitCost    Decimal         @default(0) @db.Decimal(12, 2)
+  isOptional  Boolean         @default(false)
   /// Lines sharing a group are alternatives the customer picks between (e.g. "Turf type"); the one not marked optional is the default
   choiceGroup String?
   /// Heading this line sits under on the customer's proposal (e.g. "Demolition", "Turf"); empty = the option's main section
   section     String?
   /// What the customer sees as the quantity when the line is billed as 1 × the total (e.g. ArcSite's "82.37 lin ft")
   qtyNote     String?
-  order       Int         @default(0)
-  jobberId    String?     @unique
+  order       Int             @default(0)
+  jobberId    String?         @unique
   selections  LineSelection[]
+
   @@index([optionId])
 }
 
 // ───────────── Production ─────────────
 
 model Job {
-  id            String    @id @default(cuid())
-  jobberId      String?   @unique
-  number        Int       @unique
-  title         String?
-  customerId    String
-  customer      Customer  @relation(fields: [customerId], references: [id])
-  propertyId    String?
-  property      Property? @relation(fields: [propertyId], references: [id])
-  quoteId       String?
-  quote         Quote?    @relation(fields: [quoteId], references: [id])
+  id                  String         @id @default(cuid())
+  jobberId            String?        @unique
+  number              Int            @unique
+  title               String?
+  customerId          String
+  customer            Customer       @relation(fields: [customerId], references: [id])
+  propertyId          String?
+  property            Property?      @relation(fields: [propertyId], references: [id])
+  quoteId             String?
+  quote               Quote?         @relation(fields: [quoteId], references: [id])
   /// The sales deal this project came from (set when the deal is won)
-  opportunityId String?   @unique
-  opportunity   Opportunity? @relation(fields: [opportunityId], references: [id])
-  stageId       String?
-  stage         PipelineStage? @relation(fields: [stageId], references: [id])
-  stageEnteredAt DateTime @default(now())
-  jobberStatus  String?
-  projectManagerId String?
-  projectManager   User?  @relation("JobProjectManager", fields: [projectManagerId], references: [id])
-  contractValue Decimal   @default(0) @db.Decimal(12, 2)
-  startAt       DateTime?
-  endAt         DateTime?
-  completedAt   DateTime?
-  jobberUrl     String?
+  opportunityId       String?        @unique
+  opportunity         Opportunity?   @relation(fields: [opportunityId], references: [id])
+  stageId             String?
+  stage               PipelineStage? @relation(fields: [stageId], references: [id])
+  stageEnteredAt      DateTime       @default(now())
+  jobberStatus        String?
+  projectManagerId    String?
+  projectManager      User?          @relation("JobProjectManager", fields: [projectManagerId], references: [id])
+  contractValue       Decimal        @default(0) @db.Decimal(12, 2)
+  startAt             DateTime?
+  endAt               DateTime?
+  completedAt         DateTime?
+  jobberUrl           String?
   /// Gallery (2026-12-01): product styles picked by hand (Settings > Gallery keys). Empty with galleryStylesManual off = found from the quote.
-  galleryStyles       String[] @default([])
-  galleryStylesManual Boolean  @default(false)
+  galleryStyles       String[]       @default([])
+  galleryStylesManual Boolean        @default(false)
   /// Kept out of the Gallery by a manager
-  galleryHidden       Boolean  @default(false)
+  galleryHidden       Boolean        @default(false)
   /// The photo shown on the job's Gallery card (empty = the newest After photo)
   galleryCoverId      String?
   /// Jobber migration: salesperson name and custom fields
@@ -584,28 +593,31 @@ model Job {
   lineItems           JobLineItem[]
   expenses            JobExpense[]
   timesheets          JobTimesheet[]
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
 
-  visits     Visit[]
-  invoices   Invoice[]
-  activities Activity[]
-  adjustments JobAdjustment[]
-  payouts     Payout[]
-  purchaseOrders PurchaseOrder[]
-  vendorBills VendorBill[]
-  checklist   JobChecklistItem[]
-  photos      JobPhoto[]
-  checkIns    JobCheckIn[]
-  punchItems  PunchItem[]
-  signOffs    JobSignOff[]
-  permits     JobPermit[]
-  customerUpdates JobCustomerUpdate[]
-  reviewRequest   ReviewRequest?
+  visits            Visit[]
+  invoices          Invoice[]
+  activities        Activity[]
+  adjustments       JobAdjustment[]
+  payouts           Payout[]
+  purchaseOrders    PurchaseOrder[]
+  vendorBills       VendorBill[]
+  checklist         JobChecklistItem[]
+  photos            JobPhoto[]
+  checkIns          JobCheckIn[]
+  punchItems        PunchItem[]
+  signOffs          JobSignOff[]
+  permits           JobPermit[]
+  customerUpdates   JobCustomerUpdate[]
+  reviewRequest     ReviewRequest?
+  changeOrders      ChangeOrder[]
+  reviews           Review[]
   /// Set when this job is the work for a service call (it sits in the Service Calls column)
-  serviceCall ServiceCall? @relation("ServiceWork")
+  serviceCall       ServiceCall?        @relation("ServiceWork")
   /// Service calls about this finished project
-  serviceCallsAbout ServiceCall[] @relation("ServiceOriginal")
+  serviceCallsAbout ServiceCall[]       @relation("ServiceOriginal")
+
   @@index([customerId])
   @@index([stageId])
   @@index([quoteId])
@@ -637,58 +649,60 @@ model JobAdjustment {
   voidedById   String?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
+
   @@index([jobId])
   @@index([repId])
   @@index([crewMemberId])
 }
 
 model CrewMember {
-  id      String  @id @default(cuid())
-  name    String  @unique
-  kind    String  @default("installer") // installer, staff, subcontractor
-  phone   String?
-  active  Boolean @default(true)
-  userId  String? @unique
-  user    User?   @relation(fields: [userId], references: [id])
+  id          String            @id @default(cuid())
+  name        String            @unique
+  kind        String            @default("installer") // installer, staff, subcontractor
+  phone       String?
+  active      Boolean           @default(true)
+  userId      String?           @unique
+  user        User?             @relation(fields: [userId], references: [id])
   /// Which install rate sheet this sub is paid from (Ryze has two)
   rateSheetId String?
-  rateSheet   RateSheet? @relation(fields: [rateSheetId], references: [id])
+  rateSheet   RateSheet?        @relation(fields: [rateSheetId], references: [id])
   assignments VisitAssignment[]
 }
 
 /// A subcontractor install rate sheet (Ryze has two; each sub is on one). What a sub should bill per unit of each item.
 model RateSheet {
-  id    String        @id @default(cuid())
-  name  String        @unique
-  order Int           @default(0)
+  id              String        @id @default(cuid())
+  name            String        @unique
+  order           Int           @default(0)
   /// Cities paid at the out-of-town rate, comma separated (matched against the job address's city)
-  outOfTownCities String @default("")
-  rates InstallRate[]
-  crews CrewMember[]
+  outOfTownCities String        @default("")
+  rates           InstallRate[]
+  crews           CrewMember[]
 }
 
 model InstallRate {
-  id        String    @id @default(cuid())
-  sheetId   String
-  sheet     RateSheet @relation(fields: [sheetId], references: [id], onDelete: Cascade)
+  id            String    @id @default(cuid())
+  sheetId       String
+  sheet         RateSheet @relation(fields: [sheetId], references: [id], onDelete: Cascade)
   /// The service as it reads on the sheet (e.g. "Turf installation (1-1500 sq ft)")
-  name      String
+  name          String
   /// The service it belongs to, the same on both sheets (e.g. "Turf installation"); quote items are linked to a service (ServiceLink)
-  service   String    @default("")
+  service       String    @default("")
   /// Words that find it on a contract line, comma separated (e.g. "turf, synthetic grass"); the longest match wins
-  matches   String    @default("")
-  productId String?
+  matches       String    @default("")
+  productId     String?
   /// sq ft, lin ft, ea, ton, hr...
-  unit      String    @default("ea")
+  unit          String    @default("ea")
   /// Size tier: this rate applies when the line's quantity is in [minQty, maxQty] (e.g. turf 1-1500 sq ft)
-  minQty    Decimal?  @db.Decimal(12, 2)
-  maxQty    Decimal?  @db.Decimal(12, 2)
+  minQty        Decimal?  @db.Decimal(12, 2)
+  maxQty        Decimal?  @db.Decimal(12, 2)
   /// In-valley rate
-  rate      Decimal   @db.Decimal(12, 2)
+  rate          Decimal   @db.Decimal(12, 2)
   /// Out-of-town rate (the sheet's outOfTownCities); empty = same as in valley
-  rateOutOfTown Decimal? @db.Decimal(12, 2)
-  order     Int       @default(0)
-  updatedAt DateTime  @default(now()) @updatedAt
+  rateOutOfTown Decimal?  @db.Decimal(12, 2)
+  order         Int       @default(0)
+  updatedAt     DateTime  @default(now()) @updatedAt
+
   @@index([sheetId])
 }
 
@@ -704,47 +718,49 @@ model ServiceLink {
 
 /// A commission or sub payout the project manager finalized for a job.
 model Payout {
-  id           String   @id @default(cuid())
+  id            String   @id @default(cuid())
   /// rep (sales commission) or sub (subcontractor pay)
-  kind         String
-  jobId        String
-  job          Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
-  repId        String?
-  crewMemberId String?
+  kind          String
+  jobId         String
+  job           Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  repId         String?
+  crewMemberId  String?
   /// What the numbers said (commission before deductions, or the sub's expected pay from the rate sheet)
-  expected     Decimal  @db.Decimal(12, 2)
+  expected      Decimal  @db.Decimal(12, 2)
   /// The sub's invoice total, as entered by the PM
-  invoiced     Decimal? @db.Decimal(12, 2)
-  deductions   Decimal  @default(0) @db.Decimal(12, 2)
+  invoiced      Decimal? @db.Decimal(12, 2)
+  deductions    Decimal  @default(0) @db.Decimal(12, 2)
   /// What gets paid
-  amount       Decimal  @db.Decimal(12, 2)
+  amount        Decimal  @db.Decimal(12, 2)
   /// The breakdown at the time (lines, rates, discount and fee %, deductions)
-  details      Json?
-  note         String?
+  details       Json?
+  note          String?
   finalizedById String?
-  createdAt    DateTime @default(now())
+  createdAt     DateTime @default(now())
+
   @@index([jobId])
   @@index([kind, createdAt])
 }
 
 model Visit {
-  id          String    @id @default(cuid())
-  jobberId    String?   @unique
-  jobId       String?
-  job         Job?      @relation(fields: [jobId], references: [id])
-  title       String?
-  status      String
-  allDay      Boolean   @default(false)
-  startAt     DateTime?
-  endAt       DateTime?
-  completedAt DateTime?
-  completedBy String?
-  instructions String?
-  clientConfirmed Boolean @default(false)
+  id              String            @id @default(cuid())
+  jobberId        String?           @unique
+  jobId           String?
+  job             Job?              @relation(fields: [jobId], references: [id])
+  title           String?
+  status          String
+  allDay          Boolean           @default(false)
+  startAt         DateTime?
+  endAt           DateTime?
+  completedAt     DateTime?
+  completedBy     String?
+  instructions    String?
+  clientConfirmed Boolean           @default(false)
   /// Names of the Jobber users on this visit (crews aren't re-created from Jobber; David adds crews himself)
-  jobberAssignees String[] @default([])
-  createdAt   DateTime  @default(now())
-  assignments VisitAssignment[]
+  jobberAssignees String[]          @default([])
+  createdAt       DateTime          @default(now())
+  assignments     VisitAssignment[]
+
   @@index([jobId])
   @@index([startAt])
 }
@@ -762,39 +778,40 @@ model VisitAssignment {
 // ───────────── Money ─────────────
 
 model Invoice {
-  id         String    @id @default(cuid())
-  jobberId   String?   @unique
-  number     Int       @unique
-  subject    String?
-  status     String // draft, sent, past_due, paid, partial, void
-  kind       String    @default("standard") // deposit, progress, final, standard
-  customerId String
-  customer   Customer  @relation(fields: [customerId], references: [id])
-  jobId      String?
-  job        Job?      @relation(fields: [jobId], references: [id])
+  id            String            @id @default(cuid())
+  jobberId      String?           @unique
+  number        Int               @unique
+  subject       String?
+  status        String // draft, sent, past_due, paid, partial, void
+  kind          String            @default("standard") // deposit, progress, final, standard
+  customerId    String
+  customer      Customer          @relation(fields: [customerId], references: [id])
+  jobId         String?
+  job           Job?              @relation(fields: [jobId], references: [id])
   /// Set on the deposit invoice recorded against a contract
-  contractId String?
-  contract   Contract? @relation(fields: [contractId], references: [id])
-  total      Decimal   @default(0) @db.Decimal(12, 2)
-  paid       Decimal   @default(0) @db.Decimal(12, 2)
-  balance    Decimal   @default(0) @db.Decimal(12, 2)
-  issuedAt   DateTime?
-  dueAt      DateTime?
-  jobberUrl  String?
+  contractId    String?
+  contract      Contract?         @relation(fields: [contractId], references: [id])
+  total         Decimal           @default(0) @db.Decimal(12, 2)
+  paid          Decimal           @default(0) @db.Decimal(12, 2)
+  balance       Decimal           @default(0) @db.Decimal(12, 2)
+  issuedAt      DateTime?
+  dueAt         DateTime?
+  jobberUrl     String?
   /// The customer's private link (/i/<token>)
-  publicToken String?  @unique
+  publicToken   String?           @unique
   /// Why and when it was voided, and by whom (cleared if the void is undone)
-  voidedAt    DateTime?
-  voidedById  String?
-  voidReason  String?
+  voidedAt      DateTime?
+  voidedById    String?
+  voidReason    String?
   /// Jobber migration: Jobber's own status word, tax/discount/deposit amounts and custom fields
-  jobberStatus String?
+  jobberStatus  String?
   jobberAmounts Json?
-  customFields Json?
-  lineItems  InvoiceLineItem[]
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
-  payments   Payment[]
+  customFields  Json?
+  lineItems     InvoiceLineItem[]
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  payments      Payment[]
+
   @@index([customerId])
   @@index([jobId])
   @@index([contractId])
@@ -813,14 +830,15 @@ model Payment {
   jobberId   String?  @unique
   note       String?
   createdAt  DateTime @default(now())
+
   @@index([invoiceId])
 }
 
 /// Company settings managers can change without a developer (thresholds, defaults, templates)
 model Setting {
-  key       String   @id
-  value     Json
-  updatedAt DateTime @updatedAt
+  key         String   @id
+  value       Json
+  updatedAt   DateTime @updatedAt
   updatedById String?
 }
 
@@ -856,50 +874,51 @@ model ImportChunk {
 /// A contract made from an approved quote: the scope, price and terms are copied in when it is created,
 /// so later edits to the quote or the standard terms never change what the customer signed.
 model Contract {
-  id            String    @id @default(cuid())
-  number        Int       @unique
-  quoteId       String    @unique
-  quote         Quote     @relation(fields: [quoteId], references: [id])
-  opportunityId String?
-  opportunity   Opportunity? @relation(fields: [opportunityId], references: [id])
-  customerId    String
-  customer      Customer  @relation(fields: [customerId], references: [id])
-  status        String    @default("draft") // draft, sent, viewed, signed, void
-  title         String
+  id                  String       @id @default(cuid())
+  number              Int          @unique
+  quoteId             String       @unique
+  quote               Quote        @relation(fields: [quoteId], references: [id])
+  opportunityId       String?
+  opportunity         Opportunity? @relation(fields: [opportunityId], references: [id])
+  customerId          String
+  customer            Customer     @relation(fields: [customerId], references: [id])
+  status              String       @default("draft") // draft, sent, viewed, signed, void
+  title               String
   /// { option, items: [{ name, description, quantity, unit, unitPrice, total }], subtotal, discount, total }
-  scope         Json
-  terms         String
-  total         Decimal   @db.Decimal(12, 2)
-  depositAmount Decimal   @default(0) @db.Decimal(12, 2)
-  paymentMethod String    @default("cash") // cash (card, check, ACH) or financing (GoodLeap)
+  scope               Json
+  terms               String
+  total               Decimal      @db.Decimal(12, 2)
+  depositAmount       Decimal      @default(0) @db.Decimal(12, 2)
+  paymentMethod       String       @default("cash") // cash (card, check, ACH) or financing (GoodLeap)
   /// When the customer picked how to pay (after signing, since 2026-11-28 they sign once on the proposal)
-  paymentChosenAt DateTime?
+  paymentChosenAt     DateTime?
   /// Secret for the customer signing link (/c/<token>)
-  publicToken   String?   @unique
-  sentAt        DateTime?
-  viewedAt      DateTime?
-  signedAt      DateTime?
-  signerName    String?
-  signerIp      String?
-  signerAgent   String?
+  publicToken         String?      @unique
+  sentAt              DateTime?
+  viewedAt            DateTime?
+  signedAt            DateTime?
+  signerName          String?
+  signerIp            String?
+  signerAgent         String?
   /// The drawn signature as a PNG data URL
-  signature     String?
+  signature           String?
   financingApprovedAt DateTime?
   /// Who finances it when paymentMethod is "financing": null = GoodLeap, else another lender's name (from setting financing.otherLenders),
   /// picked after GoodLeap (or another lender) didn't approve the customer (David, 2026-12-01)
   financingLender     String?
   /// Lenders that turned this customer down, newest last, e.g. ["GoodLeap"]
-  financingDeclined   String[]  @default([])
+  financingDeclined   String[]     @default([])
   /// Skipping the deposit needs a manager: pending (asked), approved or rejected
   depositWaiver       String?
   depositWaiverReason String?
   depositWaiverById   String?
   /// Install day the rep picked with the customer (Arizona midnight); set when the deal moves to production
   installAt           DateTime?
-  createdById   String?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
-  invoices      Invoice[]
+  createdById         String?
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+  invoices            Invoice[]
+
   @@index([customerId])
   @@index([opportunityId])
 }
@@ -907,6 +926,73 @@ model Contract {
 // ───────────── Automations ─────────────
 
 /// "When a deal has sat in fromStage for `hours` with no new activity, move it to toStage."
+/// A change order (David, 2026-12-02): the customer adds onto a project. It lives on the customer, is linked to one of
+/// their jobs, and is signed like a contract. Once signed and linked it adds to that job's invoice (one invoice per job),
+/// its value, purchase orders, sub pay, the crew's work order and the rep's commission.
+model ChangeOrder {
+  id             String            @id @default(cuid())
+  number         Int               @unique @default(autoincrement())
+  customerId     String
+  customer       Customer          @relation(fields: [customerId], references: [id])
+  jobId          String?
+  job            Job?              @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  title          String
+  /// What's changing, in plain words, for the customer and the crew
+  notes          String?
+  /// draft, sent, viewed, approved, declined, void
+  status         String            @default("draft")
+  subtotal       Decimal           @default(0) @db.Decimal(12, 2)
+  discount       Decimal           @default(0) @db.Decimal(12, 2)
+  total          Decimal           @default(0) @db.Decimal(12, 2)
+  /// Secret for the customer signing link (/co/<token>)
+  publicToken    String?           @unique
+  sentAt         DateTime?
+  viewedAt       DateTime?
+  approvedAt     DateTime?
+  signerName     String?
+  signature      String?
+  signerIp       String?
+  signerAgent    String?
+  declinedAt     DateTime?
+  declineReason  String?
+  /// When it was added to the job (invoice, job value, POs); null until it's signed and linked to a job
+  appliedAt      DateTime?
+  /// The invoice its total was added to
+  invoiceId      String?
+  /// Crew or PM ticked "Change order work done" on the job
+  doneAt         DateTime?
+  doneById       String?
+  voidedAt       DateTime?
+  voidReason     String?
+  createdById    String?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  lines          ChangeOrderLine[]
+  purchaseOrders PurchaseOrder[]
+
+  @@index([customerId])
+  @@index([jobId])
+  @@index([status, updatedAt])
+}
+
+model ChangeOrderLine {
+  id            String      @id @default(cuid())
+  changeOrderId String
+  changeOrder   ChangeOrder @relation(fields: [changeOrderId], references: [id], onDelete: Cascade)
+  productId     String?
+  product       Product?    @relation(fields: [productId], references: [id], onDelete: SetNull)
+  name          String
+  description   String?
+  section       String?
+  quantity      Decimal     @db.Decimal(12, 2)
+  unit          PricingUnit @default(EACH)
+  unitPrice     Decimal     @db.Decimal(12, 2)
+  unitCost      Decimal     @default(0) @db.Decimal(12, 2)
+  order         Int         @default(0)
+
+  @@index([changeOrderId])
+}
+
 model AutomationRule {
   id          String    @id @default(cuid())
   name        String
@@ -934,20 +1020,20 @@ model GeoCache {
 
 /// A to-do anyone can add from the Calendar, optionally about a client and shared with teammates.
 model Task {
-  id          String    @id @default(cuid())
-  title       String
-  notes       String?
+  id            String         @id @default(cuid())
+  title         String
+  notes         String?
   /// When it's due. hasTime is false for "any time that day" (stored at Arizona noon).
-  dueAt       DateTime
-  hasTime     Boolean   @default(false)
-  customerId  String?
-  customer    Customer? @relation(fields: [customerId], references: [id])
-  createdById String
-  createdBy   User      @relation("TaskCreator", fields: [createdById], references: [id])
-  completedAt DateTime?
+  dueAt         DateTime
+  hasTime       Boolean        @default(false)
+  customerId    String?
+  customer      Customer?      @relation(fields: [customerId], references: [id])
+  createdById   String
+  createdBy     User           @relation("TaskCreator", fields: [createdById], references: [id])
+  completedAt   DateTime?
   completedById String?
-  createdAt   DateTime  @default(now())
-  assignees   TaskAssignee[]
+  createdAt     DateTime       @default(now())
+  assignees     TaskAssignee[]
 
   @@index([dueAt])
   @@index([customerId])
@@ -965,49 +1051,49 @@ model TaskAssignee {
 
 /// A sales appointment recording from Siro (summary and link; the audio stays in Siro)
 model CallRecording {
-  id             String       @id @default(cuid())
-  siroRecordingId String      @unique
-  appointmentId  String?
-  appointment    Appointment? @relation(fields: [appointmentId], references: [id])
-  customerId     String?
-  opportunityId  String?
-  title          String?
-  summary        String?
-  details        Json?
-  link           String?
-  durationMs     Int?
-  result         String?
-  recordedAt     DateTime?
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
+  id              String       @id @default(cuid())
+  siroRecordingId String       @unique
+  appointmentId   String?
+  appointment     Appointment? @relation(fields: [appointmentId], references: [id])
+  customerId      String?
+  opportunityId   String?
+  title           String?
+  summary         String?
+  details         Json?
+  link            String?
+  durationMs      Int?
+  result          String?
+  recordedAt      DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
 
   @@index([customerId])
 }
 
 /// A GoodLeap loan linked to a customer (and their deal / job). Status is refreshed from GoodLeap every hour.
 model FinancingLoan {
-  id             String    @id @default(cuid())
+  id                String    @id @default(cuid())
   /// Empty until the customer submits a ShareApp application (then found by referenceNumber)
-  goodleapLoanId String?   @unique
-  customerId     String
-  quoteId        String?
+  goodleapLoanId    String?   @unique
+  customerId        String
+  quoteId           String?
   /// The GoodLeap application link sent to the customer (ShareApp)
-  shareLink      String?
-  shareEmail     String?
-  opportunityId  String?
-  jobId          String?
-  amount         Decimal?  @db.Decimal(12, 2)
-  status         String?
-  applicantName  String?
-  referenceNumber String?   @unique
+  shareLink         String?
+  shareEmail        String?
+  opportunityId     String?
+  jobId             String?
+  amount            Decimal?  @db.Decimal(12, 2)
+  status            String?
+  applicantName     String?
+  referenceNumber   String?   @unique
   installCompleteAt DateTime?
-  raw            Json?
-  rawStatus      Json?
-  lastCheckedAt  DateTime?
-  lastError      String?
-  createdById    String?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  raw               Json?
+  rawStatus         Json?
+  lastCheckedAt     DateTime?
+  lastError         String?
+  createdById       String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
   @@index([customerId])
   @@index([jobId])
@@ -1015,17 +1101,17 @@ model FinancingLoan {
 
 /// A picture shown on the customer's quote (e.g. the ArcSite design for an option). Kept in the database so links never expire.
 model QuoteImage {
-  id        String   @id @default(cuid())
-  quoteId   String
-  quote     Quote    @relation(fields: [quoteId], references: [id], onDelete: Cascade)
-  optionId  String?
+  id         String   @id @default(cuid())
+  quoteId    String
+  quote      Quote    @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  optionId   String?
   /// Set for a line item's photo (shown on its card and as its swatch)
   lineItemId String?
   /// Where it came from, e.g. "arcsite:<drawingId>"
-  source    String?
-  mime      String
-  data      Bytes
-  createdAt DateTime @default(now())
+  source     String?
+  mime       String
+  data       Bytes
+  createdAt  DateTime @default(now())
 
   @@index([quoteId])
 }
@@ -1045,21 +1131,21 @@ model PresentationSlide {
 /// Team messaging (David, 2026-11-29: replaces Slack). A channel is a group conversation; a DM is a private one
 /// between two or more people.
 model ChatChannel {
-  id          String   @id @default(cuid())
+  id            String        @id @default(cuid())
   /// "channel" or "dm"
-  kind        String   @default("channel")
-  name        String?
-  description String?
+  kind          String        @default("channel")
+  name          String?
+  description   String?
   /// Channels only. "team" = every staff member is in it automatically; "private" = only the people added.
-  visibility  String   @default("team")
+  visibility    String        @default("team")
   /// DMs only: the sorted user ids, so the same people always land in the same conversation.
-  dmKey       String?  @unique
-  createdById String?
-  archivedAt  DateTime?
-  createdAt   DateTime @default(now())
-  lastMessageAt DateTime @default(now())
-  members     ChatMember[]
-  messages    ChatMessage[]
+  dmKey         String?       @unique
+  createdById   String?
+  archivedAt    DateTime?
+  createdAt     DateTime      @default(now())
+  lastMessageAt DateTime      @default(now())
+  members       ChatMember[]
+  messages      ChatMessage[]
 
   @@index([lastMessageAt])
 }
@@ -1082,21 +1168,21 @@ model ChatMember {
 }
 
 model ChatMessage {
-  id        String   @id @default(cuid())
-  channelId String
-  channel   ChatChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
-  userId    String
-  user      User     @relation(fields: [userId], references: [id])
-  body      String   @default("")
-  createdAt DateTime @default(now())
-  deletedAt DateTime?
+  id          String           @id @default(cuid())
+  channelId   String
+  channel     ChatChannel      @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User             @relation(fields: [userId], references: [id])
+  body        String           @default("")
+  createdAt   DateTime         @default(now())
+  deletedAt   DateTime?
   /// A message RyzeOS posts on its own with a styled card, e.g. the sale celebration in #show-me-the-money:
   /// { type: "sale", ... } (src/lib/sale-celebration.ts). `body` keeps a plain-text version for previews, search and alerts.
-  card      Json?
+  card        Json?
   /// The card changed after posting (install date picked, contract voided), so open conversations pick it up.
-  editedAt  DateTime?
+  editedAt    DateTime?
   /// Keeps an automatic post from going out twice, e.g. "sale:<contractId>".
-  refKey    String?  @unique
+  refKey      String?          @unique
   attachments ChatAttachment[]
 
   @@index([channelId, createdAt])
@@ -1115,28 +1201,28 @@ model ChatBlock {
 
 /// A photo (or file) on a message. Kept in the database like quote photos.
 model ChatAttachment {
-  id        String   @id @default(cuid())
+  id        String      @id @default(cuid())
   messageId String
   message   ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
   name      String
   mime      String
   size      Int
   data      Bytes
-  createdAt DateTime @default(now())
+  createdAt DateTime    @default(now())
 
   @@index([messageId])
 }
 
 /// A phone, iPad or computer that asked for notifications (Web Push).
 model PushSubscription {
-  id        String   @id @default(cuid())
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  endpoint  String   @unique
-  p256dh    String
-  auth      String
-  userAgent String?
-  createdAt DateTime @default(now())
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint   String   @unique
+  p256dh     String
+  auth       String
+  userAgent  String?
+  createdAt  DateTime @default(now())
   lastUsedAt DateTime @default(now())
 
   @@index([userId])
@@ -1160,15 +1246,15 @@ model DeviceToken {
 /// Who Ryze buys from. `supplies` are words matched against work order lines (e.g. "turf, putting green")
 /// so the job's products land on that vendor's purchase order automatically.
 model Vendor {
-  id          String   @id @default(cuid())
-  name        String   @unique
-  contactName String?
-  email       String?
-  phone       String?
-  supplies    String?
-  notes       String?
-  active      Boolean  @default(true)
-  createdAt   DateTime @default(now())
+  id             String          @id @default(cuid())
+  name           String          @unique
+  contactName    String?
+  email          String?
+  phone          String?
+  supplies       String?
+  notes          String?
+  active         Boolean         @default(true)
+  createdAt      DateTime        @default(now())
   materials      BaseMaterial[]
   purchaseOrders PurchaseOrder[]
   products       Product[]
@@ -1202,45 +1288,50 @@ model BaseMaterial {
 
 /// What the project manager sends a vendor for one job: draft, then sent, then received (or cancelled).
 model PurchaseOrder {
-  id          String    @id @default(cuid())
-  number      Int       @unique @default(autoincrement())
-  jobId       String
-  job         Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
-  vendorId    String?
-  vendor      Vendor?   @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  id            String              @id @default(cuid())
+  number        Int                 @unique @default(autoincrement())
+  jobId         String
+  job           Job                 @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  vendorId      String?
+  vendor        Vendor?             @relation(fields: [vendorId], references: [id], onDelete: SetNull)
   /// draft, sent, received, cancelled
-  status      String    @default("draft")
-  neededBy    DateTime?
-  deliverTo   String?
-  notes       String?
-  sentAt      DateTime?
-  receivedAt  DateTime?
+  status        String              @default("draft")
+  neededBy      DateTime?
+  deliverTo     String?
+  notes         String?
+  sentAt        DateTime?
+  receivedAt    DateTime?
   /// What was short or damaged (status issue), or a will-call note
-  deliveryNote String?
+  deliveryNote  String?
   /// Link the vendor opens to see the PO without a login (/po/<token>)
-  publicToken String?   @unique
-  createdById String?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
-  lines       PurchaseOrderLine[]
-  bills       VendorBill[]
+  publicToken   String?             @unique
+  /// Set when this PO only orders a change order's products (drafted when the change order was signed)
+  changeOrderId String?
+  changeOrder   ChangeOrder?        @relation(fields: [changeOrderId], references: [id], onDelete: SetNull)
+  createdById   String?
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+  lines         PurchaseOrderLine[]
+  bills         VendorBill[]
+
   @@index([jobId])
   @@index([status])
 }
 
 model PurchaseOrderLine {
-  id        String        @id @default(cuid())
-  poId      String
-  po        PurchaseOrder @relation(fields: [poId], references: [id], onDelete: Cascade)
-  name      String
-  quantity  Decimal       @db.Decimal(12, 2)
-  unit      String        @default("ea")
-  unitCost  Decimal       @default(0) @db.Decimal(12, 2)
+  id       String        @id @default(cuid())
+  poId     String
+  po       PurchaseOrder @relation(fields: [poId], references: [id], onDelete: Cascade)
+  name     String
+  quantity Decimal       @db.Decimal(12, 2)
+  unit     String        @default("ea")
+  unitCost Decimal       @default(0) @db.Decimal(12, 2)
   /// Color/style picks and how a base-material amount was worked out
-  note      String?
+  note     String?
   /// product (from the work order), material (base material from sq ft), manual
-  source    String        @default("manual")
-  order     Int           @default(0)
+  source   String        @default("manual")
+  order    Int           @default(0)
+
   @@index([poId])
 }
 
@@ -1272,34 +1363,34 @@ model AiUsage {
 
 /// A step on every job's checklist (Settings > Project checklist), in order. David's list, 2026-11-29.
 model ChecklistStep {
-  id        String   @id @default(cuid())
-  name      String
-  order     Int
+  id              String             @id @default(cuid())
+  name            String
+  order           Int
   /// Who does it: "pm" (office / project manager) or "crew" (crew leader can tick it from My jobs)
-  who       String   @default("pm")
+  who             String             @default("pm")
   /// "check" = a tick; "checkins" = the crew's daily check-ins; "photos" = needs at least one After photo before it can be ticked
-  kind      String   @default("check")
+  kind            String             @default("check")
   /// Counts as done on its own when this is true: crew_assigned, pos_sent, pos_received
-  auto      String?
+  auto            String?
   /// Production stage key the job moves to when this is ticked (only ever forward)
   movesToStageKey String?
   /// A hint shown under the step
-  help      String?
-  active    Boolean  @default(true)
-  createdAt DateTime @default(now())
-  items     JobChecklistItem[]
+  help            String?
+  active          Boolean            @default(true)
+  createdAt       DateTime           @default(now())
+  items           JobChecklistItem[]
 }
 
 /// A ticked checklist step on one job.
 model JobChecklistItem {
-  id       String   @id @default(cuid())
+  id       String        @id @default(cuid())
   jobId    String
-  job      Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  job      Job           @relation(fields: [jobId], references: [id], onDelete: Cascade)
   stepId   String
   step     ChecklistStep @relation(fields: [stepId], references: [id], onDelete: Cascade)
-  doneAt   DateTime @default(now())
+  doneAt   DateTime      @default(now())
   doneById String?
-  doneBy   User?    @relation(fields: [doneById], references: [id])
+  doneBy   User?         @relation(fields: [doneById], references: [id])
   note     String?
 
   @@unique([jobId, stepId])
@@ -1307,13 +1398,13 @@ model JobChecklistItem {
 
 /// A crew check-in: what got done today, with photos.
 model JobCheckIn {
-  id        String   @id @default(cuid())
+  id        String     @id @default(cuid())
   jobId     String
-  job       Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  job       Job        @relation(fields: [jobId], references: [id], onDelete: Cascade)
   userId    String
-  user      User     @relation(fields: [userId], references: [id])
+  user      User       @relation(fields: [userId], references: [id])
   note      String
-  createdAt DateTime @default(now())
+  createdAt DateTime   @default(now())
   photos    JobPhoto[]
 
   @@index([jobId, createdAt])
@@ -1323,50 +1414,50 @@ model JobCheckIn {
 /// before / during / after photos on the job, check-in and punch list photos. Resized in the browser; thumb is a small copy for the grid.
 /// The bytes live in Netlify Blobs when the site runs on Netlify (blob = true), otherwise in data.
 model JobPhoto {
-  id         String   @id @default(cuid())
-  customerId String
-  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  id            String            @id @default(cuid())
+  customerId    String
+  customer      Customer          @relation(fields: [customerId], references: [id], onDelete: Cascade)
   /// Empty for photos taken before there is a job (site survey)
-  jobId      String?
-  job        Job?     @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  jobId         String?
+  job           Job?              @relation(fields: [jobId], references: [id], onDelete: Cascade)
   /// The tag: site_survey, before, during, after, issue (or punch for punch list photos)
-  phase     String   @default("during")
+  phase         String            @default("during")
   /// The required photo this one fills (Settings > Required photos), e.g. "Back yard"
   requirementId String?
   requirement   PhotoRequirement? @relation(fields: [requirementId], references: [id], onDelete: SetNull)
-  caption   String?
-  checkInId String?
-  checkIn   JobCheckIn? @relation(fields: [checkInId], references: [id], onDelete: SetNull)
+  caption       String?
+  checkInId     String?
+  checkIn       JobCheckIn?       @relation(fields: [checkInId], references: [id], onDelete: SetNull)
   /// A photo of a punch list item (shown on the item, not in the main grid)
-  punchItemId String?
-  punchItem   PunchItem? @relation(fields: [punchItemId], references: [id], onDelete: Cascade)
+  punchItemId   String?
+  punchItem     PunchItem?        @relation(fields: [punchItemId], references: [id], onDelete: Cascade)
   /// photo or video. A video's bytes are saved in pieces of up to 4 MB (chunks), each its own blob (or MediaChunk row);
   /// thumb is a still frame from it.
-  kind      String   @default("photo")
-  chunks    Int      @default(0)
-  sizeBytes Int?
-  durationS Float?
-  mime      String
-  data      Bytes?
-  thumb     Bytes?
+  kind          String            @default("photo")
+  chunks        Int               @default(0)
+  sizeBytes     Int?
+  durationS     Float?
+  mime          String
+  data          Bytes?
+  thumb         Bytes?
   /// Stored in Netlify Blobs (keys photo/<id>, photo/<id>/thumb, photo/<id>/original)
-  blob      Boolean  @default(false)
+  blob          Boolean           @default(false)
   /// The photo before markup was drawn on it (data then holds the marked-up copy); kept in the database or Blobs like data
-  original  Bytes?
-  markedUp  Boolean  @default(false)
+  original      Bytes?
+  markedUp      Boolean           @default(false)
   /// Where the phone was when the photo was taken
-  lat       Float?
-  lng       Float?
-  accuracyM Float?
+  lat           Float?
+  lng           Float?
+  accuracyM     Float?
   /// When the shutter was pressed (or the file's date for a photo picked from the library)
-  takenAt   DateTime?
+  takenAt       DateTime?
   /// Picked to show on the customer's photo page (PhotoShare)
-  shared    Boolean  @default(false)
+  shared        Boolean           @default(false)
   /// Kept out of the Gallery by a manager (still on the customer's Photos tab)
-  galleryHidden Boolean @default(false)
-  takenById String?
-  takenBy   User?    @relation(fields: [takenById], references: [id])
-  createdAt DateTime @default(now())
+  galleryHidden Boolean           @default(false)
+  takenById     String?
+  takenBy       User?             @relation(fields: [takenById], references: [id])
+  createdAt     DateTime          @default(now())
 
   @@index([jobId, createdAt])
   @@index([customerId, createdAt])
@@ -1383,17 +1474,17 @@ model MediaChunk {
 
 /// A photo the team must take (Settings > Required photos). David can edit the list; the defaults are from 2026-12-01.
 model PhotoRequirement {
-  id        String   @id @default(cuid())
-  name      String
+  id             String     @id @default(cuid())
+  name           String
   /// site_survey (sales, before there's a job), before, during, after (on the job)
-  phase     String
-  help      String?
-  order     Int
-  active    Boolean  @default(true)
+  phase          String
+  help           String?
+  order          Int
+  active         Boolean    @default(true)
   /// The install can't be booked until this photo is in (David 2026-11-30: the design screenshot)
-  requiredToBook Boolean @default(false)
-  createdAt DateTime @default(now())
-  photos    JobPhoto[]
+  requiredToBook Boolean    @default(false)
+  createdAt      DateTime   @default(now())
+  photos         JobPhoto[]
 }
 
 /// The customer's photo page link (/p/<token>): shows the photos marked shared. One per customer.
@@ -1412,16 +1503,16 @@ model PhotoShare {
 
 /// A fix-it item found at the final walkthrough.
 model PunchItem {
-  id          String    @id @default(cuid())
+  id          String     @id @default(cuid())
   jobId       String
-  job         Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  job         Job        @relation(fields: [jobId], references: [id], onDelete: Cascade)
   text        String
   createdById String
-  createdBy   User      @relation("PunchAddedBy", fields: [createdById], references: [id])
+  createdBy   User       @relation("PunchAddedBy", fields: [createdById], references: [id])
   doneAt      DateTime?
   doneById    String?
-  doneBy      User?     @relation("PunchDoneBy", fields: [doneById], references: [id])
-  createdAt   DateTime  @default(now())
+  doneBy      User?      @relation("PunchDoneBy", fields: [doneById], references: [id])
+  createdAt   DateTime   @default(now())
   photos      JobPhoto[]
 
   @@index([jobId])
@@ -1445,21 +1536,21 @@ model JobSignOff {
 
 /// A permit or approval a job needs: HOA, city permit, 811 / Blue Stake, or anything else.
 model JobPermit {
-  id          String    @id @default(cuid())
+  id          String          @id @default(cuid())
   jobId       String
-  job         Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  job         Job             @relation(fields: [jobId], references: [id], onDelete: Cascade)
   /// hoa, city, bluestake, other
   kind        String
   name        String
   /// needed, submitted, approved, denied
-  status      String    @default("needed")
+  status      String          @default("needed")
   submittedAt DateTime?
   approvedAt  DateTime?
   /// Permit or ticket number
   number      String?
   notes       String?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
   files       JobPermitFile[]
 
   @@index([jobId])
@@ -1481,18 +1572,18 @@ model JobPermitFile {
 
 /// A project update sent to the customer by text and email (install scheduled, project complete).
 model JobCustomerUpdate {
-  id        String   @id @default(cuid())
-  jobId     String
-  job       Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  id       String   @id @default(cuid())
+  jobId    String
+  job      Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
   /// scheduled, complete
-  kind      String
+  kind     String
   /// What it was about, e.g. the install start time, so a new date makes a new update
-  ref       String?
-  body      String
+  ref      String?
+  body     String
   /// "text, email", or what failed
-  channels  String
-  sentById  String?
-  sentAt    DateTime @default(now())
+  channels String
+  sentById String?
+  sentAt   DateTime @default(now())
 
   @@index([jobId, kind])
 }
@@ -1502,29 +1593,30 @@ model JobCustomerUpdate {
 /// A warranty claim or service call on a finished project (David 2026-11-29). Its work lives on its own job (jobId),
 /// which sits in the Service Calls production column and carries the visits, photos, crew work order and any invoice.
 model ServiceCall {
-  id            String   @id @default(cuid())
-  number        Int      @unique
+  id            String    @id @default(cuid())
+  number        Int       @unique
   customerId    String
-  customer      Customer @relation(fields: [customerId], references: [id])
+  customer      Customer  @relation(fields: [customerId], references: [id])
   /// The finished project the problem is on (its completion date starts the warranty)
   originalJobId String?
-  originalJob   Job?     @relation("ServiceOriginal", fields: [originalJobId], references: [id], onDelete: SetNull)
-  jobId         String   @unique
-  job           Job      @relation("ServiceWork", fields: [jobId], references: [id], onDelete: Cascade)
+  originalJob   Job?      @relation("ServiceOriginal", fields: [originalJobId], references: [id], onDelete: SetNull)
+  jobId         String    @unique
+  job           Job       @relation("ServiceWork", fields: [jobId], references: [id], onDelete: Cascade)
   /// Warranty category key from Settings > Warranty (turf, pavers...)
   category      String?
   issue         String
   /// check (PM hasn't decided), warranty (no charge) or billable (assessment fee + labor and materials)
-  coverage      String   @default("check")
+  coverage      String    @default("check")
   /// open, done, cancelled
-  status        String   @default("open")
+  status        String    @default("open")
   /// call, text, email, in_person, crew
   reportedVia   String?
   resolution    String?
   createdById   String?
   closedAt      DateTime?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
   @@index([customerId])
   @@index([originalJobId])
   @@index([status, createdAt])
@@ -1533,20 +1625,20 @@ model ServiceCall {
 // ───────────── Events team (home shows, fairs, store events) ─────────────
 
 model Event {
-  id             String   @id @default(cuid())
+  id             String         @id @default(cuid())
   name           String
   /// planned, confirmed, done, cancelled
-  status         String   @default("planned")
+  status         String         @default("planned")
   /// Arizona days, YYYY-MM-DD; a home show over a weekend runs startDay to endDay
   startDay       String
   endDay         String
   /// Daily hours at the booth, "HH:MM" Arizona time. Anyone still on the clock after closing (plus the grace in Settings) is clocked out.
-  opensAt        String   @default("09:00")
-  closesAt       String   @default("17:00")
+  opensAt        String         @default("09:00")
+  closesAt       String         @default("17:00")
   venue          String?
   street         String?
   city           String?
-  state          String?  @default("AZ")
+  state          String?        @default("AZ")
   zip            String?
   /// Where the booth is, for the clock-out geofence. Set from the address or with "Use my location here" at the venue.
   latitude       Float?
@@ -1554,18 +1646,19 @@ model Event {
   /// census (from the address), device (set at the venue) or approx (city centre only, so no geofence)
   locationSource String?
   /// Leaving farther than this from the booth clocks a worker out
-  radiusFeet     Int      @default(1000)
+  radiusFeet     Int            @default(1000)
   /// Booth or entry fee, for cost per lead
-  cost           Decimal? @db.Decimal(12, 2)
+  cost           Decimal?       @db.Decimal(12, 2)
   /// Booth number, load-in times, parking, what to bring...
   notes          String?
   createdById    String?
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
   contacts       EventContact[]
   shifts         EventShift[]
   timeEntries    TimeEntry[]
   opportunities  Opportunity[]
+
   @@index([startDay])
   @@index([endDay])
 }
@@ -1582,6 +1675,7 @@ model EventContact {
   email   String?
   notes   String?
   order   Int     @default(0)
+
   @@index([eventId])
 }
 
@@ -1605,6 +1699,7 @@ model EventShift {
   event   Event  @relation(fields: [eventId], references: [id], onDelete: Cascade)
   userId  String
   user    User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   @@unique([eventId, userId])
   @@index([userId])
 }
@@ -1639,6 +1734,7 @@ model TimeEntry {
   editedById       String?
   editedAt         DateTime?
   createdAt        DateTime  @default(now())
+
   @@index([userId, clockInAt])
   @@index([eventId])
   @@index([clockOutAt])
@@ -1657,6 +1753,7 @@ model SalesCarryover {
   onBoard   Boolean  @default(true)
   note      String?
   createdAt DateTime @default(now())
+
   @@index([soldOn])
 }
 
@@ -1697,55 +1794,55 @@ model TextMessage {
 /// A bill Ryze gets from a vendor for a job (Moon Valley, Ewing, TurfHub, a dump fee...). David (2026-12-01): snap a photo or
 /// upload the PDF on the job page, the CRM reads it, the project manager checks it, and the real cost goes into the job's profit.
 model VendorBill {
-  id          String    @id @default(cuid())
-  number      Int       @unique @default(autoincrement())
+  id              String           @id @default(cuid())
+  number          Int              @unique @default(autoincrement())
   /// Empty for an emailed bill the CRM couldn't match to a job yet (it waits on the Vendor bills page)
-  jobId       String?
-  job         Job?      @relation(fields: [jobId], references: [id], onDelete: Cascade)
-  vendorId    String?
-  vendor      Vendor?   @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  jobId           String?
+  job             Job?             @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  vendorId        String?
+  vendor          Vendor?          @relation(fields: [vendorId], references: [id], onDelete: SetNull)
   /// upload (job page) or email (sent to the bills@ address, David 2026-12-01)
-  source      String    @default("upload")
+  source          String           @default("upload")
   /// Resend's id for the email and the attachment (or "<email id>:body" for a bill in the email text), so a retried webhook isn't saved twice
-  emailId     String?
-  emailPartId String?   @unique
-  emailFrom   String?
-  emailSubject String?
+  emailId         String?
+  emailPartId     String?          @unique
+  emailFrom       String?
+  emailSubject    String?
   /// What the bill says about the job (PO #, job name / ship-to, address), and how the CRM picked the job
-  poRef       String?
-  jobRef      String?
-  matchNote   String?
+  poRef           String?
+  jobRef          String?
+  matchNote       String?
   /// The vendor's name as printed on the bill
-  vendorName  String?
+  vendorName      String?
   /// The purchase order this bill is for (compared line by line)
   purchaseOrderId String?
-  purchaseOrder   PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id], onDelete: SetNull)
+  purchaseOrder   PurchaseOrder?   @relation(fields: [purchaseOrderId], references: [id], onDelete: SetNull)
   /// reading (sent to be read), review (waiting for the PM), approved (counts in profit), failed (couldn't be read; type it in)
-  status      String    @default("reading")
-  billNumber  String?
-  billDate    DateTime?
-  subtotal    Decimal?  @db.Decimal(12, 2)
-  tax         Decimal?  @db.Decimal(12, 2)
+  status          String           @default("reading")
+  billNumber      String?
+  billDate        DateTime?
+  subtotal        Decimal?         @db.Decimal(12, 2)
+  tax             Decimal?         @db.Decimal(12, 2)
   /// Delivery, fuel and other fees on the bill
-  fees        Decimal?  @db.Decimal(12, 2)
-  total       Decimal   @default(0) @db.Decimal(12, 2)
-  notes       String?
+  fees            Decimal?         @db.Decimal(12, 2)
+  total           Decimal          @default(0) @db.Decimal(12, 2)
+  notes           String?
   /// What the reader wasn't sure about, shown to the PM
-  readNote    String?
-  readModel   String?
-  readAt      DateTime?
+  readNote        String?
+  readModel       String?
+  readAt          DateTime?
   /// The file: photo (JPEG) or PDF. In Netlify Blobs (store "bills", key = id) when blob is true, else in data.
-  fileName    String
-  mime        String
-  sizeBytes   Int       @default(0)
-  blob        Boolean   @default(false)
-  data        Bytes?
-  uploadedById String?
-  approvedById String?
-  approvedAt  DateTime?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
-  lines       VendorBillLine[]
+  fileName        String
+  mime            String
+  sizeBytes       Int              @default(0)
+  blob            Boolean          @default(false)
+  data            Bytes?
+  uploadedById    String?
+  approvedById    String?
+  approvedAt      DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  lines           VendorBillLine[]
 
   @@index([jobId])
   @@index([status])
@@ -1836,32 +1933,32 @@ model ReviewRequest {
 
 /// One pass over Jobber's API: full, incremental (changed since the last pass) or a dry run (checks the mapping, writes nothing but the raw backup).
 model JobberRun {
-  id          String    @id @default(cuid())
-  mode        String // full | incremental | dry_run
-  status      String    @default("running") // running | paused | done | failed | cancelled | rolled_back
+  id             String          @id @default(cuid())
+  mode           String // full | incremental | dry_run
+  status         String          @default("running") // running | paused | done | failed | cancelled | rolled_back
   /// Where the run is: { phase, after, pageSize, ... } so the next step resumes exactly there
-  cursor      Json
+  cursor         Json
   /// Per entity: { fetched, created, updated, unchanged, failed, skipped, jobberTotal }
-  stats       Json      @default("{}")
+  stats          Json            @default("{}")
   /// Records changed since this time (incremental runs)
-  since       DateTime?
+  since          DateTime?
   reconciliation Json?
-  error       String?
+  error          String?
   /// Only one step runs at a time: a step holds the run until this time
-  lockedUntil DateTime?
-  lastStepAt  DateTime?
-  createdById String?
-  startedAt   DateTime  @default(now())
-  finishedAt  DateTime?
-  rolledBackAt DateTime?
-  items       JobberRunItem[]
+  lockedUntil    DateTime?
+  lastStepAt     DateTime?
+  createdById    String?
+  startedAt      DateTime        @default(now())
+  finishedAt     DateTime?
+  rolledBackAt   DateTime?
+  items          JobberRunItem[]
 
   @@index([startedAt])
 }
 
 /// What a run did to one RyzeOS row: created, updated (with the old values, so it can be undone) or failed (with why).
 model JobberRunItem {
-  id        String   @id @default(cuid())
+  id        String    @id @default(cuid())
   runId     String
   run       JobberRun @relation(fields: [runId], references: [id], onDelete: Cascade)
   entity    String
@@ -1872,7 +1969,7 @@ model JobberRunItem {
   action    String // created | updated | failed | would_create | would_update
   before    Json?
   error     String?
-  createdAt DateTime @default(now())
+  createdAt DateTime  @default(now())
 
   @@index([runId, action])
   @@index([runId, createdAt])
@@ -1880,17 +1977,17 @@ model JobberRunItem {
 
 /// Raw backup: the latest copy of every record exactly as Jobber's API returned it.
 model JobberRaw {
-  id        String   @id @default(cuid())
-  entity    String
-  jobberId  String
-  data      Json
-  hash      String
+  id              String    @id @default(cuid())
+  entity          String
+  jobberId        String
+  data            Json
+  hash            String
   /// Hash of the copy last mapped into RyzeOS (equal to hash = nothing new to import)
-  mappedHash String?
+  mappedHash      String?
   jobberUpdatedAt DateTime?
-  firstRunId String?
-  lastRunId  String?
-  fetchedAt DateTime @default(now())
+  firstRunId      String?
+  lastRunId       String?
+  fetchedAt       DateTime  @default(now())
 
   @@unique([entity, jobberId])
   @@index([entity, fetchedAt])
@@ -1899,33 +1996,33 @@ model JobberRaw {
 /// A file or photo attached in Jobber, copied into RyzeOS storage (Supabase Storage, else Netlify Blobs, else the database).
 /// Images also show on the customer's Photos tab (photoId).
 model JobberFile {
-  id          String    @id @default(cuid())
-  jobberId    String    @unique
-  customerId  String?
-  customer    Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
-  jobId       String?
-  quoteId     String?
-  invoiceId   String?
+  id              String    @id @default(cuid())
+  jobberId        String    @unique
+  customerId      String?
+  customer        Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  jobId           String?
+  quoteId         String?
+  invoiceId       String?
   /// The Jobber record it was attached to, e.g. client / Z2lk…
-  parentEntity String
-  parentJobberId String
-  fileName    String
-  contentType String?
-  sizeBytes   Int?
+  parentEntity    String
+  parentJobberId  String
+  fileName        String
+  contentType     String?
+  sizeBytes       Int?
   /// pending | saved | failed
-  status      String    @default("pending")
+  status          String    @default("pending")
   /// supabase | blobs | db | photo
-  storage     String?
-  storageKey  String?
-  data        Bytes?
-  photoId     String?
+  storage         String?
+  storageKey      String?
+  data            Bytes?
+  photoId         String?
   /// Jobber's download link (expires after a while; refreshed from Jobber when it has)
-  sourceUrl   String?
-  error       String?
-  attempts    Int       @default(0)
+  sourceUrl       String?
+  error           String?
+  attempts        Int       @default(0)
   jobberCreatedAt DateTime?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   @@index([status])
   @@index([customerId])
@@ -1944,6 +2041,7 @@ model InvoiceLineItem {
   total       Decimal  @default(0) @db.Decimal(12, 2)
   taxable     Boolean  @default(false)
   order       Int      @default(0)
+
   @@index([invoiceId])
 }
 
@@ -1959,41 +2057,70 @@ model JobLineItem {
   unitCost    Decimal? @db.Decimal(12, 2)
   total       Decimal  @default(0) @db.Decimal(12, 2)
   order       Int      @default(0)
+
   @@index([jobId])
 }
 
 /// An expense logged in Jobber (history only: kept apart from vendor bills and payroll)
 model JobExpense {
-  id          String    @id @default(cuid())
-  jobberId    String?   @unique
-  jobId       String?
-  job         Job?      @relation(fields: [jobId], references: [id], onDelete: SetNull)
-  title       String
-  description String?
-  total       Decimal   @default(0) @db.Decimal(12, 2)
-  date        DateTime?
-  enteredBy   String?
-  paidBy      String?
+  id             String    @id @default(cuid())
+  jobberId       String?   @unique
+  jobId          String?
+  job            Job?      @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  title          String
+  description    String?
+  total          Decimal   @default(0) @db.Decimal(12, 2)
+  date           DateTime?
+  enteredBy      String?
+  paidBy         String?
   reimbursableTo String?
-  createdAt   DateTime  @default(now())
+  createdAt      DateTime  @default(now())
+
   @@index([jobId])
 }
 
 /// A Jobber timesheet entry (history only: never counted in event pay or payroll)
 model JobTimesheet {
-  id          String    @id @default(cuid())
-  jobberId    String?   @unique
-  jobId       String?
-  job         Job?      @relation(fields: [jobId], references: [id], onDelete: SetNull)
-  userName    String?
-  userId      String?
-  startAt     DateTime?
-  endAt       DateTime?
+  id              String    @id @default(cuid())
+  jobberId        String?   @unique
+  jobId           String?
+  job             Job?      @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  userName        String?
+  userId          String?
+  startAt         DateTime?
+  endAt           DateTime?
   durationSeconds Int?
-  label       String?
-  note        String?
-  approved    Boolean?
-  createdAt   DateTime  @default(now())
+  label           String?
+  note            String?
+  approved        Boolean?
+  createdAt       DateTime  @default(now())
+
   @@index([jobId])
   @@index([startAt])
+}
+
+/// A review NiceJob collected (Google, Facebook…), sent in by Zapier ("Review Created or Updated"). See src/lib/review-posts.ts.
+model Review {
+  id           String    @id @default(cuid())
+  /// NiceJob's review id (or a fingerprint when Zapier sends none), so an update never makes a second row or post
+  externalId   String    @unique
+  rating       Int
+  reviewerName String?
+  text         String?
+  /// Where it was left, e.g. "Google"
+  source       String?
+  reviewedAt   DateTime  @default(now())
+  customerId   String?
+  customer     Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  jobId        String?
+  job          Job?      @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  /// The sales rep on the matched job's deal
+  repId        String?
+  /// Posted to #general (5 stars)
+  postedAt     DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([reviewedAt])
+  @@index([customerId])
 }

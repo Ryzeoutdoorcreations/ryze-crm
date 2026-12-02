@@ -31,6 +31,8 @@ import { portalLink, revokePortal, sendPortalLink } from "@/lib/portal";
 import { emailReady } from "@/lib/email";
 import { CopyLink } from "@/components/copy-link";
 import { reviewStatusLabel, sendReviewNow, setReviewOptOut } from "@/lib/reviews";
+import { CO_STATUS } from "@/lib/change-orders";
+import { canEditChangeOrders, canSeeChangeOrders } from "@/lib/change-order-access";
 import { DesktopHeader, InfoRow, linkCls, PropertiesCard, WorkOverview, BillingCard, PlusMenu, MoneyCard, TagsCard, LastCommunicationCard, NotesCard,
   WORK_KINDS, type WorkKind, type WorkRow } from "@/components/customer-desktop";
 
@@ -167,6 +169,8 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       serviceCalls: { orderBy: { createdAt: "desc" }, include: { job: { select: { visits: { select: { startAt: true, completedAt: true } } } } } },
       contracts: { select: { id: true, number: true, status: true, total: true, createdAt: true, sentAt: true, signedAt: true }, orderBy: { createdAt: "desc" } },
       invoices: { orderBy: { number: "desc" } },
+      changeOrders: { orderBy: { number: "desc" }, select: { id: true, number: true, title: true, status: true, total: true, createdAt: true, sentAt: true, approvedAt: true,
+        jobId: true, doneAt: true, job: { select: { number: true } } } },
       activities: { where: { type: { not: "note" } }, include: { user: true }, orderBy: { occurredAt: "desc" }, take: 50 },
     },
   });
@@ -219,6 +223,11 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const invoiceRows: ListRow[] = c.invoices.map((i) => { const open = Number(i.balance) > 0 && !["draft", "void", "paid"].includes(i.status);
     return { id: i.id, href: `/invoices/${i.id}`, name: bare(i.subject) ?? `Invoice #${i.number}`, sub: [open && i.dueAt ? `Due ${shortDate(i.dueAt)}` : shortDate(i.issuedAt ?? i.createdAt), `#${i.number}`],
       status: { label: INVOICE_STATUS[i.status] ?? i.status, dot: INVOICE_DOTS[i.status] ?? "gray" }, right: open ? `${usd(i.balance, 2)} due` : usd(i.total, 2) }; });
+  const seeCos = canSeeChangeOrders(perms), canCo = canEditChangeOrders(perms);
+  const changeOrders = seeCos ? c.changeOrders : [];
+  const coRows: ListRow[] = changeOrders.map((k) => { const [label, dot] = CO_STATUS[k.status] ?? [k.status, "gray"];
+    return { id: k.id, href: `/change-orders/${k.id}`, name: `#${k.number} ${bare(k.title) ?? "Change order"}`, sub: [k.job ? `Job #${k.job.number}` : null, shortDate(k.approvedAt ?? k.sentAt ?? k.createdAt)],
+      status: { label, dot }, right: usd(k.total), flag: !k.jobId && k.status !== "void" ? "No job linked" : k.status === "approved" && !k.doneAt ? "Work not done" : null }; });
   const dealRows: ListRow[] = c.opportunities.map((o) => ({ id: o.id, name: o.title,
     sub: [shortDate(o.createdAt), o.owner?.name], status: { label: o.stage.name, dot: o.stage.color as `#${string}` }, right: Number(o.value) ? usd(o.value) : null }));
 
@@ -235,6 +244,9 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       return { id: inv.id, kind: "invoice", href: invoiceRows[i].href, title: `Invoice #${inv.number}`, sub: bare(inv.subject),
         dateLabel: open && inv.dueAt ? "Due on" : inv.issuedAt ? "Issued" : "Created", date: shortDate(open && inv.dueAt ? inv.dueAt : inv.issuedAt ?? inv.createdAt), sort: t(inv.issuedAt ?? inv.createdAt),
         status: invoiceRows[i].status ?? null, amount: open ? [`Total ${usd(inv.total, 2)}`, `Balance ${usd(inv.balance, 2)}`] : [usd(inv.total, 2)] }; }) : []),
+    ...changeOrders.map((k, i): WorkRow => ({ id: k.id, kind: "change", href: coRows[i].href, title: `Change order #${k.number}`, sub: [bare(k.title), k.job ? `Job #${k.job.number}` : null].filter(Boolean).join(" · ") || null,
+      dateLabel: k.approvedAt ? "Signed" : k.sentAt ? "Sent" : "Created", date: shortDate(k.approvedAt ?? k.sentAt ?? k.createdAt), sort: t(k.approvedAt ?? k.sentAt ?? k.createdAt),
+      status: coRows[i].status ?? null, amount: [usd(k.total, 2)], flag: coRows[i].flag })),
     ...c.serviceCalls.map((x, i): WorkRow => ({ id: x.id, kind: "service", href: serviceRows[i].href, title: `Service #${x.number}`, sub: x.issue.split("\n")[0],
       dateLabel: "Opened", date: shortDate(x.createdAt), sort: t(x.createdAt), status: serviceRows[i].status ?? null, amount: [], flag: serviceRows[i].flag })),
   ].sort((a, b) => b.sort - a.sort);
@@ -279,6 +291,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const createItems = [
     canQuote && { label: "Quote", href: `${base}?new=quote#work` },
     canInvoice && can(perms, "financials") && { label: "Invoice", href: `${base}?new=invoice#work` },
+    canCo && c.jobs.length > 0 && { label: "Change order", href: `/change-orders/new?customer=${c.id}` },
     can(perms, "scheduling", "edit") && { label: "Appointment", href: `${base}#appointments` },
     canService && c.jobs.length > 0 && { label: "Service call", href: `/service/new?customer=${c.id}` },
     canEdit && { label: "Note", href: `${base}#notes` },
@@ -385,7 +398,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           <WorkOverview rows={workRows} filter={workFilter} limit={8}
             filterHref={(k) => `${base}${k ? `?work=${k}` : ""}#work`}
             showAllHref={sp.all === "work" ? null : `${base}?all=work${workFilter ? `&work=${workFilter}` : ""}#work`}
-            action={<PlusMenu label="New" items={createItems.slice(0, 2)} />}
+            action={<PlusMenu label="New" items={createItems.slice(0, 3)} />}
             top={canQuote && sp.new === "quote" ? (
               <form action={createQuote} className="flex gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
                 <input type="hidden" name="customerId" value={c.id} />
@@ -420,6 +433,13 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         )}
         {c.contracts.length > 0 && <Group id="contracts" title="Contracts" count={c.contracts.length}>{few("contracts", contractRows, "contract")}</Group>}
         {c.jobs.length > 0 && <Group id="jobs" title="Jobs" count={c.jobs.length}>{few("jobs", jobRows, "job")}</Group>}
+        {seeCos && (changeOrders.length > 0 || (canCo && c.jobs.length > 0)) && (
+          <Group id="change-orders" title="Change orders" count={changeOrders.length}
+            action={canCo && c.jobs.length > 0 && <Link href={`/change-orders/new?customer=${c.id}`} className="text-sm font-medium text-violet-700">＋ New</Link>}>
+            {changeOrders.length ? few("change-orders", coRows, "change")
+              : <p className="rounded-xl border border-dashed border-slate-300 bg-white px-4 py-3 text-sm text-slate-500">Adding onto the project? Tap <b>＋ New</b> to make a change order and link it to their job.</p>}
+          </Group>
+        )}
         </div>
         {(c.jobs.length > 0 || c.reviewOptOut || reviews.length > 0) && (
           <Group id="review" title="Google review">

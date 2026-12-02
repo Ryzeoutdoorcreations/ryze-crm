@@ -12,6 +12,7 @@ import { db } from "./db";
 import { can, type PermissionMap } from "./permissions";
 import { getSetting } from "./settings";
 import type { SaleCard } from "./sale-card";
+import type { ReviewCard } from "./review-card";
 
 export type ChatSession = { user: { id: string; name: string; role: { key: string } }; perms: PermissionMap };
 
@@ -222,7 +223,7 @@ type MessageRow = Prisma.ChatMessageGetPayload<{ select: typeof MESSAGE_SELECT }
 export type ChatMsg = { id: string; userId: string; userName: string; body: string; at: string; deleted: boolean; files: { id: string; mime: string; name: string }[];
   /** A styled card RyzeOS posted (e.g. a sale celebration); see src/lib/sale-celebration.ts. */
   card?: ChatCard | null };
-export type ChatCard = SaleCard;
+export type ChatCard = SaleCard | ReviewCard;
 export const toMsg = (m: MessageRow): ChatMsg => ({ id: m.id, userId: m.userId, userName: m.user.name, body: m.deletedAt ? "" : m.body, at: m.createdAt.toISOString(),
   deleted: !!m.deletedAt, files: m.deletedAt ? [] : m.attachments, card: m.deletedAt || !m.card ? null : (m.card as unknown as ChatCard) });
 

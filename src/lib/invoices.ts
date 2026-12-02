@@ -15,7 +15,7 @@ export const STATUS_STYLE: Record<string, string> = {
 export const PAYMENT_METHODS = ["goodleap", "card", "ach", "check", "cash", "financing"] as const;
 
 /** Status from the money: paid in full, partly paid, past due, or as it was. */
-function statusFor(inv: { status: string; total: number; paid: number; dueAt: Date | null }) {
+export function statusFor(inv: { status: string; total: number; paid: number; dueAt: Date | null }) {
   if (inv.status === "void") return "void";
   if (inv.paid >= inv.total && inv.total > 0) return "paid";
   if (inv.dueAt && inv.dueAt < new Date() && inv.status !== "draft") return "past_due";

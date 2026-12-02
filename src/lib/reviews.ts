@@ -25,15 +25,17 @@ const POLLED_KEY = "reviews.lastPolledAt";
 const EXPIRE_MS = 7 * 86_400_000;
 const TZ = "America/Phoenix";
 
-export type ReviewSettings = { enabled: boolean; delayHours: number };
-export const DEFAULT_REVIEW_SETTINGS: ReviewSettings = { enabled: true, delayHours: 2 };
+/** postFiveStars: new 5-star reviews post a card in #general (David 2026-12-02; src/lib/review-posts.ts). */
+export type ReviewSettings = { enabled: boolean; delayHours: number; postFiveStars: boolean };
+export const DEFAULT_REVIEW_SETTINGS: ReviewSettings = { enabled: true, delayHours: 2, postFiveStars: true };
 /** The delays offered in Settings (hours). */
 export const DELAYS: [number, string][] = [[0, "Right away"], [2, "2 hours later"], [24, "The next day"], [48, "2 days later"], [72, "3 days later"], [168, "A week later"]];
 
 export async function reviewSettings(): Promise<ReviewSettings> {
   const v = ((await db.setting.findUnique({ where: { key: KEY } }))?.value ?? {}) as Partial<ReviewSettings>;
   return { enabled: typeof v.enabled === "boolean" ? v.enabled : DEFAULT_REVIEW_SETTINGS.enabled,
-    delayHours: typeof v.delayHours === "number" && v.delayHours >= 0 ? v.delayHours : DEFAULT_REVIEW_SETTINGS.delayHours };
+    delayHours: typeof v.delayHours === "number" && v.delayHours >= 0 ? v.delayHours : DEFAULT_REVIEW_SETTINGS.delayHours,
+    postFiveStars: typeof v.postFiveStars === "boolean" ? v.postFiveStars : DEFAULT_REVIEW_SETTINGS.postFiveStars };
 }
 export async function saveReviewSettings(value: ReviewSettings, userId: string) {
   await db.setting.upsert({ where: { key: KEY }, update: { value, updatedById: userId }, create: { key: KEY, value, updatedById: userId } });
@@ -54,6 +56,8 @@ export function feedKeyOk(given: string | null) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 export const feedUrl = () => `${siteUrl()}/api/public/nicejob?key=${feedKey()}`;
+/** Where Zapier sends new reviews ("Review Created or Updated" → Webhooks POST). Same key as the feed. */
+export const reviewHookUrl = () => `${siteUrl()}/api/public/nicejob/review?key=${feedKey()}`;
 
 /** Is anything set up to hand requests to NiceJob? */
 export async function reviewConnection() {

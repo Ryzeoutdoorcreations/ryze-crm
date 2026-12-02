@@ -32,12 +32,17 @@ export function scopeLines(scope: unknown): AdjustLine[] {
   });
 }
 
+/** Lines of signed change orders, in the same shape as contract lines. */
+export const changeOrderAdjustLines = (lines: { name: string; quantity: unknown; unit: string; unitPrice: unknown }[]): AdjustLine[] =>
+  lines.map((l) => ({ name: l.name, quantity: Number(l.quantity), unit: UNIT[l.unit] ?? l.unit, unitPrice: Number(l.unitPrice) }));
+
 /** Everything the deductions card on a job needs: the lines, who can be charged, and what's logged so far. */
 export async function jobAdjustments(jobId: string) {
   const job = await db.job.findUniqueOrThrow({ where: { id: jobId }, select: {
     opportunity: { select: { owner: { select: { id: true, name: true } } } },
     property: { select: { city: true } },
     quote: { select: { approvedOptionId: true, contract: { select: { scope: true } }, options: { select: { id: true, selected: true, lineItems: { select: { name: true, productId: true } } } } } },
+    changeOrders: { where: { status: "approved", appliedAt: { not: null } }, select: { lines: { select: { name: true, quantity: true, unit: true, unitPrice: true, productId: true } } } },
     visits: { select: { assignments: { select: { crewMember: { select: { id: true, name: true } } } } } },
   } });
   const [allCrews, rateRows, links] = await Promise.all([
@@ -47,7 +52,8 @@ export async function jobAdjustments(jobId: string) {
   ]);
   const rates = rateRows.map(toRateRow);
   const opt = job.quote?.options.find((o) => o.id === job.quote?.approvedOptionId) ?? job.quote?.options.find((o) => o.selected);
-  const productOf = new Map((opt?.lineItems ?? []).map((l) => [l.name.trim().toLowerCase(), l.productId]));
+  const coLines = job.changeOrders.flatMap((co) => co.lines);
+  const productOf = new Map([...(opt?.lineItems ?? []), ...coLines].map((l) => [l.name.trim().toLowerCase(), l.productId]));
   const list = await db.jobAdjustment.findMany({ where: { jobId }, orderBy: { createdAt: "desc" } });
   const userIds = [...new Set(list.flatMap((a) => [a.repId, a.createdById]).filter(Boolean) as string[])];
   const crewIds = [...new Set(list.map((a) => a.crewMemberId).filter(Boolean) as string[])];
@@ -61,7 +67,7 @@ export async function jobAdjustments(jobId: string) {
   return {
     rep: job.opportunity?.owner ?? null,
     crews: [...crews].map(([id, n]) => ({ id, name: n })),
-    lines: scopeLines(job.quote?.contract?.scope).map((l): DeductLine => ({ ...l, installRates: Object.fromEntries(allCrews.flatMap((c) => {
+    lines: [...scopeLines(job.quote?.contract?.scope), ...changeOrderAdjustLines(coLines)].map((l): DeductLine => ({ ...l, installRates: Object.fromEntries(allCrews.flatMap((c) => {
       const hit = rateFor(rates.filter((x) => x.sheetId === c.rateSheetId), { name: l.name, productId: productOf.get(l.name.trim().toLowerCase()) ?? null, quantity: l.quantity },
         isOutOfTown(c.rateSheet?.outOfTownCities ?? "", job.property?.city), links);
       return hit ? [[c.id, hit.rate]] : [];

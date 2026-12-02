@@ -301,10 +301,11 @@ export type ProfitRow = {
 };
 
 const profitSelect = { id: true, number: true, title: true, completedAt: true, customer: { select: { displayName: true } },
-  quote: { select: { contract: { select: { total: true, depositAmount: true, paymentMethod: true } } } } } satisfies Prisma.JobSelect;
+  quote: { select: { contract: { select: { total: true, depositAmount: true, paymentMethod: true } } } },
+  changeOrders: { where: { status: "approved", appliedAt: { not: null } }, select: { total: true } } } satisfies Prisma.JobSelect;
 
 /**
- * Contract price minus
+ * Contract price (plus signed change orders) minus
  * - materials: each purchase order (not cancelled) at its approved vendor bill once there is one, otherwise quantity × unit cost
  *   (estimate), plus approved vendor bills that aren't for a PO (src/lib/vendor-bills.ts)
  * - crew pay: sub payouts the PM finalized, or what the rate sheet says the sub should get until then (estimate)
@@ -318,7 +319,8 @@ async function profitRows(jobs: Prisma.JobGetPayload<{ select: typeof profitSele
     db.financingLoan.findMany({ where: { jobId: { in: ids } }, select: { jobId: true, amount: true } }), jobMaterials(ids)]);
   return jobs.filter((j) => j.quote?.contract).map((j) => {
     const c = j.quote!.contract!;
-    const price = Number(c.total), notes: string[] = [];
+    // Signed change orders add to the price (their materials, crew pay and commission are in the numbers below too).
+    const price = r2(Number(c.total) + j.changeOrders.reduce((s, co) => s + Number(co.total), 0)), notes: string[] = [];
     const m = mats.get(j.id)!;
     const materials = m.materials;
     if (!m.poCount && !m.billCount) notes.push("No purchase orders or vendor bills");
@@ -363,4 +365,45 @@ export async function profitReport(p: ReportPeriod) {
 export async function jobProfit(jobId: string): Promise<ProfitRow | null> {
   const job = await db.job.findFirst({ where: { id: jobId, quote: { contract: { status: "signed" } } }, select: profitSelect });
   return job ? (await profitRows([job]))[0] ?? null : null;
+}
+
+// ───────────── Reviews (NiceJob) ─────────────
+
+export type ReviewRepRow = { id: string | null; name: string; sent: number; received: number; avg: number | null; five: number; rate: number };
+export type ReviewMonth = { month: string; sent: number; received: number; avg: number | null; five: number; rate: number };
+
+/**
+ * Google review requests sent to NiceJob (src/lib/reviews.ts) and the reviews NiceJob sends back (src/lib/review-posts.ts).
+ * Sent = handed to NiceJob in the period (tests left out). Received = reviews left in the period, any star count.
+ * Response rate = received ÷ sent in the same period (a review can come in a few days after its request).
+ */
+export async function reviewsReport(p: ReportPeriod) {
+  const [sentRows, notSent, reviews] = await Promise.all([
+    db.reviewRequest.findMany({ where: { status: "sent", test: false, sentAt: p.span }, select: { sentAt: true,
+      job: { select: { opportunity: { select: { ownerId: true } }, quote: { select: { opportunity: { select: { ownerId: true } } } } } } } }),
+    db.reviewRequest.groupBy({ by: ["status"], where: { test: false, status: { in: ["blocked", "skipped", "expired", "failed"] }, createdAt: p.span }, _count: true }),
+    db.review.findMany({ where: { reviewedAt: p.span }, orderBy: { reviewedAt: "desc" }, select: { id: true, rating: true, reviewerName: true, text: true, source: true, reviewedAt: true, repId: true,
+      customer: { select: { id: true, displayName: true } }, job: { select: { id: true, number: true } } } }),
+  ]);
+  const avg = (xs: { rating: number }[]) => (xs.length ? Math.round((xs.reduce((a, x) => a + x.rating, 0) / xs.length) * 10) / 10 : null);
+  const repOf = (r: (typeof sentRows)[number]) => r.job?.opportunity?.ownerId ?? r.job?.quote?.opportunity?.ownerId ?? null;
+  const repIds = [...new Set([...sentRows.map(repOf), ...reviews.map((r) => r.repId)].filter((x): x is string => !!x))];
+  const users = await db.user.findMany({ where: { id: { in: repIds } }, select: { id: true, name: true } });
+  const rows: ReviewRepRow[] = [...repIds, null].map((id) => {
+    const sent = sentRows.filter((r) => repOf(r) === id).length, got = reviews.filter((r) => r.repId === id);
+    return { id, name: id ? users.find((u) => u.id === id)?.name ?? "Former user" : "No rep / not matched", sent, received: got.length, avg: avg(got), five: got.filter((r) => r.rating === 5).length, rate: pct(got.length, sent) };
+  }).filter((r) => r.sent || r.received).sort((a, b) => (a.id === null ? 1 : b.id === null ? -1 : b.received - a.received || b.sent - a.sent));
+  const earliest = [...sentRows.map((r) => r.sentAt!), ...reviews.map((r) => r.reviewedAt)].sort((a, b) => +a - +b)[0];
+  const months: ReviewMonth[] = monthsIn(p, earliest).map((month) => {
+    const sent = sentRows.filter((r) => azMonth(r.sentAt!) === month).length, got = reviews.filter((r) => azMonth(r.reviewedAt) === month);
+    return { month, sent, received: got.length, avg: avg(got), five: got.filter((r) => r.rating === 5).length, rate: pct(got.length, sent) };
+  });
+  const sources = [...new Set(reviews.map((r) => r.source ?? "Unknown"))].map((s) => ({ source: s, count: reviews.filter((r) => (r.source ?? "Unknown") === s).length })).sort((a, b) => b.count - a.count);
+  const starsCount = [5, 4, 3, 2, 1].map((n) => ({ stars: n, count: reviews.filter((r) => r.rating === n).length }));
+  const ns = (k: string) => notSent.find((x) => x.status === k)?._count ?? 0;
+  return {
+    total: { sent: sentRows.length, received: reviews.length, avg: avg(reviews), five: reviews.filter((r) => r.rating === 5).length, rate: pct(reviews.length, sentRows.length) },
+    notSent: { switchedOff: ns("blocked"), skipped: ns("skipped"), expired: ns("expired") + ns("failed") },
+    rows, months, sources, stars: starsCount, recent: reviews.slice(0, 15),
+  };
 }

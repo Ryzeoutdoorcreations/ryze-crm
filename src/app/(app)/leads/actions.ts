@@ -32,7 +32,7 @@ async function bookFromLeadForm(f: FormData, opportunityId: string, session: Awa
     const appt = await bookAppointment({ opportunityId, repId: str(f, "apptRepId"), startAt, minutes: Number(str(f, "apptMinutes")) || 90, notes: str(f, "apptNotes") || null }, session.user.id);
     return { booked: `${fmtAz(appt.startAt)}`, day: date };
   } catch (e) {
-    return { error: `The lead is saved, but the appointment wasn't booked: ${(e as Error).message} You can book it from New leads.` };
+    return { error: `The lead is saved, but the appointment wasn't booked: ${(e as Error).message} You can book it from the Lead pipeline.` };
   }
 }
 

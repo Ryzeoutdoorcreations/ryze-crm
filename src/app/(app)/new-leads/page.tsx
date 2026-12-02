@@ -44,7 +44,8 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
   after(runAutomationsIfDue);
   const sp = await searchParams;
   const show: Show = sp.show === "new" || sp.show === "tried" ? sp.show : "all";
-  const board = sp.view === "board";
+  // Board (the lead pipeline) is what people see first (David, 2026-12-02); ?view=list for the list.
+  const board = sp.view !== "list";
   const book = can(perms, "scheduling", "create");
   const [all, sources, reps] = await Promise.all([
     db.opportunity.findMany({
@@ -60,6 +61,13 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
   const doneInclude = { leadSource: { select: { name: true } }, customer: { select: { displayName: true, phone: true, billingCity: true } },
     appointments: { where: { status: "scheduled" }, orderBy: { startAt: "asc" as const }, take: 1, select: { id: true, startAt: true } } };
   // Booked: every lead with an appointment not confirmed yet. Not interested: closed as lost before ever being booked (last two weeks).
+  // Confirmed: confirmed in the last two weeks (they're in the Sales pipeline now, waiting for or with a rep).
+  const confirmedWhere = { ...doneWhere, stage: { key: "appt_confirmed" }, stageEnteredAt: { gte: since } };
+  const confirmedInclude = { ...doneInclude, owner: { select: { name: true } }, appointments: { where: { status: "confirmed" }, orderBy: { startAt: "asc" as const }, take: 1, select: { id: true, startAt: true } } };
+  const [confirmed, confirmedCount] = board ? await Promise.all([
+    db.opportunity.findMany({ where: confirmedWhere, orderBy: { stageEnteredAt: "desc" }, take: DONE_LIMIT, include: confirmedInclude }),
+    db.opportunity.count({ where: confirmedWhere }),
+  ]) : [[], 0];
   const [booked, lost, bookedCount, lostCount] = board ? await Promise.all([
     db.opportunity.findMany({ where: { ...doneWhere, stage: { key: "appt_scheduled" } }, orderBy: { stageEnteredAt: "asc" }, take: 100, include: doneInclude }),
     db.opportunity.findMany({ where: { ...doneWhere, stage: { key: "closed_lost" }, appointments: { none: {} }, stageEnteredAt: { gte: since } }, orderBy: { stageEnteredAt: "desc" }, take: DONE_LIMIT, include: doneInclude }),
@@ -77,12 +85,12 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
     const s = p.show ?? show, src = "source" in p ? p.source : sp.source;
     if (s !== "all") q.set("show", s);
     if (src) q.set("source", src);
-    if (board) q.set("view", "board");
+    if (!board) q.set("view", "list");
     return `/new-leads${q.size ? `?${q}` : ""}`;
   };
   const viewHref = (b: boolean) => {
     const q = new URLSearchParams();
-    if (b) q.set("view", "board"); else if (show !== "all") q.set("show", show);
+    if (!b) { q.set("view", "list"); if (show !== "all") q.set("show", show); }
     if (sp.source) q.set("source", sp.source);
     return `/new-leads${q.size ? `?${q}` : ""}`;
   };
@@ -103,6 +111,8 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
     { key: "booked", name: "Booked", color: "#14b8a6", hint: "Waiting for office to confirm", count: bookedCount,
       cards: booked.sort((a, b) => (a.appointments[0]?.startAt.getTime() ?? Infinity) - (b.appointments[0]?.startAt.getTime() ?? Infinity))
         .map((o) => card(o, { note: o.appointments[0] ? `Appointment ${fmt(o.appointments[0].startAt)}` : null, appointmentId: o.appointments[0]?.id ?? null })) },
+    { key: "confirmed", name: "Confirmed", color: "#10b981", hint: "Now in Sales pipeline, ready for a rep", count: confirmedCount,
+      cards: confirmed.map((o) => card(o, { note: [o.appointments[0] ? `Appointment ${fmt(o.appointments[0].startAt)}` : null, o.owner ? `Rep: ${o.owner.name}` : "No rep yet"].filter(Boolean).join(" · ") })) },
     { key: "lost", name: "Not interested", color: "#94a3b8", hint: `Last ${RECENT_DAYS} days`, count: lostCount, cards: lost.map((o) => card(o, { note: o.lostReason })) },
   ];
   const chip = (on: boolean) => `shrink-0 rounded-full border px-3 py-1.5 text-sm ${on ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 bg-white text-slate-700"}`;
@@ -110,11 +120,11 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
   return (
     <div className={`space-y-4 ${board ? "" : "max-w-5xl"}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <h1 className="text-2xl font-bold text-slate-900">New leads <span className="text-lg font-normal text-slate-400">{all.length}</span></h1>
+        <h1 className="text-2xl font-bold text-slate-900">Lead pipeline <span className="text-lg font-normal text-slate-400">{all.length}</span></h1>
         {can(perms, "leads", "create") && <Link href="/leads" className="rounded-lg bg-violet-700 px-3 py-2 text-sm font-medium text-white">➕ Book New Lead</Link>}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-slate-500">{board ? "Drag a lead, or use Move to. Cards move on their own when you log a call or book. Confirming a booked appointment sends it to the Sales pipeline for a rep." : "Leads from the website, ads and events wait here until they're booked or closed. Call the newest first."}</p>
+        <p className="text-sm text-slate-500">{board ? "Drag a lead, or use Move to. Cards move on their own when you log a call or book. Moving a booked lead to Confirmed sends it to the Sales pipeline for a rep." : "Leads from the website, ads and events wait here until they're booked or closed. Call the newest first."}</p>
         <div className="flex rounded-lg border border-slate-300 bg-white p-0.5 text-sm" role="tablist">
           <Link href={viewHref(false)} className={`rounded-md px-3 py-1 ${!board ? "bg-slate-900 text-white" : "text-slate-700"}`}>☰ List</Link>
           <Link href={viewHref(true)} className={`rounded-md px-3 py-1 ${board ? "bg-slate-900 text-white" : "text-slate-700"}`}>▦ Board</Link>
@@ -179,7 +189,7 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
               {book && (
                 <details open={sp.book === o.id}><summary className="cursor-pointer text-sm font-medium text-teal-800">📅 Book appointment</summary>
                   <div className="mt-2 space-y-2">
-                    <BookForm opportunityId={o.id} reps={reps} defaultRepId={o.ownerId} back="/new-leads" showMap /></div></details>
+                    <BookForm opportunityId={o.id} reps={reps} defaultRepId={o.ownerId} back="/new-leads?view=list" showMap /></div></details>
               )}
             </li>
           );

@@ -48,7 +48,7 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
       <div className="flex flex-wrap gap-3 items-baseline justify-between">
         <h1 className="text-2xl font-bold text-slate-900">Sales pipeline</h1>
         <div className="flex gap-4 text-sm">
-          {can(perms, "leads") && <a href="/new-leads?view=board" className="text-violet-700 hover:underline">Lead pipeline ›</a>}
+          {can(perms, "leads") && <a href="/new-leads" className="text-violet-700 hover:underline">Lead pipeline ›</a>}
           <a href={mine ? "/pipeline" : "/pipeline?mine=1"} className="text-violet-700 hover:underline">{mine ? "Show everyone's" : "Show only mine"}</a>
         </div>
       </div>

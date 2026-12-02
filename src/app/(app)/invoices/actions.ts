@@ -3,7 +3,9 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
 import { assertCustomer, ownInvoice, ownJob } from "@/lib/scope";
-import { createInvoice, markInvoiceSent, recordPayment, voidInvoice } from "@/lib/invoices";
+import { createInvoice, deleteInvoice, markInvoiceSent, recordPayment, restoreInvoice, voidInvoice } from "@/lib/invoices";
+import { canDeleteInvoice, canVoidInvoice } from "@/lib/permissions";
+import { db } from "@/lib/db";
 import { invoiceToken } from "@/lib/invoice-view";
 import { emailCustomer, siteUrl } from "@/lib/email";
 import { usd } from "@/lib/format";
@@ -68,9 +70,36 @@ export async function recordPaymentAction(f: FormData) {
 }
 
 export async function voidInvoiceAction(f: FormData) {
-  const session = await requireAccess("financials", "delete");
+  const session = await requireAccess("financials");
   const id = str(f, "invoiceId");
+  if (!canVoidInvoice(session.perms)) fail(`/invoices/${id}`, new Error("Your role can't void invoices. Ask an owner or admin."));
   await ownInvoice(session, id);
   try { await voidInvoice(id, str(f, "reason"), session.user.id); } catch (e) { fail(`/invoices/${id}`, e); }
   refresh(id);
+  redirect(`/invoices/${id}?ok=${encodeURIComponent("Invoice voided. It no longer counts anywhere. You can undo it from this page.")}`);
+}
+
+export async function restoreInvoiceAction(f: FormData) {
+  const session = await requireAccess("financials");
+  const id = str(f, "invoiceId");
+  if (!canVoidInvoice(session.perms)) fail(`/invoices/${id}`, new Error("Your role can't change voided invoices."));
+  await ownInvoice(session, id);
+  try { await restoreInvoice(id, session.user.id); } catch (e) { fail(`/invoices/${id}`, e); }
+  refresh(id);
+  redirect(`/invoices/${id}?ok=${encodeURIComponent("The void was undone. The invoice and its payments count again.")}`);
+}
+
+/** Owner only. The person types the invoice number to confirm. */
+export async function deleteInvoiceAction(f: FormData) {
+  const session = await requireAccess("financials");
+  const id = str(f, "invoiceId");
+  if (!canDeleteInvoice(session.user.role.key)) fail(`/invoices/${id}`, new Error("Only the owner can delete an invoice. You can void it instead."));
+  await ownInvoice(session, id);
+  const inv = await db.invoice.findUnique({ where: { id }, select: { number: true, customerId: true } });
+  if (!inv) redirect("/invoices");
+  if (str(f, "confirm").replace(/^#/, "") !== String(inv.number)) fail(`/invoices/${id}`, new Error(`Type ${inv.number} in the box to confirm deleting this invoice.`));
+  try { await deleteInvoice(id, str(f, "reason"), session.user.id); } catch (e) { fail(`/invoices/${id}`, e); }
+  refresh();
+  revalidatePath("/contracts", "layout");
+  redirect(`/customers/${inv.customerId}?deleted=invoice`);
 }

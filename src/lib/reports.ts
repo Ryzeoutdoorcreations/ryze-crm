@@ -220,7 +220,7 @@ export async function moneyReport(p: ReportPeriod) {
   const [sold, invoices, payments, open] = await Promise.all([
     db.contract.findMany({ where: counted(p.span), select: { total: true, signedAt: true } }),
     db.invoice.findMany({ where: { ...realInvoice, status: { notIn: ["void", "draft"] }, issuedAt: p.span }, select: { total: true, issuedAt: true } }),
-    db.payment.findMany({ where: { receivedAt: p.span, invoice: realInvoice }, select: { amount: true, method: true, receivedAt: true } }),
+    db.payment.findMany({ where: { receivedAt: p.span, invoice: { ...realInvoice, status: { not: "void" } } }, select: { amount: true, method: true, receivedAt: true } }),
     db.invoice.findMany({ where: { ...realInvoice, status: { notIn: ["void", "draft"] }, balance: { gt: 0 } },
       select: { id: true, number: true, kind: true, total: true, balance: true, dueAt: true, issuedAt: true, customer: { select: { id: true, displayName: true } },
         contract: { select: { paymentMethod: true } }, job: { select: { number: true, completedAt: true, quote: { select: { contract: { select: { paymentMethod: true } } } } } } },

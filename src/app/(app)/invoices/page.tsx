@@ -30,7 +30,7 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
     db.invoice.count({ where }),
     db.invoice.aggregate({ where: { ...scope, status: { in: ["sent", "partial", "past_due"] } }, _sum: { balance: true }, _count: true }),
     db.invoice.aggregate({ where: { ...scope, status: "past_due" }, _sum: { balance: true }, _count: true }),
-    db.payment.aggregate({ where: { receivedAt: { gte: monthStart }, invoice: scope }, _sum: { amount: true } }),
+    db.payment.aggregate({ where: { receivedAt: { gte: monthStart }, invoice: { ...scope, status: { not: "void" } } }, _sum: { amount: true } }),
   ]);
   const rows: ListRow[] = found.map((r) => {
     const open = Number(r.balance) > 0 && !["draft", "void", "paid"].includes(r.status);

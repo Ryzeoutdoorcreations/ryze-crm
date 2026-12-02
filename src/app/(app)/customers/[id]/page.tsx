@@ -242,6 +242,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       {sp.deleted === "quote" && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">Quote deleted.</p>}
+      {sp.deleted === "invoice" && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">Invoice deleted. A copy of it is kept in the history.</p>}
 
       <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
         {editing ? (

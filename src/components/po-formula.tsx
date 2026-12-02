@@ -24,15 +24,15 @@ export function PoFormula({ onPo, vendorId, vendors, unit, poUnit, poPer, poOp, 
   const result = round === "down" ? Math.max(1, Math.floor(exact + 1e-9)) : round === "nearest" ? Math.max(1, Math.round(exact)) : Math.ceil(exact - 1e-9);
   const fmt = (x: number) => x.toLocaleString("en-US", { maximumFractionDigits: 2 });
   return (
-    <fieldset className={`sm:col-span-6 space-y-3 rounded-xl border-2 p-3 ${on ? "border-emerald-300 bg-emerald-50/50" : "border-slate-200 bg-white"}`}>
+    <fieldset className={`min-w-0 sm:col-span-6 space-y-3 rounded-xl border-2 p-3 ${on ? "border-emerald-300 bg-emerald-50/50" : "border-slate-200 bg-white"}`}>
       <input type="hidden" name="hasPo" value="1" />
       <legend className="px-1 text-sm font-semibold text-slate-900">Ordering</legend>
       <div className="flex flex-wrap items-center gap-3">
         <label className="flex items-center gap-2 text-sm font-medium text-slate-900">
           <input type="checkbox" name="onPo" checked={on} onChange={(e) => setOn(e.target.checked)} className="h-6 w-6" /> Order this on purchase orders</label>
         {on && (
-          <label className="flex grow items-center gap-2 text-sm text-slate-700">Vendor
-            <select name="vendorId" defaultValue={vendorId ?? ""} className={`${field} grow`}>
+          <label className="flex min-w-0 grow items-center gap-2 text-sm text-slate-700">Vendor
+            <select name="vendorId" defaultValue={vendorId ?? ""} className={`${field} min-w-0 grow`}>
               <option value="">Automatic (by supply words)</option>{vendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</select></label>
         )}
         {!on && <><input type="hidden" name="vendorId" value={vendorId ?? ""} /><span className="text-xs text-slate-500">Off for installation, labor and demo. Only products the vendor ships should be on.</span></>}

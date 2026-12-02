@@ -19,10 +19,10 @@ function ProductForm({ p, sections, groups, q, looks, vendors, services, labor }
       <PoFormula onPo={p ? p.onPo : true} vendorId={p?.vendorId ?? null} vendors={vendors} unit={p?.unit} poUnit={p?.poUnit ?? null} poPer={p?.poPer ? Number(p.poPer) : null}
         poOp={p?.poOp ?? "divide"} poRounding={p?.poRounding ?? "up"} quoteUnit={UNIT[p?.unit ?? "SQFT"] === "each" ? "ea" : UNIT[p?.unit ?? "SQFT"] ?? "units"} />
       {services.length > 0 && (
-        <fieldset className="sm:col-span-6 flex flex-wrap items-center gap-3 rounded-xl border-2 border-sky-200 bg-sky-50/50 p-3"><input type="hidden" name="hasLabor" value="1" />
+        <fieldset className="min-w-0 sm:col-span-6 flex flex-wrap items-center gap-3 rounded-xl border-2 border-sky-200 bg-sky-50/50 p-3"><input type="hidden" name="hasLabor" value="1" />
           <legend className="px-1 text-sm font-semibold text-slate-900">Install labor</legend>
-          <label className="flex grow items-center gap-2 text-sm text-slate-700">Paid to the sub as
-            <select name="laborService" defaultValue={labor ?? ""} className="grow rounded-md border border-slate-300 bg-white px-2 py-2 text-base sm:text-sm">
+          <label className="flex min-w-0 grow items-center gap-2 text-sm text-slate-700">Paid to the sub as
+            <select name="laborService" defaultValue={labor ?? ""} className="min-w-0 grow rounded-md border border-slate-300 bg-white px-2 py-2 text-base sm:text-sm">
               <option value="">Automatic (by the rate sheet&apos;s match words)</option>{[...new Set([...(labor ? [labor] : []), ...services])].map((x) => <option key={x} value={x}>{x}</option>)}</select></label>
           <span className="w-full text-xs text-slate-500">The service on the <a href="/settings/crews/rates" className="text-violet-700 underline">install rate sheets</a> this item is paid at. Sub pay and deductions use that sheet&apos;s rate (and size tier) for it.</span>
         </fieldset>
@@ -39,7 +39,7 @@ function ProductForm({ p, sections, groups, q, looks, vendors, services, labor }
       <label className="text-xs text-slate-600 sm:col-span-6">What the customer sees (description on the proposal)
         <textarea name="description" rows={2} defaultValue={p?.description ?? ""} className={`${input} block w-full`} /></label>
       {looks.length > 0 && (
-        <fieldset className="sm:col-span-6 text-xs text-slate-600"><input type="hidden" name="hasLooks" value="1" />
+        <fieldset className="min-w-0 sm:col-span-6 text-xs text-slate-600"><input type="hidden" name="hasLooks" value="1" />
           <legend>Customer picks on the proposal (<a href="/settings/selections" className="text-violet-700 underline">Colors &amp; materials</a>)</legend>
           <div className="mt-1 flex flex-wrap gap-3">{looks.map((g) => (
             <label key={g.id} className="flex items-center gap-1"><input type="checkbox" name="look" value={g.id} defaultChecked={p?.selectionGroups.some((x) => x.id === g.id)} /> {g.name}</label>))}</div>
@@ -47,7 +47,7 @@ function ProductForm({ p, sections, groups, q, looks, vendors, services, labor }
       )}
       <div className="flex flex-wrap items-end gap-3 sm:col-span-6">
         {p?.imageMime && <img src={`/settings/price-book/photo/${p.id}?v=${p.updatedAt.getTime()}`} alt="" className="h-16 w-16 rounded-lg object-cover" />}
-        <label className="text-xs text-slate-600">{p?.imageMime ? "Replace photo" : "Photo"}<input name="photo" type="file" accept="image/*" className="block text-sm" /></label>
+        <label className="text-xs text-slate-600">{p?.imageMime ? "Replace photo" : "Photo"}<input name="photo" type="file" accept="image/*" className="block max-w-full text-sm" /></label>
         {p?.imageMime && <label className="flex items-center gap-1 text-xs text-slate-600"><input type="checkbox" name="removePhoto" /> remove photo</label>}
         {p && <label className="flex items-center gap-1 text-xs text-slate-600"><input type="checkbox" name="active" defaultChecked={p.active} /> active</label>}
         <button className="ml-auto rounded-md bg-violet-700 px-4 py-1.5 text-sm font-medium text-white">{p ? "Save" : "Add item"}</button>

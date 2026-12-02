@@ -73,7 +73,9 @@
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>RyzeOS lets you pick photos to attach to customers, jobs and messages.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>RyzeOS uses the microphone when you record a video for a job or message.</string>
+	<string>RyzeOS uses the microphone when you ask AXIS a question by voice or record a video for a job or message.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>RyzeOS turns what you say into text when you ask AXIS a question by voice.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>location</string>

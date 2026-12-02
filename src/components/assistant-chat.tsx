@@ -1,6 +1,8 @@
 "use client";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Capacitor, type PluginListenerHandle } from "@capacitor/core";
+import { Dictation, hasNativeDictation } from "@/lib/native-app";
 
 type Msg = { role: "user" | "assistant"; text: string; status?: string; model?: "quick" | "deep"; error?: boolean; pending?: boolean };
 
@@ -127,6 +129,7 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
   const [speakingIdx, setSpeakingIdx] = useState<number | null>(null);
   const [micSupported, setMicSupported] = useState(true);
   const [micHint, setMicHint] = useState("");
+  const [micFix, setMicFix] = useState(false);
   const recog = useRef<Recognition | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -136,7 +139,7 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
   useEffect(() => {
     try { const saved = JSON.parse(localStorage.getItem(storeKey) ?? "null"); if (Array.isArray(saved)) setMsgs(saved.filter((m: Msg) => !m.pending)); } catch {}
     try { setReadAloud(localStorage.getItem("ryze-ai:readAloud") === "1"); } catch {}
-    setMicSupported(!!recognitionClass());
+    setMicSupported(!!recognitionClass() || hasNativeDictation());
     window.speechSynthesis?.getVoices(); // loads the voice list early on Chrome
   }, [storeKey]);
   useEffect(() => { try { localStorage.setItem(storeKey, JSON.stringify(msgs.filter((m) => !m.pending).slice(-40))); } catch {} }, [msgs, storeKey]);
@@ -278,7 +281,50 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
     }
   }
 
+  /** Why voice didn't work, in plain words with the exact setting to change on this device. */
+  function micBlockedHint(error: string) {
+    const app = Capacitor.isNativePlatform();
+    const homeScreen = !app && (window.matchMedia?.("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true);
+    if (app) return "Voice in the app arrives with the next RyzeOS update in the App Store. For now, tap the microphone on your keyboard to dictate.";
+    if (isApple() && homeScreen) return "Voice doesn't work in the home screen shortcut. Use the RyzeOS app from the App Store (or ryzeos.net in Safari), or tap the microphone on your keyboard to dictate.";
+    if (isApple() && error === "service-not-allowed") return "Dictation is off on this phone. Open Settings → General → Keyboard and turn on Enable Dictation, then try again.";
+    if (isApple()) return "Safari blocked the microphone. Tap aA in the address bar → Website Settings → Microphone → Allow, then try again.";
+    return "Microphone access is blocked. Allow the microphone for this site in your browser settings, then try again.";
+  }
+
+  const nativeSubs = useRef<Promise<PluginListenerHandle>[]>([]);
+  const dropNativeSubs = () => { nativeSubs.current.forEach((p) => void p.then((h) => h.remove())); nativeSubs.current = []; };
+  useEffect(() => () => { if (hasNativeDictation()) { void Dictation.stop().catch(() => {}); dropNativeSubs(); } }, []);
+
+  /** In the App Store app: Apple's own speech recognizer, since iPhone blocks the website kind inside apps. */
+  async function startNativeMic() {
+    stopSpeaking();
+    dropNativeSubs();
+    setMicHint(""); setMicFix(false); setListening(true);
+    nativeSubs.current.push(Dictation.addListener("result", (e) => setInput(e.text.trimStart())));
+    nativeSubs.current.push(Dictation.addListener("end", (e) => {
+      dropNativeSubs(); setListening(false);
+      const said = e.text.trim();
+      if (said) { viaVoice.current = true; void send(said); }
+      else if (e.error) setMicHint(`Couldn't hear you (${e.error}). Tap the mic and try again.`);
+      else setMicHint("I didn't hear anything. Tap the mic and try again.");
+    }));
+    try {
+      await Dictation.start({ lang: "en-US" });
+    } catch (err) {
+      dropNativeSubs(); setListening(false);
+      const denied = (err as { code?: string }).code === "denied";
+      setMicHint(denied ? "RyzeOS isn't allowed to use the microphone. Tap Open Settings, turn on Microphone and Speech Recognition, then come back and try again."
+        : `${(err as Error).message || "Couldn't start listening."} Tap the mic and try again.`);
+      setMicFix(denied);
+    }
+  }
+
   function toggleMic() {
+    if (hasNativeDictation()) {
+      if (listening) { void Dictation.stop().catch(() => setListening(false)); return; }
+      void startNativeMic(); return;
+    }
     if (listening) { recog.current?.stop(); return; }
     const R = recognitionClass();
     if (!R) { setMicHint("Talking to the assistant isn't supported in this browser. Tap the microphone on your keyboard to dictate instead."); return; }
@@ -287,6 +333,7 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
     const r = new R();
     r.lang = "en-US"; r.interimResults = true; r.continuous = false;
     let finalText = "";
+    let failed = false;
     r.onresult = (e) => {
       let interim = "";
       for (let i = e.resultIndex; i < e.results.length; i++) {
@@ -296,16 +343,24 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
       setInput((finalText + interim).trimStart());
     };
     r.onerror = (e) => {
-      setMicHint(e.error === "not-allowed" || e.error === "service-not-allowed" ? "Microphone access is blocked. Allow the microphone for this site in your browser settings, then try again." : e.error === "no-speech" ? "I didn't hear anything. Tap the mic and try again." : "");
+      failed = e.error !== "no-speech" && e.error !== "aborted";
+      setMicHint(e.error === "not-allowed" || e.error === "service-not-allowed" ? micBlockedHint(e.error)
+        : e.error === "no-speech" ? "I didn't hear anything. Tap the mic and try again."
+        : e.error === "audio-capture" ? "No microphone was found. Check that nothing else is using it, then try again."
+        : e.error === "network" ? "Voice needs an internet connection. Check your signal, then try again." : "");
+      // Some phones never send "end" after an error, which left the mic stuck on "Listening…".
+      setListening(false);
+      if (recog.current === r) recog.current = null;
+      try { r.abort(); } catch {}
     };
     r.onend = () => {
-      setListening(false); recog.current = null;
+      setListening(false); if (recog.current === r) recog.current = null;
       const said = finalText.trim();
-      if (said) { viaVoice.current = true; void send(said); }
+      if (said && !failed) { viaVoice.current = true; void send(said); }
     };
     recog.current = r;
-    setMicHint(""); setListening(true);
-    try { r.start(); } catch { setListening(false); }
+    setMicHint(""); setMicFix(false); setListening(true);
+    try { r.start(); } catch { setListening(false); recog.current = null; }
   }
 
   const toggleReadAloud = () => {
@@ -369,7 +424,8 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
       {/* Composer: sits just above the bottom tab bar, big targets for thumbs */}
       <div className="fixed inset-x-0 bottom-[calc(3.6rem+env(safe-area-inset-bottom))] z-30 border-t border-slate-200 bg-slate-50/95 px-3 py-2 backdrop-blur md:px-8">
         <div className="mx-auto max-w-3xl">
-          {micHint && <p className="mb-1.5 text-xs text-amber-800">{micHint}</p>}
+          {micHint && <p className="mb-1.5 text-xs text-amber-800">{micHint}
+            {micFix && <button type="button" onClick={() => void Dictation.openSettings().catch(() => {})} className="ml-2 rounded-full border border-amber-700 px-2.5 py-0.5 font-medium text-amber-900">Open Settings</button>}</p>}
           {soundHint && speakingIdx !== null && <p className="mb-1.5 text-xs text-slate-600">🔊 Reading aloud. No sound? Turn the volume up, and if it&apos;s still quiet, turn off Silent mode.</p>}
           {listening && <p className="mb-1.5 text-xs font-medium text-red-600">● Listening… tap the mic again when you&apos;re done</p>}
           <form onSubmit={(e) => { e.preventDefault(); void send(input); }} className="flex items-end gap-2">

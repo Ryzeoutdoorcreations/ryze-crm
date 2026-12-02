@@ -6,15 +6,18 @@ import { useOptimistic, useTransition } from "react";
 /**
  * Lead pipeline board (David, 2026-12-02): the leads from New leads laid out by where they stand.
  * Drag a card (computer, iPad) or use its "Move to" menu (phone). Dropping on Booked opens the booking form,
- * since a booking needs a time; dropping on Not interested asks why. A Booked card has a Confirm button for office staff:
- * confirming sends the deal to the Sales pipeline (Appointment Confirmed), where it can be given a rep.
+ * since a booking needs a time; dropping on Not interested asks why. Office staff move a Booked card to Confirmed (drag, Move to, or its
+ * Confirm button) once they've confirmed with the customer: the deal goes to Appointment Confirmed in the Sales pipeline, ready for a rep.
  */
-export type LeadColumnKey = "new" | "attempting" | "follow_up" | "booked" | "lost";
+export type LeadColumnKey = "new" | "attempting" | "follow_up" | "booked" | "confirmed" | "lost";
 export type LeadCard = { id: string; customerId: string; name: string; phone: string | null; source: string; city: string | null; since: string; late: boolean; note: string | null; appointmentId?: string | null };
 export type LeadColumn = { key: LeadColumnKey; name: string; color: string; hint: string; count: number; cards: LeadCard[] };
 
-/** Where a card can be moved to by hand. New is where leads arrive; nothing moves back into it. */
-const TARGETS: LeadColumnKey[] = ["attempting", "follow_up", "booked", "lost"];
+/** Where a card can be moved to by hand, from each column. New is where leads arrive; Confirmed and Not interested are the end. */
+const TARGETS: Record<LeadColumnKey, LeadColumnKey[]> = {
+  new: ["attempting", "follow_up", "booked", "lost"], attempting: ["attempting", "follow_up", "booked", "lost"], follow_up: ["attempting", "follow_up", "booked", "lost"],
+  booked: ["confirmed"], confirmed: [], lost: [],
+};
 
 function age(iso: string) {
   const m = Math.floor((Date.now() - new Date(iso).getTime()) / 60_000);
@@ -25,10 +28,9 @@ export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm }: {
   onMove: (opportunityId: string, to: LeadColumnKey, reason?: string) => Promise<void>; onConfirm: (appointmentId: string) => Promise<void> }) {
   const router = useRouter();
   const [pending, start] = useTransition();
-  const [cols, move] = useOptimistic(columns, (state, { id, to }: { id: string; to: LeadColumnKey | null }) => {
+  const [cols, move] = useOptimistic(columns, (state, { id, to }: { id: string; to: LeadColumnKey }) => {
     const card = state.flatMap((c) => c.cards).find((c) => c.id === id);
     if (!card) return state;
-    if (!to) return state.map((c) => (c.cards.some((x) => x.id === id) ? { ...c, count: c.count - 1, cards: c.cards.filter((x) => x.id !== id) } : c)); // confirmed: leaves the board
     return state.map((c) => {
       const has = c.cards.some((x) => x.id === id);
       if (has && c.key !== to) return { ...c, count: c.count - 1, cards: c.cards.filter((x) => x.id !== id) };
@@ -36,10 +38,13 @@ export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm }: {
       return c;
     });
   });
-  const movable = (from: LeadColumnKey) => canEdit && from !== "booked" && from !== "lost";
+  /** Booked → Confirmed is the office's step (scheduling edit); the rest is working the lead (leads edit). */
+  const allowed = (from: LeadColumnKey, to: LeadColumnKey) => to !== from && TARGETS[from].includes(to) && (to === "confirmed" ? canConfirm : canEdit);
+  const movable = (from: LeadColumnKey) => TARGETS[from].some((to) => allowed(from, to));
 
   function moveTo(id: string, from: LeadColumnKey, to: LeadColumnKey) {
-    if (!id || !movable(from) || to === from || !TARGETS.includes(to)) return;
+    if (!id || !allowed(from, to)) return;
+    if (to === "confirmed") { const card = cols.find((c) => c.key === from)?.cards.find((c) => c.id === id); if (card) confirm(card); return; }
     if (to === "booked") { router.push(`/new-leads?book=${id}#lead-${id}`); return; }
     let reason: string | undefined;
     if (to === "lost") {
@@ -52,14 +57,14 @@ export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm }: {
   function confirm(card: LeadCard) {
     if (!card.appointmentId) return;
     const apptId = card.appointmentId;
-    start(async () => { move({ id: card.id, to: null }); await onConfirm(apptId); });
+    start(async () => { move({ id: card.id, to: "confirmed" }); await onConfirm(apptId); });
   }
 
   return (
     <div className={`-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-4 sm:mx-0 sm:px-0 ${pending ? "opacity-90" : ""}`}>
       {cols.map((col) => (
         <section key={col.key}
-          onDragOver={(e) => { if (canEdit && TARGETS.includes(col.key)) e.preventDefault(); }}
+          onDragOver={(e) => { if (cols.some((c) => allowed(c.key, col.key))) e.preventDefault(); }}
           onDrop={(e) => { e.preventDefault(); const [id, from] = e.dataTransfer.getData("text/plain").split("|"); moveTo(id, from as LeadColumnKey, col.key); }}
           className="flex max-h-[calc(100dvh-16rem)] w-[85vw] max-w-xs shrink-0 snap-start flex-col rounded-xl bg-slate-100 sm:w-72">
           <header className="border-b border-slate-200 px-3 py-2">
@@ -85,11 +90,11 @@ export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm }: {
                   <div className="mt-2 flex gap-2">
                     {card.phone && <a href={`tel:${card.phone}`} draggable={false} className="rounded-md bg-violet-50 px-2.5 py-1.5 text-xs font-medium text-violet-700">📞 Call</a>}
                     {canConfirm && card.appointmentId
-                      ? <button type="button" disabled={pending} onClick={() => confirm(card)} className="flex-1 rounded-md bg-teal-700 px-2.5 py-1.5 text-xs font-medium text-white">✓ Confirmed with customer</button>
+                      ? <button type="button" disabled={pending} onClick={() => confirm(card)} className="flex-1 rounded-md bg-teal-700 px-2.5 py-1.5 text-xs font-medium text-white">✓ Move to Confirmed</button>
                       : <span className="flex-1 self-center text-xs text-slate-500">{card.appointmentId ? "Office confirms it" : "No upcoming appointment"}</span>}
                   </div>
                 )}
-                {movable(col.key) && (
+                {movable(col.key) && col.key !== "booked" && (
                   <div className="mt-2 flex gap-2">
                     {card.phone && <a href={`tel:${card.phone}`} draggable={false} className="rounded-md bg-violet-700 px-2.5 py-1.5 text-xs font-medium text-white">📞 Call</a>}
                     {card.phone && <Link href={`/texts/${card.customerId}`} draggable={false} className="rounded-md bg-violet-50 px-2.5 py-1.5 text-xs font-medium text-violet-700">💬 Text</Link>}
@@ -97,7 +102,7 @@ export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm }: {
                       onChange={(e) => moveTo(card.id, col.key, e.target.value as LeadColumnKey)}
                       className="min-w-0 flex-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs text-slate-700">
                       <option value="">Move to…</option>
-                      {cols.filter((c) => TARGETS.includes(c.key) && c.key !== col.key).map((c) => <option key={c.key} value={c.key}>{c.name}</option>)}
+                      {cols.filter((c) => allowed(col.key, c.key)).map((c) => <option key={c.key} value={c.key}>{c.name}</option>)}
                     </select>
                   </div>
                 )}

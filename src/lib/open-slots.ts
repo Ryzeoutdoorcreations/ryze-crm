@@ -9,6 +9,7 @@
 import "server-only";
 import { db } from "./db";
 import { audit } from "./audit";
+import { regionOf } from "./geo";
 import { addDay, azAt, todayAz, TZ } from "./events";
 
 const KEY = "slots.open";
@@ -70,7 +71,7 @@ export { canSeeSlots, canManageSlots } from "./slot-access";
 
 // ───────── The board ─────────
 
-export type Slot = { time: string; capacity: number; booked: number; open: number; past: boolean };
+export type Slot = { time: string; capacity: number; booked: number; open: number; past: boolean; /** Bookings at this time by region (from the customer's address) */ regions: Record<string, number> };
 export type SlotDay = { date: string; changed: boolean; slots: Slot[]; open: number; booked: number; capacity: number; /** Sales reps with time off that day */ off: string[] };
 
 const azHHMM = (d: Date) => d.toLocaleTimeString("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hour12: false });
@@ -92,7 +93,7 @@ export async function slotBoard(c?: SlotConfig, now = new Date()): Promise<SlotD
   const last = addDay(today, cfg.daysAhead);
   const appts = cfg.times.length ? await db.appointment.findMany({
     where: { type: "sales", status: { not: "cancelled" }, startAt: { gte: azAt(today, "00:00"), lt: azAt(addDay(last, 1), "00:00") } },
-    select: { startAt: true } }) : [];
+    select: { startAt: true, customer: { select: { billingCity: true } }, opportunity: { select: { property: { select: { city: true } } } } } }) : [];
   // Sales reps with time off: each one off during a start time takes one appointment out of it (David, 2026-12-02).
   const off = cfg.times.length ? await db.timeOff.findMany({
     where: { startAt: { lt: azAt(addDay(last, 1), "00:00") }, endAt: { gt: azAt(today, "00:00") }, user: { active: true, deletedAt: null, role: { key: "sales_rep" } } },
@@ -103,11 +104,14 @@ export async function slotBoard(c?: SlotConfig, now = new Date()): Promise<SlotD
     return new Set(off.filter((o) => o.startAt < e && o.endAt > s).map((o) => o.userId)).size;
   };
   const booked = new Map<string, number>();
+  const regions = new Map<string, Record<string, number>>();
   for (const a of appts) {
     // Counts toward that day's own nearest start time (a 1:30 booking fills a 1:00 slot).
     const d = a.startAt.toLocaleDateString("en-CA", { timeZone: TZ }), dayTimes = Object.keys(capacityFor(cfg, d));
     const k = `${d} ${slotFor(dayTimes.length ? dayTimes : cfg.times, azHHMM(a.startAt))}`;
     booked.set(k, (booked.get(k) ?? 0) + 1);
+    const region = regionOf(a.opportunity?.property?.city || a.customer.billingCity);
+    if (region) { const r = regions.get(k) ?? {}; r[region] = (r[region] ?? 0) + 1; regions.set(k, r); }
   }
   const days: SlotDay[] = [];
   for (let d = today; d <= last; d = addDay(d, 1)) {
@@ -117,7 +121,7 @@ export async function slotBoard(c?: SlotConfig, now = new Date()): Promise<SlotD
     const slots = dayTimes.map((t) => {
       const capacity = Math.max(0, (cap[t] ?? 0) - offAt(d, t)), b = booked.get(`${d} ${t}`) ?? 0;
       const past = azAt(d, t) <= now;
-      return { time: t, capacity, booked: b, open: past ? 0 : Math.max(0, capacity - b), past };
+      return { time: t, capacity, booked: b, open: past ? 0 : Math.max(0, capacity - b), past, regions: regions.get(`${d} ${t}`) ?? {} };
     });
     const dayOff = [...new Set(off.filter((o) => o.startAt < azAt(addDay(d, 1), "00:00") && o.endAt > azAt(d, "00:00")).map((o) => o.user.name))];
     days.push({ date: d, changed: !!cfg.dates[d], off: dayOff, slots, open: slots.reduce((n, s) => n + s.open, 0),

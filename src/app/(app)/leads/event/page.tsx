@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { listReps } from "@/lib/reps";
 import { BookNowFields } from "@/components/book-now-fields";
+import { canSeeSlots } from "@/lib/slot-access";
 import { AddressFields } from "@/components/address-fields";
 import { placesReady } from "@/lib/places";
 import { addDay, eventDays, eventTeam, todayAz } from "@/lib/events";
@@ -56,7 +57,7 @@ export default async function EventLeadPage({ searchParams }: { searchParams: Pr
         <input name="email" placeholder="Email" type="email" autoComplete="off" className={big} />
         <AddressFields lookup={placesReady()} big />
         <textarea name="notes" placeholder="What are they interested in? (turf, pavers, pergola…)" rows={2} className={big} />
-        <BookNowFields reps={reps} large date={sp.apptDate} time={sp.apptTime} />
+        <BookNowFields reps={reps} large open date={sp.apptDate} time={sp.apptTime} slots={canSeeSlots(perms)} />
         <button className="w-full rounded-lg bg-violet-700 py-4 text-lg font-semibold text-white">Save and next</button>
       </form>
     </div>

@@ -6,6 +6,7 @@ import { listReps } from "@/lib/reps";
 import { AddressFields } from "@/components/address-fields";
 import { placesReady } from "@/lib/places";
 import { BookNowFields } from "@/components/book-now-fields";
+import { canSeeSlots } from "@/lib/slot-access";
 import { LeadSourceFields } from "@/components/lead-source-fields";
 import { addDay, eventTeam, todayAz } from "@/lib/events";
 import { addLead } from "./actions";
@@ -59,7 +60,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
             <LeadSourceFields sources={sources.map((s) => ({ id: s.id, name: s.name }))} events={events}
               ambassadors={team.map((t) => ({ id: t.userId, name: t.user.name }))} className={input} />
             <input name="notes" placeholder="What are they interested in?" className={input} />
-            {book && <BookNowFields reps={reps} date={sp.apptDate} time={sp.apptTime} open />}
+            {book && <BookNowFields reps={reps} date={sp.apptDate} time={sp.apptTime} open slots={canSeeSlots(perms)} />}
             <button className="sm:col-span-3 rounded-lg bg-violet-700 px-4 py-2.5 text-sm font-medium text-white sm:justify-self-start">Add lead</button>
           </form>
         </section>

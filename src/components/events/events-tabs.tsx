@@ -6,7 +6,7 @@ export function EventsTabs({ perms, on, onTeam }: { perms: PermissionMap; on: "e
   const tabs = [
     { key: "events", href: "/events", label: "Events", show: true },
     { key: "slots", href: "/slots", label: "Open slots", show: true },
-    { key: "directory", href: "/events/directory", label: "Directory", show: true },
+    { key: "directory", href: "/events/directory", label: "Directory", show: can(perms, "events_directory") },
     { key: "calendar", href: "/events/calendar", label: "Calendar", show: true },
     { key: "team", href: "/events/team", label: can(perms, "events", "approve") ? "Team & pay" : "Team", show: can(perms, "events", "edit") },
     { key: "me", href: "/events/me", label: "My hours", show: onTeam },

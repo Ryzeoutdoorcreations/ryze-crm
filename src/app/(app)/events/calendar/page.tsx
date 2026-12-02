@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
-import { can } from "@/lib/permissions";
+import { can, seesAllEvents } from "@/lib/permissions";
 import { EventsTabs } from "@/components/events/events-tabs";
 import { addDay, azAt, eventDays, hhmmLabel, todayAz, TZ } from "@/lib/events";
 
@@ -20,7 +20,8 @@ export default async function EventsCalendarPage({ searchParams }: { searchParam
   const nextMonth = `${m === 12 ? y + 1 : y}-${String(m === 12 ? 1 : m + 1).padStart(2, "0")}`;
   const prevMonth = `${m === 1 ? y - 1 : y}-${String(m === 1 ? 12 : m - 1).padStart(2, "0")}`;
   const last = addDay(`${nextMonth}-01`, -1);
-  const mine = sp.mine === "1";
+  const all = seesAllEvents(perms);
+  const mine = sp.mine === "1" || !all; // without "Events: every event", only the events they're working
   const [events, onTeam] = await Promise.all([
     db.event.findMany({ where: { startDay: { lte: last }, endDay: { gte: first }, ...(mine ? { shifts: { some: { userId: user.id } } } : {}) },
       orderBy: [{ startDay: "asc" }, { opensAt: "asc" }], include: { shifts: { select: { userId: true, user: { select: { name: true } } } } } }),
@@ -36,7 +37,7 @@ export default async function EventsCalendarPage({ searchParams }: { searchParam
 
   return (
     <div className="mx-auto max-w-6xl space-y-4">
-      <h1 className="text-2xl font-bold text-slate-900">Events calendar</h1>
+      <h1 className="text-2xl font-bold text-slate-900">{all ? "Events calendar" : "My events calendar"}</h1>
       <EventsTabs perms={perms} on="calendar" onTeam={!!onTeam?.active} />
       <div className="flex flex-wrap items-center gap-2">
         <Link href={q({ month: prevMonth })} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" aria-label="Previous month">‹</Link>
@@ -44,7 +45,7 @@ export default async function EventsCalendarPage({ searchParams }: { searchParam
         <Link href={q({ month: nextMonth })} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" aria-label="Next month">›</Link>
         {month !== today.slice(0, 7) && <Link href={q({ month: today.slice(0, 7) })} className="rounded-lg px-3 py-2 text-sm text-violet-700">Today</Link>}
         <div className="ml-auto flex gap-2">
-          {onTeam && <Link href={mine ? q({ mine: "" }) : q({ mine: "1" })} className={`rounded-full px-4 py-2 text-sm font-medium ${mine ? "bg-slate-800 text-white" : "bg-slate-200/80 text-slate-700"}`}>My events</Link>}
+          {onTeam && all && <Link href={mine ? q({ mine: "" }) : q({ mine: "1" })} className={`rounded-full px-4 py-2 text-sm font-medium ${mine ? "bg-slate-800 text-white" : "bg-slate-200/80 text-slate-700"}`}>My events</Link>}
           {can(perms, "events", "create") && <Link href="/events/new" className="rounded-full bg-violet-700 px-4 py-2 text-sm font-medium text-white">+ Event</Link>}
         </div>
       </div>

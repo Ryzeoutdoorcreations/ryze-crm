@@ -3,7 +3,7 @@ import { after } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
-import { can } from "@/lib/permissions";
+import { can, seesAllEvents } from "@/lib/permissions";
 import { ListSearch } from "@/components/list-search";
 import { RowList, type ListRow } from "@/components/simple-list";
 import { ClockCard } from "@/components/events/clock-card";
@@ -30,12 +30,15 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
     past: { endDay: { lt: day }, status: { not: "cancelled" } },
     cancelled: { status: "cancelled" }, all: {},
   };
-  const where: Prisma.EventWhereInput = { AND: [filter[show], ...(term ? [{ OR: [{ name: { contains: term, mode: "insensitive" as const } }, { venue: { contains: term, mode: "insensitive" as const } },
-    { city: { contains: term, mode: "insensitive" as const } }, { contacts: { some: { name: { contains: term, mode: "insensitive" as const } } } }] }] : [])] };
+  // Without "Events: every event" people see only the events they're scheduled to work (David, 2026-12-02).
+  const all = seesAllEvents(perms), directory = can(perms, "events_directory");
+  const scope: Prisma.EventWhereInput = all ? {} : { shifts: { some: { userId: user.id } } };
+  const where: Prisma.EventWhereInput = { AND: [filter[show], scope, ...(term ? [{ OR: [{ name: { contains: term, mode: "insensitive" as const } }, { venue: { contains: term, mode: "insensitive" as const } },
+    { city: { contains: term, mode: "insensitive" as const } }, ...(directory ? [{ contacts: { some: { name: { contains: term, mode: "insensitive" as const } } } }] : [])] }] : [])] };
   const [events, counts, clock, onClock] = await Promise.all([
     db.event.findMany({ where, orderBy: show === "past" || show === "all" || show === "cancelled" ? [{ startDay: "desc" }] : [{ startDay: "asc" }, { opensAt: "asc" }], take: PAGE,
       include: { _count: { select: { shifts: true } } } }),
-    Promise.all(["today", "upcoming"].map((k) => db.event.count({ where: filter[k] }))),
+    Promise.all(["today", "upcoming"].map((k) => db.event.count({ where: { AND: [filter[k], scope] } }))),
     clockCardFor(user.id),
     manage ? db.timeEntry.findMany({ where: { clockOutAt: null }, orderBy: { clockInAt: "asc" }, include: { user: { select: { id: true, name: true } }, event: { select: { id: true, name: true } } } }) : [],
   ]);
@@ -87,7 +90,7 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
       {can(perms, "events", "create") && (
         <Link href="/events/new" className="flex items-center justify-center gap-2 rounded-xl bg-violet-700 px-4 py-3 font-semibold text-white active:bg-violet-800">+ New event</Link>
       )}
-      <ListSearch value={term} placeholder="Search event, venue, city or contact" />
+      <ListSearch value={term} placeholder={directory ? "Search event, venue, city or contact" : "Search event, venue or city"} />
       <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] md:mx-0 md:flex-wrap md:px-0">
         {CHIPS.map(([k, label], i) => (
           <Link key={k} href={chipHref(k)} scroll={false}
@@ -96,8 +99,8 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
         ))}
       </div>
       <section>
-        <h2 className="mb-1 px-1 text-sm font-semibold text-slate-500">{term ? `Results (${events.length})` : CHIPS.find(([k]) => k === show)![1]}</h2>
-        <RowList rows={rows} icon="event" empty={term ? "No events match that search." : show === "today" ? "No events today." : show === "upcoming" ? "No upcoming events yet." : "Nothing here."} />
+        <h2 className="mb-1 px-1 text-sm font-semibold text-slate-500">{term ? `Results (${events.length})` : CHIPS.find(([k]) => k === show)![1]}{!all && " · events you're working"}</h2>
+        <RowList rows={rows} icon="event" empty={term ? "No events match that search." : show === "today" ? "No events today." : show === "upcoming" ? (all ? "No upcoming events yet." : "You aren\u2019t scheduled for any upcoming events yet.") : "Nothing here."} />
       </section>
     </div>
   );

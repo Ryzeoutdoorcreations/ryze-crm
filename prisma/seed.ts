@@ -205,6 +205,21 @@ async function main() {
     }
     await db.setting.create({ data: { key: "roles.events2026-11-30", value: true } });
   }
+  // Events areas (David, 2026-12-02: "I don't want the whole team seeing everything"). Roles that run events, plus
+  // Marketing Manager, keep seeing every event and the directory; brand ambassadors (See only) now see just the events
+  // they're working and no directory. Applied once; after that Settings > Roles & permissions decides.
+  if (!(await db.setting.findUnique({ where: { key: "roles.eventsAreas2026-12-02" } }))) {
+    for (const role of await db.role.findMany()) {
+      const perms = { ...((role.permissions ?? {}) as Record<string, string[]>) };
+      if (role.key === "owner") continue; // always full access
+      const ev = perms.events ?? [];
+      if (!(ev.includes("edit") || (role.key === "marketing_manager" && ev.includes("view")))) continue;
+      perms.events_all = ["view"];
+      perms.events_directory = ev.includes("edit") ? ev.filter((a) => a !== "approve") : ["view"];
+      await db.role.update({ where: { id: role.id }, data: { permissions: perms } });
+    }
+    await db.setting.create({ data: { key: "roles.eventsAreas2026-12-02", value: true } });
+  }
   // Reports (David, 2026-11-30): Owner and Admin see every report; Sales Manager sales, setters and lead sources;
   // Office everything except profit; Production Manager production and profit; reps and setters only their own numbers.
   // Applied once; after that Settings > Roles & permissions decides.

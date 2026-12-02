@@ -4,6 +4,8 @@ export const MODULES = [
   "production", "scheduling", "projects", "purchasing", "crews", "job_costing", "financials",
   "financing", "commissions", "marketing", "communications", "warranty", "settings",
   "customer_portal", "automations", "reports", "ai", "audit_log", "events",
+  // Events team areas (David, 2026-12-02): so brand ambassadors don't see everything.
+  "events_all", "events_directory",
   // Reports (2026-11-30): each group can be given to a role on its own.
   "reports_money", "reports_production", "reports_profit", "my_reports",
 ] as const;
@@ -38,15 +40,18 @@ export const DEFAULT_ROLES: { key: string; name: string; description: string; pe
     permissions: { customers: R, production: ALL, commissions: ALL, projects: ALL, scheduling: ALL, quotes: R, job_costing: R, crews: RW, purchasing: RW, warranty: RW, reports_production: ["view", "export"], reports_profit: ["view", "export"], ai: R } },
   // Events team (2026-11-30): the manager runs events, the team and their pay; the team clock in and sign people up at the booth.
   { key: "events_manager", name: "Events Manager", description: "Events, the events team, their hours and pay, and leads from events",
-    permissions: { events: ALL, leads: RW, scheduling: ["view", "create"], customers: R, ai: R } },
-  { key: "event_staff", name: "Brand Ambassador", description: "Events team: clock in at events, sign customers up at the booth, see their own hours, mileage and bonuses",
+    permissions: { events: ALL, events_all: R, events_directory: RW, leads: RW, scheduling: ["view", "create"], customers: R, ai: R } },
+  { key: "event_staff", name: "Brand Ambassador", description: "Events team: the events they're working, clock in, sign customers up at the booth, see their own hours, mileage and bonuses",
     permissions: { events: R, leads: ["create"], scheduling: ["create"], ai: R } },
   // Marketing (2026-12-01): leads and where they come from, ad spend, customer-facing messages and booking. No costs, pay or deleting.
   { key: "marketing_manager", name: "Marketing Manager", description: "Leads and lead sources, lead source reports and ad spend, customer messages, online booking, events and the team chat. No costs, pay or deleting",
-    permissions: { leads: ["view", "create", "edit", "export"], customers: R, scheduling: R, reports: ["view", "edit", "export"], marketing: ["view", "create", "edit", "export"], events: R, ai: R } },
+    permissions: { leads: ["view", "create", "edit", "export"], customers: R, scheduling: R, reports: ["view", "edit", "export"], marketing: ["view", "create", "edit", "export"], events: R, events_all: R, events_directory: R, ai: R } },
   { key: "installer", name: "Field Crew", description: "Their jobs: customer name, address and work order. No pricing.",
     permissions: { projects: R, ai: R } },
 ];
+
+/** Every event, not just the ones this person is scheduled to work. */
+export const seesAllEvents = (p: PermissionMap) => can(p, "events_all") || can(p, "events", "edit");
 
 export function can(perms: PermissionMap, module: Module, action: Action = "view"): boolean {
   return perms[module]?.includes(action) ?? false;
@@ -99,7 +104,9 @@ export const MODULE_INFO: Record<Module, { label: string; built: boolean; note?:
   my_reports: { label: "Reports: my own numbers", built: true, note: "A rep's own sits, sales and close rate; a setter's own appointments set, sat and sold" },
   ai: { label: "AI assistant", built: true, note: "Ask questions about the CRM; it only sees what this role can see" },
   audit_log: { label: "Audit log", built: false },
-  events: { label: "Events team", built: true, note: "See = events, the events calendar, clocking in and your own hours. Add/Edit = run events and the brand ambassadors. Approve = everyone's pay, rates, mileage and bonuses" },
+  events: { label: "Events team", built: true, note: "See = the Events tab, clocking in, your own hours and the events you're working. Add/Edit = run events, the team, everyone's hours and event results. Approve = everyone's pay, rates, mileage and bonuses" },
+  events_all: { label: "Events: every event", built: true, note: "See = every event on the Events list and calendar. Without it, people see only the events they're scheduled to work. Anyone who can Edit events sees them all" },
+  events_directory: { label: "Events: directory & contacts", built: true, note: "See = the Directory tab and the organizer and venue phone numbers and emails on each event. Edit = add and change those contacts (with Events team Edit)" },
 };
 
 export const ACTION_LABELS: Record<Action, string> = { view: "See", create: "Add", edit: "Edit", approve: "Approve", delete: "Delete", export: "Export" };

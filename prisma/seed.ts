@@ -28,7 +28,7 @@ export const SALES_STAGES = [
 
 // Production stages (David's cleanup, 2026-11-27). Keys stay stable; names are what people see.
 export const PRODUCTION_STAGES = [
-  ["newly_sold", "Scheduled By Rep"], ["intro_call", "Intro call made"], ["pre_production", "Pre-Production"],
+  ["newly_sold", "Scheduled By Rep"], ["to_order", "To Order"], ["intro_call", "Intro call made"], ["pre_production", "Pre-Production"],
   ["materials_pending", "Materials Pending"], ["materials_ordered", "Materials ordered"], ["in_progress", "In Progress"],
   ["on_hold", "On Hold"], ["payment_pending", "Completed/Payment Pending"], ["repairs", "Service Calls"], ["closed_out", "Closed Out"], ["cancelled", "Cancelled"],
 ] as const;
@@ -66,6 +66,8 @@ async function main() {
   for (const [i, [key, name]] of PRODUCTION_STAGES.entries()) {
     await db.pipelineStage.upsert({ where: { pipeline_key: { pipeline: PipelineKind.PRODUCTION, key } },
       update: {}, create: { pipeline: PipelineKind.PRODUCTION, key, name, order: i,
+        // To Order (David 2026-12-01): BBQ islands and pergolas land here to be ordered ahead of the install.
+        ...(key === "to_order" ? { color: "#d97706" } : {}),
         isWon: key === "closed_out", isLost: key === "cancelled" } });
   }
   // David's production stage cleanup, applied once: move jobs out of removed stages, drop them, rename and reorder.

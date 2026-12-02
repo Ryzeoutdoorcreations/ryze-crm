@@ -44,3 +44,35 @@ export async function runNow() {
   revalidatePath("/settings/automations"); revalidatePath("/pipeline");
   back(moved ? `Moved ${moved} deal${moved === 1 ? "" : "s"}.` : "Ran. No deals needed moving.", true);
 }
+
+/** "Sold with" rules: a sold project with these products starts in a chosen production stage (src/lib/order-ahead.ts). */
+export async function addSoldWithRule(f: FormData) {
+  const { user } = await requireAccess("automations", "edit");
+  const { soldWithRules, saveSoldWithRules } = await import("@/lib/order-ahead");
+  const { galleryStyles } = await import("@/lib/gallery");
+  const known = new Set((await galleryStyles()).map((s) => s.key));
+  const styles = f.getAll("styles").map(String).filter((k) => known.has(k));
+  const stageKey = str(f, "stageKey");
+  if (!styles.length) back("Tick at least one product.");
+  if (!(await db.pipelineStage.findFirst({ where: { pipeline: "PRODUCTION", key: stageKey } }))) back("Pick a production stage.");
+  const rules = await soldWithRules();
+  const id = `r${Date.now().toString(36)}`;
+  await saveSoldWithRules([...rules, { id, active: true, styles, stageKey }], user.id);
+  await audit(user.id, "automation", id, "create_sold_with", { styles, stageKey });
+  revalidatePath("/settings/automations");
+  back("Automation added. It runs each time a deal is won.", true);
+}
+
+export async function updateSoldWithRule(f: FormData) {
+  const { user } = await requireAccess("automations", "edit");
+  const { soldWithRules, saveSoldWithRules } = await import("@/lib/order-ahead");
+  const id = str(f, "ruleId"), op = str(f, "op");
+  const rules = await soldWithRules();
+  if (!rules.some((r) => r.id === id)) back("That automation is gone.");
+  const next = op === "delete" ? rules.filter((r) => r.id !== id)
+    : rules.map((r) => (r.id === id ? { ...r, active: op === "resume" } : r));
+  await saveSoldWithRules(next, user.id);
+  await audit(user.id, "automation", id, `${op}_sold_with`);
+  revalidatePath("/settings/automations");
+  back(op === "delete" ? "Automation deleted." : op === "pause" ? "Automation paused." : "Automation turned back on.", true);
+}

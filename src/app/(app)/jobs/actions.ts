@@ -90,3 +90,19 @@ export async function voidAdjustmentAction(f: FormData) {
   revalidatePath(`/jobs/${a.jobId}`);
   redirect(`/jobs/${a.jobId}#deductions`);
 }
+
+/** "Items ordered" on a job in To Order (BBQ islands, pergolas…): back into the normal flow. */
+export async function itemsOrderedAction(f: FormData) {
+  const session = await requireAccess("production", "edit");
+  const id = str(f, "jobId");
+  await ownJob(session, id);
+  let msg = "";
+  try {
+    const { finishOrdering } = await import("@/lib/order-ahead");
+    msg = `Marked as ordered. Moved to ${await finishOrdering(id, session.user.id, str(f, "note").slice(0, 300))}.`;
+  } catch (e) {
+    redirect(`/jobs/${id}?error=${encodeURIComponent((e as Error).message)}`);
+  }
+  revalidatePath("/jobs"); revalidatePath(`/jobs/${id}`); revalidatePath("/production"); revalidatePath("/projects");
+  redirect(`/jobs/${id}?ok=${encodeURIComponent(msg)}`);
+}

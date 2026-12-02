@@ -98,7 +98,7 @@ export async function restoreInvoice(invoiceId: string, userId: string) {
 }
 
 /**
- * Removes an invoice for good, with every payment on it (Owner only). A full copy goes to the audit log first, so
+ * Removes an invoice for good, with every payment on it (Owner and Admin only). A full copy goes to the audit log first, so
  * there is still a record of what was removed and why. Voiding is usually better: it keeps the invoice on screen.
  */
 export async function deleteInvoice(invoiceId: string, reason: string, userId: string) {

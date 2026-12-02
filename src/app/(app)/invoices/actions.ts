@@ -89,11 +89,11 @@ export async function restoreInvoiceAction(f: FormData) {
   redirect(`/invoices/${id}?ok=${encodeURIComponent("The void was undone. The invoice and its payments count again.")}`);
 }
 
-/** Owner only. The person types the invoice number to confirm. */
+/** Owner and Admin only. The person types the invoice number to confirm. */
 export async function deleteInvoiceAction(f: FormData) {
   const session = await requireAccess("financials");
   const id = str(f, "invoiceId");
-  if (!canDeleteInvoice(session.user.role.key)) fail(`/invoices/${id}`, new Error("Only the owner can delete an invoice. You can void it instead."));
+  if (!canDeleteInvoice(session.user.role.key)) fail(`/invoices/${id}`, new Error("Only an owner or admin can delete an invoice. You can void it instead."));
   await ownInvoice(session, id);
   const inv = await db.invoice.findUnique({ where: { id }, select: { number: true, customerId: true } });
   if (!inv) redirect("/invoices");

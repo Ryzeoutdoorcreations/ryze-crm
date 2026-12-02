@@ -116,7 +116,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
               <summary className="cursor-pointer text-sm font-medium text-red-800">Delete this invoice for good</summary>
               <form action={deleteInvoiceAction} className="mt-3 space-y-2">
                 <input type="hidden" name="invoiceId" value={inv.id} />
-                <p className="text-sm text-red-900">This removes invoice #{inv.number}{inv.payments.length ? ` and its ${inv.payments.length} payment${inv.payments.length === 1 ? "" : "s"}` : ""} from RyzeOS. It can&apos;t be undone. A copy is kept in the history (audit log). Only the owner can do this; voiding is usually the better choice.</p>
+                <p className="text-sm text-red-900">This removes invoice #{inv.number}{inv.payments.length ? ` and its ${inv.payments.length} payment${inv.payments.length === 1 ? "" : "s"}` : ""} from RyzeOS. It can&apos;t be undone. A copy is kept in the history (audit log). Only owners and admins can do this; voiding is usually the better choice.</p>
                 <label className="block text-xs text-red-900">Reason (required)
                   <textarea name="reason" required rows={2} maxLength={500} className="mt-1 block w-full rounded-md border border-red-300 bg-white px-3 py-2 text-base sm:text-sm" /></label>
                 <label className="block text-xs text-red-900">Type <b>{inv.number}</b> to confirm

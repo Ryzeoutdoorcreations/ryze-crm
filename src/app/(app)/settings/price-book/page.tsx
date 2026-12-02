@@ -64,11 +64,15 @@ const load = (q: string, show: string) => db.product.findMany({
   orderBy: [{ section: "asc" }, { name: "asc" }],
   select: { id: true, name: true, sku: true, category: true, unit: true, price: true, materialCost: true, laborCost: true, section: true, choiceGroup: true, description: true, imageMime: true, active: true, updatedAt: true, arcsiteProductId: true, onPo: true, vendorId: true, vendor: { select: { name: true } }, poUnit: true, poPer: true, poOp: true, poRounding: true, selectionGroups: { select: { id: true, name: true } } } });
 
-export default async function PriceBookPage({ searchParams }: { searchParams: Promise<{ q?: string; show?: string; ok?: string; error?: string }> }) {
+export default async function PriceBookPage({ searchParams }: { searchParams: Promise<{ q?: string; show?: string; ok?: string; error?: string; edit?: string }> }) {
   const { perms } = await requirePriceBookAdmin();
   const canDelete = can(perms, "settings", "delete") || can(perms, "quotes", "delete");
   const sp = await searchParams;
   const q = (sp.q ?? "").trim(), show = sp.show ?? "active";
+  // Only the item being edited gets its full form. Rendering a form (with every vendor, service and
+  // section option) for every item made this page megabytes of HTML and slow to open on a phone.
+  const editing = sp.edit ?? "";
+  const hrefFor = (id: string, open: boolean) => `/settings/price-book?${new URLSearchParams({ ...(q ? { q } : {}), ...(show !== "active" ? { show } : {}), ...(open ? { edit: id } : {}) })}`;
   const [items, meta, looks, vendors] = await Promise.all([load(q, show), db.product.findMany({ select: { section: true, choiceGroup: true } }), db.selectionGroup.findMany({ orderBy: [{ order: "asc" }, { name: "asc" }], select: { id: true, name: true } }),
     db.vendor.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } })]);
   const [services, linkRows] = await Promise.all([allServices(), db.serviceLink.findMany({ where: { productId: { in: items.map((i) => i.id) } }, select: { productId: true, service: true } })]);
@@ -113,9 +117,8 @@ export default async function PriceBookPage({ searchParams }: { searchParams: Pr
         <section key={sec} className="bg-white rounded-xl border border-slate-200">
           <h2 className="border-b border-slate-100 px-4 py-2.5 font-semibold text-slate-900">{sec} <span className="text-sm font-normal text-slate-400">{list.length}</span></h2>
           <ul className="divide-y divide-slate-100">{list.map((p) => (
-            <li key={p.id}>
-              <details className="group">
-                <summary className="flex cursor-pointer items-center gap-3 px-4 py-2.5 text-sm hover:bg-slate-50">
+            <li key={p.id} id={`item-${p.id}`} className="scroll-mt-20">
+                <Link href={hrefFor(p.id, editing !== p.id)} scroll={false} className={`flex cursor-pointer items-center gap-3 px-4 py-2.5 text-sm hover:bg-slate-50 ${editing === p.id ? "bg-slate-50" : ""}`}>
                   {p.imageMime ? <img src={`/settings/price-book/photo/${p.id}?v=${p.updatedAt.getTime()}`} alt="" className="h-9 w-9 rounded object-cover" /> : <span className="h-9 w-9 rounded bg-slate-100" />}
                   <span className="min-w-0 flex-1"><span className={`block truncate font-medium ${p.active ? "text-slate-900" : "text-slate-400"}`}>{p.name}</span>
                     <span className="block truncate text-xs text-slate-500">{[p.sku ? `SKU ${p.sku}` : null, p.choiceGroup ? `choice: ${p.choiceGroup}` : null, p.selectionGroups.length ? `picks: ${p.selectionGroups.map((g) => g.name).join(", ")}` : null, !p.description ? "no customer description" : null, !p.active ? "inactive" : null].filter(Boolean).join(" · ")}</span></span>
@@ -125,8 +128,8 @@ export default async function PriceBookPage({ searchParams }: { searchParams: Pr
                   {p.arcsiteProductId && <span className="rounded bg-sky-100 px-1.5 text-xs text-sky-800">ArcSite</span>}
                   <span className="w-28 text-right tabular-nums">{usd(p.price, 2)}<span className="text-xs text-slate-500">/{UNIT[p.unit]}</span></span>
                   <span className="hidden w-24 text-right text-xs tabular-nums text-slate-500 sm:block">cost {usd(Number(p.materialCost) + Number(p.laborCost), 2)}</span>
-                </summary>
-                <div className="border-t border-slate-100 bg-slate-50 px-4 py-4"><ProductForm p={p} sections={sections} groups={groups} q={q} looks={looks} vendors={vendors} services={services} labor={laborOf.get(p.id)} />
+                </Link>
+                {editing === p.id && <div className="border-t border-slate-100 bg-slate-50 px-4 py-4"><ProductForm p={p} sections={sections} groups={groups} q={q} looks={looks} vendors={vendors} services={services} labor={laborOf.get(p.id)} />
                   {canDelete && (
                     <details className="mt-3 text-sm">
                       <summary className="cursor-pointer text-red-700">Delete this item…</summary>
@@ -136,8 +139,7 @@ export default async function PriceBookPage({ searchParams }: { searchParams: Pr
                         <button className="rounded-md bg-red-700 px-3 py-1.5 font-medium text-white">Yes, delete</button>
                       </form>
                     </details>
-                  )}</div>
-              </details>
+                  )}</div>}
             </li>))}</ul>
         </section>
       ))}

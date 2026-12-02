@@ -3,7 +3,8 @@ import Link from "next/link";
 import { useOptimistic, useTransition } from "react";
 
 /** A card on a pipeline board: a sales deal or a production project. */
-export type Card = { id: string; href: string; title: string; value: number; meta: string; badge?: string | null; stageEnteredAt: string; alert?: string | null };
+/** `phone` is the customer's phone: the card shows a 📞 Call button that opens the person's own phone dialer. */
+export type Card = { id: string; href: string; title: string; value: number; meta: string; badge?: string | null; stageEnteredAt: string; alert?: string | null; phone?: string | null };
 /** `askReason` is the question shown when a card is dropped here (for example why a deal was lost). */
 export type Column = { id: string; name: string; color: string; closed: boolean; staleAfterDays: number | null; count: number; total: number; cards: Card[]; askReason?: string };
 
@@ -63,12 +64,21 @@ export function Kanban({ columns, canEdit, onMove }: { columns: Column[]; canEdi
                   <div className="flex justify-between mt-1 text-slate-600"><span className="tabular-nums">{usd(card.value)}</span><span className={stale ? "text-red-600" : ""}>{inStage}d in stage</span></div>
                   <div className="text-xs text-slate-500 mt-1">{card.meta}</div>
                   {card.alert && <div className="text-xs text-red-600 mt-1">{card.alert}</div>}
+                  {(canEdit || card.phone) && (
+                    <div className="mt-2 flex gap-2">
+                  {card.phone && (
+                    <a href={`tel:${card.phone.replace(/[^\d+]/g, "")}`} draggable={false} onMouseDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}
+                      aria-label={`Call ${card.title}`} title={`Call ${card.title}`}
+                      className="shrink-0 inline-flex min-h-9 items-center rounded-md bg-violet-700 px-3 text-xs font-medium text-white hover:bg-violet-800">📞 Call</a>
+                  )}
                   {canEdit && (
                     <select value={col.id} disabled={pending} aria-label="Move to stage" draggable={false} onMouseDown={(e) => e.stopPropagation()}
                       onChange={(e) => moveTo(card.id, cols.find((c) => c.id === e.target.value))}
-                      className="mt-2 w-full rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-700 hover:border-violet-300">
+                      className="min-h-9 min-w-0 flex-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-700 hover:border-violet-300">
                       {cols.map((c) => <option key={c.id} value={c.id}>{c.id === col.id ? `Stage: ${c.name}` : `Move to ${c.name}`}</option>)}
                     </select>
+                  )}
+                    </div>
                   )}
                 </article>
               );

@@ -177,3 +177,13 @@ export async function updateAppointmentAction(formData: FormData) {
   refresh();
   redirect(`${back}${sep}apptSaved=1`);
 }
+
+/** Lead pipeline board: a card dragged to Attempting, Follow up or Not interested. Booked opens the booking form instead. */
+export async function moveLeadAction(opportunityId: string, to: string, reason?: string) {
+  const session = await requireAccess("leads", "edit");
+  if (to === "attempting") await logContact(opportunityId, "no_answer", null, session.user.id);
+  else if (to === "follow_up") await logContact(opportunityId, "talked", null, session.user.id);
+  else if (to === "lost") await markLeadLost(opportunityId, reason ?? "", session.user.id);
+  else throw new Error("Leads can only be moved to Attempting, Follow up or Not interested.");
+  refresh();
+}

@@ -3,7 +3,7 @@ import { getSession } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import {
   AGING, REPORT_TABS, leadSourceReport, monthLabel, moneyReport, productionReport, profitReport, reportPeriod, reportTabsFor,
-  salesReport, setterReport, type ReportTab,
+  reviewsReport, salesReport, setterReport, type ReportTab,
 } from "@/lib/reports";
 
 export const dynamic = "force-dynamic";
@@ -34,6 +34,13 @@ async function build(tab: ReportTab, p: ReturnType<typeof reportPeriod>, me: { i
         [r.total.set, r.total.sat, r.total.sitRate, r.total.noShow, r.total.cancelled, r.total.upcoming, r.total.sold, r.total.closeRate, r.total.revenue]);
     }
     return out;
+  }
+  if (tab === "reviews") {
+    const r = await reviewsReport(p);
+    return [["Rep", "Requests sent", "Reviews", "Response rate (%)", "Avg stars", "5-star"], ...r.rows.map((x) => [x.name, x.sent, x.received, x.rate, x.avg, x.five]), blank,
+      ["Month", "Requests sent", "Reviews", "Response rate (%)", "Avg stars", "5-star"], ...r.months.map((m) => [monthLabel(m.month), m.sent, m.received, m.rate, m.avg, m.five]),
+      ["Total", r.total.sent, r.total.received, r.total.rate, r.total.avg, r.total.five], blank,
+      ["Date", "Stars", "Reviewer", "Source", "Customer", "Job", "Review"], ...r.recent.map((x) => [x.reviewedAt, x.rating, x.reviewerName, x.source, x.customer?.displayName, x.job?.number, x.text])];
   }
   if (tab === "setters") {
     const r = await setterReport(p);

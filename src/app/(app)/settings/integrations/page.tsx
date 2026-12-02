@@ -50,6 +50,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
           <span className="ml-auto flex items-center gap-1.5 text-sm">{dot(gl.ok)}{gl.ok ? "Connected" : gl.ok === false ? "Keys set, but GoodLeap said no" : "Not connected"}</span></div>
         <ul className="text-sm space-y-1">{Object.entries(gl.keys).map(([k, set]) => (
           <li key={k} className="flex items-center gap-2">{dot(set)}<code className="text-xs">{k}</code><span className="text-slate-500">{set ? "set" : "missing"}</span></li>))}</ul>
+        <p className="text-xs text-slate-500">GoodLeap address: <code>{gl.baseUrl}</code>{gl.sandbox ? " (sandbox: test keys only)" : ""}. Leave GOODLEAP_BASE_URL unset to use production.</p>
         {gl.error && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-800">{gl.error}</p>}
         <p className="text-sm text-slate-600">Quotes show GoodLeap&apos;s monthly payment options and a button to email the customer a GoodLeap application (they fill in their own details on GoodLeap&apos;s site). Loans show on the customer and job with their status, checked every hour, and the job has &quot;Mark install complete&quot;.</p>
         {gl.ok && (

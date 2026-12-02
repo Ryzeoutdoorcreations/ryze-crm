@@ -115,3 +115,23 @@ export async function deleteInvoice(invoiceId: string, reason: string, userId: s
   const paid = Number(inv.paid);
   await db.activity.create({ data: { type: "invoice_deleted", body: `Invoice #${inv.number} ($${Number(inv.total).toFixed(2)}${paid > 0 ? `, $${paid.toFixed(2)} paid` : ""}) was deleted: ${why}`, customerId: inv.customerId, jobId: inv.jobId, userId } });
 }
+
+/**
+ * Removes one payment for good (Owner and Admin, David 2026-12-02): entered by mistake, wrong amount, bounced check.
+ * The invoice's paid amount, balance and status are worked out again, and a copy of the payment goes to the audit log.
+ */
+export async function deletePayment(paymentId: string, reason: string, userId: string) {
+  const p = await db.payment.findUniqueOrThrow({ where: { id: paymentId }, include: { invoice: true } });
+  const why = reason.trim().slice(0, 500);
+  if (!why) throw new Error("Say why you're deleting this payment. It's kept in the history.");
+  const inv = p.invoice, amount = Number(p.amount), total = Number(inv.total);
+  const paid = r2(Math.max(0, Number(inv.paid) - amount));
+  await audit(userId, "invoice", inv.id, "payment_deleted", { reason: why, amount, method: p.method, reference: p.reference, receivedAt: p.receivedAt });
+  await db.$transaction([
+    db.payment.delete({ where: { id: p.id } }),
+    db.invoice.update({ where: { id: inv.id }, data: { paid, balance: inv.status === "void" ? 0 : r2(total - paid),
+      status: statusFor({ status: inv.status, total, paid, dueAt: inv.dueAt }) } }),
+  ]);
+  await db.activity.create({ data: { type: "payment_deleted", body: `Payment of $${amount.toFixed(2)} (${p.method}) removed from invoice #${inv.number}: ${why}`, customerId: inv.customerId, jobId: inv.jobId, userId } });
+  return inv.id;
+}

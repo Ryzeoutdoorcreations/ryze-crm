@@ -7,6 +7,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { createLead, type LeadInput } from "@/lib/leads";
+import { alertNewLead } from "@/lib/customer-texts";
 
 const ALIASES: Record<keyof LeadInput, string[]> = {
   name: ["name", "full_name", "fullname", "customer_name", "contact_name"],
@@ -44,6 +45,8 @@ export async function POST(req: Request) {
   input.source ??= url.searchParams.get("source") ?? "Website";
   try {
     const res = await createLead(input, null);
+    // Setters get a ping that opens New leads.
+    if (!res.duplicate) await alertNewLead(res.customer.id, input.source ?? "Website").catch((e) => console.error("lead alert failed", e));
     return NextResponse.json({ ok: true, customerId: res.customer.id, opportunityId: res.opportunity.id, existingCustomer: res.duplicate });
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 422 });

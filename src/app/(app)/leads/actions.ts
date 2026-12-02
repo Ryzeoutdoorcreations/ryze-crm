@@ -8,7 +8,7 @@ import { ownAppointment, ownOpportunity } from "@/lib/scope";
 import { assignAppointmentRep, setAppointmentShadows, rescheduleAppointment, bookAppointment, createLead, logContact, markLeadLost, setAppointmentStatus, CONTACT_OUTCOMES, APPOINTMENT_STATUS, type ContactOutcome } from "@/lib/leads";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
-const refresh = () => { revalidatePath("/leads"); revalidatePath("/pipeline"); revalidatePath("/calendar"); revalidatePath("/schedule"); revalidatePath("/customers", "layout"); };
+const refresh = () => { revalidatePath("/leads"); revalidatePath("/new-leads"); revalidatePath("/pipeline"); revalidatePath("/calendar"); revalidatePath("/schedule"); revalidatePath("/customers", "layout"); };
 
 function leadFrom(f: FormData) {
   return { firstName: str(f, "firstName"), lastName: str(f, "lastName"), phone: str(f, "phone"), email: str(f, "email"), street: str(f, "street"),
@@ -31,7 +31,7 @@ async function bookFromLeadForm(f: FormData, opportunityId: string, session: Awa
     const appt = await bookAppointment({ opportunityId, repId: str(f, "apptRepId"), startAt, minutes: Number(str(f, "apptMinutes")) || 90, notes: str(f, "apptNotes") || null }, session.user.id);
     return { booked: `${fmtAz(appt.startAt)}`, day: date };
   } catch (e) {
-    return { error: `The lead is saved, but the appointment wasn't booked: ${(e as Error).message} You can book it from the Leads page.` };
+    return { error: `The lead is saved, but the appointment wasn't booked: ${(e as Error).message} You can book it from New leads.` };
   }
 }
 

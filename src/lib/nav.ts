@@ -13,6 +13,7 @@ export const NAV: { href: string; label: string; module: Module | null; icon: st
   { href: "/texts", label: "Customer texts", module: null, icon: "📱" },
   { href: "/assistant", label: "AXIS", module: "ai", icon: "✨" },
   { href: "/dashboard", label: "Dashboard", module: "dashboard", icon: "📊" },
+  { href: "/new-leads", label: "New leads", module: "leads", icon: "📥" },
   { href: "/leads", label: "Book New Lead", module: "leads", icon: "➕" },
   { href: "/schedule", label: "Calendar", module: "scheduling", icon: "📅" },
   { href: "/calendar", label: "Assign Sales Appointment", module: "scheduling", icon: "🗂️" },
@@ -38,7 +39,7 @@ export const NAV: { href: string; label: string; module: Module | null; icon: st
   { href: "/settings", label: "Settings", module: "settings", icon: "⚙️" },
 ];
 /** Bottom tabs on a phone, in order of preference; the first four the person can open are shown. */
-const TAB_ORDER = ["/", "/schedule", "/customers", "/quotes", "/pipeline", "/crew", "/leads", "/production", "/events", "/slots"];
+const TAB_ORDER = ["/", "/schedule", "/customers", "/quotes", "/pipeline", "/crew", "/new-leads", "/leads", "/production", "/events", "/slots"];
 
 /** Reps (leaderboard access) see their own commissions; managers who run payouts use Commissions & sub pay instead. */
 export const canSeeMyCommissions = (p: Session["perms"]) => can(p, "sales_performance") && !can(p, "commissions");

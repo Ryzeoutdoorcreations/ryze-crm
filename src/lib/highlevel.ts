@@ -32,12 +32,13 @@ export async function contactFor(phone: string, name?: string) {
   return r.contact.id;
 }
 
-export async function ghlSendText(to: string, text: string, name?: string, knownContactId?: string | null) {
+/** Sends a text. `attachments` (public image URLs) make it a picture message (MMS). */
+export async function ghlSendText(to: string, text: string, name?: string, knownContactId?: string | null, attachments?: string[]) {
   const num = e164(to);
   if (!num) throw new Error("That phone number doesn't look right.");
   const contactId = knownContactId || await contactFor(num, name);
   const r = await call<{ messageId?: string; conversationId?: string }>("/conversations/messages", { method: "POST",
-    body: JSON.stringify({ type: "SMS", contactId, message: text.trim().slice(0, 1000) }) });
+    body: JSON.stringify({ type: "SMS", contactId, message: text.trim().slice(0, 1000), ...(attachments?.length ? { attachments } : {}) }) });
   return { id: r.messageId ?? "", contactId, conversationId: r.conversationId ?? null, phone: num };
 }
 

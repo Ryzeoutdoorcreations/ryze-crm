@@ -30,13 +30,26 @@ async function resend<T>(path: string, init: RequestInit = {}) {
 /** A plain, branded email: greeting, a few short paragraphs, one big button, then the link written out. */
 export function renderEmail(p: { greeting: string; paragraphs: string[]; details?: [string, string][]; button?: { label: string; url: string };
   after?: string[]; signoff?: string; footer?: string;
+  /** A person card (e.g. "Meet your rep"): round photo, name, title and a short bio, shown after the paragraphs. */
+  person?: { name: string; title?: string | null; bio?: string | null; photo?: string | null; link?: string | null } | null;
   /** A link to the customer's portal (signs them in), shown as one line above the footer. */
   portal?: string | null }) {
   const para = (t: string) => `<p style="margin:0 0 14px;font-size:16px;line-height:1.5;color:#334155">${esc(t)}</p>`;
   // A gray box of "Label: value" rows (e.g. a login's email and temporary password), values big and easy to copy.
   const details = p.details?.length ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 14px;background:#f1f5f9;border-radius:10px">${
     p.details.map(([k, v]) => `<tr><td style="padding:10px 14px 0;font-size:13px;color:#64748b">${esc(k)}</td></tr><tr><td style="padding:2px 14px 10px;font-size:18px;font-weight:600;color:#0f172a;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all">${esc(v)}</td></tr>`).join("")}</table>` : "";
-  const paras = p.paragraphs.map(para).join("") + details;
+  const who = p.person;
+  const initials = who ? who.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase() : "";
+  const person = who ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:6px 0 18px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px">
+    <tr><td align="center" style="padding:22px 18px 6px">${who.photo
+      ? `<img src="${esc(who.photo)}" alt="${esc(who.name)}" width="120" height="120" style="display:block;width:120px;height:120px;border-radius:60px;object-fit:cover">`
+      : `<div style="width:96px;height:96px;line-height:96px;border-radius:48px;background:${BRAND};color:#ffffff;font-size:34px;font-weight:700;text-align:center">${esc(initials)}</div>`}</td></tr>
+    <tr><td align="center" style="padding:6px 18px 0;font-size:20px;font-weight:700;color:#0f172a">${esc(who.name)}</td></tr>
+    ${who.title ? `<tr><td align="center" style="padding:2px 18px 0;font-size:14px;color:#6d28d9;font-weight:600">${esc(who.title)}</td></tr>` : ""}
+    ${who.bio ? who.bio.split(/\n+/).filter((t) => t.trim()).map((t) => `<tr><td style="padding:12px 22px 0;font-size:15px;line-height:1.55;color:#334155">${esc(t.trim())}</td></tr>`).join("") : ""}
+    ${who.link ? `<tr><td align="center" style="padding:14px 18px 0"><a href="${esc(who.link)}" style="font-size:14px;color:${BRAND};font-weight:600">See ${esc(who.name.split(" ")[0])}&#39;s page</a></td></tr>` : ""}
+    <tr><td style="padding:0 0 20px"></td></tr></table>` : "";
+  const paras = p.paragraphs.map(para).join("") + details + person;
   const after = (p.after ?? []).map(para).join("");
   const button = p.button ? `
     <p style="margin:22px 0"><a href="${esc(p.button.url)}" style="display:inline-block;background:${BRAND};color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;padding:14px 26px;border-radius:10px">${esc(p.button.label)}</a></p>
@@ -53,6 +66,7 @@ export function renderEmail(p: { greeting: string; paragraphs: string[]; details
       <tr><td style="padding:18px 24px 22px;font-size:12px;line-height:1.5;color:#94a3b8">Questions? Just reply to this email.${p.footer ? `<br>${esc(p.footer)}` : ""}</td></tr>
     </table></td></tr></table></body></html>`;
   const text = [p.greeting, "", ...p.paragraphs.flatMap((t) => [t, ""]), ...(p.details?.length ? [...p.details.map(([k, v]) => `${k}: ${v}`), ""] : []),
+    ...(who ? [[who.name, who.title].filter(Boolean).join(", "), ...(who.bio ? [who.bio] : []), ...(who.link ? [`Meet ${who.name.split(" ")[0]}: ${who.link}`] : []), ""] : []),
     ...(p.button ? [`${p.button.label}: ${p.button.url}`, ""] : []), ...(p.after ?? []).flatMap((t) => [t, ""]), p.signoff ?? "Thank you,", "Ryze Outdoor Creations", ...(p.portal ? ["", `Your Ryze portal (project, documents, photos, payments): ${p.portal}`] : []), ...(p.footer ? ["", p.footer] : [])].join("\n");
   return { html, text };
 }

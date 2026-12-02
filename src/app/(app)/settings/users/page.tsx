@@ -7,6 +7,8 @@ import { getSetting } from "@/lib/settings";
 import { emailReady } from "@/lib/email";
 import type { WelcomeResult } from "@/lib/welcome-email";
 import { addUser, deleteUser, saveAppLink, updateUser } from "./actions";
+import { RepProfileForm } from "@/components/rep-profile-form";
+import { BIO_MAX, DEFAULT_TITLE, TITLE_MAX, repPhotoUrl } from "@/lib/rep-profile";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
 const SITE = process.env.URL ?? "https://ryzeos.net";
@@ -14,6 +16,7 @@ const when = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoenix
 
 export default async function UsersPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   const { user: me, perms } = await requireAccess("settings");
+  const canEditUsers = can(perms, "settings", "edit");
   const canDelete = can(perms, "settings", "delete");
   const sp = await searchParams;
   const [users, roles, crew, appLink] = await Promise.all([
@@ -74,6 +77,9 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
         {users.map((u) => (
           <li key={u.id} className={`p-4 space-y-2 ${u.active ? "" : "opacity-60"}`}>
             <div className="flex flex-wrap gap-x-4 gap-y-2 items-center">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {u.photoAt ? <img src={repPhotoUrl(u, false)!} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover" />
+                : <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-200 text-sm font-semibold text-slate-600">{u.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase()}</span>}
               <div className="min-w-48">
                 <p className="font-medium text-slate-900">{u.name}{u.id === me.id && <span className="text-slate-400 font-normal"> (you)</span>}
                   {!u.active && <span className="ml-2 text-xs text-red-700">Turned off</span>}
@@ -122,6 +128,14 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
                   <input name="phone" defaultValue={u.phone ?? ""} placeholder="Phone" className={input} aria-label="Phone" />
                   <button className="rounded-md border border-slate-300 px-2">Save</button></form>
               </details>
+              {canEditUsers && (
+                <details className="basis-full sm:basis-auto"><summary className="cursor-pointer text-violet-700">Photo &amp; bio for customers{!u.photoAt && !u.bio ? <span className="ml-1 text-xs text-amber-700">(not set)</span> : null}</summary>
+                  <div className="mt-2 max-w-lg rounded-lg border border-slate-200 p-3">
+                    <RepProfileForm userId={u.id} name={u.name} title={u.jobTitle ?? ""} bio={u.bio ?? ""} photo={repPhotoUrl(u, false)}
+                      defaultTitle={DEFAULT_TITLE} bioMax={BIO_MAX} titleMax={TITLE_MAX} self={u.id === me.id} />
+                  </div>
+                </details>
+              )}
               {u.id !== me.id && u.active && u.mustChangePassword && (
                 <form action={updateUser}><input type="hidden" name="userId" value={u.id} /><input type="hidden" name="op" value="welcome" />
                   <button className="text-violet-700 hover:underline" title="Makes a new temporary password and emails it. The old one stops working.">

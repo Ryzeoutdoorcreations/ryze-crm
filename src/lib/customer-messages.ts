@@ -5,6 +5,7 @@
  *  - quote_approved:     the customer approves (signs) their proposal
  *  - payment_received:   a payment is recorded on their invoice (the deposit too; GoodLeap's funding is skipped)
  *  - on_my_way:          the rep taps "On my way" on the appointment and picks an ETA (David 2026-12-02)
+ *  - rep_intro:          "Meet your rep" (David 2026-12-02): a rep is assigned to their design appointment, with the rep's photo and bio
  * The install-scheduled / project-complete / service-visit messages live in customer-updates.ts (Settings > Project checklist).
  *
  * Each goes by text (HighLevel) and/or email (Resend), set per message in Settings > Customer messages, with the wording
@@ -21,11 +22,12 @@ import { sendCustomerText } from "./customer-texts";
 import { getSetting } from "./settings";
 import { invoiceToken } from "./invoice-view";
 import { portalFooterLink, portalLink } from "./portal";
+import { DEFAULT_TITLE, repPageUrl, repPhotoUrl } from "./rep-profile";
 
 const TZ = "America/Phoenix";
 const KEY = "customers.autoMessages";
 
-export type MessageKind = "appointment_booked" | "appointment_moved" | "quote_approved" | "payment_received" | "portal_welcome" | "on_my_way";
+export type MessageKind = "appointment_booked" | "appointment_moved" | "rep_intro" | "quote_approved" | "payment_received" | "portal_welcome" | "on_my_way";
 export type Channel = "both" | "text" | "email" | "off";
 export const CHANNELS: Record<Channel, string> = { both: "Text + email", text: "Text only", email: "Email only", off: "Off" };
 
@@ -34,6 +36,8 @@ export type MessageTemplate = { channel: Channel; text: string; subject: string;
 export const MESSAGE_KINDS: Record<MessageKind, { label: string; when: string; vars: string[]; button?: string }> = {
   appointment_booked: { label: "Appointment booked", when: "Goes out when a setter or rep books a design appointment.", vars: ["first", "day", "time", "address", "rep", "phone", "portal"] },
   appointment_moved: { label: "Appointment moved", when: "Goes out when that appointment is moved to a new day or time.", vars: ["first", "day", "time", "address", "rep", "phone", "portal"] },
+  rep_intro: { label: "Meet your rep", when: "Goes out when a sales rep is assigned to a design appointment (usually the night before), with the rep's photo, title and bio. Once per appointment; if the rep changes, the new rep's intro goes out.",
+    vars: ["first", "rep", "repfull", "title", "day", "time", "page", "phone", "portal"] },
   quote_approved: { label: "Proposal approved", when: "Goes out when the customer approves and signs their proposal.", vars: ["first", "total", "link", "phone", "portal"], button: "View your agreement" },
   payment_received: { label: "Payment received", when: "Goes out when a payment (the deposit too) is recorded on their invoice. Payments from GoodLeap are skipped.", vars: ["first", "amount", "method", "invoice", "balance", "link", "phone", "portal"], button: "View your invoice" },
   portal_welcome: { label: "Customer portal welcome", when: "Goes out once per contract, right after the customer signs it. The link signs them into their portal.", vars: ["first", "link", "phone"], button: "Open my Ryze portal" },
@@ -44,6 +48,7 @@ export const VAR_HELP: Record<string, string> = {
   first: "first name", day: "e.g. Tuesday, December 8", time: "e.g. 3:00 PM", address: "the appointment address", rep: "the rep's first name, or \"your design consultant\"",
   total: "the approved total", link: "their private link", amount: "the payment amount", method: "card, check, cash…", invoice: "invoice number",
   balance: "what's still owed", phone: "Ryze's phone number", eta: "e.g. 30 minutes", arrival: "e.g. 3:45 PM", portal: "a link that opens their customer portal (signed in)",
+  repfull: "the rep's full name", title: "the rep's title (e.g. Design Consultant)", page: "a page with the rep's photo and bio",
 };
 
 export const DEFAULT_MESSAGES: Record<MessageKind, MessageTemplate> = {
@@ -55,6 +60,10 @@ export const DEFAULT_MESSAGES: Record<MessageKind, MessageTemplate> = {
     text: "Hi {first}, this is Ryze Outdoor Creations. Your design appointment has moved to {day} at {time}. Reply here if that time doesn't work for you.",
     subject: "Your Ryze appointment has a new time",
     email: "Your design appointment with Ryze Outdoor Creations has moved to {day} at {time} at {address}.\nIf that time doesn't work for you, just reply to this email or call us at {phone}." },
+  rep_intro: { channel: "both",
+    text: "Hi {first}, this is Ryze Outdoor Creations! {repfull} will be your design consultant for your appointment on {day} at {time}. Get to know {rep} here: {page}",
+    subject: "Meet {rep}, your Ryze design consultant",
+    email: "We're looking forward to your design appointment on {day} at {time}! {repfull} will be coming out to walk your yard with you and design your new outdoor space.\nHere's a little about {rep}:" },
   quote_approved: { channel: "both",
     text: "Hi {first}, thank you for choosing Ryze Outdoor Creations! Your signed agreement for {total} is here: {link} Reply here with any questions.",
     subject: "Thank you! Your Ryze proposal is approved",
@@ -102,7 +111,11 @@ const CUSTOMER = { id: true, displayName: true, firstName: true, phone: true, em
  * Returns what happened (for tests and the activity log).
  */
 async function deliver(p: { kind: MessageKind; ref: string; customer: Customer; vars: Record<string, string>; link?: string | null;
-  userId: string | null; opportunityId?: string | null; jobId?: string | null; manual?: boolean }) {
+  userId: string | null; opportunityId?: string | null; jobId?: string | null; manual?: boolean;
+  /** A person card in the email (Meet your rep) */
+  person?: Parameters<typeof renderEmail>[0]["person"];
+  /** Picture(s) sent with the text (MMS) */
+  media?: string[] }) {
   try {
     const all = await messageSettings();
     const t = all[p.kind];
@@ -121,7 +134,7 @@ async function deliver(p: { kind: MessageKind; ref: string; customer: Customer; 
       else if (p.customer.textOptOut) missed.push("texted STOP");
       else if (!textingReady()) missed.push("texting isn't connected");
       else {
-        try { await sendCustomerText(p.customer.id, text, p.userId); done.push("text"); }
+        try { await sendCustomerText(p.customer.id, text, p.userId, p.media); done.push("text"); }
         catch (e) { missed.push(`text failed (${(e as Error).message})`); }
       }
     }
@@ -131,7 +144,7 @@ async function deliver(p: { kind: MessageKind; ref: string; customer: Customer; 
       else {
         const paragraphs = fillTemplate(t.email, vars).split(/\n+/).map((s) => s.trim()).filter(Boolean);
         const button = p.link && MESSAGE_KINDS[p.kind].button ? { label: MESSAGE_KINDS[p.kind].button!, url: p.link } : undefined;
-        const { html, text: plain } = renderEmail({ greeting: `Hi ${vars.first},`, paragraphs, button, footer: await companyLine(), portal: p.kind === "portal_welcome" ? null : await portalFooterLink(p.customer.id) });
+        const { html, text: plain } = renderEmail({ greeting: `Hi ${vars.first},`, paragraphs, button, person: p.person, footer: await companyLine(), portal: p.kind === "portal_welcome" ? null : await portalFooterLink(p.customer.id) });
         try { await sendEmail({ to: p.customer.email, subject: fillTemplate(t.subject, vars), html, text: plain }); done.push("email"); }
         catch (e) { missed.push(`email failed (${(e as Error).message.replace(/^Email: /, "")})`); }
       }
@@ -171,6 +184,24 @@ async function appointmentMessage(appointmentId: string, userId: string | null, 
       vars: { day: day(a.startAt), time: time(a.startAt), address: addressOf(c.properties[0]) || addressOf({ street1: c.billingStreet1, city: c.billingCity }) || "your home",
         rep: a.assignedTo?.name.split(" ")[0] ?? "your design consultant" } });
   } catch (e) { console.error("appointment message", e); return { error: (e as Error).message }; }
+}
+
+/**
+ * "Meet your rep": after a rep is assigned to an upcoming design appointment. Once per appointment and rep (a rep change
+ * sends the new rep's intro; switching back to the first rep doesn't send it again).
+ */
+export async function repIntroMessage(appointmentId: string, userId: string | null) {
+  try {
+    const a = await db.appointment.findUniqueOrThrow({ where: { id: appointmentId }, select: { id: true, type: true, status: true, startAt: true, opportunityId: true,
+      assignedTo: { select: { id: true, name: true, jobTitle: true, bio: true, photoAt: true, active: true } }, customer: { select: CUSTOMER } } });
+    const r = a.assignedTo;
+    if (!r || !r.active) return { skipped: "no rep" };
+    if (a.type !== "sales" || !["scheduled", "confirmed"].includes(a.status) || a.startAt <= new Date()) return { skipped: "not an upcoming design appointment" };
+    const photo = repPhotoUrl(r), page = repPageUrl(r.id), title = r.jobTitle?.trim() || DEFAULT_TITLE;
+    return deliver({ kind: "rep_intro", ref: `rep:${a.id}:${r.id}`, customer: a.customer, userId, opportunityId: a.opportunityId,
+      vars: { day: day(a.startAt), time: time(a.startAt), rep: r.name.split(" ")[0], repfull: r.name, title, page },
+      person: { name: r.name, title, bio: r.bio, photo, link: page }, media: photo ? [photo] : undefined });
+  } catch (e) { console.error("rep intro message", e); return { error: (e as Error).message }; }
 }
 
 /** After the customer approves their proposal. Links to the signed agreement when there is one, else the proposal. */

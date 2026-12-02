@@ -1,6 +1,7 @@
 import { getSession } from "@/lib/auth";
 import { redirect } from "next/navigation";
-import { changeOwnPassword, updateOwnName } from "@/lib/account-actions";
+import { changeOwnPassword, deleteOwnAccount, unblockPerson, updateOwnName } from "@/lib/account-actions";
+import { db } from "@/lib/db";
 import { ThemePicker } from "@/components/theme-picker";
 import { asTheme } from "@/lib/theme";
 
@@ -11,6 +12,8 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
   if (!session) redirect("/login");
   const { user } = session;
   const sp = await searchParams;
+  const blockRows = await db.chatBlock.findMany({ where: { userId: user.id }, select: { blockedId: true } });
+  const blocked = blockRows.length ? await db.user.findMany({ where: { id: { in: blockRows.map((b) => b.blockedId) } }, select: { id: true, name: true }, orderBy: { name: "asc" } }) : [];
   return (
     <div className="space-y-5 max-w-xl">
       <h1 className="text-2xl font-bold text-slate-900">My account</h1>
@@ -39,6 +42,29 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
           <input name="again" type="password" required minLength={10} placeholder="New again" autoComplete="new-password" className={input} />
         </div>
         <button className="rounded-md border border-slate-300 px-3 py-1.5 text-sm">Change password</button>
+      </form>
+      <section id="blocked" className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
+        <p className="font-semibold text-slate-900">Blocked people</p>
+        <p className="text-sm text-slate-500">You don&apos;t see messages or get notifications from people you block in Messages. To block someone, tap ⋯ next to one of their messages.</p>
+        {blocked.length === 0 ? <p className="text-sm text-slate-400">Nobody is blocked.</p> : (
+          <ul className="divide-y divide-slate-100">
+            {blocked.map((b) => (
+              <li key={b.id} className="flex items-center justify-between py-2 text-sm">
+                <span className="text-slate-900">{b.name}</span>
+                <form action={unblockPerson}><input type="hidden" name="userId" value={b.id} /><button className="rounded-md border border-slate-300 px-3 py-1 text-sm">Unblock</button></form>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <form id="delete" action={deleteOwnAccount} className="bg-white rounded-xl border border-red-200 p-4 space-y-2">
+        <p className="font-semibold text-red-700">Delete my account</p>
+        <p className="text-sm text-slate-600">This permanently deletes your RyzeOS login. You&apos;ll be signed out and can&apos;t sign in again. Your email, phone and password are removed. Work you did for the company (quotes, notes, jobs) stays on those records with your name.</p>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <input name="current" type="password" required placeholder="Your password" autoComplete="current-password" className={input} aria-label="Your password" />
+          <input name="confirm" required placeholder="Type DELETE" autoCapitalize="characters" autoComplete="off" className={input} aria-label="Type DELETE to confirm" />
+        </div>
+        <button className="rounded-md bg-red-600 px-3 py-1.5 text-sm font-medium text-white">Delete my account</button>
       </form>
     </div>
   );

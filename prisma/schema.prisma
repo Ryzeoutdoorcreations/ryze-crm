@@ -1047,6 +1047,17 @@ model ChatMessage {
   @@index([channelId, createdAt])
 }
 
+/// Someone hid another person's messages (Apple's user-generated content rule: report and block).
+/// The blocked person isn't told; their messages and notifications just stop showing for the blocker.
+model ChatBlock {
+  userId    String
+  blockedId String
+  createdAt DateTime @default(now())
+
+  @@id([userId, blockedId])
+  @@index([blockedId])
+}
+
 /// A photo (or file) on a message. Kept in the database like quote photos.
 model ChatAttachment {
   id        String   @id @default(cuid())

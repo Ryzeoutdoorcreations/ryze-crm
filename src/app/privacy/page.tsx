@@ -23,7 +23,7 @@ export default function PrivacyPage() {
         <h2 className="pt-2 text-lg font-semibold">Who else handles it</h2>
         <p>Services that run RyzeOS for Ryze, under their own privacy terms: hosting (Netlify), database (Supabase), email (Resend), notifications (Apple), maps and voice (Google), and the AXIS assistant (Anthropic). Customer financing goes through GoodLeap and accounting through QuickBooks.</p>
         <h2 className="pt-2 text-lg font-semibold">Your choices</h2>
-        <p>You can turn off location and notifications for RyzeOS at any time in your device&apos;s Settings. To see, correct or delete your account information, ask a Ryze manager or contact us below. Records Ryze must keep for business or legal reasons, such as signed contracts and pay records, are kept as long as required.</p>
+        <p>You can turn off location and notifications for RyzeOS at any time in your device&apos;s Settings. You can delete your account yourself in the app under My account, then Delete my account. To see or correct your account information, ask a Ryze manager or contact us below. Records Ryze must keep for business or legal reasons, such as signed contracts and pay records, are kept as long as required.</p>
         <h2 className="pt-2 text-lg font-semibold">Contact</h2>
         <p>Ryze Outdoor Creations · (480) 431-6497 · <a className="text-violet-700 underline" href="mailto:sales@ryzeoutdoorcreations.com">sales@ryzeoutdoorcreations.com</a></p>
       </div>

@@ -287,6 +287,9 @@ async function notify(s: ChatSession, ch: OpenChannel, text: string, photos: num
   // A muted conversation still alerts someone who is @mentioned in it (like Slack).
   const to = ch.members.filter((m) => m.userId !== s.user.id && (!m.muted || mentions(text, m.user.name)) && m.lastReadAt < watching && m.user.active && !m.user.deletedAt
     && (crewSees || m.user.role.key !== "installer")).map((m) => m.userId);
+  // People who blocked the sender don't get alerts from them.
+  const blockers = new Set((await db.chatBlock.findMany({ where: { blockedId: s.user.id, userId: { in: to } }, select: { userId: true } })).map((b) => b.userId));
+  if (blockers.size) to.splice(0, to.length, ...to.filter((id) => !blockers.has(id)));
   if (!to.length) return;
   // Only people with notifications turned on need their badge number.
   const [web, app] = await Promise.all([

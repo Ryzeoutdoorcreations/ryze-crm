@@ -15,9 +15,9 @@ async function login(formData: FormData) {
   redirect("/");
 }
 
-export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string; deleted?: string }> }) {
   if (await getSession()) redirect("/");
-  const { error } = await searchParams;
+  const { error, deleted } = await searchParams;
   return (
     <main className="min-h-screen grid place-items-center bg-slate-100 px-4">
       <form action={login} className="w-full max-w-sm bg-white rounded-xl shadow-sm border border-slate-200 p-8 space-y-4">
@@ -27,6 +27,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           <h1 className="mt-3 text-2xl font-bold text-slate-900">Ryze<span className="text-violet-700">OS</span></h1>
           <p className="text-sm text-slate-500">Sign in to continue</p>
         </div>
+        {deleted && <p className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-900">Your account was deleted and you&apos;ve been signed out.</p>}
         {error && <p className="text-sm text-red-600">That email and password didn&apos;t match.</p>}
         <label className="block text-sm font-medium text-slate-700">Email
           <input name="email" type="email" required autoComplete="email" className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" />

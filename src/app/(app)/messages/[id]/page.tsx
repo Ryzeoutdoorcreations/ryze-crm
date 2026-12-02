@@ -12,9 +12,10 @@ export default async function ConversationPage({ params }: { params: Promise<{ i
   const ch = await openChannel(s, a, id);
   if (!ch) notFound();
   const loadedAt = new Date();
-  const [{ messages, more }, people] = await Promise.all([
+  const [{ messages, more }, people, blocks] = await Promise.all([
     history(ch.id),
     db.user.findMany({ where: { active: true, deletedAt: null }, orderBy: { name: "asc" }, select: { id: true, name: true, role: { select: { name: true } } } }),
+    db.chatBlock.findMany({ where: { userId: s.user.id }, select: { blockedId: true } }),
     markRead(ch.id, s.user.id),
   ]);
   const team = ch.kind === "channel" && ch.visibility === "team";
@@ -26,7 +27,7 @@ export default async function ConversationPage({ params }: { params: Promise<{ i
         muted: !!me?.muted, team,
         members: team ? [] : ch.members.filter((m) => m.user.active && !m.user.deletedAt).map((m) => ({ id: m.userId, name: m.user.name, role: m.user.role.name })),
         memberCount: team ? null : ch.members.length }}
-      canManage={ch.kind === "channel" && (a.manager || ch.createdById === s.user.id)} isManager={a.manager}
+      canManage={ch.kind === "channel" && (a.manager || ch.createdById === s.user.id)} isManager={a.manager} blocked={blocks.map((b) => b.blockedId)}
       people={people.map((p) => ({ id: p.id, name: p.name, role: p.role.name }))} />
   );
 }

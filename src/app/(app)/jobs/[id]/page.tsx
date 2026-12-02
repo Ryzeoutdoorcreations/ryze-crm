@@ -4,7 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { fieldCrewWhere } from "@/lib/crews";
 import { requireAccess } from "@/lib/auth";
-import { can, canSeeCosts } from "@/lib/permissions";
+import { can, canDeleteJob, canSeeCosts } from "@/lib/permissions";
 import { assertCustomer } from "@/lib/scope";
 import { date, daysSince, phone, usd } from "@/lib/format";
 import { INVOICE_KINDS, INVOICE_STATUS, STATUS_STYLE, jobBalanceToBill } from "@/lib/invoices";
@@ -348,6 +348,12 @@ export default async function JobPage({ params, searchParams }: { params: Promis
       )}
       {(showMoney || editable) && <FinancingCard customerId={job.customerId} jobId={job.id} back={`/jobs/${job.id}`} ok={sp.finok} error={sp.finerror}
         canLink={can(perms, "financials", "create") || can(perms, "financials", "edit")} canInstall={can(perms, "financials", "edit") || editable} />}
+      {canDeleteJob(session.user.role.key) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm">
+          <span className="text-slate-500">Made by mistake or a duplicate?</span>
+          <Link href={`/jobs/${job.id}/delete`} className="rounded-md border border-red-300 px-3 py-1.5 font-medium text-red-700 hover:bg-red-50">Delete this job</Link>
+        </div>
+      )}
     </div>
   );
 }

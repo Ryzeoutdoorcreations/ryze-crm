@@ -6,6 +6,8 @@ import { ownJob } from "@/lib/scope";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { moveProject } from "@/lib/sales-flow";
+import { canDeleteJob } from "@/lib/permissions";
+import { deleteJob, jobDeleteSummary, mayDeleteJob } from "@/lib/job-delete";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const azDate = (v: string, time: string) => (v ? new Date(`${v}T${time}-07:00`) : null);
@@ -105,4 +107,26 @@ export async function itemsOrderedAction(f: FormData) {
   }
   revalidatePath("/jobs"); revalidatePath(`/jobs/${id}`); revalidatePath("/production"); revalidatePath("/projects");
   redirect(`/jobs/${id}?ok=${encodeURIComponent(msg)}`);
+}
+
+/**
+ * Deletes a job for good (David, 2026-12-02). Owner and Admin: any job. Sales Rep: their own customers' jobs, before any
+ * money moved. The person gives a reason and types the job number; a full copy goes to the audit log.
+ */
+export async function deleteJobAction(f: FormData) {
+  const session = await requireAccess("customers");
+  const id = str(f, "jobId");
+  const page = `/jobs/${id}/delete`;
+  const fail = (m: string) => redirect(`${page}?error=${encodeURIComponent(m)}`);
+  if (!canDeleteJob(session.user.role.key)) fail("Only owners, admins and sales reps can delete jobs.");
+  await ownJob(session, id);
+  const s = await jobDeleteSummary(id);
+  if (!s) redirect("/customers");
+  const may = mayDeleteJob(session.user.role.key, s);
+  if (!may.ok) fail(may.why);
+  if (str(f, "confirm").replace(/^#/, "") !== String(s.job.number)) fail(`Type ${s.job.number} in the box to confirm.`);
+  let done: { customerId: string; number: number };
+  try { done = await deleteJob(id, str(f, "reason"), session.user.id); } catch (e) { return fail((e as Error).message); }
+  for (const p of ["/jobs", "/production", "/projects", "/invoices", "/schedule", "/calendar", "/customers"]) revalidatePath(p, "layout");
+  redirect(`/customers/${done!.customerId}?deleted=job&n=${done!.number}`);
 }

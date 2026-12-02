@@ -145,7 +145,7 @@ export async function MoneySection({ p }: { p: ReportPeriod }) {
         Sold = contracts signed in the period (full total; voided or cancelled sales don&apos;t count). Invoiced = invoices sent in the period (not drafts or voided); each
         job&apos;s invoice is made for the full price when the contract is signed. Collected = payments received in the period, by the date received; GoodLeap funding counts
         only once the office records it. The job&apos;s invoice isn&apos;t late until the job is finished. Days late count from the due date in Arizona time. Jobber invoices
-        and their payments aren&apos;t counted.
+        and their payments aren&apos;t counted, and neither are payments on voided invoices.
       </Note>
     </div>
   );

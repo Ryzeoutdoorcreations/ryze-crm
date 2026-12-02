@@ -65,10 +65,53 @@ export async function recordPayment(invoiceId: string, p: { amount: number; meth
   await paymentReceivedMessage(payment.id, userId);
 }
 
+/**
+ * Voids an invoice, even one that's been paid (David, 2026-12-02). Nothing is erased: the invoice and its payments stay
+ * on record, marked void with the reason, but a void invoice no longer counts anywhere (collected, balances, deposits,
+ * commissions). Any money that has to go back to the customer is refunded outside RyzeOS.
+ */
 export async function voidInvoice(invoiceId: string, reason: string, userId: string) {
-  const inv = await db.invoice.findUniqueOrThrow({ where: { id: invoiceId }, include: { _count: { select: { payments: true } } } });
-  if (inv._count.payments) throw new Error("This invoice has payments recorded, so it can't be voided.");
-  await db.invoice.update({ where: { id: inv.id }, data: { status: "void", balance: 0 } });
-  await db.activity.create({ data: { type: "invoice_void", body: `Invoice #${inv.number} voided${reason ? `: ${reason}` : ""}`, customerId: inv.customerId, jobId: inv.jobId, userId } });
-  await audit(userId, "invoice", inv.id, "void", { reason });
+  const inv = await db.invoice.findUniqueOrThrow({ where: { id: invoiceId } });
+  if (inv.status === "void") return;
+  const why = reason.trim().slice(0, 500);
+  if (!why) throw new Error("Say why you're voiding it. It's kept on the invoice and in the history.");
+  await db.invoice.update({ where: { id: inv.id }, data: { status: "void", balance: 0, voidedAt: new Date(), voidedById: userId, voidReason: why } });
+  const paid = Number(inv.paid);
+  await db.activity.create({ data: { type: "invoice_void", body: `Invoice #${inv.number} voided: ${why}${paid > 0 ? ` ($${paid.toFixed(2)} in payments on it no longer counts)` : ""}`, customerId: inv.customerId, jobId: inv.jobId, userId } });
+  await audit(userId, "invoice", inv.id, "void", { reason: why, wasStatus: inv.status, total: Number(inv.total), paid });
+}
+
+/** Undoes a void: the invoice and its payments count again. */
+export async function restoreInvoice(invoiceId: string, userId: string) {
+  const inv = await db.invoice.findUniqueOrThrow({ where: { id: invoiceId }, include: { contract: { select: { number: true, status: true } } } });
+  if (inv.status !== "void") return;
+  if (inv.contract?.status === "void") throw new Error(`Contract #${inv.contract.number} was voided, so its invoice stays void.`);
+  if (inv.contractId) {
+    const other = await db.invoice.findFirst({ where: { contractId: inv.contractId, status: { not: "void" }, id: { not: inv.id } }, select: { number: true } });
+    if (other) throw new Error(`Invoice #${other.number} has replaced this one for contract #${inv.contract!.number}. Void that one first if you want this one back.`);
+  }
+  const total = Number(inv.total), paid = Number(inv.paid);
+  const status = statusFor({ status: inv.issuedAt ? "sent" : "draft", total, paid, dueAt: inv.dueAt });
+  await db.invoice.update({ where: { id: inv.id }, data: { status, balance: r2(total - paid), voidedAt: null, voidedById: null, voidReason: null } });
+  await db.activity.create({ data: { type: "invoice_restored", body: `Invoice #${inv.number} is no longer void`, customerId: inv.customerId, jobId: inv.jobId, userId } });
+  await audit(userId, "invoice", inv.id, "restore", { voidReason: inv.voidReason });
+}
+
+/**
+ * Removes an invoice for good, with every payment on it (Owner and Admin only). A full copy goes to the audit log first, so
+ * there is still a record of what was removed and why. Voiding is usually better: it keeps the invoice on screen.
+ */
+export async function deleteInvoice(invoiceId: string, reason: string, userId: string) {
+  const inv = await db.invoice.findUniqueOrThrow({ where: { id: invoiceId }, include: { payments: true } });
+  const why = reason.trim().slice(0, 500);
+  if (!why) throw new Error("Say why you're deleting it. It's kept in the history.");
+  await audit(userId, "invoice", inv.id, "delete", { reason: why, number: inv.number, subject: inv.subject, status: inv.status, kind: inv.kind,
+    customerId: inv.customerId, jobId: inv.jobId, contractId: inv.contractId, total: Number(inv.total), paid: Number(inv.paid),
+    payments: inv.payments.map((p) => ({ amount: Number(p.amount), method: p.method, reference: p.reference, receivedAt: p.receivedAt })) });
+  await db.$transaction([
+    db.payment.deleteMany({ where: { invoiceId: inv.id } }),
+    db.invoice.delete({ where: { id: inv.id } }),
+  ]);
+  const paid = Number(inv.paid);
+  await db.activity.create({ data: { type: "invoice_deleted", body: `Invoice #${inv.number} ($${Number(inv.total).toFixed(2)}${paid > 0 ? `, $${paid.toFixed(2)} paid` : ""}) was deleted: ${why}`, customerId: inv.customerId, jobId: inv.jobId, userId } });
 }

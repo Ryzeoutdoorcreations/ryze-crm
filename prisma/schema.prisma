@@ -747,6 +747,10 @@ model Invoice {
   jobberUrl  String?
   /// The customer's private link (/i/<token>)
   publicToken String?  @unique
+  /// Why and when it was voided, and by whom (cleared if the void is undone)
+  voidedAt    DateTime?
+  voidedById  String?
+  voidReason  String?
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
   payments   Payment[]

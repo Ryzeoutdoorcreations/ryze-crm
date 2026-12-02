@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
-import { can } from "@/lib/permissions";
+import { can, canDeleteInvoice, canVoidInvoice } from "@/lib/permissions";
+import { db } from "@/lib/db";
 import { assertCustomer } from "@/lib/scope";
 import { date, usd } from "@/lib/format";
 import { INVOICE_KINDS, PAYMENT_METHODS } from "@/lib/invoices";
@@ -9,7 +10,7 @@ import { invoiceToken, loadInvoice } from "@/lib/invoice-view";
 import { InvoiceDocument } from "@/components/invoice-document";
 import { PrintButton } from "@/components/print-button";
 import { CopyLink } from "@/components/copy-link";
-import { emailInvoiceAction, recordPaymentAction, sendInvoiceAction, voidInvoiceAction } from "../actions";
+import { deleteInvoiceAction, emailInvoiceAction, recordPaymentAction, restoreInvoiceAction, sendInvoiceAction, voidInvoiceAction } from "../actions";
 import { emailReady } from "@/lib/email";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm block";
@@ -28,6 +29,19 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const token = inv.status === "draft" || inv.status === "void" ? null : await invoiceToken(inv.id);
   const site = process.env.URL ?? "https://ryzecrm.netlify.app";
   const emailOn = emailReady();
+  const mayVoid = canVoidInvoice(perms), mayDelete = canDeleteInvoice(session.user.role.key);
+  const paidSoFar = Number(inv.paid);
+  const [voidedBy, finalizedPay] = await Promise.all([
+    inv.status === "void" && inv.voidedById ? db.user.findUnique({ where: { id: inv.voidedById }, select: { name: true } }) : null,
+    (mayVoid || mayDelete) && inv.jobId ? db.payout.count({ where: { jobId: inv.jobId } }) : 0,
+  ]);
+  // What changes when this invoice stops counting, in plain words, shown before voiding or deleting.
+  const effects = [
+    paidSoFar > 0 && `The ${usd(paidSoFar, 2)} paid on it stops counting as collected (reports, the customer's balance${inv.contract ? ", the contract's deposit" : ""}). If money has to go back to the customer, refund it outside RyzeOS (GoodLeap, card processor or a check).`,
+    inv.contract && `This is the invoice for contract #${inv.contract.number}. A fresh invoice for the contract is made the next time a payment is recorded on it.`,
+    inv.job && `Job #${inv.job.number} will show this much less invoiced, and the rep's commission waits until the job is fully invoiced and paid again.`,
+    finalizedPay > 0 && "Commission or crew pay was already finalized for this job. That stays as it is; change it on the Payouts page if needed.",
+  ].filter(Boolean) as string[];
   return (
     <div className="space-y-4 max-w-3xl">
       <div className="flex flex-wrap items-center gap-2 print:hidden">
@@ -43,6 +57,14 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
       {sp.ok && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900 print:hidden">{sp.ok}</p>}
       {sp.error && <p className="rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800 print:hidden">{sp.error}</p>}
 
+      {inv.status === "void" && (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-300 bg-slate-100 px-4 py-3 text-sm text-slate-700 print:hidden">
+          <p className="min-w-0 grow"><b>Voided</b>{inv.voidedAt && ` ${date(inv.voidedAt)}`}{voidedBy && ` by ${voidedBy.name}`}{inv.voidReason && <>: {inv.voidReason}</>}
+            {paidSoFar > 0 && <span className="block text-slate-500">The {usd(paidSoFar, 2)} in payments below is kept for the record but doesn&apos;t count anywhere.</span>}</p>
+          {mayVoid && <form action={restoreInvoiceAction}><input type="hidden" name="invoiceId" value={inv.id} />
+            <button className={btn}>Undo void</button></form>}
+        </div>
+      )}
       <InvoiceDocument inv={inv} internal />
       {inv.financed && open && <p className="text-xs text-slate-500 print:hidden">When GoodLeap pays, record it below with the method GoodLeap. It isn&apos;t counted as paid before then.</p>}
 
@@ -73,11 +95,37 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
         )}
       </section>
 
-      {inv.status !== "void" && !inv.payments.length && can(perms, "financials", "delete") && (
-        <details className="text-sm print:hidden"><summary className="cursor-pointer text-red-700">Void this invoice</summary>
-          <form action={voidInvoiceAction} className="mt-2 flex gap-2"><input type="hidden" name="invoiceId" value={inv.id} />
-            <input name="reason" placeholder="Reason" className="rounded-md border border-slate-300 px-2 py-1.5" /><button className="rounded-md border border-red-300 px-3 text-red-700">Void</button></form>
-        </details>
+      {((mayVoid && inv.status !== "void") || mayDelete) && (
+        <section className="space-y-3 rounded-xl border border-red-200 bg-white p-4 sm:p-5 print:hidden">
+          <h2 className="font-semibold text-slate-900">Void or delete</h2>
+          {inv.status !== "void" && effects.length > 0 && <ul className="list-disc space-y-1 pl-5 text-sm text-slate-600">{effects.map((e) => <li key={e}>{e}</li>)}</ul>}
+          {mayVoid && inv.status !== "void" && (
+            <details className="rounded-lg border border-slate-200 p-3">
+              <summary className="cursor-pointer text-sm font-medium text-red-700">Void this invoice</summary>
+              <form action={voidInvoiceAction} className="mt-3 space-y-2">
+                <input type="hidden" name="invoiceId" value={inv.id} />
+                <p className="text-sm text-slate-600">The invoice{inv.payments.length ? " and its payments" : ""} stay on record, marked void, and you can undo it later.</p>
+                <label className="block text-xs text-slate-600">Reason (required)
+                  <textarea name="reason" required rows={2} maxLength={500} placeholder="Duplicate invoice, customer cancelled, payment refunded…" className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 text-base sm:text-sm" /></label>
+                <button className="w-full rounded-lg bg-red-700 px-4 py-2.5 text-sm font-medium text-white sm:w-auto">Void invoice #{inv.number}</button>
+              </form>
+            </details>
+          )}
+          {mayDelete && (
+            <details className="rounded-lg border border-red-200 bg-red-50 p-3">
+              <summary className="cursor-pointer text-sm font-medium text-red-800">Delete this invoice for good</summary>
+              <form action={deleteInvoiceAction} className="mt-3 space-y-2">
+                <input type="hidden" name="invoiceId" value={inv.id} />
+                <p className="text-sm text-red-900">This removes invoice #{inv.number}{inv.payments.length ? ` and its ${inv.payments.length} payment${inv.payments.length === 1 ? "" : "s"}` : ""} from RyzeOS. It can&apos;t be undone. A copy is kept in the history (audit log). Only owners and admins can do this; voiding is usually the better choice.</p>
+                <label className="block text-xs text-red-900">Reason (required)
+                  <textarea name="reason" required rows={2} maxLength={500} className="mt-1 block w-full rounded-md border border-red-300 bg-white px-3 py-2 text-base sm:text-sm" /></label>
+                <label className="block text-xs text-red-900">Type <b>{inv.number}</b> to confirm
+                  <input name="confirm" required inputMode="numeric" autoComplete="off" className="mt-1 block w-40 rounded-md border border-red-300 bg-white px-3 py-2 text-base sm:text-sm" /></label>
+                <button className="w-full rounded-lg bg-red-800 px-4 py-2.5 text-sm font-medium text-white sm:w-auto">Delete invoice #{inv.number}</button>
+              </form>
+            </details>
+          )}
+        </section>
       )}
     </div>
   );

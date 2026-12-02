@@ -60,6 +60,11 @@ export function mergePermissions(role: PermissionMap, overrides?: PermissionMap 
 export const canDeleteQuote = (p: PermissionMap, q: { status: string; sentAt: Date | null }) =>
   can(p, "quotes", "delete") || (can(p, "quotes", "edit") && q.status === "draft" && !q.sentAt);
 
+/** Void an invoice (paid or not) or undo a void: invoice Approve or Delete permission (Owner, Admin, Office Staff by default). */
+export const canVoidInvoice = (p: PermissionMap) => can(p, "financials", "approve") || can(p, "financials", "delete");
+/** Remove an invoice and its payments for good: Owner and Admin only (David, 2026-12-02). Everyone else voids. */
+export const canDeleteInvoice = (roleKey: string | null | undefined) => roleKey === "owner" || roleKey === "general_manager";
+
 /** Internal cost and margin are hidden unless the user can approve quotes (module 05). */
 export const canSeeCosts = (p: PermissionMap) => can(p, "quotes", "approve") || can(p, "job_costing");
 

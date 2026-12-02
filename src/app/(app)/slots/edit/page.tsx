@@ -1,58 +1,50 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
-import { TimeSelect } from "@/components/time-select";
-import { canManageSlots, DOW_NAMES, slotConfig } from "@/lib/open-slots";
+import { DayTimesFields } from "@/components/slots/day-times-fields";
+import { canManageSlots, DOW_NAMES, slotConfig, timeLabel } from "@/lib/open-slots";
 import { saveWeekAction } from "../actions";
 
 const ORDER = [1, 2, 3, 4, 5, 6, 0]; // Monday first, like the team's week
 
-/** Managers: the start times, and how many appointments each time takes on each day of the week. */
+/** Managers: each day of the week's own start times, and how many appointments each time takes. */
 export default async function SlotsEditPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const session = await getSession();
   if (!session) redirect("/login");
   if (!canManageSlots(session)) redirect("/slots");
   const sp = await searchParams;
   const cfg = await slotConfig();
-  // Existing times, plus two empty rows to add more.
-  const rows = [...cfg.times, "", ""];
-  const cell = "w-full min-w-[2.1rem] rounded-md border border-slate-300 bg-white px-0 py-1.5 text-center text-base tabular-nums";
 
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
+    <div className="mx-auto max-w-4xl space-y-4">
       <div className="flex items-baseline justify-between gap-3">
         <h1 className="text-2xl font-bold text-slate-900">Edit open slots</h1>
         <Link href="/slots" className="text-sm font-medium text-violet-700 hover:underline">‹ Back to the board</Link>
       </div>
       {sp.error && <p className="rounded-md border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
+      <p className="text-sm text-slate-500">Set each day&apos;s start times and how many sales appointments each one takes (usually the number of reps working).
+        To drop a time, set it to &ldquo;Pick a time&rdquo; or 0. A day with no times is closed. To change one date only (a holiday, a rep off), use &ldquo;Change this day only&rdquo; on the board.</p>
       <form action={saveWeekAction} className="space-y-4">
-        <section className="rounded-2xl border border-slate-200 bg-white p-4">
-          <h2 className="font-semibold text-slate-900">Your usual week</h2>
-          <p className="mt-1 text-sm text-slate-500">For each start time, how many sales appointments it can take on that day (usually the number of reps working). 0 = none.
-            To drop a time, set it to &ldquo;Pick a time&rdquo;.</p>
-          <div className="-mx-4 mt-3 overflow-x-auto px-4">
-            <table className="w-full border-separate border-spacing-0.5 text-sm sm:border-spacing-1">
-              <thead>
-                <tr className="text-xs text-slate-500">
-                  <th className="text-left font-medium">Time</th>
-                  {ORDER.map((d) => <th key={d} className="font-medium">{DOW_NAMES[d].slice(0, 3)}</th>)}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((t, r) => (
-                  <tr key={r}>
-                    <td className="min-w-[5.5rem]"><input type="hidden" name="row" value={r} />
-                      <TimeSelect name={`time_${r}`} defaultValue={t || undefined} className="w-full rounded-md border border-slate-300 bg-white px-1 py-1.5 text-xs sm:text-sm" /></td>
-                    {ORDER.map((d) => (
-                      <td key={d}><input type="number" name={`c_${d}_${r}`} min={0} max={50} inputMode="numeric" aria-label={`${DOW_NAMES[d]} ${t}`}
-                        defaultValue={t ? cfg.week[String(d)]?.[t] ?? 0 : 0} className={cell} /></td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
+        <div className="grid gap-3 md:grid-cols-2">
+          {ORDER.map((d) => {
+            const day = cfg.week[String(d)] ?? {};
+            const times = Object.keys(day);
+            return (
+              <section key={d} className="rounded-2xl border border-slate-200 bg-white p-4">
+                <div className="flex items-baseline justify-between gap-2">
+                  <h2 className="font-semibold text-slate-900">{DOW_NAMES[d]}</h2>
+                  <span className="text-right text-xs text-slate-500">{times.length ? `${times.map(timeLabel).join(", ")} · ${Object.values(day).reduce((a, b) => a + b, 0)} total` : "Closed"}</span>
+                </div>
+                <label className="mt-2 block text-xs text-slate-600">Times
+                  <select name={`copy_${d}`} defaultValue="" className="mt-0.5 block w-full rounded-md border border-slate-300 bg-white px-2 py-2 text-sm">
+                    <option value="">Its own times (below)</option>
+                    {ORDER.filter((o) => o !== d).map((o) => <option key={o} value={String(o)}>Same as {DOW_NAMES[o]}</option>)}
+                  </select></label>
+                <div className="mt-3"><DayTimesFields prefix={`d${d}_`} day={day} /></div>
+              </section>
+            );
+          })}
+        </div>
         <section className="rounded-2xl border border-slate-200 bg-white p-4">
           <label className="block text-sm font-medium text-slate-700">How far ahead the board shows
             <select name="daysAhead" defaultValue={String(cfg.daysAhead)} className="mt-1 block rounded-md border border-slate-300 bg-white px-2 py-2 text-sm">
@@ -60,7 +52,6 @@ export default async function SlotsEditPage({ searchParams }: { searchParams: Pr
               <option value="13">Two weeks</option>
               <option value="20">Three weeks</option>
             </select></label>
-          <p className="mt-2 text-sm text-slate-500">To change a single day (a rep is off, a holiday), use &ldquo;Change this day only&rdquo; on the board.</p>
         </section>
         <button className="w-full rounded-xl bg-violet-700 px-4 py-3 font-semibold text-white active:bg-violet-800 sm:w-auto">Save</button>
       </form>

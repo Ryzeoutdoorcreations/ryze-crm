@@ -16,10 +16,12 @@ const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 
 export type SlotConfig = {
+  /** Every start time used on any day (for lists that need one set of times). Worked out from week and dates. */
   times: string[]; // "HH:MM", Arizona time
-  /** Appointments each time takes, by day of the week ("0" = Sunday … "6" = Saturday). A missing time = 0. */
+  /** Each day of the week's own start times and how many appointments each takes ("0" = Sunday … "6" = Saturday).
+   * A day with no times is closed. (David, 2026-12-02: Saturday runs 9, 11, 1, 3 while weekdays run 8, 11, 1, 3, 5.) */
   week: Record<string, Record<string, number>>;
-  /** One-off changes for a single date (a rep off, a holiday). Wins over the week. */
+  /** One-off changes for a single date (a rep off, a holiday): that date's own times and counts. Wins over the week. */
   dates: Record<string, Record<string, number>>;
   daysAhead: number; // today plus this many days are shown
 };
@@ -29,18 +31,20 @@ export const DEFAULT_TIMES = ["08:00", "11:00", "13:00", "15:00", "17:00"];
 export const DOW_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 const count = (v: unknown) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(50, Math.max(0, n)) : 0; };
-const cleanMap = (m: unknown, times: string[]) => {
+/** A day's times: valid "HH:MM" keys with at least one appointment, in time order. 0 = that time isn't used. */
+export const cleanDay = (m: unknown): Record<string, number> => {
   const src = m && typeof m === "object" ? (m as Record<string, unknown>) : {};
-  return Object.fromEntries(times.map((t) => [t, count(src[t])]));
+  return Object.fromEntries(Object.entries(src).filter(([t]) => HHMM.test(t)).map(([t, n]) => [t, count(n)] as const)
+    .filter(([, n]) => n > 0).sort(([a], [b]) => a.localeCompare(b)).slice(0, 12));
 };
 
 export function normalizeSlots(v: Partial<SlotConfig> | null | undefined, fallbackPerTime = 1): SlotConfig {
-  const times = Array.isArray(v?.times) ? [...new Set(v.times.map(String).filter((t) => HHMM.test(t)))].sort().slice(0, 12) : DEFAULT_TIMES;
-  // Nothing saved yet: Monday to Saturday, every time takes one appointment per sales rep; Sunday closed.
+  // Nothing saved yet: Monday to Saturday at 8, 11, 1, 3 and 5, each taking one appointment per sales rep; Sunday closed.
   const week = Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((d) => [String(d),
-    v?.week ? cleanMap(v.week[String(d)], times) : Object.fromEntries(times.map((t) => [t, d === 0 ? 0 : fallbackPerTime]))]));
+    v?.week ? cleanDay(v.week[String(d)]) : d === 0 ? {} : Object.fromEntries(DEFAULT_TIMES.map((t) => [t, fallbackPerTime]))]));
   const today = todayAz();
-  const dates = Object.fromEntries(Object.entries(v?.dates ?? {}).filter(([d]) => YMD.test(d) && d >= addDay(today, -7)).map(([d, m]) => [d, cleanMap(m, times)]));
+  const dates = Object.fromEntries(Object.entries(v?.dates ?? {}).filter(([d]) => YMD.test(d) && d >= addDay(today, -7)).map(([d, m]) => [d, cleanDay(m)]));
+  const times = [...new Set([...Object.values(week), ...Object.values(dates)].flatMap((m) => Object.keys(m)))].sort();
   const daysAhead = Math.min(21, Math.max(1, Math.round(Number(v?.daysAhead ?? 6)) || 6));
   return { times, week, dates, daysAhead };
 }
@@ -56,6 +60,7 @@ export async function slotConfig(): Promise<SlotConfig & { saved: boolean }> {
 export async function saveSlotConfig(c: Partial<SlotConfig>, userId: string) {
   const cur: Partial<SlotConfig> = await slotConfig();
   const value = normalizeSlots({ ...cur, ...c });
+  delete (value as Partial<SlotConfig>).times; // worked out again on every read
   await db.setting.upsert({ where: { key: KEY }, update: { value, updatedById: userId }, create: { key: KEY, value, updatedById: userId } });
   await audit(userId, "setting", KEY, "update", value);
   return value;
@@ -99,13 +104,17 @@ export async function slotBoard(c?: SlotConfig, now = new Date()): Promise<SlotD
   };
   const booked = new Map<string, number>();
   for (const a of appts) {
-    const k = `${a.startAt.toLocaleDateString("en-CA", { timeZone: TZ })} ${slotFor(cfg.times, azHHMM(a.startAt))}`;
+    // Counts toward that day's own nearest start time (a 1:30 booking fills a 1:00 slot).
+    const d = a.startAt.toLocaleDateString("en-CA", { timeZone: TZ }), dayTimes = Object.keys(capacityFor(cfg, d));
+    const k = `${d} ${slotFor(dayTimes.length ? dayTimes : cfg.times, azHHMM(a.startAt))}`;
     booked.set(k, (booked.get(k) ?? 0) + 1);
   }
   const days: SlotDay[] = [];
   for (let d = today; d <= last; d = addDay(d, 1)) {
     const cap = capacityFor(cfg, d);
-    const slots = cfg.times.map((t) => {
+    // That day's own times, plus any other time that somehow has bookings (so nothing booked goes missing).
+    const dayTimes = [...new Set([...Object.keys(cap), ...cfg.times.filter((t) => booked.has(`${d} ${t}`))])].sort();
+    const slots = dayTimes.map((t) => {
       const capacity = Math.max(0, (cap[t] ?? 0) - offAt(d, t)), b = booked.get(`${d} ${t}`) ?? 0;
       const past = azAt(d, t) <= now;
       return { time: t, capacity, booked: b, open: past ? 0 : Math.max(0, capacity - b), past };

@@ -5,6 +5,7 @@ import Capacitor
 class MainViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
         bridge?.registerPluginInstance(ClockTrackerPlugin())
+        bridge?.registerPluginInstance(DictationPlugin())
         // Feel like an app, not a web page: no rubber-band stretching or sideways sliding of the whole screen.
         // Swipe in from the left edge to go back a page, like Safari and other iPhone apps.
         webView?.allowsBackForwardNavigationGestures = true

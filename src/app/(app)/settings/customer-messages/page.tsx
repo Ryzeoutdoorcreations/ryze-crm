@@ -47,7 +47,7 @@ export default async function CustomerMessagesPage({ searchParams }: { searchPar
               </div>
               <label className="block text-xs text-slate-600">Text message
                 <textarea name={`${k}.text`} rows={4} defaultValue={t.text} className={`${input} mt-1 block w-full`} /></label>
-              <div className="rounded-2xl rounded-bl-sm bg-slate-100 px-3 py-2 text-sm text-slate-800 max-w-md"><span className="block text-[11px] font-medium uppercase tracking-wide text-slate-400">Preview</span>{fillTemplate(t.text, sample)}</div>
+              <div className="rounded-2xl rounded-bl-sm bg-slate-100 px-3 py-2 text-sm text-slate-800 max-w-md"><span className="block text-[11px] font-medium uppercase tracking-wide text-slate-400">Preview</span>{fillTemplate(t.text, k === "portal_welcome" ? { ...sample, link: "https://ryzeos.net/portal/in/…" } : sample)}</div>
               <details className="rounded-lg border border-slate-200">
                 <summary className="cursor-pointer px-3 py-2 text-sm font-medium text-violet-800">Email wording</summary>
                 <div className="space-y-2 border-t border-slate-100 px-3 py-3">

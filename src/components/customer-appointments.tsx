@@ -1,5 +1,8 @@
 import { TimeSelect } from "./time-select";
 import { ShadowPicker } from "./shadow-picker";
+import { OnMyWay } from "./on-my-way";
+import { messageSettings, onMyWayOpen, onMyWaySent } from "@/lib/customer-messages";
+import { textingReady } from "@/lib/texting";
 import { db } from "@/lib/db";
 import { siroReady } from "@/lib/siro";
 import { listReps } from "@/lib/reps";
@@ -8,6 +11,7 @@ import { APPOINTMENT_STATUS } from "@/lib/leads";
 import { appointmentStatusAction, updateAppointmentAction } from "@/app/(app)/leads/actions";
 
 const TZ = "America/Phoenix";
+const azDate = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: TZ });
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm block";
 const STATUS_STYLE: Record<string, string> = { scheduled: "bg-sky-100 text-sky-800", confirmed: "bg-teal-100 text-teal-800", ran: "bg-green-100 text-green-800", no_show: "bg-amber-100 text-amber-800", cancelled: "bg-slate-200 text-slate-600" };
 const NEXT: Record<string, [keyof typeof APPOINTMENT_STATUS, string][]> = {
@@ -32,6 +36,10 @@ export async function CustomerAppointments({ customerId, focusId, canEdit: canEd
     canEditAny ? listReps() : Promise.resolve([]),
   ]);
   if (!appts.length) return null;
+  const [omwSent, omwChannel] = await Promise.all([onMyWaySent(appts.map((a) => a.id)), messageSettings().then((m) => m.on_my_way.channel)]);
+  const omwNote = omwChannel === "email" ? "The customer gets an email." : !textingReady() && omwChannel !== "off"
+    ? (omwChannel === "text" ? "Texts start once GoHighLevel is connected, so nothing goes out yet. Switch it to email in Settings > Customer messages." : "Goes by email for now. Texts start once GoHighLevel is connected.")
+    : null;
   return (
     <section id="appointments" className="space-y-3">
       {saved && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">Appointment saved.</p>}
@@ -44,6 +52,8 @@ export async function CustomerAppointments({ customerId, focusId, canEdit: canEd
         // A rep limited to their own records who is only shadowing can see it, not change it.
         const canEdit = canEditAny && (canPickRep || a.assignedToId === userId);
         const editable = canEdit && (a.status === "scheduled" || a.status === "confirmed");
+        const sent = omwSent[a.id] ?? [];
+        const sentLine = sent.length ? `On my way sent ${sent.map((m) => `${m.sentAt.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" })}${azDate(m.sentAt) === azDate(new Date()) ? "" : ` ${m.sentAt.toLocaleDateString("en-US", { timeZone: TZ, month: "short", day: "numeric" })}`} (${m.channels})`).join(", ")}` : null;
         return (
           <div key={a.id} className={`rounded-xl border-2 p-4 space-y-3 bg-white ${a.id === focusId ? "border-violet-500" : "border-teal-200"}`}>
             <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
@@ -65,6 +75,8 @@ export async function CustomerAppointments({ customerId, focusId, canEdit: canEd
               <div className="flex flex-wrap items-center gap-2 text-sm"><span className="text-slate-500">Shadowing:</span>
                 <ShadowPicker appointmentId={a.id} primaryId={a.assignedToId} shadows={a.shadows} reps={reps} /></div>
             )}
+            {canEdit && omwChannel !== "off" && onMyWayOpen(a) ? <OnMyWay appointmentId={a.id} last={sentLine} note={omwNote} />
+              : sentLine && <p className="text-sm text-slate-600">🚗 {sentLine}</p>}
             {siroReady() && (a.status === "scheduled" || a.status === "confirmed") && (
               <a href={`siro://record?${new URLSearchParams({ appointmentId: a.id, ...(a.opportunityId ? { opportunityId: a.opportunityId } : {}) })}`}
                 className="flex w-full items-center justify-center gap-2 rounded-lg bg-red-600 px-4 py-3 text-base font-semibold text-white shadow-sm hover:bg-red-700 sm:w-auto sm:inline-flex">

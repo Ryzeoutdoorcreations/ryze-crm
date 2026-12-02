@@ -52,6 +52,11 @@ model User {
   permissionOverrides Json?
   /// Appearance: "light", "dark" or "system" (match the device). Mirrored in the ryze_theme cookie.
   theme        String   @default("light")
+  /// Customer-facing profile (the "Meet your rep" text/email and the /meet/<id> page). Editable by the person and by Owner/Admin.
+  jobTitle     String?
+  bio          String?
+  /// When their profile photo (UserPhoto) last changed; null = no photo. Used to bust the photo's cache.
+  photoAt      DateTime?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -83,6 +88,16 @@ model User {
   timeEntries        TimeEntry[]   @relation("TimeEntryWorker")
   eventLeads         Opportunity[] @relation("OpportunityEventWorker")
   textsSent          TextMessage[]
+  photo              UserPhoto?
+}
+
+/// A person's profile photo (square JPEG, about 600px), kept apart from User so user lists never load the bytes.
+model UserPhoto {
+  userId    String   @id
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  data      Bytes
+  mime      String   @default("image/jpeg")
+  updatedAt DateTime @updatedAt
 }
 
 model AuditLog {

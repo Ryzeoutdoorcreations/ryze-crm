@@ -5,6 +5,7 @@ import { requireAccess } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { ownAppointment, ownOpportunity } from "@/lib/scope";
+import { onMyWayMessage } from "@/lib/customer-messages";
 import { assignAppointmentRep, setAppointmentShadows, rescheduleAppointment, bookAppointment, createLead, logContact, markLeadLost, setAppointmentStatus, CONTACT_OUTCOMES, APPOINTMENT_STATUS, type ContactOutcome } from "@/lib/leads";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -194,4 +195,13 @@ export async function confirmLeadAction(appointmentId: string) {
   await ownAppointment(session, appointmentId, { running: true });
   await setAppointmentStatus(appointmentId, "confirmed", session.user.id);
   refresh();
+}
+
+/** "On my way": tells the customer the rep is coming, with an ETA. Only the assigned rep (or someone who runs the schedule). */
+export async function onMyWayAction(appointmentId: string, minutes: number, again: boolean) {
+  const session = await requireAccess("scheduling", "edit");
+  await ownAppointment(session, appointmentId, { running: true });
+  const r = await onMyWayMessage(appointmentId, minutes, session.user.id, again);
+  if (r.ok) refresh();
+  return r;
 }

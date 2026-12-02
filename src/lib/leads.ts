@@ -112,6 +112,8 @@ async function checkClash(repId: string, startAt: Date, endAt: Date, exceptId?: 
   const clash = await db.appointment.findFirst({ where: { OR: [{ assignedToId: repId }, { shadows: { some: { id: repId } } }], status: { in: ["scheduled", "confirmed"] }, startAt: { lt: endAt }, endAt: { gt: startAt },
     ...(exceptId ? { NOT: { id: exceptId } } : {}) }, include: { customer: { select: { displayName: true } } } });
   if (clash) throw new Error(`${who} already has ${clash.customer.displayName} at that time.`);
+  const off = await db.timeOff.findFirst({ where: { userId: repId, startAt: { lt: endAt }, endAt: { gt: startAt } }, select: { reason: true } });
+  if (off) throw new Error(`${who} has time off then${off.reason ? ` (${off.reason})` : ""}.`);
 }
 
 /** Shadows on an appointment, checked for clashes; the primary rep is never also a shadow. */

@@ -70,6 +70,10 @@ model User {
   managedJobs        Job[]         @relation("JobProjectManager")
   tasksCreated       Task[]        @relation("TaskCreator")
   taskAssignments    TaskAssignee[]
+  calendarEventsMade CalendarEvent[] @relation("CalendarEventCreator")
+  calendarEvents     CalendarEvent[] @relation("CalendarEventPeople")
+  timeOff            TimeOff[]       @relation("TimeOffPerson")
+  timeOffBooked      TimeOff[]       @relation("TimeOffBooker")
   crewMember         CrewMember?
   chatMemberships    ChatMember[]
   chatMessages       ChatMessage[]
@@ -1002,6 +1006,46 @@ model TaskAssignee {
 
   @@id([taskId, userId])
   @@index([userId])
+}
+
+/// Something on the calendar that isn't a customer appointment: a team meeting, training, a ride-along (David, 2026-12-02).
+/// No people = the whole team. Booth events for the events team are separate (Event).
+model CalendarEvent {
+  id          String   @id @default(cuid())
+  title       String
+  /// All-day events are stored from Arizona midnight of the first day to Arizona midnight after the last.
+  startAt     DateTime
+  endAt       DateTime
+  allDay      Boolean  @default(false)
+  location    String?
+  notes       String?
+  people      User[]   @relation("CalendarEventPeople")
+  createdById String
+  createdBy   User     @relation("CalendarEventCreator", fields: [createdById], references: [id])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([startAt])
+  @@index([endAt])
+}
+
+/// Someone is off (David, 2026-12-02). Shown on the calendar; a sales rep's time off takes their spot out of
+/// Open slots and online booking, and they can't be assigned appointments during it.
+model TimeOff {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation("TimeOffPerson", fields: [userId], references: [id], onDelete: Cascade)
+  startAt     DateTime
+  endAt       DateTime
+  allDay      Boolean  @default(true)
+  reason      String?
+  createdById String
+  createdBy   User     @relation("TimeOffBooker", fields: [createdById], references: [id])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([userId, startAt])
+  @@index([startAt])
 }
 
 /// A sales appointment recording from Siro (summary and link; the audio stays in Siro)

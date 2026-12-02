@@ -84,6 +84,8 @@ export async function signContract(token: string, sig: { name: string; signature
   await db.activity.create({ data: { type: "contract_signed", body: `${sig.name.trim()} signed contract #${c.number}`, customerId: c.customerId, opportunityId: c.opportunityId } });
   await audit(null, "contract", c.id, "customer_signed", { name: sig.name.trim(), ip: sig.ip });
   await ensureContractInvoice(c.id);
+  // Customer portal welcome (David, 2026-12-01): text + email with a signed-in portal link, once per contract, right at signing.
+  await portalWelcomeMessage(c.id, null);
   // The customer picks how to pay right after signing; the deal moves on once they have.
   if (c.paymentChosenAt) {
     await advanceDeal(c.opportunityId, c.paymentMethod === "financing" ? "financing_pending" : "deposit_pending", `contract #${c.number} signed`);
@@ -240,8 +242,6 @@ export async function scheduleInstall(contractId: string, day: string, userId: s
   await audit(userId, "contract", contractId, "install_scheduled", { day, jobId: job.id });
   // "Your install is scheduled" text/email (Settings > Project checklist > Customer updates).
   await autoSendUpdates(job.id, userId);
-  // Customer portal welcome (David, 2026-12-01): text + email with a signed-in portal link, once per contract.
-  if (!c.installAt) await portalWelcomeMessage(contractId, userId);
   return job;
 }
 

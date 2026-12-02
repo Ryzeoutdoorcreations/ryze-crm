@@ -45,7 +45,7 @@ export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm }: {
   function moveTo(id: string, from: LeadColumnKey, to: LeadColumnKey) {
     if (!id || !allowed(from, to)) return;
     if (to === "confirmed") { const card = cols.find((c) => c.key === from)?.cards.find((c) => c.id === id); if (card) confirm(card); return; }
-    if (to === "booked") { router.push(`/new-leads?book=${id}#lead-${id}`); return; }
+    if (to === "booked") { router.push(`/new-leads?view=list&book=${id}#lead-${id}`); return; }
     let reason: string | undefined;
     if (to === "lost") {
       reason = window.prompt("Why aren't they interested? (price, timing, went with someone else, no response...)") ?? undefined;

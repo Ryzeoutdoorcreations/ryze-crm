@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { date, usd } from "@/lib/format";
 import {
-  leadSourceReport, monthLabel, moneyReport, productionReport, profitReport, salesReport, setterReport, type ReportPeriod,
+  leadSourceReport, monthLabel, moneyReport, productionReport, profitReport, reviewsReport, salesReport, setterReport, type ReportPeriod,
 } from "@/lib/reports";
 import { Bars, Card, Empty, Note, Row, Stat, Stats, Table } from "./ui";
 
@@ -214,6 +214,62 @@ export async function ProfitSection({ p }: { p: ReportPeriod }) {
         sub payouts the PM finalized, or the rate sheet amount less deductions until then. Commission = the rep payout the PM finalized, or 10% of the contract less
         deductions until then. GoodLeap fee = the plan&apos;s dealer fee % × the amount financed (the loan amount, or the contract less the deposit). Amber numbers aren&apos;t final yet.
         Jobs imported from Jobber aren&apos;t counted.
+      </Note>
+    </div>
+  );
+}
+
+const starText = (n: number | null) => (n === null ? "—" : `${n.toFixed(1)} ★`);
+
+export async function ReviewsSection({ p }: { p: ReportPeriod }) {
+  const r = await reviewsReport(p);
+  const t = r.total;
+  return (
+    <div className="space-y-6">
+      <Stats>
+        <Stat tone="dark" label="Requests sent" value={t.sent} sub="Handed to NiceJob after a job" />
+        <Stat label="Reviews received" value={t.received} sub={`${t.five} five-star`} />
+        <Stat label="Response rate" value={pc(t.rate)} sub="Reviews ÷ requests sent" />
+        <Stat tone="amber" label="Average stars" value={starText(t.avg)} />
+      </Stats>
+      {(r.notSent.switchedOff + r.notSent.skipped + r.notSent.expired) > 0 && (
+        <p className="rounded-xl bg-white px-4 py-3 text-sm text-slate-600 ring-1 ring-slate-200">Not sent this period: <b>{r.notSent.switchedOff}</b> switched off for the customer,
+          {" "}<b>{r.notSent.skipped}</b> skipped (no email, or turned off in Settings), <b>{r.notSent.expired}</b> never picked up by Zapier.</p>
+      )}
+      <Card title="By rep" note="Requests and reviews for jobs each rep sold.">
+        <Table head={["Rep", "Requests sent", "Reviews", "Response rate", "Avg stars", "5-star"]}>
+          {r.rows.map((x) => <Row key={x.id ?? "none"} cells={[x.name, x.sent, x.received, x.sent ? pc(x.rate) : "—", starText(x.avg), x.five]} />)}
+          {!r.rows.length && <Empty cols={6} text="No review requests or reviews in this period." />}
+        </Table>
+      </Card>
+      <Card title="By month">
+        <Table head={["Month", "Requests sent", "Reviews", "Response rate", "Avg stars", "5-star"]}>
+          {recent(r.months).map((m) => <Row key={m.month} cells={[monthLabel(m.month), m.sent, m.received, m.sent ? pc(m.rate) : "—", starText(m.avg), m.five]} />)}
+        </Table>
+      </Card>
+      {t.received > 0 && (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Card title="Stars"><Bars rows={r.stars.map((x) => ({ label: `${x.stars} ★`, value: x.count, color: "#f59e0b" }))} format={(n) => String(n)} /></Card>
+          <Card title="Where"><Bars rows={r.sources.map((x) => ({ label: x.source, value: x.count }))} format={(n) => String(n)} /></Card>
+        </div>
+      )}
+      <Card title="Latest reviews">
+        {r.recent.length ? (
+          <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white text-sm">{r.recent.map((x) => (
+            <li key={x.id} className="px-4 py-3">
+              <p><span className="text-amber-500">{"★".repeat(x.rating)}<span className="text-slate-300">{"★".repeat(5 - x.rating)}</span></span>
+                {" "}<b className="text-slate-900">{x.reviewerName ?? "Someone"}</b>
+                <span className="text-slate-500"> · {x.source ?? "NiceJob"} · {date(x.reviewedAt)}</span>
+                {x.customer && <Link href={`/customers/${x.customer.id}`} className="ml-1 text-violet-700 hover:underline">{x.customer.displayName}</Link>}
+                {x.job && <Link href={`/jobs/${x.job.id}`} className="ml-1 text-slate-500 hover:underline">Job #{x.job.number}</Link>}</p>
+              {x.text && <p className="mt-0.5 line-clamp-3 text-slate-600">{x.text}</p>}
+            </li>))}</ul>
+        ) : <p className="rounded-xl bg-white p-6 text-center text-slate-500 ring-1 ring-slate-200">No reviews in this period yet. They come in from NiceJob through Zapier (Settings › Google reviews).</p>}
+      </Card>
+      <Note>
+        A request counts on the day it was handed to NiceJob; tests from Settings aren&apos;t counted. A review counts on the day it was left, whatever the stars, and is matched
+        to the customer by email, then phone, then name, and to the rep who sold their job. Response rate compares the two in the same period, so a review that comes in early next
+        month counts next month.
       </Note>
     </div>
   );

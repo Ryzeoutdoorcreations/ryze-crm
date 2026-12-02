@@ -19,7 +19,7 @@ const back = (k: "ok" | "error", m: string) => redirect(`/settings/reviews?${k}=
 export async function saveReviewSettingsAction(f: FormData) {
   const s = await requireReviewsAdmin();
   const hours = Number(f.get("delayHours"));
-  const value = { enabled: f.get("enabled") === "on", delayHours: DELAYS.some(([h]) => h === hours) ? hours : 2 };
+  const value = { enabled: f.get("enabled") === "on", delayHours: DELAYS.some(([h]) => h === hours) ? hours : 2, postFiveStars: f.get("postFiveStars") === "on" };
   await saveReviewSettings(value, s.user.id);
   await audit(s.user.id, "setting", "reviews.nicejob", "update", value);
   revalidatePath("/settings/reviews");

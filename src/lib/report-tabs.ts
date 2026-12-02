@@ -2,7 +2,7 @@
 import { can, type PermissionMap } from "./permissions";
 
 export const REPORT_TABS = {
-  sales: "Sales", setters: "Setters", sources: "Lead sources", money: "Money", production: "Production", profit: "Profit per job", mine: "My numbers",
+  sales: "Sales", setters: "Setters", sources: "Lead sources", money: "Money", production: "Production", profit: "Profit per job", reviews: "Reviews", mine: "My numbers",
 } as const;
 export type ReportTab = keyof typeof REPORT_TABS;
 
@@ -13,6 +13,8 @@ export function reportTabsFor(perms: PermissionMap): ReportTab[] {
   if (can(perms, "reports_money")) t.push("money");
   if (can(perms, "reports_production")) t.push("production");
   if (can(perms, "reports_profit")) t.push("profit");
+  // Reviews (NiceJob): whoever sees the team's sales reports, plus the Marketing Manager.
+  if (can(perms, "reports") || can(perms, "marketing", "edit")) t.push("reviews");
   // Someone who already sees the whole team's numbers doesn't need a separate "my numbers" page.
   if (can(perms, "my_reports") && !can(perms, "reports")) t.push("mine");
   return t;

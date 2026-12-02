@@ -1,7 +1,10 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { CopyLink } from "@/components/copy-link";
-import { DELAYS, feedUrl, reviewConnection, reviewSettings, reviewStatusLabel } from "@/lib/reviews";
+import { DELAYS, feedUrl, reviewConnection, reviewHookUrl, reviewSettings, reviewStatusLabel } from "@/lib/reviews";
+import { sampleReviewCard } from "@/lib/review-posts";
+import { stars } from "@/lib/review-card";
+import { ReviewCardView } from "@/components/chat/review-card";
 import { requireReviewsAdmin, saveReviewSettingsAction, sendTestReviewAction } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -13,9 +16,11 @@ const when = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoenix
 export default async function ReviewsSettingsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   const session = await requireReviewsAdmin();
   const sp = await searchParams;
-  const [settings, conn, recent, optedOut] = await Promise.all([reviewSettings(), reviewConnection(),
+  const [settings, conn, recent, optedOut, reviews] = await Promise.all([reviewSettings(), reviewConnection(),
     db.reviewRequest.findMany({ orderBy: { createdAt: "desc" }, take: 25, include: { customer: { select: { id: true, displayName: true } }, job: { select: { id: true, number: true } } } }),
-    db.customer.count({ where: { reviewOptOut: true } })]);
+    db.customer.count({ where: { reviewOptOut: true } }),
+    db.review.findMany({ orderBy: { reviewedAt: "desc" }, take: 10, include: { customer: { select: { id: true, displayName: true } } } })]);
+  const hook = reviewHookUrl();
   const feed = feedUrl();
 
   return (
@@ -51,6 +56,11 @@ export default async function ReviewsSettingsPage({ searchParams }: { searchPara
           </select>
           <span className="mt-1 block text-xs text-slate-500">A short wait lets the crew finish cleanup and the customer see the finished yard first. NiceJob may add its own wait on top (set in NiceJob).</span>
         </label>
+        <label className="flex items-center justify-between gap-3 border-t border-slate-100 pt-3">
+          <span><span className="block font-semibold text-slate-900">Post new 5-star reviews in #general</span>
+            <span className="block text-xs text-slate-500">Everyone sees a ⭐ card in Messages with the review, the rep and the crew. Needs the second Zap below.</span></span>
+          <input type="checkbox" name="postFiveStars" defaultChecked={settings.postFiveStars} className="h-6 w-6 accent-violet-700" />
+        </label>
         <p className="text-xs text-slate-500">{optedOut} customer{optedOut === 1 ? " is" : "s are"} switched off. To switch someone off, open their page and tap <b>Don&apos;t send review request</b>.</p>
         <button className="rounded-lg bg-violet-700 px-5 py-2.5 text-sm font-semibold text-white">Save</button>
       </form>
@@ -69,6 +79,33 @@ export default async function ReviewsSettingsPage({ searchParams }: { searchPara
         </div>
         <p className="text-xs text-slate-500">Keep this link private. On a paid Zapier plan you can instead use a <b>Catch Hook</b> trigger and put its address in Netlify as
           {" "}<code className="rounded bg-slate-100 px-1">NICEJOB_ZAPIER_HOOK_URL</code>; then requests go out the moment they are due.</p>
+      </section>
+
+      <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+        <h2 className="font-semibold text-slate-900">New reviews → RyzeOS (second Zap)</h2>
+        <p className="text-sm text-slate-600">So RyzeOS hears about new reviews (for #general and the Reviews report), make one more Zap:</p>
+        <ol className="list-decimal space-y-1 pl-5 text-sm text-slate-700">
+          <li><b>Trigger:</b> NiceJob → <b>Review Created or Updated</b>.</li>
+          <li><b>Action:</b> Webhooks by Zapier → <b>POST</b>. URL: the link below. Payload type: <b>json</b>. Data: <code className="rounded bg-slate-100 px-1">id</code>, <code className="rounded bg-slate-100 px-1">rating</code>,
+            {" "}<code className="rounded bg-slate-100 px-1">name</code>, <code className="rounded bg-slate-100 px-1">text</code>, <code className="rounded bg-slate-100 px-1">source</code>, <code className="rounded bg-slate-100 px-1">email</code>, picked from the NiceJob review.</li>
+        </ol>
+        <div className="flex items-center gap-2 rounded-lg bg-slate-50 p-2">
+          <code className="min-w-0 flex-1 truncate text-xs text-slate-700">{hook.replace(/key=.*/, "key=••••••••")}</code>
+          <CopyLink text={hook} label="Copy link" className="shrink-0 rounded-md bg-violet-700 px-3 py-1 text-sm font-medium text-white" />
+        </div>
+        <details className="rounded-lg border border-slate-200">
+          <summary className="cursor-pointer px-3 py-2 text-sm font-medium text-violet-800">What the #general card looks like</summary>
+          <div className="flex justify-center border-t border-slate-100 bg-slate-50 p-3"><ReviewCardView card={sampleReviewCard(session.user.name)} /></div>
+        </details>
+        {reviews.length > 0 ? (
+          <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200 text-sm">{reviews.map((r) => (
+            <li key={r.id} className="px-3 py-2">
+              <span className="text-amber-500">{stars(r.rating)}</span> <b className="text-slate-900">{r.reviewerName ?? "Someone"}</b>
+              <span className="text-slate-500">{r.source ? ` · ${r.source}` : ""} · {when(r.reviewedAt)}{r.postedAt ? " · posted in #general" : ""}</span>
+              {r.customer ? <Link href={`/customers/${r.customer.id}`} className="ml-1 text-violet-700 hover:underline">{r.customer.displayName}</Link> : <span className="ml-1 text-slate-400">(no customer match)</span>}
+              {r.text && <p className="line-clamp-2 text-slate-600">{r.text}</p>}
+            </li>))}</ul>
+        ) : <p className="text-xs text-slate-500">No reviews received yet.</p>}
       </section>
 
       <form action={sendTestReviewAction} className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">

@@ -22,7 +22,7 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
   // A few queries for the whole board (not two per column): totals per stage, all open deals, and the
   // latest closed ones. Every database round trip adds delay, so the board asks for everything at once.
   const base = { customer: { isTest: false }, stage: { key: { notIn: LEAD_STAGES } }, ...(mine ? { ownerId: user.id } : {}), ...opportunityScope(session) };
-  const include = { customer: { select: { displayName: true } }, owner: { select: { name: true } }, leadSource: { select: { name: true } } } as const;
+  const include = { customer: { select: { displayName: true, phone: true } }, owner: { select: { name: true } }, leadSource: { select: { name: true } } } as const;
   const stages = await db.pipelineStage.findMany({ where: { pipeline: "SALES", key: { notIn: LEAD_STAGES } }, orderBy: { order: "asc" } });
   const closedIds = stages.filter((s) => s.isWon || s.isLost).map((s) => s.id);
   const [totals, open, ...closedLists] = await Promise.all([
@@ -38,7 +38,7 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
     const cards: Card[] = (byStage.get(s.id) ?? []).map((o) => ({
       id: o.id, href: `/customers/${o.customerId}`, title: o.customer.displayName, value: Number(o.value),
       meta: [o.owner?.name ?? "Unassigned", o.leadSource?.name].filter(Boolean).join(" · "), stageEnteredAt: o.stageEnteredAt.toISOString(),
-      alert: o.nextActionAt && o.nextActionAt < now ? "Follow-up overdue" : null,
+      alert: o.nextActionAt && o.nextActionAt < now ? "Follow-up overdue" : null, phone: o.customer.phone,
     }));
     return { id: s.id, name: s.name, color: s.color, closed: s.isWon || s.isLost, staleAfterDays: s.staleAfterDays, count: t?._count ?? 0,
       total: Number(t?._sum.value ?? 0), cards, askReason: s.isLost ? "Why was this lost? (price, timing, went with competitor, no response...)" : undefined };

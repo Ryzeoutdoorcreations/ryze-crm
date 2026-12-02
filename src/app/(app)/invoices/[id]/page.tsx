@@ -10,7 +10,7 @@ import { invoiceToken, loadInvoice } from "@/lib/invoice-view";
 import { InvoiceDocument } from "@/components/invoice-document";
 import { PrintButton } from "@/components/print-button";
 import { CopyLink } from "@/components/copy-link";
-import { deleteInvoiceAction, emailInvoiceAction, recordPaymentAction, restoreInvoiceAction, sendInvoiceAction, voidInvoiceAction } from "../actions";
+import { deleteInvoiceAction, deletePaymentAction, emailInvoiceAction, recordPaymentAction, restoreInvoiceAction, sendInvoiceAction, voidInvoiceAction } from "../actions";
 import { emailReady } from "@/lib/email";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm block";
@@ -95,6 +95,28 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
         )}
       </section>
 
+      {mayDelete && inv.payments.length > 0 && (
+        <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 print:hidden">
+          <h2 className="font-semibold text-slate-900">Payments on this invoice</h2>
+          <p className="text-sm text-slate-500">Delete a payment that was entered by mistake or didn&apos;t go through (like a bounced check). The balance is worked out again{inv.contract ? ", and the contract's deposit with it" : ""}. A copy is kept in the history.</p>
+          <ul className="divide-y divide-slate-100">{inv.payments.map((p) => (
+            <li key={p.id} className="py-2">
+              <details>
+                <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                  <span className="min-w-0 grow">{date(p.receivedAt)} · {p.method === "goodleap" || p.method === "financing" ? "GoodLeap" : p.method === "ach" ? "ACH" : p.method[0].toUpperCase() + p.method.slice(1)}{p.reference ? ` · ${p.reference}` : ""}</span>
+                  <span className="tabular-nums font-medium">{usd(p.amount, 2)}</span>
+                  <span className="rounded-md border border-red-300 px-2.5 py-1 text-xs font-medium text-red-700">Delete</span>
+                </summary>
+                <form action={deletePaymentAction} className="mt-2 space-y-2 rounded-lg bg-red-50 p-3">
+                  <input type="hidden" name="invoiceId" value={inv.id} /><input type="hidden" name="paymentId" value={p.id} />
+                  <label className="block text-xs text-red-900">Why are you deleting this {usd(p.amount, 2)} payment? (required)
+                    <input name="reason" required maxLength={500} placeholder="Entered twice, check bounced…" className="mt-1 block w-full rounded-md border border-red-300 bg-white px-3 py-2 text-base sm:text-sm" /></label>
+                  <button className="w-full rounded-lg bg-red-800 px-4 py-2.5 text-sm font-medium text-white sm:w-auto">Delete this payment</button>
+                </form>
+              </details>
+            </li>))}</ul>
+        </section>
+      )}
       {((mayVoid && inv.status !== "void") || mayDelete) && (
         <section className="space-y-3 rounded-xl border border-red-200 bg-white p-4 sm:p-5 print:hidden">
           <h2 className="font-semibold text-slate-900">Void or delete</h2>

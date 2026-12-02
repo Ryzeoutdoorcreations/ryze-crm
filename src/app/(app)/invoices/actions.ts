@@ -3,7 +3,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
 import { assertCustomer, ownInvoice, ownJob } from "@/lib/scope";
-import { createInvoice, deleteInvoice, markInvoiceSent, recordPayment, restoreInvoice, voidInvoice } from "@/lib/invoices";
+import { createInvoice, deleteInvoice, deletePayment, markInvoiceSent, recordPayment, restoreInvoice, voidInvoice } from "@/lib/invoices";
 import { canDeleteInvoice, canVoidInvoice } from "@/lib/permissions";
 import { db } from "@/lib/db";
 import { invoiceToken } from "@/lib/invoice-view";
@@ -102,4 +102,18 @@ export async function deleteInvoiceAction(f: FormData) {
   refresh();
   revalidatePath("/contracts", "layout");
   redirect(`/customers/${inv.customerId}?deleted=invoice`);
+}
+
+/** Owner and Admin only: removes one payment and works the invoice's balance out again. */
+export async function deletePaymentAction(f: FormData) {
+  const session = await requireAccess("financials");
+  const id = str(f, "invoiceId"), paymentId = str(f, "paymentId");
+  if (!canDeleteInvoice(session.user.role.key)) fail(`/invoices/${id}`, new Error("Only an owner or admin can delete a payment."));
+  await ownInvoice(session, id);
+  const pay = await db.payment.findUnique({ where: { id: paymentId }, select: { invoiceId: true } });
+  if (!pay || pay.invoiceId !== id) fail(`/invoices/${id}`, new Error("That payment was already removed."));
+  try { await deletePayment(paymentId, str(f, "reason"), session.user.id); } catch (e) { fail(`/invoices/${id}`, e); }
+  refresh(id);
+  revalidatePath("/contracts", "layout");
+  redirect(`/invoices/${id}?ok=${encodeURIComponent("Payment deleted. The invoice balance was updated.")}`);
 }

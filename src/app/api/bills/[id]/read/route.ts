@@ -13,7 +13,7 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
   const { id } = await params;
   const bill = await db.vendorBill.findUnique({ where: { id }, select: { status: true, job: { select: { customerId: true } } } });
   if (!bill) return Response.json({ error: "Bill not found." }, { status: 404 });
-  await assertCustomer(s, bill.job.customerId);
+  if (bill.job) await assertCustomer(s, bill.job.customerId);
   if (bill.status === "approved") return Response.json({ error: "This bill is approved. Tap Change it first to read it again." }, { status: 400 });
   await db.vendorBill.update({ where: { id }, data: { status: "reading", readNote: null } });
   const r = await readBill(id, s.user.id);

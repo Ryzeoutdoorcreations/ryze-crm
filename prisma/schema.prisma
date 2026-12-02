@@ -1644,10 +1644,22 @@ model TextMessage {
 model VendorBill {
   id          String    @id @default(cuid())
   number      Int       @unique @default(autoincrement())
-  jobId       String
-  job         Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  /// Empty for an emailed bill the CRM couldn't match to a job yet (it waits on the Vendor bills page)
+  jobId       String?
+  job         Job?      @relation(fields: [jobId], references: [id], onDelete: Cascade)
   vendorId    String?
   vendor      Vendor?   @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  /// upload (job page) or email (sent to the bills@ address, David 2026-12-01)
+  source      String    @default("upload")
+  /// Resend's id for the email and the attachment (or "<email id>:body" for a bill in the email text), so a retried webhook isn't saved twice
+  emailId     String?
+  emailPartId String?   @unique
+  emailFrom   String?
+  emailSubject String?
+  /// What the bill says about the job (PO #, job name / ship-to, address), and how the CRM picked the job
+  poRef       String?
+  jobRef      String?
+  matchNote   String?
   /// The vendor's name as printed on the bill
   vendorName  String?
   /// The purchase order this bill is for (compared line by line)
@@ -1683,6 +1695,7 @@ model VendorBill {
   @@index([jobId])
   @@index([status])
   @@index([purchaseOrderId])
+  @@index([emailId])
 }
 
 model VendorBillLine {

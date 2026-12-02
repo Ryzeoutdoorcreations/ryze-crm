@@ -61,8 +61,9 @@ export async function JobBills({ jobId, canManage }: { jobId: string; canManage:
                     {b.mime.startsWith("image/")
                       // eslint-disable-next-line @next/next/no-img-element
                       ? <img src={`/api/bills/${b.id}/file`} alt="The bill" className="max-h-80 w-full rounded-md border border-slate-200 bg-slate-50 object-contain" loading="lazy" />
-                      : <span className="inline-flex items-center gap-2 rounded-md border border-slate-300 px-3 py-2 text-sm text-violet-700">📄 Open the PDF ({b.fileName})</span>}
+                      : <span className="inline-flex items-center gap-2 rounded-md border border-slate-300 px-3 py-2 text-sm text-violet-700">{b.mime === "text/plain" ? "📧 Read the email" : `📄 Open the PDF (${b.fileName})`}</span>}
                   </a>
+                  {b.source === "email" && <p className="text-xs text-slate-500">Emailed{b.emailFrom ? ` by ${b.emailFrom}` : ""}{b.matchNote ? ` · ${b.matchNote}` : ""}{b.status === "approved" && !b.approvedById ? " · counted automatically" : ""}</p>}
                   {b.status === "reading" && <p className="text-sm text-blue-900">Reading this bill… refresh in a few seconds. If it stays here, tap Read again below.</p>}
                   {b.readNote && b.status !== "approved" && <p className="rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-900">{b.readNote}</p>}
                   {b.status === "review" && <p className="text-xs text-slate-500">Read automatically. Check each number against the photo before approving.</p>}

@@ -1,7 +1,7 @@
 "use client";
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { deleteBillAction, reopenBillAction, saveBillAction, type BillInput } from "@/app/(app)/jobs/bill-actions";
+import { assignBillJobAction, deleteBillAction, reopenBillAction, saveBillAction, type BillInput } from "@/app/(app)/jobs/bill-actions";
 
 const btn = "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 disabled:opacity-50";
 const primary = "rounded-lg bg-violet-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-50";
@@ -194,6 +194,25 @@ export function ReopenBill({ id }: { id: string }) {
       <button type="button" disabled={pending} className={btn}
         onClick={() => start(async () => { const r = await reopenBillAction(id); if (r.error) setError(r.error); else router.refresh(); })}>Change it</button>
       {error && <span className="text-xs text-red-700">{error}</span>}
+    </span>
+  );
+}
+
+/** "Pick the job" for an emailed bill the CRM couldn't place. */
+export function PickBillJob({ id, jobs }: { id: string; jobs: { id: string; label: string }[] }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [jobId, setJobId] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <span className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-1">
+      <select value={jobId} onChange={(e) => setJobId(e.target.value)} className="min-w-0 basis-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm sm:flex-1 sm:basis-auto" aria-label="Job">
+        <option value="">Pick the job…</option>{jobs.map((j) => <option key={j.id} value={j.id}>{j.label}</option>)}</select>
+      <button type="button" disabled={!jobId || pending} className={primary}
+        onClick={() => start(async () => { const r = await assignBillJobAction(id, jobId); if (r.error) setError(r.error); else router.refresh(); })}>{pending ? "Saving…" : "Put on job"}</button>
+      <button type="button" disabled={pending} className={`${btn} text-red-700`}
+        onClick={() => { if (confirm("Delete this bill?")) start(async () => { const r = await deleteBillAction(id); if (r.error) setError(r.error); else router.refresh(); }); }}>Delete</button>
+      {error && <span className="w-full text-xs text-red-700">{error}</span>}
     </span>
   );
 }

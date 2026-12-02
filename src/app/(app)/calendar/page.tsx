@@ -40,13 +40,15 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const rep = sp.rep === "mine" ? user.id : sp.rep === "none" ? null : sp.rep || undefined;
   const from = azMidnight(day), to = azMidnight(addDays(day, span));
   const tomorrow = addDays(today, 1);
-  const [appts, reps, tomorrowOpen, map] = await Promise.all([
+  // Office staff confirm each appointment with the customer before it gets a rep (David, 2026-12-02).
+  const [appts, reps, tomorrowOpen, map, tomorrowUnconfirmed] = await Promise.all([
     db.appointment.findMany({ where: { ...appointmentScope(session), startAt: { gte: from, lt: to }, ...(rep === null ? { assignedToId: null } : rep !== undefined ? { AND: [myAppointments(rep)] } : {}) }, orderBy: { startAt: "asc" },
       include: { assignedTo: { select: { name: true } }, shadows: { select: { id: true, name: true }, orderBy: { name: "asc" } }, opportunity: { select: { id: true, stage: { select: { name: true } } } },
         customer: { select: { id: true, displayName: true, phone: true, billingStreet1: true, billingCity: true } } } }),
     listReps(),
-    db.appointment.count({ where: { ...appointmentScope(session), assignedToId: null, status: { in: ["scheduled", "confirmed"] }, startAt: { gte: azMidnight(tomorrow), lt: azMidnight(addDays(tomorrow, 1)) } } }),
+    db.appointment.count({ where: { ...appointmentScope(session), assignedToId: null, status: "confirmed", startAt: { gte: azMidnight(tomorrow), lt: azMidnight(addDays(tomorrow, 1)) } } }),
     dayMap({ scope: appointmentScope(session), day, rep: sp.rep === "mine" ? user.id : sp.rep }),
+    db.appointment.count({ where: { ...appointmentScope(session), status: "scheduled", startAt: { gte: azMidnight(tomorrow), lt: azMidnight(addDays(tomorrow, 1)) } } }),
   ]);
   const edit = can(perms, "scheduling", "edit");
   const days = Array.from({ length: span }, (_, i) => addDays(day, i));
@@ -75,6 +77,10 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
       {tomorrowOpen > 0 && (
         <Link href={`/calendar?day=${tomorrow}&days=1&rep=none`} className="block rounded-md bg-amber-50 border border-amber-300 px-4 py-2 text-sm text-amber-900">
           {tomorrowOpen} appointment{tomorrowOpen === 1 ? "" : "s"} tomorrow still need{tomorrowOpen === 1 ? "s" : ""} a rep. Assign them →</Link>
+      )}
+      {tomorrowUnconfirmed > 0 && (
+        <Link href={`/calendar?day=${tomorrow}&days=1`} className="block rounded-md bg-sky-50 border border-sky-300 px-4 py-2 text-sm text-sky-900">
+          {tomorrowUnconfirmed} appointment{tomorrowUnconfirmed === 1 ? "" : "s"} tomorrow {tomorrowUnconfirmed === 1 ? "isn't" : "aren't"} confirmed with the customer yet. Confirm first, then assign a rep →</Link>
       )}
       <div className="flex flex-wrap gap-2">
         <Link href={q({ days: "1" })} className={chip(span === 1)}>Day</Link>
@@ -107,7 +113,9 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                   <Link href={`/customers/${a.customer.id}?appt=${a.id}`} className="font-semibold text-slate-900 hover:text-violet-700">{a.customer.displayName}</Link>
                   {a.customer.phone && <a href={`tel:${a.customer.phone}`} className="text-violet-700 text-sm">{phone(a.customer.phone)}</a>}
                   <span className="text-sm text-slate-500">{[a.customer.billingStreet1, a.customer.billingCity].filter(Boolean).join(", ")}{a.customer.billingCity ? ` · ${regionOf(a.customer.billingCity)}` : ""}</span>
-                  {edit && !own && (a.status === "scheduled" || a.status === "confirmed")
+                  {a.status === "scheduled" && !a.assignedToId
+                    ? <span className="text-sm text-sky-800">Confirm first, then assign a rep</span>
+                    : edit && !own && (a.status === "scheduled" || a.status === "confirmed")
                     ? <AssignRep key={`${a.id}-${a.assignedToId ?? ""}`} appointmentId={a.id} repId={a.assignedToId} reps={reps} />
                     : <span className={`text-sm ${a.assignedTo ? "text-slate-600" : "text-amber-700"}`}>{a.assignedTo?.name ?? "No rep yet"}</span>}
                   {edit && !own && (a.status === "scheduled" || a.status === "confirmed")
@@ -118,7 +126,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                   <div className="basis-full flex flex-wrap gap-2 items-center">
                     {edit && (!own || a.assignedToId === user.id) && (NEXT[a.status] ?? []).map((s) => (
                       <form key={s} action={appointmentStatusAction}><input type="hidden" name="appointmentId" value={a.id} /><input type="hidden" name="status" value={s} />
-                        <button className={`rounded-md border px-2.5 py-1 text-xs ${s === "cancelled" || s === "no_show" ? "border-slate-300 text-slate-600" : "border-teal-300 text-teal-800 hover:bg-teal-50"}`}>{BUTTON_LABEL[s]}</button></form>
+                        <button className={`rounded-md border px-2.5 py-1 text-xs ${s === "cancelled" || s === "no_show" ? "border-slate-300 text-slate-600" : s === "confirmed" ? "border-teal-700 bg-teal-700 font-medium text-white" : "border-teal-300 text-teal-800 hover:bg-teal-50"}`}>{BUTTON_LABEL[s]}</button></form>
                     ))}
                     {a.opportunity && <span className="text-xs text-slate-500">Deal: {a.opportunity.stage.name}</span>}
                   </div>

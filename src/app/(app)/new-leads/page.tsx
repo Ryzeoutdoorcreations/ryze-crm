@@ -9,13 +9,18 @@ import { listReps } from "@/lib/reps";
 import { CONTACT_OUTCOMES } from "@/lib/leads";
 import { regionOf } from "@/lib/geo";
 import { BookForm } from "@/components/book-form";
-import { logContactAction, lostAction } from "../leads/actions";
+import { LeadBoard, type LeadCard, type LeadColumn } from "@/components/lead-board";
+import { confirmLeadAction, logContactAction, lostAction, moveLeadAction } from "../leads/actions";
 
 /**
  * New leads (David, 2026-12-02): every lead that comes in on its own (website and Google forms, Meta and Google LSA
  * through GoHighLevel, the events team, anyone added without an appointment) lands here until a setter books it or
  * closes it. Booking a lead by hand is a separate screen, Book New Lead (/leads).
  * A lead leaves this list once it has an appointment (Appointment Scheduled) or is closed as lost.
+ * The Board view is the lead pipeline: New → Attempting → Follow up → Booked / Not interested. Cards move on their own
+ * as setters work them (a logged call moves New to Attempting, "Talked, follow up later" to Follow up, a booking to Booked).
+ * Booked waits for office staff to confirm the appointment with the customer (David, 2026-12-02). Confirming moves the deal to
+ * Appointment Confirmed: it leaves this board, shows in the Sales pipeline, and can be given a rep on Assign Sales Appointment.
  */
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
@@ -29,13 +34,17 @@ function age(d: Date) {
 const ago = (d: Date) => { const a = age(d); return a === "just now" ? a : `${a} ago`; };
 
 const SHOW = { all: "All", new: "Not contacted", tried: "Tried" } as const;
+/** Not interested shows the recent ones only, so the board stays about leads in motion. */
+const RECENT_DAYS = 14, DONE_LIMIT = 30;
+const isFollowUp = (body?: string | null) => !!body?.startsWith(CONTACT_OUTCOMES.talked);
 type Show = keyof typeof SHOW;
 
-export default async function NewLeadsPage({ searchParams }: { searchParams: Promise<{ source?: string; show?: string; error?: string }> }) {
+export default async function NewLeadsPage({ searchParams }: { searchParams: Promise<{ source?: string; show?: string; error?: string; view?: string; book?: string }> }) {
   const { perms } = await requireAccess("leads");
   after(runAutomationsIfDue);
   const sp = await searchParams;
   const show: Show = sp.show === "new" || sp.show === "tried" ? sp.show : "all";
+  const board = sp.view === "board";
   const book = can(perms, "scheduling", "create");
   const [all, sources, reps] = await Promise.all([
     db.opportunity.findMany({
@@ -46,6 +55,17 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
     db.leadSource.findMany({ where: { active: true, NOT: { name: { startsWith: "Jobber" } } }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     book ? listReps() : [],
   ]);
+  const since = new Date(Date.now() - RECENT_DAYS * 86_400_000);
+  const doneWhere = { customer: { isTest: false }, ...(sp.source ? { leadSourceId: sp.source } : {}) };
+  const doneInclude = { leadSource: { select: { name: true } }, customer: { select: { displayName: true, phone: true, billingCity: true } },
+    appointments: { where: { status: "scheduled" }, orderBy: { startAt: "asc" as const }, take: 1, select: { id: true, startAt: true } } };
+  // Booked: every lead with an appointment not confirmed yet. Not interested: closed as lost before ever being booked (last two weeks).
+  const [booked, lost, bookedCount, lostCount] = board ? await Promise.all([
+    db.opportunity.findMany({ where: { ...doneWhere, stage: { key: "appt_scheduled" } }, orderBy: { stageEnteredAt: "asc" }, take: 100, include: doneInclude }),
+    db.opportunity.findMany({ where: { ...doneWhere, stage: { key: "closed_lost" }, appointments: { none: {} }, stageEnteredAt: { gte: since } }, orderBy: { stageEnteredAt: "desc" }, take: DONE_LIMIT, include: doneInclude }),
+    db.opportunity.count({ where: { ...doneWhere, stage: { key: "appt_scheduled" } } }),
+    db.opportunity.count({ where: { ...doneWhere, stage: { key: "closed_lost" }, appointments: { none: {} }, stageEnteredAt: { gte: since } } }),
+  ]) : [[], [], 0, 0];
   const edit = can(perms, "leads", "edit");
   const fresh = (o: (typeof all)[number]) => o.stage.key === "new_lead";
   const counts = { all: all.length, new: all.filter(fresh).length, tried: all.filter((o) => !fresh(o)).length };
@@ -57,36 +77,69 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
     const s = p.show ?? show, src = "source" in p ? p.source : sp.source;
     if (s !== "all") q.set("show", s);
     if (src) q.set("source", src);
+    if (board) q.set("view", "board");
     return `/new-leads${q.size ? `?${q}` : ""}`;
   };
+  const viewHref = (b: boolean) => {
+    const q = new URLSearchParams();
+    if (b) q.set("view", "board"); else if (show !== "all") q.set("show", show);
+    if (sp.source) q.set("source", sp.source);
+    return `/new-leads${q.size ? `?${q}` : ""}`;
+  };
+  const card = (o: { id: string; customerId: string; createdAt: Date; stageEnteredAt: Date; campaign: string | null; leadSource: { name: string } | null;
+    customer: { displayName: string; phone: string | null; billingCity: string | null } }, extra: Partial<LeadCard> = {}): LeadCard => ({
+    id: o.id, customerId: o.customerId, name: o.customer.displayName, phone: o.customer.phone, source: [o.leadSource?.name ?? "No source", o.campaign].filter(Boolean).join(" · "),
+    city: o.customer.billingCity, since: o.stageEnteredAt.toISOString(), late: false, note: null, ...extra });
+  const open = all.filter((o) => !sp.source || o.leadSourceId === sp.source);
+  const fmt = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const newCards = open.filter(fresh).map((o) => card(o, { since: o.createdAt.toISOString(), late: Date.now() - o.createdAt.getTime() > FLAG_MINUTES * 60_000 }));
+  const tried = open.filter((o) => !fresh(o)), follow = tried.filter((o) => isFollowUp(o.activities[0]?.body)), attempting = tried.filter((o) => !isFollowUp(o.activities[0]?.body));
+  const lastTry = (o: (typeof all)[number]) => card(o, { since: (o.activities[0]?.occurredAt ?? o.stageEnteredAt).toISOString(),
+    note: o.activities[0] ? `${o.activities.length} ${o.activities.length === 1 ? "try" : "tries"} · last: ${o.activities[0].body}` : null });
+  const columns: LeadColumn[] = [
+    { key: "new", name: "New", color: "#0ea5e9", hint: "Not contacted yet", count: newCards.length, cards: newCards },
+    { key: "attempting", name: "Attempting", color: "#06b6d4", hint: "Called or texted, no answer", count: attempting.length, cards: attempting.map(lastTry) },
+    { key: "follow_up", name: "Follow up", color: "#eab308", hint: "Talked, call back later", count: follow.length, cards: follow.map(lastTry) },
+    { key: "booked", name: "Booked", color: "#14b8a6", hint: "Waiting for office to confirm", count: bookedCount,
+      cards: booked.sort((a, b) => (a.appointments[0]?.startAt.getTime() ?? Infinity) - (b.appointments[0]?.startAt.getTime() ?? Infinity))
+        .map((o) => card(o, { note: o.appointments[0] ? `Appointment ${fmt(o.appointments[0].startAt)}` : null, appointmentId: o.appointments[0]?.id ?? null })) },
+    { key: "lost", name: "Not interested", color: "#94a3b8", hint: `Last ${RECENT_DAYS} days`, count: lostCount, cards: lost.map((o) => card(o, { note: o.lostReason })) },
+  ];
   const chip = (on: boolean) => `shrink-0 rounded-full border px-3 py-1.5 text-sm ${on ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 bg-white text-slate-700"}`;
 
   return (
-    <div className="max-w-5xl space-y-4">
+    <div className={`space-y-4 ${board ? "" : "max-w-5xl"}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <h1 className="text-2xl font-bold text-slate-900">New leads <span className="text-lg font-normal text-slate-400">{all.length}</span></h1>
         {can(perms, "leads", "create") && <Link href="/leads" className="rounded-lg bg-violet-700 px-3 py-2 text-sm font-medium text-white">➕ Book New Lead</Link>}
       </div>
-      <p className="text-sm text-slate-500">Leads from the website, ads and events wait here until they&apos;re booked or closed. Call the newest first.</p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-slate-500">{board ? "Drag a lead, or use Move to. Cards move on their own when you log a call or book. Confirming a booked appointment sends it to the Sales pipeline for a rep." : "Leads from the website, ads and events wait here until they're booked or closed. Call the newest first."}</p>
+        <div className="flex rounded-lg border border-slate-300 bg-white p-0.5 text-sm" role="tablist">
+          <Link href={viewHref(false)} className={`rounded-md px-3 py-1 ${!board ? "bg-slate-900 text-white" : "text-slate-700"}`}>☰ List</Link>
+          <Link href={viewHref(true)} className={`rounded-md px-3 py-1 ${board ? "bg-slate-900 text-white" : "text-slate-700"}`}>▦ Board</Link>
+        </div>
+      </div>
       {sp.error && <p className="rounded-md border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
 
       <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0">
-        {(Object.keys(SHOW) as Show[]).map((k) => (
+        {board && <Link href={href({ source: undefined })} className={chip(!sp.source)}>All sources</Link>}
+        {!board && (Object.keys(SHOW) as Show[]).map((k) => (
           <Link key={k} href={href({ show: k })} className={chip(show === k)}>{SHOW[k]} <span className="opacity-60">{counts[k]}</span></Link>
         ))}
-        {withLeads.length > 1 && <span className="mx-1 w-px shrink-0 bg-slate-200" aria-hidden />}
+        {!board && withLeads.length > 1 && <span className="mx-1 w-px shrink-0 bg-slate-200" aria-hidden />}
         {withLeads.length > 1 && withLeads.map((s) => (
           <Link key={s.id} href={href({ source: sp.source === s.id ? undefined : s.id })} className={chip(sp.source === s.id)}>{s.name}</Link>
         ))}
       </div>
 
-      <ul className="space-y-3">
+      {board ? <LeadBoard columns={columns} canEdit={edit} canConfirm={can(perms, "scheduling", "edit")} onMove={moveLeadAction} onConfirm={confirmLeadAction} /> : <ul className="space-y-3">
         {leads.map((o) => {
           const isNew = fresh(o);
           const late = isNew && Date.now() - o.createdAt.getTime() > FLAG_MINUTES * 60_000;
           const where = o.customer.billingCity ? `${o.customer.billingCity} (${regionOf(o.customer.billingCity)})` : null;
           return (
-            <li key={o.id} className={`space-y-3 rounded-xl border bg-white p-4 ${late ? "border-red-300" : "border-slate-200"}`}>
+            <li key={o.id} id={`lead-${o.id}`} className={`scroll-mt-20 space-y-3 rounded-xl border bg-white p-4 ${late ? "border-red-300" : "border-slate-200"}`}>
               <div className="flex items-start gap-3">
                 <div className="min-w-0 flex-1">
                   <Link href={`/customers/${o.customerId}`} className="block truncate text-lg font-semibold text-slate-900 hover:text-violet-700">{o.customer.displayName}</Link>
@@ -124,7 +177,7 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
                 </div>
               )}
               {book && (
-                <details><summary className="cursor-pointer text-sm font-medium text-teal-800">📅 Book appointment</summary>
+                <details open={sp.book === o.id}><summary className="cursor-pointer text-sm font-medium text-teal-800">📅 Book appointment</summary>
                   <div className="mt-2 space-y-2">
                     <BookForm opportunityId={o.id} reps={reps} defaultRepId={o.ownerId} back="/new-leads" showMap /></div></details>
               )}
@@ -132,7 +185,7 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
           );
         })}
         {!leads.length && <li className="py-10 text-center text-slate-500">{all.length ? "No leads match this filter." : "All caught up. New leads from the website, ads and events show up here."}</li>}
-      </ul>
+      </ul>}
     </div>
   );
 }

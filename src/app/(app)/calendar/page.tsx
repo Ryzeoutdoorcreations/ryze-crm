@@ -129,7 +129,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           </section>
         );
       })}
-      {span > 1 && !appts.length && <p className="text-center text-slate-500 py-10">No appointments this week. Book them from the <Link href="/leads" className="text-violet-700">Leads</Link> page.</p>}
+      {span > 1 && !appts.length && <p className="text-center text-slate-500 py-10">No appointments this week. Book them from <Link href="/new-leads" className="text-violet-700">New leads</Link> or <Link href="/leads" className="text-violet-700">Book New Lead</Link>.</p>}
     </div>
   );
 }

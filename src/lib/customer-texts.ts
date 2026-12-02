@@ -265,7 +265,7 @@ export async function alertNewLead(customerId: string, source: string) {
   const c = await db.customer.findUnique({ where: { id: customerId }, select: { displayName: true } });
   let ids = await activeUsers({ role: { key: "setter" } });
   if (!ids.length) ids = await replyAudience(null);
-  await notify(ids, "lead", { title: `➕ New lead from ${source}`, body: `${c?.displayName ?? "New lead"} is waiting for a call.`, url: "/leads", tag: `lead-${customerId}` });
+  await notify(ids, "lead", { title: `➕ New lead from ${source}`, body: `${c?.displayName ?? "New lead"} is waiting for a call.`, url: "/new-leads", tag: `lead-${customerId}` });
 }
 
 /** Business hours in Arizona: Monday to Saturday, 7 AM to 6 PM. */

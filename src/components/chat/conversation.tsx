@@ -9,6 +9,7 @@ import { Avatar, clock, dayLabel, getJson } from "./util";
 import { ChannelDetails, type Person } from "./channel-details";
 import { GifPicker, isGif } from "./gif";
 import { StarIcon } from "./icons";
+import { SaleCardView } from "./sale-card";
 
 export type ConvChannel = {
   id: string; kind: string; title: string; name: string; visibility: string; description: string; muted: boolean; team: boolean;
@@ -179,7 +180,7 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
     setMenu(null);
     try {
       await getJson("/api/messages/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
-      setMsgs((cur) => cur.map((m) => (m.id === id ? { ...m, deleted: true, body: "", files: [] } : m)));
+      setMsgs((cur) => cur.map((m) => (m.id === id ? { ...m, deleted: true, body: "", files: [], card: null } : m)));
     } catch (e) { setErr((e as Error).message); }
   };
 
@@ -256,6 +257,18 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
           const canFlag = !m.state && !mine;
           const photos = m.state ? (m.previews ?? []) : m.files.filter((f) => f.mime.startsWith("image/")).map((f) => `/api/messages/file/${f.id}`);
           const others = m.state ? [] : m.files.filter((f) => !f.mime.startsWith("image/"));
+          if (m.card?.type === "sale") return (
+            <Fragment key={m.id}>
+              {newDay && <div className="my-3 flex items-center gap-3 text-xs font-medium text-slate-400"><span className="h-px flex-1 bg-slate-200" />{dayLabel(m.at)}<span className="h-px flex-1 bg-slate-200" /></div>}
+              <div className="group mt-4 mb-2 flex flex-col items-center">
+                <SaleCardView card={m.card} id={m.id} at={m.at} />
+                <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-400">
+                  <span>Posted by RyzeOS · {clock(m.at)}</span>
+                  {isManager && <button type="button" onClick={() => remove(m.id)} className="opacity-60 hover:text-red-600 md:opacity-0 md:group-hover:opacity-100">Delete</button>}
+                </div>
+              </div>
+            </Fragment>
+          );
           return (
             <Fragment key={m.id}>
               {newDay && <div className="my-3 flex items-center gap-3 text-xs font-medium text-slate-400"><span className="h-px flex-1 bg-slate-200" />{dayLabel(m.at)}<span className="h-px flex-1 bg-slate-200" /></div>}

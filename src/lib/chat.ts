@@ -11,6 +11,7 @@ import { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { can, type PermissionMap } from "./permissions";
 import { getSetting } from "./settings";
+import type { SaleCard } from "./sale-card";
 
 export type ChatSession = { user: { id: string; name: string; role: { key: string } }; perms: PermissionMap };
 
@@ -62,9 +63,13 @@ export async function fillTeamChannel(channelId: string) {
 }
 
 /** Opens a conversation for this person, or null if they can't see it. */
+const CHANNEL_INCLUDE = { members: { include: { user: { select: { id: true, name: true, active: true, deletedAt: true, role: { select: { name: true, key: true } } } } }, orderBy: { joinedAt: "asc" } } } satisfies Prisma.ChatChannelInclude;
 export async function openChannel(s: ChatSession, a: ChatAccess, channelId: string) {
-  return db.chatChannel.findFirst({ where: { id: channelId, AND: [visibleWhere(s.user.id, a)] },
-    include: { members: { include: { user: { select: { id: true, name: true, active: true, deletedAt: true, role: { select: { name: true, key: true } } } } }, orderBy: { joinedAt: "asc" } } } });
+  return db.chatChannel.findFirst({ where: { id: channelId, AND: [visibleWhere(s.user.id, a)] }, include: CHANNEL_INCLUDE });
+}
+/** A channel for RyzeOS's own posts (no visibility check: the caller decides who posts). */
+export async function loadChannel(channelId: string) {
+  return db.chatChannel.findUnique({ where: { id: channelId }, include: CHANNEL_INCLUDE });
 }
 export type OpenChannel = NonNullable<Awaited<ReturnType<typeof openChannel>>>;
 
@@ -209,14 +214,17 @@ export async function unreadTotal(s: ChatSession, a: ChatAccess) {
 }
 
 export const MESSAGE_SELECT = {
-  id: true, channelId: true, userId: true, body: true, createdAt: true, deletedAt: true,
+  id: true, channelId: true, userId: true, body: true, createdAt: true, deletedAt: true, card: true, editedAt: true,
   user: { select: { name: true } }, attachments: { select: { id: true, mime: true, name: true } },
 } satisfies Prisma.ChatMessageSelect;
 type MessageRow = Prisma.ChatMessageGetPayload<{ select: typeof MESSAGE_SELECT }>;
 
-export type ChatMsg = { id: string; userId: string; userName: string; body: string; at: string; deleted: boolean; files: { id: string; mime: string; name: string }[] };
+export type ChatMsg = { id: string; userId: string; userName: string; body: string; at: string; deleted: boolean; files: { id: string; mime: string; name: string }[];
+  /** A styled card RyzeOS posted (e.g. a sale celebration); see src/lib/sale-celebration.ts. */
+  card?: ChatCard | null };
+export type ChatCard = SaleCard;
 export const toMsg = (m: MessageRow): ChatMsg => ({ id: m.id, userId: m.userId, userName: m.user.name, body: m.deletedAt ? "" : m.body, at: m.createdAt.toISOString(),
-  deleted: !!m.deletedAt, files: m.deletedAt ? [] : m.attachments });
+  deleted: !!m.deletedAt, files: m.deletedAt ? [] : m.attachments, card: m.deletedAt || !m.card ? null : (m.card as unknown as ChatCard) });
 
 export const PAGE = 50;
 
@@ -227,9 +235,9 @@ export async function history(channelId: string, before?: Date) {
   return { messages: rows.slice(0, PAGE).reverse().map(toMsg), more: rows.length > PAGE };
 }
 
-/** Everything after `after`, plus messages deleted since then (so they disappear for everyone). */
+/** Everything after `after`, plus messages deleted or changed since then (so everyone sees it). */
 export async function since(channelId: string, after: Date) {
-  const rows = await db.chatMessage.findMany({ where: { channelId, OR: [{ createdAt: { gt: after } }, { deletedAt: { gt: after } }] },
+  const rows = await db.chatMessage.findMany({ where: { channelId, OR: [{ createdAt: { gt: after } }, { deletedAt: { gt: after } }, { editedAt: { gt: after } }] },
     orderBy: { createdAt: "asc" }, take: 200, select: MESSAGE_SELECT });
   return rows.map(toMsg);
 }
@@ -263,7 +271,7 @@ export const MAX_UPLOAD = 5_500_000; // Netlify takes about 6 MB per request
 export const MAX_BODY = 4000;
 
 /** Saves a message (and its photos), then notifies everyone else in the conversation who isn't looking at it. */
-export async function sendMessage(s: ChatSession, ch: OpenChannel, body: string, files: File[]) {
+export async function sendMessage(s: ChatSession, ch: OpenChannel, body: string, files: File[], extra?: { card: ChatCard; refKey: string }) {
   const text = body.trim().slice(0, MAX_BODY);
   const real = files.filter((f) => f.size > 0);
   if (!text && !real.length) throw new Error("Type a message or add a photo.");
@@ -272,7 +280,8 @@ export async function sendMessage(s: ChatSession, ch: OpenChannel, body: string,
   const attachments = await Promise.all(real.map(async (f) => ({ name: (f.name || "photo").slice(0, 120), mime: f.type || "application/octet-stream", size: f.size, data: Buffer.from(await f.arrayBuffer()) })));
   const now = new Date();
   const [msg] = await db.$transaction([
-    db.chatMessage.create({ data: { channelId: ch.id, userId: s.user.id, body: text, createdAt: now, attachments: { create: attachments } }, select: MESSAGE_SELECT }),
+    db.chatMessage.create({ data: { channelId: ch.id, userId: s.user.id, body: text, createdAt: now, attachments: { create: attachments },
+      ...(extra ? { card: extra.card as unknown as Prisma.InputJsonValue, refKey: extra.refKey } : {}) }, select: MESSAGE_SELECT }),
     db.chatChannel.update({ where: { id: ch.id }, data: { lastMessageAt: now } }),
     db.chatMember.updateMany({ where: { channelId: ch.id, userId: s.user.id }, data: { lastReadAt: now } }),
   ]);

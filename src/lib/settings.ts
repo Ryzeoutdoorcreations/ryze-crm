@@ -27,6 +27,8 @@ export const SETTING_DEFAULTS = {
   // Team messaging for the Field Crew role (mostly subcontractors): "added" = only conversations they're added to
   // (DMs and private channels), never the company-wide channels; "all" = same as staff; "none" = no Messages at all.
   "messages.fieldCrew": "added",
+  // Sale celebrations (David 2026-12-02): 1 = post a card in #show-me-the-money in Messages when a customer signs; 0 = off. Settings > Sale celebrations.
+  "celebrations.enabled": 1,
   // Link to the RyzeOS iPhone/iPad app (App Store or TestFlight invite) put in new users' login emails. Empty = tell them to add ryzeos.net to their Home Screen. Edit in Settings > Users.
   "users.appLink": "",
   "texts.reminderMinutes": 30, // a customer's text nobody has answered for this long (business hours) reminds office staff once; 0 = off

@@ -1,8 +1,8 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
-import { can } from "@/lib/permissions";
+import { can, seesAllEvents } from "@/lib/permissions";
 import { phone, usd } from "@/lib/format";
 import { placesReady } from "@/lib/places";
 import { Directions } from "@/components/directions";
@@ -31,12 +31,15 @@ function ContactForm({ eventId, c }: { eventId: string; c?: { id: string; name: 
 }
 
 export default async function EventPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ ok?: string; error?: string; edit?: string }> }) {
-  const { perms } = await requireAccess("events");
+  const { perms, user } = await requireAccess("events");
   const { id } = await params;
   const sp = await searchParams;
   const ev = await db.event.findUnique({ where: { id }, include: { contacts: { orderBy: { order: "asc" } }, shifts: { include: { user: { select: { id: true, name: true, phone: true } } } } } });
   if (!ev) notFound();
+  // Without "Events: every event", only events they're scheduled for or clocked in at (David, 2026-12-02).
+  if (!seesAllEvents(perms) && !ev.shifts.some((x) => x.userId === user.id) && !(await db.timeEntry.findFirst({ where: { eventId: id, userId: user.id }, select: { id: true } }))) redirect(`/events?error=${encodeURIComponent("You can only open the events you're scheduled to work.")}`);
   const edit = can(perms, "events", "edit"), pay = can(perms, "events", "approve");
+  const directory = can(perms, "events_directory"), editContacts = edit && can(perms, "events_directory", "edit");
   const cfg = await eventConfig();
   if (sp.edit && edit) {
     return (
@@ -103,7 +106,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
         </section>
       )}
 
-      <section className={card}>
+      {directory && <section className={card}>
         <h2 className="font-semibold text-slate-900">Contacts</h2>
         {!ev.contacts.length && <p className="mt-1 text-sm text-slate-500">No contacts yet.</p>}
         <ul className="mt-1 divide-y divide-slate-100">{ev.contacts.map((c) => (
@@ -114,14 +117,14 @@ export default async function EventPage({ params, searchParams }: { params: Prom
               {c.phone && <a href={`sms:${c.phone}`} className="text-violet-700">Text</a>}
               {c.email && <a href={`mailto:${c.email}`} className="text-violet-700">{c.email}</a>}</p>
             {c.notes && <p className="text-sm text-slate-600">{c.notes}</p>}
-            {edit && (
+            {editContacts && (
               <details className="mt-1 text-sm"><summary className="cursor-pointer text-slate-500">Edit</summary>
                 <ContactForm eventId={ev.id} c={c} />
                 <form action={deleteContactAction} className="mt-2"><input type="hidden" name="id" value={c.id} /><button className="text-xs text-red-700">Remove contact</button></form>
               </details>)}
           </li>))}</ul>
-        {edit && <details className="mt-1"><summary className="cursor-pointer text-sm font-medium text-violet-700">+ Add a contact</summary><ContactForm eventId={ev.id} /></details>}
-      </section>
+        {editContacts && <details className="mt-1"><summary className="cursor-pointer text-sm font-medium text-violet-700">+ Add a contact</summary><ContactForm eventId={ev.id} /></details>}
+      </section>}
 
       {ev.notes && <section className={card}><h2 className="font-semibold text-slate-900">Notes for the team</h2><p className="mt-1 whitespace-pre-wrap text-slate-800">{ev.notes}</p></section>}
 

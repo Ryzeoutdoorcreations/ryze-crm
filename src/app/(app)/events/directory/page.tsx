@@ -15,7 +15,7 @@ const key = eventKey;
  * with all its contacts, so a repeat event can be booked again in one tap.
  */
 export default async function EventDirectoryPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
-  const { perms, user } = await requireAccess("events");
+  const { perms, user } = await requireAccess("events_directory");
   const term = ((await searchParams).q ?? "").trim();
   const t = { contains: term, mode: "insensitive" as const };
   const [events, staff] = await Promise.all([

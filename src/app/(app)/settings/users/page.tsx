@@ -108,12 +108,12 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
                       <button className="rounded-md border border-teal-300 px-2.5 py-1 text-xs text-teal-800">Turn login back on</button></form>
                   )}
                   {canDelete && (
-                    <details className="relative">
-                      <summary className="cursor-pointer list-none rounded-md border border-red-300 px-2.5 py-1 text-xs text-red-700">Delete user</summary>
-                      <form action={deleteUser} className="absolute right-0 z-10 mt-1 w-72 rounded-lg border border-red-200 bg-white p-3 shadow-lg space-y-2 text-sm">
+                    <details className="confirm-pop">
+                      <summary className="cursor-pointer rounded-md border border-red-300 px-2.5 py-1 text-xs text-red-700">Delete user</summary>
+                      <form action={deleteUser} className="confirm-pop-panel rounded-2xl border border-red-200 bg-white p-5 shadow-xl space-y-3 text-sm">
                         <input type="hidden" name="userId" value={u.id} />
                         <p>Delete <b>{u.name}</b>? They can&apos;t sign in anymore. Their upcoming appointments go back to &quot;No rep yet&quot; and their customers become unassigned. Past history keeps their name.</p>
-                        <button className="w-full rounded-md bg-red-700 py-1.5 text-white font-medium">Yes, delete {u.name.split(" ")[0]}</button>
+                        <button className="w-full rounded-md bg-red-700 py-2.5 text-white font-medium">Yes, delete {u.name.split(" ")[0]}</button>
                       </form>
                     </details>
                   )}

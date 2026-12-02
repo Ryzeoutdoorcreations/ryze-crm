@@ -95,9 +95,9 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
             <form action={sendQuote}><input type="hidden" name="quoteId" value={q.id} />
               <button disabled={q.discountStatus === "pending"} className={`${btn} bg-violet-700 text-white disabled:opacity-40`}>{emailOn && q.customer.email ? (q.publicToken ? "Email again" : "Email to customer") : q.publicToken ? "Re-share link" : "Send to customer"}</button></form>)}
           {canDeleteQuote(perms, q) && (
-            <details className="relative">
-              <summary className={`${btn} list-none cursor-pointer border border-red-200 text-red-700 [&::-webkit-details-marker]:hidden`}>🗑 Delete</summary>
-              <form action={deleteQuote} className="absolute right-0 z-20 mt-2 w-72 rounded-xl border border-slate-200 bg-white p-4 text-sm shadow-lg">
+            <details className="confirm-pop">
+              <summary className={`${btn} cursor-pointer border border-red-200 text-red-700`}>🗑 Delete</summary>
+              <form action={deleteQuote} className="confirm-pop-panel rounded-2xl border border-slate-200 bg-white p-5 text-sm shadow-xl">
                 <input type="hidden" name="quoteId" value={q.id} />
                 {q.contract && q.contract.status !== "void" ? <>
                   <p className="font-medium text-slate-900">Void the contract first</p>

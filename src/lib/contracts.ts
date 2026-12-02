@@ -19,6 +19,7 @@ import { selectionsForLines, selectionText } from "./selections";
 import { getSetting } from "./settings";
 import { gateMessage, installPhotoGate } from "./photos";
 import { applyDiscount } from "./quote-math";
+import { celebrateSignedContract, refreshSaleCard } from "./sale-celebration";
 import { advanceDeal, moveDeal, salesStage, productionStage } from "./sales-flow";
 
 export type ScopeItem = { name: string; description: string | null; quantity: number; unit: string; unitPrice: number; total: number; qtyNote?: string | null };
@@ -86,6 +87,8 @@ export async function signContract(token: string, sig: { name: string; signature
   await ensureContractInvoice(c.id);
   // Customer portal welcome (David, 2026-12-01): text + email with a signed-in portal link, once per contract, right at signing.
   await portalWelcomeMessage(c.id, null);
+  // 🎉 Celebration card in #show-me-the-money (David, 2026-12-02). Never throws.
+  await celebrateSignedContract(c.id);
   // The customer picks how to pay right after signing; the deal moves on once they have.
   if (c.paymentChosenAt) {
     await advanceDeal(c.opportunityId, c.paymentMethod === "financing" ? "financing_pending" : "deposit_pending", `contract #${c.number} signed`);
@@ -242,6 +245,8 @@ export async function scheduleInstall(contractId: string, day: string, userId: s
   await audit(userId, "contract", contractId, "install_scheduled", { day, jobId: job.id });
   // "Your install is scheduled" text/email (Settings > Project checklist > Customer updates).
   await autoSendUpdates(job.id, userId);
+  // The celebration card in #show-me-the-money shows the install date now.
+  await refreshSaleCard(contractId);
   return job;
 }
 
@@ -264,6 +269,8 @@ export async function voidContract(contractId: string, reason: string, userId: s
   await db.activity.create({ data: { type: "contract_void", body: `Contract #${c.number} voided${reason ? `: ${reason}` : ""}. Its invoice was voided${job ? `, project #${job.number} was cancelled` : ""} and the deal went back to Appointment Ran.`,
     customerId: c.customerId, opportunityId: c.opportunityId, jobId: job?.id ?? null, userId } });
   await audit(userId, "contract", contractId, "void", { reason, jobId: job?.id ?? null });
+  // Its celebration card in #show-me-the-money shows "Cancelled".
+  await refreshSaleCard(contractId);
 }
 
 /** The rep asks to go ahead without the deposit (every deal, financed or not, normally puts 10% down). A manager decides. */

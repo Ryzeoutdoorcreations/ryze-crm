@@ -1061,6 +1061,13 @@ model ChatMessage {
   body      String   @default("")
   createdAt DateTime @default(now())
   deletedAt DateTime?
+  /// A message RyzeOS posts on its own with a styled card, e.g. the sale celebration in #show-me-the-money:
+  /// { type: "sale", ... } (src/lib/sale-celebration.ts). `body` keeps a plain-text version for previews, search and alerts.
+  card      Json?
+  /// The card changed after posting (install date picked, contract voided), so open conversations pick it up.
+  editedAt  DateTime?
+  /// Keeps an automatic post from going out twice, e.g. "sale:<contractId>".
+  refKey    String?  @unique
   attachments ChatAttachment[]
 
   @@index([channelId, createdAt])

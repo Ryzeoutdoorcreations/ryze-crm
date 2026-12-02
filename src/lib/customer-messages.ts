@@ -35,7 +35,7 @@ export const MESSAGE_KINDS: Record<MessageKind, { label: string; when: string; v
   appointment_moved: { label: "Appointment moved", when: "Goes out when that appointment is moved to a new day or time.", vars: ["first", "day", "time", "address", "rep", "phone", "portal"] },
   quote_approved: { label: "Proposal approved", when: "Goes out when the customer approves and signs their proposal.", vars: ["first", "total", "link", "phone", "portal"], button: "View your agreement" },
   payment_received: { label: "Payment received", when: "Goes out when a payment (the deposit too) is recorded on their invoice. Payments from GoodLeap are skipped.", vars: ["first", "amount", "method", "invoice", "balance", "link", "phone", "portal"], button: "View your invoice" },
-  portal_welcome: { label: "Customer portal welcome", when: "Goes out once per contract, the first time the install date is picked after signing. The link signs them into their portal.", vars: ["first", "day", "link", "phone"], button: "Open my Ryze portal" },
+  portal_welcome: { label: "Customer portal welcome", when: "Goes out once per contract, right after the customer signs it. The link signs them into their portal.", vars: ["first", "link", "phone"], button: "Open my Ryze portal" },
 };
 
 export const VAR_HELP: Record<string, string> = {
@@ -62,9 +62,9 @@ export const DEFAULT_MESSAGES: Record<MessageKind, MessageTemplate> = {
     subject: "Payment received, thank you!",
     email: "We received your {method} payment of {amount} on invoice #{invoice}. Thank you!\nBalance remaining: {balance}. You can view your invoice anytime with the button below." },
   portal_welcome: { channel: "both",
-    text: "Hi {first}, welcome to the Ryze family! Your install is set for {day}. Your customer portal has your project status, schedule, documents, photos and payments in one place: {link}",
+    text: "Hi {first}, welcome to the Ryze family! Your customer portal has your project status, schedule, documents, photos and payments in one place: {link}",
     subject: "Welcome to Ryze! Your customer portal is ready",
-    email: "Welcome to the Ryze family! Your install is set for {day}.\nYour customer portal is ready. It shows where your project stands, your upcoming visits, your agreement and invoice, your project photos and your warranty, and you can message our team from it. No password needed: the button below signs you in.\nAnytime later, go to ryzeos.net/portal and type your email or mobile number to get a new sign-in link." },
+    email: "Welcome to the Ryze family, and thank you for signing with Ryze Outdoor Creations!\nYour customer portal is ready. It shows where your project stands, your upcoming visits, your agreement and invoice, your project photos and your warranty, and you can message our team from it. No password needed: the button below signs you in.\nAnytime later, go to ryzeos.net/portal and type your email or mobile number to get a new sign-in link." },
 };
 
 export async function messageSettings(): Promise<Record<MessageKind, MessageTemplate>> {
@@ -193,13 +193,13 @@ export async function paymentReceivedMessage(paymentId: string, userId: string |
   } catch (e) { console.error("payment message", e); return { error: (e as Error).message }; }
 }
 
-/** Once per contract, when the install date is first picked after signing: a link that signs them into their portal. */
+/** Once per contract, right after the customer signs it (David, 2026-12-01): a link that signs them into their portal. */
 export async function portalWelcomeMessage(contractId: string, userId: string | null) {
   try {
-    const c = await db.contract.findUniqueOrThrow({ where: { id: contractId }, select: { id: true, status: true, installAt: true, opportunityId: true, customer: { select: CUSTOMER } } });
-    if (c.status !== "signed" || !c.installAt) return { skipped: "not scheduled" };
+    const c = await db.contract.findUniqueOrThrow({ where: { id: contractId }, select: { id: true, status: true, opportunityId: true, customer: { select: CUSTOMER } } });
+    if (c.status !== "signed") return { skipped: "not signed" };
     const link = await portalLink(c.customer.id, 60 * 86_400_000);
-    return deliver({ kind: "portal_welcome", ref: `portal:${c.id}`, customer: c.customer, userId, opportunityId: c.opportunityId, link, vars: { day: day(c.installAt) } });
+    return deliver({ kind: "portal_welcome", ref: `portal:${c.id}`, customer: c.customer, userId, opportunityId: c.opportunityId, link, vars: {} });
   } catch (e) { console.error("portal welcome message", e); return { error: (e as Error).message }; }
 }
 

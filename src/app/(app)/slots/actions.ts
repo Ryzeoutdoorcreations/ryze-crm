@@ -19,22 +19,33 @@ async function manager() {
   return s;
 }
 
-/** Edit page: the start times, and how many appointments each takes on each day of the week. */
-export async function saveWeekAction(f: FormData) {
-  const s = await manager();
-  // Rows are numbered so a count stays with its row when the time on that row changes. An empty time drops the row.
-  const rows = f.getAll("row").map(String);
-  const kept = rows.map((r) => ({ r, time: String(f.get(`time_${r}`) ?? "") })).filter((x) => HHMM.test(x.time));
-  const times = [...new Set(kept.map((x) => x.time))];
-  if (!times.length) back({ error: "Add at least one start time." }, "/slots/edit");
-  const week = Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((d) => [String(d),
-    Object.fromEntries(kept.map((x) => [x.time, Number(f.get(`c_${d}_${x.r}`) ?? 0)]))]));
-  await saveSlotConfig({ times, week, daysAhead: Number(f.get("daysAhead") ?? 6) }, s.user.id);
-  revalidatePath("/slots");
-  back({ ok: "Saved. The board uses the new numbers now." });
+/** Rows of "time + how many" from a form; a row with no time or 0 is dropped. The same time twice adds up. */
+function dayRows(f: FormData, prefix: string) {
+  const out: Record<string, number> = {};
+  for (const r of f.getAll(`${prefix}row`).map(String)) {
+    const t = String(f.get(`${prefix}t_${r}`) ?? ""), n = Math.round(Number(f.get(`${prefix}n_${r}`) ?? 0));
+    if (HHMM.test(t) && n > 0) out[t] = Math.min(50, (out[t] ?? 0) + n);
+  }
+  return out;
 }
 
-/** One date only (a rep is off, a holiday): its own numbers, or back to the usual week. */
+/** Edit page: each day of the week's own start times and how many appointments each takes. */
+export async function saveWeekAction(f: FormData) {
+  const s = await manager();
+  const own = Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((d) => [String(d), dayRows(f, `d${d}_`)]));
+  // "Same as Monday" etc. copies another day's rows as they were entered on this save.
+  const week = Object.fromEntries(Object.keys(own).map((d) => {
+    const from = String(f.get(`copy_${d}`) ?? "");
+    return [d, from && from !== d && own[from] ? own[from] : own[d]];
+  }));
+  if (!Object.values(week).some((m) => Object.keys(m).length)) back({ error: "Add at least one start time on at least one day." }, "/slots/edit");
+  await saveSlotConfig({ week, daysAhead: Number(f.get("daysAhead") ?? 6) }, s.user.id);
+  revalidatePath("/slots");
+  revalidatePath("/settings/booking");
+  back({ ok: "Saved. The board uses the new times now." });
+}
+
+/** One date only (a rep is off, a holiday, different hours): its own times and numbers, or back to the usual week. */
 export async function saveDayAction(f: FormData) {
   const s = await manager();
   const date = String(f.get("date") ?? "");
@@ -42,10 +53,10 @@ export async function saveDayAction(f: FormData) {
   const cfg = await slotConfig();
   const dates = { ...cfg.dates };
   if (f.get("reset")) delete dates[date];
-  else dates[date] = Object.fromEntries(cfg.times.map((t) => [t, Number(f.get(`c_${t}`) ?? 0)]));
+  else dates[date] = dayRows(f, "");
   await saveSlotConfig({ dates }, s.user.id);
   revalidatePath("/slots");
-  back({ ok: f.get("reset") ? "That day is back to the usual numbers." : "Saved for that day." });
+  back({ ok: f.get("reset") ? "That day is back to its usual times." : Object.keys(dates[date] ?? {}).length ? "Saved for that day." : "That day is closed." });
 }
 
 /** Posts the board into a Messages channel (everyone in it gets a notification), like the old Slack post. */

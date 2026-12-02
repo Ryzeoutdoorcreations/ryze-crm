@@ -46,9 +46,9 @@ const jobInclude = {
   visits: { select: { assignments: { select: { crewMember: { select: { id: true, name: true, kind: true, rateSheetId: true } } } } } },
 } as const;
 
-async function loadJobs(jobIds?: string[]) {
+async function loadJobs(jobIds?: string[], ownerId?: string) {
   return db.job.findMany({
-    where: { ...(jobIds ? { id: { in: jobIds } } : {}), quote: { contract: { status: "signed" } } },
+    where: { ...(jobIds ? { id: { in: jobIds } } : {}), ...(ownerId ? { opportunity: { ownerId } } : {}), quote: { contract: { status: "signed" } } },
     include: jobInclude, orderBy: { number: "desc" }, take: jobIds ? undefined : 400,
   });
 }
@@ -58,8 +58,9 @@ const jobInfo = (j: LoadedJob) => ({ id: j.id, number: j.number, title: j.title,
 const dedInfo = (a: LoadedJob["adjustments"][number]) => ({ id: a.id, reason: a.reason, item: a.item, amount: Number(a.amount) });
 
 export type RepRow = Awaited<ReturnType<typeof repRows>>[number];
-export async function repRows(jobIds?: string[]) {
-  const [jobs, ratePct, maxPct] = await Promise.all([loadJobs(jobIds), getSetting("commissions.ratePercent"), getSetting("commissions.maxConcessionPercent")]);
+/** ownerId: only that rep's jobs (the rep's own "My commissions" page). */
+export async function repRows(jobIds?: string[], ownerId?: string) {
+  const [jobs, ratePct, maxPct] = await Promise.all([loadJobs(jobIds, ownerId), getSetting("commissions.ratePercent"), getSetting("commissions.maxConcessionPercent")]);
   const loans = await db.financingLoan.findMany({ where: { jobId: { in: jobs.map((j) => j.id) } }, select: { jobId: true, raw: true, rawStatus: true } });
   return jobs.filter((j) => j.opportunity?.owner).map((j) => {
     const c = j.quote!.contract!;

@@ -66,7 +66,7 @@ export { canSeeSlots, canManageSlots } from "./slot-access";
 // ───────── The board ─────────
 
 export type Slot = { time: string; capacity: number; booked: number; open: number; past: boolean };
-export type SlotDay = { date: string; changed: boolean; slots: Slot[]; open: number; booked: number; capacity: number };
+export type SlotDay = { date: string; changed: boolean; slots: Slot[]; open: number; booked: number; capacity: number; /** Sales reps with time off that day */ off: string[] };
 
 const azHHMM = (d: Date) => d.toLocaleTimeString("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hour12: false });
 const minutes = (hhmm: string) => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; };
@@ -88,6 +88,15 @@ export async function slotBoard(c?: SlotConfig, now = new Date()): Promise<SlotD
   const appts = cfg.times.length ? await db.appointment.findMany({
     where: { type: "sales", status: { not: "cancelled" }, startAt: { gte: azAt(today, "00:00"), lt: azAt(addDay(last, 1), "00:00") } },
     select: { startAt: true } }) : [];
+  // Sales reps with time off: each one off during a start time takes one appointment out of it (David, 2026-12-02).
+  const off = cfg.times.length ? await db.timeOff.findMany({
+    where: { startAt: { lt: azAt(addDay(last, 1), "00:00") }, endAt: { gt: azAt(today, "00:00") }, user: { active: true, deletedAt: null, role: { key: "sales_rep" } } },
+    select: { userId: true, startAt: true, endAt: true, user: { select: { name: true } } } }) : [];
+  /** Distinct reps off at a start time (an appointment there runs about 90 minutes). */
+  const offAt = (d: string, t: string) => {
+    const s = azAt(d, t), e = new Date(s.getTime() + 90 * 60_000);
+    return new Set(off.filter((o) => o.startAt < e && o.endAt > s).map((o) => o.userId)).size;
+  };
   const booked = new Map<string, number>();
   for (const a of appts) {
     const k = `${a.startAt.toLocaleDateString("en-CA", { timeZone: TZ })} ${slotFor(cfg.times, azHHMM(a.startAt))}`;
@@ -97,11 +106,12 @@ export async function slotBoard(c?: SlotConfig, now = new Date()): Promise<SlotD
   for (let d = today; d <= last; d = addDay(d, 1)) {
     const cap = capacityFor(cfg, d);
     const slots = cfg.times.map((t) => {
-      const capacity = cap[t] ?? 0, b = booked.get(`${d} ${t}`) ?? 0;
+      const capacity = Math.max(0, (cap[t] ?? 0) - offAt(d, t)), b = booked.get(`${d} ${t}`) ?? 0;
       const past = azAt(d, t) <= now;
       return { time: t, capacity, booked: b, open: past ? 0 : Math.max(0, capacity - b), past };
     });
-    days.push({ date: d, changed: !!cfg.dates[d], slots, open: slots.reduce((n, s) => n + s.open, 0),
+    const dayOff = [...new Set(off.filter((o) => o.startAt < azAt(addDay(d, 1), "00:00") && o.endAt > azAt(d, "00:00")).map((o) => o.user.name))];
+    days.push({ date: d, changed: !!cfg.dates[d], off: dayOff, slots, open: slots.reduce((n, s) => n + s.open, 0),
       booked: slots.reduce((n, s) => n + s.booked, 0), capacity: slots.reduce((n, s) => n + s.capacity, 0) });
   }
   return days;

@@ -79,7 +79,8 @@ export default async function SlotsPage({ searchParams }: { searchParams: Promis
           <section key={d.date} id={`d-${d.date}`} className="scroll-mt-20 rounded-2xl border border-slate-200 bg-white p-4">
             <div className="flex items-baseline justify-between gap-3">
               <h2 className="font-semibold text-slate-900">{dayName(d.date, today)} <span className="font-normal text-slate-500">{short(d.date)}</span>
-                {d.changed && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">Changed for this day</span>}</h2>
+                {d.changed && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">Changed for this day</span>}
+                {d.off.length > 0 && <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">Off: {d.off.join(", ")}</span>}</h2>
               <span className={`shrink-0 text-sm font-semibold ${closed ? "text-slate-400" : d.open ? "text-green-700" : "text-slate-500"}`}>
                 {closed ? "Closed" : d.open ? `Need ${d.open}` : "All full 🎉"}</span>
             </div>

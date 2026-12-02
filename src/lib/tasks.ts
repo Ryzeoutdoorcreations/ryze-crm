@@ -27,6 +27,21 @@ export async function createTask(p: { title: string; day: string; time?: string;
   return task;
 }
 
+/** Edits a task's title, due date/time, client, notes and teammates. */
+export async function updateTask(taskId: string, p: { title: string; day: string; time?: string; notes?: string; customerId?: string | null; assigneeIds: string[] }, userId: string) {
+  const title = p.title.trim();
+  if (!title) throw new Error("Give the task a title.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(p.day)) throw new Error("Pick a due date.");
+  const hasTime = /^\d{2}:\d{2}$/.test(p.time ?? "");
+  const dueAt = new Date(`${p.day}T${hasTime ? p.time : "12:00"}:00-07:00`);
+  const cur = await db.task.findUniqueOrThrow({ where: { id: taskId } });
+  const people = [...new Set(p.assigneeIds)].filter((id) => id && id !== cur.createdById);
+  const task = await db.task.update({ where: { id: taskId }, data: { title, notes: p.notes?.trim() || null, dueAt, hasTime, customerId: p.customerId || null,
+    assignees: { deleteMany: {}, create: people.map((uid) => ({ userId: uid })) } } });
+  await audit(userId, "task", task.id, "update", { customerId: task.customerId, assignees: people });
+  return task;
+}
+
 export async function setTaskDone(taskId: string, done: boolean, userId: string) {
   const t = await db.task.update({ where: { id: taskId }, data: done ? { completedAt: new Date(), completedById: userId } : { completedAt: null, completedById: null } });
   if (done && t.customerId) await db.activity.create({ data: { type: "task", body: `Task done: ${t.title}`, customerId: t.customerId, userId } });

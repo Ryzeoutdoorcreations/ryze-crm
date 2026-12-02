@@ -19,12 +19,12 @@ import { textingReady } from "./texting";
 import { sendCustomerText } from "./customer-texts";
 import { getSetting } from "./settings";
 import { invoiceToken } from "./invoice-view";
-import { portalFooterLink } from "./portal";
+import { portalFooterLink, portalLink } from "./portal";
 
 const TZ = "America/Phoenix";
 const KEY = "customers.autoMessages";
 
-export type MessageKind = "appointment_booked" | "appointment_moved" | "quote_approved" | "payment_received";
+export type MessageKind = "appointment_booked" | "appointment_moved" | "quote_approved" | "payment_received" | "portal_welcome";
 export type Channel = "both" | "text" | "email" | "off";
 export const CHANNELS: Record<Channel, string> = { both: "Text + email", text: "Text only", email: "Email only", off: "Off" };
 
@@ -35,6 +35,7 @@ export const MESSAGE_KINDS: Record<MessageKind, { label: string; when: string; v
   appointment_moved: { label: "Appointment moved", when: "Goes out when that appointment is moved to a new day or time.", vars: ["first", "day", "time", "address", "rep", "phone", "portal"] },
   quote_approved: { label: "Proposal approved", when: "Goes out when the customer approves and signs their proposal.", vars: ["first", "total", "link", "phone", "portal"], button: "View your agreement" },
   payment_received: { label: "Payment received", when: "Goes out when a payment (the deposit too) is recorded on their invoice. Payments from GoodLeap are skipped.", vars: ["first", "amount", "method", "invoice", "balance", "link", "phone", "portal"], button: "View your invoice" },
+  portal_welcome: { label: "Customer portal welcome", when: "Goes out once per contract, the first time the install date is picked after signing. The link signs them into their portal.", vars: ["first", "day", "link", "phone"], button: "Open my Ryze portal" },
 };
 
 export const VAR_HELP: Record<string, string> = {
@@ -60,6 +61,10 @@ export const DEFAULT_MESSAGES: Record<MessageKind, MessageTemplate> = {
     text: "Hi {first}, thank you! Ryze Outdoor Creations received your {method} payment of {amount}. Balance remaining: {balance}. Your invoice: {link}",
     subject: "Payment received, thank you!",
     email: "We received your {method} payment of {amount} on invoice #{invoice}. Thank you!\nBalance remaining: {balance}. You can view your invoice anytime with the button below." },
+  portal_welcome: { channel: "both",
+    text: "Hi {first}, welcome to the Ryze family! Your install is set for {day}. Your customer portal has your project status, schedule, documents, photos and payments in one place: {link}",
+    subject: "Welcome to Ryze! Your customer portal is ready",
+    email: "Welcome to the Ryze family! Your install is set for {day}.\nYour customer portal is ready. It shows where your project stands, your upcoming visits, your agreement and invoice, your project photos and your warranty, and you can message our team from it. No password needed: the button below signs you in.\nAnytime later, go to ryzeos.net/portal and type your email or mobile number to get a new sign-in link." },
 };
 
 export async function messageSettings(): Promise<Record<MessageKind, MessageTemplate>> {
@@ -120,7 +125,7 @@ async function deliver(p: { kind: MessageKind; ref: string; customer: Customer; 
       else {
         const paragraphs = fillTemplate(t.email, vars).split(/\n+/).map((s) => s.trim()).filter(Boolean);
         const button = p.link && MESSAGE_KINDS[p.kind].button ? { label: MESSAGE_KINDS[p.kind].button!, url: p.link } : undefined;
-        const { html, text: plain } = renderEmail({ greeting: `Hi ${vars.first},`, paragraphs, button, footer: await companyLine(), portal: await portalFooterLink(p.customer.id) });
+        const { html, text: plain } = renderEmail({ greeting: `Hi ${vars.first},`, paragraphs, button, footer: await companyLine(), portal: p.kind === "portal_welcome" ? null : await portalFooterLink(p.customer.id) });
         try { await sendEmail({ to: p.customer.email, subject: fillTemplate(t.subject, vars), html, text: plain }); done.push("email"); }
         catch (e) { missed.push(`email failed (${(e as Error).message.replace(/^Email: /, "")})`); }
       }
@@ -186,6 +191,16 @@ export async function paymentReceivedMessage(paymentId: string, userId: string |
     return deliver({ kind: "payment_received", ref: `payment:${p.id}`, customer: p.invoice.customer, userId, jobId: p.invoice.jobId, link,
       vars: { amount: money(Number(p.amount)), method: METHOD_WORDS[p.method] ?? p.method, invoice: String(p.invoice.number), balance: money(Number(p.invoice.balance)) } });
   } catch (e) { console.error("payment message", e); return { error: (e as Error).message }; }
+}
+
+/** Once per contract, when the install date is first picked after signing: a link that signs them into their portal. */
+export async function portalWelcomeMessage(contractId: string, userId: string | null) {
+  try {
+    const c = await db.contract.findUniqueOrThrow({ where: { id: contractId }, select: { id: true, status: true, installAt: true, opportunityId: true, customer: { select: CUSTOMER } } });
+    if (c.status !== "signed" || !c.installAt) return { skipped: "not scheduled" };
+    const link = await portalLink(c.customer.id, 60 * 86_400_000);
+    return deliver({ kind: "portal_welcome", ref: `portal:${c.id}`, customer: c.customer, userId, opportunityId: c.opportunityId, link, vars: { day: day(c.installAt) } });
+  } catch (e) { console.error("portal welcome message", e); return { error: (e as Error).message }; }
 }
 
 /** The last automatic messages for a customer's page. */

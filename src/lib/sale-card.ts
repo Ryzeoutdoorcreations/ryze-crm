@@ -9,6 +9,8 @@ export type SaleCard = {
   contractNumber: number;
   repId: string | null;
   repName: string;
+  /** The rep's profile photo (relative URL), or null to show initials */
+  repPhoto?: string | null;
   customerName: string;
   /** City of the job, e.g. "Gilbert" */
   city: string | null;

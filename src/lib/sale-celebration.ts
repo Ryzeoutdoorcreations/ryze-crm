@@ -15,6 +15,7 @@ import { db } from "./db";
 import { loadChannel, sendMessage, type ChatSession } from "./chat";
 import { getSetting } from "./settings";
 import type { PermissionMap } from "./permissions";
+import { repPhotoUrl } from "./rep-profile";
 import { SALE_CHANNEL, saleText, type SaleCard } from "./sale-card";
 
 /** Roles left out of the channel: subcontractor crews and hourly event staff. */
@@ -54,10 +55,10 @@ async function buildCard(contractId: string): Promise<{ card: SaleCard; posterId
     id: true, number: true, status: true, total: true, scope: true, title: true, paymentMethod: true, installAt: true, signedAt: true, createdById: true,
     customer: { select: { displayName: true, isTest: true, properties: { select: { city: true }, take: 1 } } },
     quote: { select: { property: { select: { city: true } } } },
-    opportunity: { select: { owner: { select: { id: true, name: true, active: true } } } } } });
+    opportunity: { select: { owner: { select: { id: true, name: true, active: true, photoAt: true } } } } } });
   if (!c) return null;
   const rep = c.opportunity?.owner ?? null;
-  const creator = !rep && c.createdById ? await db.user.findUnique({ where: { id: c.createdById }, select: { id: true, name: true } }) : null;
+  const creator = !rep && c.createdById ? await db.user.findUnique({ where: { id: c.createdById }, select: { id: true, name: true, photoAt: true } }) : null;
   const seller = rep ?? creator;
   const scope = (c.scope ?? {}) as { option?: string; subtotal?: number; discount?: number };
   const discount = r2(Number(scope.discount ?? 0));
@@ -71,7 +72,7 @@ async function buildCard(contractId: string): Promise<{ card: SaleCard; posterId
     repMonthRevenue = Math.max(Number(c.total), Number(month._sum.total ?? 0));
   }
   const card: SaleCard = {
-    type: "sale", contractId: c.id, contractNumber: c.number, repId: seller?.id ?? null, repName: seller?.name ?? "The Ryze team",
+    type: "sale", contractId: c.id, contractNumber: c.number, repId: seller?.id ?? null, repName: seller?.name ?? "The Ryze team", repPhoto: seller ? repPhotoUrl(seller, false) : null,
     customerName: c.customer.displayName, city: c.quote.property?.city ?? c.customer.properties[0]?.city ?? null,
     what: c.title && !/^Quote #/.test(c.title) ? c.title : scope.option || null, revenue: Number(c.total), discount,
     discountPercent: subtotal > 0 ? Math.round((discount / subtotal) * 1000) / 10 : 0,
@@ -121,8 +122,8 @@ export async function refreshSaleCard(contractId: string) {
 }
 
 /** A made-up card for the preview in Settings. */
-export function sampleCard(repName: string, repId: string): SaleCard {
-  return { type: "sale", contractId: "sample", contractNumber: 1042, repId, repName, customerName: "Jordan Rivera", city: "Gilbert",
+export function sampleCard(repName: string, repId: string, repPhoto: string | null = null): SaleCard {
+  return { type: "sale", contractId: "sample", contractNumber: 1042, repId, repName, repPhoto, customerName: "Jordan Rivera", city: "Gilbert",
     what: "Turf + paver patio", revenue: 24850, discount: 1250, discountPercent: 4.8, paymentMethod: "financing",
     installAt: new Date(Date.now() + 12 * 86_400_000).toISOString(), repMonthSales: 3, repMonthRevenue: 61200, sample: true };
 }

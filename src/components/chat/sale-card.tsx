@@ -65,10 +65,16 @@ export function SaleCardView({ card, id, at, burst }: { card: SaleCard; id: stri
       </div>
 
       <div className="relative mt-3 flex items-center gap-3">
-        <span className="inline-flex h-14 w-14 shrink-0 items-center justify-center rounded-full text-xl font-bold"
-          style={{ background: "linear-gradient(135deg,#fde047,#f59e0b)", color: "#4c1d95", boxShadow: "0 0 0 3px rgba(255,255,255,.35)" }}>
-          {initials(card.repName)}
-        </span>
+        {card.repPhoto ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={card.repPhoto} alt={card.repName} className="h-14 w-14 shrink-0 rounded-full object-cover"
+            style={{ boxShadow: "0 0 0 3px #facc15, 0 0 0 5px rgba(255,255,255,.35)" }} />
+        ) : (
+          <span className="inline-flex h-14 w-14 shrink-0 items-center justify-center rounded-full text-xl font-bold"
+            style={{ background: "linear-gradient(135deg,#fde047,#f59e0b)", color: "#4c1d95", boxShadow: "0 0 0 3px rgba(255,255,255,.35)" }}>
+            {initials(card.repName)}
+          </span>
+        )}
         <span className="min-w-0">
           <span className="block text-2xl font-extrabold leading-tight">{card.cancelled ? "Sale cancelled" : "🎉 SOLD!"}</span>
           <span className="block truncate text-base font-semibold">{card.repName}</span>

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { celebrationsOn, sampleCard } from "@/lib/sale-celebration";
+import { repPhotoUrl } from "@/lib/rep-profile";
 import { SALE_CHANNEL } from "@/lib/sale-card";
 import { SaleCardView } from "@/components/chat/sale-card";
 import { requireCelebrationsAdmin, saveCelebrationsAction } from "./actions";
@@ -10,7 +11,7 @@ export const dynamic = "force-dynamic";
 export default async function CelebrationsSettingsPage({ searchParams }: { searchParams: Promise<{ ok?: string }> }) {
   const session = await requireCelebrationsAdmin();
   const sp = await searchParams;
-  const [on, channel] = await Promise.all([celebrationsOn(),
+  const [on, me, channel] = await Promise.all([celebrationsOn(), db.user.findUnique({ where: { id: session.user.id }, select: { id: true, photoAt: true } }),
     db.chatChannel.findFirst({ where: { kind: "channel", name: SALE_CHANNEL, archivedAt: null }, select: { id: true, _count: { select: { members: true, messages: true } } } })]);
 
   return (
@@ -49,7 +50,7 @@ export default async function CelebrationsSettingsPage({ searchParams }: { searc
       <section className="space-y-2">
         <h2 className="px-1 text-sm font-semibold text-slate-500">Preview (made-up sale)</h2>
         <div className="flex justify-center rounded-xl border border-slate-200 bg-slate-50 p-4">
-          <SaleCardView card={sampleCard(session.user.name, session.user.id)} id="sample" at={new Date().toISOString()} burst />
+          <SaleCardView card={sampleCard(session.user.name, session.user.id, me ? repPhotoUrl(me, false) : null)} id="sample" at={new Date().toISOString()} burst />
         </div>
       </section>
     </div>

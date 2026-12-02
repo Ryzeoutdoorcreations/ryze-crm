@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { getSession, requireAccess } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { REPORT_PERIODS, REPORT_TABS, rangeText, reportPeriod, reportTabsFor, type ReportTab } from "@/lib/reports";
-import { MoneySection, ProductionSection, ProfitSection, SalesSection, SettersSection, SourcesSection } from "./sections";
+import { MoneySection, ProductionSection, ProfitSection, ReviewsSection, SalesSection, SettersSection, SourcesSection } from "./sections";
 import { db } from "@/lib/db";
 
 export const metadata: Metadata = { title: "Reports" };
@@ -65,6 +65,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
       {tab === "money" && <MoneySection p={p} />}
       {tab === "production" && <ProductionSection p={p} />}
       {tab === "profit" && <ProfitSection p={p} />}
+      {tab === "reviews" && <ReviewsSection p={p} />}
       {tab === "mine" && (
         <div className="space-y-8">
           {mineSales && <div className="space-y-3"><h2 className="text-lg font-semibold text-slate-900">My sales</h2><SalesSection p={p} meId={me.id} repId={me.id} /></div>}

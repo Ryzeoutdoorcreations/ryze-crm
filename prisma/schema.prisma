@@ -158,6 +158,7 @@ model Customer {
   reviewOptOutAt   DateTime?
   reviewOptOutById String?
   reviewRequests   ReviewRequest[]
+  reviews          Review[]
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
@@ -583,6 +584,7 @@ model Job {
   permits     JobPermit[]
   customerUpdates JobCustomerUpdate[]
   reviewRequest   ReviewRequest?
+  reviews         Review[]
   /// Set when this job is the work for a service call (it sits in the Service Calls column)
   serviceCall ServiceCall? @relation("ServiceWork")
   /// Service calls about this finished project
@@ -1801,4 +1803,30 @@ model ReviewRequest {
 
   @@index([status, dueAt])
   @@index([customerId, createdAt])
+}
+
+/// A review NiceJob collected (Google, Facebook…), sent in by Zapier ("Review Created or Updated"). See src/lib/review-posts.ts.
+model Review {
+  id           String    @id @default(cuid())
+  /// NiceJob's review id (or a fingerprint when Zapier sends none), so an update never makes a second row or post
+  externalId   String    @unique
+  rating       Int
+  reviewerName String?
+  text         String?
+  /// Where it was left, e.g. "Google"
+  source       String?
+  reviewedAt   DateTime  @default(now())
+  customerId   String?
+  customer     Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  jobId        String?
+  job          Job?      @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  /// The sales rep on the matched job's deal
+  repId        String?
+  /// Posted to #general (5 stars)
+  postedAt     DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([reviewedAt])
+  @@index([customerId])
 }

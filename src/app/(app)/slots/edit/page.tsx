@@ -3,17 +3,23 @@ import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import { DayTimesFields } from "@/components/slots/day-times-fields";
 import { canManageSlots, DOW_NAMES, slotConfig, timeLabel } from "@/lib/open-slots";
-import { saveWeekAction } from "../actions";
+import { azAt, todayAz, TZ } from "@/lib/events";
+import { clearDayAction, saveWeekAction } from "../actions";
 
 const ORDER = [1, 2, 3, 4, 5, 6, 0]; // Monday first, like the team's week
 
 /** Managers: each day of the week's own start times, and how many appointments each time takes. */
-export default async function SlotsEditPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
+export default async function SlotsEditPage({ searchParams }: { searchParams: Promise<{ error?: string; cleared?: string }> }) {
   const session = await getSession();
   if (!session) redirect("/login");
   if (!canManageSlots(session)) redirect("/slots");
   const sp = await searchParams;
   const cfg = await slotConfig();
+  const today = todayAz();
+  // Dates with their own one-day times win over the usual week, so list them where the week is edited.
+  const oneDay = Object.entries(cfg.dates).filter(([d]) => d >= today).sort(([a], [b]) => a.localeCompare(b));
+  const dow = (date: string) => azAt(date, "12:00").getUTCDay();
+  const dateLabel = (date: string) => azAt(date, "12:00").toLocaleDateString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric" });
 
   return (
     <div className="mx-auto max-w-4xl space-y-4">
@@ -21,6 +27,7 @@ export default async function SlotsEditPage({ searchParams }: { searchParams: Pr
         <h1 className="text-2xl font-bold text-slate-900">Edit open slots</h1>
         <Link href="/slots" className="text-sm font-medium text-violet-700 hover:underline">‹ Back to the board</Link>
       </div>
+      {sp.cleared && <p className="rounded-md border border-green-200 bg-green-50 px-4 py-2 text-sm text-green-900">{dateLabel(sp.cleared)} now uses its usual times.</p>}
       {sp.error && <p className="rounded-md border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
       <p className="text-sm text-slate-500">Set each day&apos;s start times and how many sales appointments each one takes (usually the number of reps working).
         To drop a time, set it to &ldquo;Pick a time&rdquo; or 0. A day with no times is closed. To change one date only (a holiday, a rep off), use &ldquo;Change this day only&rdquo; on the board.</p>
@@ -40,6 +47,13 @@ export default async function SlotsEditPage({ searchParams }: { searchParams: Pr
                     <option value="">Its own times (below)</option>
                     {ORDER.filter((o) => o !== d).map((o) => <option key={o} value={String(o)}>Same as {DOW_NAMES[o]}</option>)}
                   </select></label>
+                {oneDay.filter(([date]) => dow(date) === d).map(([date, times]) => (
+                  <div key={date} className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                    <p><b>{dateLabel(date)}</b> has its own times for that date only ({Object.keys(times).length ? Object.keys(times).map(timeLabel).join(", ") : "closed"}),
+                      so changes here won&apos;t show on that date.</p>
+                    <button formAction={clearDayAction.bind(null, date)} className="mt-2 rounded-md border border-amber-300 bg-white px-3 py-1.5 font-medium text-amber-900">Use the usual {DOW_NAMES[d]} times</button>
+                  </div>
+                ))}
                 <div className="mt-3"><DayTimesFields prefix={`d${d}_`} day={day} /></div>
               </section>
             );

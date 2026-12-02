@@ -39,10 +39,14 @@ export async function saveWeekAction(f: FormData) {
     return [d, from && from !== d && own[from] ? own[from] : own[d]];
   }));
   if (!Object.values(week).some((m) => Object.keys(m).length)) back({ error: "Add at least one start time on at least one day." }, "/slots/edit");
-  await saveSlotConfig({ week, daysAhead: Number(f.get("daysAhead") ?? 6) }, s.user.id);
+  const saved = await saveSlotConfig({ week, daysAhead: Number(f.get("daysAhead") ?? 6) }, s.user.id);
   revalidatePath("/slots");
   revalidatePath("/settings/booking");
-  back({ ok: "Saved. The board uses the new times now." });
+  // A date with its own one-day times keeps them; say so, or it looks like the save didn't work for that day.
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
+  const kept = Object.keys(saved.dates).filter((d) => d >= today).sort()
+    .map((d) => new Date(`${d}T12:00:00-07:00`).toLocaleDateString("en-US", { timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric" }));
+  back({ ok: `Saved. The board uses the new times now.${kept.length ? ` ${kept.join(", ")} still ${kept.length === 1 ? "has its" : "have their"} own one-day times: tap "Back to usual" on ${kept.length === 1 ? "that day" : "those days"} to use these.` : ""}` });
 }
 
 /** One date only (a rep is off, a holiday, different hours): its own times and numbers, or back to the usual week. */
@@ -57,6 +61,19 @@ export async function saveDayAction(f: FormData) {
   await saveSlotConfig({ dates }, s.user.id);
   revalidatePath("/slots");
   back({ ok: f.get("reset") ? "That day is back to its usual times." : Object.keys(dates[date] ?? {}).length ? "Saved for that day." : "That day is closed." });
+}
+
+/** Edit page: put one date's own times back to that weekday's usual times. */
+export async function clearDayAction(date: string) {
+  const s = await manager();
+  const cfg = await slotConfig();
+  if (YMD.test(date) && cfg.dates[date]) {
+    const dates = { ...cfg.dates };
+    delete dates[date];
+    await saveSlotConfig({ dates }, s.user.id);
+    revalidatePath("/slots");
+  }
+  redirect("/slots/edit?cleared=" + date);
 }
 
 /** Posts the board into a Messages channel (everyone in it gets a notification), like the old Slack post. */

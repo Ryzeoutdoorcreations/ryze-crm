@@ -4,6 +4,8 @@ import { changeOwnPassword, deleteOwnAccount, unblockPerson, updateOwnName } fro
 import { db } from "@/lib/db";
 import { ThemePicker } from "@/components/theme-picker";
 import { asTheme } from "@/lib/theme";
+import { RepProfileForm } from "@/components/rep-profile-form";
+import { BIO_MAX, DEFAULT_TITLE, TITLE_MAX, repPhotoUrl } from "@/lib/rep-profile";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
 
@@ -28,6 +30,12 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
           <button className="rounded-md bg-violet-700 px-3 py-1.5 text-sm font-medium text-white">Save</button>
         </div>
       </form>
+      <section id="profile" className="bg-white rounded-xl border border-slate-200 p-4 space-y-2 scroll-mt-20">
+        <p className="font-semibold text-slate-900">Your profile for customers</p>
+        <p className="text-sm text-slate-500">When you&apos;re assigned to an appointment, the customer gets a &quot;Meet your rep&quot; text and email with your photo, title and bio.</p>
+        <RepProfileForm userId={user.id} name={user.name} title={user.jobTitle ?? ""} bio={user.bio ?? ""} photo={repPhotoUrl(user, false)}
+          defaultTitle={DEFAULT_TITLE} bioMax={BIO_MAX} titleMax={TITLE_MAX} self />
+      </section>
       <section className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
         <p className="font-semibold text-slate-900">Appearance</p>
         <p className="text-sm text-slate-500">Dark mode is easier on the eyes at night. &quot;Match device&quot; follows your phone or iPad setting. Customer proposals and contracts always stay light.</p>

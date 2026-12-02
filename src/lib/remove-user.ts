@@ -20,6 +20,7 @@ export async function removeUser(id: string) {
     db.pushSubscription.deleteMany({ where: { userId: id } }),
     db.deviceToken.deleteMany({ where: { userId: id } }),
     db.chatBlock.deleteMany({ where: { OR: [{ userId: id }, { blockedId: id }] } }),
+    db.userPhoto.deleteMany({ where: { userId: id } }),
   ]);
   const c = (await db.user.findUniqueOrThrow({ where: { id }, select: { _count: { select: {
     activities: true, auditLogs: true, ownedOpportunities: true, setOpportunities: true, appointments: true, managedJobs: true } } } }))._count;
@@ -27,5 +28,5 @@ export async function removeUser(id: string) {
     try { await db.user.delete({ where: { id } }); return; } catch { /* still linked somewhere (chat messages...): fall through */ }
   }
   await db.user.update({ where: { id }, data: { active: false, deletedAt: new Date(), email: `deleted-${id}@removed.invalid`, phone: null,
-    passwordHash: await bcrypt.hash(randomBytes(24).toString("hex"), 10), mustChangePassword: false } });
+    passwordHash: await bcrypt.hash(randomBytes(24).toString("hex"), 10), mustChangePassword: false, bio: null, jobTitle: null, photoAt: null } });
 }

@@ -192,7 +192,7 @@ export async function syncRecentTexts() {
 // ── Sending ────────────────────────────────────────────────────────────────────
 
 /** Sends a text to a customer and saves it on their conversation. */
-export async function sendCustomerText(customerId: string, body: string, userId: string | null) {
+export async function sendCustomerText(customerId: string, body: string, userId: string | null, media?: string[]) {
   const text = body.trim();
   if (!text) throw new Error("Type a message.");
   const c = await db.customer.findUnique({ where: { id: customerId }, select: { phone: true, displayName: true, ghlContactId: true, textOptOut: true } });
@@ -201,14 +201,14 @@ export async function sendCustomerText(customerId: string, body: string, userId:
   const phone = e164(c.phone) ?? c.phone;
   if (ghlReady()) {
     let r;
-    try { r = await ghlSendText(c.phone, text, c.displayName, c.ghlContactId); }
+    try { r = await ghlSendText(c.phone, text, c.displayName, c.ghlContactId, media); }
     catch (e) {
       const msg = (e as Error).message;
       if (/dnd|do not disturb|opted out|unsubscribed/i.test(msg)) await db.customer.update({ where: { id: customerId }, data: { textOptOut: true } });
       throw e;
     }
     await linkContact(customerId, r.contactId);
-    return db.textMessage.create({ data: { customerId, phone, direction: "out", body: text, status: "sent", ghlMessageId: r.id || null, ghlConversationId: r.conversationId, userId } });
+    return db.textMessage.create({ data: { customerId, phone, direction: "out", body: text, ...(media?.length ? { mediaUrls: media } : {}), status: "sent", ghlMessageId: r.id || null, ghlConversationId: r.conversationId, userId } });
   }
   throw new Error("Texting isn't connected yet. Add the HighLevel keys in Netlify (see Settings → Integrations).");
 }

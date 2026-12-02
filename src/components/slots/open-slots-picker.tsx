@@ -53,10 +53,10 @@ export function OpenSlotsPicker({ dateField = "apptDate", timeField = "apptTime"
   const shown = data?.days.find((d) => d.date === day);
   const total = data?.days.reduce((n, d) => n + d.open, 0) ?? 0;
   return (
-    <div ref={ref} className="rounded-xl border border-slate-200 bg-white p-3">
+    <div ref={ref} className="min-w-0 rounded-xl border border-slate-200 bg-white p-3">
       <div className="flex items-baseline justify-between gap-2">
-        <p className={`font-semibold text-slate-900 ${large ? "text-lg" : ""}`}>Open slots</p>
-        <p className="text-right text-xs text-slate-500">{data ? (data.region ? <>Near <b className="text-teal-700">{data.region}</b></> : "Type the city to see nearby bookings") : "Loading…"}</p>
+        <p className={`shrink-0 font-semibold text-slate-900 ${large ? "text-lg" : ""}`}>Open slots</p>
+        <p className="text-right text-xs text-slate-500">{data ? (data.region ? <>Near <b className="text-teal-700">{data.region}</b></> : "Type a city to see nearby") : "Loading…"}</p>
       </div>
       {data && !total && <p className="mt-2 text-sm text-slate-500">Every time is full right now. You can still pick a time below.</p>}
       {data && (
@@ -83,7 +83,7 @@ export function OpenSlotsPicker({ dateField = "apptDate", timeField = "apptTime"
                       : can ? "border-green-300 bg-green-50 text-slate-900 active:bg-green-100" : "border-slate-200 bg-slate-50 text-slate-400"}`}>
                     <span className={`block font-semibold ${large ? "text-lg" : "text-base"}`}>{s.label}</span>
                     <span className={`block text-sm ${on ? "text-white" : can ? "text-green-700" : ""}`}>{s.past ? "Past" : can ? `${s.open} open` : "Full"}</span>
-                    {s.near > 0 && <span className={`mt-0.5 block text-xs font-medium ${on ? "text-white/90" : "text-teal-700"}`}>📍 {s.near} nearby</span>}
+                    {s.near > 0 && <span className={`mt-0.5 block whitespace-nowrap text-xs font-medium ${on ? "text-white/90" : "text-teal-700"}`}>📍{s.near} nearby</span>}
                   </button>
                 );
               })}

@@ -51,7 +51,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
       {can(perms, "leads", "create") ? (
         <section id="add-lead" className="bg-white rounded-xl border border-slate-200 p-4">
           <h2 className="font-semibold text-slate-900">Customer</h2>
-          <form action={addLead} className="mt-3 grid gap-2 sm:grid-cols-3">
+          <form action={addLead} className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3 [&>*]:min-w-0">
             <input name="firstName" placeholder="First name" autoComplete="off" className={input} />
             <input name="lastName" placeholder="Last name" autoComplete="off" className={input} />
             <input name="phone" placeholder="Phone" inputMode="tel" autoComplete="off" className={input} />

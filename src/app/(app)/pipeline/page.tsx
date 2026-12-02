@@ -8,6 +8,11 @@ import { Kanban, type Card, type Column } from "@/components/kanban";
 import { moveOpportunity } from "./actions";
 
 const CLOSED_LIMIT = 30;
+/**
+ * Leads live in the lead pipeline (New leads > Board) until office staff confirm the appointment (David, 2026-12-02),
+ * so the Sales pipeline starts at Appointment Confirmed.
+ */
+const LEAD_STAGES = ["new_lead", "contact_attempted", "appt_scheduled"];
 
 export default async function PipelinePage({ searchParams }: { searchParams: Promise<{ mine?: string }> }) {
   const session = await requireAccess("pipeline");
@@ -16,9 +21,9 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
   const { mine } = await searchParams;
   // A few queries for the whole board (not two per column): totals per stage, all open deals, and the
   // latest closed ones. Every database round trip adds delay, so the board asks for everything at once.
-  const base = { customer: { isTest: false }, ...(mine ? { ownerId: user.id } : {}), ...opportunityScope(session) };
+  const base = { customer: { isTest: false }, stage: { key: { notIn: LEAD_STAGES } }, ...(mine ? { ownerId: user.id } : {}), ...opportunityScope(session) };
   const include = { customer: { select: { displayName: true } }, owner: { select: { name: true } }, leadSource: { select: { name: true } } } as const;
-  const stages = await db.pipelineStage.findMany({ where: { pipeline: "SALES" }, orderBy: { order: "asc" } });
+  const stages = await db.pipelineStage.findMany({ where: { pipeline: "SALES", key: { notIn: LEAD_STAGES } }, orderBy: { order: "asc" } });
   const closedIds = stages.filter((s) => s.isWon || s.isLost).map((s) => s.id);
   const [totals, open, ...closedLists] = await Promise.all([
     db.opportunity.groupBy({ by: ["stageId"], where: base, _sum: { value: true }, _count: true }),
@@ -42,7 +47,10 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
     <div className="space-y-4">
       <div className="flex flex-wrap gap-3 items-baseline justify-between">
         <h1 className="text-2xl font-bold text-slate-900">Sales pipeline</h1>
-        <a href={mine ? "/pipeline" : "/pipeline?mine=1"} className="text-sm text-violet-700 hover:underline">{mine ? "Show everyone's" : "Show only mine"}</a>
+        <div className="flex gap-4 text-sm">
+          {can(perms, "leads") && <a href="/new-leads?view=board" className="text-violet-700 hover:underline">Lead pipeline ›</a>}
+          <a href={mine ? "/pipeline" : "/pipeline?mine=1"} className="text-violet-700 hover:underline">{mine ? "Show everyone's" : "Show only mine"}</a>
+        </div>
       </div>
       <Kanban columns={columns} canEdit={can(perms, "pipeline", "edit")} onMove={moveOpportunity} />
     </div>

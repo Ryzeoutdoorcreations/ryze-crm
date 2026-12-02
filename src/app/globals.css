@@ -17,3 +17,28 @@ main tbody tr:has(a[href]):not(:has(input, select, textarea, button, form)) { cu
 
 /* Customer pages stay light even when the team member viewing them uses dark mode. */
 body:has(.theme-light-page) { background: #f8fafc; color-scheme: light; }
+
+/* Confirm pop-ups opened from a <details> button (Delete quote, Delete user…). On phones they slide up from the bottom
+   as a full-width sheet; on iPad/desktop they open as a centered box. Either way they sit over a dim backdrop and can
+   never run off the side of the screen; tapping the backdrop closes them. Put .confirm-pop on the <details> and
+   .confirm-pop-panel on the panel; colors/padding stay as normal Tailwind classes on the panel. */
+.confirm-pop > summary { list-style: none; }
+.confirm-pop > summary::-webkit-details-marker { display: none; }
+.confirm-pop[open] > summary::before {
+  content: ""; position: fixed; inset: 0; z-index: 60; cursor: default; background: rgb(15 23 42 / 0.55);
+}
+.confirm-pop-panel {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 61; max-height: 85vh; overflow-y: auto;
+  border-bottom-left-radius: 0 !important; border-bottom-right-radius: 0 !important;
+  padding-bottom: calc(1.25rem + env(safe-area-inset-bottom)) !important;
+  animation: confirm-pop-up 0.18s ease-out;
+}
+@keyframes confirm-pop-up { from { transform: translateY(100%); } to { transform: none; } }
+@keyframes confirm-pop-in { from { opacity: 0; transform: translate(-50%, -48%); } to { opacity: 1; transform: translate(-50%, -50%); } }
+@media (min-width: 640px) {
+  .confirm-pop-panel {
+    left: 50%; right: auto; bottom: auto; top: 50%; transform: translate(-50%, -50%); width: 26rem; max-width: calc(100vw - 2rem);
+    border-bottom-left-radius: 1rem !important; border-bottom-right-radius: 1rem !important;
+    padding-bottom: 1.25rem !important; animation: confirm-pop-in 0.15s ease-out;
+  }
+}

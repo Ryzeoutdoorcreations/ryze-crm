@@ -11,6 +11,7 @@ import "server-only";
  * Who sees it: anyone who can see costs (canSeeCosts). Reps and field crew never do.
  */
 import Anthropic from "@anthropic-ai/sdk";
+import type { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { getSetting } from "./settings";
 import { monthSpend } from "./ai/assistant";
@@ -21,6 +22,8 @@ export const BILL_STYLE: Record<string, string> = {
   reading: "bg-blue-100 text-blue-900", review: "bg-amber-100 text-amber-900", approved: "bg-green-100 text-green-900", failed: "bg-red-100 text-red-800",
 };
 export const BILL_MIMES = ["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf"] as const;
+/** An emailed bill with no attachment is saved as the email's text. */
+export const EMAIL_TEXT_MIME = "text/plain";
 /** Netlify takes up to 6 MB per request; photos are shrunk in the browser first, so this mostly limits PDFs. */
 export const MAX_BILL_BYTES = 5_500_000;
 
@@ -127,12 +130,15 @@ const nullable = (type: string) => ({ anyOf: [{ type }, { type: "null" }] });
 const SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["is_bill", "vendor_name", "bill_number", "bill_date", "lines", "subtotal", "tax", "fees", "total", "unsure"],
+  required: ["is_bill", "vendor_name", "bill_number", "bill_date", "po_number", "job_name", "job_address", "lines", "subtotal", "tax", "fees", "total", "unsure"],
   properties: {
     is_bill: { type: "boolean", description: "True if this is an invoice, bill, receipt or delivery ticket with prices" },
     vendor_name: { ...nullable("string"), description: "The company that sent the bill (the seller), not Ryze" },
     bill_number: { ...nullable("string"), description: "Invoice / bill / ticket number" },
     bill_date: { ...nullable("string"), description: "Invoice date as YYYY-MM-DD" },
+    po_number: { ...nullable("string"), description: "The customer's PO / purchase order number printed on the bill (Ryze's PO), exactly as printed" },
+    job_name: { ...nullable("string"), description: "The job, project, customer or ship-to name on the bill (not Ryze itself), e.g. 'Lopez' or 'Maria Lopez backyard'" },
+    job_address: { ...nullable("string"), description: "The ship-to, delivery or job site address (not Ryze's office or the vendor's address)" },
     lines: {
       type: "array",
       items: {
@@ -157,6 +163,7 @@ const SCHEMA = {
 } as const;
 
 export type Read = { is_bill: boolean; vendor_name: string | null; bill_number: string | null; bill_date: string | null;
+  po_number?: string | null; job_name?: string | null; job_address?: string | null;
   lines: { description: string; quantity: number; unit: string | null; unit_price: number; amount: number }[];
   subtotal: number | null; tax: number | null; fees: number | null; total: number | null; unsure: string };
 
@@ -168,7 +175,8 @@ Read it exactly as printed and fill in the fields. Rules:
 - Sales tax goes in tax. total is the full amount of this bill (what Ryze owes for it), including tax and fees.
 - Credits or returns are negative amounts.
 - Don't guess numbers you can't read: use null for a missing total field, and say what was unclear in unsure.
-- If it isn't a bill or receipt at all, set is_bill to false and leave lines empty.`;
+- po_number, job_name and job_address tell Ryze which customer job the bill is for: copy them as printed (PO #, job/project name, ship-to or delivery address). Ryze's own office (190 E Corporate Pl, Chandler) is never the job address.
+- If it isn't a bill or receipt at all (a statement of account, an ad, a newsletter, a shipping notice with no prices), set is_bill to false and leave lines empty.`;
 
 /** Netlify stops a function after ~26 seconds. */
 const DEADLINE_MS = 23_000;
@@ -190,6 +198,9 @@ export async function readBill(billId: string, userId: string | null): Promise<{
   const b64 = file.toString("base64");
   const source: Anthropic.Beta.BetaContentBlockParam = bill.mime === "application/pdf"
     ? { type: "document", source: { type: "base64", media_type: "application/pdf", data: b64 } }
+    : bill.mime === "text/plain"
+    // An emailed bill with no attachment: the email itself (subject, sender and text).
+    ? { type: "document", source: { type: "text", media_type: "text/plain", data: file.toString("utf8") } }
     : { type: "image", source: { type: "base64", media_type: bill.mime as "image/jpeg" | "image/png" | "image/webp" | "image/gif", data: b64 } };
 
   const abort = new AbortController();
@@ -230,11 +241,14 @@ export async function readBill(billId: string, userId: string | null): Promise<{
   return applyRead(billId, r, msg.model);
 }
 
-/** Saves what was read off the bill, matches the vendor and PO, and leaves it for the PM to check. */
+/** Saves what was read off the bill, matches the vendor, the job (emailed bills) and the PO, and leaves it for the PM to check
+ * (or approves it, for an emailed bill that's a sure match: David, 2026-12-01). */
 export async function applyRead(billId: string, r: Read, model: string): Promise<{ ok: boolean; message?: string }> {
-  const bill = await db.vendorBill.findUnique({ where: { id: billId }, select: { jobId: true } });
+  const bill = await db.vendorBill.findUnique({ where: { id: billId }, select: { jobId: true, source: true, emailSubject: true, emailFrom: true } });
   if (!bill) return { ok: false, message: "Bill not found." };
   if (!r.is_bill) {
+    // An email that isn't a bill (newsletter, statement, shipping notice) just goes away.
+    if (bill.source === "email") { await db.vendorBill.delete({ where: { id: billId } }).catch(() => {}); return { ok: false, message: "Not a bill." }; }
     const message = "This doesn't look like a bill or receipt. Check the photo, or type the numbers in below.";
     await db.vendorBill.update({ where: { id: billId }, data: { status: "failed", readNote: message } });
     return { ok: false, message };
@@ -243,16 +257,31 @@ export async function applyRead(billId: string, r: Read, model: string): Promise
   const lineSum = r2(lines.reduce((a, l) => a + (Number(l.amount) || 0), 0));
   const total = r.total ?? r2((r.subtotal ?? lineSum) + (r.tax ?? 0) + (r.fees ?? 0));
   const notes = [r.unsure?.trim()].filter(Boolean) as string[];
+  const addsUp = !(r.subtotal !== null && Math.abs(r.subtotal - lineSum) > 1) && r.total !== null
+    && (r.subtotal === null || Math.abs(r.subtotal + (r.tax ?? 0) + (r.fees ?? 0) - r.total) <= 1);
   if (r.subtotal !== null && Math.abs(r.subtotal - lineSum) > 1) notes.push(`The lines add up to $${lineSum.toFixed(2)} but the subtotal says $${r.subtotal.toFixed(2)}.`);
   if (r.total === null) notes.push("No total was found, so it was added up from the lines.");
   const date = r.bill_date && /^\d{4}-\d{2}-\d{2}$/.test(r.bill_date) ? new Date(`${r.bill_date}T12:00:00-07:00`) : null;
   const vendorId = await matchVendor(r.vendor_name);
-  const purchaseOrderId = await matchPo(bill.jobId, vendorId, total, billId);
+
+  let jobId = bill.jobId, purchaseOrderId: string | null = null, matchNote: string | null = null, sure = false;
+  if (!jobId) {
+    const m = await matchJob({ poRef: r.po_number ?? null, jobName: r.job_name ?? null, address: r.job_address ?? null, vendorId, text: [bill.emailSubject].filter(Boolean).join(" ") });
+    if (m) { jobId = m.jobId; purchaseOrderId = m.poId; matchNote = m.how; sure = m.sure; }
+    else matchNote = "Couldn't tell which job this is for. Pick the job.";
+  }
+  if (jobId && !purchaseOrderId) purchaseOrderId = await matchPo(jobId, vendorId, total, billId);
+
+  // David (2026-12-01): an emailed bill counts right away when it matched by PO number and the numbers add up.
+  const auto = bill.source === "email" && !!jobId && sure && addsUp && !r.unsure?.trim() && lines.length > 0;
 
   await db.$transaction([
     db.vendorBillLine.deleteMany({ where: { billId } }),
     db.vendorBill.update({ where: { id: billId }, data: {
-      status: "review", vendorName: r.vendor_name?.slice(0, 200) ?? null, vendorId, purchaseOrderId,
+      status: auto ? "approved" : "review", ...(auto ? { approvedAt: new Date(), approvedById: null } : {}),
+      vendorName: r.vendor_name?.slice(0, 200) ?? null, vendorId, purchaseOrderId, jobId,
+      ...(bill.jobId ? {} : { matchNote }),
+      poRef: r.po_number?.slice(0, 100) ?? null, jobRef: [r.job_name, r.job_address].filter(Boolean).join(" · ").slice(0, 300) || null,
       billNumber: r.bill_number?.slice(0, 100) ?? null, billDate: date && !Number.isNaN(+date) ? date : null,
       subtotal: r.subtotal, tax: r.tax, fees: r.fees, total, readNote: notes.join(" ") || null, readModel: model, readAt: new Date(),
       lines: { create: lines.map((l, i) => ({ description: l.description.slice(0, 500), quantity: Number(l.quantity) || 0, unit: l.unit?.slice(0, 30) ?? null,
@@ -260,6 +289,54 @@ export async function applyRead(billId: string, r: Read, model: string): Promise
     } }),
   ]);
   return { ok: true };
+}
+
+// ───────────── Which job an emailed bill is for ─────────────
+
+/** Jobs a bill can still be for: made in RyzeOS, not cancelled, and not finished more than 4 months ago (bills often come after the install). */
+const openJob = (): Prisma.JobWhereInput => ({ jobberId: null, NOT: { stage: { is: { key: "cancelled" } } },
+  OR: [{ completedAt: null }, { completedAt: { gte: new Date(Date.now() - 120 * 86_400_000) } }] });
+const streetKey = (s: string | null | undefined) => {
+  const m = (s ?? "").toLowerCase().match(/(\d{2,6})\s+(?:(?:n|s|e|w|north|south|east|west)\.?\s+)?([a-z0-9]+)/);
+  return m ? `${m[1]} ${m[2]}` : null;
+};
+
+/**
+ * Best guess at the job, strongest clue first:
+ *  1. Ryze's PO number on the bill (or in the email subject): a sure match.
+ *  2. The job site / ship-to address: house number + street name of an open job's property.
+ *  3. The customer's name on the bill, when exactly one open job has it.
+ *  4. Only one open job has an unbilled PO from this vendor.
+ * Only 1 counts as sure (approved without the PM, David 2026-12-01); 2 to 4 wait for the PM to check.
+ */
+export async function matchJob(c: { poRef: string | null; jobName: string | null; address: string | null; vendorId: string | null; text?: string }) {
+  const poNums = [...new Set([c.poRef, c.text].flatMap((t) => [...(t ?? "").matchAll(/\bP\.?\s?O\.?\s*(?:#|no\.?|number)?\s*:?\s*#?\s*(\d{1,7})\b/gi)].map((m) => Number(m[1]))))]
+    .filter((n) => n > 0);
+  if (c.poRef && /^\s*#?\d{1,7}\s*$/.test(c.poRef)) poNums.unshift(Number(c.poRef.replace(/\D/g, "")));
+  for (const n of poNums) {
+    const po = await db.purchaseOrder.findUnique({ where: { number: n }, select: { id: true, jobId: true, vendorId: true } });
+    if (po && (!c.vendorId || !po.vendorId || po.vendorId === c.vendorId)) return { jobId: po.jobId, poId: po.id, how: `Matched by PO #${n} on the bill`, sure: !!c.vendorId && po.vendorId === c.vendorId };
+  }
+  const key = streetKey(c.address);
+  if (key) {
+    const [num] = key.split(" ");
+    const jobs = await db.job.findMany({ where: { ...openJob(), property: { street1: { contains: num } } }, select: { id: true, property: { select: { street1: true } } }, take: 50 });
+    const hit = jobs.filter((j) => streetKey(j.property?.street1) === key);
+    if (hit.length === 1) return { jobId: hit[0].id, poId: null, how: `Matched by the job address (${c.address})`, sure: false };
+  }
+  const name = tokens(c.jobName).filter((w) => !/^(job|project|backyard|front|yard|turf|pavers?|residence|home)$/.test(w));
+  if (name.length) {
+    const jobs = await db.job.findMany({ where: { AND: [openJob(), { OR: name.map((w) => ({ customer: { displayName: { contains: w, mode: "insensitive" as const } } })) }] },
+      select: { id: true, customer: { select: { displayName: true } } }, take: 50 });
+    const scored = jobs.map((j) => ({ id: j.id, score: name.filter((w) => j.customer.displayName.toLowerCase().includes(w)).length })).sort((a, b) => b.score - a.score);
+    if (scored.length && (scored.length === 1 || scored[0].score > scored[1].score)) return { jobId: scored[0].id, poId: null, how: `Matched by the customer name on the bill (${c.jobName})`, sure: false };
+  }
+  if (c.vendorId) {
+    const pos = await db.purchaseOrder.findMany({ where: { vendorId: c.vendorId, status: { in: ["sent", "received", "will_call", "issue"] }, job: openJob(), bills: { none: { status: "approved" } } }, select: { id: true, jobId: true } });
+    const jobs = [...new Set(pos.map((p) => p.jobId))];
+    if (jobs.length === 1) return { jobId: jobs[0], poId: pos.length === 1 ? pos[0].id : null, how: "Only open job with an unbilled PO from this vendor", sure: false };
+  }
+  return null;
 }
 
 // ───────────── Job cost ─────────────

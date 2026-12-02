@@ -164,6 +164,7 @@ model Customer {
   @@index([email])
   @@index([phone])
   @@index([mergedIntoId, isTest, updatedAt])
+  @@index([assignedToId])
 }
 
 model Property {
@@ -282,6 +283,8 @@ model Opportunity {
   @@index([customerId])
   @@index([eventId])
   @@index([eventWorkerId])
+  @@index([ownerId])
+  @@index([setterId])
 }
 
 model Activity {
@@ -572,6 +575,7 @@ model Job {
   @@index([customerId])
   @@index([stageId])
   @@index([quoteId])
+  @@index([projectManagerId])
 }
 
 /// A deduction the project manager logs while the job is in progress (e.g. "Turf short 40 sq ft").
@@ -716,6 +720,7 @@ model VisitAssignment {
   crewMember   CrewMember @relation(fields: [crewMemberId], references: [id])
 
   @@id([visitId, crewMemberId])
+  @@index([crewMemberId])
 }
 
 // ───────────── Money ─────────────

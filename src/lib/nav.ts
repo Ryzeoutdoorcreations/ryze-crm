@@ -33,11 +33,15 @@ export const NAV: { href: string; label: string; module: Module | null; icon: st
   { href: "/contracts", label: "Contracts", module: "contracts", icon: "✍️" },
   { href: "/invoices", label: "Invoices", module: "financials", icon: "💵" },
   { href: "/payouts", label: "Commissions & sub pay", module: "commissions", icon: "🧾" },
+  { href: "/my-commissions", label: "My commissions", module: "sales_performance", icon: "💰" },
   { href: "/crew", label: "My jobs", module: "projects", icon: "🛠️" },
   { href: "/settings", label: "Settings", module: "settings", icon: "⚙️" },
 ];
 /** Bottom tabs on a phone, in order of preference; the first four the person can open are shown. */
 const TAB_ORDER = ["/", "/schedule", "/customers", "/quotes", "/pipeline", "/crew", "/leads", "/production", "/events", "/slots"];
+
+/** Reps (leaderboard access) see their own commissions; managers who run payouts use Commissions & sub pay instead. */
+export const canSeeMyCommissions = (p: Session["perms"]) => can(p, "sales_performance") && !can(p, "commissions");
 
 /** Same rule as textsAllowed in customer-texts.ts: anyone who works with customers or leads. */
 export const textsVisible = (p: Session["perms"]) => can(p, "customers") || can(p, "leads") || can(p, "communications");
@@ -51,6 +55,7 @@ export function navFor(session: Session, opts: { messages: boolean } = { message
     : n.href === "/bills" ? canSeeCosts(session.perms) && can(session.perms, "production") // same rule as canSeeBills
 
     : n.href === "/slots" ? canSeeSlots(session.perms)
+    : n.href === "/my-commissions" ? canSeeMyCommissions(session.perms)
     : n.href === "/reports" ? reportTabsFor(session.perms).length > 0
     : n.href === "/crew" ? can(session.perms, "projects") && (!!session.user.crewMember || session.user.role.key === "installer")
     : !n.module || can(session.perms, n.module))).map(({ href, label, icon }) => ({ href, label, icon }));

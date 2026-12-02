@@ -3,7 +3,8 @@ import { db } from "@/lib/db";
 import { getSetting } from "@/lib/settings";
 import { NextSteps } from "@/components/next-steps";
 import { requirePriceBookAdmin } from "../price-book/actions";
-import { deleteSlideAction, moveSlideAction, saveSlideAction, saveHomeQuotesAction, saveTimelineAction } from "./actions";
+import { BANNER_GRADIENT, proposalBanner } from "@/lib/proposal-banner";
+import { deleteSlideAction, moveSlideAction, saveBannerAction, saveSlideAction, saveHomeQuotesAction, saveTimelineAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
@@ -33,9 +34,9 @@ function SlideForm({ x }: { x?: { id: string; title: string; body: string | null
 export default async function PresentationSettings({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string; s?: string }> }) {
   await requirePriceBookAdmin();
   const sp = await searchParams;
-  const [slides, timeline, homeQuotes] = await Promise.all([
+  const [slides, timeline, homeQuotes, banner, bannerPos] = await Promise.all([
     db.presentationSlide.findMany({ orderBy: [{ order: "asc" }, { updatedAt: "asc" }], select: { id: true, title: true, body: true, imageMime: true, active: true, updatedAt: true } }),
-    getSetting("proposal.timeline"), getSetting("home.quotes"),
+    getSetting("proposal.timeline"), getSetting("home.quotes"), proposalBanner(), getSetting("proposal.bannerPosition"),
   ]);
   return (
     <div className="max-w-5xl space-y-5">
@@ -68,6 +69,25 @@ export default async function PresentationSettings({ searchParams }: { searchPar
           <summary className="cursor-pointer font-medium text-violet-700">+ Add a slide</summary>
           <div className="mt-3"><SlideForm /></div>
         </details>
+      </section>
+
+      <section id="banner" className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+        <h2 className="font-semibold text-slate-900">Proposal banner</h2>
+        <p className="text-sm text-slate-600">The picture across the top of every customer proposal, behind the Ryze logo. It&apos;s the same for every client. The job&apos;s own drawing shows further down, under &quot;Your project&quot;. With no photo, the Ryze color gradient shows. A wide photo works best (about 2000 × 700 pixels).</p>
+        <div className="overflow-hidden rounded-2xl border border-slate-200">
+          <div className={`relative h-36 sm:h-52 ${BANNER_GRADIENT}`}>
+            {banner.url && <img src={banner.url} alt="" className={`absolute inset-0 h-full w-full object-cover ${banner.position}`} />}
+            <img src="/ryze-logo.png" alt="" className="absolute left-3 top-3 h-16 w-16 rounded-xl bg-black object-contain shadow-lg ring-4 ring-white/90 sm:left-5 sm:top-5 sm:h-24 sm:w-24" />
+          </div>
+          <p className="bg-slate-50 px-3 py-1.5 text-xs text-slate-500">Preview · {banner.url ? "your photo" : "Ryze gradient (no photo yet)"}</p>
+        </div>
+        <form action={saveBannerAction} className="flex flex-wrap items-end gap-3 text-xs text-slate-600">
+          <label className="block">{banner.url ? "Replace photo" : "Upload a photo"}<input name="photo" type="file" accept="image/*" className="block w-full text-xs" /></label>
+          <label className="block">Keep in view when cropped
+            <select name="position" defaultValue={bannerPos} className={`${input} block`}><option value="top">Top of the photo</option><option value="center">Middle of the photo</option><option value="bottom">Bottom of the photo</option></select></label>
+          {banner.url && <label className="flex items-center gap-1 pb-2"><input type="checkbox" name="remove" /> remove photo (use the gradient)</label>}
+          <button className={btn}>Save banner</button>
+        </form>
       </section>
 
       <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">

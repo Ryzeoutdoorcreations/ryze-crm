@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { setSetting } from "@/lib/settings";
+import { removeBannerImage, saveBannerImage } from "@/lib/proposal-banner";
 import { requirePriceBookAdmin } from "../price-book/actions";
 
 const s = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -74,4 +75,29 @@ export async function saveHomeQuotesAction(f: FormData) {
   revalidatePath("/settings/presentation");
   revalidatePath("/");
   back(text ? "Quotes of the day saved." : "Back to the built-in quotes of the day.");
+}
+
+/** The banner at the top of every customer proposal: upload a photo, pick which part stays in view, or go back to the Ryze gradient. */
+export async function saveBannerAction(f: FormData) {
+  const { user } = await requirePriceBookAdmin();
+  try {
+    const pos = s(f, "position");
+    if (["top", "center", "bottom"].includes(pos)) await setSetting("proposal.bannerPosition", pos, user.id);
+    if (f.get("remove") === "on") {
+      await removeBannerImage();
+      await setSetting("proposal.bannerVersion", 0, user.id);
+      await audit(user.id, "setting", "proposal.banner", "remove", {});
+    } else {
+      const file = f.get("photo");
+      if (file instanceof File && file.size) {
+        if (!file.type.startsWith("image/")) throw new Error("The banner must be an image (JPG or PNG).");
+        if (file.size > 4_000_000) throw new Error("The banner photo is over 4 MB. Try a smaller copy (about 2000 pixels wide is plenty).");
+        await saveBannerImage(file.type, Buffer.from(await file.arrayBuffer()), user.id);
+        await setSetting("proposal.bannerVersion", Date.now(), user.id);
+        await audit(user.id, "setting", "proposal.banner", "update", { size: file.size, mime: file.type });
+      }
+    }
+  } catch (e) { redirect(`/settings/presentation?error=${encodeURIComponent((e as Error).message)}#banner`); }
+  revalidatePath("/settings/presentation");
+  redirect(`/settings/presentation?ok=${encodeURIComponent("Proposal banner saved.")}#banner`);
 }

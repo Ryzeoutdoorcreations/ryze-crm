@@ -126,7 +126,8 @@ export async function startInstallDays() {
   const target = await db.pipelineStage.findFirst({ where: { pipeline: "PRODUCTION", key: "in_progress" } });
   if (!target) return 0;
   const jobs = await db.job.findMany({ where: { stage: { pipeline: "PRODUCTION", order: { lt: target.order }, key: { notIn: [...PAUSED, "closed_out"] } },
-    serviceCall: null, visits: { some: { startAt: { lte: new Date() }, assignments: { some: {} } } } }, select: { id: true }, take: 200 });
+    // Visits copied from Jobber are history: they never move a job (Jobber migration).
+    serviceCall: null, visits: { some: { startAt: { lte: new Date() }, jobberId: null, assignments: { some: {} } } } }, select: { id: true }, take: 200 });
   let moved = 0;
   for (const j of jobs) if (await advanceTo(j.id, "in_progress", null, "Install day started").catch(() => null)) moved++;
   return moved;

@@ -34,7 +34,7 @@ export const SETTINGS_GROUPS: { title: string; items: { href: string; label: str
     { href: "/settings/reviews", label: "Google reviews", icon: "⭐", blurb: "NiceJob review requests after a job" },
     { href: "/settings/integrations", label: "Integrations", icon: "🔌", blurb: "Email, phones, financing and more" },
     { href: "/settings/ai", label: "AI assistant", icon: "✨", blurb: "AXIS, voice and monthly budget" },
-    { href: "/settings/import", label: "Import from Jobber", icon: "📥", blurb: "Bring in old Jobber data" },
+    { href: "/settings/jobber", label: "Jobber migration", icon: "📥", blurb: "Copy everything from Jobber (Owner only)" },
     { href: "/settings/backup", label: "Backup", icon: "💾", blurb: "Download a copy of everything" },
   ] },
 ];

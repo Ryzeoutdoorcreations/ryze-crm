@@ -50,8 +50,8 @@ function useMentions(text: string, box: React.RefObject<HTMLTextAreaElement | nu
 }
 
 /** One conversation: messages (newest at the bottom), live updates, photos and the message box. */
-export function Conversation({ channel, me, initial, more: initialMore, loadedAt, canManage, isManager, people }: {
-  channel: ConvChannel; me: { id: string; name: string }; initial: ChatMsg[]; more: boolean; loadedAt: string; canManage: boolean; isManager: boolean; people: Person[];
+export function Conversation({ channel, me, initial, more: initialMore, loadedAt, canManage, isManager, people, blocked: initialBlocked = [] }: {
+  channel: ConvChannel; me: { id: string; name: string }; initial: ChatMsg[]; more: boolean; loadedAt: string; canManage: boolean; isManager: boolean; people: Person[]; blocked?: string[];
 }) {
   const router = useRouter();
   const shell = useShell();
@@ -66,6 +66,8 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
   const [details, setDetails] = useState(false);
   const [viewer, setViewer] = useState<string | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
+  const [blocked, setBlocked] = useState<string[]>(initialBlocked);
+  const [notice, setNotice] = useState("");
   const [gifOpen, setGifOpen] = useState(false);
   const after = useRef(new Date(new Date(loadedAt).getTime() - 10_000).toISOString());
   const scroller = useRef<HTMLDivElement>(null);
@@ -193,7 +195,28 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
   const mention = useMentions(text, box, (channel.team || !channel.members.length ? people : channel.members).filter((p) => p.id !== me.id), setText, channel.kind === "channel");
   const starred = !!shell.channels.find((c) => c.id === channel.id)?.starred;
 
-  const shown = msgs.filter((m) => !m.deleted);
+  const shown = msgs.filter((m) => !m.deleted && !blocked.includes(m.userId));
+  const hiddenCount = msgs.filter((m) => !m.deleted && blocked.includes(m.userId)).length;
+
+  // Report a message to the managers, or block (hide) everything from its sender, for you only.
+  const report = async (m: Local) => {
+    setMenu(null);
+    const reason = window.prompt(`Report this message from ${m.userName}? Add a reason (optional):`, "");
+    if (reason === null) return;
+    try {
+      await getJson("/api/messages/report", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: m.id, reason }) });
+      setNotice("Thanks. A manager will review this message.");
+    } catch (e) { setErr((e as Error).message); }
+  };
+  const block = async (userId: string, name: string, on: boolean) => {
+    setMenu(null);
+    if (on && !window.confirm(`Block ${name}? You won't see their messages or get notifications from them. They won't be told. You can unblock them in My account.`)) return;
+    try {
+      await getJson("/api/messages/block", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userId, block: on }) });
+      setBlocked((cur) => (on ? [...new Set([...cur, userId])] : cur.filter((id) => id !== userId)));
+      setNotice(on ? `${name} is blocked.` : `${name} is unblocked.`);
+    } catch (e) { setErr((e as Error).message); }
+  };
   const subtitle = channel.kind === "dm" ? (channel.members.length > 2 ? `${channel.members.length} people` : "Direct message")
     : channel.team ? "Everyone on the team" : `🔒 Private · ${channel.memberCount} ${channel.memberCount === 1 ? "person" : "people"}`;
 
@@ -215,6 +238,8 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
 
       <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
        <div className="px-3 py-3 md:px-6">
+        {notice && <div className="mb-3 rounded-xl bg-green-50 px-3 py-2 text-center text-sm text-green-900" role="status">{notice} <button type="button" onClick={() => setNotice("")} className="ml-1 text-green-700 underline">OK</button></div>}
+        {hiddenCount > 0 && <div className="mb-3 text-center text-xs text-slate-400">{hiddenCount} {hiddenCount === 1 ? "message" : "messages"} from people you blocked {hiddenCount === 1 ? "is" : "are"} hidden. <Link href="/account#blocked" className="underline">Manage</Link></div>}
         {more && <div className="mb-3 text-center"><button type="button" onClick={loadOlder} disabled={loadingOld} className="rounded-full border border-slate-300 bg-white px-4 py-1.5 text-xs text-slate-600">{loadingOld ? "Loading…" : "Load earlier messages"}</button></div>}
         {!shown.length && !more && (
           <div className="mt-10 text-center text-sm text-slate-500">
@@ -228,6 +253,7 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
           const grouped = !newDay && prev && prev.userId === m.userId && new Date(m.at).getTime() - new Date(prev.at).getTime() < 5 * 60_000;
           const mine = m.userId === me.id;
           const canDelete = !m.state && (mine || isManager);
+          const canFlag = !m.state && !mine;
           const photos = m.state ? (m.previews ?? []) : m.files.filter((f) => f.mime.startsWith("image/")).map((f) => `/api/messages/file/${f.id}`);
           const others = m.state ? [] : m.files.filter((f) => !f.mime.startsWith("image/"));
           return (
@@ -262,13 +288,15 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
                   {m.state === "sending" && <div className="px-1 text-[11px] text-slate-400">Sending…</div>}
                   {m.state === "failed" && <button type="button" onClick={() => m.retry?.()} className="px-1 text-[11px] font-medium text-red-600">Not sent. Tap to try again</button>}
                 </div>
-                {canDelete && (
+                {(canDelete || canFlag) && (
                   <div className="relative self-center">
                     <button type="button" onClick={() => setMenu(menu === m.id ? null : m.id)} aria-label="Message options"
                       className="rounded-full px-1.5 text-slate-400 opacity-60 md:opacity-0 md:group-hover:opacity-100">⋯</button>
                     {menu === m.id && (
-                      <div className={`absolute top-6 z-10 w-36 rounded-xl border border-slate-200 bg-white p-1 text-sm shadow-lg ${mine ? "right-0" : "left-0"}`}>
-                        <button type="button" onClick={() => remove(m.id)} className="w-full rounded-lg px-3 py-2 text-left text-red-600 hover:bg-red-50">Delete message</button>
+                      <div className={`absolute top-6 z-10 w-44 rounded-xl border border-slate-200 bg-white p-1 text-sm shadow-lg ${mine ? "left-0" : "right-0"}`}>
+                        {canFlag && <button type="button" onClick={() => void report(m)} className="w-full rounded-lg px-3 py-2 text-left text-slate-800 hover:bg-slate-50">🚩 Report message</button>}
+                        {canFlag && <button type="button" onClick={() => void block(m.userId, m.userName, true)} className="w-full rounded-lg px-3 py-2 text-left text-slate-800 hover:bg-slate-50">🚫 Block {m.userName.split(" ")[0]}</button>}
+                        {canDelete && <button type="button" onClick={() => remove(m.id)} className="w-full rounded-lg px-3 py-2 text-left text-red-600 hover:bg-red-50">Delete message</button>}
                         <button type="button" onClick={() => setMenu(null)} className="w-full rounded-lg px-3 py-2 text-left text-slate-600 hover:bg-slate-50">Cancel</button>
                       </div>
                     )}

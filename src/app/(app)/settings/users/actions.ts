@@ -6,10 +6,10 @@ import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { requireAccess } from "@/lib/auth";
-import { randomBytes } from "node:crypto";
 import { tempPassword } from "@/lib/temp-password";
 import { sendWelcomeEmail, type WelcomeResult } from "@/lib/welcome-email";
 import { setSetting } from "@/lib/settings";
+import { removeUser } from "@/lib/remove-user";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const back = (msg: string, ok = false) => redirect(`/settings/users?${ok ? "ok" : "error"}=${encodeURIComponent(msg)}`);
@@ -86,23 +86,7 @@ export async function deleteUser(f: FormData) {
   if (id === user.id) back("You can't delete yourself.");
   const target = await db.user.findUniqueOrThrow({ where: { id }, include: { role: true } });
   if (target.role.key === "owner" && (await db.user.count({ where: { role: { key: "owner" }, deletedAt: null, active: true } })) <= 1) back("This is the only Owner login.");
-  await db.$transaction([
-    db.appointment.updateMany({ where: { assignedToId: id, status: { in: ["scheduled", "confirmed"] } }, data: { assignedToId: null } }),
-    db.user.update({ where: { id }, data: { shadowAppointments: { set: [] } } }),
-    db.customer.updateMany({ where: { assignedToId: id }, data: { assignedToId: null } }),
-    db.opportunity.updateMany({ where: { ownerId: id, stage: { isWon: false, isLost: false } }, data: { ownerId: null } }),
-    db.job.updateMany({ where: { projectManagerId: id, completedAt: null }, data: { projectManagerId: null } }),
-    db.crewMember.updateMany({ where: { userId: id }, data: { userId: null } }),
-  ]);
-  const c = (await db.user.findUniqueOrThrow({ where: { id }, select: { _count: { select: {
-    activities: true, auditLogs: true, ownedOpportunities: true, setOpportunities: true, appointments: true, managedJobs: true } } } }))._count;
-  if (!Object.values(c).some((n) => n > 0)) {
-    await db.user.delete({ where: { id } });
-  } else {
-    // Has history (notes, deals, appointments...): keep the name on those records, remove everything else.
-    await db.user.update({ where: { id }, data: { active: false, deletedAt: new Date(), email: `deleted-${id}@removed.invalid`, phone: null,
-      passwordHash: await bcrypt.hash(randomBytes(24).toString("hex"), 10), mustChangePassword: false } });
-  }
+  await removeUser(id);
   await audit(user.id, "user", id, "delete", { name: target.name, email: target.email });
   revalidatePath("/", "layout");
   back(`${target.name} was deleted. Their upcoming appointments now show "No rep yet".`, true);

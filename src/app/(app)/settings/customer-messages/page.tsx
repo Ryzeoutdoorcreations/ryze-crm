@@ -10,7 +10,7 @@ const input = "rounded-md border border-slate-300 px-2 py-1.5 text-base sm:text-
 
 /** Made-up values so each message shows how it will read. */
 const SAMPLE: Record<string, string> = { first: "Maria", day: "Tuesday, December 8", time: "3:00 PM", address: "1234 E Main St, Chandler", rep: "Jake",
-  total: "$18,450.00", link: "https://ryzeos.net/c/…", amount: "$9,225.00", method: "card", invoice: "1042", balance: "$9,225.00" };
+  total: "$18,450.00", link: "https://ryzeos.net/c/…", amount: "$9,225.00", method: "card", invoice: "1042", balance: "$9,225.00", eta: "30 minutes", arrival: "3:45 PM" };
 
 export default async function CustomerMessagesPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   await requireMessagesAdmin();

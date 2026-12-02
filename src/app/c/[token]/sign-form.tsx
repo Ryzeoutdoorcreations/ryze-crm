@@ -2,7 +2,9 @@
 import { useEffect, useRef, useState } from "react";
 
 /** Name, a signature drawn with a finger or mouse, and the agreement checkbox. */
-export function SignForm({ action, token, present = false }: { action: (f: FormData) => void; token: string; present?: boolean }) {
+export function SignForm({ action, token, present = false, agreement, button = "Sign contract" }: { action: (f: FormData) => void; token: string; present?: boolean;
+  /** The agreement checkbox text and the button label (change orders word them differently). */
+  agreement?: string; button?: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [data, setData] = useState("");
   const drawing = useRef(false);
@@ -33,8 +35,8 @@ export function SignForm({ action, token, present = false }: { action: (f: FormD
           className="mt-1 h-40 w-full touch-none rounded-md border border-dashed border-slate-400 bg-slate-50" aria-label="Signature pad" />
       </div>
       <label className="flex gap-2 text-sm"><input type="checkbox" name="agree" required className="mt-1" />
-        <span>I have read this contract and agree to its scope, price and terms. I understand my typed name and drawn signature are my electronic signature.</span></label>
-      <button disabled={!data} className="w-full sm:w-auto rounded-md bg-violet-700 text-white px-6 py-2.5 font-medium disabled:opacity-40">Sign contract</button>
+        <span>{agreement ?? "I have read this contract and agree to its scope, price and terms. I understand my typed name and drawn signature are my electronic signature."}</span></label>
+      <button disabled={!data} className="w-full sm:w-auto rounded-md bg-violet-700 text-white px-6 py-2.5 font-medium disabled:opacity-40">{button}</button>
       {!data && <p className="text-xs text-slate-500">Draw your signature in the box to enable signing.</p>}
     </form>
   );

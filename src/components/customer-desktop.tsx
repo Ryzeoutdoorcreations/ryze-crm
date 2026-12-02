@@ -118,7 +118,7 @@ export function PropertiesCard({ properties }: { properties: { id: string; addre
   );
 }
 
-export type WorkKind = "quote" | "contract" | "job" | "invoice" | "service";
+export type WorkKind = "quote" | "contract" | "change" | "job" | "invoice" | "service";
 export type WorkRow = {
   id: string; kind: WorkKind; href?: string; title: string; sub?: string | null;
   dateLabel: string; date: string | null; sort: number;
@@ -127,6 +127,7 @@ export type WorkRow = {
 export const WORK_KINDS: { kind: WorkKind; label: string; icon: Icon; tint: string }[] = [
   { kind: "quote", label: "Quotes", icon: "quote", tint: "text-rose-500" },
   { kind: "contract", label: "Contracts", icon: "contract", tint: "text-amber-600" },
+  { kind: "change", label: "Change orders", icon: "change", tint: "text-orange-600" },
   { kind: "job", label: "Jobs", icon: "job", tint: "text-green-600" },
   { kind: "invoice", label: "Invoices", icon: "invoice", tint: "text-sky-600" },
   { kind: "service", label: "Service", icon: "service", tint: "text-violet-600" },

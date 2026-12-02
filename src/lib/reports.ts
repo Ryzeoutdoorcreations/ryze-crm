@@ -301,10 +301,11 @@ export type ProfitRow = {
 };
 
 const profitSelect = { id: true, number: true, title: true, completedAt: true, customer: { select: { displayName: true } },
-  quote: { select: { contract: { select: { total: true, depositAmount: true, paymentMethod: true } } } } } satisfies Prisma.JobSelect;
+  quote: { select: { contract: { select: { total: true, depositAmount: true, paymentMethod: true } } } },
+  changeOrders: { where: { status: "approved", appliedAt: { not: null } }, select: { total: true } } } satisfies Prisma.JobSelect;
 
 /**
- * Contract price minus
+ * Contract price (plus signed change orders) minus
  * - materials: each purchase order (not cancelled) at its approved vendor bill once there is one, otherwise quantity × unit cost
  *   (estimate), plus approved vendor bills that aren't for a PO (src/lib/vendor-bills.ts)
  * - crew pay: sub payouts the PM finalized, or what the rate sheet says the sub should get until then (estimate)
@@ -318,7 +319,8 @@ async function profitRows(jobs: Prisma.JobGetPayload<{ select: typeof profitSele
     db.financingLoan.findMany({ where: { jobId: { in: ids } }, select: { jobId: true, amount: true } }), jobMaterials(ids)]);
   return jobs.filter((j) => j.quote?.contract).map((j) => {
     const c = j.quote!.contract!;
-    const price = Number(c.total), notes: string[] = [];
+    // Signed change orders add to the price (their materials, crew pay and commission are in the numbers below too).
+    const price = r2(Number(c.total) + j.changeOrders.reduce((s, co) => s + Number(co.total), 0)), notes: string[] = [];
     const m = mats.get(j.id)!;
     const materials = m.materials;
     if (!m.poCount && !m.billCount) notes.push("No purchase orders or vendor bills");

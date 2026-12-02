@@ -9,6 +9,7 @@ import { CheckInList } from "@/components/check-in-list";
 import { PunchList } from "@/components/punch-list";
 import { JobCompleteButton } from "@/components/job-complete-button";
 import { completeBlockers } from "@/lib/job-complete";
+import { ChangeOrderBanner } from "@/components/change-order-banner";
 
 const TZ = "America/Phoenix";
 const when = (d: Date | null, allDay: boolean) => !d ? "Not scheduled" : d.toLocaleString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", ...(allDay ? {} : { hour: "numeric", minute: "2-digit" }) });
@@ -29,6 +30,9 @@ export default async function MyJobsPage() {
       assignments: { select: { crewMember: { select: { name: true } } } },
       job: { select: { id: true, number: true, title: true,
         customer: { select: { displayName: true } },
+        // Signed change orders, without prices (nothing with money is loaded here).
+        changeOrders: { where: { status: "approved", appliedAt: { not: null } }, orderBy: { number: "asc" }, select: { id: true, number: true, title: true, notes: true, approvedAt: true, doneAt: true,
+          lines: { orderBy: { order: "asc" }, select: { id: true, name: true, description: true, quantity: true, unit: true } } } },
         property: { select: { street1: true, street2: true, city: true, state: true, zip: true } },
         quote: { select: { approvedOptionId: true, options: { select: { id: true, selected: true, lineItems: { where: { isOptional: false }, orderBy: { order: "asc" },
           select: { id: true, name: true, description: true, quantity: true, unit: true, selections: { select: { id: true, group: { select: { name: true } }, option: { select: { name: true } } } } } } } } } } } } },
@@ -57,6 +61,7 @@ export default async function MyJobsPage() {
         {address && <Directions address={address} className="block text-left text-violet-700">📍 {address}</Directions>}
         <p className="text-sm text-slate-600">{v.job?.title ?? v.title}{v.assignments.length > 1 ? ` · Crew: ${v.assignments.map((a) => a.crewMember.name).join(", ")}` : ""}</p>
         {v.instructions && <p className="text-sm whitespace-pre-wrap rounded-md bg-amber-50 border border-amber-200 p-2 text-amber-900">{v.instructions}</p>}
+        {v.job && v.job.changeOrders.length > 0 && <ChangeOrderBanner cos={v.job.changeOrders} showPrices={false} canTick back="/crew" />}
         {v.job && panels.has(v.job.id) && !shownPanel.has(v.job.id) && (() => {
           const jobId = v.job.id, pm = panels.get(jobId)!;
           shownPanel.add(jobId);
@@ -73,7 +78,7 @@ export default async function MyJobsPage() {
                 <div className="mt-2"><PunchList jobId={jobId} items={pm.punch} signOffs={pm.signOffs} canEdit canDeleteAll={false} customerName={v.job.customer.displayName} /></div>
               </details>
               {(() => { const b = blockers.get(jobId)!, walk = pm.checklist.steps.find((st) => st.kind === "photos");
-                return <JobCompleteButton jobId={jobId} customerName={v.job.customer.displayName} missing={b.missing} openPunch={b.openPunch}
+                return <JobCompleteButton jobId={jobId} customerName={v.job.customer.displayName} missing={b.missing} openPunch={b.openPunch} openChangeOrders={b.openChangeOrders}
                   signed={pm.signOffs.length > 0} done={!!walk?.done && !walk.automatic} />; })()}
               {pm.checkIns.length > 0 && (
                 <details>
@@ -86,7 +91,7 @@ export default async function MyJobsPage() {
         })()}
         {option && option.lineItems.length > 0 && (
           <details open={!v.completedAt}>
-            <summary className="cursor-pointer text-sm font-medium text-slate-800">Work order ({option.lineItems.length} item{option.lineItems.length === 1 ? "" : "s"})</summary>
+            <summary className="cursor-pointer text-sm font-medium text-slate-800">Work order ({option.lineItems.length} item{option.lineItems.length === 1 ? "" : "s"}){v.job?.changeOrders.length ? <span className="font-semibold text-orange-700"> + change order{v.job.changeOrders.length === 1 ? "" : "s"} above</span> : null}</summary>
             <ul className="mt-2 space-y-1 text-sm">
               {option.lineItems.map((l) => (
                 <li key={l.id} className="border-t border-slate-100 pt-1">

@@ -35,7 +35,9 @@ export function normUnit(u: string): string {
   return u.trim();
 }
 
-export type WorkLine = { id: string; name: string; description: string; section: string; quantity: number; unit: string; productId: string | null; vendorId: string | null; onPo: boolean; conv: Conversion; picks: string[]; service: boolean };
+export type WorkLine = { id: string; name: string; description: string; section: string; quantity: number; unit: string; productId: string | null; vendorId: string | null; onPo: boolean; conv: Conversion; picks: string[]; service: boolean;
+  /** Set on lines from a signed change order (David 2026-12-02) */
+  changeOrderId?: string | null; changeOrderNumber?: number | null };
 /** "Order as" on the price book item: 1 `unit` for every `per` of the quote's unit. */
 export type Conversion = { unit: string; per: number; op: string; rounding: string } | null;
 const toConv = (p: { poUnit: string | null; poPer: unknown; poOp: string; poRounding: string } | null | undefined): Conversion =>
@@ -47,14 +49,17 @@ const toConv = (p: { poUnit: string | null; poPer: unknown; poOp: string; poRoun
  */
 export async function jobWorkLines(jobId: string): Promise<WorkLine[]> {
   const job = await db.job.findUnique({ where: { id: jobId }, select: { quoteId: true } });
-  if (!job?.quoteId) return [];
-  const q = await db.quote.findUnique({ where: { id: job.quoteId }, select: {
-    approvedOptionId: true,
-    options: { select: { id: true, selected: true, lineItems: { where: { isOptional: false }, orderBy: { order: "asc" }, select: {
-      id: true, name: true, description: true, quantity: true, unit: true, qtyNote: true, section: true, productId: true, product: { select: { category: true, vendorId: true, onPo: true, poUnit: true, poPer: true, poOp: true, poRounding: true } },
-      selections: { select: { group: { select: { name: true } }, option: { select: { name: true } } } } } } } } } });
+  if (!job) return [];
+  const [q, cos] = await Promise.all([
+    job.quoteId ? db.quote.findUnique({ where: { id: job.quoteId }, select: {
+      approvedOptionId: true,
+      options: { select: { id: true, selected: true, lineItems: { where: { isOptional: false }, orderBy: { order: "asc" }, select: {
+        id: true, name: true, description: true, quantity: true, unit: true, qtyNote: true, section: true, productId: true, product: { select: { category: true, vendorId: true, onPo: true, poUnit: true, poPer: true, poOp: true, poRounding: true } },
+        selections: { select: { group: { select: { name: true } }, option: { select: { name: true } } } } } } } } } }) : null,
+    changeOrderLines({ jobId }),
+  ]);
   const option = q?.options.find((o) => o.id === q.approvedOptionId) ?? q?.options.find((o) => o.selected) ?? q?.options[0];
-  return (option?.lineItems ?? []).map((l) => {
+  const main = (option?.lineItems ?? []).map((l) => {
     const m = l.qtyNote?.match(/([\d,]*\.?\d+)\s*(.*)/);
     const noteQty = m ? Number(m[1].replace(/,/g, "")) : 0;
     const fromNote = noteQty > 0 && Number(l.quantity) === 1;
@@ -66,6 +71,19 @@ export async function jobWorkLines(jobId: string): Promise<WorkLine[]> {
       service: l.product?.category === "service" || l.unit === "HOUR",
     };
   });
+  return [...main, ...cos];
+}
+
+/** Lines of signed change orders added to a job (or one change order), as work order lines. */
+export async function changeOrderLines(where: { jobId: string } | { changeOrderId: string }): Promise<WorkLine[]> {
+  const cos = await db.changeOrder.findMany({ where: { ...("jobId" in where ? { jobId: where.jobId } : { id: where.changeOrderId }), status: "approved", appliedAt: { not: null } },
+    orderBy: { number: "asc" }, select: { id: true, number: true, lines: { orderBy: { order: "asc" }, select: {
+      id: true, name: true, description: true, section: true, quantity: true, unit: true, productId: true,
+      product: { select: { category: true, vendorId: true, onPo: true, poUnit: true, poPer: true, poOp: true, poRounding: true } } } } } });
+  return cos.flatMap((co) => co.lines.map((l): WorkLine => ({
+    id: l.id, name: l.name, description: l.description ?? "", section: l.section ?? "", productId: l.productId, vendorId: l.product?.vendorId ?? null, onPo: l.product?.onPo ?? false,
+    conv: toConv(l.product), quantity: Number(l.quantity), unit: normUnit(ENUM_UNIT[l.unit] ?? l.unit), picks: [], service: l.product?.category === "service" || l.unit === "HOUR",
+    changeOrderId: co.id, changeOrderNumber: co.number })));
 }
 
 /** "turf, putting green" → ["turf", "putting green"] */
@@ -87,9 +105,14 @@ export type DraftLine = { name: string; quantity: number; unit: string; unitCost
 export type Draft = { vendorId: string | null; lines: DraftLine[] };
 
 /** Works out what to order for a job, grouped by vendor (vendorId null = no vendor picked yet). Doesn't save anything. */
-export async function planPurchaseOrders(jobId: string): Promise<{ drafts: Draft[]; notOrdered: WorkLine[] }> {
-  const [lines, vendors, materials] = await Promise.all([
-    jobWorkLines(jobId),
+export async function planPurchaseOrders(jobId: string, skipChangeOrders: string[] = []): Promise<{ drafts: Draft[]; notOrdered: WorkLine[] }> {
+  const lines = (await jobWorkLines(jobId)).filter((l) => !l.changeOrderId || !skipChangeOrders.includes(l.changeOrderId));
+  return planFromLines(lines);
+}
+
+/** What to order for these work order lines, grouped by vendor. */
+export async function planFromLines(lines: WorkLine[]): Promise<{ drafts: Draft[]; notOrdered: WorkLine[] }> {
+  const [vendors, materials] = await Promise.all([
     db.vendor.findMany({ where: { active: true }, orderBy: { name: "asc" } }),
     db.baseMaterial.findMany({ where: { active: true }, orderBy: [{ order: "asc" }, { name: "asc" }] }),
   ]);
@@ -113,7 +136,8 @@ export async function planPurchaseOrders(jobId: string): Promise<{ drafts: Draft
     const exact = !c ? l.quantity : c.op === "multiply" ? l.quantity * c.per : l.quantity / c.per;
     const qty = !c ? Math.round(l.quantity * 100) / 100 : Math.max(1, c.rounding === "down" ? Math.floor(exact + 1e-9) : c.rounding === "nearest" ? Math.round(exact) : roundUp(exact));
     const calc = c ? `For ${fmt(l.quantity)} ${l.unit}: ${fmt(l.quantity)} ${c.op === "multiply" ? "×" : "÷"} ${fmt(c.per)} = ${fmt(exact)} ${c.unit}, rounded ${c.rounding === "nearest" ? "to nearest" : c.rounding}.` : "";
-    add(vendor?.id ?? null, { name: l.name, quantity: qty, unit: c ? c.unit : l.unit, unitCost: 0, note: [l.picks.join(" · "), calc].filter(Boolean).join(" · ") || null, source: "product" });
+    add(vendor?.id ?? null, { name: l.name, quantity: qty, unit: c ? c.unit : l.unit, unitCost: 0, source: "product",
+      note: [l.changeOrderNumber ? `Change order #${l.changeOrderNumber}` : "", l.picks.join(" · "), calc].filter(Boolean).join(" · ") || null });
   }
 
   for (const m of materials) {
@@ -156,20 +180,45 @@ async function jobAddress(jobId: string) {
  * and their vendors are skipped so nothing is ordered twice. Returns how many drafts were made.
  */
 export async function buildPurchaseOrders(jobId: string, userId: string | null): Promise<number> {
+  // Change orders that already have their own POs are left to those (so nothing is ordered twice).
+  const own = await db.purchaseOrder.findMany({ where: { jobId, changeOrderId: { not: null }, status: { not: "cancelled" } }, select: { changeOrderId: true } });
   const [{ drafts }, existing, deliverTo, job] = await Promise.all([
-    planPurchaseOrders(jobId),
-    db.purchaseOrder.findMany({ where: { jobId }, select: { id: true, status: true, vendorId: true } }),
+    planPurchaseOrders(jobId, own.map((p) => p.changeOrderId!)),
+    db.purchaseOrder.findMany({ where: { jobId, changeOrderId: null }, select: { id: true, status: true, vendorId: true } }),
     jobAddress(jobId),
     db.job.findUniqueOrThrow({ where: { id: jobId }, select: { startAt: true } }),
   ]);
   const ordered = new Set(existing.filter((p) => PO_ORDERED.includes(p.status)).map((p) => p.vendorId));
   const todo = drafts.filter((d) => !ordered.has(d.vendorId) && d.lines.length);
   await db.$transaction([
-    db.purchaseOrder.deleteMany({ where: { jobId, status: "draft" } }),
+    db.purchaseOrder.deleteMany({ where: { jobId, status: "draft", changeOrderId: null } }),
     ...todo.map((d) => db.purchaseOrder.create({ data: {
       jobId, vendorId: d.vendorId, deliverTo, createdById: userId,
       // Materials go out the day before the install, per Ryze's proposal timeline.
       neededBy: job.startAt ? new Date(job.startAt.getTime() - 86_400_000) : null,
+      lines: { create: d.lines.map((l, i) => ({ ...l, order: i })) } } })),
+  ]);
+  return todo.length;
+}
+
+/**
+ * A change order signed after the job's POs were made: separate draft POs for just its products (and base rock for its
+ * turf/pavers), marked with the change order so the PM sees why. Returns how many were made.
+ */
+export async function changeOrderPurchaseOrders(changeOrderId: string, userId: string | null): Promise<number> {
+  const co = await db.changeOrder.findUniqueOrThrow({ where: { id: changeOrderId }, select: { number: true, jobId: true } });
+  if (!co.jobId) return 0;
+  const jobId = co.jobId;
+  const [{ drafts }, deliverTo, job] = await Promise.all([
+    planFromLines(await changeOrderLines({ changeOrderId })), jobAddress(jobId),
+    db.job.findUniqueOrThrow({ where: { id: jobId }, select: { startAt: true } }),
+  ]);
+  const todo = drafts.filter((d) => d.lines.length);
+  await db.$transaction([
+    db.purchaseOrder.deleteMany({ where: { changeOrderId, status: "draft" } }),
+    ...todo.map((d) => db.purchaseOrder.create({ data: {
+      jobId, vendorId: d.vendorId, deliverTo, createdById: userId, changeOrderId, notes: `Change order #${co.number}`,
+      neededBy: job.startAt && job.startAt.getTime() > Date.now() ? new Date(job.startAt.getTime() - 86_400_000) : null,
       lines: { create: d.lines.map((l, i) => ({ ...l, order: i })) } } })),
   ]);
   return todo.length;

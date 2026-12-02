@@ -5,8 +5,8 @@ import { completeJobAction } from "@/app/(app)/projects/actions";
 import { SignaturePad } from "@/components/punch-list";
 
 /** Big green "Job complete" for the crew leader on My jobs. */
-export function JobCompleteButton({ jobId, customerName, missing, openPunch, signed, done }: { jobId: string; customerName: string; missing: string[]; openPunch: number;
-  signed: boolean; done: boolean }) {
+export function JobCompleteButton({ jobId, customerName, missing, openPunch, openChangeOrders = [], signed, done }: { jobId: string; customerName: string; missing: string[]; openPunch: number;
+  openChangeOrders?: number[]; signed: boolean; done: boolean }) {
   const router = useRouter();
   const [busy, start] = useTransition();
   const [ask, setAsk] = useState(false);
@@ -19,7 +19,7 @@ export function JobCompleteButton({ jobId, customerName, missing, openPunch, sig
   });
 
   if (done) return <p className="rounded-lg bg-green-50 border border-green-200 px-3 py-2.5 text-sm font-medium text-green-800">🏁 Job complete{signed ? " · customer signed off" : ""}</p>;
-  const blocked = missing.length > 0 || openPunch > 0;
+  const blocked = missing.length > 0 || openPunch > 0 || openChangeOrders.length > 0;
   return (
     <div className="space-y-2">
       <button type="button" disabled={busy} onClick={() => (blocked ? setMsg({ error: "" }) : signed ? finish() : setAsk(true))}
@@ -30,6 +30,7 @@ export function JobCompleteButton({ jobId, customerName, missing, openPunch, sig
           <li className="font-medium text-slate-700">Before you can finish:</li>
           {missing.length > 0 && <li>📷 Add the After photos: {missing.join(", ")}</li>}
           {openPunch > 0 && <li>🛠️ Fix the {openPunch} open punch item{openPunch === 1 ? "" : "s"}</li>}
+          {openChangeOrders.length > 0 && <li>📝 Do the change order work and tick it done: {openChangeOrders.map((n) => `#${n}`).join(", ")}</li>}
         </ul>
       ) : null}
       {ask && (

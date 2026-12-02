@@ -73,7 +73,8 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
             </summary>
             <div className="space-y-3 border-t border-slate-100 px-4 py-3">
               <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
-                <div><p className="text-xs text-slate-500">Contract total</p><p className="tabular-nums">{usd(r.total, 2)}</p></div>
+                <div><p className="text-xs text-slate-500">Contract total</p><p className="tabular-nums">{usd(r.total, 2)}</p>
+                  {r.coCount > 0 && <p className="text-xs text-slate-500">incl. {r.coCount} change order{r.coCount === 1 ? "" : "s"} {usd(r.coTotal, 2)}</p>}</div>
                 <div><p className="text-xs text-slate-500">Commission {r.ratePct}%</p><p className="tabular-nums">{usd(r.commission, 2)}</p></div>
                 <div><p className="text-xs text-slate-500">Discount</p><p className="tabular-nums">{usd(r.discount, 2)} ({r.discountPct}%)</p></div>
                 <div><p className="text-xs text-slate-500">Paid with</p><p>{r.paymentMethod === "financing" ? `${r.lender}${r.plan && r.lender === "GoodLeap" ? ` · ${r.plan}` : ""}${r.feePct !== null ? ` · fee ${r.feePct}%` : ""}` : "Card / check"}</p></div>

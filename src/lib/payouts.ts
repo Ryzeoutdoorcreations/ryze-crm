@@ -8,7 +8,7 @@
  */
 import { db } from "./db";
 import { getSetting } from "./settings";
-import { scopeLines, type AdjustLine } from "./adjustments";
+import { changeOrderAdjustLines, scopeLines, type AdjustLine } from "./adjustments";
 import type { Scope } from "./contracts";
 import { isOutOfTown, loadLinks, rateFor, toRateRow, type Links, type RateRow } from "./install-rates";
 
@@ -43,6 +43,9 @@ const jobInclude = {
   invoices: { where: { status: { not: "void" } }, select: { total: true, paid: true, balance: true } },
   adjustments: { where: { status: "open" } },
   payouts: true,
+  // Signed change orders added to the job (David 2026-12-02): they count toward commission (10% of gross) and sub pay.
+  changeOrders: { where: { status: "approved", appliedAt: { not: null } }, select: { number: true, total: true,
+    lines: { select: { name: true, quantity: true, unit: true, unitPrice: true, productId: true } } } },
   visits: { select: { assignments: { select: { crewMember: { select: { id: true, name: true, kind: true, rateSheetId: true } } } } } },
 } as const;
 
@@ -66,7 +69,8 @@ export async function repRows(jobIds?: string[], ownerId?: string) {
     const c = j.quote!.contract!;
     const rep = j.opportunity!.owner!;
     const scope = c.scope as unknown as Scope | null;
-    const total = Number(c.total), subtotal = Number(scope?.subtotal ?? total), discount = Number(scope?.discount ?? 0);
+    const coTotal = r2(j.changeOrders.reduce((s, co) => s + Number(co.total), 0));
+    const total = r2(Number(c.total) + coTotal), subtotal = Number(scope?.subtotal ?? total), discount = Number(scope?.discount ?? 0);
     const discountPct = subtotal > 0 ? r2((discount / subtotal) * 100) : 0;
     const loan = loans.find((l) => l.jobId === j.id);
     const quoteFee = j.quote!.dealerFeePercent !== null ? Number(j.quote!.dealerFeePercent) : null;
@@ -82,7 +86,7 @@ export async function repRows(jobIds?: string[], ownerId?: string) {
       : !j.invoices.length || invoiced < total - 0.01 ? "Not fully invoiced yet"
       : balance > 0.01 ? `$${balance.toLocaleString("en-US", { minimumFractionDigits: 2 })} still to collect` : null;
     return {
-      job: jobInfo(j), rep, plan: j.quote!.goodleapPlan, total, subtotal, discount, discountPct, paymentMethod: c.paymentMethod, lender: c.financingLender ?? "GoodLeap", feePct, maxPct, overPct,
+      job: jobInfo(j), rep, plan: j.quote!.goodleapPlan, total, contractTotal: Number(c.total), coTotal, coCount: j.changeOrders.length, subtotal, discount, discountPct, paymentMethod: c.paymentMethod, lender: c.financingLender ?? "GoodLeap", feePct, maxPct, overPct,
       ratePct, commission, deductions: deductions.map(dedInfo), dedTotal,
       status: payout ? ("paid" as const) : waiting ? ("waiting" as const) : ("ready" as const), waiting, payout,
     };
@@ -99,9 +103,10 @@ export function repPay(row: Pick<RepRow, "commission" | "dedTotal" | "discountPc
 
 type SubLine = AdjustLine & { rate: number | null; expected: number; service: string | null; outOfTown: boolean };
 function subLinesFor(j: LoadedJob, rates: Map<string, RateRow[]>, sheet: { id: string; outOfTownCities: string } | null, links: Links) {
-  const lines = scopeLines(j.quote?.contract?.scope);
+  const coLines = j.changeOrders.flatMap((co) => co.lines);
+  const lines = [...scopeLines(j.quote?.contract?.scope), ...changeOrderAdjustLines(coLines)];
   const opt = j.quote?.options.find((o) => o.id === j.quote?.approvedOptionId) ?? j.quote?.options.find((o) => o.selected);
-  const productOf = new Map((opt?.lineItems ?? []).map((l) => [key(l.name), l.productId]));
+  const productOf = new Map([...(opt?.lineItems ?? []), ...coLines].map((l) => [key(l.name), l.productId]));
   const rows = sheet ? rates.get(sheet.id) ?? [] : [];
   const away = sheet ? isOutOfTown(sheet.outOfTownCities, j.property?.city) : false;
   return lines.map((l): SubLine => {

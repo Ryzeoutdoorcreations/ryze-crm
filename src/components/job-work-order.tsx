@@ -7,7 +7,9 @@ const UNIT: Record<string, string> = { EACH: "ea", SQFT: "sq ft", LINFT: "lin ft
  * photos, every product with its quantity, description, picture and chosen colors, and the crew's visit notes.
  * Same content the crew sees on My jobs (no prices).
  */
-export async function JobWorkOrder({ jobId, quoteId, visitNotes }: { jobId: string; quoteId: string | null; visitNotes: { id: string; when: string; text: string }[] }) {
+export async function JobWorkOrder({ jobId, quoteId, visitNotes, changeOrders = [] }: { jobId: string; quoteId: string | null; visitNotes: { id: string; when: string; text: string }[];
+  /** Signed change orders added to the job: listed after the original items, marked so nobody misses them. */
+  changeOrders?: { id: string; number: number; title: string; doneAt: Date | null; lines: { id: string; name: string; description: string | null; quantity: unknown; unit: string; product: { id: string; imageMime: string | null } | null }[] }[] }) {
   const q = quoteId ? await db.quote.findUnique({ where: { id: quoteId }, select: {
     approvedOptionId: true,
     options: { select: { id: true, name: true, selected: true, lineItems: { where: { isOptional: false }, orderBy: { order: "asc" }, select: {
@@ -28,6 +30,7 @@ export async function JobWorkOrder({ jobId, quoteId, visitNotes }: { jobId: stri
       <div className="flex flex-wrap items-baseline gap-x-3">
         <h2 className="font-semibold text-slate-900">Work order</h2>
         {option && <span className="text-sm text-slate-500">{option.name} · {option.lineItems.length} item{option.lineItems.length === 1 ? "" : "s"}</span>}
+        {changeOrders.length > 0 && <a href="#work-order-changes" className="text-sm font-semibold text-orange-700">+ {changeOrders.length} change order{changeOrders.length === 1 ? "" : "s"}</a>}
       </div>
       {visitNotes.length > 0 && (
         <div className="space-y-1">{visitNotes.map((v) => (
@@ -64,6 +67,22 @@ export async function JobWorkOrder({ jobId, quoteId, visitNotes }: { jobId: stri
           </div>
         ))
       )}
+      {changeOrders.map((co, i) => (
+        <div key={co.id} id={i === 0 ? "work-order-changes" : undefined} className="space-y-2 rounded-lg border-2 border-orange-300 bg-orange-50/60 p-3 scroll-mt-20">
+          <h3 className="text-sm font-bold text-orange-900">📝 Change order #{co.number}{co.title && co.title !== "Change order" ? ` · ${co.title}` : ""} <span className="font-normal text-orange-800">{co.doneAt ? "· done ✅" : "· added after signing"}</span></h3>
+          <ul className="divide-y divide-orange-100 rounded-lg border border-orange-100 bg-white">{co.lines.map((l) => (
+            <li key={l.id} className="flex gap-3 p-3 text-sm">
+              {l.product?.imageMime ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={`/settings/price-book/photo/${l.product.id}`} alt="" loading="lazy" className="h-16 w-16 shrink-0 rounded-md border border-slate-200 object-cover" />
+              ) : <div className="h-16 w-16 shrink-0 rounded-md bg-slate-100" />}
+              <div className="min-w-0 flex-1">
+                <p><span className="font-semibold text-slate-900">{Number(l.quantity).toLocaleString()} {UNIT[l.unit] ?? l.unit.toLowerCase()}</span> · {l.name}</p>
+                {l.description && <p className="whitespace-pre-wrap text-slate-500">{l.description}</p>}
+              </div>
+            </li>))}</ul>
+        </div>
+      ))}
     </section>
   );
 }

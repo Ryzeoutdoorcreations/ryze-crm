@@ -36,6 +36,8 @@ import { shortDate } from "@/components/simple-list";
 import { JobBills, JobProfitCard } from "@/components/job-bills";
 import { canManageBills, canSeeBills } from "@/lib/vendor-bills";
 import { reviewStatusLabel } from "@/lib/reviews";
+import { appliedInclude, canEditChangeOrders } from "@/lib/change-orders";
+import { ChangeOrderBanner, ChangeOrderTick } from "@/components/change-order-banner";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm block";
 const ymd = (d: Date | null) => (d ? d.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }) : "");
@@ -51,7 +53,8 @@ export default async function JobPage({ params, searchParams }: { params: Promis
     projectManager: { select: { id: true, name: true } }, quote: { select: { id: true, number: true, title: true, contract: { select: { id: true, number: true } } } },
     visits: { orderBy: { startAt: "asc" }, include: { assignments: { include: { crewMember: { select: { name: true } } } } } },
     invoices: { orderBy: { number: "asc" } }, serviceCall: { select: { id: true } },
-    serviceCallsAbout: { orderBy: { createdAt: "desc" }, select: { id: true, number: true, issue: true, status: true, createdAt: true } } } });
+    serviceCallsAbout: { orderBy: { createdAt: "desc" }, select: { id: true, number: true, issue: true, status: true, createdAt: true } },
+    changeOrders: appliedInclude } });
   if (!job) notFound();
   await assertCustomer(session, job.customerId);
   // A service call's work job: the service call page is the one to use.
@@ -73,6 +76,8 @@ export default async function JobPage({ params, searchParams }: { params: Promis
     db.jobCustomerUpdate.findMany({ where: { jobId: job.id }, orderBy: { sentAt: "desc" } }),
     updateSettings(),
   ]);
+  const coEditor = canEditChangeOrders(perms);
+  const pendingCos = coEditor ? await db.changeOrder.findMany({ where: { jobId: job.id, status: { in: ["draft", "sent", "viewed"] } }, orderBy: { number: "asc" }, select: { id: true, number: true, status: true } }) : [];
   const toOrder = job.stage?.key === TO_ORDER ? await orderAheadFor(job.quoteId) : null;
   const senders = sentUps.length ? await db.user.findMany({ where: { id: { in: sentUps.map((u) => u.sentById).filter(Boolean) as string[] } }, select: { id: true, name: true } }) : [];
   const via = [job.customer.phone && textingReady() ? "text" : null, job.customer.email && emailReady() ? "email" : null].filter(Boolean).join(" + ") || (job.customer.phone || job.customer.email ? "text / email (not connected here)" : "(no phone or email on file)");
@@ -94,6 +99,8 @@ export default async function JobPage({ params, searchParams }: { params: Promis
             ask: st.key === "on_hold" ? "Why is this on hold? (waiting on HOA, materials, customer...)" : st.isLost ? "Why was this cancelled?" : undefined }))} />
         </div>
       )}
+      <ChangeOrderBanner cos={job.changeOrders} pending={pendingCos} showPrices={showMoney} canTick={editable} back={`/jobs/${job.id}#change-orders`}
+        newFor={coEditor && !job.serviceCall ? { customerId: job.customerId, jobId: job.id } : null} />
       {toOrder && (
         <section id="to-order" className="rounded-xl border border-amber-300 bg-amber-50 p-5 space-y-3 scroll-mt-20">
           <div>
@@ -167,6 +174,13 @@ export default async function JobPage({ params, searchParams }: { params: Promis
       <section id="checklist" className="bg-white rounded-xl border border-slate-200 p-5 space-y-2 scroll-mt-20">
         <h2 className="font-semibold text-slate-900">Checklist</h2>
         <JobChecklist jobId={job.id} mode={editable ? "office" : "view"} {...pm.checklist} />
+        {job.changeOrders.length > 0 && (
+          <ul className="space-y-2 border-t border-slate-100 pt-2">{job.changeOrders.map((co) => (
+            <li key={co.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <span className={co.doneAt ? "text-slate-500 line-through" : "font-medium text-orange-900"}>📝 Change order #{co.number} work ({co.lines.length} item{co.lines.length === 1 ? "" : "s"})</span>
+              <ChangeOrderTick co={co} back={`/jobs/${job.id}#checklist`} canTick={editable} />
+            </li>))}</ul>
+        )}
       </section>
 
       <details id="permits" open={permits.length > 0} className="bg-white rounded-xl border border-slate-200 px-5 py-3 space-y-2 scroll-mt-20">
@@ -207,7 +221,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         <PunchList jobId={job.id} items={pm.punch} signOffs={pm.signOffs} canEdit={editable} canDeleteAll={editable} customerName={job.customer.displayName} />
       </section>
 
-      <JobWorkOrder jobId={job.id} quoteId={job.quoteId} visitNotes={job.visits.filter((v) => v.instructions).map((v) => ({ id: v.id, when: v.startAt ? date(v.startAt) : (v.title ?? "Visit"), text: v.instructions! }))} />
+      <JobWorkOrder jobId={job.id} quoteId={job.quoteId} changeOrders={job.changeOrders} visitNotes={job.visits.filter((v) => v.instructions).map((v) => ({ id: v.id, when: v.startAt ? date(v.startAt) : (v.title ?? "Visit"), text: v.instructions! }))} />
 
       {can(perms, "purchasing") && <JobPurchaseOrders jobId={job.id} canEdit={can(perms, "purchasing", "edit")} showCost={canSeeCosts(perms)} stageKey={job.stage?.key ?? null} />}
 

@@ -242,6 +242,8 @@ export async function scheduleInstall(contractId: string, day: string, userId: s
   await audit(userId, "contract", contractId, "install_scheduled", { day, jobId: job.id });
   // "Your install is scheduled" text/email (Settings > Project checklist > Customer updates).
   await autoSendUpdates(job.id, userId);
+  // Customer portal welcome (David, 2026-12-01): text + email with a signed-in portal link, once per contract.
+  if (!c.installAt) await portalWelcomeMessage(contractId, userId);
   return job;
 }
 

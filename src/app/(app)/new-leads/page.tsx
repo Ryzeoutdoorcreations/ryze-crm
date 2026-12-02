@@ -10,7 +10,7 @@ import { CONTACT_OUTCOMES } from "@/lib/leads";
 import { regionOf } from "@/lib/geo";
 import { BookForm } from "@/components/book-form";
 import { LeadBoard, type LeadCard, type LeadColumn } from "@/components/lead-board";
-import { logContactAction, lostAction, moveLeadAction } from "../leads/actions";
+import { confirmLeadAction, logContactAction, lostAction, moveLeadAction } from "../leads/actions";
 
 /**
  * New leads (David, 2026-12-02): every lead that comes in on its own (website and Google forms, Meta and Google LSA
@@ -19,6 +19,8 @@ import { logContactAction, lostAction, moveLeadAction } from "../leads/actions";
  * A lead leaves this list once it has an appointment (Appointment Scheduled) or is closed as lost.
  * The Board view is the lead pipeline: New → Attempting → Follow up → Booked / Not interested. Cards move on their own
  * as setters work them (a logged call moves New to Attempting, "Talked, follow up later" to Follow up, a booking to Booked).
+ * Booked waits for office staff to confirm the appointment with the customer (David, 2026-12-02). Confirming moves the deal to
+ * Appointment Confirmed: it leaves this board, shows in the Sales pipeline, and can be given a rep on Assign Sales Appointment.
  */
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
@@ -32,7 +34,7 @@ function age(d: Date) {
 const ago = (d: Date) => { const a = age(d); return a === "just now" ? a : `${a} ago`; };
 
 const SHOW = { all: "All", new: "Not contacted", tried: "Tried" } as const;
-/** Booked and Not interested show the recent ones only, so the board stays about leads in motion. */
+/** Not interested shows the recent ones only, so the board stays about leads in motion. */
 const RECENT_DAYS = 14, DONE_LIMIT = 30;
 const isFollowUp = (body?: string | null) => !!body?.startsWith(CONTACT_OUTCOMES.talked);
 type Show = keyof typeof SHOW;
@@ -56,12 +58,12 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
   const since = new Date(Date.now() - RECENT_DAYS * 86_400_000);
   const doneWhere = { customer: { isTest: false }, ...(sp.source ? { leadSourceId: sp.source } : {}) };
   const doneInclude = { leadSource: { select: { name: true } }, customer: { select: { displayName: true, phone: true, billingCity: true } },
-    appointments: { orderBy: { startAt: "asc" as const }, take: 1, select: { startAt: true } } };
-  // Booked: leads that got an appointment in the last two weeks. Not interested: closed as lost before ever being booked.
+    appointments: { where: { status: "scheduled" }, orderBy: { startAt: "asc" as const }, take: 1, select: { id: true, startAt: true } } };
+  // Booked: every lead with an appointment not confirmed yet. Not interested: closed as lost before ever being booked (last two weeks).
   const [booked, lost, bookedCount, lostCount] = board ? await Promise.all([
-    db.opportunity.findMany({ where: { ...doneWhere, stage: { key: { in: ["appt_scheduled", "appt_confirmed"] } }, stageEnteredAt: { gte: since } }, orderBy: { stageEnteredAt: "desc" }, take: DONE_LIMIT, include: doneInclude }),
+    db.opportunity.findMany({ where: { ...doneWhere, stage: { key: "appt_scheduled" } }, orderBy: { stageEnteredAt: "asc" }, take: 100, include: doneInclude }),
     db.opportunity.findMany({ where: { ...doneWhere, stage: { key: "closed_lost" }, appointments: { none: {} }, stageEnteredAt: { gte: since } }, orderBy: { stageEnteredAt: "desc" }, take: DONE_LIMIT, include: doneInclude }),
-    db.opportunity.count({ where: { ...doneWhere, stage: { key: { in: ["appt_scheduled", "appt_confirmed"] } }, stageEnteredAt: { gte: since } } }),
+    db.opportunity.count({ where: { ...doneWhere, stage: { key: "appt_scheduled" } } }),
     db.opportunity.count({ where: { ...doneWhere, stage: { key: "closed_lost" }, appointments: { none: {} }, stageEnteredAt: { gte: since } } }),
   ]) : [[], [], 0, 0];
   const edit = can(perms, "leads", "edit");
@@ -98,8 +100,9 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
     { key: "new", name: "New", color: "#0ea5e9", hint: "Not contacted yet", count: newCards.length, cards: newCards },
     { key: "attempting", name: "Attempting", color: "#06b6d4", hint: "Called or texted, no answer", count: attempting.length, cards: attempting.map(lastTry) },
     { key: "follow_up", name: "Follow up", color: "#eab308", hint: "Talked, call back later", count: follow.length, cards: follow.map(lastTry) },
-    { key: "booked", name: "Booked", color: "#14b8a6", hint: `Last ${RECENT_DAYS} days, now in Sales pipeline`, count: bookedCount,
-      cards: booked.map((o) => card(o, { note: o.appointments[0] ? `Appointment ${fmt(o.appointments[0].startAt)}` : null })) },
+    { key: "booked", name: "Booked", color: "#14b8a6", hint: "Waiting for office to confirm", count: bookedCount,
+      cards: booked.sort((a, b) => (a.appointments[0]?.startAt.getTime() ?? Infinity) - (b.appointments[0]?.startAt.getTime() ?? Infinity))
+        .map((o) => card(o, { note: o.appointments[0] ? `Appointment ${fmt(o.appointments[0].startAt)}` : null, appointmentId: o.appointments[0]?.id ?? null })) },
     { key: "lost", name: "Not interested", color: "#94a3b8", hint: `Last ${RECENT_DAYS} days`, count: lostCount, cards: lost.map((o) => card(o, { note: o.lostReason })) },
   ];
   const chip = (on: boolean) => `shrink-0 rounded-full border px-3 py-1.5 text-sm ${on ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 bg-white text-slate-700"}`;
@@ -111,7 +114,7 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
         {can(perms, "leads", "create") && <Link href="/leads" className="rounded-lg bg-violet-700 px-3 py-2 text-sm font-medium text-white">➕ Book New Lead</Link>}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-slate-500">{board ? "Drag a lead, or use Move to. Cards also move on their own when you log a call or book." : "Leads from the website, ads and events wait here until they're booked or closed. Call the newest first."}</p>
+        <p className="text-sm text-slate-500">{board ? "Drag a lead, or use Move to. Cards move on their own when you log a call or book. Confirming a booked appointment sends it to the Sales pipeline for a rep." : "Leads from the website, ads and events wait here until they're booked or closed. Call the newest first."}</p>
         <div className="flex rounded-lg border border-slate-300 bg-white p-0.5 text-sm" role="tablist">
           <Link href={viewHref(false)} className={`rounded-md px-3 py-1 ${!board ? "bg-slate-900 text-white" : "text-slate-700"}`}>☰ List</Link>
           <Link href={viewHref(true)} className={`rounded-md px-3 py-1 ${board ? "bg-slate-900 text-white" : "text-slate-700"}`}>▦ Board</Link>
@@ -130,7 +133,7 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
         ))}
       </div>
 
-      {board ? <LeadBoard columns={columns} canEdit={edit} onMove={moveLeadAction} /> : <ul className="space-y-3">
+      {board ? <LeadBoard columns={columns} canEdit={edit} canConfirm={can(perms, "scheduling", "edit")} onMove={moveLeadAction} onConfirm={confirmLeadAction} /> : <ul className="space-y-3">
         {leads.map((o) => {
           const isNew = fresh(o);
           const late = isNew && Date.now() - o.createdAt.getTime() > FLAG_MINUTES * 60_000;

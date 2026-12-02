@@ -6,10 +6,11 @@ import { useOptimistic, useTransition } from "react";
 /**
  * Lead pipeline board (David, 2026-12-02): the leads from New leads laid out by where they stand.
  * Drag a card (computer, iPad) or use its "Move to" menu (phone). Dropping on Booked opens the booking form,
- * since a booking needs a time; dropping on Not interested asks why.
+ * since a booking needs a time; dropping on Not interested asks why. A Booked card has a Confirm button for office staff:
+ * confirming sends the deal to the Sales pipeline (Appointment Confirmed), where it can be given a rep.
  */
 export type LeadColumnKey = "new" | "attempting" | "follow_up" | "booked" | "lost";
-export type LeadCard = { id: string; customerId: string; name: string; phone: string | null; source: string; city: string | null; since: string; late: boolean; note: string | null };
+export type LeadCard = { id: string; customerId: string; name: string; phone: string | null; source: string; city: string | null; since: string; late: boolean; note: string | null; appointmentId?: string | null };
 export type LeadColumn = { key: LeadColumnKey; name: string; color: string; hint: string; count: number; cards: LeadCard[] };
 
 /** Where a card can be moved to by hand. New is where leads arrive; nothing moves back into it. */
@@ -20,12 +21,14 @@ function age(iso: string) {
   return m < 1 ? "just now" : m < 60 ? `${m}m ago` : m < 48 * 60 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`;
 }
 
-export function LeadBoard({ columns, canEdit, onMove }: { columns: LeadColumn[]; canEdit: boolean; onMove: (opportunityId: string, to: LeadColumnKey, reason?: string) => Promise<void> }) {
+export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm }: { columns: LeadColumn[]; canEdit: boolean; canConfirm: boolean;
+  onMove: (opportunityId: string, to: LeadColumnKey, reason?: string) => Promise<void>; onConfirm: (appointmentId: string) => Promise<void> }) {
   const router = useRouter();
   const [pending, start] = useTransition();
-  const [cols, move] = useOptimistic(columns, (state, { id, to }: { id: string; to: LeadColumnKey }) => {
+  const [cols, move] = useOptimistic(columns, (state, { id, to }: { id: string; to: LeadColumnKey | null }) => {
     const card = state.flatMap((c) => c.cards).find((c) => c.id === id);
     if (!card) return state;
+    if (!to) return state.map((c) => (c.cards.some((x) => x.id === id) ? { ...c, count: c.count - 1, cards: c.cards.filter((x) => x.id !== id) } : c)); // confirmed: leaves the board
     return state.map((c) => {
       const has = c.cards.some((x) => x.id === id);
       if (has && c.key !== to) return { ...c, count: c.count - 1, cards: c.cards.filter((x) => x.id !== id) };
@@ -44,6 +47,12 @@ export function LeadBoard({ columns, canEdit, onMove }: { columns: LeadColumn[];
       if (reason === undefined) return;
     }
     start(async () => { move({ id, to }); await onMove(id, to, reason); });
+  }
+
+  function confirm(card: LeadCard) {
+    if (!card.appointmentId) return;
+    const apptId = card.appointmentId;
+    start(async () => { move({ id: card.id, to: null }); await onConfirm(apptId); });
   }
 
   return (
@@ -72,6 +81,14 @@ export function LeadBoard({ columns, canEdit, onMove }: { columns: LeadColumn[];
                 <p className="mt-0.5 truncate text-xs text-slate-500">{[card.source, card.city].filter(Boolean).join(" · ")}</p>
                 {card.note && <p className="mt-1 line-clamp-2 text-xs text-slate-600">{card.note}</p>}
                 {card.late && <p className="mt-1 text-xs text-red-700">Not contacted yet</p>}
+                {col.key === "booked" && (
+                  <div className="mt-2 flex gap-2">
+                    {card.phone && <a href={`tel:${card.phone}`} draggable={false} className="rounded-md bg-violet-50 px-2.5 py-1.5 text-xs font-medium text-violet-700">📞 Call</a>}
+                    {canConfirm && card.appointmentId
+                      ? <button type="button" disabled={pending} onClick={() => confirm(card)} className="flex-1 rounded-md bg-teal-700 px-2.5 py-1.5 text-xs font-medium text-white">✓ Confirmed with customer</button>
+                      : <span className="flex-1 self-center text-xs text-slate-500">{card.appointmentId ? "Office confirms it" : "No upcoming appointment"}</span>}
+                  </div>
+                )}
                 {movable(col.key) && (
                   <div className="mt-2 flex gap-2">
                     {card.phone && <a href={`tel:${card.phone}`} draggable={false} className="rounded-md bg-violet-700 px-2.5 py-1.5 text-xs font-medium text-white">📞 Call</a>}

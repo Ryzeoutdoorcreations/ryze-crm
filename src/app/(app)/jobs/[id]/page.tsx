@@ -1,4 +1,5 @@
 import Link from "next/link";
+import JobberHistory from "@/components/jobber-history";
 import { Directions } from "@/components/directions";
 import { notFound, redirect } from "next/navigation";
 import { db } from "@/lib/db";
@@ -87,6 +88,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         {!editable && job.stage && <span className="text-xs rounded-full px-2 py-0.5 text-white" style={{ background: job.stage.color }}>{job.stage.name}</span>}
         {job.jobberUrl && <a href={job.jobberUrl} target="_blank" rel="noreferrer" className="ml-auto text-sm text-slate-500 hover:underline">Imported from Jobber</a>}
       </div>
+      {job.jobberId && <JobberHistory jobId={job.id} showMoney={can(perms, "financials")} />}
       {editable && (
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-5 py-3">
           <span className="text-sm text-slate-500">Stage</span>

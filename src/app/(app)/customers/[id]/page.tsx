@@ -1,4 +1,5 @@
 import Link from "next/link";
+import JobberHistory from "@/components/jobber-history";
 import { notFound, redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
@@ -510,6 +511,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       )}
 
       {tab === "details" && (<>
+        {c.jobberId && <JobberHistory customerId={c.id} />}
         {c.opportunities.length > 0 && <Group title="Sales pipeline" count={c.opportunities.length}><RowList rows={dealRows.map((r) => ({ ...r, name: bare(r.name) ?? r.name }))} icon="deal" /></Group>}
         <div className="xl:hidden"><Group title="Properties" count={c.properties.length}>
           {c.properties.length ? (

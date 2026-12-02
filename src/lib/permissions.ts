@@ -44,7 +44,7 @@ export const DEFAULT_ROLES: { key: string; name: string; description: string; pe
   { key: "event_staff", name: "Brand Ambassador", description: "Events team: the events they're working, clock in, sign customers up at the booth, see their own hours, mileage and bonuses",
     permissions: { events: R, leads: ["create"], scheduling: ["create"], ai: R } },
   // Marketing (2026-12-01): leads and where they come from, ad spend, customer-facing messages and booking. No costs, pay or deleting.
-  { key: "marketing_manager", name: "Marketing Manager", description: "Leads and lead sources, lead source reports and ad spend, customer messages, online booking, events and the team chat. No costs, pay or deleting",
+  { key: "marketing_manager", name: "Marketing Manager", description: "Leads and lead sources, lead source reports and ad spend, Instagram posts, customer messages, online booking, events and the team chat. No costs, pay or deleting",
     permissions: { leads: ["view", "create", "edit", "export"], customers: R, scheduling: R, reports: ["view", "edit", "export"], marketing: ["view", "create", "edit", "export"], events: R, events_all: R, events_directory: R, ai: R } },
   { key: "installer", name: "Field Crew", description: "Their jobs: customer name, address and work order. No pricing.",
     permissions: { projects: R, ai: R } },
@@ -96,7 +96,7 @@ export const MODULE_INFO: Record<Module, { label: string; built: boolean; note?:
   crews: { label: "Crews", built: false },
   financing: { label: "Financing (GoodLeap)", built: false },
   commissions: { label: "Commissions & sub pay", built: true, note: "Edit = finalize rep commissions and sub payouts" },
-  marketing: { label: "Marketing", built: true, note: "Edit = change customer messages, online booking, and the gallery and reviews settings as they go live" },
+  marketing: { label: "Marketing", built: true, note: "See = the Social calendar (Instagram posts). Edit = schedule Instagram posts and connect Instagram, and change customer messages, online booking, and the gallery and reviews settings" },
   communications: { label: "Calls & texts", built: false },
   warranty: { label: "Warranty & service", built: true, note: "Service calls and warranty checks. Add = open a call; Edit = book visits, close calls and change Settings › Warranty" },
   customer_portal: { label: "Customer portal", built: false },

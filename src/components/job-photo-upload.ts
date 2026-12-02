@@ -61,7 +61,7 @@ export async function uploadPhoto(file: File, t: PhotoTarget, spot: Spot = null,
 }
 
 /** A still frame and the length of a video file. */
-async function videoInfo(file: File): Promise<{ thumb: Blob | null; duration: number | null }> {
+export async function videoInfo(file: File): Promise<{ thumb: Blob | null; duration: number | null }> {
   const url = URL.createObjectURL(file);
   try {
     const v = document.createElement("video");

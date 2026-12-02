@@ -1945,3 +1945,66 @@ model Review {
   @@index([reviewedAt])
   @@index([customerId])
 }
+
+/// A post for the business Instagram on the Social calendar (David, 2026-12-02). RyzeOS posts it by itself at
+/// scheduledAt (netlify/functions/publish-social.mts checks every 5 minutes). See src/lib/instagram.ts.
+model SocialPost {
+  id          String   @id @default(cuid())
+  /// feed (one photo, or a carousel of up to 10; a single video goes up as a Reel), reel, story
+  type        String   @default("feed")
+  caption     String   @default("")
+  scheduledAt DateTime
+  /// draft, scheduled, publishing, published, failed
+  status      String   @default("scheduled")
+  error       String?
+  attempts    Int      @default(0)
+  /// Instagram's upload ids while it gets the photos and videos ready: { children: string[], parent?: string, startedAt }
+  containers  Json?
+  /// Only one run works on a post at a time
+  lockedUntil DateTime?
+  igMediaId   String?
+  permalink   String?
+  publishedAt DateTime?
+  createdById String?
+  updatedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  media       SocialMedia[]
+
+  @@index([status, scheduledAt])
+  @@index([scheduledAt])
+}
+
+/// A photo or video on a SocialPost. Bytes go to Netlify Blobs (keys social/<id>, social/<id>/thumb, social/<id>/chunk/<i>);
+/// off Netlify they stay in the row (videos in SocialChunk). A video picked from the Gallery points at its JobPhoto instead.
+model SocialMedia {
+  id         String      @id @default(cuid())
+  postId     String?
+  post       SocialPost? @relation(fields: [postId], references: [id], onDelete: Cascade)
+  order      Int         @default(0)
+  /// photo or video
+  kind       String
+  mime       String
+  sizeBytes  Int?
+  chunks     Int         @default(0)
+  durationS  Float?
+  width      Int?
+  height     Int?
+  blob       Boolean     @default(false)
+  data       Bytes?
+  thumb      Bytes?
+  /// Picked from a job's photos (Gallery): the bytes are that photo's
+  photoId    String?
+  uploadedById String?
+  createdAt  DateTime    @default(now())
+
+  @@index([postId])
+}
+
+model SocialChunk {
+  mediaId String
+  idx     Int
+  data    Bytes
+
+  @@id([mediaId, idx])
+}

@@ -8,6 +8,7 @@ import { activeSteps, jobAccess, setStep } from "./projects";
 import { missingAfterPhotos } from "./photos";
 import { completeVisit } from "./visits";
 import { notify } from "./notifications";
+import { openChangeOrderWork } from "./change-orders";
 import { azMidnight, addDays, ymd } from "./day-map";
 import type { getSession } from "./auth";
 
@@ -15,15 +16,16 @@ type Session = NonNullable<Awaited<ReturnType<typeof getSession>>>;
 
 /** What still stands between the crew and "Job complete". */
 export async function completeBlockers(jobId: string) {
-  const [missing, openPunch] = await Promise.all([missingAfterPhotos(jobId), db.punchItem.count({ where: { jobId, doneAt: null } })]);
-  return { missing, openPunch };
+  const [missing, openPunch, cos] = await Promise.all([missingAfterPhotos(jobId), db.punchItem.count({ where: { jobId, doneAt: null } }), openChangeOrderWork(jobId)]);
+  return { missing, openPunch, openChangeOrders: cos.map((c) => c.number) };
 }
 
 export async function completeJob(s: Session, jobId: string) {
   if (!(await jobAccess(s, jobId))) throw new Error("You're not on this job.");
-  const { missing, openPunch } = await completeBlockers(jobId);
+  const { missing, openPunch, openChangeOrders } = await completeBlockers(jobId);
   if (missing.length) throw new Error(`Add the After photos first: ${missing.join(", ")}.`);
   if (openPunch) throw new Error(`Finish the punch list first (${openPunch} item${openPunch === 1 ? "" : "s"} still open).`);
+  if (openChangeOrders.length) throw new Error(`Do the change order work first and tick it done (${openChangeOrders.map((n) => `#${n}`).join(", ")}).`);
 
   // 1. The walkthrough step (moves the job to Completed/Payment Pending).
   const walk = (await activeSteps()).find((x) => x.kind === "photos");

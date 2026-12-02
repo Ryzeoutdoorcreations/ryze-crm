@@ -3,6 +3,7 @@ import { settingsTabsFor } from "./settings-access";
 import { reportTabsFor } from "./report-tabs";
 import { canSeeGallery } from "./gallery-access";
 import { canSeeSlots } from "./slot-access";
+import { canSeeChangeOrders } from "./change-order-access";
 import type { getSession } from "./auth";
 
 type Session = NonNullable<Awaited<ReturnType<typeof getSession>>>;
@@ -32,6 +33,7 @@ export const NAV: { href: string; label: string; module: Module | null; icon: st
   { href: "/customers", label: "Customers", module: "customers", icon: "👥" },
   { href: "/quotes", label: "Quotes", module: "quotes", icon: "📝" },
   { href: "/contracts", label: "Contracts", module: "contracts", icon: "✍️" },
+  { href: "/change-orders", label: "Change orders", module: null, icon: "🧩" },
   { href: "/invoices", label: "Invoices", module: "financials", icon: "💵" },
   { href: "/payouts", label: "Commissions & sub pay", module: "commissions", icon: "🧾" },
   { href: "/my-commissions", label: "My commissions", module: "sales_performance", icon: "💰" },
@@ -56,6 +58,7 @@ export function navFor(session: Session, opts: { messages: boolean } = { message
     : n.href === "/bills" ? canSeeCosts(session.perms) && can(session.perms, "production") // same rule as canSeeBills
 
     : n.href === "/slots" ? canSeeSlots(session.perms)
+    : n.href === "/change-orders" ? canSeeChangeOrders(session.perms)
     : n.href === "/my-commissions" ? canSeeMyCommissions(session.perms)
     : n.href === "/reports" ? reportTabsFor(session.perms).length > 0
     : n.href === "/crew" ? can(session.perms, "projects") && (!!session.user.crewMember || session.user.role.key === "installer")

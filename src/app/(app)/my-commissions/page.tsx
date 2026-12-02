@@ -25,7 +25,7 @@ export default async function MyCommissionsPage() {
     <li className="rounded-xl border border-slate-200 bg-white p-4 space-y-2 dark:bg-slate-900 dark:border-slate-700">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <span className="font-semibold text-slate-900 dark:text-slate-100">{r.job.customer}</span>
-        <span className="text-sm text-slate-500">Job #{r.job.number} · {usd(r.total)} contract</span>
+        <span className="text-sm text-slate-500">Job #{r.job.number} · {usd(r.total)} contract{r.coCount > 0 ? ` (incl. ${usd(r.coTotal)} in change orders)` : ""}</span>
         <span className="ml-auto text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100">
           {r.payout ? usd(r.payout.amount, 2) : usd(Math.max(0, r.commission - r.dedTotal), 2)}</span>
       </div>

@@ -42,6 +42,7 @@ export type Icon = keyof typeof ICONS;
 const ICONS = {
   person: <path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8a7 7 0 0 1 14 0" />,
   quote: <><path d="M7 3h7l5 5v13H7z" /><path d="M14 3v5h5M10 13h6M10 17h6" /></>,
+  change: <><path d="M7 3h7l5 5v13H7z" /><path d="M14 3v5h5M13 11v6M10 14h6" /></>,
   contract: <><path d="M7 3h7l5 5v13H7z" /><path d="M14 3v5h5M10 12h6M9.5 18c1-1.5 2-1.5 2.5 0s1.5 1.5 3-.5" /></>,
   po: <><path d="M3 7h11v10H3zM14 10h4l3 3v4h-7" /><circle cx="7" cy="18" r="1.6" /><circle cx="17" cy="18" r="1.6" /></>,
   job: <><path d="M3 21h18M5 21V9l7-5 7 5v12" /><path d="M10 21v-6h4v6" /></>,

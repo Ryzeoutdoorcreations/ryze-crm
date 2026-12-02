@@ -20,9 +20,8 @@ import { customerScope } from "./scope";
 import { pushTo } from "./push";
 import { notify } from "./notifications";
 import { getSetting } from "./settings";
-import { e164 } from "./ringcentral";
+import { e164 } from "./phone";
 import { ghlConversations, ghlMessages, ghlContactByPhone, ghlReady, ghlSendText, isSms, type GhlMessage } from "./highlevel";
-import { rcReady, rcSendText } from "./ringcentral";
 
 type Session = { user: { id: string; role: { key: string; ownRecordsOnly: boolean } }; perms: PermissionMap };
 
@@ -210,10 +209,6 @@ export async function sendCustomerText(customerId: string, body: string, userId:
     }
     await linkContact(customerId, r.contactId);
     return db.textMessage.create({ data: { customerId, phone, direction: "out", body: text, status: "sent", ghlMessageId: r.id || null, ghlConversationId: r.conversationId, userId } });
-  }
-  if (rcReady()) {
-    await rcSendText(c.phone, text);
-    return db.textMessage.create({ data: { customerId, phone, direction: "out", body: text, status: "sent", userId } });
   }
   throw new Error("Texting isn't connected yet. Add the HighLevel keys in Netlify (see Settings → Integrations).");
 }

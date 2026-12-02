@@ -4,7 +4,7 @@
  * A text goes to the matching HighLevel contact (found or created by phone), from the sub-account's number,
  * so it also shows in HighLevel's Conversations like any other text.
  */
-import { e164 } from "./ringcentral";
+import { e164 } from "./phone";
 
 const BASE = process.env.GHL_BASE_URL || "https://services.leadconnectorhq.com";
 const VERSION = process.env.GHL_API_VERSION || "2021-07-28";

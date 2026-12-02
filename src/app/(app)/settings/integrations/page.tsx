@@ -1,5 +1,4 @@
 import { requireAccess } from "@/lib/auth";
-import { e164, textingNumbers, textingStatus } from "@/lib/ringcentral";
 import { arcsiteOwnerAction, arcsitePullAction, goodleapCategoryAction, siroPushUpcomingAction, testEmailAction, testTextAction } from "./actions";
 import { emailStatus } from "@/lib/email";
 import { goodleapStatus } from "@/lib/goodleap";
@@ -18,11 +17,9 @@ const SITE = process.env.URL ?? "https://ryzecrm.netlify.app";
 export default async function IntegrationsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   await requireAccess("settings");
   const sp = await searchParams;
-  const [rc, ghl, arc, siro, recCount, lastRec, gl, glCategory, arcOwner, mail] = await Promise.all([textingStatus(), ghlStatus(), arcsiteStatus(), siroStatus(),
+  const [ghl, arc, siro, recCount, lastRec, gl, glCategory, arcOwner, mail] = await Promise.all([ghlStatus(), arcsiteStatus(), siroStatus(),
     db.callRecording.count(), db.callRecording.findFirst({ orderBy: { createdAt: "desc" }, select: { createdAt: true } }),
     goodleapStatus(), getSetting("goodleap.categoryId"), getSetting("arcsite.projectOwner"), emailStatus()]);
-  const allKeys = Object.values(rc.keys).every(Boolean);
-  const nums = rc.signIn === "ok" ? await textingNumbers().catch((e: Error) => ({ error: e.message })) : null;
   const dot = (ok: boolean | null) => <span className={`inline-block h-2.5 w-2.5 rounded-full ${ok === null ? "bg-slate-300" : ok ? "bg-green-500" : "bg-red-500"}`} />;
   return (
     <div className="space-y-5 max-w-3xl">
@@ -133,32 +130,6 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
         )}
       </section>
 
-      <details className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
-        <summary className="cursor-pointer flex items-center gap-2"><h2 className="inline font-semibold text-slate-900">RingCentral</h2><span className="text-sm text-slate-500">not used for texting (your RingCentral numbers can&apos;t send texts)</span></summary>
-        <div className="flex items-center gap-2"><h3 className="font-medium text-slate-900">Status</h3>
-          <span className="ml-auto flex items-center gap-1.5 text-sm">{dot(rc.signIn === "ok" ? true : allKeys ? false : null)}{rc.signIn === "ok" ? "Connected" : allKeys ? "Keys set, but sign-in failed" : "Not connected"}</span></div>
-        <ul className="text-sm space-y-1">{Object.entries(rc.keys).map(([k, set]) => (
-          <li key={k} className="flex items-center gap-2">{dot(set)}<code className="text-xs">{k}</code><span className="text-slate-500">{set ? "set" : "missing"}</span></li>))}</ul>
-        {rc.app && <p className="text-sm text-slate-600">Using the RingCentral app whose Client ID ends in <b>{rc.app}</b>.</p>}
-        {rc.from && <p className="text-sm text-slate-600">Texts are sent from <b>{rc.from}</b>.</p>}
-        {rc.signIn && rc.signIn !== "ok" && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-800">{rc.signIn}</p>}
-        {!allKeys && <p className="text-sm text-slate-500">Add the missing keys in Netlify → Site configuration → Environment variables, then Deploys → Trigger deploy. Values are never shown here.</p>}
-        {nums && "error" in nums && <p className="text-sm text-red-700">Couldn&apos;t list your RingCentral numbers: {nums.error}</p>}
-        {nums && "numbers" in nums && (
-          <div className="rounded-lg border border-slate-100 p-3 text-sm">
-            <p className="text-slate-600">Signed in to RingCentral as <b>{nums.user || "your user"}</b>. Their numbers:</p>
-            <ul className="mt-1 space-y-0.5">{nums.numbers.map((n) => (
-              <li key={n.number} className="flex items-center gap-2">{dot(n.canText)}<span className="tabular-nums">{n.number}</span><span className="text-xs text-slate-500">{n.usage.replace(/([A-Z])/g, " $1").trim()}</span>
-                <span className={`text-xs ${n.canText ? "text-green-700" : "text-slate-400"}`}>{n.canText ? "can send texts" : "can't text"}</span>
-                {n.number === rc.from && <span className="rounded bg-violet-100 px-1.5 text-xs text-violet-800">in use</span>}</li>))}
-              {!nums.numbers.length && <li className="text-slate-500">No numbers on this user.</li>}</ul>
-            {!nums.numbers.some((n) => n.canText && n.number === e164(rc.from)) && (
-              <p className="mt-2 text-xs text-amber-800">The FROM number must be one marked &quot;can send texts&quot; on this user. Put one of those in <code>RINGCENTRAL_FROM_NUMBER</code> in Netlify. If none can text, the number needs texting turned on (and TCR registration) in the RingCentral admin portal, or create the JWT under the user who owns the texting number.</p>
-            )}
-          </div>
-        )}
-        {rc.signIn === "ok" && <p className="text-xs text-slate-500">If the test says sent but nothing arrives, the number may still need RingCentral&apos;s texting registration (TCR) in the RingCentral admin portal.</p>}
-      </details>
     </div>
   );
 }

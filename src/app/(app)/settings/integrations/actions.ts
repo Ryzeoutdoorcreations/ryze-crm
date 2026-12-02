@@ -20,7 +20,7 @@ export async function testTextAction(f: FormData) {
   let q: string;
   try {
     await sendText(to, "Test from RyzeOS: texting is connected. 👍");
-    await audit(user.id, "integration", "ringcentral", "test_text");
+    await audit(user.id, "integration", "highlevel", "test_text");
     q = `ok=${encodeURIComponent("Test text sent. Check your phone.")}`;
   } catch (e) { q = `error=${encodeURIComponent((e as Error).message)}`; }
   redirect(`/settings/integrations?${q}`);

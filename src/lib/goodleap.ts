@@ -1,23 +1,26 @@
 /**
- * GoodLeap (financing). Built from GoodLeap's "Full Loan Submission and Management" Postman collection:
- *   Basic auth (Org ID : Org Key), base …/posfinancing/rest/v2
+ * GoodLeap (financing). Checked against GoodLeap's Developer API v2.0 spec (developer.goodleap.com):
+ *   Basic auth (Org ID : Org Key), base https://api.goodleap.com/posfinancing/rest/v2
+ *   (sandbox: https://sandbox01-api.goodleap.com/posfinancing/rest/v2, with separate sandbox keys)
  *   GET /categories, /promotions, /offers?categoryId&promotionIds[], /payments?amount&offerIds[n]&promotionIds[]
  *   GET /loans/:id, /loans/:id/status, /loans?referenceNumber=   POST /loans/:id/milestones { name: "INSTALL_COMPLETE" }
- * GoodLeap doesn't publish its response fields, so values are read defensively and the raw replies are kept.
- * Netlify env: GOODLEAP_BASE_URL, GOODLEAP_ORG_ID, GOODLEAP_ORG_KEY.
+ * Values are still read defensively and the raw replies are kept.
+ * Netlify env: GOODLEAP_ORG_ID, GOODLEAP_ORG_KEY, optional GOODLEAP_BASE_URL (defaults to production).
  */
 import { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { advanceIfReady, depositFor } from "./contracts";
 import { audit } from "./audit";
 
-const base = () => (process.env.GOODLEAP_BASE_URL ?? "").trim().replace(/\/$/, "");
+export const GOODLEAP_PRODUCTION_URL = "https://api.goodleap.com/posfinancing/rest/v2";
+const base = () => ((process.env.GOODLEAP_BASE_URL ?? "").trim() || GOODLEAP_PRODUCTION_URL).replace(/\/$/, "");
+export const goodleapBaseUrl = base;
 const orgId = () => (process.env.GOODLEAP_ORG_ID ?? "").trim();
 const orgKey = () => (process.env.GOODLEAP_ORG_KEY ?? "").trim();
 export const goodleapReady = () => !!base() && !!orgId() && !!orgKey();
 
 async function gl<T = unknown>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
-  if (!goodleapReady()) throw new Error("GOODLEAP_BASE_URL, GOODLEAP_ORG_ID and GOODLEAP_ORG_KEY must all be set in Netlify.");
+  if (!goodleapReady()) throw new Error("GOODLEAP_ORG_ID and GOODLEAP_ORG_KEY must both be set in Netlify.");
   const res = await fetch(`${base()}${path}`, { method, cache: "no-store", signal: AbortSignal.timeout(10_000),
     headers: { Authorization: `Basic ${Buffer.from(`${orgId()}:${orgKey()}`).toString("base64")}`, Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined });
@@ -61,10 +64,11 @@ export async function goodleapCategories() {
 }
 
 export async function goodleapStatus() {
-  const keys = { GOODLEAP_BASE_URL: !!(process.env.GOODLEAP_BASE_URL ?? "").trim(), GOODLEAP_ORG_ID: !!orgId(), GOODLEAP_ORG_KEY: !!orgKey() };
-  if (!goodleapReady()) return { keys, ok: null as boolean | null, error: null as string | null, categories: [] as { id: string; name: string }[] };
-  try { return { keys, ok: true, error: null, categories: await goodleapCategories() }; }
-  catch (e) { return { keys, ok: false, error: (e as Error).message, categories: [] }; }
+  const keys = { GOODLEAP_ORG_ID: !!orgId(), GOODLEAP_ORG_KEY: !!orgKey() };
+  const where = { baseUrl: base(), sandbox: /sandbox/i.test(base()) };
+  if (!goodleapReady()) return { ...where, keys, ok: null as boolean | null, error: null as string | null, categories: [] as { id: string; name: string }[] };
+  try { return { ...where, keys, ok: true, error: null, categories: await goodleapCategories() }; }
+  catch (e) { return { ...where, keys, ok: false, error: (e as Error).message, categories: [] }; }
 }
 
 async function categoryId() {
@@ -82,6 +86,36 @@ async function autopayPromotionId() {
   return promoCache.id;
 }
 
+const state = "AZ"; // Ryze installs in Arizona
+
+/** The monthly payment GoodLeap quotes: the "INITIAL" calculation (what the customer pays at first), rounded. */
+function monthlyFrom(p: Obj | undefined): number | null {
+  if (!p) return null;
+  const calcs = Array.isArray(p.calculations) ? p.calculations.filter(isObj) : [];
+  const c = calcs.find((x) => x.type === "INITIAL") ?? calcs.find((x) => x.type === "ADJUSTED_WO_PAYDOWN") ?? calcs[0];
+  if (c) for (const k of ["roundedAmount", "amount"]) { const v = c[k]; const n = Number(isObj(v) ? v.value : v); if (Number.isFinite(n) && n > 0) return n; }
+  return pickNum(p, ["monthlyPayment", "paymentAmount", "payment"]);
+}
+
+/**
+ * GET /payments for several offers. GoodLeap's spec examples send offerIds comma-separated, while its older Postman
+ * collection used offerIds[0]=…; try the documented form first and fall back to the other.
+ */
+async function offerPayments(offerIds: string[], amount: number, promo: string | null): Promise<Obj[]> {
+  const forms: ((q: URLSearchParams) => void)[] = [
+    (q) => { q.set("offerIds", offerIds.join(",")); if (promo) q.set("promotionIds", promo); },
+    (q) => { offerIds.forEach((id, i) => q.append(`offerIds[${i}]`, id)); if (promo) q.append("promotionIds[]", promo); },
+  ];
+  let lastErr: unknown = null;
+  for (const add of forms) {
+    const q = new URLSearchParams({ amount: Math.min(250_000, amount).toFixed(2) });
+    add(q);
+    try { const rows = list(await gl("GET", `/payments?${q}`)); if (rows.length) return rows; } catch (e) { lastErr = e; }
+  }
+  if (lastErr) console.error("GoodLeap payments", lastErr);
+  return [];
+}
+
 export type PaymentOption = { offerId: string; name: string; monthly: number | null; termMonths: number | null; apr: number | null };
 
 /** GoodLeap's offers for Ryze's install category with the estimated monthly payment for `amount` (autopay rate). */
@@ -91,19 +125,18 @@ export async function paymentOptions(amount: number): Promise<{ options: Payment
   if (!cat) return { options: [], error: "Pick your install category in Settings → Integrations → GoodLeap." };
   try {
     const promo = await autopayPromotionId();
-    const qs = new URLSearchParams({ categoryId: cat });
+    const qs = new URLSearchParams({ categoryId: cat, pageSize: "50" });
     if (promo) qs.append("promotionIds[]", promo);
-    const offers = list(await gl("GET", `/offers?${qs}`)).slice(0, 8);
+    let offers = list(await gl("GET", `/offers?${qs}`));
+    // Offers list the states they're good in; keep the ones for Ryze's state, in case GoodLeap ignored the filter.
+    offers = offers.filter((o) => !Array.isArray(o.states) || !o.states.length || o.states.includes(state)).slice(0, 8);
     if (!offers.length) return { options: [], error: "GoodLeap returned no offers for this category." };
-    const pq = new URLSearchParams({ amount: amount.toFixed(2) });
-    if (promo) pq.append("promotionIds[]", promo);
-    offers.forEach((o, i) => pq.append(`offerIds[${i}]`, String(o.id)));
-    const pays = list(await gl("GET", `/payments?${pq}`).catch(() => []));
+    const pays = await offerPayments(offers.map((o) => String(o.id)), amount, promo);
     const options = offers.map((o, i) => {
       const id = String(o.id);
-      const p = pays.find((x) => String(pick(x, ["offerId", "offer_id", "id"]) ?? "") === id) ?? pays[i] ?? {};
-      return { offerId: id, name: pickStr(o, ["name", "displayName", "description", "productName"]) ?? `Offer ${i + 1}`,
-        monthly: pickNum(p, ["monthlyPayment", "paymentAmount", "payment", "monthlyPaymentAmount", "estimatedPayment", "finalPayment", "initialPayment"]),
+      const p = pays.find((x) => String(x.offerId ?? "") === id) ?? (pays.length === offers.length ? pays[i] : undefined);
+      return { offerId: id, name: pickStr(o, ["name", "productName", "productDescription"]) ?? `Offer ${i + 1}`,
+        monthly: monthlyFrom(p),
         termMonths: pickNum(o, ["term", "termMonths", "termInMonths", "loanTerm"]) ?? pickNum(p, ["term", "termMonths", "termInMonths"]),
         apr: pickNum(o, ["apr", "rate", "interestRate", "aprPercent"]) ?? pickNum(p, ["apr", "rate", "interestRate"]) };
     });
@@ -167,7 +200,7 @@ export async function refreshLoan(id: string) {
   }
 }
 
-const DONE = /fund|paid|complete|closed|cancel|declin|denied|withdraw|expire/i;
+const DONE = /fund|sold|paid|complete|closed|cancel|declin|denied|withdraw|expire/i;
 /** Hourly: refresh every loan that isn't finished. */
 export async function refreshOpenLoans() {
   if (!goodleapReady()) return 0;
@@ -195,7 +228,9 @@ export async function sendApplication(p: { quoteId: string; offerId: string; ema
   const lastName = q.customer.lastName || parts.slice(1).join(" ") || "-";
   const ref = `RYZE-Q${q.number}`;
   const res = await gl<Obj>("POST", "/loans-share", { offerId: p.offerId, state: (q.property?.state || q.customer.billingState || "AZ").slice(0, 2).toUpperCase(),
-    amount: { type: "USD", value: Math.round(amount * 100) / 100 }, applicant: { firstName, lastName, email }, sendEmail: true, referenceNumber: ref });
+    amount: { type: "USD", value: Math.round(amount * 100) / 100 }, applicant: { firstName, lastName, email }, sendEmail: true, referenceNumber: ref,
+    // Payment options on the quote are the autopay (ACH) rate, so the application asks for autopay too.
+    enrollments: ["AUTOPAY"] });
   const link = pickStr(res, ["link", "url", "applicationUrl"]);
   const loan = await db.financingLoan.upsert({ where: { referenceNumber: ref },
     update: { shareLink: link, shareEmail: email, amount, quoteId: q.id },

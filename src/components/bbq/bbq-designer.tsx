@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import {
   DEPTH, LIMITS, PIT_HEIGHT, frontEdge, pitFoot, pitPerimeter, bbqChecklist, bbqLines, bbqPalette, faceFinish, fitAt, ft, islandLength, islandOutline, itemProblems, legLength, legOuterKey,
-  newFirepit, newIsland, pitCap, runOf, shortName, unpricedParts, usesStone, usesStucco,
+  newFirepit, newIsland, pitCap, runOf, islandRuns, barRuns, runWords, runStart, shortName, unpricedParts, usesStone, usesStucco,
   STUCCO_TEXTURES, swatchBg, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices, type ColorChoice, type FaceKey, type Finish, type Firepit, type FirepitStyle, type Island, type Placed, type Run,
 } from "@/lib/bbq-design";
 import type { Bbq3DHandle, BbqViewName } from "./bbq-3d";
@@ -133,10 +133,11 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
     for (const p of x.items.filter((q) => q.island === n)) {
       const a = acc.get(p.productId); if (!a || a.mount === "none") continue;
       const i = out.islands[n];
-      let run: Run = p.run === "leg" && i.shape === "L" ? "leg" : "main";
+      const sides = islandRuns(i).map((r) => r.run);
+      let run: Run = sides.includes(p.run) ? p.run : "main";
       let at = fitAt(out, acc, n, run, a.w, a.mount, p.at, p.uid);
-      if (at === null && i.shape === "L") {
-        const other: Run = run === "main" ? "leg" : "main";
+      for (const other of sides) {
+        if (at !== null) break;
         const at2 = fitAt(out, acc, n, other, a.w, a.mount, 0, p.uid);
         if (at2 !== null) { run = other; at = at2; }
       }
@@ -193,7 +194,8 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
     })() : 0;
     let run: Run = "main";
     let at = fitAt(d, acc, n, "main", a.w, a.mount, want);
-    if (at === null && i.shape === "L") { run = "leg"; at = fitAt(d, acc, n, "leg", a.w, a.mount, 0); }
+    // No room on the front: try the leg, then the other sides (the rep can switch sides in the list below).
+    for (const r of islandRuns(i).map((x) => x.run).filter((x) => x !== "main")) { if (at !== null) break; at = fitAt(d, acc, n, r, a.w, a.mount, 0); if (at !== null) run = r; }
     if (at === null) {
       const msg = `No room for the ${shortName(a.name)} on ${d.islands.length > 1 ? `island ${n + 1}` : "the island"}. Make it longer or remove something.`;
       setNote(msg); setFlash({ id: a.id, text: msg, bad: true }); return;
@@ -518,9 +520,14 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
                             <li key={p.uid} className={`flex flex-wrap items-center gap-2 rounded-xl p-2 text-sm ${p.uid === selItem ? "bg-violet-50 ring-1 ring-violet-200" : bad.has(p.uid) ? "bg-red-50" : "bg-slate-50"}`}>
                               <button type="button" onClick={() => setSelItem(p.uid)} className="min-w-0 flex-1 text-left">
                                 <span className="block font-medium text-slate-900">{numbers.get(p.uid) ? `${numbers.get(p.uid)}. ` : ""}{shortName(a.name)}</span>
-                                <span className="block text-xs text-slate-500">{a.mount === "none" ? "Add-on" : `${d.islands.length > 1 ? `Island ${p.island + 1}, ` : ""}${p.run === "leg" ? "leg" : a.mount === "top" ? "countertop" : "front"}, ${ft(Math.round(p.at * 4) / 4)} from the ${p.run === "leg" ? "corner" : "left end"}`}{bad.has(p.uid) ? " · doesn't fit, move it" : ""}</span>
+                                <span className="block text-xs text-slate-500">{a.mount === "none" ? "Add-on" : `${d.islands.length > 1 ? `Island ${p.island + 1}, ` : ""}${runWords(i, p.run)}${a.mount === "top" ? " countertop" : ""}, ${ft(Math.round(p.at * 4) / 4)} from ${runStart(i, p.run)}`}{bad.has(p.uid) ? " · doesn't fit, move it" : ""}</span>
                               </button>
-                              {i.shape === "L" && a.mount !== "none" && <button type="button" onClick={() => moveItem(p.uid, p.island, p.run === "leg" ? "main" : "leg", 0)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">{p.run === "leg" ? "To the back run" : "To the leg"}</button>}
+                              {a.mount !== "none" && !readOnly && (
+                                <label className="flex items-center gap-1 text-xs text-slate-500"><span className="sr-only">Side</span>
+                                  <select value={p.run} onChange={(e) => moveItem(p.uid, p.island, e.target.value as Run, islandRuns(i).find((r) => r.run === e.target.value)!.length / 2)}
+                                    className="min-h-9 rounded-lg border border-slate-300 bg-white px-1.5 text-base text-slate-800 sm:text-xs">
+                                    {islandRuns(i).map((r) => <option key={r.run} value={r.run} disabled={a.mount === "top" && barRuns(i).includes(r.run)}>{r.label}{a.mount === "top" && barRuns(i).includes(r.run) ? " (bar)" : ""}</option>)}
+                                  </select></label>)}
                               {d.islands.length > 1 && a.mount !== "none" && <button type="button" onClick={() => moveItem(p.uid, (p.island + 1) % d.islands.length, "main", runOf(d.islands[(p.island + 1) % d.islands.length], "main").length / 2)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">Next island</button>}
                               <button type="button" onClick={() => removeItem(p.uid)} aria-label={`Remove ${shortName(a.name)}`} className="rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs text-red-700">Remove</button>
                             </li>);

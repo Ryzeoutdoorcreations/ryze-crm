@@ -1,7 +1,7 @@
 "use client";
 import { useRef, type ReactNode } from "react";
 import {
-  BAR_H, COUNTER_H, TOP_T, faceFinish, frontSpan, ft, islandOutline, islandRuns, legOuterKey, pitFoot, shortName,
+  BAR_H, COUNTER_H, TOP_T, faceFinish, frontSpan, ft, islandOutline, islandRuns, runStart, runWords, legOuterKey, pitFoot, shortName,
   type Accessory, type BbqDesign, type Island, type Pt,
 } from "@/lib/bbq-design";
 
@@ -86,9 +86,9 @@ function islandPlan(isl: Island, n: number, d: BbqDesign, acc: Map<string, Acces
 
 function runElevation(isl: Island, n: number, run: ReturnType<typeof islandRuns>[number], d: BbqDesign, acc: Map<string, Accessory>, num: Map<string, number>, multi: boolean): Section | null {
   const items = d.items.filter((p) => p.island === n && p.run === run.run).map((p) => ({ p, a: acc.get(p.productId)! })).filter((x) => x.a && x.a.mount !== "none");
-  if (!items.length && run.run === "leg") return null;
+  if (!items.length && run.run !== "main") return null;
   const L = run.length, head = 1.3, above = 1.2, below = 2.0, padX = 1.6;
-  const startName = isl.shape === "L" && (run.run === "leg" || isl.legSide === "left") ? "inside corner" : "left end";
+  const startName = runStart(isl, run.run).replace(/^the |^its /, "");
   return {
     w: L + padX * 2, h: head + above + COUNTER_H + below,
     draw: (ox, oy) => {
@@ -96,7 +96,7 @@ function runElevation(isl: Island, n: number, run: ReturnType<typeof islandRuns>
       const edges = [...new Set([0, L, ...items.flatMap(({ p, a }) => [r4(p.at - a.w / 2), r4(p.at + a.w / 2)])])].sort((a, b) => a - b);
       return (
         <g key={`el${n}${run.run}`}>
-          <text x={ox} y={oy + 0.45} fontSize={FS * 1.3} fontWeight={700} fill={INK}>{multi ? `Island ${n + 1} · ` : ""}{run.run === "leg" ? "leg of the L" : "cook side"}, face-on</text>
+          <text x={ox} y={oy + 0.45} fontSize={FS * 1.3} fontWeight={700} fill={INK}>{multi ? `Island ${n + 1} · ` : ""}{run.run === "main" ? "cook side" : runWords(isl, run.run)}, face-on</text>
           <text x={ox} y={oy + 0.85} fontSize={FS * 0.8} fill={MUTED}>Measured from the {startName} (on the left here). Countertop {inch(COUNTER_H)} high; grill and other countertop cutouts shown dashed above.</text>
           {/* body + countertop */}
           <rect x={gx(0)} y={gy(COUNTER_H)} width={L} height={COUNTER_H} fill="#f8fafc" stroke={INK} strokeWidth={0.04} />
@@ -176,16 +176,23 @@ export function BbqBuildSheet({ design, accessories, title, className }: { desig
   // Numbered list of everything placed, with the measurements a builder needs.
   const lines = placed.map((p) => {
     const a = acc.get(p.productId)!, isl = design.islands[p.island];
-    const from = isl.shape === "L" && (p.run === "leg" || isl.legSide === "left") ? "inside corner" : "left end";
+    const from = `${runWords(isl, p.run)}'s ${runStart(isl, p.run).replace(/^the |^its /, "")}`;
     const size = a.mount === "front" ? (() => { const s = frontSpan(design, acc, p); return `${inch(a.w)} wide × ${inch(s.top - s.bottom)} tall, bottom ${inch(s.bottom)} off the ground`; })() : `${inch(a.w)} wide countertop cutout`;
-    return `${num.get(p.uid)}. ${shortName(a.name)}${multi ? ` (island ${p.island + 1})` : ""}: ${size}. Left edge ${fmtLen(p.at - a.w / 2)} from the ${from}${p.run === "leg" ? " along the leg" : ""} (center ${fmtLen(p.at)}).`;
+    return `${num.get(p.uid)}. ${shortName(a.name)}${multi ? ` (island ${p.island + 1})` : ""}: ${size}. On the ${runWords(isl, p.run)}. Left edge ${fmtLen(p.at - a.w / 2)} from the ${from} (center ${fmtLen(p.at)}).`;
   });
   const extras = design.items.map((p) => acc.get(p.productId)).filter((a): a is Accessory => !!a && a.mount === "none").map((a) => shortName(a.name));
   if (extras.length) lines.push(`Also: ${extras.join(", ")}.`);
   if (design.gas) lines.push(`Gas: ${design.gas === "natural" ? "natural gas" : "propane"}${design.gasLine ? ", gas line run by Ryze" : ""}.`);
   if (design.notes) lines.push(`Notes: ${design.notes}`);
   const W = Math.max(14, ...sections.map((s) => s.w)) + 1;
-  const listH = 1.2 + lines.length * 0.55 + 0.6;
+  // Wrap the list to the drawing's width (about 0.5 × text size per character).
+  const maxChars = Math.max(40, Math.floor((W - 1) / (FS * 0.9 * 0.5)));
+  const wrapped = lines.flatMap((l) => {
+    const out: string[] = []; let cur = "";
+    for (const w of l.split(" ")) { if ((cur + " " + w).trim().length > maxChars && cur) { out.push(cur); cur = `    ${w}`; } else cur = cur ? `${cur} ${w}` : w; }
+    return [...out, cur];
+  });
+  const listH = 1.2 + wrapped.length * 0.55 + 0.6;
   let y = 1.6;
   const drawn = sections.map((s) => { const g = s.draw(0.5, y); y += s.h + 0.6; return g; });
   const H = y + listH;
@@ -217,7 +224,7 @@ export function BbqBuildSheet({ design, accessories, title, className }: { desig
           {drawn}
           <g>
             <text x={0.5} y={y + 0.4} fontSize={FS * 1.3} fontWeight={700} fill={INK}>Items</text>
-            {lines.map((l, k) => <text key={k} x={0.5} y={y + 1.0 + k * 0.55} fontSize={FS * 0.9} fill={INK}>{l}</text>)}
+            {wrapped.map((l, k) => <text key={k} x={0.5} y={y + 1.0 + k * 0.55} fontSize={FS * 0.9} fill={INK} xmlSpace="preserve">{l}</text>)}
           </g>
         </svg>
       </div>

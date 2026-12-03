@@ -616,8 +616,9 @@ export const Bbq3D = forwardRef<Bbq3DHandle, Bbq3DProps>(function Bbq3D(props, r
         for (const R of islandRuns(isl)) {
           const rel = { x: loc.x - R.start.x, z: loc.z - R.start.z };
           const along = rel.x * R.dir.x + rel.z * R.dir.z, across = rel.x * R.normal.x + rel.z * R.normal.z;
+          // Closest side wins (the finger over the counter near the back picks the back side).
           const outBy = Math.max(0, -along, along - R.length) + Math.max(0, across - 3, -DEPTH - 3 - across);
-          const score = Math.abs(across + DEPTH / 2) * 0.5 + outBy * 3;
+          const score = Math.abs(across + (a.mount === "top" ? 0.9 : 0)) * 0.5 + outBy * 3;
           if (!best || score < best.score) best = { island: n, run: R.run, at: Math.min(R.length - a.w / 2, Math.max(a.w / 2, Math.round(along * 4) / 4)), score };
         }
       });

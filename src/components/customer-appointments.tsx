@@ -8,7 +8,8 @@ import { siroReady } from "@/lib/siro";
 import { listReps } from "@/lib/reps";
 import { regionOf } from "@/lib/geo";
 import { APPOINTMENT_STATUS } from "@/lib/leads";
-import { appointmentStatusAction, updateAppointmentAction } from "@/app/(app)/leads/actions";
+import { updateAppointmentAction } from "@/app/(app)/leads/actions";
+import { AppointmentStatusButtons } from "@/components/offline/appointment-status-buttons";
 
 const TZ = "America/Phoenix";
 const azDate = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: TZ });
@@ -31,7 +32,7 @@ export async function CustomerAppointments({ customerId, focusId, canEdit: canEd
       where: { customerId, OR: [{ status: { in: ["scheduled", "confirmed"] } }, ...(focusId ? [{ id: focusId }] : [])] },
       orderBy: { startAt: "asc" }, take: 5,
       include: { assignedTo: { select: { name: true } }, shadows: { select: { id: true, name: true }, orderBy: { name: "asc" } }, opportunity: { select: { stage: { select: { name: true } }, property: { select: { street1: true, city: true } } } },
-        customer: { select: { billingStreet1: true, billingCity: true } } },
+        customer: { select: { displayName: true, billingStreet1: true, billingCity: true } } },
     }),
     canEditAny ? listReps() : Promise.resolve([]),
   ]);
@@ -84,10 +85,9 @@ export async function CustomerAppointments({ customerId, focusId, canEdit: canEd
             )}
             {canEdit && (
               <div className="flex flex-wrap gap-2">
-                {(NEXT[a.status] ?? []).map(([s, label]) => (
-                  <form key={s} action={appointmentStatusAction}><input type="hidden" name="appointmentId" value={a.id} /><input type="hidden" name="status" value={s} />
-                    <button className={`rounded-md border px-2.5 py-1 text-xs ${s === "cancelled" || s === "no_show" ? "border-slate-300 text-slate-600" : "border-teal-300 text-teal-800 hover:bg-teal-50"}`}>{label}</button></form>
-                ))}
+                <AppointmentStatusButtons appointmentId={a.id} customer={a.customer.displayName} done={APPOINTMENT_STATUS}
+                  buttons={(NEXT[a.status] ?? []).map(([s, label]) => ({ status: s, label,
+                    className: `rounded-md border px-2.5 py-1 text-xs ${s === "cancelled" || s === "no_show" ? "border-slate-300 text-slate-600" : "border-teal-300 text-teal-800 hover:bg-teal-50"}` }))} />
               </div>
             )}
             {editable && (

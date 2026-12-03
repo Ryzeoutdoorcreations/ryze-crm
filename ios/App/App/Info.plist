@@ -81,6 +81,11 @@
 		<string>location</string>
 		<string>remote-notification</string>
 	</array>
+	<key>WKAppBoundDomains</key>
+	<array>
+		<string>ryzeos.net</string>
+		<string>www.ryzeos.net</string>
+	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
 </dict>

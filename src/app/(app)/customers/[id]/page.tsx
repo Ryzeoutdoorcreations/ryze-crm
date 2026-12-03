@@ -34,6 +34,7 @@ import { CopyLink } from "@/components/copy-link";
 import { reviewStatusLabel, sendReviewNow, setReviewOptOut } from "@/lib/reviews";
 import { CO_STATUS } from "@/lib/change-orders";
 import { canEditChangeOrders, canSeeChangeOrders } from "@/lib/change-order-access";
+import { NoteForm } from "@/components/offline/note-form";
 import { DesktopHeader, InfoRow, linkCls, PropertiesCard, WorkOverview, BillingCard, PlusMenu, MoneyCard, TagsCard, LastCommunicationCard, NotesCard,
   WORK_KINDS, type WorkKind, type WorkRow } from "@/components/customer-desktop";
 
@@ -79,19 +80,6 @@ async function revokePortalAction(formData: FormData) {
   await assertCustomer(session, id);
   await revokePortal(id, session.user.id);
   redirect(`/customers/${id}?tab=details&portal=${encodeURIComponent("Signed out everywhere. Old portal links no longer work; send a new one when they need it.")}#portal`);
-}
-
-async function addNote(formData: FormData) {
-  "use server";
-  const session = await requireAccess("customers", "edit");
-  const { user } = session;
-  const customerId = String(formData.get("customerId"));
-  await assertCustomer(session, customerId);
-  const body = String(formData.get("body") ?? "").trim();
-  if (!body) return;
-  const a = await db.activity.create({ data: { type: "note", body, customerId, userId: user.id } });
-  await audit(user.id, "activity", a.id, "create", { customerId });
-  revalidatePath(`/customers/${customerId}`);
 }
 
 /** "Don't send review request" (e.g. after a bad experience), and switching it back on. */
@@ -512,11 +500,9 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       {tab === "notes" && (
         <section className="space-y-3">
           {canEdit && (
-            <form action={addNote} className="flex gap-2 rounded-xl border border-slate-200 bg-white p-3">
-              <input type="hidden" name="customerId" value={c.id} />
-              <textarea name="body" rows={2} placeholder="Add a note about this client" className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm" />
-              <button className="self-end rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white">Save</button>
-            </form>
+            <div className="rounded-xl border border-slate-200 bg-white p-3">
+              <NoteForm kind="note" customerId={c.id} who={c.displayName} placeholder="Add a note about this client" />
+            </div>
           )}
           {notes.length ? (
             <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white text-sm">{notes.map((n) => (
@@ -618,11 +604,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         <NotesCard total={notes.length} allHref={tabHref("notes")}
           notes={notes.slice(0, 3).map((n) => ({ id: n.id, body: n.body ?? "", author: n.user?.name ?? null, when: stamp(n.occurredAt) }))}
           add={canEdit && (
-            <form action={addNote} className="space-y-2">
-              <input type="hidden" name="customerId" value={c.id} />
-              <textarea name="body" rows={3} placeholder="Add a note about this client" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-              <button className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white">Save note</button>
-            </form>
+            <NoteForm kind="note" customerId={c.id} who={c.displayName} placeholder="Add a note about this client" layout="stack" rows={3} button="Save note" />
           )} />
       </aside>
     </div>

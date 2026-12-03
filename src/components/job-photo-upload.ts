@@ -1,5 +1,6 @@
 "use client";
 import { shrinkImage } from "@/components/image-shrinker";
+import { enqueue, looksOffline, outboxUser, packFiles } from "@/lib/offline/outbox";
 
 /** Where a photo goes and what it is. */
 export type PhotoTarget = {
@@ -35,29 +36,62 @@ function fields(fd: FormData, t: PhotoTarget, spot: Spot, takenAt: number) {
   fd.set("takenAt", String(takenAt));
 }
 
-async function post(url: string, body: BodyInit): Promise<{ id?: string; chunk?: number; error?: string }> {
+type Sent = { id?: string; chunk?: number; error?: string; offline?: boolean; status?: number };
+const NO_SIGNAL = "Upload failed. Check your signal and try again.";
+
+async function post(url: string, body: BodyInit): Promise<Sent> {
+  if (looksOffline()) return { error: NO_SIGNAL, offline: true };
   for (let attempt = 0; ; attempt++) {
     try {
       const r = await fetch(url, { method: "POST", body });
       const j = await r.json().catch(() => ({}));
       if (r.ok) return j;
-      if (r.status < 500 || attempt >= 2) return { error: j.error ?? "Upload failed." };
+      // 502/503/504: the phone reached a network but not the server (weak signal, captive wifi): try again later
+      if (r.status < 500 || attempt >= 2) return { error: j.error ?? "Upload failed.", status: r.status, offline: r.status >= 502 };
     } catch {
-      if (attempt >= 2) return { error: "Upload failed. Check your signal and try again." };
+      if (attempt >= 2 || looksOffline()) return { error: NO_SIGNAL, offline: true };
     }
     await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
   }
 }
 
-/** One photo. Returns an error message, or "". */
-export async function uploadPhoto(file: File, t: PhotoTarget, spot: Spot = null, takenAt = file.lastModified || Date.now()) {
+/** `queue: false` is for the outbox itself: report a lost signal instead of queueing again. */
+type SendOpts = { queue?: boolean };
+export type SendResult = { error: string; offline?: boolean; status?: number };
+
+/**
+ * No signal: the photo or video waits on the phone (Waiting to upload) and goes up on its own later.
+ * Counts as done for the person, so the screen doesn't show an error.
+ */
+async function keepForLater(file: File, t: PhotoTarget, spot: Spot, takenAt: number, video: boolean) {
+  if (!outboxUser()) return false;
+  try {
+    const where = t.punchItemId ? "punch list" : t.checkInId ? "check-in" : (t.tag || "photo").replace("_", " ");
+    await enqueue({ kind: "media", label: `${video ? "Video" : "Photo"} (${where})`, payload: { target: t, spot, takenAt, video }, files: packFiles([file]) });
+    return true;
+  } catch { return false; } // storage full or blocked: show the normal error
+}
+
+async function sendPhoto(file: File, t: PhotoTarget, spot: Spot, takenAt: number): Promise<SendResult> {
   const photo = await shrinkImage(file);
   const fd = new FormData();
   fields(fd, t, spot, takenAt);
   fd.set("photo", photo);
   const th = await thumbOf(photo);
   if (th) fd.set("thumb", new File([th], "thumb.jpg", { type: "image/jpeg" }));
-  return (await post("/api/photos", fd)).error ?? "";
+  const r = await post("/api/photos", fd);
+  return { error: r.error ?? "", offline: r.offline, status: r.status };
+}
+
+/** One photo. Returns an error message, or "". With no signal it waits on the phone and returns "". */
+export async function uploadPhoto(file: File, t: PhotoTarget, spot: Spot = null, takenAt = file.lastModified || Date.now(), opts: SendOpts = {}) {
+  return (await sendPhotoOrKeep(file, t, spot, takenAt, opts)).error;
+}
+
+export async function sendPhotoOrKeep(file: File, t: PhotoTarget, spot: Spot, takenAt: number, opts: SendOpts = {}): Promise<SendResult> {
+  const r = await sendPhoto(file, t, spot, takenAt);
+  if (r.offline && opts.queue !== false && (await keepForLater(file, t, spot, takenAt, false))) return { error: "" };
+  return r;
 }
 
 /** A still frame and the length of a video file. */
@@ -73,8 +107,19 @@ export async function videoInfo(file: File): Promise<{ thumb: Blob | null; durat
   } catch { return { thumb: null, duration: null }; } finally { URL.revokeObjectURL(url); }
 }
 
-/** A video, sent in 4 MB pieces. onProgress gets 0..1. */
-export async function uploadVideo(file: File, t: PhotoTarget, spot: Spot = null, onProgress?: (f: number) => void, takenAt = file.lastModified || Date.now()) {
+/** A video, sent in 4 MB pieces. onProgress gets 0..1. With no signal it waits on the phone and returns "". */
+export async function uploadVideo(file: File, t: PhotoTarget, spot: Spot = null, onProgress?: (f: number) => void, takenAt = file.lastModified || Date.now(), opts: SendOpts = {}) {
+  return (await sendVideoOrKeep(file, t, spot, onProgress, takenAt, opts)).error;
+}
+
+export async function sendVideoOrKeep(file: File, t: PhotoTarget, spot: Spot, onProgress: ((f: number) => void) | undefined, takenAt: number, opts: SendOpts = {}): Promise<SendResult> {
+  const r = await sendVideo(file, t, spot, onProgress, takenAt);
+  if (r.offline && opts.queue !== false && (await keepForLater(file, t, spot, takenAt, true))) return { error: "" };
+  return r;
+}
+
+async function sendVideo(file: File, t: PhotoTarget, spot: Spot, onProgress: ((f: number) => void) | undefined, takenAt: number): Promise<SendResult> {
+  if (looksOffline()) return { error: NO_SIGNAL, offline: true };
   const { thumb, duration } = await videoInfo(file);
   const fd = new FormData();
   fields(fd, t, spot, takenAt);
@@ -82,14 +127,18 @@ export async function uploadVideo(file: File, t: PhotoTarget, spot: Spot = null,
   if (duration) fd.set("duration", String(duration));
   if (thumb) fd.set("thumb", new File([thumb], "thumb.jpg", { type: "image/jpeg" }));
   const start = await post("/api/photos", fd);
-  if (!start.id || !start.chunk) return start.error ?? "Upload failed.";
+  if (!start.id || !start.chunk) return { error: start.error ?? "Upload failed.", offline: start.offline, status: start.status };
   const pieces = Math.ceil(file.size / start.chunk);
   for (let i = 0; i < pieces; i++) {
     const r = await post(`/api/photos/${start.id}/chunk?i=${i}`, file.slice(i * start.chunk, (i + 1) * start.chunk));
-    if (r.error) return r.error;
+    if (r.error) {
+      // signal lost part way: the whole video waits on the phone; the half-sent copy never shows (it never finished)
+      return { error: r.error, offline: r.offline, status: r.status };
+    }
     onProgress?.((i + 1) / pieces);
   }
-  return (await post(`/api/photos/${start.id}/finish`, "")).error ?? "";
+  const done = await post(`/api/photos/${start.id}/finish`, "");
+  return { error: done.error ?? "", offline: done.offline, status: done.status };
 }
 
 /** Photos and videos one at a time. Returns an error message, if any. */

@@ -18,7 +18,10 @@ const config: CapacitorConfig = {
   ios: {
     contentInset: "never",
     backgroundColor: "#ffffff",
-    limitsNavigationsToAppBoundDomains: false,
+    // ryzeos.net is the app's "app-bound domain" (WKAppBoundDomains in ios/App/App/Info.plist). iPhone only lets an app's
+    // web view run a service worker for app-bound domains, and the service worker (public/sw.js) is what keeps today's
+    // screens on the phone so they still open with no signal. Other sites still open in Safari as before.
+    limitsNavigationsToAppBoundDomains: true,
     // Lets the website tell it's inside the app.
     appendUserAgent: "RyzeOSApp/1",
   },

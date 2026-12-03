@@ -43,6 +43,7 @@ export function AppNav({ items, tabs, user, role, logout, messages, texts, theme
     const fast = d.dy / Math.max(Date.now() - d.t, 1) > 0.5;
     if (d.dy > 90 || (fast && d.dy > 30)) setOpen(false); else setDy(0);
   };
+  const badges = useBadges(path, { messages: !!messages, texts: !!texts });
   const tabItems = tabs.map((h) => items.find((i) => i.href === h)).filter(Boolean) as NavItem[];
   const link = (n: NavItem, cls: string) => (
     <Link key={n.href} href={n.href} aria-current={active(path, n.href) ? "page" : undefined} className={cls}>
@@ -64,9 +65,9 @@ export function AppNav({ items, tabs, user, role, logout, messages, texts, theme
             <span aria-hidden>✨</span><span className="max-[389px]:hidden">Ask AXIS</span>
           </Link>
         )}
-        {texts && <TextsButton path={path} first={!ai} />}
-        {messages && <MessagesButton path={path} first={!ai && !texts} />}
-        <NotificationBell path={path} first={!ai && !texts && !messages} />
+        {texts && <TextsButton path={path} first={!ai} count={badges.texts} />}
+        {messages && <MessagesButton path={path} first={!ai && !texts} count={badges.messages} />}
+        <NotificationBell path={path} first={!ai && !texts && !messages} count={badges.notifications} />
       </header>
 
       {/* Bottom bar (all screens): the main screens, big enough for a thumb, plus "More" */}
@@ -104,23 +105,46 @@ export function AppNav({ items, tabs, user, role, logout, messages, texts, theme
   );
 }
 
-/** Top-right 💬 with the unread count (team messages). Checks every 30 seconds; the Messages screen updates it live. */
-function MessagesButton({ path, first }: { path: string; first: boolean }) {
-  const [n, setN] = useState(0);
+type Badges = { notifications: number; messages: number; texts: number };
+
+/**
+ * The top bar's counts, fetched together from /api/badges: once when the page changes (which also clears notifications
+ * pointing at that page), every 30 seconds while the app is on screen, and when it comes back on screen.
+ * One request instead of three keeps the server free for the taps that matter (speed pass, 2026-12-03).
+ */
+function useBadges(path: string, want: { messages: boolean; texts: boolean }) {
+  const [b, setB] = useState<Badges>({ notifications: 0, messages: 0, texts: 0 });
+  const wantKey = [want.messages && "messages", want.texts && "texts"].filter(Boolean).join(",");
+  useEffect(() => {
+    let live = true;
+    const check = async (withPath = false) => {
+      if (document.hidden) return;
+      try {
+        const r = await fetch(`/api/badges?want=${wantKey}${withPath ? `&path=${encodeURIComponent(path)}` : ""}`, { cache: "no-store" });
+        if (r.ok && live) setB(await r.json());
+      } catch {}
+    };
+    void check(true);
+    const tick = () => void check();
+    const t = setInterval(tick, 30_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => { live = false; clearInterval(t); document.removeEventListener("visibilitychange", tick); };
+  }, [path, wantKey]);
+  return b;
+}
+
+/** Top-right 💬 with the unread count (team messages). The Messages screen updates it live. */
+function MessagesButton({ path, first, count }: { path: string; first: boolean; count: number }) {
+  const [live, setLive] = useState<number | null>(null);
   const inMessages = path.startsWith("/messages");
   useEffect(() => {
-    const onCount = (e: Event) => setN(Number((e as CustomEvent).detail) || 0);
+    const onCount = (e: Event) => setLive(Number((e as CustomEvent).detail) || 0);
     window.addEventListener("ryze:unread", onCount);
-    if (inMessages) return () => window.removeEventListener("ryze:unread", onCount);
-    const check = async () => {
-      if (document.hidden) return;
-      try { const r = await fetch("/api/messages/unread", { cache: "no-store" }); if (r.ok) setN((await r.json()).total ?? 0); } catch {}
-    };
-    void check();
-    const t = setInterval(check, 30_000);
-    document.addEventListener("visibilitychange", check);
-    return () => { window.removeEventListener("ryze:unread", onCount); clearInterval(t); document.removeEventListener("visibilitychange", check); };
-  }, [inMessages]);
+    return () => window.removeEventListener("ryze:unread", onCount);
+  }, []);
+  // The Messages screen's own count wins while it's open; elsewhere the 30-second check does.
+  useEffect(() => { if (!inMessages) setLive(null); }, [inMessages, count]);
+  const n = inMessages && live !== null ? live : count;
   return (
     <Link href="/messages" aria-label={n ? `Messages, ${n} unread` : "Messages"} aria-current={inMessages ? "page" : undefined}
       className={`relative ${first ? "ml-auto" : ""} flex h-9 w-9 items-center justify-center rounded-full text-xl hover:bg-white/10 aria-[current=page]:bg-white/15`}>
@@ -130,20 +154,9 @@ function MessagesButton({ path, first }: { path: string; first: boolean }) {
   );
 }
 
-/** Top-right 📱 with unread customer texts (GoHighLevel). Checks every 30 seconds. */
-function TextsButton({ path, first }: { path: string; first: boolean }) {
-  const [n, setN] = useState(0);
+/** Top-right 📱 with unread customer texts (GoHighLevel). */
+function TextsButton({ path, first, count: n }: { path: string; first: boolean; count: number }) {
   const here = path.startsWith("/texts");
-  useEffect(() => {
-    const check = async () => {
-      if (document.hidden) return;
-      try { const r = await fetch("/api/texts/unread", { cache: "no-store" }); if (r.ok) setN((await r.json()).total ?? 0); } catch {}
-    };
-    void check();
-    const t = setInterval(check, 30_000);
-    document.addEventListener("visibilitychange", check);
-    return () => { clearInterval(t); document.removeEventListener("visibilitychange", check); };
-  }, [path]);
   return (
     <Link href="/texts" aria-label={n ? `Customer texts, ${n} unread` : "Customer texts"} aria-current={here ? "page" : undefined}
       className={`relative ${first ? "ml-auto" : ""} flex h-9 w-9 items-center justify-center rounded-full text-xl hover:bg-white/10 aria-[current=page]:bg-white/15`}>
@@ -169,25 +182,12 @@ function ago(iso: string) {
  * Top-right 🔔 (David, 2026-12-01): every notification meant for this person (new leads, approvals, finished jobs,
  * approved quotes…) with the unread count. Tap one to open it; opening a page also clears the ones pointing at it.
  */
-function NotificationBell({ path, first }: { path: string; first: boolean }) {
+function NotificationBell({ path, first, count }: { path: string; first: boolean; count: number }) {
   const router = useRouter();
   const [n, setN] = useState(0);
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<Note[] | null>(null);
-  useEffect(() => {
-    const check = async (withPath = false) => {
-      if (document.hidden) return;
-      try {
-        const r = await fetch(`/api/notifications/unread${withPath ? `?path=${encodeURIComponent(path)}` : ""}`, { cache: "no-store" });
-        if (r.ok) setN((await r.json()).total ?? 0);
-      } catch {}
-    };
-    void check(true);
-    const tick = () => void check();
-    const t = setInterval(tick, 30_000);
-    document.addEventListener("visibilitychange", tick);
-    return () => { clearInterval(t); document.removeEventListener("visibilitychange", tick); };
-  }, [path]);
+  useEffect(() => setN(count), [count]);
   useEffect(() => setOpen(false), [path]);
   useEffect(() => {
     if (!open) return;

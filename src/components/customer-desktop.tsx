@@ -174,7 +174,7 @@ export function WorkOverview({ rows, filter, filterHref, showAllHref, limit, act
                     <div className="flex items-center gap-3">
                       <span className={`shrink-0 ${k.tint}`}><ListIcon icon={k.icon} /></span>
                       <div className="min-w-0">
-                        {r.href ? <Link href={r.href} className="block truncate font-semibold text-slate-900 hover:underline">{r.title}</Link> : <p className="truncate font-semibold text-slate-900">{r.title}</p>}
+                        {r.href ? <Link href={r.href} prefetch={false} className="block truncate font-semibold text-slate-900 hover:underline">{r.title}</Link> : <p className="truncate font-semibold text-slate-900">{r.title}</p>}
                         {r.sub && <p className="truncate text-slate-500">{r.sub}</p>}
                       </div>
                     </div>

@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { NavProgress } from "@/components/nav-progress";
 import { ImageShrinker } from "@/components/image-shrinker";
 import { RowLinks } from "@/components/row-links";
+import { TransitionNudge } from "@/components/transition-nudge";
 import { redirect } from "next/navigation";
 import { getSession, destroySession } from "@/lib/auth";
 import { navFor, textsVisible } from "@/lib/nav";
@@ -36,6 +37,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <Suspense><NavProgress /></Suspense>
       <ImageShrinker />
       <RowLinks />
+      <TransitionNudge />
       <NativeApp />
       <ThemeSync theme={asTheme(session.user.theme)} />
       {/* Stays mounted after an auto clock-out so its notice survives the refresh. */}

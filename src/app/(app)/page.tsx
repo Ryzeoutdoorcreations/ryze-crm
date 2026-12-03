@@ -67,7 +67,7 @@ export default async function Home() {
             <section className="rounded-2xl border border-slate-200 bg-white p-4">
               <h2 className="font-semibold text-slate-900">Your to-dos</h2>
               <ul className="mt-2 divide-y divide-slate-100">{tasks.map((t) => (
-                <li key={t.id}><Link href={t.customer ? `/customers/${t.customer.id}` : "/tasks"} className="flex items-center gap-3 py-3">
+                <li key={t.id}><Link href={t.customer ? `/customers/${t.customer.id}` : `/schedule/item/task/${t.id}`} className="flex items-center gap-3 py-3">
                   <span className={`w-20 shrink-0 text-sm ${t.dueAt < dayStart ? "font-semibold text-red-600" : "text-slate-500"}`}>{t.dueAt < dayStart ? "Overdue" : t.hasTime ? time(t.dueAt) : "Today"}</span>
                   <span className="min-w-0"><span className="block truncate font-medium text-slate-900">{t.title}</span>
                     {t.customer && <span className="block truncate text-sm text-slate-500">{t.customer.displayName}</span>}</span>

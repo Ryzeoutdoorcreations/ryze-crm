@@ -5,7 +5,7 @@
  * and handed to the pergola installer on the pergola work order.
  *
  * A quote with a pergola on it can't be sent or presented until every item on the checklist below is done.
- * The color, fan and light lists live in Settings > Pergola designer (colors are Ryze's; fans and lights are still placeholders).
+ * The color, fan and light lists live in Settings > Pergola designer (Ryze's colors, fan and lights).
  *
  * Shared by the server and the browser: no database code here.
  */
@@ -193,6 +193,7 @@ export const DEFAULT_CHOICES = {
   rafterColors: RYZE_COLORS,
   coverColors: RYZE_COLORS,
   ceilingColors: RYZE_COLORS,
-  fans: "52\" outdoor ceiling fan\n60\" outdoor ceiling fan\n52\" fan with light kit",
-  lights: "LED can lights\nLED puck lights\nLED strip lights (along beams)\nString lights",
+  // David, 2026-12-03: one option each.
+  fans: "Standard 52\" fan",
+  lights: "Standard LED recessed lights",
 };

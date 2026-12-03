@@ -3,7 +3,7 @@
  * They run every hour (netlify/functions/run-automations.mts) and also when someone opens the pipeline or
  * leads page, at most every 10 minutes, so they keep working even if the hourly job is not set up.
  */
-import { closeOverdueClocks } from "./events";
+import { closeOverdueClocks, locateNewEvents } from "./events";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { db } from "./db";
 import { moveDeal } from "./sales-flow";
@@ -44,6 +44,9 @@ export async function runAutomations(userId: string | null = null) {
   // Events team: anyone still on the clock after their event closed is clocked out at closing time.
   const clocks = await closeOverdueClocks().catch((e) => { console.error("event clock-outs", e); return 0; });
   if (clocks) results.push({ rule: "Event clock-outs at closing", moved: clocks });
+  // Events added in bulk: find each booth's spot from its address for the clock-out geofence.
+  const located = await locateNewEvents().catch((e) => { console.error("event lookups", e); return 0; });
+  if (located) results.push({ rule: "Event addresses found on the map", moved: located });
   // GoodLeap has no webhooks, so loan statuses are checked here (hourly).
   const loans = await refreshOpenLoans().catch((e) => { console.error("GoodLeap refresh", e); return 0; });
   if (loans) results.push({ rule: "GoodLeap loan status check", moved: loans });

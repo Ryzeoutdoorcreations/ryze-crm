@@ -223,9 +223,9 @@ export function customerSite(c: { billingStreet1: string | null; billingStreet2:
 
 /** The color, fan and light lists from Settings > Pergola designer. */
 export async function pergolaChoices(): Promise<PergolaChoices> {
-  const [p, r, c, f, l] = await Promise.all([getSetting("pergola.postColors"), getSetting("pergola.rafterColors"), getSetting("pergola.ceilingColors"),
-    getSetting("pergola.fans"), getSetting("pergola.lights")]);
-  return { postColors: parseColors(p), rafterColors: parseColors(r), ceilingColors: parseColors(c), fans: parseList(f), lights: parseList(l) };
+  const [p, r, tc, c, f, l] = await Promise.all([getSetting("pergola.postColors"), getSetting("pergola.rafterColors"), getSetting("pergola.coverColors"),
+    getSetting("pergola.ceilingColors"), getSetting("pergola.fans"), getSetting("pergola.lights")]);
+  return { postColors: parseColors(p), rafterColors: parseColors(r), coverColors: parseColors(tc), ceilingColors: parseColors(c), fans: parseList(f), lights: parseList(l) };
 }
 
 /** Does any option on this quote have a pergola line (Settings > Gallery "Pergolas" words)? */

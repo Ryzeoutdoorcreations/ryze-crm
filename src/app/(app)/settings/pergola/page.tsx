@@ -10,8 +10,8 @@ const area = "block w-full rounded-xl border border-slate-300 px-3 py-2 font-mon
 export default async function PergolaSettingsPage({ searchParams }: { searchParams: Promise<{ ok?: string }> }) {
   await requirePriceBookAdmin();
   const sp = await searchParams;
-  const [post, rafter, ceiling, fans, lights] = await Promise.all([getSetting("pergola.postColors"), getSetting("pergola.rafterColors"),
-    getSetting("pergola.ceilingColors"), getSetting("pergola.fans"), getSetting("pergola.lights")]);
+  const [post, rafter, cover, ceiling, fans, lights] = await Promise.all([getSetting("pergola.postColors"), getSetting("pergola.rafterColors"),
+    getSetting("pergola.coverColors"), getSetting("pergola.ceilingColors"), getSetting("pergola.fans"), getSetting("pergola.lights")]);
   const colorBox = (name: string, label: string, value: string, hint: string) => (
     <label className="block space-y-1.5">
       <span className="block font-semibold text-slate-900">{label}</span>
@@ -38,6 +38,7 @@ export default async function PergolaSettingsPage({ searchParams }: { searchPara
       <form action={savePergolaChoicesAction} className="space-y-5 rounded-xl border border-slate-200 bg-white p-4">
         {colorBox("postColors", "Main post colors", post, "Posts and beams.")}
         {colorBox("rafterColors", "Rafter colors", rafter, "Rafters and lattice slats.")}
+        {colorBox("coverColors", "Top cover colors", cover, "The top of a solid roof, seen from above. Picked separately from the ceiling.")}
         {colorBox("ceilingColors", "Ceiling colors", ceiling, "The underside of a solid top.")}
         {listBox("fans", "Fan options", fans, "One per line. \"No fan\" is always offered. A name with 60 draws a bigger fan; a name with \"light\" adds a light kit.")}
         {listBox("lights", "Light options", lights, "One per line. \"No lights\" is always offered. Names with \"strip\" run along the beams, names with \"string\" hang across; anything else is placed one by one.")}
@@ -46,7 +47,8 @@ export default async function PergolaSettingsPage({ searchParams }: { searchPara
       <section className="space-y-1 rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700">
         <h2 className="font-semibold text-slate-900">How it works</h2>
         <ul className="list-disc space-y-1 pl-5">
-          <li>A quote with a pergola line (the words in Settings, Gallery, Pergolas) shows a <b>Pergola design</b> card. The rep can&apos;t send or present it until the checklist is done: size, top style, post, rafter and ceiling colors, fan and lights, and where they go.</li>
+          <li>A quote with a pergola line (the words in Settings, Gallery, Pergolas) shows a <b>Pergola design</b> card. The rep can&apos;t send or present it until the checklist is done: size, top style, post, rafter, top cover and ceiling colors, fan and lights, and where they go.</li>
+          <li>Privacy walls (diagonal 2×6 boards, post to post) are optional. Reps pick the sides and how far down from the top each one comes.</li>
           <li>The client sees the 3D pergola on their proposal and can turn it around. Prices aren&apos;t part of the design.</li>
           <li>When the contract is signed, the design goes to the pergola installer&apos;s work order with a top-down plan of the fans and lights.</li>
         </ul>

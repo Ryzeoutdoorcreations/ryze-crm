@@ -6,7 +6,7 @@ import { setSetting } from "@/lib/settings";
 import { DEFAULT_CHOICES } from "@/lib/pergola-design";
 import { requirePriceBookAdmin } from "../price-book/actions";
 
-const KEYS = { postColors: "pergola.postColors", rafterColors: "pergola.rafterColors", ceilingColors: "pergola.ceilingColors", fans: "pergola.fans", lights: "pergola.lights" } as const;
+const KEYS = { postColors: "pergola.postColors", rafterColors: "pergola.rafterColors", coverColors: "pergola.coverColors", ceilingColors: "pergola.ceilingColors", fans: "pergola.fans", lights: "pergola.lights" } as const;
 
 /** Saves the pergola designer's lists (Settings > Pergola designer). An emptied box goes back to the starter list. */
 export async function savePergolaChoicesAction(f: FormData) {

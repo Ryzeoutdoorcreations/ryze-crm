@@ -2,10 +2,10 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { NONE, PREVIEW_SIZE, lightKind, postLayout, sideWall, type PergolaDesign } from "@/lib/pergola-design";
+import { NONE, PREVIEW_SIZE, lightKind, postLayout, privacyLayout, sideWall, type PergolaDesign } from "@/lib/pergola-design";
 
 /** Colors (hex) for the parts, already looked up from the Settings lists. */
-export type Palette = { post: string; rafter: string; ceiling: string };
+export type Palette = { post: string; rafter: string; cover: string; ceiling: string };
 export type ViewName = "corner" | "front" | "under" | "top";
 export type Pergola3DHandle = { snapshot: () => string | null; setView: (v: ViewName) => void };
 
@@ -93,8 +93,8 @@ function buildPergola(d: PergolaDesign, pal: Palette) {
   const topOfRafters = beamTop + RAFTER_H;
 
   if (d.top === "solid") {
-    // Roof panel: white on top, the ceiling color underneath.
-    const roofTop = mat("#f1f1ee"), under = mat(pal.ceiling, { roughness: 0.7 });
+    // Roof panel: the top cover color on top, the ceiling color underneath.
+    const roofTop = mat(pal.cover), under = mat(pal.ceiling, { roughness: 0.7 });
     g.add(box(W + 0.2, 0.22, rafterLen + 0.2, [roofTop, roofTop, roofTop, under, roofTop, roofTop], 0, topOfRafters + 0.11, rafterZ));
   } else {
     // Lattice: slats across the rafters (shows see-through until a top is chosen).
@@ -102,6 +102,45 @@ function buildPergola(d: PergolaDesign, pal: Palette) {
     const at: [number, number, number][] = [];
     for (let i = 0; i <= sn; i++) at.push([0, topOfRafters + SLAT / 2, rafterZ - rafterLen / 2 + SLAT / 2 + (i * (rafterLen - SLAT)) / sn]);
     g.add(boxes(W, SLAT, SLAT, d.top === "lattice" ? rafterM : mat(pal.rafter, { transparent: true, opacity: 0.35 }), at));
+  }
+
+  // Privacy walls: 2×6 boards (5½″ × 1½″) on a 45° diagonal, 6″ on center, from post to post, hanging from the beam down.
+  const walls = privacyLayout(d);
+  if (walls.length) {
+    const BW = 5.5 / 12, BT = 1.5 / 12, OC = 0.5 / Math.SQRT1_2; // board width, thickness, spacing along the wall
+    const at: THREE.Matrix4[] = [];
+    const o = new THREE.Object3D();
+    /** One panel: u runs along the wall from `start`, v up from the bottom; `dir` = which way u goes in the world. */
+    const panel = (L: number, drop: number, place: (u: number, v: number) => THREE.Vector3, yaw: number) => {
+      if (L < 0.4) return;
+      const h = Math.min(drop, H - 0.25), v0 = H - h;
+      for (let c = -h + ((L + h) % OC) / 2; c < L; c += OC) {
+        const u0 = Math.max(0, c), u1 = Math.min(L, c + h);
+        if (u1 - u0 < 0.05) continue;
+        const mid = place((u0 + u1) / 2, v0 + ((u0 + u1) / 2 - c));
+        o.position.copy(mid); o.rotation.set(0, yaw, Math.PI / 4); o.scale.set((u1 - u0) * Math.SQRT2, BW, BT); o.updateMatrix(); at.push(o.matrix.clone());
+      }
+      // top and bottom rails tidy the cut ends
+      for (const v of [H - BW / 2, v0 + BW / 2]) { o.position.copy(place(L / 2, v)); o.rotation.set(0, yaw, 0); o.scale.set(L, BW, BT * 1.6); o.updateMatrix(); at.push(o.matrix.clone()); }
+    };
+    const front = postLayout(d).filter((p) => p.row === "f").map((p) => -W / 2 + p.x), backP = postLayout(d).filter((p) => p.row === "b").map((p) => -W / 2 + p.x);
+    const zFront = rows[0], zBack = attached ? back + 0.25 : rows[1];
+    for (const w of walls) {
+      if (w.side === "front" || w.side === "back") {
+        const xs = w.side === "front" ? front : backP, z = w.side === "front" ? zFront : rows[1];
+        for (let i = 1; i < xs.length; i++) { const a = xs[i - 1] + POST / 2, L = xs[i] - POST / 2 - a; panel(L, w.drop, (u, v) => new THREE.Vector3(a + u, v, z), 0); }
+      } else {
+        // Sides run from the front corner post back to the back corner post (or the house wall).
+        const left = w.side === "left";
+        const xF = front.length ? (left ? front[0] : front[front.length - 1]) : left ? -W / 2 + 1 : W / 2 - 1;
+        const a = zFront - POST / 2, end = attached ? zBack : zBack + POST / 2, L = a - end;
+        panel(L, w.drop, (u, v) => new THREE.Vector3(xF, v, a - u), Math.PI / 2);
+      }
+    }
+    if (at.length) {
+      const inst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), rafterM, at.length);
+      at.forEach((m, i) => inst.setMatrixAt(i, m)); inst.castShadow = true; inst.receiveShadow = true; g.add(inst);
+    }
   }
 
   // Spots are 0..1 across the roof; front (y = 0) is +Z.

@@ -2,7 +2,7 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { LIMITS, NONE, POST_EDGE, WALL_LABEL, PREVIEW_SIZE, designChecklist, designPalette, ft, lightKind, postLayout, type ColorChoice, type PergolaChoices, type PergolaDesign, type Post, type Spot } from "@/lib/pergola-design";
+import { LIMITS, NONE, POST_EDGE, SIDE_LABEL, WALL_LABEL, PREVIEW_SIZE, designChecklist, dropWords, privacySides, designPalette, ft, lightKind, postLayout, type ColorChoice, type PergolaChoices, type PergolaDesign, type Post, type Side, type Spot } from "@/lib/pergola-design";
 import type { Pergola3DHandle, ViewName } from "./pergola-3d";
 import { PergolaPlan } from "./pergola-plan";
 
@@ -92,7 +92,7 @@ export function PergolaDesigner({ initial, choices, save, readOnly, backHref, ti
   const checks = designChecklist(d);
   const done = checks.filter((c) => c.done).length;
   const fanOn = !!d.fan && d.fan !== NONE, puck = lightKind(d.light) === "puck";
-  const W = d.width ?? PREVIEW_SIZE.width, D = d.depth ?? PREVIEW_SIZE.depth;
+  const W = d.width ?? PREVIEW_SIZE.width, D = d.depth ?? PREVIEW_SIZE.depth, H = d.height ?? PREVIEW_SIZE.height;
 
   const set = (patch: Partial<PergolaDesign>) => { if (readOnly) return; setD((x) => ({ ...x, ...patch })); setStatus("dirty"); };
 
@@ -137,6 +137,12 @@ export function PergolaDesigner({ initial, choices, save, readOnly, backHref, ti
     const oldW = W, newW = v ?? PREVIEW_SIZE.width;
     set({ width: v, ...(d.posts ? { posts: layout.map((p) => ({ row: p.row, x: POST_EDGE + ((p.x - POST_EDGE) * (newW - POST_EDGE * 2)) / Math.max(1, oldW - POST_EDGE * 2) })) } : {}) });
   }
+
+  // Privacy walls: one per side, each with how far down from the top it comes.
+  const sides = privacySides(d);
+  const wallOn = (s: Side) => d.privacy.find((w) => w.side === s);
+  const toggleWall = (s: Side) => set({ privacy: wallOn(s) ? d.privacy.filter((w) => w.side !== s) : [...d.privacy, { side: s, drop: Math.min(4, H) }] });
+  const setDrop = (s: Side, drop: number) => set({ privacy: d.privacy.map((w) => (w.side === s ? { ...w, drop: Math.min(H, Math.max(1, drop)) } : w)) });
 
   function tapPlan(s: Spot, remove: number | null) {
     const key = mode;
@@ -258,6 +264,13 @@ export function PergolaDesigner({ initial, choices, save, readOnly, backHref, ti
                 <Swatches list={choices.rafterColors} value={d.rafterColor} label="Rafter colors" onPick={(n) => set({ rafterColor: n })} />
               </section>
               <section className={card}>
+                <h2 className={h2}>Top cover color</h2>
+                {d.top === "lattice"
+                  ? <p className="text-sm text-slate-500">A lattice top has no cover. Switch to Solid to choose one.</p>
+                  : <><Swatches list={choices.coverColors} value={d.coverColor} label="Top cover colors" onPick={(n) => set({ coverColor: n })} />
+                    <p className="text-xs text-slate-500">The top of the solid roof, seen from above. Tap <b>Top</b> on the 3D view to show the client.</p></>}
+              </section>
+              <section className={card}>
                 <h2 className={h2}>Ceiling color</h2>
                 {d.top === "lattice"
                   ? <p className="text-sm text-slate-500">A lattice top has no ceiling, so there&apos;s nothing to pick. Switch to Solid to choose one.</p>
@@ -300,6 +313,28 @@ export function PergolaDesigner({ initial, choices, save, readOnly, backHref, ti
                     </span>))}
                 </div>
                 {layout.filter((p) => p.row === "f").length < 2 && <p className="text-xs text-amber-800">Heads up: the front beam has fewer than 2 posts.</p>}
+              </section>
+
+              <section className={card}>
+                <h2 className={h2}>Privacy wall</h2>
+                <p className="text-sm text-slate-600">2×6 boards on a diagonal from post to post. Pick the sides, then how far down from the top each one comes.</p>
+                <div className="flex flex-wrap gap-2">
+                  {sides.map((s) => (
+                    <button key={s} type="button" onClick={() => toggleWall(s)} aria-pressed={!!wallOn(s)}
+                      className={`min-h-11 rounded-full border px-4 py-2 text-sm font-medium transition active:scale-95 ${wallOn(s) ? "border-violet-700 bg-violet-700 text-white" : "border-slate-300 bg-white text-slate-700"}`}>
+                      {wallOn(s) ? "✓ " : ""}{SIDE_LABEL[s]}</button>))}
+                </div>
+                {sides.map((s) => { const w = wallOn(s); if (!w) return null; const full = w.drop >= H; return (
+                  <div key={s} className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 p-2 text-sm">
+                    <span className="min-w-0 flex-1"><b>{SIDE_LABEL[s]}</b><span className="block text-xs text-slate-500">{dropWords(w, d)}{full ? "" : `, open ${ft(H - w.drop)} at the bottom`}</span></span>
+                    <span className="flex items-stretch overflow-hidden rounded-xl border border-slate-300 bg-white">
+                      <button type="button" onClick={() => setDrop(s, Math.min(w.drop, H) - 0.5)} aria-label={`${SIDE_LABEL[s]} wall shorter`} className="w-10 bg-slate-50 text-xl active:bg-slate-200">−</button>
+                      <span className="grid min-w-[4.5rem] place-items-center px-1 font-semibold tabular-nums">{full ? "Full" : ft(w.drop)}</span>
+                      <button type="button" onClick={() => setDrop(s, w.drop + 0.5)} aria-label={`${SIDE_LABEL[s]} wall longer`} className="w-10 bg-slate-50 text-xl active:bg-slate-200">+</button>
+                    </span>
+                    {!full && <button type="button" onClick={() => setDrop(s, H)} className="rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium">Full height</button>}
+                  </div>); })}
+                {d.mount === "attached" && <p className="text-xs text-slate-500">The house side{sides.length < 3 ? "s" : ""} can&apos;t take a privacy wall.</p>}
               </section>
 
               {(fanOn || puck) && (

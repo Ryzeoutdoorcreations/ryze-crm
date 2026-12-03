@@ -1,7 +1,7 @@
 "use client";
 import dynamic from "next/dynamic";
 import { useState } from "react";
-import { NONE, designRows, lightKind, postWords, spotWords, type PergolaDesign } from "@/lib/pergola-design";
+import { NONE, SIDE_LABEL, designRows, dropWords, lightKind, postWords, privacyLayout, spotWords, type PergolaDesign } from "@/lib/pergola-design";
 import type { Palette } from "./pergola-3d";
 import { PergolaPlan } from "./pergola-plan";
 
@@ -17,7 +17,7 @@ export function PergolaShowcase({ design, palette, imageUrl, forInstaller = fals
 }) {
   const [live, setLive] = useState(!imageUrl);
   const rows = designRows(design);
-  const swatch: Record<string, string> = { "Main post color": palette.post, "Rafter color": palette.rafter, "Ceiling color": palette.ceiling };
+  const swatch: Record<string, string> = { "Main post color": palette.post, "Rafter color": palette.rafter, "Top cover color": palette.cover, "Ceiling color": palette.ceiling };
   const fanOn = !!design.fan && design.fan !== NONE, puck = lightKind(design.light) === "puck";
   return (
     <div className="space-y-4">
@@ -42,9 +42,10 @@ export function PergolaShowcase({ design, palette, imageUrl, forInstaller = fals
           <PergolaPlan design={design} className="w-full rounded-xl border border-slate-200" />
           <ul className="space-y-1 text-sm text-slate-700">
             {postWords(design).map((w, i) => <li key={`p${i}`}>▪️ Post {i + 1}: {w}</li>)}
+            {privacyLayout(design).map((w) => <li key={w.side}>🪵 Privacy wall, {SIDE_LABEL[w.side].toLowerCase()}: diagonal 2×6 post to post, {dropWords(w, design)}</li>)}
             {fanOn && design.fans.map((s, i) => <li key={`f${i}`}>🌀 Fan {i + 1}: {spotWords(s, design)}</li>)}
             {puck && design.lights.map((s, i) => <li key={`l${i}`}>💡 Light {i + 1}: {spotWords(s, design)}</li>)}
-            <li className="pt-1 text-xs text-slate-500">Posts: center of the post from the left end of its beam. Fans and lights: from the front-left corner of the roof. Confirm on the site visit.</li>
+            <li className="pt-1 text-xs text-slate-500">Posts: center of the post from the left end of its beam. Privacy walls: measured down from the bottom of the beam. Fans and lights: from the front-left corner of the roof. Confirm on the site visit.</li>
           </ul>
         </div>
       )}

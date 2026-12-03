@@ -1,11 +1,11 @@
 /**
  * 3D pergola designer (David, 2026-12-03). Reps build the pergola with the client on the iPad while quoting: size, main post
- * color, rafter color, ceiling color, fan and light options and where they go, and a lattice or solid top. The design is
+ * color, rafter color, top cover and ceiling colors, fan and light options and where they go, and a lattice or solid top. The design is
  * saved on the quote (Quote.pergolaDesign, plus a picture in QuoteImage source "pergola3d"), shown on the customer proposal,
  * and handed to the pergola installer on the pergola work order.
  *
  * A quote with a pergola on it can't be sent or presented until every item on the checklist below is done.
- * The color, fan and light lists live in Settings > Pergola designer (the defaults are placeholders until David sends his).
+ * The color, fan and light lists live in Settings > Pergola designer (colors are Ryze's; fans and lights are still placeholders).
  *
  * Shared by the server and the browser: no database code here.
  */
@@ -13,6 +13,13 @@
 export type Spot = { x: number; y: number };
 export type Post = { row: "f" | "b"; x: number };
 export type Wall = "straight" | "corner-left" | "corner-right";
+/**
+ * Privacy wall (David, 2026-12-03): 2×6 boards run on a diagonal from post to post along one side. It hangs from the top
+ * down: `drop` is how far down from the bottom of the beam it comes (feet; the post height or more = full height).
+ */
+export type Side = "front" | "back" | "left" | "right";
+export type PrivacyWall = { side: Side; drop: number };
+export const SIDE_LABEL: Record<Side, string> = { front: "Front", back: "Back", left: "Left side", right: "Right side" };
 export const WALL_LABEL: Record<Wall, string> = { straight: "Straight wall", "corner-left": "L corner, house on the left", "corner-right": "L corner, house on the right" };
 /** Which side has a house wall, for an attached pergola in an L corner (null = no side wall). */
 export const sideWall = (d: Pick<PergolaDesign, "mount" | "wall">) => d.mount !== "attached" ? null : d.wall === "corner-left" ? "left" : d.wall === "corner-right" ? "right" : null;
@@ -27,6 +34,8 @@ export type PergolaDesign = {
   top: "lattice" | "solid" | null;
   postColor: string | null;
   rafterColor: string | null;
+  /** The top cover of a solid roof (the side you see from above). Separate from the ceiling underneath. Not used for lattice. */
+  coverColor: string | null;
   /** Underside of a solid top. Not used for lattice. */
   ceilingColor: string | null;
   /** Fan option name from Settings, or NONE for "no fan". null = not chosen yet. */
@@ -38,11 +47,13 @@ export type PergolaDesign = {
   notes: string;
   /** Where each post is: front or back beam, feet from the left end. null = the standard layout (see standardPosts). */
   posts: Post[] | null;
+  /** Privacy walls, at most one per side. */
+  privacy: PrivacyWall[];
 };
 export const NONE = "none";
 
 export const EMPTY_DESIGN: PergolaDesign = { width: null, depth: null, height: null, mount: "freestanding", wall: "straight", top: null, postColor: null, rafterColor: null,
-  ceilingColor: null, fan: null, light: null, fans: [], lights: [], notes: "", posts: null };
+  coverColor: null, ceilingColor: null, fan: null, light: null, fans: [], lights: [], notes: "", posts: null, privacy: [] };
 export const PREVIEW_SIZE = { width: 12, depth: 12, height: 9 };
 export const LIMITS = { min: 6, max: 40, minHeight: 7, maxHeight: 14, maxFans: 4, maxLights: 16, maxPosts: 8 };
 
@@ -77,8 +88,19 @@ export function postSummary(d: PergolaDesign) {
 /** Where each post goes, in words, for the installer. */
 export const postWords = (d: PergolaDesign) => postLayout(d).map((p) => `${p.row === "f" ? "Front" : "Back"} beam: ${ft(p.x)} from the left end`);
 
+/** Sides that can take a privacy wall: not where the house is (the back of an attached pergola, or an L corner's side wall). */
+export function privacySides(d: Pick<PergolaDesign, "mount" | "wall">): Side[] {
+  const side = sideWall(d);
+  return (["front", "back", "left", "right"] as const).filter((s) => !(s === "back" && d.mount === "attached") && s !== side);
+}
+/** The privacy walls that apply to this design (sides the house now covers are dropped), in front/back/left/right order. */
+export const privacyLayout = (d: PergolaDesign) => { const ok = privacySides(d); return ok.map((s) => d.privacy.find((p) => p.side === s)).filter((p): p is PrivacyWall => !!p); };
+/** How far down a wall comes, in words. */
+export const dropWords = (w: PrivacyWall, d: PergolaDesign) => w.drop >= (d.height ?? PREVIEW_SIZE.height) ? "full height" : `${ft(w.drop)} down from the top`;
+export const privacySummary = (d: PergolaDesign) => privacyLayout(d).map((w) => `${SIDE_LABEL[w.side]} (${dropWords(w, d)})`).join(", ");
+
 export type ColorChoice = { name: string; hex: string };
-export type PergolaChoices = { postColors: ColorChoice[]; rafterColors: ColorChoice[]; ceilingColors: ColorChoice[]; fans: string[]; lights: string[] };
+export type PergolaChoices = { postColors: ColorChoice[]; rafterColors: ColorChoice[]; coverColors: ColorChoice[]; ceilingColors: ColorChoice[]; fans: string[]; lights: string[] };
 
 /** "Name | #hex" per line. A line without a usable color gets a neutral gray. */
 export function parseColors(text: string): ColorChoice[] {
@@ -92,11 +114,12 @@ export const parseList = (text: string) => [...new Set(text.split("\n").map((l) 
 export const colorHex = (list: ColorChoice[], name: string | null, fallback: string) => list.find((c) => c.name === name)?.hex ?? fallback;
 /** The 3D colors for a design (unpicked parts are a neutral gray). */
 export const designPalette = (d: PergolaDesign, c: PergolaChoices) => ({ post: colorHex(c.postColors, d.postColor, "#d6d3d1"),
-  rafter: colorHex(c.rafterColors, d.rafterColor, "#d6d3d1"), ceiling: colorHex(c.ceilingColors, d.ceilingColor, "#e7e5e4") });
+  rafter: colorHex(c.rafterColors, d.rafterColor, "#d6d3d1"), cover: colorHex(c.coverColors, d.coverColor, "#f1f1ee"), ceiling: colorHex(c.ceilingColors, d.ceilingColor, "#e7e5e4") });
 
 /** Light options with "strip" or "string" in the name run along the beams; everything else is a puck/can light at each spot. */
 export const lightKind = (name: string | null) => !name || name === NONE ? "none" : /string/i.test(name) ? "string" : /strip|rope|tape/i.test(name) ? "strip" : "puck";
 
+const SIDES: unknown[] = ["front", "back", "left", "right"];
 /** Makes whatever was saved (or posted) into a clean design. */
 export function cleanDesign(raw: unknown): PergolaDesign {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
@@ -109,13 +132,15 @@ export function cleanDesign(raw: unknown): PergolaDesign {
     mount: r.mount === "attached" ? "attached" : "freestanding",
     wall: r.wall === "corner-left" || r.wall === "corner-right" ? r.wall : "straight",
     top: r.top === "lattice" || r.top === "solid" ? r.top : null,
-    postColor: str(r.postColor), rafterColor: str(r.rafterColor), ceilingColor: str(r.ceilingColor),
+    postColor: str(r.postColor), rafterColor: str(r.rafterColor), coverColor: str(r.coverColor), ceilingColor: str(r.ceilingColor),
     fan, light,
     fans: fan && fan !== NONE ? spots(r.fans, LIMITS.maxFans) : [],
     lights: light && light !== NONE ? spots(r.lights, LIMITS.maxLights) : [],
     notes: typeof r.notes === "string" ? r.notes.slice(0, 1000) : "",
     posts: Array.isArray(r.posts) ? r.posts.slice(0, LIMITS.maxPosts * 2).filter((p) => p && (p.row === "f" || p.row === "b") && Number.isFinite(Number(p.x)))
       .map((p) => ({ row: p.row as Post["row"], x: Math.max(0, Math.min(LIMITS.max, Number(p.x))) })) : null,
+    privacy: (Array.isArray(r.privacy) ? r.privacy : []).filter((w, i, a) => w && SIDES.includes(w.side) && a.findIndex((v) => v?.side === w.side) === i)
+      .map((w) => ({ side: w.side as Side, drop: Math.min(LIMITS.maxHeight, Math.max(1, Math.round((Number(w.drop) || 4) * 2) / 2)) })),
   };
 }
 
@@ -130,6 +155,7 @@ export function designChecklist(d: PergolaDesign | null): CheckItem[] {
     { key: "postColor", label: "Main post color", done: !!x.postColor, value: x.postColor ?? undefined },
     { key: "rafterColor", label: "Rafter color", done: !!x.rafterColor, value: x.rafterColor ?? undefined },
   ];
+  if (x.top !== "lattice") items.push({ key: "coverColor", label: "Top cover color", done: !!x.coverColor, value: x.coverColor ?? undefined });
   if (x.top !== "lattice") items.push({ key: "ceilingColor", label: "Ceiling color", done: !!x.ceilingColor, value: x.ceilingColor ?? undefined });
   items.push({ key: "fan", label: "Fan option", done: !!x.fan, value: x.fan ? (fanOn ? x.fan : "No fan") : undefined });
   if (fanOn) items.push({ key: "fanSpots", label: "Fan placement", done: x.fans.length > 0, value: x.fans.length ? `${x.fans.length} placed` : undefined });
@@ -156,13 +182,17 @@ export function designRows(d: PergolaDesign): { label: string; value: string }[]
   const fanOn = d.fan && d.fan !== NONE, lightOn = d.light && d.light !== NONE;
   if (fanOn) rows.push({ label: "How many fans", value: `${d.fans.length}` });
   if (lightOn && lightKind(d.light) === "puck") rows.push({ label: "How many lights", value: `${d.lights.length}` });
+  if (privacyLayout(d).length) rows.push({ label: "Privacy wall", value: `${privacySummary(d)} · diagonal 2×6` });
   return rows;
 }
 
+/** Ryze's colors (David, 2026-12-03, from the manufacturer chart; Maplewood left out). Hex codes are close matches for the 3D picture. */
+const RYZE_COLORS = "Slate | #4a5459\nPewter | #b9c3c4\nEbony | #1c1a1a\nSiennawood | #4a3a2c\nBeachwood | #b3ad9c\nDriftwood | #8d918e\nWhite | #e9ecea";
 export const DEFAULT_CHOICES = {
-  postColors: "White | #f4f4f1\nAlmond | #e8dcc4\nDesert Sand | #c9b18c\nAdobe | #a8714f\nBronze | #5a4636\nCharcoal | #3a3c3f\nBlack | #1b1b1c",
-  rafterColors: "White | #f4f4f1\nAlmond | #e8dcc4\nDesert Sand | #c9b18c\nAdobe | #a8714f\nBronze | #5a4636\nCharcoal | #3a3c3f\nBlack | #1b1b1c",
-  ceilingColors: "White | #f4f4f1\nAlmond | #e8dcc4\nDesert Sand | #c9b18c\nWood grain (light) | #c49a6c\nWood grain (dark) | #7a5233\nCharcoal | #3a3c3f",
+  postColors: RYZE_COLORS,
+  rafterColors: RYZE_COLORS,
+  coverColors: RYZE_COLORS,
+  ceilingColors: RYZE_COLORS,
   fans: "52\" outdoor ceiling fan\n60\" outdoor ceiling fan\n52\" fan with light kit",
   lights: "LED can lights\nLED puck lights\nLED strip lights (along beams)\nString lights",
 };

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
 import { can } from "@/lib/permissions";
@@ -19,7 +20,7 @@ const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
  * Book New Lead: the form a setter fills in while on the phone with someone, booking the appointment right away.
  * Leads that come in on their own (website, ads, events) have their own list, New leads (/new-leads) (David, 2026-12-02).
  */
-export default async function LeadsPage({ searchParams }: { searchParams: Promise<{ added?: string; name?: string; error?: string; booked?: string; apptDate?: string; apptTime?: string; practice?: string }> }) {
+export default async function LeadsPage({ searchParams }: { searchParams: Promise<{ full?: string; added?: string; name?: string; error?: string; booked?: string; apptDate?: string; apptTime?: string; practice?: string }> }) {
   // Leads "Add" opens this screen; "See" (the Lead pipeline with every lead) is extra. Brand ambassadors only have Add.
   const { perms, user } = await requireAccess("leads", "create");
   const seesLeads = can(perms, "leads");
@@ -39,6 +40,12 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
   // source starts on Events and they're the ambassador who gets the bonus.
   const onTeam = team.some((t) => t.userId === user.id);
   const selfOnly = onTeam && !seesLeads;
+  // Brand ambassadors sign people up at a booth every time, so Book New Lead opens straight in event sign-up mode
+  // (David, 2026-12-03). "Regular form" on that screen comes back here with ?full=1.
+  if (selfOnly && !sp.full && !sp.added && !sp.error && !practice) {
+    const q = new URLSearchParams(Object.entries({ apptDate: sp.apptDate, apptTime: sp.apptTime }).filter((e): e is [string, string] => !!e[1]));
+    redirect(`/leads/event${q.size ? `?${q}` : ""}`);
+  }
   const ambassadors = (selfOnly ? team.filter((t) => t.userId === user.id) : team).map((t) => ({ id: t.userId, name: t.user.name }));
   const eventSource = onTeam ? sources.find((s) => /event/i.test(s.name))?.name : undefined;
   const runningToday = events.filter((e) => e.startDay <= today && e.endDay >= today);

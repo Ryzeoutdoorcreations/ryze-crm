@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { requireAccess } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { can } from "@/lib/permissions";
@@ -32,7 +33,10 @@ export default async function EventLeadPage({ searchParams }: { searchParams: Pr
   const workerId = sp.workerId ?? (team.some((t) => t.userId === user.id) ? user.id : "");
   return (
     <div className="mx-auto max-w-xl space-y-4">
-      <h1 className="text-2xl font-bold text-slate-900">Event sign-up</h1>
+      <div className="flex items-baseline justify-between gap-3">
+        <h1 className="text-2xl font-bold text-slate-900">Event sign-up</h1>
+        <Link href="/leads?full=1" className="text-sm text-violet-700 hover:underline">Regular form</Link>
+      </div>
       {practice && <PracticeBanner />}
       {sp.saved && <p data-tour="lead-added" className="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-green-900">Thanks! {sp.saved} is saved{sp.booked ? `, with an appointment ${sp.booked}` : ""}. Ready for the next person.
         {sp.dup ? " They were already in RyzeOS with an open deal, so this was added to their history and doesn't count as a new event lead." : ""}</p>}

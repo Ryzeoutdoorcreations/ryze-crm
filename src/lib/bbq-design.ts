@@ -75,6 +75,8 @@ export type BbqDesign = {
   firepits: Firepit[];
   counterStyle: string | null;
   counterColor: string | null;
+  /** Tile on the fire pits' cap (from the countertop colors). Empty = same as the island countertop. */
+  capColor: string | null;
   stuccoColor: string | null;
   /** Smooth (Freestyle) or textured (Sandblast) stucco. */
   stuccoTexture: StuccoTexture | null;
@@ -104,7 +106,7 @@ export const STUCCO_TEXTURES: { key: StuccoTexture; label: string; img: string }
   { key: "textured", label: "Textured (Sandblast)", img: "/bbq/stucco/sandblast.webp" },
 ];
 export const stuccoTextureLabel = (k: StuccoTexture | null) => STUCCO_TEXTURES.find((t) => t.key === k)?.label ?? null;
-export const EMPTY_BBQ: BbqDesign = { islands: [newIsland(0)], firepits: [], counterStyle: null, counterColor: null, stuccoColor: null, stuccoTexture: null, stoneColor: null,
+export const EMPTY_BBQ: BbqDesign = { islands: [newIsland(0)], firepits: [], counterStyle: null, counterColor: null, capColor: null, stuccoColor: null, stuccoTexture: null, stoneColor: null,
   items: [], gas: null, gasLine: false, notes: "" };
 export const EMPTY_FIREPIT: BbqDesign = { ...EMPTY_BBQ, islands: [], firepits: [newFirepit(0, false)] };
 
@@ -238,7 +240,7 @@ export const KIND_INFO: Record<AccessoryKind, { label: string; mount: Accessory[
   trash: { label: "Trash / propane pull-out", mount: "front", w: 17, h: 24 },
   extra: { label: "Add-on (not drawn in 3D)", mount: "none", w: 0, h: 0 },
 };
-export type KindOverride = { kind: AccessoryKind; w?: number };
+export type KindOverride = { kind: AccessoryKind; w?: number; h?: number };
 /** Settings > BBQ island designer: per-item type (and width in inches) set by hand. JSON {productId: {kind, w}}. */
 export function parseKindOverrides(v: unknown): Record<string, KindOverride> {
   try {
@@ -253,7 +255,19 @@ export function itemShape(name: string, o?: KindOverride): Pick<Accessory, "kind
   const k = KIND_INFO[o.kind];
   if (k.mount === "none") return { kind: o.kind, mount: "none", w: 0, h: 0 };
   const w = (o.w && o.w > 0 ? o.w : auto.kind === o.kind && auto.w ? auto.w * 12 : k.w) / 12;
-  return { kind: o.kind, mount: k.mount, w, h: auto.kind === o.kind ? auto.h : k.h / 12 };
+  const h = o.h && o.h > 0 ? o.h / 12 : auto.kind === o.kind ? auto.h : k.h / 12;
+  return { kind: o.kind, mount: k.mount, w, h };
+}
+/**
+ * Where a front item (door, drawers…) sits, in feet from the ground: its top is just under the countertop, or under the
+ * grill's body when a grill sits above it. Used by the 3D model and the builder drawing.
+ */
+export function frontSpan(d: BbqDesign, acc: Map<string, Accessory>, p: Placed): { bottom: number; top: number } {
+  const a = acc.get(p.productId)!;
+  const grillAbove = d.items.some((q) => { const b = acc.get(q.productId); return q.island === p.island && b?.mount === "top" && q.run === p.run && Math.abs(q.at - p.at) < (a.w + b.w) / 2; });
+  const top = COUNTER_H - TOP_T - (grillAbove ? 0.85 + 0.12 : 0.28);
+  const h = Math.max(0.6, Math.min(a.h, top - 0.25));
+  return { bottom: top - h, top };
 }
 export const shortName = (name: string) => name.replace(/^bbq kitchen-\s*/i, "").trim();
 
@@ -322,7 +336,7 @@ export function cleanBbq(raw: unknown): BbqDesign {
       run: (o.run === "leg" && islands[Number(o.island)].shape === "L" ? "leg" : "main") as Run, at: clamp(o.at, 0, LIMITS.maxLength, 1) }));
   return {
     islands, firepits, items,
-    counterStyle: str(r.counterStyle), counterColor: str(r.counterColor), stuccoColor: str(r.stuccoColor), stuccoTexture: r.stuccoTexture === "smooth" || r.stuccoTexture === "textured" ? r.stuccoTexture : null, stoneColor: str(r.stoneColor),
+    counterStyle: str(r.counterStyle), counterColor: str(r.counterColor), capColor: str(r.capColor), stuccoColor: str(r.stuccoColor), stuccoTexture: r.stuccoTexture === "smooth" || r.stuccoTexture === "textured" ? r.stuccoTexture : null, stoneColor: str(r.stoneColor),
     gas: r.gas === "propane" || r.gas === "natural" ? r.gas : null, gasLine: !!r.gasLine,
     notes: typeof r.notes === "string" ? r.notes.slice(0, 1000) : "",
   };
@@ -356,11 +370,14 @@ export const FIREPIT_LABEL: Record<FirepitStyle, string> = { square: "Square fir
 // ───────────── Choices (Settings > BBQ island designer) ─────────────
 export type BbqChoices = { counterStyles: string[]; counterColors: ColorChoice[]; stuccoColors: ColorChoice[]; stoneColors: ColorChoice[] };
 export const colorHex = (list: ColorChoice[], name: string | null, fallback: string) => list.find((c) => c.name === name)?.hex ?? fallback;
-export type BbqPalette = { counter: string; /** Photo of the countertop, used as the 3D texture. */ counterImg: string | null; counterName: string; counterStyle: string; stucco: string; stuccoImg: string | null; stone: string; /** Photo of the stacked stone, used as the 3D texture. */ stoneImg: string | null };
+export type BbqPalette = { counter: string; /** Photo of the countertop, used as the 3D texture. */ counterImg: string | null; counterName: string; counterStyle: string; stucco: string; stuccoImg: string | null; stone: string; /** Photo of the stacked stone, used as the 3D texture. */ stoneImg: string | null; /** Fire pit cap tile. */ cap: string; capImg: string | null; capName: string };
 export const bbqPalette = (d: BbqDesign, c: BbqChoices): BbqPalette => ({
   counter: colorHex(c.counterColors, d.counterColor, "#d9d7d2"), counterImg: c.counterColors.find((x) => x.name === d.counterColor)?.img ?? null, counterName: d.counterColor ?? "", counterStyle: d.counterStyle ?? "",
   stucco: colorHex(c.stuccoColors, d.stuccoColor, "#d8cbb6"), stuccoImg: STUCCO_TEXTURES.find((t) => t.key === d.stuccoTexture)?.img ?? null, stone: colorHex(c.stoneColors, d.stoneColor, "#9a8f80"), stoneImg: c.stoneColors.find((x) => x.name === d.stoneColor)?.img ?? null,
+  cap: colorHex(c.counterColors, pitCap(d), "#d9d7d2"), capImg: c.counterColors.find((x) => x.name === pitCap(d))?.img ?? null, capName: pitCap(d) ?? "",
 });
+/** The fire pit cap tile: its own pick, else the island countertop's. */
+export const pitCap = (d: BbqDesign) => d.capColor ?? d.counterColor;
 
 // ───────────── Checklist ─────────────
 export type CheckItem = { key: string; label: string; done: boolean; value?: string };
@@ -376,6 +393,7 @@ export function bbqChecklist(d: BbqDesign | null, acc?: Map<string, Accessory>):
     items.push({ key: "counterStyle", label: "Countertop style", done: !!x.counterStyle, value: x.counterStyle ?? undefined });
     items.push({ key: "counterColor", label: "Countertop color", done: !!x.counterColor, value: x.counterColor ?? undefined });
   }
+  if (x.firepits.length) items.push({ key: "capColor", label: "Fire pit cap tile", done: !!pitCap(x), value: pitCap(x) ?? undefined });
   if (usesStucco(x)) {
     items.push({ key: "stuccoTexture", label: "Stucco finish", done: !!x.stuccoTexture, value: stuccoTextureLabel(x.stuccoTexture) ?? undefined });
     items.push({ key: "stuccoColor", label: "Stucco color", done: !!x.stuccoColor, value: x.stuccoColor ?? undefined });
@@ -415,6 +433,7 @@ export function bbqRows(d: BbqDesign, acc: Map<string, Accessory>): { label: str
     rows.push({ label: `${name} facing`, value: stone.length === 0 ? "Stucco all around" : stone.length === outline.length ? "Stacked stone all around" : `Stacked stone: ${stone.join(", ")}; stucco on the rest` });
   });
   if (d.islands.length) rows.push({ label: "Countertop", value: [d.counterStyle, d.counterColor].filter(Boolean).join(" · ") || "Not picked yet" });
+  if (d.firepits.length) rows.push({ label: "Fire pit cap", value: pitCap(d) ?? "Not picked yet" });
   if (usesStucco(d) && d.stuccoTexture) rows.push({ label: "Stucco finish", value: stuccoTextureLabel(d.stuccoTexture)! });
   if (usesStucco(d) && d.stuccoColor) rows.push({ label: "Stucco color", value: d.stuccoColor });
   if (usesStone(d) && d.stoneColor) rows.push({ label: "Stacked stone color", value: d.stoneColor });
@@ -513,7 +532,7 @@ export function bbqLines(d: BbqDesign, price: BbqPrices, cost: BbqCosts, acc: Ma
     const per = pitPerimeter(p);
     add({ name: `${p.style === "square" ? "Square" : "Rectangle"} fire pit${name}, ${per} lin ft`, unit: "LINFT", quantity: per, unitPrice: price.islandPerFt, unitCost: cost.islandPerFt, section: "Fire pit",
       qtyNote: `${per} lin ft (outside perimeter)`,
-      description: `${pitSizeWords(p)}. Steel frame, ${fin} facing, ${[d.counterStyle, d.counterColor].filter(Boolean).join(" ") || "countertop"} cap.` });
+      description: `${pitSizeWords(p)}. Steel frame, ${fin} facing, ${pitCap(d) ? `${pitCap(d)} tile` : "tile"} cap.` });
     if (p.fuel === "gas") add({ name: `Gas fire pit burner${name}`, unit: "EACH", quantity: 1, unitPrice: price.pitGas, unitCost: cost.pitGas, section: "Fire pit", description: "Burner, fire glass and key valve." });
   });
   if (d.gasLine || d.firepits.some((p) => p.style && p.fuel === "gas")) {

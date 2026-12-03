@@ -9,6 +9,8 @@ import { can } from "@/lib/permissions";
 import { cleanDesign, EMPTY_DESIGN } from "@/lib/pergola-design";
 import { createDraftQuote } from "@/lib/quote-create";
 import { syncPergolaLines } from "@/lib/pergola";
+import { EMPTY_BBQ, EMPTY_FIREPIT, cleanBbq } from "@/lib/bbq-design";
+import { syncBbqLines } from "@/lib/bbq";
 
 /*
  * Ryze Design Tool (David, 2026-12-03): reps can design a pergola before it belongs to anyone, then link it to a client
@@ -19,7 +21,7 @@ type Session = Awaited<ReturnType<typeof requireAccess>>;
 const LOCKED = ["approved", "converted", "archived"];
 
 async function ownDraft(s: Session, id: string) {
-  const d = await db.pergolaDraft.findUnique({ where: { id }, select: { id: true, createdById: true, linkedAt: true, quoteId: true, design: true, imageMime: true, imageData: true, title: true } });
+  const d = await db.pergolaDraft.findUnique({ where: { id }, select: { id: true, kind: true, createdById: true, linkedAt: true, quoteId: true, design: true, imageMime: true, imageData: true, title: true } });
   if (!d) throw new Error("Design not found");
   if (d.createdById !== s.user.id && !can(s.perms, "quotes", "approve")) throw new Error("This design belongs to someone else");
   return d;
@@ -49,8 +51,8 @@ export async function openQuotesFor(customerId: string) {
   const s = await requireAccess("quotes");
   await assertCustomer(s, customerId);
   const qs = await db.quote.findMany({ where: { customerId, status: { notIn: LOCKED } }, orderBy: { updatedAt: "desc" }, take: 10,
-    select: { id: true, number: true, title: true, status: true, pergolaDesign: true } });
-  return qs.map((q) => ({ id: q.id, label: `#${q.number} · ${q.title ?? "Untitled quote"}`, status: q.status, hasDesign: !!q.pergolaDesign }));
+    select: { id: true, number: true, title: true, status: true, pergolaDesign: true, bbqDesign: true } });
+  return qs.map((q) => ({ id: q.id, label: `#${q.number} · ${q.title ?? "Untitled quote"}`, status: q.status, hasDesign: !!q.pergolaDesign, hasBbq: !!q.bbqDesign }));
 }
 
 /** "Start a new pergola" on the Design Tool page. */
@@ -116,4 +118,61 @@ export async function deletePergolaDraft(formData: FormData) {
   await db.pergolaDraft.delete({ where: { id } });
   revalidatePath("/design");
   redirect("/design");
+}
+
+// ───────────── BBQ island & fire pit builder (2026-12-03) ─────────────
+
+/** "Start a BBQ island" / "Start a fire pit" on the Design Tool page. */
+export async function newBbqDraft(formData: FormData) {
+  const s = await requireAccess("quotes", "edit");
+  const firepit = formData.get("start") === "firepit";
+  const d = await db.pergolaDraft.create({ data: { kind: "bbq", createdById: s.user.id, design: firepit ? EMPTY_FIREPIT : EMPTY_BBQ, title: firepit ? "Fire pit" : "Outdoor kitchen" } });
+  redirect(`/design/bbq/${d.id}`);
+}
+
+export async function saveBbqDraft(id: string, json: string, snapshot: string | null): Promise<{ ok: boolean; error?: string }> {
+  const s = await requireAccess("quotes", "edit");
+  const d = await ownDraft(s, id).catch((e: Error) => e);
+  if (d instanceof Error) return { ok: false, error: d.message };
+  if (d.kind !== "bbq") return { ok: false, error: "This isn't a BBQ island design." };
+  if (d.linkedAt) return { ok: false, error: "This design is already linked to a client. Open it from their quote to change it." };
+  let raw: unknown;
+  try { raw = JSON.parse(json); } catch { return { ok: false, error: "Couldn't read the design." }; }
+  const m = snapshot?.match(/^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)$/);
+  const pic = m && m[2].length < 4_000_000 ? { imageMime: m[1], imageData: Buffer.from(m[2], "base64") } : {};
+  await db.pergolaDraft.update({ where: { id }, data: { design: cleanBbq(raw), ...pic } });
+  return { ok: true };
+}
+
+/** Links a BBQ draft to a client: copies the design and picture onto one of their open quotes, or a new quote, and opens it. */
+export async function linkBbqDraft(id: string, customerId: string, quoteId: string | null): Promise<string | void> {
+  const s = await requireAccess("quotes", "edit");
+  const d = await ownDraft(s, id).catch((e: Error) => e);
+  if (d instanceof Error) return d.message;
+  if (d.linkedAt && d.quoteId) redirect(`/quotes/${d.quoteId}`);
+  await assertCustomer(s, customerId);
+  let target: string;
+  if (quoteId) {
+    const q = await db.quote.findUnique({ where: { id: quoteId }, select: { customerId: true, status: true } });
+    if (!q || q.customerId !== customerId) return "That quote isn't this client's.";
+    if (LOCKED.includes(q.status)) return "That quote is already approved. Pick another one or start a new quote.";
+    await ownQuote(s, quoteId);
+    target = quoteId;
+  } else {
+    if (!can(s.perms, "quotes", "create")) return "Your role can't start new quotes. Pick one of the client's quotes.";
+    target = (await createDraftQuote(s.user.id, customerId, d.title || "Outdoor kitchen")).id;
+  }
+  const design = cleanBbq(d.design);
+  await db.$transaction([
+    db.quote.update({ where: { id: target }, data: { bbqDesign: design } }),
+    ...(d.imageData && d.imageMime ? [db.quoteImage.deleteMany({ where: { quoteId: target, source: "bbq3d" } }),
+      db.quoteImage.create({ data: { quoteId: target, source: "bbq3d", mime: d.imageMime, data: d.imageData } })] : []),
+    db.pergolaDraft.update({ where: { id }, data: { customerId, quoteId: target, linkedAt: new Date() } }),
+  ]);
+  await syncBbqLines(target, design);
+  const q = await db.quote.findUniqueOrThrow({ where: { id: target }, select: { number: true, customerId: true, opportunityId: true } });
+  await db.activity.create({ data: { type: "note", body: `3D BBQ island / fire pit design from the Ryze Design Tool linked to quote #${q.number}`, customerId: q.customerId, opportunityId: q.opportunityId, userId: s.user.id } }).catch(() => null);
+  await audit(s.user.id, "quote", target, "bbq_design_linked", { draftId: id });
+  revalidatePath("/design");
+  redirect(`/quotes/${target}`);
 }

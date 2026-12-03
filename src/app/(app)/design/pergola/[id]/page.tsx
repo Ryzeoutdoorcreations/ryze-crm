@@ -13,8 +13,9 @@ export const metadata = { title: "Pergola designer" };
 export default async function DraftPergolaPage({ params }: { params: Promise<{ id: string }> }) {
   const s = await requireAccess("quotes");
   const { id } = await params;
-  const d = await db.pergolaDraft.findUnique({ where: { id }, select: { id: true, design: true, createdById: true, quoteId: true, linkedAt: true } });
+  const d = await db.pergolaDraft.findUnique({ where: { id }, select: { id: true, kind: true, design: true, createdById: true, quoteId: true, linkedAt: true } });
   if (!d || (d.createdById !== s.user.id && !can(s.perms, "quotes", "approve"))) notFound();
+  if (d.kind === "bbq") redirect(`/design/bbq/${d.id}`);
   if (d.linkedAt && d.quoteId) redirect(`/quotes/${d.quoteId}/pergola`);
   const choices = await pergolaChoices();
   return (

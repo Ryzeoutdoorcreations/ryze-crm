@@ -4,8 +4,10 @@ import { Prisma } from "@prisma/client";
 import { requireAccess } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { cleanDesign, designChecklist, ft } from "@/lib/pergola-design";
+import { bbqChecklist } from "@/lib/bbq-design";
 import { DrawingStart } from "@/components/design/drawing-start";
-import { deletePergolaDraft, newPergolaDraft, searchCustomers } from "./actions";
+import { cleanBbq, ft as bbqFt, islandLength, legLength } from "@/lib/bbq-design";
+import { deletePergolaDraft, newBbqDraft, newPergolaDraft, searchCustomers } from "./actions";
 
 export const metadata = { title: "Ryze Design Tool" };
 export const dynamic = "force-dynamic";
@@ -16,7 +18,8 @@ const when = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoenix
 /**
  * Ryze Design Tool (David, 2026-12-03): one place for the design tools. The 3D pergola designer can start without a client
  * and be linked to one when it's done. Site drawings (the ArcSite-style tool) start from a client; that card turns on by
- * itself once the drawing tool is installed (its SiteDrawing table exists).
+ * itself once the drawing tool is installed (its SiteDrawing table exists). The 3D BBQ island & fire pit builder works like the
+ * pergola designer (drafts are PergolaDraft rows with kind "bbq").
  */
 export default async function DesignToolPage() {
   const s = await requireAccess("quotes");
@@ -25,7 +28,7 @@ export default async function DesignToolPage() {
   const drawingsReady = Prisma.dmmf.datamodel.models.some((m) => m.name === "SiteDrawing");
   const [drafts, linked] = await Promise.all([
     db.pergolaDraft.findMany({ where: { linkedAt: null, ...(manager ? {} : { createdById: s.user.id }) }, orderBy: { updatedAt: "desc" }, take: 30,
-      select: { id: true, design: true, updatedAt: true, imageMime: true, createdById: true, createdBy: { select: { name: true } } } }),
+      select: { id: true, kind: true, design: true, updatedAt: true, imageMime: true, createdById: true, createdBy: { select: { name: true } } } }),
     db.pergolaDraft.findMany({ where: { linkedAt: { not: null }, createdById: s.user.id }, orderBy: { linkedAt: "desc" }, take: 5,
       select: { id: true, quoteId: true, linkedAt: true, customerId: true } }),
   ]);
@@ -52,6 +55,19 @@ export default async function DesignToolPage() {
 
         <section className={card}>
           <div className="flex items-start gap-3">
+            <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-orange-100 text-2xl" aria-hidden>🍖</span>
+            <div><h2 className="text-lg font-semibold text-slate-900">3D BBQ Island &amp; Fire Pit Builder</h2>
+              <p className="text-sm text-slate-600">Straight or L islands, a second island, bar seating, stucco or stacked stone side by side, countertops, and the grill and doors from the price book. Fire pits too.</p></div>
+          </div>
+          {edit ? <div className="grid grid-cols-2 gap-2">
+            <form action={newBbqDraft}><input type="hidden" name="start" value="island" /><button className="min-h-12 w-full rounded-xl bg-violet-700 px-3 text-base font-semibold text-white active:bg-violet-800">Start a BBQ island</button></form>
+            <form action={newBbqDraft}><input type="hidden" name="start" value="firepit" /><button className="min-h-12 w-full rounded-xl border border-violet-300 bg-white px-3 text-base font-semibold text-violet-800 active:bg-violet-50">Start a fire pit</button></form>
+          </div> : <p className="text-sm text-slate-500">Your role can view designs but not start one.</p>}
+          <p className="text-xs text-slate-500">You can add a fire pit to an island design (or an island to a fire pit) inside the builder.</p>
+        </section>
+
+        <section className={card}>
+          <div className="flex items-start gap-3">
             <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-sky-100 text-2xl" aria-hidden>🗺️</span>
             <div><h2 className="text-lg font-semibold text-slate-900">Site drawings</h2>
               <p className="text-sm text-slate-600">Trace the yard on the satellite map or bring in a Moasure file, then turn it into a quote.</p></div>
@@ -62,21 +78,25 @@ export default async function DesignToolPage() {
       </div>
 
       <section className="space-y-2">
-        <h2 className="px-1 font-semibold text-slate-900">Pergolas not linked to a client yet</h2>
+        <h2 className="px-1 font-semibold text-slate-900">Designs not linked to a client yet</h2>
         {drafts.length ? (
           <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {drafts.map((d) => {
-              const des = cleanDesign(d.design);
-              const checks = designChecklist(des), done = checks.filter((c) => c.done).length;
+              const bbq = d.kind === "bbq";
+              const des = cleanDesign(bbq ? null : d.design), b = cleanBbq(bbq ? d.design : null);
+              const checks = bbq ? bbqChecklist(b) : designChecklist(des), done = checks.filter((c) => c.done).length;
+              const label = bbq ? [...b.islands.map((i) => (i.length === null ? "Island" : i.shape === "L" ? `L island ${bbqFt(islandLength(i))} × ${bbqFt(legLength(i))}` : `${bbqFt(islandLength(i))} island`)),
+                ...b.firepits.map((p) => (p.style ? `${bbqFt(p.length)} × ${bbqFt(p.style === "square" ? p.length : p.width)} fire pit` : "Fire pit"))].join(" + ") || "Outdoor kitchen"
+                : `${des.width && des.depth ? `${ft(des.width)} × ${ft(des.depth)}` : "Size not set"}${des.top ? ` · ${des.top === "solid" ? "Solid" : "Lattice"}` : ""}`;
               return (
                 <li key={d.id} className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
-                  <Link href={`/design/pergola/${d.id}`} className="block">
+                  <Link href={`/design/${bbq ? "bbq" : "pergola"}/${d.id}`} className="block">
                     {d.imageMime
                       // eslint-disable-next-line @next/next/no-img-element
-                      ? <img src={`/design/pergola/${d.id}/image?v=${d.updatedAt.getTime()}`} alt="Pergola design" className="aspect-[16/10] w-full bg-[#dfe9f3] object-cover" />
-                      : <div className="grid aspect-[16/10] w-full place-items-center bg-[#dfe9f3] text-3xl" aria-hidden>🏗️</div>}
+                      ? <img src={`/design/pergola/${d.id}/image?v=${d.updatedAt.getTime()}`} alt={bbq ? "BBQ island design" : "Pergola design"} className="aspect-[16/10] w-full bg-[#dfe9f3] object-cover" />
+                      : <div className="grid aspect-[16/10] w-full place-items-center bg-[#dfe9f3] text-3xl" aria-hidden>{bbq ? "🍖" : "🏗️"}</div>}
                     <div className="px-4 py-3">
-                      <p className="font-medium text-slate-900">{des.width && des.depth ? `${ft(des.width)} × ${ft(des.depth)}` : "Size not set"}{des.top ? ` · ${des.top === "solid" ? "Solid" : "Lattice"}` : ""}</p>
+                      <p className="font-medium text-slate-900">{bbq ? "🍖 " : "🏗️ "}{label}</p>
                       <p className="text-xs text-slate-500">{done} of {checks.length} done · {when(d.updatedAt)}{manager && d.createdById !== s.user.id ? ` · ${d.createdBy.name}` : ""}</p>
                     </div>
                   </Link>
@@ -85,7 +105,7 @@ export default async function DesignToolPage() {
                       <summary className="cursor-pointer px-4 py-2 text-sm text-red-700">Delete</summary>
                       <form action={deletePergolaDraft} className="confirm-pop-panel rounded-2xl border border-slate-200 bg-white p-5 text-sm shadow-xl">
                         <input type="hidden" name="id" value={d.id} />
-                        <p className="font-medium text-slate-900">Delete this pergola design?</p>
+                        <p className="font-medium text-slate-900">Delete this design?</p>
                         <p className="mt-1 text-slate-500">It isn&apos;t linked to a client, so nothing else changes. This can&apos;t be undone.</p>
                         <button className="mt-3 w-full rounded-lg bg-red-600 px-4 py-2 font-medium text-white">Yes, delete it</button>
                       </form>
@@ -93,7 +113,7 @@ export default async function DesignToolPage() {
                 </li>);
             })}
           </ul>
-        ) : <p className="rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-6 text-center text-sm text-slate-500">None right now. Pergolas you start here wait in this list until you link them to a client.</p>}
+        ) : <p className="rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-6 text-center text-sm text-slate-500">None right now. Designs you start here wait in this list until you link them to a client.</p>}
       </section>
 
       {!!linked.length && (

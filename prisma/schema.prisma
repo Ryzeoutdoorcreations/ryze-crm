@@ -515,6 +515,8 @@ model Quote {
   customFields         Json?
   /// 3D pergola designer (src/lib/pergola-design.ts): size, colors, fans/lights and where they go, top style. Its picture is QuoteImage source "pergola3d".
   pergolaDesign        Json?
+  /// 3D BBQ island & fire pit design (src/lib/bbq-design.ts), picture in QuoteImage source "bbq3d"
+  bbqDesign            Json?
   images               QuoteImage[]
   createdAt            DateTime     @default(now())
   updatedAt            DateTime     @updatedAt
@@ -2392,6 +2394,8 @@ model OnboardingSubmission {
 /// to a client, the design and its picture are copied onto a quote (a new one or one of the client's open quotes).
 model PergolaDraft {
   id          String    @id @default(cuid())
+  /// "pergola" (Quote.pergolaDesign shape) or "bbq" (BBQ island & fire pit builder, Quote.bbqDesign shape)
+  kind        String    @default("pergola")
   title       String?
   /// Same shape as Quote.pergolaDesign (src/lib/pergola-design.ts)
   design      Json?

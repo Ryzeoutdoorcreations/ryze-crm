@@ -11,7 +11,7 @@
  *  - tap a shape to pick it: a dashed box with handles to move it (green distances to the nearest lines while it moves),
  *    stretch it from a corner, turn it, copy it, push a side in or out, drag its corners; a bar along the bottom with
  *    Deselect, Move, Rotate, Duplicate, Mirror, Zoom to Fit, Products, Attributes, Add Dimensions, Delete
- *  - Multi-Select (box), Symbols (trees, lights… sized in feet), Text, Callout, Measure, Products by section
+ *  - Multi-Select (tap shapes or drag a box), Symbols (trees, lights… sized in feet), Text, Callout, Measure, Products by section
  * One finger draws; two fingers move and zoom. Once an Apple Pencil touches the screen, the Pencil draws and one finger
  * moves the drawing. Shapes are saved as lat/lng (so the satellite view and Moasure imports line up) and saved by
  * themselves a moment after every change. "Quote" fills in a RyzeOS quote.
@@ -133,7 +133,7 @@ const MENUS: Record<Exclude<Group, "product">, ToolDef[]> = {
     { key: "text", label: "Text", icon: ICON.text },
     { key: "callout", label: "Callout", icon: ICON.callout },
   ],
-  multi: [{ key: "multi", label: "Box Select", icon: ICON.multi }],
+  multi: [{ key: "multi", label: "Tap or Box Select", icon: ICON.multi }],
 };
 const GROUP_NAME: Record<Group, string> = { draw: "Draw", fill: "Fill Area", measure: "Measure", annotate: "Annotate", multi: "Multi-Select", product: "Products" };
 /** The ways to draw a product, by what it is (ArcSite's product menu). */
@@ -166,7 +166,7 @@ function productTools(x: DrawProduct, manager: boolean): ToolDef[] {
   return PRODUCT_TOOLS[kind];
 }
 const HINT: Record<Exclude<Tool, "select">, string> = {
-  multi: "Drag a box around what you want to pick. Tap a shape to add it or take it out.",
+  multi: "Tap shapes to add or take them out, or drag a box. Drag any picked shape to move them all.",
   lines: "Draw without lifting: a corner goes in wherever you turn. Lines snap to whole feet and straight angles. End on the first corner to close it. Tap off the line to stop.",
   wall: "Draw walls without lifting: a corner goes in wherever you turn. Tap off the wall to stop.",
   pen: "Draw with your finger or Pencil. End where you started to close the shape.",
@@ -609,7 +609,11 @@ export function SiteDrawingEditor(p: Props) {
         if (sid && selIds.includes(sid)) g.current = { k: "move", start: w, ids: selIds, down: sp, moved: false, sid };
         else g.current = { k: "pan", sx: sp[0], sy: sp[1], cx: view.cx, cy: view.cy, moved: false, sid };
         return;
-      case "multi": g.current = { k: "box", a: w, sid, down: sp }; return;
+      case "multi":
+        // tap-to-add: dragging a picked shape moves the whole group; anywhere else taps a shape in or drags a box
+        if (sid && selIds.includes(sid)) g.current = { k: "move", start: w, ids: selIds, down: sp, moved: false, sid };
+        else g.current = { k: "box", a: w, sid, down: sp };
+        return;
       case "lines": case "wall": {
         const last = draft[draft.length - 1];
         if (last && dist(toS(last), sp) < 34) {
@@ -895,14 +899,18 @@ export function SiteDrawingEditor(p: Props) {
           return;
         }
         const b = bbox(r), hit = shapes.filter((s) => { const pts = ftOf.get(s.id) ?? []; if (!pts.length) return false; const q = bbox(pts); return q.x0 >= b.x0 && q.x1 <= b.x1 && q.y0 >= b.y0 && q.y1 <= b.y1; }).map((s) => s.id);
-        setSelIds(hit); setTool("select");
-        if (!hit.length) setFlash("Nothing is all the way inside that box.");
+        if (!hit.length) { setFlash("Nothing is all the way inside that box."); return; }
+        setSelIds([...new Set([...selIds, ...hit])]);
         return;
       }
       case "move": case "vertex": case "edge": case "rot": {
         const pv = live.preview, rot = live.rot;
         setLive({});
-        if (G.k === "move" && !G.moved) { if (G.sid && selIds.length > 1) pick([G.sid]); return; }
+        if (G.k === "move" && !G.moved) {
+          if (tool === "multi" && G.sid) setSelIds(selIds.filter((x) => x !== G.sid));
+          else if (G.sid && selIds.length > 1) pick([G.sid]);
+          return;
+        }
         if (pv) setPts(pv, rot ? Object.fromEntries(Object.entries(rot).map(([id, r]) => [id, { rot: r }])) : undefined);
         return;
       }
@@ -1178,7 +1186,7 @@ export function SiteDrawingEditor(p: Props) {
     return out;
   }, [satellite, W, H, view, frame, origin, p.provider, sat]);
 
-  const drawing = tool !== "select" || !!placing;
+  const drawing = (tool !== "select" && tool !== "multi") || !!placing;
   const areaOrder = useMemo(() => shapes.filter((s) => s.kind === "area").sort((a, b) => polyArea(ftOf.get(b.id) ?? []) - polyArea(ftOf.get(a.id) ?? [])), [shapes, ftOf]);
   const fills = new Map<string, { key: string; url: string; ft: number }>();
   for (const s of areaOrder) { const f = !isReference(s.category) ? fillFor(s, productById) : null; if (f) fills.set(s.id, f); }
@@ -1340,6 +1348,16 @@ export function SiteDrawingEditor(p: Props) {
         {linesTxt.map((l, i) => <tspan key={i} x={P[0]} dy={i ? 18 : 0}>{l}</tspan>)}</text>);
     }
     // picked shape(s): the dashed box and its handles (ArcSite), corner squares and side diamonds, blue side lengths
+    // Multi-Select: every picked shape is outlined in blue (no handles, so taps keep adding and taking out)
+    if (selIds.length && tool === "multi") {
+      for (const s of selected) {
+        const pts = ptsOf(s.id);
+        if (!pts.length) continue;
+        if ((s.kind === "area" || s.kind === "line") && pts.length >= 2 && s.category !== "dimension")
+          els.push(<path key={`ml${s.id}`} d={pathD(pts.map(toS), s.kind === "area")} fill={s.kind === "area" ? "rgba(37,99,235,.12)" : "none"} stroke="#2563eb" strokeWidth={3} strokeDasharray="7 4" style={{ pointerEvents: "none" }} />);
+        else { const q = bbox(pts), A = toS([q.x0, q.y0]), B = toS([q.x1, q.y1]); els.push(<rect key={`ml${s.id}`} x={Math.min(A[0], B[0]) - 8} y={Math.min(A[1], B[1]) - 8} width={Math.abs(B[0] - A[0]) + 16} height={Math.abs(B[1] - A[1]) + 16} rx={6} fill="rgba(37,99,235,.08)" stroke="#2563eb" strokeWidth={2.5} strokeDasharray="7 4" style={{ pointerEvents: "none" }} />); }
+      }
+    }
     if (selIds.length && tool === "select" && !placing) {
       const b = groupBox(), A = toS([b.x0, b.y0]), B = toS([b.x1, b.y1]);
       const pad = 10, x0 = A[0] - pad, y0 = A[1] - pad, x1 = B[0] + pad, y1 = B[1] + pad;
@@ -1743,7 +1761,7 @@ export function SiteDrawingEditor(p: Props) {
     <nav className="absolute inset-x-0 bottom-0 z-[1002] flex gap-0.5 overflow-x-auto border-t border-slate-200 bg-white px-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))] pt-1 md:inset-x-auto md:bottom-0 md:right-0 md:top-0 md:w-[5.75rem] md:flex-col md:items-center md:overflow-y-auto md:border-l md:border-t-0 md:px-0 md:py-2"
       aria-label="Drawing tools">
       {!symbolMode && railBtn("products", "Products", ICON.products, panel === "products" || !!drawAs.productId, () => { setMenu(null); setPanel(panel === "products" ? "none" : "products"); })}
-      {railBtn("multi", "Multi-Select", ICON.multi, tool === "multi", () => { cancelDraw(); setTool("multi"); setMenu(null); })}
+      {railBtn("multi", "Multi-Select", ICON.multi, tool === "multi", () => { cancelDraw(); setTool(tool === "multi" ? "select" : "multi"); setMenu(null); })}
       {railBtn("draw", "Draw", ICON.draw, menu === "draw" || (activeDef?.group === "draw" && tool !== "wall"), () => openGroup("draw"))}
       {railBtn("wall", "Wall", ICON.wall, tool === "wall", () => { setMenu(null); setDraft([]); setLive({}); setDrawAs({}); pick([]); setTool(tool === "wall" ? "select" : "wall"); })}
       {railBtn("fill", "Fill", ICON.fill, menu === "fill" || activeDef?.group === "fill", () => startTool(MENUS.fill[0]))}
@@ -1872,7 +1890,9 @@ export function SiteDrawingEditor(p: Props) {
             <div className="flex items-center gap-1.5">
               <p className="min-w-0 flex-1 px-2 text-xs text-slate-600">{flash ? <b className="text-emerald-700" aria-live="polite">✓ {flash}</b> : <>{HINT[tool]}{(tool === "lines" || tool === "wall") && draft.length >= 2 ? " Tap the blue length to type it exactly." : ""}</>}</p>
               {(tool === "lines" || tool === "wall" || tool === "distance") && draft.length > 0 && <button onClick={() => setDraft(draft.slice(0, -1))} className={`${btn} shrink-0 border border-slate-200 text-slate-700`} aria-label="Undo point">↶</button>}
-              <button onClick={() => { if (draft.length >= 2 && (tool === "lines" || tool === "wall")) finishLines(); cancelDraw(); }} className={`${btn} shrink-0 border border-slate-200 text-slate-700`} aria-label="Put the tool down">✕</button>
+              {tool === "multi"
+                ? <button onClick={() => cancelDraw()} className={`${btn} shrink-0 bg-orange-600 text-white`} data-testid="multi-done">Done{selIds.length ? ` (${selIds.length})` : ""}</button>
+                : <button onClick={() => { if (draft.length >= 2 && (tool === "lines" || tool === "wall")) finishLines(); cancelDraw(); }} className={`${btn} shrink-0 border border-slate-200 text-slate-700`} aria-label="Put the tool down">✕</button>}
             </div>
           </div>)}
 
@@ -1925,6 +1945,7 @@ export function SiteDrawingEditor(p: Props) {
               </div>)}
             <div className="flex shrink-0 rounded-2xl bg-white p-1 shadow-2xl">{barAction("deselect", selIds.length > 1 ? `Deselect (${selIds.length})` : "Deselect", ICON.deselect, () => pick([]), "text-slate-500")}</div>
             <div className="flex min-w-0 items-stretch overflow-x-auto rounded-2xl bg-white p-1 shadow-2xl">
+              {barAction("more", "Select More", ICON.multi, () => { setPop(null); setTool("multi"); })}
               {barAction("move", "Move", ICON.move, () => setFlash("Drag the shape, or the ✥ in its middle, to move it."))}
               {!(sel?.kind === "text") && barAction("rotate", "Rotate", ICON.rotate, () => setPop(pop === "turn" ? null : "turn"), pop === "turn" ? "text-orange-600" : "text-slate-700")}
               {selected.some(styleable) && barAction("line", "Line", ICON.lineStyle, () => setPop(pop === "style" ? null : "style"), pop === "style" ? "text-orange-600" : "text-slate-700")}

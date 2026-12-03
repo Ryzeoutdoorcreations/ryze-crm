@@ -7,6 +7,7 @@ export const SETTINGS_GROUPS: { title: string; items: { href: string; label: str
   { title: "Team", items: [
     { href: "/settings/users", label: "Users", icon: "👤", blurb: "Add people, reset passwords" },
     { href: "/settings/roles", label: "Roles & permissions", icon: "🔐", blurb: "What each role can see and do" },
+    { href: "/settings/onboarding", label: "Onboarding paperwork", icon: "📝", blurb: "Forms new hires e-sign before they get in" },
     { href: "/settings/crews", label: "Crews", icon: "👷", blurb: "Install crews and subs" },
     { href: "/settings/crews/rates", label: "Install rate sheets", icon: "💲", blurb: "What subs are paid per service", access: "/settings/crews" },
   ] },

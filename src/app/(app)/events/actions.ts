@@ -11,6 +11,7 @@ import { can } from "@/lib/permissions";
 import { setSetting } from "@/lib/settings";
 import { tempPassword } from "@/lib/temp-password";
 import { sendWelcomeEmail } from "@/lib/welcome-email";
+import { startPaperwork } from "@/lib/onboarding";
 import { eventToRepeat, EVENT_STATUS, azAt, clockIn, clockOut, eventConfig, geocodeEvent, hasFence, ping } from "@/lib/events";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -220,6 +221,7 @@ export async function addTeamMemberAction(f: FormData) {
     const password = tempPassword();
     const u = await db.user.create({ data: { name, email, phone: str(f, "phone").replace(/[^\d+]/g, "") || null, roleId: role!.id, passwordHash: await bcrypt.hash(password, 10), mustChangePassword: true } });
     await audit(user.id, "user", u.id, "create", { role: "event_staff", by: "events team page" });
+    await startPaperwork(u.id, user.id);
     const sent = await sendWelcomeEmail(u.id, password, user.id);
     // Shown once on the next page, never in the address bar.
     (await cookies()).set("ryze_event_newpw", JSON.stringify({ name, email, password, sent: sent.sent, reason: sent.sent ? null : sent.reason }), { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "strict", path: "/events/team", maxAge: 300 });

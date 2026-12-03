@@ -77,6 +77,7 @@ model User {
   timeOff            TimeOff[]          @relation("TimeOffPerson")
   timeOffBooked      TimeOff[]          @relation("TimeOffBooker")
   crewMember         CrewMember?
+  onboarding         OnboardingSubmission[]
   chatMemberships    ChatMember[]
   chatMessages       ChatMessage[]
   pushSubscriptions  PushSubscription[]
@@ -2277,4 +2278,77 @@ model PergolaInstall {
   @@index([installerId])
   @@index([customerId])
   @@index([jobId])
+}
+
+// ───────────── Onboarding paperwork ─────────────
+
+/// A packet of paperwork (an uploaded PDF) a new teammate fills out and e-signs before RyzeOS opens up.
+/// Settings > Onboarding paperwork. One packet per role, e.g. "Independent Sales Rep" for Sales Reps.
+model OnboardingPacket {
+  id          String                 @id @default(cuid())
+  name        String
+  /// Role keys that get this packet when a login is made for them (e.g. sales_rep, event_staff)
+  roleKeys    String[]
+  active      Boolean                @default(true)
+  /// The original PDF; the signed copy is this file with the answers and signatures drawn on it
+  pdf         Bytes
+  pdfSha256   String
+  pageCount   Int
+  /// [[width, height], ...] in PDF points, one per page
+  pageSizes   Json
+  /// { sections, fields } — see src/lib/onboarding-layout.ts
+  layout      Json
+  createdById String?
+  createdAt   DateTime               @default(now())
+  updatedAt   DateTime               @updatedAt
+  pages       OnboardingPage[]
+  submissions OnboardingSubmission[]
+}
+
+/// A picture of one page of a packet's PDF, shown to the new teammate ("See the original page").
+model OnboardingPage {
+  id       String           @id @default(cuid())
+  packetId String
+  packet   OnboardingPacket @relation(fields: [packetId], references: [id], onDelete: Cascade)
+  page     Int
+  mime     String
+  data     Bytes
+
+  @@unique([packetId, page])
+}
+
+/// One person's paperwork. While status is "pending" they only see the onboarding screen.
+model OnboardingSubmission {
+  id           String           @id @default(cuid())
+  userId       String
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  packetId     String
+  packet       OnboardingPacket @relation(fields: [packetId], references: [id])
+  /// pending, done, skipped
+  status       String           @default("pending")
+  /// Saved answers while they work. Sensitive ones (SSN, bank numbers) are never saved here.
+  answers      Json?
+  /// The signature they adopted (PNG data URL), kept only until they finish
+  signature    String?
+  /// { fieldId: ISO time } for each "Tap to sign"
+  signedFields Json?
+  step         Int              @default(0)
+  consentAt    DateTime?
+  startedAt    DateTime?
+  completedAt  DateTime?
+  ip           String?
+  userAgent    String?
+  /// The signed PDF, encrypted (it holds their SSN and bank details). See src/lib/onboarding.ts
+  pdf          Bytes?
+  pdfSha256    String?
+  skippedById  String?
+  skipReason   String?
+  skippedAt    DateTime?
+  remindedAt   DateTime?
+  createdById  String?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  @@index([userId, status])
+  @@index([packetId])
 }

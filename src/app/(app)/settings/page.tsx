@@ -7,7 +7,7 @@ import { SettingsGrid } from "@/components/settings-tabs";
 export default async function SettingsHome() {
   const session = await getSession();
   if (!session) redirect("/login");
-  const allowed = settingsTabsFor(session.perms, session.user.role.key === "owner");
+  const allowed = settingsTabsFor(session.perms, session.user.role.key === "owner", session.user.role.key);
   if (!allowed.length) await requireAccess("settings");
   return (
     <div className="mx-auto max-w-5xl space-y-4">

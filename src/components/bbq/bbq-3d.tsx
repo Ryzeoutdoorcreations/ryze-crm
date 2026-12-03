@@ -164,13 +164,17 @@ const paverTex = () => canvasTex("pavers", 512, (g) => {
 });
 
 // ───────────── Materials and shapes ─────────────
-type Mats = { stucco: THREE.Material; stone: THREE.Material; counter: THREE.Material; steel: THREE.Material; darkSteel: THREE.Material; black: THREE.Material; glass: THREE.Material };
+type Mats = { stucco: THREE.Material; stone: THREE.Material; counter: THREE.Material; cap: THREE.Material; steel: THREE.Material; darkSteel: THREE.Material; black: THREE.Material; glass: THREE.Material };
+/** Countertop (or fire pit cap) material: the tile photo when there is one (about 3 ft per picture; slab textures are in feet), else drawn. */
+function topMat(hex: string, img: string | null, name: string, style: string) {
+  const ct = img ? photoTex(img, hex, false, 1 / 3) : counterTex(hex, name, style).clone();
+  if (!img) { ct.needsUpdate = true; ct.repeat.set(0.25, 0.25); }
+  const st = style.toLowerCase();
+  return new THREE.MeshStandardMaterial({ map: ct, roughness: img ? 0.3 : /concrete/.test(st) || /concrete/i.test(name) ? 0.75 : /wood/i.test(name) ? 0.55 : 0.22, metalness: 0.02 });
+}
 function makeMats(pal: BbqPalette): Mats {
-  const style = pal.counterStyle.toLowerCase();
-  // A countertop photo covers about 3 ft (the slab's texture is in feet).
-  const ct = pal.counterImg ? photoTex(pal.counterImg, pal.counter, false, 1 / 3) : counterTex(pal.counter, pal.counterName, pal.counterStyle).clone();
-  if (!pal.counterImg) { ct.needsUpdate = true; ct.repeat.set(0.25, 0.25); }
   return {
+    cap: topMat(pal.cap, pal.capImg, pal.capName, pal.counterStyle),
     // Stucco: the smooth/textured photo (about 1 ft across) shades the color and gives the bumps.
     stucco: pal.stuccoImg
       ? new THREE.MeshStandardMaterial({ map: photoTex(pal.stuccoImg, pal.stucco, true, 2, /sandblast/.test(pal.stuccoImg) ? 0.32 : 0.28),
@@ -179,7 +183,7 @@ function makeMats(pal: BbqPalette): Mats {
     stone: pal.stoneImg
       ? new THREE.MeshStandardMaterial({ map: photoTex(pal.stoneImg, pal.stone), bumpMap: photoTex(pal.stoneImg, pal.stone), bumpScale: 1.6, roughness: 0.9, metalness: 0 })
       : new THREE.MeshStandardMaterial({ map: stoneTex(pal.stone), bumpMap: stoneBump(pal.stone), bumpScale: 2.2, roughness: 0.92, metalness: 0 }),
-    counter: new THREE.MeshStandardMaterial({ map: ct, roughness: pal.counterImg ? 0.3 : /concrete/.test(style) || /concrete/i.test(pal.counterName) ? 0.75 : /wood/i.test(pal.counterName) ? 0.55 : 0.22, metalness: 0.02 }),
+    counter: topMat(pal.counter, pal.counterImg, pal.counterName, pal.counterStyle),
     steel: new THREE.MeshStandardMaterial({ color: "#c8ccd0", metalness: 0.85, roughness: 0.28 }),
     darkSteel: new THREE.MeshStandardMaterial({ color: "#6f747a", metalness: 0.8, roughness: 0.35 }),
     black: new THREE.MeshStandardMaterial({ color: "#1d1d1f", metalness: 0.3, roughness: 0.55 }),
@@ -380,7 +384,7 @@ function buildFirepit(p: Firepit, n: number, m: Mats) {
   }
   const lip = Math.min(0.6, Math.min(W, D) / 4);
   const hole: Pt[] = [{ x: -hw + lip, z: hd - lip }, { x: -hw + lip, z: -hd + lip }, { x: hw - lip, z: -hd + lip }, { x: hw - lip, z: hd - lip }];
-  g.add(slab([{ x: -hw - OVER, z: hd + OVER }, { x: hw + OVER, z: hd + OVER }, { x: hw + OVER, z: -hd - OVER }, { x: -hw - OVER, z: -hd - OVER }], TOP_T, H, m.counter, [hole]));
+  g.add(slab([{ x: -hw - OVER, z: hd + OVER }, { x: hw + OVER, z: hd + OVER }, { x: hw + OVER, z: -hd - OVER }, { x: -hw - OVER, z: -hd - OVER }], TOP_T, H, m.cap, [hole]));
   const bedY = Math.max(0.3, H - 0.75);
   g.add(box(W - lip * 2, 0.02, D - lip * 2, char, 0, bedY, 0));
   const innerM = new THREE.MeshStandardMaterial({ color: "#3a3532", roughness: 1, side: THREE.DoubleSide });

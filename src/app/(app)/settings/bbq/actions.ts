@@ -91,8 +91,9 @@ export async function setBbqItemTypeAction(f: FormData) {
   const p = await productId(f);
   const kind = String(f.get("kind") ?? "auto");
   const w = Number(String(f.get("w") ?? "").replace(/[^\d.]/g, ""));
+  const h = Number(String(f.get("h") ?? "").replace(/[^\d.]/g, ""));
   const types = parseKindOverrides(await getSetting("bbq.itemTypes"));
-  if (kind in KIND_INFO) types[p.id] = { kind: kind as AccessoryKind, ...(w > 0 && w <= 120 ? { w: Math.round(w * 4) / 4 } : {}) };
+  if (kind in KIND_INFO) types[p.id] = { kind: kind as AccessoryKind, ...(w > 0 && w <= 120 ? { w: Math.round(w * 4) / 4 } : {}), ...(h > 0 && h <= 60 ? { h: Math.round(h * 4) / 4 } : {}) };
   else delete types[p.id];
   await setSetting("bbq.itemTypes", JSON.stringify(types), user.id);
   revalidatePath("/settings/bbq");

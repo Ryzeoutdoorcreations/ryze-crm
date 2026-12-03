@@ -2,6 +2,7 @@ import { db } from "@/lib/db";
 import { bbqChoices, kitchenProducts } from "@/lib/bbq";
 import { bbqPalette, cleanBbq } from "@/lib/bbq-design";
 import { BbqShowcase } from "./bbq-showcase";
+import { BbqBuildSheet } from "./bbq-build-sheet";
 
 /** The job's 3D BBQ island / fire pit design for the crew: picture, choices, top-down plan and where each item goes. No prices. */
 export async function JobBbqDesign({ jobId, quoteId }: { jobId: string; quoteId: string | null }) {
@@ -15,6 +16,10 @@ export async function JobBbqDesign({ jobId, quoteId }: { jobId: string; quoteId:
       <h2 className="font-semibold text-slate-900">🍖 Outdoor kitchen design</h2>
       <BbqShowcase design={design} palette={bbqPalette(design, choices)} accessories={kp.accessories.map((a) => ({ ...a, price: 0 }))} forCrew
         imageUrl={q.images[0] ? `/jobs/${jobId}/image/${q.images[0].id}` : null} />
+      <details className="rounded-xl border border-slate-200 p-3" open>
+        <summary className="cursor-pointer font-semibold text-slate-900">📐 Builder drawing (all measurements)</summary>
+        <BbqBuildSheet design={design} accessories={kp.accessories} title="Outdoor kitchen · builder drawing" className="mt-3" />
+      </details>
     </section>
   );
 }

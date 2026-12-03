@@ -207,6 +207,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
             </div>
             <Link href={`/quotes/${q.id}/bbq`} className={`${btn} min-h-11 grid place-items-center ${bbqLeft.length ? "bg-violet-700 text-white" : "border border-violet-300 bg-white text-violet-800"}`}>
               {edit && !["approved", "converted", "archived"].includes(q.status) ? "Open 3D builder" : "View 3D design"}</Link>
+            {!bbqLeft.length && <Link href={`/quotes/${q.id}/bbq/build`} className={`${btn} min-h-11 grid place-items-center border border-violet-300 bg-white text-violet-800`}>📐 Builder drawing</Link>}
           </div>
         </section>
       )}

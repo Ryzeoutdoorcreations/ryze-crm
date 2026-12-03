@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import {
   DEPTH, LIMITS, PIT_HEIGHT, frontEdge, pitFoot, pitPerimeter, bbqChecklist, bbqLines, bbqPalette, faceFinish, fitAt, ft, islandLength, islandOutline, itemProblems, legLength, legOuterKey,
-  newFirepit, newIsland, runOf, shortName, unpricedParts, usesStone, usesStucco,
+  newFirepit, newIsland, pitCap, runOf, shortName, unpricedParts, usesStone, usesStucco,
   STUCCO_TEXTURES, swatchBg, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices, type ColorChoice, type FaceKey, type Finish, type Firepit, type FirepitStyle, type Island, type Placed, type Run,
 } from "@/lib/bbq-design";
 import type { Bbq3DHandle, BbqViewName } from "./bbq-3d";
@@ -443,6 +443,13 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
                   <h2 className={h2}>Countertop</h2>
                   <Chips value={d.counterStyle} onPick={(k) => set({ counterStyle: k })} options={choices.counterStyles.map((s) => ({ key: s, label: s }))} />
                   <Swatches list={choices.counterColors} value={d.counterColor} onPick={(n) => set({ counterColor: n })} empty="No countertop colors set up yet (Settings, BBQ island designer)." />
+                </section>)}
+              {d.firepits.length > 0 && (
+                <section className={card}>
+                  <h2 className={h2}>Fire pit cap tile</h2>
+                  {d.islands.length > 0 && <p className="text-xs text-slate-500">{d.capColor ? "" : d.counterColor ? `Matches the countertop (${d.counterColor}) unless you pick another.` : "Matches the countertop unless you pick another."}
+                    {d.capColor && <button type="button" onClick={() => set({ capColor: null })} className="font-semibold text-violet-700 underline">Match the countertop instead</button>}</p>}
+                  <Swatches list={choices.counterColors} value={pitCap(d)} onPick={(n) => set({ capColor: n })} empty="No tile colors set up yet (Settings, BBQ island designer)." />
                 </section>)}
               {usesStucco(d) && (
                 <section className={card}>

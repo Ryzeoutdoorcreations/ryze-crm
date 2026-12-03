@@ -75,7 +75,7 @@ export default async function BbqSettingsPage({ searchParams }: { searchParams: 
           <h2 className="font-semibold text-slate-900">Grill &amp; accessories</h2>
           {sp.done && <p className="my-2 rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-900">{sp.done}</p>}
           {sp.error && <p className="my-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{sp.error}</p>}
-          <p className="text-xs text-slate-500">What reps can add in the builder. Each item uses its own price book price, cost and photo. The size in the name (like 20x14 or 32&quot;) sets its size in 3D. Tap <b>Edit</b> to change an item&apos;s name, price or photo in the price book. If the builder reads an item wrong (say a grill shows as an add-on), set its <b>Type</b> and width by hand.</p>
+          <p className="text-xs text-slate-500">What reps can add in the builder. Each item uses its own price book price, cost and photo. The size in the name (like 20x14 or 32&quot;) sets its size in 3D. Tap <b>Edit</b> to change an item&apos;s name, price or photo in the price book. If the builder reads an item wrong (say a grill shows as an add-on), set its <b>Type</b>, width and height (inches) by hand. For doors and drawers the height is the door&apos;s; for a grill it&apos;s the hood above the counter.</p>
         </div>
         <ul className="divide-y divide-slate-100">
           {kp.accessories.map((a) => (
@@ -101,6 +101,8 @@ export default async function BbqSettingsPage({ searchParams }: { searchParams: 
                   </select></label>
                 <label className="flex items-center gap-1 text-slate-500">Width
                   <input name="w" inputMode="decimal" defaultValue={edits.types[a.id]?.w ?? ""} placeholder={a.w ? String(Math.round(a.w * 12)) : "—"} className="min-h-9 w-14 rounded-lg border border-slate-300 px-1.5 text-base sm:text-xs" />″</label>
+                <label className="flex items-center gap-1 text-slate-500">Height
+                  <input name="h" inputMode="decimal" defaultValue={edits.types[a.id]?.h ?? ""} placeholder={a.h ? String(Math.round(a.h * 12)) : "—"} className="min-h-9 w-14 rounded-lg border border-slate-300 px-1.5 text-base sm:text-xs" />″</label>
                 <button className="min-h-9 rounded-lg border border-violet-300 px-3 font-semibold text-violet-800">Save</button>
               </form>
             </li>))}

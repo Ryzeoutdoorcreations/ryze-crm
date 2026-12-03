@@ -1,0 +1,1 @@
+ALTER TABLE "QuoteLineItem" ADD COLUMN "turfRolls" INTEGER[] DEFAULT ARRAY[]::INTEGER[];

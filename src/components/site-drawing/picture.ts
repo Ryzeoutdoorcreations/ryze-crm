@@ -4,7 +4,7 @@
  * Runs in the browser. Tiles come from /api/map-tile (same site), so the canvas can be saved.
  */
 import { fillFor, type SwatchProduct } from "./textures";
-import { categoryOf, dashArray, isTonItem, roundTons, SQFT_PER_TON, edgeFt, fmtMeasure, measureAll, isReference, isOutline, symbolFt, type DrawingData, type DrawSymbol, type Pt, type Shape } from "@/lib/site-drawing";
+import { categoryOf, dashArray, isTurfItem, turfRolls, perOf, rollSpec, edgeFt, fmtMeasure, measureAll, isReference, isOutline, symbolFt, type DrawingData, type DrawSymbol, type ProductDraw, type Pt, type Shape } from "@/lib/site-drawing";
 
 const TILE = 256;
 const worldPx = (p: Pt, z: number): [number, number] => {
@@ -24,7 +24,7 @@ function pill(ctx: CanvasRenderingContext2D, text: string, x: number, y: number,
   ctx.fillStyle = fg; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(text, x, y + 1);
 }
 
-export async function drawingPicture(data: DrawingData, title: string, subtitle: string, maxNative = 21, products: Map<string, SwatchProduct & { symbol?: string | null; name?: string; unit?: string }> = new Map(), symbols: Map<string, DrawSymbol> = new Map()): Promise<string | null> {
+export async function drawingPicture(data: DrawingData, title: string, subtitle: string, maxNative = 21, products: Map<string, SwatchProduct & { symbol?: string | null; name?: string; unit?: string; draw?: ProductDraw | null }> = new Map(), symbols: Map<string, DrawSymbol> = new Map()): Promise<string | null> {
   const shapes = data.shapes.filter((s) => s.points.length);
   const pts = shapes.flatMap((s) => s.points);
   if (!pts.length) return null;
@@ -46,13 +46,15 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   W = Math.round(W); H = Math.round(H);
   const measured = measureAll(shapes);
   // The legend for the crew: one row per product (and look), with a sample of how it's drawn and how much there is
-  type Row = { s: Shape; name: string; qty: number };
+  type Row = { s: Shape; name: string; qty: number; rolls: number[]; rollW: number };
   const legend = new Map<string, Row>();
   for (const s of shapes) {
     if (s.kind === "text" || s.category === "dimension" || isOutline(s.category)) continue;
     const pid = s.items[0]?.productId, name = (pid && products.get(pid)?.name) || s.label || categoryOf(s.category).label;
     const k = `${pid ?? s.category}|${s.kind}|${s.color ?? ""}|${s.dash ?? ""}|${pid ? "" : name}`, m = measured.get(s.id)!;
-    const row = legend.get(k) ?? { s, name, qty: 0 };
+    const row = legend.get(k) ?? { s, name, qty: 0, rolls: [] as number[], rollW: 15 };
+    const pp = pid ? products.get(pid) : undefined, pd = pp?.name && pp.unit ? { name: pp.name, unit: pp.unit, draw: pp.draw ?? null } : null;
+    if (pd && isTurfItem(pd)) { const tr = turfRolls(s, rollSpec(pd)); row.rolls.push(...(tr?.rolls ?? [])); row.rollW = tr?.width ?? 15; }
     row.qty += s.category === "structure" ? 0 : m.measure; legend.set(k, row);
   }
   const keyRows = [...legend.values()].sort((a, b) => ["area", "line", "count"].indexOf(a.s.kind) - ["area", "line", "count"].indexOf(b.s.kind) || a.name.localeCompare(b.name));
@@ -94,7 +96,7 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   const ftPx = (156543.03392 * Math.cos((pts[0][0] * Math.PI) / 180)) / 2 ** z * 3.280839895;
   const patterns = new Map<string, CanvasPattern>();
   await Promise.all(shapes.map(async (s) => {
-    const f = isReference(s.category) ? null : fillFor(s, products);
+    const f = isReference(s.category) && !s.fill ? null : fillFor(s, products);
     if (!f || patterns.has(f.key)) return;
     const img = await loadImg(f.url);
     if (!img) return;
@@ -118,7 +120,7 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
     ctx.lineCap = s.dash === "dotted" ? "round" : "butt";
     if (s.kind === "area" && xy.length >= 3) {
       ctx.beginPath(); xy.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath();
-      const f = !ref && s.category !== "cutout" ? fillFor(s, products) : null, pat = f ? patterns.get(f.key) : undefined;
+      const f = s.fill || (!ref && s.category !== "cutout") ? fillFor(s, products) : null, pat = f ? patterns.get(f.key) : undefined;
       if (pat) { ctx.globalAlpha = 0.95; ctx.fillStyle = pat; ctx.fill(); ctx.globalAlpha = 1; }
       else if (!ref) { ctx.fillStyle = c.color + (s.category === "cutout" ? "88" : "59"); ctx.fill(); }
       ctx.strokeStyle = s.color ?? (pat ? (light ? "#1f2937" : "#ffffff") : ref ? ink : c.color); ctx.lineWidth = s.color || s.dash ? 5 : pat ? 2 : ref ? 3 : 4; ctx.stroke();
@@ -248,9 +250,14 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
       ctx.closePath(); ctx.fillStyle = "#0f172a"; ctx.fill();
     }
     // plain text like ArcSite's, with a soft edge so it reads over the satellite
-    ctx.font = "500 26px system-ui, -apple-system, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
-    ctx.strokeStyle = light ? "rgba(251,250,247,.95)" : "rgba(255,255,255,.9)"; ctx.lineWidth = 7; ctx.strokeText(s.label.trim().slice(0, 80), x, y);
-    ctx.fillStyle = "#0f172a"; ctx.fillText(s.label.trim().slice(0, 80), x, y);
+    // the size picked with Annotate (S … XXL), one row per line
+    const tk = s.size && s.size > 0 ? s.size : 1, rows = s.label.trim().slice(0, 300).split("\n").slice(0, 8), lh = 30 * tk;
+    ctx.font = `500 ${Math.round(26 * tk)}px system-ui, -apple-system, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+    rows.forEach((row, i) => {
+      const ry = y + (i - (rows.length - 1) / 2) * lh;
+      ctx.strokeStyle = light ? "rgba(251,250,247,.95)" : "rgba(255,255,255,.9)"; ctx.lineWidth = 7 * tk; ctx.strokeText(row.slice(0, 80), x, ry);
+      ctx.fillStyle = "#0f172a"; ctx.fillText(row.slice(0, 80), x, ry);
+    });
   }
   // Scale bar and north arrow
   const ftPerPx = (156543.03392 * Math.cos((pts[0][0] * Math.PI) / 180)) / 2 ** z * 3.280839895;
@@ -267,7 +274,7 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   ctx.font = "400 18px system-ui, sans-serif"; ctx.fillStyle = "#64748b"; ctx.textAlign = "right"; ctx.fillText(subtitle, W - 28, H + 40);
   ctx.textAlign = "left"; ctx.fillStyle = "#0f172a"; ctx.font = "700 17px system-ui, sans-serif"; ctx.fillText("LEGEND", 28, H + 78);
   ctx.fillStyle = "#e2e8f0"; ctx.fillRect(110, H + 71, W - 138, 2);
-  keyRows.forEach(({ s, name, qty }, k) => {
+  keyRows.forEach(({ s, name, qty, rolls, rollW }, k) => {
     const c = categoryOf(s.category), ref = isReference(s.category) && s.category !== "cutout";
     const col = k % 2, row = Math.floor(k / 2), x = 28 + col * (W / 2), y = H + 116 + row * 46;
     // the sample: drawn the way it is on the plan
@@ -275,7 +282,7 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
     ctx.save(); ctx.setLineDash(s.dash ? dashArray(s.dash, 4)! : ref ? [10, 7] : []); ctx.lineCap = s.dash === "dotted" ? "round" : "butt";
     if (s.category === "structure") { ctx.fillStyle = "#6b7280"; ctx.fillRect(sx, sy + 9, sw, 12); ctx.strokeStyle = "#111827"; ctx.lineWidth = 2; ctx.strokeRect(sx, sy + 9, sw, 12); }
     else if (s.kind === "area") {
-      const f = !ref && s.category !== "cutout" ? fillFor(s, products) : null, pat = f ? patterns.get(f.key) : undefined;
+      const f = s.fill || (!ref && s.category !== "cutout") ? fillFor(s, products) : null, pat = f ? patterns.get(f.key) : undefined;
       ctx.beginPath(); ctx.roundRect(sx, sy, sw, sh, 4);
       ctx.fillStyle = pat ?? (ref ? "#ffffff" : c.color + "59"); ctx.fill();
       ctx.strokeStyle = s.color ?? (pat ? "#1f2937" : ref ? "#111827" : c.color); ctx.lineWidth = s.color || s.dash ? 4 : 2.5; ctx.stroke();
@@ -307,8 +314,9 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
     ctx.fillText(label, x + 70, y);
     const nameW = ctx.measureText(label).width;
     ctx.fillStyle = "#475569"; ctx.font = "400 18px system-ui, sans-serif";
-    const pr = s.items[0] ? products.get(s.items[0].productId) : undefined, tons = pr?.name && pr.unit && isTonItem({ name: pr.name, unit: pr.unit }, s.kind) ? roundTons(qty / SQFT_PER_TON) : 0;
-    if (s.category !== "structure") ctx.fillText(s.kind === "count" ? `× ${Math.round(qty)}` : fmtMeasure(qty, s.kind) + (tons ? ` · ${tons} ton${tons === 1 ? "" : "s"}` : ""), x + 80 + nameW, y);
+    const pr = s.items[0] ? products.get(s.items[0].productId) : undefined, per = pr?.name && pr.unit ? perOf({ name: pr.name, unit: pr.unit, draw: pr.draw ?? null }, s.kind) : null;
+    const tons = per ? Math.ceil(qty / per.per - 1e-6) : 0;
+    if (s.category !== "structure") ctx.fillText(s.kind === "count" ? `× ${Math.round(qty)}` : fmtMeasure(qty, s.kind) + (per && tons ? ` · ${tons} ${per.unit}${tons === 1 ? "" : "s"}` : "") + (rolls.length ? ` · ${rolls.length} roll${rolls.length === 1 ? "" : "s"} ${rollW}' wide: ${rolls.map((l) => `${l}'`).join(", ")}` : ""), x + 80 + nameW, y);
   });
   try { return canvas.toDataURL("image/jpeg", 0.86); } catch { return null; }
 }

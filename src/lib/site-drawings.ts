@@ -10,12 +10,12 @@ import { getSetting } from "./settings";
 import { salesStage } from "./sales-flow";
 import { optionTotals, applyDiscount } from "./quote-math";
 import { withAlternatives } from "./arcsite";
-import { cleanDrawing, cleanLook, measureAll, itemQty, isTonItem, roundTons, categoryOf, isReference, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
+import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, perOf, finishQty, rollSpec, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
 import { symbolOf } from "@/components/site-drawing/geometry";
 import { PROPERTY_ORDER } from "@/lib/properties";
 
 export type QuoteLineDraft = { productId: string | null; name: string; description: string | null; quantity: number; unit: PricingUnit; unitPrice: number; unitCost: number;
-  order: number; section: string | null; choiceGroup: string | null; qtyNote?: string | null };
+  order: number; section: string | null; choiceGroup: string | null; qtyNote?: string | null; turfRolls?: number[] };
 
 /** The drawing's quote lines: one per price book item, its quantity summed over every shape that uses it. */
 export async function drawingLines(raw: unknown) {
@@ -23,20 +23,45 @@ export async function drawingLines(raw: unknown) {
   const m = measureAll(data.shapes);
   const ids = [...new Set(data.shapes.flatMap((s) => s.items.map((it) => it.productId)))];
   const products = await db.product.findMany({ where: { id: { in: ids } } });
-  const totals = new Map<string, number>(), tonIds = new Set<string>();
-  for (const s of data.shapes) for (const it of isReference(s.category) ? [] : s.items) {
-    const pr = products.find((x) => x.id === it.productId), tons = isTonItem(pr, s.kind);
-    if (tons) tonIds.add(it.productId);
-    const q = itemQty(it, m.get(s.id)!, tons);
-    if (q > 0) totals.set(it.productId, (totals.get(it.productId) ?? 0) + q);
+  const totals = new Map<string, number>(), perIds = new Map<string, ReturnType<typeof perOf>>(), rolls = new Map<string, number[]>();
+  // Turf (David 2026-12-03): one line per turf item. Labor on the installed area + turf on the full 15 ft rolls bought.
+  const turf = new Map<string, { installed: number; bought: number; installId: string | null }>();
+  let defaultInstall: (typeof products)[number] | null | undefined;
+  for (const s of data.shapes) {
+    if (isReference(s.category)) continue;
+    const turfIt = s.items.find((it) => it.basis === "measure" && isTurfItem(products.find((x) => x.id === it.productId)));
+    const tr = turfIt ? turfRolls(s, rollSpec(products.find((x) => x.id === turfIt.productId))) : null;
+    for (const it of s.items) {
+      const pr = products.find((x) => x.id === it.productId), per = perOf(pr, s.kind);
+      if (tr && it === turfIt) {
+        const installIt = s.items.find((x) => isTurfInstall(products.find((p) => p.id === x.productId)));
+        if (!installIt && defaultInstall === undefined)
+          defaultInstall = (await db.product.findMany({ where: { active: true, unit: "SQFT", name: { contains: "install", mode: "insensitive" } }, orderBy: { updatedAt: "desc" } })).find((p) => isTurfInstall(p)) ?? null;
+        const t = turf.get(it.productId) ?? { installed: 0, bought: 0, installId: installIt?.productId ?? defaultInstall?.id ?? null };
+        t.installed += itemQty(it, m.get(s.id)!); t.bought += tr.bought; turf.set(it.productId, t);
+        rolls.set(it.productId, [...(rolls.get(it.productId) ?? []), ...tr.rolls]);
+        totals.set(it.productId, t.installed);
+        continue;
+      }
+      // the installation item on a turf area is folded into the turf's line
+      if (tr && isTurfInstall(pr)) continue;
+      if (per) perIds.set(it.productId, per);
+      const q = itemQty(it, m.get(s.id)!, per?.per ?? false);
+      if (q > 0) totals.set(it.productId, (totals.get(it.productId) ?? 0) + q);
+    }
   }
-  for (const id of tonIds) totals.set(id, roundTons(totals.get(id) ?? 0));
-  const lines: QuoteLineDraft[] = [];
+  if (defaultInstall) products.push(defaultInstall);
+  // gravel tons and other "1 per X" items round once the shapes are added up; then the price book's waste % and minimum
+  for (const [id, q] of totals) if (!turf.has(id)) totals.set(id, finishQty(products.find((x) => x.id === id), q, perIds.get(id) ?? null));
+  type Draft = QuoteLineDraft & { turfMeta?: { installed: number; bought: number; install: { price: number; cost: number } | null } };
+  const lines: Draft[] = [];
   for (const [productId, qty] of totals) {
     const p = products.find((x) => x.id === productId);
     if (!p) continue;
+    const t = turf.get(p.id), inst = t?.installId ? products.find((x) => x.id === t.installId) : null;
     lines.push({ productId: p.id, name: p.name, description: p.description, quantity: Math.round(qty * 100) / 100, unit: p.unit, unitPrice: Number(p.price),
-      unitCost: Number(p.materialCost) + Number(p.laborCost), order: lines.length, section: p.section, choiceGroup: p.choiceGroup });
+      unitCost: Number(p.materialCost) + Number(p.laborCost), order: lines.length, section: p.section, choiceGroup: p.choiceGroup,
+      ...(t ? { turfRolls: rolls.get(p.id), turfMeta: { installed: t.installed, bought: t.bought, install: inst ? { price: Number(inst.price), cost: Number(inst.materialCost) + Number(inst.laborCost) } : null } } : {}) });
   }
   // Operations & Logistics goes on every drawing quote, once
   if (lines.length && !lines.some((l) => OPS_ITEM.test(l.name))) {
@@ -45,7 +70,11 @@ export async function drawingLines(raw: unknown) {
       ? { productId: ops.id, name: ops.name, description: ops.description, quantity: 1, unit: ops.unit, unitPrice: Number(ops.price), unitCost: Number(ops.materialCost) + Number(ops.laborCost), order: lines.length, section: ops.section, choiceGroup: null }
       : { productId: null, name: OPS_FALLBACK.name, description: OPS_FALLBACK.description, quantity: 1, unit: "EACH", unitPrice: OPS_FALLBACK.price, unitCost: 0, order: lines.length, section: null, choiceGroup: null });
   }
-  return withAlternatives(lines as Parameters<typeof withAlternatives>[0]) as Promise<QuoteLineDraft[]>;
+  // Turf lines (and the other turf types offered as choices) get their two-rate price once the alternatives are in
+  const out = (await withAlternatives(lines as Parameters<typeof withAlternatives>[0])) as Draft[];
+  // e.g. "400 sq ft installed · 600 sq ft of turf" (David's example: a 20 × 20 area takes two 15' × 20' rolls)
+  return out.map(({ turfMeta, ...l }) => (turfMeta ? { ...l, ...turfLinePrice(turfMeta.installed, turfMeta.bought, { price: l.unitPrice, cost: l.unitCost }, turfMeta.install),
+    qtyNote: `${Math.round(turfMeta.installed).toLocaleString("en-US")} sq ft installed · ${Math.round(turfMeta.bought).toLocaleString("en-US")} sq ft of turf` } : l)) as QuoteLineDraft[];
 }
 
 /** Shapes with no price book item yet, so the rep is told before the quote is made. */
@@ -124,6 +153,26 @@ export async function quoteFromDrawing(drawingId: string, userId: string, target
 /** Default price book items per shape type ("Save as the default for Turf"), Setting drawings.kits. */
 export async function drawingKits(): Promise<Record<string, ShapeItem[]>> {
   try { const v = JSON.parse(String(await getSetting("drawings.kits")) || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
+}
+
+/** Sections of the design tool's product list, in order (made with "Add a section"; items' own sections follow). */
+export async function drawingSections(): Promise<string[]> {
+  try {
+    const v = JSON.parse(String(await getSetting("drawings.sections")) || "[]");
+    return Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === "string" && !!x.trim()).map((x) => x.trim().slice(0, 60)))].slice(0, 100) : [];
+  } catch { return []; }
+}
+/** Orders section names: the saved order first, then the rest A to Z, "Other" last. */
+export function orderSections(names: string[], saved: string[]) {
+  const rank = (n: string) => (saved.includes(n) ? saved.indexOf(n) : n === "Other" ? 1e6 : 1e5);
+  return [...new Set(names)].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+}
+
+/** Fill colours & textures the Fill tool offers (Settings › Drawing shapes); the built-in set until someone changes it. */
+export async function drawingFills(): Promise<DrawFill[]> {
+  const raw = String(await getSetting("drawings.fills") || "");
+  if (!raw) return DEFAULT_FILLS;
+  try { return cleanFills(JSON.parse(raw)); } catch { return DEFAULT_FILLS; }
 }
 
 /** Line looks per price book item: new lines drawn with that item start in that colour and dash. */

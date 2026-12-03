@@ -9,6 +9,7 @@
  */
 import { randomBytes } from "crypto";
 import { db } from "./db";
+import { rollSpec, rollsText } from "./site-drawing";
 
 export const PO_STATUS = { draft: "Draft", sent: "Sent", received: "Delivered", will_call: "Ready for will call", issue: "Short / damaged", cancelled: "Cancelled" } as const;
 /** Ordered (sent or further along), and materials in hand. */
@@ -37,7 +38,9 @@ export function normUnit(u: string): string {
 
 export type WorkLine = { id: string; name: string; description: string; section: string; quantity: number; unit: string; productId: string | null; vendorId: string | null; onPo: boolean; conv: Conversion; picks: string[]; service: boolean;
   /** Set on lines from a signed change order (David 2026-12-02) */
-  changeOrderId?: string | null; changeOrderNumber?: number | null };
+  changeOrderId?: string | null; changeOrderNumber?: number | null;
+  /** Turf from a site drawing: the 15 ft wide roll lengths to cut */
+  rolls?: number[]; rollW?: number };
 /** "Order as" on the price book item: 1 `unit` for every `per` of the quote's unit. */
 export type Conversion = { unit: string; per: number; op: string; rounding: string } | null;
 const toConv = (p: { poUnit: string | null; poPer: unknown; poOp: string; poRounding: string } | null | undefined): Conversion =>
@@ -60,7 +63,7 @@ export async function quoteWorkLines(quoteId: string | null | undefined): Promis
     quoteId ? db.quote.findUnique({ where: { id: quoteId }, select: {
       approvedOptionId: true,
       options: { select: { id: true, selected: true, lineItems: { where: { isOptional: false }, orderBy: { order: "asc" }, select: {
-        id: true, name: true, description: true, quantity: true, unit: true, qtyNote: true, section: true, productId: true, product: { select: { category: true, vendorId: true, onPo: true, poUnit: true, poPer: true, poOp: true, poRounding: true } },
+        id: true, name: true, description: true, quantity: true, unit: true, qtyNote: true, section: true, productId: true, turfRolls: true, product: { select: { category: true, vendorId: true, onPo: true, poUnit: true, poPer: true, poOp: true, poRounding: true, drawing: true } },
         selections: { select: { group: { select: { name: true } }, option: { select: { name: true } } } } } } } } } }) : null,
   ]);
   const option = q?.options.find((o) => o.id === q.approvedOptionId) ?? q?.options.find((o) => o.selected) ?? q?.options[0];
@@ -74,6 +77,7 @@ export async function quoteWorkLines(quoteId: string | null | undefined): Promis
       unit: normUnit(fromNote ? (m![2] || ENUM_UNIT[l.unit]) : ENUM_UNIT[l.unit] ?? l.unit),
       picks: l.selections.filter((s) => s.option).map((s) => `${s.group.name}: ${s.option!.name}`),
       service: l.product?.category === "service" || l.unit === "HOUR",
+      ...(l.turfRolls.length ? { rolls: l.turfRolls, rollW: rollSpec({ name: l.name, unit: "SQFT", drawing: l.product?.drawing ?? null }).w } : {}),
     };
   });
   return main;
@@ -148,7 +152,7 @@ export async function planFromLines(lines: WorkLine[]): Promise<{ drafts: Draft[
     const qty = !c ? Math.round(l.quantity * 100) / 100 : Math.max(1, c.rounding === "down" ? Math.floor(exact + 1e-9) : c.rounding === "nearest" ? Math.round(exact) : roundUp(exact));
     const calc = c ? `For ${fmt(l.quantity)} ${l.unit}: ${fmt(l.quantity)} ${c.op === "multiply" ? "×" : "÷"} ${fmt(c.per)} = ${fmt(exact)} ${c.unit}, rounded ${c.rounding === "nearest" ? "to nearest" : c.rounding}.` : "";
     add(vendor?.id ?? null, { name: l.name, quantity: qty, unit: c ? c.unit : l.unit, unitCost: 0, source: "product",
-      note: [l.changeOrderNumber ? `Change order #${l.changeOrderNumber}` : "", l.picks.join(" · "), calc].filter(Boolean).join(" · ") || null });
+      note: [l.changeOrderNumber ? `Change order #${l.changeOrderNumber}` : "", l.picks.join(" · "), l.rolls?.length ? `Cut list: ${rollsText(l.rolls, l.rollW)}` : calc].filter(Boolean).join(" · ") || null });
   }
 
   for (const m of materials) {

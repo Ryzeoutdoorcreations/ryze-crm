@@ -404,6 +404,9 @@ model Product {
   swatchData       Bytes?
   /// How many feet across one copy of the swatch picture covers on the drawing
   swatchFt         Decimal?          @db.Decimal(6, 2)
+  /// Design tool settings (Price book › Design tool): its section in the drawing's product list, what it draws as,
+  /// its fill pattern/colour and the quantity rule (rolls, 1 per X, waste %, minimum). See ProductDraw in src/lib/site-drawing.ts
+  drawing          Json?
   updatedAt        DateTime          @default(now()) @updatedAt
   lineItems        QuoteLineItem[]
   changeOrderLines ChangeOrderLine[]
@@ -568,6 +571,8 @@ model QuoteLineItem {
   qtyNote     String?
   /// Set on lines a design tool writes and keeps up to date ("pergola3d" = the 3D pergola designer). They're rebuilt on every design save.
   designKey   String?
+  /// Turf from a site drawing: the 15 ft wide roll lengths to cut, in feet (the quantity is 15 × their total)
+  turfRolls   Int[]           @default([])
   order       Int             @default(0)
   jobberId    String?         @unique
   selections  LineSelection[]

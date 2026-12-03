@@ -1,4 +1,5 @@
 import { db } from "@/lib/db";
+import { rollSpec, rollsText } from "@/lib/site-drawing";
 
 const UNIT: Record<string, string> = { EACH: "ea", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hr" };
 
@@ -13,8 +14,8 @@ export async function JobWorkOrder({ jobId, quoteId, visitNotes, changeOrders = 
   const q = quoteId ? await db.quote.findUnique({ where: { id: quoteId }, select: {
     approvedOptionId: true,
     options: { select: { id: true, name: true, selected: true, lineItems: { where: { isOptional: false }, orderBy: { order: "asc" }, select: {
-      id: true, name: true, description: true, quantity: true, unit: true, qtyNote: true, section: true, productId: true,
-      product: { select: { id: true, imageMime: true } },
+      id: true, name: true, description: true, quantity: true, unit: true, qtyNote: true, section: true, productId: true, turfRolls: true,
+      product: { select: { id: true, imageMime: true, drawing: true } },
       selections: { select: { id: true, group: { select: { name: true } }, option: { select: { name: true, imageMime: true, id: true } } } } } } } },
     images: { select: { id: true, optionId: true, lineItemId: true, source: true }, orderBy: { createdAt: "asc" } },
   } }) : null;
@@ -59,6 +60,7 @@ export async function JobWorkOrder({ jobId, quoteId, visitNotes, changeOrders = 
                   ) : <div className="h-16 w-16 shrink-0 rounded-md bg-slate-100" />}
                   <div className="min-w-0 flex-1">
                     <p><span className="font-semibold text-slate-900">{qty}</span> · {l.name}</p>
+                    {l.turfRolls.length > 0 && <p className="font-medium text-emerald-800">🧵 {rollsText(l.turfRolls, rollSpec({ name: l.name, unit: "SQFT", drawing: l.product?.drawing ?? null }).w)}. Every roll runs the same way (blade direction).</p>}
                     {l.description && <p className="text-slate-500 whitespace-pre-wrap">{l.description}</p>}
                     {l.selections.map((s) => <p key={s.id} className="font-medium text-violet-800">{s.group.name}: {s.option?.name ?? "not chosen yet"}</p>)}
                   </div>

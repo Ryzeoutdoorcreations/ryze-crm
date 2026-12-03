@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
-import { drawingLineLooks, drawingSymbols } from "@/lib/site-drawings";
+import { drawingFills, drawingLineLooks, drawingSymbols } from "@/lib/site-drawings";
+import { getSetting } from "@/lib/settings";
+import { FillsEditor } from "./fills";
 import { LineLooks } from "./line-looks";
 import { categoryOf, isOutline, isReference, type DrawSymbol } from "@/lib/site-drawing";
 import { symbolOf } from "@/components/site-drawing/geometry";
@@ -31,10 +33,12 @@ function Preview({ s }: { s: Omit<DrawSymbol, "id" | "name"> }) {
 
 export default async function DrawingShapesPage() {
   await requireAccess("quotes", "approve");
-  const [list, products, looks] = await Promise.all([
+  const [list, products, looks, fills, fillsSet] = await Promise.all([
     drawingSymbols(),
     db.product.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true, section: true, unit: true } }),
     drawingLineLooks(),
+    drawingFills(),
+    getSetting("drawings.fills"),
   ]);
   // items drawn as lines (by the foot), plus any other item that already has a look
   const lineItems = products.filter((x) => x.unit === "LINFT" || looks[x.id]);
@@ -43,6 +47,7 @@ export default async function DrawingShapesPage() {
       <header>
         <h1 className="text-2xl font-bold text-slate-900">Drawing shapes</h1>
         <p className="mt-1 text-sm text-slate-500">Draw a shape once (a 12 ft outdoor kitchen, a fire pit, a BBQ island), then attach it to its price book items. When a rep picks that item on a site drawing, it&apos;s placed as this shape at its real size, and they can turn it.</p>
+        <nav className="mt-2 flex flex-wrap gap-2 text-sm font-semibold"><a href="#fills" className="rounded-full bg-violet-50 px-3 py-1.5 text-violet-700">Fill colours &amp; textures ↓</a><a href="#line-looks" className="rounded-full bg-violet-50 px-3 py-1.5 text-violet-700">Line looks ↓</a></nav>
       </header>
       <form action={createSymbol} className="flex flex-wrap items-end gap-2 rounded-2xl border border-slate-200 bg-white p-4">
         <label className="min-w-0 flex-1 text-xs font-medium text-slate-600">New shape
@@ -76,6 +81,12 @@ export default async function DrawingShapesPage() {
             </div>
           </li>);
       })}</ul>
+
+      <section className="space-y-2 pt-4" id="fills">
+        <h2 className="text-xl font-bold text-slate-900">Fill colours &amp; textures</h2>
+        <p className="text-sm text-slate-500">What the <b>Fill</b> tool offers on site drawings (existing grass, pool water, concrete…). Reps pick one, then tap inside an area. These aren&apos;t priced; products keep their own look (Price book › Design tool).</p>
+        <FillsEditor initial={fills} custom={!!String(fillsSet ?? "")} />
+      </section>
 
       <section className="space-y-2 pt-4" id="line-looks">
         <h2 className="text-xl font-bold text-slate-900">Line looks</h2>

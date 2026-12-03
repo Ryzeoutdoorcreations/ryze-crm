@@ -32,8 +32,11 @@ export type Shape = {
   notes?: string | null;
   /** "Add Dimensions": every side shows a dimension line on the drawing and its picture */
   dims?: boolean;
-  /** Symbols (counts): how wide each one is drawn, in feet */
+  /** Symbols (counts): how wide each one is drawn, in feet. Text: how big the letters are (1 = normal, 2 = twice as big) */
   size?: number | null;
+  /** Fill picked with the Fill tool or the Style button (David 2026-12-03): "#rrggbb" a plain colour, "p:turf" a built-in
+   *  pattern, "f:<id>" a picture from Settings › Drawing shapes › Fill colours & textures. Wins over the product's fill. */
+  fill?: string | null;
   /** Line look picked from the bottom bar: a colour (lines and outlines) and dashes */
   color?: string | null;
   dash?: "dashed" | "dotted" | null;
@@ -43,6 +46,10 @@ export type Shape = {
   lock?: { w: number; e: 0 | 1 } | null;
   /** Custom-shape symbols (a product with a drawing shape): how far it's turned, in degrees clockwise */
   rot?: number;
+  /** Turf: degrees the rolls are turned from the area's longest side (0 = along it). Blades are directional, so every roll runs the same way. */
+  rollTurn?: number;
+  /** A filled outline: what it was before the product went on, so deleting the product leaves the lines (David 2026-12-03) */
+  from?: { category: string; label: string } | null;
 };
 /** The satellite picture lined up under the drawing: turned `rot` degrees, scaled by `scale`, then moved dx/dy feet (calibration). */
 export type SatFit = { rot: number; scale: number; dx: number; dy: number };
@@ -160,12 +167,13 @@ export function measureAll(shapes: Shape[]): Map<string, Measured> {
 }
 
 /** Quantity for one item on one shape. Square and linear feet round up to whole feet; counts stay whole. */
-export function itemQty(item: ShapeItem, m: Measured, tons = false) {
+export function itemQty(item: ShapeItem, m: Measured, tons: boolean | number = false) {
   const f = Number.isFinite(item.factor) ? item.factor : 1;
   if (item.basis === "fixed") return Math.max(0, Math.round(f * 100) / 100);
   const base = item.basis === "perimeter" ? m.perimeter : m.measure;
   // gravel sold by the ton: 1 ton per 110 sq ft (left unrounded so a quote's shapes add up first, then round up once)
-  if (tons) return Math.max(0, Math.round(((base * f) / SQFT_PER_TON) * 100) / 100);
+  // (or any "1 per X" rule set in the price book, e.g. 1 pallet per 100 sq ft)
+  if (tons) return Math.max(0, Math.round(((base * f) / (tons === true ? SQFT_PER_TON : tons)) * 100) / 100);
   // A hair over a whole foot (the map's rounding) isn't another foot: 125.0001 sq ft is 125.
   const v = base * f;
   return Math.max(0, Math.ceil(v - Math.max(1e-6, v * 1e-4)));
@@ -254,8 +262,11 @@ export function offsetPoints(points: Pt[], eastFt: number, northFt: number): Pt[
 
 /** Which shape type a price book item draws as (ArcSite style: pick the product, then draw it): sq ft items are areas,
  *  lin ft items are lines, everything else is a count. The type comes from the item's name and section. */
-export function categoryForProduct(p: { name: string; unit: string; section?: string | null }): string {
+export function categoryForProduct(p: DrawP): string {
+  if (!p) return "area_other";
   const kind: ShapeKind = p.unit === "SQFT" ? "area" : p.unit === "LINFT" ? "line" : "count";
+  const as = drawOf(p)?.as;
+  if (as && CATEGORIES.some((c) => c.key === as && c.kind === kind)) return as;
   const text = `${p.name} ${p.section ?? ""}`.toLowerCase();
   const hit = CATEGORIES.find((c) => c.kind === kind && c.words.some((w) => text.includes(w)));
   return hit?.key ?? `${kind === "area" ? "area" : kind}_other`;
@@ -278,9 +289,12 @@ export function cleanDrawing(raw: unknown): DrawingData {
       pergolaDesignId: typeof s.pergolaDesignId === "string" ? s.pergolaDesignId.slice(0, 60) : null, notes: str(s.notes, 1000) || null,
       ...(s.dims === true ? { dims: true } : {}), ...(typeof s.size === "number" && Number.isFinite(s.size) && s.size > 0 && s.size <= 200 ? { size: s.size } : {}),
       ...(typeof s.color === "string" && /^#[0-9a-f]{6}$/i.test(s.color) ? { color: s.color } : {}), ...(s.dash === "dashed" || s.dash === "dotted" ? { dash: s.dash } : {}),
+      ...(s.kind === "area" && typeof s.fill === "string" && FILL_KEY.test(s.fill) ? { fill: s.fill } : {}),
       ...(typeof s.z === "number" && Number.isFinite(s.z) && s.z !== 0 ? { z: Math.max(-1e4, Math.min(1e4, s.z)) } : {}),
       ...(s.lock && typeof s.lock.w === "number" && s.lock.w > 0 && s.lock.w <= 200 && (s.lock.e === 0 || s.lock.e === 1) ? { lock: { w: s.lock.w, e: s.lock.e } } : {}),
-      ...(typeof s.rot === "number" && Number.isFinite(s.rot) && s.rot % 360 !== 0 ? { rot: ((s.rot % 360) + 360) % 360 } : {}) }];
+      ...(typeof s.rot === "number" && Number.isFinite(s.rot) && s.rot % 360 !== 0 ? { rot: ((s.rot % 360) + 360) % 360 } : {}),
+      ...(s.from && typeof s.from === "object" && typeof s.from.category === "string" && CATEGORIES.some((c) => c.key === s.from?.category) ? { from: { category: s.from.category, label: str(s.from.label, 80) } } : {}),
+      ...(typeof s.rollTurn === "number" && Number.isFinite(s.rollTurn) && ((s.rollTurn % 360) + 360) % 360 !== 0 ? { rollTurn: Math.round((((s.rollTurn % 360) + 540) % 360 - 180) * 10) / 10 } : {}) }];
   });
   const sat = r.sat && typeof r.sat === "object" ? { rot: num(r.sat.rot, 0) % 360, scale: Math.min(5, Math.max(0.2, num(r.sat.scale, 1))), dx: Math.max(-1e5, Math.min(1e5, num(r.sat.dx, 0))), dy: Math.max(-1e5, Math.min(1e5, num(r.sat.dy, 0))) } : null;
   return { center: pt(r.center) ?? [33.3, -111.84], zoom: Math.min(23, Math.max(3, num(r.zoom, 20))), shapes, satellite: r.satellite !== false, ...(pt(r.origin) ? { origin: pt(r.origin)! } : {}),
@@ -302,7 +316,212 @@ export const OPS_FALLBACK = { name: "Operations & Logistics Support", price: 475
  * A quote line adds up every shape's tons, then rounds up to a whole ton.
  */
 export const SQFT_PER_TON = 110;
-export function isTonItem(p: { name: string; unit: string } | null | undefined, kind?: ShapeKind) {
-  return !!p && kind !== "line" && kind !== "count" && p.unit !== "SQFT" && p.unit !== "LINFT" && /gravel/i.test(p.name) && !/remov|demo|haul/i.test(p.name);
+export function isTonItem(p: DrawP, kind?: ShapeKind) {
+  return !!p && ruleOf(p) === "auto" && kind !== "line" && kind !== "count" && p.unit !== "SQFT" && p.unit !== "LINFT" && /gravel/i.test(p.name) && !/remov|demo|haul/i.test(p.name);
 }
 export const roundTons = (t: number) => Math.ceil(t - 1e-6);
+
+
+// ───────────── Turf rolls (David, 2026-12-03) ─────────────
+/**
+ * Turf comes in 15 ft wide rolls, cut to any whole-foot length up to 100 ft. The blades are directional, so every roll in
+ * an area runs the same way. An area is covered by side-by-side 15 ft strips; each strip is as long as the area is at its
+ * widest point inside that strip, rounded up to the foot (a strip over 100 ft is two rolls).
+ */
+export const ROLL_WIDTH_FT = 15;
+export const ROLL_MAX_FT = 100;
+export type TurfRolls = {
+  /** Roll lengths in feet, strip by strip (a strip over 100 ft shows as more than one roll) */
+  rolls: number[];
+  /** Square feet of turf bought: 15 × the roll lengths */
+  bought: number;
+  /** The way the rolls run (radians, in the frame the points were given in), the start corner and the strips' offsets across */
+  angle: number; strips: { from: number; to: number; x0: number; x1: number }[]; // `to` stops at the area's edge (the last roll is trimmed)
+  /** Roll width in feet (15 unless the price book says otherwise) */
+  width: number;
+};
+export type RollSpec = { w: number; max: number };
+/** Rolls for an area given in feet (any flat frame). `turn` 90 lays them across the longest side instead of along it. */
+export function turfRollsXY(xy: [number, number][], turn = 0, spec: RollSpec = { w: ROLL_WIDTH_FT, max: ROLL_MAX_FT }): TurfRolls | null {
+  const W = spec.w > 0 ? spec.w : ROLL_WIDTH_FT, MAX = spec.max > 0 ? spec.max : ROLL_MAX_FT;
+  if (xy.length < 3) return null;
+  let best = 0, angle = 0;
+  for (let i = 0; i < xy.length; i++) {
+    const [x1, y1] = xy[i], [x2, y2] = xy[(i + 1) % xy.length], L = Math.hypot(x2 - x1, y2 - y1);
+    if (L > best) { best = L; angle = Math.atan2(y2 - y1, x2 - x1); }
+  }
+  angle += (turn * Math.PI) / 180;
+  const c = Math.cos(-angle), s = Math.sin(-angle);
+  const p = xy.map(([x, y]) => [x * c - y * s, x * s + y * c] as [number, number]);
+  const ys = p.map((q) => q[1]), y0 = Math.min(...ys), span = Math.max(...ys) - y0;
+  const n = Math.max(1, Math.ceil(span / W - 1e-3));
+  const strips: TurfRolls["strips"] = [], rolls: number[] = [];
+  for (let k = 0; k < n; k++) {
+    const a = y0 + k * W, b = Math.min(y0 + (k + 1) * W, y0 + span);
+    // the area's x extent inside this band: corners in the band, and where sides cross the band's two edges
+    const xsIn: number[] = [];
+    for (let i = 0; i < p.length; i++) {
+      const [x1, y1] = p[i], [x2, y2] = p[(i + 1) % p.length];
+      if (y1 >= a - 1e-9 && y1 <= b + 1e-9) xsIn.push(x1);
+      for (const yy of [a, b]) if ((y1 - yy) * (y2 - yy) < 0) xsIn.push(x1 + ((yy - y1) / (y2 - y1)) * (x2 - x1));
+    }
+    if (!xsIn.length) continue;
+    const x0 = Math.min(...xsIn), x1 = Math.max(...xsIn), len = Math.ceil(x1 - x0 - 1e-3);
+    if (len <= 0) continue;
+    strips.push({ from: a, to: b, x0, x1: x0 + len });
+    for (let left = len; left > 0; left -= MAX) rolls.push(Math.min(MAX, left));
+  }
+  return { rolls, bought: rolls.reduce((t, l) => t + l * W, 0), angle, strips, width: W };
+}
+/** Rolls for a drawn area (lat/lng points). */
+export function turfRolls(s: Pick<Shape, "points" | "rollTurn" | "kind">, spec?: RollSpec): TurfRolls | null {
+  if (s.kind !== "area" || s.points.length < 3) return null;
+  const xy = project(s.points, refLat(s.points)).map(([x, y]) => [x * FT_PER_M, y * FT_PER_M] as [number, number]);
+  return turfRollsXY(xy, s.rollTurn ?? 0, spec);
+}
+/** Price book items that are turf sold by the roll (not removal, infill, seaming or other turf supplies). */
+export function isTurfItem(p: DrawP) {
+  if (!p || p.unit !== "SQFT") return false;
+  const rule = ruleOf(p);
+  if (rule === "rolls") return true;
+  if (rule !== "auto") return false;
+  const t = `${p.name} ${p.section ?? ""}`;
+  return /turf|putting green|artificial grass|synthetic grass/i.test(t) && !/install|labor|labour|remov|demo|haul|infill|seam|glue|nail|staple|edging|weed|base|sand|deodor|maint|repair|clean/i.test(p.name);
+}
+/** The turf installation (labor) item: charged on the installed area, folded into the turf's line. */
+export function isTurfInstall(p: { name: string; unit: string; section?: string | null } | null | undefined) {
+  if (!p || p.unit !== "SQFT") return false;
+  return /turf|putting green|artificial grass|synthetic grass/i.test(`${p.name} ${p.section ?? ""}`) && /install|labor|labour/i.test(p.name) && !/remov|demo|haul/i.test(p.name);
+}
+/**
+ * One turf line, two rates (David 2026-12-03): labor on the installed (drawn) area plus the turf itself on the full
+ * roll footage bought. The line's quantity is the installed area; its price per sq ft carries both.
+ */
+export function turfLinePrice(installed: number, bought: number, turf: { price: number; cost: number }, install: { price: number; cost: number } | null) {
+  if (installed <= 0) return { unitPrice: turf.price, unitCost: turf.cost };
+  const r = (n: number) => Math.round(n * 100) / 100;
+  return { unitPrice: r(((install?.price ?? 0) * installed + turf.price * bought) / installed), unitCost: r(((install?.cost ?? 0) * installed + turf.cost * bought) / installed) };
+}
+/** "3 rolls 15' wide: 46', 46', 12'" */
+export function rollsText(rolls: number[], width = ROLL_WIDTH_FT) {
+  if (!rolls.length) return "";
+  const counts = new Map<number, number>();
+  for (const l of rolls) counts.set(l, (counts.get(l) ?? 0) + 1);
+  const list = [...counts].sort((a, b) => b[0] - a[0]).map(([l, n]) => (n > 1 ? `${n} × ${l}'` : `${l}'`)).join(", ");
+  return `${rolls.length} roll${rolls.length === 1 ? "" : "s"} ${width}' wide: ${list} (${(rolls.reduce((t, l) => t + l, 0) * width).toLocaleString("en-US")} sq ft of turf)`;
+}
+
+// ───────────── Fill colours & textures (David 2026-12-03, Settings › Drawing shapes) ─────────────
+/** What the Fill tool offers: a plain colour, a built-in pattern, or an uploaded picture (a small data URL, `ft` feet across). */
+export type DrawFill = { id: string; name: string; color?: string | null; pattern?: string | null; img?: string | null; ft?: number | null };
+export const FILL_KEY = /^(#[0-9a-f]{6}|p:[a-z_]{1,30}|f:[a-z0-9]{1,24})$/i;
+/** The key a shape stores for a fill */
+export const fillKey = (f: DrawFill) => (f.img ? `f:${f.id}` : f.pattern ? `p:${f.pattern}` : f.color ?? "");
+export const DEFAULT_FILLS: DrawFill[] = [
+  { id: "grass", name: "Grass", pattern: "turf" }, { id: "concrete", name: "Concrete", pattern: "concrete" }, { id: "pavers", name: "Pavers", pattern: "pavers" },
+  { id: "rock", name: "Rock", pattern: "gravel" }, { id: "dirt", name: "Dirt / mulch", pattern: "planter" },
+  { id: "water", name: "Water", color: "#38bdf8" }, { id: "green", name: "Green", color: "#16a34a" }, { id: "tan", name: "Tan", color: "#d6b98c" },
+  { id: "gray", name: "Gray", color: "#94a3b8" }, { id: "red", name: "Red", color: "#dc2626" }, { id: "yellow", name: "Yellow", color: "#facc15" }, { id: "white", name: "White", color: "#ffffff" },
+];
+export function cleanFills(v: unknown): DrawFill[] {
+  if (!Array.isArray(v)) return [];
+  return v.slice(0, 40).flatMap((x): DrawFill[] => {
+    if (!x || typeof x !== "object") return [];
+    const r = x as Record<string, unknown>;
+    const id = typeof r.id === "string" && /^[a-z0-9]{1,24}$/i.test(r.id) ? r.id : null, name = typeof r.name === "string" ? r.name.trim().slice(0, 40) : "";
+    if (!id || !name) return [];
+    const img = typeof r.img === "string" && /^data:image\/(png|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(r.img) && r.img.length <= 400_000 ? r.img : null;
+    const pattern = !img && typeof r.pattern === "string" && PATTERNS.some((p) => p.key === r.pattern) ? r.pattern : null;
+    const color = !img && !pattern && typeof r.color === "string" && /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : null;
+    if (!img && !pattern && !color) return [];
+    const ft = typeof r.ft === "number" && r.ft > 0 && r.ft <= 200 ? r.ft : null;
+    return [{ id, name, color, pattern, img, ft: img ? ft ?? 4 : null }];
+  });
+}
+
+// ───────────── Design tool settings per price book item (David 2026-12-03, Price book › Design tool) ─────────────
+/** Built-in fill patterns a product can use on the drawing */
+export const PATTERNS: { key: string; label: string }[] = [
+  { key: "turf", label: "Turf" }, { key: "putting_green", label: "Putting green" }, { key: "pavers", label: "Pavers" }, { key: "concrete", label: "Concrete" },
+  { key: "gravel", label: "Rock / gravel" }, { key: "planter", label: "Planter / mulch" }, { key: "pergola", label: "Pergola" }, { key: "demo", label: "Demo (red hatch)" },
+];
+export type QtyRule = "auto" | "measure" | "rolls" | "per";
+export type ProductDraw = {
+  /** Section in the design tool's product list (blank = the proposal section) */
+  section?: string | null;
+  /** Left out of the design tool's product list */
+  hide?: boolean;
+  /** What it is on the drawing (a CATEGORIES key, e.g. "pavers"); blank = worked out from the name */
+  as?: string | null;
+  /** Fill: null = its swatch picture, else the type's pattern; "none" = plain colour; or a PATTERNS key */
+  pattern?: string | null;
+  /** Plain fill colour (with pattern "none") */
+  fill?: string | null;
+  /** How the drawn amount becomes the quote quantity */
+  rule?: QtyRule;
+  /** rolls: roll width and longest roll (ft) */
+  rollW?: number; rollMax?: number;
+  /** per: 1 perUnit for every `per` sq ft (or ft), rounded perRound */
+  per?: number; perUnit?: string; perRound?: "up" | "down" | "nearest";
+  /** Extra % added for cuts and waste, and the smallest quantity sold */
+  waste?: number; min?: number;
+};
+type DrawP = { name: string; unit: string; section?: string | null; draw?: ProductDraw | null; drawing?: unknown } | null | undefined;
+const HEX = /^#[0-9a-f]{6}$/i;
+export function cleanProductDraw(v: unknown): ProductDraw | null {
+  if (!v || typeof v !== "object") return null;
+  const r = v as Record<string, unknown>, out: ProductDraw = {};
+  const num = (x: unknown, lo: number, hi: number) => (typeof x === "number" && Number.isFinite(x) && x >= lo && x <= hi ? x : undefined);
+  if (typeof r.section === "string" && r.section.trim()) out.section = r.section.trim().slice(0, 60);
+  if (r.hide === true) out.hide = true;
+  if (typeof r.as === "string" && CATEGORIES.some((c) => c.key === r.as && !isReference(c.key) && c.kind !== "text")) out.as = r.as;
+  if (r.pattern === "none" || PATTERNS.some((p) => p.key === r.pattern)) out.pattern = r.pattern as string;
+  if (typeof r.fill === "string" && HEX.test(r.fill)) out.fill = r.fill;
+  if (r.rule === "measure" || r.rule === "rolls" || r.rule === "per") out.rule = r.rule;
+  if (out.rule === "rolls") { out.rollW = num(r.rollW, 1, 50) ?? ROLL_WIDTH_FT; out.rollMax = num(r.rollMax, 5, 500) ?? ROLL_MAX_FT; }
+  if (out.rule === "per") {
+    const per = num(r.per, 0.01, 100000);
+    if (per) { out.per = per; out.perUnit = typeof r.perUnit === "string" && r.perUnit.trim() ? r.perUnit.trim().slice(0, 20) : "unit"; out.perRound = r.perRound === "down" || r.perRound === "nearest" ? r.perRound : "up"; }
+    else delete out.rule;
+  }
+  const waste = num(r.waste, 0.01, 100), min = num(r.min, 0.01, 1000000);
+  if (waste) out.waste = waste;
+  if (min) out.min = min;
+  return Object.keys(out).length ? out : null;
+}
+/** A product's design tool settings, whether it came from the browser (`draw`) or the database (`drawing`). */
+export function drawOf(p: DrawP): ProductDraw | null {
+  if (!p) return null;
+  if (p.draw !== undefined) return p.draw;
+  return p.drawing !== undefined ? cleanProductDraw(p.drawing) : null;
+}
+export const ruleOf = (p: DrawP): QtyRule => drawOf(p)?.rule ?? "auto";
+/** The roll size for a turf-like item: 15 × 100 ft unless the price book says otherwise. */
+export function rollSpec(p: DrawP): RollSpec {
+  const d = drawOf(p);
+  return { w: d?.rollW ?? ROLL_WIDTH_FT, max: d?.rollMax ?? ROLL_MAX_FT };
+}
+/** "1 per X" items (gravel by the ton, or a price book rule): sq ft (or ft) per unit, its name and rounding. Null = as measured. */
+export function perOf(p: DrawP, kind?: ShapeKind): { per: number; unit: string; round: "up" | "down" | "nearest" } | null {
+  if (!p || kind === "count") return null;
+  const d = drawOf(p);
+  if (d?.rule === "per" && d.per) return { per: d.per, unit: d.perUnit ?? "unit", round: d.perRound ?? "up" };
+  return isTonItem(p, kind) ? { per: SQFT_PER_TON, unit: "ton", round: "up" } : null;
+}
+/** A quote line's quantity once every shape is added up: the per-unit rounding, the waste %, then the minimum. */
+export function finishQty(p: DrawP, total: number, per: ReturnType<typeof perOf>) {
+  const d = drawOf(p);
+  let q = total * (1 + (d?.waste ?? 0) / 100);
+  if (per) q = per.round === "down" ? Math.floor(q + 1e-6) : per.round === "nearest" ? Math.round(q) : Math.ceil(q - 1e-6);
+  else if (d?.waste) q = Math.ceil(q - 1e-6);
+  if (d?.min && q > 0 && q < d.min) q = d.min;
+  return Math.round(q * 100) / 100;
+}
+/** A short summary of the quantity rule, for lists ("1 ton per 110 sq ft · +5% waste") */
+export function ruleText(p: DrawP, kind?: ShapeKind) {
+  const d = drawOf(p), per = perOf(p, kind ?? (p?.unit === "LINFT" ? "line" : "area")), u = p?.unit === "LINFT" ? "ft" : "sq ft";
+  const parts = [isTurfItem(p) ? `${rollSpec(p).w} ft rolls up to ${rollSpec(p).max} ft` : per ? `1 ${per.unit} per ${per.per} ${u}` : d?.rule === "measure" ? "as measured" : ""];
+  if (d?.waste) parts.push(`+${d.waste}% waste`);
+  if (d?.min) parts.push(`min ${d.min}`);
+  return parts.filter(Boolean).join(" · ");
+}

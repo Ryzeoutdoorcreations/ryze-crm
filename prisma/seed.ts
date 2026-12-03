@@ -8,7 +8,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { decemberEventRows } from "./events-2026-12";
-import { DECEMBER_2026_PLACES } from "./events-2026-12-places";
+import { DECEMBER_2026_EXTRAS, DECEMBER_2026_PLACES } from "./events-2026-12-places";
 
 const db = new PrismaClient();
 
@@ -425,6 +425,18 @@ async function main() {
       }
     }
     await db.setting.create({ data: { key: "events.december2026Places", value: true } });
+  }
+  // The events on that Google calendar that weren't on David's cost list, with no cost yet (David, 2026-12-03).
+  if (process.env.CONTEXT === "production" && !(await db.setting.findUnique({ where: { key: "events.december2026Extras" } }))) {
+    for (const { name, days, hours: _h, ...p } of DECEMBER_2026_EXTRAS) {
+      for (const day of days) {
+        if (await db.event.findFirst({ where: { name: { equals: name, mode: "insensitive" }, startDay: day } })) continue;
+        await db.event.create({ data: { name, startDay: day, endDay: day, status: "confirmed", venue: p.venue ?? null, street: p.street ?? null,
+          city: p.city ?? null, zip: p.zip ?? null, opensAt: p.opensAt ?? "09:00", closesAt: p.closesAt ?? "17:00",
+          notes: "Added from the events Google calendar. Cost still to fill in." } });
+      }
+    }
+    await db.setting.create({ data: { key: "events.december2026Extras", value: true } });
   }
   console.log("Seeded roles, stages, lead sources and owner login", ownerEmail);
 }

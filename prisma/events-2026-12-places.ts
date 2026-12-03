@@ -41,3 +41,16 @@ export const DECEMBER_2026_PLACES: Record<string, EventPlace> = {
   "Yule Ball": { venue: "Thunderbird Lounge", street: "710 W Montecito Ave", city: "Phoenix", zip: "85013", opensAt: "19:00", closesAt: "20:00" },
   "Labyrinth Masquerade Ball": { venue: "Thunderbird Lounge", street: "710 W Montecito Ave", city: "Phoenix", zip: "85013", opensAt: "18:00", closesAt: "22:00" },
 };
+
+/** On the events Google calendar but not on David's cost list. Added with no cost; David fills it in (2026-12-03). */
+export const DECEMBER_2026_EXTRAS: (EventPlace & { name: string; days: string[] })[] = [
+  { name: "Copa First Friday", days: ["2026-12-04"], venue: "Maricopa Heritage District", street: "Maricopa Rd & Mercado St", city: "Maricopa", zip: "85139", opensAt: "17:30", closesAt: "21:30" },
+  { name: "Uptown Farm Market", days: ["2026-12-05", "2026-12-12", "2026-12-19", "2026-12-26"], street: "1116 E Florence Blvd", city: "Casa Grande", zip: "85122", opensAt: "09:00", closesAt: "14:00" },
+  { name: "Mother Nature Market", days: ["2026-12-06", "2026-12-13", "2026-12-20", "2026-12-27"], street: "1663 E Baseline Rd", opensAt: "08:30", closesAt: "14:00" },
+  { name: "Farm Artisan Market", days: ["2026-12-06", "2026-12-13", "2026-12-20", "2026-12-27"], street: "4140 N Miller Rd", city: "Scottsdale", zip: "85251", opensAt: "10:30", closesAt: "15:00" },
+  { name: "Boardwalk Christmas Market", days: ["2026-12-12"], street: "4503 S Power Rd", city: "Mesa", opensAt: "10:00", closesAt: "15:00" },
+  { name: "Merriment in Melrose", days: ["2026-12-12"], venue: "Lyceum Park", street: "7th Ave & Montecito Dr", city: "Phoenix", zip: "85013", opensAt: "15:30", closesAt: "20:00" },
+  { name: "Neon Moon Revel Surf", days: ["2026-12-18"], street: "4503 S Power Rd", city: "Mesa", opensAt: "17:00", closesAt: "21:00" },
+  { name: "A Christmas Carnival", days: ["2026-12-19"], street: "23104 N 67th Ave", city: "Glendale", zip: "85310", opensAt: "09:30", closesAt: "15:00" },
+  { name: "Christmas Market", days: ["2026-12-20"], street: "25311 N Lake Pleasant Pkwy", city: "Peoria", zip: "85383", opensAt: "09:30", closesAt: "15:00" },
+];

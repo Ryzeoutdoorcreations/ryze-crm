@@ -5,7 +5,7 @@ import { can } from "@/lib/permissions";
 import { phone } from "@/lib/format";
 import { listReps } from "@/lib/reps";
 import { APPOINTMENT_STATUS } from "@/lib/leads";
-import { appointmentStatusAction } from "@/app/(app)/leads/actions";
+import { AppointmentStatusButtons } from "@/components/offline/appointment-status-buttons";
 import { AssignRep } from "@/components/assign-rep";
 import { regionOf } from "@/lib/geo";
 import { dayMap } from "@/lib/day-map";
@@ -124,10 +124,11 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                   <span className={`ml-auto text-xs rounded px-2 py-0.5 ${STATUS_STYLE[a.status] ?? ""}`}>{APPOINTMENT_STATUS[a.status as keyof typeof APPOINTMENT_STATUS] ?? a.status}</span>
                   {a.notes && <p className="basis-full text-sm text-slate-600">{a.notes}</p>}
                   <div className="basis-full flex flex-wrap gap-2 items-center">
-                    {edit && (!own || a.assignedToId === user.id) && (NEXT[a.status] ?? []).map((s) => (
-                      <form key={s} action={appointmentStatusAction}><input type="hidden" name="appointmentId" value={a.id} /><input type="hidden" name="status" value={s} />
-                        <button className={`rounded-md border px-2.5 py-1 text-xs ${s === "cancelled" || s === "no_show" ? "border-slate-300 text-slate-600" : s === "confirmed" ? "border-teal-700 bg-teal-700 font-medium text-white" : "border-teal-300 text-teal-800 hover:bg-teal-50"}`}>{BUTTON_LABEL[s]}</button></form>
-                    ))}
+                    {edit && (!own || a.assignedToId === user.id) && (
+                      <AppointmentStatusButtons appointmentId={a.id} customer={a.customer.displayName} done={APPOINTMENT_STATUS}
+                        buttons={(NEXT[a.status] ?? []).map((s) => ({ status: s, label: BUTTON_LABEL[s],
+                          className: `rounded-md border px-2.5 py-1 text-xs ${s === "cancelled" || s === "no_show" ? "border-slate-300 text-slate-600" : s === "confirmed" ? "border-teal-700 bg-teal-700 font-medium text-white" : "border-teal-300 text-teal-800 hover:bg-teal-50"}` }))} />
+                    )}
                     {a.opportunity && <span className="text-xs text-slate-500">Deal: {a.opportunity.stage.name}</span>}
                   </div>
                 </li>

@@ -1,26 +1,29 @@
 "use client";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { toggleStepAction } from "@/app/(app)/projects/actions";
+import { saveOrQueue } from "@/lib/offline/sync";
+import { useOutbox } from "@/components/offline/offline-status";
 
 export type ChecklistStepView = { id: string; name: string; who: string; kind: string; help: string | null; done: boolean; automatic: boolean; autoNote: string | null;
   doneLine: string | null };
 
 /** The job's checklist. mode "office" can tick everything; "crew" only crew steps. */
-export function JobChecklist({ jobId, steps, mode, checkIns, lastCheckIn, afterPhotos }: { jobId: string; steps: ChecklistStepView[]; mode: "office" | "crew" | "view";
+export function JobChecklist({ jobId, steps: fromServer, mode, checkIns, lastCheckIn, afterPhotos }: { jobId: string; steps: ChecklistStepView[]; mode: "office" | "crew" | "view";
   checkIns: number; lastCheckIn: string | null; afterPhotos: number }) {
   const router = useRouter();
   const [busy, start] = useTransition();
   const [msg, setMsg] = useState<{ ok?: string; error?: string } | null>(null);
+  // Ticks made with no signal wait on the phone: show them ticked (with a note) until they upload.
+  const waiting = new Map(useOutbox().filter((i) => i.kind === "step" && i.payload.jobId === jobId).map((i) => [String(i.payload.stepId), i]));
+  const steps = fromServer.map((s) => (waiting.has(s.id) ? { ...s, done: waiting.get(s.id)!.payload.done === true } : s));
   const done = steps.filter((s) => s.done).length;
   const firstOpen = steps.findIndex((s) => !s.done);
 
   const toggle = (s: ChecklistStepView) => start(async () => {
     setMsg(null);
-    const r = await toggleStepAction(jobId, s.id, !s.done);
-    if (r.error) setMsg({ error: r.error });
-    else if (r.moved) setMsg({ ok: `Moved the job to ${r.moved}.` });
-    router.refresh();
+    const r = await saveOrQueue("step", { jobId, stepId: s.id, done: !s.done }, `${s.done ? "Untick" : "Tick"}: ${s.name}`, `step:${jobId}:${s.id}`);
+    if (r.status === "error") setMsg({ error: r.error });
+    else if (r.status === "sent") { if (r.data?.moved) setMsg({ ok: `Moved the job to ${r.data.moved}.` }); router.refresh(); }
   });
 
   return (
@@ -43,7 +46,8 @@ export function JobChecklist({ jobId, steps, mode, checkIns, lastCheckIn, afterP
               <div className="min-w-0 flex-1 text-sm">
                 <p className={`font-medium ${s.done ? "text-slate-500" : "text-slate-900"}`}>{s.name}
                   <span className="ml-2 align-middle rounded-full bg-slate-100 px-1.5 py-0.5 text-[11px] font-normal text-slate-500">{s.who === "crew" ? "Crew leader" : "PM"}</span></p>
-                {s.done && s.doneLine && <p className="text-xs text-green-700">{s.doneLine}</p>}
+                {waiting.has(s.id) && <p className="text-xs text-amber-800">{waiting.get(s.id)!.failed ? `⚠ Didn't upload: ${waiting.get(s.id)!.failed}` : "⬆ Saved on this phone · uploads when you have signal"}</p>}
+                {s.done && s.doneLine && !waiting.has(s.id) && <p className="text-xs text-green-700">{s.doneLine}</p>}
                 {!s.done && s.autoNote && <p className="text-xs text-slate-500">{s.autoNote}</p>}
                 {extra && <p className="text-xs text-slate-600">{extra}</p>}
                 {!s.done && s.help && i === firstOpen && <p className="text-xs text-slate-500">{s.help}</p>}

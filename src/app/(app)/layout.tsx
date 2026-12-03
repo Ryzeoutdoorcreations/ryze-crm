@@ -15,6 +15,7 @@ import { NativeApp } from "@/components/native-app";
 import { ThemeSync } from "@/components/theme-picker";
 import { asTheme } from "@/lib/theme";
 import { pendingPaperwork } from "@/lib/onboarding";
+import { OfflineStatus } from "@/components/offline/offline-status";
 
 
 
@@ -46,6 +47,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       {/* Stays mounted after an auto clock-out so its notice survives the refresh. */}
       {can(session.perms, "events") && <EventGeofence entryId={clock && fenced ? clock.id : null} />}
       <AppNav items={items} tabs={tabs} user={session.user.name} role={session.user.role.name} logout={logout} messages={messages} texts={textsVisible(session.perms)} theme={asTheme(session.user.theme)} />
+      {/* No signal: today's screens stay on the phone, saves wait and upload later (src/lib/offline). */}
+      <OfflineStatus userId={session.user.id} />
       <main className="min-w-0 px-4 pt-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:px-8 md:pt-6">{children}</main>
     </div>
   );

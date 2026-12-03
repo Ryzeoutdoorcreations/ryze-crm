@@ -22,6 +22,7 @@ import { useRouter } from "next/navigation";
 import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, footprintFt, isOutline, isReference, itemQty, LINE_COLORS, measureAll, ROLL_FT, symbolFt,
   UNIT_OF, OPS_ITEM, isTonItem, roundTons, OPS_FALLBACK, type Basis, type DrawingData, type DrawSymbol, type LineLook, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
+import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
 import { saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook } from "@/app/(app)/drawings/actions";
 import { drawingPicture } from "./picture";
 import { builtInFill, fillFor } from "./textures";
@@ -307,7 +308,8 @@ export function SiteDrawingEditor(p: Props) {
   const [looks, setLooks] = useState<Record<string, LineLook | null>>(() => Object.fromEntries(p.products.map((x) => [x.id, x.look ?? null])));
   const symbolById = useMemo(() => new Map((p.symbols ?? []).map((x) => [x.id, x])), [p.symbols]);
   const [panel, setPanel] = useState<Panel>("none");
-  const [save, setSave] = useState<"saved" | "saving" | "dirty" | "error">("saved");
+  /** "phone": no signal, so the latest version is saved on this phone and uploads later (src/lib/offline) */
+  const [save, setSave] = useState<"saved" | "saving" | "dirty" | "error" | "phone">("saved");
   const [imp, setImp] = useState<{ file: string; rows: ImportRow[]; unit: Unit; unitKnown: boolean; kind: Imported["kind"]; error?: string } | null>(null);
   const [placing, setPlacing] = useState<{ deg: number } | null>(null);
   const [kits, setKits] = useState(p.kits);
@@ -381,9 +383,38 @@ export function SiteDrawingEditor(p: Props) {
     const center = frame.toLL([v.cx, v.cy]);
     const zoom = Math.log2((156543.03392 * Math.cos((center[0] * Math.PI) / 180) * 3.280839895) * v.s);
     const data: DrawingData = { center, zoom, shapes: s, satellite: on, origin, sat: fit };
-    try { await (symbolMode ? saveSymbol(p.id, n, data) : saveDrawing(p.id, n, data)); setSave("saved"); }
-    catch { setSave("error"); }
-  }, [p.id, p.canEdit, frame, origin, symbolMode]);
+    try {
+      await (symbolMode ? saveSymbol(p.id, n, data) : saveDrawing(p.id, n, data));
+      setSave("saved");
+      // an older copy still waiting on the phone must not land on top of this newer one
+      if (!symbolMode) { const old = await findQueued(`drawing:${p.id}`).catch(() => null); if (old) await removeOutbox(old.id).catch(() => {}); }
+    } catch (e) {
+      // No signal: keep this version on the phone (it replaces any older one waiting) and upload it later.
+      if (!symbolMode && isNetworkError(e)) {
+        try {
+          await enqueue({ kind: "drawing", key: `drawing:${p.id}`, label: `Drawing: ${n || "Design"} (${p.customer.name})`, payload: { drawingId: p.id, name: n, data } });
+          setSave("phone"); return;
+        } catch { /* phone storage full or blocked: fall through to the retry note */ }
+      }
+      setSave("error");
+    }
+  }, [p.id, p.canEdit, p.customer.name, frame, origin, symbolMode]);
+  // Opened again before the signal came back: carry on from the copy waiting on this phone, not the older server one.
+  useEffect(() => {
+    if (symbolMode || !p.canEdit) return;
+    let live = true;
+    findQueued(`drawing:${p.id}`).then((q) => {
+      const d = q?.payload.data as DrawingData | undefined;
+      if (!live || !q || !d || !Array.isArray(d.shapes)) return;
+      setShapes(d.shapes); setName(String(q.payload.name ?? p.name)); setSatellite(d.satellite !== false);
+      if (d.sat) setSat(d.sat);
+      setSave("phone");
+    }).catch(() => {});
+    // and once the phone has uploaded it, say Saved
+    const sent = () => findQueued(`drawing:${p.id}`).then((q) => { if (live && !q) setSave((v) => (v === "phone" ? "saved" : v)); }).catch(() => {});
+    window.addEventListener(OUTBOX_EVENT, sent);
+    return () => { live = false; window.removeEventListener(OUTBOX_EVENT, sent); };
+  }, [p.id, p.name, p.canEdit, symbolMode]);
   const later = useCallback(() => {
     if (!p.canEdit) return;
     setSave("dirty");
@@ -1163,7 +1194,11 @@ export function SiteDrawingEditor(p: Props) {
       if (!r.ok) { setProblem(r.error); setBusy(null); return; }
       setSave("saved");
       router.push(`/quotes/${r.quoteId}?option=${r.optionId}`);
-    } catch (e) { setProblem((e as Error).message || "Something went wrong. Try again."); setBusy(null); }
+    } catch (e) {
+      setProblem(isNetworkError(e) ? "Making a quote needs signal. Your drawing is saved on this phone; try again when you're back in signal."
+        : (e as Error).message || "Something went wrong. Try again.");
+      setBusy(null);
+    }
   };
 
   // ───── drawing the canvas ─────
@@ -1811,7 +1846,7 @@ export function SiteDrawingEditor(p: Props) {
         {p.canEdit && <button onClick={redo} disabled={!future.length} className="rounded-xl p-2 text-violet-700 hover:bg-violet-50 disabled:text-slate-300" aria-label="Redo">{svg(ICON.redo)}</button>}
         <input value={name} disabled={!p.canEdit} onChange={(e) => { setName(e.target.value); later(); }} aria-label="Drawing name"
           className="min-w-0 flex-1 rounded-lg border border-transparent px-2 py-1.5 text-center text-base font-bold text-slate-900 hover:border-slate-200 focus:border-violet-400 focus:outline-none" />
-        <span className="hidden text-xs text-slate-500 lg:inline" aria-live="polite">{save === "saved" ? "Saved" : save === "error" ? <span className="text-red-600">Not saved, retrying…</span> : "Saving…"}</span>
+        <span className={`${save === "phone" ? "inline" : "hidden lg:inline"} text-xs text-slate-500`} aria-live="polite">{save === "saved" ? "Saved" : save === "phone" ? <span className="font-medium text-amber-700">⬆ Saved on phone</span> : save === "error" ? <span className="text-red-600">Not saved, retrying…</span> : "Saving…"}</span>
         <button onClick={() => setPanel(panel === "list" ? "none" : "list")} aria-label="Shapes" className={`${btn} border border-slate-300 text-slate-800`}>☰<span className="hidden sm:inline"> Shapes</span></button>
         {!symbolMode && <button onClick={() => { const open = panel === "quote" ? "none" : "quote"; pick([], open); }} aria-label="Quote" className={`${btn} bg-violet-700 text-white`}>$<span className="hidden sm:inline"> Quote</span>{lines.length > 0 && <span className="ml-0.5 tabular-nums">{usd(total)}</span>}</button>}
       </header>

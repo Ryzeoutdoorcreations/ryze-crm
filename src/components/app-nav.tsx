@@ -4,6 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { ThemePicker } from "@/components/theme-picker";
 import type { Theme } from "@/lib/theme";
+import { OfflineBadge, clearOfflineCopies, useOutbox } from "@/components/offline/offline-status";
 
 export type NavItem = { href: string; label: string; icon: string };
 
@@ -44,6 +45,8 @@ export function AppNav({ items, tabs, user, role, logout, messages, texts, theme
     if (d.dy > 90 || (fast && d.dy > 30)) setOpen(false); else setDy(0);
   };
   const badges = useBadges(path, { messages: !!messages, texts: !!texts });
+  const waiting = useOutbox().length;
+  const [signOutNote, setSignOutNote] = useState(false);
   const tabItems = tabs.map((h) => items.find((i) => i.href === h)).filter(Boolean) as NavItem[];
   const link = (n: NavItem, cls: string) => (
     <Link key={n.href} href={n.href} aria-current={active(path, n.href) ? "page" : undefined} className={cls}>
@@ -57,8 +60,9 @@ export function AppNav({ items, tabs, user, role, logout, messages, texts, theme
         <Link href="/" className="flex items-center gap-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/ryze-logo.png" alt="" className="h-8 w-8 rounded-md bg-black object-contain" />
-          <span className="font-bold">Ryze<span className="text-violet-400">OS</span></span>
+          <span className={`font-bold ${waiting ? "max-sm:hidden" : "max-[359px]:hidden"}`}>Ryze<span className="text-violet-400">OS</span></span>
         </Link>
+        <OfflineBadge />
         {ai && (
           <Link href="/assistant" aria-label="Ask AXIS" aria-current={path.startsWith("/assistant") ? "page" : undefined}
             className="ml-auto flex h-9 items-center gap-1.5 rounded-full bg-white/10 px-3 text-sm font-medium hover:bg-white/15 aria-[current=page]:bg-violet-600">
@@ -94,7 +98,14 @@ export function AppNav({ items, tabs, user, role, logout, messages, texts, theme
               {items.map((n) => link(n, "flex flex-col items-center gap-1 rounded-2xl bg-slate-50 px-2 py-3 text-center text-xs text-slate-700 aria-[current=page]:bg-violet-100 aria-[current=page]:text-violet-800"))}
             </div>
             <div className="mt-4"><ThemePicker theme={theme} compact /></div>
-            <form action={logout} className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3 text-sm">
+            {signOutNote && <p className="mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              {waiting} save{waiting === 1 ? " is" : "s are"} still waiting to upload from this phone. Best to sign out once you have signal and they&apos;re sent. If you sign out now, they wait here and upload the next time you sign in on this phone. Tap Sign out again to go ahead.</p>}
+            <form action={logout} className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3 text-sm"
+              onSubmit={(e) => {
+                // Saves waiting on this phone only upload while this person is signed in: warn once, then allow.
+                if (waiting && !signOutNote) { e.preventDefault(); setSignOutNote(true); return; }
+                void clearOfflineCopies();
+              }}>
               <Link href="/account" className="text-slate-700">{user} <span className="text-xs text-slate-500">· {role}</span></Link>
               <button className="rounded-full border border-slate-300 px-4 py-1.5 text-slate-600">Sign out</button>
             </form>

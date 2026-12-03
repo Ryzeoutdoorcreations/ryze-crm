@@ -11,7 +11,7 @@ import { date, daysSince, phone, usd } from "@/lib/format";
 import { INVOICE_KINDS, INVOICE_STATUS, STATUS_STYLE, jobBalanceToBill } from "@/lib/invoices";
 import { NewInvoiceForm } from "@/components/new-invoice-form";
 import { FinancingCard } from "@/components/financing-card";
-import { addJobNoteAction, itemsOrderedAction, updateJobAction, voidAdjustmentAction } from "../actions";
+import { itemsOrderedAction, updateJobAction, voidAdjustmentAction } from "../actions";
 import { orderAheadFor, TO_ORDER } from "@/lib/order-ahead";
 import { jobAdjustments, CHARGE_TO } from "@/lib/adjustments";
 import { DeductionForm } from "@/components/deduction-form";
@@ -25,6 +25,7 @@ import { projectPanel } from "@/lib/projects";
 import { JobChecklist } from "@/components/job-checklist";
 import { PhotoBoard } from "@/components/photos/photo-board";
 import { CheckInList } from "@/components/check-in-list";
+import { NoteForm } from "@/components/offline/note-form";
 import { PunchList } from "@/components/punch-list";
 import { JobPermits } from "@/components/job-permits";
 import { PERMIT_WAIT_DAYS } from "@/lib/permits";
@@ -277,12 +278,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
       <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
         <h2 className="font-semibold text-slate-900">Progress notes <span className="text-sm font-normal text-slate-400">{noteCount}</span></h2>
         {editable && (
-          <form action={addJobNoteAction} className="flex gap-2">
-            <input type="hidden" name="jobId" value={job.id} />
-            <textarea name="body" rows={2} required placeholder="What happened on this project? e.g. Materials delivered, HOA approved, crew finished pavers"
-              className="flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm" />
-            <button className="rounded-md bg-slate-900 px-4 text-sm text-white">Save</button>
-          </form>
+          <NoteForm kind="job_note" jobId={job.id} who={`job #${job.number}`} placeholder="What happened on this project? e.g. Materials delivered, HOA approved, crew finished pavers" />
         )}
         {timeline.length ? (
           <ul className="space-y-2 text-sm">{timeline.map((a) => a.type === "job_note" ? (

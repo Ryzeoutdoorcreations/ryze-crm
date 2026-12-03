@@ -10,7 +10,7 @@ import { getSetting } from "./settings";
 import { salesStage } from "./sales-flow";
 import { optionTotals, applyDiscount } from "./quote-math";
 import { withAlternatives } from "./arcsite";
-import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, perOf, finishQty, rollSpec, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
+import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, perOf, finishQty, rollSpec, ownInstall, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
 import { symbolOf } from "@/components/site-drawing/geometry";
 import { PROPERTY_ORDER } from "@/lib/properties";
 
@@ -61,7 +61,7 @@ export async function drawingLines(raw: unknown) {
     const t = turf.get(p.id), inst = t?.installId ? products.find((x) => x.id === t.installId) : null;
     lines.push({ productId: p.id, name: p.name, description: p.description, quantity: Math.round(qty * 100) / 100, unit: p.unit, unitPrice: Number(p.price),
       unitCost: Number(p.materialCost) + Number(p.laborCost), order: lines.length, section: p.section, choiceGroup: p.choiceGroup,
-      ...(t ? { turfRolls: rolls.get(p.id), turfMeta: { installed: t.installed, bought: t.bought, install: inst ? { price: Number(inst.price), cost: Number(inst.materialCost) + Number(inst.laborCost) } : null } } : {}) });
+      ...(t ? { turfRolls: rolls.get(p.id), turfMeta: { installed: t.installed, bought: t.bought, install: ownInstall(p) ?? (inst ? { price: Number(inst.price), cost: Number(inst.materialCost) + Number(inst.laborCost) } : null) } } : {}) });
   }
   // Operations & Logistics goes on every drawing quote, once
   if (lines.length && !lines.some((l) => OPS_ITEM.test(l.name))) {

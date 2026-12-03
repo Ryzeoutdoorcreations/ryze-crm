@@ -73,6 +73,9 @@ export async function saveProductAction(f: FormData) {
   try {
     const data = fields(f);
     if (!data.name) throw new Error("Give the item a name.");
+    // Turf pricing in the Design tool box edits the same price: whichever box was changed wins
+    const rollP = s(f, "drawRollPrice"), was = s(f, "priceWas");
+    if (rollP && Number.isFinite(Number(rollP)) && Number(rollP) !== Number(was) && n(f, "price") === Number(was)) data.price = Number(rollP);
     const img = f.get("removePhoto") === "on" ? { imageMime: null, imageData: null } : await photo(f);
     const sw = await swatch(f);
     const dr = drawFields(f);
@@ -109,7 +112,7 @@ function drawFields(f: FormData) {
   const draw = cleanProductDraw({ section: s(f, "drawSection"), hide: f.get("drawShow") !== "on", as: s(f, "drawAs") || null,
     pattern: s(f, "drawPattern") || null, fill: s(f, "drawPattern") === "none" ? s(f, "drawFill") : null, rule: s(f, "drawRule"),
     rollW: num("drawRollW"), rollMax: num("drawRollMax"), per: num("drawPer"), perUnit: s(f, "drawPerUnit"), perRound: s(f, "drawPerRound"),
-    waste: num("drawWaste"), min: num("drawMin") });
+    waste: num("drawWaste"), min: num("drawMin"), installPrice: num("drawInstallPrice"), installCost: num("drawInstallCost") });
   return { drawing: draw ?? P.DbNull };
 }
 

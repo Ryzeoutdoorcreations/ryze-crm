@@ -465,6 +465,8 @@ export type ProductDraw = {
   per?: number; perUnit?: string; perRound?: "up" | "down" | "nearest";
   /** Extra % added for cuts and waste, and the smallest quantity sold */
   waste?: number; min?: number;
+  /** Turf by the roll: installed price (and cost) per sq ft of drawn area for this item. Unset = the turf installation item's. */
+  installPrice?: number; installCost?: number;
 };
 type DrawP = { name: string; unit: string; section?: string | null; draw?: ProductDraw | null; drawing?: unknown } | null | undefined;
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -485,6 +487,9 @@ export function cleanProductDraw(v: unknown): ProductDraw | null {
     else delete out.rule;
   }
   const waste = num(r.waste, 0.01, 100), min = num(r.min, 0.01, 1000000);
+  const ip = num(r.installPrice, 0, 100000), ic = num(r.installCost, 0, 100000);
+  if (ip !== undefined) out.installPrice = ip;
+  if (ic !== undefined) out.installCost = ic;
   if (waste) out.waste = waste;
   if (min) out.min = min;
   return Object.keys(out).length ? out : null;
@@ -500,6 +505,11 @@ export const ruleOf = (p: DrawP): QtyRule => drawOf(p)?.rule ?? "auto";
 export function rollSpec(p: DrawP): RollSpec {
   const d = drawOf(p);
   return { w: d?.rollW ?? ROLL_WIDTH_FT, max: d?.rollMax ?? ROLL_MAX_FT };
+}
+/** Turf's installed (labor) rate for this item, when the price book sets one on the item itself. */
+export function ownInstall(p: DrawP): { price: number; cost: number } | null {
+  const d = drawOf(p);
+  return d?.installPrice !== undefined ? { price: d.installPrice, cost: d.installCost ?? 0 } : null;
 }
 /** "1 per X" items (gravel by the ton, or a price book rule): sq ft (or ft) per unit, its name and rounding. Null = as measured. */
 export function perOf(p: DrawP, kind?: ShapeKind): { per: number; unit: string; round: "up" | "down" | "nearest" } | null {

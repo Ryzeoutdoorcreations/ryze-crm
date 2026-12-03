@@ -188,6 +188,7 @@ model Customer {
   photoShare      PhotoShare?
   changeOrders    ChangeOrder[]
   pergolaInstalls PergolaInstall[]
+  siteDrawings    SiteDrawing[]
 
   @@index([displayName])
   @@index([email])
@@ -395,6 +396,11 @@ model Product {
   choiceGroup      String?
   imageMime        String?
   imageData        Bytes?
+  /// Pattern this item fills shapes with on site drawings (a top-down picture of the turf, pavers, rock…), like ArcSite swatches
+  swatchMime       String?
+  swatchData       Bytes?
+  /// How many feet across one copy of the swatch picture covers on the drawing
+  swatchFt         Decimal?          @db.Decimal(6, 2)
   updatedAt        DateTime          @default(now()) @updatedAt
   lineItems        QuoteLineItem[]
   changeOrderLines ChangeOrderLine[]
@@ -2278,6 +2284,32 @@ model PergolaInstall {
   @@index([installerId])
   @@index([customerId])
   @@index([jobId])
+}
+
+/// A site drawing made in RyzeOS (the built-in ArcSite replacement, David 2026-12-03): areas, lines and counts traced
+/// on the satellite map, measured, and turned into quote lines from the price book. Shapes live in `data` (see src/lib/site-drawing.ts).
+model SiteDrawing {
+  id            String   @id @default(cuid())
+  customerId    String
+  customer      Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  propertyId    String?
+  opportunityId String?
+  name          String
+  /// { center: [lat, lng], zoom, shapes: Shape[] }
+  data          Json
+  /// The quote and option the drawing last filled in ("Make quote"); a new quote is made when that one was already sent
+  quoteId       String?
+  optionId      String?
+  /// Latest picture of the drawing (PNG), made when the quote is filled in
+  imageMime     String?
+  imageData     Bytes?
+  createdById   String?
+  updatedById   String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([customerId])
+  @@index([quoteId])
 }
 
 // ───────────── Onboarding paperwork ─────────────

@@ -31,6 +31,19 @@ async function photo(f: FormData) {
   return { imageMime: file.type, imageData: Buffer.from(await file.arrayBuffer()) };
 }
 
+/** Drawing swatch: the pattern this item fills shapes with on site drawings, and how many feet one copy covers. */
+async function swatch(f: FormData) {
+  if (!f.get("hasSwatch")) return {};
+  const ft = Number(s(f, "swatchFt"));
+  const size = { swatchFt: ft > 0 && ft <= 200 ? ft : null };
+  if (f.get("removeSwatch") === "on") return { swatchMime: null, swatchData: null, swatchFt: null };
+  const file = f.get("swatch");
+  if (!(file instanceof File) || !file.size) return size;
+  if (!file.type.startsWith("image/")) throw new Error("The swatch must be an image (JPG or PNG).");
+  if (file.size > 3_000_000) throw new Error("The swatch is over 3 MB. Use a smaller one.");
+  return { ...size, swatchMime: file.type, swatchData: Buffer.from(await file.arrayBuffer()) };
+}
+
 /** "Order as": 1 poUnit per poPer of the quote's unit (blank = order the quote's quantity). */
 function orderAs(f: FormData) {
   const per = Number(s(f, "poPer").replace(/,/g, ""));
@@ -57,8 +70,9 @@ export async function saveProductAction(f: FormData) {
     const data = fields(f);
     if (!data.name) throw new Error("Give the item a name.");
     const img = f.get("removePhoto") === "on" ? { imageMime: null, imageData: null } : await photo(f);
+    const sw = await swatch(f);
     const looks = f.get("hasLooks") ? { selectionGroups: { [id ? "set" : "connect"]: f.getAll("look").map((g) => ({ id: String(g) })) } } : {};
-    const p = id ? await db.product.update({ where: { id }, data: { ...data, ...(img ?? {}), ...looks } }) : await db.product.create({ data: { ...data, ...(img ?? {}), ...looks } });
+    const p = id ? await db.product.update({ where: { id }, data: { ...data, ...(img ?? {}), ...sw, ...looks } }) : await db.product.create({ data: { ...data, ...(img ?? {}), ...sw, ...looks } });
     await audit(user.id, "product", p.id, id ? "update" : "create", { name: p.name, price: data.price });
     // Install labor: which service on the sub rate sheets this item is paid at (same link as Settings > Crews > rates > links).
     if (f.get("hasLabor")) {

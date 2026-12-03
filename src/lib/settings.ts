@@ -34,7 +34,9 @@ export const SETTING_DEFAULTS = {
   "financing.otherLenders": "",
   "contracts.cashDepositPercent": 50, // David 2026-11-28: deposit when paying by card/check, due at signing (% of the contract price)
   "arcsite.priceSource": "arcsite", // "arcsite" = keep the rep's ArcSite prices; "pricebook" = re-price matched lines from the price book
-  "arcsite.projectOwner": "", // ArcSite user (email) who owns projects the CRM makes when the rep isn't an ArcSite user or no rep is assigned yet
+  "arcsite.projectOwner": "",
+  // Site drawings (2026-12-03): default price book items per shape type, as JSON {"turf":[{"productId":"…","basis":"measure","factor":1}]}. Set from the drawing screen.
+  "drawings.kits": "", // ArcSite user (email) who owns projects the CRM makes when the rep isn't an ArcSite user or no rep is assigned yet
   "goodleap.categoryId": "", // GoodLeap install category used for payment options on quotes (Settings > Integrations)
   // Team messaging for the Field Crew role (mostly subcontractors): "added" = only conversations they're added to
   // (DMs and private channels), never the company-wide channels; "all" = same as staff; "none" = no Messages at all.

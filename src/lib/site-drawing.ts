@@ -1,0 +1,235 @@
+/**
+ * Site drawings (RyzeOS's own ArcSite, David 2026-12-03). Shared by the drawing screen (browser) and the server, so
+ * both measure the same way. No database or server code in here.
+ *
+ * A drawing is a list of shapes traced on the satellite map:
+ *  - area  (turf, pavers, gravel…): a closed outline, measured in square feet (and its perimeter in feet)
+ *  - line  (curbing, walls, fence…): an open line, measured in linear feet
+ *  - count (trees, lights, fire pits…): dropped pins, each pin is one
+ *  - text  (notes and callouts): words on the drawing, never priced. points[0] is where the words sit,
+ *          points[1] (callouts only) is the spot the arrow points at
+ * Each shape carries price book items; "Make quote" turns every item into quote lines (quantity = the measurement × factor).
+ */
+
+export type Pt = [number, number]; // [lat, lng]
+export type ShapeKind = "area" | "line" | "count" | "text";
+/** What an item's quantity is based on: the shape's main measurement, an area's perimeter, or a fixed number. */
+export type Basis = "measure" | "perimeter" | "fixed";
+export type ShapeItem = { productId: string; basis: Basis; factor: number };
+export type Shape = {
+  id: string;
+  kind: ShapeKind;
+  category: string;
+  label: string;
+  points: Pt[];
+  /** The rep's own number when the satellite measurement is off (trees in the way, new build) */
+  override?: number | null;
+  /** A cutout (pool, planter) taken out of another area's square feet */
+  subtractFrom?: string | null;
+  items: ShapeItem[];
+  /** Hook for the 3D pergola designer: the design made for this pergola area, once that tool exists */
+  pergolaDesignId?: string | null;
+  notes?: string | null;
+};
+export type DrawingData = { center: Pt; zoom: number; shapes: Shape[]; satellite?: boolean };
+
+export type Category = { key: string; kind: ShapeKind; label: string; color: string; words: string[] };
+/** The shape types reps pick from. `words` find matching price book items when no default items are saved. */
+export const CATEGORIES: Category[] = [
+  // Drawn first and filled later (ArcSite style): Straight, Pen and Box make these, then the rep taps one to fill it.
+  { key: "outline", kind: "area", label: "Outline (not filled yet)", color: "#f8fafc", words: [] },
+  { key: "line_outline", kind: "line", label: "Line (not set yet)", color: "#f8fafc", words: [] },
+  { key: "turf", kind: "area", label: "Turf", color: "#16a34a", words: ["turf", "grass", "synthetic"] },
+  { key: "putting_green", kind: "area", label: "Putting green", color: "#65a30d", words: ["putting", "green"] },
+  { key: "pavers", kind: "area", label: "Pavers", color: "#ea580c", words: ["paver"] },
+  { key: "concrete", kind: "area", label: "Concrete", color: "#64748b", words: ["concrete", "slab"] },
+  { key: "gravel", kind: "area", label: "Rock / gravel", color: "#a16207", words: ["rock", "gravel", "granite", "decomposed"] },
+  { key: "planter", kind: "area", label: "Planter / landscape", color: "#15803d", words: ["plant", "landscap", "mulch"] },
+  { key: "pergola", kind: "area", label: "Pergola", color: "#7c3aed", words: ["pergola", "shade", "cover"] },
+  { key: "demo", kind: "area", label: "Demo / removal", color: "#dc2626", words: ["demo", "remov", "haul"] },
+  { key: "cutout", kind: "area", label: "Cutout (pool, existing)", color: "#0ea5e9", words: [] },
+  { key: "area_other", kind: "area", label: "Other area", color: "#db2777", words: [] },
+  { key: "reference", kind: "area", label: "Property outline (not priced)", color: "#e2e8f0", words: [] },
+  { key: "curbing", kind: "line", label: "Curbing / edging", color: "#f59e0b", words: ["curb", "edg", "bender", "border"] },
+  { key: "wall", kind: "line", label: "Wall / seat wall", color: "#78716c", words: ["wall", "block"] },
+  { key: "fence", kind: "line", label: "Fence", color: "#0f766e", words: ["fence"] },
+  { key: "drip", kind: "line", label: "Irrigation / drip", color: "#2563eb", words: ["drip", "irrigat", "sprinkler"] },
+  { key: "line_other", kind: "line", label: "Other line", color: "#be185d", words: [] },
+  { key: "reference_line", kind: "line", label: "Reference line (not priced)", color: "#e2e8f0", words: [] },
+  { key: "tree", kind: "count", label: "Tree / plant", color: "#22c55e", words: ["tree", "plant", "shrub"] },
+  { key: "light", kind: "count", label: "Light", color: "#facc15", words: ["light", "lamp"] },
+  { key: "feature", kind: "count", label: "Fire pit / BBQ / feature", color: "#f97316", words: ["fire", "bbq", "island", "kitchen", "fountain"] },
+  { key: "count_other", kind: "count", label: "Other item", color: "#a855f7", words: [] },
+  { key: "text", kind: "text", label: "Text", color: "#0f172a", words: [] },
+];
+export const categoryOf = (key: string) => CATEGORIES.find((c) => c.key === key) ?? CATEGORIES.find((c) => c.key === "area_other")!;
+/** Outlines that are only there to draw on top of (a Moasure property outline): never priced. */
+export const isReference = (category: string) => category === "reference" || category === "reference_line" || category === "cutout" || category === "text" || isOutline(category);
+/** Drawn but not filled with a type yet. */
+export const isOutline = (category: string) => category === "outline" || category === "line_outline";
+export const UNIT_OF: Record<ShapeKind, string> = { area: "sq ft", line: "ft", count: "", text: "" };
+
+const FT_PER_M = 3.280839895;
+const R = 6378137;
+/** Flat x/y in metres around a reference latitude: plenty accurate across a yard. */
+function project(points: Pt[], lat0: number) {
+  // Relative to the first point, so the numbers stay small (big ones lose precision in the area and centre sums).
+  const k = Math.cos((lat0 * Math.PI) / 180), [la, ln] = points[0] ?? [0, 0];
+  return points.map(([lat, lng]) => [((lng - ln) * Math.PI / 180) * R * k, ((lat - la) * Math.PI / 180) * R] as [number, number]);
+}
+const refLat = (pts: Pt[]) => (pts.length ? pts.reduce((s, p) => s + p[0], 0) / pts.length : 0);
+
+/** Length in feet of a path (closed adds the last edge back to the start). */
+export function lengthFt(points: Pt[], closed = false) {
+  if (points.length < 2) return 0;
+  const xy = project(points, refLat(points));
+  let m = 0;
+  for (let i = 1; i < xy.length; i++) m += Math.hypot(xy[i][0] - xy[i - 1][0], xy[i][1] - xy[i - 1][1]);
+  if (closed && xy.length > 2) m += Math.hypot(xy[0][0] - xy[xy.length - 1][0], xy[0][1] - xy[xy.length - 1][1]);
+  return m * FT_PER_M;
+}
+export const edgeFt = (a: Pt, b: Pt) => lengthFt([a, b]);
+
+/** Area in square feet (shoelace formula on the flat projection). */
+export function areaSqFt(points: Pt[]) {
+  if (points.length < 3) return 0;
+  const xy = project(points, refLat(points));
+  let s = 0;
+  for (let i = 0; i < xy.length; i++) { const [x1, y1] = xy[i], [x2, y2] = xy[(i + 1) % xy.length]; s += x1 * y2 - x2 * y1; }
+  return Math.abs(s / 2) * FT_PER_M * FT_PER_M;
+}
+
+/** The shape's own measurement from the map (before cutouts or the rep's override). */
+export function rawMeasure(s: Shape) {
+  return s.kind === "area" ? areaSqFt(s.points) : s.kind === "line" ? lengthFt(s.points) : s.kind === "count" ? s.points.length : 0;
+}
+
+export type Measured = { measure: number; perimeter: number; mapped: number; cutouts: number };
+/** Every shape's numbers: an area loses the square feet of cutouts set to subtract from it; the rep's override wins over the map. */
+export function measureAll(shapes: Shape[]): Map<string, Measured> {
+  const out = new Map<string, Measured>();
+  for (const s of shapes) {
+    const mapped = rawMeasure(s);
+    const cutouts = s.kind === "area" ? shapes.filter((c) => c.subtractFrom === s.id && c.id !== s.id && c.kind === "area").reduce((t, c) => t + (c.override ?? areaSqFt(c.points)), 0) : 0;
+    const base = s.override != null && s.override >= 0 ? s.override : Math.max(0, mapped - cutouts);
+    out.set(s.id, { measure: base, perimeter: s.kind === "area" ? lengthFt(s.points, true) : 0, mapped, cutouts });
+  }
+  return out;
+}
+
+/** Quantity for one item on one shape. Square and linear feet round up to whole feet; counts stay whole. */
+export function itemQty(item: ShapeItem, m: Measured) {
+  const f = Number.isFinite(item.factor) ? item.factor : 1;
+  if (item.basis === "fixed") return Math.max(0, Math.round(f * 100) / 100);
+  const base = item.basis === "perimeter" ? m.perimeter : m.measure;
+  return Math.max(0, Math.ceil(base * f - 1e-6));
+}
+
+/** Width × length of a pergola area: the smallest rectangle around it, for the 3D pergola designer. */
+export function footprintFt(points: Pt[]) {
+  if (points.length < 3) return null;
+  const xy = project(points, refLat(points));
+  let best: { w: number; l: number; a: number } | null = null;
+  for (let i = 0; i < xy.length; i++) {
+    const [x1, y1] = xy[i], [x2, y2] = xy[(i + 1) % xy.length];
+    const ang = Math.atan2(y2 - y1, x2 - x1), c = Math.cos(-ang), s = Math.sin(-ang);
+    const rx = xy.map(([x, y]) => x * c - y * s), ry = xy.map(([x, y]) => x * s + y * c);
+    const w = Math.max(...rx) - Math.min(...rx), l = Math.max(...ry) - Math.min(...ry);
+    if (!best || w * l < best.a) best = { w, l, a: w * l };
+  }
+  if (!best) return null;
+  const [a, b] = [best.w * FT_PER_M, best.l * FT_PER_M].sort((x, y) => x - y);
+  return { width: Math.round(a * 10) / 10, length: Math.round(b * 10) / 10 };
+}
+
+/** Turns points around their middle by `deg` degrees clockwise (the size stays the same). */
+export function rotatePoints(points: Pt[], deg: number): Pt[] {
+  if (points.length < 2) return points;
+  const lat0 = refLat(points), k = Math.cos((lat0 * Math.PI) / 180);
+  const lats = points.map((p) => p[0]), lngs = points.map((p) => p[1]);
+  const c: Pt = [(Math.min(...lats) + Math.max(...lats)) / 2, (Math.min(...lngs) + Math.max(...lngs)) / 2];
+  const a = (-deg * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
+  return points.map(([lat, lng]) => {
+    const x = (lng - c[1]) * k, y = lat - c[0];
+    return [c[0] + x * sin + y * cos, c[1] + (x * cos - y * sin) / k] as Pt;
+  });
+}
+
+/** Center of a shape's points, for its label. Areas use the polygon centroid. */
+export function labelPoint(s: Shape): Pt | null {
+  if (!s.points.length) return null;
+  if (s.kind === "area" && s.points.length >= 3) {
+    const lat0 = refLat(s.points);
+    const xy = project(s.points, lat0);
+    let a = 0, cx = 0, cy = 0;
+    for (let i = 0; i < xy.length; i++) {
+      const [x1, y1] = xy[i], [x2, y2] = xy[(i + 1) % xy.length], f = x1 * y2 - x2 * y1;
+      a += f; cx += (x1 + x2) * f; cy += (y1 + y2) * f;
+    }
+    if (Math.abs(a) > 1e-9) {
+      cx /= 3 * a; cy /= 3 * a;
+      const k = Math.cos((lat0 * Math.PI) / 180);
+      return [s.points[0][0] + (cy / R) * 180 / Math.PI, s.points[0][1] + (cx / (R * k)) * 180 / Math.PI];
+    }
+  }
+  if (s.kind === "line" && s.points.length >= 2) {
+    const mid = Math.floor((s.points.length - 1) / 2);
+    const [a, b] = [s.points[mid], s.points[mid + 1]];
+    // A third of the way along, so the name doesn't sit on the edge's length label (which is in the middle).
+    return [a[0] + (b[0] - a[0]) * 0.3, a[1] + (b[1] - a[1]) * 0.3];
+  }
+  return [refLat(s.points), s.points.reduce((t, p) => t + p[1], 0) / s.points.length];
+}
+
+export const fmtMeasure = (n: number, kind: ShapeKind) =>
+  kind === "text" ? "" : kind === "count" ? `${n}` : `${Math.round(n).toLocaleString("en-US")} ${UNIT_OF[kind]}`;
+
+/** Compass direction of a side, in degrees from flat (0° = east-west), the way ArcSite shows a line's angle while drawing. */
+export function angleDeg(a: Pt, b: Pt) {
+  const [p, q] = project([a, b], (a[0] + b[0]) / 2);
+  const d = (Math.atan2(q[1] - p[1], q[0] - p[0]) * 180) / Math.PI;
+  return Math.round(((d % 180) + 180) % 180);
+}
+
+/** Flips points left to right around their middle (Mirror). */
+export function mirrorPoints(points: Pt[]): Pt[] {
+  if (!points.length) return points;
+  const lngs = points.map((p) => p[1]), c = (Math.min(...lngs) + Math.max(...lngs)) / 2;
+  return points.map(([lat, lng]) => [lat, 2 * c - lng] as Pt);
+}
+
+/** Moves points by a number of feet east and north (Duplicate puts the copy a little to the side). */
+export function offsetPoints(points: Pt[], eastFt: number, northFt: number): Pt[] {
+  if (!points.length) return points;
+  const lat0 = refLat(points), k = Math.cos((lat0 * Math.PI) / 180);
+  const dLat = ((northFt / FT_PER_M) / R) * 180 / Math.PI, dLng = ((eastFt / FT_PER_M) / (R * k)) * 180 / Math.PI;
+  return points.map(([lat, lng]) => [lat + dLat, lng + dLng] as Pt);
+}
+
+/** Which shape type a price book item draws as (ArcSite style: pick the product, then draw it): sq ft items are areas,
+ *  lin ft items are lines, everything else is a count. The type comes from the item's name and section. */
+export function categoryForProduct(p: { name: string; unit: string; section?: string | null }): string {
+  const kind: ShapeKind = p.unit === "SQFT" ? "area" : p.unit === "LINFT" ? "line" : "count";
+  const text = `${p.name} ${p.section ?? ""}`.toLowerCase();
+  const hit = CATEGORIES.find((c) => c.kind === kind && c.words.some((w) => text.includes(w)));
+  return hit?.key ?? `${kind === "area" ? "area" : kind}_other`;
+}
+
+/** Cleans what the browser sends: keeps the shape of the data, drops anything else. */
+export function cleanDrawing(raw: unknown): DrawingData {
+  const r = (raw ?? {}) as Partial<DrawingData>;
+  const num = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);
+  const pt = (p: unknown): Pt | null => Array.isArray(p) && p.length === 2 && p.every((n) => typeof n === "number" && Number.isFinite(n)) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180 ? [p[0], p[1]] : null;
+  const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
+  const shapes = (Array.isArray(r.shapes) ? r.shapes : []).slice(0, 300).flatMap((s): Shape[] => {
+    if (!s || typeof s !== "object" || !["area", "line", "count", "text"].includes(s.kind)) return [];
+    const points = (Array.isArray(s.points) ? s.points : []).slice(0, 500).map(pt).filter(Boolean) as Pt[];
+    const items = (Array.isArray(s.items) ? s.items : []).slice(0, 30).flatMap((i): ShapeItem[] =>
+      i && typeof i.productId === "string" && i.productId ? [{ productId: i.productId.slice(0, 40), basis: (["measure", "perimeter", "fixed"].includes(i.basis) ? i.basis : "measure") as Basis, factor: num(i.factor, 1) }] : []);
+    return [{ id: str(s.id, 40) || Math.random().toString(36).slice(2, 10), kind: s.kind, category: s.kind === "text" ? "text" : str(s.category, 40) || `${s.kind}_other`, label: str(s.label, s.kind === "text" ? 300 : 80),
+      points, items, override: typeof s.override === "number" && Number.isFinite(s.override) && s.override >= 0 ? s.override : null,
+      subtractFrom: typeof s.subtractFrom === "string" && s.subtractFrom ? s.subtractFrom.slice(0, 40) : null,
+      pergolaDesignId: typeof s.pergolaDesignId === "string" ? s.pergolaDesignId.slice(0, 60) : null, notes: str(s.notes, 1000) || null }];
+  });
+  return { center: pt(r.center) ?? [33.3, -111.84], zoom: Math.min(23, Math.max(3, num(r.zoom, 20))), shapes, satellite: r.satellite !== false };
+}

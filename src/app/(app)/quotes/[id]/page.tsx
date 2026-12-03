@@ -63,8 +63,10 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
   const [yardPhotos, drawing, drawingPdf] = await Promise.all([
     db.quoteImage.findMany({ where: { quoteId: q.id, source: "yard" }, select: { id: true }, orderBy: { createdAt: "asc" } }),
     // The ArcSite drawing picture for the option on screen (saved when the design came over).
-    opt ? db.quoteImage.findFirst({ where: { quoteId: q.id, optionId: opt.id, lineItemId: null, source: { startsWith: "arcsite:" } }, select: { id: true }, orderBy: { createdAt: "desc" } }) : null,
+    opt ? db.quoteImage.findFirst({ where: { quoteId: q.id, optionId: opt.id, lineItemId: null, OR: [{ source: { startsWith: "arcsite:" } }, { source: { startsWith: "sitemap:" } }] }, select: { id: true, source: true }, orderBy: { createdAt: "desc" } }) : null,
     opt ? db.quoteImage.findFirst({ where: { quoteId: q.id, optionId: opt.id, lineItemId: null, source: { startsWith: "arcsitepdf:" } }, select: { id: true }, orderBy: { createdAt: "desc" } }) : null]);
+  // The RyzeOS site drawing this option came from (Edit drawing button).
+  const siteDrawing = opt ? await db.siteDrawing.findFirst({ where: { optionId: opt.id }, select: { id: true, name: true } }) : null;
   const incentiveLive = !!q.incentiveAmount && !!q.incentiveExpiresAt && q.incentiveExpiresAt > new Date();
   const ends = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const t = optionTotals(opt.lineItems);
@@ -193,11 +195,12 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
           {drawing ? (
             <a href={`/quotes/${q.id}/image/${drawing.id}`} target="_blank" rel="noreferrer" className="block">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={`/quotes/${q.id}/image/${drawing.id}`} alt={`ArcSite drawing for ${opt.name}`} className="max-h-96 w-full rounded-lg border border-slate-200 bg-white object-contain" />
-              <span className="mt-1 block text-xs text-slate-500">ArcSite drawing · tap to open full size</span></a>
+              <img src={`/quotes/${q.id}/image/${drawing.id}`} alt={`Drawing for ${opt.name}`} className="max-h-96 w-full rounded-lg border border-slate-200 bg-white object-contain" />
+              <span className="mt-1 block text-xs text-slate-500">{drawing.source?.startsWith("sitemap:") ? "Site drawing" : "ArcSite drawing"} · tap to open full size</span></a>
           ) : drawingPdf ? (
             <iframe src={`/quotes/${q.id}/image/${drawingPdf.id}`} title={`ArcSite drawing for ${opt.name}`} className="h-96 w-full rounded-lg border border-slate-200 bg-white" />
           ) : q.arcsiteProjectId ? <p className="text-xs text-slate-500">No drawing picture yet. Tap Pull latest design on the customer page (Details, then ArcSite). If it still doesn&apos;t show, open the drawing in ArcSite and tap Upload/Sync so ArcSite makes its picture.</p> : null}
+          {siteDrawing && <Link href={`/drawings/${siteDrawing.id}`} className="inline-block rounded-lg border border-violet-300 px-4 py-2 text-sm font-medium text-violet-800">✏️ Edit drawing &quot;{siteDrawing.name}&quot;</Link>}
           {drawingPdf && <a href={`/quotes/${q.id}/image/${drawingPdf.id}`} target="_blank" rel="noreferrer" className="inline-block text-sm font-medium text-violet-700 underline">Open the drawing PDF</a>}
           <datalist id={`groups-${opt.id}`}>{[...new Set(opt.lineItems.map((l) => l.choiceGroup).filter(Boolean))].map((g) => <option key={g} value={g!} />)}</datalist>
           <ul className="space-y-3">

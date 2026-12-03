@@ -1,0 +1,179 @@
+/**
+ * Draws the site drawing as one picture (JPEG data URL) for the quote, the customer's proposal and the crew's work order:
+ * the satellite view under the shapes, every edge's length, each shape's name and size, a scale bar, and a key.
+ * Runs in the browser. Tiles come from /api/map-tile (same site), so the canvas can be saved.
+ */
+import { fillFor, type SwatchProduct } from "./textures";
+import { categoryOf, edgeFt, fmtMeasure, labelPoint, measureAll, isReference, isOutline, type DrawingData, type Pt } from "@/lib/site-drawing";
+
+const TILE = 256;
+const worldPx = (p: Pt, z: number): [number, number] => {
+  const s = TILE * 2 ** z, sin = Math.sin((p[0] * Math.PI) / 180);
+  return [((p[1] + 180) / 360) * s, (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * s];
+};
+const loadImg = (src: string) => new Promise<HTMLImageElement | null>((ok) => {
+  const img = new Image(); img.onload = () => ok(img); img.onerror = () => ok(null); img.src = src;
+  setTimeout(() => ok(null), 8000);
+});
+
+function pill(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, bg = "rgba(15,23,42,.82)", fg = "#fff") {
+  ctx.font = `600 ${size}px system-ui, -apple-system, sans-serif`;
+  const w = ctx.measureText(text).width + size * 0.9, h = size * 1.6;
+  ctx.fillStyle = bg;
+  ctx.beginPath(); ctx.roundRect(x - w / 2, y - h / 2, w, h, h / 2); ctx.fill();
+  ctx.fillStyle = fg; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(text, x, y + 1);
+}
+
+export async function drawingPicture(data: DrawingData, title: string, subtitle: string, maxNative = 21, products: Map<string, SwatchProduct> = new Map()): Promise<string | null> {
+  const shapes = data.shapes.filter((s) => s.points.length);
+  const pts = shapes.flatMap((s) => s.points);
+  if (!pts.length) return null;
+  const MAXW = 1800, MAXH = 1200, PAD = 90;
+  // Biggest zoom (sharpest) at which every shape fits.
+  let z = 21;
+  for (; z > 12; z--) {
+    const px = pts.map((p) => worldPx(p, z));
+    const w = Math.max(...px.map((p) => p[0])) - Math.min(...px.map((p) => p[0])), h = Math.max(...px.map((p) => p[1])) - Math.min(...px.map((p) => p[1]));
+    if (w <= MAXW - 2 * PAD && h <= MAXH - 2 * PAD) break;
+  }
+  const px = pts.map((p) => worldPx(p, z));
+  let x0 = Math.min(...px.map((p) => p[0])) - PAD, y0 = Math.min(...px.map((p) => p[1])) - PAD;
+  let W = Math.max(...px.map((p) => p[0])) + PAD - x0, H = Math.max(...px.map((p) => p[1])) + PAD - y0;
+  // At least a 4:3-ish picture so small jobs still look like a site plan.
+  if (W < 1200) { x0 -= (1200 - W) / 2; W = 1200; }
+  if (H < 800) { y0 -= (800 - H) / 2; H = 800; }
+  W = Math.round(W); H = Math.round(H);
+  const measured = measureAll(shapes);
+  const keyRows = shapes.filter((s) => s.kind !== "text");
+  const KEY = 64 + Math.ceil(keyRows.length / 2) * 40 + 24;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = W; canvas.height = H + KEY;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#f1f5f9"; ctx.fillRect(0, 0, W, H);
+  // Grid (shows when there's no satellite picture)
+  ctx.strokeStyle = "#e2e8f0"; ctx.lineWidth = 1;
+  for (let gx = 0; gx < W; gx += 40) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke(); }
+  for (let gy = 0; gy < H; gy += 40) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke(); }
+
+  if (data.satellite !== false) {
+    // Tiles come at most at the imagery's sharpest zoom (past it we stretch them, same as the map does).
+    const tz = Math.min(z, maxNative), scale = 2 ** (z - tz), ts = TILE * scale;
+    const tx0 = Math.floor(x0 / ts), ty0 = Math.floor(y0 / ts), tx1 = Math.floor((x0 + W) / ts), ty1 = Math.floor((y0 + H) / ts);
+    const jobs: Promise<void>[] = [];
+    for (let tx = tx0; tx <= tx1; tx++) for (let ty = ty0; ty <= ty1; ty++)
+      jobs.push(loadImg(`/api/map-tile/${tz}/${tx}/${ty}`).then((img) => { if (img) ctx.drawImage(img, tx * ts - x0, ty * ts - y0, ts, ts); }));
+    await Promise.all(jobs);
+    ctx.fillStyle = "rgba(255,255,255,.08)"; ctx.fillRect(0, 0, W, H);
+  }
+  const at = (p: Pt): [number, number] => { const [x, y] = worldPx(p, z); return [x - x0, y - y0]; };
+  // Pattern fills (product swatches or built-in turf/paver/rock), scaled to real feet at this zoom
+  const ftPx = (156543.03392 * Math.cos((pts[0][0] * Math.PI) / 180)) / 2 ** z * 3.280839895;
+  const patterns = new Map<string, CanvasPattern>();
+  await Promise.all(shapes.map(async (s) => {
+    const f = isReference(s.category) ? null : fillFor(s, products);
+    if (!f || patterns.has(f.key)) return;
+    const img = await loadImg(f.url);
+    if (!img) return;
+    const size = Math.max(4, Math.round(f.ft / ftPx)), tile = document.createElement("canvas");
+    tile.width = tile.height = size;
+    const tc = tile.getContext("2d");
+    if (!tc) return;
+    const k = Math.max(size / img.width, size / img.height);
+    tc.drawImage(img, (size - img.width * k) / 2, (size - img.height * k) / 2, img.width * k, img.height * k);
+    const pat = ctx.createPattern(tile, "repeat");
+    if (pat) patterns.set(f.key, pat);
+  }));
+
+  // Shapes: references first (underneath), then areas, then lines, then counts.
+  const order = [...shapes].sort((a, b) => (isReference(b.category) ? 1 : 0) - (isReference(a.category) ? 1 : 0) || ["area", "line", "count", "text"].indexOf(a.kind) - ["area", "line", "count", "text"].indexOf(b.kind));
+  for (const s of order) {
+    const c = categoryOf(s.category), xy = s.points.map(at), ref = isReference(s.category) && s.category !== "cutout";
+    ctx.setLineDash(ref && !isOutline(s.category) ? [14, 10] : []);
+    if (s.kind === "area" && xy.length >= 3) {
+      ctx.beginPath(); xy.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath();
+      const f = !ref && s.category !== "cutout" ? fillFor(s, products) : null, pat = f ? patterns.get(f.key) : undefined;
+      if (pat) { ctx.globalAlpha = 0.95; ctx.fillStyle = pat; ctx.fill(); ctx.globalAlpha = 1; }
+      else if (!ref) { ctx.fillStyle = c.color + (s.category === "cutout" ? "88" : "59"); ctx.fill(); }
+      ctx.strokeStyle = ref ? "#ffffff" : c.color; ctx.lineWidth = ref ? 3 : 4; ctx.stroke();
+    } else if (s.kind === "line" && xy.length >= 2) {
+      ctx.beginPath(); xy.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      ctx.strokeStyle = "rgba(15,23,42,.55)"; ctx.lineWidth = 9; ctx.stroke();
+      ctx.strokeStyle = ref ? "#ffffff" : c.color; ctx.lineWidth = 6; ctx.stroke();
+    } else if (s.kind === "count") {
+      for (const [x, y] of xy) { ctx.beginPath(); ctx.arc(x, y, 12, 0, Math.PI * 2); ctx.fillStyle = c.color; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = "#fff"; ctx.stroke(); }
+    }
+    ctx.setLineDash([]);
+  }
+  // Names and sizes go where they belong; edge lengths only where they don't cover another label.
+  const taken: [number, number, number, number][] = [];
+  const free = (x: number, y: number, w: number, h: number) => !taken.some(([a, b, c, d]) => x - w / 2 < c && x + w / 2 > a && y - h / 2 < d && y + h / 2 > b);
+  const take = (x: number, y: number, w: number, h: number) => taken.push([x - w / 2, y - h / 2, x + w / 2, y + h / 2]);
+  const names: [string, number, number][] = [];
+  ctx.font = "600 22px system-ui, -apple-system, sans-serif";
+  for (const s of order) {
+    const lp = labelPoint(s);
+    if (!lp || s.kind === "count" || s.kind === "text") continue;
+    const c = categoryOf(s.category), m = measured.get(s.id)!, [x, y] = at(lp);
+    const text = `${s.label || c.label} · ${fmtMeasure(m.measure, s.kind)}`;
+    // Inside another shape (a cutout in a lawn): nudge it down until it has its own spot.
+    const w = ctx.measureText(text).width + 20;
+    let ny = y;
+    for (let tries = 0; tries < 4 && !free(x, ny, w, 36); tries++) ny += 40;
+    names.push([text, x, ny]); take(x, ny, w, 36);
+  }
+  ctx.font = "600 18px system-ui, -apple-system, sans-serif";
+  for (const s of order) {
+    // Freehand curves (many tiny sides) and two-point lines (the name says the length) skip side lengths, like the screen.
+    if (s.kind === "count" || s.kind === "text" || s.points.length < 2 || s.points.length > 12 || (s.kind === "line" && s.points.length === 2)) continue;
+    const n = s.points.length, edges = s.kind === "area" && n >= 3 ? n : n - 1;
+    for (let k = 0; k < edges; k++) {
+      const a = s.points[k], b = s.points[(k + 1) % n], ft = edgeFt(a, b);
+      const [ax, ay] = at(a), [bx, by] = at(b), x = (ax + bx) / 2, y = (ay + by) / 2;
+      const text = `${ft < 10 ? ft.toFixed(1) : Math.round(ft)}'`, w = ctx.measureText(text).width + 16;
+      if (ft < 2 || Math.hypot(bx - ax, by - ay) < 55 || !free(x, y, w, 29)) continue;
+      take(x, y, w, 29);
+      pill(ctx, text, x, y, 18);
+    }
+  }
+  for (const [text, x, y] of names) pill(ctx, text, x, y, 22, "rgba(255,255,255,.94)", "#0f172a");
+  // Notes and callouts (text with an arrow to what it's about)
+  for (const s of order) {
+    if (s.kind !== "text" || !s.points.length || !s.label.trim()) continue;
+    const [x, y] = at(s.points[0]);
+    if (s.points[1]) {
+      const [tx, ty] = at(s.points[1]), ang = Math.atan2(ty - y, tx - x);
+      ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(tx, ty); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(tx, ty);
+      ctx.lineTo(tx - 18 * Math.cos(ang - 0.4), ty - 18 * Math.sin(ang - 0.4)); ctx.lineTo(tx - 18 * Math.cos(ang + 0.4), ty - 18 * Math.sin(ang + 0.4));
+      ctx.closePath(); ctx.fillStyle = "#0f172a"; ctx.fill();
+    }
+    pill(ctx, s.label.trim().slice(0, 80), x, y, 24, "rgba(255,255,255,.96)", "#0f172a");
+  }
+  // Scale bar and north arrow
+  const ftPerPx = (156543.03392 * Math.cos((pts[0][0] * Math.PI) / 180)) / 2 ** z * 3.280839895;
+  const nice = [5, 10, 20, 25, 50, 100, 200].find((f) => f / ftPerPx >= 120) ?? 200, bar = nice / ftPerPx;
+  ctx.fillStyle = "rgba(255,255,255,.92)"; ctx.beginPath(); ctx.roundRect(20, H - 64, bar + 40, 46, 10); ctx.fill();
+  ctx.fillStyle = "#0f172a"; ctx.fillRect(40, H - 34, bar, 6);
+  ctx.font = "600 16px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.fillText(`${nice} ft`, 40 + bar / 2, H - 46);
+  pill(ctx, "N ↑", W - 50, 40, 20);
+
+  // Key
+  ctx.fillStyle = "#ffffff"; ctx.fillRect(0, H, W, KEY);
+  ctx.fillStyle = "#0f172a"; ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+  ctx.font = "700 24px system-ui, sans-serif"; ctx.fillText(title, 28, H + 40);
+  ctx.font = "400 18px system-ui, sans-serif"; ctx.fillStyle = "#64748b"; ctx.textAlign = "right"; ctx.fillText(subtitle, W - 28, H + 40);
+  ctx.textAlign = "left";
+  keyRows.forEach((s, k) => {
+    const c = categoryOf(s.category), m = measured.get(s.id)!;
+    const col = k % 2, row = Math.floor(k / 2), x = 28 + col * (W / 2), y = H + 80 + row * 40;
+    ctx.fillStyle = isReference(s.category) && s.category !== "cutout" ? "#94a3b8" : c.color; ctx.beginPath(); ctx.roundRect(x, y - 18, 22, 22, 5); ctx.fill();
+    ctx.fillStyle = "#0f172a"; ctx.font = "600 19px system-ui, sans-serif";
+    const name = s.label || c.label;
+    ctx.fillText(name, x + 34, y);
+    const nameW = ctx.measureText(name).width;
+    ctx.fillStyle = "#475569"; ctx.font = "400 19px system-ui, sans-serif";
+    ctx.fillText(s.kind === "count" ? `× ${m.measure}` : fmtMeasure(m.measure, s.kind) + (s.kind === "area" && m.perimeter ? ` · ${Math.round(m.perimeter)} ft around` : ""), x + 44 + nameW, y);
+  });
+  try { return canvas.toDataURL("image/jpeg", 0.86); } catch { return null; }
+}

@@ -24,6 +24,7 @@ import { serviceState } from "@/lib/warranty";
 import { RowList, shortDate, addressLine, type ListRow } from "@/components/simple-list";
 import { QUOTE_STATUS, CONTRACT_STATUS, INVOICE_DOTS } from "@/lib/status-labels";
 import { arcsiteReady } from "@/lib/arcsite";
+import { SiteDrawingsCard } from "@/components/site-drawings-card";
 import { createArcsiteProjectAction, pullArcsiteProjectAction } from "./arcsite-actions";
 import { PhotoBoard } from "@/components/photos/photo-board";
 import { customerPhotoAccess, customerPhotos, PHOTO_TAGS } from "@/lib/photos";
@@ -153,7 +154,7 @@ const FEW = 3;
 const TABS = ["overview", "texts", "notes", "photos", "details"] as const;
 type Tab = (typeof TABS)[number];
 
-export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; n?: string; tab?: string; edit?: string; new?: string; all?: string; work?: string; reviewSent?: string; reviewError?: string; portal?: string }> }) {
+export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; n?: string; tab?: string; edit?: string; new?: string; all?: string; work?: string; reviewSent?: string; reviewError?: string; portal?: string; drawing?: string }> }) {
   const session = await requireAccess("customers");
   const { perms } = session;
   const { id } = await params;
@@ -290,6 +291,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const reviewLine = c.reviewOptOut ? "Switched off" : reviews[0] ? reviewStatusLabel(reviews[0]).text : c.jobs.length ? "Not sent yet" : null;
   const createItems = [
     canQuote && { label: "Quote", href: `${base}?new=quote#work` },
+    canQuote && { label: "Site drawing", href: `/drawings/new?customer=${c.id}` },
     canInvoice && can(perms, "financials") && { label: "Invoice", href: `${base}?new=invoice#work` },
     canCo && c.jobs.length > 0 && { label: "Change order", href: `/change-orders/new?customer=${c.id}` },
     can(perms, "scheduling", "edit") && { label: "Appointment", href: `${base}#appointments` },
@@ -417,6 +419,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           <CustomerAppointments customerId={c.id} focusId={sp.appt} canEdit={can(perms, "scheduling", "edit")} canPickRep={!session.user.role.ownRecordsOnly} userId={session.user.id}
             back={`/customers/${c.id}${sp.appt ? `?appt=${sp.appt}` : ""}`} saved={!!sp.apptSaved} error={sp.apptError} />
         )}
+        {can(perms, "quotes") && <SiteDrawingsCard customerId={c.id} canCreate={canQuote} deleted={sp.drawing === "deleted"} />}
         <TasksPanel customer={{ id: c.id, name: c.displayName }} />
 
         <div className="space-y-4 xl:hidden">

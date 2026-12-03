@@ -52,6 +52,13 @@ function ProductForm({ p, sections, groups, q, looks, vendors, services, labor }
         {p && <label className="flex items-center gap-1 text-xs text-slate-600"><input type="checkbox" name="active" defaultChecked={p.active} /> active</label>}
         <button className="ml-auto rounded-md bg-violet-700 px-4 py-1.5 text-sm font-medium text-white">{p ? "Save" : "Add item"}</button>
       </div>
+      {/* Drawing swatch: the pattern this item fills shapes with on site drawings (like ArcSite's product swatches) */}
+      <div className="flex flex-wrap items-end gap-3 rounded-lg bg-slate-50 p-2 sm:col-span-6"><input type="hidden" name="hasSwatch" value="1" />
+        {p?.swatchMime && <span className="h-16 w-16 rounded-lg border border-slate-200" style={{ backgroundImage: `url(/settings/price-book/swatch/${p.id}?v=${p.updatedAt.getTime()})`, backgroundSize: "32px 32px" }} title="How it repeats on the drawing" />}
+        <label className="text-xs text-slate-600">{p?.swatchMime ? "Replace drawing swatch" : "Drawing swatch (a top-down picture, e.g. of the turf or pavers)"}<input name="swatch" type="file" accept="image/*" className="block max-w-full text-sm" /></label>
+        <label className="text-xs text-slate-600">One picture covers (ft)<input name="swatchFt" type="number" step="any" min={0.5} max={200} placeholder="4" defaultValue={p?.swatchFt != null ? Number(p.swatchFt) : ""} className={`${input} block w-24`} /></label>
+        {p?.swatchMime && <label className="flex items-center gap-1 text-xs text-slate-600"><input type="checkbox" name="removeSwatch" /> remove swatch</label>}
+      </div>
       <datalist id="pb-sections">{sections.map((x) => <option key={x} value={x} />)}</datalist>
       <datalist id="pb-groups">{groups.map((x) => <option key={x} value={x} />)}</datalist>
     </form>
@@ -62,7 +69,7 @@ const load = (q: string, show: string) => db.product.findMany({
   where: { ...(show === "inactive" ? { active: false } : show === "all" ? {} : { active: true }),
     ...(q ? { OR: [{ name: { contains: q, mode: "insensitive" } }, { sku: { contains: q, mode: "insensitive" } }, { section: { contains: q, mode: "insensitive" } }] } : {}) },
   orderBy: [{ section: "asc" }, { name: "asc" }],
-  select: { id: true, name: true, sku: true, category: true, unit: true, price: true, materialCost: true, laborCost: true, section: true, choiceGroup: true, description: true, imageMime: true, active: true, updatedAt: true, arcsiteProductId: true, onPo: true, vendorId: true, vendor: { select: { name: true } }, poUnit: true, poPer: true, poOp: true, poRounding: true, selectionGroups: { select: { id: true, name: true } } } });
+  select: { id: true, name: true, sku: true, category: true, unit: true, price: true, materialCost: true, laborCost: true, section: true, choiceGroup: true, description: true, imageMime: true, swatchMime: true, swatchFt: true, active: true, updatedAt: true, arcsiteProductId: true, onPo: true, vendorId: true, vendor: { select: { name: true } }, poUnit: true, poPer: true, poOp: true, poRounding: true, selectionGroups: { select: { id: true, name: true } } } });
 
 export default async function PriceBookPage({ searchParams }: { searchParams: Promise<{ q?: string; show?: string; ok?: string; error?: string; edit?: string }> }) {
   const { perms } = await requirePriceBookAdmin();

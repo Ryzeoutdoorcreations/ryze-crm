@@ -1,10 +1,10 @@
 /**
  * Draws the site drawing as one picture (JPEG data URL) for the quote, the customer's proposal and the crew's work order:
- * the satellite view under the shapes, every edge's length, each shape's name, a scale bar, and a legend for the crew.
+ * the satellite view under the shapes, every edge's length, a scale bar, and a legend for the crew (names live only in the legend).
  * Runs in the browser. Tiles come from /api/map-tile (same site), so the canvas can be saved.
  */
 import { fillFor, type SwatchProduct } from "./textures";
-import { categoryOf, dashArray, edgeFt, fmtMeasure, labelPoint, measureAll, isReference, isOutline, symbolFt, type DrawingData, type DrawSymbol, type Pt, type Shape } from "@/lib/site-drawing";
+import { categoryOf, dashArray, isTonItem, roundTons, SQFT_PER_TON, edgeFt, fmtMeasure, measureAll, isReference, isOutline, symbolFt, type DrawingData, type DrawSymbol, type Pt, type Shape } from "@/lib/site-drawing";
 
 const TILE = 256;
 const worldPx = (p: Pt, z: number): [number, number] => {
@@ -24,7 +24,7 @@ function pill(ctx: CanvasRenderingContext2D, text: string, x: number, y: number,
   ctx.fillStyle = fg; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(text, x, y + 1);
 }
 
-export async function drawingPicture(data: DrawingData, title: string, subtitle: string, maxNative = 21, products: Map<string, SwatchProduct & { symbol?: string | null; name?: string }> = new Map(), symbols: Map<string, DrawSymbol> = new Map()): Promise<string | null> {
+export async function drawingPicture(data: DrawingData, title: string, subtitle: string, maxNative = 21, products: Map<string, SwatchProduct & { symbol?: string | null; name?: string; unit?: string }> = new Map(), symbols: Map<string, DrawSymbol> = new Map()): Promise<string | null> {
   const shapes = data.shapes.filter((s) => s.points.length);
   const pts = shapes.flatMap((s) => s.points);
   if (!pts.length) return null;
@@ -173,19 +173,7 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   const taken: [number, number, number, number][] = [];
   const free = (x: number, y: number, w: number, h: number) => !taken.some(([a, b, c, d]) => x - w / 2 < c && x + w / 2 > a && y - h / 2 < d && y + h / 2 > b);
   const take = (x: number, y: number, w: number, h: number) => taken.push([x - w / 2, y - h / 2, x + w / 2, y + h / 2]);
-  const names: [string, number, number][] = [];
-  ctx.font = "600 22px system-ui, -apple-system, sans-serif";
-  for (const s of order) {
-    const lp = labelPoint(s);
-    if (!lp || s.kind === "count" || s.kind === "text" || s.category === "structure" || s.category === "dimension" || isOutline(s.category)) continue;
-    const c = categoryOf(s.category), [x, y] = at(lp);
-    const text = s.label || c.label; // the name only: sizes are in the legend
-    // Inside another shape (a cutout in a lawn): nudge it down until it has its own spot.
-    const w = ctx.measureText(text).width + 20;
-    let ny = y;
-    for (let tries = 0; tries < 4 && !free(x, ny, w, 36); tries++) ny += 40;
-    names.push([text, x, ny]); take(x, ny, w, 36);
-  }
+  // No names on the plan itself (David): the legend at the bottom says what's what.
   ctx.font = "600 18px system-ui, -apple-system, sans-serif";
   for (const s of order) {
     // Freehand curves (many tiny sides) and two-point lines (the name says the length) skip side lengths, like the screen.
@@ -230,7 +218,6 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
       }
     }
   }
-  for (const [text, x, y] of names) pill(ctx, text, x, y, 22, "rgba(255,255,255,.94)", "#0f172a");
   // Notes and callouts (text with an arrow to what it's about)
   for (const s of order) {
     if (s.kind !== "text" || !s.points.length || !s.label.trim()) continue;
@@ -299,7 +286,8 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
     ctx.fillText(label, x + 70, y);
     const nameW = ctx.measureText(label).width;
     ctx.fillStyle = "#475569"; ctx.font = "400 18px system-ui, sans-serif";
-    if (s.category !== "structure") ctx.fillText(s.kind === "count" ? `× ${Math.round(qty)}` : fmtMeasure(qty, s.kind), x + 80 + nameW, y);
+    const pr = s.items[0] ? products.get(s.items[0].productId) : undefined, tons = pr?.name && pr.unit && isTonItem({ name: pr.name, unit: pr.unit }, s.kind) ? roundTons(qty / SQFT_PER_TON) : 0;
+    if (s.category !== "structure") ctx.fillText(s.kind === "count" ? `× ${Math.round(qty)}` : fmtMeasure(qty, s.kind) + (tons ? ` · ${tons} ton${tons === 1 ? "" : "s"}` : ""), x + 80 + nameW, y);
   });
   try { return canvas.toDataURL("image/jpeg", 0.86); } catch { return null; }
 }

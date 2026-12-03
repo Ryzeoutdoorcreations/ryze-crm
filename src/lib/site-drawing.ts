@@ -160,10 +160,12 @@ export function measureAll(shapes: Shape[]): Map<string, Measured> {
 }
 
 /** Quantity for one item on one shape. Square and linear feet round up to whole feet; counts stay whole. */
-export function itemQty(item: ShapeItem, m: Measured) {
+export function itemQty(item: ShapeItem, m: Measured, tons = false) {
   const f = Number.isFinite(item.factor) ? item.factor : 1;
   if (item.basis === "fixed") return Math.max(0, Math.round(f * 100) / 100);
   const base = item.basis === "perimeter" ? m.perimeter : m.measure;
+  // gravel sold by the ton: 1 ton per 110 sq ft (left unrounded so a quote's shapes add up first, then round up once)
+  if (tons) return Math.max(0, Math.round(((base * f) / SQFT_PER_TON) * 100) / 100);
   // A hair over a whole foot (the map's rounding) isn't another foot: 125.0001 sq ft is 125.
   const v = base * f;
   return Math.max(0, Math.ceil(v - Math.max(1e-6, v * 1e-4)));
@@ -293,3 +295,14 @@ export function cleanDrawing(raw: unknown): DrawingData {
 export const OPS_ITEM = /operations\s*(?:&|and|\+)\s*logistics/i;
 export const OPS_FALLBACK = { name: "Operations & Logistics Support", price: 475,
   description: "Covers the coordination required to deliver your project smoothly, including scheduling, logistics, vendor management, material handling, and quality oversight." };
+
+/**
+ * Gravel is priced by the ton (David, 2026-12-03): every 110 sq ft of area filled is 1 ton of gravel install.
+ * Applies to gravel price book items that aren't priced per sq ft or lin ft (not removal/demo/haul-off).
+ * A quote line adds up every shape's tons, then rounds up to a whole ton.
+ */
+export const SQFT_PER_TON = 110;
+export function isTonItem(p: { name: string; unit: string } | null | undefined, kind?: ShapeKind) {
+  return !!p && kind !== "line" && kind !== "count" && p.unit !== "SQFT" && p.unit !== "LINFT" && /gravel/i.test(p.name) && !/remov|demo|haul/i.test(p.name);
+}
+export const roundTons = (t: number) => Math.ceil(t - 1e-6);

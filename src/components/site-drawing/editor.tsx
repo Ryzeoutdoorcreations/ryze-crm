@@ -20,7 +20,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, footprintFt, isOutline, isReference, itemQty, LINE_COLORS, measureAll, ROLL_FT, symbolFt,
-  UNIT_OF, OPS_ITEM, OPS_FALLBACK, type Basis, type DrawingData, type DrawSymbol, type LineLook, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind } from "@/lib/site-drawing";
+  UNIT_OF, OPS_ITEM, isTonItem, roundTons, OPS_FALLBACK, type Basis, type DrawingData, type DrawSymbol, type LineLook, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook } from "@/app/(app)/drawings/actions";
 import { drawingPicture } from "./picture";
@@ -1134,12 +1134,15 @@ export function SiteDrawingEditor(p: Props) {
   }, [placing, imp, view.cx, view.cy, frame]);
 
   const lines = useMemo(() => {
-    const totals = new Map<string, number>();
+    const totals = new Map<string, number>(), tonIds = new Set<string>();
     for (const s of shapes) if (!isReference(s.category)) for (const it of s.items) {
-      const q = itemQty(it, measured.get(s.id)!);
+      const tons = isTonItem(productById.get(it.productId), s.kind);
+      if (tons) tonIds.add(it.productId);
+      const q = itemQty(it, measured.get(s.id)!, tons);
       if (q > 0) totals.set(it.productId, (totals.get(it.productId) ?? 0) + q);
     }
-    const out = [...totals].flatMap(([id, qty]) => { const pr = productById.get(id); return pr ? [{ ...pr, qty, total: qty * pr.price }] : []; });
+    for (const id of tonIds) totals.set(id, roundTons(totals.get(id) ?? 0));
+    const out: (DrawProduct & { qty: number; total: number; tons?: boolean })[] = [...totals].flatMap(([id, qty]) => { const pr = productById.get(id); return pr ? [{ ...pr, qty, total: qty * pr.price, tons: tonIds.has(id) }] : []; });
     // Operations & Logistics is added to every drawing quote (the server does the same when the quote is made)
     if (out.length && !out.some((l) => OPS_ITEM.test(l.name))) {
       const ops = p.products.find((x) => OPS_ITEM.test(x.name));
@@ -1577,7 +1580,7 @@ export function SiteDrawingEditor(p: Props) {
           <h3 className="mb-2 text-sm font-bold text-slate-900">On the quote</h3>
           {sel.items.length ? (
             <ul className="space-y-2">{sel.items.map((it, k) => {
-              const pr = productById.get(it.productId), qty = itemQty(it, m);
+              const pr = productById.get(it.productId), tons = isTonItem(pr, sel.kind), qty = tons ? roundTons(itemQty(it, m, true)) : itemQty(it, m);
               const set = (patch: Partial<ShapeItem>) => update(sel.id, { items: sel.items.map((x, j) => (j === k ? { ...x, ...patch } : x)) });
               return (
                 <li key={`${it.productId}-${k}`} className="rounded-xl border border-slate-200 p-3">
@@ -1594,7 +1597,8 @@ export function SiteDrawingEditor(p: Props) {
                         onBlur={(e) => set({ factor: Math.max(0, Number(e.target.value) || 0) })} className={`${field} ${it.basis === "fixed" ? "pl-11" : "pl-7"}`} aria-label={it.basis === "fixed" ? "Quantity" : "Multiply by"} />
                     </label>
                   </div>
-                  <p className="mt-1.5 text-xs text-slate-500">= <b className="text-slate-800">{qty.toLocaleString()} {pr ? UNIT_LABEL[pr.unit] : ""}</b>{pr && <> · {usd(qty * pr.price)}</>}</p>
+                  <p className="mt-1.5 text-xs text-slate-500">= <b className="text-slate-800">{qty.toLocaleString()} {tons ? (qty === 1 ? "ton" : "tons") : pr ? UNIT_LABEL[pr.unit] : ""}</b>{pr && <> · {usd(qty * pr.price)}</>}</p>
+                  {tons && it.basis !== "fixed" && <p className="text-xs text-slate-500">Gravel: 1 ton for every 110 sq ft, rounded up.</p>}
                 </li>);
             })}</ul>
           ) : <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">No price book items yet, so this won&apos;t be on the quote.</p>}
@@ -1688,7 +1692,7 @@ export function SiteDrawingEditor(p: Props) {
       {lines.length ? <>
         <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 text-sm">{lines.map((l) => (
           <li key={l.id} className="flex gap-3 px-3 py-2.5"><span className="min-w-0 flex-1"><span className="block font-medium text-slate-900">{l.name}</span>
-            <span className="text-xs text-slate-500">{l.qty.toLocaleString()} {UNIT_LABEL[l.unit]} × ${l.price.toFixed(2)}</span></span>
+            <span className="text-xs text-slate-500">{l.qty.toLocaleString()} {l.tons ? (l.qty === 1 ? "ton" : "tons") : UNIT_LABEL[l.unit]} × ${l.price.toFixed(2)}</span></span>
             <span className="shrink-0 tabular-nums text-slate-800">{usd(l.total)}</span></li>))}
           <li className="flex px-3 py-2.5 font-bold text-slate-900"><span className="flex-1">Estimated total</span><span className="tabular-nums">{usd(total)}</span></li>
         </ul>

@@ -10,7 +10,7 @@ import { getSetting } from "./settings";
 import { salesStage } from "./sales-flow";
 import { optionTotals, applyDiscount } from "./quote-math";
 import { withAlternatives } from "./arcsite";
-import { cleanDrawing, cleanLook, measureAll, itemQty, categoryOf, isReference, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
+import { cleanDrawing, cleanLook, measureAll, itemQty, isTonItem, roundTons, categoryOf, isReference, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
 import { symbolOf } from "@/components/site-drawing/geometry";
 
 export type QuoteLineDraft = { productId: string | null; name: string; description: string | null; quantity: number; unit: PricingUnit; unitPrice: number; unitCost: number;
@@ -20,12 +20,16 @@ export type QuoteLineDraft = { productId: string | null; name: string; descripti
 export async function drawingLines(raw: unknown) {
   const data = cleanDrawing(raw);
   const m = measureAll(data.shapes);
-  const totals = new Map<string, number>();
+  const ids = [...new Set(data.shapes.flatMap((s) => s.items.map((it) => it.productId)))];
+  const products = await db.product.findMany({ where: { id: { in: ids } } });
+  const totals = new Map<string, number>(), tonIds = new Set<string>();
   for (const s of data.shapes) for (const it of isReference(s.category) ? [] : s.items) {
-    const q = itemQty(it, m.get(s.id)!);
+    const pr = products.find((x) => x.id === it.productId), tons = isTonItem(pr, s.kind);
+    if (tons) tonIds.add(it.productId);
+    const q = itemQty(it, m.get(s.id)!, tons);
     if (q > 0) totals.set(it.productId, (totals.get(it.productId) ?? 0) + q);
   }
-  const products = await db.product.findMany({ where: { id: { in: [...totals.keys()] } } });
+  for (const id of tonIds) totals.set(id, roundTons(totals.get(id) ?? 0));
   const lines: QuoteLineDraft[] = [];
   for (const [productId, qty] of totals) {
     const p = products.find((x) => x.id === productId);

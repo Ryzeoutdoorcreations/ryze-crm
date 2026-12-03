@@ -1,9 +1,9 @@
 import Link from "next/link";
 import { getSetting } from "@/lib/settings";
 import { bbqCosts, bbqListEdits, bbqPrices, kitchenProducts } from "@/lib/bbq";
-import { BBQ_PRICE_LABELS, DEFAULT_BBQ_COSTS, parseColors, swatchBg, parseList, shortName, type BbqPrices } from "@/lib/bbq-design";
+import { BBQ_PRICE_LABELS, DEFAULT_BBQ_COSTS, KIND_INFO, accessoryShape, parseColors, swatchBg, parseList, shortName, type BbqPrices } from "@/lib/bbq-design";
 import { requirePriceBookAdmin } from "../price-book/actions";
-import { addBbqProductAction, newBbqProductAction, removeBbqProductAction, saveBbqSettingsAction } from "./actions";
+import { addBbqProductAction, newBbqProductAction, removeBbqProductAction, saveBbqSettingsAction, setBbqItemTypeAction } from "./actions";
 import { db } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -75,11 +75,11 @@ export default async function BbqSettingsPage({ searchParams }: { searchParams: 
           <h2 className="font-semibold text-slate-900">Grill &amp; accessories</h2>
           {sp.done && <p className="my-2 rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-900">{sp.done}</p>}
           {sp.error && <p className="my-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{sp.error}</p>}
-          <p className="text-xs text-slate-500">What reps can add in the builder. Each item uses its own price book price, cost and photo. The size in the name (like 20x14 or 32&quot;) sets its size in 3D. Tap <b>Edit</b> to change an item&apos;s name, price or photo in the price book.</p>
+          <p className="text-xs text-slate-500">What reps can add in the builder. Each item uses its own price book price, cost and photo. The size in the name (like 20x14 or 32&quot;) sets its size in 3D. Tap <b>Edit</b> to change an item&apos;s name, price or photo in the price book. If the builder reads an item wrong (say a grill shows as an add-on), set its <b>Type</b> and width by hand.</p>
         </div>
         <ul className="divide-y divide-slate-100">
           {kp.accessories.map((a) => (
-            <li key={a.id} className="flex items-center gap-3 py-2">
+            <li key={a.id} className="py-2"><div className="flex items-center gap-3">
               {a.hasImage
                 // eslint-disable-next-line @next/next/no-img-element
                 ? <img src={`/settings/price-book/photo/${a.id}`} alt="" loading="lazy" className="h-10 w-10 shrink-0 rounded-lg bg-slate-50 object-cover" />
@@ -91,6 +91,18 @@ export default async function BbqSettingsPage({ searchParams }: { searchParams: 
               <Link href={`/settings/price-book?${new URLSearchParams({ q: a.name, edit: a.id })}#item-${a.id}`} className="min-h-9 shrink-0 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700">Edit</Link>
               <form action={removeBbqProductAction}><input type="hidden" name="id" value={a.id} />
                 <button className="min-h-9 shrink-0 rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700">Remove</button></form>
+              </div>
+              <form action={setBbqItemTypeAction} className="mt-1.5 flex flex-wrap items-center gap-2 pl-[3.25rem] text-xs">
+                <input type="hidden" name="id" value={a.id} />
+                <label className="flex min-w-0 max-w-full items-center gap-1 text-slate-500">Type
+                  <select name="kind" defaultValue={edits.types[a.id]?.kind ?? "auto"} className="min-h-9 w-52 max-w-full rounded-lg border border-slate-300 bg-white px-1.5 text-base text-slate-800 sm:text-xs">
+                    <option value="auto">From the name ({KIND_INFO[accessoryShape(a.name).kind].label.toLowerCase()})</option>
+                    {(Object.keys(KIND_INFO) as (keyof typeof KIND_INFO)[]).map((k) => <option key={k} value={k}>{KIND_INFO[k].label}</option>)}
+                  </select></label>
+                <label className="flex items-center gap-1 text-slate-500">Width
+                  <input name="w" inputMode="decimal" defaultValue={edits.types[a.id]?.w ?? ""} placeholder={a.w ? String(Math.round(a.w * 12)) : "—"} className="min-h-9 w-14 rounded-lg border border-slate-300 px-1.5 text-base sm:text-xs" />″</label>
+                <button className="min-h-9 rounded-lg border border-violet-300 px-3 font-semibold text-violet-800">Save</button>
+              </form>
             </li>))}
           {!kp.accessories.length && <li className="py-1.5 text-slate-500">None yet. Add one below.</li>}
         </ul>

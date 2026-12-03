@@ -11,7 +11,7 @@ import { db } from "./db";
 import { getSetting } from "./settings";
 import { applyDiscount, optionTotals } from "./quote-math";
 import {
-  DEFAULT_BBQ_COSTS, DEFAULT_BBQ_PRICES, accessoryShape, bbqComplete, bbqLines, bbqMissing, cleanBbq, isFirepitKit, isIslandBase, isKitchenProduct, parseColors, parseList,
+  DEFAULT_BBQ_COSTS, DEFAULT_BBQ_PRICES, itemShape, parseKindOverrides, bbqComplete, bbqLines, bbqMissing, cleanBbq, isFirepitKit, isIslandBase, isKitchenProduct, parseColors, parseList,
   type Accessory, type BbqChoices, type BbqCosts, type BbqDesign, type BbqPrices,
 } from "./bbq-design";
 
@@ -40,8 +40,8 @@ export async function bbqCosts(): Promise<BbqCosts> {
 /** Ids saved in bbq.addedProducts / bbq.removedProducts (one per line). */
 export const idList = (v: unknown) => new Set(String(v ?? "").split(/[\s,]+/).filter(Boolean));
 export async function bbqListEdits() {
-  const [a, r] = await Promise.all([getSetting("bbq.addedProducts"), getSetting("bbq.removedProducts")]);
-  return { added: idList(a), removed: idList(r) };
+  const [a, r, t] = await Promise.all([getSetting("bbq.addedProducts"), getSetting("bbq.removedProducts"), getSetting("bbq.itemTypes")]);
+  return { added: idList(a), removed: idList(r), types: parseKindOverrides(t) };
 }
 export async function kitchenProducts(withCost = true) {
   const [rows, edits] = await Promise.all([db.product.findMany({ where: { active: true }, orderBy: { name: "asc" },
@@ -49,7 +49,7 @@ export async function kitchenProducts(withCost = true) {
   const kitchen = rows.filter((p) => isKitchenProduct(p) || edits.added.has(p.id));
   // Items added by hand are always accessories; removed ones never show.
   const accessories: Accessory[] = kitchen.filter((p) => !edits.removed.has(p.id) && (edits.added.has(p.id) || (!isIslandBase(p.name) && !isFirepitKit(p.name)))).map((p) => ({
-    id: p.id, name: p.name, description: p.description, price: Number(p.price), cost: withCost ? Number(p.materialCost) + Number(p.laborCost) : 0, hasImage: !!p.imageMime, ...accessoryShape(p.name),
+    id: p.id, name: p.name, description: p.description, price: Number(p.price), cost: withCost ? Number(p.materialCost) + Number(p.laborCost) : 0, hasImage: !!p.imageMime, ...itemShape(p.name, edits.types[p.id]),
   }));
   const island = kitchen.find((p) => isIslandBase(p.name)) ?? null;
   return { accessories, islandProductId: island?.id ?? null };

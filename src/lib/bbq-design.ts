@@ -208,10 +208,11 @@ export function accessoryShape(name: string): Pick<Accessory, "kind" | "mount" |
   const inch = n.match(/(\d+(?:\.\d+)?)\s*(?:-|\s)?(?:inch|in\b|″|")/i);
   const W = (fallback: number) => (wh ? Number(wh[1]) : inch ? Number(inch[1]) : fallback) / 12;
   const H = (fallback: number) => (wh ? Number(wh[2]) : fallback) / 12;
-  if (/tv|feature wall|cover\b|permit|gas line/i.test(n)) return { kind: "extra", mount: "none", w: 0, h: 0 };
   if (/side burner|power burner|double burner/i.test(n)) return { kind: "burner", mount: "top", w: W(14), h: 0.4 };
   if (/griddle|flat ?top|teppan/i.test(n)) return { kind: "griddle", mount: "top", w: W(30), h: 0.6 };
-  if (/grill|smoker|kamado/i.test(n)) return { kind: "grill", mount: "top", w: W(32), h: 0.85 };
+  // Grills first (a "grill with cover" is still a grill); Lion model numbers like L75000 count too.
+  if (/grill|smoker|kamado|\bL\d{5}\b/i.test(n) && !/^\s*(grill )?cover\b|\bcover only\b/i.test(n)) return { kind: "grill", mount: "top", w: W(32), h: 0.85 };
+  if (/\btv\b|feature wall|\bcover\b|permit|gas line/i.test(n)) return { kind: "extra", mount: "none", w: 0, h: 0 };
   if (/sink/i.test(n)) return { kind: "sink", mount: "top", w: W(18), h: 0.6 };
   if (/ice|cooler|bev/i.test(n)) return { kind: "ice", mount: "top", w: W(20), h: 0.6 };
   if (/fridge|refrigerator/i.test(n)) return { kind: "fridge", mount: "front", w: W(24), h: 32 / 12 };
@@ -221,6 +222,38 @@ export function accessoryShape(name: string): Pick<Accessory, "kind" | "mount" |
   if (/double/i.test(n) && /\bdoors?\b/i.test(n)) return { kind: "double", mount: "front", w: W(32), h: H(19) };
   if (/\bdoors?\b/i.test(n)) return { kind: "door", mount: "front", w: W(20), h: H(14) };
   return { kind: "extra", mount: "none", w: 0, h: 0 };
+}
+/** What each kind of item is, for picking it by hand in Settings (when the name doesn't say). Sizes in inches. */
+export const KIND_INFO: Record<AccessoryKind, { label: string; mount: Accessory["mount"]; w: number; h: number }> = {
+  grill: { label: "Grill", mount: "top", w: 32, h: 10.2 },
+  burner: { label: "Side burner", mount: "top", w: 14, h: 4.8 },
+  griddle: { label: "Griddle", mount: "top", w: 30, h: 7.2 },
+  sink: { label: "Sink", mount: "top", w: 18, h: 7.2 },
+  ice: { label: "Ice chest / cooler", mount: "top", w: 20, h: 7.2 },
+  fridge: { label: "Fridge", mount: "front", w: 24, h: 32 },
+  door: { label: "Single access door", mount: "front", w: 20, h: 14 },
+  double: { label: "Double access door", mount: "front", w: 32, h: 19 },
+  doorDrawer: { label: "Door & drawers combo", mount: "front", w: 32, h: 19 },
+  drawers: { label: "Drawers", mount: "front", w: 17, h: 21 },
+  trash: { label: "Trash / propane pull-out", mount: "front", w: 17, h: 24 },
+  extra: { label: "Add-on (not drawn in 3D)", mount: "none", w: 0, h: 0 },
+};
+export type KindOverride = { kind: AccessoryKind; w?: number };
+/** Settings > BBQ island designer: per-item type (and width in inches) set by hand. JSON {productId: {kind, w}}. */
+export function parseKindOverrides(v: unknown): Record<string, KindOverride> {
+  try {
+    const o = JSON.parse(String(v || "{}")) as Record<string, KindOverride>;
+    return Object.fromEntries(Object.entries(o).filter(([, x]) => x && x.kind in KIND_INFO));
+  } catch { return {}; }
+}
+/** The shape from the name, unless it was set by hand. */
+export function itemShape(name: string, o?: KindOverride): Pick<Accessory, "kind" | "mount" | "w" | "h"> {
+  const auto = accessoryShape(name);
+  if (!o) return auto;
+  const k = KIND_INFO[o.kind];
+  if (k.mount === "none") return { kind: o.kind, mount: "none", w: 0, h: 0 };
+  const w = (o.w && o.w > 0 ? o.w : auto.kind === o.kind && auto.w ? auto.w * 12 : k.w) / 12;
+  return { kind: o.kind, mount: k.mount, w, h: auto.kind === o.kind ? auto.h : k.h / 12 };
 }
 export const shortName = (name: string) => name.replace(/^bbq kitchen-\s*/i, "").trim();
 

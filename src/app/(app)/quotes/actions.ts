@@ -306,7 +306,7 @@ export async function copyQuote(formData: FormData) {
     opportunityId: opp && !opp.stage.isWon && !opp.stage.isLost ? opp.id : null, createdById: user.id, notes: `Copied from quote #${src.number}`,
     expiresAt: new Date(Date.now() + expiryDays * 86_400_000), ...(src.pergolaDesign ? { pergolaDesign: src.pergolaDesign } : {}),
     options: { create: src.options.map((o) => ({ name: o.name, order: o.order, lineItems: { create: o.lineItems.map((l) => ({ productId: l.productId, name: l.name, description: l.description,
-      quantity: l.quantity, unit: l.unit, unitPrice: l.unitPrice, unitCost: l.unitCost, isOptional: l.isOptional, choiceGroup: l.choiceGroup, section: l.section, qtyNote: l.qtyNote, order: l.order,
+      quantity: l.quantity, unit: l.unit, unitPrice: l.unitPrice, unitCost: l.unitCost, isOptional: l.isOptional, choiceGroup: l.choiceGroup, section: l.section, qtyNote: l.qtyNote, designKey: l.designKey, order: l.order,
       selections: { create: l.selections.map((x) => ({ groupId: x.groupId, optionId: x.optionId, appliedDiff: x.appliedDiff, pickedBy: x.pickedBy })) } })) } })) } } });
   // The 3D pergola design's picture comes along too, so the copy's proposal shows it right away.
   const pic = await db.quoteImage.findFirst({ where: { quoteId: src.id, source: "pergola3d" }, orderBy: { createdAt: "desc" }, select: { mime: true, data: true } });

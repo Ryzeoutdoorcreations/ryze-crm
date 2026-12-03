@@ -5,6 +5,7 @@ import { requireAccess } from "@/lib/auth";
 import { ownQuote } from "@/lib/scope";
 import { audit } from "@/lib/audit";
 import { cleanDesign } from "@/lib/pergola-design";
+import { syncPergolaLines } from "@/lib/pergola";
 
 const LOCKED = ["approved", "converted", "archived"];
 
@@ -25,6 +26,7 @@ export async function savePergolaDesign(quoteId: string, json: string, snapshot:
     ...(pic ? [db.quoteImage.deleteMany({ where: { quoteId, source: "pergola3d" } }),
       db.quoteImage.create({ data: { quoteId, source: "pergola3d", mime: pic.mime, data: pic.data } })] : []),
   ]);
+  await syncPergolaLines(quoteId, design);
   if (!q.pergolaDesign) await audit(session.user.id, "quote", quoteId, "pergola_design_started");
   revalidatePath(`/quotes/${quoteId}`);
   return { ok: true };

@@ -284,3 +284,12 @@ export function cleanDrawing(raw: unknown): DrawingData {
   return { center: pt(r.center) ?? [33.3, -111.84], zoom: Math.min(23, Math.max(3, num(r.zoom, 20))), shapes, satellite: r.satellite !== false, ...(pt(r.origin) ? { origin: pt(r.origin)! } : {}),
     ...(sat && (sat.rot || sat.scale !== 1 || sat.dx || sat.dy) ? { sat } : {}) };
 }
+
+/**
+ * Every quote made from a drawing carries Operations & Logistics (David, 2026-12-03): the price book item whose name
+ * says "operations & logistics", once, unless the drawing already has it. With no such item, a plain line at the
+ * price Jobber had for it.
+ */
+export const OPS_ITEM = /operations\s*(?:&|and|\+)\s*logistics/i;
+export const OPS_FALLBACK = { name: "Operations & Logistics Support", price: 475,
+  description: "Covers the coordination required to deliver your project smoothly, including scheduling, logistics, vendor management, material handling, and quality oversight." };

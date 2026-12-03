@@ -20,7 +20,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, footprintFt, isOutline, isReference, itemQty, LINE_COLORS, measureAll, ROLL_FT, symbolFt,
-  UNIT_OF, type Basis, type DrawingData, type DrawSymbol, type LineLook, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind } from "@/lib/site-drawing";
+  UNIT_OF, OPS_ITEM, OPS_FALLBACK, type Basis, type DrawingData, type DrawSymbol, type LineLook, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook } from "@/app/(app)/drawings/actions";
 import { drawingPicture } from "./picture";
@@ -1139,8 +1139,14 @@ export function SiteDrawingEditor(p: Props) {
       const q = itemQty(it, measured.get(s.id)!);
       if (q > 0) totals.set(it.productId, (totals.get(it.productId) ?? 0) + q);
     }
-    return [...totals].flatMap(([id, qty]) => { const pr = productById.get(id); return pr ? [{ ...pr, qty, total: qty * pr.price }] : []; });
-  }, [shapes, measured, productById]);
+    const out = [...totals].flatMap(([id, qty]) => { const pr = productById.get(id); return pr ? [{ ...pr, qty, total: qty * pr.price }] : []; });
+    // Operations & Logistics is added to every drawing quote (the server does the same when the quote is made)
+    if (out.length && !out.some((l) => OPS_ITEM.test(l.name))) {
+      const ops = p.products.find((x) => OPS_ITEM.test(x.name));
+      out.push(ops ? { ...ops, qty: 1, total: ops.price } : { id: "ops", name: OPS_FALLBACK.name, unit: "EACH", price: OPS_FALLBACK.price, section: null, sku: null, qty: 1, total: OPS_FALLBACK.price });
+    }
+    return out;
+  }, [shapes, measured, productById, p.products]);
   const missing = shapes.filter((s) => !s.items.length && !isReference(s.category));
 
   const makeQuote = async () => {
@@ -1316,6 +1322,8 @@ export function SiteDrawingEditor(p: Props) {
     for (const s of areaOrder) {
       const pts = ptsOf(s.id);
       if (pts.length < 3 || isOutline(s.category) && !selIds.includes(s.id)) continue;
+      // a shape with a product stays clean: just the product, no square feet on it (the quote and the legend have the numbers)
+      if (s.items.length && !live.preview?.[s.id]) continue;
       const b = bbox(pts);
       if ((b.x1 - b.x0) * view.s < 54 || (b.y1 - b.y0) * view.s < 22) continue;
       const m = measured.get(s.id), c0 = toS(centroid(pts)), cpt: XY = selIds.includes(s.id) && tool === "select" ? [c0[0], c0[1] + 30] : c0;

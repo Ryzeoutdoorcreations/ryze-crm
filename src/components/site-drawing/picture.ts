@@ -1,6 +1,6 @@
 /**
  * Draws the site drawing as one picture (JPEG data URL) for the quote, the customer's proposal and the crew's work order:
- * the satellite view under the shapes, every edge's length, each shape's name and size, a scale bar, and a key.
+ * the satellite view under the shapes, every edge's length, each shape's name, a scale bar, and a legend for the crew.
  * Runs in the browser. Tiles come from /api/map-tile (same site), so the canvas can be saved.
  */
 import { fillFor, type SwatchProduct } from "./textures";
@@ -24,7 +24,7 @@ function pill(ctx: CanvasRenderingContext2D, text: string, x: number, y: number,
   ctx.fillStyle = fg; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(text, x, y + 1);
 }
 
-export async function drawingPicture(data: DrawingData, title: string, subtitle: string, maxNative = 21, products: Map<string, SwatchProduct & { symbol?: string | null }> = new Map(), symbols: Map<string, DrawSymbol> = new Map()): Promise<string | null> {
+export async function drawingPicture(data: DrawingData, title: string, subtitle: string, maxNative = 21, products: Map<string, SwatchProduct & { symbol?: string | null; name?: string }> = new Map(), symbols: Map<string, DrawSymbol> = new Map()): Promise<string | null> {
   const shapes = data.shapes.filter((s) => s.points.length);
   const pts = shapes.flatMap((s) => s.points);
   if (!pts.length) return null;
@@ -45,8 +45,18 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   if (H < 800) { y0 -= (800 - H) / 2; H = 800; }
   W = Math.round(W); H = Math.round(H);
   const measured = measureAll(shapes);
-  const keyRows = shapes.filter((s) => s.kind !== "text" && s.category !== "structure" && s.category !== "dimension" && !isOutline(s.category));
-  const KEY = 64 + Math.ceil(keyRows.length / 2) * 40 + 24;
+  // The legend for the crew: one row per product (and look), with a sample of how it's drawn and how much there is
+  type Row = { s: Shape; name: string; qty: number };
+  const legend = new Map<string, Row>();
+  for (const s of shapes) {
+    if (s.kind === "text" || s.category === "dimension" || isOutline(s.category)) continue;
+    const pid = s.items[0]?.productId, name = (pid && products.get(pid)?.name) || s.label || categoryOf(s.category).label;
+    const k = `${pid ?? s.category}|${s.kind}|${s.color ?? ""}|${s.dash ?? ""}|${pid ? "" : name}`, m = measured.get(s.id)!;
+    const row = legend.get(k) ?? { s, name, qty: 0 };
+    row.qty += s.category === "structure" ? 0 : m.measure; legend.set(k, row);
+  }
+  const keyRows = [...legend.values()].sort((a, b) => ["area", "line", "count"].indexOf(a.s.kind) - ["area", "line", "count"].indexOf(b.s.kind) || a.name.localeCompare(b.name));
+  const KEY = 100 + Math.ceil(keyRows.length / 2) * 46 + 24;
 
   const canvas = document.createElement("canvas");
   canvas.width = W; canvas.height = H + KEY;
@@ -168,8 +178,8 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   for (const s of order) {
     const lp = labelPoint(s);
     if (!lp || s.kind === "count" || s.kind === "text" || s.category === "structure" || s.category === "dimension" || isOutline(s.category)) continue;
-    const c = categoryOf(s.category), m = measured.get(s.id)!, [x, y] = at(lp);
-    const text = `${s.label || c.label} · ${fmtMeasure(m.measure, s.kind)}`;
+    const c = categoryOf(s.category), [x, y] = at(lp);
+    const text = s.label || c.label; // the name only: sizes are in the legend
     // Inside another shape (a cutout in a lawn): nudge it down until it has its own spot.
     const w = ctx.measureText(text).width + 20;
     let ny = y;
@@ -242,22 +252,54 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   ctx.font = "600 16px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.fillText(`${nice} ft`, 40 + bar / 2, H - 46);
   pill(ctx, "N ↑", W - 50, 40, 20);
 
-  // Key
+  // Legend
   ctx.fillStyle = "#ffffff"; ctx.fillRect(0, H, W, KEY);
   ctx.fillStyle = "#0f172a"; ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
   ctx.font = "700 24px system-ui, sans-serif"; ctx.fillText(title, 28, H + 40);
   ctx.font = "400 18px system-ui, sans-serif"; ctx.fillStyle = "#64748b"; ctx.textAlign = "right"; ctx.fillText(subtitle, W - 28, H + 40);
-  ctx.textAlign = "left";
-  keyRows.forEach((s, k) => {
-    const c = categoryOf(s.category), m = measured.get(s.id)!;
-    const col = k % 2, row = Math.floor(k / 2), x = 28 + col * (W / 2), y = H + 80 + row * 40;
-    ctx.fillStyle = isReference(s.category) && s.category !== "cutout" ? "#94a3b8" : c.color; ctx.beginPath(); ctx.roundRect(x, y - 18, 22, 22, 5); ctx.fill();
-    ctx.fillStyle = "#0f172a"; ctx.font = "600 19px system-ui, sans-serif";
-    const name = s.label || c.label;
-    ctx.fillText(name, x + 34, y);
-    const nameW = ctx.measureText(name).width;
-    ctx.fillStyle = "#475569"; ctx.font = "400 19px system-ui, sans-serif";
-    ctx.fillText(s.kind === "count" ? `× ${m.measure}` : fmtMeasure(m.measure, s.kind) + (s.kind === "area" && m.perimeter ? ` · ${Math.round(m.perimeter)} ft around` : ""), x + 44 + nameW, y);
+  ctx.textAlign = "left"; ctx.fillStyle = "#0f172a"; ctx.font = "700 17px system-ui, sans-serif"; ctx.fillText("LEGEND", 28, H + 78);
+  ctx.fillStyle = "#e2e8f0"; ctx.fillRect(110, H + 71, W - 138, 2);
+  keyRows.forEach(({ s, name, qty }, k) => {
+    const c = categoryOf(s.category), ref = isReference(s.category) && s.category !== "cutout";
+    const col = k % 2, row = Math.floor(k / 2), x = 28 + col * (W / 2), y = H + 116 + row * 46;
+    // the sample: drawn the way it is on the plan
+    const sx = x, sy = y - 24, sw = 56, sh = 30;
+    ctx.save(); ctx.setLineDash(s.dash ? dashArray(s.dash, 4)! : ref ? [10, 7] : []); ctx.lineCap = s.dash === "dotted" ? "round" : "butt";
+    if (s.category === "structure") { ctx.fillStyle = "#6b7280"; ctx.fillRect(sx, sy + 9, sw, 12); ctx.strokeStyle = "#111827"; ctx.lineWidth = 2; ctx.strokeRect(sx, sy + 9, sw, 12); }
+    else if (s.kind === "area") {
+      const f = !ref && s.category !== "cutout" ? fillFor(s, products) : null, pat = f ? patterns.get(f.key) : undefined;
+      ctx.beginPath(); ctx.roundRect(sx, sy, sw, sh, 4);
+      ctx.fillStyle = pat ?? (ref ? "#ffffff" : c.color + "59"); ctx.fill();
+      ctx.strokeStyle = s.color ?? (pat ? "#1f2937" : ref ? "#111827" : c.color); ctx.lineWidth = s.color || s.dash ? 4 : 2.5; ctx.stroke();
+    } else if (s.kind === "line") {
+      ctx.beginPath(); ctx.moveTo(sx + 2, sy + sh / 2); ctx.lineTo(sx + sw - 2, sy + sh / 2);
+      ctx.strokeStyle = s.color ?? (ref ? "#111827" : c.color); ctx.lineWidth = ref ? 3 : 6; ctx.stroke();
+    } else {
+      const sy2 = symFor(s);
+      if (sy2) {
+        // a custom shape, shrunk to fit the sample box
+        const ext = Math.max(sy2.w, sy2.h, 0.1), kf = Math.min(sw, sh) / ext;
+        ctx.translate(sx + sw / 2, sy + sh / 2); ctx.scale(kf, kf); ctx.lineJoin = "round";
+        for (const part of sy2.parts) {
+          if (part.kind === "text" || part.kind === "count" || part.pts.length < 2) continue;
+          ctx.beginPath(); part.pts.forEach(([px, py], i2) => (i2 ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+          if (part.kind === "area") { ctx.closePath(); ctx.fillStyle = categoryOf(part.category).color + "66"; ctx.fill(); }
+          ctx.setLineDash([]); ctx.strokeStyle = part.color ?? "#111827"; ctx.lineWidth = 1.5 / kf; ctx.stroke();
+        }
+      } else {
+        const r0 = 12, cx = sx + sw / 2, cy = sy + sh / 2;
+        ctx.beginPath(); ctx.arc(cx, cy, r0, 0, Math.PI * 2); ctx.fillStyle = s.category === "tree" ? "#ffffff" : c.color + "40"; ctx.fill();
+        ctx.lineWidth = 2.5; ctx.strokeStyle = s.category === "tree" ? "#15803d" : c.color; ctx.stroke();
+        if (s.category !== "tree") { ctx.beginPath(); ctx.arc(cx, cy, r0 * 0.45, 0, Math.PI * 2); ctx.fillStyle = c.color; ctx.fill(); }
+      }
+    }
+    ctx.restore();
+    ctx.fillStyle = "#0f172a"; ctx.font = "600 19px system-ui, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+    const label = name.length > 46 ? name.slice(0, 45) + "…" : name;
+    ctx.fillText(label, x + 70, y);
+    const nameW = ctx.measureText(label).width;
+    ctx.fillStyle = "#475569"; ctx.font = "400 18px system-ui, sans-serif";
+    if (s.category !== "structure") ctx.fillText(s.kind === "count" ? `× ${Math.round(qty)}` : fmtMeasure(qty, s.kind), x + 80 + nameW, y);
   });
   try { return canvas.toDataURL("image/jpeg", 0.86); } catch { return null; }
 }

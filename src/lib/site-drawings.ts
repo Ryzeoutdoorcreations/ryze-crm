@@ -10,7 +10,7 @@ import { getSetting } from "./settings";
 import { salesStage } from "./sales-flow";
 import { optionTotals, applyDiscount } from "./quote-math";
 import { withAlternatives } from "./arcsite";
-import { cleanDrawing, cleanLook, measureAll, itemQty, categoryOf, isReference, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
+import { cleanDrawing, cleanLook, measureAll, itemQty, categoryOf, isReference, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
 import { symbolOf } from "@/components/site-drawing/geometry";
 
 export type QuoteLineDraft = { productId: string | null; name: string; description: string | null; quantity: number; unit: PricingUnit; unitPrice: number; unitCost: number;
@@ -32,6 +32,13 @@ export async function drawingLines(raw: unknown) {
     if (!p) continue;
     lines.push({ productId: p.id, name: p.name, description: p.description, quantity: Math.round(qty * 100) / 100, unit: p.unit, unitPrice: Number(p.price),
       unitCost: Number(p.materialCost) + Number(p.laborCost), order: lines.length, section: p.section, choiceGroup: p.choiceGroup });
+  }
+  // Operations & Logistics goes on every drawing quote, once
+  if (lines.length && !lines.some((l) => OPS_ITEM.test(l.name))) {
+    const ops = (await db.product.findMany({ where: { active: true, name: { contains: "logistics", mode: "insensitive" } }, orderBy: { updatedAt: "desc" } })).find((p) => OPS_ITEM.test(p.name));
+    lines.push(ops
+      ? { productId: ops.id, name: ops.name, description: ops.description, quantity: 1, unit: ops.unit, unitPrice: Number(ops.price), unitCost: Number(ops.materialCost) + Number(ops.laborCost), order: lines.length, section: ops.section, choiceGroup: null }
+      : { productId: null, name: OPS_FALLBACK.name, description: OPS_FALLBACK.description, quantity: 1, unit: "EACH", unitPrice: OPS_FALLBACK.price, unitCost: 0, order: lines.length, section: null, choiceGroup: null });
   }
   return withAlternatives(lines as Parameters<typeof withAlternatives>[0]) as Promise<QuoteLineDraft[]>;
 }

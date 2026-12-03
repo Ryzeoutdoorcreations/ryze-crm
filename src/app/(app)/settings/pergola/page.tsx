@@ -48,7 +48,7 @@ export default async function PergolaSettingsPage({ searchParams }: { searchPara
         <h2 className="font-semibold text-slate-900">How it works</h2>
         <ul className="list-disc space-y-1 pl-5">
           <li>A quote with a pergola line (the words in Settings, Gallery, Pergolas) shows a <b>Pergola design</b> card. The rep can&apos;t send or present it until the checklist is done: size, top style, post, rafter, top cover and ceiling colors, fan and lights, and where they go.</li>
-          <li>Privacy walls (diagonal 2×6 boards, post to post) are optional. Reps pick the sides and how far down from the top each one comes.</li>
+          <li>Privacy walls (2×6 boards running left to right, post to post) are optional. Reps pick the sides and how far down from the top each one comes.</li>
           <li>The client sees the 3D pergola on their proposal and can turn it around. Prices aren&apos;t part of the design.</li>
           <li>When the contract is signed, the design goes to the pergola installer&apos;s work order with a top-down plan of the fans and lights.</li>
         </ul>

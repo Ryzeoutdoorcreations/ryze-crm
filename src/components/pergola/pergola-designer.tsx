@@ -317,7 +317,7 @@ export function PergolaDesigner({ initial, choices, save, readOnly, backHref, ti
 
               <section className={card}>
                 <h2 className={h2}>Privacy wall</h2>
-                <p className="text-sm text-slate-600">2×6 boards on a diagonal from post to post. Pick the sides, then how far down from the top each one comes.</p>
+                <p className="text-sm text-slate-600">2×6 boards running left to right from post to post. Pick the sides, then how far down from the top each one comes.</p>
                 <div className="flex flex-wrap gap-2">
                   {sides.map((s) => (
                     <button key={s} type="button" onClick={() => toggleWall(s)} aria-pressed={!!wallOn(s)}

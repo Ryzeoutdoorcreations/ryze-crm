@@ -42,7 +42,7 @@ export function PergolaShowcase({ design, palette, imageUrl, forInstaller = fals
           <PergolaPlan design={design} className="w-full rounded-xl border border-slate-200" />
           <ul className="space-y-1 text-sm text-slate-700">
             {postWords(design).map((w, i) => <li key={`p${i}`}>▪️ Post {i + 1}: {w}</li>)}
-            {privacyLayout(design).map((w) => <li key={w.side}>🪵 Privacy wall, {SIDE_LABEL[w.side].toLowerCase()}: diagonal 2×6 post to post, {dropWords(w, design)}</li>)}
+            {privacyLayout(design).map((w) => <li key={w.side}>🪵 Privacy wall, {SIDE_LABEL[w.side].toLowerCase()}: 2×6 boards left to right, post to post, {dropWords(w, design)}</li>)}
             {fanOn && design.fans.map((s, i) => <li key={`f${i}`}>🌀 Fan {i + 1}: {spotWords(s, design)}</li>)}
             {puck && design.lights.map((s, i) => <li key={`l${i}`}>💡 Light {i + 1}: {spotWords(s, design)}</li>)}
             <li className="pt-1 text-xs text-slate-500">Posts: center of the post from the left end of its beam. Privacy walls: measured down from the bottom of the beam. Fans and lights: from the front-left corner of the roof. Confirm on the site visit.</li>

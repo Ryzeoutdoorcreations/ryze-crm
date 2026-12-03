@@ -23,6 +23,7 @@ export function PergolaPlan({ design, mode, onTap, onPostsChange, selectedPost, 
   const posts = postLayout(design);
   const rafters: number[] = [];
   for (let x = 0; x <= W + 0.001; x += 2) rafters.push(x);
+  if (design.top === "solid") rafters.splice(1, rafters.length - 1, W); // solid roof: side rafters only
   const showFans = !!design.fan && design.fan !== NONE, showLights = lightKind(design.light) === "puck";
   // svg y: front at the bottom. Beams sit 1 ft in from the front and back edges.
   const toSvg = (s: Spot) => ({ x: pad + s.x * W, y: pad + (1 - s.y) * D });
@@ -80,7 +81,7 @@ export function PergolaPlan({ design, mode, onTap, onPostsChange, selectedPost, 
       <line x1={pad} x2={pad + W} y1={beamY("f")} y2={beamY("f")} stroke="#64748b" strokeWidth={0.3} />
       {attached ? <line x1={pad} x2={pad + W} y1={pad + 0.1} y2={pad + 0.1} stroke="#64748b" strokeWidth={0.15} />
         : <line x1={pad} x2={pad + W} y1={beamY("b")} y2={beamY("b")} stroke="#64748b" strokeWidth={0.3} />}
-      {/* privacy walls (diagonal 2×6), post to post */}
+      {/* privacy walls (2×6 boards), post to post */}
       {privacyLayout(design).map((w) => {
         const fx = posts.filter((p) => p.row === "f").map((p) => p.x), bx = posts.filter((p) => p.row === "b").map((p) => p.x);
         const yB = attached ? pad + 0.2 : beamY("b");

@@ -14,7 +14,7 @@ export type Spot = { x: number; y: number };
 export type Post = { row: "f" | "b"; x: number };
 export type Wall = "straight" | "corner-left" | "corner-right";
 /**
- * Privacy wall (David, 2026-12-03): 2×6 boards run on a diagonal from post to post along one side. It hangs from the top
+ * Privacy wall (David, 2026-12-03): 2×6 boards run left to right from post to post along one side. It hangs from the top
  * down: `drop` is how far down from the bottom of the beam it comes (feet; the post height or more = full height).
  */
 export type Side = "front" | "back" | "left" | "right";
@@ -182,7 +182,7 @@ export function designRows(d: PergolaDesign): { label: string; value: string }[]
   const fanOn = d.fan && d.fan !== NONE, lightOn = d.light && d.light !== NONE;
   if (fanOn) rows.push({ label: "How many fans", value: `${d.fans.length}` });
   if (lightOn && lightKind(d.light) === "puck") rows.push({ label: "How many lights", value: `${d.lights.length}` });
-  if (privacyLayout(d).length) rows.push({ label: "Privacy wall", value: `${privacySummary(d)} · diagonal 2×6` });
+  if (privacyLayout(d).length) rows.push({ label: "Privacy wall", value: `${privacySummary(d)} · 2×6 boards, left to right` });
   return rows;
 }
 

@@ -88,6 +88,9 @@ function buildPergola(d: PergolaDesign, pal: Palette) {
   const span = W - RAFTER_W;
   const rn = Math.max(2, Math.round(span / RAFTER_GAP) + 1);
   for (let i = 0; i < rn; i++) rx.push(-span / 2 + (i * span) / (rn - 1));
+  // Solid tops (how Ryze builds them, David 2026-12-03): the roof panel spans the beams on its own, so rafters run only
+  // along the two sides; lattice tops keep a rafter every 2 ft.
+  if (d.top === "solid") rx.splice(1, rx.length - 2);
   const rafterY = beamTop + RAFTER_H / 2;
   g.add(boxes(RAFTER_W, RAFTER_H, rafterLen, rafterM, rx.map((x) => [x, rafterY, rafterZ])));
   const topOfRafters = beamTop + RAFTER_H;
@@ -96,6 +99,10 @@ function buildPergola(d: PergolaDesign, pal: Palette) {
     // Roof panel: the top cover color on top, the ceiling color underneath.
     const roofTop = mat(pal.cover), under = mat(pal.ceiling, { roughness: 0.7 });
     g.add(box(W + 0.2, 0.22, rafterLen + 0.2, [roofTop, roofTop, roofTop, under, roofTop, roofTop], 0, topOfRafters + 0.11, rafterZ));
+    // the panel's ribbed underside (ribs run front to back, about every foot)
+    const ribs: [number, number, number][] = [];
+    for (let x = -W / 2 + 0.5; x < W / 2 - 0.3; x += 1) ribs.push([x, topOfRafters - 0.04, rafterZ]);
+    g.add(boxes(0.12, 0.08, rafterLen, under, ribs));
   } else {
     // Lattice: slats across the rafters (shows see-through until a top is chosen).
     const sn = Math.floor(rafterLen / SLAT_GAP);
@@ -104,24 +111,20 @@ function buildPergola(d: PergolaDesign, pal: Palette) {
     g.add(boxes(W, SLAT, SLAT, d.top === "lattice" ? rafterM : mat(pal.rafter, { transparent: true, opacity: 0.35 }), at));
   }
 
-  // Privacy walls: 2×6 boards (5½″ × 1½″) on a 45° diagonal, 6″ on center, from post to post, hanging from the beam down.
+  // Privacy walls: 2×6 boards (5½″ × 1½″) run left to right from post to post, hanging from the beam down.
   const walls = privacyLayout(d);
   if (walls.length) {
-    const BW = 5.5 / 12, BT = 1.5 / 12, OC = 0.5 / Math.SQRT1_2; // board width, thickness, spacing along the wall
+    const BW = 5.5 / 12, BT = 1.5 / 12, OC = 0.5; // board width, thickness, spacing
     const at: THREE.Matrix4[] = [];
     const o = new THREE.Object3D();
     /** One panel: u runs along the wall from `start`, v up from the bottom; `dir` = which way u goes in the world. */
     const panel = (L: number, drop: number, place: (u: number, v: number) => THREE.Vector3, yaw: number) => {
       if (L < 0.4) return;
-      const h = Math.min(drop, H - 0.25), v0 = H - h;
-      for (let c = -h + ((L + h) % OC) / 2; c < L; c += OC) {
-        const u0 = Math.max(0, c), u1 = Math.min(L, c + h);
-        if (u1 - u0 < 0.05) continue;
-        const mid = place((u0 + u1) / 2, v0 + ((u0 + u1) / 2 - c));
-        o.position.copy(mid); o.rotation.set(0, yaw, Math.PI / 4); o.scale.set((u1 - u0) * Math.SQRT2, BW, BT); o.updateMatrix(); at.push(o.matrix.clone());
+      // Boards stacked from the top down, 6″ on center (½″ gaps), until the wall reaches its drop.
+      const h = Math.min(drop, H - 0.25), n = Math.max(1, Math.round(h / OC));
+      for (let i = 0; i < n; i++) {
+        o.position.copy(place(L / 2, H - BW / 2 - i * OC)); o.rotation.set(0, yaw, 0); o.scale.set(L, BW, BT); o.updateMatrix(); at.push(o.matrix.clone());
       }
-      // top and bottom rails tidy the cut ends
-      for (const v of [H - BW / 2, v0 + BW / 2]) { o.position.copy(place(L / 2, v)); o.rotation.set(0, yaw, 0); o.scale.set(L, BW, BT * 1.6); o.updateMatrix(); at.push(o.matrix.clone()); }
     };
     const front = postLayout(d).filter((p) => p.row === "f").map((p) => -W / 2 + p.x), backP = postLayout(d).filter((p) => p.row === "b").map((p) => -W / 2 + p.x);
     const zFront = rows[0], zBack = attached ? back + 0.25 : rows[1];

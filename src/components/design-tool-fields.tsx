@@ -12,7 +12,9 @@ import { builtInFill, solidFill } from "@/components/site-drawing/textures";
 const input = "rounded-md border border-slate-300 bg-white px-2 py-2 text-base sm:py-1.5 sm:text-sm";
 const KIND_LABEL = { area: "Areas (sq ft)", line: "Lines (ft)", count: "Symbols (each)" } as const;
 
-export function DesignToolFields({ name, unit, section, draw, look, sections, swatchUrl }: {
+export function DesignToolFields({ name, unit, section, draw, look, sections, swatchUrl, price, installItem }: {
+  /** The item's price (the turf roll price for turf) and the price book's turf installation item */
+  price?: number | null; installItem?: { name: string; price: number } | null;
   name?: string; unit?: string; section?: string | null; draw: ProductDraw | null; look: LineLook | null; sections: string[]; swatchUrl?: string | null;
 }) {
   const [as, setAs] = useState(draw?.as ?? "");
@@ -99,6 +101,16 @@ export function DesignToolFields({ name, unit, section, draw, look, sections, sw
             {unit === "SQFT" && <option value="rolls">By the roll (turf-style: labor on the area, product on full rolls)</option>}
             <option value="per">1 per amount (tons, pallets, bags…)</option>
           </select></label>
+        {(rule === "rolls" || (rule === "auto" && isTurfItem({ ...p, draw: null }))) && <div className="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50/60 p-3" data-testid="turf-prices">
+          <p className="text-xs font-semibold text-emerald-900">Turf pricing (one line on the quote, two rates)</p>
+          <div className="flex flex-wrap gap-3">
+            <label className="text-xs text-slate-600">Installed price ($ per sq ft drawn)<input name="drawInstallPrice" type="number" step="0.01" min={0} defaultValue={draw?.installPrice ?? ""} placeholder={installItem ? String(installItem.price) : "0"} className={`${input} block w-36`} /></label>
+            <label className="text-xs text-slate-600">Install cost ($ per sq ft)<input name="drawInstallCost" type="number" step="0.01" min={0} defaultValue={draw?.installCost ?? ""} placeholder="0" className={`${input} block w-32`} /></label>
+            <label className="text-xs text-slate-600">Turf roll price ($ per sq ft bought)<input name="drawRollPrice" type="number" step="0.01" min={0} defaultValue={price ?? ""} className={`${input} block w-36`} /></label>
+            <input type="hidden" name="priceWas" value={price ?? ""} />
+          </div>
+          <p className="text-[11px] text-slate-500">{draw?.installPrice === undefined ? (installItem ? `Blank installed price uses ${installItem.name} ($${installItem.price.toFixed(2)}). ` : "Blank installed price means no labor is charged. ") : ""}The turf roll price is this item&apos;s Price. Example: a 20 × 20 area is 400 sq ft installed × the installed price + 600 sq ft of turf (two 15 × 20 rolls) × the roll price.</p>
+        </div>}
         {rule === "rolls" && <div className="flex flex-wrap gap-3">
           <label className="text-xs text-slate-600">Roll width (ft)<input name="drawRollW" type="number" step="any" min={1} max={50} defaultValue={draw?.rollW ?? ROLL_WIDTH_FT} className={`${input} block w-24`} /></label>
           <label className="text-xs text-slate-600">Longest roll (ft)<input name="drawRollMax" type="number" step="any" min={5} max={500} defaultValue={draw?.rollMax ?? ROLL_MAX_FT} className={`${input} block w-24`} /></label>

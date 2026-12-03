@@ -20,7 +20,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, footprintFt, isOutline, isReference, itemQty, LINE_COLORS, measureAll, ROLL_FT, symbolFt,
-  UNIT_OF, OPS_ITEM, perOf, finishQty, rollSpec, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, turfRollsXY, rollsText, OPS_FALLBACK, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
+  UNIT_OF, OPS_ITEM, perOf, finishQty, rollSpec, ownInstall, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, turfRollsXY, rollsText, OPS_FALLBACK, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
 import { saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook } from "@/app/(app)/drawings/actions";
@@ -1221,7 +1221,10 @@ export function SiteDrawingEditor(p: Props) {
     const it = s.kind === "area" ? s.items.find((x) => x.basis === "measure" && isTurfItem(productById.get(x.productId))) : undefined;
     const tr = it ? turfRolls(s, rollSpec(productById.get(it.productId))) : null;
     if (!it || !tr) return null;
-    const inst = s.items.map((x) => productById.get(x.productId)).find((x) => isTurfInstall(x)) ?? defaultInstall;
+    // the item's own installed price (Price book › Design tool) wins over the turf installation item
+    const own = ownInstall(productById.get(it.productId));
+    const inst: DrawProduct | null = own ? { id: `inst-${it.productId}`, name: "installation", unit: "SQFT", price: own.price, section: null, sku: null }
+      : s.items.map((x) => productById.get(x.productId)).find((x) => isTurfInstall(x)) ?? defaultInstall;
     return { it, tr, inst, installed: itemQty(it, measured.get(s.id)!) };
   }, [productById, defaultInstall, measured]);
   const lines = useMemo(() => {

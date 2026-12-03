@@ -6,7 +6,7 @@ import { usd } from "@/lib/format";
 import { arcsiteReady } from "@/lib/arcsite";
 import { can } from "@/lib/permissions";
 import { DesignToolFields } from "@/components/design-tool-fields";
-import { cleanProductDraw, ruleText, type LineLook } from "@/lib/site-drawing";
+import { cleanProductDraw, isTurfInstall, ruleText, type LineLook } from "@/lib/site-drawing";
 import { drawingLineLooks, drawingSections, orderSections } from "@/lib/site-drawings";
 import { deleteAllProductsAction, deleteProductAction, importArcsiteAction, importProductFileAction, renameDrawSectionAction, requirePriceBookAdmin, saveProductAction, addDrawSectionAction, moveToDrawSectionAction, arrangeDrawSectionAction } from "./actions";
 
@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 const UNIT: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hour" };
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
 
-function ProductForm({ p, sections, groups, q, looks, vendors, services, labor, drawSections, lineLook, view }: { p?: Awaited<ReturnType<typeof load>>[number]; sections: string[]; groups: string[]; q: string; looks: { id: string; name: string }[]; vendors: { id: string; name: string }[]; services: string[]; labor?: string; drawSections: string[]; lineLook: LineLook | null; view: string }) {
+function ProductForm({ p, sections, groups, q, looks, vendors, services, labor, drawSections, lineLook, view, installItem }: { p?: Awaited<ReturnType<typeof load>>[number]; sections: string[]; groups: string[]; q: string; looks: { id: string; name: string }[]; vendors: { id: string; name: string }[]; services: string[]; labor?: string; drawSections: string[]; lineLook: LineLook | null; view: string; installItem: { name: string; price: number } | null }) {
   return (
     <form action={saveProductAction} className="grid gap-3 sm:grid-cols-6">
       {p && <input type="hidden" name="id" value={p.id} />}
@@ -63,7 +63,7 @@ function ProductForm({ p, sections, groups, q, looks, vendors, services, labor, 
         <label className="text-xs text-slate-600">One picture covers (ft)<input name="swatchFt" type="number" step="any" min={0.5} max={200} placeholder="4" defaultValue={p?.swatchFt != null ? Number(p.swatchFt) : ""} className={`${input} block w-24`} /></label>
         {p?.swatchMime && <label className="flex items-center gap-1 text-xs text-slate-600"><input type="checkbox" name="removeSwatch" /> remove swatch</label>}
       </div>
-      <DesignToolFields name={p?.name} unit={p?.unit ?? "SQFT"} section={p?.section} draw={cleanProductDraw(p?.drawing)} look={lineLook} sections={drawSections}
+      <DesignToolFields price={p ? Number(p.price) : null} installItem={installItem} name={p?.name} unit={p?.unit ?? "SQFT"} section={p?.section} draw={cleanProductDraw(p?.drawing)} look={lineLook} sections={drawSections}
         swatchUrl={p?.swatchMime ? `/settings/price-book/swatch/${p.id}?v=${p.updatedAt.getTime()}` : null} />
       <div className="flex justify-end sm:col-span-6"><button className="rounded-md bg-violet-700 px-4 py-1.5 text-sm font-medium text-white">{p ? "Save" : "Add item"}</button></div>
       <datalist id="pb-sections">{sections.map((x) => <option key={x} value={x} />)}</datalist>
@@ -102,7 +102,10 @@ export default async function PriceBookPage({ searchParams }: { searchParams: Pr
   // design view: every section in the drawing's order, empty ones too (so a new section shows before it has items)
   const ordered = view === "design" ? (q ? orderSections([...bySection.keys()], drawSections) : drawSections).map((k) => [k, bySection.get(k) ?? []] as [string, typeof items]) : [...bySection.entries()];
   const moveChoices = view === "design" ? await db.product.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true, section: true, drawing: true } }) : [];
-  const formProps = { sections, groups, q, looks, vendors, services, drawSections, view };
+  // the turf installation item, shown as the default installed price on turf items
+  const inst = (await db.product.findMany({ where: { active: true, unit: "SQFT", name: { contains: "install", mode: "insensitive" } }, orderBy: { updatedAt: "desc" }, select: { name: true, unit: true, section: true, price: true } })).find((x) => isTurfInstall(x));
+  const installItem = inst ? { name: inst.name, price: Number(inst.price) } : null;
+  const formProps = { sections, groups, q, looks, vendors, services, drawSections, view, installItem };
   return (
     <div className="space-y-5 max-w-5xl">
       <div className="flex flex-wrap items-end gap-3">

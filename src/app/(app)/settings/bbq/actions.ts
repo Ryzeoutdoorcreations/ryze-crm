@@ -2,8 +2,8 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { audit } from "@/lib/audit";
-import { setSetting } from "@/lib/settings";
-import { DEFAULT_BBQ_CHOICES, DEFAULT_BBQ_COSTS, DEFAULT_BBQ_PRICES, isFirepitKit, isIslandBase, isKitchenProduct, shortName } from "@/lib/bbq-design";
+import { getSetting, setSetting } from "@/lib/settings";
+import { DEFAULT_BBQ_CHOICES, DEFAULT_BBQ_COSTS, DEFAULT_BBQ_PRICES, isFirepitKit, isIslandBase, isKitchenProduct, KIND_INFO, parseKindOverrides, shortName, type AccessoryKind } from "@/lib/bbq-design";
 import { bbqListEdits } from "@/lib/bbq";
 import { db } from "@/lib/db";
 import { requirePriceBookAdmin } from "../price-book/actions";
@@ -84,4 +84,18 @@ export async function newBbqProductAction(f: FormData) {
   await audit(user.id, "product", p.id, "create", { from: "bbq settings" });
   revalidatePath("/settings/price-book");
   listBack(`Added "${shortName(name)}" to the price book and the builder.`);
+}
+/** Sets an item's type (grill, door…) and width by hand, for names the builder can't read. "auto" goes back to reading the name. */
+export async function setBbqItemTypeAction(f: FormData) {
+  const { user } = await requirePriceBookAdmin();
+  const p = await productId(f);
+  const kind = String(f.get("kind") ?? "auto");
+  const w = Number(String(f.get("w") ?? "").replace(/[^\d.]/g, ""));
+  const types = parseKindOverrides(await getSetting("bbq.itemTypes"));
+  if (kind in KIND_INFO) types[p.id] = { kind: kind as AccessoryKind, ...(w > 0 && w <= 120 ? { w: Math.round(w * 4) / 4 } : {}) };
+  else delete types[p.id];
+  await setSetting("bbq.itemTypes", JSON.stringify(types), user.id);
+  revalidatePath("/settings/bbq");
+  await audit(user.id, "setting", "bbq", "item type", { productId: p.id, kind, w });
+  listBack(`Saved "${shortName(p.name)}" as ${kind in KIND_INFO ? KIND_INFO[kind as AccessoryKind].label.toLowerCase() : "read from its name"}.`);
 }

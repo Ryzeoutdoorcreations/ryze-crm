@@ -4,7 +4,7 @@
  * (down the screen). Also: snapping, the green "distance to the nearest line" guides, and "Fill Area - Pick Internal
  * Point" (tap inside any closed region made by the lines, even overlapping ones, and get that region as a shape).
  */
-import type { Pt } from "@/lib/site-drawing";
+import type { DrawingData, Pt, SymbolPart } from "@/lib/site-drawing";
 
 export type XY = [number, number];
 const FT_PER_M = 3.280839895, R = 6378137;
@@ -289,3 +289,17 @@ export function pushEdge(pts: XY[], k: number, off: number): XY[] {
   return pts.map((q, i) => (i === k || i === (k + 1) % n ? [q[0] + nx * off, q[1] + ny * off] : q));
 }
 export function edgeNormal(a: XY, b: XY): XY { const L = dist(a, b) || 1; return [-(b[1] - a[1]) / L, (b[0] - a[0]) / L]; }
+
+/** A custom shape's drawing (Settings › Drawing shapes) as parts in feet around its middle, with its width and length. */
+export function symbolOf(data: DrawingData): { w: number; h: number; parts: SymbolPart[] } {
+  const fr = makeFrame(data.origin ?? data.center);
+  const shapes = data.shapes.filter((s) => s.points.length && s.category !== "dimension");
+  const all = shapes.flatMap((s) => s.points.map(fr.toFt));
+  if (!all.length) return { w: 0, h: 0, parts: [] };
+  const b = bbox(all), cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2, r2 = (n: number) => Math.round(n * 1000) / 1000;
+  return {
+    w: r2(b.x1 - b.x0), h: r2(b.y1 - b.y0),
+    parts: shapes.map((s) => ({ kind: s.kind, category: s.category, pts: s.points.map((p) => { const q = fr.toFt(p); return [r2(q[0] - cx), r2(q[1] - cy)] as [number, number]; }),
+      ...(s.kind === "text" ? { label: s.label.slice(0, 60) } : {}), ...(s.color ? { color: s.color } : {}), ...(s.dash ? { dash: s.dash } : {}) })),
+  };
+}

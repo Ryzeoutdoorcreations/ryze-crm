@@ -34,9 +34,35 @@ export type Shape = {
   dims?: boolean;
   /** Symbols (counts): how wide each one is drawn, in feet */
   size?: number | null;
+  /** Line look picked from the bottom bar: a colour (lines and outlines) and dashes */
+  color?: string | null;
+  dash?: "dashed" | "dotted" | null;
+  /** Layer: higher is drawn on top (Bring to Front / Send to Back). Unset is 0. */
+  z?: number;
+  /** A turf roll: its width is fixed (15 ft) so only its length can change. `e` is which sides are the width (0: sides 0 and 2, 1: sides 1 and 3). */
+  lock?: { w: number; e: 0 | 1 } | null;
+  /** Custom-shape symbols (a product with a drawing shape): how far it's turned, in degrees clockwise */
+  rot?: number;
 };
+/** The satellite picture lined up under the drawing: turned `rot` degrees, scaled by `scale`, then moved dx/dy feet (calibration). */
+export type SatFit = { rot: number; scale: number; dx: number; dy: number };
 /** `origin` is the fixed spot the grid is measured from, so the 1-foot grid lines stay put between visits. */
-export type DrawingData = { center: Pt; zoom: number; shapes: Shape[]; satellite?: boolean; origin?: Pt };
+export type DrawingData = { center: Pt; zoom: number; shapes: Shape[]; satellite?: boolean; origin?: Pt; sat?: SatFit };
+
+/** Colours for lines (bottom bar › Line). */
+export const LINE_COLORS: { key: string; label: string; color: string }[] = [
+  { key: "red", label: "Red", color: "#dc2626" }, { key: "yellow", label: "Yellow", color: "#eab308" }, { key: "blue", label: "Blue", color: "#2563eb" },
+  { key: "green", label: "Green", color: "#16a34a" }, { key: "orange", label: "Orange", color: "#ea580c" }, { key: "black", label: "Black", color: "#111827" },
+  { key: "pink", label: "Pink", color: "#ec4899" },
+];
+/** Dash pattern for a line look, in screen pixels for a line about `w` pixels wide. */
+export const dashArray = (dash: Shape["dash"], w: number) => (dash === "dashed" ? [w * 4, w * 2.5] : dash === "dotted" ? [0.1, w * 2.4] : null);
+/** Turf comes in rolls this wide (feet). Turf products draw as a roll whose width reps can't change. */
+export const ROLL_FT = 15;
+
+/** A custom shape from Settings › Drawing shapes (an outdoor kitchen, a fire pit…), drawn in feet around its middle. */
+export type SymbolPart = { kind: ShapeKind; pts: [number, number][]; category: string; label?: string; color?: string | null; dash?: Shape["dash"] };
+export type DrawSymbol = { id: string; name: string; w: number; h: number; parts: SymbolPart[] };
 
 export type Category = { key: string; kind: ShapeKind; label: string; color: string; words: string[] };
 /** The shape types reps pick from. `words` find matching price book items when no default items are saved. */
@@ -241,7 +267,13 @@ export function cleanDrawing(raw: unknown): DrawingData {
       points, items, override: typeof s.override === "number" && Number.isFinite(s.override) && s.override >= 0 ? s.override : null,
       subtractFrom: typeof s.subtractFrom === "string" && s.subtractFrom ? s.subtractFrom.slice(0, 40) : null,
       pergolaDesignId: typeof s.pergolaDesignId === "string" ? s.pergolaDesignId.slice(0, 60) : null, notes: str(s.notes, 1000) || null,
-      ...(s.dims === true ? { dims: true } : {}), ...(typeof s.size === "number" && Number.isFinite(s.size) && s.size > 0 && s.size <= 200 ? { size: s.size } : {}) }];
+      ...(s.dims === true ? { dims: true } : {}), ...(typeof s.size === "number" && Number.isFinite(s.size) && s.size > 0 && s.size <= 200 ? { size: s.size } : {}),
+      ...(typeof s.color === "string" && /^#[0-9a-f]{6}$/i.test(s.color) ? { color: s.color } : {}), ...(s.dash === "dashed" || s.dash === "dotted" ? { dash: s.dash } : {}),
+      ...(typeof s.z === "number" && Number.isFinite(s.z) && s.z !== 0 ? { z: Math.max(-1e4, Math.min(1e4, s.z)) } : {}),
+      ...(s.lock && typeof s.lock.w === "number" && s.lock.w > 0 && s.lock.w <= 200 && (s.lock.e === 0 || s.lock.e === 1) ? { lock: { w: s.lock.w, e: s.lock.e } } : {}),
+      ...(typeof s.rot === "number" && Number.isFinite(s.rot) && s.rot % 360 !== 0 ? { rot: ((s.rot % 360) + 360) % 360 } : {}) }];
   });
-  return { center: pt(r.center) ?? [33.3, -111.84], zoom: Math.min(23, Math.max(3, num(r.zoom, 20))), shapes, satellite: r.satellite !== false, ...(pt(r.origin) ? { origin: pt(r.origin)! } : {}) };
+  const sat = r.sat && typeof r.sat === "object" ? { rot: num(r.sat.rot, 0) % 360, scale: Math.min(5, Math.max(0.2, num(r.sat.scale, 1))), dx: Math.max(-1e5, Math.min(1e5, num(r.sat.dx, 0))), dy: Math.max(-1e5, Math.min(1e5, num(r.sat.dy, 0))) } : null;
+  return { center: pt(r.center) ?? [33.3, -111.84], zoom: Math.min(23, Math.max(3, num(r.zoom, 20))), shapes, satellite: r.satellite !== false, ...(pt(r.origin) ? { origin: pt(r.origin)! } : {}),
+    ...(sat && (sat.rot || sat.scale !== 1 || sat.dx || sat.dy) ? { sat } : {}) };
 }

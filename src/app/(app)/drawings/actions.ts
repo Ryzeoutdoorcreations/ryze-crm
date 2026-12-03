@@ -7,7 +7,7 @@ import { assertCustomer } from "@/lib/scope";
 import { audit } from "@/lib/audit";
 import { setSetting } from "@/lib/settings";
 import { cleanDrawing, CATEGORIES, type ShapeItem } from "@/lib/site-drawing";
-import { drawingKits, quoteFromDrawing } from "@/lib/site-drawings";
+import { drawingKits, drawingSymbols, quoteFromDrawing, type StoredSymbol } from "@/lib/site-drawings";
 import { locate } from "@/lib/geo";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -93,3 +93,46 @@ export async function saveKit(category: string, items: ShapeItem[]) {
   return { ok: true as const, kits };
 }
 
+
+// ───────────── Custom drawing shapes (Settings › Drawing shapes) ─────────────
+async function writeSymbols(list: StoredSymbol[], userId: string) {
+  await setSetting("drawings.symbols", JSON.stringify(list), userId);
+  revalidatePath("/settings/drawing-shapes");
+}
+
+/** New custom shape: opens on the grid to draw it. */
+export async function createSymbol(formData: FormData) {
+  const session = await requireAccess("quotes", "approve");
+  const list = await drawingSymbols();
+  const id = Math.random().toString(36).slice(2, 12);
+  const center: [number, number] = [33.3062, -111.8413];
+  list.push({ id, name: str(formData, "name").slice(0, 80) || `Shape ${list.length + 1}`, data: { center, zoom: 20, shapes: [], satellite: false, origin: center }, productIds: [], updatedAt: Date.now() });
+  await writeSymbols(list, session.user.id);
+  redirect(`/settings/drawing-shapes/${id}`);
+}
+
+/** Autosave from the shape's drawing screen. */
+export async function saveSymbol(id: string, name: string, raw: unknown) {
+  const session = await requireAccess("quotes", "approve");
+  const list = await drawingSymbols(), s = list.find((x) => x.id === id);
+  if (!s) throw new Error("That shape was deleted.");
+  s.name = name.trim().slice(0, 80) || s.name; s.data = { ...cleanDrawing(raw), satellite: false }; s.updatedAt = Date.now();
+  await writeSymbols(list, session.user.id);
+  return { ok: true as const, savedAt: Date.now() };
+}
+
+/** The price book items drawn as this shape. An item can only have one shape, so it comes off any other. */
+export async function setSymbolProducts(id: string, productIds: string[]) {
+  const session = await requireAccess("quotes", "approve");
+  const list = await drawingSymbols(), ids = [...new Set(productIds.filter((x) => typeof x === "string"))].slice(0, 200);
+  for (const s of list) s.productIds = s.id === id ? ids : s.productIds.filter((p) => !ids.includes(p));
+  await writeSymbols(list, session.user.id);
+  return { ok: true as const };
+}
+
+export async function deleteSymbol(formData: FormData) {
+  const session = await requireAccess("quotes", "approve");
+  const id = str(formData, "id");
+  await writeSymbols((await drawingSymbols()).filter((x) => x.id !== id), session.user.id);
+  await audit(session.user.id, "drawing_symbol", id, "delete", {});
+}

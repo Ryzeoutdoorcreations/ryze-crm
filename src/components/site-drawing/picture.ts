@@ -4,7 +4,7 @@
  * Runs in the browser. Tiles come from /api/map-tile (same site), so the canvas can be saved.
  */
 import { fillFor, type SwatchProduct } from "./textures";
-import { categoryOf, edgeFt, fmtMeasure, labelPoint, measureAll, isReference, isOutline, symbolFt, type DrawingData, type Pt } from "@/lib/site-drawing";
+import { categoryOf, dashArray, edgeFt, fmtMeasure, labelPoint, measureAll, isReference, isOutline, symbolFt, type DrawingData, type DrawSymbol, type Pt, type Shape } from "@/lib/site-drawing";
 
 const TILE = 256;
 const worldPx = (p: Pt, z: number): [number, number] => {
@@ -24,7 +24,7 @@ function pill(ctx: CanvasRenderingContext2D, text: string, x: number, y: number,
   ctx.fillStyle = fg; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(text, x, y + 1);
 }
 
-export async function drawingPicture(data: DrawingData, title: string, subtitle: string, maxNative = 21, products: Map<string, SwatchProduct> = new Map()): Promise<string | null> {
+export async function drawingPicture(data: DrawingData, title: string, subtitle: string, maxNative = 21, products: Map<string, SwatchProduct & { symbol?: string | null }> = new Map(), symbols: Map<string, DrawSymbol> = new Map()): Promise<string | null> {
   const shapes = data.shapes.filter((s) => s.points.length);
   const pts = shapes.flatMap((s) => s.points);
   if (!pts.length) return null;
@@ -58,14 +58,25 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   for (let gx = 0; gx < W; gx += 40) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke(); }
   for (let gy = 0; gy < H; gy += 40) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke(); }
 
+  const ftPx0 = (156543.03392 * Math.cos((pts[0][0] * Math.PI) / 180)) / 2 ** z * 3.280839895;
   if (data.satellite !== false) {
     // Tiles come at most at the imagery's sharpest zoom (past it we stretch them, same as the map does).
     const tz = Math.min(z, maxNative), scale = 2 ** (z - tz), ts = TILE * scale;
-    const tx0 = Math.floor(x0 / ts), ty0 = Math.floor(y0 / ts), tx1 = Math.floor((x0 + W) / ts), ty1 = Math.floor((y0 + H) / ts);
+    // The satellite picture as the rep lined it up (turned and calibrated): the same turn/scale/shift, in picture pixels
+    const fit = data.sat ?? { rot: 0, scale: 1, dx: 0, dy: 0 }, o = worldPx(data.origin ?? data.center, z), O: [number, number] = [o[0] - x0, o[1] - y0];
+    const a = (fit.rot * Math.PI) / 180, ca = Math.cos(a), sa = Math.sin(a), tx = fit.dx / ftPx0, ty = fit.dy / ftPx0;
+    // the picture's corners, back in the untouched satellite's pixels, say which tiles are needed
+    const back = ([x, y]: [number, number]): [number, number] => { const u = (x - O[0] - tx) / fit.scale, v = (y - O[1] - ty) / fit.scale; return [O[0] + u * ca + v * sa + x0, O[1] - u * sa + v * ca + y0]; };
+    const cs = ([[0, 0], [W, 0], [W, H], [0, H]] as [number, number][]).map(back);
+    const bx0 = Math.min(...cs.map((c) => c[0])), bx1 = Math.max(...cs.map((c) => c[0])), by0 = Math.min(...cs.map((c) => c[1])), by1 = Math.max(...cs.map((c) => c[1]));
+    const tx0 = Math.floor(bx0 / ts), ty0 = Math.floor(by0 / ts), tx1 = Math.floor(bx1 / ts), ty1 = Math.floor(by1 / ts);
+    ctx.save();
+    ctx.translate(O[0] + tx, O[1] + ty); ctx.rotate(a); ctx.scale(fit.scale, fit.scale); ctx.translate(-O[0], -O[1]);
     const jobs: Promise<void>[] = [];
-    for (let tx = tx0; tx <= tx1; tx++) for (let ty = ty0; ty <= ty1; ty++)
-      jobs.push(loadImg(`/api/map-tile/${tz}/${tx}/${ty}`).then((img) => { if (img) ctx.drawImage(img, tx * ts - x0, ty * ts - y0, ts, ts); }));
+    if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) <= 400) for (let x = tx0; x <= tx1; x++) for (let y = ty0; y <= ty1; y++)
+      jobs.push(loadImg(`/api/map-tile/${tz}/${x}/${y}`).then((img) => { if (img) ctx.drawImage(img, x * ts - x0, y * ts - y0, ts, ts); }));
     await Promise.all(jobs);
+    ctx.restore();
     ctx.fillStyle = "rgba(255,255,255,.08)"; ctx.fillRect(0, 0, W, H);
   }
   const at = (p: Pt): [number, number] => { const [x, y] = worldPx(p, z); return [x - x0, y - y0]; };
@@ -87,17 +98,20 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
     if (pat) patterns.set(f.key, pat);
   }));
 
-  // Shapes: references first (underneath), then areas, then lines, then counts.
-  const order = [...shapes].sort((a, b) => (isReference(b.category) ? 1 : 0) - (isReference(a.category) ? 1 : 0) || ["area", "line", "count", "text"].indexOf(a.kind) - ["area", "line", "count", "text"].indexOf(b.kind));
+  // Shapes: by layer (Bring to Front / Send to Back), then references first (underneath), then areas, then lines, then counts.
+  const order = [...shapes].sort((a, b) => (a.z ?? 0) - (b.z ?? 0) || (isReference(b.category) ? 1 : 0) - (isReference(a.category) ? 1 : 0) || ["area", "line", "count", "text"].indexOf(a.kind) - ["area", "line", "count", "text"].indexOf(b.kind));
+  const symFor = (s: Shape) => { const id = s.kind === "count" && s.items[0] ? products.get(s.items[0].productId)?.symbol : null; return id ? symbols.get(id) : undefined; };
   for (const s of order) {
     const c = categoryOf(s.category), xy = s.points.map(at), ref = isReference(s.category) && s.category !== "cutout";
     ctx.setLineDash(ref && !isOutline(s.category) ? [14, 10] : []);
+    if (s.dash) ctx.setLineDash(dashArray(s.dash, 5)!);
+    ctx.lineCap = s.dash === "dotted" ? "round" : "butt";
     if (s.kind === "area" && xy.length >= 3) {
       ctx.beginPath(); xy.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath();
       const f = !ref && s.category !== "cutout" ? fillFor(s, products) : null, pat = f ? patterns.get(f.key) : undefined;
       if (pat) { ctx.globalAlpha = 0.95; ctx.fillStyle = pat; ctx.fill(); ctx.globalAlpha = 1; }
       else if (!ref) { ctx.fillStyle = c.color + (s.category === "cutout" ? "88" : "59"); ctx.fill(); }
-      ctx.strokeStyle = pat ? (light ? "#1f2937" : "#ffffff") : ref ? ink : c.color; ctx.lineWidth = pat ? 2 : ref ? 3 : 4; ctx.stroke();
+      ctx.strokeStyle = s.color ?? (pat ? (light ? "#1f2937" : "#ffffff") : ref ? ink : c.color); ctx.lineWidth = s.color || s.dash ? 5 : pat ? 2 : ref ? 3 : 4; ctx.stroke();
     } else if (s.category === "structure" && xy.length >= 2) {
       // house walls: a thick grey band with a dark edge, like ArcSite's Wall
       const wpx = Math.max(8, 0.7 / ftPx);
@@ -111,7 +125,29 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
     } else if (s.kind === "line" && xy.length >= 2) {
       ctx.beginPath(); xy.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
       if (!light) { ctx.strokeStyle = "rgba(15,23,42,.55)"; ctx.lineWidth = 9; ctx.stroke(); }
-      ctx.strokeStyle = ref ? ink : c.color; ctx.lineWidth = ref ? 3 : 6; ctx.stroke();
+      ctx.strokeStyle = s.color ?? (ref ? ink : c.color); ctx.lineWidth = ref ? 3 : 6; ctx.stroke();
+    } else if (s.kind === "count" && symFor(s)) {
+      // a custom shape (Settings › Drawing shapes) at its real size, turned the way the rep turned it
+      const sy = symFor(s)!;
+      for (const p0 of s.points) {
+        const [x, y] = at(p0);
+        ctx.save(); ctx.translate(x, y); ctx.rotate(((s.rot ?? 0) * Math.PI) / 180); ctx.scale(1 / ftPx, 1 / ftPx); ctx.lineJoin = "round";
+        for (const part of sy.parts) {
+          const pc = categoryOf(part.category);
+          if (part.kind === "text") { if (part.pts[0] && part.label) { ctx.fillStyle = part.color ?? "#111827"; ctx.font = "600 1px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(part.label, part.pts[0][0], part.pts[0][1]); } continue; }
+          if (part.kind === "count") { ctx.fillStyle = pc.color; for (const [px, py] of part.pts) { ctx.beginPath(); ctx.arc(px, py, 0.6, 0, Math.PI * 2); ctx.fill(); } continue; }
+          if (part.pts.length < 2) continue;
+          ctx.beginPath(); part.pts.forEach(([px, py], k) => (k ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+          if (part.kind === "area") {
+            ctx.closePath();
+            ctx.fillStyle = isOutline(part.category) || isReference(part.category) ? "#ffffff" : pc.color + "66"; ctx.fill();
+          }
+          ctx.setLineDash(part.dash ? dashArray(part.dash, 2.5 * ftPx)! : []);
+          ctx.strokeStyle = part.color ?? (part.category === "structure" ? "#4b5563" : part.kind === "area" || isReference(part.category) || isOutline(part.category) ? "#111827" : pc.color);
+          ctx.lineWidth = (part.category === "structure" ? 6 : 2.5) * ftPx; ctx.stroke();
+        }
+        ctx.restore();
+      }
     } else if (s.kind === "count") {
       const r = Math.max(10, symbolFt(s) / ftPx / 2);
       for (const [x, y] of xy) {
@@ -121,7 +157,7 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
         else { ctx.beginPath(); ctx.arc(x, y, r * 0.45, 0, Math.PI * 2); ctx.fillStyle = c.color; ctx.fill(); }
       }
     }
-    ctx.setLineDash([]);
+    ctx.setLineDash([]); ctx.lineCap = "butt";
   }
   // Names and sizes go where they belong; edge lengths only where they don't cover another label.
   const taken: [number, number, number, number][] = [];

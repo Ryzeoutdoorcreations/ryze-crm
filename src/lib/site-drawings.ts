@@ -10,7 +10,8 @@ import { getSetting } from "./settings";
 import { salesStage } from "./sales-flow";
 import { optionTotals, applyDiscount } from "./quote-math";
 import { withAlternatives } from "./arcsite";
-import { cleanDrawing, measureAll, itemQty, categoryOf, isReference, type ShapeItem } from "./site-drawing";
+import { cleanDrawing, measureAll, itemQty, categoryOf, isReference, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
+import { symbolOf } from "@/components/site-drawing/geometry";
 
 export type QuoteLineDraft = { productId: string | null; name: string; description: string | null; quantity: number; unit: PricingUnit; unitPrice: number; unitCost: number;
   order: number; section: string | null; choiceGroup: string | null; qtyNote?: string | null };
@@ -111,6 +112,30 @@ export async function quoteFromDrawing(drawingId: string, userId: string, target
 /** Default price book items per shape type ("Save as the default for Turf"), Setting drawings.kits. */
 export async function drawingKits(): Promise<Record<string, ShapeItem[]>> {
   try { const v = JSON.parse(String(await getSetting("drawings.kits")) || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
+}
+
+// ───────────── Custom drawing shapes (Settings › Drawing shapes) ─────────────
+/** A custom shape: drawn on the grid like a site drawing, then attached to price book items so they show as that shape. */
+export type StoredSymbol = { id: string; name: string; data: DrawingData; productIds: string[]; updatedAt: number };
+
+export async function drawingSymbols(): Promise<StoredSymbol[]> {
+  try {
+    const v = JSON.parse(String(await getSetting("drawings.symbols")) || "[]");
+    return Array.isArray(v) ? v.filter((x) => x && typeof x.id === "string").map((x) => ({ id: x.id, name: String(x.name ?? "Shape").slice(0, 80), data: cleanDrawing(x.data),
+      productIds: Array.isArray(x.productIds) ? x.productIds.filter((p: unknown) => typeof p === "string") : [], updatedAt: Number(x.updatedAt) || 0 })) : [];
+  } catch { return []; }
+}
+
+/** The shapes ready to draw (in feet around their middle), and which product uses which shape. */
+export async function symbolsForDrawing(): Promise<{ symbols: DrawSymbol[]; byProduct: Map<string, string> }> {
+  const list = await drawingSymbols(), byProduct = new Map<string, string>();
+  const symbols = list.flatMap((s): DrawSymbol[] => {
+    const r = symbolOf(s.data);
+    if (!r.parts.length) return [];
+    for (const p of s.productIds) byProduct.set(p, s.id);
+    return [{ id: s.id, name: s.name, ...r }];
+  });
+  return { symbols, byProduct };
 }
 
 // ───────────── Satellite tiles ─────────────

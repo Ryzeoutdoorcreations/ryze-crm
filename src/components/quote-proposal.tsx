@@ -137,7 +137,7 @@ export function QuoteProposal({ token, options: baseOptions, discount, showLineP
               return (
                 <button key={o.id} type="button" disabled={locked && o.id !== approvedOptionId} onClick={() => setOptId(o.id)}
                   className={`overflow-hidden rounded-3xl border-2 bg-white text-left transition ${on ? "border-[var(--brand)] shadow-lg" : "border-transparent hover:border-slate-300"} disabled:opacity-50`}>
-                  {o.imageUrl && <img src={o.imageUrl} alt="" className="h-40 w-full bg-slate-100 object-cover" />}
+                  {o.imageUrl && <img loading="lazy" decoding="async" src={o.imageUrl} alt="" className="h-40 w-full bg-slate-100 object-cover" />}
                   <div className="flex items-end justify-between gap-2 p-5">
                     <div><p className="text-lg font-semibold text-slate-900">{o.name}</p>
                       <p className="text-sm text-slate-500">from {money(Math.max(0, from - discount), false)}{monthlyFactor ? ` · ${money(Math.max(0, from - discount) * monthlyFactor, false)}/mo` : ""}</p></div>
@@ -204,7 +204,7 @@ export function QuoteProposal({ token, options: baseOptions, discount, showLineP
             <div key={s.name}>
               <button type="button" onClick={() => setExpanded({ ...expanded, [s.name]: !open })} aria-expanded={open} className="flex w-full items-center gap-3 py-2 text-left">
                 <span className={`text-slate-500 transition ${open ? "" : "-rotate-90"}`}>⌄</span>
-                {thumb && <img src={thumb} alt="" className="h-12 w-12 rounded-lg object-cover" />}
+                {thumb && <img loading="lazy" decoding="async" src={thumb} alt="" className="h-12 w-12 rounded-lg object-cover" />}
                 <span className="flex-1 text-xl font-semibold text-slate-900">{s.name}</span>
                 <span className="flex flex-col items-end gap-1">
                   {toPick > 0 && <span className="rounded-full bg-amber-100 px-3 py-0.5 text-xs font-medium text-amber-800">🎨 {toPick} to choose</span>}
@@ -376,7 +376,7 @@ function ItemCard({ line, price, showLinePrices, action, onChoose, locked }: { l
       </div>
       {body && (
         <div className={`mt-4 grid overflow-hidden rounded-2xl bg-[#f3f2ef] ${line.imageUrl ? "sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]" : ""}`}>
-          {line.imageUrl && <img src={line.imageUrl} alt="" className="h-56 w-full object-cover sm:h-full sm:min-h-56" />}
+          {line.imageUrl && <img loading="lazy" decoding="async" src={line.imageUrl} alt="" className="h-56 w-full object-cover sm:h-full sm:min-h-56" />}
           {line.description && <p className="self-center whitespace-pre-line p-5 text-slate-700">{line.description}</p>}
         </div>
       )}
@@ -401,7 +401,7 @@ function ChoiceCard({ name, lines, chosenId, onPick, locked, showLinePrices, onC
       </div>
       <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_15rem]">
         <div className={`relative grid overflow-hidden rounded-2xl bg-[#f3f2ef] ${sel.imageUrl ? "sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]" : ""}`}>
-          {sel.imageUrl && <img src={sel.imageUrl} alt="" className="h-56 w-full object-cover sm:h-full sm:min-h-56" />}
+          {sel.imageUrl && <img loading="lazy" decoding="async" src={sel.imageUrl} alt="" className="h-56 w-full object-cover sm:h-full sm:min-h-56" />}
           <div className="self-center p-5 pt-10">
             <span className="absolute right-3 top-3 rounded-full bg-slate-900 px-3 py-1 text-xs font-medium text-white">Selected</span>
             <p className="text-lg font-medium text-slate-900">{sel.name}</p>
@@ -415,7 +415,7 @@ function ChoiceCard({ name, lines, chosenId, onPick, locked, showLinePrices, onC
               {tiles.map((l) => (
                 <button key={l.id} type="button" onClick={() => onPick(l.id)} title={l.name}
                   className="group relative h-24 overflow-hidden rounded-xl bg-white text-left ring-[var(--brand)] hover:ring-2">
-                  {l.imageUrl ? <img src={l.imageUrl} alt="" className="absolute inset-0 h-full w-full object-cover" /> : null}
+                  {l.imageUrl ? <img loading="lazy" decoding="async" src={l.imageUrl} alt="" className="absolute inset-0 h-full w-full object-cover" /> : null}
                   <span className={`absolute inset-x-0 bottom-0 p-1.5 text-xs font-medium ${l.imageUrl ? "bg-gradient-to-t from-black/70 to-transparent text-white" : "text-slate-800"}`}>
                     <span className="line-clamp-2">{l.name}</span>
                     <span className={l.imageUrl ? "text-white/90" : "text-slate-500"}>{diff(l) === 0 ? "same price" : `${diff(l) > 0 ? "+" : "−"}${money(Math.abs(diff(l)), false)}`}</span>
@@ -481,7 +481,7 @@ function SelectionPicker({ line, s, onChoose, locked }: { line: ProposalLine; s:
                 {/* Hover preview only for a mouse: on an iPad a hover effect makes Safari swallow the first tap. */}
                 <button type="button" title={o.name} onClick={() => onChoose(line.id, s.groupId, o.id)} onPointerEnter={(e) => e.pointerType === "mouse" && setPeek(o.id)}
                   aria-pressed={on} className="block w-full text-left">
-                  {o.imageUrl ? <img src={o.imageUrl} alt="" className="aspect-square w-full object-cover" /> : <span className="grid aspect-square w-full place-items-center bg-slate-200 p-1 text-center text-xs text-slate-600">{o.name}</span>}
+                  {o.imageUrl ? <img loading="lazy" decoding="async" src={o.imageUrl} alt="" className="aspect-square w-full object-cover" /> : <span className="grid aspect-square w-full place-items-center bg-slate-200 p-1 text-center text-xs text-slate-600">{o.name}</span>}
                   <span className="block truncate px-2 pt-1.5 text-xs font-medium text-slate-800">{o.name}</span>
                   <span className={`block px-2 pb-1.5 text-[11px] ${on ? "font-semibold text-[var(--brand)]" : "text-slate-500"}`}>{on ? "✓ Selected" : extra(o) ? extraText(o) : "\u00a0"}</span>
                 </button>
@@ -520,7 +520,7 @@ function SummaryRow({ l, showLinePrices, onGo }: { l: ProposalLine; showLinePric
   const q = qtyText(l);
   return (
     <div className="flex items-center gap-3 py-2 pl-2 sm:pl-6">
-      {l.imageUrl ? <img src={l.imageUrl} alt="" className="h-11 w-11 shrink-0 rounded-lg object-cover" /> : <span className="h-11 w-11 shrink-0 rounded-lg bg-[#f3f2ef]" />}
+      {l.imageUrl ? <img loading="lazy" decoding="async" src={l.imageUrl} alt="" className="h-11 w-11 shrink-0 rounded-lg object-cover" /> : <span className="h-11 w-11 shrink-0 rounded-lg bg-[#f3f2ef]" />}
       <div className="min-w-0 flex-1"><p className="text-slate-900">{l.name}</p>{l.description && <p className="truncate text-sm text-slate-500">{l.description}</p>}
         {l.selections.map((s) => <p key={s.groupId} className="text-sm text-slate-600">{s.groupName}: {s.options.find((o) => o.id === s.pickedId)?.name ?? (onGo
           ? <button type="button" onClick={() => onGo(l.id, s.groupId)} className="font-medium text-amber-700 underline print:no-underline">not chosen yet · tap to choose →</button>

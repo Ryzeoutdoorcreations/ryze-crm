@@ -12,6 +12,9 @@ body { background: rgb(var(--page)); font-family: ui-sans-serif, system-ui, -app
   100% { transform: translateX(300%); }
 }
 
+/* A button that was just tapped to save dims until the save comes back, and can't be tapped twice (NavProgress). */
+[data-busy] { opacity: 0.6; pointer-events: none; cursor: progress; }
+
 /* Whole table rows open their record (see RowLinks). */
 main tbody tr:has(a[href]):not(:has(input, select, textarea, button, form)) { cursor: pointer; }
 

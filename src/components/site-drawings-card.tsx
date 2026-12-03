@@ -24,7 +24,7 @@ export async function SiteDrawingsCard({ customerId, canCreate, deleted }: { cus
           return (
             <li key={r.id}><Link href={`/drawings/${r.id}`} prefetch={false} className="flex items-center gap-3 px-4 py-3 hover:bg-slate-50 active:bg-slate-100">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              {r.imageMime ? <img src={`/drawings/${r.id}/image?v=${r.updatedAt.getTime()}`} alt="" className="h-12 w-16 shrink-0 rounded-md border border-slate-200 object-cover" />
+              {r.imageMime ? <img loading="lazy" src={`/drawings/${r.id}/image?v=${r.updatedAt.getTime()}`} alt="" className="h-12 w-16 shrink-0 rounded-md border border-slate-200 object-cover" />
                 : <span className="flex h-12 w-16 shrink-0 items-center justify-center rounded-md bg-slate-100 text-xl">📐</span>}
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-semibold text-slate-900">{r.name}</span>

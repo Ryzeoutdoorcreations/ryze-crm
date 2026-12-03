@@ -9,7 +9,7 @@ import { audit } from "@/lib/audit";
 import { can, canDeleteJob } from "@/lib/permissions";
 import { usd, date, phone } from "@/lib/format";
 import { FinancingCard } from "@/components/financing-card";
-import { createQuote } from "../../quotes/actions";
+import { NewQuoteForm, NEW_QUOTE_HASH } from "@/components/new-quote-form";
 import { CustomerAppointments } from "@/components/customer-appointments";
 import { TasksPanel } from "@/components/tasks-panel";
 import { TextConversation } from "@/components/text-conversation";
@@ -290,7 +290,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
 
   const reviewLine = c.reviewOptOut ? "Switched off" : reviews[0] ? reviewStatusLabel(reviews[0]).text : c.jobs.length ? "Not sent yet" : null;
   const createItems = [
-    canQuote && { label: "Quote", href: `${base}?new=quote#work` },
+    canQuote && { label: "Quote", href: `${base}${NEW_QUOTE_HASH}` },
     canQuote && { label: "Site drawing", href: `/drawings/new?customer=${c.id}` },
     canInvoice && can(perms, "financials") && { label: "Invoice", href: `${base}?new=invoice#work` },
     canCo && c.jobs.length > 0 && { label: "Change order", href: `/change-orders/new?customer=${c.id}` },
@@ -402,14 +402,11 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             filterHref={(k) => `${base}${k ? `?work=${k}` : ""}#work`}
             showAllHref={sp.all === "work" ? null : `${base}?all=work${workFilter ? `&work=${workFilter}` : ""}#work`}
             action={<PlusMenu label="New" items={createItems.slice(0, 3)} />}
-            top={canQuote && sp.new === "quote" ? (
-              <form action={createQuote} className="flex gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
-                <input type="hidden" name="customerId" value={c.id} />
-                <input name="title" placeholder="Project title, e.g. Backyard turf and pavers" className={`min-w-0 flex-1 ${input}`} />
-                <button className="rounded-lg bg-violet-700 px-4 text-sm font-medium text-white">Create quote</button>
-                <Link href={base} scroll={false} className="rounded-lg px-3 py-2 text-sm text-slate-600 hover:bg-slate-100">Cancel</Link>
-              </form>
-            ) : canInvoice && sp.new === "invoice" && can(perms, "financials") ? <NewInvoiceForm customerId={c.id} back={`${base}?new=invoice`} defaultKind="standard" open /> : null} />
+            top={<>
+              {canQuote && <NewQuoteForm customerId={c.id} inputClass={input} initialOpen={sp.new === "quote"} cancelable
+                className="flex gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3" />}
+              {canInvoice && sp.new === "invoice" && can(perms, "financials") ? <NewInvoiceForm customerId={c.id} back={`${base}?new=invoice`} defaultKind="standard" open /> : null}
+            </>} />
           {can(perms, "financials") && c.invoices.length > 0 && (
             <BillingCard rows={payments.map((pm) => ({ id: pm.id, item: `Payment · ${pm.method === "goodleap" ? "GoodLeap" : pm.method.toUpperCase() === "ACH" ? "ACH" : pm.method[0].toUpperCase() + pm.method.slice(1)}`,
               appliedTo: `Invoice #${pm.invoice.number}`, href: `/invoices/${pm.invoice.id}`, date: shortDate(pm.receivedAt), amount: usd(pm.amount, 2) }))} />
@@ -424,14 +421,10 @@ export default async function CustomerPage({ params, searchParams }: { params: P
 
         <div className="space-y-4 xl:hidden">
         {(c.quotes.length > 0 || canQuote) && (
-          <Group id="quotes" title="Quotes" count={c.quotes.length} action={canQuote && c.quotes.length > 0 && newLink("quote")}>
-            {canQuote && (sp.new === "quote" || !c.quotes.length) && (
-              <form action={createQuote} className="mb-2 flex gap-2 rounded-xl border border-slate-200 bg-white p-3">
-                <input type="hidden" name="customerId" value={c.id} />
-                <input name="title" autoFocus={sp.new === "quote"} placeholder="Project title, e.g. Backyard turf and pavers" className={`min-w-0 flex-1 ${input}`} />
-                <button className="rounded-lg bg-violet-700 px-4 text-sm font-medium text-white">Create quote</button>
-              </form>
-            )}
+          <Group id="quotes" title="Quotes" count={c.quotes.length}
+            action={canQuote && c.quotes.length > 0 && <a href={NEW_QUOTE_HASH} className="text-sm font-medium text-violet-700">＋ New</a>}>
+            {canQuote && <NewQuoteForm customerId={c.id} inputClass={input} initialOpen={sp.new === "quote"} alwaysOpen={!c.quotes.length}
+              className="mb-2 flex gap-2 rounded-xl border border-slate-200 bg-white p-3" />}
             {c.quotes.length > 0 && few("quotes", quoteRows, "quote")}
           </Group>
         )}

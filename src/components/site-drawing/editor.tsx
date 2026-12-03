@@ -1292,15 +1292,15 @@ export function SiteDrawingEditor(p: Props) {
     const a: XY = [A[0] + nx, A[1] + ny], b: XY = [B[0] + nx, B[1] + ny], m: XY = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     let ang = (Math.atan2(uy, ux) * 180) / Math.PI;
     if (ang > 90) ang -= 180; if (ang < -90) ang += 180;
-    const tw = d.text.length * 7.4 + 12, ar = 7;
+    // ArcSite look: thin line, arrows, and the number set into a gap in the line (no box)
+    const tw = d.text.length * 7.6 + 10, ar = 7, gap = L > tw + 30 ? tw / 2 : 0, halo = satellite ? "rgba(15,23,42,.85)" : "#fbfaf7";
     return <g key={key}>
       {d.off !== 0 && <path d={`M${A[0]},${A[1]}L${a[0] + nx * 0.25},${a[1] + ny * 0.25}M${B[0]},${B[1]}L${b[0] + nx * 0.25},${b[1] + ny * 0.25}`} stroke={d.color} strokeWidth={1} opacity={0.7} />}
-      <path d={`M${a[0]},${a[1]}L${b[0]},${b[1]}`} stroke={d.color} strokeWidth={1.4} />
+      <path d={`M${a[0]},${a[1]}L${m[0] - ux * gap},${m[1] - uy * gap}M${m[0] + ux * gap},${m[1] + uy * gap}L${b[0]},${b[1]}`} stroke={d.color} strokeWidth={1.3} />
       {L > 24 && <path d={`M${a[0]},${a[1]}l${(ux * ar - uy * ar * 0.45).toFixed(1)},${(uy * ar + ux * ar * 0.45).toFixed(1)}M${a[0]},${a[1]}l${(ux * ar + uy * ar * 0.45).toFixed(1)},${(uy * ar - ux * ar * 0.45).toFixed(1)}M${b[0]},${b[1]}l${(-ux * ar - uy * ar * 0.45).toFixed(1)},${(-uy * ar + ux * ar * 0.45).toFixed(1)}M${b[0]},${b[1]}l${(-ux * ar + uy * ar * 0.45).toFixed(1)},${(-uy * ar - ux * ar * 0.45).toFixed(1)}`} stroke={d.color} strokeWidth={1.4} fill="none" />}
       <g transform={`translate(${m[0]} ${m[1]}) rotate(${ang})`} data-h={d.h} style={{ cursor: d.h ? "pointer" : undefined, pointerEvents: d.h ? "all" : "none" }}>
         {d.h && <rect x={-tw / 2 - 10} y={-18} width={tw + 20} height={36} fill="transparent" />}
-        <rect x={-tw / 2} y={-10} width={tw} height={20} rx={5} fill="#fff" stroke={d.color} strokeWidth={1.2} />
-        <text y={4.5} textAnchor="middle" fontSize={13} fontWeight={600} fill={d.color} fontFamily="system-ui,-apple-system,sans-serif">{d.text}</text>
+        <text y={gap ? 4.5 : -6} textAnchor="middle" fontSize={13.5} fontWeight={500} fill={d.color} stroke={halo} strokeWidth={3.5} paintOrder="stroke" strokeLinejoin="round" fontFamily="system-ui,-apple-system,sans-serif">{d.text}</text>
       </g>
     </g>;
   };

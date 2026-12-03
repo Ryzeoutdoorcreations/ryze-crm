@@ -174,48 +174,66 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   const free = (x: number, y: number, w: number, h: number) => !taken.some(([a, b, c, d]) => x - w / 2 < c && x + w / 2 > a && y - h / 2 < d && y + h / 2 > b);
   const take = (x: number, y: number, w: number, h: number) => taken.push([x - w / 2, y - h / 2, x + w / 2, y + h / 2]);
   // No names on the plan itself (David): the legend at the bottom says what's what.
-  ctx.font = "600 18px system-ui, -apple-system, sans-serif";
-  for (const s of order) {
-    // Freehand curves (many tiny sides) and two-point lines (the name says the length) skip side lengths, like the screen.
-    if (s.kind === "count" || s.kind === "text" || s.dims || s.category === "dimension" || s.category === "structure" || s.points.length < 2 || s.points.length > 12 || (s.kind === "line" && s.points.length === 2)) continue;
-    const n = s.points.length, edges = s.kind === "area" && n >= 3 ? n : n - 1;
-    for (let k = 0; k < edges; k++) {
-      const a = s.points[k], b = s.points[(k + 1) % n], ft = edgeFt(a, b);
-      const [ax, ay] = at(a), [bx, by] = at(b), x = (ax + bx) / 2, y = (ay + by) / 2;
-      const text = `${ft < 10 ? ft.toFixed(1) : Math.round(ft)}'`, w = ctx.measureText(text).width + 16;
-      if (ft < 2 || Math.hypot(bx - ax, by - ay) < 55 || !free(x, y, w, 29)) continue;
-      take(x, y, w, 29);
-      pill(ctx, text, x, y, 18);
-    }
-  }
-  // Measurements and "Add Dimensions": dimension lines with arrows and the length, like the screen
-  const dimLine = (a: Pt, b: Pt, off: number) => {
+  // Every side's length is an ArcSite-style dimension line just outside the shape: thin extension lines, arrows at both
+  // ends, and the number set into a gap in the line (no bubbles). On the satellite they're white with a dark edge.
+  const dimInk = light ? "#111827" : "#ffffff", dimHalo = light ? "rgba(251,250,247,.95)" : "rgba(15,23,42,.85)";
+  const ftText = (ft: number) => { const inches = Math.round(ft * 12); return inches % 12 && ft < 30 ? `${Math.floor(inches / 12)}' ${inches % 12}"` : `${Math.round(ft)}'`; };
+  const dimLine = (a: Pt, b: Pt, off: number, force = false) => {
     const [ax, ay] = at(a), [bx, by] = at(b), L = Math.hypot(bx - ax, by - ay);
     if (L < 30) return;
     const ux = (bx - ax) / L, uy = (by - ay) / L, nx = -uy * off, ny = ux * off;
-    const p1 = [ax + nx, ay + ny], p2 = [bx + nx, by + ny];
-    ctx.strokeStyle = "#111827"; ctx.lineWidth = 2; ctx.setLineDash([]);
-    ctx.beginPath(); ctx.moveTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]);
-    if (off) { ctx.moveTo(ax, ay); ctx.lineTo(p1[0] + nx * 0.3, p1[1] + ny * 0.3); ctx.moveTo(bx, by); ctx.lineTo(p2[0] + nx * 0.3, p2[1] + ny * 0.3); }
-    for (const [px, py, d] of [[p1[0], p1[1], 1], [p2[0], p2[1], -1]]) {
-      ctx.moveTo(px, py); ctx.lineTo(px + d * (ux * 12 - uy * 5), py + d * (uy * 12 + ux * 5));
-      ctx.moveTo(px, py); ctx.lineTo(px + d * (ux * 12 + uy * 5), py + d * (uy * 12 - ux * 5));
-    }
-    ctx.stroke();
-    const ft = edgeFt(a, b), inches = Math.round(ft * 12), text = inches % 12 ? `${Math.floor(inches / 12)}' ${inches % 12}"` : `${Math.round(inches / 12)}'`;
-    const mx = (p1[0] + p2[0]) / 2, my = (p1[1] + p2[1]) / 2;
-    take(mx, my, text.length * 11 + 16, 29);
-    pill(ctx, text, mx, my, 18, "#ffffff", "#111827");
-  };
-  for (const s of order) {
-    if (s.category === "dimension" && s.points.length >= 2) dimLine(s.points[0], s.points[s.points.length - 1], 0);
-    else if (s.dims && (s.kind === "area" || s.kind === "line") && s.points.length <= 40) {
-      const n = s.points.length, xy = s.points.map(at), cx = xy.reduce((t, q) => t + q[0], 0) / n, cy = xy.reduce((t, q) => t + q[1], 0) / n;
-      for (let k = 0; k < (s.kind === "area" ? n : n - 1); k++) {
-        const a = xy[k], b = xy[(k + 1) % n], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / L, ny = (b[0] - a[0]) / L;
-        const inward = s.kind === "area" && (cx - (a[0] + b[0]) / 2) * nx + (cy - (a[1] + b[1]) / 2) * ny > 0;
-        dimLine(s.points[k], s.points[(k + 1) % n], inward ? -30 : 30);
+    const p1 = [ax + nx, ay + ny], p2 = [bx + nx, by + ny], mx = (p1[0] + p2[0]) / 2, my = (p1[1] + p2[1]) / 2;
+    const text = ftText(edgeFt(a, b));
+    ctx.font = "500 19px system-ui, -apple-system, sans-serif";
+    const tw = ctx.measureText(text).width + 12, fits = L > tw + 34;
+    // the number's spot (as a box around it, whichever way the line runs) mustn't land on another number
+    const bw = Math.abs(ux) * tw + Math.abs(uy) * 24, bh = Math.abs(uy) * tw + Math.abs(ux) * 24;
+    if (!force && !free(mx, my, bw, bh)) return;
+    take(mx, my, bw, bh);
+    const g = fits ? tw / 2 : 0;
+    const stroke = (w: number, col: string) => {
+      ctx.strokeStyle = col; ctx.lineWidth = w; ctx.setLineDash([]); ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(p1[0], p1[1]); ctx.lineTo(mx - ux * g, my - uy * g); ctx.moveTo(mx + ux * g, my + uy * g); ctx.lineTo(p2[0], p2[1]);
+      if (off) { const ex = Math.sign(off) * -uy * 6, ey = Math.sign(off) * ux * 6; ctx.moveTo(ax + nx * 0.15, ay + ny * 0.15); ctx.lineTo(p1[0] + ex, p1[1] + ey); ctx.moveTo(bx + nx * 0.15, by + ny * 0.15); ctx.lineTo(p2[0] + ex, p2[1] + ey); }
+      for (const [px, py, d] of [[p1[0], p1[1], 1], [p2[0], p2[1], -1]]) {
+        ctx.moveTo(px + d * (ux * 13 - uy * 5), py + d * (uy * 13 + ux * 5)); ctx.lineTo(px, py); ctx.lineTo(px + d * (ux * 13 + uy * 5), py + d * (uy * 13 - ux * 5));
       }
+      ctx.stroke();
+    };
+    if (!light) stroke(4.5, "rgba(15,23,42,.7)");
+    stroke(1.8, dimInk);
+    let ang = Math.atan2(uy, ux); if (ang > Math.PI / 2) ang -= Math.PI; if (ang < -Math.PI / 2) ang += Math.PI;
+    ctx.save(); ctx.translate(mx, my); ctx.rotate(ang);
+    if (!fits) ctx.translate(0, -16);
+    ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+    ctx.strokeStyle = dimHalo; ctx.lineWidth = 5; ctx.strokeText(text, 0, 1);
+    ctx.fillStyle = dimInk; ctx.fillText(text, 0, 1);
+    ctx.restore();
+  };
+  const outward = (s: Shape, k: number, gap: number) => {
+    const n = s.points.length, xy = s.points.map(at), a = xy[k], b = xy[(k + 1) % n], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    if (s.kind !== "area" || n < 3) return -gap; // open lines: the dimension sits on one side
+    const cx = xy.reduce((t, q) => t + q[0], 0) / n, cy = xy.reduce((t, q) => t + q[1], 0) / n, nx = -(b[1] - a[1]) / L, ny = (b[0] - a[0]) / L;
+    return (cx - (a[0] + b[0]) / 2) * nx + (cy - (a[1] + b[1]) / 2) * ny > 0 ? -gap : gap;
+  };
+  // measurements the rep drew first, then "Add Dimensions" shapes, then every other side where there's room
+  for (const s of order) if (s.category === "dimension" && s.points.length >= 2) dimLine(s.points[0], s.points[s.points.length - 1], 0, true);
+  for (const pass of [true, false]) for (const s of order) {
+    if (!!s.dims !== pass || (s.kind !== "area" && s.kind !== "line") || s.category === "dimension" || s.points.length < 2 || s.points.length > (pass ? 40 : 12)) continue;
+    // Plain outlines and measuring areas only get lengths when the rep asked (Add Dimensions)
+    if (!pass && isReference(s.category) && s.category !== "structure") continue;
+    // a wavy freehand line (drain pipe, wire) is measured as one length in the legend, not side by side
+    if (!pass && s.kind === "line" && s.points.length > 3 && s.points.some((p0, k) => k > 0 && edgeFt(s.points[k - 1], p0) < 8)) continue;
+    const n = s.points.length, edges = s.kind === "area" && n >= 3 ? n : n - 1, done: [number, number][] = [];
+    for (let k = 0; k < edges; k++) {
+      const a = s.points[k], b = s.points[(k + 1) % n], ft = edgeFt(a, b);
+      if (ft < 2) continue;
+      // a rectangle's opposite side says the same thing: like ArcSite, one length per pair of matching sides
+      const [ax, ay] = at(a), [bx, by] = at(b), dir = Math.atan2(by - ay, bx - ax);
+      if (!pass && done.some(([d, f2]) => Math.abs(Math.sin(d - dir)) < 0.05 && Math.abs(f2 - ft) < 0.5)) continue;
+      done.push([dir, ft]);
+      dimLine(a, b, outward(s, k, s.category === "structure" ? 34 : 26), pass);
     }
   }
   // Notes and callouts (text with an arrow to what it's about)
@@ -229,7 +247,10 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
       ctx.lineTo(tx - 18 * Math.cos(ang - 0.4), ty - 18 * Math.sin(ang - 0.4)); ctx.lineTo(tx - 18 * Math.cos(ang + 0.4), ty - 18 * Math.sin(ang + 0.4));
       ctx.closePath(); ctx.fillStyle = "#0f172a"; ctx.fill();
     }
-    pill(ctx, s.label.trim().slice(0, 80), x, y, 24, "rgba(255,255,255,.96)", "#0f172a");
+    // plain text like ArcSite's, with a soft edge so it reads over the satellite
+    ctx.font = "500 26px system-ui, -apple-system, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+    ctx.strokeStyle = light ? "rgba(251,250,247,.95)" : "rgba(255,255,255,.9)"; ctx.lineWidth = 7; ctx.strokeText(s.label.trim().slice(0, 80), x, y);
+    ctx.fillStyle = "#0f172a"; ctx.fillText(s.label.trim().slice(0, 80), x, y);
   }
   // Scale bar and north arrow
   const ftPerPx = (156543.03392 * Math.cos((pts[0][0] * Math.PI) / 180)) / 2 ** z * 3.280839895;

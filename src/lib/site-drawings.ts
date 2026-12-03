@@ -1,0 +1,154 @@
+/**
+ * Site drawings on the server: turning a drawing into quote lines (the same quote/option/picture pattern ArcSite
+ * designs use, see src/lib/arcsite.ts), and the satellite map tiles the drawing screen shows.
+ */
+import "server-only";
+import type { PricingUnit } from "@prisma/client";
+import { db } from "./db";
+import { audit } from "./audit";
+import { getSetting } from "./settings";
+import { salesStage } from "./sales-flow";
+import { optionTotals, applyDiscount } from "./quote-math";
+import { withAlternatives } from "./arcsite";
+import { cleanDrawing, measureAll, itemQty, categoryOf, isReference, type ShapeItem } from "./site-drawing";
+
+export type QuoteLineDraft = { productId: string | null; name: string; description: string | null; quantity: number; unit: PricingUnit; unitPrice: number; unitCost: number;
+  order: number; section: string | null; choiceGroup: string | null; qtyNote?: string | null };
+
+/** The drawing's quote lines: one per price book item, its quantity summed over every shape that uses it. */
+export async function drawingLines(raw: unknown) {
+  const data = cleanDrawing(raw);
+  const m = measureAll(data.shapes);
+  const totals = new Map<string, number>();
+  for (const s of data.shapes) for (const it of isReference(s.category) ? [] : s.items) {
+    const q = itemQty(it, m.get(s.id)!);
+    if (q > 0) totals.set(it.productId, (totals.get(it.productId) ?? 0) + q);
+  }
+  const products = await db.product.findMany({ where: { id: { in: [...totals.keys()] } } });
+  const lines: QuoteLineDraft[] = [];
+  for (const [productId, qty] of totals) {
+    const p = products.find((x) => x.id === productId);
+    if (!p) continue;
+    lines.push({ productId: p.id, name: p.name, description: p.description, quantity: Math.round(qty * 100) / 100, unit: p.unit, unitPrice: Number(p.price),
+      unitCost: Number(p.materialCost) + Number(p.laborCost), order: lines.length, section: p.section, choiceGroup: p.choiceGroup });
+  }
+  return withAlternatives(lines as Parameters<typeof withAlternatives>[0]) as Promise<QuoteLineDraft[]>;
+}
+
+/** Shapes with no price book item yet, so the rep is told before the quote is made. */
+export function shapesWithoutItems(raw: unknown) {
+  return cleanDrawing(raw).shapes.filter((s) => !s.items.length && !isReference(s.category)).map((s) => s.label || categoryOf(s.category).label);
+}
+
+/**
+ * Fills in a quote from the drawing. `target`:
+ *  - "auto": the quote this drawing filled in before, while it's still a draft; otherwise a new quote
+ *  - "new": always a new quote
+ *  - a quote id: that draft quote, as its own option (or the option it filled in before)
+ * Returns the quote and option ids.
+ */
+export async function quoteFromDrawing(drawingId: string, userId: string, target: string, image: { mime: string; data: Buffer } | null) {
+  const d = await db.siteDrawing.findUniqueOrThrow({ where: { id: drawingId }, include: { customer: { include: { properties: { take: 1, orderBy: { createdAt: "asc" } } } } } });
+  const lines = await drawingLines(d.data);
+  if (!lines.length) throw new Error("Nothing to quote yet. Tap a shape and add price book items to it first.");
+
+  const prior = d.optionId ? await db.quoteOption.findUnique({ where: { id: d.optionId }, include: { quote: { select: { id: true, status: true, customerId: true } } } }) : null;
+  let quoteId: string | null = null, optionId: string | null = null;
+  if (target === "auto" && prior?.quote.status === "draft") { quoteId = prior.quote.id; optionId = prior.id; }
+  else if (target !== "auto" && target !== "new") {
+    const q = await db.quote.findFirst({ where: { id: target, customerId: d.customerId, status: "draft" }, select: { id: true } });
+    if (!q) throw new Error("That quote can't be changed any more (it was already sent). Pick New quote instead.");
+    quoteId = q.id;
+    optionId = prior?.quote.id === q.id ? prior.id : null;
+  }
+
+  if (!quoteId) {
+    // A new quote on the customer's open deal (or a new deal at Appointment Ran), the same as "Create quote".
+    let opp = d.opportunityId ? await db.opportunity.findFirst({ where: { id: d.opportunityId, stage: { isWon: false, isLost: false } } }) : null;
+    opp ??= await db.opportunity.findFirst({ where: { customerId: d.customerId, stage: { isWon: false, isLost: false } }, orderBy: { updatedAt: "desc" } });
+    const propertyId = d.propertyId ?? d.customer.properties[0]?.id ?? null;
+    const title = `${d.customer.displayName} project`;
+    if (!opp) {
+      const stage = await salesStage("appt_ran");
+      opp = await db.opportunity.create({ data: { title, customerId: d.customerId, propertyId, stageId: stage.id, ownerId: userId, leadSourceId: d.customer.leadSourceId } });
+      await db.activity.create({ data: { type: "stage_change", body: `New deal at ${stage.name} (site drawing quoted)`, customerId: d.customerId, opportunityId: opp.id, userId } });
+    }
+    const expiryDays = await getSetting("quotes.expiryDays");
+    for (let attempt = 0; !quoteId; attempt++) {
+      const last = await db.quote.aggregate({ _max: { number: true } });
+      try {
+        const q = await db.quote.create({ data: { number: (last._max.number ?? 0) + 1 + attempt, title, status: "draft", customerId: d.customerId, propertyId: propertyId ?? opp.propertyId,
+          opportunityId: opp.id, createdById: userId, expiresAt: new Date(Date.now() + expiryDays * 86_400_000) } });
+        quoteId = q.id;
+        await audit(userId, "quote", q.id, "create_from_drawing", { drawingId });
+        await db.activity.create({ data: { type: "note", body: `Quote #${q.number} created from the site drawing "${d.name}"`, customerId: d.customerId, opportunityId: opp.id, userId } });
+      } catch (e) { if (attempt > 4) throw e; }
+    }
+  }
+  if (!optionId) {
+    const count = await db.quoteOption.count({ where: { quoteId } });
+    optionId = (await db.quoteOption.create({ data: { quoteId, name: d.name, order: count } })).id;
+  }
+  await db.$transaction([
+    db.quoteLineItem.deleteMany({ where: { optionId } }),
+    db.quoteOption.update({ where: { id: optionId }, data: { name: d.name } }),
+    db.quoteLineItem.createMany({ data: lines.map((l) => ({ ...l, optionId: optionId! })) }),
+    db.siteDrawing.update({ where: { id: d.id }, data: { quoteId, optionId, updatedById: userId, ...(image ? { imageMime: image.mime, imageData: image.data } : {}) } }),
+  ]);
+  if (image) await db.$transaction([
+    db.quoteImage.deleteMany({ where: { quoteId, source: `sitemap:${d.id}` } }),
+    db.quoteImage.create({ data: { quoteId, optionId, source: `sitemap:${d.id}`, mime: image.mime, data: image.data } }),
+  ]);
+  const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });
+  const best = Math.max(0, ...q.options.map((o) => optionTotals(o.lineItems).price));
+  const { total } = applyDiscount(best, Number(q.discount));
+  await db.quote.update({ where: { id: q.id }, data: { total } });
+  if (q.opportunityId) await db.opportunity.update({ where: { id: q.opportunityId }, data: { value: total } });
+  await audit(userId, "site_drawing", d.id, "quote", { quoteId, optionId, lines: lines.length, total });
+  return { quoteId, optionId, number: q.number };
+}
+
+/** Default price book items per shape type ("Save as the default for Turf"), Setting drawings.kits. */
+export async function drawingKits(): Promise<Record<string, ShapeItem[]>> {
+  try { const v = JSON.parse(String(await getSetting("drawings.kits")) || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
+}
+
+// ───────────── Satellite tiles ─────────────
+// Google's satellite imagery (Map Tiles API, on the same GOOGLE_MAPS_API_KEY) when it's switched on for the key,
+// otherwise Esri World Imagery. Tiles come through RyzeOS so the key stays private and the drawing picture can be made.
+
+const mapsKey = () => (process.env.GOOGLE_MAPS_API_KEY ?? "").trim();
+type GSession = { session: string; expires: number };
+const g = globalThis as unknown as { __tileSession?: GSession | null; __tileFailUntil?: number };
+
+async function googleSession(): Promise<string | null> {
+  if (!mapsKey() || process.env.MAP_TILES_PROVIDER === "esri") return null;
+  if (g.__tileSession && g.__tileSession.expires > Date.now() + 3600_000) return g.__tileSession.session;
+  if ((g.__tileFailUntil ?? 0) > Date.now()) return null;
+  try {
+    const r = await fetch(`https://tile.googleapis.com/v1/createSession?key=${encodeURIComponent(mapsKey())}`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mapType: "satellite", language: "en-US", region: "US" }), signal: AbortSignal.timeout(5000) });
+    if (!r.ok) { console.error("Google Map Tiles session", r.status, (await r.text()).slice(0, 300)); g.__tileFailUntil = Date.now() + 10 * 60_000; return null; }
+    const j = (await r.json()) as { session: string; expiry: string };
+    g.__tileSession = { session: j.session, expires: Number(j.expiry) * 1000 || Date.now() + 86_400_000 };
+    return j.session;
+  } catch (e) { console.error("Google Map Tiles session", (e as Error).message); g.__tileFailUntil = Date.now() + 60_000; return null; }
+}
+
+export async function satelliteTile(z: number, x: number, y: number): Promise<{ body: ArrayBuffer; mime: string; source: "google" | "esri" } | null> {
+  const session = await googleSession();
+  if (session) {
+    try {
+      const r = await fetch(`https://tile.googleapis.com/v1/2dtiles/${z}/${x}/${y}?session=${session}&key=${encodeURIComponent(mapsKey())}`, { signal: AbortSignal.timeout(6000) });
+      if (r.ok) return { body: await r.arrayBuffer(), mime: r.headers.get("content-type") ?? "image/jpeg", source: "google" };
+      if (r.status === 401 || r.status === 403) g.__tileSession = null;
+    } catch { /* falls back to Esri */ }
+  }
+  try {
+    const r = await fetch(`https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`, { signal: AbortSignal.timeout(6000) });
+    if (r.ok) return { body: await r.arrayBuffer(), mime: r.headers.get("content-type") ?? "image/jpeg", source: "esri" };
+  } catch { /* no imagery */ }
+  return null;
+}
+/** Which imagery the map will show right now (Google once its Map Tiles API answers, else Esri). */
+export const tileProvider = async (): Promise<"google" | "esri"> => ((await googleSession()) ? "google" : "esri");

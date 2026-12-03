@@ -41,7 +41,7 @@ export async function JobWorkOrder({ jobId, quoteId, visitNotes, changeOrders = 
           <a key={p.id} href={img(p.id)} target="_blank" rel="noreferrer" className="shrink-0">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={img(p.id)} alt={p.source === "yard" ? "Yard photo" : "Design"} loading="lazy" className="h-40 w-auto max-w-[18rem] rounded-lg border border-slate-200 object-cover" />
-            <span className="mt-0.5 block text-xs text-slate-500">{p.source === "yard" ? "Yard photo" : p.source?.startsWith("arcsite") ? "ArcSite design" : "Photo"}</span>
+            <span className="mt-0.5 block text-xs text-slate-500">{p.source === "yard" ? "Yard photo" : p.source?.startsWith("arcsite") ? "ArcSite design" : p.source?.startsWith("sitemap:") ? "Site drawing" : "Photo"}</span>
           </a>))}</div>
       )}
       {!option ? <p className="text-sm text-slate-500">No quote is linked to this job, so there&apos;s no product list.</p> : (

@@ -187,6 +187,7 @@ model Customer {
   photoShare      PhotoShare?
   changeOrders    ChangeOrder[]
   pergolaInstalls PergolaInstall[]
+  siteDrawings    SiteDrawing[]
 
   @@index([displayName])
   @@index([email])
@@ -2275,4 +2276,30 @@ model PergolaInstall {
   @@index([installerId])
   @@index([customerId])
   @@index([jobId])
+}
+
+/// A site drawing made in RyzeOS (the built-in ArcSite replacement, David 2026-12-03): areas, lines and counts traced
+/// on the satellite map, measured, and turned into quote lines from the price book. Shapes live in `data` (see src/lib/site-drawing.ts).
+model SiteDrawing {
+  id            String   @id @default(cuid())
+  customerId    String
+  customer      Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  propertyId    String?
+  opportunityId String?
+  name          String
+  /// { center: [lat, lng], zoom, shapes: Shape[] }
+  data          Json
+  /// The quote and option the drawing last filled in ("Make quote"); a new quote is made when that one was already sent
+  quoteId       String?
+  optionId      String?
+  /// Latest picture of the drawing (PNG), made when the quote is filled in
+  imageMime     String?
+  imageData     Bytes?
+  createdById   String?
+  updatedById   String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([customerId])
+  @@index([quoteId])
 }

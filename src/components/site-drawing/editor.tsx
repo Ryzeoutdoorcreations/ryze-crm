@@ -1,8 +1,9 @@
 "use client";
 /**
  * The site drawing screen (RyzeOS's own ArcSite). Full screen, made for a finger on the iPad:
- * pick a tool (Area, Line, Count), pick what it is (Turf, Pavers…), tap the corners on the satellite map, tap Done.
- * Tap a shape to see its size, fix its points, and pick the price book items it puts on the quote.
+ * draw outlines on the satellite map with Straight (tap corners), Pen (drag freehand: the Apple Pencil draws while a finger
+ * moves the map) or Box (drag a rectangle), then tap a closed outline and fill it (Turf, Pavers…) and its price book items,
+ * the way ArcSite works. Count drops pins (lights, trees). Tap a shape to fix its points, turn it, or change its items.
  * Moasure outlines (DXF, CSV, KML) come in with Import and are lined up on the map.
  * Saves by itself a moment after every change.
  */
@@ -11,7 +12,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import "leaflet/dist/leaflet.css";
 import type * as Leaflet from "leaflet";
-import { CATEGORIES, categoryOf, edgeFt, fmtMeasure, footprintFt, isReference, itemQty, labelPoint, measureAll, UNIT_OF,
+import { CATEGORIES, categoryOf, edgeFt, fmtMeasure, footprintFt, isOutline, isReference, itemQty, rotatePoints, labelPoint, measureAll, UNIT_OF,
   type Basis, type DrawingData, type Pt, type Shape, type ShapeItem, type ShapeKind } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing } from "@/app/(app)/drawings/actions";
@@ -26,13 +27,31 @@ type Props = {
   linked: { id: string; number: number; status: string; option: string | null } | null;
   provider: "google" | "esri";
 };
-type Tool = "select" | ShapeKind;
+type Tool = "select" | "straight" | "pen" | "box" | "count";
 type Panel = "none" | "shape" | "list" | "quote" | "import";
 type ImportRow = { name: string; closed: boolean; include: boolean; category: string; flat?: [number, number][]; geo?: Pt[] };
 
 const UNIT_LABEL: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hr" };
-const KIND_NAME: Record<ShapeKind, string> = { area: "Area", line: "Line", count: "Count" };
-const HINT: Record<ShapeKind, string> = { area: "Tap each corner. Tap the first dot (or Done) to close it.", line: "Tap along the line, then Done.", count: "Tap each spot, then Done." };
+const TOOL_NAME: Record<Exclude<Tool, "select">, string> = { straight: "Straight", pen: "Pen", box: "Box", count: "Count" };
+const HINT: Record<Exclude<Tool, "select">, string> = {
+  straight: "Tap each corner. Tap the first dot to close the shape, or Done for an open line.",
+  pen: "Drag to draw. End where you started to close the shape. With an Apple Pencil, the Pencil draws and a finger moves the map.",
+  box: "Drag from one corner to the opposite corner. Turn it afterwards if needed.",
+  count: "Tap each spot, then Done.",
+};
+/** Drops points that sit on (nearly) the same line, so a Pencil stroke keeps its corners and curves without hundreds of points. */
+function simplify(pts: [number, number][], eps: number): [number, number][] {
+  if (pts.length < 3) return pts;
+  const [a, b] = [pts[0], pts[pts.length - 1]];
+  let best = 0, at = 0;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const [x, y] = pts[i], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+    // A closed loop starts and ends on the same spot: measure from that spot instead of from a line.
+    const d = len < 1e-6 ? Math.hypot(x - a[0], y - a[1]) : Math.abs(dy * x - dx * y + b[0] * a[1] - b[1] * a[0]) / len;
+    if (d > best) { best = d; at = i; }
+  }
+  return best > eps ? [...simplify(pts.slice(0, at + 1), eps).slice(0, -1), ...simplify(pts.slice(at), eps)] : [a, b];
+}
 const rid = () => Math.random().toString(36).slice(2, 10);
 const usd = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
 const btn = "inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2.5 text-sm font-semibold active:scale-[.98] disabled:opacity-40";
@@ -70,7 +89,7 @@ export function SiteDrawingEditor(p: Props) {
   const [satellite, setSatellite] = useState(p.data.satellite !== false);
   const [history, setHistory] = useState<Shape[][]>([]);
   const [tool, setTool] = useState<Tool>("select");
-  const [pickKind, setPickKind] = useState<ShapeKind | null>(null);
+  const [pickKind, setPickKind] = useState<"count" | null>(null);
   const [drawCat, setDrawCat] = useState<string>("turf");
   const [draft, setDraft] = useState<Pt[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -169,20 +188,30 @@ export function SiteDrawingEditor(p: Props) {
     if (satellite && !m.hasLayer(t)) t.addTo(m); else if (!satellite && m.hasLayer(t)) m.removeLayer(t);
   }, [satellite, ready]);
 
-  const finishDraft = useCallback((pts: Pt[]) => {
-    const kind = tool as ShapeKind;
-    const need = kind === "area" ? 3 : kind === "line" ? 2 : 1;
-    if (pts.length < need) return;
-    const items = (kits[drawCat] ?? []).filter((i) => productById.has(i.productId));
-    const same = shapes.filter((s) => s.category === drawCat).length;
-    const s: Shape = { id: rid(), kind, category: drawCat, label: `${categoryOf(drawCat).label.replace(/ \(.*\)$/, "")}${same ? ` ${same + 1}` : ""}`, points: pts, items };
+  /** A finished outline (Straight, Pen, Box) or count. Outlines open the panel so the rep can fill them right away. */
+  const finishShape = useCallback((pts: Pt[], kind: ShapeKind) => {
+    if (pts.length < (kind === "area" ? 3 : kind === "line" ? 2 : 1)) return;
+    const category = kind === "area" ? "outline" : kind === "line" ? "line_outline" : drawCat;
+    const items = kind === "count" ? (kits[drawCat] ?? []).filter((i) => productById.has(i.productId)) : [];
+    const base = kind === "area" ? "Outline" : kind === "line" ? "Line" : categoryOf(drawCat).label.replace(/ \(.*\)$/, "");
+    const same = shapes.filter((s) => s.kind === kind && (kind !== "count" || s.category === drawCat)).length;
+    const s: Shape = { id: rid(), kind, category, label: `${base}${same ? ` ${same + 1}` : ""}`, points: pts, items };
     commit([...shapes, s]);
     setDraft([]); setTool("select"); setSelected(s.id); setPanel("shape"); setEditPts(false);
-  }, [tool, kits, drawCat, productById, shapes, commit]);
+  }, [kits, drawCat, productById, shapes, commit]);
+  /** Fills an outline with a type (Turf, Pavers…): it takes that type's default items and name. */
+  const fill = (s: Shape, category: string) => {
+    const c = categoryOf(category);
+    const named = /^(outline|line)( \d+)?$/i.test(s.label.trim()) || !s.label.trim() || CATEGORIES.some((k) => s.label.startsWith(k.label.replace(/ \(.*\)$/, "")));
+    const same = shapes.filter((x) => x.category === category && x.id !== s.id).length;
+    update(s.id, { category, label: named ? `${c.label.replace(/ \(.*\)$/, "")}${same ? ` ${same + 1}` : ""}` : s.label,
+      items: s.items.length || isReference(category) ? s.items : (kits[category] ?? []).filter((i) => productById.has(i.productId)) });
+  };
 
   const onMapTap = useRef<(pt: Pt) => void>(() => {});
   onMapTap.current = (pt) => {
     if (placing) return;
+    if (tool === "pen" || tool === "box" || Date.now() - drewAt.current < 500) return; // the tap that ends a Pen/Box stroke
     if (tool !== "select") { setDraft((d) => [...d, pt]); return; }
     if (selected) { setSelected(null); setEditPts(false); setVertex(null); if (panel === "shape") setPanel("none"); }
   };
@@ -208,8 +237,9 @@ export function SiteDrawingEditor(p: Props) {
     const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
     for (const s of shapes) {
       const c = categoryOf(s.category), isSel = s.id === selected, ref = isReference(s.category) && s.category !== "cutout";
-      const style = { color: ref ? "#ffffff" : c.color, weight: isSel ? 5 : ref ? 2.5 : 3, dashArray: ref ? "10 8" : undefined, fillColor: c.color,
-        fillOpacity: ref ? 0 : s.category === "cutout" ? 0.5 : 0.35, interactive: !drawing, bubblingMouseEvents: false };
+      const out = isOutline(s.category);
+      const style = { color: ref ? "#ffffff" : c.color, weight: isSel ? 5 : ref ? (out ? 3.5 : 2.5) : 3, dashArray: ref && !out ? "10 8" : undefined, fillColor: out ? "#ffffff" : c.color,
+        fillOpacity: out ? 0.12 : ref ? 0 : s.category === "cutout" ? 0.5 : 0.35, interactive: !drawing, bubblingMouseEvents: false };
       const pick = () => { if (tool === "select" && !placing) { setSelected(s.id); setPanel("shape"); setVertex(null); setEditPts(false); } };
       let poly: { setLatLngs: (p: Pt[]) => unknown } | null = null;
       if (s.kind === "area" && s.points.length >= 3) poly = mod.polygon(s.points, style).on("click", pick).addTo(g);
@@ -252,18 +282,81 @@ export function SiteDrawingEditor(p: Props) {
       if (tool === "count") draft.forEach((pt) => mod.circleMarker(pt, { radius: 9, color: "#fff", weight: 2.5, fillColor: c.color, fillOpacity: 1, interactive: false }).addTo(g));
       else {
         mod.polyline(draft, { color: c.color, weight: 4, interactive: false }).addTo(g);
-        if (tool === "area" && draft.length >= 3) mod.polyline([draft[draft.length - 1], draft[0]], { color: c.color, weight: 2, dashArray: "6 6", interactive: false }).addTo(g);
+        if (tool === "straight" && draft.length >= 3) mod.polyline([draft[draft.length - 1], draft[0]], { color: c.color, weight: 2, dashArray: "6 6", interactive: false }).addTo(g);
         edgeLabels(draft, false);
         draft.forEach((pt, k) => {
-          const first = k === 0 && tool === "area" && draft.length >= 3;
+          const first = k === 0 && tool === "straight" && draft.length >= 3;
           const mk = mod.marker(pt, { interactive: first, icon: mod.divIcon({ className: "", iconSize: [36, 36], iconAnchor: [18, 18],
             html: `<div class="sd-vertex ${first ? "sd-vertex-close" : ""}" style="--c:${c.color}"></div>` }) }).addTo(g);
-          if (first) mk.on("click", (e) => { mod.DomEvent.stopPropagation(e); finishDraft(draft); });
+          if (first) mk.on("click", (e) => { mod.DomEvent.stopPropagation(e); finishShape(draft, "area"); });
         });
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shapes, selected, editPts, vertex, tool, draft, drawCat, measured, ready, placing, finishDraft]);
+  }, [shapes, selected, editPts, vertex, tool, draft, drawCat, measured, ready, placing, finishShape]);
+
+  // Pen and Box: drawing by dragging. Once an Apple Pencil touches the screen, only the Pencil draws and fingers move the map.
+  const penSeen = useRef(false);
+  const drewAt = useRef(0);
+  useEffect(() => {
+    const m = map.current, mod = L.current, box = el.current;
+    if (!m || !mod || !box || (tool !== "pen" && tool !== "box")) return;
+    const sync = () => { if (penSeen.current) m.dragging.enable(); else m.dragging.disable(); };
+    sync();
+    let pts: [number, number][] = [], active: number | null = null;
+    let temp: { setLatLngs: (p: Pt[]) => unknown; remove: () => unknown } | null = null;
+    const xy = (e: PointerEvent): [number, number] => { const r = box.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    const ll = (q: [number, number]): Pt => { const c = m.containerPointToLatLng(q); return [c.lat, c.lng]; };
+    const corners = (a: [number, number], b: [number, number]): [number, number][] => [a, [b[0], a[1]], b, [a[0], b[1]]];
+    const down = (e: PointerEvent) => {
+      if (e.pointerType === "pen" && !penSeen.current) { penSeen.current = true; sync(); }
+      if (active !== null || (penSeen.current && e.pointerType === "touch") || e.button > 0) return;
+      e.stopPropagation(); e.preventDefault();
+      active = e.pointerId;
+      try { box.setPointerCapture(e.pointerId); } catch { /* keeps working without capture */ }
+      pts = [xy(e)];
+      const style = { color: "#7c3aed", weight: 4, interactive: false };
+      temp = tool === "box" ? mod.polygon([], { ...style, dashArray: "6 6", fillOpacity: 0.12 }).addTo(m) : mod.polyline([], style).addTo(m);
+    };
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== active) return;
+      e.stopPropagation(); e.preventDefault();
+      const q = xy(e), last = pts[pts.length - 1];
+      if (tool === "box") { pts = [pts[0], q]; temp?.setLatLngs(corners(pts[0], q).map(ll)); return; }
+      if (Math.hypot(q[0] - last[0], q[1] - last[1]) < 2) return;
+      pts.push(q); temp?.setLatLngs(pts.map(ll));
+    };
+    const up = (e: PointerEvent) => {
+      if (e.pointerId !== active) return;
+      e.stopPropagation(); active = null; temp?.remove(); temp = null; drewAt.current = Date.now();
+      const a = pts[0], b = pts[pts.length - 1];
+      if (tool === "box") {
+        if (pts.length < 2 || Math.abs(b[0] - a[0]) < 12 || Math.abs(b[1] - a[1]) < 12) return;
+        finishShape(corners(a, b).map(ll), "area");
+        return;
+      }
+      if (pts.length < 3) return;
+      let path = 0;
+      for (let i = 1; i < pts.length; i++) path += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+      const closed = path > 80 && Math.hypot(b[0] - a[0], b[1] - a[1]) < Math.max(36, path * 0.08);
+      let simple = simplify(closed ? [...pts, a] : pts, 2.5);
+      if (closed) simple = simple.slice(0, -1);
+      if (closed && simple.length >= 3) finishShape(simple.map(ll), "area");
+      else if (simple.length >= 2 && path > 20) finishShape(simple.map(ll), "line");
+    };
+    box.addEventListener("pointerdown", down, true);
+    box.addEventListener("pointermove", move, true);
+    box.addEventListener("pointerup", up, true);
+    box.addEventListener("pointercancel", up, true);
+    return () => {
+      box.removeEventListener("pointerdown", down, true);
+      box.removeEventListener("pointermove", move, true);
+      box.removeEventListener("pointerup", up, true);
+      box.removeEventListener("pointercancel", up, true);
+      temp?.remove();
+      m.dragging.enable();
+    };
+  }, [tool, ready, finishShape]);
 
   // Moasure outline being lined up: it stays in the middle of the screen while the map moves under it.
   const placed = useMemo(() => {
@@ -286,8 +379,11 @@ export function SiteDrawingEditor(p: Props) {
   }, [placed]);
 
   // ───── actions ─────
-  const startTool = (k: ShapeKind) => { setPickKind(k); setSelected(null); setEditPts(false); setPanel("none"); };
-  const chooseCategory = (cat: string) => { setDrawCat(cat); setTool(pickKind!); setPickKind(null); setDraft([]); };
+  const startTool = (k: Exclude<Tool, "select">) => {
+    setSelected(null); setEditPts(false); setPanel("none"); setDraft([]);
+    if (k === "count") setPickKind("count"); else { setPickKind(null); setTool(k); }
+  };
+  const chooseCategory = (cat: string) => { setDrawCat(cat); setTool("count"); setPickKind(null); setDraft([]); };
   const cancelDraw = () => { setTool("select"); setDraft([]); };
   const removeShape = (id: string) => { commit(shapes.filter((s) => s.id !== id).map((s) => (s.subtractFrom === id ? { ...s, subtractFrom: null } : s))); setSelected(null); setPanel("none"); };
   const locate = () => navigator.geolocation?.getCurrentPosition((pos) => map.current?.setView([pos.coords.latitude, pos.coords.longitude], 20), () => setProblem("Couldn't get your location. Check that location is allowed for RyzeOS."), { enableHighAccuracy: true, timeout: 10000 });
@@ -358,7 +454,7 @@ export function SiteDrawingEditor(p: Props) {
       <SidePanel title={sel.label || c.label} onClose={() => { setSelected(null); setPanel("none"); setEditPts(false); }}>
         <div className="grid grid-cols-[auto_1fr] items-center gap-3">
           <span className="h-9 w-9 rounded-lg border border-slate-200" style={{ background: ref ? "#94a3b8" : c.color }} />
-          <select value={sel.category} disabled={!p.canEdit} onChange={(e) => update(sel.id, { category: e.target.value })} className={field} aria-label="What it is">
+          <select value={sel.category} disabled={!p.canEdit} onChange={(e) => fill(sel, e.target.value)} className={field} aria-label="What it is">
             {CATEGORIES.filter((k) => k.kind === sel.kind).map((k) => <option key={k.key} value={k.key}>{k.label}</option>)}
           </select>
         </div>
@@ -388,6 +484,14 @@ export function SiteDrawingEditor(p: Props) {
           <div className="rounded-xl border border-violet-200 bg-violet-50 p-3 text-sm text-violet-900">
             <p className="font-semibold">Pergola about {foot.width} × {foot.length} ft</p>
             <p className="mt-0.5 text-violet-800">{sel.pergolaDesignId ? "A 3D design is linked to this pergola." : "The 3D pergola designer will open from here with this size once it's ready."}</p>
+          </div>)}
+
+        {isOutline(sel.category) && p.canEdit && (
+          <div>
+            <h3 className="mb-2 text-sm font-bold text-slate-900">{sel.kind === "area" ? "Fill this shape with" : "This line is"}</h3>
+            <div className="grid grid-cols-2 gap-2">{CATEGORIES.filter((k) => k.kind === sel.kind && !isOutline(k.key)).map((k) => (
+              <button key={k.key} onClick={() => fill(sel, k.key)} className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-3 text-left text-sm font-medium text-slate-800 hover:border-violet-400 active:bg-violet-50">
+                <span className="h-4 w-4 shrink-0 rounded" style={{ background: isReference(k.key) && k.key !== "cutout" ? "#94a3b8" : k.color }} />{k.label}</button>))}</div>
           </div>)}
 
         {!ref && <div>
@@ -432,6 +536,10 @@ export function SiteDrawingEditor(p: Props) {
 
         {p.canEdit && <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3">
           <button onClick={() => { setEditPts(!editPts); setVertex(null); }} className={`${btn} ${editPts ? "bg-violet-700 text-white" : "border border-slate-300 text-slate-800"}`}>{editPts ? "✓ Done moving points" : "✥ Move points"}</button>
+          {sel.kind !== "count" && <span className="inline-flex items-center gap-1 rounded-xl border border-slate-300 p-1">
+            <span className="px-1.5 text-xs font-medium text-slate-500">Turn</span>
+            {[-15, -1, 1, 15].map((d) => <button key={d} onClick={() => update(sel.id, { points: rotatePoints(sel.points, d) })} className="rounded-lg px-2 py-1.5 text-sm font-semibold text-slate-800 hover:bg-slate-100 active:bg-violet-50" aria-label={`Turn ${d} degrees`}>{d < 0 ? "↺" : "↻"}{Math.abs(d)}°</button>)}
+          </span>}
           {sel.kind === "count" && <button onClick={() => { setDrawCat(sel.category); setTool("count"); setDraft([]); setPanel("none"); removeAfterMerge.current = sel.id; }} className={`${btn} border border-slate-300 text-slate-800`}>＋ Add spots</button>}
           <details className="confirm-pop">
             <summary className={`${btn} cursor-pointer border border-red-200 text-red-700`}>🗑 Delete</summary>
@@ -456,7 +564,7 @@ export function SiteDrawingEditor(p: Props) {
       setDraft([]); setTool("select"); setSelected(into); setPanel("shape");
       return;
     }
-    finishDraft(draft);
+    finishShape(draft, "count");
   };
 
   const listPanel = (
@@ -501,6 +609,7 @@ export function SiteDrawingEditor(p: Props) {
         </ul>
         <p className="text-xs text-slate-500">Price book prices. Change prices, add other items and discounts on the quote. Turf and paver choices from the price book come along as options for the customer.</p>
       </> : <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">Nothing to quote yet. Tap a shape and add price book items to it.</p>}
+      {shapes.some((x) => isOutline(x.category)) && <p className="rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-600">{shapes.filter((x) => isOutline(x.category)).length} outline(s) aren&apos;t filled yet, so they&apos;re only on the drawing. Tap one to fill it.</p>}
       {missing.length > 0 && <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">No items yet on: {missing.map((s) => s.label || categoryOf(s.category).label).join(", ")}.</p>}
       {p.canEdit && <>
         <label className="block text-xs font-medium text-slate-500">Put it on
@@ -552,9 +661,9 @@ export function SiteDrawingEditor(p: Props) {
     </SidePanel>
   );
 
-  const toolBtn = (k: ShapeKind, icon: React.ReactNode) => (
-    <button onClick={() => (tool === k ? cancelDraw() : startTool(k))} className={`flex h-14 w-16 flex-col items-center justify-center rounded-xl text-[11px] font-semibold md:h-16 ${tool === k || pickKind === k ? "bg-violet-700 text-white" : "text-slate-700 hover:bg-slate-100"}`}>
-      {icon}<span className="mt-0.5">{KIND_NAME[k]}</span></button>
+  const toolBtn = (k: Exclude<Tool, "select">, icon: React.ReactNode) => (
+    <button onClick={() => (tool === k ? cancelDraw() : startTool(k))} className={`flex h-14 w-[3.6rem] flex-col items-center justify-center rounded-xl text-[11px] font-semibold md:h-16 md:w-16 ${tool === k || pickKind === k ? "bg-violet-700 text-white" : "text-slate-700 hover:bg-slate-100"}`}>
+      {icon}<span className="mt-0.5">{TOOL_NAME[k]}</span></button>
   );
   const svg = (d: string) => <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>;
 
@@ -591,10 +700,11 @@ export function SiteDrawingEditor(p: Props) {
         {/* Tools: down the left on iPad, along the bottom on phones */}
         {p.canEdit && !placing && (
           <nav className="absolute bottom-[calc(0.75rem+env(safe-area-inset-bottom))] left-1/2 z-[1000] flex -translate-x-1/2 gap-1 rounded-2xl bg-white/95 p-1.5 shadow-xl md:bottom-auto md:left-3 md:top-3 md:translate-x-0 md:flex-col">
-            {toolBtn("area", svg("M4 7l7-4 9 5-3 12-11-2z"))}
-            {toolBtn("line", svg("M4 19L10 9l5 5 5-10"))}
+            {toolBtn("straight", svg("M4 19L10 5l10 6-6 9z"))}
+            {toolBtn("pen", svg("M3 21c3-1 4-4 7-4s3 3 6 2 3-6 5-8M15 4l5 5-9 9H6v-5z"))}
+            {toolBtn("box", svg("M4 6h16v12H4z"))}
             {toolBtn("count", svg("M12 21s-6-5.5-6-11a6 6 0 0112 0c0 5.5-6 11-6 11zM12 12a2 2 0 100-4 2 2 0 000 4z"))}
-            <label className="flex h-14 w-16 cursor-pointer flex-col items-center justify-center rounded-xl text-[11px] font-semibold text-slate-700 hover:bg-slate-100 md:h-16">
+            <label className="flex h-14 w-[3.6rem] cursor-pointer flex-col items-center justify-center rounded-xl text-[11px] font-semibold text-slate-700 hover:bg-slate-100 md:h-16 md:w-16">
               {svg("M12 3v12M7 10l5 5 5-5M5 21h14")}<span className="mt-0.5">Moasure</span>
               <input type="file" accept=".dxf,.csv,.kml,.txt,text/csv,application/dxf,application/vnd.google-earth.kml+xml" className="hidden" onChange={(e) => { void onFile(e.target.files?.[0]); e.target.value = ""; }} data-testid="moasure-file" />
             </label>
@@ -609,7 +719,7 @@ export function SiteDrawingEditor(p: Props) {
         {/* Picking what the new shape is */}
         {pickKind && (
           <div className="absolute inset-x-3 top-3 z-[1001] mx-auto max-w-lg rounded-2xl bg-white p-4 shadow-2xl md:left-24">
-            <div className="mb-3 flex items-center"><h2 className="flex-1 text-base font-bold text-slate-900">New {KIND_NAME[pickKind].toLowerCase()}: what is it?</h2>
+            <div className="mb-3 flex items-center"><h2 className="flex-1 text-base font-bold text-slate-900">Count: what are you counting?</h2>
               <button onClick={() => setPickKind(null)} className="rounded-full p-2 text-slate-500 hover:bg-slate-100" aria-label="Close">✕</button></div>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{CATEGORIES.filter((c) => c.kind === pickKind).map((c) => (
               <button key={c.key} onClick={() => chooseCategory(c.key)} className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-3 text-left text-sm font-medium text-slate-800 hover:border-violet-400 active:bg-violet-50">
@@ -619,10 +729,13 @@ export function SiteDrawingEditor(p: Props) {
         {/* Drawing in progress */}
         {tool !== "select" && (
           <div className="absolute inset-x-3 top-3 z-[1001] mx-auto flex max-w-xl flex-wrap items-center gap-2 rounded-2xl bg-slate-900/90 p-2 pl-4 text-white shadow-2xl md:left-24">
-            <p className="min-w-0 flex-1 text-sm"><b>{categoryOf(drawCat).label}</b><span className="block text-xs text-slate-300">{HINT[tool]}{draft.length > 0 && ` ${draft.length} point${draft.length > 1 ? "s" : ""}.`}</span></p>
-            <button onClick={() => setDraft(draft.slice(0, -1))} disabled={!draft.length} className={`${btn} bg-white/10`}>↶</button>
+            <b className="min-w-[3.5rem] flex-1 truncate text-sm">{tool === "count" ? categoryOf(drawCat).label : TOOL_NAME[tool]}</b>
+            <p className="order-last basis-full pr-2 text-xs text-slate-300">{HINT[tool]}{draft.length > 0 && ` ${draft.length} point${draft.length > 1 ? "s" : ""}.`}</p>
+            {(tool === "straight" || tool === "count") && <button onClick={() => setDraft(draft.slice(0, -1))} disabled={!draft.length} className={`${btn} bg-white/10`} aria-label="Undo point">↶</button>}
             <button onClick={() => { removeAfterMerge.current = null; cancelDraw(); }} className={`${btn} bg-white/10`}>Cancel</button>
-            <button onClick={finishCount} disabled={draft.length < (tool === "area" ? 3 : tool === "line" ? 2 : 1)} className={`${btn} bg-violet-500 text-white`}>Done</button>
+            {tool === "straight" && <button onClick={() => finishShape(draft, "area")} disabled={draft.length < 3} className={`${btn} bg-white/10`}>Close<span className="hidden sm:inline">&nbsp;shape</span></button>}
+            {tool === "straight" && <button onClick={() => finishShape(draft, "line")} disabled={draft.length < 2} className={`${btn} bg-violet-500 text-white`}>Done</button>}
+            {tool === "count" && <button onClick={finishCount} disabled={!draft.length} className={`${btn} bg-violet-500 text-white`}>Done</button>}
           </div>)}
 
         {/* Removing a point */}

@@ -3,7 +3,7 @@
  * the satellite view under the shapes, every edge's length, each shape's name and size, a scale bar, and a key.
  * Runs in the browser. Tiles come from /api/map-tile (same site), so the canvas can be saved.
  */
-import { categoryOf, edgeFt, fmtMeasure, labelPoint, measureAll, isReference, type DrawingData, type Pt } from "@/lib/site-drawing";
+import { categoryOf, edgeFt, fmtMeasure, labelPoint, measureAll, isReference, isOutline, type DrawingData, type Pt } from "@/lib/site-drawing";
 
 const TILE = 256;
 const worldPx = (p: Pt, z: number): [number, number] => {
@@ -71,7 +71,7 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   const order = [...shapes].sort((a, b) => (isReference(b.category) ? 1 : 0) - (isReference(a.category) ? 1 : 0) || ["area", "line", "count"].indexOf(a.kind) - ["area", "line", "count"].indexOf(b.kind));
   for (const s of order) {
     const c = categoryOf(s.category), xy = s.points.map(at), ref = isReference(s.category) && s.category !== "cutout";
-    ctx.setLineDash(ref ? [14, 10] : []);
+    ctx.setLineDash(ref && !isOutline(s.category) ? [14, 10] : []);
     if (s.kind === "area" && xy.length >= 3) {
       ctx.beginPath(); xy.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath();
       if (!ref) { ctx.fillStyle = c.color + (s.category === "cutout" ? "88" : "59"); ctx.fill(); }

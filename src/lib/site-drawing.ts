@@ -34,6 +34,9 @@ export type DrawingData = { center: Pt; zoom: number; shapes: Shape[]; satellite
 export type Category = { key: string; kind: ShapeKind; label: string; color: string; words: string[] };
 /** The shape types reps pick from. `words` find matching price book items when no default items are saved. */
 export const CATEGORIES: Category[] = [
+  // Drawn first and filled later (ArcSite style): Straight, Pen and Box make these, then the rep taps one to fill it.
+  { key: "outline", kind: "area", label: "Outline (not filled yet)", color: "#f8fafc", words: [] },
+  { key: "line_outline", kind: "line", label: "Line (not set yet)", color: "#f8fafc", words: [] },
   { key: "turf", kind: "area", label: "Turf", color: "#16a34a", words: ["turf", "grass", "synthetic"] },
   { key: "putting_green", kind: "area", label: "Putting green", color: "#65a30d", words: ["putting", "green"] },
   { key: "pavers", kind: "area", label: "Pavers", color: "#ea580c", words: ["paver"] },
@@ -58,7 +61,9 @@ export const CATEGORIES: Category[] = [
 ];
 export const categoryOf = (key: string) => CATEGORIES.find((c) => c.key === key) ?? CATEGORIES.find((c) => c.key === "area_other")!;
 /** Outlines that are only there to draw on top of (a Moasure property outline): never priced. */
-export const isReference = (category: string) => category === "reference" || category === "reference_line" || category === "cutout";
+export const isReference = (category: string) => category === "reference" || category === "reference_line" || category === "cutout" || isOutline(category);
+/** Drawn but not filled with a type yet. */
+export const isOutline = (category: string) => category === "outline" || category === "line_outline";
 export const UNIT_OF: Record<ShapeKind, string> = { area: "sq ft", line: "ft", count: "" };
 
 const FT_PER_M = 3.280839895;
@@ -134,6 +139,19 @@ export function footprintFt(points: Pt[]) {
   return { width: Math.round(a * 10) / 10, length: Math.round(b * 10) / 10 };
 }
 
+/** Turns points around their middle by `deg` degrees clockwise (the size stays the same). */
+export function rotatePoints(points: Pt[], deg: number): Pt[] {
+  if (points.length < 2) return points;
+  const lat0 = refLat(points), k = Math.cos((lat0 * Math.PI) / 180);
+  const lats = points.map((p) => p[0]), lngs = points.map((p) => p[1]);
+  const c: Pt = [(Math.min(...lats) + Math.max(...lats)) / 2, (Math.min(...lngs) + Math.max(...lngs)) / 2];
+  const a = (-deg * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
+  return points.map(([lat, lng]) => {
+    const x = (lng - c[1]) * k, y = lat - c[0];
+    return [c[0] + x * sin + y * cos, c[1] + (x * cos - y * sin) / k] as Pt;
+  });
+}
+
 /** Center of a shape's points, for its label. Areas use the polygon centroid. */
 export function labelPoint(s: Shape): Pt | null {
   if (!s.points.length) return null;
@@ -154,7 +172,8 @@ export function labelPoint(s: Shape): Pt | null {
   if (s.kind === "line" && s.points.length >= 2) {
     const mid = Math.floor((s.points.length - 1) / 2);
     const [a, b] = [s.points[mid], s.points[mid + 1]];
-    return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    // A third of the way along, so the name doesn't sit on the edge's length label (which is in the middle).
+    return [a[0] + (b[0] - a[0]) * 0.3, a[1] + (b[1] - a[1]) * 0.3];
   }
   return [refLat(s.points), s.points.reduce((t, p) => t + p[1], 0) / s.points.length];
 }

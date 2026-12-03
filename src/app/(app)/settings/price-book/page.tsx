@@ -126,7 +126,7 @@ export default async function PriceBookPage({ searchParams }: { searchParams: Pr
           <ul className="divide-y divide-slate-100">{list.map((p) => (
             <li key={p.id} id={`item-${p.id}`} className="scroll-mt-20">
                 <Link href={hrefFor(p.id, editing !== p.id)} scroll={false} className={`flex cursor-pointer items-center gap-3 px-4 py-2.5 text-sm hover:bg-slate-50 ${editing === p.id ? "bg-slate-50" : ""}`}>
-                  {p.imageMime ? <img src={`/settings/price-book/photo/${p.id}?v=${p.updatedAt.getTime()}`} alt="" className="h-9 w-9 rounded object-cover" /> : <span className="h-9 w-9 rounded bg-slate-100" />}
+                  {p.imageMime ? <img src={`/settings/price-book/photo/${p.id}?v=${p.updatedAt.getTime()}`} alt="" loading="lazy" decoding="async" className="h-9 w-9 rounded object-cover" /> : <span className="h-9 w-9 rounded bg-slate-100" />}
                   <span className="min-w-0 flex-1"><span className={`block truncate font-medium ${p.active ? "text-slate-900" : "text-slate-400"}`}>{p.name}</span>
                     <span className="block truncate text-xs text-slate-500">{[p.sku ? `SKU ${p.sku}` : null, p.choiceGroup ? `choice: ${p.choiceGroup}` : null, p.selectionGroups.length ? `picks: ${p.selectionGroups.map((g) => g.name).join(", ")}` : null, !p.description ? "no customer description" : null, !p.active ? "inactive" : null].filter(Boolean).join(" · ")}</span></span>
                   {p.onPo ? <span className="rounded bg-emerald-100 px-1.5 text-xs text-emerald-800" title="Goes on purchase orders">PO{p.vendor ? `: ${p.vendor.name}` : ""}{p.poUnit && Number(p.poPer) ? ` · ${p.poOp === "multiply" ? "×" : "÷"}${Number(p.poPer)} = ${p.poUnit}` : ""}</span>

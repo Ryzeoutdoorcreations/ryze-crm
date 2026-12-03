@@ -2,7 +2,7 @@
  * Site drawings (RyzeOS's own ArcSite, David 2026-12-03). Shared by the drawing screen (browser) and the server, so
  * both measure the same way. No database or server code in here.
  *
- * A drawing is a list of shapes traced on the satellite map:
+ * A drawing is a list of shapes, drawn on a grid in feet (like ArcSite) or traced on the satellite map:
  *  - area  (turf, pavers, gravel…): a closed outline, measured in square feet (and its perimeter in feet)
  *  - line  (curbing, walls, fence…): an open line, measured in linear feet
  *  - count (trees, lights, fire pits…): dropped pins, each pin is one
@@ -30,8 +30,13 @@ export type Shape = {
   /** Hook for the 3D pergola designer: the design made for this pergola area, once that tool exists */
   pergolaDesignId?: string | null;
   notes?: string | null;
+  /** "Add Dimensions": every side shows a dimension line on the drawing and its picture */
+  dims?: boolean;
+  /** Symbols (counts): how wide each one is drawn, in feet */
+  size?: number | null;
 };
-export type DrawingData = { center: Pt; zoom: number; shapes: Shape[]; satellite?: boolean };
+/** `origin` is the fixed spot the grid is measured from, so the 1-foot grid lines stay put between visits. */
+export type DrawingData = { center: Pt; zoom: number; shapes: Shape[]; satellite?: boolean; origin?: Pt };
 
 export type Category = { key: string; kind: ShapeKind; label: string; color: string; words: string[] };
 /** The shape types reps pick from. `words` find matching price book items when no default items are saved. */
@@ -56,6 +61,8 @@ export const CATEGORIES: Category[] = [
   { key: "drip", kind: "line", label: "Irrigation / drip", color: "#2563eb", words: ["drip", "irrigat", "sprinkler"] },
   { key: "line_other", kind: "line", label: "Other line", color: "#be185d", words: [] },
   { key: "reference_line", kind: "line", label: "Reference line (not priced)", color: "#e2e8f0", words: [] },
+  { key: "structure", kind: "line", label: "Wall (house, not priced)", color: "#4b5563", words: [] },
+  { key: "dimension", kind: "line", label: "Dimension (not priced)", color: "#1d4ed8", words: [] },
   { key: "tree", kind: "count", label: "Tree / plant", color: "#22c55e", words: ["tree", "plant", "shrub"] },
   { key: "light", kind: "count", label: "Light", color: "#facc15", words: ["light", "lamp"] },
   { key: "feature", kind: "count", label: "Fire pit / BBQ / feature", color: "#f97316", words: ["fire", "bbq", "island", "kitchen", "fountain"] },
@@ -64,7 +71,9 @@ export const CATEGORIES: Category[] = [
 ];
 export const categoryOf = (key: string) => CATEGORIES.find((c) => c.key === key) ?? CATEGORIES.find((c) => c.key === "area_other")!;
 /** Outlines that are only there to draw on top of (a Moasure property outline): never priced. */
-export const isReference = (category: string) => category === "reference" || category === "reference_line" || category === "cutout" || category === "text" || isOutline(category);
+export const isReference = (category: string) => category === "reference" || category === "reference_line" || category === "cutout" || category === "text" || category === "structure" || category === "dimension" || isOutline(category);
+/** How wide a symbol is drawn when the rep hasn't sized it (feet). */
+export const symbolFt = (s: Pick<Shape, "category" | "size">) => s.size && s.size > 0 ? s.size : s.category === "tree" ? 5 : s.category === "feature" ? 4 : s.category === "light" ? 1.5 : 2;
 /** Drawn but not filled with a type yet. */
 export const isOutline = (category: string) => category === "outline" || category === "line_outline";
 export const UNIT_OF: Record<ShapeKind, string> = { area: "sq ft", line: "ft", count: "", text: "" };
@@ -122,7 +131,9 @@ export function itemQty(item: ShapeItem, m: Measured) {
   const f = Number.isFinite(item.factor) ? item.factor : 1;
   if (item.basis === "fixed") return Math.max(0, Math.round(f * 100) / 100);
   const base = item.basis === "perimeter" ? m.perimeter : m.measure;
-  return Math.max(0, Math.ceil(base * f - 1e-6));
+  // A hair over a whole foot (the map's rounding) isn't another foot: 125.0001 sq ft is 125.
+  const v = base * f;
+  return Math.max(0, Math.ceil(v - Math.max(1e-6, v * 1e-4)));
 }
 
 /** Width × length of a pergola area: the smallest rectangle around it, for the 3D pergola designer. */
@@ -229,7 +240,8 @@ export function cleanDrawing(raw: unknown): DrawingData {
     return [{ id: str(s.id, 40) || Math.random().toString(36).slice(2, 10), kind: s.kind, category: s.kind === "text" ? "text" : str(s.category, 40) || `${s.kind}_other`, label: str(s.label, s.kind === "text" ? 300 : 80),
       points, items, override: typeof s.override === "number" && Number.isFinite(s.override) && s.override >= 0 ? s.override : null,
       subtractFrom: typeof s.subtractFrom === "string" && s.subtractFrom ? s.subtractFrom.slice(0, 40) : null,
-      pergolaDesignId: typeof s.pergolaDesignId === "string" ? s.pergolaDesignId.slice(0, 60) : null, notes: str(s.notes, 1000) || null }];
+      pergolaDesignId: typeof s.pergolaDesignId === "string" ? s.pergolaDesignId.slice(0, 60) : null, notes: str(s.notes, 1000) || null,
+      ...(s.dims === true ? { dims: true } : {}), ...(typeof s.size === "number" && Number.isFinite(s.size) && s.size > 0 && s.size <= 200 ? { size: s.size } : {}) }];
   });
-  return { center: pt(r.center) ?? [33.3, -111.84], zoom: Math.min(23, Math.max(3, num(r.zoom, 20))), shapes, satellite: r.satellite !== false };
+  return { center: pt(r.center) ?? [33.3, -111.84], zoom: Math.min(23, Math.max(3, num(r.zoom, 20))), shapes, satellite: r.satellite !== false, ...(pt(r.origin) ? { origin: pt(r.origin)! } : {}) };
 }

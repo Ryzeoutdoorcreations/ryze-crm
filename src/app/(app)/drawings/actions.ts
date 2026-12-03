@@ -39,7 +39,7 @@ export async function createDrawing(formData: FormData) {
   }
   const count = await db.siteDrawing.count({ where: { customerId } });
   const d = await db.siteDrawing.create({ data: { customerId, propertyId: prop?.id ?? null, opportunityId: c.opportunities[0]?.id ?? null,
-    name: str(formData, "name") || (count ? `Design ${count + 1}` : "Design"), data: { center, zoom, shapes: [], satellite: true }, createdById: session.user.id, updatedById: session.user.id } });
+    name: str(formData, "name") || (count ? `Design ${count + 1}` : "Design"), data: { center, zoom, shapes: [], satellite: false, origin: center }, createdById: session.user.id, updatedById: session.user.id } });
   await audit(session.user.id, "site_drawing", d.id, "create", { customerId });
   redirect(`/drawings/${d.id}`);
 }

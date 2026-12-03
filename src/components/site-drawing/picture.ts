@@ -4,7 +4,7 @@
  * Runs in the browser. Tiles come from /api/map-tile (same site), so the canvas can be saved.
  */
 import { fillFor, type SwatchProduct } from "./textures";
-import { categoryOf, edgeFt, fmtMeasure, labelPoint, measureAll, isReference, isOutline, type DrawingData, type Pt } from "@/lib/site-drawing";
+import { categoryOf, edgeFt, fmtMeasure, labelPoint, measureAll, isReference, isOutline, symbolFt, type DrawingData, type Pt } from "@/lib/site-drawing";
 
 const TILE = 256;
 const worldPx = (p: Pt, z: number): [number, number] => {
@@ -30,8 +30,9 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   if (!pts.length) return null;
   const MAXW = 1800, MAXH = 1200, PAD = 90;
   // Biggest zoom (sharpest) at which every shape fits.
-  let z = 21;
-  for (; z > 12; z--) {
+  // A grid drawing has no satellite tiles to stay sharp for, so it can zoom in further and fill the picture.
+  let z = data.satellite === false ? 24 : 21;
+  for (; z > 12; z -= data.satellite === false ? 0.25 : 1) {
     const px = pts.map((p) => worldPx(p, z));
     const w = Math.max(...px.map((p) => p[0])) - Math.min(...px.map((p) => p[0])), h = Math.max(...px.map((p) => p[1])) - Math.min(...px.map((p) => p[1]));
     if (w <= MAXW - 2 * PAD && h <= MAXH - 2 * PAD) break;
@@ -44,15 +45,16 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   if (H < 800) { y0 -= (800 - H) / 2; H = 800; }
   W = Math.round(W); H = Math.round(H);
   const measured = measureAll(shapes);
-  const keyRows = shapes.filter((s) => s.kind !== "text");
+  const keyRows = shapes.filter((s) => s.kind !== "text" && s.category !== "structure" && s.category !== "dimension" && !isOutline(s.category));
   const KEY = 64 + Math.ceil(keyRows.length / 2) * 40 + 24;
 
   const canvas = document.createElement("canvas");
   canvas.width = W; canvas.height = H + KEY;
   const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = "#f1f5f9"; ctx.fillRect(0, 0, W, H);
+  const light = data.satellite === false, ink = light ? "#111827" : "#ffffff";
+  ctx.fillStyle = light ? "#fbfaf7" : "#f1f5f9"; ctx.fillRect(0, 0, W, H);
   // Grid (shows when there's no satellite picture)
-  ctx.strokeStyle = "#e2e8f0"; ctx.lineWidth = 1;
+  ctx.strokeStyle = light ? "#efe4dc" : "#e2e8f0"; ctx.lineWidth = 1;
   for (let gx = 0; gx < W; gx += 40) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke(); }
   for (let gy = 0; gy < H; gy += 40) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke(); }
 
@@ -95,13 +97,29 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
       const f = !ref && s.category !== "cutout" ? fillFor(s, products) : null, pat = f ? patterns.get(f.key) : undefined;
       if (pat) { ctx.globalAlpha = 0.95; ctx.fillStyle = pat; ctx.fill(); ctx.globalAlpha = 1; }
       else if (!ref) { ctx.fillStyle = c.color + (s.category === "cutout" ? "88" : "59"); ctx.fill(); }
-      ctx.strokeStyle = ref ? "#ffffff" : c.color; ctx.lineWidth = ref ? 3 : 4; ctx.stroke();
+      ctx.strokeStyle = pat ? (light ? "#1f2937" : "#ffffff") : ref ? ink : c.color; ctx.lineWidth = pat ? 2 : ref ? 3 : 4; ctx.stroke();
+    } else if (s.category === "structure" && xy.length >= 2) {
+      // house walls: a thick grey band with a dark edge, like ArcSite's Wall
+      const wpx = Math.max(8, 0.7 / ftPx);
+      ctx.setLineDash([]); ctx.lineJoin = "miter";
+      ctx.beginPath(); xy.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      ctx.strokeStyle = "#111827"; ctx.lineWidth = wpx + 4; ctx.stroke();
+      ctx.strokeStyle = "#6b7280"; ctx.lineWidth = wpx; ctx.stroke();
+      ctx.lineJoin = "round";
+    } else if (s.category === "dimension") {
+      continue; // drawn with the labels
     } else if (s.kind === "line" && xy.length >= 2) {
       ctx.beginPath(); xy.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-      ctx.strokeStyle = "rgba(15,23,42,.55)"; ctx.lineWidth = 9; ctx.stroke();
-      ctx.strokeStyle = ref ? "#ffffff" : c.color; ctx.lineWidth = 6; ctx.stroke();
+      if (!light) { ctx.strokeStyle = "rgba(15,23,42,.55)"; ctx.lineWidth = 9; ctx.stroke(); }
+      ctx.strokeStyle = ref ? ink : c.color; ctx.lineWidth = ref ? 3 : 6; ctx.stroke();
     } else if (s.kind === "count") {
-      for (const [x, y] of xy) { ctx.beginPath(); ctx.arc(x, y, 12, 0, Math.PI * 2); ctx.fillStyle = c.color; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = "#fff"; ctx.stroke(); }
+      const r = Math.max(10, symbolFt(s) / ftPx / 2);
+      for (const [x, y] of xy) {
+        ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = s.category === "tree" ? "rgba(255,255,255,.92)" : c.color + "40"; ctx.fill();
+        ctx.lineWidth = 2.5; ctx.strokeStyle = s.category === "tree" ? "#15803d" : c.color; ctx.stroke();
+        if (s.category === "tree") for (let k = 0; k < 10; k++) { const a = (k / 10) * Math.PI * 2; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a) * r * 0.9, y + Math.sin(a) * r * 0.9); ctx.lineWidth = 1.2; ctx.stroke(); }
+        else { ctx.beginPath(); ctx.arc(x, y, r * 0.45, 0, Math.PI * 2); ctx.fillStyle = c.color; ctx.fill(); }
+      }
     }
     ctx.setLineDash([]);
   }
@@ -113,7 +131,7 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   ctx.font = "600 22px system-ui, -apple-system, sans-serif";
   for (const s of order) {
     const lp = labelPoint(s);
-    if (!lp || s.kind === "count" || s.kind === "text") continue;
+    if (!lp || s.kind === "count" || s.kind === "text" || s.category === "structure" || s.category === "dimension" || isOutline(s.category)) continue;
     const c = categoryOf(s.category), m = measured.get(s.id)!, [x, y] = at(lp);
     const text = `${s.label || c.label} · ${fmtMeasure(m.measure, s.kind)}`;
     // Inside another shape (a cutout in a lawn): nudge it down until it has its own spot.
@@ -125,7 +143,7 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   ctx.font = "600 18px system-ui, -apple-system, sans-serif";
   for (const s of order) {
     // Freehand curves (many tiny sides) and two-point lines (the name says the length) skip side lengths, like the screen.
-    if (s.kind === "count" || s.kind === "text" || s.points.length < 2 || s.points.length > 12 || (s.kind === "line" && s.points.length === 2)) continue;
+    if (s.kind === "count" || s.kind === "text" || s.dims || s.category === "dimension" || s.category === "structure" || s.points.length < 2 || s.points.length > 12 || (s.kind === "line" && s.points.length === 2)) continue;
     const n = s.points.length, edges = s.kind === "area" && n >= 3 ? n : n - 1;
     for (let k = 0; k < edges; k++) {
       const a = s.points[k], b = s.points[(k + 1) % n], ft = edgeFt(a, b);
@@ -134,6 +152,36 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
       if (ft < 2 || Math.hypot(bx - ax, by - ay) < 55 || !free(x, y, w, 29)) continue;
       take(x, y, w, 29);
       pill(ctx, text, x, y, 18);
+    }
+  }
+  // Measurements and "Add Dimensions": dimension lines with arrows and the length, like the screen
+  const dimLine = (a: Pt, b: Pt, off: number) => {
+    const [ax, ay] = at(a), [bx, by] = at(b), L = Math.hypot(bx - ax, by - ay);
+    if (L < 30) return;
+    const ux = (bx - ax) / L, uy = (by - ay) / L, nx = -uy * off, ny = ux * off;
+    const p1 = [ax + nx, ay + ny], p2 = [bx + nx, by + ny];
+    ctx.strokeStyle = "#111827"; ctx.lineWidth = 2; ctx.setLineDash([]);
+    ctx.beginPath(); ctx.moveTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]);
+    if (off) { ctx.moveTo(ax, ay); ctx.lineTo(p1[0] + nx * 0.3, p1[1] + ny * 0.3); ctx.moveTo(bx, by); ctx.lineTo(p2[0] + nx * 0.3, p2[1] + ny * 0.3); }
+    for (const [px, py, d] of [[p1[0], p1[1], 1], [p2[0], p2[1], -1]]) {
+      ctx.moveTo(px, py); ctx.lineTo(px + d * (ux * 12 - uy * 5), py + d * (uy * 12 + ux * 5));
+      ctx.moveTo(px, py); ctx.lineTo(px + d * (ux * 12 + uy * 5), py + d * (uy * 12 - ux * 5));
+    }
+    ctx.stroke();
+    const ft = edgeFt(a, b), inches = Math.round(ft * 12), text = inches % 12 ? `${Math.floor(inches / 12)}' ${inches % 12}"` : `${Math.round(inches / 12)}'`;
+    const mx = (p1[0] + p2[0]) / 2, my = (p1[1] + p2[1]) / 2;
+    take(mx, my, text.length * 11 + 16, 29);
+    pill(ctx, text, mx, my, 18, "#ffffff", "#111827");
+  };
+  for (const s of order) {
+    if (s.category === "dimension" && s.points.length >= 2) dimLine(s.points[0], s.points[s.points.length - 1], 0);
+    else if (s.dims && (s.kind === "area" || s.kind === "line") && s.points.length <= 40) {
+      const n = s.points.length, xy = s.points.map(at), cx = xy.reduce((t, q) => t + q[0], 0) / n, cy = xy.reduce((t, q) => t + q[1], 0) / n;
+      for (let k = 0; k < (s.kind === "area" ? n : n - 1); k++) {
+        const a = xy[k], b = xy[(k + 1) % n], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / L, ny = (b[0] - a[0]) / L;
+        const inward = s.kind === "area" && (cx - (a[0] + b[0]) / 2) * nx + (cy - (a[1] + b[1]) / 2) * ny > 0;
+        dimLine(s.points[k], s.points[(k + 1) % n], inward ? -30 : 30);
+      }
     }
   }
   for (const [text, x, y] of names) pill(ctx, text, x, y, 22, "rgba(255,255,255,.94)", "#0f172a");

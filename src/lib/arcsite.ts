@@ -108,7 +108,7 @@ export async function withPriceBook(lines: ReturnType<typeof linesFromArcsite>) 
   const skus = [...new Set(lines.map((l) => l.sku).filter(Boolean))] as string[];
   const ids = [...new Set(lines.map((l) => l.arcProductId).filter(Boolean))] as string[];
   const names = [...new Set(lines.map((l) => l.name))];
-  const products = await db.product.findMany({ where: { OR: [{ sku: { in: skus, mode: "insensitive" } }, { arcsiteProductId: { in: ids } }, { name: { in: names, mode: "insensitive" } }] } });
+  const products = await db.product.findMany({ where: { OR: [{ sku: { in: skus, mode: "insensitive" } }, { arcsiteProductId: { in: ids } }, { name: { in: names, mode: "insensitive" } }] }, omit: { imageData: true } });
   const priceBookWins = String(await getSetting("arcsite.priceSource")) === "pricebook";
   // A price book item with no customer description learns it from the first ArcSite design that has one.
   const learned = new Set<string>();
@@ -138,7 +138,7 @@ export async function withPriceBook(lines: ReturnType<typeof linesFromArcsite>) 
 export async function withAlternatives(lines: Awaited<ReturnType<typeof withPriceBook>>) {
   const groups = [...new Set(lines.map((l) => l.choiceGroup).filter(Boolean))] as string[];
   if (!groups.length) return lines;
-  const alts = await db.product.findMany({ where: { choiceGroup: { in: groups }, active: true }, orderBy: { price: "asc" } });
+  const alts = await db.product.findMany({ where: { choiceGroup: { in: groups }, active: true }, orderBy: { price: "asc" }, omit: { imageData: true } });
   const out: typeof lines = [];
   for (const l of lines) {
     out.push(l);

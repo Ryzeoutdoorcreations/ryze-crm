@@ -9,6 +9,7 @@ import { setSetting } from "@/lib/settings";
 import { cleanDrawing, cleanLook, CATEGORIES, type ShapeItem } from "@/lib/site-drawing";
 import { drawingKits, drawingLineLooks, drawingSymbols, quoteFromDrawing, type StoredSymbol } from "@/lib/site-drawings";
 import { locate } from "@/lib/geo";
+import { PROPERTY_ORDER } from "@/lib/properties";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 
@@ -25,7 +26,7 @@ export async function createDrawing(formData: FormData) {
   const session = await requireAccess("quotes", "create");
   const customerId = str(formData, "customerId");
   await assertCustomer(session, customerId);
-  const c = await db.customer.findUniqueOrThrow({ where: { id: customerId }, include: { properties: { orderBy: { createdAt: "asc" } },
+  const c = await db.customer.findUniqueOrThrow({ where: { id: customerId }, include: { properties: { orderBy: PROPERTY_ORDER },
     opportunities: { where: { stage: { isWon: false, isLost: false } }, orderBy: { updatedAt: "desc" }, take: 1, select: { id: true, propertyId: true } } } });
   const prop = c.properties.find((p) => p.id === str(formData, "propertyId")) ?? c.properties.find((p) => p.id === c.opportunities[0]?.propertyId) ?? c.properties[0] ?? null;
   const addr = prop?.street1 ? { street: prop.street1, city: prop.city, state: prop.state, zip: prop.zip }

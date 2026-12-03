@@ -10,6 +10,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { db } from "./db";
+import { PROPERTY_ORDER } from "@/lib/properties";
 
 const AUTH = process.env.SIRO_AUTH_URL ?? "https://auth.siro.ai/oauth2/token";
 const FN = (process.env.SIRO_FUNCTIONS_URL ?? "https://functions.siro.ai/api-externalApi/v1").replace(/\/$/, "");
@@ -50,7 +51,7 @@ const digits = (s?: string | null) => (s ?? "").replace(/\D/g, "");
 /** Sends one appointment to Siro (create or update; cancelled ones are marked deleted). */
 export async function pushAppointmentToSiro(appointmentId: string) {
   const a = await db.appointment.findUniqueOrThrow({ where: { id: appointmentId }, include: {
-    customer: { include: { properties: { take: 1, orderBy: { createdAt: "asc" } } } }, assignedTo: { select: { id: true, name: true, email: true } },
+    customer: { include: { properties: { take: 1, orderBy: PROPERTY_ORDER } } }, assignedTo: { select: { id: true, name: true, email: true } },
     opportunity: { include: { stage: true, property: true } } } });
   const c = a.customer, prop = a.opportunity?.property ?? c.properties[0] ?? null;
   const street = prop?.street1 ?? c.billingStreet1, city = prop?.city ?? c.billingCity, state = prop?.state ?? c.billingState, zip = prop?.zip ?? c.billingZip;

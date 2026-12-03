@@ -23,6 +23,7 @@ import { getSetting } from "./settings";
 import { invoiceToken } from "./invoice-view";
 import { portalFooterLink, portalLink } from "./portal";
 import { DEFAULT_TITLE, repPageUrl, repPhotoUrl } from "./rep-profile";
+import { PROPERTY_ORDER } from "@/lib/properties";
 
 const TZ = "America/Phoenix";
 const KEY = "customers.autoMessages";
@@ -177,7 +178,7 @@ export async function appointmentMovedMessage(appointmentId: string, userId: str
 async function appointmentMessage(appointmentId: string, userId: string | null, kind: "appointment_booked" | "appointment_moved") {
   try {
     const a = await db.appointment.findUniqueOrThrow({ where: { id: appointmentId }, select: { id: true, type: true, status: true, startAt: true, opportunityId: true,
-      assignedTo: { select: { name: true } }, customer: { select: { ...CUSTOMER, billingStreet1: true, billingCity: true, properties: { take: 1, select: { street1: true, city: true } } } } } });
+      assignedTo: { select: { name: true } }, customer: { select: { ...CUSTOMER, billingStreet1: true, billingCity: true, properties: { take: 1, orderBy: PROPERTY_ORDER, select: { street1: true, city: true } } } } } });
     if (!a.customer || !["scheduled", "confirmed"].includes(a.status) || a.startAt <= new Date()) return { skipped: "not upcoming" };
     const c = a.customer;
     return deliver({ kind, ref: `appt:${a.id}:${a.startAt.toISOString()}`, customer: c, userId, opportunityId: a.opportunityId,

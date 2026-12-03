@@ -6,6 +6,7 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf
 import { db } from "./db";
 import { getSetting } from "./settings";
 import type { Scope } from "./contracts";
+import { PROPERTY_ORDER } from "@/lib/properties";
 
 const usd = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 const day = (d: Date | null | undefined) => (d ? d.toLocaleDateString("en-US", { timeZone: "America/Phoenix", month: "long", day: "numeric", year: "numeric" }) : "");
@@ -28,7 +29,7 @@ function wrap(text: string, font: PDFFont, size: number, width: number) {
 
 export async function hicPdf(contractId: string, opts: { logoUrl?: string } = {}) {
   const c = await db.contract.findUnique({ where: { id: contractId }, include: {
-    customer: { select: { displayName: true, phone: true, email: true, properties: { select: { street1: true, street2: true, city: true, state: true, zip: true }, take: 1 } } },
+    customer: { select: { displayName: true, phone: true, email: true, properties: { select: { street1: true, street2: true, city: true, state: true, zip: true }, take: 1, orderBy: PROPERTY_ORDER } } },
     quote: { select: { property: { select: { street1: true, street2: true, city: true, state: true, zip: true } } } },
     invoices: { where: { status: { not: "void" } }, select: { payments: { select: { amount: true, method: true, receivedAt: true } } } } } });
   if (!c) return null;

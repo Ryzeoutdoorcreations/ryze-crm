@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
 import { assertCustomer } from "@/lib/scope";
 import { createDrawing } from "../actions";
+import { PROPERTY_ORDER } from "@/lib/properties";
 
 export const metadata = { title: "New site drawing" };
 const field = "mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-base sm:text-sm";
@@ -12,7 +13,7 @@ const field = "mt-1 block w-full rounded-lg border border-slate-300 bg-white px-
 export default async function NewDrawing({ searchParams }: { searchParams: Promise<{ customer?: string }> }) {
   const session = await requireAccess("quotes", "create");
   const { customer } = await searchParams;
-  const c = customer ? await db.customer.findUnique({ where: { id: customer }, select: { id: true, displayName: true, properties: { select: { id: true, street1: true, city: true }, orderBy: { createdAt: "asc" } }, _count: { select: { siteDrawings: true } } } }) : null;
+  const c = customer ? await db.customer.findUnique({ where: { id: customer }, select: { id: true, displayName: true, properties: { select: { id: true, street1: true, city: true }, orderBy: PROPERTY_ORDER }, _count: { select: { siteDrawings: true } } } }) : null;
   if (!c) notFound();
   await assertCustomer(session, c.id);
   return (

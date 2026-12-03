@@ -19,6 +19,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { db } from "./db";
 import { audit } from "./audit";
 import { siteUrl } from "./email";
+import { PROPERTY_ORDER } from "@/lib/properties";
 
 const KEY = "reviews.nicejob";
 const POLLED_KEY = "reviews.lastPolledAt";
@@ -111,7 +112,7 @@ async function payload(r: { id: string; test: boolean; testEmail: string | null;
 }
 const withPeople = {
   customer: { select: { id: true, displayName: true, firstName: true, lastName: true, email: true, phone: true, reviewOptOut: true, isTest: true,
-    billingStreet1: true, billingCity: true, billingState: true, billingZip: true, properties: { select: { street1: true, city: true, state: true, zip: true }, take: 1 } } },
+    billingStreet1: true, billingCity: true, billingState: true, billingZip: true, properties: { select: { street1: true, city: true, state: true, zip: true }, take: 1, orderBy: PROPERTY_ORDER } } },
   job: { select: { number: true, title: true, completedAt: true } },
 } as const;
 

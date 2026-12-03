@@ -6,6 +6,7 @@ import { usd } from "@/lib/format";
 import { INVOICE_STATUS } from "@/lib/invoices";
 import { SimpleList, filterChips, shortDate, addressLine, type ListRow } from "@/components/simple-list";
 import { INVOICE_DOTS } from "@/lib/status-labels";
+import { PROPERTY_ORDER } from "@/lib/properties";
 
 const PAGE = 50;
 const HEADING: Record<string, string> = { open: "Unpaid invoices", past_due: "Past due", paid: "Paid", draft: "Drafts", void: "Void" };
@@ -25,7 +26,7 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
   const [found, total, outstanding, pastDue, paidMonth] = await Promise.all([
     db.invoice.findMany({ where, orderBy: { number: "desc" }, skip: (p - 1) * PAGE, take: PAGE, select: {
       id: true, number: true, status: true, subject: true, total: true, balance: true, issuedAt: true, createdAt: true, dueAt: true,
-      customer: { select: { displayName: true, properties: { take: 1, select: { street1: true, city: true } } } },
+      customer: { select: { displayName: true, properties: { take: 1, orderBy: PROPERTY_ORDER, select: { street1: true, city: true } } } },
       job: { select: { property: { select: { street1: true, city: true } } } } } }),
     db.invoice.count({ where }),
     db.invoice.aggregate({ where: { ...scope, status: { in: ["sent", "partial", "past_due"] } }, _sum: { balance: true }, _count: true }),

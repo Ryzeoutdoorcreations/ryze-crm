@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
 import { customerScope } from "@/lib/scope";
 import { SimpleList, filterChips, shortDate, addressLine, type ListRow } from "@/components/simple-list";
+import { PROPERTY_ORDER } from "@/lib/properties";
 
 const PAGE = 50;
 /** A job still in progress: in a production stage that isn't completed or cancelled. */
@@ -40,7 +41,7 @@ export default async function Customers({ searchParams }: { searchParams: Promis
   const [found, total] = await Promise.all([
     db.customer.findMany({ where, orderBy: { updatedAt: "desc" }, skip: (p - 1) * PAGE, take: PAGE, select: {
       id: true, displayName: true, archived: true, tags: true, updatedAt: true, billingStreet1: true, billingCity: true,
-      properties: { take: 1, select: { street1: true, city: true } }, _count: { select: { jobs: true } }, jobs: { where: OPEN_JOB, take: 1, select: { id: true } },
+      properties: { take: 1, orderBy: PROPERTY_ORDER, select: { street1: true, city: true } }, _count: { select: { jobs: true } }, jobs: { where: OPEN_JOB, take: 1, select: { id: true } },
       opportunities: { take: 1, orderBy: { updatedAt: "desc" }, select: { stage: { select: { name: true, color: true, isWon: true, isLost: true } } } } } }),
     db.customer.count({ where }),
   ]);

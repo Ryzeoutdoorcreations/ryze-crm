@@ -18,6 +18,8 @@ import { quoteHasPergola } from "@/lib/pergola";
 import { cleanDesign, designChecklist } from "@/lib/pergola-design";
 import { accessoryMap, kitchenProducts } from "@/lib/bbq";
 import { bbqChecklist, cleanBbq } from "@/lib/bbq-design";
+import { AddressPicker } from "@/components/address-picker";
+import { PROPERTY_ORDER, addressOption } from "@/lib/properties";
 
 const PERGOLA_PREFIX: Record<string, string> = { postColor: "Posts", rafterColor: "Rafters", ceilingColor: "Ceiling", fanSpots: "Fans", lightSpots: "Lights" };
 const UNIT: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hour" };
@@ -47,7 +49,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
   const { id } = await params;
   const { option: optionParam, finok, finerror, delerror, sendok, senderror } = await searchParams;
   const emailOn = emailReady();
-  const q = await db.quote.findUnique({ where: { id }, include: { customer: true, property: true, contract: { select: { id: true, number: true, status: true } },
+  const q = await db.quote.findUnique({ where: { id }, include: { customer: { include: { properties: { orderBy: PROPERTY_ORDER } } }, property: true, contract: { select: { id: true, number: true, status: true } },
     options: { orderBy: { order: "asc" }, include: { lineItems: { orderBy: { order: "asc" } } } } } });
   if (!q) notFound();
   await assertCustomer(session, q.customerId);
@@ -100,6 +102,9 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
             {q.property && ` · ${[q.property.street1, q.property.city].filter(Boolean).join(", ")}`}
             {q.arcsiteProjectId && <span className="ml-2 rounded bg-sky-100 px-1.5 py-0.5 text-xs font-medium text-sky-800">From ArcSite</span>}</p>
           <h1 className="text-2xl font-bold text-slate-900">{q.title ?? "Untitled quote"}</h1>
+          {edit && !["converted", "archived"].includes(q.status) && (
+            <AddressPicker kind="quote" id={q.id} value={q.propertyId} label="Job address" className="mt-2 max-w-md"
+              options={q.customer.properties.map((p) => ({ id: p.id, label: addressOption(p) }))} />)}
           <p className="text-sm text-slate-500 mt-1">Status: <b>{q.status.replace("_", " ")}</b> · Created {date(q.createdAt)}{q.sentAt && ` · Sent ${date(q.sentAt)}`}{q.viewedAt && ` · Viewed ${date(q.viewedAt)}`}{q.expiresAt && ` · Expires ${date(q.expiresAt)}`}</p>
           {q.jobberUrl && <a href={q.jobberUrl} className="text-xs text-slate-500 underline" target="_blank">Open original in Jobber</a>}
         </div>

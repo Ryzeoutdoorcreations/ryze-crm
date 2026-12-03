@@ -11,6 +11,7 @@ import { designPalette } from "@/lib/pergola-design";
 import { PergolaShowcase } from "@/components/pergola/pergola-showcase";
 import { PO_STATUS, PO_STYLE } from "@/lib/purchasing";
 import { assignInstallerAction, rebuildPergolaPoAction, saveDatesAction, saveNotesAction, setStageAction } from "../actions";
+import { PROPERTY_ORDER } from "@/lib/properties";
 
 const TZ = "America/Phoenix";
 /** For <input type="datetime-local"> / <input type="date">, in Arizona time. */
@@ -35,7 +36,7 @@ export default async function PergolaInstallPage({ params, searchParams }: { par
     job: { select: { id: true, number: true } },
     contract: { select: { id: true, number: true, signedAt: true } },
     customer: { select: { id: true, displayName: true, phone: true, billingStreet1: true, billingStreet2: true, billingCity: true, billingState: true, billingZip: true,
-      properties: { take: 1, select: { street1: true, street2: true, city: true, state: true, zip: true } } } },
+      properties: { take: 1, orderBy: PROPERTY_ORDER, select: { street1: true, street2: true, city: true, state: true, zip: true } } } },
   } });
   if (!i) notFound();
   const manager = managesPergolas(perms);

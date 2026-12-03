@@ -13,6 +13,7 @@ import { audit } from "./audit";
 import { getSetting } from "./settings";
 import { salesStage } from "./sales-flow";
 import { optionTotals, applyDiscount } from "./quote-math";
+import { PROPERTY_ORDER } from "@/lib/properties";
 
 const BASE = (process.env.ARCSITE_BASE_URL ?? "https://api.arcsite.com/v1").replace(/\/$/, "");
 const token = () => (process.env.ARCSITE_API_TOKEN ?? "").trim();
@@ -340,7 +341,7 @@ export async function pushAppointmentToArcsite(appointmentId: string) {
 /** Creates (or hands to the rep) the ArcSite project for a deal. `repId` is the CRM user who will design it. */
 export async function pushDealToArcsite(opportunityId: string, repId: string | null) {
   const o = await db.opportunity.findUniqueOrThrow({ where: { id: opportunityId }, include: { property: true,
-    customer: { include: { properties: { take: 1, orderBy: { createdAt: "asc" } } } } } });
+    customer: { include: { properties: { take: 1, orderBy: PROPERTY_ORDER } } } } });
   const rep = repId ? await db.user.findUnique({ where: { id: repId }, select: { email: true, name: true } }) : null;
   const a = { assignedTo: rep, customer: o.customer };
   const fallback = (await getSetting("arcsite.projectOwner")).trim();

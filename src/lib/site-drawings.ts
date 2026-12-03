@@ -12,6 +12,7 @@ import { optionTotals, applyDiscount } from "./quote-math";
 import { withAlternatives } from "./arcsite";
 import { cleanDrawing, cleanLook, measureAll, itemQty, isTonItem, roundTons, categoryOf, isReference, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
 import { symbolOf } from "@/components/site-drawing/geometry";
+import { PROPERTY_ORDER } from "@/lib/properties";
 
 export type QuoteLineDraft = { productId: string | null; name: string; description: string | null; quantity: number; unit: PricingUnit; unitPrice: number; unitCost: number;
   order: number; section: string | null; choiceGroup: string | null; qtyNote?: string | null };
@@ -60,7 +61,7 @@ export function shapesWithoutItems(raw: unknown) {
  * Returns the quote and option ids.
  */
 export async function quoteFromDrawing(drawingId: string, userId: string, target: string, image: { mime: string; data: Buffer } | null) {
-  const d = await db.siteDrawing.findUniqueOrThrow({ where: { id: drawingId }, include: { customer: { include: { properties: { take: 1, orderBy: { createdAt: "asc" } } } } } });
+  const d = await db.siteDrawing.findUniqueOrThrow({ where: { id: drawingId }, include: { customer: { include: { properties: { take: 1, orderBy: PROPERTY_ORDER } } } } });
   const lines = await drawingLines(d.data);
   if (!lines.length) throw new Error("Nothing to quote yet. Tap a shape and add price book items to it first.");
 

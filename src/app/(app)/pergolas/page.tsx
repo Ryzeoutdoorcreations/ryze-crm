@@ -5,6 +5,7 @@ import { can } from "@/lib/permissions";
 import { Kanban, type Card, type Column } from "@/components/kanban";
 import { PERGOLA_STAGES, managesPergolas, pergolaScope } from "@/lib/pergola";
 import { movePergolaAction } from "./actions";
+import { PROPERTY_ORDER } from "@/lib/properties";
 
 const TZ = "America/Phoenix";
 const day = (d: Date) => d.toLocaleDateString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric" });
@@ -22,7 +23,7 @@ export default async function PergolasPage({ searchParams }: { searchParams: Pro
   const manager = managesPergolas(perms);
   const where = { ...pergolaScope(session), customer: { isTest: false }, ...(mine ? { installerId: user.id } : {}) };
   const select = { id: true, number: true, stage: true, stageEnteredAt: true, siteVisitAt: true, installAt: true, completedAt: true, items: true,
-    installer: { select: { name: true } }, customer: { select: { displayName: true, phone: true, billingCity: true, properties: { take: 1, select: { city: true } } } } } as const;
+    installer: { select: { name: true } }, customer: { select: { displayName: true, phone: true, billingCity: true, properties: { take: 1, orderBy: PROPERTY_ORDER, select: { city: true } } } } } as const;
   const [open, done] = await Promise.all([
     db.pergolaInstall.findMany({ where: { ...where, stage: { notIn: ["completed", "cancelled"] } }, orderBy: { stageEnteredAt: "asc" }, select }),
     db.pergolaInstall.findMany({ where: { ...where, stage: "completed" }, orderBy: { completedAt: "desc" }, take: DONE_LIMIT, select }),

@@ -35,6 +35,8 @@ import { reviewStatusLabel, sendReviewNow, setReviewOptOut } from "@/lib/reviews
 import { CO_STATUS } from "@/lib/change-orders";
 import { canEditChangeOrders, canSeeChangeOrders } from "@/lib/change-order-access";
 import { NoteForm } from "@/components/offline/note-form";
+import { PROPERTY_ORDER, fullAddress as addressOf } from "@/lib/properties";
+import { saveAddressAction, deleteAddressAction } from "./address-actions";
 import { DesktopHeader, InfoRow, linkCls, PropertiesCard, WorkOverview, BillingCard, PlusMenu, MoneyCard, TagsCard, LastCommunicationCard, NotesCard,
   WORK_KINDS, type WorkKind, type WorkRow } from "@/components/customer-desktop";
 
@@ -142,7 +144,7 @@ const FEW = 3;
 const TABS = ["overview", "texts", "notes", "photos", "details"] as const;
 type Tab = (typeof TABS)[number];
 
-export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; n?: string; tab?: string; edit?: string; new?: string; all?: string; work?: string; reviewSent?: string; reviewError?: string; portal?: string; drawing?: string }> }) {
+export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; n?: string; tab?: string; edit?: string; new?: string; all?: string; work?: string; reviewSent?: string; reviewError?: string; portal?: string; drawing?: string; address?: string; addrError?: string; addrSaved?: string }> }) {
   const session = await requireAccess("customers");
   const { perms } = session;
   const { id } = await params;
@@ -151,7 +153,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const c = await db.customer.findUnique({
     where: { id },
     include: {
-      properties: true, leadSource: true, assignedTo: { select: { name: true } }, referredBy: { select: { id: true, displayName: true } },
+      properties: { orderBy: PROPERTY_ORDER, include: { _count: { select: { quotes: true, jobs: true, opportunities: true } } } }, leadSource: true, assignedTo: { select: { name: true } }, referredBy: { select: { id: true, displayName: true } },
       opportunities: { include: { stage: true, owner: true }, orderBy: { createdAt: "desc" } },
       quotes: { orderBy: { number: "desc" } },
       jobs: { where: { serviceCall: { is: null } }, include: { stage: true, property: { select: { street1: true, city: true } } }, orderBy: { number: "desc" } },
@@ -186,7 +188,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const balance = c.invoices.reduce((s, i) => s + Number(i.balance), 0);
   const lifetime = c.invoices.filter((i) => i.status !== "void").reduce((s, i) => s + Number(i.paid), 0);
   const home = c.properties[0];
-  const fullAddress = home ? [home.street1, home.street2, home.city, home.state, home.zip].filter(Boolean).join(", ")
+  const fullAddress = home ? addressOf(home)
     : [c.billingStreet1, c.billingCity, c.billingState, c.billingZip].filter(Boolean).join(", ");
   // Same meaning as the Customers list chips: a job in progress = Active, only finished jobs = Past, no job = Lead.
   const openJob = c.jobs.some((j) => j.stage && !j.stage.isWon && !j.stage.isLost);
@@ -257,6 +259,8 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const base = `/customers/${c.id}`;
   const tabHref = (t: Tab) => (t === "overview" ? base : `${base}?tab=${t}`);
   const editing = canEdit && sp.edit === "1";
+  // ?address=<id> fixes one address, ?address=new adds another (a second property, a rental, a parent's house…).
+  const addrEdit = canEdit && sp.address ? (sp.address === "new" ? "new" : c.properties.find((p) => p.id === sp.address) ?? null) : null;
   const canQuote = can(perms, "quotes", "create");
   const canService = can(perms, "warranty", "create");
   const canInvoice = can(perms, "financials", "create");
@@ -303,12 +307,70 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             <label className="block text-sm text-slate-600">Phone<input name="phone" type="tel" defaultValue={c.phone ?? ""} className={`mt-1 ${input}`} /></label>
             <label className="block text-sm text-slate-600">Email<input name="email" type="email" defaultValue={c.email ?? ""} className={`mt-1 ${input}`} /></label>
             <p className="text-xs text-slate-500">Changing the phone moves texts from the old number off this customer (to Unknown numbers, or to whoever has that number).</p>
+            <div id="addresses" className="scroll-mt-24 pt-2">
+              <div className="flex items-center justify-between">
+                <p className="text-sm text-slate-600">Addresses</p>
+                <Link href={`${base}?address=new#address-form`} className="rounded-lg px-2 py-1 text-sm font-medium text-violet-700 hover:bg-violet-50">＋ Add address</Link>
+              </div>
+              {sp.addrSaved && <p className="mt-1 rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-900">{sp.addrSaved === "removed" ? "Address removed." : "Address saved."}</p>}
+              {c.properties.length ? (
+                <ul className="mt-1 divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200">{c.properties.map((p) => (
+                  <li key={p.id}><Link href={`${base}?address=${p.id}#address-form`} className="flex items-center gap-3 px-3 py-3 hover:bg-slate-50 active:bg-slate-100">
+                    <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-slate-900">{p.street1 || p.city || "No street yet"}</span>
+                      <span className="block truncate text-xs text-slate-500">{[p.name, [p.city, p.state, p.zip].filter(Boolean).join(" ")].filter(Boolean).join(" · ")}</span></span>
+                    {p.isBilling && <span className="shrink-0 rounded-full bg-violet-100 px-2 py-0.5 text-xs font-medium text-violet-800">Main</span>}
+                    <span className="shrink-0 text-sm font-medium text-violet-700">Edit</span>
+                  </Link></li>))}
+                </ul>) : <p className="mt-1 text-sm text-slate-500">No address yet. Tap Add address.</p>}
+            </div>
             <div className="flex gap-2 pt-1">
               <button className="rounded-lg bg-slate-900 px-5 py-2 text-sm font-medium text-white">Save</button>
               <Link href={base} className="rounded-lg px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100">Cancel</Link>
             </div>
           </form>
-        ) : (<>
+        ) : addrEdit ? (() => {
+          const p = addrEdit === "new" ? null : addrEdit;
+          const used = p ? p._count.quotes + p._count.jobs + p._count.opportunities : 0;
+          const onlyOne = c.properties.length === 0 || (!!p && c.properties.length === 1);
+          return (
+            <div id="address-form" className="space-y-3">
+              <h1 className="text-lg font-semibold text-slate-900">{p ? "Edit address" : "Add an address"}</h1>
+              {sp.addrError && <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{sp.addrError}</p>}
+              <form action={saveAddressAction} className="space-y-2">
+                <input type="hidden" name="customerId" value={c.id} />
+                {p && <input type="hidden" name="propertyId" value={p.id} />}
+                <label className="block text-sm text-slate-600">Street<input name="street1" defaultValue={p?.street1 ?? ""} autoComplete="address-line1" className={`mt-1 ${input}`} autoFocus /></label>
+                <label className="block text-sm text-slate-600">Apt, suite, unit <span className="text-slate-400">(optional)</span><input name="street2" defaultValue={p?.street2 ?? ""} autoComplete="address-line2" className={`mt-1 ${input}`} /></label>
+                <div className="grid grid-cols-[1fr_4.5rem_6.5rem] gap-2">
+                  <label className="block min-w-0 text-sm text-slate-600">City<input name="city" defaultValue={p?.city ?? ""} autoComplete="address-level2" className={`mt-1 ${input}`} /></label>
+                  <label className="block text-sm text-slate-600">State<input name="state" defaultValue={p?.state ?? "AZ"} maxLength={2} autoComplete="address-level1" className={`mt-1 ${input} uppercase`} /></label>
+                  <label className="block text-sm text-slate-600">ZIP<input name="zip" defaultValue={p?.zip ?? ""} inputMode="numeric" autoComplete="postal-code" className={`mt-1 ${input}`} /></label>
+                </div>
+                <label className="block text-sm text-slate-600">Nickname <span className="text-slate-400">(optional, e.g. Rental, Mom&apos;s house)</span><input name="name" defaultValue={p?.name ?? ""} className={`mt-1 ${input}`} /></label>
+                {onlyOne ? <p className="text-xs text-slate-500">This is their main address.</p>
+                  : p?.isBilling ? <p className="text-xs text-slate-500">This is their main address. To change that, edit another address and tick &ldquo;Main address&rdquo; there.</p>
+                  : <label className="flex items-center gap-2 py-1 text-sm text-slate-700"><input type="checkbox" name="main" value="1" className="h-5 w-5 rounded border-slate-300" />
+                      <span>Main address <span className="text-slate-400">(billing, and where new quotes start)</span></span></label>}
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button className="rounded-lg bg-slate-900 px-5 py-2 text-sm font-medium text-white">Save address</button>
+                  <Link href={`${base}?edit=1#addresses`} className="rounded-lg px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100">Cancel</Link>
+                </div>
+              </form>
+              {p && (used ? <p className="text-xs text-slate-500">Used on {[p._count.opportunities && `${p._count.opportunities} deal${p._count.opportunities === 1 ? "" : "s"}`,
+                  p._count.quotes && `${p._count.quotes} quote${p._count.quotes === 1 ? "" : "s"}`, p._count.jobs && `${p._count.jobs} job${p._count.jobs === 1 ? "" : "s"}`].filter(Boolean).join(", ")}. Fixing it here fixes it on those too.</p>
+                : (
+                <details className="confirm-pop">
+                  <summary className="inline-block cursor-pointer rounded-lg px-1 py-1 text-sm font-medium text-red-700">Remove this address</summary>
+                  <form action={deleteAddressAction} className="confirm-pop-panel space-y-3 rounded-2xl bg-white p-5 shadow-xl">
+                    <input type="hidden" name="customerId" value={c.id} /><input type="hidden" name="propertyId" value={p.id} />
+                    <p className="font-semibold text-slate-900">Remove this address?</p>
+                    <p className="text-sm text-slate-600">{addressOf(p) || "This address"} comes off {c.displayName}&apos;s profile.</p>
+                    <button className="w-full rounded-xl bg-red-600 px-5 py-3 text-sm font-semibold text-white">Remove</button>
+                  </form>
+                </details>))}
+            </div>
+          );
+        })() : (<>
           <DesktopHeader name={c.displayName} editHref={canEdit ? `${base}?edit=1` : undefined}
             badges={<>
               <span className={`rounded-full px-3 py-1 font-semibold ${badge.cls}`}>{badge.label}</span>
@@ -316,7 +378,8 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             </>}
             actions={{ email: c.email, textHref: showTexts ? tabHref("texts") : null, unread: unreadTexts, phone: c.phone }}
             more={[
-              canEdit && { label: "Edit contact", href: `${base}?edit=1` },
+              canEdit && { label: "Edit contact and addresses", href: `${base}?edit=1` },
+              canEdit && { label: "Add an address", href: `${base}?address=new#address-form` },
               !!fullAddress && { label: "Directions (Google Maps)", href: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(fullAddress)}`, external: true },
               { label: "Sales pipeline and more", href: tabHref("details") },
               canEdit && { label: "Customer portal", href: `${tabHref("details")}#portal` },
@@ -326,7 +389,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             left={<>
               <InfoRow label="Main phone">{c.phone ? <a href={`tel:${c.phone}`} className={linkCls}>{phone(c.phone)}</a> : <span className="text-slate-400">None</span>}</InfoRow>
               <InfoRow label="Main email">{c.email ? <a href={`mailto:${c.email}`} className={linkCls}>{c.email}</a> : <span className="text-slate-400">None</span>}</InfoRow>
-              {fullAddress && <InfoRow label="Address"><Directions address={fullAddress} className={`${linkCls} text-left`}>{fullAddress}</Directions></InfoRow>}
+              {fullAddress && <InfoRow label={c.properties.length > 1 ? "Main address" : "Address"}><Directions address={fullAddress} className={`${linkCls} text-left`}>{fullAddress}</Directions></InfoRow>}
             </>}
             right={<>
               <InfoRow label="Lead source">{c.leadSource?.name ?? <span className="text-slate-400">Not set</span>}</InfoRow>
@@ -349,7 +412,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             {c.tags.map((t) => <span key={t} className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-600">{t}</span>)}
           </div>
           <div className="mt-3 space-y-0.5 text-sm text-slate-600">
-            {fullAddress && <p>{fullAddress}</p>}
+            {fullAddress && <p>{fullAddress}{c.properties.length > 1 && <Link href={`${tabHref("details")}#properties`} className="ml-1.5 font-medium text-violet-700">+{c.properties.length - 1} more</Link>}</p>}
             {(c.phone || c.email) && <p className="truncate">{[phone(c.phone), c.email].filter(Boolean).join(" · ")}</p>}
           </div>
           <div className="mt-4 grid grid-cols-4 gap-2">
@@ -383,9 +446,9 @@ export default async function CustomerPage({ params, searchParams }: { params: P
 
       {tab === "overview" && (<>
         <div className="hidden space-y-6 xl:block">
-          <PropertiesCard properties={c.properties.map((pr) => ({ id: pr.id, billing: pr.isBilling,
-            address: [pr.street1, pr.street2, pr.city, pr.state, pr.zip].filter(Boolean).join(", "),
-            label: [pr.street1, pr.street2, pr.city, [pr.state, pr.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ") || pr.name || "Property" }))} />
+          <PropertiesCard addHref={canEdit ? `${base}?address=new#address-form` : undefined} properties={c.properties.map((pr) => ({ id: pr.id, billing: pr.isBilling,
+            address: addressOf(pr), nickname: pr.name, editHref: canEdit ? `${base}?address=${pr.id}#address-form` : undefined,
+            label: addressOf(pr) || pr.name || "Property" }))} />
           <WorkOverview rows={workRows} filter={workFilter} limit={8}
             filterHref={(k) => `${base}${k ? `?work=${k}` : ""}#work`}
             showAllHref={sp.all === "work" ? null : `${base}?all=work${workFilter ? `&work=${workFilter}` : ""}#work`}
@@ -523,16 +586,18 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       {tab === "details" && (<>
         {c.jobberId && <JobberHistory customerId={c.id} />}
         {c.opportunities.length > 0 && <Group title="Sales pipeline" count={c.opportunities.length}><RowList rows={dealRows.map((r) => ({ ...r, name: bare(r.name) ?? r.name }))} icon="deal" /></Group>}
-        <div className="xl:hidden"><Group title="Properties" count={c.properties.length}>
+        <div id="properties" className="scroll-mt-24 xl:hidden"><Group title="Addresses" count={c.properties.length}
+          action={canEdit ? <Link href={`${base}?address=new#address-form`} className="text-sm font-medium text-violet-700">＋ Add</Link> : undefined}>
           {c.properties.length ? (
             <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">{c.properties.map((pr) => {
-              const a = [pr.street1, pr.street2, pr.city, pr.state, pr.zip].filter(Boolean).join(", ");
+              const a = addressOf(pr);
               const body = <><Svg d={ICON.map} /><span className="min-w-0 flex-1"><span className="block truncate font-semibold text-slate-900">{pr.street1 ?? pr.name ?? "Property"}</span>
-                <span className="block truncate text-sm text-slate-500">{[pr.city, pr.state, pr.zip].filter(Boolean).join(" ")}</span></span>
-                {pr.isBilling && <span className="text-sm text-slate-500">Billing</span>}</>;
-              const row = "flex w-full items-center gap-3 px-4 py-3 text-left text-slate-400";
-              return <li key={pr.id}>{a ? <Directions address={a} className={`${row} hover:bg-slate-50 active:bg-slate-100`}>{body}</Directions> : <div className={row}>{body}</div>}</li>;
-            })}</ul>) : <p className="px-1 text-sm text-slate-500">No property on file yet.</p>}
+                <span className="block truncate text-sm text-slate-500">{[pr.street1 && pr.name, [pr.city, pr.state, pr.zip].filter(Boolean).join(" ")].filter(Boolean).join(" · ")}</span></span>
+                {pr.isBilling && c.properties.length > 1 && <span className="text-sm text-slate-500">Main</span>}</>;
+              const row = "flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left text-slate-400";
+              return <li key={pr.id} className="flex items-center">{a ? <Directions address={a} className={`${row} hover:bg-slate-50 active:bg-slate-100`}>{body}</Directions> : <div className={row}>{body}</div>}
+                {canEdit && <Link href={`${base}?address=${pr.id}#address-form`} className="shrink-0 self-stretch px-4 py-3 text-sm font-medium leading-[2.5rem] text-violet-700 hover:bg-violet-50">Edit</Link>}</li>;
+            })}</ul>) : <p className="px-1 text-sm text-slate-500">No address on file yet.</p>}
         </Group></div>
 
         {can(perms, "financials") && <FinancingCard customerId={c.id} back={tabHref("details")} ok={sp.finok} error={sp.finerror}

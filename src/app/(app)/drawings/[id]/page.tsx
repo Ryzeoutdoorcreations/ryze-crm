@@ -6,6 +6,7 @@ import { can } from "@/lib/permissions";
 import { cleanDrawing } from "@/lib/site-drawing";
 import { drawingKits, drawingLineLooks, symbolsForDrawing, tileProvider } from "@/lib/site-drawings";
 import { SiteDrawingEditor } from "@/components/site-drawing/editor";
+import { PROPERTY_ORDER } from "@/lib/properties";
 
 export const metadata = { title: "Site drawing" };
 
@@ -13,7 +14,7 @@ export default async function DrawingPage({ params }: { params: Promise<{ id: st
   const session = await requireAccess("quotes");
   const { id } = await params;
   const d = await db.siteDrawing.findUnique({ where: { id }, select: { id: true, name: true, data: true, customerId: true, propertyId: true, quoteId: true, optionId: true,
-    customer: { select: { id: true, displayName: true, billingStreet1: true, billingCity: true, properties: { select: { id: true, street1: true, city: true }, orderBy: { createdAt: "asc" } } } } } });
+    customer: { select: { id: true, displayName: true, billingStreet1: true, billingCity: true, properties: { select: { id: true, street1: true, city: true }, orderBy: PROPERTY_ORDER } } } } });
   if (!d) notFound();
   await assertCustomer(session, d.customerId);
   const [products, kits, quotes, linked, provider, sym, looks] = await Promise.all([

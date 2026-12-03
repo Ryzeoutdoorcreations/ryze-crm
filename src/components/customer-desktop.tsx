@@ -102,14 +102,19 @@ export const PlusMenu = ({ label, items }: { label: string; items: Parameters<ty
   <Menu label={label} button={<span className={iconBtn}><Svg>{D_ICON.plus}</Svg></span>} items={items} />
 );
 
-export function PropertiesCard({ properties }: { properties: { id: string; address: string; label: string; billing: boolean }[] }) {
+export function PropertiesCard({ properties, addHref }: {
+  properties: { id: string; address: string; label: string; nickname?: string | null; billing: boolean; editHref?: string }[]; addHref?: string;
+}) {
   return (
-    <Card title="Properties" count={properties.length} flush>
+    <Card id="properties" title="Properties" count={properties.length} flush
+      action={addHref ? <Link href={addHref} className="rounded-lg px-3 py-1.5 text-sm font-medium text-violet-700 hover:bg-violet-50">＋ Add address</Link> : undefined}>
       {properties.length ? (
         <ul className="divide-y divide-slate-200 border-t border-slate-200">{properties.map((pr) => (
           <li key={pr.id} className="flex items-center gap-3 px-6 py-4">
-            <span className="min-w-0 flex-1 truncate font-semibold text-slate-900">{pr.label}</span>
-            {pr.billing && <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs text-slate-600">Billing</span>}
+            <span className="min-w-0 flex-1"><span className="block truncate font-semibold text-slate-900">{pr.label}</span>
+              {pr.nickname && <span className="block truncate text-sm text-slate-500">{pr.nickname}</span>}</span>
+            {pr.billing && properties.length > 1 && <span className="rounded-full bg-violet-100 px-2.5 py-0.5 text-xs font-medium text-violet-800">Main</span>}
+            {pr.editHref && <Link href={pr.editHref} className="rounded-lg px-3 py-1.5 text-sm font-medium text-violet-700 hover:bg-violet-50">Edit</Link>}
             {pr.address && <Directions address={pr.address} className="rounded-lg p-2 text-violet-700 hover:bg-violet-50"><span className="sr-only">Directions</span><Svg>{D_ICON.pin}</Svg></Directions>}
           </li>))}
         </ul>

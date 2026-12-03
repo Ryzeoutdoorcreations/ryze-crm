@@ -5,6 +5,7 @@ import { contractScope } from "@/lib/scope";
 import { usd } from "@/lib/format";
 import { SimpleList, filterChips, shortDate, addressLine, type ListRow } from "@/components/simple-list";
 import { CONTRACT_STATUS } from "@/lib/status-labels";
+import { PROPERTY_ORDER } from "@/lib/properties";
 
 const PAGE = 50;
 const HEADING: Record<string, string> = { draft: "Drafts", waiting: "Waiting to be signed", signed: "Signed", void: "Voided" };
@@ -21,7 +22,7 @@ export default async function ContractsPage({ searchParams }: { searchParams: Pr
   const [found, total] = await Promise.all([
     db.contract.findMany({ where, orderBy: { createdAt: "desc" }, skip: (p - 1) * PAGE, take: PAGE, select: {
       id: true, status: true, total: true, depositAmount: true, depositWaiver: true, createdAt: true, sentAt: true, signedAt: true,
-      customer: { select: { displayName: true, properties: { take: 1, select: { street1: true, city: true } } } },
+      customer: { select: { displayName: true, properties: { take: 1, orderBy: PROPERTY_ORDER, select: { street1: true, city: true } } } },
       quote: { select: { property: { select: { street1: true, city: true } } } },
       invoices: { select: { paid: true, status: true } } } }),
     db.contract.count({ where }),

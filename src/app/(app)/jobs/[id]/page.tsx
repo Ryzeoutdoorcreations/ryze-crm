@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { AddressPicker } from "@/components/address-picker";
+import { PROPERTY_ORDER, addressOption } from "@/lib/properties";
 import JobberHistory from "@/components/jobber-history";
 import { Directions } from "@/components/directions";
 import { notFound, redirect } from "next/navigation";
@@ -52,7 +54,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   const { id } = await params;
   const sp = await searchParams;
   const job = await db.job.findUnique({ where: { id }, include: {
-    customer: { select: { id: true, displayName: true, phone: true, email: true, reviewOptOut: true } }, property: true, stage: true, reviewRequest: true,
+    customer: { select: { id: true, displayName: true, phone: true, email: true, reviewOptOut: true, properties: { orderBy: PROPERTY_ORDER } } }, property: true, stage: true, reviewRequest: true,
     projectManager: { select: { id: true, name: true } }, quote: { select: { id: true, number: true, title: true, contract: { select: { id: true, number: true } } } },
     visits: { orderBy: { startAt: "asc" }, include: { assignments: { include: { crewMember: { select: { name: true } } } } } },
     invoices: { orderBy: { number: "asc" } }, serviceCall: { select: { id: true } },
@@ -136,6 +138,8 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           <Link href={`/customers/${job.customer.id}`} className="font-medium text-slate-900 hover:text-violet-700">{job.customer.displayName}</Link>
           {addr && <p><Directions address={addr} className="text-left text-slate-600 hover:underline">{addr}</Directions></p>}
           <p className="text-slate-600">{[phone(job.customer.phone), job.customer.email].filter(Boolean).join(" · ")}</p>
+          {editable && <AddressPicker kind="job" id={job.id} value={job.propertyId} label="Job address" className="pt-2"
+            options={job.customer.properties.map((p) => ({ id: p.id, label: addressOption(p) }))} />}
         </div>
         <div className="text-sm space-y-1">
           <p><span className="text-slate-500">Project manager: </span>{job.projectManager?.name ?? "Not set"}</p>

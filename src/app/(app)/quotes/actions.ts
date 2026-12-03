@@ -102,6 +102,8 @@ export async function updateLine(formData: FormData) {
     unitPrice: num(formData, "unitPrice"), isOptional: formData.get("isOptional") === "on" };
   // A changed quantity replaces the customer-facing quantity note (e.g. "82.37 lin ft" from ArcSite).
   if (line.qtyNote && num(formData, "quantity") !== Number(line.quantity)) data.qtyNote = null;
+  // ...and a turf line's roll list from the drawing no longer matches a hand-typed quantity
+  if (line.turfRolls.length && num(formData, "quantity") !== Number(line.quantity)) data.turfRolls = [];
   if (formData.has("choiceGroup")) data.choiceGroup = str(formData, "choiceGroup").slice(0, 60) || null;
   if (can(perms, "quotes", "approve") && formData.has("unitCost")) data.unitCost = num(formData, "unitCost");
   await db.quoteLineItem.update({ where: { id }, data });
@@ -307,7 +309,7 @@ export async function copyQuote(formData: FormData) {
     opportunityId: opp && !opp.stage.isWon && !opp.stage.isLost ? opp.id : null, createdById: user.id, notes: `Copied from quote #${src.number}`,
     expiresAt: new Date(Date.now() + expiryDays * 86_400_000), ...(src.pergolaDesign ? { pergolaDesign: src.pergolaDesign } : {}), ...(src.bbqDesign ? { bbqDesign: src.bbqDesign } : {}),
     options: { create: src.options.map((o) => ({ name: o.name, order: o.order, lineItems: { create: o.lineItems.map((l) => ({ productId: l.productId, name: l.name, description: l.description,
-      quantity: l.quantity, unit: l.unit, unitPrice: l.unitPrice, unitCost: l.unitCost, isOptional: l.isOptional, choiceGroup: l.choiceGroup, section: l.section, qtyNote: l.qtyNote, designKey: l.designKey, order: l.order,
+      quantity: l.quantity, unit: l.unit, unitPrice: l.unitPrice, unitCost: l.unitCost, isOptional: l.isOptional, choiceGroup: l.choiceGroup, section: l.section, qtyNote: l.qtyNote, designKey: l.designKey, turfRolls: l.turfRolls, order: l.order,
       selections: { create: l.selections.map((x) => ({ groupId: x.groupId, optionId: x.optionId, appliedDiff: x.appliedDiff, pickedBy: x.pickedBy })) } })) } })) } } });
   // The 3D pergola design's picture comes along too, so the copy's proposal shows it right away.
   for (const source of ["pergola3d", "bbq3d"]) {

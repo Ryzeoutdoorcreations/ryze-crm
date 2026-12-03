@@ -43,6 +43,8 @@ export type Shape = {
   lock?: { w: number; e: 0 | 1 } | null;
   /** Custom-shape symbols (a product with a drawing shape): how far it's turned, in degrees clockwise */
   rot?: number;
+  /** Turf: the rolls run along the area's longest side (0) or across it (90). Blades are directional, so every roll runs the same way. */
+  rollTurn?: 90;
 };
 /** The satellite picture lined up under the drawing: turned `rot` degrees, scaled by `scale`, then moved dx/dy feet (calibration). */
 export type SatFit = { rot: number; scale: number; dx: number; dy: number };
@@ -280,7 +282,8 @@ export function cleanDrawing(raw: unknown): DrawingData {
       ...(typeof s.color === "string" && /^#[0-9a-f]{6}$/i.test(s.color) ? { color: s.color } : {}), ...(s.dash === "dashed" || s.dash === "dotted" ? { dash: s.dash } : {}),
       ...(typeof s.z === "number" && Number.isFinite(s.z) && s.z !== 0 ? { z: Math.max(-1e4, Math.min(1e4, s.z)) } : {}),
       ...(s.lock && typeof s.lock.w === "number" && s.lock.w > 0 && s.lock.w <= 200 && (s.lock.e === 0 || s.lock.e === 1) ? { lock: { w: s.lock.w, e: s.lock.e } } : {}),
-      ...(typeof s.rot === "number" && Number.isFinite(s.rot) && s.rot % 360 !== 0 ? { rot: ((s.rot % 360) + 360) % 360 } : {}) }];
+      ...(typeof s.rot === "number" && Number.isFinite(s.rot) && s.rot % 360 !== 0 ? { rot: ((s.rot % 360) + 360) % 360 } : {}),
+      ...(s.rollTurn === 90 ? { rollTurn: 90 as const } : {}) }];
   });
   const sat = r.sat && typeof r.sat === "object" ? { rot: num(r.sat.rot, 0) % 360, scale: Math.min(5, Math.max(0.2, num(r.sat.scale, 1))), dx: Math.max(-1e5, Math.min(1e5, num(r.sat.dx, 0))), dy: Math.max(-1e5, Math.min(1e5, num(r.sat.dy, 0))) } : null;
   return { center: pt(r.center) ?? [33.3, -111.84], zoom: Math.min(23, Math.max(3, num(r.zoom, 20))), shapes, satellite: r.satellite !== false, ...(pt(r.origin) ? { origin: pt(r.origin)! } : {}),
@@ -306,3 +309,72 @@ export function isTonItem(p: { name: string; unit: string } | null | undefined, 
   return !!p && kind !== "line" && kind !== "count" && p.unit !== "SQFT" && p.unit !== "LINFT" && /gravel/i.test(p.name) && !/remov|demo|haul/i.test(p.name);
 }
 export const roundTons = (t: number) => Math.ceil(t - 1e-6);
+
+
+// ───────────── Turf rolls (David, 2026-12-03) ─────────────
+/**
+ * Turf comes in 15 ft wide rolls, cut to any whole-foot length up to 100 ft. The blades are directional, so every roll in
+ * an area runs the same way. An area is covered by side-by-side 15 ft strips; each strip is as long as the area is at its
+ * widest point inside that strip, rounded up to the foot (a strip over 100 ft is two rolls).
+ */
+export const ROLL_WIDTH_FT = 15;
+export const ROLL_MAX_FT = 100;
+export type TurfRolls = {
+  /** Roll lengths in feet, strip by strip (a strip over 100 ft shows as more than one roll) */
+  rolls: number[];
+  /** Square feet of turf bought: 15 × the roll lengths */
+  bought: number;
+  /** The way the rolls run (radians, in the frame the points were given in), the start corner and the strips' offsets across */
+  angle: number; strips: { from: number; to: number; x0: number; x1: number }[]; // `to` stops at the area's edge (the last roll is trimmed)
+};
+/** Rolls for an area given in feet (any flat frame). `turn` 90 lays them across the longest side instead of along it. */
+export function turfRollsXY(xy: [number, number][], turn = 0): TurfRolls | null {
+  if (xy.length < 3) return null;
+  let best = 0, angle = 0;
+  for (let i = 0; i < xy.length; i++) {
+    const [x1, y1] = xy[i], [x2, y2] = xy[(i + 1) % xy.length], L = Math.hypot(x2 - x1, y2 - y1);
+    if (L > best) { best = L; angle = Math.atan2(y2 - y1, x2 - x1); }
+  }
+  angle += (turn * Math.PI) / 180;
+  const c = Math.cos(-angle), s = Math.sin(-angle);
+  const p = xy.map(([x, y]) => [x * c - y * s, x * s + y * c] as [number, number]);
+  const ys = p.map((q) => q[1]), y0 = Math.min(...ys), span = Math.max(...ys) - y0;
+  const n = Math.max(1, Math.ceil(span / ROLL_WIDTH_FT - 1e-3));
+  const strips: TurfRolls["strips"] = [], rolls: number[] = [];
+  for (let k = 0; k < n; k++) {
+    const a = y0 + k * ROLL_WIDTH_FT, b = Math.min(y0 + (k + 1) * ROLL_WIDTH_FT, y0 + span);
+    // the area's x extent inside this band: corners in the band, and where sides cross the band's two edges
+    const xsIn: number[] = [];
+    for (let i = 0; i < p.length; i++) {
+      const [x1, y1] = p[i], [x2, y2] = p[(i + 1) % p.length];
+      if (y1 >= a - 1e-9 && y1 <= b + 1e-9) xsIn.push(x1);
+      for (const yy of [a, b]) if ((y1 - yy) * (y2 - yy) < 0) xsIn.push(x1 + ((yy - y1) / (y2 - y1)) * (x2 - x1));
+    }
+    if (!xsIn.length) continue;
+    const x0 = Math.min(...xsIn), x1 = Math.max(...xsIn), len = Math.ceil(x1 - x0 - 1e-3);
+    if (len <= 0) continue;
+    strips.push({ from: a, to: b, x0, x1: x0 + len });
+    for (let left = len; left > 0; left -= ROLL_MAX_FT) rolls.push(Math.min(ROLL_MAX_FT, left));
+  }
+  return { rolls, bought: rolls.reduce((t, l) => t + l * ROLL_WIDTH_FT, 0), angle, strips };
+}
+/** Rolls for a drawn area (lat/lng points). */
+export function turfRolls(s: Pick<Shape, "points" | "rollTurn" | "kind">): TurfRolls | null {
+  if (s.kind !== "area" || s.points.length < 3) return null;
+  const xy = project(s.points, refLat(s.points)).map(([x, y]) => [x * FT_PER_M, y * FT_PER_M] as [number, number]);
+  return turfRollsXY(xy, s.rollTurn ?? 0);
+}
+/** Price book items that are turf sold by the roll (not removal, infill, seaming or other turf supplies). */
+export function isTurfItem(p: { name: string; unit: string; section?: string | null } | null | undefined) {
+  if (!p || p.unit !== "SQFT") return false;
+  const t = `${p.name} ${p.section ?? ""}`;
+  return /turf|putting green|artificial grass|synthetic grass/i.test(t) && !/remov|demo|haul|infill|seam|glue|nail|staple|edging|weed|base|sand|deodor|maint|repair|clean/i.test(p.name);
+}
+/** "3 rolls 15' wide: 46', 46', 12'" */
+export function rollsText(rolls: number[]) {
+  if (!rolls.length) return "";
+  const counts = new Map<number, number>();
+  for (const l of rolls) counts.set(l, (counts.get(l) ?? 0) + 1);
+  const list = [...counts].sort((a, b) => b[0] - a[0]).map(([l, n]) => (n > 1 ? `${n} × ${l}'` : `${l}'`)).join(", ");
+  return `${rolls.length} roll${rolls.length === 1 ? "" : "s"} ${ROLL_WIDTH_FT}' wide: ${list} (${(rolls.reduce((t, l) => t + l, 0) * ROLL_WIDTH_FT).toLocaleString("en-US")} sq ft of turf)`;
+}

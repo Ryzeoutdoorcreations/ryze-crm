@@ -20,7 +20,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, footprintFt, isOutline, isReference, itemQty, LINE_COLORS, measureAll, ROLL_FT, symbolFt,
-  UNIT_OF, OPS_ITEM, isTonItem, roundTons, OPS_FALLBACK, type Basis, type DrawingData, type DrawSymbol, type LineLook, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind } from "@/lib/site-drawing";
+  UNIT_OF, OPS_ITEM, isTonItem, roundTons, isTurfItem, turfRolls, turfRollsXY, rollsText, OPS_FALLBACK, type Basis, type DrawingData, type DrawSymbol, type LineLook, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
 import { saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook } from "@/app/(app)/drawings/actions";
@@ -1167,6 +1167,9 @@ export function SiteDrawingEditor(p: Props) {
   const lines = useMemo(() => {
     const totals = new Map<string, number>(), tonIds = new Set<string>();
     for (const s of shapes) if (!isReference(s.category)) for (const it of s.items) {
+      // turf: the full 15 ft rolls it takes (the server does the same)
+      const tr = isTurfItem(productById.get(it.productId)) && it.basis === "measure" ? turfRolls(s) : null;
+      if (tr) { totals.set(it.productId, (totals.get(it.productId) ?? 0) + tr.bought); continue; }
       const tons = isTonItem(productById.get(it.productId), s.kind);
       if (tons) tonIds.add(it.productId);
       const q = itemQty(it, measured.get(s.id)!, tons);
@@ -1394,6 +1397,23 @@ export function SiteDrawingEditor(p: Props) {
         {linesTxt.map((l, i) => <tspan key={i} x={P[0]} dy={i ? 18 : 0}>{l}</tspan>)}</text>);
     }
     // picked shape(s): the dashed box and its handles (ArcSite), corner squares and side diamonds, blue side lengths
+    // Turf: where the 15 ft rolls go (seams) and which way they run (arrows), on the picked turf area
+    if (sel && sel.kind === "area" && tool === "select" && sel.items.some((it) => it.basis === "measure" && isTurfItem(productById.get(it.productId)))) {
+      const pts = ptsOf(sel.id), tr = turfRollsXY(pts.map(([x, y]) => [x, -y]), sel.rollTurn ?? 0);
+      if (tr) {
+        const ca = Math.cos(tr.angle), sa = Math.sin(tr.angle), back = (u: number, v: number): XY => toS([u * ca - v * sa, -(u * sa + v * ca)]);
+        tr.strips.forEach((st, k) => {
+          const A = back(st.x0, st.from), B = back(st.x1, st.from), C = back(st.x1, st.to), D = back(st.x0, st.to);
+          els.push(<path key={`roll${k}`} d={`M${A[0]},${A[1]}L${B[0]},${B[1]}L${C[0]},${C[1]}L${D[0]},${D[1]}Z`} fill="none" stroke="#fff" strokeWidth={1.6} strokeDasharray="7 5" style={{ pointerEvents: "none" }} />);
+          const mid = (st.from + st.to) / 2, len = st.x1 - st.x0, P = back(st.x0 + len * 0.08, mid), Q = back(st.x0 + len * 0.36, mid), ang = Math.atan2(Q[1] - P[1], Q[0] - P[0]);
+          if (Math.hypot(Q[0] - P[0], Q[1] - P[1]) > 24) els.push(<g key={`rolla${k}`} style={{ pointerEvents: "none" }}>
+            <path d={`M${P[0]},${P[1]}L${Q[0]},${Q[1]}M${Q[0]},${Q[1]}l${-10 * Math.cos(ang - 0.45)},${-10 * Math.sin(ang - 0.45)}M${Q[0]},${Q[1]}l${-10 * Math.cos(ang + 0.45)},${-10 * Math.sin(ang + 0.45)}`} stroke="rgba(15,23,42,.6)" strokeWidth={4.5} strokeLinecap="round" fill="none" />
+            <path d={`M${P[0]},${P[1]}L${Q[0]},${Q[1]}M${Q[0]},${Q[1]}l${-10 * Math.cos(ang - 0.45)},${-10 * Math.sin(ang - 0.45)}M${Q[0]},${Q[1]}l${-10 * Math.cos(ang + 0.45)},${-10 * Math.sin(ang + 0.45)}`} stroke="#fff" strokeWidth={2} strokeLinecap="round" fill="none" />
+            <text x={(P[0] + Q[0]) / 2} y={(P[1] + Q[1]) / 2 - 8} textAnchor="middle" fontSize={11.5} fontWeight={600} fill="#fff" stroke="rgba(15,23,42,.7)" strokeWidth={3} paintOrder="stroke" fontFamily="system-ui,-apple-system,sans-serif">15&apos; × {Math.round(len)}&apos;</text>
+          </g>);
+        });
+      }
+    }
     // Multi-Select: every picked shape is outlined in blue (no handles, so taps keep adding and taking out)
     if (selIds.length && tool === "multi") {
       for (const s of selected) {
@@ -1615,7 +1635,7 @@ export function SiteDrawingEditor(p: Props) {
           <h3 className="mb-2 text-sm font-bold text-slate-900">On the quote</h3>
           {sel.items.length ? (
             <ul className="space-y-2">{sel.items.map((it, k) => {
-              const pr = productById.get(it.productId), tons = isTonItem(pr, sel.kind), qty = tons ? roundTons(itemQty(it, m, true)) : itemQty(it, m);
+              const pr = productById.get(it.productId), tons = isTonItem(pr, sel.kind), tr = isTurfItem(pr) && it.basis === "measure" ? turfRolls(sel) : null, qty = tr ? tr.bought : tons ? roundTons(itemQty(it, m, true)) : itemQty(it, m);
               const set = (patch: Partial<ShapeItem>) => update(sel.id, { items: sel.items.map((x, j) => (j === k ? { ...x, ...patch } : x)) });
               return (
                 <li key={`${it.productId}-${k}`} className="rounded-xl border border-slate-200 p-3">
@@ -1634,6 +1654,11 @@ export function SiteDrawingEditor(p: Props) {
                   </div>
                   <p className="mt-1.5 text-xs text-slate-500">= <b className="text-slate-800">{qty.toLocaleString()} {tons ? (qty === 1 ? "ton" : "tons") : pr ? UNIT_LABEL[pr.unit] : ""}</b>{pr && <> · {usd(qty * pr.price)}</>}</p>
                   {tons && it.basis !== "fixed" && <p className="text-xs text-slate-500">Gravel: 1 ton for every 110 sq ft, rounded up.</p>}
+                  {tr && <div className="mt-1.5 rounded-lg bg-emerald-50 px-2.5 py-2 text-xs text-emerald-900" data-testid="turf-rolls">
+                    <p><b>🧵 {rollsText(tr.rolls)}</b></p>
+                    <p className="mt-0.5">Charged on the full rolls ({Math.round(m.measure).toLocaleString()} sq ft drawn). Every roll runs the same way, shown by the arrows.</p>
+                    {p.canEdit && <button onClick={() => update(sel.id, { rollTurn: sel.rollTurn ? undefined : 90 })} className="mt-1.5 rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 font-semibold text-emerald-800">↻ Turn the rolls 90°</button>}
+                  </div>}
                 </li>);
             })}</ul>
           ) : <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">No price book items yet, so this won&apos;t be on the quote.</p>}

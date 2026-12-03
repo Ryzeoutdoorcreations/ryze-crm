@@ -568,6 +568,8 @@ model QuoteLineItem {
   qtyNote     String?
   /// Set on lines a design tool writes and keeps up to date ("pergola3d" = the 3D pergola designer). They're rebuilt on every design save.
   designKey   String?
+  /// Turf from a site drawing: the 15 ft wide roll lengths to cut, in feet (the quantity is 15 × their total)
+  turfRolls   Int[]           @default([])
   order       Int             @default(0)
   jobberId    String?         @unique
   selections  LineSelection[]

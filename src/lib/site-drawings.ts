@@ -10,12 +10,12 @@ import { getSetting } from "./settings";
 import { salesStage } from "./sales-flow";
 import { optionTotals, applyDiscount } from "./quote-math";
 import { withAlternatives } from "./arcsite";
-import { cleanDrawing, cleanLook, measureAll, itemQty, isTonItem, roundTons, categoryOf, isReference, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
+import { cleanDrawing, cleanLook, measureAll, itemQty, isTonItem, roundTons, isTurfItem, turfRolls, categoryOf, isReference, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
 import { symbolOf } from "@/components/site-drawing/geometry";
 import { PROPERTY_ORDER } from "@/lib/properties";
 
 export type QuoteLineDraft = { productId: string | null; name: string; description: string | null; quantity: number; unit: PricingUnit; unitPrice: number; unitCost: number;
-  order: number; section: string | null; choiceGroup: string | null; qtyNote?: string | null };
+  order: number; section: string | null; choiceGroup: string | null; qtyNote?: string | null; turfRolls?: number[] };
 
 /** The drawing's quote lines: one per price book item, its quantity summed over every shape that uses it. */
 export async function drawingLines(raw: unknown) {
@@ -23,9 +23,12 @@ export async function drawingLines(raw: unknown) {
   const m = measureAll(data.shapes);
   const ids = [...new Set(data.shapes.flatMap((s) => s.items.map((it) => it.productId)))];
   const products = await db.product.findMany({ where: { id: { in: ids } } });
-  const totals = new Map<string, number>(), tonIds = new Set<string>();
+  const totals = new Map<string, number>(), tonIds = new Set<string>(), rolls = new Map<string, number[]>();
   for (const s of data.shapes) for (const it of isReference(s.category) ? [] : s.items) {
     const pr = products.find((x) => x.id === it.productId), tons = isTonItem(pr, s.kind);
+    // Turf (David 2026-12-03): one line for the turf, charged on the full 15 ft rolls it takes, not the exact area
+    const tr = isTurfItem(pr) && it.basis === "measure" ? turfRolls(s) : null;
+    if (tr) { rolls.set(it.productId, [...(rolls.get(it.productId) ?? []), ...tr.rolls]); totals.set(it.productId, (totals.get(it.productId) ?? 0) + tr.bought); continue; }
     if (tons) tonIds.add(it.productId);
     const q = itemQty(it, m.get(s.id)!, tons);
     if (q > 0) totals.set(it.productId, (totals.get(it.productId) ?? 0) + q);
@@ -36,7 +39,7 @@ export async function drawingLines(raw: unknown) {
     const p = products.find((x) => x.id === productId);
     if (!p) continue;
     lines.push({ productId: p.id, name: p.name, description: p.description, quantity: Math.round(qty * 100) / 100, unit: p.unit, unitPrice: Number(p.price),
-      unitCost: Number(p.materialCost) + Number(p.laborCost), order: lines.length, section: p.section, choiceGroup: p.choiceGroup });
+      unitCost: Number(p.materialCost) + Number(p.laborCost), order: lines.length, section: p.section, choiceGroup: p.choiceGroup, ...(rolls.has(p.id) ? { turfRolls: rolls.get(p.id) } : {}) });
   }
   // Operations & Logistics goes on every drawing quote, once
   if (lines.length && !lines.some((l) => OPS_ITEM.test(l.name))) {

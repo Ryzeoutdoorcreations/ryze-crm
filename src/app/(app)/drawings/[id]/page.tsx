@@ -1,3 +1,4 @@
+import { opsFor } from "@/lib/ops-logistics";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
@@ -14,7 +15,7 @@ export default async function DrawingPage({ params }: { params: Promise<{ id: st
   const session = await requireAccess("quotes");
   const { id } = await params;
   const d = await db.siteDrawing.findUnique({ where: { id }, select: { id: true, name: true, data: true, customerId: true, propertyId: true, quoteId: true, optionId: true,
-    customer: { select: { id: true, displayName: true, billingStreet1: true, billingCity: true, properties: { select: { id: true, street1: true, city: true }, orderBy: PROPERTY_ORDER } } } } });
+    customer: { select: { id: true, displayName: true, billingStreet1: true, billingCity: true, billingState: true, billingZip: true, properties: { select: { id: true, street1: true, city: true, state: true, zip: true }, orderBy: PROPERTY_ORDER } } } } });
   if (!d) notFound();
   await assertCustomer(session, d.customerId);
   const [products, kits, quotes, linked, provider, sym, looks, fills, sectionOrder] = await Promise.all([
@@ -30,10 +31,13 @@ export default async function DrawingPage({ params }: { params: Promise<{ id: st
   ]);
   const prop = d.customer.properties.find((x) => x.id === d.propertyId) ?? d.customer.properties[0];
   const address = [prop?.street1 ?? d.customer.billingStreet1, prop?.city ?? d.customer.billingCity].filter(Boolean).join(", ");
+  // standard or outskirts Operations & Logistics, by how far the client is from the office (David 2026-12-03)
+  const op = await opsFor(prop?.street1 ? { street: prop.street1, city: prop.city, state: prop.state, zip: prop.zip } : { street: d.customer.billingStreet1, city: d.customer.billingCity, state: d.customer.billingState, zip: d.customer.billingZip }, cleanDrawing(d.data).center);
+  const opsProp = op.product ? { id: op.product.id, note: op.miles !== null ? `${Math.round(op.miles)} mi from the office${op.far ? " (outskirts)" : ""}` : "" } : null;
   return (
     <SiteDrawingEditor id={d.id} name={d.name} data={cleanDrawing(d.data)} canEdit={can(session.perms, "quotes", "create")} canKits={can(session.perms, "quotes", "approve")}
       customer={{ id: d.customer.id, name: d.customer.displayName, address }}
       products={products.map(({ imageMime, swatchMime, swatchFt, updatedAt, drawing, ...x }) => ({ ...x, draw: cleanProductDraw(drawing), price: Number(x.price), photo: !!imageMime, swatch: !!swatchMime, swatchFt: swatchFt != null ? Number(swatchFt) : null, v: updatedAt.getTime(), symbol: sym.byProduct.get(x.id) ?? null, look: looks[x.id] ?? null }))} kits={kits} quotes={quotes} symbols={sym.symbols}
-      linked={linked ? { id: linked.id, number: linked.number, status: linked.status, option: linked.options[0]?.name ?? null } : null} provider={provider} fills={fills} sectionOrder={sectionOrder} />
+      linked={linked ? { id: linked.id, number: linked.number, status: linked.status, option: linked.options[0]?.name ?? null } : null} provider={provider} fills={fills} sectionOrder={sectionOrder} ops={opsProp} />
   );
 }

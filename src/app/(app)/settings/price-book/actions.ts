@@ -305,3 +305,14 @@ export async function setSectionActiveAction(f: FormData) {
   revalidatePath("/settings/price-book");
   back(`${on ? "Turned on" : "Made inactive"} ${ids.length} item${ids.length === 1 ? "" : "s"} in ${cat}.`, "ok", retOf(f, { show: on ? "" : "inactive", edit: "" }));
 }
+
+/** Operations & Logistics by distance (David 2026-12-03): the standard item, the outskirts item and the cutoff in miles */
+export async function saveOpsAction(f: FormData) {
+  const { user } = await requirePriceBookAdmin();
+  const mi = Number(s(f, "farMiles"));
+  if (!Number.isFinite(mi) || mi <= 0 || mi > 1000) back("Type the miles as a number, e.g. 30.", "error", retOf(f));
+  await Promise.all([setSetting("ops.farMiles", mi, user.id), setSetting("ops.nearId", s(f, "nearId"), user.id), setSetting("ops.farId", s(f, "farId"), user.id)]);
+  await audit(user.id, "product", "ops", "settings", { farMiles: mi, nearId: s(f, "nearId"), farId: s(f, "farId") });
+  revalidatePath("/settings/price-book");
+  back(`Saved: clients more than ${mi} miles from the office get the outskirts Operations & Logistics.`, "ok", retOf(f));
+}

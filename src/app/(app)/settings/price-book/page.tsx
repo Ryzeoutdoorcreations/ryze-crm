@@ -8,7 +8,8 @@ import { can } from "@/lib/permissions";
 import { DesignToolFields } from "@/components/design-tool-fields";
 import { cleanProductDraw, isTurfInstall, ruleText, type LineLook } from "@/lib/site-drawing";
 import { drawingLineLooks, drawingSections, orderSections } from "@/lib/site-drawings";
-import { deleteAllProductsAction, deleteProductAction, importArcsiteAction, importProductFileAction, renameDrawSectionAction, duplicateProductAction, requirePriceBookAdmin, saveProductAction, addDrawSectionAction, moveToDrawSectionAction, arrangeDrawSectionAction, setSectionActiveAction } from "./actions";
+import { deleteAllProductsAction, deleteProductAction, importArcsiteAction, importProductFileAction, renameDrawSectionAction, duplicateProductAction, requirePriceBookAdmin, saveProductAction, addDrawSectionAction, moveToDrawSectionAction, arrangeDrawSectionAction, setSectionActiveAction, saveOpsAction } from "./actions";
+import { opsItems } from "@/lib/ops-logistics";
 
 export const dynamic = "force-dynamic";
 const UNIT: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hour" };
@@ -136,7 +137,7 @@ export default async function PriceBookPage({ searchParams }: { searchParams: Pr
   const [items, meta, looks, vendors, lineLooks, savedSections] = await Promise.all([load(q, show), db.product.findMany({ where: { active: true }, select: { section: true, choiceGroup: true, drawing: true } }), db.selectionGroup.findMany({ orderBy: [{ order: "asc" }, { name: "asc" }], select: { id: true, name: true } }),
     db.vendor.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }), drawingLineLooks(), drawingSections()]);
   const editP = editing && editing !== "new" ? items.find((i) => i.id === editing) ?? await db.product.findUnique({ where: { id: editing }, select: SELECT }) : null;
-  const [services, link] = await Promise.all([allServices(), editP ? db.serviceLink.findUnique({ where: { productId: editP.id }, select: { service: true } }) : null]);
+  const [services, link, ops] = await Promise.all([allServices(), editP ? db.serviceLink.findUnique({ where: { productId: editP.id }, select: { service: true } }) : null, opsItems()]);
   const sections = [...new Set(meta.map((m) => m.section).filter(Boolean))] as string[];
   const groups = [...new Set(meta.map((m) => m.choiceGroup).filter(Boolean))] as string[];
   // Design tool sections: the item's own design tool section, else its proposal section (what the drawing's product list shows)
@@ -217,6 +218,19 @@ export default async function PriceBookPage({ searchParams }: { searchParams: Pr
                     </form>
                   </details>)}
               </div>
+            </details>
+            <details className="group" data-testid="ops-settings">
+              <summary className="cursor-pointer list-none rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 [&::-webkit-details-marker]:hidden">🚚 Operations &amp; Logistics ▾</summary>
+              <form action={saveOpsAction} className="absolute z-20 mt-2 w-[min(28rem,calc(100vw-2rem))] space-y-3 rounded-xl border border-slate-200 bg-white p-4 text-sm shadow-lg">{retInput}
+                <p className="text-slate-600">Every drawing quote gets one Operations &amp; Logistics line. Clients farther from the office than the miles below get the outskirts one (straight-line miles from the client&apos;s address).</p>
+                {ops.all.length < 2 && <p className="rounded-md bg-amber-50 px-3 py-2 text-amber-900">The price book has {ops.all.length} item named &quot;Operations &amp; Logistics&quot;. Add the second one (e.g. duplicate it and rename it &quot;Operations &amp; Logistics - Outskirts&quot;) to use this.</p>}
+                <label className="block text-xs text-slate-600">Standard (close to the office)<select name="nearId" defaultValue={ops.near?.id ?? ""} className={`${input} block w-full py-2`}>
+                  {ops.all.map((o) => <option key={o.id} value={o.id}>{o.name} · {usd(o.price, 2)}</option>)}</select></label>
+                <label className="block text-xs text-slate-600">Outskirts (farther out)<select name="farId" defaultValue={ops.far?.id ?? ""} className={`${input} block w-full py-2`}>
+                  <option value="">None (always the standard one)</option>{ops.all.map((o) => <option key={o.id} value={o.id}>{o.name} · {usd(o.price, 2)}</option>)}</select></label>
+                <label className="block text-xs text-slate-600">Outskirts starts past (miles from the office)<input name="farMiles" type="number" step="any" min={1} defaultValue={ops.farMiles} className={`${input} block w-32 py-2`} /></label>
+                <button className="rounded-md bg-violet-700 px-4 py-2 font-medium text-white">Save</button>
+              </form>
             </details>
             <span className="ml-auto flex items-center gap-1 text-sm">
               {(["active", "inactive", "all"] as const).map((x) => <Link key={x} href={hrefWith({ show: x === "active" ? "" : x, edit: "" })} className={`rounded-md px-2 py-1 ${show === x ? "bg-slate-900 text-white" : "text-slate-500"}`}>{x[0].toUpperCase() + x.slice(1)}</Link>)}

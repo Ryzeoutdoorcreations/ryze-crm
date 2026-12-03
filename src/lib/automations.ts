@@ -10,6 +10,7 @@ import { moveDeal } from "./sales-flow";
 import { refreshOpenLoans } from "./goodleap";
 import { startInstallDays } from "./projects";
 import { sweepReviewRequests } from "./reviews";
+import { sweepConfirmations } from "./appointment-confirm";
 
 const THROTTLE_MS = 10 * 60_000;
 
@@ -56,6 +57,9 @@ export async function runAutomations(userId: string | null = null) {
   // Google review requests (NiceJob through Zapier): push what's due, expire what nobody picked up.
   const reviews = await sweepReviewRequests().catch((e) => { console.error("review requests", e); return 0; });
   if (reviews) results.push({ rule: "Google review requests sent to NiceJob", moved: reviews });
+  // Day-before "please confirm" texts/emails (they also run every 15 minutes on their own; a second run sends nothing twice).
+  const confirms = await sweepConfirmations().catch((e) => { console.error("appointment confirmations", e); return 0; });
+  if (confirms) results.push({ rule: "Day-before appointment confirmations sent", moved: confirms });
   await db.setting.upsert({ where: { key: "automations.lastRunAt" }, update: { value: new Date().toISOString() }, create: { key: "automations.lastRunAt", value: new Date().toISOString() } });
   return results;
 }

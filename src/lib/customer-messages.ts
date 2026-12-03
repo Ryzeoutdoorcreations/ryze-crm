@@ -6,6 +6,8 @@
  *  - payment_received:   a payment is recorded on their invoice (the deposit too; GoodLeap's funding is skipped)
  *  - on_my_way:          the rep taps "On my way" on the appointment and picks an ETA (David 2026-12-02)
  *  - rep_intro:          "Meet your rep" (David 2026-12-02): a rep is assigned to their design appointment, with the rep's photo and bio
+ *  - appt_confirm / appt_confirm_again: the day before (9 AM, again 12:30 PM if no answer), "Confirm or reschedule" (David 2026-12-03;
+ *    timing and on/off in Settings > Automations, run by src/lib/appointment-confirm.ts)
  * The install-scheduled / project-complete / service-visit messages live in customer-updates.ts (Settings > Project checklist).
  *
  * Each goes by text (HighLevel) and/or email (Resend), set per message in Settings > Customer messages, with the wording
@@ -27,7 +29,7 @@ import { DEFAULT_TITLE, repPageUrl, repPhotoUrl } from "./rep-profile";
 const TZ = "America/Phoenix";
 const KEY = "customers.autoMessages";
 
-export type MessageKind = "appointment_booked" | "appointment_moved" | "rep_intro" | "quote_approved" | "payment_received" | "portal_welcome" | "on_my_way";
+export type MessageKind = "appointment_booked" | "appointment_moved" | "rep_intro" | "appt_confirm" | "appt_confirm_again" | "quote_approved" | "payment_received" | "portal_welcome" | "on_my_way";
 export type Channel = "both" | "text" | "email" | "off";
 export const CHANNELS: Record<Channel, string> = { both: "Text + email", text: "Text only", email: "Email only", off: "Off" };
 
@@ -38,6 +40,10 @@ export const MESSAGE_KINDS: Record<MessageKind, { label: string; when: string; v
   appointment_moved: { label: "Appointment moved", when: "Goes out when that appointment is moved to a new day or time.", vars: ["first", "day", "time", "address", "rep", "phone", "portal"] },
   rep_intro: { label: "Meet your rep", when: "Goes out when a sales rep is assigned to a design appointment (usually the night before), with the rep's photo, title and bio. Once per appointment; if the rep changes, the new rep's intro goes out.",
     vars: ["first", "rep", "repfull", "title", "day", "time", "page", "phone", "portal"] },
+  appt_confirm: { label: "Please confirm (day before)", when: "Goes out the day before the appointment (9 AM unless changed in Settings › Automations) with a link where the customer taps Confirm or Reschedule.",
+    vars: ["first", "day", "time", "address", "link", "phone"], button: "Confirm or reschedule" },
+  appt_confirm_again: { label: "Please confirm (second try)", when: "Goes out at 12:30 PM the same day if the customer hasn't answered the first one by noon. Same link.",
+    vars: ["first", "day", "time", "address", "link", "phone"], button: "Confirm or reschedule" },
   quote_approved: { label: "Proposal approved", when: "Goes out when the customer approves and signs their proposal.", vars: ["first", "total", "link", "phone", "portal"], button: "View your agreement" },
   payment_received: { label: "Payment received", when: "Goes out when a payment (the deposit too) is recorded on their invoice. Payments from GoodLeap are skipped.", vars: ["first", "amount", "method", "invoice", "balance", "link", "phone", "portal"], button: "View your invoice" },
   portal_welcome: { label: "Customer portal welcome", when: "Goes out once per contract, right after the customer signs it. The link signs them into their portal.", vars: ["first", "link", "phone"], button: "Open my Ryze portal" },
@@ -64,6 +70,14 @@ export const DEFAULT_MESSAGES: Record<MessageKind, MessageTemplate> = {
     text: "Hi {first}, this is Ryze Outdoor Creations! {repfull} will be your design consultant for your appointment on {day} at {time}. Get to know {rep} here: {page}",
     subject: "Meet {rep}, your Ryze design consultant",
     email: "We're looking forward to your design appointment on {day} at {time}! {repfull} will be coming out to walk your yard with you and design your new outdoor space.\nHere's a little about {rep}:" },
+  appt_confirm: { channel: "both",
+    text: "Hi {first}, this is Ryze Outdoor Creations. Just a reminder that your design appointment is tomorrow, {day} at {time}. Please tap to confirm or reschedule: {link}",
+    subject: "Please confirm your Ryze appointment tomorrow at {time}",
+    email: "Just a reminder that your design appointment with Ryze Outdoor Creations is tomorrow, {day} at {time}, at {address}.\nPlease tap the button below to confirm, or to pick a new time if tomorrow doesn't work anymore. Questions? Reply to this email or call us at {phone}." },
+  appt_confirm_again: { channel: "both",
+    text: "Hi {first}, Ryze Outdoor Creations here again. We haven't heard back about your appointment tomorrow at {time}. Please tap to confirm or reschedule: {link}",
+    subject: "Reminder: please confirm your Ryze appointment tomorrow",
+    email: "We haven't heard back yet about your design appointment tomorrow, {day} at {time}, at {address}.\nPlease tap the button below to confirm it, or pick a new time that works better. Questions? Reply to this email or call us at {phone}." },
   quote_approved: { channel: "both",
     text: "Hi {first}, thank you for choosing Ryze Outdoor Creations! Your signed agreement for {total} is here: {link} Reply here with any questions.",
     subject: "Thank you! Your Ryze proposal is approved",
@@ -202,6 +216,20 @@ export async function repIntroMessage(appointmentId: string, userId: string | nu
       vars: { day: day(a.startAt), time: time(a.startAt), rep: r.name.split(" ")[0], repfull: r.name, title, page },
       person: { name: r.name, title, bio: r.bio, photo, link: page }, media: photo ? [photo] : undefined });
   } catch (e) { console.error("rep intro message", e); return { error: (e as Error).message }; }
+}
+
+/**
+ * The day-before "Please confirm" message (round 1 at 9 AM, round 2 at 12:30 PM). Once per appointment time and round.
+ * Called by src/lib/appointment-confirm.ts, which decides when.
+ */
+export async function confirmRequestMessage(appointmentId: string, round: 1 | 2, link: string) {
+  try {
+    const a = await db.appointment.findUniqueOrThrow({ where: { id: appointmentId }, select: { id: true, startAt: true, opportunityId: true,
+      customer: { select: { ...CUSTOMER, billingStreet1: true, billingCity: true, properties: { take: 1, select: { street1: true, city: true } } } } } });
+    const c = a.customer;
+    return deliver({ kind: round === 1 ? "appt_confirm" : "appt_confirm_again", ref: `confirm:${a.id}:${a.startAt.toISOString()}`, customer: c, userId: null, opportunityId: a.opportunityId, link,
+      vars: { day: day(a.startAt), time: time(a.startAt), address: addressOf(c.properties[0]) || addressOf({ street1: c.billingStreet1, city: c.billingCity }) || "your home" } });
+  } catch (e) { console.error("confirm request message", e); return { error: (e as Error).message }; }
 }
 
 /** After the customer approves their proposal. Links to the signed agreement when there is one, else the proposal. */

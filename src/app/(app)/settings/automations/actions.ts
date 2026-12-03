@@ -76,3 +76,24 @@ export async function updateSoldWithRule(f: FormData) {
   revalidatePath("/settings/automations");
   back(op === "delete" ? "Automation deleted." : op === "pause" ? "Automation paused." : "Automation turned back on.", true);
 }
+
+/** Day-before appointment confirmations (src/lib/appointment-confirm.ts): on/off, times, which appointments. */
+export async function saveConfirmations(f: FormData) {
+  const { user } = await requireAccess("automations", "edit");
+  const { saveConfirmConfig } = await import("@/lib/appointment-confirm");
+  const types = f.getAll("types").map(String);
+  if (f.get("enabled") === "on" && !types.length) back("Tick at least one kind of appointment, or turn confirmations off.");
+  const c = await saveConfirmConfig({ enabled: f.get("enabled") === "on", sendAt: str(f, "sendAt"), answerBy: str(f, "answerBy"), resendAt: str(f, "resendAt"),
+    types, onPick: str(f, "onPick") === "office" ? "office" : "move" }, user.id);
+  revalidatePath("/settings/automations");
+  redirect(`/settings/automations?ok=${encodeURIComponent(c.enabled ? "Appointment confirmations saved." : "Appointment confirmations turned off.")}#confirmations`);
+}
+
+/** Sends what's due right now (the same check that runs every 15 minutes). */
+export async function runConfirmationsNow() {
+  await requireAccess("automations", "edit");
+  const { sweepConfirmations } = await import("@/lib/appointment-confirm");
+  const n = await sweepConfirmations();
+  revalidatePath("/settings/automations");
+  redirect(`/settings/automations?ok=${encodeURIComponent(n ? `Sent ${n} confirmation message${n === 1 ? "" : "s"}.` : "Checked. Nothing is due right now.")}#confirmations`);
+}

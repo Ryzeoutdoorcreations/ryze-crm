@@ -520,7 +520,9 @@ export function SiteDrawingEditor(p: Props) {
     let items = s.items.length || isReference(category) || extra ? s.items : (kits[category] ?? []).filter((i) => productById.has(i.productId));
     if (extra && !items.some((i) => i.productId === extra.productId)) items = [...items, extra];
     const pname = extra ? productById.get(extra.productId)?.name : null;
-    return { ...s, category, label: named ? `${pname ?? baseName(category)}${same && !pname ? ` ${same + 1}` : ""}` : s.label, items };
+    // remember the outline it was, so deleting the product puts the outline back
+    const from = s.from ?? (isOutline(s.category) || (isReference(s.category) && !isReference(category)) ? { category: s.category, label: s.label } : null);
+    return { ...s, category, label: named ? `${pname ?? baseName(category)}${same && !pname ? ` ${same + 1}` : ""}` : s.label, items, ...(from && !isReference(category) ? { from } : {}) };
   };
   const fill = (s: Shape, category: string) => commit(shapes.map((x) => (x.id === s.id ? filled(s, category) : x)));
   /** A product goes on a shape: an outline is filled with the product's type, a filled shape gets it as another item. */
@@ -1063,7 +1065,17 @@ export function SiteDrawingEditor(p: Props) {
     setPickCount(false); setTool(def.key as Tool);
   };
   const chooseSymbol = (cat: string) => { setSymbolCat(cat); setDrawAs({ category: cat }); setTool("symbol"); setPickCount(false); symbolShape.current = null; };
-  const removeSel = () => { const gone = new Set(selIds); commit(shapes.filter((s) => !gone.has(s.id)).map((s) => (s.subtractFrom && gone.has(s.subtractFrom) ? { ...s, subtractFrom: null } : s))); pick([]); };
+  /** Delete. A filled outline only loses its product: the lines drawn before filling stay (David 2026-12-03). Delete again to remove those. */
+  const removeSel = () => {
+    const picked = new Set(selIds), back = shapes.filter((s) => picked.has(s.id) && s.from), gone = new Set(selIds.filter((id) => !back.some((b) => b.id === id)));
+    commit(shapes.filter((s) => !gone.has(s.id)).map((s) => {
+      if (s.from && picked.has(s.id)) { const { from, rollTurn: _r, lock: _l, ...rest } = s; void _r; void _l; return { ...rest, category: from.category, label: from.label, items: [], color: null, dash: null }; }
+      return s.subtractFrom && gone.has(s.subtractFrom) ? { ...s, subtractFrom: null } : s;
+    }));
+    if (typeof document !== "undefined") document.querySelectorAll("details.confirm-pop[open]").forEach((d) => d.removeAttribute("open"));
+    if (back.length) { pick(back.map((b) => b.id)); setFlash(back.length === gone.size + back.length ? "Product removed. The outline stays; delete again to remove it." : "Removed. Filled outlines kept their lines."); }
+    else pick([]);
+  };
   const duplicateSel = () => {
     const copies = selected.map((s): Shape => ({ ...s, id: rid(), points: (ftOf.get(s.id) ?? []).map((q) => frame.toLL(add(q, [3, 3]))), label: s.kind === "text" ? s.label : `${s.label} copy`, pergolaDesignId: null }));
     commit([...shapes, ...copies]); pick(copies.map((c) => c.id));
@@ -2067,8 +2079,8 @@ export function SiteDrawingEditor(p: Props) {
               <details className="confirm-pop flex">
                 <summary className="flex min-w-[3.9rem] cursor-pointer list-none flex-col items-center gap-0.5 rounded-xl px-1.5 py-1.5 text-[11px] font-medium text-red-600 hover:bg-red-50">{svg(ICON.trash)}<span>Delete</span></summary>
                 <div className="confirm-pop-panel rounded-2xl border border-slate-200 bg-white p-5 text-sm shadow-xl">
-                  <p className="font-medium text-slate-900">Delete {selIds.length > 1 ? `${selIds.length} shapes` : sel?.label || "this"}?</p>
-                  <p className="mt-1 text-slate-500">You can bring it back with Undo.</p>
+                  <p className="font-medium text-slate-900">{selIds.length === 1 && sel?.from ? `Remove ${sel.label || "the product"}?` : `Delete ${selIds.length > 1 ? `${selIds.length} shapes` : sel?.label || "this"}?`}</p>
+                  <p className="mt-1 text-slate-500">{selected.some((s) => s.from) ? "Filled outlines keep their lines. " : ""}You can bring it back with Undo.</p>
                   <button onClick={removeSel} className={`${btn} mt-3 w-full bg-red-600 text-white`}>Yes, delete</button>
                 </div>
               </details>

@@ -19,6 +19,9 @@ import { NextSteps } from "@/components/next-steps";
 import { BANNER_GRADIENT, proposalBanner } from "@/lib/proposal-banner";
 import { QuoteProposal, type ProposalOption } from "@/components/quote-proposal";
 import { PergolaShowcase } from "@/components/pergola/pergola-showcase";
+import { BbqShowcase } from "@/components/bbq/bbq-showcase";
+import { bbqChoices, kitchenProducts } from "@/lib/bbq";
+import { bbqPalette, cleanBbq } from "@/lib/bbq-design";
 import { pergolaChoices } from "@/lib/pergola";
 import { cleanDesign, designPalette } from "@/lib/pergola-design";
 
@@ -165,6 +168,11 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
   // The rep's 3D pergola design (2026-12-03): picture + selections, and the client can turn it around in 3D.
   const pergolaDesign = q.pergolaDesign ? cleanDesign(q.pergolaDesign) : null;
   const pergolaImg = q.images.find((i) => i.source === "pergola3d");
+  // The 3D BBQ island / fire pit design (2026-12-03). Item prices and costs are left out of what the browser gets.
+  const bbqDesign = q.bbqDesign ? cleanBbq(q.bbqDesign) : null;
+  const bbqImg = q.images.find((i) => i.source === "bbq3d");
+  const bbq = bbqDesign ? <BbqShowcase design={bbqDesign} palette={bbqPalette(bbqDesign, await bbqChoices())} brand={BRAND} imageUrl={bbqImg ? `/q/${token}/image/${bbqImg.id}` : null}
+    accessories={(await kitchenProducts(false)).accessories.map((a) => ({ ...a, price: 0, description: null }))} /> : null;
   const pergola = pergolaDesign ? <PergolaShowcase design={pergolaDesign} palette={designPalette(pergolaDesign, await pergolaChoices())} imageUrl={pergolaImg ? `/q/${token}/image/${pergolaImg.id}` : null} brand={BRAND} /> : null;
 
   return (
@@ -219,7 +227,7 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
         {expired && <div className="rounded-3xl bg-white p-5">This proposal has expired. Please contact us for updated pricing.</div>}
         {error && <div className="rounded-3xl bg-red-50 p-5 text-red-800">{error === "colors" ? "Please choose every color and material before signing." : "Please type your name, sign, and tick the box to approve."}</div>}
         {options.length ? (
-          <QuoteProposal token={token} options={options} discount={Number(q.discount)} showLinePrices={showLinePrices} monthlyFactor={monthlyFactor} downPercent={downPercent} incentive={incentive} yardUrl={yardImg ? `/q/${token}/image/${yardImg.id}` : null} pergola={pergola}
+          <QuoteProposal token={token} options={options} discount={Number(q.discount)} showLinePrices={showLinePrices} monthlyFactor={monthlyFactor} downPercent={downPercent} incentive={incentive} yardUrl={yardImg ? `/q/${token}/image/${yardImg.id}` : null} pergola={pergola} bbq={bbq}
             nextSteps={<NextSteps text={timeline} done={done ? 1 : 0} />}
             termsText={contractTerms}
             terms={<div className="space-y-2 text-sm">

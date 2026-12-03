@@ -11,6 +11,7 @@ import { audit } from "@/lib/audit";
 import { can, canDeleteQuote } from "@/lib/permissions";
 import { getSetting } from "@/lib/settings";
 import { pergolaSendBlock } from "@/lib/pergola";
+import { bbqSendBlock } from "@/lib/bbq";
 import { createDraftQuote } from "@/lib/quote-create";
 import { optionTotals, applyDiscount } from "@/lib/quote-math";
 import { advanceDeal } from "@/lib/sales-flow";
@@ -150,7 +151,7 @@ export async function presentQuote(formData: FormData) {
   const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });
   if (q.discountStatus === "pending") throw new Error("Discount is waiting for manager approval");
   if (!q.options.some((o) => o.lineItems.length)) throw new Error("Add at least one line item first");
-  const pergola = await pergolaSendBlock(quoteId);
+  const pergola = (await pergolaSendBlock(quoteId)) ?? (await bbqSendBlock(quoteId));
   if (pergola) redirect(`/quotes/${quoteId}?senderror=${encodeURIComponent(pergola)}`);
 
   const token = q.publicToken ?? randomBytes(18).toString("base64url");
@@ -183,7 +184,7 @@ export async function sendQuote(formData: FormData) {
   const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });
   if (q.discountStatus === "pending") throw new Error("Discount is waiting for manager approval");
   if (!q.options.some((o) => o.lineItems.length)) throw new Error("Add at least one line item before sending");
-  const pergola = await pergolaSendBlock(quoteId);
+  const pergola = (await pergolaSendBlock(quoteId)) ?? (await bbqSendBlock(quoteId));
   if (pergola) redirect(`/quotes/${quoteId}?senderror=${encodeURIComponent(pergola)}`);
 
   const token = q.publicToken ?? randomBytes(18).toString("base64url");
@@ -304,13 +305,15 @@ export async function copyQuote(formData: FormData) {
   const last = await db.quote.aggregate({ _max: { number: true } });
   const q = await db.quote.create({ data: { number: (last._max.number ?? 0) + 1, title: src.title, status: "draft", customerId: src.customerId, propertyId: src.propertyId,
     opportunityId: opp && !opp.stage.isWon && !opp.stage.isLost ? opp.id : null, createdById: user.id, notes: `Copied from quote #${src.number}`,
-    expiresAt: new Date(Date.now() + expiryDays * 86_400_000), ...(src.pergolaDesign ? { pergolaDesign: src.pergolaDesign } : {}),
+    expiresAt: new Date(Date.now() + expiryDays * 86_400_000), ...(src.pergolaDesign ? { pergolaDesign: src.pergolaDesign } : {}), ...(src.bbqDesign ? { bbqDesign: src.bbqDesign } : {}),
     options: { create: src.options.map((o) => ({ name: o.name, order: o.order, lineItems: { create: o.lineItems.map((l) => ({ productId: l.productId, name: l.name, description: l.description,
       quantity: l.quantity, unit: l.unit, unitPrice: l.unitPrice, unitCost: l.unitCost, isOptional: l.isOptional, choiceGroup: l.choiceGroup, section: l.section, qtyNote: l.qtyNote, designKey: l.designKey, order: l.order,
       selections: { create: l.selections.map((x) => ({ groupId: x.groupId, optionId: x.optionId, appliedDiff: x.appliedDiff, pickedBy: x.pickedBy })) } })) } })) } } });
   // The 3D pergola design's picture comes along too, so the copy's proposal shows it right away.
-  const pic = await db.quoteImage.findFirst({ where: { quoteId: src.id, source: "pergola3d" }, orderBy: { createdAt: "desc" }, select: { mime: true, data: true } });
-  if (pic) await db.quoteImage.create({ data: { quoteId: q.id, source: "pergola3d", mime: pic.mime, data: pic.data } });
+  for (const source of ["pergola3d", "bbq3d"]) {
+    const pic = await db.quoteImage.findFirst({ where: { quoteId: src.id, source }, orderBy: { createdAt: "desc" }, select: { mime: true, data: true } });
+    if (pic) await db.quoteImage.create({ data: { quoteId: q.id, source, mime: pic.mime, data: pic.data } });
+  }
   await audit(user.id, "quote", q.id, "copy", { from: src.id });
   await recalc(q.id);
   redirect(`/quotes/${q.id}`);

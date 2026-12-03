@@ -16,6 +16,8 @@ import { addLine, addOption, approveDiscount, copyQuote, deleteLine, deleteQuote
 import { selectionsForLines, type LineSelectionView } from "@/lib/selections";
 import { quoteHasPergola } from "@/lib/pergola";
 import { cleanDesign, designChecklist } from "@/lib/pergola-design";
+import { accessoryMap, kitchenProducts } from "@/lib/bbq";
+import { bbqChecklist, cleanBbq } from "@/lib/bbq-design";
 
 const PERGOLA_PREFIX: Record<string, string> = { postColor: "Posts", rafterColor: "Rafters", ceilingColor: "Ceiling", fanSpots: "Fans", lightSpots: "Lights" };
 const UNIT: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hour" };
@@ -84,6 +86,11 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
     db.quoteImage.findFirst({ where: { quoteId: q.id, source: "pergola3d" }, select: { id: true }, orderBy: { createdAt: "desc" } })]);
   const pergolaChecks = designChecklist(q.pergolaDesign ? cleanDesign(q.pergolaDesign) : null);
   const pergolaLeft = pergolaChecks.filter((c) => !c.done);
+  // 3D BBQ island & fire pit builder (2026-12-03): same idea, shown once a design is started.
+  const [bbqPic, bbqChecks] = q.bbqDesign ? await Promise.all([
+    db.quoteImage.findFirst({ where: { quoteId: q.id, source: "bbq3d" }, select: { id: true }, orderBy: { createdAt: "desc" } }),
+    kitchenProducts(false).then((k) => bbqChecklist(cleanBbq(q.bbqDesign), accessoryMap(k.accessories)))]) : [null, []];
+  const bbqLeft = bbqChecks.filter((c) => !c.done);
 
   return (
     <div className="space-y-4 max-w-6xl">
@@ -179,6 +186,22 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
             </div>
             <Link href={`/quotes/${q.id}/pergola`} className={`${btn} min-h-11 grid place-items-center ${pergolaLeft.length ? "bg-violet-700 text-white" : "border border-violet-300 bg-white text-violet-800"}`}>
               {q.pergolaDesign ? (edit && !["approved", "converted", "archived"].includes(q.status) ? "Open 3D designer" : "View 3D design") : "Start 3D design"}</Link>
+          </div>
+        </section>
+      )}
+
+      {!!q.bbqDesign && (
+        <section className={`rounded-xl border p-4 ${bbqLeft.length ? "border-amber-300 bg-amber-50" : "border-green-200 bg-green-50"}`}>
+          <div className="flex flex-wrap items-center gap-4">
+            {bbqPic && <Link href={`/quotes/${q.id}/bbq`} className="shrink-0"><img src={`/quotes/${q.id}/image/${bbqPic.id}`} alt="3D BBQ island design" className="h-24 w-40 rounded-lg border border-white object-cover shadow-sm" /></Link>}
+            <div className="min-w-0 flex-1">
+              <h2 className="font-semibold text-slate-900">🍖 BBQ island &amp; fire pit design {bbqLeft.length ? <span className="text-sm font-medium text-amber-900">· {bbqChecks.length - bbqLeft.length} of {bbqChecks.length} done</span> : <span className="text-sm font-medium text-green-800">· complete ✓</span>}</h2>
+              <p className="text-sm text-slate-700">{bbqLeft.length
+                ? <>Still needed before this quote can be sent or presented: <b>{bbqLeft.map((c) => c.label.toLowerCase()).join(", ")}</b>.</>
+                : bbqChecks.filter((c) => c.value).map((c) => c.value).join(" · ")}</p>
+            </div>
+            <Link href={`/quotes/${q.id}/bbq`} className={`${btn} min-h-11 grid place-items-center ${bbqLeft.length ? "bg-violet-700 text-white" : "border border-violet-300 bg-white text-violet-800"}`}>
+              {edit && !["approved", "converted", "archived"].includes(q.status) ? "Open 3D builder" : "View 3D design"}</Link>
           </div>
         </section>
       )}
@@ -312,6 +335,9 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
 
         <aside className="space-y-4">
           {!hasPergola && !q.pergolaDesign && edit && <Link href={`/quotes/${q.id}/pergola`} className="block rounded-xl border border-dashed border-slate-300 bg-white px-4 py-3 text-sm font-medium text-violet-700">🏗️ 3D pergola designer</Link>}
+          {!q.bbqDesign && edit && !["approved", "converted", "archived"].includes(q.status) && <div className="grid grid-cols-2 gap-2">
+            <Link href={`/quotes/${q.id}/bbq`} className="block rounded-xl border border-dashed border-slate-300 bg-white px-3 py-3 text-sm font-medium text-violet-700">🍖 3D BBQ island builder</Link>
+            <Link href={`/quotes/${q.id}/bbq?start=firepit`} className="block rounded-xl border border-dashed border-slate-300 bg-white px-3 py-3 text-sm font-medium text-violet-700">🔥 3D fire pit builder</Link></div>}
           <div className="bg-white rounded-xl border border-slate-200 p-4 text-sm space-y-1.5">
             <h2 className="font-semibold text-slate-900 mb-2">{opt.name}</h2>
             <div className="flex justify-between"><span>Price</span><span className="tabular-nums">{usd(t.price, 2)}</span></div>

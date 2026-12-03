@@ -16,6 +16,7 @@ import { orderAheadFor, TO_ORDER } from "@/lib/order-ahead";
 import { jobAdjustments, CHARGE_TO } from "@/lib/adjustments";
 import { DeductionForm } from "@/components/deduction-form";
 import { JobWorkOrder } from "@/components/job-work-order";
+import { JobBbqDesign } from "@/components/bbq/job-bbq-design";
 import { JobStage } from "@/components/job-stage";
 import { JobPurchaseOrders } from "@/components/job-purchase-orders";
 import { completeVisitAction, scheduleVisitAction } from "../../production/calendar/actions";
@@ -222,6 +223,8 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         <h2 className="font-semibold text-slate-900">Punch list &amp; sign-off <span className="text-sm font-normal text-slate-400">{pm.punch.filter((i) => !i.done).length} open</span></h2>
         <PunchList jobId={job.id} items={pm.punch} signOffs={pm.signOffs} canEdit={editable} canDeleteAll={editable} customerName={job.customer.displayName} />
       </section>
+
+      <JobBbqDesign jobId={job.id} quoteId={job.quoteId} />
 
       <JobWorkOrder jobId={job.id} quoteId={job.quoteId} changeOrders={job.changeOrders} visitNotes={job.visits.filter((v) => v.instructions).map((v) => ({ id: v.id, when: v.startAt ? date(v.startAt) : (v.title ?? "Visit"), text: v.instructions! }))} />
 

@@ -1,21 +1,28 @@
 import Link from "next/link";
 import { getSetting } from "@/lib/settings";
-import { bbqCosts, bbqPrices, kitchenProducts } from "@/lib/bbq";
+import { bbqCosts, bbqListEdits, bbqPrices, kitchenProducts } from "@/lib/bbq";
 import { BBQ_PRICE_LABELS, DEFAULT_BBQ_COSTS, parseColors, swatchBg, parseList, shortName, type BbqPrices } from "@/lib/bbq-design";
 import { requirePriceBookAdmin } from "../price-book/actions";
-import { saveBbqSettingsAction } from "./actions";
+import { addBbqProductAction, newBbqProductAction, removeBbqProductAction, saveBbqSettingsAction } from "./actions";
+import { db } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 const area = "block w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-base sm:text-sm";
 const usd = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 
 /** The choices and prices in the 3D BBQ island & fire pit builder. Accessories come from the price book. */
-export default async function BbqSettingsPage({ searchParams }: { searchParams: Promise<{ ok?: string }> }) {
+export default async function BbqSettingsPage({ searchParams }: { searchParams: Promise<{ ok?: string; done?: string; error?: string }> }) {
   await requirePriceBookAdmin();
   const sp = await searchParams;
   const [styles, counter, stucco, stone] = await Promise.all([getSetting("bbq.counterStyles"), getSetting("bbq.counterColors"), getSetting("bbq.stuccoColors"),
     getSetting("bbq.stoneColors")]);
-  const [price, cost, kp] = await Promise.all([bbqPrices(), bbqCosts(), kitchenProducts(true)]);
+  const [price, cost, kp, edits, products] = await Promise.all([bbqPrices(), bbqCosts(), kitchenProducts(true), bbqListEdits(),
+    db.product.findMany({ orderBy: [{ section: "asc" }, { name: "asc" }], select: { id: true, name: true, section: true, active: true } })]);
+  const inList = new Set(kp.accessories.map((a) => a.id));
+  const removed = products.filter((p) => edits.removed.has(p.id) && p.active);
+  // Everything else in the price book, by section, for "Add an item".
+  const others = new Map<string, { id: string; name: string }[]>();
+  for (const p of products) if (p.active && !inList.has(p.id) && !edits.removed.has(p.id)) { const k = p.section || "No section"; others.set(k, [...(others.get(k) ?? []), p]); }
   const colorBox = (name: string, label: string, value: string, hint: string) => (
     <label className="block space-y-1.5">
       <span className="block font-semibold text-slate-900">{label}</span>
@@ -63,17 +70,69 @@ export default async function BbqSettingsPage({ searchParams }: { searchParams: 
         </fieldset>
         <button className="rounded-lg bg-violet-700 px-5 py-2.5 text-sm font-semibold text-white">Save</button>
       </form>
-      <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700">
-        <h2 className="font-semibold text-slate-900">Grill &amp; accessories (from the price book)</h2>
-        <p className="text-xs text-slate-500">Every active price book item named &quot;BBQ Kitchen- …&quot; (or in a BBQ / outdoor kitchen section) shows up in the builder with its own price, cost and photo. The size in the name (like 20x14 or 32&quot;) sets its size in 3D. Change them in the <Link href="/settings/price-book" className="text-violet-700 underline">price book</Link>.</p>
+      <section id="accessories" className="scroll-mt-20 space-y-3 rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700">
+        <div>
+          <h2 className="font-semibold text-slate-900">Grill &amp; accessories</h2>
+          {sp.done && <p className="my-2 rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-900">{sp.done}</p>}
+          {sp.error && <p className="my-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{sp.error}</p>}
+          <p className="text-xs text-slate-500">What reps can add in the builder. Each item uses its own price book price, cost and photo. The size in the name (like 20x14 or 32&quot;) sets its size in 3D. Tap <b>Edit</b> to change an item&apos;s name, price or photo in the price book.</p>
+        </div>
         <ul className="divide-y divide-slate-100">
           {kp.accessories.map((a) => (
-            <li key={a.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
-              <span>{shortName(a.name)}</span>
-              <span className="text-xs text-slate-500">{a.mount === "none" ? "add-on" : `${a.mount === "top" ? "countertop" : "front"}, ${Math.round(a.w * 12)}″ wide`} · {usd(a.price)} · cost {usd(a.cost)}</span>
+            <li key={a.id} className="flex items-center gap-3 py-2">
+              {a.hasImage
+                // eslint-disable-next-line @next/next/no-img-element
+                ? <img src={`/settings/price-book/photo/${a.id}`} alt="" loading="lazy" className="h-10 w-10 shrink-0 rounded-lg bg-slate-50 object-cover" />
+                : <span className="h-10 w-10 shrink-0 rounded-lg bg-slate-100" />}
+              <span className="min-w-0 flex-1">
+                <span className="block font-medium leading-tight text-slate-900">{shortName(a.name)}</span>
+                <span className="block text-xs text-slate-500">{a.mount === "none" ? "add-on (not drawn in 3D)" : `${a.mount === "top" ? "countertop" : "front"}, ${Math.round(a.w * 12)}″ wide`} · {usd(a.price)} · cost {usd(a.cost)}</span>
+              </span>
+              <Link href={`/settings/price-book?${new URLSearchParams({ q: a.name, edit: a.id })}#item-${a.id}`} className="min-h-9 shrink-0 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700">Edit</Link>
+              <form action={removeBbqProductAction}><input type="hidden" name="id" value={a.id} />
+                <button className="min-h-9 shrink-0 rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700">Remove</button></form>
             </li>))}
-          {!kp.accessories.length && <li className="py-1.5 text-slate-500">None found.</li>}
+          {!kp.accessories.length && <li className="py-1.5 text-slate-500">None yet. Add one below.</li>}
         </ul>
+        {removed.length > 0 && (
+          <details className="rounded-lg bg-slate-50 p-3">
+            <summary className="cursor-pointer text-xs font-semibold text-slate-600">Removed from the builder ({removed.length})</summary>
+            <ul className="mt-2 divide-y divide-slate-200">
+              {removed.map((p) => (
+                <li key={p.id} className="flex items-center justify-between gap-2 py-1.5">
+                  <span className="text-slate-600">{shortName(p.name)}</span>
+                  <form action={addBbqProductAction}><input type="hidden" name="id" value={p.id} />
+                    <button className="min-h-9 rounded-lg border border-violet-300 px-3 py-1.5 text-xs font-semibold text-violet-800">Put back</button></form>
+                </li>))}
+            </ul>
+          </details>)}
+        <form action={addBbqProductAction} className="space-y-1.5 border-t border-slate-100 pt-3">
+          <label className="block font-semibold text-slate-900" htmlFor="bbq-add">Add an item that&apos;s already in the price book</label>
+          <div className="flex flex-wrap gap-2">
+            <select id="bbq-add" name="id" required defaultValue="" className="min-h-11 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2 text-base sm:text-sm">
+              <option value="" disabled>Pick an item…</option>
+              {[...others.entries()].map(([sec, list]) => (
+                <optgroup key={sec} label={sec}>{list.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</optgroup>))}
+            </select>
+            <button className="min-h-11 rounded-lg bg-violet-700 px-4 text-sm font-semibold text-white">Add</button>
+          </div>
+        </form>
+        <details className="border-t border-slate-100 pt-3">
+          <summary className="cursor-pointer font-semibold text-violet-700">+ Create a new item</summary>
+          <form action={newBbqProductAction} className="mt-2 grid gap-2 sm:grid-cols-2">
+            <label className="block sm:col-span-2"><span className="block text-xs text-slate-600">Name (put the width in it, like Lion L75000 32&quot; Grill or 20x14 Access Door)</span>
+              <input name="name" required className="w-full rounded-lg border border-slate-300 px-2 py-2 text-base sm:text-sm" /></label>
+            <label className="block"><span className="block text-xs text-slate-600">Customer price</span>
+              <input name="price" inputMode="decimal" placeholder="$" className="w-full rounded-lg border border-slate-300 px-2 py-2 text-base sm:text-sm" /></label>
+            <label className="block"><span className="block text-xs text-slate-600">Ryze cost</span>
+              <input name="cost" inputMode="decimal" placeholder="$" className="w-full rounded-lg border border-slate-300 px-2 py-2 text-base sm:text-sm" /></label>
+            <label className="block sm:col-span-2"><span className="block text-xs text-slate-600">Description (shows on the quote)</span>
+              <textarea name="description" rows={2} className="w-full rounded-lg border border-slate-300 px-2 py-2 text-base sm:text-sm" /></label>
+            <label className="block sm:col-span-2"><span className="block text-xs text-slate-600">Photo</span>
+              <input name="photo" type="file" accept="image/*" className="block max-w-full text-sm" /></label>
+            <button className="min-h-11 rounded-lg bg-violet-700 px-4 text-sm font-semibold text-white sm:col-span-2 sm:justify-self-start">Create and add</button>
+          </form>
+        </details>
       </section>
     </div>
   );

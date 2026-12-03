@@ -10,6 +10,7 @@ import { salesStage } from "@/lib/sales-flow";
 import { audit } from "@/lib/audit";
 import { createTask, updateTask, setTaskDone, deleteTask } from "@/lib/tasks";
 import { saveCalendarEvent, deleteCalendarEvent, saveTimeOff, deleteTimeOff, canEditEvent, canBookTimeOffFor } from "@/lib/calendar-items";
+import { PROPERTY_ORDER } from "@/lib/properties";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const back = (f: FormData, err: string) => {
@@ -30,7 +31,7 @@ export async function bookCustomerAppointmentAction(f: FormData) {
   try {
     if (!customerId) throw new Error("Pick the customer.");
     if (!day || !time) throw new Error("Pick a date and time.");
-    const c = await db.customer.findFirst({ where: { id: customerId, AND: [customerScope(session)] }, include: { properties: { take: 1, orderBy: { createdAt: "asc" } } } });
+    const c = await db.customer.findFirst({ where: { id: customerId, AND: [customerScope(session)] }, include: { properties: { take: 1, orderBy: PROPERTY_ORDER } } });
     if (!c) throw new Error("You can't book for that customer.");
     let opp = await db.opportunity.findFirst({ where: { customerId: c.id, stage: { isWon: false, isLost: false } }, orderBy: { updatedAt: "desc" } });
     if (!opp) {
@@ -156,7 +157,7 @@ export async function searchCalendarCustomersAction(q: string) {
     { email: { contains: term, mode: "insensitive" } }, { billingStreet1: { contains: term, mode: "insensitive" } },
     { properties: { some: { street1: { contains: term, mode: "insensitive" } } } }] },
     orderBy: { updatedAt: "desc" }, take: 10,
-    select: { id: true, displayName: true, billingStreet1: true, billingCity: true, billingZip: true, properties: { take: 1, orderBy: { createdAt: "asc" }, select: { street1: true, city: true, zip: true } } } });
+    select: { id: true, displayName: true, billingStreet1: true, billingCity: true, billingZip: true, properties: { take: 1, orderBy: PROPERTY_ORDER, select: { street1: true, city: true, zip: true } } } });
   return rows.map((c) => {
     const p = c.properties[0];
     const street = p?.street1 || c.billingStreet1 || "", city = p?.city || c.billingCity || "", zip = p?.zip || c.billingZip || "";

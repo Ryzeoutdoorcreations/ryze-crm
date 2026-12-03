@@ -1,4 +1,6 @@
 import { TimeSelect } from "./time-select";
+import { AddressPicker } from "@/components/address-picker";
+import { PROPERTY_ORDER, addressOption } from "@/lib/properties";
 import { ShadowPicker } from "./shadow-picker";
 import { OnMyWay } from "./on-my-way";
 import { messageSettings, onMyWayOpen, onMyWaySent } from "@/lib/customer-messages";
@@ -31,8 +33,8 @@ export async function CustomerAppointments({ customerId, focusId, canEdit: canEd
     db.appointment.findMany({
       where: { customerId, OR: [{ status: { in: ["scheduled", "confirmed"] } }, ...(focusId ? [{ id: focusId }] : [])] },
       orderBy: { startAt: "asc" }, take: 5,
-      include: { assignedTo: { select: { name: true } }, shadows: { select: { id: true, name: true }, orderBy: { name: "asc" } }, opportunity: { select: { stage: { select: { name: true } }, property: { select: { street1: true, city: true } } } },
-        customer: { select: { displayName: true, billingStreet1: true, billingCity: true } } },
+      include: { assignedTo: { select: { name: true } }, shadows: { select: { id: true, name: true }, orderBy: { name: "asc" } }, opportunity: { select: { id: true, propertyId: true, stage: { select: { name: true } }, property: { select: { street1: true, city: true } } } },
+        customer: { select: { displayName: true, billingStreet1: true, billingCity: true, properties: { orderBy: PROPERTY_ORDER, select: { id: true, name: true, street1: true, city: true } } } } },
     }),
     canEditAny ? listReps() : Promise.resolve([]),
   ]);
@@ -72,6 +74,9 @@ export async function CustomerAppointments({ customerId, focusId, canEdit: canEd
               {a.opportunity && <div><dt className="inline text-slate-500">Deal: </dt><dd className="inline">{a.opportunity.stage.name}</dd></div>}
               {a.notes && <div className="sm:col-span-2"><dt className="inline text-slate-500">Notes: </dt><dd className="inline whitespace-pre-wrap">{a.notes}</dd></div>}
             </dl>
+            {editable && a.opportunity && (
+              <AddressPicker kind="opportunity" id={a.opportunity.id} value={a.opportunity.propertyId} label="Which address is this appointment at?" className="max-w-md"
+                options={a.customer.properties.map((p) => ({ id: p.id, label: addressOption(p) }))} />)}
             {editable && canPickRep && (
               <div className="flex flex-wrap items-center gap-2 text-sm"><span className="text-slate-500">Shadowing:</span>
                 <ShadowPicker appointmentId={a.id} primaryId={a.assignedToId} shadows={a.shadows} reps={reps} /></div>

@@ -22,6 +22,7 @@ import { getSetting } from "./settings";
 import { applyDiscount, optionTotals } from "./quote-math";
 import { cleanDesign, designComplete, missingItems, parseColors, parseList, pergolaLines, type PergolaChoices, type PergolaCosts, type PergolaDesign, type PergolaPrices } from "./pergola-design";
 import { jobAddress, planFromLines, quoteWorkLines, type DraftLine, type WorkLine } from "./purchasing";
+import { PROPERTY_ORDER } from "@/lib/properties";
 
 export const PERGOLA_STAGES = [
   { key: "site_visit", name: "Site visit needed", hint: "Contact the client to set up a site visit", color: "#d97706" },
@@ -114,7 +115,7 @@ export async function startPergolaInstall(contractId: string, userId: string | n
 export async function draftPergolaPo(installId: string, lines: WorkLine[], userId: string | null) {
   const install = await db.pergolaInstall.findUniqueOrThrow({ where: { id: installId }, select: { jobId: true, customerId: true,
     customer: { select: { displayName: true, billingStreet1: true, billingStreet2: true, billingCity: true, billingState: true, billingZip: true,
-      properties: { take: 1, select: { street1: true, street2: true, city: true, state: true, zip: true } } } } } });
+      properties: { take: 1, orderBy: PROPERTY_ORDER, select: { street1: true, street2: true, city: true, state: true, zip: true } } } } } });
   if (await db.purchaseOrder.count({ where: { pergolaInstallId: installId, status: { not: "draft" } } })) return 0; // already ordered
   let { drafts } = await planFromLines(lines);
   if (!drafts.some((d) => d.lines.length)) {

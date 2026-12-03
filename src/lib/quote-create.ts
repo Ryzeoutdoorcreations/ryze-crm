@@ -2,13 +2,14 @@ import "server-only";
 import { db } from "./db";
 import { audit } from "./audit";
 import { getSetting } from "./settings";
+import { PROPERTY_ORDER } from "./properties";
 
 /**
  * Makes a new draft quote for a customer (Option A, no lines), on their open deal; a customer with no open deal gets one
  * at Appointment Ran. Used by "New quote" and by linking a Ryze Design Tool pergola to a client.
  */
 export async function createDraftQuote(userId: string, customerId: string, title?: string | null) {
-  const customer = await db.customer.findUniqueOrThrow({ where: { id: customerId }, include: { properties: { take: 1 },
+  const customer = await db.customer.findUniqueOrThrow({ where: { id: customerId }, include: { properties: { take: 1, orderBy: PROPERTY_ORDER },
     opportunities: { where: { stage: { isWon: false, isLost: false } }, orderBy: { updatedAt: "desc" }, take: 1 } } });
   const last = await db.quote.aggregate({ _max: { number: true } });
   const expiryDays = await getSetting("quotes.expiryDays");

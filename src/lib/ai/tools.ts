@@ -14,6 +14,7 @@ import { can, canSeeCosts } from "../permissions";
 import { appointmentScope, customerScope, invoiceScope, jobScope, opportunityScope, quoteScope } from "../scope";
 import { addDays, azMidnight, ymd } from "../day-map";
 import { companyTotals, leaderboard, PERIODS, type Period } from "../leaderboard";
+import { PROPERTY_ORDER } from "@/lib/properties";
 
 export type AiSession = NonNullable<Awaited<ReturnType<typeof getSession>>>;
 
@@ -61,7 +62,7 @@ const TOOLS: Tool[] = [
         where: { AND: [customerSearch(query.trim()), customerScope(s), { mergedIntoId: null, isTest: false }] },
         take: 10, orderBy: { updatedAt: "desc" },
         select: { id: true, displayName: true, phone: true, email: true, billingCity: true, archived: true,
-          properties: { take: 1, select: { street1: true, city: true, state: true, zip: true } },
+          properties: { take: 1, orderBy: PROPERTY_ORDER, select: { street1: true, city: true, state: true, zip: true } },
           opportunities: { where: opportunityScope(s), orderBy: { updatedAt: "desc" }, take: 1, select: { stage: { select: { name: true } }, owner: { select: { name: true } } } } },
       });
       return { matches: rows.map((c) => ({
@@ -82,7 +83,7 @@ const TOOLS: Tool[] = [
       const c = await db.customer.findFirst({ where: { id: customerId, ...customerScope(s) },
         select: { id: true, displayName: true, phone: true, email: true, notes: true, tags: true, createdAt: true,
           leadSource: { select: { name: true } }, assignedTo: { select: { name: true } },
-          properties: { select: { street1: true, city: true, state: true, zip: true } } } });
+          properties: { orderBy: PROPERTY_ORDER, select: { street1: true, city: true, state: true, zip: true } } } });
       if (!c) return { error: "No customer with that id that you can see." };
       const p = s.perms;
       const [deals, appts, quotes, jobs, invoices, notes] = await Promise.all([
@@ -127,7 +128,7 @@ const TOOLS: Tool[] = [
           unassignedOnly ? { assignedToId: null } : {}, repName ? { OR: [{ assignedTo: { name: contains(repName) } }, { shadows: { some: { name: contains(repName) } } }] } : {}, { customer: { isTest: false } }] },
         orderBy: { startAt: "asc" }, take: 60,
         select: { type: true, status: true, startAt: true, notes: true, assignedTo: { select: { name: true } }, shadows: { select: { name: true } },
-          customer: { select: { id: true, displayName: true, phone: true, billingCity: true, properties: { take: 1, select: { street1: true, city: true, state: true, zip: true } } } } },
+          customer: { select: { id: true, displayName: true, phone: true, billingCity: true, properties: { take: 1, orderBy: PROPERTY_ORDER, select: { street1: true, city: true, state: true, zip: true } } } } },
       });
       return { count: rows.length, appointments: rows.map((a) => ({ when: when(a.startAt), type: a.type, status: a.status, rep: a.assignedTo?.name ?? "not assigned yet", shadowing: a.shadows.map((x) => x.name),
         customer: a.customer.displayName, phone: a.customer.phone, address: addr(a.customer.properties[0]) ?? a.customer.billingCity, notes: a.notes?.slice(0, 200),

@@ -14,6 +14,7 @@ import type { PermissionMap } from "./permissions";
 import { repPhotoUrl } from "./rep-profile";
 import { reviewSettings } from "./reviews";
 import { reviewText, shortName, type ReviewCard } from "./review-card";
+import { PROPERTY_ORDER } from "@/lib/properties";
 
 type Body = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
@@ -100,7 +101,7 @@ async function generalChannel(createdById: string) {
 
 export async function buildReviewCard(reviewId: string): Promise<ReviewCard | null> {
   const r = await db.review.findUnique({ where: { id: reviewId }, include: {
-    customer: { select: { displayName: true, properties: { select: { city: true }, take: 1 } } },
+    customer: { select: { displayName: true, properties: { select: { city: true }, take: 1, orderBy: PROPERTY_ORDER } } },
     job: { select: { number: true, property: { select: { city: true } }, visits: { select: { assignments: { select: { crewMember: { select: { name: true } } } } } } } } } });
   if (!r) return null;
   const rep = r.repId ? await db.user.findUnique({ where: { id: r.repId }, select: { id: true, name: true, photoAt: true } }) : null;

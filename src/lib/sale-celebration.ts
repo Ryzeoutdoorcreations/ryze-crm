@@ -17,6 +17,7 @@ import { getSetting } from "./settings";
 import type { PermissionMap } from "./permissions";
 import { repPhotoUrl } from "./rep-profile";
 import { SALE_CHANNEL, saleText, type SaleCard } from "./sale-card";
+import { PROPERTY_ORDER } from "@/lib/properties";
 
 /** Roles left out of the channel: subcontractor crews and hourly event staff. */
 const LEFT_OUT = ["installer", "pergola_installer", "event_staff"];
@@ -53,7 +54,7 @@ function azMonth(d: Date) {
 async function buildCard(contractId: string): Promise<{ card: SaleCard; posterId: string | null; isTest: boolean } | null> {
   const c = await db.contract.findUnique({ where: { id: contractId }, select: {
     id: true, number: true, status: true, total: true, scope: true, title: true, paymentMethod: true, installAt: true, signedAt: true, createdById: true,
-    customer: { select: { displayName: true, isTest: true, properties: { select: { city: true }, take: 1 } } },
+    customer: { select: { displayName: true, isTest: true, properties: { select: { city: true }, take: 1, orderBy: PROPERTY_ORDER } } },
     quote: { select: { property: { select: { city: true } } } },
     opportunity: { select: { owner: { select: { id: true, name: true, active: true, photoAt: true } } } } } });
   if (!c) return null;

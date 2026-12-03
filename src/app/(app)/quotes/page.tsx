@@ -6,6 +6,7 @@ import { quoteScope } from "@/lib/scope";
 import { usd } from "@/lib/format";
 import { SimpleList, filterChips, shortDate, addressLine, type ListRow } from "@/components/simple-list";
 import { QUOTE_STATUS } from "@/lib/status-labels";
+import { PROPERTY_ORDER } from "@/lib/properties";
 
 const HEADING: Record<string, string> = { draft: "Drafts", awaiting: "Awaiting response", won: "Approved", archived: "Archived", discount: "Waiting for discount approval",
   approved_month: "Approved this month", sent_month: "Sent this month" };
@@ -54,7 +55,7 @@ export default async function Quotes({ searchParams }: { searchParams: Promise<{
   const trend = (d: number | null, unit = "%") => d === null ? <span className="text-slate-400">no {prevName} data to compare</span>
     : <span className={d > 0 ? "text-green-700" : d < 0 ? "text-red-700" : "text-slate-500"}>{d > 0 ? "▲" : d < 0 ? "▼" : "■"} {Math.abs(d)}{unit} vs {prevName} 1–{prevEnd.toLocaleDateString("en-US", { timeZone: "America/Phoenix", day: "numeric" })}</span>;
   const [rows, total, pending] = await Promise.all([
-    db.quote.findMany({ where, orderBy: { number: "desc" }, skip: (p - 1) * PAGE, take: PAGE, include: { customer: { select: { displayName: true, properties: { take: 1, select: { street1: true, city: true } } } }, property: { select: { street1: true, city: true } } } }),
+    db.quote.findMany({ where, orderBy: { number: "desc" }, skip: (p - 1) * PAGE, take: PAGE, include: { customer: { select: { displayName: true, properties: { take: 1, orderBy: PROPERTY_ORDER, select: { street1: true, city: true } } } }, property: { select: { street1: true, city: true } } } }),
     db.quote.count({ where }),
     db.quote.count({ where: { discountStatus: "pending", ...quoteScope(session) } }),
   ]);

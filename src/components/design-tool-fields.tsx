@@ -6,7 +6,7 @@
  * quantity (as measured, rolls, 1 per X, waste %, minimum). The fields post with the price book form (saveProductAction).
  */
 import { useEffect, useState } from "react";
-import { CATEGORIES, LINE_COLORS, PATTERNS, START_TOOLS, ROLL_MAX_FT, ROLL_WIDTH_FT, SQFT_PER_TON, categoryForProduct, dashArray, isReference, isTonItem, isTurfItem, type LineLook, type ProductDraw } from "@/lib/site-drawing";
+import { CATEGORIES, LINE_COLORS, PALLET_SIZES, PATTERNS, START_TOOLS, ROLL_MAX_FT, ROLL_WIDTH_FT, SQFT_PER_TON, categoryForProduct, dashArray, isReference, isTonItem, isTurfItem, type LineLook, type ProductDraw } from "@/lib/site-drawing";
 import { builtInFill, solidFill } from "@/components/site-drawing/textures";
 
 const input = "rounded-md border border-slate-300 bg-white px-2 py-2 text-base sm:py-1.5 sm:text-sm";
@@ -103,7 +103,7 @@ export function DesignToolFields({ name, unit, section, draw, look, sections, sw
           <select name="drawRule" value={rule} onChange={(e) => setRule(e.target.value as typeof rule)} className={`${input} mt-1 block w-full font-normal`}>
             <option value="auto">Automatic ({autoRule})</option>
             <option value="measure">As measured ({unitWord} drawn)</option>
-            {unit === "SQFT" && <option value="overage">Installed + overage (pavers: labor on the area, product on area + overage)</option>}
+            {unit === "SQFT" && <option value="overage">Installed + pallets (pavers: labor on the area, product rounded up to whole pallets)</option>}
             {unit === "SQFT" && <option value="rolls">By the roll (turf-style: labor on the area, product on full rolls)</option>}
             <option value="per">1 per amount (tons, pallets, bags…)</option>
           </select></label>
@@ -118,15 +118,17 @@ export function DesignToolFields({ name, unit, section, draw, look, sections, sw
           <p className="text-[11px] text-slate-500">{draw?.installPrice === undefined ? (installItem ? `Blank installed price uses ${installItem.name} ($${installItem.price.toFixed(2)}). ` : "Blank installed price means no labor is charged. ") : ""}The turf roll price is this item&apos;s Price. Example: a 20 × 20 area is 400 sq ft installed × the installed price + 600 sq ft of turf (two 15 × 20 rolls) × the roll price.</p>
         </div>}
         {rule === "overage" && <div className="space-y-2 rounded-lg border border-orange-200 bg-orange-50/60 p-3" data-testid="overage-prices">
-          <p className="text-xs font-semibold text-orange-900">Installed + overage pricing (one line on the quote, two rates)</p>
+          <p className="text-xs font-semibold text-orange-900">Installed + pallets pricing (one line on the quote, two rates)</p>
           <div className="flex flex-wrap gap-3">
             <label className="text-xs text-slate-600">Installed price (labor, $ per sq ft installed)<input name="drawInstallPrice" type="number" step="0.01" min={0} defaultValue={draw?.installPrice ?? ""} placeholder="auto" className={`${input} block w-40`} /></label>
             <label className="text-xs text-slate-600">Install cost ($ per sq ft)<input name="drawInstallCost" type="number" step="0.01" min={0} defaultValue={draw?.installCost ?? ""} placeholder="0" className={`${input} block w-32`} /></label>
             <label className="text-xs text-slate-600">Product price ($ per sq ft)<input name="drawRollPrice" type="number" step="0.01" min={0} defaultValue={price ?? ""} className={`${input} block w-32`} /></label>
-            <label className="text-xs text-slate-600">Overage on product (%)<input name="drawOver" type="number" step="any" min={0} max={100} defaultValue={draw?.over ?? 10} className={`${input} block w-28`} /></label>
+            <label className="text-xs text-slate-600">Comes in pallets of<select name="drawPallet" defaultValue={draw?.pallet ? String(draw.pallet) : ""} className={`${input} block w-40`} data-testid="pallet-size">
+              <option value="">No pallets (by the sq ft)</option>
+              {[...new Set([...PALLET_SIZES, ...(draw?.pallet ? [draw.pallet] : [])])].map((n) => <option key={n} value={n}>{n} sq ft pallet</option>)}</select></label>
             <input type="hidden" name="priceWas" value={price ?? ""} />
           </div>
-          <p className="text-[11px] text-slate-500">The customer pays labor on the installed area only, and the product on the installed area plus the overage. Example: 400 sq ft of pavers is 400 sq ft × the installed price + 440 sq ft × the product price (10%). Blank installed price uses the installation item for the same type (e.g. Paver installation) when it&apos;s on the area or in the price book.</p>
+          <p className="text-[11px] text-slate-500">The customer pays labor on the installed area, and the product rounded up to whole pallets. Example: 100 sq ft of pavers on 120 sq ft pallets is 100 sq ft × the installed price + 120 sq ft × the product price. Blank installed price uses the installation item for the same type (e.g. Paver installation) when it&apos;s on the area or in the price book.</p>
         </div>}
         {rule === "rolls" && <div className="flex flex-wrap gap-3">
           <label className="text-xs text-slate-600">Roll width (ft)<input name="drawRollW" type="number" step="any" min={1} max={50} defaultValue={draw?.rollW ?? ROLL_WIDTH_FT} className={`${input} block w-24`} /></label>

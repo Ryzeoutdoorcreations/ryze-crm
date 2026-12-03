@@ -43,8 +43,8 @@ export type Shape = {
   lock?: { w: number; e: 0 | 1 } | null;
   /** Custom-shape symbols (a product with a drawing shape): how far it's turned, in degrees clockwise */
   rot?: number;
-  /** Turf: the rolls run along the area's longest side (0) or across it (90). Blades are directional, so every roll runs the same way. */
-  rollTurn?: 90;
+  /** Turf: degrees the rolls are turned from the area's longest side (0 = along it). Blades are directional, so every roll runs the same way. */
+  rollTurn?: number;
 };
 /** The satellite picture lined up under the drawing: turned `rot` degrees, scaled by `scale`, then moved dx/dy feet (calibration). */
 export type SatFit = { rot: number; scale: number; dx: number; dy: number };
@@ -283,7 +283,7 @@ export function cleanDrawing(raw: unknown): DrawingData {
       ...(typeof s.z === "number" && Number.isFinite(s.z) && s.z !== 0 ? { z: Math.max(-1e4, Math.min(1e4, s.z)) } : {}),
       ...(s.lock && typeof s.lock.w === "number" && s.lock.w > 0 && s.lock.w <= 200 && (s.lock.e === 0 || s.lock.e === 1) ? { lock: { w: s.lock.w, e: s.lock.e } } : {}),
       ...(typeof s.rot === "number" && Number.isFinite(s.rot) && s.rot % 360 !== 0 ? { rot: ((s.rot % 360) + 360) % 360 } : {}),
-      ...(s.rollTurn === 90 ? { rollTurn: 90 as const } : {}) }];
+      ...(typeof s.rollTurn === "number" && Number.isFinite(s.rollTurn) && ((s.rollTurn % 360) + 360) % 360 !== 0 ? { rollTurn: Math.round((((s.rollTurn % 360) + 540) % 360 - 180) * 10) / 10 } : {}) }];
   });
   const sat = r.sat && typeof r.sat === "object" ? { rot: num(r.sat.rot, 0) % 360, scale: Math.min(5, Math.max(0.2, num(r.sat.scale, 1))), dx: Math.max(-1e5, Math.min(1e5, num(r.sat.dx, 0))), dy: Math.max(-1e5, Math.min(1e5, num(r.sat.dy, 0))) } : null;
   return { center: pt(r.center) ?? [33.3, -111.84], zoom: Math.min(23, Math.max(3, num(r.zoom, 20))), shapes, satellite: r.satellite !== false, ...(pt(r.origin) ? { origin: pt(r.origin)! } : {}),

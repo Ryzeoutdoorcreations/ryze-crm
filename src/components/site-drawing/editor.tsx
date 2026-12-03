@@ -153,16 +153,16 @@ const PRODUCT_TOOLS: Record<ShapeKind, ToolDef[]> = {
   text: [],
 };
 const ROLL_TOOL: ToolDef = { key: "roll", label: `Turf - ${ROLL_FT} ft wide roll`, icon: ICON.roll };
-/** Turf comes in 15 ft rolls (David 2026-12-03): turf products draw as a roll, not by tapping inside an area. */
+/** Turf (David 2026-12-03, second pass): fill the closed area by tapping inside it; the 15 ft rolls are worked out for it. */
 const isTurf = (x: Pick<DrawProduct, "name" | "unit" | "section">) => x.unit === "SQFT" && categoryForProduct(x) === "turf" && !/remov|demo|haul|infill|seam|glue|nail/i.test(x.name);
 /** Pipe, wire and tubing products bend around the yard, so they start on Freehand. */
 const isFreehand = (x: Pick<DrawProduct, "name">) => /drain|pipe|wire|wiring|poly|tube|tubing|conduit|drip/i.test(x.name);
 /** A product's shape type on the drawing. One with a custom shape is placed as a symbol, whatever its unit. */
 const drawCategory = (x: DrawProduct) => x.symbol ? categoryForProduct({ ...x, unit: "EACH" }) : categoryForProduct(x);
-/** The ways a product can be drawn. Turf: the roll (managers can still trace or fill turf a different way). */
+/** The ways a product can be drawn. Turf starts on Fill - Pick Internal Point; a single 15 ft roll is still offered last. */
 function productTools(x: DrawProduct, manager: boolean): ToolDef[] {
   const kind = categoryOf(drawCategory(x)).kind;
-  if (kind === "area" && isTurf(x)) return manager ? [ROLL_TOOL, ...PRODUCT_TOOLS.area] : [ROLL_TOOL];
+  if (kind === "area" && isTurf(x)) { void manager; return [...PRODUCT_TOOLS.area, ROLL_TOOL]; }
   if (kind === "line" && isFreehand(x)) return [...PRODUCT_TOOLS.line].reverse();
   return PRODUCT_TOOLS[kind];
 }
@@ -300,7 +300,7 @@ export function SiteDrawingEditor(p: Props) {
   const [draft, setDraft] = useState<XY[]>([]);
   const [selIds, setSelIds] = useState<string[]>([]);
   /** Which pop-up sits above the bottom bar: Rotate's angles, Line's styles and colours, or Layer's front/back */
-  const [pop, setPop] = useState<"turn" | "style" | "layer" | null>(null);
+  const [pop, setPop] = useState<"turn" | "style" | "layer" | "rolls" | null>(null);
   const [sat, setSat] = useState<SatFit>(p.data.sat ?? { rot: 0, scale: 1, dx: 0, dy: 0 });
   const [bgMenu, setBgMenu] = useState<"menu" | "rotate" | null>(null);
   const symbolMode = p.mode === "symbol";
@@ -1082,6 +1082,11 @@ export function SiteDrawingEditor(p: Props) {
   const styleSel = (patch: Pick<Shape, "color"> | Pick<Shape, "dash">) =>
     commit(shapes.map((s) => (selIds.includes(s.id) && styleable(s) ? { ...s, ...patch } : s)));
   /** Layer: Bring to Front / Send to Back */
+  /** Turns the rolls (blade direction) of every picked turf area together. 0 sets them back along the longest side. */
+  const turnRolls = (deg: number) => {
+    const next = (s: Shape) => (deg === 0 ? 0 : Math.round(((((s.rollTurn ?? 0) + deg) % 360) + 540) % 360 * 10) / 10 - 180);
+    commit(shapes.map((s) => (selIds.includes(s.id) && isTurfShape(s) ? { ...s, rollTurn: next(s) || undefined } : s)));
+  };
   const layerSel = (to: "front" | "back") => {
     const zs = shapes.map((s) => s.z ?? 0), z = to === "front" ? Math.max(...zs) + 1 : Math.min(...zs) - 1;
     commit(shapes.map((s) => (selIds.includes(s.id) ? { ...s, z } : s)));
@@ -1126,7 +1131,6 @@ export function SiteDrawingEditor(p: Props) {
     if (typeof window !== "undefined" && window.innerWidth < 768) setPanel("none");
     if (kind === "count") { setSymbolCat(cat); setTool("symbol"); }
     else if (kind === "line") setTool(isFreehand(x) ? "pen" : "lines");
-    else if (isTurf(x)) setTool("roll");
     else setTool(tool === "rect" || tool === "lines" || tool === "pen" ? tool : "fill");
   };
 
@@ -1166,6 +1170,7 @@ export function SiteDrawingEditor(p: Props) {
 
   // Turf's installation (labor) rate: the item on the area, else the price book's turf installation item
   const defaultInstall = useMemo(() => p.products.find((x) => isTurfInstall(x)) ?? null, [p.products]);
+  const isTurfShape = (s: Shape) => s.kind === "area" && !isReference(s.category) && s.items.some((x) => x.basis === "measure" && isTurfItem(productById.get(x.productId)));
   const turfFor = useCallback((s: Shape) => {
     const it = s.kind === "area" ? s.items.find((x) => x.basis === "measure" && isTurfItem(productById.get(x.productId))) : undefined;
     const tr = it ? turfRolls(s) : null;
@@ -1417,16 +1422,17 @@ export function SiteDrawingEditor(p: Props) {
         {linesTxt.map((l, i) => <tspan key={i} x={P[0]} dy={i ? 18 : 0}>{l}</tspan>)}</text>);
     }
     // picked shape(s): the dashed box and its handles (ArcSite), corner squares and side diamonds, blue side lengths
-    // Turf: where the 15 ft rolls go (seams) and which way they run (arrows), on the picked turf area
-    if (sel && sel.kind === "area" && tool === "select" && sel.items.some((it) => it.basis === "measure" && isTurfItem(productById.get(it.productId)))) {
+    // Turf: where the 15 ft rolls go (seams, on every turf area) and which way they run (arrows and sizes, on picked ones)
+    for (const sel of drawing ? [] : shapes.filter(isTurfShape)) {
+      const on = selIds.includes(sel.id) && tool === "select";
       const pts = ptsOf(sel.id), tr = turfRollsXY(pts.map(([x, y]) => [x, -y]), sel.rollTurn ?? 0);
       if (tr) {
         const ca = Math.cos(tr.angle), sa = Math.sin(tr.angle), back = (u: number, v: number): XY => toS([u * ca - v * sa, -(u * sa + v * ca)]);
         tr.strips.forEach((st, k) => {
           const A = back(st.x0, st.from), B = back(st.x1, st.from), C = back(st.x1, st.to), D = back(st.x0, st.to);
-          els.push(<path key={`roll${k}`} d={`M${A[0]},${A[1]}L${B[0]},${B[1]}L${C[0]},${C[1]}L${D[0]},${D[1]}Z`} fill="none" stroke="#fff" strokeWidth={1.6} strokeDasharray="7 5" style={{ pointerEvents: "none" }} />);
+          els.push(<path key={`roll${sel.id}${k}`} opacity={on ? 1 : 0.55} d={`M${A[0]},${A[1]}L${B[0]},${B[1]}L${C[0]},${C[1]}L${D[0]},${D[1]}Z`} fill="none" stroke="#fff" strokeWidth={1.6} strokeDasharray="7 5" style={{ pointerEvents: "none" }} />);
           const mid = (st.from + st.to) / 2, len = st.x1 - st.x0, P = back(st.x0 + len * 0.08, mid), Q = back(st.x0 + len * 0.36, mid), ang = Math.atan2(Q[1] - P[1], Q[0] - P[0]);
-          if (Math.hypot(Q[0] - P[0], Q[1] - P[1]) > 24) els.push(<g key={`rolla${k}`} style={{ pointerEvents: "none" }}>
+          if (on && Math.hypot(Q[0] - P[0], Q[1] - P[1]) > 24) els.push(<g key={`rolla${sel.id}${k}`} style={{ pointerEvents: "none" }}>
             <path d={`M${P[0]},${P[1]}L${Q[0]},${Q[1]}M${Q[0]},${Q[1]}l${-10 * Math.cos(ang - 0.45)},${-10 * Math.sin(ang - 0.45)}M${Q[0]},${Q[1]}l${-10 * Math.cos(ang + 0.45)},${-10 * Math.sin(ang + 0.45)}`} stroke="rgba(15,23,42,.6)" strokeWidth={4.5} strokeLinecap="round" fill="none" />
             <path d={`M${P[0]},${P[1]}L${Q[0]},${Q[1]}M${Q[0]},${Q[1]}l${-10 * Math.cos(ang - 0.45)},${-10 * Math.sin(ang - 0.45)}M${Q[0]},${Q[1]}l${-10 * Math.cos(ang + 0.45)},${-10 * Math.sin(ang + 0.45)}`} stroke="#fff" strokeWidth={2} strokeLinecap="round" fill="none" />
             <text x={(P[0] + Q[0]) / 2} y={(P[1] + Q[1]) / 2 - 8} textAnchor="middle" fontSize={11.5} fontWeight={600} fill="#fff" stroke="rgba(15,23,42,.7)" strokeWidth={3} paintOrder="stroke" fontFamily="system-ui,-apple-system,sans-serif">15&apos; × {Math.round(len)}&apos;</text>
@@ -1677,7 +1683,7 @@ export function SiteDrawingEditor(p: Props) {
                   {tr && <div className="mt-1.5 rounded-lg bg-emerald-50 px-2.5 py-2 text-xs text-emerald-900" data-testid="turf-rolls">
                     <p><b>🧵 {rollsText(tr.rolls)}</b></p>
                     <p className="mt-0.5">One line on the quote: {tf?.inst ? <>labor on the {qty.toLocaleString()} sq ft installed ({tf.inst.name}, ${tf.inst.price.toFixed(2)}/sq ft)</> : <>no turf installation item in the price book, so no labor</>} + the turf on the {tr.bought.toLocaleString()} sq ft of rolls bought (${pr?.price.toFixed(2)}/sq ft). Every roll runs the same way, shown by the arrows.</p>
-                    {p.canEdit && <button onClick={() => update(sel.id, { rollTurn: sel.rollTurn ? undefined : 90 })} className="mt-1.5 rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 font-semibold text-emerald-800">↻ Turn the rolls 90°</button>}
+                    {p.canEdit && <button onClick={() => { setPop("rolls"); if (typeof window !== "undefined" && window.innerWidth < 768) setPanel("none"); }} className="mt-1.5 rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 font-semibold text-emerald-800">↻ Turn the rolls (blade direction)</button>}
                   </div>}
                 </li>);
             })}</ul>
@@ -2030,6 +2036,15 @@ export function SiteDrawingEditor(p: Props) {
                   })()}
                 </div>);
             })()}
+            {pop === "rolls" && (
+              <div className="absolute bottom-full left-1/2 mb-2 w-max max-w-[calc(100vw-1rem)] -translate-x-1/2 rounded-2xl bg-white p-2 shadow-xl" data-testid="rolls-pop">
+                <p className="px-1 pb-1 text-xs text-slate-600">Turn the turf rolls (blade direction){selected.filter(isTurfShape).length > 1 ? ` on all ${selected.filter(isTurfShape).length} turf areas` : ""}</p>
+                <div className="flex flex-wrap items-center gap-1">
+                  {[90, 15, 1].map((d) => <button key={`l${d}`} onClick={() => turnRolls(d)} className="rounded-lg px-2.5 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-100" aria-label={`Turn rolls ${d} degrees left`}>↺ {d}°</button>)}
+                  {[1, 15, 90].map((d) => <button key={`r${d}`} onClick={() => turnRolls(-d)} className="rounded-lg px-2.5 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-100" aria-label={`Turn rolls ${d} degrees right`}>↻ {d}°</button>)}
+                  <button onClick={() => turnRolls(0)} className="rounded-lg px-2.5 py-2 text-sm font-semibold text-violet-700 hover:bg-violet-50">Along longest side</button>
+                </div>
+              </div>)}
             {pop === "layer" && (
               <div className="absolute bottom-full left-1/2 mb-2 flex -translate-x-1/2 items-center gap-1 rounded-xl bg-white p-1 shadow-xl" data-testid="layer-pop">
                 <button onClick={() => layerSel("front")} className="whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-100">⬆ Bring to Front</button>
@@ -2041,6 +2056,7 @@ export function SiteDrawingEditor(p: Props) {
               {barAction("move", "Move", ICON.move, () => setFlash("Drag the shape, or the ✥ in its middle, to move it."))}
               {!(sel?.kind === "text") && barAction("rotate", "Rotate", ICON.rotate, () => setPop(pop === "turn" ? null : "turn"), pop === "turn" ? "text-orange-600" : "text-slate-700")}
               {selected.some(styleable) && barAction("line", "Line", ICON.lineStyle, () => setPop(pop === "style" ? null : "style"), pop === "style" ? "text-orange-600" : "text-slate-700")}
+              {selected.some(isTurfShape) && barAction("rolls", "Rolls", ICON.roll, () => setPop(pop === "rolls" ? null : "rolls"), pop === "rolls" ? "text-orange-600" : "text-slate-700")}
               {!(sel?.kind === "text") && barAction("layer", "Layer", ICON.front, () => setPop(pop === "layer" ? null : "layer"), pop === "layer" ? "text-orange-600" : "text-slate-700")}
               {barAction("duplicate", "Duplicate", ICON.duplicate, duplicateSel)}
               {!(sel?.kind === "text") && barAction("mirror", "Mirror", ICON.mirror, mirrorSel)}

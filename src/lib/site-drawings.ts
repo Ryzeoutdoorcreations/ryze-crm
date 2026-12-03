@@ -71,7 +71,9 @@ export async function drawingLines(raw: unknown) {
   }
   // Turf lines (and the other turf types offered as choices) get their two-rate price once the alternatives are in
   const out = (await withAlternatives(lines as Parameters<typeof withAlternatives>[0])) as Draft[];
-  return out.map(({ turfMeta, ...l }) => (turfMeta ? { ...l, ...turfLinePrice(turfMeta.installed, turfMeta.bought, { price: l.unitPrice, cost: l.unitCost }, turfMeta.install) } : l)) as QuoteLineDraft[];
+  // e.g. "400 sq ft installed · 600 sq ft of turf" (David's example: a 20 × 20 area takes two 15' × 20' rolls)
+  return out.map(({ turfMeta, ...l }) => (turfMeta ? { ...l, ...turfLinePrice(turfMeta.installed, turfMeta.bought, { price: l.unitPrice, cost: l.unitCost }, turfMeta.install),
+    qtyNote: `${Math.round(turfMeta.installed).toLocaleString("en-US")} sq ft installed · ${Math.round(turfMeta.bought).toLocaleString("en-US")} sq ft of turf` } : l)) as QuoteLineDraft[];
 }
 
 /** Shapes with no price book item yet, so the rep is told before the quote is made. */

@@ -62,20 +62,20 @@ model User {
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 
-  ownedOpportunities Opportunity[]      @relation("OpportunityOwner")
-  setOpportunities   Opportunity[]      @relation("OpportunitySetter")
+  ownedOpportunities Opportunity[]          @relation("OpportunityOwner")
+  setOpportunities   Opportunity[]          @relation("OpportunitySetter")
   assignedCustomers  Customer[]
   activities         Activity[]
   appointments       Appointment[]
-  shadowAppointments Appointment[]      @relation("AppointmentShadows")
+  shadowAppointments Appointment[]          @relation("AppointmentShadows")
   auditLogs          AuditLog[]
-  managedJobs        Job[]              @relation("JobProjectManager")
-  tasksCreated       Task[]             @relation("TaskCreator")
+  managedJobs        Job[]                  @relation("JobProjectManager")
+  tasksCreated       Task[]                 @relation("TaskCreator")
   taskAssignments    TaskAssignee[]
-  calendarEventsMade CalendarEvent[]    @relation("CalendarEventCreator")
-  calendarEvents     CalendarEvent[]    @relation("CalendarEventPeople")
-  timeOff            TimeOff[]          @relation("TimeOffPerson")
-  timeOffBooked      TimeOff[]          @relation("TimeOffBooker")
+  calendarEventsMade CalendarEvent[]        @relation("CalendarEventCreator")
+  calendarEvents     CalendarEvent[]        @relation("CalendarEventPeople")
+  timeOff            TimeOff[]              @relation("TimeOffPerson")
+  timeOffBooked      TimeOff[]              @relation("TimeOffBooker")
   crewMember         CrewMember?
   onboarding         OnboardingSubmission[]
   chatMemberships    ChatMember[]
@@ -87,16 +87,17 @@ model User {
   checklistTicks     JobChecklistItem[]
   jobPhotos          JobPhoto[]
   jobCheckIns        JobCheckIn[]
-  punchItemsAdded    PunchItem[]        @relation("PunchAddedBy")
-  punchItemsDone     PunchItem[]        @relation("PunchDoneBy")
+  punchItemsAdded    PunchItem[]            @relation("PunchAddedBy")
+  punchItemsDone     PunchItem[]            @relation("PunchDoneBy")
   signOffsTaken      JobSignOff[]
   eventStaff         EventStaff?
   eventShifts        EventShift[]
-  timeEntries        TimeEntry[]        @relation("TimeEntryWorker")
-  eventLeads         Opportunity[]      @relation("OpportunityEventWorker")
+  timeEntries        TimeEntry[]            @relation("TimeEntryWorker")
+  eventLeads         Opportunity[]          @relation("OpportunityEventWorker")
   textsSent          TextMessage[]
   photo              UserPhoto?
-  pergolaInstalls    PergolaInstall[]   @relation("PergolaInstaller")
+  pergolaInstalls    PergolaInstall[]       @relation("PergolaInstaller")
+  pergolaDrafts      PergolaDraft[]         @relation("PergolaDrafts")
 }
 
 /// A person's profile photo (square JPEG, about 600px), kept apart from User so user lists never load the bytes.
@@ -2383,4 +2384,24 @@ model OnboardingSubmission {
 
   @@index([userId, status])
   @@index([packetId])
+}
+
+/// A pergola designed from the Ryze Design Tool before it belongs to a client (David, 2026-12-03). When the rep links it
+/// to a client, the design and its picture are copied onto a quote (a new one or one of the client's open quotes).
+model PergolaDraft {
+  id          String    @id @default(cuid())
+  title       String?
+  /// Same shape as Quote.pergolaDesign (src/lib/pergola-design.ts)
+  design      Json?
+  imageMime   String?
+  imageData   Bytes?
+  createdById String
+  createdBy   User      @relation("PergolaDrafts", fields: [createdById], references: [id], onDelete: Cascade)
+  customerId  String?
+  quoteId     String?
+  linkedAt    DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([createdById, linkedAt])
 }

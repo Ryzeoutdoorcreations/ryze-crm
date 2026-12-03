@@ -74,8 +74,11 @@ function Stepper({ label, value, onChange, min, max }: { label: string; value: n
  * The rep's 3D pergola designer. Every change shows in 3D right away and saves itself a moment later (with a picture
  * for the proposal). "Show client" hides the controls so the client just sees the pergola.
  */
-export function PergolaDesigner({ initial, choices, save, readOnly, backHref, title }: {
+export function PergolaDesigner({ initial, choices, save, readOnly, backHref, title, doneLabel = "Save & back to quote", extra }: {
   initial: PergolaDesign; choices: PergolaChoices; save: SaveFn; readOnly: boolean; backHref: string; title: string;
+  doneLabel?: string;
+  /** Shown at the top of the choices (e.g. "Link to a client" in the Ryze Design Tool); gets a function that saves right away. */
+  extra?: (saveNow: () => Promise<void>) => React.ReactNode;
 }) {
   const [d, setD] = useState<PergolaDesign>(initial);
   const [mode, setMode] = useState<"fans" | "lights">("fans");
@@ -185,6 +188,7 @@ export function PergolaDesigner({ initial, choices, save, readOnly, backHref, ti
 
         {!show && (
           <div className="space-y-3">
+            {extra?.(doSave)}
             {/* Checklist */}
             <section className={card}>
               <div className="flex items-center justify-between gap-2">
@@ -336,7 +340,7 @@ export function PergolaDesigner({ initial, choices, save, readOnly, backHref, ti
             {!readOnly && (
               <div className="z-10 flex lg:sticky lg:bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] gap-2 rounded-2xl bg-white/95 p-2 shadow-lg ring-1 ring-slate-200 backdrop-blur">
                 <button type="button" onClick={async () => { await doSave(); window.location.href = backHref; }}
-                  className="min-h-12 flex-1 rounded-xl bg-violet-700 px-4 text-base font-semibold text-white active:bg-violet-800">{status === "saving" ? "Saving…" : "Save & back to quote"}</button>
+                  className="min-h-12 flex-1 rounded-xl bg-violet-700 px-4 text-base font-semibold text-white active:bg-violet-800">{status === "saving" ? "Saving…" : doneLabel}</button>
               </div>
             )}
           </div>

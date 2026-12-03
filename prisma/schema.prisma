@@ -396,6 +396,11 @@ model Product {
   choiceGroup      String?
   imageMime        String?
   imageData        Bytes?
+  /// Pattern this item fills shapes with on site drawings (a top-down picture of the turf, pavers, rock…), like ArcSite swatches
+  swatchMime       String?
+  swatchData       Bytes?
+  /// How many feet across one copy of the swatch picture covers on the drawing
+  swatchFt         Decimal?          @db.Decimal(6, 2)
   updatedAt        DateTime          @default(now()) @updatedAt
   lineItems        QuoteLineItem[]
   changeOrderLines ChangeOrderLine[]

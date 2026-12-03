@@ -1,0 +1,104 @@
+/**
+ * Pattern fills for site drawings, so a turf area looks like turf and pavers look like pavers (ArcSite-style swatches).
+ * A shape uses its first price book item's drawing swatch (Settings > Price book > Drawing swatch); otherwise a built-in
+ * pattern for its type. Runs in the browser: built-in patterns are drawn once on a small canvas and kept as a data URL.
+ */
+import type { Shape } from "@/lib/site-drawing";
+
+export type Fill = { key: string; url: string; ft: number };
+export type SwatchProduct = { id: string; swatch?: boolean; swatchFt?: number | null; v?: number };
+
+const cache = new Map<string, string>();
+/** Same numbers every time, so a pattern never shimmers between redraws. */
+function rng(seed: number) { return () => ((seed = (seed * 16807) % 2147483647) / 2147483647); }
+
+type Painter = { ft: number; paint: (c: CanvasRenderingContext2D, s: number, r: () => number) => void };
+const PAINTERS: Record<string, Painter> = {
+  turf: { ft: 6, paint: (c, s, r) => {
+    c.fillStyle = "#3f7a24"; c.fillRect(0, 0, s, s);
+    // soft light and dark patches, then blades
+    for (let i = 0; i < 14; i++) {
+      const x = r() * s, y = r() * s, rad = 20 + r() * 40, tone = r() < 0.5 ? "120,170,70" : "30,70,20";
+      // drawn again one tile over on each side so the patches wrap and the pattern has no seams
+      for (const dx of [-s, 0, s]) for (const dy of [-s, 0, s]) {
+        const g = c.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, rad);
+        g.addColorStop(0, `rgba(${tone},.35)`); g.addColorStop(1, "rgba(0,0,0,0)"); c.fillStyle = g; c.fillRect(x + dx - rad, y + dy - rad, rad * 2, rad * 2);
+      }
+    }
+    for (let i = 0; i < 2600; i++) {
+      const x = r() * s, y = r() * s, l = 3 + r() * 6, g = 80 + Math.floor(r() * 110);
+      c.strokeStyle = `rgba(${40 + Math.floor(r() * 40)},${g + 40},${30 + Math.floor(r() * 30)},.85)`; c.lineWidth = 1;
+      c.beginPath(); c.moveTo(x, y); c.lineTo(x + (r() - 0.5) * 2, y - l); c.stroke();
+    }
+  } },
+  putting_green: { ft: 2, paint: (c, s, r) => {
+    c.fillStyle = "#3f9b3a"; c.fillRect(0, 0, s, s);
+    for (let i = 0; i < 3000; i++) { c.fillStyle = `rgba(${30 + r() * 40},${120 + r() * 60},${40 + r() * 30},.7)`; c.fillRect(r() * s, r() * s, 1.2, 1.2); }
+  } },
+  pavers: { ft: 4, paint: (c, s, r) => {
+    c.fillStyle = "#8b7d6b"; c.fillRect(0, 0, s, s);
+    const rows = 4, h = s / rows, w = s / 3;
+    for (let y = 0; y < rows; y++) for (let x = -1; x < 4; x++) {
+      const ox = (y % 2) * (w / 2), tone = 150 + Math.floor(r() * 50);
+      c.fillStyle = `rgb(${tone + 20},${tone + 5},${tone - 25})`;
+      c.fillRect(x * w + ox + 1.5, y * h + 1.5, w - 3, h - 3);
+      for (let k = 0; k < 40; k++) { c.fillStyle = `rgba(90,70,50,${r() * 0.18})`; c.fillRect(x * w + ox + r() * w, y * h + r() * h, 2, 2); }
+    }
+  } },
+  concrete: { ft: 4, paint: (c, s, r) => {
+    c.fillStyle = "#b8b6b0"; c.fillRect(0, 0, s, s);
+    for (let i = 0; i < 2500; i++) { const t = 150 + r() * 70; c.fillStyle = `rgba(${t},${t},${t - 5},.6)`; c.fillRect(r() * s, r() * s, 1.5, 1.5); }
+  } },
+  gravel: { ft: 2, paint: (c, s, r) => {
+    c.fillStyle = "#9c8a72"; c.fillRect(0, 0, s, s);
+    for (let i = 0; i < 700; i++) {
+      const t = 110 + r() * 110;
+      c.fillStyle = `rgb(${t + 20},${t + 5},${t - 15})`;
+      c.beginPath(); c.ellipse(r() * s, r() * s, 1.5 + r() * 3, 1.2 + r() * 2.5, r() * 3, 0, 7); c.fill();
+    }
+  } },
+  planter: { ft: 3, paint: (c, s, r) => {
+    c.fillStyle = "#5b3d27"; c.fillRect(0, 0, s, s);
+    for (let i = 0; i < 900; i++) { c.strokeStyle = `rgba(${110 + r() * 60},${70 + r() * 40},${40 + r() * 20},.8)`; c.lineWidth = 1.5;
+      const x = r() * s, y = r() * s, a = r() * 6.3; c.beginPath(); c.moveTo(x, y); c.lineTo(x + Math.cos(a) * 5, y + Math.sin(a) * 5); c.stroke(); }
+  } },
+  pergola: { ft: 2, paint: (c, s) => {
+    c.fillStyle = "rgba(124,58,237,.18)"; c.fillRect(0, 0, s, s);
+    c.fillStyle = "#6b4f3a"; for (let x = 0; x < s; x += s / 4) c.fillRect(x, 0, s / 14, s);
+  } },
+  demo: { ft: 2, paint: (c, s) => {
+    c.fillStyle = "rgba(220,38,38,.18)"; c.fillRect(0, 0, s, s);
+    c.strokeStyle = "#dc2626"; c.lineWidth = 3;
+    for (let k = -s; k < s * 2; k += s / 4) { c.beginPath(); c.moveTo(k, 0); c.lineTo(k + s, s); c.stroke(); }
+  } },
+};
+
+/** A built-in pattern for a shape type, or null when the type keeps a plain colour. */
+export function builtInFill(category: string): Fill | null {
+  const p = PAINTERS[category];
+  if (!p || typeof document === "undefined") return null;
+  let url = cache.get(category);
+  if (!url) {
+    const s = 192, cv = document.createElement("canvas");
+    cv.width = cv.height = s;
+    const c = cv.getContext("2d");
+    if (!c) return null;
+    p.paint(c, s, rng(category.length * 7919 + 17));
+    url = cv.toDataURL("image/png");
+    cache.set(category, url);
+  }
+  return { key: `b-${category}`, url, ft: p.ft };
+}
+
+/** What a shape is filled with: its first item that has a drawing swatch, else the built-in pattern for its type. */
+export function fillFor(s: Shape, products: Map<string, SwatchProduct>): Fill | null {
+  if (s.kind !== "area") return null;
+  for (const it of s.items) {
+    const p = products.get(it.productId);
+    if (p?.swatch) return { key: `p-${p.id}`, url: `/settings/price-book/swatch/${p.id}${p.v ? `?v=${p.v}` : ""}`, ft: p.swatchFt && p.swatchFt > 0 ? p.swatchFt : 4 };
+  }
+  return builtInFill(s.category);
+}
+
+/** Feet per screen pixel at a latitude and zoom (Web Mercator). */
+export const ftPerPx = (lat: number, zoom: number) => (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** zoom * 3.280839895;

@@ -17,7 +17,7 @@ export default async function DrawingPage({ params }: { params: Promise<{ id: st
   if (!d) notFound();
   await assertCustomer(session, d.customerId);
   const [products, kits, quotes, linked, provider] = await Promise.all([
-    db.product.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true, unit: true, price: true, section: true, sku: true, imageMime: true } }),
+    db.product.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true, unit: true, price: true, section: true, sku: true, imageMime: true, swatchMime: true, swatchFt: true, updatedAt: true } }),
     drawingKits(),
     db.quote.findMany({ where: { customerId: d.customerId, status: "draft" }, orderBy: { number: "desc" }, select: { id: true, number: true, title: true } }),
     d.quoteId ? db.quote.findUnique({ where: { id: d.quoteId }, select: { id: true, number: true, status: true, options: { where: { id: d.optionId ?? "" }, select: { name: true } } } }) : null,
@@ -28,7 +28,7 @@ export default async function DrawingPage({ params }: { params: Promise<{ id: st
   return (
     <SiteDrawingEditor id={d.id} name={d.name} data={cleanDrawing(d.data)} canEdit={can(session.perms, "quotes", "create")} canKits={can(session.perms, "quotes", "approve")}
       customer={{ id: d.customer.id, name: d.customer.displayName, address }}
-      products={products.map(({ imageMime, ...x }) => ({ ...x, price: Number(x.price), photo: !!imageMime }))} kits={kits} quotes={quotes}
+      products={products.map(({ imageMime, swatchMime, swatchFt, updatedAt, ...x }) => ({ ...x, price: Number(x.price), photo: !!imageMime, swatch: !!swatchMime, swatchFt: swatchFt != null ? Number(swatchFt) : null, v: updatedAt.getTime() }))} kits={kits} quotes={quotes}
       linked={linked ? { id: linked.id, number: linked.number, status: linked.status, option: linked.options[0]?.name ?? null } : null} provider={provider} />
   );
 }

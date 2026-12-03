@@ -3,6 +3,7 @@
  * the satellite view under the shapes, every edge's length, each shape's name and size, a scale bar, and a key.
  * Runs in the browser. Tiles come from /api/map-tile (same site), so the canvas can be saved.
  */
+import { fillFor, type SwatchProduct } from "./textures";
 import { categoryOf, edgeFt, fmtMeasure, labelPoint, measureAll, isReference, isOutline, type DrawingData, type Pt } from "@/lib/site-drawing";
 
 const TILE = 256;
@@ -23,7 +24,7 @@ function pill(ctx: CanvasRenderingContext2D, text: string, x: number, y: number,
   ctx.fillStyle = fg; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(text, x, y + 1);
 }
 
-export async function drawingPicture(data: DrawingData, title: string, subtitle: string, maxNative = 21): Promise<string | null> {
+export async function drawingPicture(data: DrawingData, title: string, subtitle: string, maxNative = 21, products: Map<string, SwatchProduct> = new Map()): Promise<string | null> {
   const shapes = data.shapes.filter((s) => s.points.length);
   const pts = shapes.flatMap((s) => s.points);
   if (!pts.length) return null;
@@ -66,6 +67,23 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
     ctx.fillStyle = "rgba(255,255,255,.08)"; ctx.fillRect(0, 0, W, H);
   }
   const at = (p: Pt): [number, number] => { const [x, y] = worldPx(p, z); return [x - x0, y - y0]; };
+  // Pattern fills (product swatches or built-in turf/paver/rock), scaled to real feet at this zoom
+  const ftPx = (156543.03392 * Math.cos((pts[0][0] * Math.PI) / 180)) / 2 ** z * 3.280839895;
+  const patterns = new Map<string, CanvasPattern>();
+  await Promise.all(shapes.map(async (s) => {
+    const f = isReference(s.category) ? null : fillFor(s, products);
+    if (!f || patterns.has(f.key)) return;
+    const img = await loadImg(f.url);
+    if (!img) return;
+    const size = Math.max(4, Math.round(f.ft / ftPx)), tile = document.createElement("canvas");
+    tile.width = tile.height = size;
+    const tc = tile.getContext("2d");
+    if (!tc) return;
+    const k = Math.max(size / img.width, size / img.height);
+    tc.drawImage(img, (size - img.width * k) / 2, (size - img.height * k) / 2, img.width * k, img.height * k);
+    const pat = ctx.createPattern(tile, "repeat");
+    if (pat) patterns.set(f.key, pat);
+  }));
 
   // Shapes: references first (underneath), then areas, then lines, then counts.
   const order = [...shapes].sort((a, b) => (isReference(b.category) ? 1 : 0) - (isReference(a.category) ? 1 : 0) || ["area", "line", "count", "text"].indexOf(a.kind) - ["area", "line", "count", "text"].indexOf(b.kind));
@@ -74,7 +92,9 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
     ctx.setLineDash(ref && !isOutline(s.category) ? [14, 10] : []);
     if (s.kind === "area" && xy.length >= 3) {
       ctx.beginPath(); xy.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath();
-      if (!ref) { ctx.fillStyle = c.color + (s.category === "cutout" ? "88" : "59"); ctx.fill(); }
+      const f = !ref && s.category !== "cutout" ? fillFor(s, products) : null, pat = f ? patterns.get(f.key) : undefined;
+      if (pat) { ctx.globalAlpha = 0.95; ctx.fillStyle = pat; ctx.fill(); ctx.globalAlpha = 1; }
+      else if (!ref) { ctx.fillStyle = c.color + (s.category === "cutout" ? "88" : "59"); ctx.fill(); }
       ctx.strokeStyle = ref ? "#ffffff" : c.color; ctx.lineWidth = ref ? 3 : 4; ctx.stroke();
     } else if (s.kind === "line" && xy.length >= 2) {
       ctx.beginPath(); xy.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));

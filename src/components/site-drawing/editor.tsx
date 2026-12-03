@@ -22,8 +22,11 @@ import { CATEGORIES, categoryOf, categoryForProduct, edgeFt, angleDeg, fmtMeasur
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing } from "@/app/(app)/drawings/actions";
 import { drawingPicture } from "./picture";
+import { builtInFill, fillFor, ftPerPx } from "./textures";
 
-export type DrawProduct = { id: string; name: string; unit: string; price: number; section: string | null; sku: string | null; photo?: boolean };
+export type DrawProduct = { id: string; name: string; unit: string; price: number; section: string | null; sku: string | null; photo?: boolean;
+  /** Has a drawing swatch (the pattern it fills shapes with), how many feet one copy covers, and a cache-buster */
+  swatch?: boolean; swatchFt?: number | null; v?: number };
 type Props = {
   id: string; name: string; data: DrawingData; canEdit: boolean; canKits: boolean;
   customer: { id: string; name: string; address: string };
@@ -149,8 +152,11 @@ function SidePanel({ children, title, sub, onClose, footer }: { children: React.
 /** A product's picture: its price book photo, else a swatch the way it shows on the drawing (area fill, line, or pin). */
 function ProductThumb({ x }: { x: DrawProduct }) {
   const cat = categoryForProduct(x), c = categoryOf(cat);
+  if (x.swatch) return <span className="h-16 w-16 rounded-lg border border-slate-200" style={{ backgroundImage: `url(/settings/price-book/swatch/${x.id}?v=${x.v ?? 0})`, backgroundSize: "cover" }} />;
   // eslint-disable-next-line @next/next/no-img-element
   if (x.photo) return <img src={`/settings/price-book/photo/${x.id}`} alt="" loading="lazy" className="h-16 w-16 rounded-lg object-cover" />;
+  const tex = c.kind === "area" ? builtInFill(cat) : null;
+  if (tex) return <span className="h-16 w-16 rounded-lg" style={{ backgroundImage: `url(${tex.url})`, backgroundSize: "48px 48px" }} />;
   if (c.kind === "line") return <span className="flex h-16 w-16 items-center justify-center"><span className="block h-1.5 w-14 rounded" style={{ background: `repeating-linear-gradient(90deg, ${c.color} 0 12px, transparent 12px 18px)` }} /></span>;
   if (c.kind === "count") return <span className="flex h-16 w-16 items-center justify-center"><span className="h-7 w-7 rounded-full border-[3px] border-white shadow" style={{ background: c.color }} /></span>;
   return <span className="h-16 w-16 rounded-lg" style={{ background: `linear-gradient(135deg, ${c.color}, ${c.color}cc)` }} />;
@@ -371,7 +377,28 @@ export function SiteDrawingEditor(p: Props) {
       const style = { color: ref ? "#ffffff" : c.color, weight: isSel ? 5 : ref ? (out ? 3.5 : 2.5) : 3, dashArray: ref && !out ? "10 8" : undefined, fillColor: out ? "#ffffff" : c.color,
         fillOpacity: out ? 0.12 : ref ? 0 : s.category === "cutout" ? 0.5 : 0.35, interactive: !drawing, bubblingMouseEvents: false };
       let poly: { setLatLngs: (p: Pt[]) => unknown } | null = null;
-      if (s.kind === "area" && s.points.length >= 3) poly = mod.polygon(s.points, style).on("click", tap).addTo(g);
+      if (s.kind === "area" && s.points.length >= 3) {
+        const pg = mod.polygon(s.points, style).on("click", tap).addTo(g);
+        poly = pg;
+        // Pattern fill (ArcSite-style swatch): the product's drawing swatch, else a built-in turf/paver/rock pattern
+        const f = !ref && s.category !== "cutout" ? fillFor(s, productById) : null;
+        const path = pg.getElement() as SVGPathElement | undefined, svgEl = path?.ownerSVGElement;
+        if (f && path && svgEl) {
+          const ns = "http://www.w3.org/2000/svg", id = `sdp-${f.key.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+          let defs = svgEl.querySelector("defs");
+          if (!defs) { defs = document.createElementNS(ns, "defs"); svgEl.insertBefore(defs, svgEl.firstChild); }
+          let pat = defs.querySelector<SVGPatternElement>(`#${id}`);
+          if (!pat) {
+            pat = document.createElementNS(ns, "pattern"); pat.setAttribute("id", id); pat.setAttribute("patternUnits", "userSpaceOnUse");
+            const img = document.createElementNS(ns, "image"); img.setAttribute("href", f.url); img.setAttribute("preserveAspectRatio", "xMidYMid slice");
+            pat.appendChild(img); defs.appendChild(pat);
+          }
+          const size = Math.max(4, f.ft / ftPerPx(s.points[0][0], m.getZoom()));
+          pat.setAttribute("width", String(size)); pat.setAttribute("height", String(size));
+          const img = pat.firstElementChild!; img.setAttribute("width", String(size)); img.setAttribute("height", String(size));
+          path.setAttribute("fill", `url(#${id})`); path.setAttribute("fill-opacity", isSel ? "0.8" : "0.95");
+        }
+      }
       else if (s.kind === "line" && s.points.length >= 2) {
         if (!ref) mod.polyline(s.points, { color: "#0f172a", weight: (isSel ? 5 : 3) + 4, opacity: 0.45, interactive: false }).addTo(g);
         poly = mod.polyline(s.points, { ...style, weight: isSel ? 7 : 5 }).on("click", tap).addTo(g);
@@ -602,7 +629,7 @@ export function SiteDrawingEditor(p: Props) {
   const makeQuote = async () => {
     setBusy("Making the drawing picture…"); setProblem(null);
     try {
-      const pic = await drawingPicture({ center: view.current.center, zoom: view.current.zoom, shapes, satellite }, name, `${p.customer.name}${p.customer.address ? ` · ${p.customer.address}` : ""} · ${new Date().toLocaleDateString("en-US")}`, p.provider === "google" ? 21 : 19);
+      const pic = await drawingPicture({ center: view.current.center, zoom: view.current.zoom, shapes, satellite }, name, `${p.customer.name}${p.customer.address ? ` · ${p.customer.address}` : ""} · ${new Date().toLocaleDateString("en-US")}`, p.provider === "google" ? 21 : 19, productById);
       setBusy("Filling in the quote…");
       const r = await makeQuoteFromDrawing(p.id, name, { center: view.current.center, zoom: view.current.zoom, shapes, satellite }, target, pic);
       if (!r.ok) { setProblem(r.error); setBusy(null); return; }

@@ -7,6 +7,7 @@ import { APP_REVIEW_EMAIL } from "../src/lib/app-review";
 import { readFileSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { decemberEventRows } from "./events-2026-12";
 
 const db = new PrismaClient();
 
@@ -398,6 +399,15 @@ async function main() {
     const file = join(__dirname, "onboarding", "sales-rep", "layout.json");
     if (existsSync(file)) await db.onboardingPacket.updateMany({ where: { name: "Independent Sales Rep", roleKeys: { has: "sales_rep" } }, data: { layout: JSON.parse(readFileSync(file, "utf8")) } });
     await db.setting.create({ data: { key: "onboarding.salesRepEin2026-12-03", value: true } });
+  }
+  // David's December 2026 events list (2026-12-03, the corrected one), with costs for cost per lead. Production deploys only, so a deploy
+  // preview doesn't add them before David merges. Skips any event already on that day with the same name.
+  if (process.env.CONTEXT === "production" && !(await db.setting.findUnique({ where: { key: "events.december2026" } }))) {
+    for (const row of decemberEventRows()) {
+      if (await db.event.findFirst({ where: { name: { equals: row.name, mode: "insensitive" }, startDay: row.startDay } })) continue;
+      await db.event.create({ data: { ...row, status: "confirmed", notes: "Added from David's December 2026 events list." } });
+    }
+    await db.setting.create({ data: { key: "events.december2026", value: true } });
   }
   console.log("Seeded roles, stages, lead sources and owner login", ownerEmail);
 }

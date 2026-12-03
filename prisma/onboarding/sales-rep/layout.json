@@ -81,7 +81,7 @@
     11
    ],
    "text": "## Direct Deposit Authorization\nBy signing this agreement, I authorize Ryze Outdoor Creations to initiate credit entries to the account indicated for the purpose of expense and/or payroll. I also authorize Ryze Outdoor Creations to initiate, if necessary, debit entries and adjustments for any credit entries made in error.\n\nTip: call your financial institution to make sure they will accept direct deposits, and verify your account number and routing transit number with them. Do not use a deposit slip to verify the routing number.",
-   "intro": "Where your commission is paid. Your bank numbers and SSN are never saved until you finish, and the signed copy is locked so only the owners can open it."
+   "intro": "Where your commission is paid. Your bank numbers and tax number are never saved until you finish, and the signed copy is locked so only the owners can open it."
   },
   {
    "id": "w9",
@@ -90,7 +90,7 @@
     12
    ],
    "text": "## Part II · Certification\nUnder penalties of perjury, I certify that:\n- The number shown on this form is my correct taxpayer identification number (or I am waiting for a number to be issued to me); and\n- I am not subject to backup withholding because (a) I am exempt from backup withholding, or (b) I have not been notified by the Internal Revenue Service (IRS) that I am subject to backup withholding as a result of a failure to report all interest or dividends, or (c) the IRS has notified me that I am no longer subject to backup withholding; and\n- I am a U.S. citizen or other U.S. person; and\n- The FATCA code(s) entered on this form (if any) indicating that I am exempt from FATCA reporting is correct.\n\nCertification instructions: you must cross out item 2 above if you have been notified by the IRS that you are currently subject to backup withholding because you have failed to report all interest and dividends on your tax return. If that applies to you, tell the office before signing.",
-   "intro": "The IRS form Ryze needs to send you a 1099. Your name, address and SSN are already filled in from earlier steps."
+   "intro": "The IRS form Ryze needs to send you a 1099. Your name, address and tax number are already filled in from earlier steps."
   },
   {
    "id": "agreement",
@@ -1095,6 +1095,20 @@
    "auto": "today"
   },
   {
+   "id": "tax_id_type",
+   "label": "Which tax number do you use?",
+   "type": "choice",
+   "section": "deposit",
+   "fill": "hire",
+   "targets": [],
+   "options": [
+    "SSN",
+    "EIN"
+   ],
+   "required": true,
+   "help": "Pick EIN only if you get paid through your own business or LLC. Most reps use their Social Security number."
+  },
+  {
    "id": "ssn",
    "label": "Social Security number",
    "type": "ssn",
@@ -1175,7 +1189,50 @@
     }
    ],
    "required": true,
-   "help": "Used on your direct deposit form and your W-9. Only the owners can see it."
+   "help": "Goes on your direct deposit form and your W-9. Only the owners can see it.",
+   "showIf": {
+    "field": "tax_id_type",
+    "equals": "SSN"
+   }
+  },
+  {
+   "id": "ein",
+   "label": "Business EIN (employer identification number)",
+   "type": "ein",
+   "section": "deposit",
+   "fill": "hire",
+   "targets": [
+    {
+     "page": 12,
+     "rect": [
+      417.6,
+      348.0,
+      446.4,
+      372.0
+     ],
+     "pdfName": "f1_14[0]",
+     "comb": 2,
+     "part": "digits:0-2"
+    },
+    {
+     "page": 12,
+     "rect": [
+      460.8,
+      348.0,
+      561.6,
+      372.0
+     ],
+     "pdfName": "f1_15[0]",
+     "comb": 7,
+     "part": "digits:2-9"
+    }
+   ],
+   "help": "9 digits, from your IRS EIN letter. It goes on your W-9.",
+   "required": true,
+   "showIf": {
+    "field": "tax_id_type",
+    "equals": "EIN"
+   }
   },
   {
    "id": "dd_action",
@@ -1508,7 +1565,7 @@
      "pdfName": "f1_02[0]"
     }
    ],
-   "help": "Leave blank unless you get paid through your own business or LLC."
+   "help": "Leave blank unless you get paid through your own business or LLC. If you picked EIN, enter the business name here."
   },
   {
    "id": "w9_class",
@@ -1659,40 +1716,6 @@
     "equals": "Other"
    },
    "required": true
-  },
-  {
-   "id": "w9_ein",
-   "label": "Employer identification number (EIN), if your business has one",
-   "type": "ein",
-   "section": "w9",
-   "fill": "hire",
-   "targets": [
-    {
-     "page": 12,
-     "rect": [
-      417.6,
-      348.0,
-      446.4,
-      372.0
-     ],
-     "pdfName": "f1_14[0]",
-     "comb": 2,
-     "part": "digits:0-2"
-    },
-    {
-     "page": 12,
-     "rect": [
-      460.8,
-      348.0,
-      561.6,
-      372.0
-     ],
-     "pdfName": "f1_15[0]",
-     "comb": 7,
-     "part": "digits:2-9"
-    }
-   ],
-   "help": "Only if you entered a business name. Otherwise your SSN from the last step is used."
   },
   {
    "id": "w9_requester",

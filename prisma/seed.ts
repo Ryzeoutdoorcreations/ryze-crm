@@ -392,6 +392,13 @@ async function main() {
     }
     await db.setting.create({ data: { key: "onboarding.salesRep2026-12-03", value: true } });
   }
+  // 2026-12-03: David asked for "SSN or EIN" on the Sales Rep packet. Refresh the seeded packet's questions from the file
+  // (the PDF and pages are unchanged; signed copies already made aren't touched).
+  if (!(await db.setting.findUnique({ where: { key: "onboarding.salesRepEin2026-12-03" } }))) {
+    const file = join(__dirname, "onboarding", "sales-rep", "layout.json");
+    if (existsSync(file)) await db.onboardingPacket.updateMany({ where: { name: "Independent Sales Rep", roleKeys: { has: "sales_rep" } }, data: { layout: JSON.parse(readFileSync(file, "utf8")) } });
+    await db.setting.create({ data: { key: "onboarding.salesRepEin2026-12-03", value: true } });
+  }
   console.log("Seeded roles, stages, lead sources and owner login", ownerEmail);
 }
 

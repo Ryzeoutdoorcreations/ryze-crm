@@ -438,6 +438,23 @@ async function main() {
     }
     await db.setting.create({ data: { key: "events.december2026Extras", value: true } });
   }
+  // David chose "Follow Google calendar" (2026-12-03) where it and his December list disagreed: drop the dates Google
+  // doesn't have, move Dove Mountain to Sunday, and re-split each month's cost over the dates left. An event that
+  // already has shifts, clock-ins or leads is kept, and a cost someone already changed by hand is left alone.
+  if (process.env.CONTEXT === "production" && !(await db.setting.findUnique({ where: { key: "events.december2026GoogleDates" } }))) {
+    const drop: [string, string][] = [["Litchfield Farmers Market", "2026-12-12"], ["Desert West Market", "2026-12-26"], ["Neon Moon Market", "2026-12-26"], ["Desert West DH Farms", "2026-12-27"]];
+    for (const [name, day] of drop) {
+      const ev = await db.event.findFirst({ where: { name, startDay: day }, include: { _count: { select: { shifts: true, timeEntries: true, opportunities: true } } } });
+      if (ev && !ev._count.shifts && !ev._count.timeEntries && !ev._count.opportunities) await db.event.delete({ where: { id: ev.id } });
+    }
+    await db.event.updateMany({ where: { name: "Dove Mountain Market", startDay: "2026-12-12" }, data: { startDay: "2026-12-13", endDay: "2026-12-13" } });
+    // [name, cost per date as first loaded, cost per date now]
+    const resplit: [string, number, number][] = [["Litchfield Farmers Market", 18.75, 25], ["Desert West Market", 90, 120], ["Neon Moon Market", 60, 80], ["Desert West DH Farms", 93.75, 125]];
+    for (const [name, was, now] of resplit) {
+      await db.event.updateMany({ where: { name, startDay: { gte: "2026-12-01", lte: "2026-12-31" }, cost: was }, data: { cost: now } });
+    }
+    await db.setting.create({ data: { key: "events.december2026GoogleDates", value: true } });
+  }
   console.log("Seeded roles, stages, lead sources and owner login", ownerEmail);
 }
 

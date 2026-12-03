@@ -201,7 +201,11 @@ export const DEFAULT_CHOICES = {
 // ───────────── Pricing (David, 2026-12-03) ─────────────
 /** Ryze's pergola prices. Edit in Settings > Pergola designer. */
 export type PergolaPrices = { perSqft: number; attached: number; post: number; fan: number; light: number; privacyPerSqft: number; permit: number };
-export const DEFAULT_PRICES: PergolaPrices = { perSqft: 59, attached: 500, post: 379, fan: 650, light: 200, privacyPerSqft: 25, permit: 0 };
+export const DEFAULT_PRICES: PergolaPrices = { perSqft: 59, attached: 500, post: 379, fan: 650, light: 200, privacyPerSqft: 40, permit: 0 };
+/** What each part costs Ryze (David, 2026-12-03), for margin and commission. Same keys; the permit is passed through at cost. */
+export type PergolaCosts = Omit<PergolaPrices, "permit">;
+export const DEFAULT_COSTS: PergolaCosts = { perSqft: 26, attached: 0, post: 0, fan: 350, light: 40, privacyPerSqft: 25 };
+export const PERMIT_NOTE = "Permit fees depend on the city and the permits required, so they aren't known until the permit application. They're billed at cost once known.";
 export const PERMIT_ACCEPT = "Customer authorizes Ryze Outdoor Creations to obtain the required permit(s) and agrees to pay all associated permit fees and processing costs.";
 export const PERMIT_DECLINE = "Customer declines Ryze Outdoor Creations obtaining the permit(s) and assumes responsibility for obtaining any required permits, approvals, inspections, fees, fines, or corrections resulting from proceeding without permits obtained by Ryze Outdoor Creations.";
 
@@ -216,33 +220,33 @@ export function privacyArea(d: PergolaDesign) {
   }, 0);
 }
 
-export type DesignLine = { name: string; description: string | null; quantity: number; unit: "EACH" | "SQFT"; unitPrice: number; section: string;
+export type DesignLine = { name: string; description: string | null; quantity: number; unit: "EACH" | "SQFT"; unitPrice: number; unitCost: number; section: string;
   choiceGroup: string | null; isOptional: boolean; qtyNote: string | null; order: number };
 
 /** The quote lines a design adds (David's prices). Lines only appear once the part is chosen. */
-export function pergolaLines(d: PergolaDesign, price: PergolaPrices): DesignLine[] {
+export function pergolaLines(d: PergolaDesign, price: PergolaPrices, cost: PergolaCosts = DEFAULT_COSTS): DesignLine[] {
   const out: DesignLine[] = [];
-  const add = (l: Omit<DesignLine, "section" | "choiceGroup" | "isOptional" | "qtyNote" | "order"> & Partial<DesignLine>) =>
-    out.push({ section: "Pergola", choiceGroup: null, isOptional: false, qtyNote: null, order: out.length, ...l });
+  const add = (l: Omit<DesignLine, "section" | "choiceGroup" | "isOptional" | "qtyNote" | "order" | "unitCost"> & Partial<DesignLine>) =>
+    out.push({ section: "Pergola", choiceGroup: null, isOptional: false, qtyNote: null, unitCost: 0, order: out.length, ...l });
   const wiring = "Wiring inside the pergola only; not connected to the house electrical.";
   if (d.width && d.depth && d.top) {
     const area = Math.round(d.width * d.depth * 100) / 100;
     const colors = [d.postColor && `posts ${d.postColor}`, d.rafterColor && `rafters ${d.rafterColor}`, d.top === "solid" && d.coverColor && `top cover ${d.coverColor}`,
       d.top === "solid" && d.ceilingColor && `ceiling ${d.ceilingColor}`].filter(Boolean).join(", ");
-    add({ name: `Pergola, ${d.top === "solid" ? "solid" : "lattice"} top, ${ft(d.width)} × ${ft(d.depth)}`, unit: "SQFT", quantity: area, unitPrice: price.perSqft,
+    add({ name: `Pergola, ${d.top === "solid" ? "solid" : "lattice"} top, ${ft(d.width)} × ${ft(d.depth)}`, unit: "SQFT", quantity: area, unitPrice: price.perSqft, unitCost: cost.perSqft,
       description: [d.height ? `${ft(d.height)} tall` : null, colors ? `Colors: ${colors}` : null].filter(Boolean).join(". ") || null, qtyNote: `${area} sq ft` });
   }
-  if (d.mount === "attached") add({ name: "Pergola attached to the house", description: WALL_LABEL[d.wall], unit: "EACH", quantity: 1, unitPrice: price.attached });
-  if (d.width) { const n = postLayout(d).length; if (n) add({ name: "Pergola posts", description: null, unit: "EACH", quantity: n, unitPrice: price.post }); }
-  if (d.fan && d.fan !== NONE && d.fans.length) add({ name: `Pergola fan: ${d.fan}`, description: `Standard outdoor fan. ${wiring}`, unit: "EACH", quantity: d.fans.length, unitPrice: price.fan });
+  if (d.mount === "attached") add({ name: "Pergola attached to the house", description: WALL_LABEL[d.wall], unit: "EACH", quantity: 1, unitPrice: price.attached, unitCost: cost.attached });
+  if (d.width) { const n = postLayout(d).length; if (n) add({ name: "Pergola posts", description: null, unit: "EACH", quantity: n, unitPrice: price.post, unitCost: cost.post }); }
+  if (d.fan && d.fan !== NONE && d.fans.length) add({ name: `Pergola fan: ${d.fan}`, description: `Standard outdoor fan. ${wiring}`, unit: "EACH", quantity: d.fans.length, unitPrice: price.fan, unitCost: cost.fan });
   if (d.light && d.light !== NONE) {
     const n = lightKind(d.light) === "puck" ? d.lights.length : 1;
-    if (n) add({ name: `Pergola lights: ${d.light}`, description: wiring, unit: "EACH", quantity: n, unitPrice: price.light });
+    if (n) add({ name: `Pergola lights: ${d.light}`, description: wiring, unit: "EACH", quantity: n, unitPrice: price.light, unitCost: cost.light });
   }
   const pa = Math.ceil(privacyArea(d));
-  if (pa > 0) add({ name: "Pergola privacy wall", description: `2×6 boards running left to right, post to post: ${privacySummary(d)}.`, unit: "SQFT", quantity: pa, unitPrice: price.privacyPerSqft, qtyNote: `${pa} sq ft` });
+  if (pa > 0) add({ name: "Pergola privacy wall", description: `2×6 boards running left to right, post to post: ${privacySummary(d)}.`, unit: "SQFT", quantity: pa, unitPrice: price.privacyPerSqft, unitCost: cost.privacyPerSqft, qtyNote: `${pa} sq ft` });
   if (out.length) {
-    add({ name: "Accept permit cost", description: PERMIT_ACCEPT, unit: "EACH", quantity: 1, unitPrice: price.permit, choiceGroup: "Permit", section: "Permit" });
+    add({ name: "Accept permit cost", description: `${PERMIT_ACCEPT} ${PERMIT_NOTE}`, unit: "EACH", quantity: 1, unitPrice: price.permit, unitCost: price.permit, choiceGroup: "Permit", section: "Permit" });
     add({ name: "Decline permit", description: PERMIT_DECLINE, unit: "EACH", quantity: 1, unitPrice: 0, choiceGroup: "Permit", section: "Permit", isOptional: true });
   }
   return out;

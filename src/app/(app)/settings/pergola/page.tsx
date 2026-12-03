@@ -1,5 +1,5 @@
 import { getSetting } from "@/lib/settings";
-import { pergolaPrices } from "@/lib/pergola";
+import { pergolaCosts, pergolaPrices } from "@/lib/pergola";
 import { parseColors, parseList } from "@/lib/pergola-design";
 import { requirePriceBookAdmin } from "../price-book/actions";
 import { savePergolaChoicesAction } from "./actions";
@@ -13,10 +13,10 @@ export default async function PergolaSettingsPage({ searchParams }: { searchPara
   const sp = await searchParams;
   const [post, rafter, cover, ceiling, fans, lights] = await Promise.all([getSetting("pergola.postColors"), getSetting("pergola.rafterColors"),
     getSetting("pergola.coverColors"), getSetting("pergola.ceilingColors"), getSetting("pergola.fans"), getSetting("pergola.lights")]);
-  const price = await pergolaPrices();
+  const [price, cost] = await Promise.all([pergolaPrices(), pergolaCosts()]);
   const priceRows: [keyof typeof price, string, string][] = [["perSqft", "Pergola, per sq ft of roof", "Solid and lattice tops"], ["attached", "Attached to the house", "Added once"],
     ["post", "Each post", ""], ["fan", "Each fan", "Standard outdoor fan, wiring in the pergola only"], ["light", "Each light", "Wiring in the pergola only"],
-    ["privacyPerSqft", "Privacy wall, per sq ft", "Post-to-post length × how far down it comes"], ["permit", "Permit (when the customer accepts)", "Permit fees and processing"]];
+    ["privacyPerSqft", "Privacy wall, per sq ft", "Post-to-post length × how far down it comes"], ["permit", "Permit (when the customer accepts)", "Depends on the city; the proposal says it's billed at cost once known"]];
   const colorBox = (name: string, label: string, value: string, hint: string) => (
     <label className="block space-y-1.5">
       <span className="block font-semibold text-slate-900">{label}</span>
@@ -48,15 +48,21 @@ export default async function PergolaSettingsPage({ searchParams }: { searchPara
         {listBox("fans", "Fan options", fans, "One per line. \"No fan\" is always offered. A name with 60 draws a bigger fan; a name with \"light\" adds a light kit.")}
         {listBox("lights", "Light options", lights, "One per line. \"No lights\" is always offered. Names with \"strip\" run along the beams, names with \"string\" hang across; anything else is placed one by one.")}
         <fieldset className="space-y-2">
-          <legend className="font-semibold text-slate-900">Prices</legend>
+          <legend className="font-semibold text-slate-900">Prices and costs</legend>
           <p className="text-xs text-slate-500">The designer puts these on the quote by itself (section &quot;Pergola&quot;, plus the Accept/Decline permit choice). Lines update every time the design changes.</p>
           <div className="grid gap-2 sm:grid-cols-2">
             {priceRows.map(([k, label, hint]) => (
               <label key={k} className="block rounded-xl border border-slate-200 p-2.5">
                 <span className="block text-sm font-medium text-slate-900">{label}</span>
                 {hint && <span className="block text-xs text-slate-500">{hint}</span>}
-                <span className="mt-1 flex items-center gap-1"><span className="text-slate-500">$</span>
-                  <input name={`price.${k}`} defaultValue={price[k]} inputMode="decimal" className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-base sm:text-sm" /></span>
+                <span className="mt-1 grid grid-cols-2 gap-2">
+                  <span className="block"><span className="block text-[11px] text-slate-500">Customer price</span>
+                    <span className="flex items-center gap-1"><span className="text-slate-500">$</span>
+                    <input name={`price.${k}`} defaultValue={price[k]} inputMode="decimal" className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-base sm:text-sm" /></span></span>
+                  {k !== "permit" && <span className="block"><span className="block text-[11px] text-slate-500">Ryze cost</span>
+                    <span className="flex items-center gap-1"><span className="text-slate-500">$</span>
+                    <input name={`cost.${k}`} defaultValue={cost[k]} inputMode="decimal" className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-base sm:text-sm" /></span></span>}
+                </span>
               </label>))}
           </div>
         </fieldset>

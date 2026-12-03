@@ -20,7 +20,7 @@ import { can, type PermissionMap } from "./permissions";
 import { galleryStyles, stylesIn, type GalleryStyle } from "./gallery";
 import { getSetting } from "./settings";
 import { applyDiscount, optionTotals } from "./quote-math";
-import { cleanDesign, designComplete, missingItems, parseColors, parseList, pergolaLines, type PergolaChoices, type PergolaDesign, type PergolaPrices } from "./pergola-design";
+import { cleanDesign, designComplete, missingItems, parseColors, parseList, pergolaLines, type PergolaChoices, type PergolaCosts, type PergolaDesign, type PergolaPrices } from "./pergola-design";
 import { jobAddress, planFromLines, quoteWorkLines, type DraftLine, type WorkLine } from "./purchasing";
 
 export const PERGOLA_STAGES = [
@@ -258,6 +258,11 @@ export async function pergolaPrices(): Promise<PergolaPrices> {
   const vals = await Promise.all(PRICE_KEYS.map((k) => getSetting(`pergola.price.${k}`)));
   return Object.fromEntries(PRICE_KEYS.map((k, i) => [k, Number(vals[i]) || 0])) as PergolaPrices;
 }
+const COST_KEYS = ["perSqft", "attached", "post", "fan", "light", "privacyPerSqft"] as const;
+export async function pergolaCosts(): Promise<PergolaCosts> {
+  const vals = await Promise.all(COST_KEYS.map((k) => getSetting(`pergola.cost.${k}`)));
+  return Object.fromEntries(COST_KEYS.map((k, i) => [k, Number(vals[i]) || 0])) as PergolaCosts;
+}
 
 /**
  * Writes the design's lines onto the quote so the rep doesn't type anything: pergola by the sq ft, attached charge, posts,
@@ -265,7 +270,8 @@ export async function pergolaPrices(): Promise<PergolaPrices> {
  * and are rebuilt on every design save; the rep's other lines are left alone.
  */
 export async function syncPergolaLines(quoteId: string, design: PergolaDesign) {
-  const lines = pergolaLines(design, await pergolaPrices());
+  const [prices, costs] = await Promise.all([pergolaPrices(), pergolaCosts()]);
+  const lines = pergolaLines(design, prices, costs);
   const options = await db.quoteOption.findMany({ where: { quoteId }, orderBy: { order: "asc" }, select: { id: true, lineItems: { where: { designKey: DESIGN_KEY }, select: { id: true }, take: 1 } } });
   let optionId = options.find((o) => o.lineItems.length)?.id ?? options[0]?.id;
   if (!optionId) optionId = (await db.quoteOption.create({ data: { quoteId, name: "Option A", order: 0, selected: true } })).id;

@@ -3,7 +3,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { audit } from "@/lib/audit";
 import { setSetting } from "@/lib/settings";
-import { DEFAULT_CHOICES, DEFAULT_PRICES } from "@/lib/pergola-design";
+import { DEFAULT_CHOICES, DEFAULT_COSTS, DEFAULT_PRICES } from "@/lib/pergola-design";
 import { requirePriceBookAdmin } from "../price-book/actions";
 
 const KEYS = { postColors: "pergola.postColors", rafterColors: "pergola.rafterColors", coverColors: "pergola.coverColors", ceilingColors: "pergola.ceilingColors", fans: "pergola.fans", lights: "pergola.lights" } as const;
@@ -19,6 +19,11 @@ export async function savePergolaChoicesAction(f: FormData) {
     const raw = String(f.get(`price.${k}`) ?? "").replace(/[$,\s]/g, "");
     const n = raw === "" ? DEFAULT_PRICES[k] : Number(raw);
     if (Number.isFinite(n) && n >= 0) await setSetting(`pergola.price.${k}`, Math.round(n * 100) / 100, user.id);
+  }
+  for (const k of Object.keys(DEFAULT_COSTS) as (keyof typeof DEFAULT_COSTS)[]) {
+    const raw = String(f.get(`cost.${k}`) ?? "").replace(/[$,\s]/g, "");
+    const n = raw === "" ? DEFAULT_COSTS[k] : Number(raw);
+    if (Number.isFinite(n) && n >= 0) await setSetting(`pergola.cost.${k}`, Math.round(n * 100) / 100, user.id);
   }
   await audit(user.id, "setting", "pergola", "update");
   revalidatePath("/settings/pergola");

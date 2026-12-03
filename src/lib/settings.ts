@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { DEFAULT_CHOICES, DEFAULT_PRICES } from "./pergola-design";
+import { DEFAULT_CHOICES, DEFAULT_COSTS, DEFAULT_PRICES } from "./pergola-design";
 
 /** Defaults; any key can be overridden by a row in the Setting table (Settings screen). */
 export const SETTING_DEFAULTS = {
@@ -35,6 +35,12 @@ export const SETTING_DEFAULTS = {
   "pergola.price.light": DEFAULT_PRICES.light,
   "pergola.price.privacyPerSqft": DEFAULT_PRICES.privacyPerSqft,
   "pergola.price.permit": DEFAULT_PRICES.permit,
+  "pergola.cost.perSqft": DEFAULT_COSTS.perSqft,
+  "pergola.cost.attached": DEFAULT_COSTS.attached,
+  "pergola.cost.post": DEFAULT_COSTS.post,
+  "pergola.cost.fan": DEFAULT_COSTS.fan,
+  "pergola.cost.light": DEFAULT_COSTS.light,
+  "pergola.cost.privacyPerSqft": DEFAULT_COSTS.privacyPerSqft,
   "company.address": "190 E Corporate Pl, Suite 4, Chandler, AZ 85225",
   "company.phone": "480-431-6497",
   "company.roc": "343847",

@@ -191,9 +191,9 @@ export async function assignAppointmentRep(appointmentId: string, repId: string 
 export const APPOINTMENT_STATUS = { scheduled: "Scheduled", confirmed: "Confirmed", ran: "Ran", no_show: "No-show", cancelled: "Cancelled" } as const;
 
 /** Confirm, ran, no-show or cancel. Confirmed and ran move the deal along. */
-export async function setAppointmentStatus(appointmentId: string, status: keyof typeof APPOINTMENT_STATUS, userId: string) {
+export async function setAppointmentStatus(appointmentId: string, status: keyof typeof APPOINTMENT_STATUS, userId: string | null, opts: { note?: string } = {}) {
   const a = await db.appointment.update({ where: { id: appointmentId }, data: { status } });
-  await db.activity.create({ data: { type: "appointment", body: `Appointment ${APPOINTMENT_STATUS[status].toLowerCase()}`, customerId: a.customerId, opportunityId: a.opportunityId, userId } });
+  await db.activity.create({ data: { type: "appointment", body: opts.note ?? `Appointment ${APPOINTMENT_STATUS[status].toLowerCase()}`, customerId: a.customerId, opportunityId: a.opportunityId, userId } });
   await audit(userId, "appointment", a.id, "status", { status });
   if (status === "confirmed") await advanceDeal(a.opportunityId, "appt_confirmed", "appointment confirmed", userId);
   if (status === "ran") await advanceDeal(a.opportunityId, "appt_ran", "appointment ran", userId);
@@ -205,7 +205,7 @@ export async function setAppointmentStatus(appointmentId: string, status: keyof 
  * Moves an appointment to a new start time (same length), and optionally to another rep (`repId`: a user id,
  * or null for "No rep yet"; undefined keeps the rep). Used by drag and drop on the calendar.
  */
-export async function rescheduleAppointment(appointmentId: string, startAt: Date, repId: string | null | undefined, userId: string, opts: { minutes?: number; notes?: string | null } = {}) {
+export async function rescheduleAppointment(appointmentId: string, startAt: Date, repId: string | null | undefined, userId: string | null, opts: { minutes?: number; notes?: string | null; note?: string } = {}) {
   const a = await db.appointment.findUniqueOrThrow({ where: { id: appointmentId } });
   if (!["scheduled", "confirmed"].includes(a.status)) throw new Error("Only upcoming appointments can be moved.");
   const endAt = new Date(startAt.getTime() + (opts.minutes ? opts.minutes * 60_000 : a.endAt.getTime() - a.startAt.getTime()));
@@ -217,7 +217,7 @@ export async function rescheduleAppointment(appointmentId: string, startAt: Date
   const repName = rep !== a.assignedToId ? (rep ? (await db.user.findUnique({ where: { id: rep }, select: { name: true } }))?.name : "no rep yet") : null;
   const moved = startAt.getTime() !== a.startAt.getTime();
   await db.activity.create({ data: { type: "appointment", customerId: a.customerId, opportunityId: a.opportunityId, userId,
-    body: [moved ? `Appointment moved from ${azTime(a.startAt)} to ${azTime(startAt)}` : null, repName ? `assigned to ${repName}` : null].filter(Boolean).join(", ") || "Appointment updated" } });
+    body: [opts.note ?? (moved ? `Appointment moved from ${azTime(a.startAt)} to ${azTime(startAt)}` : null), repName ? `assigned to ${repName}` : null].filter(Boolean).join(", ") || "Appointment updated" } });
   await audit(userId, "appointment", a.id, "reschedule", { from: a.startAt.toISOString(), to: startAt.toISOString(), repFrom: a.assignedToId, repTo: rep });
   await pushAppointmentToSiroQuietly(a.id);
   if (rep && rep !== a.assignedToId) await pushAppointmentToArcsiteQuietly(a.id);

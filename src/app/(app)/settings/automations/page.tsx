@@ -4,12 +4,14 @@ import { dealsMatching } from "@/lib/automations";
 import { addRule, addSoldWithRule, runNow, updateRule, updateSoldWithRule } from "./actions";
 import { soldWithRules } from "@/lib/order-ahead";
 import { galleryStyles } from "@/lib/gallery";
+import { can } from "@/lib/permissions";
+import { ConfirmationsSection } from "./confirmations";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
 const wait = (h: number) => (h % 24 === 0 ? `${h / 24} day${h === 24 ? "" : "s"}` : `${h} hour${h === 1 ? "" : "s"}`);
 
 export default async function AutomationsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
-  await requireAccess("automations");
+  const session = await requireAccess("automations");
   const sp = await searchParams;
   const [rules, stages, last, soldWith, styles, prodStages] = await Promise.all([
     db.automationRule.findMany({ orderBy: { createdAt: "asc" } }),
@@ -69,6 +71,8 @@ export default async function AutomationsPage({ searchParams }: { searchParams: 
         <input name="name" placeholder="Name (optional)" className={`${input} w-full`} />
         <button className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white">Add automation</button>
       </form>
+
+      <ConfirmationsSection canEdit={can(session.perms, "automations", "edit")} />
 
       <h2 className="pt-4 text-lg font-semibold text-slate-900">When a project is sold with…</h2>
       <p className="text-sm text-slate-600">When a deal is won and its quote has one of these products, the new project starts in the stage you pick instead of Scheduled By Rep. Products are found by the words in <a href="/settings/gallery" className="text-violet-700 hover:underline">Settings › Gallery</a>. Lines that remove or demo something don&apos;t count.</p>

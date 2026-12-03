@@ -48,11 +48,15 @@ export default async function CustomerMessagesPage({ searchParams }: { searchPar
               </div>
               <label className="block text-xs text-slate-600">Text message
                 <textarea name={`${k}.text`} rows={4} defaultValue={t.text} className={`${input} mt-1 block w-full`} /></label>
-              <div className="rounded-2xl rounded-bl-sm bg-slate-100 px-3 py-2 text-sm text-slate-800 max-w-md"><span className="block text-[11px] font-medium uppercase tracking-wide text-slate-400">Preview</span>{fillTemplate(t.text, k === "portal_welcome" ? { ...sample, link: "https://ryzeos.net/portal/in/…" } : sample)}</div>
+              <div className="rounded-2xl rounded-bl-sm bg-slate-100 px-3 py-2 text-sm text-slate-800 max-w-md"><span className="block text-[11px] font-medium uppercase tracking-wide text-slate-400">Preview</span>{fillTemplate(t.text, k === "portal_welcome" ? { ...sample, link: "https://ryzeos.net/portal/in/…" } : k.startsWith("appt_confirm") ? { ...sample, link: "https://ryzeos.net/a/…" } : sample)}</div>
               {k === "rep_intro" && (
                 <p className="rounded-lg bg-violet-50 px-3 py-2 text-xs text-violet-900">The text includes the rep&apos;s photo (as a picture message) when they have one, and the email shows a card with their
                   photo, title and bio under your wording. Each rep sets theirs in <Link href="/account#profile" className="font-medium underline">My account</Link>; Owners and Admins can set anyone&apos;s in{" "}
                   <Link href="/settings/users" className="font-medium underline">Settings › Users</Link> (Photo &amp; bio for customers).</p>
+              )}
+              {k === "appt_confirm" && (
+                <p className="rounded-lg bg-violet-50 px-3 py-2 text-xs text-violet-900">Turn these on or off, change the times (9 AM, answer by noon, second try 12:30 PM) and pick which
+                  appointments get them in <Link href="/settings/automations#confirmations" className="font-medium underline">Settings › Automations</Link>.</p>
               )}
               <details className="rounded-lg border border-slate-200">
                 <summary className="cursor-pointer px-3 py-2 text-sm font-medium text-violet-800">Email wording</summary>

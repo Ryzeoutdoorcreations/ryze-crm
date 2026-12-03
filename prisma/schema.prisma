@@ -359,6 +359,8 @@ model Appointment {
   shadows       User[]          @relation("AppointmentShadows")
   createdAt     DateTime        @default(now())
   recordings    CallRecording[]
+  /// The day-before "Confirm or reschedule" texts/emails and what the customer answered (src/lib/appointment-confirm.ts)
+  confirmation  AppointmentConfirmation?
 
   @@index([startAt])
   @@index([customerId])
@@ -2421,4 +2423,29 @@ model OfflineReceipt {
   createdAt DateTime @default(now())
 
   @@index([createdAt])
+}
+
+/// Day-before confirmation for an appointment (David 2026-12-03): 9 AM text + email with a link where the customer taps
+/// Confirm or Reschedule, sent again at 12:30 PM if there's no answer by noon. One row per appointment; moving the
+/// appointment starts it over. See src/lib/appointment-confirm.ts.
+model AppointmentConfirmation {
+  id            String      @id @default(cuid())
+  appointmentId String      @unique
+  appointment   Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  /// The private link: ryzeos.net/a/<token>
+  token         String      @unique
+  /// The appointment time the messages were about (if the appointment moves, the next day-before run starts over)
+  startAt       DateTime
+  firstSentAt   DateTime?
+  resentAt      DateTime?
+  /// confirmed, rescheduled (picked a new open time), call_me (asked the office to call about a new time)
+  response      String?
+  respondedAt   DateTime?
+  /// The new time they picked, when they rescheduled
+  newStartAt    DateTime?
+  /// What they typed (e.g. times that work better)
+  note          String?
+  createdAt     DateTime    @default(now())
+
+  @@index([startAt])
 }

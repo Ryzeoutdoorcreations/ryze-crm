@@ -11,10 +11,11 @@ import { emailReady, renderEmail, sendEmail, siteUrl } from "./email";
 export type WelcomeResult = { sent: true; to: string } | { sent: false; reason: string };
 
 export async function sendWelcomeEmail(userId: string, password: string, byUserId: string | null): Promise<WelcomeResult> {
-  const [u, by, appLink] = await Promise.all([
+  const [u, by, appLink, paperwork] = await Promise.all([
     db.user.findUniqueOrThrow({ where: { id: userId }, select: { name: true, email: true, role: { select: { key: true, name: true } } } }),
     byUserId ? db.user.findUnique({ where: { id: byUserId }, select: { name: true, email: true } }) : null,
     getSetting("users.appLink"),
+    db.onboardingSubmission.findFirst({ where: { userId, status: "pending" }, select: { packet: { select: { name: true } } } }),
   ]);
   let result: WelcomeResult;
   if (!emailReady()) result = { sent: false, reason: "Email isn't connected yet (Settings → Integrations → Email)." };
@@ -32,7 +33,9 @@ export async function sendWelcomeEmail(userId: string, password: string, byUserI
       paragraphs: [`${by?.name ? `${by.name} set you up` : "You've been set up"} with a login for RyzeOS, ${what}. Here's how to sign in:`],
       details: [["Email", u.email], ["Temporary password", password]],
       button: { label: "Sign in to RyzeOS", url: login },
-      after: ["The first time you sign in, you'll be asked to choose your own password.", app],
+      after: [paperwork
+        ? `The first time you sign in, you'll choose your own password, then fill out and e-sign your onboarding paperwork (${paperwork.packet.name}). Have your bank's routing and account numbers handy for direct deposit. It takes about 15 minutes, and RyzeOS opens up as soon as you're done.`
+        : "The first time you sign in, you'll be asked to choose your own password.", app],
       signoff: "Welcome to the team,",
       footer: "If you weren't expecting this, you can ignore it.",
     });

@@ -14,7 +14,10 @@ import { createContract } from "../../contracts/actions";
 import { goodleapPlans, concession } from "@/lib/goodleap-plans";
 import { addLine, addOption, approveDiscount, copyQuote, deleteLine, deleteQuote, deleteOption, approveIncentive, presentQuote, renameOption, sendQuote, setDiscount, setGoodleapPlan, setIncentive, setLineSelection, updateLine, uploadYardPhoto } from "../actions";
 import { selectionsForLines, type LineSelectionView } from "@/lib/selections";
+import { quoteHasPergola } from "@/lib/pergola";
+import { cleanDesign, designChecklist } from "@/lib/pergola-design";
 
+const PERGOLA_PREFIX: Record<string, string> = { postColor: "Posts", rafterColor: "Rafters", ceilingColor: "Ceiling", fanSpots: "Fans", lightSpots: "Lights" };
 const UNIT: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hour" };
 const input = "rounded-lg border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm";
 const btn = "rounded-lg px-4 py-2 text-sm font-medium";
@@ -76,6 +79,11 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
   const offPct = best > 0 ? Math.round((offOff / best) * 10000) / 100 : 0;
   const conc = q.dealerFeePercent !== null ? concession(offPct, Number(q.dealerFeePercent), capPct) : null;
   const publicUrl = q.publicToken ? `/q/${q.publicToken}` : null;
+  // 3D pergola designer (2026-12-03): a quote with a pergola can't go out until its design checklist is done.
+  const [hasPergola, pergolaPic] = await Promise.all([quoteHasPergola(q.id),
+    db.quoteImage.findFirst({ where: { quoteId: q.id, source: "pergola3d" }, select: { id: true }, orderBy: { createdAt: "desc" } })]);
+  const pergolaChecks = designChecklist(q.pergolaDesign ? cleanDesign(q.pergolaDesign) : null);
+  const pergolaLeft = pergolaChecks.filter((c) => !c.done);
 
   return (
     <div className="space-y-4 max-w-6xl">
@@ -158,6 +166,22 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
           <form action={addOption}><input type="hidden" name="quoteId" value={q.id} /><input type="hidden" name="copyFrom" value={opt.id} /><button className="px-3 py-2 text-sm text-violet-700">Duplicate {opt.name}</button></form>
         </>}
       </nav>
+
+      {(hasPergola || q.pergolaDesign) && (
+        <section className={`rounded-xl border p-4 ${pergolaLeft.length ? "border-amber-300 bg-amber-50" : "border-green-200 bg-green-50"}`}>
+          <div className="flex flex-wrap items-center gap-4">
+            {pergolaPic && <Link href={`/quotes/${q.id}/pergola`} className="shrink-0"><img src={`/quotes/${q.id}/image/${pergolaPic.id}`} alt="3D pergola design" className="h-24 w-40 rounded-lg border border-white object-cover shadow-sm" /></Link>}
+            <div className="min-w-0 flex-1">
+              <h2 className="font-semibold text-slate-900">🏗️ Pergola design {pergolaLeft.length ? <span className="text-sm font-medium text-amber-900">· {pergolaChecks.length - pergolaLeft.length} of {pergolaChecks.length} done</span> : <span className="text-sm font-medium text-green-800">· complete ✓</span>}</h2>
+              <p className="text-sm text-slate-700">{pergolaLeft.length
+                ? <>Build it in 3D with the client. Still needed before this quote can be sent or presented: <b>{pergolaLeft.map((c) => c.label.replace(/ \(.*\)$/, "").toLowerCase()).join(", ")}</b>.</>
+                : pergolaChecks.filter((c) => c.value).map((c) => PERGOLA_PREFIX[c.key] ? `${PERGOLA_PREFIX[c.key]}: ${c.value}` : c.value).join(" · ")}</p>
+            </div>
+            <Link href={`/quotes/${q.id}/pergola`} className={`${btn} min-h-11 grid place-items-center ${pergolaLeft.length ? "bg-violet-700 text-white" : "border border-violet-300 bg-white text-violet-800"}`}>
+              {q.pergolaDesign ? (edit && !["approved", "converted", "archived"].includes(q.status) ? "Open 3D designer" : "View 3D design") : "Start 3D design"}</Link>
+          </div>
+        </section>
+      )}
 
       <div className="grid gap-4 lg:grid-cols-[1fr_18rem]">
         <section className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 min-w-0">
@@ -287,6 +311,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
         </section>
 
         <aside className="space-y-4">
+          {!hasPergola && !q.pergolaDesign && edit && <Link href={`/quotes/${q.id}/pergola`} className="block rounded-xl border border-dashed border-slate-300 bg-white px-4 py-3 text-sm font-medium text-violet-700">🏗️ 3D pergola designer</Link>}
           <div className="bg-white rounded-xl border border-slate-200 p-4 text-sm space-y-1.5">
             <h2 className="font-semibold text-slate-900 mb-2">{opt.name}</h2>
             <div className="flex justify-between"><span>Price</span><span className="tabular-nums">{usd(t.price, 2)}</span></div>

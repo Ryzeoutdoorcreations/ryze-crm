@@ -1,4 +1,5 @@
 import { db } from "./db";
+import { DEFAULT_CHOICES } from "./pergola-design";
 
 /** Defaults; any key can be overridden by a row in the Setting table (Settings screen). */
 export const SETTING_DEFAULTS = {
@@ -18,6 +19,13 @@ export const SETTING_DEFAULTS = {
   "quotes.minYardPhotos": 3, // No longer used (2026-11-30): replaced by photos.minBeforeInstall
   "photos.minBeforeInstall": 3, // David 2026-11-30: photos the customer must have before the rep can schedule the install
   // Company details in the header of every customer proposal (David 2026-11-29). Edit in Settings > Contracts.
+  // 3D pergola designer (David 2026-12-03). Placeholders until David sends Ryze's real lists. Colors: "Name | #hex" per line; fans and lights: one per line.
+  // Edit in Settings > Pergola designer. Defaults live in src/lib/pergola-design.ts (DEFAULT_CHOICES).
+  "pergola.postColors": DEFAULT_CHOICES.postColors,
+  "pergola.rafterColors": DEFAULT_CHOICES.rafterColors,
+  "pergola.ceilingColors": DEFAULT_CHOICES.ceilingColors,
+  "pergola.fans": DEFAULT_CHOICES.fans,
+  "pergola.lights": DEFAULT_CHOICES.lights,
   "company.address": "190 E Corporate Pl, Suite 4, Chandler, AZ 85225",
   "company.phone": "480-431-6497",
   "company.roc": "343847",

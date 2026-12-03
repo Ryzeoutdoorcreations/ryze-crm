@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { tempPassword } from "@/lib/temp-password";
+import { startPaperwork } from "@/lib/onboarding";
 import { sendWelcomeEmail } from "@/lib/welcome-email";
 import { requireCrewAdmin } from "./access";
 import { CREW_KINDS } from "@/lib/crews";
@@ -28,6 +29,7 @@ async function giveLogin(crewId: string, name: string, email: string, phone: str
   const u = await db.user.create({ data: { name, email, phone, roleId: role!.id, passwordHash: await bcrypt.hash(password, 10), mustChangePassword: true } });
   await db.crewMember.update({ where: { id: crewId }, data: { userId: u.id } });
   await audit(byUserId, "user", u.id, "create", { role: "installer", crewMemberId: crewId });
+  await startPaperwork(u.id, byUserId);
   const sent = await sendWelcomeEmail(u.id, password, byUserId);
   (await cookies()).set("ryze_crewpw", JSON.stringify({ userId: u.id, password, email: sent }), { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "strict", path: "/settings/crews", maxAge: 300 });
 }

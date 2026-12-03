@@ -9,6 +9,7 @@ import type { WelcomeResult } from "@/lib/welcome-email";
 import { addUser, deleteUser, saveAppLink, updateUser } from "./actions";
 import { RepProfileForm } from "@/components/rep-profile-form";
 import { BIO_MAX, DEFAULT_TITLE, TITLE_MAX, repPhotoUrl } from "@/lib/rep-profile";
+import { canManagePaperwork } from "@/lib/onboarding";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
 const SITE = process.env.URL ?? "https://ryzeos.net";
@@ -26,6 +27,13 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
     getSetting("users.appLink"),
   ]);
   const canEmail = emailReady();
+  // Onboarding paperwork status per person (newest first), for Owners and Admins.
+  const paperworkOn = canManagePaperwork(me.role.key);
+  const [paperwork, packets] = paperworkOn ? await Promise.all([
+    db.onboardingSubmission.findMany({ orderBy: { createdAt: "desc" }, select: { id: true, userId: true, status: true, completedAt: true } }),
+    db.onboardingPacket.findMany({ where: { active: true }, select: { name: true, roleKeys: true } }),
+  ]) : [[], []];
+  const paperOf = (id: string) => paperwork.find((p) => p.userId === id);
   // A temporary password just made: shown once (it lives in a cookie for 5 minutes, only for this page).
   let fresh: { user: (typeof users)[number]; password: string; email?: WelcomeResult } | null = null;
   try {
@@ -68,6 +76,8 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
         <select name="roleId" required defaultValue="" className={input}><option value="" disabled>Role…</option>
           {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
         <button className="justify-self-start rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white">Add user</button>
+        {paperworkOn && packets.length > 0 && <label className="sm:col-span-3 flex items-center gap-2 self-center text-sm text-slate-700"><input type="checkbox" name="paperwork" value="skip" className="accent-violet-700" />
+          Skip onboarding paperwork for this person <span className="text-xs text-slate-500">({packets.map((p) => p.name).join(", ")}: sent automatically to {packets.flatMap((p) => p.roleKeys).map((k) => roles.find((r) => r.key === k)?.name ?? k).join(", ")})</span></label>}
         <p className="sm:col-span-3 self-center text-xs text-slate-500">{canEmail
           ? "We email them the sign-in link and a temporary password right away. You'll also get a message you can copy, just in case."
           : "A temporary password is made for them, with a message you can copy and send. (Connect email in Settings → Integrations to send it automatically.)"}</p>
@@ -83,7 +93,11 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
               <div className="min-w-48">
                 <p className="font-medium text-slate-900">{u.name}{u.id === me.id && <span className="text-slate-400 font-normal"> (you)</span>}
                   {!u.active && <span className="ml-2 text-xs text-red-700">Turned off</span>}
-                  {u.mustChangePassword && u.active && <span className="ml-2 text-xs text-amber-700">Hasn&apos;t set their password yet</span>}</p>
+                  {u.mustChangePassword && u.active && <span className="ml-2 text-xs text-amber-700">Hasn&apos;t set their password yet</span>}
+                  {paperworkOn && (() => { const p = paperOf(u.id); return p ? (
+                    <a href={p.status === "done" ? `/api/onboarding/signed/${p.id}` : `/settings/onboarding?tab=people#p-${p.id}`} target={p.status === "done" ? "_blank" : undefined} rel="noreferrer"
+                      className={`ml-2 rounded-full px-2 py-0.5 text-xs font-normal ${p.status === "done" ? "bg-emerald-50 text-emerald-800" : p.status === "skipped" ? "bg-slate-100 text-slate-600" : "bg-amber-50 text-amber-800"}`}>
+                      {p.status === "done" ? "📄 Paperwork signed" : p.status === "skipped" ? "Paperwork skipped" : "📝 Paperwork not done"}</a>) : null; })()}</p>
                 <p className="text-sm text-slate-500">{u.email}</p>
                 {u.mustChangePassword && u.active && (u.welcomeEmailError
                   ? <p className="text-xs text-red-700">Login email didn&apos;t send: {u.welcomeEmailError}</p>

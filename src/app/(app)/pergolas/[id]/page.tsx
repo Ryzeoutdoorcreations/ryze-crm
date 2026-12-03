@@ -6,7 +6,9 @@ import { can } from "@/lib/permissions";
 import { Directions } from "@/components/directions";
 import { PhotoBoard } from "@/components/photos/photo-board";
 import { customerPhotoAccess, customerPhotos } from "@/lib/photos";
-import { PERGOLA_STAGES, address, canSeePergola, customerSite, managesPergolas, pergolaWorkOrder, stageInfo } from "@/lib/pergola";
+import { PERGOLA_STAGES, address, canSeePergola, customerSite, managesPergolas, pergolaChoices, pergolaDesignFor, pergolaWorkOrder, stageInfo } from "@/lib/pergola";
+import { designPalette } from "@/lib/pergola-design";
+import { PergolaShowcase } from "@/components/pergola/pergola-showcase";
 import { PO_STATUS, PO_STYLE } from "@/lib/purchasing";
 import { assignInstallerAction, rebuildPergolaPoAction, saveDatesAction, saveNotesAction, setStageAction } from "../actions";
 
@@ -38,8 +40,8 @@ export default async function PergolaInstallPage({ params, searchParams }: { par
   if (!i) notFound();
   const manager = managesPergolas(perms);
   const canEdit = can(perms, "pergola", "edit") && i.stage !== "cancelled";
-  const [work, photoAccess, photos, pos, people] = await Promise.all([
-    pergolaWorkOrder(i.contractId),
+  const [work, design, choices, photoAccess, photos, pos, people] = await Promise.all([
+    pergolaWorkOrder(i.contractId), pergolaDesignFor(i.contractId), pergolaChoices(),
     customerPhotoAccess(session, i.customer.id),
     customerPhotos(session, i.customer.id),
     manager && can(perms, "purchasing") ? db.purchaseOrder.findMany({ where: { pergolaInstallId: id }, orderBy: { number: "asc" },
@@ -135,6 +137,15 @@ export default async function PergolaInstallPage({ params, searchParams }: { par
         )}
         {i.completedAt && <p className="text-sm text-green-700">Completed {longDay(i.completedAt)}</p>}
       </section>
+
+      {/* The rep's 3D design: sizes, colors, top, fans/lights and where they go */}
+      {design && (
+        <section className={`${card} space-y-3`}>
+          <h2 className="font-semibold text-slate-900">Pergola design</h2>
+          <PergolaShowcase design={design.design} palette={designPalette(design.design, choices)} forInstaller
+            imageUrl={design.imageId ? `/pergolas/${i.id}/design-image?v=${design.imageAt}` : null} />
+        </section>
+      )}
 
       {/* Work order: pergola lines only, no prices */}
       <section className={`${card} space-y-2`}>

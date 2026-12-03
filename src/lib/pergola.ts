@@ -18,6 +18,8 @@ import { db } from "./db";
 import { audit } from "./audit";
 import { can, type PermissionMap } from "./permissions";
 import { galleryStyles, stylesIn, type GalleryStyle } from "./gallery";
+import { getSetting } from "./settings";
+import { cleanDesign, designComplete, missingItems, parseColors, parseList, type PergolaChoices } from "./pergola-design";
 import { jobAddress, planFromLines, quoteWorkLines, type DraftLine, type WorkLine } from "./purchasing";
 
 export const PERGOLA_STAGES = [
@@ -215,4 +217,36 @@ export const address = (p: { street1: string | null; street2?: string | null; ci
 export function customerSite(c: { billingStreet1: string | null; billingStreet2: string | null; billingCity: string | null; billingState: string | null; billingZip: string | null;
   properties?: { street1: string | null; street2: string | null; city: string | null; state: string | null; zip: string | null }[] }) {
   return c.properties?.[0] ?? { street1: c.billingStreet1, street2: c.billingStreet2, city: c.billingCity, state: c.billingState, zip: c.billingZip };
+}
+
+// ───────────── 3D pergola designer (2026-12-03) ─────────────
+
+/** The color, fan and light lists from Settings > Pergola designer. */
+export async function pergolaChoices(): Promise<PergolaChoices> {
+  const [p, r, c, f, l] = await Promise.all([getSetting("pergola.postColors"), getSetting("pergola.rafterColors"), getSetting("pergola.ceilingColors"),
+    getSetting("pergola.fans"), getSetting("pergola.lights")]);
+  return { postColors: parseColors(p), rafterColors: parseColors(r), ceilingColors: parseColors(c), fans: parseList(f), lights: parseList(l) };
+}
+
+/** Does any option on this quote have a pergola line (Settings > Gallery "Pergolas" words)? */
+export async function quoteHasPergola(quoteId: string) {
+  const [styles, lines] = await Promise.all([galleryStyles(), db.quoteLineItem.findMany({ where: { option: { quoteId } }, select: { name: true, section: true } })]);
+  return lines.some((l) => isPergolaLine(l, styles));
+}
+
+/** Why a pergola quote can't go to the client yet, or null when it can (no pergola, or the 3D design is complete). */
+export async function pergolaSendBlock(quoteId: string) {
+  const q = await db.quote.findUnique({ where: { id: quoteId }, select: { pergolaDesign: true } });
+  const d = q?.pergolaDesign ? cleanDesign(q.pergolaDesign) : null;
+  if (designComplete(d) || !(await quoteHasPergola(quoteId))) return null;
+  return `This quote has a pergola. Finish the 3D pergola design first (still needed: ${missingItems(d).join(", ")}).`;
+}
+
+/** The pergola design for an install's contract, for the installer's work order. */
+export async function pergolaDesignFor(contractId: string | null) {
+  if (!contractId) return null;
+  const c = await db.contract.findUnique({ where: { id: contractId }, select: { quote: { select: { id: true, pergolaDesign: true,
+    images: { where: { source: "pergola3d" }, select: { id: true, createdAt: true }, take: 1, orderBy: { createdAt: "desc" } } } } } });
+  if (!c?.quote?.pergolaDesign) return null;
+  return { design: cleanDesign(c.quote.pergolaDesign), imageId: c.quote.images[0]?.id ?? null, imageAt: c.quote.images[0]?.createdAt.getTime() ?? 0 };
 }

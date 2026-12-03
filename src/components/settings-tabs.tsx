@@ -7,12 +7,14 @@ export const SETTINGS_GROUPS: { title: string; items: { href: string; label: str
   { title: "Team", items: [
     { href: "/settings/users", label: "Users", icon: "👤", blurb: "Add people, reset passwords" },
     { href: "/settings/roles", label: "Roles & permissions", icon: "🔐", blurb: "What each role can see and do" },
+    { href: "/settings/onboarding", label: "Onboarding paperwork", icon: "📝", blurb: "Forms new hires e-sign before they get in" },
     { href: "/settings/crews", label: "Crews", icon: "👷", blurb: "Install crews and subs" },
     { href: "/settings/crews/rates", label: "Install rate sheets", icon: "💲", blurb: "What subs are paid per service", access: "/settings/crews" },
   ] },
   { title: "Sales", items: [
     { href: "/settings/price-book", label: "Price book", icon: "📖", blurb: "Products, photos, costs" },
     { href: "/settings/selections", label: "Colors & materials", icon: "🎨", blurb: "Choices customers pick from" },
+    { href: "/settings/pergola", label: "Pergola designer", icon: "🏗️", blurb: "3D designer colors, fans and lights" },
     { href: "/settings/presentation", label: "Presentation", icon: "🖼️", blurb: "The sales deck slides" },
     { href: "/settings/contracts", label: "Contract terms", icon: "📜", blurb: "Terms, deposits, company info" },
     { href: "/settings/booking", label: "Online booking", icon: "📅", blurb: "Customers book themselves: website and Google" },

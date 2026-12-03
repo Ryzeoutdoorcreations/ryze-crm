@@ -1,4 +1,5 @@
 import Link from "next/link";
+import JobberHistory from "@/components/jobber-history";
 import { notFound } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
 import { can, canDeleteInvoice, canVoidInvoice } from "@/lib/permissions";
@@ -66,6 +67,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
         </div>
       )}
       <InvoiceDocument inv={inv} internal />
+      <JobberHistory invoiceId={inv.id} />
       {inv.financed && open && <p className="text-xs text-slate-500 print:hidden">When GoodLeap pays, record it below with the method GoodLeap. It isn&apos;t counted as paid before then.</p>}
 
       {inv.status !== "void" && can(perms, "financials", "edit") && (emailOn || inv.status === "draft") && (

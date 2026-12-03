@@ -13,7 +13,7 @@ const HIDDEN_FIELDS: Record<string, string[]> = {
   PushSubscription: ["p256dh", "auth"],
 };
 /** Setting rows that hold secrets (Web Push private key). */
-const SECRET_SETTINGS = ["push.vapid"];
+const SECRET_SETTINGS = ["push.vapid", "jobber.oauth"];
 
 const FRIENDLY: Record<string, string> = {
   Customer: "Customers", Property: "Customer addresses", Opportunity: "Sales deals", Activity: "Activity & notes",

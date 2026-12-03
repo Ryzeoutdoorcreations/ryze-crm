@@ -16,6 +16,10 @@ fi
 # Netlify reuses cached node_modules when package.json is unchanged, which skips the postinstall
 # "prisma generate"; run it every build so the client always matches the schema.
 npx prisma generate
+# One-time cleanup (2026-12-02): a deploy preview briefly had the Jobber migration under the folder name
+# 20261202090000_jobber_migration; it failed (its tables already existed) and Prisma now refuses to deploy until
+# that failed attempt is marked rolled back. Harmless once done: it errors and is ignored on later builds.
+npx prisma migrate resolve --rolled-back 20261202090000_jobber_migration >/dev/null 2>&1 || true
 npx prisma migrate deploy
 npx prisma db seed
 npm run build

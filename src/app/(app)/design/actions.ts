@@ -8,6 +8,7 @@ import { audit } from "@/lib/audit";
 import { can } from "@/lib/permissions";
 import { cleanDesign, EMPTY_DESIGN } from "@/lib/pergola-design";
 import { createDraftQuote } from "@/lib/quote-create";
+import { syncPergolaLines } from "@/lib/pergola";
 
 /*
  * Ryze Design Tool (David, 2026-12-03): reps can design a pergola before it belongs to anyone, then link it to a client
@@ -100,6 +101,7 @@ export async function linkPergolaDraft(id: string, customerId: string, quoteId: 
       db.quoteImage.create({ data: { quoteId: target, source: "pergola3d", mime: d.imageMime, data: d.imageData } })] : []),
     db.pergolaDraft.update({ where: { id }, data: { customerId, quoteId: target, linkedAt: new Date() } }),
   ]);
+  await syncPergolaLines(target, cleanDesign(d.design));
   const q = await db.quote.findUniqueOrThrow({ where: { id: target }, select: { number: true, customerId: true, opportunityId: true } });
   await db.activity.create({ data: { type: "note", body: `3D pergola design from the Ryze Design Tool linked to quote #${q.number}`, customerId: q.customerId, opportunityId: q.opportunityId, userId: s.user.id } }).catch(() => null);
   await audit(s.user.id, "quote", target, "pergola_design_linked", { draftId: id });

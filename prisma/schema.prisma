@@ -562,6 +562,8 @@ model QuoteLineItem {
   section     String?
   /// What the customer sees as the quantity when the line is billed as 1 × the total (e.g. ArcSite's "82.37 lin ft")
   qtyNote     String?
+  /// Set on lines a design tool writes and keeps up to date ("pergola3d" = the 3D pergola designer). They're rebuilt on every design save.
+  designKey   String?
   order       Int             @default(0)
   jobberId    String?         @unique
   selections  LineSelection[]

@@ -19,7 +19,8 @@ import { audit } from "./audit";
 import { can, type PermissionMap } from "./permissions";
 import { galleryStyles, stylesIn, type GalleryStyle } from "./gallery";
 import { getSetting } from "./settings";
-import { cleanDesign, designComplete, missingItems, parseColors, parseList, type PergolaChoices } from "./pergola-design";
+import { applyDiscount, optionTotals } from "./quote-math";
+import { cleanDesign, designComplete, missingItems, parseColors, parseList, pergolaLines, type PergolaChoices, type PergolaCosts, type PergolaDesign, type PergolaPrices } from "./pergola-design";
 import { jobAddress, planFromLines, quoteWorkLines, type DraftLine, type WorkLine } from "./purchasing";
 
 export const PERGOLA_STAGES = [
@@ -250,3 +251,40 @@ export async function pergolaDesignFor(contractId: string | null) {
   if (!c?.quote?.pergolaDesign) return null;
   return { design: cleanDesign(c.quote.pergolaDesign), imageId: c.quote.images[0]?.id ?? null, imageAt: c.quote.images[0]?.createdAt.getTime() ?? 0 };
 }
+
+// ───────────── Pergola prices on the quote (David, 2026-12-03) ─────────────
+const PRICE_KEYS = ["perSqft", "attached", "post", "fan", "light", "privacyPerSqft", "permit"] as const;
+export async function pergolaPrices(): Promise<PergolaPrices> {
+  const vals = await Promise.all(PRICE_KEYS.map((k) => getSetting(`pergola.price.${k}`)));
+  return Object.fromEntries(PRICE_KEYS.map((k, i) => [k, Number(vals[i]) || 0])) as PergolaPrices;
+}
+const COST_KEYS = ["perSqft", "attached", "post", "fan", "light", "privacyPerSqft"] as const;
+export async function pergolaCosts(): Promise<PergolaCosts> {
+  const vals = await Promise.all(COST_KEYS.map((k) => getSetting(`pergola.cost.${k}`)));
+  return Object.fromEntries(COST_KEYS.map((k, i) => [k, Number(vals[i]) || 0])) as PergolaCosts;
+}
+
+/**
+ * Writes the design's lines onto the quote so the rep doesn't type anything: pergola by the sq ft, attached charge, posts,
+ * fans, lights, privacy wall, and the permit choice. They go on the option that already has them (else the first option)
+ * and are rebuilt on every design save; the rep's other lines are left alone.
+ */
+export async function syncPergolaLines(quoteId: string, design: PergolaDesign) {
+  const [prices, costs] = await Promise.all([pergolaPrices(), pergolaCosts()]);
+  const lines = pergolaLines(design, prices, costs);
+  const options = await db.quoteOption.findMany({ where: { quoteId }, orderBy: { order: "asc" }, select: { id: true, lineItems: { where: { designKey: DESIGN_KEY }, select: { id: true }, take: 1 } } });
+  let optionId = options.find((o) => o.lineItems.length)?.id ?? options[0]?.id;
+  if (!optionId) optionId = (await db.quoteOption.create({ data: { quoteId, name: "Option A", order: 0, selected: true } })).id;
+  const base = await db.quoteLineItem.aggregate({ where: { optionId, designKey: null }, _max: { order: true } });
+  const start = (base._max.order ?? -1) + 1;
+  await db.$transaction([
+    db.quoteLineItem.deleteMany({ where: { option: { quoteId }, designKey: DESIGN_KEY } }),
+    db.quoteLineItem.createMany({ data: lines.map((l) => ({ ...l, order: start + l.order, optionId: optionId!, designKey: DESIGN_KEY })) }),
+  ]);
+  // Same as recalc() in quotes/actions: stored total = the largest option minus the discount, and the deal's value follows.
+  const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });
+  const { total } = applyDiscount(Math.max(0, ...q.options.map((o) => optionTotals(o.lineItems).price)), Number(q.discount));
+  await db.quote.update({ where: { id: quoteId }, data: { total } });
+  if (q.opportunityId && !["converted", "approved"].includes(q.status)) await db.opportunity.update({ where: { id: q.opportunityId }, data: { value: total } });
+}
+const DESIGN_KEY = "pergola3d";

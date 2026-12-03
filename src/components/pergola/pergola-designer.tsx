@@ -2,7 +2,7 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { LIMITS, NONE, POST_EDGE, PREVIEW_SIZE, designChecklist, designPalette, ft, lightKind, postLayout, type ColorChoice, type PergolaChoices, type PergolaDesign, type Post, type Spot } from "@/lib/pergola-design";
+import { LIMITS, NONE, POST_EDGE, WALL_LABEL, PREVIEW_SIZE, designChecklist, designPalette, ft, lightKind, postLayout, type ColorChoice, type PergolaChoices, type PergolaDesign, type Post, type Spot } from "@/lib/pergola-design";
 import type { Pergola3DHandle, ViewName } from "./pergola-3d";
 import { PergolaPlan } from "./pergola-plan";
 
@@ -215,6 +215,21 @@ export function PergolaDesigner({ initial, choices, save, readOnly, backHref, ti
                 <p className="text-xs text-slate-500">Overall size of the roof, edge to edge: width across the front, depth front to back. Height is to the bottom of the beam.</p>
                 <Chips value={d.mount} onPick={(k) => set({ mount: k as PergolaDesign["mount"] })}
                   options={[{ key: "freestanding", label: "Freestanding" }, { key: "attached", label: "Attached to house" }]} />
+                {d.mount === "attached" && (
+                  <div className="grid grid-cols-3 gap-2">
+                    {(["straight", "corner-left", "corner-right"] as const).map((w) => (
+                      <button key={w} type="button" onClick={() => set({ wall: w, ...(d.posts ? { posts: null } : {}) })} aria-pressed={d.wall === w}
+                        className={`flex flex-col items-center gap-1 rounded-xl border p-2 text-center text-xs font-medium transition active:scale-95 ${d.wall === w ? "border-violet-600 bg-violet-50 text-violet-900 ring-2 ring-violet-300" : "border-slate-200 text-slate-700"}`}>
+                        <svg viewBox="0 0 40 30" className="h-8 w-10" aria-hidden>
+                          <rect x={w === "corner-left" ? 4 : 2} y={2} width={w === "straight" ? 36 : 34} height={5} fill="#d6c7b0" />
+                          {w === "corner-left" && <rect x={2} y={2} width={5} height={26} fill="#d6c7b0" />}
+                          {w === "corner-right" && <rect x={33} y={2} width={5} height={26} fill="#d6c7b0" />}
+                          <rect x={w === "corner-left" ? 9 : 8} y={9} width={22} height={16} fill="none" stroke="#7c3aed" strokeWidth={1.6} />
+                        </svg>
+                        {WALL_LABEL[w]}
+                      </button>))}
+                  </div>
+                )}
               </section>
 
               {/* Top */}

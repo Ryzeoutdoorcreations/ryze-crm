@@ -12,12 +12,18 @@
 
 export type Spot = { x: number; y: number };
 export type Post = { row: "f" | "b"; x: number };
+export type Wall = "straight" | "corner-left" | "corner-right";
+export const WALL_LABEL: Record<Wall, string> = { straight: "Straight wall", "corner-left": "L corner, house on the left", "corner-right": "L corner, house on the right" };
+/** Which side has a house wall, for an attached pergola in an L corner (null = no side wall). */
+export const sideWall = (d: Pick<PergolaDesign, "mount" | "wall">) => d.mount !== "attached" ? null : d.wall === "corner-left" ? "left" : d.wall === "corner-right" ? "right" : null;
 export type PergolaDesign = {
   /** Feet, overall (edge to edge of the roof). null = not set yet (the preview shows a 12 × 12 ghost). */
   width: number | null;
   depth: number | null;
   height: number | null;
   mount: "freestanding" | "attached";
+  /** Attached only: a straight house wall along the back, or an L-shaped corner of the house (back wall plus a side wall). */
+  wall: Wall;
   top: "lattice" | "solid" | null;
   postColor: string | null;
   rafterColor: string | null;
@@ -35,7 +41,7 @@ export type PergolaDesign = {
 };
 export const NONE = "none";
 
-export const EMPTY_DESIGN: PergolaDesign = { width: null, depth: null, height: null, mount: "freestanding", top: null, postColor: null, rafterColor: null,
+export const EMPTY_DESIGN: PergolaDesign = { width: null, depth: null, height: null, mount: "freestanding", wall: "straight", top: null, postColor: null, rafterColor: null,
   ceilingColor: null, fan: null, light: null, fans: [], lights: [], notes: "", posts: null };
 export const PREVIEW_SIZE = { width: 12, depth: 12, height: 9 };
 export const LIMITS = { min: 6, max: 40, minHeight: 7, maxHeight: 14, maxFans: 4, maxLights: 16, maxPosts: 8 };
@@ -47,16 +53,19 @@ export const LIMITS = { min: 6, max: 40, minHeight: 7, maxHeight: 14, maxFans: 4
 export const POST_EDGE = 1;
 const clampPost = (x: number, W: number) => Math.min(W - POST_EDGE, Math.max(POST_EDGE, Math.round(x * 4) / 4));
 /** Standard layout: corners (1 ft in) plus one about every 12 ft between them. */
-export function standardPosts(W: number, mount: PergolaDesign["mount"]): Post[] {
+export function standardPosts(W: number, mount: PergolaDesign["mount"], wall: Wall = "straight"): Post[] {
   const span = W - POST_EDGE * 2;
   const n = Math.max(2, Math.ceil(span / 12) + 1);
   const rows: Post["row"][] = mount === "attached" ? ["f"] : ["f", "b"];
-  return rows.flatMap((row) => Array.from({ length: n }, (_, i) => ({ row, x: POST_EDGE + (i * span) / (n - 1) })));
+  const all = rows.flatMap((row) => Array.from({ length: n }, (_, i) => ({ row, x: POST_EDGE + (i * span) / (n - 1) })));
+  // L corner: the front beam's end at the side wall is held by the wall, so that end post isn't needed.
+  const side = sideWall({ mount, wall });
+  return side === "left" ? all.filter((p) => p.x > POST_EDGE) : side === "right" ? all.filter((p) => p.x < W - POST_EDGE) : all;
 }
 /** The posts to build, with the 1 ft rule applied and in order (front left to right, then back). Attached pergolas have no back row. */
 export function postLayout(d: PergolaDesign): (Post & { id: string })[] {
   const W = d.width ?? PREVIEW_SIZE.width;
-  const list = (d.posts ?? standardPosts(W, d.mount)).filter((p) => d.mount !== "attached" || p.row === "f");
+  const list = (d.posts ?? standardPosts(W, d.mount, d.wall)).filter((p) => d.mount !== "attached" || p.row === "f");
   return list.map((p) => ({ row: p.row, x: clampPost(p.x, W) })).sort((a, b) => (a.row === b.row ? a.x - b.x : a.row === "f" ? -1 : 1))
     .map((p, i) => ({ ...p, id: `${p.row}${i}` }));
 }
@@ -98,6 +107,7 @@ export function cleanDesign(raw: unknown): PergolaDesign {
   return {
     width: num(r.width, LIMITS.min, LIMITS.max), depth: num(r.depth, LIMITS.min, LIMITS.max), height: num(r.height, LIMITS.minHeight, LIMITS.maxHeight),
     mount: r.mount === "attached" ? "attached" : "freestanding",
+    wall: r.wall === "corner-left" || r.wall === "corner-right" ? r.wall : "straight",
     top: r.top === "lattice" || r.top === "solid" ? r.top : null,
     postColor: str(r.postColor), rafterColor: str(r.rafterColor), ceilingColor: str(r.ceilingColor),
     fan, light,
@@ -142,7 +152,7 @@ export const spotWords = (s: Spot, d: PergolaDesign) => {
 export function designRows(d: PergolaDesign): { label: string; value: string }[] {
   const rows = designChecklist(d).filter((i) => i.value && !["fanSpots", "lightSpots"].includes(i.key))
     .map((i) => ({ label: i.label.replace(/ \(.*\)$/, "").replace(/ option$/, "").replace(/^Light$/, "Lights"), value: i.value! }));
-  rows.splice(1, 0, { label: "Mount", value: d.mount === "attached" ? "Attached to the house" : "Freestanding" }, { label: "Posts", value: postSummary(d) });
+  rows.splice(1, 0, { label: "Mount", value: d.mount === "attached" ? `Attached to the house · ${WALL_LABEL[d.wall]}` : "Freestanding" }, { label: "Posts", value: postSummary(d) });
   const fanOn = d.fan && d.fan !== NONE, lightOn = d.light && d.light !== NONE;
   if (fanOn) rows.push({ label: "How many fans", value: `${d.fans.length}` });
   if (lightOn && lightKind(d.light) === "puck") rows.push({ label: "How many lights", value: `${d.lights.length}` });

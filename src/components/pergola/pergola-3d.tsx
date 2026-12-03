@@ -2,7 +2,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { NONE, PREVIEW_SIZE, lightKind, postLayout, type PergolaDesign } from "@/lib/pergola-design";
+import { NONE, PREVIEW_SIZE, lightKind, postLayout, sideWall, type PergolaDesign } from "@/lib/pergola-design";
 
 /** Colors (hex) for the parts, already looked up from the Settings lists. */
 export type Palette = { post: string; rafter: string; ceiling: string };
@@ -58,14 +58,28 @@ function buildPergola(d: PergolaDesign, pal: Palette) {
   }
   for (const z of rows) g.add(box(W, BEAM_H, BEAM_W, postM, 0, H + BEAM_H / 2, z));
 
-  // Attached: house wall with a ledger the rafters hang from.
+  // Attached: house wall with a ledger the rafters hang from. An L corner adds a side wall with its own ledger, which also
+  // holds that end of the front beam.
   if (attached) {
     const wallH = Math.max(beamTop + 3, 11);
-    const wall = box(W + 10, wallH, 0.6, mat("#e7dfd2", { roughness: 0.95, metalness: 0 }), 0, wallH / 2, back - 0.3);
+    const stucco = mat("#e7dfd2", { roughness: 0.95, metalness: 0 });
+    const side = sideWall(d);
+    const sideX = side === "left" ? -W / 2 : side === "right" ? W / 2 : 0;
+    // Back wall: centered for a straight wall; for a corner it starts at the side wall and runs out past the open side.
+    const backLen = side ? W + 8 : W + 10;
+    const backX = side === "left" ? -W / 2 - 0.6 + backLen / 2 : side === "right" ? W / 2 + 0.6 - backLen / 2 : 0;
+    const wall = box(backLen, wallH, 0.6, stucco, backX, wallH / 2, back - 0.3);
     wall.castShadow = false; g.add(wall);
     g.add(box(W, BEAM_H, 0.25, postM, 0, H + BEAM_H / 2, back + 0.125));
     // a sliding door so it reads as a house
-    g.add(box(Math.min(8, W * 0.5), 7, 0.1, mat("#9fb3c4", { roughness: 0.2, metalness: 0.4 }), 0, 3.5, back + 0.02));
+    g.add(box(Math.min(8, W * 0.5), 7, 0.1, mat("#9fb3c4", { roughness: 0.2, metalness: 0.4 }), side ? -sideX * 0.15 : 0, 3.5, back + 0.02));
+    if (side) {
+      const sideLen = D + 8, dir = side === "left" ? -1 : 1;
+      const sw = box(0.6, wallH, sideLen, stucco, sideX + dir * 0.3, wallH / 2, back - 0.6 + sideLen / 2);
+      sw.castShadow = false; g.add(sw);
+      g.add(box(0.25, BEAM_H, D, postM, sideX - dir * 0.125, H + BEAM_H / 2, 0)); // side ledger
+      g.add(box(0.1, 4, 3.5, mat("#9fb3c4", { roughness: 0.2, metalness: 0.4 }), sideX - dir * 0.02, 5, D * 0.1)); // a window
+    }
   }
 
   // Rafters run front to back the full depth, every 2 ft across the width.
@@ -160,6 +174,8 @@ function viewFor(v: ViewName, d: PergolaDesign) {
     : v === "under" ? new THREE.Vector3(W * 0.32, 5.2, D * 0.38)
     : v === "top" ? new THREE.Vector3(0.01, r * 2.1 + 12, 0.01)
     : new THREE.Vector3(W / 2 + r * 0.95 + 6, H + r * 0.32 + 2, D / 2 + r * 1.1 + 8);
+  // A house wall on the right would block the usual front-right view, so look from the front-left instead.
+  if (sideWall(d) === "right") pos.x = -pos.x;
   if (v === "under") target.set(-W * 0.12, H + 0.4, -D * 0.3);
   if (v === "top") target.set(0, 0, 0);
   return { pos, target };
@@ -261,7 +277,7 @@ export const Pergola3D = forwardRef<Pergola3DHandle, { design: PergolaDesign; pa
     }, []);
 
     // Rebuild the model when the design changes. Re-frame only when the size changes a lot.
-    const sizeKey = `${design.width}|${design.depth}|${design.height}|${design.mount}`; // posts changing doesn't move the camera
+    const sizeKey = `${design.width}|${design.depth}|${design.height}|${design.mount}|${design.wall}`; // posts changing doesn't move the camera
     const lastSize = useRef<string | null>(null);
     useEffect(() => {
       const s = st.current; if (!s) return;
@@ -273,8 +289,9 @@ export const Pergola3D = forwardRef<Pergola3DHandle, { design: PergolaDesign; pa
       const pad = s.scene.getObjectByName("pad");
       if (pad) { s.scene.remove(pad); disposeTree(pad); }
       const att = design.mount === "attached";
-      const p = new THREE.Mesh(new THREE.PlaneGeometry(W + 6, att ? D + 3 : D + 6), new THREE.MeshStandardMaterial({ color: "#d8cdb9", roughness: 0.95 }));
-      p.name = "pad"; p.rotation.x = -Math.PI / 2; p.position.set(0, 0.02, att ? 1.5 : 0); p.receiveShadow = true; s.scene.add(p);
+      const side = sideWall(design);
+      const p = new THREE.Mesh(new THREE.PlaneGeometry(side ? W + 3 : W + 6, att ? D + 3 : D + 6), new THREE.MeshStandardMaterial({ color: "#d8cdb9", roughness: 0.95 }));
+      p.name = "pad"; p.rotation.x = -Math.PI / 2; p.position.set(side === "left" ? 1.5 : side === "right" ? -1.5 : 0, 0.02, att ? 1.5 : 0); p.receiveShadow = true; s.scene.add(p);
       if (lastSize.current !== null && lastSize.current !== sizeKey) {
         const { pos, target } = viewFor("corner", design);
         s.camera.position.copy(pos); s.controls.target.copy(target); s.controls.update();

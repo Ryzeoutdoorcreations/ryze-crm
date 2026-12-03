@@ -37,11 +37,18 @@ export async function bbqCosts(): Promise<BbqCosts> {
  * Sales Reps see prices but not costs. Also returns the island item, which the island quote lines link to. (Fire pit items aren't accessories: David builds
  * fire pits like the islands.)
  */
+/** Ids saved in bbq.addedProducts / bbq.removedProducts (one per line). */
+export const idList = (v: unknown) => new Set(String(v ?? "").split(/[\s,]+/).filter(Boolean));
+export async function bbqListEdits() {
+  const [a, r] = await Promise.all([getSetting("bbq.addedProducts"), getSetting("bbq.removedProducts")]);
+  return { added: idList(a), removed: idList(r) };
+}
 export async function kitchenProducts(withCost = true) {
-  const rows = await db.product.findMany({ where: { active: true }, orderBy: { name: "asc" },
-    select: { id: true, name: true, description: true, section: true, price: true, materialCost: true, laborCost: true, imageMime: true } });
-  const kitchen = rows.filter((p) => isKitchenProduct(p));
-  const accessories: Accessory[] = kitchen.filter((p) => !isIslandBase(p.name) && !isFirepitKit(p.name)).map((p) => ({
+  const [rows, edits] = await Promise.all([db.product.findMany({ where: { active: true }, orderBy: { name: "asc" },
+    select: { id: true, name: true, description: true, section: true, price: true, materialCost: true, laborCost: true, imageMime: true } }), bbqListEdits()]);
+  const kitchen = rows.filter((p) => isKitchenProduct(p) || edits.added.has(p.id));
+  // Items added by hand are always accessories; removed ones never show.
+  const accessories: Accessory[] = kitchen.filter((p) => !edits.removed.has(p.id) && (edits.added.has(p.id) || (!isIslandBase(p.name) && !isFirepitKit(p.name)))).map((p) => ({
     id: p.id, name: p.name, description: p.description, price: Number(p.price), cost: withCost ? Number(p.materialCost) + Number(p.laborCost) : 0, hasImage: !!p.imageMime, ...accessoryShape(p.name),
   }));
   const island = kitchen.find((p) => isIslandBase(p.name)) ?? null;

@@ -47,6 +47,9 @@ export const SETTING_DEFAULTS = {
   "bbq.counterColors": BBQ.counterColors,
   "bbq.stuccoColors": BBQ.stuccoColors,
   "bbq.stoneColors": BBQ.stoneColors,
+  /** Price book items added to / taken out of the builder's "Grill & accessories" list by hand (product ids, one per line). */
+  "bbq.addedProducts": "",
+  "bbq.removedProducts": "",
   "bbq.price.islandPerFt": BBQP.islandPerFt,
   "bbq.price.stonePerSqft": BBQP.stonePerSqft,
   "bbq.price.barPerFt": BBQP.barPerFt,

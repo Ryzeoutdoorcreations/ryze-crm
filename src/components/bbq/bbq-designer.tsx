@@ -177,12 +177,15 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
   const removePit = (n: number) => { set((x) => ({ ...x, firepits: x.firepits.filter((_, k) => k !== n) })); setPick(d.islands.length ? { kind: "island", index: 0 } : null); };
 
   // ── Items ──
+  /** A message right under the item the rep just tapped, since the 3D view can be off screen on a phone. */
+  const [flash, setFlash] = useState<{ id: string; text: string; bad: boolean } | null>(null);
+  useEffect(() => { if (!flash) return; const t = setTimeout(() => setFlash(null), 3500); return () => clearTimeout(t); }, [flash]);
   function addItem(a: Accessory) {
     const n = Math.max(0, islandIdx);
-    if (!d.islands[n]) { setNote("Add an island first."); return; }
-    if (d.items.length >= LIMITS.maxItems) return;
+    if (!d.islands[n]) { setNote("Add an island first."); setFlash({ id: a.id, text: "Add an island first (Yard, + Island).", bad: true }); return; }
+    if (d.items.length >= LIMITS.maxItems) { setFlash({ id: a.id, text: `That's the most items one design can hold (${LIMITS.maxItems}).`, bad: true }); return; }
     const i = d.islands[n];
-    if (a.mount === "none") { set((x) => ({ ...x, items: [...x.items, { uid: uid(), productId: a.id, island: n, run: "main", at: 0 }] })); return; }
+    if (a.mount === "none") { set((x) => ({ ...x, items: [...x.items, { uid: uid(), productId: a.id, island: n, run: "main", at: 0 }] })); setFlash({ id: a.id, text: "Added to the quote (it isn't drawn in 3D).", bad: false }); return; }
     const want = a.kind === "grill" ? runOf(i, "main").length / 2 : a.mount === "front" ? (() => {
       // Doors go under the first grill that has nothing below it yet, else next to the others.
       const g = d.items.find((p) => p.island === n && acc.get(p.productId)?.kind === "grill" && !d.items.some((q) => q.island === n && q.run === p.run && acc.get(q.productId)?.mount === "front" && Math.abs(q.at - p.at) < 1));
@@ -191,10 +194,14 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
     let run: Run = "main";
     let at = fitAt(d, acc, n, "main", a.w, a.mount, want);
     if (at === null && i.shape === "L") { run = "leg"; at = fitAt(d, acc, n, "leg", a.w, a.mount, 0); }
-    if (at === null) { setNote(`No room for the ${shortName(a.name)} on ${d.islands.length > 1 ? `island ${n + 1}` : "the island"}. Make it longer or remove something.`); return; }
+    if (at === null) {
+      const msg = `No room for the ${shortName(a.name)} on ${d.islands.length > 1 ? `island ${n + 1}` : "the island"}. Make it longer or remove something.`;
+      setNote(msg); setFlash({ id: a.id, text: msg, bad: true }); return;
+    }
     const p: Placed = { uid: uid(), productId: a.id, island: n, run, at };
     set((x) => ({ ...x, items: [...x.items, p] }));
     setSelItem(p.uid);
+    setFlash({ id: a.id, text: `Added${d.islands.length > 1 ? ` to island ${n + 1}` : ""}. It's highlighted on the 3D model; drag it to move it.`, bad: false });
   }
   const moveItem = (u: string, island: number, run: Run, want: number) => {
     const p = d.items.find((x) => x.uid === u), a = p && acc.get(p.productId);
@@ -476,7 +483,8 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
                           {list.map((a) => {
                             const count = d.items.filter((p) => p.productId === a.id).length;
                             return (
-                              <li key={a.id} className="flex items-center gap-3 rounded-xl border border-slate-200 p-2">
+                              <li key={a.id} className="rounded-xl border border-slate-200 p-2">
+                                <div className="flex items-center gap-3">
                                 {a.hasImage
                                   // eslint-disable-next-line @next/next/no-img-element
                                   ? <img src={`/settings/price-book/photo/${a.id}`} alt="" className="h-12 w-12 shrink-0 rounded-lg bg-slate-50 object-cover" loading="lazy" />
@@ -486,6 +494,8 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
                                   <span className="block text-xs text-slate-500">{usd(a.price)}{a.mount !== "none" ? ` · ${Math.round(a.w * 12)}″ wide` : ""}{count ? ` · ${count} placed` : ""}</span>
                                 </span>
                                 <button type="button" onClick={() => addItem(a)} className="min-h-10 shrink-0 rounded-lg bg-violet-700 px-3 text-sm font-semibold text-white active:bg-violet-800">Add</button>
+                                </div>
+                                {flash?.id === a.id && <p role="status" className={`mt-2 rounded-lg px-3 py-1.5 text-xs font-medium ${flash.bad ? "bg-amber-100 text-amber-950" : "bg-emerald-50 text-emerald-900"}`}>{flash.text}</p>}
                               </li>);
                           })}
                         </ul>

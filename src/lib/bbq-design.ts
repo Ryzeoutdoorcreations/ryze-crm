@@ -198,7 +198,7 @@ export type Accessory = { id: string; name: string; description: string | null; 
 /** Is this price book item an outdoor kitchen product? (BBQ Kitchen items, or anything in a BBQ / outdoor kitchen section.) */
 export const isKitchenProduct = (p: { name: string; section?: string | null }) => /\bbbq\b|outdoor kitchen|\bgrill\b/i.test(`${p.section ?? ""} ${p.name}`);
 /** The island itself, a fire pit or a TV wall aren't things you put on the island. */
-export const isIslandBase = (name: string) => /\bisland\b/i.test(name) && !/door|drawer|grill|sink|fridge/i.test(name);
+export const isIslandBase = (name: string) => /\bisland\b/i.test(name) && !/\bdoors?\b|drawer|\bgrill|\bsink|fridge/i.test(name);
 export const isFirepitKit = (name: string) => /fire ?pit/i.test(name);
 
 /** Works out what an item is and how big from its name (e.g. "20x14 Single Access Door", "Lion L75000 32\" Grill", "25-Inch Double Access Door"). */
@@ -216,10 +216,10 @@ export function accessoryShape(name: string): Pick<Accessory, "kind" | "mount" |
   if (/ice|cooler|bev/i.test(n)) return { kind: "ice", mount: "top", w: W(20), h: 0.6 };
   if (/fridge|refrigerator/i.test(n)) return { kind: "fridge", mount: "front", w: W(24), h: 32 / 12 };
   if (/trash|propane|tank/i.test(n)) return { kind: "trash", mount: "front", w: (wh ? Number(wh[1]) : 17) / 12, h: (wh ? Number(wh[2]) : 24) / 12 };
-  if (/door/i.test(n) && /drawer/i.test(n)) return { kind: "doorDrawer", mount: "front", w: W(32), h: 19 / 12 };
+  if (/\bdoors?\b/i.test(n) && /drawer/i.test(n)) return { kind: "doorDrawer", mount: "front", w: W(32), h: 19 / 12 };
   if (/drawer/i.test(n)) return { kind: "drawers", mount: "front", w: W(17), h: H(21) };
-  if (/double/i.test(n) && /door/i.test(n)) return { kind: "double", mount: "front", w: W(32), h: H(19) };
-  if (/door/i.test(n)) return { kind: "door", mount: "front", w: W(20), h: H(14) };
+  if (/double/i.test(n) && /\bdoors?\b/i.test(n)) return { kind: "double", mount: "front", w: W(32), h: H(19) };
+  if (/\bdoors?\b/i.test(n)) return { kind: "door", mount: "front", w: W(20), h: H(14) };
   return { kind: "extra", mount: "none", w: 0, h: 0 };
 }
 export const shortName = (name: string) => name.replace(/^bbq kitchen-\s*/i, "").trim();

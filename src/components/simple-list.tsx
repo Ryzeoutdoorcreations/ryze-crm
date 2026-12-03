@@ -108,7 +108,7 @@ function RowLink({ href, children }: { href?: string; children: React.ReactNode 
   if (!href) return <div className={cls}>{children}</div>;
   // Map links open the phone's maps app rather than a page inside RyzeOS.
   if (/^https?:/.test(href)) return <a href={href} target="_blank" rel="noreferrer" className={`${cls} active:bg-slate-100 hover:bg-slate-50`}>{children}</a>;
-  return <Link href={href} className={`${cls} active:bg-slate-100 hover:bg-slate-50`}>{children}</Link>;
+  return <Link href={href} prefetch={false} className={`${cls} active:bg-slate-100 hover:bg-slate-50`}>{children}</Link>;
 }
 
 /** The tidy rows on their own, for pages that show a few records (e.g. a customer's quotes and jobs). */

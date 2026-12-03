@@ -191,6 +191,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
             </div>
             <Link href={`/quotes/${q.id}/pergola`} data-tour="pergola-designer" className={`${btn} min-h-11 grid place-items-center ${pergolaLeft.length ? "bg-violet-700 text-white" : "border border-violet-300 bg-white text-violet-800"}`}>
               {q.pergolaDesign ? (edit && !["approved", "converted", "archived"].includes(q.status) ? "Open 3D designer" : "View 3D design") : "Start 3D design"}</Link>
+            {!!q.pergolaDesign && <Link href={`/quotes/${q.id}/pergola/plan`} className={`${btn} min-h-11 grid place-items-center border border-violet-300 bg-white text-violet-800`}>📐 Installer plan</Link>}
           </div>
         </section>
       )}

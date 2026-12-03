@@ -2,7 +2,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
-import { ownJob } from "@/lib/scope";
+import { assertCustomer, ownJob } from "@/lib/scope";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { moveProject, productionStage } from "@/lib/sales-flow";
@@ -13,14 +13,26 @@ const num = (v: string) => { const n = Number(v.replace(/[$,\s]/g, "")); return 
 const msg = (path: string, key: "ok" | "error", text: string) => `${path}${path.includes("?") ? "&" : "?"}${key}=${encodeURIComponent(text)}`;
 const site = () => process.env.URL ?? "https://ryzecrm.netlify.app";
 
-function refresh(jobId: string, poId?: string) {
-  revalidatePath(`/jobs/${jobId}`); revalidatePath("/purchase-orders"); revalidatePath("/production"); revalidatePath("/projects");
+function refresh(jobId: string | null, poId?: string) {
+  if (jobId) revalidatePath(`/jobs/${jobId}`);
+  revalidatePath("/purchase-orders"); revalidatePath("/production"); revalidatePath("/projects"); revalidatePath("/pergolas");
   if (poId) revalidatePath(`/purchase-orders/${poId}`);
 }
 
+/** A pergola PO drafted at signing has no job until the deal is won; its customer comes from the pergola install then. */
 async function loadPo(id: string) {
-  return db.purchaseOrder.findUniqueOrThrow({ where: { id }, select: { id: true, jobId: true, status: true, number: true } });
+  const po = await db.purchaseOrder.findUniqueOrThrow({ where: { id }, select: { id: true, jobId: true, status: true, number: true, pergolaInstallId: true,
+    job: { select: { customerId: true } }, pergolaInstall: { select: { customerId: true } } } });
+  return { ...po, customerId: po.job?.customerId ?? po.pergolaInstall?.customerId ?? null };
 }
+/** Same check as ownJob, for a PO with or without a job. */
+async function ownPo(session: Parameters<typeof ownJob>[0], po: { jobId: string | null; customerId: string | null }) {
+  if (po.jobId) return ownJob(session, po.jobId);
+  return assertCustomer(session, po.customerId);
+}
+/** Where to go back to after a PO: its job, else its pergola install. */
+const poHome = (po: { jobId: string | null; pergolaInstallId: string | null }) =>
+  po.jobId ? `/jobs/${po.jobId}` : po.pergolaInstallId ? `/pergolas/${po.pergolaInstallId}` : "/purchase-orders";
 
 /** "Build purchase orders" on the job page: drafts one PO per vendor from the work order and base-material recipes. */
 export async function buildPosAction(f: FormData) {
@@ -61,7 +73,7 @@ export async function savePoAction(f: FormData) {
   const session = await requireAccess("purchasing", "edit");
   const id = str(f, "id");
   const po = await loadPo(id);
-  await ownJob(session, po.jobId);
+  await ownPo(session, po);
   const back = `/purchase-orders/${id}`;
   try {
     if (["received", "will_call", "cancelled"].includes(po.status)) throw new Error("This PO is closed. Reopen it to change it.");
@@ -105,7 +117,7 @@ export async function savePoAction(f: FormData) {
 export async function sendPoAction(id: string): Promise<{ mailto?: string; error?: string; moved?: boolean }> {
   const session = await requireAccess("purchasing", "edit");
   const po0 = await loadPo(id);
-  await ownJob(session, po0.jobId);
+  await ownPo(session, po0);
   const po = await db.purchaseOrder.findUniqueOrThrow({ where: { id }, include: { vendor: true, job: { select: { number: true, stage: { select: { key: true } } } },
     lines: { orderBy: { order: "asc" } } } });
   if (!po.vendorId) return { error: "Pick the vendor first, then Save." };
@@ -123,16 +135,17 @@ export async function sendPoAction(id: string): Promise<{ mailto?: string; error
  * A draft PO going out: status sent, a note on the job's timeline, and when every PO on the job is out, the job
  * moves from Materials Pending to Materials ordered. Returns true if the job moved.
  */
-async function markSent(po: { id: string; jobId: string; number: number; status: string; vendor: { name: string } | null; lines: unknown[] }, userId: string) {
-  if (po.status === "draft") {
-    const job = await db.job.findUniqueOrThrow({ where: { id: po.jobId }, select: { customerId: true } });
+async function markSent(po: { id: string; jobId: string | null; number: number; status: string; vendor: { name: string } | null; lines: unknown[] }, userId: string) {
+  const { customerId } = await loadPo(po.id);
+  if (po.status === "draft" && customerId) {
     await db.$transaction([
       db.purchaseOrder.update({ where: { id: po.id }, data: { status: "sent", sentAt: new Date() } }),
-      db.activity.create({ data: { type: "job_note", jobId: po.jobId, userId, customerId: job.customerId,
+      db.activity.create({ data: { type: "job_note", jobId: po.jobId, userId, customerId,
         body: `Purchase order #${po.number} sent to ${po.vendor?.name ?? "vendor"} (${po.lines.length} item${po.lines.length === 1 ? "" : "s"})` } }),
     ]);
     await audit(userId, "purchase_order", po.id, "send");
   }
+  if (!po.jobId) return false;
   const job = await db.job.findUniqueOrThrow({ where: { id: po.jobId }, select: { stage: { select: { key: true } } } });
   if (job.stage?.key !== "materials_pending" || !(await allOrdered(po.jobId))) return false;
   const next = await productionStage("materials_ordered").catch(() => null);
@@ -147,7 +160,7 @@ export async function setPoStatusAction(f: FormData) {
   const id = str(f, "id"), status = str(f, "status");
   if (!["draft", "received", "will_call", "issue", "cancelled", "sent"].includes(status)) throw new Error("Unknown status");
   const po = await loadPo(id);
-  await ownJob(session, po.jobId);
+  await ownPo(session, po);
   if (status === "sent" && po.status === "draft") {
     const full = await db.purchaseOrder.findUniqueOrThrow({ where: { id }, include: { vendor: { select: { name: true } }, lines: { select: { id: true } } } });
     if (!full.vendorId) redirect(msg(`/purchase-orders/${id}`, "error", "Pick the vendor first, then Save."));
@@ -165,10 +178,11 @@ export async function setPoStatusAction(f: FormData) {
 async function deliveryStatus(id: string, status: string, note: string, userId: string) {
   const po = await db.purchaseOrder.update({ where: { id }, data: { status, deliveryNote: status === "issue" || status === "will_call" ? note || null : null,
     receivedAt: status === "received" || status === "will_call" ? new Date() : null, ...(status === "draft" ? { sentAt: null } : {}) },
-    select: { jobId: true, number: true, vendor: { select: { name: true } }, job: { select: { customerId: true } } } });
+    select: { jobId: true, number: true, vendor: { select: { name: true } }, job: { select: { customerId: true } }, pergolaInstall: { select: { customerId: true } } } });
+  const customerId = po.job?.customerId ?? po.pergolaInstall?.customerId;
   await audit(userId, "purchase_order", id, "status", { to: status, note });
   const what = { received: "delivered", will_call: "ready for will call", issue: "short / damaged" }[status as "received"];
-  if (what) await db.activity.create({ data: { type: "job_note", jobId: po.jobId, customerId: po.job.customerId, userId,
+  if (what && customerId) await db.activity.create({ data: { type: "job_note", jobId: po.jobId, customerId, userId,
     body: `PO #${po.number}${po.vendor ? ` (${po.vendor.name})` : ""} ${what}${note ? `: ${note}` : ""}` } });
 }
 
@@ -176,7 +190,7 @@ async function deliveryStatus(id: string, status: string, note: string, userId: 
 export async function setDeliveryAction(id: string, status: "received" | "will_call" | "issue" | "sent", note: string): Promise<{ error?: string }> {
   const session = await requireAccess("purchasing", "edit");
   const po = await loadPo(id);
-  await ownJob(session, po.jobId);
+  await ownPo(session, po);
   if (!["sent", "issue", "received", "will_call"].includes(po.status)) return { error: "Send the PO first." };
   if (status === "issue" && !note.trim()) return { error: "Say what was short or damaged." };
   await deliveryStatus(id, status, note.trim().slice(0, 500), session.user.id);
@@ -189,10 +203,10 @@ export async function deletePoAction(f: FormData) {
   const session = await requireAccess("purchasing", "edit");
   const id = str(f, "id");
   const po = await loadPo(id);
-  await ownJob(session, po.jobId);
+  await ownPo(session, po);
   if (po.status !== "draft") redirect(msg(`/purchase-orders/${id}`, "error", "Only drafts can be deleted. Cancel a sent PO instead."));
   await db.purchaseOrder.delete({ where: { id } });
   await audit(session.user.id, "purchase_order", id, "delete", { number: po.number });
   refresh(po.jobId);
-  redirect(msg(`/jobs/${po.jobId}`, "ok", `Draft PO #${po.number} deleted.`) + "#purchase-orders");
+  redirect(msg(poHome(po), "ok", `Draft PO #${po.number} deleted.`) + (po.jobId ? "#purchase-orders" : ""));
 }

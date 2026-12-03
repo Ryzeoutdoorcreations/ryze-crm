@@ -16,7 +16,9 @@ import type { ReviewCard } from "./review-card";
 
 export type ChatSession = { user: { id: string; name: string; role: { key: string } }; perms: PermissionMap };
 
-export const isFieldCrew = (s: ChatSession) => s.user.role.key === "installer";
+/** Field Crew and Pergola Installers (subcontractors): only DMs and the channels they're added to, per messages.fieldCrew. */
+export const CREW_ROLES = ["installer", "pergola_installer"];
+export const isFieldCrew = (s: ChatSession) => CREW_ROLES.includes(s.user.role.key);
 
 /** What this person may do in Messages. */
 export async function chatAccess(s: ChatSession) {
@@ -59,7 +61,7 @@ export async function joinTeamChannels(userId: string, a: ChatAccess) {
 /** Everyone on staff (and field crew, if they see everything) joins a new team channel right away, so they get alerts. */
 export async function fillTeamChannel(channelId: string) {
   const crewAll = (await getSetting("messages.fieldCrew")) === "all";
-  const users = await db.user.findMany({ where: { active: true, deletedAt: null, ...(crewAll ? {} : { role: { key: { not: "installer" } } }) }, select: { id: true } });
+  const users = await db.user.findMany({ where: { active: true, deletedAt: null, ...(crewAll ? {} : { role: { key: { notIn: CREW_ROLES } } }) }, select: { id: true } });
   await db.chatMember.createMany({ data: users.map((u) => ({ channelId, userId: u.id, lastReadAt: new Date(0) })), skipDuplicates: true });
 }
 
@@ -296,7 +298,7 @@ async function notify(s: ChatSession, ch: OpenChannel, text: string, photos: num
   const crewSees = ch.kind !== "channel" || ch.visibility !== "team" || (await getSetting("messages.fieldCrew")) === "all";
   // A muted conversation still alerts someone who is @mentioned in it (like Slack).
   const to = ch.members.filter((m) => m.userId !== s.user.id && (!m.muted || mentions(text, m.user.name)) && m.lastReadAt < watching && m.user.active && !m.user.deletedAt
-    && (crewSees || m.user.role.key !== "installer")).map((m) => m.userId);
+    && (crewSees || !CREW_ROLES.includes(m.user.role.key))).map((m) => m.userId);
   // People who blocked the sender don't get alerts from them.
   const blockers = new Set((await db.chatBlock.findMany({ where: { blockedId: s.user.id, userId: { in: to } }, select: { userId: true } })).map((b) => b.userId));
   if (blockers.size) to.splice(0, to.length, ...to.filter((id) => !blockers.has(id)));

@@ -24,14 +24,15 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
   const sp = await searchParams;
   const po = await db.purchaseOrder.findUnique({ where: { id }, include: {
     vendor: true, lines: { orderBy: { order: "asc" } },
-    job: { select: { id: true, number: true, title: true, customerId: true, customer: { select: { displayName: true } }, stage: { select: { name: true } } } } } });
+    job: { select: { id: true, number: true, title: true, customerId: true, customer: { select: { displayName: true } }, stage: { select: { name: true } } } },
+    pergolaInstall: { select: { id: true, number: true, customerId: true, customer: { select: { displayName: true } } } } } });
   if (!po) notFound();
-  await assertCustomer(session, po.job.customerId);
+  await assertCustomer(session, po.job?.customerId ?? po.pergolaInstall?.customerId);
   const editable = can(perms, "purchasing", "edit") && (po.status === "draft" || po.status === "sent");
   const showCost = canSeeCosts(perms);
   const [vendors, work, token] = await Promise.all([
     editable ? db.vendor.findMany({ where: { OR: [{ active: true }, { id: po.vendorId ?? "" }] }, orderBy: { name: "asc" }, select: { id: true, name: true, email: true } }) : [],
-    editable ? jobWorkLines(po.jobId) : [],
+    editable && po.jobId ? jobWorkLines(po.jobId) : [],
     po.status === "draft" ? null : poToken(po.id),
   ]);
   const site = process.env.URL ?? "https://ryzecrm.netlify.app";
@@ -41,8 +42,10 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
     <div className="space-y-4 max-w-4xl">
       <div className="flex flex-wrap items-center gap-2 print:hidden">
         <p className="mr-auto text-sm text-slate-500">
-          <Link href={`/jobs/${po.job.id}#purchase-orders`} className="text-violet-700 hover:underline">← Job #{po.job.number} · {po.job.customer.displayName}</Link>
-          {po.job.stage && ` · ${po.job.stage.name}`}</p>
+          {po.job ? <><Link href={`/jobs/${po.job.id}#purchase-orders`} className="text-violet-700 hover:underline">← Job #{po.job.number} · {po.job.customer.displayName}</Link>
+            {po.job.stage && ` · ${po.job.stage.name}`}</>
+            : po.pergolaInstall && <Link href={`/pergolas/${po.pergolaInstall.id}`} className="text-violet-700 hover:underline">← Pergola install #{po.pergolaInstall.number} · {po.pergolaInstall.customer.displayName}</Link>}
+          {po.job && po.pergolaInstall && <> · <Link href={`/pergolas/${po.pergolaInstall.id}`} className="text-violet-700 hover:underline">Pergola install #{po.pergolaInstall.number}</Link></>}</p>
         <span className={`rounded-full px-3 py-1 text-xs font-medium ${PO_STYLE[po.status]}`}>{PO_STATUS[po.status as keyof typeof PO_STATUS] ?? po.status}{po.sentAt ? ` ${date(po.sentAt)}` : ""}</span>
         {po.deliveryNote && <span className={`text-sm ${po.status === "issue" ? "text-red-700 font-medium" : "text-slate-600"}`}>{po.deliveryNote}</span>}
         {token && <CopyLink text={`${site}/po/${token}`} label="Copy vendor link" className={btn} />}

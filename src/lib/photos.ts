@@ -162,7 +162,11 @@ export async function savePhoto(data: Omit<Parameters<typeof db.jobPhoto.create>
 /** Can this person see the customer's Photos tab (and add photos there)? */
 export async function customerPhotoAccess(s: Session, customerId: string): Promise<"manage" | "add" | "view" | null> {
   if (can(s.perms, "production", "edit") || can(s.perms, "customers", "delete")) return "manage";
-  if (!can(s.perms, "customers") && !can(s.perms, "production")) return null;
+  if (!can(s.perms, "customers") && !can(s.perms, "production")) {
+    // Pergola installers: the photos of clients on their pergola installs, and they can add their own.
+    if (await import("@/lib/pergola").then((m) => m.pergolaCustomer(s, customerId))) return can(s.perms, "pergola", "edit") ? "add" : "view";
+    return null;
+  }
   if (ownOnly(s) && !(await db.customer.count({ where: { id: customerId, ...customerScope(s) } }))) return null;
   return can(s.perms, "customers", "edit") || can(s.perms, "production", "create") ? "add" : "view";
 }

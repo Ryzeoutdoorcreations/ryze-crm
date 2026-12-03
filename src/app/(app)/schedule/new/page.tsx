@@ -30,7 +30,7 @@ export default async function NewCalendarItem({ searchParams }: { searchParams: 
   const id = sp.id ?? "";
   const self = `/schedule/new?${new URLSearchParams(Object.entries({ type, day, id, customer: sp.customer }).filter(([, v]) => v) as [string, string][])}`;
 
-  const team = await db.user.findMany({ where: { deletedAt: null, active: true, role: { key: { not: "installer" } } }, orderBy: { name: "asc" }, select: { id: true, name: true } });
+  const team = await db.user.findMany({ where: { deletedAt: null, active: true, role: { key: { notIn: ["installer", "pergola_installer"] } } }, orderBy: { name: "asc" }, select: { id: true, name: true } });
 
   // Editing: load what's there.
   const [task, event, off] = await Promise.all([

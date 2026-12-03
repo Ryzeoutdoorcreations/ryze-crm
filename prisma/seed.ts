@@ -243,6 +243,24 @@ async function main() {
     }
     await db.setting.create({ data: { key: "roles.reports2026-11-30", value: true } });
   }
+  // Pergola install pipeline (David, 2026-12-02): Admin, Office Staff and the Production Manager run the pergola board
+  // (Approve = every install, pick the installer). The Pergola Installer role is made above from DEFAULT_ROLES. Applied once.
+  if (!(await db.setting.findUnique({ where: { key: "roles.pergola2026-12-02" } }))) {
+    const ALLA = ["view", "create", "edit", "approve", "delete", "export"], NODEL = ["view", "create", "edit", "approve", "export"];
+    for (const [key, actions] of [["general_manager", NODEL], ["office", ALLA], ["production_manager", ALLA]] as const) {
+      const role = await db.role.findUnique({ where: { key } });
+      if (!role) continue;
+      await db.role.update({ where: { key }, data: { permissions: { ...((role.permissions ?? {}) as Record<string, string[]>), pergola: [...actions] } } });
+    }
+    // Pergolas now have their own pipeline (and their PO is drafted at signing), so they no longer send the project to
+    // To Order; BBQ islands / outdoor kitchens still do. David can tick Pergolas again in Settings > Automations.
+    const sw = await db.setting.findUnique({ where: { key: "automations.soldWith" } });
+    if (Array.isArray(sw?.value)) {
+      const rules = (sw.value as { styles?: string[] }[]).map((r) => ({ ...r, styles: (r.styles ?? []).filter((k) => k !== "pergolas") }));
+      await db.setting.update({ where: { key: "automations.soldWith" }, data: { value: rules } });
+    }
+    await db.setting.create({ data: { key: "roles.pergola2026-12-02", value: true } });
+  }
   // David (2026-11-29): everyone on the team can ask the AI assistant. Applied once; turn it off per role in Settings > Roles.
   if (!(await db.setting.findUnique({ where: { key: "roles.ai2026-11-29" } }))) {
     for (const role of await db.role.findMany()) {

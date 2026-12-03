@@ -70,6 +70,7 @@ export async function createProjectFromDeal(opportunityId: string, userId: strin
     if (quote && quote.status === "approved") await db.quote.update({ where: { id: quote.id }, data: { status: "converted" } });
     await db.activity.create({ data: { type: "project_created", body: `Project #${job.number} reopened in ${stage.name}${why}`, customerId: opp.customerId, opportunityId, jobId: job.id, userId } });
     await audit(userId, "job", job.id, "reopen_from_deal", { opportunityId, quoteId: quote?.id ?? null });
+    await import("./pergola").then((m) => m.linkPergolaJob(opportunityId, job.id)).catch((e) => console.error("pergola link", e));
     return job;
   }
   const job = await createJobNumbered({ title: quote?.title || opp.title, customerId: opp.customerId,
@@ -78,6 +79,8 @@ export async function createProjectFromDeal(opportunityId: string, userId: strin
   if (quote && quote.status === "approved") await db.quote.update({ where: { id: quote.id }, data: { status: "converted" } });
   await db.activity.create({ data: { type: "project_created", body: `Project #${job.number} created in ${stage.name}${why}`, customerId: opp.customerId, opportunityId, jobId: job.id, userId } });
   await audit(userId, "job", job.id, "create_from_deal", { opportunityId, quoteId: quote?.id ?? null });
+  // A pergola card (and its PO) made at contract signing belongs to this job now.
+  await import("./pergola").then((m) => m.linkPergolaJob(opportunityId, job.id)).catch((e) => console.error("pergola link", e));
   return job;
 }
 

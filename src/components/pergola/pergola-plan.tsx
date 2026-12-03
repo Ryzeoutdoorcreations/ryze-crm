@@ -1,6 +1,6 @@
 "use client";
 import { useRef, useState } from "react";
-import { NONE, POST_EDGE, PREVIEW_SIZE, ft, lightKind, postLayout, type PergolaDesign, type Post, type Spot } from "@/lib/pergola-design";
+import { NONE, POST_EDGE, PREVIEW_SIZE, ft, lightKind, postLayout, sideWall, type PergolaDesign, type Post, type Spot } from "@/lib/pergola-design";
 
 export type PlanMode = "fans" | "lights" | "posts";
 
@@ -19,6 +19,7 @@ export function PergolaPlan({ design, mode, onTap, onPostsChange, selectedPost, 
   const pad = 2.2;
   const vbW = W + pad * 2, vbH = D + pad * 2;
   const attached = design.mount === "attached";
+  const side = sideWall(design);
   const posts = postLayout(design);
   const rafters: number[] = [];
   for (let x = 0; x <= W + 0.001; x += 2) rafters.push(x);
@@ -68,7 +69,10 @@ export function PergolaPlan({ design, mode, onTap, onPostsChange, selectedPost, 
       role="img" aria-label={`Top-down plan, ${ft(W)} wide by ${ft(D)} deep`}>
       <rect x={0} y={0} width={vbW} height={vbH} fill="#f8fafc" />
       {attached && <rect x={0} y={0} width={vbW} height={pad} fill="#e7dfd2" />}
+      {side && <rect x={side === "left" ? 0 : pad + W} y={0} width={pad} height={vbH} fill="#e7dfd2" />}
       {attached && <text x={vbW / 2} y={pad / 2 + 0.3} textAnchor="middle" fontSize={0.8} fill="#57534e">House</text>}
+      {side && <text x={side === "left" ? pad / 2 : pad + W + pad / 2} y={pad + D / 2} textAnchor="middle" fontSize={0.8} fill="#57534e"
+        transform={`rotate(${side === "left" ? -90 : 90} ${side === "left" ? pad / 2 : pad + W + pad / 2} ${pad + D / 2})`}>House</text>}
       {/* roof outline */}
       <rect x={pad} y={pad} width={W} height={D} fill={design.top === "solid" ? "#e5e7eb" : "#ffffff"} stroke="#94a3b8" strokeWidth={0.06} />
       {rafters.map((x) => <line key={x} x1={pad + x} x2={pad + x} y1={pad} y2={pad + D} stroke="#cbd5e1" strokeWidth={0.08} />)}
@@ -99,7 +103,8 @@ export function PergolaPlan({ design, mode, onTap, onPostsChange, selectedPost, 
       })}
       {/* measurements */}
       <text x={pad + W / 2} y={vbH - 0.35} textAnchor="middle" fontSize={0.85} fill="#475569" fontWeight={600}>{ft(W)} wide · front</text>
-      <text x={0.7} y={pad + D / 2} textAnchor="middle" fontSize={0.85} fill="#475569" fontWeight={600} transform={`rotate(-90 0.7 ${pad + D / 2})`}>{ft(D)} deep</text>
+      {side !== "left" ? <text x={0.7} y={pad + D / 2} textAnchor="middle" fontSize={0.85} fill="#475569" fontWeight={600} transform={`rotate(-90 0.7 ${pad + D / 2})`}>{ft(D)} deep</text>
+        : <text x={vbW - 0.7} y={pad + D / 2} textAnchor="middle" fontSize={0.85} fill="#475569" fontWeight={600} transform={`rotate(90 ${vbW - 0.7} ${pad + D / 2})`}>{ft(D)} deep</text>}
     </svg>
   );
 }

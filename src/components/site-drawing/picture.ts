@@ -43,7 +43,7 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   if (H < 800) { y0 -= (800 - H) / 2; H = 800; }
   W = Math.round(W); H = Math.round(H);
   const measured = measureAll(shapes);
-  const keyRows = shapes.filter((s) => s.kind !== "count" || s.points.length);
+  const keyRows = shapes.filter((s) => s.kind !== "text");
   const KEY = 64 + Math.ceil(keyRows.length / 2) * 40 + 24;
 
   const canvas = document.createElement("canvas");
@@ -68,7 +68,7 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   const at = (p: Pt): [number, number] => { const [x, y] = worldPx(p, z); return [x - x0, y - y0]; };
 
   // Shapes: references first (underneath), then areas, then lines, then counts.
-  const order = [...shapes].sort((a, b) => (isReference(b.category) ? 1 : 0) - (isReference(a.category) ? 1 : 0) || ["area", "line", "count"].indexOf(a.kind) - ["area", "line", "count"].indexOf(b.kind));
+  const order = [...shapes].sort((a, b) => (isReference(b.category) ? 1 : 0) - (isReference(a.category) ? 1 : 0) || ["area", "line", "count", "text"].indexOf(a.kind) - ["area", "line", "count", "text"].indexOf(b.kind));
   for (const s of order) {
     const c = categoryOf(s.category), xy = s.points.map(at), ref = isReference(s.category) && s.category !== "cutout";
     ctx.setLineDash(ref && !isOutline(s.category) ? [14, 10] : []);
@@ -93,7 +93,7 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   ctx.font = "600 22px system-ui, -apple-system, sans-serif";
   for (const s of order) {
     const lp = labelPoint(s);
-    if (!lp || s.kind === "count") continue;
+    if (!lp || s.kind === "count" || s.kind === "text") continue;
     const c = categoryOf(s.category), m = measured.get(s.id)!, [x, y] = at(lp);
     const text = `${s.label || c.label} · ${fmtMeasure(m.measure, s.kind)}`;
     // Inside another shape (a cutout in a lawn): nudge it down until it has its own spot.
@@ -104,7 +104,8 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   }
   ctx.font = "600 18px system-ui, -apple-system, sans-serif";
   for (const s of order) {
-    if (s.kind === "count" || s.points.length < 2) continue;
+    // Freehand curves (many tiny sides) and two-point lines (the name says the length) skip side lengths, like the screen.
+    if (s.kind === "count" || s.kind === "text" || s.points.length < 2 || s.points.length > 12 || (s.kind === "line" && s.points.length === 2)) continue;
     const n = s.points.length, edges = s.kind === "area" && n >= 3 ? n : n - 1;
     for (let k = 0; k < edges; k++) {
       const a = s.points[k], b = s.points[(k + 1) % n], ft = edgeFt(a, b);
@@ -116,6 +117,19 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
     }
   }
   for (const [text, x, y] of names) pill(ctx, text, x, y, 22, "rgba(255,255,255,.94)", "#0f172a");
+  // Notes and callouts (text with an arrow to what it's about)
+  for (const s of order) {
+    if (s.kind !== "text" || !s.points.length || !s.label.trim()) continue;
+    const [x, y] = at(s.points[0]);
+    if (s.points[1]) {
+      const [tx, ty] = at(s.points[1]), ang = Math.atan2(ty - y, tx - x);
+      ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(tx, ty); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(tx, ty);
+      ctx.lineTo(tx - 18 * Math.cos(ang - 0.4), ty - 18 * Math.sin(ang - 0.4)); ctx.lineTo(tx - 18 * Math.cos(ang + 0.4), ty - 18 * Math.sin(ang + 0.4));
+      ctx.closePath(); ctx.fillStyle = "#0f172a"; ctx.fill();
+    }
+    pill(ctx, s.label.trim().slice(0, 80), x, y, 24, "rgba(255,255,255,.96)", "#0f172a");
+  }
   // Scale bar and north arrow
   const ftPerPx = (156543.03392 * Math.cos((pts[0][0] * Math.PI) / 180)) / 2 ** z * 3.280839895;
   const nice = [5, 10, 20, 25, 50, 100, 200].find((f) => f / ftPerPx >= 120) ?? 200, bar = nice / ftPerPx;

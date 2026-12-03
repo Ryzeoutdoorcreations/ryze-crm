@@ -1,7 +1,7 @@
 /** Customer page: the customer's RyzeOS site drawings (the built-in ArcSite), newest first, with ＋ New. */
 import Link from "next/link";
 import { db } from "@/lib/db";
-import { cleanDrawing, measureAll, isReference, categoryOf, fmtMeasure } from "@/lib/site-drawing";
+import { cleanDrawing, measureAll, isReference, categoryOf, fmtMeasure, type ShapeKind } from "@/lib/site-drawing";
 import { date } from "@/lib/format";
 
 export async function SiteDrawingsCard({ customerId, canCreate, deleted }: { customerId: string; canCreate: boolean; deleted?: boolean }) {
@@ -18,7 +18,7 @@ export async function SiteDrawingsCard({ customerId, canCreate, deleted }: { cus
       {rows.length ? (
         <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">{rows.map((r) => {
           const shapes = cleanDrawing(r.data).shapes, m = measureAll(shapes);
-          const sum = new Map<string, { n: number; kind: "area" | "line" | "count" }>();
+          const sum = new Map<string, { n: number; kind: ShapeKind }>();
           for (const s of shapes) if (!isReference(s.category)) { const k = categoryOf(s.category).label; sum.set(k, { n: (sum.get(k)?.n ?? 0) + m.get(s.id)!.measure, kind: s.kind }); }
           const q = quotes.find((x) => x.id === r.quoteId);
           return (

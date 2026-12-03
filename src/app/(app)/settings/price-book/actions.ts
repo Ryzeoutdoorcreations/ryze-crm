@@ -26,6 +26,15 @@ const s = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const n = (f: FormData, k: string) => Number(s(f, k).replace(/[$,]/g, "")) || 0;
 const UNITS = ["EACH", "SQFT", "LINFT", "HOUR"];
 const back = (msg: string, kind: "ok" | "error" = "ok", q = ""): never => redirect(`/settings/price-book?${kind}=${encodeURIComponent(msg)}${q}`);
+/** Where the page was (search, tab, category, open item), from the form's "ret" field, with changes. Returns "&…" or "". */
+const RET_KEYS = ["q", "show", "view", "cat", "edit"];
+function retOf(f: FormData, change: Record<string, string> = {}) {
+  const was = new URLSearchParams(s(f, "ret")), out = new URLSearchParams();
+  for (const k of RET_KEYS) { const v = was.get(k); if (v) out.set(k, v.slice(0, 200)); }
+  for (const [k, v] of Object.entries(change)) if (v) out.set(k, v); else out.delete(k);
+  const t = out.toString();
+  return t ? `&${t}` : "";
+}
 
 async function photo(f: FormData) {
   const file = f.get("photo");
@@ -61,7 +70,8 @@ function fields(f: FormData) {
   const unit = UNITS.includes(s(f, "unit")) ? (s(f, "unit") as PricingUnit) : "EACH";
   return { name: s(f, "name").slice(0, 200), description: s(f, "description").slice(0, 2000) || null, category: s(f, "category") === "service" ? "service" : "product", unit,
     price: n(f, "price"), materialCost: n(f, "materialCost"), laborCost: n(f, "laborCost"), sku: s(f, "sku") || null,
-    section: s(f, "section").slice(0, 60) || null, choiceGroup: s(f, "choiceGroup").slice(0, 60) || null, active: f.get("active") !== null ? f.get("active") === "on" : true,
+    section: s(f, "section").slice(0, 60) || null, choiceGroup: s(f, "choiceGroup").slice(0, 60) || null, // an unticked box sends nothing, so the form says it has the box (hasActive); without it (older forms) the item stays active
+    active: f.get("hasActive") !== null || f.get("active") !== null ? f.get("active") === "on" : true,
     // Purchase orders: "Order on PO" switch and the vendor it's bought from (only when the form has the PO fields).
     ...(f.get("hasPo") ? { onPo: f.get("onPo") === "on", ...orderAs(f), vendor: s(f, "vendorId") ? { connect: { id: s(f, "vendorId") } } : s(f, "id") ? { disconnect: true } : undefined } : {}) };
 }
@@ -69,7 +79,7 @@ function fields(f: FormData) {
 export async function saveProductAction(f: FormData) {
   const { user } = await requirePriceBookAdmin();
   const id = s(f, "id");
-  let msg = "";
+  let msg = "", savedId = id;
   try {
     const data = fields(f);
     if (!data.name) throw new Error("Give the item a name.");
@@ -99,20 +109,20 @@ export async function saveProductAction(f: FormData) {
       else if (service && link?.service !== service) await db.serviceLink.upsert({ where: { productId: p.id }, update: { service }, create: { productId: p.id, service } });
       revalidatePath("/payouts");
     }
-    msg = `Saved ${p.name}.`;
-  } catch (e) { back((e as Error).message, "error"); }
+    msg = `Saved ${p.name}.`; savedId = p.id;
+  } catch (e) { back((e as Error).message, "error", retOf(f)); }
   revalidatePath("/settings/price-book");
-  back(msg, "ok", `${f.get("q") ? `&q=${encodeURIComponent(s(f, "q"))}` : ""}${s(f, "view") === "design" ? "&view=design" : ""}`);
+  back(msg, "ok", f.get("ret") !== null ? retOf(f, { edit: savedId }) : `${f.get("q") ? `&q=${encodeURIComponent(s(f, "q"))}` : ""}${s(f, "view") === "design" ? "&view=design" : ""}`);
 }
 
 /** Design tool fields on the price book form → Product.drawing (see ProductDraw in src/lib/site-drawing.ts). */
 function drawFields(f: FormData) {
   if (!f.get("hasDraw")) return {};
   const num = (k: string) => { const v = Number(s(f, k)); return s(f, k) && Number.isFinite(v) ? v : undefined; };
-  const draw = cleanProductDraw({ section: s(f, "drawSection"), hide: f.get("drawShow") !== "on", as: s(f, "drawAs") || null,
+  const draw = cleanProductDraw({ section: s(f, "drawSection"), hide: f.get("drawShow") !== "on", as: s(f, "drawAs") || null, tool: s(f, "drawTool") || undefined,
     pattern: s(f, "drawPattern") || null, fill: s(f, "drawPattern") === "none" ? s(f, "drawFill") : null, rule: s(f, "drawRule"),
     rollW: num("drawRollW"), rollMax: num("drawRollMax"), per: num("drawPer"), perUnit: s(f, "drawPerUnit"), perRound: s(f, "drawPerRound"),
-    waste: num("drawWaste"), min: num("drawMin"), installPrice: num("drawInstallPrice"), installCost: num("drawInstallCost") });
+    waste: num("drawWaste"), min: num("drawMin"), installPrice: num("drawInstallPrice"), installCost: num("drawInstallCost"), over: num("drawOver") });
   return { drawing: draw ?? P.DbNull };
 }
 
@@ -133,10 +143,10 @@ export async function renameDrawSectionAction(f: FormData) {
   if (saved.includes(from)) await setSetting("drawings.sections", JSON.stringify([...new Set(saved.map((x) => (x === from ? to : x)))]), user.id);
   await audit(user.id, "product", "draw-section", "rename", { from, to, count: n });
   revalidatePath("/settings/price-book");
-  back(`Renamed ${from} to ${to} (${n} item${n === 1 ? "" : "s"}).`, "ok", "&view=design");
+  back(`Renamed ${from} to ${to} (${n} item${n === 1 ? "" : "s"}).`, "ok", retOf(f, { view: "design", cat: new URLSearchParams(s(f, "ret")).get("cat") === from ? to : new URLSearchParams(s(f, "ret")).get("cat") ?? "" }));
 }
 
-const designBack = (msg: string, kind: "ok" | "error" = "ok"): never => back(msg, kind, "&view=design");
+const designBack = (msg: string, kind: "ok" | "error" = "ok", ret = "&view=design"): never => back(msg, kind, ret);
 /** Every section name the design tool's list has now: saved ones plus the items' own, in order */
 async function allDrawSections() {
   const [saved, items] = await Promise.all([drawingSections(), db.product.findMany({ where: { active: true }, select: { section: true, drawing: true } })]);
@@ -147,40 +157,43 @@ async function allDrawSections() {
 export async function addDrawSectionAction(f: FormData) {
   const { user } = await requirePriceBookAdmin();
   const name = s(f, "name").slice(0, 60);
-  if (!name) designBack("Type a name for the section.", "error");
+  const ret = retOf(f, { view: "design", cat: name, edit: "" });
+  if (!name) designBack("Type a name for the section.", "error", ret);
   const { all } = await allDrawSections();
-  if (all.some((x) => x.toLowerCase() === name.toLowerCase())) designBack(`There's already a section called ${name}.`, "error");
+  if (all.some((x) => x.toLowerCase() === name.toLowerCase())) designBack(`There's already a section called ${name}.`, "error", ret);
   await setSetting("drawings.sections", JSON.stringify([...all, name]), user.id);
   await audit(user.id, "product", "draw-section", "add", { name });
   revalidatePath("/settings/price-book");
-  designBack(`Added the section ${name}. Move items into it below.`);
+  designBack(`Added the section ${name}. Move items into it below.`, "ok", ret);
 }
 
 /** Design tool: moves an item into a section of the drawing's product list. */
 export async function moveToDrawSectionAction(f: FormData) {
   await requirePriceBookAdmin();
   const id = s(f, "productId"), section = s(f, "section").slice(0, 60);
+  const ret = retOf(f, { view: "design" });
   const p = id ? await db.product.findUnique({ where: { id }, select: { name: true, drawing: true } }) : null;
-  if (!p || !section) designBack("Pick an item to move.", "error");
+  if (!p || !section) designBack("Pick an item to move.", "error", ret);
   await db.product.update({ where: { id }, data: { drawing: { ...(cleanProductDraw(p!.drawing) ?? {}), section } } });
   revalidatePath("/settings/price-book");
-  designBack(`Moved ${p!.name} to ${section}.`);
+  designBack(`Moved ${p!.name} to ${section}.`, "ok", ret);
 }
 
 /** Design tool: moves a section up or down the list, or removes an empty one. */
 export async function arrangeDrawSectionAction(f: FormData) {
   const { user } = await requirePriceBookAdmin();
   const name = s(f, "name"), op = s(f, "op");
+  const ret = retOf(f, { view: "design", ...(op === "remove" ? { cat: "" } : {}) });
   const { all } = await allDrawSections();
   const i = all.indexOf(name);
-  if (i < 0) designBack("That section is gone already.", "error");
+  if (i < 0) designBack("That section is gone already.", "error", ret);
   let next = [...all];
   if (op === "up" && i > 0) [next[i - 1], next[i]] = [next[i], next[i - 1]];
   else if (op === "down" && i < next.length - 1) [next[i + 1], next[i]] = [next[i], next[i + 1]];
   else if (op === "remove") next = next.filter((x) => x !== name);
   await setSetting("drawings.sections", JSON.stringify(next), user.id);
   revalidatePath("/settings/price-book");
-  designBack(op === "remove" ? `Removed ${name}.` : `Moved ${name} ${op}.`);
+  designBack(op === "remove" ? `Removed ${name}.` : `Moved ${name} ${op}.`, "ok", ret);
 }
 
 /**
@@ -205,7 +218,7 @@ export async function duplicateProductAction(f: FormData) {
   if (looks[id]) { looks[copy.id] = looks[id]; await setSetting("drawings.lineLooks", JSON.stringify(looks), user.id); }
   await audit(user.id, "product", copy.id, "duplicate", { from: id, name });
   revalidatePath("/settings/price-book");
-  redirect(`/settings/price-book?ok=${encodeURIComponent(`Made ${name}, a copy of ${src!.name}.`)}${view}&edit=${copy.id}#item-${copy.id}`);
+  redirect(`/settings/price-book?ok=${encodeURIComponent(`Made ${name}, a copy of ${src!.name}.`)}${f.get("ret") !== null ? retOf(f, { edit: copy.id }) : `${view}&edit=${copy.id}`}`);
 }
 
 export async function importArcsiteAction() {
@@ -228,7 +241,7 @@ export async function deleteProductAction(f: FormData) {
   await db.$transaction([db.quoteLineItem.updateMany({ where: { productId: id }, data: { productId: null } }), db.product.delete({ where: { id } })]);
   await audit(user.id, "product", id, "delete", { name: p!.name });
   revalidatePath("/settings/price-book");
-  back(`Deleted ${p!.name}.`, "ok", f.get("q") ? `&q=${encodeURIComponent(s(f, "q"))}` : "");
+  back(`Deleted ${p!.name}.`, "ok", f.get("ret") !== null ? retOf(f, { edit: "" }) : f.get("q") ? `&q=${encodeURIComponent(s(f, "q"))}` : "");
 }
 
 async function requireDelete() {
@@ -279,4 +292,16 @@ export async function importProductFileAction(f: FormData) {
   } catch (e) { back((e as Error).message, "error"); }
   revalidatePath("/settings/price-book");
   back(msg);
+}
+
+/** Turns every item in a section (proposal or design tool section) off or back on (David 2026-12-03). */
+export async function setSectionActiveAction(f: FormData) {
+  const { user } = await requirePriceBookAdmin();
+  const cat = s(f, "cat"), design = s(f, "view") === "design", on = s(f, "active") === "1";
+  const all = await db.product.findMany({ where: { active: !on }, select: { id: true, section: true, drawing: true } });
+  const ids = all.filter((p) => (design ? cleanProductDraw(p.drawing)?.section || p.section || "Other" : p.section ?? "No section") === cat).map((p) => p.id);
+  if (ids.length) await db.product.updateMany({ where: { id: { in: ids } }, data: { active: on } });
+  await audit(user.id, "product", "section", on ? "activate" : "deactivate", { section: cat, count: ids.length });
+  revalidatePath("/settings/price-book");
+  back(`${on ? "Turned on" : "Made inactive"} ${ids.length} item${ids.length === 1 ? "" : "s"} in ${cat}.`, "ok", retOf(f, { show: on ? "" : "inactive", edit: "" }));
 }

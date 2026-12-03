@@ -445,8 +445,19 @@ export const PATTERNS: { key: string; label: string }[] = [
   { key: "turf", label: "Turf" }, { key: "putting_green", label: "Putting green" }, { key: "pavers", label: "Pavers" }, { key: "concrete", label: "Concrete" },
   { key: "gravel", label: "Rock / gravel" }, { key: "planter", label: "Planter / mulch" }, { key: "pergola", label: "Pergola" }, { key: "demo", label: "Demo (red hatch)" },
 ];
-export type QtyRule = "auto" | "measure" | "rolls" | "per";
+export type QtyRule = "auto" | "measure" | "rolls" | "per" | "overage";
+/** The drawing tools a product can open with when it's picked (David 2026-12-03) */
+export const START_TOOLS = [
+  { key: "fill", label: "Fill Area - Pick Internal Point", kinds: ["area"] },
+  { key: "rect", label: "Draw Area - Rectangle", kinds: ["area"] },
+  { key: "lines", label: "Draw Polygon / Continuous Lines", kinds: ["area", "line"] },
+  { key: "pen", label: "Draw Freehand", kinds: ["area", "line"] },
+  { key: "roll", label: "Turf - one 15 ft roll", kinds: ["area"] },
+] as const;
+export type StartTool = (typeof START_TOOLS)[number]["key"];
 export type ProductDraw = {
+  /** The drawing tool that opens when the item is picked; blank = worked out (turf fills, pipe is freehand…) */
+  tool?: StartTool;
   /** Section in the design tool's product list (blank = the proposal section) */
   section?: string | null;
   /** Left out of the design tool's product list */
@@ -467,6 +478,8 @@ export type ProductDraw = {
   waste?: number; min?: number;
   /** Turf by the roll: installed price (and cost) per sq ft of drawn area for this item. Unset = the turf installation item's. */
   installPrice?: number; installCost?: number;
+  /** "overage" (pavers, David 2026-12-03): % extra product bought on top of the installed area; labor is only on the installed area */
+  over?: number;
 };
 type DrawP = { name: string; unit: string; section?: string | null; draw?: ProductDraw | null; drawing?: unknown } | null | undefined;
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -476,10 +489,12 @@ export function cleanProductDraw(v: unknown): ProductDraw | null {
   const num = (x: unknown, lo: number, hi: number) => (typeof x === "number" && Number.isFinite(x) && x >= lo && x <= hi ? x : undefined);
   if (typeof r.section === "string" && r.section.trim()) out.section = r.section.trim().slice(0, 60);
   if (r.hide === true) out.hide = true;
+  if (START_TOOLS.some((t) => t.key === r.tool)) out.tool = r.tool as StartTool;
   if (typeof r.as === "string" && CATEGORIES.some((c) => c.key === r.as && !isReference(c.key) && c.kind !== "text")) out.as = r.as;
   if (r.pattern === "none" || PATTERNS.some((p) => p.key === r.pattern)) out.pattern = r.pattern as string;
   if (typeof r.fill === "string" && HEX.test(r.fill)) out.fill = r.fill;
-  if (r.rule === "measure" || r.rule === "rolls" || r.rule === "per") out.rule = r.rule;
+  if (r.rule === "measure" || r.rule === "rolls" || r.rule === "per" || r.rule === "overage") out.rule = r.rule;
+  if (out.rule === "overage") out.over = num(r.over, 0, 100) ?? 10;
   if (out.rule === "rolls") { out.rollW = num(r.rollW, 1, 50) ?? ROLL_WIDTH_FT; out.rollMax = num(r.rollMax, 5, 500) ?? ROLL_MAX_FT; }
   if (out.rule === "per") {
     const per = num(r.per, 0.01, 100000);
@@ -506,6 +521,29 @@ export function rollSpec(p: DrawP): RollSpec {
   const d = drawOf(p);
   return { w: d?.rollW ?? ROLL_WIDTH_FT, max: d?.rollMax ?? ROLL_MAX_FT };
 }
+/**
+ * Pavers (David 2026-12-03): one line, two rates. Labor on the installed (drawn) area; the product on the installed area
+ * plus the overage % (10% unless set). The customer pays the overage on product only. Null when the item isn't set up this way.
+ */
+export function overOf(p: DrawP): number | null {
+  const d = drawOf(p);
+  return p && p.unit === "SQFT" && d?.rule === "overage" ? d.over ?? 10 : null;
+}
+/** Square feet of product bought for an installed area with an overage %, rounded up to the foot */
+export const withOverage = (installed: number, pct: number) => Math.ceil(installed * (1 + pct / 100) - 1e-6);
+/** An installation (labor) item that goes with a product: sq ft, "install"/"labor" in its name, same kind of thing (Paver installation → pavers) */
+export function isInstallFor(inst: (DrawP & { id?: string }) | undefined, prod: DrawP & { id?: string }) {
+  if (!inst || !prod || inst.unit !== "SQFT" || (inst.id && inst.id === prod.id)) return false;
+  return /install|labor|labour/i.test(inst.name) && !/remov|demo|haul/i.test(inst.name) && categoryForProduct(inst) === categoryForProduct(prod);
+}
+/** The price book's installation item for a product: the one sharing a word with it wins (Paver- Travertine Installation for a travertine
+ *  paver), else a "standard" one, else the first. */
+export function bestInstallFor<T extends DrawP & { id?: string }>(list: readonly T[], prod: DrawP & { id?: string }): T | undefined {
+  const ws = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !/^(paver|pavers|install|installation|labor|labour|and|the|sqft|per)$/.test(w));
+  const mine = new Set(ws(prod!.name));
+  const score = (x: T) => ws(x!.name).filter((w) => mine.has(w)).length * 2 + (/standard/i.test(x!.name) ? 1 : 0);
+  return list.filter((x) => isInstallFor(x, prod)).sort((a, b) => score(b) - score(a))[0];
+}
 /** Turf's installed (labor) rate for this item, when the price book sets one on the item itself. */
 export function ownInstall(p: DrawP): { price: number; cost: number } | null {
   const d = drawOf(p);
@@ -530,7 +568,8 @@ export function finishQty(p: DrawP, total: number, per: ReturnType<typeof perOf>
 /** A short summary of the quantity rule, for lists ("1 ton per 110 sq ft · +5% waste") */
 export function ruleText(p: DrawP, kind?: ShapeKind) {
   const d = drawOf(p), per = perOf(p, kind ?? (p?.unit === "LINFT" ? "line" : "area")), u = p?.unit === "LINFT" ? "ft" : "sq ft";
-  const parts = [isTurfItem(p) ? `${rollSpec(p).w} ft rolls up to ${rollSpec(p).max} ft` : per ? `1 ${per.unit} per ${per.per} ${u}` : d?.rule === "measure" ? "as measured" : ""];
+  const ov = overOf(p);
+  const parts = [ov !== null ? `installed + ${ov}% overage on product` : isTurfItem(p) ? `${rollSpec(p).w} ft rolls up to ${rollSpec(p).max} ft` : per ? `1 ${per.unit} per ${per.per} ${u}` : d?.rule === "measure" ? "as measured" : ""];
   if (d?.waste) parts.push(`+${d.waste}% waste`);
   if (d?.min) parts.push(`min ${d.min}`);
   return parts.filter(Boolean).join(" · ");

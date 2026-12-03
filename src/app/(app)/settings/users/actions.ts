@@ -10,6 +10,7 @@ import { tempPassword } from "@/lib/temp-password";
 import { sendWelcomeEmail, type WelcomeResult } from "@/lib/welcome-email";
 import { setSetting } from "@/lib/settings";
 import { removeUser } from "@/lib/remove-user";
+import { startPaperwork } from "@/lib/onboarding";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const back = (msg: string, ok = false) => redirect(`/settings/users?${ok ? "ok" : "error"}=${encodeURIComponent(msg)}`);
@@ -33,6 +34,7 @@ export async function addUser(f: FormData) {
   const password = tempPassword();
   const u = await db.user.create({ data: { name, email, phone: str(f, "phone") || null, roleId: role!.id, passwordHash: await bcrypt.hash(password, 10), mustChangePassword: true } });
   await audit(user.id, "user", u.id, "create", { role: role!.key });
+  if (str(f, "paperwork") !== "skip") await startPaperwork(u.id, user.id);
   await showOnce(u.id, password, await sendWelcomeEmail(u.id, password, user.id));
   revalidatePath("/settings/users");
   redirect("/settings/users");

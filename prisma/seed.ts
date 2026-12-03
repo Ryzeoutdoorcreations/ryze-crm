@@ -4,6 +4,9 @@ import { DEFAULT_ROLES } from "../src/lib/permissions";
 import { RATE_SHEETS, TIER1_ID, TIER1_NAME, TIER1_ROWS, TIER2_ID, TIER2_NAME, TIER2_ROWS, serviceOf } from "../src/lib/rate-sheet-data";
 import { BASE_MATCH, DEFAULT_MATERIALS, DEFAULT_VENDORS } from "../src/lib/purchasing-defaults";
 import { APP_REVIEW_EMAIL } from "../src/lib/app-review";
+import { readFileSync, existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { join } from "node:path";
 
 const db = new PrismaClient();
 
@@ -374,6 +377,20 @@ async function main() {
       await db.chatChannel.create({ data: { kind: "channel", name: "general", visibility: "team", description: "Company-wide news and questions" } });
     }
     await db.setting.create({ data: { key: "messages.seeded", value: true } });
+  }
+  // David's Independent Sales Rep onboarding packet (2026-12-03): new Sales Rep logins fill it out and e-sign it first.
+  if (!(await db.setting.findUnique({ where: { key: "onboarding.salesRep2026-12-03" } }))) {
+    const dir = join(__dirname, "onboarding", "sales-rep");
+    if (existsSync(join(dir, "packet.pdf"))) {
+      const pdf = readFileSync(join(dir, "packet.pdf"));
+      const layout = JSON.parse(readFileSync(join(dir, "layout.json"), "utf8"));
+      const sizes = JSON.parse(readFileSync(join(dir, "sizes.json"), "utf8")) as [number, number][];
+      await db.onboardingPacket.create({ data: {
+        name: "Independent Sales Rep", roleKeys: ["sales_rep"], pdf, pdfSha256: createHash("sha256").update(pdf).digest("hex"),
+        pageCount: sizes.length, pageSizes: sizes, layout,
+        pages: { create: sizes.map((_, i) => ({ page: i + 1, mime: "image/jpeg", data: readFileSync(join(dir, `page-${String(i + 1).padStart(2, "0")}.jpg`)) })) } } });
+    }
+    await db.setting.create({ data: { key: "onboarding.salesRep2026-12-03", value: true } });
   }
   console.log("Seeded roles, stages, lead sources and owner login", ownerEmail);
 }

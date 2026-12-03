@@ -14,6 +14,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
   if (!session) redirect("/login");
   const { user } = session;
   const sp = await searchParams;
+  const signedPaperwork = await db.onboardingSubmission.findMany({ where: { userId: user.id, status: "done" }, select: { id: true, completedAt: true, packet: { select: { name: true } } }, orderBy: { completedAt: "desc" } });
   const blockRows = await db.chatBlock.findMany({ where: { userId: user.id }, select: { blockedId: true } });
   const blocked = blockRows.length ? await db.user.findMany({ where: { id: { in: blockRows.map((b) => b.blockedId) } }, select: { id: true, name: true }, orderBy: { name: "asc" } }) : [];
   return (
@@ -21,6 +22,12 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
       <h1 className="text-2xl font-bold text-slate-900">My account</h1>
       {sp.ok && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">{sp.ok}</p>}
       {sp.error && <p className="rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
+      {signedPaperwork.length > 0 && (
+        <section className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
+          <p className="font-semibold text-slate-900">Your signed paperwork</p>
+          {signedPaperwork.map((s) => <a key={s.id} href={`/api/onboarding/signed/${s.id}`} target="_blank" rel="noreferrer" className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2 text-sm hover:bg-slate-50">
+            <span>📄 {s.packet.name}</span><span className="text-slate-500">{s.completedAt?.toLocaleDateString("en-US", { timeZone: "America/Phoenix" })}</span></a>)}
+        </section>)}
       <form action={updateOwnName} className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
         <p className="font-semibold text-slate-900">Your details</p>
         <p className="text-sm text-slate-500">{user.email} · {user.role.name}</p>

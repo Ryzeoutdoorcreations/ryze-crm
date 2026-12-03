@@ -14,6 +14,7 @@ import { EventGeofence } from "@/components/events/geofence";
 import { NativeApp } from "@/components/native-app";
 import { ThemeSync } from "@/components/theme-picker";
 import { asTheme } from "@/lib/theme";
+import { pendingPaperwork } from "@/lib/onboarding";
 
 
 
@@ -27,6 +28,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const session = await getSession();
   if (!session) redirect("/login");
   if (session.user.mustChangePassword) redirect("/account/password");
+  // New teammates fill out and e-sign their onboarding paperwork before anything else opens (Settings > Onboarding paperwork).
+  if (await pendingPaperwork(session.user.id)) redirect("/onboarding");
   const messages = (await chatAccess(session)).allowed;
   const { items, tabs } = navFor(session, { messages });
   // On the clock at an event with a geofence: watch the phone's location on every screen.

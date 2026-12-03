@@ -50,7 +50,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
   if (!q) notFound();
   await assertCustomer(session, q.customerId);
   const [products, minMargin, discountLimit, depositPercent] = await Promise.all([
-    db.product.findMany({ where: { active: true }, orderBy: { name: "asc" } }),
+    db.product.findMany({ where: { active: true }, orderBy: { name: "asc" }, omit: { imageData: true } }),
     getSetting("quotes.minMarginPercent"), getSetting("quotes.discountApprovalPercent"), getSetting("contracts.depositPercent"),
   ]);
   const edit = can(perms, "quotes", "edit");

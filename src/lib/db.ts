@@ -1,4 +1,4 @@
-import { PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 
@@ -29,13 +29,13 @@ function isLocal(raw: string) {
 }
 
 /** The old driver: Prisma's own engine. connection_limit=1 from Supabase's suggested address made queries wait in line. */
-function engineUrl(raw: string | undefined) {
+function engineUrl(raw: string | undefined, limit = 8) {
   if (!raw) return undefined;
   try {
     const url = new URL(raw);
     if (url.port === "6543" || url.searchParams.get("pgbouncer") === "true") {
       url.searchParams.set("pgbouncer", "true");
-      url.searchParams.set("connection_limit", "8");
+      url.searchParams.set("connection_limit", String(limit));
     }
     return url.toString();
   } catch {
@@ -58,7 +58,66 @@ function makeClient() {
   });
   // A connection the pooler closed while idle must not crash the server; the pool just opens a new one.
   pool.on("error", (e) => console.error("[db] idle connection closed:", e.message));
-  return new PrismaClient({ adapter: new PrismaPg(pool), log });
+  return withBlobRouting(new PrismaClient({ adapter: new PrismaPg(pool), log }), raw, log);
+}
+
+/**
+ * Pictures and files (Bytes columns) through the pg driver: blank New quote screen (2026-12-03).
+ *
+ * Prisma's pg adapter (6.2.x) hands every Bytes value to Prisma as a plain list of numbers, one per byte, so a 2 MB photo
+ * becomes a 2-million-item list: about 35x slower than the old driver and many times the memory (measured: 2 MB read in
+ * 429 ms vs 12 ms). The quote page loaded the whole price book with every product's photo, which on the live price book
+ * ran the server out of time/memory and left a blank screen after tapping New quote.
+ *
+ * So any read that can return a Bytes value goes through Prisma's own engine (fast with bytes), and saves that would
+ * hand the saved row back leave the Bytes columns out of what comes back. Everything else stays on the fast pg driver.
+ */
+type ModelInfo = { bytes: string[]; relations: Record<string, string> };
+const MODELS: Record<string, ModelInfo> = Object.fromEntries(Prisma.dmmf.datamodel.models.map((m) => [m.name, {
+  bytes: m.fields.filter((f) => f.type === "Bytes").map((f) => f.name),
+  relations: Object.fromEntries(m.fields.filter((f) => f.kind === "object").map((f) => [f.name, f.type])),
+}]));
+const READS = new Set(["findUnique", "findUniqueOrThrow", "findFirst", "findFirstOrThrow", "findMany"]);
+const ROW_WRITES = new Set(["create", "update", "upsert", "delete", "createManyAndReturn", "updateManyAndReturn"]);
+
+type Args = { select?: Record<string, unknown> | null; include?: Record<string, unknown> | null; omit?: Record<string, boolean> | null } | undefined;
+
+/** Could this query's result hold a Bytes value (on this model or any model it includes)? */
+export function returnsBytes(model: string, args: Args, depth = 0): boolean {
+  const info = MODELS[model];
+  if (!info || depth > 8) return false;
+  const nested = (key: string, val: unknown) =>
+    !!info.relations[key] && !!val && returnsBytes(info.relations[key], val === true ? undefined : (val as Args), depth + 1);
+  if (args?.select) {
+    return Object.entries(args.select).some(([k, v]) => (info.bytes.includes(k) && !!v) || nested(k, v));
+  }
+  if (info.bytes.some((b) => !args?.omit?.[b])) return true;
+  return Object.entries(args?.include ?? {}).some(([k, v]) => nested(k, v));
+}
+
+function withBlobRouting(client: PrismaClient, raw: string, log: ("query")[]): PrismaClient {
+  let engine: PrismaClient | undefined;
+  const blobs = () => (engine ??= new PrismaClient({ datasourceUrl: engineUrl(raw, 4), log }));
+  return client.$extends({
+    query: {
+      $allModels: {
+        $allOperations({ model, operation, args, query }) {
+          const a = args as Args;
+          if (READS.has(operation) && returnsBytes(model, a)) {
+            const key = model[0].toLowerCase() + model.slice(1);
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            return (blobs() as any)[key][operation](args);
+          }
+          const bytes = MODELS[model]?.bytes ?? [];
+          if (ROW_WRITES.has(operation) && bytes.length && !a?.select) {
+            const omit = { ...Object.fromEntries(bytes.map((b) => [b, true])), ...(a?.omit ?? {}) };
+            return query({ ...(args as object), omit } as typeof args);
+          }
+          return query(args);
+        },
+      },
+    },
+  }) as unknown as PrismaClient;
 }
 
 const g = globalThis as unknown as { prisma?: PrismaClient };

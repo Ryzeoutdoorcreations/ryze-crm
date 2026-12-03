@@ -368,7 +368,21 @@ export function turfRolls(s: Pick<Shape, "points" | "rollTurn" | "kind">): TurfR
 export function isTurfItem(p: { name: string; unit: string; section?: string | null } | null | undefined) {
   if (!p || p.unit !== "SQFT") return false;
   const t = `${p.name} ${p.section ?? ""}`;
-  return /turf|putting green|artificial grass|synthetic grass/i.test(t) && !/remov|demo|haul|infill|seam|glue|nail|staple|edging|weed|base|sand|deodor|maint|repair|clean/i.test(p.name);
+  return /turf|putting green|artificial grass|synthetic grass/i.test(t) && !/install|labor|labour|remov|demo|haul|infill|seam|glue|nail|staple|edging|weed|base|sand|deodor|maint|repair|clean/i.test(p.name);
+}
+/** The turf installation (labor) item: charged on the installed area, folded into the turf's line. */
+export function isTurfInstall(p: { name: string; unit: string; section?: string | null } | null | undefined) {
+  if (!p || p.unit !== "SQFT") return false;
+  return /turf|putting green|artificial grass|synthetic grass/i.test(`${p.name} ${p.section ?? ""}`) && /install|labor|labour/i.test(p.name) && !/remov|demo|haul/i.test(p.name);
+}
+/**
+ * One turf line, two rates (David 2026-12-03): labor on the installed (drawn) area plus the turf itself on the full
+ * roll footage bought. The line's quantity is the installed area; its price per sq ft carries both.
+ */
+export function turfLinePrice(installed: number, bought: number, turf: { price: number; cost: number }, install: { price: number; cost: number } | null) {
+  if (installed <= 0) return { unitPrice: turf.price, unitCost: turf.cost };
+  const r = (n: number) => Math.round(n * 100) / 100;
+  return { unitPrice: r(((install?.price ?? 0) * installed + turf.price * bought) / installed), unitCost: r(((install?.cost ?? 0) * installed + turf.cost * bought) / installed) };
 }
 /** "3 rolls 15' wide: 46', 46', 12'" */
 export function rollsText(rolls: number[]) {

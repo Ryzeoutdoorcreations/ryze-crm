@@ -10,7 +10,7 @@ import { getSetting } from "./settings";
 import { salesStage } from "./sales-flow";
 import { optionTotals, applyDiscount } from "./quote-math";
 import { withAlternatives } from "./arcsite";
-import { cleanDrawing, cleanLook, measureAll, itemQty, isTonItem, roundTons, isTurfItem, turfRolls, categoryOf, isReference, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
+import { cleanDrawing, cleanLook, measureAll, itemQty, isTonItem, roundTons, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
 import { symbolOf } from "@/components/site-drawing/geometry";
 import { PROPERTY_ORDER } from "@/lib/properties";
 
@@ -24,22 +24,43 @@ export async function drawingLines(raw: unknown) {
   const ids = [...new Set(data.shapes.flatMap((s) => s.items.map((it) => it.productId)))];
   const products = await db.product.findMany({ where: { id: { in: ids } } });
   const totals = new Map<string, number>(), tonIds = new Set<string>(), rolls = new Map<string, number[]>();
-  for (const s of data.shapes) for (const it of isReference(s.category) ? [] : s.items) {
-    const pr = products.find((x) => x.id === it.productId), tons = isTonItem(pr, s.kind);
-    // Turf (David 2026-12-03): one line for the turf, charged on the full 15 ft rolls it takes, not the exact area
-    const tr = isTurfItem(pr) && it.basis === "measure" ? turfRolls(s) : null;
-    if (tr) { rolls.set(it.productId, [...(rolls.get(it.productId) ?? []), ...tr.rolls]); totals.set(it.productId, (totals.get(it.productId) ?? 0) + tr.bought); continue; }
-    if (tons) tonIds.add(it.productId);
-    const q = itemQty(it, m.get(s.id)!, tons);
-    if (q > 0) totals.set(it.productId, (totals.get(it.productId) ?? 0) + q);
+  // Turf (David 2026-12-03): one line per turf item. Labor on the installed area + turf on the full 15 ft rolls bought.
+  const turf = new Map<string, { installed: number; bought: number; installId: string | null }>();
+  let defaultInstall: (typeof products)[number] | null | undefined;
+  for (const s of data.shapes) {
+    if (isReference(s.category)) continue;
+    const turfIt = s.items.find((it) => it.basis === "measure" && isTurfItem(products.find((x) => x.id === it.productId)));
+    const tr = turfIt ? turfRolls(s) : null;
+    for (const it of s.items) {
+      const pr = products.find((x) => x.id === it.productId), tons = isTonItem(pr, s.kind);
+      if (tr && it === turfIt) {
+        const installIt = s.items.find((x) => isTurfInstall(products.find((p) => p.id === x.productId)));
+        if (!installIt && defaultInstall === undefined)
+          defaultInstall = (await db.product.findMany({ where: { active: true, unit: "SQFT", name: { contains: "install", mode: "insensitive" } }, orderBy: { updatedAt: "desc" } })).find((p) => isTurfInstall(p)) ?? null;
+        const t = turf.get(it.productId) ?? { installed: 0, bought: 0, installId: installIt?.productId ?? defaultInstall?.id ?? null };
+        t.installed += itemQty(it, m.get(s.id)!); t.bought += tr.bought; turf.set(it.productId, t);
+        rolls.set(it.productId, [...(rolls.get(it.productId) ?? []), ...tr.rolls]);
+        totals.set(it.productId, t.installed);
+        continue;
+      }
+      // the installation item on a turf area is folded into the turf's line
+      if (tr && isTurfInstall(pr)) continue;
+      if (tons) tonIds.add(it.productId);
+      const q = itemQty(it, m.get(s.id)!, tons);
+      if (q > 0) totals.set(it.productId, (totals.get(it.productId) ?? 0) + q);
+    }
   }
+  if (defaultInstall) products.push(defaultInstall);
   for (const id of tonIds) totals.set(id, roundTons(totals.get(id) ?? 0));
-  const lines: QuoteLineDraft[] = [];
+  type Draft = QuoteLineDraft & { turfMeta?: { installed: number; bought: number; install: { price: number; cost: number } | null } };
+  const lines: Draft[] = [];
   for (const [productId, qty] of totals) {
     const p = products.find((x) => x.id === productId);
     if (!p) continue;
+    const t = turf.get(p.id), inst = t?.installId ? products.find((x) => x.id === t.installId) : null;
     lines.push({ productId: p.id, name: p.name, description: p.description, quantity: Math.round(qty * 100) / 100, unit: p.unit, unitPrice: Number(p.price),
-      unitCost: Number(p.materialCost) + Number(p.laborCost), order: lines.length, section: p.section, choiceGroup: p.choiceGroup, ...(rolls.has(p.id) ? { turfRolls: rolls.get(p.id) } : {}) });
+      unitCost: Number(p.materialCost) + Number(p.laborCost), order: lines.length, section: p.section, choiceGroup: p.choiceGroup,
+      ...(t ? { turfRolls: rolls.get(p.id), turfMeta: { installed: t.installed, bought: t.bought, install: inst ? { price: Number(inst.price), cost: Number(inst.materialCost) + Number(inst.laborCost) } : null } } : {}) });
   }
   // Operations & Logistics goes on every drawing quote, once
   if (lines.length && !lines.some((l) => OPS_ITEM.test(l.name))) {
@@ -48,7 +69,9 @@ export async function drawingLines(raw: unknown) {
       ? { productId: ops.id, name: ops.name, description: ops.description, quantity: 1, unit: ops.unit, unitPrice: Number(ops.price), unitCost: Number(ops.materialCost) + Number(ops.laborCost), order: lines.length, section: ops.section, choiceGroup: null }
       : { productId: null, name: OPS_FALLBACK.name, description: OPS_FALLBACK.description, quantity: 1, unit: "EACH", unitPrice: OPS_FALLBACK.price, unitCost: 0, order: lines.length, section: null, choiceGroup: null });
   }
-  return withAlternatives(lines as Parameters<typeof withAlternatives>[0]) as Promise<QuoteLineDraft[]>;
+  // Turf lines (and the other turf types offered as choices) get their two-rate price once the alternatives are in
+  const out = (await withAlternatives(lines as Parameters<typeof withAlternatives>[0])) as Draft[];
+  return out.map(({ turfMeta, ...l }) => (turfMeta ? { ...l, ...turfLinePrice(turfMeta.installed, turfMeta.bought, { price: l.unitPrice, cost: l.unitCost }, turfMeta.install) } : l)) as QuoteLineDraft[];
 }
 
 /** Shapes with no price book item yet, so the rep is told before the quote is made. */

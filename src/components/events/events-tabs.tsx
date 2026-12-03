@@ -14,7 +14,7 @@ export function EventsTabs({ perms, on, onTeam }: { perms: PermissionMap; on: "e
   return (
     <nav className="-mx-4 flex gap-1 overflow-x-auto border-b border-slate-200 px-4 [scrollbar-width:none] md:mx-0 md:px-0">
       {tabs.map((t) => (
-        <Link key={t.key} href={t.href} className={`-mb-px whitespace-nowrap border-b-2 px-3 py-2.5 text-sm ${on === t.key ? "border-violet-700 font-semibold text-violet-800" : "border-transparent text-slate-600 hover:text-slate-900"}`}>{t.label}</Link>
+        <Link key={t.key} href={t.href} data-tour={t.key === "me" ? "my-hours" : undefined} className={`-mb-px whitespace-nowrap border-b-2 px-3 py-2.5 text-sm ${on === t.key ? "border-violet-700 font-semibold text-violet-800" : "border-transparent text-slate-600 hover:text-slate-900"}`}>{t.label}</Link>
       ))}
     </nav>
   );

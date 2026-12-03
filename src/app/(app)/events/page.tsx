@@ -60,7 +60,7 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
     <div className="mx-auto max-w-3xl space-y-4">
       <div className="flex items-baseline justify-between gap-3">
         <h1 className="text-2xl font-bold text-slate-900">Events</h1>
-        {can(perms, "leads", "create") && <Link href="/leads/event" className="text-sm font-medium text-violet-700 hover:underline">Sign up a customer ›</Link>}
+        {can(perms, "leads", "create") && <Link href="/leads/event" data-tour="event-signup" className="text-sm font-medium text-violet-700 hover:underline">Sign up a customer ›</Link>}
       </div>
       <EventsTabs perms={perms} on="events" onTeam={!!clock} />
       {sp.ok && <p className="rounded-md border border-green-200 bg-green-50 px-4 py-2 text-sm text-green-900">{sp.ok}</p>}

@@ -23,15 +23,16 @@ export default async function Home() {
   const hello = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
   const first = user.name.split(/\s+/)[0];
 
-  const [quote, appts, tasks] = await Promise.all([
+  const [quote, appts, tasks, trained] = await Promise.all([
     quoteOfTheDay(now),
     can(perms, "scheduling") ? db.appointment.findMany({ where: { ...myAppointments(user.id), startAt: { gte: dayStart, lt: dayEnd }, status: { not: "cancelled" } },
-      orderBy: { startAt: "asc" }, include: { assignedTo: { select: { name: true } }, customer: { select: { id: true, displayName: true, billingStreet1: true, billingCity: true } } } }) : [],
+      orderBy: { startAt: "asc" }, include: { assignedTo: { select: { name: true } }, customer: { select: { id: true, displayName: true, billingStreet1: true, billingCity: true, isTest: true } } } }) : [],
     db.task.findMany({ where: { completedAt: null, dueAt: { lt: dayEnd }, assignees: { some: { userId: user.id } } }, orderBy: { dueAt: "asc" }, take: 8,
       include: { customer: { select: { id: true, displayName: true } } } }),
+    db.tutorialRun.count({ where: { userId: user.id, status: { in: ["done", "active", "assigned"] } } }),
   ]);
   // Messages, Customer texts and AXIS already have buttons in the top bar, so they get no tile here.
-  const IN_TOP_BAR = ["/", "/messages", "/texts", "/assistant"];
+  const IN_TOP_BAR = ["/", "/messages", "/texts", "/assistant", "/training"];
   const tiles = navFor(session).items.filter((i) => !IN_TOP_BAR.includes(i.href));
   // The last tile stretches to fill its row, so the grid never ends with one lonely tile (2 columns on a phone, 3 on an iPad, 4 on desktop).
   const PHONE = ["", "col-span-2"], IPAD = ["sm:col-span-1", "sm:col-span-3", "sm:col-span-2"], DESK = ["lg:col-span-1", "lg:col-span-4", "lg:col-span-3", "lg:col-span-2"];
@@ -50,15 +51,24 @@ export default async function Home() {
         {quote.by && <p className="mt-3 text-white/80">— {quote.by}</p>}
       </section>
 
+      {!trained && (
+        <Link href="/training" className="flex items-center gap-4 rounded-2xl border border-violet-200 bg-violet-50 p-4 text-violet-950">
+          <span aria-hidden className="text-3xl">🎓</span>
+          <span className="min-w-0 flex-1"><span className="block font-semibold">Take your RyzeOS training</span>
+            <span className="block text-sm text-violet-900/80">A few minutes, one tap at a time, on the real screens.</span></span>
+          <span aria-hidden className="text-xl">›</span>
+        </Link>
+      )}
+
       {(appts.length > 0 || tasks.length > 0) && (
         <div className="grid gap-4 md:grid-cols-2">
           {appts.length > 0 && (
             <section className="rounded-2xl border border-slate-200 bg-white p-4">
               <h2 className="font-semibold text-slate-900">Your appointments today</h2>
               <ul className="mt-2 divide-y divide-slate-100">{appts.map((a) => (
-                <li key={a.id}><Link href={`/customers/${a.customer.id}?appt=${a.id}`} className="flex items-center gap-3 py-3">
+                <li key={a.id}><Link href={`/customers/${a.customer.id}?appt=${a.id}`} data-tour={a.customer.isTest ? "practice-appt" : undefined} className="flex items-center gap-3 py-3">
                   <span className="w-20 shrink-0 font-semibold tabular-nums text-violet-700">{time(a.startAt)}</span>
-                  <span className="min-w-0"><span className="block truncate font-medium text-slate-900">{a.customer.displayName}</span>
+                  <span className="min-w-0"><span className="block truncate font-medium text-slate-900">{a.customer.displayName}{a.customer.isTest && <span className="ml-1.5 rounded-full bg-violet-100 px-2 py-0.5 text-xs font-medium text-violet-800">🎓 Practice</span>}</span>
                     {a.assignedToId !== user.id && <span className="block truncate text-xs font-medium text-indigo-700">Shadowing {a.assignedTo?.name ?? "(no rep yet)"}</span>}
                     <span className="block truncate text-sm text-slate-500">{[a.customer.billingStreet1, a.customer.billingCity].filter(Boolean).join(", ")}</span></span>
                 </Link></li>))}</ul>

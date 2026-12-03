@@ -11,7 +11,7 @@ export function BookNowFields({ reps, large = false, open = false, date, time, s
   const field = large ? "w-full rounded-lg border border-slate-300 px-4 py-3 text-lg" : "w-full rounded-md border border-slate-300 px-2 py-1.5 text-base sm:text-sm block";
   const label = large ? "block text-sm font-medium text-slate-700" : "text-xs text-slate-600";
   return (
-    <details open={open || !!time} className={`min-w-0 rounded-lg border border-teal-200 bg-teal-50/50 ${large ? "p-4" : "p-3"} sm:col-span-3`}>
+    <details data-tour="book-now" open={open || !!time} className={`min-w-0 rounded-lg border border-teal-200 bg-teal-50/50 ${large ? "p-4" : "p-3"} sm:col-span-3`}>
       <summary className={`cursor-pointer font-medium text-teal-800 ${large ? "text-lg" : "text-sm"}`}>Book appointment now (optional)</summary>
       {slots && <div className="mt-3"><OpenSlotsPicker large={large} /></div>}
       <div className={`mt-3 ${large ? "grid grid-cols-2 gap-3" : "grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-end"}`}>

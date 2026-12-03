@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { ownAppointment, ownOpportunity } from "@/lib/scope";
 import { onMyWayMessage } from "@/lib/customer-messages";
+import { activeRun, notePracticeCustomer } from "@/lib/tutorial-runs";
 import { assignAppointmentRep, setAppointmentShadows, rescheduleAppointment, bookAppointment, createLead, logContact, markLeadLost, setAppointmentStatus, CONTACT_OUTCOMES, APPOINTMENT_STATUS, type ContactOutcome } from "@/lib/leads";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -22,22 +23,40 @@ const fmtAz = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoeni
  * Books the appointment filled in on a lead form, if a time was picked. Returns a line for the confirmation,
  * or an error line: the lead itself is already saved either way.
  */
-async function bookFromLeadForm(f: FormData, opportunityId: string, session: Awaited<ReturnType<typeof requireAccess>>) {
+async function bookFromLeadForm(f: FormData, opportunityId: string, session: Awaited<ReturnType<typeof requireAccess>>, practice = false) {
   const date = str(f, "apptDate"), time = str(f, "apptTime");
   if (!time) return {};
   if (!can(session.perms, "scheduling", "create")) return { error: "The lead is saved, but your role can't book appointments." };
   try {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Pick a date.");
     const startAt = new Date(`${date}T${time}:00-07:00`);
-    const appt = await bookAppointment({ opportunityId, repId: str(f, "apptRepId"), startAt, minutes: Number(str(f, "apptMinutes")) || 90, notes: str(f, "apptNotes") || null }, session.user.id);
+    // Practice (training) appointments never go on a real rep's calendar.
+    const appt = await bookAppointment({ opportunityId, repId: practice ? null : str(f, "apptRepId"), startAt, minutes: Number(str(f, "apptMinutes")) || 90, notes: str(f, "apptNotes") || null }, session.user.id);
     return { booked: `${fmtAz(appt.startAt)}`, day: date };
   } catch (e) {
     return { error: `The lead is saved, but the appointment wasn't booked: ${(e as Error).message} You can book it from the Lead pipeline.` };
   }
 }
 
+/** Training: a form sent from practice mode, by someone whose walkthrough is running, makes a practice (test) customer. */
+async function practiceRun(f: FormData, userId: string) {
+  return str(f, "practice") === "1" ? activeRun(userId) : null;
+}
+
 export async function addLead(formData: FormData) {
   const session = await requireAccess("leads", "create");
+  const practice = await practiceRun(formData, session.user.id);
+  if (practice) {
+    let res;
+    try { res = await createLead(leadFrom(formData), session.user.id, { practice: true }); }
+    catch (e) { redirect(`/leads?practice=1&error=${encodeURIComponent((e as Error).message)}`); }
+    await notePracticeCustomer(practice.id, res.customer.id);
+    const appt = await bookFromLeadForm(formData, res.opportunity.id, session, true);
+    const q = new URLSearchParams({ practice: "1", added: "new", name: res.customer.displayName });
+    if (appt.booked) q.set("booked", appt.booked);
+    if (appt.error) q.set("error", appt.error);
+    redirect(`/leads?${q}`);
+  }
   // Events leads: which event, and the brand ambassador who booked it (gets the ran / sold bonus).
   const ev = str(formData, "eventId") ? await db.event.findUnique({ where: { id: str(formData, "eventId") }, select: { id: true, name: true } }) : null;
   const worker = str(formData, "workerId") ? await db.eventStaff.findUnique({ where: { userId: str(formData, "workerId") }, select: { userId: true } }) : null;
@@ -63,6 +82,18 @@ export async function addLead(formData: FormData) {
  */
 export async function addEventLead(formData: FormData) {
   const session = await requireAccess("leads", "create");
+  const practice = await practiceRun(formData, session.user.id);
+  if (practice) {
+    let res;
+    try { res = await createLead({ ...leadFrom(formData), campaign: "Practice event", source: "Events" }, session.user.id, { practice: true }); }
+    catch (e) { redirect(`/leads/event?practice=1&error=${encodeURIComponent((e as Error).message)}`); }
+    await notePracticeCustomer(practice.id, res.customer.id);
+    const appt = await bookFromLeadForm(formData, res.opportunity.id, session, true);
+    const q = new URLSearchParams({ practice: "1", saved: res.customer.displayName });
+    if (appt.booked) q.set("booked", appt.booked);
+    if (appt.error) q.set("error", appt.error);
+    redirect(`/leads/event?${q}`);
+  }
   const eventId = str(formData, "eventId");
   const ev = eventId ? await db.event.findUnique({ where: { id: eventId }, select: { id: true, name: true } }) : null;
   const event = ev?.name ?? str(formData, "campaign");

@@ -49,7 +49,7 @@ export function AppNav({ items, tabs, user, role, logout, messages, texts, theme
   const [signOutNote, setSignOutNote] = useState(false);
   const tabItems = tabs.map((h) => items.find((i) => i.href === h)).filter(Boolean) as NavItem[];
   const link = (n: NavItem, cls: string) => (
-    <Link key={n.href} href={n.href} aria-current={active(path, n.href) ? "page" : undefined} className={cls}>
+    <Link key={n.href} href={n.href} data-tour-nav={n.href} aria-current={active(path, n.href) ? "page" : undefined} className={cls}>
       <span aria-hidden className="text-lg leading-none">{n.icon}</span><span>{n.label}</span>
     </Link>
   );
@@ -64,7 +64,7 @@ export function AppNav({ items, tabs, user, role, logout, messages, texts, theme
         </Link>
         <OfflineBadge />
         {ai && (
-          <Link href="/assistant" aria-label="Ask AXIS" aria-current={path.startsWith("/assistant") ? "page" : undefined}
+          <Link href="/assistant" data-tour="axis" aria-label="Ask AXIS" aria-current={path.startsWith("/assistant") ? "page" : undefined}
             className="ml-auto flex h-9 items-center gap-1.5 rounded-full bg-white/10 px-3 text-sm font-medium hover:bg-white/15 aria-[current=page]:bg-violet-600">
             <span aria-hidden>✨</span><span className="max-[389px]:hidden">Ask AXIS</span>
           </Link>
@@ -78,7 +78,7 @@ export function AppNav({ items, tabs, user, role, logout, messages, texts, theme
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
         <div className="mx-auto flex max-w-4xl">
         {tabItems.map((n, i) => link(n, `${i >= 4 ? "hidden md:flex" : "flex"} flex-1 flex-col items-center gap-0.5 py-2 text-[11px] md:text-xs text-slate-500 aria-[current=page]:text-violet-700`))}
-        <button type="button" onClick={() => setOpen(true)} className="flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] md:text-xs text-slate-500">
+        <button type="button" data-tour-nav="more" onClick={() => setOpen(true)} className="flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] md:text-xs text-slate-500">
           <span aria-hidden className="text-lg leading-none">☰</span><span>More</span></button>
         </div>
       </nav>

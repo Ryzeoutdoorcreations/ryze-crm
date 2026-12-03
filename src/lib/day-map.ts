@@ -42,7 +42,8 @@ export type DayMap = {
 };
 
 export async function dayMap(p: { day: string; rep?: string | null; leadId?: string | null; addr?: Addr | null; leadName?: string | null; scope?: Prisma.AppointmentWhereInput }): Promise<DayMap> {
-  const scope = p.scope ?? {};
+  // Practice appointments from training (test customers) never show on the map.
+  const scope: Prisma.AppointmentWhereInput = { AND: [p.scope ?? {}, { customer: { isTest: false } }] };
   const today = ymd(new Date());
   const day = /^\d{4}-\d{2}-\d{2}$/.test(p.day) ? p.day : today;
   const lead = p.leadId ? await db.opportunity.findUnique({ where: { id: p.leadId }, include: { property: addrSel, customer: custSel } }) : null;

@@ -36,7 +36,7 @@ export async function leadSourceId(name?: string | null) {
  * Adds a lead. A person already in the CRM (same phone or email) is matched instead of duplicated:
  * if they already have an open deal, the new inquiry is logged on it; otherwise a new deal starts.
  */
-export async function createLead(input: LeadInput, userId: string | null) {
+export async function createLead(input: LeadInput, userId: string | null, opts: { practice?: boolean } = {}) {
   const first = clean(input.firstName), last = clean(input.lastName);
   const displayName = clean(input.name) ?? (clean([first, last].filter(Boolean).join(" ")) || null);
   const phone = digits(input.phone) || null;
@@ -44,7 +44,8 @@ export async function createLead(input: LeadInput, userId: string | null) {
   if (!displayName && !phone && !email) throw new Error("A lead needs at least a name, phone or email.");
 
   const sourceId = await leadSourceId(input.source);
-  const sameContact = phone || email ? await db.customer.findMany({
+  // Training practice leads are always their own test customer: never matched to a real one, never sent anything.
+  const sameContact = !opts.practice && (phone || email) ? await db.customer.findMany({
     where: { mergedIntoId: null, isTest: false, OR: [...(phone ? [{ phone: { endsWith: phone } }] : []), ...(email ? [{ email }] : [])] },
     orderBy: { updatedAt: "desc" }, take: 20 }) : [];
   const same = sameContact[0] ?? null;
@@ -56,8 +57,9 @@ export async function createLead(input: LeadInput, userId: string | null) {
   const match = sameContact.find(nameAgrees) ?? null;
   const customer = match ?? await db.customer.create({ data: {
     displayName: displayName ?? phone ?? email!, firstName: first, lastName: last, phone, email, leadSourceId: sourceId,
-    billingStreet1: clean(input.street), billingCity: clean(input.city), billingState: clean(input.state) ?? "AZ", billingZip: clean(input.zip) } });
-  if (!match && phone) await claimTexts(customer.id, phone);
+    billingStreet1: clean(input.street), billingCity: clean(input.city), billingState: clean(input.state) ?? "AZ", billingZip: clean(input.zip),
+    ...(opts.practice ? { isTest: true, tags: ["training"] } : {}) } });
+  if (!match && phone && !opts.practice) await claimTexts(customer.id, phone);
   if (match && !match.leadSourceId && sourceId) await db.customer.update({ where: { id: match.id }, data: { leadSourceId: sourceId } });
   if (same && !match) await db.activity.create({ data: { type: "note", body: `Same ${same.phone && phone && same.phone.endsWith(phone) ? "phone number" : "email"} as existing customer ${same.displayName}. Added as a separate customer because the name is different.`,
     customerId: customer.id, userId } });
@@ -109,7 +111,7 @@ export async function markLeadLost(opportunityId: string, reason: string, userId
 
 /** Throws if the rep already has an open appointment overlapping this time (running it or shadowing on it). */
 async function checkClash(repId: string, startAt: Date, endAt: Date, exceptId?: string, who = "That rep") {
-  const clash = await db.appointment.findFirst({ where: { OR: [{ assignedToId: repId }, { shadows: { some: { id: repId } } }], status: { in: ["scheduled", "confirmed"] }, startAt: { lt: endAt }, endAt: { gt: startAt },
+  const clash = await db.appointment.findFirst({ where: { OR: [{ assignedToId: repId }, { shadows: { some: { id: repId } } }], status: { in: ["scheduled", "confirmed"] }, customer: { isTest: false }, startAt: { lt: endAt }, endAt: { gt: startAt },
     ...(exceptId ? { NOT: { id: exceptId } } : {}) }, include: { customer: { select: { displayName: true } } } });
   if (clash) throw new Error(`${who} already has ${clash.customer.displayName} at that time.`);
   const off = await db.timeOff.findFirst({ where: { userId: repId, startAt: { lt: endAt }, endAt: { gt: startAt } }, select: { reason: true } });

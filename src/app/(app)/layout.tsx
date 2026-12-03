@@ -16,6 +16,9 @@ import { ThemeSync } from "@/components/theme-picker";
 import { asTheme } from "@/lib/theme";
 import { pendingPaperwork } from "@/lib/onboarding";
 import { OfflineStatus } from "@/components/offline/offline-status";
+import { Coach } from "@/components/tutorial/coach";
+import { buildTour, tourFor, type TourKey } from "@/lib/tutorials";
+import { canManageTraining, currentRun } from "@/lib/tutorial-runs";
 
 
 
@@ -31,8 +34,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   if (session.user.mustChangePassword) redirect("/account/password");
   // New teammates fill out and e-sign their onboarding paperwork before anything else opens (Settings > Onboarding paperwork).
   if (await pendingPaperwork(session.user.id)) redirect("/onboarding");
-  const messages = (await chatAccess(session)).allowed;
+  // Guided training for their role (src/lib/tutorials.ts): new teammates get it on their first screen after paperwork.
+  const roleTour = tourFor(session.user.role.key, session.perms);
+  const [chat, run] = await Promise.all([chatAccess(session), currentRun(session.user, roleTour)]);
+  const messages = chat.allowed;
   const { items, tabs } = navFor(session, { messages });
+  const tour = buildTour((run?.tour as TourKey | undefined) ?? roleTour, { first: session.user.name.split(/\s+/)[0], items, tabs, settings: canManageTraining(session.user.role.key) });
   // On the clock at an event with a geofence: watch the phone's location on every screen.
   const clock = can(session.perms, "events") ? await db.timeEntry.findFirst({ where: { userId: session.user.id, clockOutAt: null }, select: { id: true, event: { select: { latitude: true, locationSource: true } } } }) : null;
   const fenced = clock?.event?.latitude != null && clock.event.locationSource !== "approx";
@@ -49,6 +56,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <AppNav items={items} tabs={tabs} user={session.user.name} role={session.user.role.name} logout={logout} messages={messages} texts={textsVisible(session.perms)} theme={asTheme(session.user.theme)} />
       {/* No signal: today's screens stay on the phone, saves wait and upload later (src/lib/offline). */}
       <OfflineStatus userId={session.user.id} />
+      <Suspense><Coach tour={tour} run={run ? { id: run.id, status: run.status === "active" ? "active" : "assigned", step: run.step, tour: run.tour, customerId: run.practiceCustomerIds[0] ?? null } : null} /></Suspense>
       <main className="min-w-0 px-4 pt-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:px-8 md:pt-6">{children}</main>
     </div>
   );

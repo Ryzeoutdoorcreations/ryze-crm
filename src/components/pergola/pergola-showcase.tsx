@@ -1,7 +1,7 @@
 "use client";
 import dynamic from "next/dynamic";
 import { useState } from "react";
-import { NONE, designRows, lightKind, spotWords, type PergolaDesign } from "@/lib/pergola-design";
+import { NONE, designRows, lightKind, postWords, spotWords, type PergolaDesign } from "@/lib/pergola-design";
 import type { Palette } from "./pergola-3d";
 import { PergolaPlan } from "./pergola-plan";
 
@@ -37,13 +37,14 @@ export function PergolaShowcase({ design, palette, imageUrl, forInstaller = fals
             <dd className="flex items-center gap-2 font-medium text-slate-900">{swatch[r.label] && <span className="h-4 w-4 shrink-0 rounded-full border border-black/10" style={{ background: swatch[r.label] }} />}{r.value}</dd>
           </div>))}
       </dl>
-      {forInstaller && (fanOn || puck) && (
+      {forInstaller && (
         <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:items-start">
           <PergolaPlan design={design} className="w-full rounded-xl border border-slate-200" />
           <ul className="space-y-1 text-sm text-slate-700">
+            {postWords(design).map((w, i) => <li key={`p${i}`}>▪️ Post {i + 1}: {w}</li>)}
             {fanOn && design.fans.map((s, i) => <li key={`f${i}`}>🌀 Fan {i + 1}: {spotWords(s, design)}</li>)}
             {puck && design.lights.map((s, i) => <li key={`l${i}`}>💡 Light {i + 1}: {spotWords(s, design)}</li>)}
-            <li className="pt-1 text-xs text-slate-500">Measured from the front-left post, center of each item. Confirm on the site visit.</li>
+            <li className="pt-1 text-xs text-slate-500">Posts: center of the post from the left end of its beam. Fans and lights: from the front-left corner of the roof. Confirm on the site visit.</li>
           </ul>
         </div>
       )}

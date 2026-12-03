@@ -11,8 +11,9 @@
  */
 
 export type Spot = { x: number; y: number };
+export type Post = { row: "f" | "b"; x: number };
 export type PergolaDesign = {
-  /** Feet. null = not set yet (the preview shows a 12 × 12 ghost). */
+  /** Feet, overall (edge to edge of the roof). null = not set yet (the preview shows a 12 × 12 ghost). */
   width: number | null;
   depth: number | null;
   height: number | null;
@@ -29,13 +30,43 @@ export type PergolaDesign = {
   fans: Spot[];
   lights: Spot[];
   notes: string;
+  /** Where each post is: front or back beam, feet from the left end. null = the standard layout (see standardPosts). */
+  posts: Post[] | null;
 };
 export const NONE = "none";
 
 export const EMPTY_DESIGN: PergolaDesign = { width: null, depth: null, height: null, mount: "freestanding", top: null, postColor: null, rafterColor: null,
-  ceilingColor: null, fan: null, light: null, fans: [], lights: [], notes: "" };
+  ceilingColor: null, fan: null, light: null, fans: [], lights: [], notes: "", posts: null };
 export const PREVIEW_SIZE = { width: 12, depth: 12, height: 9 };
-export const LIMITS = { min: 6, max: 40, minHeight: 7, maxHeight: 14, maxFans: 4, maxLights: 16 };
+export const LIMITS = { min: 6, max: 40, minHeight: 7, maxHeight: 14, maxFans: 4, maxLights: 16, maxPosts: 8 };
+
+/**
+ * Post rule (David, 2026-12-03): a post can go anywhere along its beam but must stay at least 1 ft in from the ends.
+ * The beams run 1 ft in from the front and back edges too, so the standard layout has a post 1 ft in from each corner.
+ */
+export const POST_EDGE = 1;
+const clampPost = (x: number, W: number) => Math.min(W - POST_EDGE, Math.max(POST_EDGE, Math.round(x * 4) / 4));
+/** Standard layout: corners (1 ft in) plus one about every 12 ft between them. */
+export function standardPosts(W: number, mount: PergolaDesign["mount"]): Post[] {
+  const span = W - POST_EDGE * 2;
+  const n = Math.max(2, Math.ceil(span / 12) + 1);
+  const rows: Post["row"][] = mount === "attached" ? ["f"] : ["f", "b"];
+  return rows.flatMap((row) => Array.from({ length: n }, (_, i) => ({ row, x: POST_EDGE + (i * span) / (n - 1) })));
+}
+/** The posts to build, with the 1 ft rule applied and in order (front left to right, then back). Attached pergolas have no back row. */
+export function postLayout(d: PergolaDesign): (Post & { id: string })[] {
+  const W = d.width ?? PREVIEW_SIZE.width;
+  const list = (d.posts ?? standardPosts(W, d.mount)).filter((p) => d.mount !== "attached" || p.row === "f");
+  return list.map((p) => ({ row: p.row, x: clampPost(p.x, W) })).sort((a, b) => (a.row === b.row ? a.x - b.x : a.row === "f" ? -1 : 1))
+    .map((p, i) => ({ ...p, id: `${p.row}${i}` }));
+}
+export function postSummary(d: PergolaDesign) {
+  const all = postLayout(d);
+  const front = all.filter((p) => p.row === "f").length, back = all.length - front;
+  return `${all.length} (${front} front${d.mount === "attached" ? "" : `, ${back} back`})${d.posts === null ? "" : ", custom spots"}`;
+}
+/** Where each post goes, in words, for the installer. */
+export const postWords = (d: PergolaDesign) => postLayout(d).map((p) => `${p.row === "f" ? "Front" : "Back"} beam: ${ft(p.x)} from the left end`);
 
 export type ColorChoice = { name: string; hex: string };
 export type PergolaChoices = { postColors: ColorChoice[]; rafterColors: ColorChoice[]; ceilingColors: ColorChoice[]; fans: string[]; lights: string[] };
@@ -73,6 +104,8 @@ export function cleanDesign(raw: unknown): PergolaDesign {
     fans: fan && fan !== NONE ? spots(r.fans, LIMITS.maxFans) : [],
     lights: light && light !== NONE ? spots(r.lights, LIMITS.maxLights) : [],
     notes: typeof r.notes === "string" ? r.notes.slice(0, 1000) : "",
+    posts: Array.isArray(r.posts) ? r.posts.slice(0, LIMITS.maxPosts * 2).filter((p) => p && (p.row === "f" || p.row === "b") && Number.isFinite(Number(p.x)))
+      .map((p) => ({ row: p.row as Post["row"], x: Math.max(0, Math.min(LIMITS.max, Number(p.x))) })) : null,
   };
 }
 
@@ -99,17 +132,17 @@ export const missingItems = (d: PergolaDesign | null) => designChecklist(d).filt
 
 export function ft(n: number) { const whole = Math.floor(n); const inch = Math.round((n - whole) * 12); return inch ? `${whole}′ ${inch}″` : `${whole}′`; }
 
-/** Where a spot is, in words, for the installer: feet from the front-left post. */
+/** Where a spot is, in words, for the installer: feet from the front-left corner of the roof. */
 export const spotWords = (s: Spot, d: PergolaDesign) => {
   const w = d.width ?? PREVIEW_SIZE.width, dp = d.depth ?? PREVIEW_SIZE.depth;
-  return `${ft(Math.round(s.x * w * 2) / 2)} from the left, ${ft(Math.round(s.y * dp * 2) / 2)} from the front`;
+  return `${ft(Math.round(s.x * w * 2) / 2)} from the left edge, ${ft(Math.round(s.y * dp * 2) / 2)} from the front edge`;
 };
 
 /** The design as label/value rows (proposal, work order). No prices. */
 export function designRows(d: PergolaDesign): { label: string; value: string }[] {
   const rows = designChecklist(d).filter((i) => i.value && !["fanSpots", "lightSpots"].includes(i.key))
     .map((i) => ({ label: i.label.replace(/ \(.*\)$/, "").replace(/ option$/, "").replace(/^Light$/, "Lights"), value: i.value! }));
-  rows.splice(1, 0, { label: "Mount", value: d.mount === "attached" ? "Attached to the house" : "Freestanding" });
+  rows.splice(1, 0, { label: "Mount", value: d.mount === "attached" ? "Attached to the house" : "Freestanding" }, { label: "Posts", value: postSummary(d) });
   const fanOn = d.fan && d.fan !== NONE, lightOn = d.light && d.light !== NONE;
   if (fanOn) rows.push({ label: "How many fans", value: `${d.fans.length}` });
   if (lightOn && lightKind(d.light) === "puck") rows.push({ label: "How many lights", value: `${d.lights.length}` });

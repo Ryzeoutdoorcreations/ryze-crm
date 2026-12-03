@@ -2,7 +2,7 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { LIMITS, NONE, PREVIEW_SIZE, designChecklist, designPalette, ft, lightKind, type ColorChoice, type PergolaChoices, type PergolaDesign, type Spot } from "@/lib/pergola-design";
+import { LIMITS, NONE, POST_EDGE, PREVIEW_SIZE, designChecklist, designPalette, ft, lightKind, postLayout, type ColorChoice, type PergolaChoices, type PergolaDesign, type Post, type Spot } from "@/lib/pergola-design";
 import type { Pergola3DHandle, ViewName } from "./pergola-3d";
 import { PergolaPlan } from "./pergola-plan";
 
@@ -79,6 +79,7 @@ export function PergolaDesigner({ initial, choices, save, readOnly, backHref, ti
 }) {
   const [d, setD] = useState<PergolaDesign>(initial);
   const [mode, setMode] = useState<"fans" | "lights">("fans");
+  const [selPost, setSelPost] = useState<number | null>(null);
   const [show, setShow] = useState(false);
   const [status, setStatus] = useState<"saved" | "dirty" | "saving" | "error">("saved");
   const [err, setErr] = useState<string | null>(null);
@@ -113,6 +114,26 @@ export function PergolaDesigner({ initial, choices, save, readOnly, backHref, ti
     const h = (e: BeforeUnloadEvent) => { if (status === "dirty" || status === "saving") e.preventDefault(); };
     window.addEventListener("beforeunload", h); return () => window.removeEventListener("beforeunload", h);
   }, [status]);
+
+  // Posts: add to a row (in the middle of its biggest gap), remove the selected one, nudge it. postLayout keeps them 1 ft from the ends.
+  const layout = postLayout(d);
+  const setPosts = (posts: Post[]) => set({ posts });
+  function addPost(row: Post["row"]) {
+    const xs = [POST_EDGE, ...layout.filter((p) => p.row === row).map((p) => p.x), W - POST_EDGE].sort((a, b) => a - b);
+    let at = W / 2, gap = -1;
+    for (let i = 1; i < xs.length; i++) if (xs[i] - xs[i - 1] > gap) { gap = xs[i] - xs[i - 1]; at = (xs[i] + xs[i - 1]) / 2; }
+    if (layout.filter((p) => p.row === row).length >= LIMITS.maxPosts) return;
+    setPosts([...layout.map(({ row: r, x }) => ({ row: r, x })), { row, x: Math.round(at * 2) / 2 }]); setSelPost(null);
+  }
+  function removePost(i: number) { setPosts(layout.filter((_, k) => k !== i).map(({ row, x }) => ({ row, x }))); setSelPost(null); }
+  function nudgePost(i: number, by: number) {
+    setPosts(layout.map((p, k) => ({ row: p.row, x: k === i ? Math.min(W - POST_EDGE, Math.max(POST_EDGE, p.x + by)) : p.x })));
+  }
+  /** Width changed: custom posts keep their place proportionally. */
+  function setWidth(v: number | null) {
+    const oldW = W, newW = v ?? PREVIEW_SIZE.width;
+    set({ width: v, ...(d.posts ? { posts: layout.map((p) => ({ row: p.row, x: POST_EDGE + ((p.x - POST_EDGE) * (newW - POST_EDGE * 2)) / Math.max(1, oldW - POST_EDGE * 2) })) } : {}) });
+  }
 
   function tapPlan(s: Spot, remove: number | null) {
     const key = mode;
@@ -187,11 +208,11 @@ export function PergolaDesigner({ initial, choices, save, readOnly, backHref, ti
               <section className={card}>
                 <h2 className={h2}>Size</h2>
                 <div className="grid grid-cols-3 gap-2">
-                  <Stepper label="Width" value={d.width} min={LIMITS.min} max={LIMITS.max} onChange={(v) => set({ width: v })} />
+                  <Stepper label="Width" value={d.width} min={LIMITS.min} max={LIMITS.max} onChange={setWidth} />
                   <Stepper label="Depth" value={d.depth} min={LIMITS.min} max={LIMITS.max} onChange={(v) => set({ depth: v })} />
                   <Stepper label="Height" value={d.height} min={LIMITS.minHeight} max={LIMITS.maxHeight} onChange={(v) => set({ height: v })} />
                 </div>
-                <p className="text-xs text-slate-500">Width is across the front, depth is front to back, height is to the bottom of the beam. Posts to posts; the roof hangs 1 ft past them.</p>
+                <p className="text-xs text-slate-500">Overall size of the roof, edge to edge: width across the front, depth front to back. Height is to the bottom of the beam.</p>
                 <Chips value={d.mount} onPick={(k) => set({ mount: k as PergolaDesign["mount"] })}
                   options={[{ key: "freestanding", label: "Freestanding" }, { key: "attached", label: "Attached to house" }]} />
               </section>
@@ -233,6 +254,33 @@ export function PergolaDesigner({ initial, choices, save, readOnly, backHref, ti
                 <h2 className={h2}>Lights</h2>
                 <Chips value={d.light} onPick={pickLight} options={[{ key: NONE, label: "No lights" }, ...choices.lights.map((f) => ({ key: f, label: f }))]} />
                 {d.light && lightKind(d.light) !== "puck" && d.light !== NONE && <p className="text-xs text-slate-500">{lightKind(d.light) === "strip" ? "Strip lights run along the beams, so there's nothing to place." : "String lights hang across the width, front to back."}</p>}
+              </section>
+
+              <section className={card}>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className={h2}>Posts</h2>
+                  {d.posts && <button type="button" onClick={() => { set({ posts: null }); setSelPost(null); }} className="text-sm font-medium text-violet-700">Standard layout</button>}
+                </div>
+                <p className="text-sm text-slate-600">Drag a post along its beam to move it. Posts always stay at least 1 ft in from the ends (the red strips).</p>
+                <PergolaPlan design={d} mode="posts" selectedPost={selPost} onSelectPost={setSelPost} onPostsChange={readOnly ? undefined : setPosts}
+                  className="w-full touch-none select-none rounded-xl border border-slate-200" />
+                {selPost !== null && layout[selPost] && (
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl bg-violet-50 p-2 text-sm">
+                    <span className="font-medium text-violet-900">{layout[selPost].row === "f" ? "Front" : "Back"} post · {ft(layout[selPost].x)} from the left end</span>
+                    <span className="ml-auto flex gap-1">
+                      <button type="button" onClick={() => nudgePost(selPost, -0.5)} aria-label="Move left 6 inches" className="min-h-10 rounded-lg border border-violet-200 bg-white px-3">◀ 6″</button>
+                      <button type="button" onClick={() => nudgePost(selPost, 0.5)} aria-label="Move right 6 inches" className="min-h-10 rounded-lg border border-violet-200 bg-white px-3">6″ ▶</button>
+                      <button type="button" onClick={() => removePost(selPost)} className="min-h-10 rounded-lg border border-red-200 bg-white px-3 text-red-700">Remove</button>
+                    </span>
+                  </div>)}
+                <div className="flex flex-wrap gap-2 text-sm">
+                  {(d.mount === "attached" ? (["f"] as const) : (["f", "b"] as const)).map((row) => (
+                    <span key={row} className="flex items-center gap-2 rounded-full border border-slate-300 py-1 pl-3 pr-1">
+                      {row === "f" ? "Front" : "Back"}: <b>{layout.filter((p) => p.row === row).length}</b>
+                      <button type="button" onClick={() => addPost(row)} className="rounded-full bg-slate-100 px-3 py-1 font-semibold active:bg-slate-200">+ Add</button>
+                    </span>))}
+                </div>
+                {layout.filter((p) => p.row === "f").length < 2 && <p className="text-xs text-amber-800">Heads up: the front beam has fewer than 2 posts.</p>}
               </section>
 
               {(fanOn || puck) && (

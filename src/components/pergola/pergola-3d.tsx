@@ -2,7 +2,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { NONE, PREVIEW_SIZE, lightKind, type PergolaDesign } from "@/lib/pergola-design";
+import { NONE, PREVIEW_SIZE, lightKind, postLayout, type PergolaDesign } from "@/lib/pergola-design";
 
 /** Colors (hex) for the parts, already looked up from the Settings lists. */
 export type Palette = { post: string; rafter: string; ceiling: string };
@@ -46,34 +46,32 @@ function buildPergola(d: PergolaDesign, pal: Palette) {
   const attached = d.mount === "attached";
   const postM = mat(pal.post), rafterM = mat(pal.rafter);
   const beamTop = H + BEAM_H;
-  const back = attached ? -D / 2 - OVER : -D / 2; // where the back of the structure is (the wall for attached)
+  // Width and depth are the roof's outside size. Beams run 1 ft in from the front and back edges (attached: the back is the wall).
+  const back = -D / 2;
+  const rows = attached ? [D / 2 - OVER] : [D / 2 - OVER, -D / 2 + OVER];
 
-  // Posts: corners plus one every 12 ft or so along the front (and back when freestanding).
-  const n = Math.max(2, Math.ceil(W / 12) + 1);
-  const xs = Array.from({ length: n }, (_, i) => -W / 2 + POST / 2 + (i * (W - POST)) / (n - 1));
-  const rows = attached ? [D / 2 - POST / 2] : [D / 2 - POST / 2, -D / 2 + POST / 2];
-  for (const z of rows) for (const x of xs) {
+  // Posts: wherever the rep put them along each beam (always at least 1 ft in from the ends).
+  for (const p of postLayout(d)) {
+    const x = -W / 2 + p.x, z = p.row === "f" ? rows[0] : rows[1];
     g.add(box(POST, H, POST, postM, x, H / 2, z));
     g.add(box(POST + 0.25, 0.25, POST + 0.25, postM, x, 0.125, z)); // base plate
-    // Beam on the posts, overhanging each side.
   }
-  for (const z of rows) g.add(box(W + OVER * 2, BEAM_H, BEAM_W, postM, 0, H + BEAM_H / 2, z));
+  for (const z of rows) g.add(box(W, BEAM_H, BEAM_W, postM, 0, H + BEAM_H / 2, z));
 
   // Attached: house wall with a ledger the rafters hang from.
   if (attached) {
     const wallH = Math.max(beamTop + 3, 11);
     const wall = box(W + 10, wallH, 0.6, mat("#e7dfd2", { roughness: 0.95, metalness: 0 }), 0, wallH / 2, back - 0.3);
     wall.castShadow = false; g.add(wall);
-    g.add(box(W + OVER * 2, BEAM_H, 0.25, postM, 0, H + BEAM_H / 2, back + 0.125));
+    g.add(box(W, BEAM_H, 0.25, postM, 0, H + BEAM_H / 2, back + 0.125));
     // a sliding door so it reads as a house
     g.add(box(Math.min(8, W * 0.5), 7, 0.1, mat("#9fb3c4", { roughness: 0.2, metalness: 0.4 }), 0, 3.5, back + 0.02));
   }
 
-  // Rafters run front to back, every 2 ft across the width.
-  const rafterLen = attached ? D / 2 + OVER - back : D + OVER * 2;
-  const rafterZ = attached ? (D / 2 + OVER + back) / 2 : 0;
+  // Rafters run front to back the full depth, every 2 ft across the width.
+  const rafterLen = D, rafterZ = 0;
   const rx: number[] = [];
-  const span = W + OVER * 2 - RAFTER_W;
+  const span = W - RAFTER_W;
   const rn = Math.max(2, Math.round(span / RAFTER_GAP) + 1);
   for (let i = 0; i < rn; i++) rx.push(-span / 2 + (i * span) / (rn - 1));
   const rafterY = beamTop + RAFTER_H / 2;
@@ -83,17 +81,16 @@ function buildPergola(d: PergolaDesign, pal: Palette) {
   if (d.top === "solid") {
     // Roof panel: white on top, the ceiling color underneath.
     const roofTop = mat("#f1f1ee"), under = mat(pal.ceiling, { roughness: 0.7 });
-    const panel = box(W + OVER * 2 + 0.2, 0.22, rafterLen + 0.2, [roofTop, roofTop, roofTop, under, roofTop, roofTop], 0, topOfRafters + 0.11, rafterZ);
-    g.add(panel);
+    g.add(box(W + 0.2, 0.22, rafterLen + 0.2, [roofTop, roofTop, roofTop, under, roofTop, roofTop], 0, topOfRafters + 0.11, rafterZ));
   } else {
-    // Lattice: slats across the rafters (shows open-top until a top is chosen, too).
+    // Lattice: slats across the rafters (shows see-through until a top is chosen).
     const sn = Math.floor(rafterLen / SLAT_GAP);
     const at: [number, number, number][] = [];
     for (let i = 0; i <= sn; i++) at.push([0, topOfRafters + SLAT / 2, rafterZ - rafterLen / 2 + SLAT / 2 + (i * (rafterLen - SLAT)) / sn]);
-    g.add(boxes(W + OVER * 2, SLAT, SLAT, d.top === "lattice" ? rafterM : mat(pal.rafter, { transparent: true, opacity: 0.35 }), at));
+    g.add(boxes(W, SLAT, SLAT, d.top === "lattice" ? rafterM : mat(pal.rafter, { transparent: true, opacity: 0.35 }), at));
   }
 
-  // Spots are 0..1 across the posts' footprint; front (y = 0) is +Z.
+  // Spots are 0..1 across the roof; front (y = 0) is +Z.
   const spot = (s: { x: number; y: number }) => new THREE.Vector3(-W / 2 + s.x * W, 0, D / 2 - s.y * D);
   const ceilingY = beamTop; // underside of the rafters
 
@@ -131,14 +128,14 @@ function buildPergola(d: PergolaDesign, pal: Palette) {
       pool.rotation.x = -Math.PI / 2; pool.position.set(p.x, 0.03, p.z); g.add(pool);
     }
   } else if (kind === "strip") {
-    for (const z of attached ? [D / 2 - POST / 2, back + 0.3] : rows) g.add(box(W + OVER * 2 - 0.2, 0.06, 0.12, glow, 0, H - 0.03, z + (z > 0 ? -BEAM_W / 2 + 0.06 : BEAM_W / 2 - 0.06)));
+    for (const z of attached ? [rows[0], back + 0.3] : rows) g.add(box(W - 0.2, 0.06, 0.12, glow, 0, H - 0.03, z + (z > 0 ? -BEAM_W / 2 + 0.06 : BEAM_W / 2 - 0.06)));
   } else if (kind === "string") {
     const bulb = new THREE.SphereGeometry(0.09, 10, 8);
     const strands = Math.max(2, Math.round(D / 5));
     for (let k = 0; k < strands; k++) {
-      const z = D / 2 - ((k + 0.5) * D) / strands;
+      const z = rows[0] - ((k + 0.5) * (rows[0] - (attached ? back : rows[1]))) / strands;
       const pts: THREE.Vector3[] = [];
-      for (let i = 0; i <= 24; i++) { const t = i / 24; pts.push(new THREE.Vector3(-W / 2 + t * W, ceilingY - 0.2 - Math.sin(t * Math.PI) * 0.9, z)); }
+      for (let i = 0; i <= 24; i++) { const t = i / 24; pts.push(new THREE.Vector3(-W / 2 + 0.5 + t * (W - 1), ceilingY - 0.2 - Math.sin(t * Math.PI) * 0.9, z)); }
       g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: "#222" })));
       pts.filter((_, i) => i % 2 === 0).forEach((p) => { const m = new THREE.Mesh(bulb, glow); m.position.copy(p).add(new THREE.Vector3(0, -0.1, 0)); g.add(m); });
     }
@@ -264,7 +261,7 @@ export const Pergola3D = forwardRef<Pergola3DHandle, { design: PergolaDesign; pa
     }, []);
 
     // Rebuild the model when the design changes. Re-frame only when the size changes a lot.
-    const sizeKey = `${design.width}|${design.depth}|${design.height}|${design.mount}`;
+    const sizeKey = `${design.width}|${design.depth}|${design.height}|${design.mount}`; // posts changing doesn't move the camera
     const lastSize = useRef<string | null>(null);
     useEffect(() => {
       const s = st.current; if (!s) return;
@@ -275,8 +272,9 @@ export const Pergola3D = forwardRef<Pergola3DHandle, { design: PergolaDesign; pa
       const { W, D } = dims(design);
       const pad = s.scene.getObjectByName("pad");
       if (pad) { s.scene.remove(pad); disposeTree(pad); }
-      const p = new THREE.Mesh(new THREE.PlaneGeometry(W + 6, D + 6), new THREE.MeshStandardMaterial({ color: "#d8cdb9", roughness: 0.95 }));
-      p.name = "pad"; p.rotation.x = -Math.PI / 2; p.position.set(0, 0.02, design.mount === "attached" ? -1 : 0); p.receiveShadow = true; s.scene.add(p);
+      const att = design.mount === "attached";
+      const p = new THREE.Mesh(new THREE.PlaneGeometry(W + 6, att ? D + 3 : D + 6), new THREE.MeshStandardMaterial({ color: "#d8cdb9", roughness: 0.95 }));
+      p.name = "pad"; p.rotation.x = -Math.PI / 2; p.position.set(0, 0.02, att ? 1.5 : 0); p.receiveShadow = true; s.scene.add(p);
       if (lastSize.current !== null && lastSize.current !== sizeKey) {
         const { pos, target } = viewFor("corner", design);
         s.camera.position.copy(pos); s.controls.target.copy(target); s.controls.update();

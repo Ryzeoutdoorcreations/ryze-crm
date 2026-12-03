@@ -84,8 +84,8 @@ const stoneBump = (hex: string) => canvasTex(`stoneb${hex}`, 512, (g) => {
  * A photo of the real material (the stacked stone pictures in Settings) made into a repeating texture: the edges are
  * cross-faded into each other so there's no seam where it repeats. Shows the flat color until the picture loads. One tile = 2 ft.
  */
-function photoTex(url: string, hex: string, seamless = true, repeat = 1) {
-  const key = `img${url}${seamless}${repeat}`;
+function photoTex(url: string, hex: string, seamless = true, repeat = 1, tint = 0) {
+  const key = `img${url}${seamless}${repeat}${tint ? hex + tint : ""}`;
   const hit = texCache.get(key); if (hit) return hit;
   const S = 512, c = document.createElement("canvas"); c.width = c.height = S;
   const g = c.getContext("2d")!; g.fillStyle = hex; g.fillRect(0, 0, S, S);
@@ -109,8 +109,11 @@ function photoTex(url: string, hex: string, seamless = true, repeat = 1) {
       return out;
     };
     // Tile photos (countertops) already repeat cleanly; stone photos get their edges blended.
-    if (seamless) { const a = blend(img, img.naturalWidth, img.naturalHeight, true); g.drawImage(blend(a, a.width, a.height, false), 0, 0, S, S); }
-    else g.drawImage(img, 0, 0, S, S);
+    const src = seamless ? (() => { const a = blend(img, img.naturalWidth, img.naturalHeight, true); return blend(a, a.width, a.height, false); })() : img;
+    if (tint) { // a gray texture photo (stucco) shading the picked color
+      g.globalAlpha = tint; g.globalCompositeOperation = "multiply"; g.drawImage(src, 0, 0, S, S);
+      g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
+    } else g.drawImage(src, 0, 0, S, S);
     t.needsUpdate = true;
   };
   img.src = url;
@@ -168,7 +171,11 @@ function makeMats(pal: BbqPalette): Mats {
   const ct = pal.counterImg ? photoTex(pal.counterImg, pal.counter, false, 1 / 3) : counterTex(pal.counter, pal.counterName, pal.counterStyle).clone();
   if (!pal.counterImg) { ct.needsUpdate = true; ct.repeat.set(0.25, 0.25); }
   return {
-    stucco: new THREE.MeshStandardMaterial({ map: stuccoTex(pal.stucco), roughness: 0.95, metalness: 0 }),
+    // Stucco: the smooth/textured photo (about 1 ft across) shades the color and gives the bumps.
+    stucco: pal.stuccoImg
+      ? new THREE.MeshStandardMaterial({ map: photoTex(pal.stuccoImg, pal.stucco, true, 2, /sandblast/.test(pal.stuccoImg) ? 0.32 : 0.28),
+        bumpMap: photoTex(pal.stuccoImg, "#808080", true, 2), bumpScale: /sandblast/.test(pal.stuccoImg) ? 1.4 : 1, roughness: 0.95, metalness: 0 })
+      : new THREE.MeshStandardMaterial({ map: stuccoTex(pal.stucco), roughness: 0.95, metalness: 0 }),
     stone: pal.stoneImg
       ? new THREE.MeshStandardMaterial({ map: photoTex(pal.stoneImg, pal.stone), bumpMap: photoTex(pal.stoneImg, pal.stone), bumpScale: 1.6, roughness: 0.9, metalness: 0 })
       : new THREE.MeshStandardMaterial({ map: stoneTex(pal.stone), bumpMap: stoneBump(pal.stone), bumpScale: 2.2, roughness: 0.92, metalness: 0 }),

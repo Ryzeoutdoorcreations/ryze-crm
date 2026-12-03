@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import {
   DEPTH, LIMITS, PIT_HEIGHT, frontEdge, pitFoot, pitPerimeter, bbqChecklist, bbqLines, bbqPalette, faceFinish, fitAt, ft, islandLength, islandOutline, itemProblems, legLength, legOuterKey,
   newFirepit, newIsland, runOf, shortName, unpricedParts, usesStone, usesStucco,
-  swatchBg, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices, type ColorChoice, type FaceKey, type Finish, type Firepit, type FirepitStyle, type Island, type Placed, type Run,
+  STUCCO_TEXTURES, swatchBg, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices, type ColorChoice, type FaceKey, type Finish, type Firepit, type FirepitStyle, type Island, type Placed, type Run,
 } from "@/lib/bbq-design";
 import type { Bbq3DHandle, BbqViewName } from "./bbq-3d";
 import { BbqPlan, type PlanPick } from "./bbq-plan";
@@ -439,7 +439,18 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
                 </section>)}
               {usesStucco(d) && (
                 <section className={card}>
-                  <h2 className={h2}>Stucco color</h2>
+                  <h2 className={h2}>Stucco</h2>
+                  <div className="grid grid-cols-2 gap-2">
+                    {STUCCO_TEXTURES.map((t) => {
+                      const on = d.stuccoTexture === t.key;
+                      return (
+                        <button key={t.key} type="button" onClick={() => set({ stuccoTexture: t.key })} aria-pressed={on}
+                          className={`flex items-center gap-3 rounded-xl border p-2 text-left text-sm font-medium transition active:scale-95 ${on ? "border-violet-600 ring-2 ring-violet-300 text-violet-900" : "border-slate-200 text-slate-700"}`}>
+                          <span className="h-12 w-12 shrink-0 rounded-lg border border-black/10" style={{ background: swatchBg({ hex: "#ddd", img: t.img }) }} />
+                          <span className="leading-tight">{t.label}</span>
+                        </button>);
+                    })}
+                  </div>
                   <Swatches list={choices.stuccoColors} value={d.stuccoColor} onPick={(n) => set({ stuccoColor: n })} empty="No stucco colors set up yet." />
                 </section>)}
               {usesStone(d) && (

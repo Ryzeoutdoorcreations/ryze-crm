@@ -99,16 +99,21 @@ export const privacyLayout = (d: PergolaDesign) => { const ok = privacySides(d);
 export const dropWords = (w: PrivacyWall, d: PergolaDesign) => w.drop >= (d.height ?? PREVIEW_SIZE.height) ? "full height" : `${ft(w.drop)} down from the top`;
 export const privacySummary = (d: PergolaDesign) => privacyLayout(d).map((w) => `${SIDE_LABEL[w.side]} (${dropWords(w, d)})`).join(", ");
 
-export type ColorChoice = { name: string; hex: string };
+/** `img`: an optional picture of the real material (a site path like /bbq/stone/x.webp, or an https link). */
+export type ColorChoice = { name: string; hex: string; img?: string };
 export type PergolaChoices = { postColors: ColorChoice[]; rafterColors: ColorChoice[]; coverColors: ColorChoice[]; ceilingColors: ColorChoice[]; fans: string[]; lights: string[] };
 
-/** "Name | #hex" per line. A line without a usable color gets a neutral gray. */
+/** "Name | #hex" per line, optionally "| picture link" after it. A line without a usable color gets a neutral gray. */
 export function parseColors(text: string): ColorChoice[] {
   return text.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
-    const [name, hex] = l.split("|").map((s) => s.trim());
-    return { name, hex: /^#[0-9a-f]{6}$/i.test(hex ?? "") ? hex.toLowerCase() : "#9ca3af" };
+    const [name, hex, img] = l.split("|").map((s) => s.trim());
+    const c: ColorChoice = { name, hex: /^#[0-9a-f]{6}$/i.test(hex ?? "") ? hex.toLowerCase() : "#9ca3af" };
+    if (img && /^(\/(?!\/)[\w\-./]+|https:\/\/[^\s"'()<>]+)$/.test(img)) c.img = img;
+    return c;
   }).filter((c) => c.name);
 }
+/** CSS background for a color swatch: the material's picture when there is one, else the flat color. */
+export const swatchBg = (c: { hex: string; img?: string | null }) => (c.img ? `${c.hex} url("${c.img}") center / cover` : c.hex);
 export const parseList = (text: string) => [...new Set(text.split("\n").map((l) => l.trim()).filter(Boolean))];
 
 export const colorHex = (list: ColorChoice[], name: string | null, fallback: string) => list.find((c) => c.name === name)?.hex ?? fallback;

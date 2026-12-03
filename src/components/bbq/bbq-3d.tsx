@@ -72,7 +72,6 @@ const stoneTex = (hex: string) => canvasTex(`stone${hex}`, 512, (g) => {
     g.fillStyle = "rgba(0,0,0,0.18)"; g.fillRect(p.x + gap, row.y + row.h - gap - 2, p.w - gap * 2, 2);
     for (let i = 0; i < (p.w * row.h) / 60; i++) { g.fillStyle = shade(p.c, (r() - 0.5) * 0.14); g.fillRect(p.x + r() * p.w, row.y + r() * row.h, 2, 2); }
   }
-  // wrap the left/right edges so the tile repeats cleanly
 });
 const stoneBump = (hex: string) => canvasTex(`stoneb${hex}`, 512, (g) => {
   const r = rng(hashStr(hex) ^ 77);
@@ -81,6 +80,42 @@ const stoneBump = (hex: string) => canvasTex(`stoneb${hex}`, 512, (g) => {
     const v = 150 + Math.floor(r() * 100); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(p.x + 3, row.y + 3, p.w - 6, row.h - 6);
   }
 }, false);
+/**
+ * A photo of the real material (the stacked stone pictures in Settings) made into a repeating texture: the edges are
+ * cross-faded into each other so there's no seam where it repeats. Shows the flat color until the picture loads. One tile = 2 ft.
+ */
+function photoTex(url: string, hex: string, seamless = true, repeat = 1) {
+  const key = `img${url}${seamless}${repeat}`;
+  const hit = texCache.get(key); if (hit) return hit;
+  const S = 512, c = document.createElement("canvas"); c.width = c.height = S;
+  const g = c.getContext("2d")!; g.fillStyle = hex; g.fillRect(0, 0, S, S);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.colorSpace = THREE.SRGBColorSpace; t.repeat.set(repeat, repeat);
+  texCache.set(key, t);
+  const img = new Image(); img.crossOrigin = "anonymous";
+  img.onload = () => {
+    const blend = (src: CanvasImageSource, w: number, h: number, horiz: boolean) => {
+      const B = Math.round((horiz ? w : h) * 0.14);
+      const out = document.createElement("canvas"); out.width = horiz ? w - B : w; out.height = horiz ? h : h - B;
+      const o = out.getContext("2d")!; o.drawImage(src, 0, 0);
+      // The strip just past the cut, laid over the start and faded out, so the last pixel meets the first.
+      const strip = document.createElement("canvas"); strip.width = horiz ? B : w; strip.height = horiz ? h : B;
+      const s = strip.getContext("2d")!;
+      if (horiz) s.drawImage(src, w - B, 0, B, h, 0, 0, B, h); else s.drawImage(src, 0, h - B, w, B, 0, 0, w, B);
+      const fade = horiz ? s.createLinearGradient(0, 0, B, 0) : s.createLinearGradient(0, 0, 0, B);
+      fade.addColorStop(0, "rgba(0,0,0,1)"); fade.addColorStop(1, "rgba(0,0,0,0)");
+      s.globalCompositeOperation = "destination-in"; s.fillStyle = fade; s.fillRect(0, 0, strip.width, strip.height);
+      o.drawImage(strip, 0, 0);
+      return out;
+    };
+    // Tile photos (countertops) already repeat cleanly; stone photos get their edges blended.
+    if (seamless) { const a = blend(img, img.naturalWidth, img.naturalHeight, true); g.drawImage(blend(a, a.width, a.height, false), 0, 0, S, S); }
+    else g.drawImage(img, 0, 0, S, S);
+    t.needsUpdate = true;
+  };
+  img.src = url;
+  return t;
+}
 /** Countertop: plain porcelain/quartz, marble veining for marble-look colors, speckles for granite, mottled for concrete, grain for wood. One tile = 4 ft. */
 const counterTex = (hex: string, colorName: string, style: string) => canvasTex(`ct${hex}${colorName}${style}`, 1024, (g, s) => {
   const r = rng(hashStr(hex + colorName + style));
@@ -129,11 +164,15 @@ const paverTex = () => canvasTex("pavers", 512, (g) => {
 type Mats = { stucco: THREE.Material; stone: THREE.Material; counter: THREE.Material; steel: THREE.Material; darkSteel: THREE.Material; black: THREE.Material; glass: THREE.Material };
 function makeMats(pal: BbqPalette): Mats {
   const style = pal.counterStyle.toLowerCase();
-  const ct = counterTex(pal.counter, pal.counterName, pal.counterStyle).clone(); ct.needsUpdate = true; ct.repeat.set(0.25, 0.25);
+  // A countertop photo covers about 3 ft (the slab's texture is in feet).
+  const ct = pal.counterImg ? photoTex(pal.counterImg, pal.counter, false, 1 / 3) : counterTex(pal.counter, pal.counterName, pal.counterStyle).clone();
+  if (!pal.counterImg) { ct.needsUpdate = true; ct.repeat.set(0.25, 0.25); }
   return {
     stucco: new THREE.MeshStandardMaterial({ map: stuccoTex(pal.stucco), roughness: 0.95, metalness: 0 }),
-    stone: new THREE.MeshStandardMaterial({ map: stoneTex(pal.stone), bumpMap: stoneBump(pal.stone), bumpScale: 2.2, roughness: 0.92, metalness: 0 }),
-    counter: new THREE.MeshStandardMaterial({ map: ct, roughness: /concrete/.test(style) || /concrete/i.test(pal.counterName) ? 0.75 : /wood/i.test(pal.counterName) ? 0.55 : 0.22, metalness: 0.02 }),
+    stone: pal.stoneImg
+      ? new THREE.MeshStandardMaterial({ map: photoTex(pal.stoneImg, pal.stone), bumpMap: photoTex(pal.stoneImg, pal.stone), bumpScale: 1.6, roughness: 0.9, metalness: 0 })
+      : new THREE.MeshStandardMaterial({ map: stoneTex(pal.stone), bumpMap: stoneBump(pal.stone), bumpScale: 2.2, roughness: 0.92, metalness: 0 }),
+    counter: new THREE.MeshStandardMaterial({ map: ct, roughness: pal.counterImg ? 0.3 : /concrete/.test(style) || /concrete/i.test(pal.counterName) ? 0.75 : /wood/i.test(pal.counterName) ? 0.55 : 0.22, metalness: 0.02 }),
     steel: new THREE.MeshStandardMaterial({ color: "#c8ccd0", metalness: 0.85, roughness: 0.28 }),
     darkSteel: new THREE.MeshStandardMaterial({ color: "#6f747a", metalness: 0.8, roughness: 0.35 }),
     black: new THREE.MeshStandardMaterial({ color: "#1d1d1f", metalness: 0.3, roughness: 0.55 }),

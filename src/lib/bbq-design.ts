@@ -17,6 +17,7 @@
  */
 import { NONE, parseColors, parseList, type ColorChoice } from "./pergola-design";
 export { NONE, parseColors, parseList };
+export { swatchBg } from "./pergola-design";
 export type { ColorChoice };
 
 // ───────────── Sizes (feet) ─────────────
@@ -314,10 +315,10 @@ export const FIREPIT_LABEL: Record<FirepitStyle, string> = { square: "Square fir
 // ───────────── Choices (Settings > BBQ island designer) ─────────────
 export type BbqChoices = { counterStyles: string[]; counterColors: ColorChoice[]; stuccoColors: ColorChoice[]; stoneColors: ColorChoice[] };
 export const colorHex = (list: ColorChoice[], name: string | null, fallback: string) => list.find((c) => c.name === name)?.hex ?? fallback;
-export type BbqPalette = { counter: string; counterName: string; counterStyle: string; stucco: string; stone: string };
+export type BbqPalette = { counter: string; /** Photo of the countertop, used as the 3D texture. */ counterImg: string | null; counterName: string; counterStyle: string; stucco: string; stone: string; /** Photo of the stacked stone, used as the 3D texture. */ stoneImg: string | null };
 export const bbqPalette = (d: BbqDesign, c: BbqChoices): BbqPalette => ({
-  counter: colorHex(c.counterColors, d.counterColor, "#d9d7d2"), counterName: d.counterColor ?? "", counterStyle: d.counterStyle ?? "",
-  stucco: colorHex(c.stuccoColors, d.stuccoColor, "#d8cbb6"), stone: colorHex(c.stoneColors, d.stoneColor, "#9a8f80"),
+  counter: colorHex(c.counterColors, d.counterColor, "#d9d7d2"), counterImg: c.counterColors.find((x) => x.name === d.counterColor)?.img ?? null, counterName: d.counterColor ?? "", counterStyle: d.counterStyle ?? "",
+  stucco: colorHex(c.stuccoColors, d.stuccoColor, "#d8cbb6"), stone: colorHex(c.stoneColors, d.stoneColor, "#9a8f80"), stoneImg: c.stoneColors.find((x) => x.name === d.stoneColor)?.img ?? null,
 });
 
 // ───────────── Checklist ─────────────
@@ -387,10 +388,10 @@ export function bbqRows(d: BbqDesign, acc: Map<string, Accessory>): { label: str
 
 // ───────────── Defaults for Settings ─────────────
 export const DEFAULT_BBQ_CHOICES = {
-  counterStyles: "Porcelain\nGranite\nQuartz",
-  counterColors: "Calacatta White | #eceae5\nCarrara Gray | #d6d7d5\nStatuario | #f1f0ec\nTravertine | #d9c7a6\nConcrete Gray | #9d9c97\nAbsolute Black | #202022\nWalnut Wood Look | #7e5f43",
+  counterStyles: "Porcelain tile\nGranite\nQuartz",
+  counterColors: "Eclipse Night | #26201f | /bbq/counter/eclipse-night.webp\nOnyx Noir | #312a26 | /bbq/counter/onyx-noir.webp\nMilano Night | #1b181c | /bbq/counter/milano-night.webp\nLuxe Umber | #635651 | /bbq/counter/luxe-umber.webp\nCentennial Gray II | #b5acad | /bbq/counter/centennial-gray-ii.webp\nOdessa Beige | #dfd2c5 | /bbq/counter/odessa-beige.webp\nPhoenix Sand | #ede7de | /bbq/counter/phoenix-sand.webp\nHarmony White | #eeecec | /bbq/counter/harmony-white.webp\nAlto Bianco | #f5f5f5 | /bbq/counter/alto-bianco.webp\nAlaria | #e3e0de | /bbq/counter/alaria.webp",
   stuccoColors: "Match the house | #d9cbb4\nWhite | #ece8df\nSand | #d6c3a1\nDesert Tan | #c4a77f\nAdobe | #b4876a\nMocha | #866a54\nGray | #a8a7a2\nCharcoal | #4d4d4d",
-  stoneColors: "Gray Ledgestone | #8b8a86\nDesert Blend | #b09676\nSierra Blend | #9a7d62\nAlaska White | #d6d2c9\nCharcoal | #4b4a48",
+  stoneColors: "Ravenna Beige | #c8b19b | /bbq/stone/ravenna-beige.webp\nSierra Sands | #998979 | /bbq/stone/sierra-sands.webp\nJura Slate | #907961 | /bbq/stone/jura-slate.webp\nMonterey Black | #676866 | /bbq/stone/monterey-black.webp\nMidnight Eclipse | #959a9c | /bbq/stone/midnight-eclipse.webp",
 };
 
 // ───────────── Prices (Settings > BBQ island designer) ─────────────

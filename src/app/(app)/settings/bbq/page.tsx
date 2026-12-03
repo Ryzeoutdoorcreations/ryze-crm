@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { getSetting } from "@/lib/settings";
 import { bbqCosts, bbqPrices, kitchenProducts } from "@/lib/bbq";
-import { BBQ_PRICE_LABELS, DEFAULT_BBQ_COSTS, parseColors, parseList, shortName, type BbqPrices } from "@/lib/bbq-design";
+import { BBQ_PRICE_LABELS, DEFAULT_BBQ_COSTS, parseColors, swatchBg, parseList, shortName, type BbqPrices } from "@/lib/bbq-design";
 import { requirePriceBookAdmin } from "../price-book/actions";
 import { saveBbqSettingsAction } from "./actions";
 
@@ -23,7 +23,7 @@ export default async function BbqSettingsPage({ searchParams }: { searchParams: 
       <textarea name={name} defaultValue={value} rows={Math.max(4, value.split("\n").length + 1)} className={area} />
       <span className="flex flex-wrap gap-2 pt-1">{parseColors(value).map((c) => (
         <span key={c.name} className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700">
-          <span className="h-4 w-4 rounded-full border border-black/10" style={{ background: c.hex }} />{c.name}</span>))}</span>
+          <span className="h-4 w-4 rounded-full border border-black/10" style={{ background: swatchBg(c) }} />{c.name}</span>))}</span>
     </label>);
   const keys = Object.keys(BBQ_PRICE_LABELS) as (keyof BbqPrices)[];
   return (
@@ -39,9 +39,9 @@ export default async function BbqSettingsPage({ searchParams }: { searchParams: 
           <span className="block text-xs text-slate-500">One per line. A name with &quot;granite&quot; draws speckles, &quot;concrete&quot; a matte finish.</span>
           <textarea name="counterStyles" defaultValue={styles} rows={Math.max(3, parseList(styles).length + 1)} className={area} />
         </label>
-        {colorBox("counterColors", "Countertop colors", counter, "Names with Calacatta, Carrara, Statuario or marble draw veining; \"wood\" draws wood grain.")}
+        {colorBox("counterColors", "Countertop colors", counter, "Add \"| picture link\" after the color to use a photo of the tile in 3D. Without a picture, names with Calacatta, Carrara, Statuario or marble draw veining.")}
         {colorBox("stuccoColors", "Stucco colors", stucco, "Island and fire pit facing.")}
-        {colorBox("stoneColors", "Stacked stone colors", stone, "Island and fire pit facing.")}
+        {colorBox("stoneColors", "Stacked stone colors", stone, "Island and fire pit facing. Add \"| picture link\" after the color to use a photo of the stone in 3D.")}
         <fieldset className="space-y-2">
           <legend className="font-semibold text-slate-900">Prices and costs</legend>
           <p className="text-xs text-slate-500">The builder puts these on the quote by itself (sections &quot;Outdoor kitchen&quot; and &quot;Fire pit&quot;, plus an Accept/Decline gas line permit choice). A price left at $0 shows the rep a warning.</p>

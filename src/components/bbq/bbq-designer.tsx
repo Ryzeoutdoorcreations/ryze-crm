@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import {
   DEPTH, LIMITS, PIT_HEIGHT, frontEdge, pitFoot, pitPerimeter, bbqChecklist, bbqLines, bbqPalette, faceFinish, fitAt, ft, islandLength, islandOutline, itemProblems, legLength, legOuterKey,
   newFirepit, newIsland, runOf, shortName, unpricedParts, usesStone, usesStucco,
-  type Accessory, type BbqChoices, type BbqDesign, type BbqPrices, type ColorChoice, type FaceKey, type Finish, type Firepit, type FirepitStyle, type Island, type Placed, type Run,
+  swatchBg, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices, type ColorChoice, type FaceKey, type Finish, type Firepit, type FirepitStyle, type Island, type Placed, type Run,
 } from "@/lib/bbq-design";
 import type { Bbq3DHandle, BbqViewName } from "./bbq-3d";
 import { BbqPlan, type PlanPick } from "./bbq-plan";
@@ -28,7 +28,7 @@ function Swatches({ list, value, onPick, empty }: { list: ColorChoice[]; value: 
         return (
           <button key={c.name} type="button" onClick={() => onPick(c.name)} aria-pressed={on}
             className={`flex min-h-[4.5rem] flex-col items-center justify-center gap-1 rounded-xl border p-2 text-center text-xs font-medium transition active:scale-95 ${on ? "border-violet-600 ring-2 ring-violet-300 text-violet-900" : "border-slate-200 text-slate-700"}`}>
-            <span className="h-8 w-8 rounded-full border border-black/10 shadow-inner" style={{ background: c.hex }} />
+            <span className={`${c.img ? "h-12 w-12 rounded-lg" : "h-8 w-8 rounded-full"} border border-black/10 shadow-inner`} style={{ background: swatchBg(c) }} />
             <span className="leading-tight">{c.name}</span>
           </button>);
       })}

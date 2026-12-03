@@ -32,8 +32,11 @@ export type Shape = {
   notes?: string | null;
   /** "Add Dimensions": every side shows a dimension line on the drawing and its picture */
   dims?: boolean;
-  /** Symbols (counts): how wide each one is drawn, in feet */
+  /** Symbols (counts): how wide each one is drawn, in feet. Text: how big the letters are (1 = normal, 2 = twice as big) */
   size?: number | null;
+  /** Fill picked with the Fill tool or the Style button (David 2026-12-03): "#rrggbb" a plain colour, "p:turf" a built-in
+   *  pattern, "f:<id>" a picture from Settings › Drawing shapes › Fill colours & textures. Wins over the product's fill. */
+  fill?: string | null;
   /** Line look picked from the bottom bar: a colour (lines and outlines) and dashes */
   color?: string | null;
   dash?: "dashed" | "dotted" | null;
@@ -286,6 +289,7 @@ export function cleanDrawing(raw: unknown): DrawingData {
       pergolaDesignId: typeof s.pergolaDesignId === "string" ? s.pergolaDesignId.slice(0, 60) : null, notes: str(s.notes, 1000) || null,
       ...(s.dims === true ? { dims: true } : {}), ...(typeof s.size === "number" && Number.isFinite(s.size) && s.size > 0 && s.size <= 200 ? { size: s.size } : {}),
       ...(typeof s.color === "string" && /^#[0-9a-f]{6}$/i.test(s.color) ? { color: s.color } : {}), ...(s.dash === "dashed" || s.dash === "dotted" ? { dash: s.dash } : {}),
+      ...(s.kind === "area" && typeof s.fill === "string" && FILL_KEY.test(s.fill) ? { fill: s.fill } : {}),
       ...(typeof s.z === "number" && Number.isFinite(s.z) && s.z !== 0 ? { z: Math.max(-1e4, Math.min(1e4, s.z)) } : {}),
       ...(s.lock && typeof s.lock.w === "number" && s.lock.w > 0 && s.lock.w <= 200 && (s.lock.e === 0 || s.lock.e === 1) ? { lock: { w: s.lock.w, e: s.lock.e } } : {}),
       ...(typeof s.rot === "number" && Number.isFinite(s.rot) && s.rot % 360 !== 0 ? { rot: ((s.rot % 360) + 360) % 360 } : {}),
@@ -405,6 +409,34 @@ export function rollsText(rolls: number[], width = ROLL_WIDTH_FT) {
   for (const l of rolls) counts.set(l, (counts.get(l) ?? 0) + 1);
   const list = [...counts].sort((a, b) => b[0] - a[0]).map(([l, n]) => (n > 1 ? `${n} × ${l}'` : `${l}'`)).join(", ");
   return `${rolls.length} roll${rolls.length === 1 ? "" : "s"} ${width}' wide: ${list} (${(rolls.reduce((t, l) => t + l, 0) * width).toLocaleString("en-US")} sq ft of turf)`;
+}
+
+// ───────────── Fill colours & textures (David 2026-12-03, Settings › Drawing shapes) ─────────────
+/** What the Fill tool offers: a plain colour, a built-in pattern, or an uploaded picture (a small data URL, `ft` feet across). */
+export type DrawFill = { id: string; name: string; color?: string | null; pattern?: string | null; img?: string | null; ft?: number | null };
+export const FILL_KEY = /^(#[0-9a-f]{6}|p:[a-z_]{1,30}|f:[a-z0-9]{1,24})$/i;
+/** The key a shape stores for a fill */
+export const fillKey = (f: DrawFill) => (f.img ? `f:${f.id}` : f.pattern ? `p:${f.pattern}` : f.color ?? "");
+export const DEFAULT_FILLS: DrawFill[] = [
+  { id: "grass", name: "Grass", pattern: "turf" }, { id: "concrete", name: "Concrete", pattern: "concrete" }, { id: "pavers", name: "Pavers", pattern: "pavers" },
+  { id: "rock", name: "Rock", pattern: "gravel" }, { id: "dirt", name: "Dirt / mulch", pattern: "planter" },
+  { id: "water", name: "Water", color: "#38bdf8" }, { id: "green", name: "Green", color: "#16a34a" }, { id: "tan", name: "Tan", color: "#d6b98c" },
+  { id: "gray", name: "Gray", color: "#94a3b8" }, { id: "red", name: "Red", color: "#dc2626" }, { id: "yellow", name: "Yellow", color: "#facc15" }, { id: "white", name: "White", color: "#ffffff" },
+];
+export function cleanFills(v: unknown): DrawFill[] {
+  if (!Array.isArray(v)) return [];
+  return v.slice(0, 40).flatMap((x): DrawFill[] => {
+    if (!x || typeof x !== "object") return [];
+    const r = x as Record<string, unknown>;
+    const id = typeof r.id === "string" && /^[a-z0-9]{1,24}$/i.test(r.id) ? r.id : null, name = typeof r.name === "string" ? r.name.trim().slice(0, 40) : "";
+    if (!id || !name) return [];
+    const img = typeof r.img === "string" && /^data:image\/(png|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(r.img) && r.img.length <= 400_000 ? r.img : null;
+    const pattern = !img && typeof r.pattern === "string" && PATTERNS.some((p) => p.key === r.pattern) ? r.pattern : null;
+    const color = !img && !pattern && typeof r.color === "string" && /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : null;
+    if (!img && !pattern && !color) return [];
+    const ft = typeof r.ft === "number" && r.ft > 0 && r.ft <= 200 ? r.ft : null;
+    return [{ id, name, color, pattern, img, ft: img ? ft ?? 4 : null }];
+  });
 }
 
 // ───────────── Design tool settings per price book item (David 2026-12-03, Price book › Design tool) ─────────────

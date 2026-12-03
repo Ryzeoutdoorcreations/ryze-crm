@@ -10,7 +10,7 @@ import { getSetting } from "./settings";
 import { salesStage } from "./sales-flow";
 import { optionTotals, applyDiscount } from "./quote-math";
 import { withAlternatives } from "./arcsite";
-import { cleanDrawing, cleanLook, measureAll, itemQty, perOf, finishQty, rollSpec, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
+import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, perOf, finishQty, rollSpec, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
 import { symbolOf } from "@/components/site-drawing/geometry";
 import { PROPERTY_ORDER } from "@/lib/properties";
 
@@ -153,6 +153,13 @@ export async function quoteFromDrawing(drawingId: string, userId: string, target
 /** Default price book items per shape type ("Save as the default for Turf"), Setting drawings.kits. */
 export async function drawingKits(): Promise<Record<string, ShapeItem[]>> {
   try { const v = JSON.parse(String(await getSetting("drawings.kits")) || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
+}
+
+/** Fill colours & textures the Fill tool offers (Settings › Drawing shapes); the built-in set until someone changes it. */
+export async function drawingFills(): Promise<DrawFill[]> {
+  const raw = String(await getSetting("drawings.fills") || "");
+  if (!raw) return DEFAULT_FILLS;
+  try { return cleanFills(JSON.parse(raw)); } catch { return DEFAULT_FILLS; }
 }
 
 /** Line looks per price book item: new lines drawn with that item start in that colour and dash. */

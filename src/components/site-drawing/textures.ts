@@ -3,7 +3,7 @@
  * A shape uses its first price book item's drawing swatch (Settings > Price book > Drawing swatch); otherwise a built-in
  * pattern for its type. Runs in the browser: built-in patterns are drawn once on a small canvas and kept as a data URL.
  */
-import type { ProductDraw, Shape } from "@/lib/site-drawing";
+import type { DrawFill, ProductDraw, Shape } from "@/lib/site-drawing";
 
 export type Fill = { key: string; url: string; ft: number };
 export type SwatchProduct = { id: string; swatch?: boolean; swatchFt?: number | null; v?: number; draw?: ProductDraw | null };
@@ -107,12 +107,26 @@ export function solidFill(color: string): Fill | null {
   return { key, url, ft: 4 };
 }
 
+/** Pictures from Settings › Drawing shapes › Fill colours & textures, so a shape's "f:<id>" fill can be drawn anywhere. */
+const custom = new Map<string, { url: string; ft: number }>();
+export function registerFills(list: DrawFill[]) { for (const f of list) if (f.img) custom.set(f.id, { url: f.img, ft: f.ft && f.ft > 0 ? f.ft : 4 }); }
+/** A fill key ("#hex", "p:pattern", "f:id") as a pattern */
+export function fillFromKey(key: string): Fill | null {
+  if (key.startsWith("#")) return solidFill(key);
+  if (key.startsWith("p:")) return builtInFill(key.slice(2));
+  const c = key.startsWith("f:") ? custom.get(key.slice(2)) : undefined;
+  return c ? { key: `f-${key.slice(2)}`, url: c.url, ft: c.ft } : null;
+}
+/** The fill a shape stores, else the fill a fill choice stands for */
+export const fillOfChoice = (f: DrawFill): Fill | null => (f.img ? { key: `f-${f.id}`, url: f.img, ft: f.ft ?? 4 } : f.pattern ? builtInFill(f.pattern) : f.color ? solidFill(f.color) : null);
+
 /**
- * What a shape is filled with: its first item with a fill set in the price book (a pattern or plain colour) or a
+ * What a shape is filled with: the fill picked for the shape itself (Fill tool or Style), else its first item with a fill set in the price book (a pattern or plain colour) or a
  * drawing swatch picture, else the built-in pattern for its type.
  */
 export function fillFor(s: Shape, products: Map<string, SwatchProduct>): Fill | null {
   if (s.kind !== "area") return null;
+  if (s.fill) { const f = fillFromKey(s.fill); if (f) return f; }
   for (const it of s.items) {
     const p = products.get(it.productId), pat = p?.draw?.pattern;
     if (pat === "none") return p?.draw?.fill ? solidFill(p.draw.fill) : null;

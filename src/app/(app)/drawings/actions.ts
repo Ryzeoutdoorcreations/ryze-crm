@@ -6,7 +6,7 @@ import { requireAccess } from "@/lib/auth";
 import { assertCustomer } from "@/lib/scope";
 import { audit } from "@/lib/audit";
 import { setSetting } from "@/lib/settings";
-import { cleanDrawing, cleanLook, CATEGORIES, type ShapeItem } from "@/lib/site-drawing";
+import { cleanDrawing, cleanFills, cleanLook, CATEGORIES, type ShapeItem } from "@/lib/site-drawing";
 import { drawingKits, drawingLineLooks, drawingSymbols, quoteFromDrawing, type StoredSymbol } from "@/lib/site-drawings";
 import { locate } from "@/lib/geo";
 import { PROPERTY_ORDER } from "@/lib/properties";
@@ -136,6 +136,16 @@ export async function deleteSymbol(formData: FormData) {
   const id = str(formData, "id");
   await writeSymbols((await drawingSymbols()).filter((x) => x.id !== id), session.user.id);
   await audit(session.user.id, "drawing_symbol", id, "delete", {});
+}
+
+/** Managers: the fill colours & textures the Fill tool offers (Settings › Drawing shapes). null puts the built-in set back. */
+export async function saveDrawingFills(list: unknown) {
+  const session = await requireAccess("quotes", "approve");
+  const clean = list === null ? null : cleanFills(list);
+  await setSetting("drawings.fills", clean === null ? "" : JSON.stringify(clean), session.user.id);
+  await audit(session.user.id, "drawing_fills", "all", "update", { count: clean?.length ?? "default" });
+  revalidatePath("/settings/drawing-shapes");
+  return { ok: true as const };
 }
 
 /** Managers: the line look (colour, dashes) new lines drawn with this price book item start with. null clears it. */

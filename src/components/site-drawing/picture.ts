@@ -96,7 +96,7 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   const ftPx = (156543.03392 * Math.cos((pts[0][0] * Math.PI) / 180)) / 2 ** z * 3.280839895;
   const patterns = new Map<string, CanvasPattern>();
   await Promise.all(shapes.map(async (s) => {
-    const f = isReference(s.category) ? null : fillFor(s, products);
+    const f = isReference(s.category) && !s.fill ? null : fillFor(s, products);
     if (!f || patterns.has(f.key)) return;
     const img = await loadImg(f.url);
     if (!img) return;
@@ -120,7 +120,7 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
     ctx.lineCap = s.dash === "dotted" ? "round" : "butt";
     if (s.kind === "area" && xy.length >= 3) {
       ctx.beginPath(); xy.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath();
-      const f = !ref && s.category !== "cutout" ? fillFor(s, products) : null, pat = f ? patterns.get(f.key) : undefined;
+      const f = s.fill || (!ref && s.category !== "cutout") ? fillFor(s, products) : null, pat = f ? patterns.get(f.key) : undefined;
       if (pat) { ctx.globalAlpha = 0.95; ctx.fillStyle = pat; ctx.fill(); ctx.globalAlpha = 1; }
       else if (!ref) { ctx.fillStyle = c.color + (s.category === "cutout" ? "88" : "59"); ctx.fill(); }
       ctx.strokeStyle = s.color ?? (pat ? (light ? "#1f2937" : "#ffffff") : ref ? ink : c.color); ctx.lineWidth = s.color || s.dash ? 5 : pat ? 2 : ref ? 3 : 4; ctx.stroke();
@@ -250,9 +250,14 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
       ctx.closePath(); ctx.fillStyle = "#0f172a"; ctx.fill();
     }
     // plain text like ArcSite's, with a soft edge so it reads over the satellite
-    ctx.font = "500 26px system-ui, -apple-system, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
-    ctx.strokeStyle = light ? "rgba(251,250,247,.95)" : "rgba(255,255,255,.9)"; ctx.lineWidth = 7; ctx.strokeText(s.label.trim().slice(0, 80), x, y);
-    ctx.fillStyle = "#0f172a"; ctx.fillText(s.label.trim().slice(0, 80), x, y);
+    // the size picked with Annotate (S … XXL), one row per line
+    const tk = s.size && s.size > 0 ? s.size : 1, rows = s.label.trim().slice(0, 300).split("\n").slice(0, 8), lh = 30 * tk;
+    ctx.font = `500 ${Math.round(26 * tk)}px system-ui, -apple-system, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+    rows.forEach((row, i) => {
+      const ry = y + (i - (rows.length - 1) / 2) * lh;
+      ctx.strokeStyle = light ? "rgba(251,250,247,.95)" : "rgba(255,255,255,.9)"; ctx.lineWidth = 7 * tk; ctx.strokeText(row.slice(0, 80), x, ry);
+      ctx.fillStyle = "#0f172a"; ctx.fillText(row.slice(0, 80), x, ry);
+    });
   }
   // Scale bar and north arrow
   const ftPerPx = (156543.03392 * Math.cos((pts[0][0] * Math.PI) / 180)) / 2 ** z * 3.280839895;
@@ -277,7 +282,7 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
     ctx.save(); ctx.setLineDash(s.dash ? dashArray(s.dash, 4)! : ref ? [10, 7] : []); ctx.lineCap = s.dash === "dotted" ? "round" : "butt";
     if (s.category === "structure") { ctx.fillStyle = "#6b7280"; ctx.fillRect(sx, sy + 9, sw, 12); ctx.strokeStyle = "#111827"; ctx.lineWidth = 2; ctx.strokeRect(sx, sy + 9, sw, 12); }
     else if (s.kind === "area") {
-      const f = !ref && s.category !== "cutout" ? fillFor(s, products) : null, pat = f ? patterns.get(f.key) : undefined;
+      const f = s.fill || (!ref && s.category !== "cutout") ? fillFor(s, products) : null, pat = f ? patterns.get(f.key) : undefined;
       ctx.beginPath(); ctx.roundRect(sx, sy, sw, sh, 4);
       ctx.fillStyle = pat ?? (ref ? "#ffffff" : c.color + "59"); ctx.fill();
       ctx.strokeStyle = s.color ?? (pat ? "#1f2937" : ref ? "#111827" : c.color); ctx.lineWidth = s.color || s.dash ? 4 : 2.5; ctx.stroke();

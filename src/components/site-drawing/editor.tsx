@@ -20,12 +20,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, footprintFt, isOutline, isReference, itemQty, LINE_COLORS, measureAll, ROLL_FT, symbolFt,
-  UNIT_OF, OPS_ITEM, perOf, finishQty, rollSpec, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, turfRollsXY, rollsText, OPS_FALLBACK, type Basis, type DrawingData, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind } from "@/lib/site-drawing";
+  UNIT_OF, OPS_ITEM, perOf, finishQty, rollSpec, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, turfRollsXY, rollsText, OPS_FALLBACK, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
 import { saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook } from "@/app/(app)/drawings/actions";
 import { drawingPicture } from "./picture";
-import { builtInFill, fillFor } from "./textures";
+import { builtInFill, fillFor, fillOfChoice, registerFills } from "./textures";
 import { add, alignNudge, bbox, centroid, dist, edgeNormal, fmtFt, makeFrame, nearestOnSeg, polyArea, pushEdge, raysToLines, regionAt,
   rotateAround, setEdgeLength, simplifyLoop, simplifyPath, snapPoint, sub, type Seg, type XY } from "./geometry";
 
@@ -49,7 +49,20 @@ type Props = {
   mode?: "site" | "symbol";
   symbols?: DrawSymbol[];
   backHref?: string;
+  /** What the Fill tool offers (Settings › Drawing shapes › Fill colours & textures) */
+  fills?: DrawFill[];
 };
+const TEXT_SIZES = [{ k: 0.75, l: "S" }, { k: 1, l: "M" }, { k: 1.5, l: "L" }, { k: 2, l: "XL" }, { k: 3, l: "XXL" }];
+
+/** A fill choice's little square (pattern or colour) */
+function FillChip({ f, on, onClick }: { f: DrawFill | null; on: boolean; onClick: () => void }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => { setUrl(f ? fillOfChoice(f)?.url ?? null : null); }, [f]);
+  return <button type="button" onClick={onClick} aria-pressed={on} title={f?.name ?? "No fill"} aria-label={f ? `Fill with ${f.name}` : "No fill (outline only)"}
+    className={`flex w-14 shrink-0 flex-col items-center gap-1 rounded-xl p-1 text-[10px] font-medium leading-tight text-slate-700 ${on ? "bg-orange-50 ring-2 ring-orange-500" : "hover:bg-slate-100"}`}>
+    <span className="h-9 w-9 rounded-lg border border-slate-300" style={f ? { backgroundImage: url ? `url(${url})` : undefined, backgroundSize: "22px 22px", backgroundColor: "#fff" } : { background: "linear-gradient(135deg,#fff 45%,#ef4444 45%,#ef4444 55%,#fff 55%)" }} />
+    <span className="line-clamp-2 w-full text-center">{f?.name ?? "None"}</span></button>;
+}
 type Tool = "select" | "multi" | "lines" | "pen" | "rect" | "wall" | "symbol" | "fill" | "distance" | "text" | "callout" | "roll" | "calibrate";
 type Group = "draw" | "fill" | "measure" | "annotate" | "multi" | "product";
 type Panel = "none" | "shape" | "list" | "quote" | "import" | "products";
@@ -300,6 +313,10 @@ export function SiteDrawingEditor(p: Props) {
   const [history, setHistory] = useState<Shape[][]>([]);
   const [future, setFuture] = useState<Shape[][]>([]);
   const [tool, setTool] = useState<Tool>("select");
+  // Fill colours & textures (David 2026-12-03): what the Fill tool fills with when no product is picked, and the next text's size
+  useMemo(() => registerFills(p.fills ?? []), [p.fills]);
+  const [fillWith, setFillWith] = useState<string | null>(null);
+  const [textSize, setTextSize] = useState(1);
   const [drawAs, setDrawAs] = useState<DrawAs>({});
   const [menu, setMenu] = useState<Group | null>(null);
   const [pickCount, setPickCount] = useState(false);
@@ -307,7 +324,7 @@ export function SiteDrawingEditor(p: Props) {
   const [draft, setDraft] = useState<XY[]>([]);
   const [selIds, setSelIds] = useState<string[]>([]);
   /** Which pop-up sits above the bottom bar: Rotate's angles, Line's styles and colours, or Layer's front/back */
-  const [pop, setPop] = useState<"turn" | "style" | "layer" | "rolls" | null>(null);
+  const [pop, setPop] = useState<"turn" | "style" | "layer" | "rolls" | "fillpick" | null>(null);
   const [sat, setSat] = useState<SatFit>(p.data.sat ?? { rot: 0, scale: 1, dx: 0, dy: 0 });
   const [bgMenu, setBgMenu] = useState<"menu" | "rotate" | null>(null);
   const symbolMode = p.mode === "symbol";
@@ -491,7 +508,7 @@ export function SiteDrawingEditor(p: Props) {
   }, []);
 
   // ───── finishing shapes ─────
-  const finishShape = useCallback((ptsFt: XY[], kind: ShapeKind, opts: { wall?: boolean; dimension?: boolean; lock?: Shape["lock"] } = {}) => {
+  const finishShape = useCallback((ptsFt: XY[], kind: ShapeKind, opts: { wall?: boolean; dimension?: boolean; lock?: Shape["lock"]; fill?: string | null } = {}) => {
     const product = drawAs.productId ? productById.get(drawAs.productId) : undefined;
     // A border or curbing product closed into a loop stays a line (its linear feet), not a pink-filled area
     if (kind === "area" && !drawAs.measure && ((product && categoryOf(drawCategory(product)).kind === "line") || (!product && drawAs.category && categoryOf(drawAs.category).kind === "line"))) {
@@ -515,7 +532,7 @@ export function SiteDrawingEditor(p: Props) {
       : kind === "area" && isOutline(category) ? "Outline" : kind === "line" && isOutline(category) ? "Line" : baseName(category);
     const same = shapes.filter((s) => s.label.startsWith(base)).length;
     const look = product && (kind === "line" || kind === "area") && !opts.wall && !opts.dimension ? looks[product.id] : null;
-    const s: Shape = { id: rid(), kind, category, label: `${base}${same ? ` ${same + 1}` : ""}`, points: pts, items, ...(opts.lock ? { lock: opts.lock } : {}),
+    const s: Shape = { id: rid(), kind, category, label: `${base}${same ? ` ${same + 1}` : ""}`, points: pts, items, ...(opts.lock ? { lock: opts.lock } : {}), ...(opts.fill && kind === "area" ? { fill: opts.fill } : {}),
       ...(look?.color ? { color: look.color } : {}), ...(look?.dash ? { dash: look.dash } : {}) };
     commit([...shapes, s]);
     return s;
@@ -554,7 +571,7 @@ export function SiteDrawingEditor(p: Props) {
     }
   };
   const addText = (pts: XY[]) => {
-    const s: Shape = { id: rid(), kind: "text", category: "text", label: pts.length > 1 ? "Note" : "Text", points: pts.map(frame.toLL), items: [] };
+    const s: Shape = { id: rid(), kind: "text", category: "text", label: pts.length > 1 ? "Note" : "Text", points: pts.map(frame.toLL), items: [], ...(textSize !== 1 ? { size: textSize } : {}) };
     commit([...shapes, s]); setDraft([]); setTool("select"); pick([s.id], "shape");
   };
   /** Fill - Pick Internal Point: the closed area around the tap becomes a shape (or fills the shape that already is it). */
@@ -564,6 +581,12 @@ export function SiteDrawingEditor(p: Props) {
     const ra = polyArea(region), rc = centroid(region);
     const same = shapes.find((s) => s.kind === "area" && (ftOf.get(s.id)?.length ?? 0) >= 3 && Math.abs(polyArea(ftOf.get(s.id)!) - ra) < Math.max(0.5, ra * 0.01) && dist(centroid(ftOf.get(s.id)!), rc) < 0.5);
     const product = drawAs.productId ? productById.get(drawAs.productId) : undefined;
+    // a fill colour or texture (no product): just the look, not priced
+    if (!product && !drawAs.measure && fillWith) {
+      if (same) { commit(shapes.map((s) => (s.id === same.id ? { ...s, fill: fillWith } : s))); setFlash("Filled"); }
+      else if (finishShape(region, "area", { fill: fillWith })) setFlash("Filled");
+      return;
+    }
     if (same) {
       const next = product ? productOnShape(same, product) : drawAs.measure ? same : same;
       if (next !== same) commit(shapes.map((s) => (s.id === same.id ? next : s)));
@@ -1097,6 +1120,8 @@ export function SiteDrawingEditor(p: Props) {
     for (const s of selected) { map[s.id] = rotateAround(ftOf.get(s.id) ?? [], c, (deg * Math.PI) / 180); if (symOf(s)) extra[s.id] = { rot: (s.rot ?? 0) + deg }; }
     setPts(map, extra);
   };
+  /** Fill colour or texture on the picked areas (null takes it off) */
+  const fillSel = (fill: string | null) => commit(shapes.map((s) => (selIds.includes(s.id) && s.kind === "area" ? { ...s, fill } : s)));
   /** Line look: dashes and colour on the picked lines and outlines */
   const styleSel = (patch: Pick<Shape, "color"> | Pick<Shape, "dash">) =>
     commit(shapes.map((s) => (selIds.includes(s.id) && styleable(s) ? { ...s, ...patch } : s)));
@@ -1280,7 +1305,7 @@ export function SiteDrawingEditor(p: Props) {
   const drawing = (tool !== "select" && tool !== "multi") || !!placing;
   const areaOrder = useMemo(() => shapes.filter((s) => s.kind === "area").sort((a, b) => polyArea(ftOf.get(b.id) ?? []) - polyArea(ftOf.get(a.id) ?? [])), [shapes, ftOf]);
   const fills = new Map<string, { key: string; url: string; ft: number }>();
-  for (const s of areaOrder) { const f = !isReference(s.category) ? fillFor(s, productById) : null; if (f) fills.set(s.id, f); }
+  for (const s of areaOrder) { const f = s.fill || !isReference(s.category) ? fillFor(s, productById) : null; if (f) fills.set(s.id, f); }
   // custom shapes' own pattern fills (a turf or paver area drawn inside the shape)
   const symbolFills = [...new Set(shapes.flatMap((s) => symOf(s)?.parts.filter((x) => x.kind === "area").map((x) => x.category) ?? []))].flatMap((c) => builtInFill(c) ?? []);
   const patternDefs = [...new Map([...fills.values(), ...symbolFills].map((f) => [f.key, f])).values()];
@@ -1434,11 +1459,11 @@ export function SiteDrawingEditor(p: Props) {
           <path d={`M${Q[0]},${Q[1]}L${Q[0] - 13 * Math.cos(ang - 0.38)},${Q[1] - 13 * Math.sin(ang - 0.38)}L${Q[0] - 13 * Math.cos(ang + 0.38)},${Q[1] - 13 * Math.sin(ang + 0.38)}Z`} fill={col} />
         </g>);
       }
-      const linesTxt = (s.label || "Text").split("\n");
-      els.push(<text key={`t${s.id}`} data-sid={s.id} data-h={on && pts[1] && tool === "select" && p.canEdit ? "v:0" : undefined} x={P[0]} y={P[1] + 6 - (linesTxt.length - 1) * 9} textAnchor="middle" fontSize={17} fontWeight={500} fill={col}
+      const linesTxt = (s.label || "Text").split("\n"), tk = s.size && s.size > 0 ? s.size : 1;
+      els.push(<text key={`t${s.id}`} data-sid={s.id} data-h={on && pts[1] && tool === "select" && p.canEdit ? "v:0" : undefined} x={P[0]} y={P[1] + 6 * tk - (linesTxt.length - 1) * 9 * tk} textAnchor="middle" fontSize={17 * tk} fontWeight={500} fill={col}
         stroke={satellite ? "rgba(15,23,42,.8)" : "rgba(255,255,255,.9)"} strokeWidth={4} paintOrder="stroke" fontFamily="system-ui,-apple-system,sans-serif"
         style={{ pointerEvents: drawing ? "none" : "visiblePainted", cursor: "pointer" }}>
-        {linesTxt.map((l, i) => <tspan key={i} x={P[0]} dy={i ? 18 : 0}>{l}</tspan>)}</text>);
+        {linesTxt.map((l, i) => <tspan key={i} x={P[0]} dy={i ? 18 * tk : 0}>{l}</tspan>)}</text>);
     }
     // picked shape(s): the dashed box and its handles (ArcSite), corner squares and side diamonds, blue side lengths
     // Turf: where the 15 ft rolls go (seams, on every turf area) and which way they run (arrows and sizes, on picked ones)
@@ -1612,6 +1637,11 @@ export function SiteDrawingEditor(p: Props) {
         <label className="block text-xs font-medium text-slate-500">What it says
           <textarea autoFocus rows={3} value={sel.label} disabled={!p.canEdit} onFocus={(e) => { if (/^(Text|Note)$/.test(sel.label)) e.target.select(); }}
             onChange={(e) => setShapes(shapes.map((s) => (s.id === sel.id ? { ...s, label: e.target.value } : s)))} onBlur={() => commit(shapes)} className={`mt-1 ${field}`} /></label>
+        <div className="flex flex-wrap items-center gap-1.5" data-testid="text-size">
+          <span className="mr-1 text-xs font-medium text-slate-500">Size</span>
+          {TEXT_SIZES.map((t) => <button key={t.l} disabled={!p.canEdit} onClick={() => { update(sel.id, { size: t.k === 1 ? null : t.k }); setTextSize(t.k); }} aria-pressed={(sel.size ?? 1) === t.k} aria-label={`Text size ${t.l}`}
+            className={`min-w-[2.75rem] rounded-lg px-2.5 py-2 text-sm font-bold ${(sel.size ?? 1) === t.k ? "bg-orange-500 text-white" : "bg-slate-100 text-slate-700"}`}>{t.l}</button>)}
+        </div>
         <p className="text-xs text-slate-500">Shows on the drawing and its picture on the quote. Drag ✥ to move it.</p>
       </SidePanel>);
     const m = measured.get(sel.id)!, c = categoryOf(sel.category), ref = isReference(sel.category);
@@ -2008,6 +2038,16 @@ export function SiteDrawingEditor(p: Props) {
         {/* Drawing: the hint and Close / Undo point / Close shape / Done along the bottom (ArcSite's bottom bar) */}
         {tool !== "select" && !placing && (
           <div className={`${bottomSpot} w-[min(34rem,calc(100%-1.5rem))] rounded-2xl bg-white p-2 shadow-2xl md:w-[min(34rem,calc(100%-8.5rem))] ${panelOpen ? "max-md:hidden md:left-6 md:ml-0 md:max-w-[calc(100%-32rem)] md:translate-x-0" : ""}`}>
+            {tool === "fill" && !drawAs.productId && !drawAs.measure && (
+              <div className="mb-1.5 flex gap-1 overflow-x-auto border-b border-slate-100 pb-1.5" data-testid="fill-choices">
+                <FillChip f={null} on={!fillWith} onClick={() => setFillWith(null)} />
+                {(p.fills ?? []).map((f) => <FillChip key={f.id} f={f} on={fillWith === fillKey(f)} onClick={() => setFillWith(fillKey(f))} />)}
+              </div>)}
+            {(tool === "text" || tool === "callout") && (
+              <div className="mb-1.5 flex items-center gap-1 border-b border-slate-100 pb-1.5" data-testid="text-size-choices">
+                <span className="px-1 text-xs text-slate-600">Text size</span>
+                {TEXT_SIZES.map((t) => <button key={t.l} onClick={() => setTextSize(t.k)} aria-pressed={textSize === t.k} aria-label={`Text size ${t.l}`} className={`rounded-lg px-2.5 py-1.5 text-xs font-bold ${textSize === t.k ? "bg-orange-500 text-white" : "bg-slate-100 text-slate-700"}`}>{t.l}</button>)}
+              </div>)}
             <div className="flex items-center gap-1.5">
               <p className="min-w-0 flex-1 px-2 text-xs text-slate-600">{flash ? <b className="text-emerald-700" aria-live="polite">✓ {flash}</b> : <>{HINT[tool]}{(tool === "lines" || tool === "wall") && draft.length >= 2 ? " Tap the blue length to type it exactly." : ""}</>}</p>
               {(tool === "lines" || tool === "wall" || tool === "distance") && draft.length > 0 && <button onClick={() => setDraft(draft.slice(0, -1))} className={`${btn} shrink-0 border border-slate-200 text-slate-700`} aria-label="Undo point">↶</button>}
@@ -2059,6 +2099,17 @@ export function SiteDrawingEditor(p: Props) {
                   })()}
                 </div>);
             })()}
+            {pop === "fillpick" && (() => {
+              const areas = selected.filter((s) => s.kind === "area"), now = areas.every((s) => (s.fill ?? null) === (areas[0]?.fill ?? null)) ? areas[0]?.fill ?? null : undefined;
+              return (
+                <div className="absolute bottom-full left-1/2 mb-2 w-[min(26rem,calc(100vw-1rem))] -translate-x-1/2 rounded-2xl bg-white p-2 shadow-xl" data-testid="fill-pop">
+                  <p className="px-1 pb-1 text-xs text-slate-600">Fill colour or texture{areas.some((s) => s.items.length) ? " (shows instead of the product's look)" : ""}</p>
+                  <div className="flex flex-wrap gap-1">
+                    <FillChip f={null} on={now === null} onClick={() => fillSel(null)} />
+                    {(p.fills ?? []).map((f) => <FillChip key={f.id} f={f} on={now === fillKey(f)} onClick={() => fillSel(fillKey(f))} />)}
+                  </div>
+                </div>);
+            })()}
             {pop === "rolls" && (
               <div className="absolute bottom-full left-1/2 mb-2 w-max max-w-[calc(100vw-1rem)] -translate-x-1/2 rounded-2xl bg-white p-2 shadow-xl" data-testid="rolls-pop">
                 <p className="px-1 pb-1 text-xs text-slate-600">Turn the turf rolls (blade direction){selected.filter(isTurfShape).length > 1 ? ` on all ${selected.filter(isTurfShape).length} turf areas` : ""}</p>
@@ -2078,6 +2129,7 @@ export function SiteDrawingEditor(p: Props) {
               {barAction("more", "Select More", ICON.multi, () => { setPop(null); setTool("multi"); })}
               {barAction("move", "Move", ICON.move, () => setFlash("Drag the shape, or the ✥ in its middle, to move it."))}
               {!(sel?.kind === "text") && barAction("rotate", "Rotate", ICON.rotate, () => setPop(pop === "turn" ? null : "turn"), pop === "turn" ? "text-orange-600" : "text-slate-700")}
+              {selected.some((s) => s.kind === "area") && barAction("fillpick", "Fill", ICON.fill, () => setPop(pop === "fillpick" ? null : "fillpick"), pop === "fillpick" ? "text-orange-600" : "text-slate-700")}
               {selected.some(styleable) && barAction("line", "Line", ICON.lineStyle, () => setPop(pop === "style" ? null : "style"), pop === "style" ? "text-orange-600" : "text-slate-700")}
               {selected.some(isTurfShape) && barAction("rolls", "Rolls", ICON.roll, () => setPop(pop === "rolls" ? null : "rolls"), pop === "rolls" ? "text-orange-600" : "text-slate-700")}
               {!(sel?.kind === "text") && barAction("layer", "Layer", ICON.front, () => setPop(pop === "layer" ? null : "layer"), pop === "layer" ? "text-orange-600" : "text-slate-700")}

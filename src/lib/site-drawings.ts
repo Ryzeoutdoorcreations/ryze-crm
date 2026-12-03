@@ -10,7 +10,7 @@ import { getSetting } from "./settings";
 import { salesStage } from "./sales-flow";
 import { optionTotals, applyDiscount } from "./quote-math";
 import { withAlternatives } from "./arcsite";
-import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, perOf, finishQty, rollSpec, ownInstall, overOf, withOverage, isInstallFor, bestInstallFor, categoryForProduct, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
+import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, categoryForProduct, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
 import { symbolOf } from "@/components/site-drawing/geometry";
 import { PROPERTY_ORDER } from "@/lib/properties";
 
@@ -28,7 +28,7 @@ export async function drawingLines(raw: unknown) {
   const turf = new Map<string, { installed: number; bought: number; installId: string | null }>();
   let defaultInstall: (typeof products)[number] | null | undefined;
   // Pavers and other "installed + overage" items (David 2026-12-03): labor on the installed area + product on area + overage %
-  const over = new Map<string, { installed: number; pct: number; installId: string | null }>();
+  const over = new Map<string, { installed: number; pct: number; pallet: number | null; installId: string | null }>();
   let installItems: typeof products | undefined;
   for (const s of data.shapes) {
     if (isReference(s.category)) continue;
@@ -46,7 +46,7 @@ export async function drawingLines(raw: unknown) {
           const found = bestInstallFor(installItems, ovPr);
           if (found) { installId = found.id; if (!products.some((x) => x.id === found.id)) products.push(found); }
         }
-        const o = over.get(it.productId) ?? { installed: 0, pct: overOf(ovPr)!, installId };
+        const o = over.get(it.productId) ?? { installed: 0, pct: overOf(ovPr)!, pallet: palletOf(ovPr), installId };
         o.installed += itemQty(it, m.get(s.id)!); over.set(it.productId, o); totals.set(it.productId, o.installed);
         continue;
       }
@@ -79,11 +79,11 @@ export async function drawingLines(raw: unknown) {
     if (!p) continue;
     const o = over.get(p.id), oi = o?.installId ? products.find((x) => x.id === o.installId) : null;
     if (o) {
-      const bought = withOverage(o.installed, o.pct), noun = categoryOf(categoryForProduct(p)).label.replace(/ \(.*\)$/, "").toLowerCase();
+      const bought = withOverage(o.installed, o.pct, o.pallet), noun = categoryOf(categoryForProduct(p)).label.replace(/ \(.*\)$/, "").toLowerCase();
       lines.push({ productId: p.id, name: p.name, description: p.description, quantity: Math.round(qty * 100) / 100, unit: p.unit, unitPrice: Number(p.price),
         unitCost: Number(p.materialCost) + Number(p.laborCost), order: lines.length, section: p.section, choiceGroup: p.choiceGroup,
         turfMeta: { installed: o.installed, bought, install: ownInstall(p) ?? (oi ? { price: Number(oi.price), cost: Number(oi.materialCost) + Number(oi.laborCost) } : null),
-          note: `${Math.round(o.installed).toLocaleString("en-US")} sq ft installed · ${bought.toLocaleString("en-US")} sq ft of ${noun} (${o.pct}% overage)` } });
+          note: `${Math.round(o.installed).toLocaleString("en-US")} sq ft installed · ${bought.toLocaleString("en-US")} sq ft of ${noun}${o.pallet ? ` (${bought / o.pallet} pallet${bought / o.pallet === 1 ? "" : "s"} of ${o.pallet} sq ft)` : ""}` } });
       continue;
     }
     const t = turf.get(p.id), inst = t?.installId ? products.find((x) => x.id === t.installId) : null;

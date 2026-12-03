@@ -480,6 +480,8 @@ export type ProductDraw = {
   installPrice?: number; installCost?: number;
   /** "overage" (pavers, David 2026-12-03): % extra product bought on top of the installed area; labor is only on the installed area */
   over?: number;
+  /** Pavers come by the pallet (David 2026-12-03): the product rounds up to whole pallets of this many sq ft (100, 112 or 120) */
+  pallet?: number;
 };
 type DrawP = { name: string; unit: string; section?: string | null; draw?: ProductDraw | null; drawing?: unknown } | null | undefined;
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -494,7 +496,8 @@ export function cleanProductDraw(v: unknown): ProductDraw | null {
   if (r.pattern === "none" || PATTERNS.some((p) => p.key === r.pattern)) out.pattern = r.pattern as string;
   if (typeof r.fill === "string" && HEX.test(r.fill)) out.fill = r.fill;
   if (r.rule === "measure" || r.rule === "rolls" || r.rule === "per" || r.rule === "overage") out.rule = r.rule;
-  if (out.rule === "overage") out.over = num(r.over, 0, 100) ?? 10;
+  // the % overage was dropped (David 2026-12-03): pavers round up to whole pallets instead
+  if (out.rule === "overage") { const pl = num(r.pallet, 1, 10000); if (pl) out.pallet = pl; }
   if (out.rule === "rolls") { out.rollW = num(r.rollW, 1, 50) ?? ROLL_WIDTH_FT; out.rollMax = num(r.rollMax, 5, 500) ?? ROLL_MAX_FT; }
   if (out.rule === "per") {
     const per = num(r.per, 0.01, 100000);
@@ -527,10 +530,20 @@ export function rollSpec(p: DrawP): RollSpec {
  */
 export function overOf(p: DrawP): number | null {
   const d = drawOf(p);
-  return p && p.unit === "SQFT" && d?.rule === "overage" ? d.over ?? 10 : null;
+  return p && p.unit === "SQFT" && d?.rule === "overage" ? d.over ?? 0 : null;
 }
-/** Square feet of product bought for an installed area with an overage %, rounded up to the foot */
-export const withOverage = (installed: number, pct: number) => Math.ceil(installed * (1 + pct / 100) - 1e-6);
+/** Pallet size (sq ft per pallet) of an "installed + overage" item, or null when it's bought by the foot */
+export function palletOf(p: DrawP): number | null {
+  const d = drawOf(p);
+  return overOf(p) !== null && d?.pallet ? d.pallet : null;
+}
+/** The pallet sizes pavers come in (David 2026-12-03) */
+export const PALLET_SIZES = [100, 112, 120];
+/** Square feet of product bought for an installed area: plus the overage %, rounded up to the foot, then up to whole pallets */
+export const withOverage = (installed: number, pct: number, pallet?: number | null) => {
+  const ft = Math.ceil(installed * (1 + pct / 100) - 1e-6);
+  return pallet && ft > 0 ? Math.ceil(ft / pallet - 1e-9) * pallet : ft;
+};
 /** An installation (labor) item that goes with a product: sq ft, "install"/"labor" in its name, same kind of thing (Paver installation → pavers) */
 export function isInstallFor(inst: (DrawP & { id?: string }) | undefined, prod: DrawP & { id?: string }) {
   if (!inst || !prod || inst.unit !== "SQFT" || (inst.id && inst.id === prod.id)) return false;
@@ -569,7 +582,8 @@ export function finishQty(p: DrawP, total: number, per: ReturnType<typeof perOf>
 export function ruleText(p: DrawP, kind?: ShapeKind) {
   const d = drawOf(p), per = perOf(p, kind ?? (p?.unit === "LINFT" ? "line" : "area")), u = p?.unit === "LINFT" ? "ft" : "sq ft";
   const ov = overOf(p);
-  const parts = [ov !== null ? `installed + ${ov}% overage on product` : isTurfItem(p) ? `${rollSpec(p).w} ft rolls up to ${rollSpec(p).max} ft` : per ? `1 ${per.unit} per ${per.per} ${u}` : d?.rule === "measure" ? "as measured" : ""];
+  const pl = palletOf(p);
+  const parts = [ov !== null ? `installed + product${ov ? ` (+${ov}%)` : ""}${pl ? ` in ${pl} sq ft pallets` : ""}` : isTurfItem(p) ? `${rollSpec(p).w} ft rolls up to ${rollSpec(p).max} ft` : per ? `1 ${per.unit} per ${per.per} ${u}` : d?.rule === "measure" ? "as measured" : ""];
   if (d?.waste) parts.push(`+${d.waste}% waste`);
   if (d?.min) parts.push(`min ${d.min}`);
   return parts.filter(Boolean).join(" · ");

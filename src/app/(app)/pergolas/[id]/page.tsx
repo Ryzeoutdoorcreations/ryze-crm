@@ -9,6 +9,7 @@ import { customerPhotoAccess, customerPhotos } from "@/lib/photos";
 import { PERGOLA_STAGES, address, canSeePergola, customerSite, managesPergolas, pergolaChoices, pergolaDesignFor, pergolaWorkOrder, stageInfo } from "@/lib/pergola";
 import { designPalette } from "@/lib/pergola-design";
 import { PergolaShowcase } from "@/components/pergola/pergola-showcase";
+import { PergolaBuildSheet } from "@/components/pergola/pergola-build-sheet";
 import { PO_STATUS, PO_STYLE } from "@/lib/purchasing";
 import { assignInstallerAction, rebuildPergolaPoAction, saveDatesAction, saveNotesAction, setStageAction } from "../actions";
 import { PROPERTY_ORDER } from "@/lib/properties";
@@ -145,6 +146,14 @@ export default async function PergolaInstallPage({ params, searchParams }: { par
           <h2 className="font-semibold text-slate-900">Pergola design</h2>
           <PergolaShowcase design={design.design} palette={designPalette(design.design, choices)} forInstaller
             imageUrl={design.imageId ? `/pergolas/${i.id}/design-image?v=${design.imageAt}` : null} />
+        </section>
+      )}
+
+      {/* Installer plan (David 2026-12-03): every measurement and pick, to scale, to save or print */}
+      {design && (
+        <section className={`${card} space-y-2`}>
+          <h2 className="font-semibold text-slate-900">📐 Installer plan</h2>
+          <PergolaBuildSheet design={design.design} palette={designPalette(design.design, choices)} title={`Pergola install #${i.number}`} />
         </section>
       )}
 

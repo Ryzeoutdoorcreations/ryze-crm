@@ -10,7 +10,8 @@ export type Column = { id: string; name: string; color: string; closed: boolean;
 const usd = (n: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(n);
 const days = (iso: string) => Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000);
 
-export function Kanban({ columns, canEdit, onMove }: { columns: Column[]; canEdit: boolean; onMove: (cardId: string, stageId: string, reason?: string) => Promise<void> }) {
+/** `hideValue`: no dollar amounts anywhere (the pergola installer's board). */
+export function Kanban({ columns, canEdit, onMove, hideValue }: { columns: Column[]; canEdit: boolean; onMove: (cardId: string, stageId: string, reason?: string) => Promise<void>; hideValue?: boolean }) {
   const [pending, start] = useTransition();
   const [cols, move] = useOptimistic(columns, (state, { cardId, to }: { cardId: string; to: string }) => {
     const card = state.flatMap((c) => c.cards).find((c) => c.id === cardId);
@@ -47,7 +48,7 @@ export function Kanban({ columns, canEdit, onMove }: { columns: Column[]; canEdi
           <header className="px-3 py-2 border-b border-slate-200">
             <div className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full" style={{ background: col.color }} />
               <h2 className="font-semibold text-sm text-slate-900">{col.name}</h2><span className="ml-auto text-xs text-slate-500">{col.count}</span></div>
-            <p className="text-xs text-slate-500 tabular-nums mt-0.5">{usd(col.total)}{col.closed && col.count > col.cards.length ? ` · showing latest ${col.cards.length}` : ""}</p>
+            <p className="text-xs text-slate-500 tabular-nums mt-0.5">{hideValue ? `${col.count} job${col.count === 1 ? "" : "s"}` : usd(col.total)}{col.closed && col.count > col.cards.length ? ` · showing latest ${col.cards.length}` : ""}</p>
           </header>
           <div className="p-2 space-y-2 overflow-y-auto">
             {col.cards.map((card) => {
@@ -60,7 +61,7 @@ export function Kanban({ columns, canEdit, onMove }: { columns: Column[]; canEdi
                     <Link href={card.href} className="font-medium text-slate-900 hover:text-violet-700">{card.title}</Link>
                     {card.badge && <span className="ml-auto shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">{card.badge}</span>}
                   </div>
-                  <div className="flex justify-between mt-1 text-slate-600"><span className="tabular-nums">{usd(card.value)}</span><span className={stale ? "text-red-600" : ""}>{inStage}d in stage</span></div>
+                  <div className="flex justify-between mt-1 text-slate-600"><span className="tabular-nums">{hideValue ? "" : usd(card.value)}</span><span className={stale ? "text-red-600" : ""}>{inStage}d in stage</span></div>
                   <div className="text-xs text-slate-500 mt-1">{card.meta}</div>
                   {card.alert && <div className="text-xs text-red-600 mt-1">{card.alert}</div>}
                   {canEdit && (

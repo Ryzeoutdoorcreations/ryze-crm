@@ -8,7 +8,7 @@ import { TaskForm } from "./task-form";
 export async function TaskToolbar({ everyone, toggleHref, hideNew = false }: { everyone: boolean; toggleHref: (all: boolean) => string; hideNew?: boolean }) {
   const s = await getSession();
   if (!s) return null;
-  const team = hideNew ? [] : await db.user.findMany({ where: { deletedAt: null, active: true, role: { key: { not: "installer" } } }, orderBy: { name: "asc" }, select: { id: true, name: true } });
+  const team = hideNew ? [] : await db.user.findMany({ where: { deletedAt: null, active: true, role: { key: { notIn: ["installer", "pergola_installer"] } } }, orderBy: { name: "asc" }, select: { id: true, name: true } });
   const pill = (on: boolean) => `rounded-full border px-2.5 py-1 text-xs ${on ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 bg-white"}`;
   return (
     <div className="flex flex-wrap items-start gap-2">

@@ -49,7 +49,7 @@ export async function poPdf(id: string, opts: { showCost: boolean; logoUrl?: str
   text("Ryze Outdoor Creations", M + 56, y - 18, { size: 16, f: bold });
   text("Purchase order", M + 56, y - 34, { size: 10, color: grey });
   right(`PO #${po.number}`, W - M, y - 18, { size: 20, f: bold });
-  right(`Job #${po.job.number}  -  ${day(po.sentAt ?? po.createdAt)}`, W - M, y - 34, { color: grey });
+  right(`${po.job ? `Job #${po.job.number}  -  ` : ""}${day(po.sentAt ?? po.createdAt)}`, W - M, y - 34, { color: grey });
   y -= 70;
   page.drawLine({ start: { x: M, y }, end: { x: W - M, y }, color: line, thickness: 1 });
   y -= 20;

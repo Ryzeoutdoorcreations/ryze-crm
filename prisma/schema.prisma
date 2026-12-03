@@ -93,6 +93,7 @@ model User {
   eventLeads         Opportunity[] @relation("OpportunityEventWorker")
   textsSent          TextMessage[]
   photo              UserPhoto?
+  pergolaInstalls    PergolaInstall[] @relation("PergolaInstaller")
 }
 
 /// A person's profile photo (square JPEG, about 600px), kept apart from User so user lists never load the bytes.
@@ -180,6 +181,7 @@ model Customer {
   photos        JobPhoto[]
   photoShare    PhotoShare?
   changeOrders  ChangeOrder[]
+  pergolaInstalls PergolaInstall[]
 
   @@index([displayName])
   @@index([email])
@@ -592,6 +594,7 @@ model Job {
   reviewRequest   ReviewRequest?
   changeOrders    ChangeOrder[]
   reviews         Review[]
+  pergolaInstalls PergolaInstall[]
   /// Set when this job is the work for a service call (it sits in the Service Calls column)
   serviceCall ServiceCall? @relation("ServiceWork")
   /// Service calls about this finished project
@@ -879,6 +882,7 @@ model Contract {
   createdById   String?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
+  pergolaInstall PergolaInstall?
   invoices      Invoice[]
   @@index([customerId])
   @@index([opportunityId])
@@ -1289,8 +1293,12 @@ model BaseMaterial {
 model PurchaseOrder {
   id          String    @id @default(cuid())
   number      Int       @unique @default(autoincrement())
-  jobId       String
-  job         Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  /// Empty only for a pergola PO drafted at contract signing, before the project exists (filled in when it's created)
+  jobId       String?
+  job         Job?      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  /// Set on the pergola's PO (drafted automatically when a contract with a pergola is signed)
+  pergolaInstallId String?
+  pergolaInstall   PergolaInstall? @relation(fields: [pergolaInstallId], references: [id], onDelete: Cascade)
   vendorId    String?
   vendor      Vendor?   @relation(fields: [vendorId], references: [id], onDelete: SetNull)
   /// draft, sent, received, cancelled
@@ -1314,6 +1322,7 @@ model PurchaseOrder {
   bills       VendorBill[]
   @@index([jobId])
   @@index([status])
+  @@index([pergolaInstallId])
 }
 
 model PurchaseOrderLine {
@@ -2007,4 +2016,39 @@ model SocialChunk {
   data    Bytes
 
   @@id([mediaId, idx])
+}
+
+// ───────────── Pergola installs ─────────────
+
+/// Pergola install pipeline (David, 2026-12-02): a signed contract with a pergola lands here, its pergola PO is drafted,
+/// and the pergola installer works it through five stages (src/lib/pergola.ts). Separate from the production pipeline,
+/// so a turf + pergola job has both its usual production job and this card.
+model PergolaInstall {
+  id             String    @id @default(cuid())
+  number         Int       @unique @default(autoincrement())
+  customerId     String
+  customer       Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  contractId     String?   @unique
+  contract       Contract? @relation(fields: [contractId], references: [id], onDelete: SetNull)
+  /// The production job, once the deal is won (empty until the install date is picked)
+  jobId          String?
+  job            Job?      @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  /// site_visit, visit_scheduled, install_scheduled, in_production, completed (or cancelled when the contract is voided)
+  stage          String    @default("site_visit")
+  stageEnteredAt DateTime  @default(now())
+  installerId    String?
+  installer      User?     @relation("PergolaInstaller", fields: [installerId], references: [id], onDelete: SetNull)
+  siteVisitAt    DateTime?
+  installAt      DateTime?
+  completedAt    DateTime?
+  /// The pergola lines on the contract, by name (what the installer builds)
+  items          String[]  @default([])
+  notes          String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  purchaseOrders PurchaseOrder[]
+  @@index([stage])
+  @@index([installerId])
+  @@index([customerId])
+  @@index([jobId])
 }

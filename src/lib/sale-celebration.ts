@@ -19,7 +19,7 @@ import { repPhotoUrl } from "./rep-profile";
 import { SALE_CHANNEL, saleText, type SaleCard } from "./sale-card";
 
 /** Roles left out of the channel: subcontractor crews and hourly event staff. */
-const LEFT_OUT = ["installer", "event_staff"];
+const LEFT_OUT = ["installer", "pergola_installer", "event_staff"];
 
 const refKey = (contractId: string) => `sale:${contractId}`;
 const r2 = (v: number) => Math.round(v * 100) / 100;

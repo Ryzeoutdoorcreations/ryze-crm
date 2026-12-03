@@ -20,7 +20,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, footprintFt, isOutline, isReference, itemQty, LINE_COLORS, measureAll, ROLL_FT, symbolFt,
-  UNIT_OF, OPS_ITEM, perOf, finishQty, rollSpec, ownInstall, overOf, withOverage, isInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, turfRollsXY, rollsText, OPS_FALLBACK, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
+  UNIT_OF, OPS_ITEM, perOf, finishQty, rollSpec, ownInstall, overOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, turfRollsXY, rollsText, OPS_FALLBACK, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
 import { saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook } from "@/app/(app)/drawings/actions";
@@ -1234,7 +1234,7 @@ export function SiteDrawingEditor(p: Props) {
     if (!it || !pr) return null;
     const own = ownInstall(pr);
     const inst: DrawProduct | null = own ? { id: `inst-${pr.id}`, name: "installation", unit: "SQFT", price: own.price, section: null, sku: null }
-      : s.items.map((x) => productById.get(x.productId)).find((x) => isInstallFor(x, pr)) ?? p.products.find((x) => isInstallFor(x, pr)) ?? null;
+      : s.items.map((x) => productById.get(x.productId)).find((x) => isInstallFor(x, pr)) ?? bestInstallFor(p.products, pr) ?? null;
     return { it, pr, inst, pct: overOf(pr)!, installed: itemQty(it, measured.get(s.id)!) };
   }, [productById, measured, p.products]);
   const lines = useMemo(() => {

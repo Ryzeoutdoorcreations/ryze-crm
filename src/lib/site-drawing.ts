@@ -524,6 +524,14 @@ export function isInstallFor(inst: (DrawP & { id?: string }) | undefined, prod: 
   if (!inst || !prod || inst.unit !== "SQFT" || (inst.id && inst.id === prod.id)) return false;
   return /install|labor|labour/i.test(inst.name) && !/remov|demo|haul/i.test(inst.name) && categoryForProduct(inst) === categoryForProduct(prod);
 }
+/** The price book's installation item for a product: the one sharing a word with it wins (Paver- Travertine Installation for a travertine
+ *  paver), else a "standard" one, else the first. */
+export function bestInstallFor<T extends DrawP & { id?: string }>(list: readonly T[], prod: DrawP & { id?: string }): T | undefined {
+  const ws = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !/^(paver|pavers|install|installation|labor|labour|and|the|sqft|per)$/.test(w));
+  const mine = new Set(ws(prod!.name));
+  const score = (x: T) => ws(x!.name).filter((w) => mine.has(w)).length * 2 + (/standard/i.test(x!.name) ? 1 : 0);
+  return list.filter((x) => isInstallFor(x, prod)).sort((a, b) => score(b) - score(a))[0];
+}
 /** Turf's installed (labor) rate for this item, when the price book sets one on the item itself. */
 export function ownInstall(p: DrawP): { price: number; cost: number } | null {
   const d = drawOf(p);

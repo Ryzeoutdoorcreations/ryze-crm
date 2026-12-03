@@ -10,7 +10,7 @@ import { getSetting } from "./settings";
 import { salesStage } from "./sales-flow";
 import { optionTotals, applyDiscount } from "./quote-math";
 import { withAlternatives } from "./arcsite";
-import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, perOf, finishQty, rollSpec, ownInstall, overOf, withOverage, isInstallFor, categoryForProduct, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
+import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, perOf, finishQty, rollSpec, ownInstall, overOf, withOverage, isInstallFor, bestInstallFor, categoryForProduct, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
 import { symbolOf } from "@/components/site-drawing/geometry";
 import { PROPERTY_ORDER } from "@/lib/properties";
 
@@ -43,7 +43,7 @@ export async function drawingLines(raw: unknown) {
         let installId = s.items.map((x) => products.find((p) => p.id === x.productId)).find((x) => isInstallFor(x, ovPr))?.id ?? null;
         if (!installId) {
           installItems ??= await db.product.findMany({ where: { active: true, unit: "SQFT", OR: [{ name: { contains: "install", mode: "insensitive" } }, { name: { contains: "labor", mode: "insensitive" } }] }, orderBy: { updatedAt: "desc" } });
-          const found = installItems.find((x) => isInstallFor(x, ovPr));
+          const found = bestInstallFor(installItems, ovPr);
           if (found) { installId = found.id; if (!products.some((x) => x.id === found.id)) products.push(found); }
         }
         const o = over.get(it.productId) ?? { installed: 0, pct: overOf(ovPr)!, installId };

@@ -34,7 +34,9 @@ export const PREVIEW_LENGTH = 10;
 export type Finish = "stucco" | "stone";
 /** A side of an island. Straight: front, back, left, right. L shape adds the leg's inside and end; the leg's outside is left or right. */
 export type FaceKey = "front" | "back" | "left" | "right" | "legInner" | "legEnd";
-export type Run = "main" | "leg";
+/** "main" = the cook side (front), "leg" = the cook side of an L's leg; the rest are the other sides of the island (David 2026-12-03: items can go on any side). */
+export type Run = "main" | "leg" | "back" | "left" | "right" | "legEnd";
+export const RUNS: Run[] = ["main", "leg", "back", "left", "right", "legEnd"];
 /** One price book item placed on an island: which run, and where its center is (feet from the start of the run). */
 export type Placed = { uid: string; productId: string; island: number; run: Run; at: number };
 export type Island = {
@@ -173,13 +175,39 @@ export const legOuterKey = (i: Island): FaceKey => (i.legSide === "left" ? "left
 export type RunInfo = { run: Run; start: Pt; dir: Pt; normal: Pt; length: number; label: string };
 export function islandRuns(i: Island): RunInfo[] {
   const L = islandLength(i), h = DEPTH / 2;
-  if (i.shape !== "L") return [{ run: "main", start: { x: -L / 2, z: h }, dir: { x: 1, z: 0 }, normal: { x: 0, z: 1 }, length: L, label: "Front" }];
-  const G = legLength(i), right = i.legSide === "right";
-  return [
-    { run: "main", start: { x: right ? -L / 2 : -L / 2 + DEPTH, z: h }, dir: { x: 1, z: 0 }, normal: { x: 0, z: 1 }, length: L - DEPTH, label: "Front" },
-    { run: "leg", start: { x: right ? L / 2 - DEPTH : -L / 2 + DEPTH, z: h }, dir: { x: 0, z: 1 }, normal: { x: right ? -1 : 1, z: 0 }, length: G - DEPTH, label: "Leg" },
-  ];
+  const cook: RunInfo[] = i.shape !== "L" ? [{ run: "main", start: { x: -L / 2, z: h }, dir: { x: 1, z: 0 }, normal: { x: 0, z: 1 }, length: L, label: "Front (cook side)" }] : (() => {
+    const G = legLength(i), right = i.legSide === "right";
+    return [
+      { run: "main", start: { x: right ? -L / 2 : -L / 2 + DEPTH, z: h }, dir: { x: 1, z: 0 }, normal: { x: 0, z: 1 }, length: L - DEPTH, label: "Front (cook side)" },
+      { run: "leg", start: { x: right ? L / 2 - DEPTH : -L / 2 + DEPTH, z: h }, dir: { x: 0, z: 1 }, normal: { x: right ? -1 : 1, z: 0 }, length: G - DEPTH, label: "Leg, inside" },
+    ] as RunInfo[];
+  })();
+  // Every other side, measured from its left end as you stand outside facing it.
+  const others = islandOutline(i).filter((e) => e.key !== "front" && e.key !== "legInner").map((e): RunInfo => {
+    const dir = { x: e.out.z, z: -e.out.x };
+    const fwd = (e.b.x - e.a.x) * dir.x + (e.b.z - e.a.z) * dir.z > 0;
+    return { run: e.key as Run, start: fwd ? e.a : e.b, dir, normal: e.out, length: e.len, label: e.label };
+  });
+  return [...cook, ...others];
 }
+/** The sides with a raised bar: nothing goes on the countertop there. */
+export const barRuns = (i: Island): Run[] => [...(i.bar ? ["back" as Run] : []), ...(i.shape === "L" && i.barLeg ? [legOuterKey(i) as Run] : [])];
+/** An item's footprint in island coordinates (axis-aligned box): countertop items reach 1.9 ft in, doors and drawers 1.25 ft. */
+function footprint(R: RunInfo, at: number, w: number, mount: Accessory["mount"]) {
+  const deep = mount === "top" ? 1.9 : 1.25;
+  const pts = [[at - w / 2, 0], [at + w / 2, 0], [at - w / 2, deep], [at + w / 2, deep]].map(([s, d]) => ({ x: R.start.x + R.dir.x * s - R.normal.x * d, z: R.start.z + R.dir.z * s - R.normal.z * d }));
+  return { x0: Math.min(...pts.map((p) => p.x)), x1: Math.max(...pts.map((p) => p.x)), z0: Math.min(...pts.map((p) => p.z)), z1: Math.max(...pts.map((p) => p.z)) };
+}
+const boxHit = (a: ReturnType<typeof footprint>, b: ReturnType<typeof footprint>) => a.x0 < b.x1 - 0.01 && b.x0 < a.x1 - 0.01 && a.z0 < b.z1 - 0.01 && b.z0 < a.z1 - 0.01;
+/** "back side", "leg of the L"… for the lists and drawings. */
+export function runWords(i: Island, r: Run) {
+  if (r === "main") return "front";
+  if (r === "leg") return "leg of the L";
+  const e = islandOutline(i).find((x) => x.key === r);
+  return (e?.label ?? r).replace(/ \(.*\)$/, "").toLowerCase().replace(/^back$/, "back side");
+}
+/** Where a run's measurements start. */
+export const runStart = (i: Island, r: Run) => (r === "leg" || (r === "main" && i.shape === "L" && i.legSide === "left") ? "the inside corner" : "its left end");
 export const runOf = (i: Island, r: Run) => islandRuns(i).find((x) => x.run === r) ?? islandRuns(i)[0];
 
 /** Island coordinates → yard coordinates (and back). Rotation turns the island around its own center. */
@@ -273,21 +301,24 @@ export const shortName = (name: string) => name.replace(/^bbq kitchen-\s*/i, "")
 
 // ───────────── Placing items ─────────────
 const SNAP = 0.25; // 3″
-const overlaps = (a: number, aw: number, b: number, bw: number) => Math.abs(a - b) < (aw + bw) / 2 - 0.01;
 /**
  * The closest spot to `want` (center, feet along the run) where an item `w` wide fits on this run without overlapping
  * the other items mounted the same way. null = no room.
  */
 export function fitAt(design: BbqDesign, acc: Map<string, Accessory>, island: number, run: Run, w: number, mount: Accessory["mount"], want: number, skip?: string): number | null {
   const isl = design.islands[island]; if (!isl) return null;
-  const R = runOf(isl, run);
+  const R = islandRuns(isl).find((r) => r.run === run); if (!R) return null;
+  if (mount === "top" && barRuns(isl).includes(run)) return null;
   const lo = w / 2, hi = R.length - w / 2;
   if (hi < lo) return null;
-  const others = design.items.filter((p) => p.uid !== skip && p.island === island && p.run === run).map((p) => ({ p, a: acc.get(p.productId) }))
-    .filter((o): o is { p: Placed; a: Accessory } => !!o.a && o.a.mount === mount);
-  const ok = (x: number) => x >= lo - 1e-6 && x <= hi + 1e-6 && others.every((o) => !overlaps(x, w, o.p.at, o.a.w));
+  // Same-kind items anywhere on this island (a grill on the back can't overlap one on the front).
+  const others = design.items.filter((p) => p.uid !== skip && p.island === island).map((p) => ({ p, a: acc.get(p.productId), R: islandRuns(isl).find((r) => r.run === p.run) }))
+    .filter((o): o is { p: Placed; a: Accessory; R: RunInfo } => !!o.a && !!o.R && o.a.mount === mount);
+  const boxes = others.map((o) => footprint(o.R, o.p.at, o.a.w, mount));
+  const ok = (x: number) => x >= lo - 1e-6 && x <= hi + 1e-6 && boxes.every((b) => !boxHit(footprint(R, x, w, mount), b));
   const snap = (x: number) => Math.round(x / SNAP) * SNAP;
-  const cands = [snap(Math.min(hi, Math.max(lo, want))), lo, hi, ...others.flatMap((o) => [o.p.at - (o.a.w + w) / 2, o.p.at + (o.a.w + w) / 2])];
+  const steps = Array.from({ length: Math.floor((hi - lo) / SNAP) + 1 }, (_, k) => lo + k * SNAP);
+  const cands = [snap(Math.min(hi, Math.max(lo, want))), lo, hi, ...steps, ...others.filter((o) => o.p.run === run).flatMap((o) => [o.p.at - (o.a.w + w) / 2, o.p.at + (o.a.w + w) / 2])];
   const good = cands.map((x) => Math.min(hi, Math.max(lo, x))).filter(ok).sort((a, b) => Math.abs(a - want) - Math.abs(b - want));
   return good.length ? Math.round(good[0] * 1000) / 1000 : null;
 }
@@ -298,9 +329,13 @@ export function itemProblems(design: BbqDesign, acc: Map<string, Accessory>) {
     const a = acc.get(p.productId), isl = design.islands[p.island];
     if (!a || !isl) { bad.push(p.uid); continue; }
     if (a.mount === "none") continue;
-    const R = runOf(isl, p.run);
-    if (p.at - a.w / 2 < -0.01 || p.at + a.w / 2 > R.length + 0.01) { bad.push(p.uid); continue; }
-    if (design.items.some((q) => q.uid !== p.uid && q.island === p.island && q.run === p.run && acc.get(q.productId)?.mount === a.mount && overlaps(p.at, a.w, q.at, acc.get(q.productId)!.w))) bad.push(p.uid);
+    const runs = islandRuns(isl), R = runs.find((r) => r.run === p.run);
+    if (!R || p.at - a.w / 2 < -0.01 || p.at + a.w / 2 > R.length + 0.01 || (a.mount === "top" && barRuns(isl).includes(p.run))) { bad.push(p.uid); continue; }
+    const mine = footprint(R, p.at, a.w, a.mount);
+    if (design.items.some((q) => {
+      const b = acc.get(q.productId), QR = runs.find((r) => r.run === q.run);
+      return q.uid !== p.uid && q.island === p.island && !!b && !!QR && b.mount === a.mount && boxHit(mine, footprint(QR, q.at, b.w, b.mount));
+    })) bad.push(p.uid);
   }
   return bad;
 }
@@ -333,7 +368,7 @@ export function cleanBbq(raw: unknown): BbqDesign {
   const items: Placed[] = (Array.isArray(r.items) ? r.items : []).slice(0, LIMITS.maxItems).map((v) => (v ?? {}) as Record<string, unknown>)
     .filter((o) => typeof o.productId === "string" && Number.isInteger(Number(o.island)) && Number(o.island) >= 0 && Number(o.island) < islands.length)
     .map((o, k) => ({ uid: typeof o.uid === "string" && o.uid ? o.uid.slice(0, 40) : `i${k}`, productId: String(o.productId).slice(0, 60), island: Number(o.island),
-      run: (o.run === "leg" && islands[Number(o.island)].shape === "L" ? "leg" : "main") as Run, at: clamp(o.at, 0, LIMITS.maxLength, 1) }));
+      run: (islandRuns(islands[Number(o.island)]).some((r) => r.run === o.run) ? o.run : "main") as Run, at: clamp(o.at, 0, LIMITS.maxLength, 1) }));
   return {
     islands, firepits, items,
     counterStyle: str(r.counterStyle), counterColor: str(r.counterColor), capColor: str(r.capColor), stuccoColor: str(r.stuccoColor), stuccoTexture: r.stuccoTexture === "smooth" || r.stuccoTexture === "textured" ? r.stuccoTexture : null, stoneColor: str(r.stoneColor),
@@ -417,7 +452,7 @@ export function itemWords(d: BbqDesign, acc: Map<string, Accessory>) {
   return d.items.map((p) => {
     const a = acc.get(p.productId), isl = d.islands[p.island];
     if (!a || !isl) return null;
-    const where = a.mount === "none" ? "" : `, ${p.run === "leg" ? "leg of the L" : a.mount === "top" ? "countertop" : "front"}, center ${ft(Math.round(p.at * 4) / 4)} from the ${p.run === "leg" ? "inside corner" : "left end"}`;
+    const where = a.mount === "none" ? "" : `, ${runWords(isl, p.run)}${a.mount === "top" ? " countertop" : ""}, center ${ft(Math.round(p.at * 4) / 4)} from ${runStart(isl, p.run)}`;
     return { uid: p.uid, island: p.island, text: `${shortName(a.name)}${d.islands.length > 1 ? ` · island ${p.island + 1}` : ""}${where}` };
   }).filter((x): x is { uid: string; island: number; text: string } => !!x);
 }

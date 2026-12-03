@@ -43,7 +43,7 @@ export function BbqShowcase({ design, palette, accessories, imageUrl, forCrew = 
           <BbqPlan design={design} accessories={accessories} numbers={numbers} className="aspect-[4/3] w-full rounded-xl border border-slate-200" />
           <ul className="space-y-1 text-sm text-slate-700">
             {words.map((w) => <li key={w.uid}>{numbers.get(w.uid) ? <b>{numbers.get(w.uid)}. </b> : "➕ "}{w.text}</li>)}
-            <li className="pt-1 text-xs text-slate-500">Measured to the center of each item, from the left end of the run as you face the cook side (for the leg of an L, from the inside corner). Stacked stone sides are the thick brown lines on the plan. Confirm on site.</li>
+            <li className="pt-1 text-xs text-slate-500">Measured to the center of each item, from the left end of that side as you stand facing it (for the leg of an L, from the inside corner). Stacked stone sides are the thick brown lines on the plan. Confirm on site.</li>
           </ul>
         </div>
       )}

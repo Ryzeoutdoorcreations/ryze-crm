@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
-import { drawingSymbols } from "@/lib/site-drawings";
+import { drawingLineLooks, drawingSymbols } from "@/lib/site-drawings";
+import { LineLooks } from "./line-looks";
 import { categoryOf, isOutline, isReference, type DrawSymbol } from "@/lib/site-drawing";
 import { symbolOf } from "@/components/site-drawing/geometry";
 import { createSymbol, deleteSymbol } from "@/app/(app)/drawings/actions";
@@ -30,10 +31,13 @@ function Preview({ s }: { s: Omit<DrawSymbol, "id" | "name"> }) {
 
 export default async function DrawingShapesPage() {
   await requireAccess("quotes", "approve");
-  const [list, products] = await Promise.all([
+  const [list, products, looks] = await Promise.all([
     drawingSymbols(),
-    db.product.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true, section: true } }),
+    db.product.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true, section: true, unit: true } }),
+    drawingLineLooks(),
   ]);
+  // items drawn as lines (by the foot), plus any other item that already has a look
+  const lineItems = products.filter((x) => x.unit === "LINFT" || looks[x.id]);
   return (
     <div className="mx-auto max-w-4xl space-y-5">
       <header>
@@ -72,6 +76,12 @@ export default async function DrawingShapesPage() {
             </div>
           </li>);
       })}</ul>
+
+      <section className="space-y-2 pt-4" id="line-looks">
+        <h2 className="text-xl font-bold text-slate-900">Line looks</h2>
+        <p className="text-sm text-slate-500">Pick the colour and style each item&apos;s line starts with on drawings (e.g. drain pipe blue and dashed, paver border orange). Reps can still change a line from the Line button.</p>
+        <LineLooks products={lineItems} initial={looks} />
+      </section>
     </div>
   );
 }

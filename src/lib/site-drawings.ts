@@ -10,7 +10,7 @@ import { getSetting } from "./settings";
 import { salesStage } from "./sales-flow";
 import { optionTotals, applyDiscount } from "./quote-math";
 import { withAlternatives } from "./arcsite";
-import { cleanDrawing, measureAll, itemQty, categoryOf, isReference, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
+import { cleanDrawing, cleanLook, measureAll, itemQty, categoryOf, isReference, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
 import { symbolOf } from "@/components/site-drawing/geometry";
 
 export type QuoteLineDraft = { productId: string | null; name: string; description: string | null; quantity: number; unit: PricingUnit; unitPrice: number; unitCost: number;
@@ -112,6 +112,16 @@ export async function quoteFromDrawing(drawingId: string, userId: string, target
 /** Default price book items per shape type ("Save as the default for Turf"), Setting drawings.kits. */
 export async function drawingKits(): Promise<Record<string, ShapeItem[]>> {
   try { const v = JSON.parse(String(await getSetting("drawings.kits")) || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
+}
+
+/** Line looks per price book item: new lines drawn with that item start in that colour and dash. */
+export async function drawingLineLooks(): Promise<Record<string, LineLook>> {
+  try {
+    const v = JSON.parse(String(await getSetting("drawings.lineLooks")) || "{}");
+    const out: Record<string, LineLook> = {};
+    if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) { const l = cleanLook(x); if (l) out[k] = l; }
+    return out;
+  } catch { return {}; }
 }
 
 // ───────────── Custom drawing shapes (Settings › Drawing shapes) ─────────────

@@ -53,7 +53,9 @@ export const SETTING_DEFAULTS = {
   // Site drawings (2026-12-03): default price book items per shape type, as JSON {"turf":[{"productId":"…","basis":"measure","factor":1}]}. Set from the drawing screen.
   "drawings.kits": "",
   // Custom drawing shapes (Settings > Drawing shapes, David 2026-12-03): JSON [{ id, name, data: DrawingData, productIds, updatedAt }]
-  "drawings.symbols": "", // ArcSite user (email) who owns projects the CRM makes when the rep isn't an ArcSite user or no rep is assigned yet
+  "drawings.symbols": "",
+  // Line look per price book item (David 2026-12-03): JSON {"productId": {"color": "#dc2626", "dash": "dashed"}}; new lines drawn with that item start with it
+  "drawings.lineLooks": "", // ArcSite user (email) who owns projects the CRM makes when the rep isn't an ArcSite user or no rep is assigned yet
   "goodleap.categoryId": "", // GoodLeap install category used for payment options on quotes (Settings > Integrations)
   // Team messaging for the Field Crew role (mostly subcontractors): "added" = only conversations they're added to
   // (DMs and private channels), never the company-wide channels; "all" = same as staff; "none" = no Messages at all.

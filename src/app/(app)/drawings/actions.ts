@@ -6,8 +6,8 @@ import { requireAccess } from "@/lib/auth";
 import { assertCustomer } from "@/lib/scope";
 import { audit } from "@/lib/audit";
 import { setSetting } from "@/lib/settings";
-import { cleanDrawing, CATEGORIES, type ShapeItem } from "@/lib/site-drawing";
-import { drawingKits, drawingSymbols, quoteFromDrawing, type StoredSymbol } from "@/lib/site-drawings";
+import { cleanDrawing, cleanLook, CATEGORIES, type ShapeItem } from "@/lib/site-drawing";
+import { drawingKits, drawingLineLooks, drawingSymbols, quoteFromDrawing, type StoredSymbol } from "@/lib/site-drawings";
 import { locate } from "@/lib/geo";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -135,4 +135,14 @@ export async function deleteSymbol(formData: FormData) {
   const id = str(formData, "id");
   await writeSymbols((await drawingSymbols()).filter((x) => x.id !== id), session.user.id);
   await audit(session.user.id, "drawing_symbol", id, "delete", {});
+}
+
+/** Managers: the line look (colour, dashes) new lines drawn with this price book item start with. null clears it. */
+export async function saveLineLook(productId: string, look: unknown) {
+  const session = await requireAccess("quotes", "approve");
+  const looks = await drawingLineLooks(), clean = cleanLook(look);
+  if (clean) looks[productId.slice(0, 40)] = clean; else delete looks[productId];
+  await setSetting("drawings.lineLooks", JSON.stringify(looks), session.user.id);
+  revalidatePath("/settings/drawing-shapes");
+  return { ok: true as const };
 }

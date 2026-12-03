@@ -57,6 +57,13 @@ export const LINE_COLORS: { key: string; label: string; color: string }[] = [
 ];
 /** Dash pattern for a line look, in screen pixels for a line about `w` pixels wide. */
 export const dashArray = (dash: Shape["dash"], w: number) => (dash === "dashed" ? [w * 4, w * 2.5] : dash === "dotted" ? [0.1, w * 2.4] : null);
+/** A price book item's line look on drawings (Settings › Drawing shapes › Line looks). */
+export type LineLook = { color?: string | null; dash?: Shape["dash"] };
+export function cleanLook(v: unknown): LineLook | null {
+  const r = (v ?? {}) as LineLook;
+  const color = typeof r.color === "string" && /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : null, dash = r.dash === "dashed" || r.dash === "dotted" ? r.dash : null;
+  return color || dash ? { color, dash } : null;
+}
 /** Turf comes in rolls this wide (feet). Turf products draw as a roll whose width reps can't change. */
 export const ROLL_FT = 15;
 

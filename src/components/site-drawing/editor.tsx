@@ -20,9 +20,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, footprintFt, isOutline, isReference, itemQty, LINE_COLORS, measureAll, ROLL_FT, symbolFt,
-  UNIT_OF, type Basis, type DrawingData, type DrawSymbol, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind } from "@/lib/site-drawing";
+  UNIT_OF, type Basis, type DrawingData, type DrawSymbol, type LineLook, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
-import { saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol } from "@/app/(app)/drawings/actions";
+import { saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook } from "@/app/(app)/drawings/actions";
 import { drawingPicture } from "./picture";
 import { builtInFill, fillFor } from "./textures";
 import { add, alignNudge, bbox, centroid, dist, edgeNormal, fmtFt, makeFrame, nearestOnSeg, polyArea, pushEdge, raysToLines, regionAt,
@@ -32,7 +32,9 @@ export type DrawProduct = { id: string; name: string; unit: string; price: numbe
   /** Has a drawing swatch (the pattern it fills shapes with), how many feet one copy covers, and a cache-buster */
   swatch?: boolean; swatchFt?: number | null; v?: number;
   /** The custom shape (Settings › Drawing shapes) this item is drawn as */
-  symbol?: string | null };
+  symbol?: string | null;
+  /** The colour and dashes new lines drawn with this item start with (Settings › Drawing shapes › Line looks) */
+  look?: LineLook | null };
 type Props = {
   id: string; name: string; data: DrawingData; canEdit: boolean; canKits: boolean;
   customer: { id: string; name: string; address: string };
@@ -301,6 +303,8 @@ export function SiteDrawingEditor(p: Props) {
   const [sat, setSat] = useState<SatFit>(p.data.sat ?? { rot: 0, scale: 1, dx: 0, dy: 0 });
   const [bgMenu, setBgMenu] = useState<"menu" | "rotate" | null>(null);
   const symbolMode = p.mode === "symbol";
+  /** Line looks per product (saved by managers); starts from the price book's, changes here show straight away */
+  const [looks, setLooks] = useState<Record<string, LineLook | null>>(() => Object.fromEntries(p.products.map((x) => [x.id, x.look ?? null])));
   const symbolById = useMemo(() => new Map((p.symbols ?? []).map((x) => [x.id, x])), [p.symbols]);
   const [panel, setPanel] = useState<Panel>("none");
   const [save, setSave] = useState<"saved" | "saving" | "dirty" | "error">("saved");
@@ -472,10 +476,12 @@ export function SiteDrawingEditor(p: Props) {
     const base = opts.wall ? "Wall" : opts.dimension ? "Dimension" : drawAs.measure ? "Measurement" : product ? product.name
       : kind === "area" && isOutline(category) ? "Outline" : kind === "line" && isOutline(category) ? "Line" : baseName(category);
     const same = shapes.filter((s) => s.label.startsWith(base)).length;
-    const s: Shape = { id: rid(), kind, category, label: `${base}${same ? ` ${same + 1}` : ""}`, points: pts, items, ...(opts.lock ? { lock: opts.lock } : {}) };
+    const look = product && (kind === "line" || kind === "area") && !opts.wall && !opts.dimension ? looks[product.id] : null;
+    const s: Shape = { id: rid(), kind, category, label: `${base}${same ? ` ${same + 1}` : ""}`, points: pts, items, ...(opts.lock ? { lock: opts.lock } : {}),
+      ...(look?.color ? { color: look.color } : {}), ...(look?.dash ? { dash: look.dash } : {}) };
     commit([...shapes, s]);
     return s;
-  }, [drawAs, kits, symbolCat, productById, shapes, commit, frame, symbolById]);
+  }, [drawAs, kits, symbolCat, productById, shapes, commit, frame, symbolById, looks]);
   /** Fills an outline with a type (Turf, Pavers…): it takes that type's default items and name. */
   const filled = (s: Shape, category: string, extra?: ShapeItem): Shape => {
     const named = /^(outline|line|measurement)( \d+)?$/i.test(s.label.trim()) || !s.label.trim() || CATEGORIES.some((k) => s.label.startsWith(baseName(k.key)));
@@ -491,8 +497,12 @@ export function SiteDrawingEditor(p: Props) {
     const cat = drawCategory(x), kind = categoryOf(cat).kind;
     const item: ShapeItem = { productId: x.id, basis: defaultBasis(s.kind, x.unit), factor: 1 };
     const typed = isOutline(s.category) || (isReference(s.category) && s.category !== "cutout" && s.category !== "structure" && s.category !== "dimension");
-    return typed ? filled(s, kind === s.kind ? cat : `${s.kind === "area" ? "area" : s.kind}_other`, item)
-      : s.items.some((i) => i.productId === x.id) ? s : { ...s, items: [...s.items, item] };
+    const look = looks[x.id];
+    if (typed) {
+      const f = filled(s, kind === s.kind ? cat : `${s.kind === "area" ? "area" : s.kind}_other`, item);
+      return look && !s.color && !s.dash ? { ...f, ...(look.color ? { color: look.color } : {}), ...(look.dash ? { dash: look.dash } : {}) } : f;
+    }
+    return s.items.some((i) => i.productId === x.id) ? s : { ...s, items: [...s.items, item] };
   };
   /** A shape was drawn. Like ArcSite, the tool stays on for the next one and nothing pops up: products are picked later. */
   const afterDraw = (s: Shape | null) => {
@@ -1890,6 +1900,13 @@ export function SiteDrawingEditor(p: Props) {
                       className={`h-9 w-9 rounded-full ring-offset-2 ${colNow === c.color ? "ring-[3px] ring-slate-900" : "ring-1 ring-slate-300"}`} style={{ background: c.color }} />)}
                     <button onClick={() => styleSel({ color: null })} aria-pressed={colNow === null} className={`h-9 rounded-full px-3 text-xs font-semibold ${colNow === null ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"}`}>Auto</button>
                   </div>
+                  {p.canKits && sel && styleable(sel) && sel.items[0] && productById.get(sel.items[0].productId) && (() => {
+                    const pr = productById.get(sel.items[0].productId)!, cur = looks[pr.id];
+                    const same = (cur?.color ?? null) === (sel.color ?? null) && (cur?.dash ?? null) === (sel.dash ?? null);
+                    return <button onClick={async () => { const look = sel.color || sel.dash ? { color: sel.color ?? null, dash: sel.dash ?? null } : null; setLooks({ ...looks, [pr.id]: look }); await saveLineLook(pr.id, look); setFlash(look ? `New ${pr.name} lines will start like this.` : `${pr.name} lines start plain again.`); }}
+                      disabled={same} className="mt-1 w-full rounded-xl border-t border-slate-100 px-3 py-2 text-sm font-semibold text-violet-700 disabled:text-slate-400">
+                      {same ? (cur ? `✓ Every new ${pr.name} line starts like this` : "") || `✓ ${pr.name} lines start plain` : `Make this the look for every new ${pr.name}`}</button>;
+                  })()}
                 </div>);
             })()}
             {pop === "layer" && (

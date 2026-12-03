@@ -2305,6 +2305,7 @@ model SiteDrawing {
 
   @@index([customerId])
   @@index([quoteId])
+}
 
 // ───────────── Onboarding paperwork ─────────────
 

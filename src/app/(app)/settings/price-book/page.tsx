@@ -8,7 +8,7 @@ import { can } from "@/lib/permissions";
 import { DesignToolFields } from "@/components/design-tool-fields";
 import { cleanProductDraw, isTurfInstall, ruleText, type LineLook } from "@/lib/site-drawing";
 import { drawingLineLooks, drawingSections, orderSections } from "@/lib/site-drawings";
-import { deleteAllProductsAction, deleteProductAction, importArcsiteAction, importProductFileAction, renameDrawSectionAction, requirePriceBookAdmin, saveProductAction, addDrawSectionAction, moveToDrawSectionAction, arrangeDrawSectionAction } from "./actions";
+import { deleteAllProductsAction, deleteProductAction, importArcsiteAction, importProductFileAction, renameDrawSectionAction, duplicateProductAction, requirePriceBookAdmin, saveProductAction, addDrawSectionAction, moveToDrawSectionAction, arrangeDrawSectionAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 const UNIT: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hour" };
@@ -196,6 +196,17 @@ export default async function PriceBookPage({ searchParams }: { searchParams: Pr
                   <span className="hidden w-24 text-right text-xs tabular-nums text-slate-500 sm:block">cost {usd(Number(p.materialCost) + Number(p.laborCost), 2)}</span>
                 </Link>
                 {editing === p.id && <div className="border-t border-slate-100 bg-slate-50 px-4 py-4"><ProductForm p={p} {...formProps} labor={laborOf.get(p.id)} lineLook={lineLooks[p.id] ?? null} />
+                  <details className="mt-3 text-sm" data-testid="duplicate-item">
+                    <summary className="cursor-pointer font-medium text-violet-700">⧉ Duplicate this item…</summary>
+                    <form action={duplicateProductAction} className="mt-2 grid gap-2 rounded-md border border-violet-200 bg-white p-3 sm:grid-cols-3">
+                      <input type="hidden" name="id" value={p.id} />{view === "design" && <input type="hidden" name="view" value="design" />}
+                      <label className="text-xs text-slate-600">Name of the copy<input name="name" required defaultValue={`${p.name} (copy)`} className={`${input} block w-full py-2 text-base sm:text-sm`} /></label>
+                      <label className="text-xs text-slate-600">Proposal section<input name="section" list="pb-sections" defaultValue={p.section ?? ""} className={`${input} block w-full py-2 text-base sm:text-sm`} /></label>
+                      <label className="text-xs text-slate-600">Design tool section<input name="drawSection" list="dt-sections" defaultValue={cleanProductDraw(p.drawing)?.section ?? ""} placeholder="Same as proposal" className={`${input} block w-full py-2 text-base sm:text-sm`} /></label>
+                      <p className="text-xs text-slate-500 sm:col-span-2">Copies the price, costs, photo, swatch, picks, PO and design tool settings. Not the ArcSite SKU.</p>
+                      <button className="rounded-md bg-violet-700 px-4 py-2 font-medium text-white">Make the copy</button>
+                    </form>
+                  </details>
                   {canDelete && (
                     <details className="mt-3 text-sm">
                       <summary className="cursor-pointer text-red-700">Delete this item…</summary>

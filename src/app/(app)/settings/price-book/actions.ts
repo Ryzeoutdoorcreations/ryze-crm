@@ -183,6 +183,31 @@ export async function arrangeDrawSectionAction(f: FormData) {
   designBack(op === "remove" ? `Removed ${name}.` : `Moved ${name} ${op}.`);
 }
 
+/**
+ * Copies an item (David 2026-12-03): everything (price, costs, photo, swatch, picks, PO settings, install labor, design
+ * tool settings, line look) under a new name, in the proposal and design tool sections picked. Not its SKU or ArcSite/Jobber link.
+ */
+export async function duplicateProductAction(f: FormData) {
+  const { user } = await requirePriceBookAdmin();
+  const id = s(f, "id"), name = s(f, "name").slice(0, 200), section = s(f, "section").slice(0, 60) || null, drawSection = s(f, "drawSection").slice(0, 60);
+  const view = s(f, "view") === "design" ? "&view=design" : "";
+  if (!name) back("Give the copy a name.", "error", view);
+  const src = await db.product.findUnique({ where: { id }, include: { selectionGroups: { select: { id: true } } } });
+  if (!src) back("That item is gone.", "error", view);
+  const { id: _id, jobberId: _j, sku: _s, arcsiteProductId: _a, updatedAt: _u, selectionGroups, drawing, ...rest } = src!;
+  void _id; void _j; void _s; void _a; void _u;
+  const d = cleanProductDraw(drawing);
+  const nd = drawSection ? { ...(d ?? {}), section: drawSection } : d;
+  const copy = await db.product.create({ data: { ...rest, name, section, drawing: nd ?? P.DbNull, selectionGroups: { connect: selectionGroups } } });
+  const link = await db.serviceLink.findUnique({ where: { productId: id } });
+  if (link) await db.serviceLink.create({ data: { productId: copy.id, service: link.service } });
+  const looks = await drawingLineLooks();
+  if (looks[id]) { looks[copy.id] = looks[id]; await setSetting("drawings.lineLooks", JSON.stringify(looks), user.id); }
+  await audit(user.id, "product", copy.id, "duplicate", { from: id, name });
+  revalidatePath("/settings/price-book");
+  redirect(`/settings/price-book?ok=${encodeURIComponent(`Made ${name}, a copy of ${src!.name}.`)}${view}&edit=${copy.id}#item-${copy.id}`);
+}
+
 export async function importArcsiteAction() {
   const { user } = await requirePriceBookAdmin();
   let msg = "";

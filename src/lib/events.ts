@@ -74,6 +74,22 @@ export async function geocodeEvent(e: { venue?: string | null; street?: string |
 export const hasFence = (e: { latitude: number | null; longitude: number | null; locationSource: string | null }) =>
   e.latitude != null && e.longitude != null && e.locationSource !== "approx";
 
+/**
+ * Upcoming events with an address nobody has looked up yet (added in bulk rather than through the form) get their
+ * spot found here, from the hourly automations. A miss is marked "missed" so it isn't retried every hour.
+ */
+export async function locateNewEvents(limit = 25) {
+  const events = await db.event.findMany({ where: { latitude: null, locationSource: null, endDay: { gte: todayAz() },
+    OR: [{ street: { not: null } }, { city: { not: null } }, { zip: { not: null } }] }, orderBy: { startDay: "asc" }, take: limit });
+  let n = 0;
+  for (const ev of events) {
+    const geo = await geocodeEvent(ev).catch(() => null);
+    await db.event.update({ where: { id: ev.id }, data: geo?.latitude != null ? geo : { locationSource: "missed" } });
+    if (geo?.latitude != null) n++;
+  }
+  return n;
+}
+
 /** Events someone can clock in to right now: running today, not cancelled. */
 export function eventsToday(now = new Date()) {
   const day = todayAz(now);

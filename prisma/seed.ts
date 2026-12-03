@@ -8,6 +8,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { decemberEventRows } from "./events-2026-12";
+import { DECEMBER_2026_PLACES } from "./events-2026-12-places";
 
 const db = new PrismaClient();
 
@@ -408,6 +409,22 @@ async function main() {
       await db.event.create({ data: { ...row, status: "confirmed", notes: "Added from David's December 2026 events list." } });
     }
     await db.setting.create({ data: { key: "events.december2026", value: true } });
+  }
+  // Hours and addresses for those December events, from the events team's Google calendar (David, 2026-12-03).
+  // The hourly automations then look up each new address so clock-in and auto clock-out work.
+  if (process.env.CONTEXT === "production" && !(await db.setting.findUnique({ where: { key: "events.december2026Places" } }))) {
+    for (const [name, p] of Object.entries(DECEMBER_2026_PLACES)) {
+      const events = await db.event.findMany({ where: { name, startDay: { gte: "2026-12-01", lte: "2026-12-31" } } });
+      for (const ev of events) {
+        const [opensAt, closesAt] = p.hours?.[ev.startDay] ?? [p.opensAt ?? ev.opensAt, p.closesAt ?? ev.closesAt];
+        const moved = (p.street ?? null) !== ev.street || (p.city ?? ev.city) !== ev.city || (p.zip ?? ev.zip) !== ev.zip;
+        await db.event.update({ where: { id: ev.id }, data: {
+          opensAt, closesAt, venue: p.venue ?? ev.venue, street: p.street ?? ev.street, city: p.city ?? ev.city, zip: p.zip ?? ev.zip,
+          ...(moved && ev.locationSource !== "device" ? { latitude: null, longitude: null, locationSource: null } : {}),
+        } });
+      }
+    }
+    await db.setting.create({ data: { key: "events.december2026Places", value: true } });
   }
   console.log("Seeded roles, stages, lead sources and owner login", ownerEmail);
 }

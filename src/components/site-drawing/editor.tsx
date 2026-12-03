@@ -750,8 +750,10 @@ export function SiteDrawingEditor(p: Props) {
         return;
       }
       case "vertex": {
-        const pts = ftOf.get(G.id) ?? [], s = shapes.find((x) => x.id === G.id);
+        const s = shapes.find((x) => x.id === G.id);
         if (!s) return;
+        // a callout's bend: dragging the middle of a straight arrow adds the bend point
+        const pts = s.kind === "text" && G.i === 2 && (ftOf.get(G.id)?.length ?? 0) === 2 ? [...(ftOf.get(G.id) ?? []), w] : ftOf.get(G.id) ?? [];
         const closed = s.kind === "area", n = pts.length;
         const prev = G.i > 0 ? pts[G.i - 1] : closed ? pts[n - 1] : n > 1 ? pts[1] : null;
         const others = [...cornersExcept([G.id]), ...pts.filter((_, j) => j !== G.i)];
@@ -1324,14 +1326,15 @@ export function SiteDrawingEditor(p: Props) {
       if (!pts.length) continue;
       const P = toS(pts[0]), on = selIds.includes(s.id), col = on ? "#2563eb" : satellite ? "#ffffff" : "#111827";
       if (pts[1]) {
-        const Q = toS(pts[1]), ang = Math.atan2(Q[1] - P[1], Q[0] - P[0]);
+        // text → bend (if the arrow is bent) → arrow point
+        const Q = toS(pts[1]), Bd = pts[2] ? toS(pts[2]) : null, F = Bd ?? P, ang = Math.atan2(Q[1] - F[1], Q[0] - F[0]);
         els.push(<g key={`c${s.id}`} style={{ pointerEvents: "none" }}>
-          <path d={`M${P[0]},${P[1]}L${Q[0]},${Q[1]}`} stroke={col} strokeWidth={1.6} />
+          <path d={`M${P[0]},${P[1]}${Bd ? `L${Bd[0]},${Bd[1]}` : ""}L${Q[0]},${Q[1]}`} stroke={col} strokeWidth={1.6} fill="none" strokeLinejoin="round" />
           <path d={`M${Q[0]},${Q[1]}L${Q[0] - 13 * Math.cos(ang - 0.38)},${Q[1] - 13 * Math.sin(ang - 0.38)}L${Q[0] - 13 * Math.cos(ang + 0.38)},${Q[1] - 13 * Math.sin(ang + 0.38)}Z`} fill={col} />
         </g>);
       }
       const linesTxt = (s.label || "Text").split("\n");
-      els.push(<text key={`t${s.id}`} data-sid={s.id} x={P[0]} y={P[1] + 6 - (linesTxt.length - 1) * 9} textAnchor="middle" fontSize={17} fontWeight={500} fill={col}
+      els.push(<text key={`t${s.id}`} data-sid={s.id} data-h={on && pts[1] && tool === "select" && p.canEdit ? "v:0" : undefined} x={P[0]} y={P[1] + 6 - (linesTxt.length - 1) * 9} textAnchor="middle" fontSize={17} fontWeight={500} fill={col}
         stroke={satellite ? "rgba(15,23,42,.8)" : "rgba(255,255,255,.9)"} strokeWidth={4} paintOrder="stroke" fontFamily="system-ui,-apple-system,sans-serif"
         style={{ pointerEvents: drawing ? "none" : "visiblePainted", cursor: "pointer" }}>
         {linesTxt.map((l, i) => <tspan key={i} x={P[0]} dy={i ? 18 : 0}>{l}</tspan>)}</text>);
@@ -1376,13 +1379,19 @@ export function SiteDrawingEditor(p: Props) {
           const P = toS(ptsOf(single.id)[1]);
           els.push(<g key="tip" data-h="v:1" style={{ cursor: "crosshair" }} aria-label="Move the arrow"><circle cx={P[0]} cy={P[1]} r={18} fill="transparent" />
             <circle cx={P[0]} cy={P[1]} r={8} fill="#fff" stroke="#ea580c" strokeWidth={2.5} /><circle cx={P[0]} cy={P[1]} r={2.5} fill="#ea580c" /></g>);
+          // the bend: drag it to bend the arrow (on a straight arrow it sits halfway)
+          const cp = ptsOf(single.id), M = cp[2] ? toS(cp[2]) : toS([(cp[0][0] + cp[1][0]) / 2, (cp[0][1] + cp[1][1]) / 2]);
+          els.push(<g key="bend" data-h="v:2" style={{ cursor: "move" }} aria-label="Bend the arrow"><circle cx={M[0]} cy={M[1]} r={18} fill="transparent" />
+            <rect x={M[0] - 6} y={M[1] - 6} width={12} height={12} transform={`rotate(45 ${M[0]} ${M[1]})`} fill="#fff" stroke="#ea580c" strokeWidth={2} /></g>);
         }
         if (!(single?.kind === "text") && !(single?.kind === "count" && single.points.length > 1) && !(single?.category === "dimension") && !selected.some((s) => s.lock || symOf(s)))
           for (const [cx, cy] of [[0, 0], [1, 0], [1, 1], [0, 1]]) {
             const X = cx ? x1 : x0, Y = cy ? y1 : y0;
             els.push(<g key={`sc${cx}${cy}`} data-h={`sc:${cx},${cy}`} style={{ cursor: "nwse-resize" }}><circle cx={X} cy={Y} r={16} fill="transparent" /><rect x={X - 5} y={Y - 5} width={10} height={10} fill="#fff" stroke="#ef4444" strokeWidth={1.6} /></g>);
           }
-        const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+        // a callout's middle is its bend handle, so its ✥ sits off the top-left corner
+        const callout = single?.kind === "text" && single.points.length > 1;
+        const mx = callout ? x0 - 22 : (x0 + x1) / 2, my = callout ? y0 - 22 : (y0 + y1) / 2;
         els.push(<g key="mv" data-h="move" style={{ cursor: "move" }} aria-label="Move"><circle cx={mx} cy={my} r={18} fill="rgba(255,255,255,.9)" stroke="#ef4444" strokeWidth={1.4} />
           <path d={`M${mx - 9},${my}H${mx + 9}M${mx},${my - 9}V${my + 9}M${mx - 9},${my}l3,-3M${mx - 9},${my}l3,3M${mx + 9},${my}l-3,-3M${mx + 9},${my}l-3,3M${mx},${my - 9}l-3,3M${mx},${my - 9}l3,3M${mx},${my + 9}l-3,-3M${mx},${my + 9}l3,-3`} stroke="#ef4444" strokeWidth={1.8} fill="none" /></g>);
         if (!(single?.kind === "text")) els.push(<g key="rot" data-h="rot" style={{ cursor: "grab" }} aria-label="Turn"><circle cx={x1 + 30} cy={my} r={16} fill="#fff" stroke="#ef4444" strokeWidth={1.2} />

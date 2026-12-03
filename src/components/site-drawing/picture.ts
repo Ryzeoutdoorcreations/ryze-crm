@@ -226,8 +226,8 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
     if (s.kind !== "text" || !s.points.length || !s.label.trim()) continue;
     const [x, y] = at(s.points[0]);
     if (s.points[1]) {
-      const [tx, ty] = at(s.points[1]), ang = Math.atan2(ty - y, tx - x);
-      ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(tx, ty); ctx.stroke();
+      const [tx, ty] = at(s.points[1]), bend = s.points[2] ? at(s.points[2]) : null, [fx, fy] = bend ?? [x, y], ang = Math.atan2(ty - fy, tx - fx);
+      ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(x, y); if (bend) ctx.lineTo(bend[0], bend[1]); ctx.lineTo(tx, ty); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(tx, ty);
       ctx.lineTo(tx - 18 * Math.cos(ang - 0.4), ty - 18 * Math.sin(ang - 0.4)); ctx.lineTo(tx - 18 * Math.cos(ang + 0.4), ty - 18 * Math.sin(ang + 0.4));
       ctx.closePath(); ctx.fillStyle = "#0f172a"; ctx.fill();

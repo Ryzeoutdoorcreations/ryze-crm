@@ -396,6 +396,8 @@ export async function pushDealToArcsite(opportunityId: string, repId: string | n
 /** Never lets ArcSite being down or not set up break booking. */
 export async function pushAppointmentToArcsiteQuietly(appointmentId: string) {
   if (!arcsiteReady()) return;
+  // Practice appointments from training (test customers) stay inside RyzeOS.
+  if (await db.appointment.count({ where: { id: appointmentId, customer: { isTest: true } } })) return;
   try { await pushAppointmentToArcsite(appointmentId); } catch (e) { console.error("ArcSite project push failed", appointmentId, (e as Error).message); }
 }
 

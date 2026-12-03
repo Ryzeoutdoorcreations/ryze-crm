@@ -80,12 +80,14 @@ export async function pushAppointmentToSiro(appointmentId: string) {
 /** Never lets Siro being down or not set up break booking. */
 export async function pushAppointmentToSiroQuietly(appointmentId: string) {
   if (!siroReady()) return;
+  // Practice appointments from training (test customers) stay inside RyzeOS.
+  if (await db.appointment.count({ where: { id: appointmentId, customer: { isTest: true } } })) return;
   try { await pushAppointmentToSiro(appointmentId); } catch (e) { console.error("Siro sync failed", appointmentId, (e as Error).message); }
 }
 
 /** Sends every upcoming sales appointment (next 30 days), e.g. right after connecting. */
 export async function pushUpcomingToSiro() {
-  const list = await db.appointment.findMany({ where: { startAt: { gte: new Date(Date.now() - 86_400_000), lte: new Date(Date.now() + 30 * 86_400_000) } }, select: { id: true } });
+  const list = await db.appointment.findMany({ where: { customer: { isTest: false }, startAt: { gte: new Date(Date.now() - 86_400_000), lte: new Date(Date.now() + 30 * 86_400_000) } }, select: { id: true } });
   let sent = 0; const errors: string[] = [];
   for (const a of list) { try { await pushAppointmentToSiro(a.id); sent++; } catch (e) { errors.push((e as Error).message); if (errors.length >= 3) break; } }
   return { sent, total: list.length, errors };

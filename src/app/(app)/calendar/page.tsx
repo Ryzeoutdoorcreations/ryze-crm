@@ -42,13 +42,13 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const tomorrow = addDays(today, 1);
   // Office staff confirm each appointment with the customer before it gets a rep (David, 2026-12-02).
   const [appts, reps, tomorrowOpen, map, tomorrowUnconfirmed] = await Promise.all([
-    db.appointment.findMany({ where: { ...appointmentScope(session), startAt: { gte: from, lt: to }, ...(rep === null ? { assignedToId: null } : rep !== undefined ? { AND: [myAppointments(rep)] } : {}) }, orderBy: { startAt: "asc" },
+    db.appointment.findMany({ where: { ...appointmentScope(session), customer: { isTest: false }, startAt: { gte: from, lt: to }, ...(rep === null ? { assignedToId: null } : rep !== undefined ? { AND: [myAppointments(rep)] } : {}) }, orderBy: { startAt: "asc" },
       include: { assignedTo: { select: { name: true } }, shadows: { select: { id: true, name: true }, orderBy: { name: "asc" } }, opportunity: { select: { id: true, stage: { select: { name: true } } } },
         customer: { select: { id: true, displayName: true, phone: true, billingStreet1: true, billingCity: true } } } }),
     listReps(),
-    db.appointment.count({ where: { ...appointmentScope(session), assignedToId: null, status: "confirmed", startAt: { gte: azMidnight(tomorrow), lt: azMidnight(addDays(tomorrow, 1)) } } }),
+    db.appointment.count({ where: { ...appointmentScope(session), customer: { isTest: false }, assignedToId: null, status: "confirmed", startAt: { gte: azMidnight(tomorrow), lt: azMidnight(addDays(tomorrow, 1)) } } }),
     dayMap({ scope: appointmentScope(session), day, rep: sp.rep === "mine" ? user.id : sp.rep }),
-    db.appointment.count({ where: { ...appointmentScope(session), status: "scheduled", startAt: { gte: azMidnight(tomorrow), lt: azMidnight(addDays(tomorrow, 1)) } } }),
+    db.appointment.count({ where: { ...appointmentScope(session), customer: { isTest: false }, status: "scheduled", startAt: { gte: azMidnight(tomorrow), lt: azMidnight(addDays(tomorrow, 1)) } } }),
   ]);
   const edit = can(perms, "scheduling", "edit");
   const days = Array.from({ length: span }, (_, i) => addDays(day, i));

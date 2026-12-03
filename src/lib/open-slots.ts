@@ -92,7 +92,7 @@ export async function slotBoard(c?: SlotConfig, now = new Date()): Promise<SlotD
   const today = todayAz(now);
   const last = addDay(today, cfg.daysAhead);
   const appts = cfg.times.length ? await db.appointment.findMany({
-    where: { type: "sales", status: { not: "cancelled" }, startAt: { gte: azAt(today, "00:00"), lt: azAt(addDay(last, 1), "00:00") } },
+    where: { type: "sales", status: { not: "cancelled" }, customer: { isTest: false }, startAt: { gte: azAt(today, "00:00"), lt: azAt(addDay(last, 1), "00:00") } },
     select: { startAt: true, customer: { select: { billingCity: true } }, opportunity: { select: { property: { select: { city: true } } } } } }) : [];
   // Sales reps with time off: each one off during a start time takes one appointment out of it (David, 2026-12-02).
   const off = cfg.times.length ? await db.timeOff.findMany({

@@ -454,7 +454,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             showAllHref={sp.all === "work" ? null : `${base}?all=work${workFilter ? `&work=${workFilter}` : ""}#work`}
             action={<PlusMenu label="New" items={createItems.slice(0, 3)} />}
             top={<>
-              {canQuote && <NewQuoteForm customerId={c.id} inputClass={input} initialOpen={sp.new === "quote"} cancelable
+              {canQuote && <NewQuoteForm customerId={c.id} inputClass={input} initialOpen={sp.new === "quote" || (c.isTest && !c.quotes.length)} cancelable
                 className="flex gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3" />}
               {canInvoice && sp.new === "invoice" && can(perms, "financials") ? <NewInvoiceForm customerId={c.id} back={`${base}?new=invoice`} defaultKind="standard" open /> : null}
             </>} />

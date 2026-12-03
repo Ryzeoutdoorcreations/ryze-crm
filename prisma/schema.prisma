@@ -2449,3 +2449,25 @@ model AppointmentConfirmation {
 
   @@index([startAt])
 }
+
+/// Guided training (David 2026-12-03): a step-by-step tutorial for the person's role, shown on their first sign-in
+/// (after onboarding paperwork). Owners and Admins see who finished in Settings > Training and can assign it again.
+/// Practice customers it makes are test customers (isTest), so they never reach real pipelines, reports or messages.
+model TutorialRun {
+  id                  String    @id @default(cuid())
+  userId              String
+  /// sales, setter, ambassador or basics (src/lib/tutorials.ts)
+  tour                String
+  /// assigned (shows on next sign-in), active, done, skipped
+  status              String    @default("assigned")
+  step                Int       @default(0)
+  /// Practice customers made for this run; removed when it ends
+  practiceCustomerIds String[]  @default([])
+  assignedById        String?
+  startedAt           DateTime?
+  finishedAt          DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@index([userId, status])
+}

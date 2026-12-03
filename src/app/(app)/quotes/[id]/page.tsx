@@ -189,7 +189,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
                 ? <>Build it in 3D with the client. Still needed before this quote can be sent or presented: <b>{pergolaLeft.map((c) => c.label.replace(/ \(.*\)$/, "").toLowerCase()).join(", ")}</b>.</>
                 : pergolaChecks.filter((c) => c.value).map((c) => PERGOLA_PREFIX[c.key] ? `${PERGOLA_PREFIX[c.key]}: ${c.value}` : c.value).join(" · ")}</p>
             </div>
-            <Link href={`/quotes/${q.id}/pergola`} className={`${btn} min-h-11 grid place-items-center ${pergolaLeft.length ? "bg-violet-700 text-white" : "border border-violet-300 bg-white text-violet-800"}`}>
+            <Link href={`/quotes/${q.id}/pergola`} data-tour="pergola-designer" className={`${btn} min-h-11 grid place-items-center ${pergolaLeft.length ? "bg-violet-700 text-white" : "border border-violet-300 bg-white text-violet-800"}`}>
               {q.pergolaDesign ? (edit && !["approved", "converted", "archived"].includes(q.status) ? "Open 3D designer" : "View 3D design") : "Start 3D design"}</Link>
           </div>
         </section>
@@ -298,7 +298,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
           </ul>
           <p className="text-xs text-slate-500">Tip: give two or more lines the same <b>choice group</b> (e.g. &quot;Turf type&quot;) and the customer picks one on their proposal. Tick &quot;Not the default pick&quot; on the ones that shouldn&apos;t be pre-selected.</p>
           {edit && (
-            <div className="rounded-xl bg-slate-50 p-3 sm:p-4 space-y-4">
+            <div data-tour="add-item" className="rounded-xl bg-slate-50 p-3 sm:p-4 space-y-4">
               <h3 className="font-semibold text-slate-900">Add an item</h3>
               <form action={addLine} className="grid grid-cols-2 gap-3 md:grid-cols-[1fr_10rem_auto_auto] md:items-end">
                 <input type="hidden" name="optionId" value={opt.id} />
@@ -339,7 +339,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
         </section>
 
         <aside className="space-y-4">
-          {!hasPergola && !q.pergolaDesign && edit && <Link href={`/quotes/${q.id}/pergola`} className="block rounded-xl border border-dashed border-slate-300 bg-white px-4 py-3 text-sm font-medium text-violet-700">🏗️ 3D pergola designer</Link>}
+          {!hasPergola && !q.pergolaDesign && edit && <Link href={`/quotes/${q.id}/pergola`} data-tour="pergola-designer" className="block rounded-xl border border-dashed border-slate-300 bg-white px-4 py-3 text-sm font-medium text-violet-700">🏗️ 3D pergola designer</Link>}
           {!q.bbqDesign && edit && !["approved", "converted", "archived"].includes(q.status) && <div className="grid grid-cols-2 gap-2">
             <Link href={`/quotes/${q.id}/bbq`} className="block rounded-xl border border-dashed border-slate-300 bg-white px-3 py-3 text-sm font-medium text-violet-700">🍖 3D BBQ island builder</Link>
             <Link href={`/quotes/${q.id}/bbq?start=firepit`} className="block rounded-xl border border-dashed border-slate-300 bg-white px-3 py-3 text-sm font-medium text-violet-700">🔥 3D fire pit builder</Link></div>}

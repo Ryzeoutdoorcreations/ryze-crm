@@ -10,6 +10,8 @@ import { canSeeSlots } from "@/lib/slot-access";
 import { LeadSourceFields } from "@/components/lead-source-fields";
 import { addDay, eventTeam, todayAz } from "@/lib/events";
 import { addLead } from "./actions";
+import { activeRun } from "@/lib/tutorial-runs";
+import { PracticeBanner } from "@/components/tutorial/practice-banner";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
 
@@ -17,13 +19,15 @@ const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
  * Book New Lead: the form a setter fills in while on the phone with someone, booking the appointment right away.
  * Leads that come in on their own (website, ads, events) have their own list, New leads (/new-leads) (David, 2026-12-02).
  */
-export default async function LeadsPage({ searchParams }: { searchParams: Promise<{ added?: string; name?: string; error?: string; booked?: string; apptDate?: string; apptTime?: string }> }) {
+export default async function LeadsPage({ searchParams }: { searchParams: Promise<{ added?: string; name?: string; error?: string; booked?: string; apptDate?: string; apptTime?: string; practice?: string }> }) {
   // Leads "Add" opens this screen; "See" (the Lead pipeline with every lead) is extra. Brand ambassadors only have Add.
   const { perms, user } = await requireAccess("leads", "create");
   const seesLeads = can(perms, "leads");
   const sp = await searchParams;
   const today = todayAz();
   const book = can(perms, "scheduling", "create");
+  // Training: the walkthrough opens this form with ?practice=1, and it saves a practice customer instead of a real lead.
+  const practice = sp.practice === "1" && !!(await activeRun(user.id));
   const [waiting, sources, reps, events, team] = await Promise.all([
     !seesLeads ? 0 : db.opportunity.count({ where: { stage: { key: { in: ["new_lead", "contact_attempted"] } }, customer: { isTest: false } } }),
     db.leadSource.findMany({ where: { active: true, NOT: { name: { startsWith: "Jobber" } } }, orderBy: { name: "asc" } }),
@@ -48,7 +52,8 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
           {can(perms, "scheduling") && <Link href="/calendar" className="text-violet-700 hover:underline">Calendar</Link>}
         </div>
       </div>
-      {sp.added && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">
+      {practice && <PracticeBanner />}
+      {sp.added && <p data-tour="lead-added" className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">
         {sp.added === "existing" ? `${sp.name} is already in the CRM with an open deal, so the inquiry was added to their history.` : `${sp.name} added as a new lead.`}
         {sp.booked ? ` Appointment booked for ${sp.booked}.` : sp.added === "new" ? (seesLeads ? <> No appointment yet, so they&apos;re waiting in <Link href="/new-leads" className="font-medium underline">Lead pipeline</Link>.</> : " No appointment yet, so the office will call them to book one.") : ""}</p>}
       {sp.error && <p className="rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
@@ -60,17 +65,18 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
 
         <section id="add-lead" className="bg-white rounded-xl border border-slate-200 p-4">
           <h2 className="font-semibold text-slate-900">Customer</h2>
-          <form action={addLead} className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3 [&>*]:min-w-0">
-            <input name="firstName" placeholder="First name" autoComplete="off" className={input} />
-            <input name="lastName" placeholder="Last name" autoComplete="off" className={input} />
-            <input name="phone" placeholder="Phone" inputMode="tel" autoComplete="off" className={input} />
+          <form action={addLead} data-tour="lead-form" className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3 [&>*]:min-w-0">
+            {practice && <input type="hidden" name="practice" value="1" />}
+            <input name="firstName" placeholder="First name" autoComplete="off" defaultValue={practice ? "Practice" : undefined} className={input} />
+            <input name="lastName" placeholder="Last name" autoComplete="off" defaultValue={practice ? "Lead" : undefined} className={input} />
+            <input name="phone" placeholder="Phone" inputMode="tel" autoComplete="off" defaultValue={practice ? "(480) 555-0100" : undefined} className={input} />
             <input name="email" placeholder="Email" type="email" autoComplete="off" className={input} />
             <AddressFields lookup={placesReady()} />
             <LeadSourceFields sources={sources.map((s) => ({ id: s.id, name: s.name }))} events={events.map((e) => ({ id: e.id, name: e.name }))} defaultEventId={eventToday}
               ambassadors={ambassadors} defaultSource={eventSource} defaultWorkerId={onTeam ? user.id : undefined} className={input} />
             <input name="notes" placeholder="What are they interested in?" className={input} />
             {book && <BookNowFields reps={reps} date={sp.apptDate} time={sp.apptTime} open slots={canSeeSlots(perms)} />}
-            <button className="sm:col-span-3 rounded-lg bg-violet-700 px-4 py-2.5 text-sm font-medium text-white sm:justify-self-start">Add lead</button>
+            <button data-tour="add-lead" className="sm:col-span-3 rounded-lg bg-violet-700 px-4 py-2.5 text-sm font-medium text-white sm:justify-self-start">Add lead</button>
           </form>
         </section>
     </div>

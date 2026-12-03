@@ -19,6 +19,8 @@ export const opportunityScope = (s: Session): Prisma.OpportunityWhereInput =>
 /** Appointments a user runs or rides along on (shadowing). */
 export const myAppointments = (userId: string): Prisma.AppointmentWhereInput => ({ OR: [{ assignedToId: userId }, { shadows: { some: { id: userId } } }] });
 export const appointmentScope = (s: Session): Prisma.AppointmentWhereInput => (ownOnly(s) ? myAppointments(s.user.id) : {});
+/** Training (2026-12-03): practice appointments (test customers) only show on the calendar of the person they belong to. */
+export const hidePractice = (userId: string): Prisma.AppointmentWhereInput => ({ OR: [{ customer: { isTest: false } }, { assignedToId: userId }] });
 export const quoteScope = (s: Session): Prisma.QuoteWhereInput => (ownOnly(s) ? { customer: customerScope(s) } : {});
 export const contractScope = (s: Session): Prisma.ContractWhereInput => (ownOnly(s) ? { customer: customerScope(s) } : {});
 

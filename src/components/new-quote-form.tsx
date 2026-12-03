@@ -58,7 +58,7 @@ export function NewQuoteForm({ customerId, inputClass, initialOpen = false, alwa
     if (location.hash === NEW_QUOTE_HASH) history.replaceState(history.state, "", location.pathname + location.search);
   };
   return (
-    <form action={createQuote} className={className}>
+    <form action={createQuote} data-tour="new-quote" className={className}>
       <input type="hidden" name="customerId" value={customerId} />
       <input ref={inputRef} name="title" placeholder="Project title, e.g. Backyard turf and pavers" className={`min-w-0 flex-1 ${inputClass}`} />
       <CreateButton />

@@ -4,7 +4,7 @@ import { requireAccess } from "@/lib/auth";
 import { listReps } from "@/lib/reps";
 import { regionOf } from "@/lib/geo";
 import { addDays, azMidnight, colorForRep, dayMap, ymd } from "@/lib/day-map";
-import { appointmentScope } from "@/lib/scope";
+import { appointmentScope, hidePractice } from "@/lib/scope";
 import { RepPicker } from "@/components/rep-picker";
 import { ParamSelect } from "@/components/param-select";
 import { AssignRep } from "@/components/assign-rep";
@@ -69,7 +69,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const show = sp.show && SHOW[sp.show] ? sp.show : "";
   const repWhere = picked.length ? { OR: [...(pickedIds.length ? [{ assignedToId: { in: pickedIds } }, { shadows: { some: { id: { in: pickedIds } } } }] : []), ...(picked.includes("none") ? [{ assignedToId: null }] : [])] } : {};
   const [appts, reps, taskMap, map, extra] = await Promise.all([
-    db.appointment.findMany({ where: { ...appointmentScope(session), status: { not: "cancelled" }, startAt: { gte: azMidnight(from), lt: azMidnight(addDays(from, count)) }, AND: [repWhere, show ? SHOW[show] : {}] },
+    db.appointment.findMany({ where: { ...appointmentScope(session), status: { not: "cancelled" }, startAt: { gte: azMidnight(from), lt: azMidnight(addDays(from, count)) }, AND: [repWhere, show ? SHOW[show] : {}, hidePractice(session.user.id)] },
       orderBy: { startAt: "asc" }, take: 1500,
       include: { assignedTo: { select: { id: true, name: true } }, shadows: { select: { id: true, name: true } },
         customer: { select: { id: true, displayName: true, billingStreet1: true, billingCity: true } }, opportunity: { select: { property: { select: { street1: true, city: true } } } } } }),

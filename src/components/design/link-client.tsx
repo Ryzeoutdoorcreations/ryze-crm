@@ -2,19 +2,22 @@
 import { useState, useTransition } from "react";
 import { CustomerPicker, type PickedCustomer } from "./customer-picker";
 
-type QuoteRow = { id: string; label: string; status: string; hasDesign: boolean };
+type QuoteRow = { id: string; label: string; status: string; hasDesign: boolean; hasBbq?: boolean };
 
 /**
  * "Link to a client" on a Ryze Design Tool pergola: pick the client, then a new quote or one of their open quotes.
  * Saves the design first so the latest change goes with it.
  */
-export function LinkClient({ saveNow, search, quotesFor, link, canCreate }: {
+export function LinkClient({ saveNow, search, quotesFor, link, canCreate, kind = "pergola" }: {
   saveNow: () => Promise<void>;
   search: (q: string) => Promise<PickedCustomer[]>;
   quotesFor: (customerId: string) => Promise<QuoteRow[]>;
   link: (customerId: string, quoteId: string | null) => Promise<string | void>;
   canCreate: boolean;
+  /** Which Design Tool design this is (the wording and which existing design it would replace). */
+  kind?: "pergola" | "bbq";
 }) {
+  const what = kind === "bbq" ? "outdoor kitchen" : "pergola";
   const [open, setOpen] = useState(false);
   const [client, setClient] = useState<PickedCustomer | null>(null);
   const [quotes, setQuotes] = useState<QuoteRow[] | null>(null);
@@ -48,12 +51,12 @@ export function LinkClient({ saveNow, search, quotesFor, link, canCreate }: {
           {quotes === null ? <p className="text-sm text-slate-500">Loading their quotes…</p> : (
             <div className="space-y-2">
               {canCreate && <button type="button" disabled={pending} onClick={() => go(null)}
-                className="block min-h-12 w-full rounded-xl bg-violet-700 px-4 text-left text-base font-semibold text-white disabled:opacity-50">{pending ? "Linking…" : "＋ Start a new quote with this pergola"}</button>}
+                className="block min-h-12 w-full rounded-xl bg-violet-700 px-4 text-left text-base font-semibold text-white disabled:opacity-50">{pending ? "Linking…" : `＋ Start a new quote with this ${what}`}</button>}
               {quotes.map((q) => (
                 <button key={q.id} type="button" disabled={pending} onClick={() => go(q.id)}
                   className="block w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-left disabled:opacity-50">
                   <span className="block font-medium text-slate-900">Add to quote {q.label}</span>
-                  <span className="block text-xs text-slate-500">{q.status.replace("_", " ")}{q.hasDesign ? " · replaces the pergola design already on it" : ""}</span>
+                  <span className="block text-xs text-slate-500">{q.status.replace("_", " ")}{(kind === "bbq" ? q.hasBbq : q.hasDesign) ? ` · replaces the ${what} design already on it` : ""}</span>
                 </button>))}
               {!quotes.length && !canCreate && <p className="text-sm text-slate-600">This client has no open quotes.</p>}
             </div>)}

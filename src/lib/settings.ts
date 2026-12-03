@@ -1,5 +1,6 @@
 import { db } from "./db";
 import { DEFAULT_CHOICES, DEFAULT_COSTS, DEFAULT_PRICES } from "./pergola-design";
+import { DEFAULT_BBQ_CHOICES as BBQ, DEFAULT_BBQ_COSTS as BBQC, DEFAULT_BBQ_PRICES as BBQP } from "./bbq-design";
 
 /** Defaults; any key can be overridden by a row in the Setting table (Settings screen). */
 export const SETTING_DEFAULTS = {
@@ -41,6 +42,22 @@ export const SETTING_DEFAULTS = {
   "pergola.cost.fan": DEFAULT_COSTS.fan,
   "pergola.cost.light": DEFAULT_COSTS.light,
   "pergola.cost.privacyPerSqft": DEFAULT_COSTS.privacyPerSqft,
+  // 3D BBQ island & fire pit builder (David 2026-12-03). Edit in Settings > BBQ island designer. Defaults in src/lib/bbq-design.ts.
+  "bbq.counterStyles": BBQ.counterStyles,
+  "bbq.counterColors": BBQ.counterColors,
+  "bbq.stuccoColors": BBQ.stuccoColors,
+  "bbq.stoneColors": BBQ.stoneColors,
+  "bbq.price.islandPerFt": BBQP.islandPerFt,
+  "bbq.price.stonePerSqft": BBQP.stonePerSqft,
+  "bbq.price.barPerFt": BBQP.barPerFt,
+  "bbq.price.pitGas": BBQP.pitGas,
+  "bbq.price.gasLine": BBQP.gasLine,
+  "bbq.price.permit": BBQP.permit,
+  "bbq.cost.islandPerFt": BBQC.islandPerFt,
+  "bbq.cost.stonePerSqft": BBQC.stonePerSqft,
+  "bbq.cost.barPerFt": BBQC.barPerFt,
+  "bbq.cost.pitGas": BBQC.pitGas,
+  "bbq.cost.gasLine": BBQC.gasLine,
   "company.address": "190 E Corporate Pl, Suite 4, Chandler, AZ 85225",
   "company.phone": "480-431-6497",
   "company.roc": "343847",

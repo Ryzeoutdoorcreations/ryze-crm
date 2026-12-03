@@ -1,0 +1,20 @@
+import { db } from "@/lib/db";
+import { bbqChoices, kitchenProducts } from "@/lib/bbq";
+import { bbqPalette, cleanBbq } from "@/lib/bbq-design";
+import { BbqShowcase } from "./bbq-showcase";
+
+/** The job's 3D BBQ island / fire pit design for the crew: picture, choices, top-down plan and where each item goes. No prices. */
+export async function JobBbqDesign({ jobId, quoteId }: { jobId: string; quoteId: string | null }) {
+  if (!quoteId) return null;
+  const q = await db.quote.findUnique({ where: { id: quoteId }, select: { bbqDesign: true, images: { where: { source: "bbq3d" }, select: { id: true }, orderBy: { createdAt: "desc" }, take: 1 } } });
+  if (!q?.bbqDesign) return null;
+  const design = cleanBbq(q.bbqDesign);
+  const [choices, kp] = await Promise.all([bbqChoices(), kitchenProducts(false)]);
+  return (
+    <section id="bbq-design" className="bg-white rounded-xl border border-slate-200 p-5 space-y-3 scroll-mt-20">
+      <h2 className="font-semibold text-slate-900">🍖 Outdoor kitchen design</h2>
+      <BbqShowcase design={design} palette={bbqPalette(design, choices)} accessories={kp.accessories.map((a) => ({ ...a, price: 0 }))} forCrew
+        imageUrl={q.images[0] ? `/jobs/${jobId}/image/${q.images[0].id}` : null} />
+    </section>
+  );
+}

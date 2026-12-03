@@ -14,6 +14,7 @@ export const SETTINGS_GROUPS: { title: string; items: { href: string; label: str
   { title: "Sales", items: [
     { href: "/settings/price-book", label: "Price book", icon: "📖", blurb: "Products, photos, costs" },
     { href: "/settings/selections", label: "Colors & materials", icon: "🎨", blurb: "Choices customers pick from" },
+    { href: "/settings/drawing-shapes", label: "Drawing shapes", icon: "📐", blurb: "Custom shapes for items on site drawings" },
     { href: "/settings/pergola", label: "Pergola designer", icon: "🏗️", blurb: "3D designer colors, fans and lights" },
     { href: "/settings/bbq", label: "BBQ island designer", icon: "🍖", blurb: "Countertops, stucco and stone colors, island and fire pit prices" },
     { href: "/settings/presentation", label: "Presentation", icon: "🖼️", blurb: "The sales deck slides" },

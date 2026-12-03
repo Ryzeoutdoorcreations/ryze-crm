@@ -10,7 +10,8 @@ import { getSetting } from "./settings";
 import { salesStage } from "./sales-flow";
 import { optionTotals, applyDiscount } from "./quote-math";
 import { withAlternatives } from "./arcsite";
-import { cleanDrawing, measureAll, itemQty, categoryOf, isReference, type ShapeItem } from "./site-drawing";
+import { cleanDrawing, cleanLook, measureAll, itemQty, isTonItem, roundTons, categoryOf, isReference, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
+import { symbolOf } from "@/components/site-drawing/geometry";
 
 export type QuoteLineDraft = { productId: string | null; name: string; description: string | null; quantity: number; unit: PricingUnit; unitPrice: number; unitCost: number;
   order: number; section: string | null; choiceGroup: string | null; qtyNote?: string | null };
@@ -19,18 +20,29 @@ export type QuoteLineDraft = { productId: string | null; name: string; descripti
 export async function drawingLines(raw: unknown) {
   const data = cleanDrawing(raw);
   const m = measureAll(data.shapes);
-  const totals = new Map<string, number>();
+  const ids = [...new Set(data.shapes.flatMap((s) => s.items.map((it) => it.productId)))];
+  const products = await db.product.findMany({ where: { id: { in: ids } } });
+  const totals = new Map<string, number>(), tonIds = new Set<string>();
   for (const s of data.shapes) for (const it of isReference(s.category) ? [] : s.items) {
-    const q = itemQty(it, m.get(s.id)!);
+    const pr = products.find((x) => x.id === it.productId), tons = isTonItem(pr, s.kind);
+    if (tons) tonIds.add(it.productId);
+    const q = itemQty(it, m.get(s.id)!, tons);
     if (q > 0) totals.set(it.productId, (totals.get(it.productId) ?? 0) + q);
   }
-  const products = await db.product.findMany({ where: { id: { in: [...totals.keys()] } } });
+  for (const id of tonIds) totals.set(id, roundTons(totals.get(id) ?? 0));
   const lines: QuoteLineDraft[] = [];
   for (const [productId, qty] of totals) {
     const p = products.find((x) => x.id === productId);
     if (!p) continue;
     lines.push({ productId: p.id, name: p.name, description: p.description, quantity: Math.round(qty * 100) / 100, unit: p.unit, unitPrice: Number(p.price),
       unitCost: Number(p.materialCost) + Number(p.laborCost), order: lines.length, section: p.section, choiceGroup: p.choiceGroup });
+  }
+  // Operations & Logistics goes on every drawing quote, once
+  if (lines.length && !lines.some((l) => OPS_ITEM.test(l.name))) {
+    const ops = (await db.product.findMany({ where: { active: true, name: { contains: "logistics", mode: "insensitive" } }, orderBy: { updatedAt: "desc" } })).find((p) => OPS_ITEM.test(p.name));
+    lines.push(ops
+      ? { productId: ops.id, name: ops.name, description: ops.description, quantity: 1, unit: ops.unit, unitPrice: Number(ops.price), unitCost: Number(ops.materialCost) + Number(ops.laborCost), order: lines.length, section: ops.section, choiceGroup: null }
+      : { productId: null, name: OPS_FALLBACK.name, description: OPS_FALLBACK.description, quantity: 1, unit: "EACH", unitPrice: OPS_FALLBACK.price, unitCost: 0, order: lines.length, section: null, choiceGroup: null });
   }
   return withAlternatives(lines as Parameters<typeof withAlternatives>[0]) as Promise<QuoteLineDraft[]>;
 }
@@ -111,6 +123,40 @@ export async function quoteFromDrawing(drawingId: string, userId: string, target
 /** Default price book items per shape type ("Save as the default for Turf"), Setting drawings.kits. */
 export async function drawingKits(): Promise<Record<string, ShapeItem[]>> {
   try { const v = JSON.parse(String(await getSetting("drawings.kits")) || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
+}
+
+/** Line looks per price book item: new lines drawn with that item start in that colour and dash. */
+export async function drawingLineLooks(): Promise<Record<string, LineLook>> {
+  try {
+    const v = JSON.parse(String(await getSetting("drawings.lineLooks")) || "{}");
+    const out: Record<string, LineLook> = {};
+    if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) { const l = cleanLook(x); if (l) out[k] = l; }
+    return out;
+  } catch { return {}; }
+}
+
+// ───────────── Custom drawing shapes (Settings › Drawing shapes) ─────────────
+/** A custom shape: drawn on the grid like a site drawing, then attached to price book items so they show as that shape. */
+export type StoredSymbol = { id: string; name: string; data: DrawingData; productIds: string[]; updatedAt: number };
+
+export async function drawingSymbols(): Promise<StoredSymbol[]> {
+  try {
+    const v = JSON.parse(String(await getSetting("drawings.symbols")) || "[]");
+    return Array.isArray(v) ? v.filter((x) => x && typeof x.id === "string").map((x) => ({ id: x.id, name: String(x.name ?? "Shape").slice(0, 80), data: cleanDrawing(x.data),
+      productIds: Array.isArray(x.productIds) ? x.productIds.filter((p: unknown) => typeof p === "string") : [], updatedAt: Number(x.updatedAt) || 0 })) : [];
+  } catch { return []; }
+}
+
+/** The shapes ready to draw (in feet around their middle), and which product uses which shape. */
+export async function symbolsForDrawing(): Promise<{ symbols: DrawSymbol[]; byProduct: Map<string, string> }> {
+  const list = await drawingSymbols(), byProduct = new Map<string, string>();
+  const symbols = list.flatMap((s): DrawSymbol[] => {
+    const r = symbolOf(s.data);
+    if (!r.parts.length) return [];
+    for (const p of s.productIds) byProduct.set(p, s.id);
+    return [{ id: s.id, name: s.name, ...r }];
+  });
+  return { symbols, byProduct };
 }
 
 // ───────────── Satellite tiles ─────────────

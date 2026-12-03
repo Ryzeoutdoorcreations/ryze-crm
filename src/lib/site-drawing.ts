@@ -2,7 +2,7 @@
  * Site drawings (RyzeOS's own ArcSite, David 2026-12-03). Shared by the drawing screen (browser) and the server, so
  * both measure the same way. No database or server code in here.
  *
- * A drawing is a list of shapes traced on the satellite map:
+ * A drawing is a list of shapes, drawn on a grid in feet (like ArcSite) or traced on the satellite map:
  *  - area  (turf, pavers, gravel…): a closed outline, measured in square feet (and its perimeter in feet)
  *  - line  (curbing, walls, fence…): an open line, measured in linear feet
  *  - count (trees, lights, fire pits…): dropped pins, each pin is one
@@ -30,8 +30,46 @@ export type Shape = {
   /** Hook for the 3D pergola designer: the design made for this pergola area, once that tool exists */
   pergolaDesignId?: string | null;
   notes?: string | null;
+  /** "Add Dimensions": every side shows a dimension line on the drawing and its picture */
+  dims?: boolean;
+  /** Symbols (counts): how wide each one is drawn, in feet */
+  size?: number | null;
+  /** Line look picked from the bottom bar: a colour (lines and outlines) and dashes */
+  color?: string | null;
+  dash?: "dashed" | "dotted" | null;
+  /** Layer: higher is drawn on top (Bring to Front / Send to Back). Unset is 0. */
+  z?: number;
+  /** A turf roll: its width is fixed (15 ft) so only its length can change. `e` is which sides are the width (0: sides 0 and 2, 1: sides 1 and 3). */
+  lock?: { w: number; e: 0 | 1 } | null;
+  /** Custom-shape symbols (a product with a drawing shape): how far it's turned, in degrees clockwise */
+  rot?: number;
 };
-export type DrawingData = { center: Pt; zoom: number; shapes: Shape[]; satellite?: boolean };
+/** The satellite picture lined up under the drawing: turned `rot` degrees, scaled by `scale`, then moved dx/dy feet (calibration). */
+export type SatFit = { rot: number; scale: number; dx: number; dy: number };
+/** `origin` is the fixed spot the grid is measured from, so the 1-foot grid lines stay put between visits. */
+export type DrawingData = { center: Pt; zoom: number; shapes: Shape[]; satellite?: boolean; origin?: Pt; sat?: SatFit };
+
+/** Colours for lines (bottom bar › Line). */
+export const LINE_COLORS: { key: string; label: string; color: string }[] = [
+  { key: "red", label: "Red", color: "#dc2626" }, { key: "yellow", label: "Yellow", color: "#eab308" }, { key: "blue", label: "Blue", color: "#2563eb" },
+  { key: "green", label: "Green", color: "#16a34a" }, { key: "orange", label: "Orange", color: "#ea580c" }, { key: "black", label: "Black", color: "#111827" },
+  { key: "pink", label: "Pink", color: "#ec4899" },
+];
+/** Dash pattern for a line look, in screen pixels for a line about `w` pixels wide. */
+export const dashArray = (dash: Shape["dash"], w: number) => (dash === "dashed" ? [w * 4, w * 2.5] : dash === "dotted" ? [0.1, w * 2.4] : null);
+/** A price book item's line look on drawings (Settings › Drawing shapes › Line looks). */
+export type LineLook = { color?: string | null; dash?: Shape["dash"] };
+export function cleanLook(v: unknown): LineLook | null {
+  const r = (v ?? {}) as LineLook;
+  const color = typeof r.color === "string" && /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : null, dash = r.dash === "dashed" || r.dash === "dotted" ? r.dash : null;
+  return color || dash ? { color, dash } : null;
+}
+/** Turf comes in rolls this wide (feet). Turf products draw as a roll whose width reps can't change. */
+export const ROLL_FT = 15;
+
+/** A custom shape from Settings › Drawing shapes (an outdoor kitchen, a fire pit…), drawn in feet around its middle. */
+export type SymbolPart = { kind: ShapeKind; pts: [number, number][]; category: string; label?: string; color?: string | null; dash?: Shape["dash"] };
+export type DrawSymbol = { id: string; name: string; w: number; h: number; parts: SymbolPart[] };
 
 export type Category = { key: string; kind: ShapeKind; label: string; color: string; words: string[] };
 /** The shape types reps pick from. `words` find matching price book items when no default items are saved. */
@@ -56,6 +94,8 @@ export const CATEGORIES: Category[] = [
   { key: "drip", kind: "line", label: "Irrigation / drip", color: "#2563eb", words: ["drip", "irrigat", "sprinkler"] },
   { key: "line_other", kind: "line", label: "Other line", color: "#be185d", words: [] },
   { key: "reference_line", kind: "line", label: "Reference line (not priced)", color: "#e2e8f0", words: [] },
+  { key: "structure", kind: "line", label: "Wall (house, not priced)", color: "#4b5563", words: [] },
+  { key: "dimension", kind: "line", label: "Dimension (not priced)", color: "#1d4ed8", words: [] },
   { key: "tree", kind: "count", label: "Tree / plant", color: "#22c55e", words: ["tree", "plant", "shrub"] },
   { key: "light", kind: "count", label: "Light", color: "#facc15", words: ["light", "lamp"] },
   { key: "feature", kind: "count", label: "Fire pit / BBQ / feature", color: "#f97316", words: ["fire", "bbq", "island", "kitchen", "fountain"] },
@@ -64,7 +104,9 @@ export const CATEGORIES: Category[] = [
 ];
 export const categoryOf = (key: string) => CATEGORIES.find((c) => c.key === key) ?? CATEGORIES.find((c) => c.key === "area_other")!;
 /** Outlines that are only there to draw on top of (a Moasure property outline): never priced. */
-export const isReference = (category: string) => category === "reference" || category === "reference_line" || category === "cutout" || category === "text" || isOutline(category);
+export const isReference = (category: string) => category === "reference" || category === "reference_line" || category === "cutout" || category === "text" || category === "structure" || category === "dimension" || isOutline(category);
+/** How wide a symbol is drawn when the rep hasn't sized it (feet). */
+export const symbolFt = (s: Pick<Shape, "category" | "size">) => s.size && s.size > 0 ? s.size : s.category === "tree" ? 5 : s.category === "feature" ? 4 : s.category === "light" ? 1.5 : 2;
 /** Drawn but not filled with a type yet. */
 export const isOutline = (category: string) => category === "outline" || category === "line_outline";
 export const UNIT_OF: Record<ShapeKind, string> = { area: "sq ft", line: "ft", count: "", text: "" };
@@ -118,11 +160,15 @@ export function measureAll(shapes: Shape[]): Map<string, Measured> {
 }
 
 /** Quantity for one item on one shape. Square and linear feet round up to whole feet; counts stay whole. */
-export function itemQty(item: ShapeItem, m: Measured) {
+export function itemQty(item: ShapeItem, m: Measured, tons = false) {
   const f = Number.isFinite(item.factor) ? item.factor : 1;
   if (item.basis === "fixed") return Math.max(0, Math.round(f * 100) / 100);
   const base = item.basis === "perimeter" ? m.perimeter : m.measure;
-  return Math.max(0, Math.ceil(base * f - 1e-6));
+  // gravel sold by the ton: 1 ton per 110 sq ft (left unrounded so a quote's shapes add up first, then round up once)
+  if (tons) return Math.max(0, Math.round(((base * f) / SQFT_PER_TON) * 100) / 100);
+  // A hair over a whole foot (the map's rounding) isn't another foot: 125.0001 sq ft is 125.
+  const v = base * f;
+  return Math.max(0, Math.ceil(v - Math.max(1e-6, v * 1e-4)));
 }
 
 /** Width × length of a pergola area: the smallest rectangle around it, for the 3D pergola designer. */
@@ -229,7 +275,34 @@ export function cleanDrawing(raw: unknown): DrawingData {
     return [{ id: str(s.id, 40) || Math.random().toString(36).slice(2, 10), kind: s.kind, category: s.kind === "text" ? "text" : str(s.category, 40) || `${s.kind}_other`, label: str(s.label, s.kind === "text" ? 300 : 80),
       points, items, override: typeof s.override === "number" && Number.isFinite(s.override) && s.override >= 0 ? s.override : null,
       subtractFrom: typeof s.subtractFrom === "string" && s.subtractFrom ? s.subtractFrom.slice(0, 40) : null,
-      pergolaDesignId: typeof s.pergolaDesignId === "string" ? s.pergolaDesignId.slice(0, 60) : null, notes: str(s.notes, 1000) || null }];
+      pergolaDesignId: typeof s.pergolaDesignId === "string" ? s.pergolaDesignId.slice(0, 60) : null, notes: str(s.notes, 1000) || null,
+      ...(s.dims === true ? { dims: true } : {}), ...(typeof s.size === "number" && Number.isFinite(s.size) && s.size > 0 && s.size <= 200 ? { size: s.size } : {}),
+      ...(typeof s.color === "string" && /^#[0-9a-f]{6}$/i.test(s.color) ? { color: s.color } : {}), ...(s.dash === "dashed" || s.dash === "dotted" ? { dash: s.dash } : {}),
+      ...(typeof s.z === "number" && Number.isFinite(s.z) && s.z !== 0 ? { z: Math.max(-1e4, Math.min(1e4, s.z)) } : {}),
+      ...(s.lock && typeof s.lock.w === "number" && s.lock.w > 0 && s.lock.w <= 200 && (s.lock.e === 0 || s.lock.e === 1) ? { lock: { w: s.lock.w, e: s.lock.e } } : {}),
+      ...(typeof s.rot === "number" && Number.isFinite(s.rot) && s.rot % 360 !== 0 ? { rot: ((s.rot % 360) + 360) % 360 } : {}) }];
   });
-  return { center: pt(r.center) ?? [33.3, -111.84], zoom: Math.min(23, Math.max(3, num(r.zoom, 20))), shapes, satellite: r.satellite !== false };
+  const sat = r.sat && typeof r.sat === "object" ? { rot: num(r.sat.rot, 0) % 360, scale: Math.min(5, Math.max(0.2, num(r.sat.scale, 1))), dx: Math.max(-1e5, Math.min(1e5, num(r.sat.dx, 0))), dy: Math.max(-1e5, Math.min(1e5, num(r.sat.dy, 0))) } : null;
+  return { center: pt(r.center) ?? [33.3, -111.84], zoom: Math.min(23, Math.max(3, num(r.zoom, 20))), shapes, satellite: r.satellite !== false, ...(pt(r.origin) ? { origin: pt(r.origin)! } : {}),
+    ...(sat && (sat.rot || sat.scale !== 1 || sat.dx || sat.dy) ? { sat } : {}) };
 }
+
+/**
+ * Every quote made from a drawing carries Operations & Logistics (David, 2026-12-03): the price book item whose name
+ * says "operations & logistics", once, unless the drawing already has it. With no such item, a plain line at the
+ * price Jobber had for it.
+ */
+export const OPS_ITEM = /operations\s*(?:&|and|\+)\s*logistics/i;
+export const OPS_FALLBACK = { name: "Operations & Logistics Support", price: 475,
+  description: "Covers the coordination required to deliver your project smoothly, including scheduling, logistics, vendor management, material handling, and quality oversight." };
+
+/**
+ * Gravel is priced by the ton (David, 2026-12-03): every 110 sq ft of area filled is 1 ton of gravel install.
+ * Applies to gravel price book items that aren't priced per sq ft or lin ft (not removal/demo/haul-off).
+ * A quote line adds up every shape's tons, then rounds up to a whole ton.
+ */
+export const SQFT_PER_TON = 110;
+export function isTonItem(p: { name: string; unit: string } | null | undefined, kind?: ShapeKind) {
+  return !!p && kind !== "line" && kind !== "count" && p.unit !== "SQFT" && p.unit !== "LINFT" && /gravel/i.test(p.name) && !/remov|demo|haul/i.test(p.name);
+}
+export const roundTons = (t: number) => Math.ceil(t - 1e-6);

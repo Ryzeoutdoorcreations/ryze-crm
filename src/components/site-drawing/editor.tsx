@@ -20,7 +20,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, footprintFt, isOutline, isReference, itemQty, LINE_COLORS, measureAll, ROLL_FT, symbolFt,
-  UNIT_OF, OPS_ITEM, perOf, finishQty, rollSpec, ownInstall, overOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, turfRollsXY, rollsText, OPS_FALLBACK, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
+  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, turfRollsXY, rollsText, OPS_FALLBACK, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
 import { saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook } from "@/app/(app)/drawings/actions";
@@ -176,9 +176,17 @@ const isTurf = (x: DrawProduct) => isTurfItem(x);
 const isFreehand = (x: Pick<DrawProduct, "name">) => /drain|pipe|wire|wiring|poly|tube|tubing|conduit|drip/i.test(x.name);
 /** A product's shape type on the drawing. One with a custom shape is placed as a symbol, whatever its unit. */
 const drawCategory = (x: DrawProduct) => x.symbol ? categoryForProduct({ ...x, unit: "EACH" }) : categoryForProduct(x);
+/** The tool the price book set for this product, if it suits how the product is drawn */
+const startToolOf = (x: DrawProduct, kind: ShapeKind): Tool | null => {
+  const t = drawOf(x)?.tool;
+  return t && START_TOOLS.some((s) => s.key === t && (s.kinds as readonly string[]).includes(kind)) ? (t as Tool) : null;
+};
 /** The ways a product can be drawn. Turf starts on Fill - Pick Internal Point; a single 15 ft roll is still offered last. */
 function productTools(x: DrawProduct, manager: boolean): ToolDef[] {
   const kind = categoryOf(drawCategory(x)).kind;
+  // the tool the price book says it opens with goes first (Price book › Design tool › Opens with)
+  const own = startToolOf(x, kind);
+  if (own) { const all = kind === "area" ? [...PRODUCT_TOOLS.area, ROLL_TOOL] : PRODUCT_TOOLS[kind]; const first = all.find((t) => t.key === own); if (first) return [first, ...all.filter((t) => t !== first)]; }
   if (kind === "area" && isTurf(x)) { void manager; return [...PRODUCT_TOOLS.area, ROLL_TOOL]; }
   if (kind === "line" && isFreehand(x)) return [...PRODUCT_TOOLS.line].reverse();
   return PRODUCT_TOOLS[kind];
@@ -1175,7 +1183,9 @@ export function SiteDrawingEditor(p: Props) {
     }
     setDrawAs({ category: cat, productId: x.id }); setDraft([]); setMenu(null); setSelIds([]); symbolShape.current = null;
     if (typeof window !== "undefined" && window.innerWidth < 768) setPanel("none");
+    const own = startToolOf(x, kind);
     if (kind === "count") { setSymbolCat(cat); setTool("symbol"); }
+    else if (own) setTool(own);
     else if (kind === "line") setTool(isFreehand(x) ? "pen" : "lines");
     else setTool(tool === "rect" || tool === "lines" || tool === "pen" ? tool : "fill");
   };

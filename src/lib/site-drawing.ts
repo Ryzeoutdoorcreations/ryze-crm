@@ -446,7 +446,18 @@ export const PATTERNS: { key: string; label: string }[] = [
   { key: "gravel", label: "Rock / gravel" }, { key: "planter", label: "Planter / mulch" }, { key: "pergola", label: "Pergola" }, { key: "demo", label: "Demo (red hatch)" },
 ];
 export type QtyRule = "auto" | "measure" | "rolls" | "per" | "overage";
+/** The drawing tools a product can open with when it's picked (David 2026-12-03) */
+export const START_TOOLS = [
+  { key: "fill", label: "Fill Area - Pick Internal Point", kinds: ["area"] },
+  { key: "rect", label: "Draw Area - Rectangle", kinds: ["area"] },
+  { key: "lines", label: "Draw Polygon / Continuous Lines", kinds: ["area", "line"] },
+  { key: "pen", label: "Draw Freehand", kinds: ["area", "line"] },
+  { key: "roll", label: "Turf - one 15 ft roll", kinds: ["area"] },
+] as const;
+export type StartTool = (typeof START_TOOLS)[number]["key"];
 export type ProductDraw = {
+  /** The drawing tool that opens when the item is picked; blank = worked out (turf fills, pipe is freehand…) */
+  tool?: StartTool;
   /** Section in the design tool's product list (blank = the proposal section) */
   section?: string | null;
   /** Left out of the design tool's product list */
@@ -478,6 +489,7 @@ export function cleanProductDraw(v: unknown): ProductDraw | null {
   const num = (x: unknown, lo: number, hi: number) => (typeof x === "number" && Number.isFinite(x) && x >= lo && x <= hi ? x : undefined);
   if (typeof r.section === "string" && r.section.trim()) out.section = r.section.trim().slice(0, 60);
   if (r.hide === true) out.hide = true;
+  if (START_TOOLS.some((t) => t.key === r.tool)) out.tool = r.tool as StartTool;
   if (typeof r.as === "string" && CATEGORIES.some((c) => c.key === r.as && !isReference(c.key) && c.kind !== "text")) out.as = r.as;
   if (r.pattern === "none" || PATTERNS.some((p) => p.key === r.pattern)) out.pattern = r.pattern as string;
   if (typeof r.fill === "string" && HEX.test(r.fill)) out.fill = r.fill;

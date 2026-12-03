@@ -6,7 +6,7 @@
  * quantity (as measured, rolls, 1 per X, waste %, minimum). The fields post with the price book form (saveProductAction).
  */
 import { useEffect, useState } from "react";
-import { CATEGORIES, LINE_COLORS, PATTERNS, ROLL_MAX_FT, ROLL_WIDTH_FT, SQFT_PER_TON, categoryForProduct, dashArray, isReference, isTonItem, isTurfItem, type LineLook, type ProductDraw } from "@/lib/site-drawing";
+import { CATEGORIES, LINE_COLORS, PATTERNS, START_TOOLS, ROLL_MAX_FT, ROLL_WIDTH_FT, SQFT_PER_TON, categoryForProduct, dashArray, isReference, isTonItem, isTurfItem, type LineLook, type ProductDraw } from "@/lib/site-drawing";
 import { builtInFill, solidFill } from "@/components/site-drawing/textures";
 
 const input = "rounded-md border border-slate-300 bg-white px-2 py-2 text-base sm:py-1.5 sm:text-sm";
@@ -51,6 +51,11 @@ export function DesignToolFields({ name, unit, section, draw, look, sections, sw
               <optgroup key={k} label={KIND_LABEL[k]}>{CATEGORIES.filter((c) => c.kind === k && !isReference(c.key)).map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}</optgroup>))}
           </select>
           <span className="mt-0.5 block text-[11px] text-slate-400">Areas need a sq ft item, lines a lin ft item.</span></label>
+        {kind !== "count" && <label className="text-xs text-slate-600">Opens with (the tool when it&apos;s picked)
+          <select name="drawTool" defaultValue={draw?.tool ?? ""} className={`${input} block w-full`} data-testid="draw-tool">
+            <option value="">Automatic ({kind === "line" ? (/drain|pipe|wire|wiring|poly|tube|tubing|conduit|drip/i.test(p.name) ? "Draw Freehand" : "Continuous Lines") : "Fill Area - Pick Internal Point"})</option>
+            {START_TOOLS.filter((t) => (t.kinds as readonly string[]).includes(kind) && (t.key !== "roll" || isTurfItem({ ...p, draw: null }) || rule === "rolls")).map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
+          </select></label>}
         <label className="flex items-center gap-2 self-center text-sm text-slate-700"><input type="checkbox" name="drawShow" defaultChecked={!draw?.hide} className="h-5 w-5" /> Show in the design tool</label>
       </div>
 

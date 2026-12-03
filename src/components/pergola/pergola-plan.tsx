@@ -1,6 +1,6 @@
 "use client";
 import { useRef, useState } from "react";
-import { NONE, POST_EDGE, PREVIEW_SIZE, ft, lightKind, postLayout, sideWall, type PergolaDesign, type Post, type Spot } from "@/lib/pergola-design";
+import { NONE, POST_EDGE, PREVIEW_SIZE, ft, lightKind, postLayout, privacyLayout, sideWall, type PergolaDesign, type Post, type Spot } from "@/lib/pergola-design";
 
 export type PlanMode = "fans" | "lights" | "posts";
 
@@ -23,6 +23,7 @@ export function PergolaPlan({ design, mode, onTap, onPostsChange, selectedPost, 
   const posts = postLayout(design);
   const rafters: number[] = [];
   for (let x = 0; x <= W + 0.001; x += 2) rafters.push(x);
+  if (design.top === "solid") rafters.splice(1, rafters.length - 1, W); // solid roof: side rafters only
   const showFans = !!design.fan && design.fan !== NONE, showLights = lightKind(design.light) === "puck";
   // svg y: front at the bottom. Beams sit 1 ft in from the front and back edges.
   const toSvg = (s: Spot) => ({ x: pad + s.x * W, y: pad + (1 - s.y) * D });
@@ -80,6 +81,16 @@ export function PergolaPlan({ design, mode, onTap, onPostsChange, selectedPost, 
       <line x1={pad} x2={pad + W} y1={beamY("f")} y2={beamY("f")} stroke="#64748b" strokeWidth={0.3} />
       {attached ? <line x1={pad} x2={pad + W} y1={pad + 0.1} y2={pad + 0.1} stroke="#64748b" strokeWidth={0.15} />
         : <line x1={pad} x2={pad + W} y1={beamY("b")} y2={beamY("b")} stroke="#64748b" strokeWidth={0.3} />}
+      {/* privacy walls (2×6 boards), post to post */}
+      {privacyLayout(design).map((w) => {
+        const fx = posts.filter((p) => p.row === "f").map((p) => p.x), bx = posts.filter((p) => p.row === "b").map((p) => p.x);
+        const yB = attached ? pad + 0.2 : beamY("b");
+        let x1: number, x2: number, y1: number, y2: number;
+        if (w.side === "front" || w.side === "back") { const xs = w.side === "front" ? fx : bx; if (xs.length < 2) return null; x1 = pad + xs[0]; x2 = pad + xs[xs.length - 1]; y1 = y2 = beamY(w.side === "front" ? "f" : "b"); }
+        else { const x = pad + (fx.length ? (w.side === "left" ? fx[0] : fx[fx.length - 1]) : w.side === "left" ? POST_EDGE : W - POST_EDGE); x1 = x2 = x; y1 = beamY("f"); y2 = yB; }
+        return <g key={w.side}><line x1={x1} x2={x2} y1={y1} y2={y2} stroke="#92400e" strokeWidth={0.45} strokeOpacity={0.35} />
+          <line x1={x1} x2={x2} y1={y1} y2={y2} stroke="#92400e" strokeWidth={0.45} strokeDasharray="0.12 0.22" /></g>;
+      })}
       {/* the 1 ft no-post zones at each end of the beams, shown while moving posts */}
       {mode === "posts" && <g fill="#fecaca" opacity={0.6}>
         <rect x={pad} y={pad} width={POST_EDGE} height={D} /><rect x={pad + W - POST_EDGE} y={pad} width={POST_EDGE} height={D} /></g>}

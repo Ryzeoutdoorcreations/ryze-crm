@@ -23,6 +23,7 @@ export const SETTING_DEFAULTS = {
   // Edit in Settings > Pergola designer. Defaults live in src/lib/pergola-design.ts (DEFAULT_CHOICES).
   "pergola.postColors": DEFAULT_CHOICES.postColors,
   "pergola.rafterColors": DEFAULT_CHOICES.rafterColors,
+  "pergola.coverColors": DEFAULT_CHOICES.coverColors,
   "pergola.ceilingColors": DEFAULT_CHOICES.ceilingColors,
   "pergola.fans": DEFAULT_CHOICES.fans,
   "pergola.lights": DEFAULT_CHOICES.lights,

@@ -85,8 +85,8 @@ export const canSeeCosts = (p: PermissionMap) => can(p, "quotes", "approve") || 
 /** What each area is called on screen, and whether it exists in the CRM yet. */
 export const MODULE_INFO: Record<Module, { label: string; built: boolean; note?: string }> = {
   dashboard: { label: "Dashboard", built: true, note: "Company numbers on the home screen" },
-  leads: { label: "Leads", built: true, note: "Add leads, log calls and texts, event sign-up" },
-  scheduling: { label: "Calendar & appointments", built: true, note: "Book appointments, assign reps, confirm" },
+  leads: { label: "Leads", built: true, note: "See = the Lead pipeline (every lead), log calls and texts. Add = Book New Lead and event sign-up, even without See" },
+  scheduling: { label: "Calendar & appointments", built: true, note: "Book appointments, assign reps, confirm. Add alone (without See) books from Book New Lead and event sign-up" },
   pipeline: { label: "Sales pipeline", built: true, note: "See and move deals between stages" },
   quotes: { label: "Quotes", built: true, note: "Approve = discounts over the limit, and seeing costs and margins" },
   contracts: { label: "Contracts", built: true, note: "Create, send, record deposits; Delete = void" },

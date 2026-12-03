@@ -63,6 +63,8 @@ export function navFor(session: Session, opts: { messages: boolean } = { message
     : n.href === "/slots" ? canSeeSlots(session.perms)
     : n.href === "/change-orders" ? canSeeChangeOrders(session.perms)
     : n.href === "/my-commissions" ? canSeeMyCommissions(session.perms)
+    // Book New Lead needs Leads "Add", not "See": brand ambassadors can book leads without seeing everyone else's.
+    : n.href === "/leads" ? can(session.perms, "leads", "create")
     : n.href === "/reports" ? reportTabsFor(session.perms).length > 0
     : n.href === "/crew" ? can(session.perms, "projects") && (!!session.user.crewMember || session.user.role.key === "installer")
     : !n.module || can(session.perms, n.module))).map(({ href, label, icon }) => ({ href, label, icon }));

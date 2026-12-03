@@ -18,37 +18,46 @@ const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
  * Leads that come in on their own (website, ads, events) have their own list, New leads (/new-leads) (David, 2026-12-02).
  */
 export default async function LeadsPage({ searchParams }: { searchParams: Promise<{ added?: string; name?: string; error?: string; booked?: string; apptDate?: string; apptTime?: string }> }) {
-  const { perms } = await requireAccess("leads");
+  // Leads "Add" opens this screen; "See" (the Lead pipeline with every lead) is extra. Brand ambassadors only have Add.
+  const { perms, user } = await requireAccess("leads", "create");
+  const seesLeads = can(perms, "leads");
   const sp = await searchParams;
   const today = todayAz();
   const book = can(perms, "scheduling", "create");
   const [waiting, sources, reps, events, team] = await Promise.all([
-    db.opportunity.count({ where: { stage: { key: { in: ["new_lead", "contact_attempted"] } }, customer: { isTest: false } } }),
+    !seesLeads ? 0 : db.opportunity.count({ where: { stage: { key: { in: ["new_lead", "contact_attempted"] } }, customer: { isTest: false } } }),
     db.leadSource.findMany({ where: { active: true, NOT: { name: { startsWith: "Jobber" } } }, orderBy: { name: "asc" } }),
     book ? listReps() : [],
-    db.event.findMany({ where: { status: { not: "cancelled" }, endDay: { gte: addDay(today, -14) }, startDay: { lte: addDay(today, 7) } }, orderBy: [{ startDay: "desc" }], select: { id: true, name: true } }),
+    db.event.findMany({ where: { status: { not: "cancelled" }, endDay: { gte: addDay(today, -14) }, startDay: { lte: addDay(today, 7) } }, orderBy: [{ startDay: "desc" }], select: { id: true, name: true, startDay: true, endDay: true } }),
     eventTeam({ activeOnly: true }),
   ]);
+  // Someone on the events team who can't see the Lead pipeline (a brand ambassador) books leads for themselves:
+  // source starts on Events and they're the ambassador who gets the bonus.
+  const onTeam = team.some((t) => t.userId === user.id);
+  const selfOnly = onTeam && !seesLeads;
+  const ambassadors = (selfOnly ? team.filter((t) => t.userId === user.id) : team).map((t) => ({ id: t.userId, name: t.user.name }));
+  const eventSource = onTeam ? sources.find((s) => /event/i.test(s.name))?.name : undefined;
+  const runningToday = events.filter((e) => e.startDay <= today && e.endDay >= today);
+  const eventToday = onTeam && runningToday.length === 1 ? runningToday[0].id : undefined;
   return (
     <div className="space-y-4 max-w-5xl">
       <div className="flex flex-wrap gap-3 items-baseline justify-between">
         <h1 className="text-2xl font-bold text-slate-900">Book New Lead</h1>
         <div className="flex gap-3 text-sm">
           <Link href="/leads/event" className="text-violet-700 hover:underline">Event sign-up mode</Link>
-          <Link href="/calendar" className="text-violet-700 hover:underline">Calendar</Link>
+          {can(perms, "scheduling") && <Link href="/calendar" className="text-violet-700 hover:underline">Calendar</Link>}
         </div>
       </div>
       {sp.added && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">
         {sp.added === "existing" ? `${sp.name} is already in the CRM with an open deal, so the inquiry was added to their history.` : `${sp.name} added as a new lead.`}
-        {sp.booked ? ` Appointment booked for ${sp.booked}.` : sp.added === "new" ? <> No appointment yet, so they&apos;re waiting in <Link href="/new-leads" className="font-medium underline">Lead pipeline</Link>.</> : ""}</p>}
+        {sp.booked ? ` Appointment booked for ${sp.booked}.` : sp.added === "new" ? (seesLeads ? <> No appointment yet, so they&apos;re waiting in <Link href="/new-leads" className="font-medium underline">Lead pipeline</Link>.</> : " No appointment yet, so the office will call them to book one.") : ""}</p>}
       {sp.error && <p className="rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
 
-      <Link href="/new-leads" className="flex items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sky-900">
+      {seesLeads && <Link href="/new-leads" className="flex items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sky-900">
         <span><span className="font-semibold">📥 Lead pipeline</span> <span className="text-sm">{waiting ? `${waiting} waiting for a call` : "All caught up"}</span></span>
         <span aria-hidden>›</span>
-      </Link>
+      </Link>}
 
-      {can(perms, "leads", "create") ? (
         <section id="add-lead" className="bg-white rounded-xl border border-slate-200 p-4">
           <h2 className="font-semibold text-slate-900">Customer</h2>
           <form action={addLead} className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3 [&>*]:min-w-0">
@@ -57,14 +66,13 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
             <input name="phone" placeholder="Phone" inputMode="tel" autoComplete="off" className={input} />
             <input name="email" placeholder="Email" type="email" autoComplete="off" className={input} />
             <AddressFields lookup={placesReady()} />
-            <LeadSourceFields sources={sources.map((s) => ({ id: s.id, name: s.name }))} events={events}
-              ambassadors={team.map((t) => ({ id: t.userId, name: t.user.name }))} className={input} />
+            <LeadSourceFields sources={sources.map((s) => ({ id: s.id, name: s.name }))} events={events.map((e) => ({ id: e.id, name: e.name }))} defaultEventId={eventToday}
+              ambassadors={ambassadors} defaultSource={eventSource} defaultWorkerId={onTeam ? user.id : undefined} className={input} />
             <input name="notes" placeholder="What are they interested in?" className={input} />
             {book && <BookNowFields reps={reps} date={sp.apptDate} time={sp.apptTime} open slots={canSeeSlots(perms)} />}
             <button className="sm:col-span-3 rounded-lg bg-violet-700 px-4 py-2.5 text-sm font-medium text-white sm:justify-self-start">Add lead</button>
           </form>
         </section>
-      ) : <p className="text-sm text-slate-500">Your role can&apos;t add leads. Open <Link href="/new-leads" className="text-violet-700">Lead pipeline</Link> to work the leads.</p>}
     </div>
   );
 }

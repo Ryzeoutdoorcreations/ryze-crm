@@ -16,6 +16,7 @@ import { getSession } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { createContractFromQuote, sendContract, signContract, depositPercentFor } from "@/lib/contracts";
 import { NextSteps } from "@/components/next-steps";
+import { BANNER_GRADIENT, proposalBanner } from "@/lib/proposal-banner";
 import { QuoteProposal, type ProposalOption } from "@/components/quote-proposal";
 
 // Public customer page for a quote. No login; the unguessable token is the key. ?present=1 is the rep's in-home mode.
@@ -156,7 +157,8 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
   const addr = q.property?.street1 ? [q.property.street1, q.property.city].filter(Boolean).join(", ") : null;
   const first = q.customer.firstName || q.customer.displayName.split(/\s+/)[0];
 
-  const cover = options.find((o) => o.imageUrl)?.imageUrl ?? options.flatMap((o) => o.lines).find((l) => l.imageUrl)?.imageUrl ?? null;
+  // The same banner for every client (Settings > Presentation); the job's drawing shows under "Your project" instead.
+  const banner = await proposalBanner();
 
   return (
     <main style={{ ["--brand" as string]: BRAND }} className="min-h-screen bg-[#ecebe7] pb-10 print:bg-white">
@@ -166,8 +168,8 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
           <a href={`/c/${q.contract.publicToken}${present ? "?present=1" : ""}`} className="flex items-center justify-between gap-3 rounded-2xl bg-violet-700 px-5 py-4 font-medium text-white print:hidden">
             <span>{q.contract.status === "signed" ? "Your contract is signed. See your next steps" : "Next step: review and sign your contract"}</span><span aria-hidden>→</span></a>)}
         <section className="overflow-hidden rounded-[2rem] bg-white">
-          <div className="relative h-48 bg-[linear-gradient(120deg,#0b0b14,#3b0f7a_45%,#c2187a_80%,#22d3ee)] sm:h-72">
-            {cover && <img src={cover} alt="" className="absolute inset-0 h-full w-full object-cover" />}
+          <div className={`relative h-48 sm:h-72 ${BANNER_GRADIENT}`}>
+            {banner.url && <img src={banner.url} alt="" className={`absolute inset-0 h-full w-full object-cover ${banner.position}`} />}
             <img src="/ryze-logo.png" alt="Ryze Outdoor Creations" className="absolute left-4 top-4 h-24 w-24 rounded-2xl bg-black object-contain shadow-lg ring-4 ring-white/90 sm:left-8 sm:top-8 sm:h-36 sm:w-36" />
           </div>
           {(coAddress || coPhone || coRoc) && (

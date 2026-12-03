@@ -6,6 +6,7 @@ import { listReps } from "@/lib/reps";
 import { AddressFields } from "@/components/address-fields";
 import { placesReady } from "@/lib/places";
 import { BookNowFields } from "@/components/book-now-fields";
+import { canSeeSlots } from "@/lib/slot-access";
 import { LeadSourceFields } from "@/components/lead-source-fields";
 import { addDay, eventTeam, todayAz } from "@/lib/events";
 import { addLead } from "./actions";
@@ -39,18 +40,18 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
       </div>
       {sp.added && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">
         {sp.added === "existing" ? `${sp.name} is already in the CRM with an open deal, so the inquiry was added to their history.` : `${sp.name} added as a new lead.`}
-        {sp.booked ? ` Appointment booked for ${sp.booked}.` : sp.added === "new" ? <> No appointment yet, so they&apos;re waiting in <Link href="/new-leads" className="font-medium underline">New leads</Link>.</> : ""}</p>}
+        {sp.booked ? ` Appointment booked for ${sp.booked}.` : sp.added === "new" ? <> No appointment yet, so they&apos;re waiting in <Link href="/new-leads" className="font-medium underline">Lead pipeline</Link>.</> : ""}</p>}
       {sp.error && <p className="rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
 
       <Link href="/new-leads" className="flex items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sky-900">
-        <span><span className="font-semibold">📥 New leads</span> <span className="text-sm">{waiting ? `${waiting} waiting for a call` : "All caught up"}</span></span>
+        <span><span className="font-semibold">📥 Lead pipeline</span> <span className="text-sm">{waiting ? `${waiting} waiting for a call` : "All caught up"}</span></span>
         <span aria-hidden>›</span>
       </Link>
 
       {can(perms, "leads", "create") ? (
         <section id="add-lead" className="bg-white rounded-xl border border-slate-200 p-4">
           <h2 className="font-semibold text-slate-900">Customer</h2>
-          <form action={addLead} className="mt-3 grid gap-2 sm:grid-cols-3">
+          <form action={addLead} className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3 [&>*]:min-w-0">
             <input name="firstName" placeholder="First name" autoComplete="off" className={input} />
             <input name="lastName" placeholder="Last name" autoComplete="off" className={input} />
             <input name="phone" placeholder="Phone" inputMode="tel" autoComplete="off" className={input} />
@@ -59,11 +60,11 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
             <LeadSourceFields sources={sources.map((s) => ({ id: s.id, name: s.name }))} events={events}
               ambassadors={team.map((t) => ({ id: t.userId, name: t.user.name }))} className={input} />
             <input name="notes" placeholder="What are they interested in?" className={input} />
-            {book && <BookNowFields reps={reps} date={sp.apptDate} time={sp.apptTime} open />}
+            {book && <BookNowFields reps={reps} date={sp.apptDate} time={sp.apptTime} open slots={canSeeSlots(perms)} />}
             <button className="sm:col-span-3 rounded-lg bg-violet-700 px-4 py-2.5 text-sm font-medium text-white sm:justify-self-start">Add lead</button>
           </form>
         </section>
-      ) : <p className="text-sm text-slate-500">Your role can&apos;t add leads. Open <Link href="/new-leads" className="text-violet-700">New leads</Link> to work the list.</p>}
+      ) : <p className="text-sm text-slate-500">Your role can&apos;t add leads. Open <Link href="/new-leads" className="text-violet-700">Lead pipeline</Link> to work the leads.</p>}
     </div>
   );
 }

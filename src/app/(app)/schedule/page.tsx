@@ -13,8 +13,10 @@ import { can } from "@/lib/permissions";
 import { redirect } from "next/navigation";
 import { CalendarTabs } from "@/components/calendar-tabs";
 import { TaskToolbar } from "@/components/task-toolbar";
-import { TaskChip } from "@/components/task-chip";
-import { tasksByDay } from "@/lib/tasks";
+import { tasksByDay, taskWhen } from "@/lib/tasks";
+import { calendarItems, daysCovered } from "@/lib/calendar-items";
+import { ItemCard, ItemChip, ItemBlock, type CalItem } from "@/components/schedule/calendar-item";
+import { PlusMenu, type PlusOption } from "@/components/schedule/plus-menu";
 import { DayMapPanel } from "@/components/day-map-panel";
 import { MonthPill } from "@/components/schedule/month-pill";
 import { WeekStrip } from "@/components/schedule/week-strip";
@@ -66,7 +68,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   };
   const show = sp.show && SHOW[sp.show] ? sp.show : "";
   const repWhere = picked.length ? { OR: [...(pickedIds.length ? [{ assignedToId: { in: pickedIds } }, { shadows: { some: { id: { in: pickedIds } } } }] : []), ...(picked.includes("none") ? [{ assignedToId: null }] : [])] } : {};
-  const [appts, reps, taskMap, map] = await Promise.all([
+  const [appts, reps, taskMap, map, extra] = await Promise.all([
     db.appointment.findMany({ where: { ...appointmentScope(session), status: { not: "cancelled" }, startAt: { gte: azMidnight(from), lt: azMidnight(addDays(from, count)) }, AND: [repWhere, show ? SHOW[show] : {}] },
       orderBy: { startAt: "asc" }, take: 1500,
       include: { assignedTo: { select: { id: true, name: true } }, shadows: { select: { id: true, name: true } },
@@ -74,10 +76,33 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     listReps(),
     tasksByDay(session, from, count, sp.tasks === "all"),
     view === "map" ? dayMap({ scope: appointmentScope(session), day, rep: picked.length === 1 ? picked[0] : undefined }) : Promise.resolve(null),
+    calendarItems(session, from, count),
   ]);
   type Appt = (typeof appts)[number];
-  const tasksOn = (d: string) => taskMap.get(d) ?? [];
-  const chips = (d: string) => tasksOn(d).map((t) => <TaskChip key={t.id} t={t} me={user.id} linkCustomers={can(perms, "customers")} />);
+  // Tasks, events and time off, by Arizona day (David, 2026-12-02: shown in the calendar itself, not in a strip above it).
+  const itemsByDay = new Map<string, CalItem[]>();
+  const put = (d: string, i: CalItem) => itemsByDay.set(d, [...(itemsByDay.get(d) ?? []), i]);
+  const nowDay = ymd(new Date());
+  for (const [d, list] of taskMap) for (const t of list) {
+    const overdue = !t.completedAt && ymd(t.dueAt) < nowDay;
+    put(d, { key: `t${t.id}`, kind: "task", id: t.id, title: t.title, allDay: !t.hasTime, startMin: t.hasTime ? azMinutes(t.dueAt) : 0, mins: 30,
+      when: overdue ? `Was due ${taskWhen(t.dueAt, t.hasTime)}` : t.hasTime ? `Due ${clock(t.dueAt)}` : "Any time today",
+      people: [t.createdById, ...t.assignees.map((a) => a.userId)], sub: t.customer?.displayName, done: !!t.completedAt, overdue });
+  }
+  for (const e of extra.events) for (const d of daysCovered(e, from, count))
+    put(d, { key: `e${e.id}`, kind: "event", id: e.id, title: e.title, allDay: e.allDay, startMin: e.allDay ? 0 : azMinutes(e.startAt), mins: (e.endAt.getTime() - e.startAt.getTime()) / 60_000,
+      when: e.allDay ? "All day" : `${clock(e.startAt)} – ${clock(e.endAt)}`, people: e.people.length ? e.people.map((p) => p.id) : "all",
+      sub: [e.location, e.people.length ? e.people.map((p) => p.name.split(" ")[0]).join(", ") : "Whole team"].filter(Boolean).join(" · ") });
+  for (const o of extra.timeOff) for (const d of daysCovered(o, from, count)) {
+    const whole = o.allDay || (ymd(o.startAt) < d && ymd(o.endAt) > d);
+    put(d, { key: `o${o.id}`, kind: "timeoff", id: o.id, title: `${o.user.name} off`, allDay: whole, startMin: whole ? 0 : azMinutes(o.startAt), mins: (o.endAt.getTime() - o.startAt.getTime()) / 60_000,
+      when: whole ? "All day" : `${clock(o.startAt)} – ${clock(o.endAt)}`, people: [o.userId], sub: o.reason ?? undefined });
+  }
+  const pickedSet = new Set(pickedIds);
+  /** With reps picked in the filters, only their items (and whole-team events) show. */
+  const shown = (i: CalItem) => !pickedSet.size || i.people === "all" || i.people.some((x) => pickedSet.has(x));
+  const itemsOn = (d: string) => (itemsByDay.get(d) ?? []).filter(shown).sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.startMin - b.startMin);
+  const chips = (d: string) => itemsOn(d).map((i) => <ItemChip key={i.key} i={i} />);
   const byDay = new Map<string, Appt[]>();
   for (const a of appts) { const k = ymd(a.startAt); byDay.set(k, [...(byDay.get(k) ?? []), a]); }
   const color = (id: string | null) => colorForRep(reps, id);
@@ -137,12 +162,31 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     ...[...repRows].sort((a, b) => Number(ownCount(b.id) > 0) - Number(ownCount(a.id) > 0))
       .map((r) => ({ id: r.id, name: r.name, list: dayList.filter((a) => a.assignedToId === r.id || a.shadows.some((x) => x.id === r.id)) })),
   ].filter((c) => c.id !== "none" || c.list.length || picked.includes("none"));
+  // Items for people without a column (office staff, setters) go in a Team column at the front.
+  const colIds = new Set(board.map((c) => c.id));
+  const dayItems = itemsOn(day);
+  const teamItems = dayItems.filter((i) => i.people !== "all" && !i.people.some((x) => colIds.has(x)));
+  const columnItems = (id: string) => (id === "team" ? teamItems : id === "none" ? [] : dayItems.filter((i) => i.people === "all" || i.people.includes(id)));
+  const columns: { id: string; name: string; list: Appt[] }[] = [...(teamItems.length ? [{ id: "team", name: own ? "Mine" : "Team", list: [] as Appt[] }] : []), ...board];
+  /** Appointments and items in one column, all-day items first, then by time. */
+  const merged = (list: Appt[], items: CalItem[], col?: string) => [
+    ...items.filter((i) => i.allDay).map((i) => ({ at: -1, node: <ItemCard key={i.key} i={i} /> })),
+    ...[...list.map((a) => ({ at: azMinutes(a.startAt), node: <Card key={a.id} a={a} col={col} withRep={!col} /> })),
+      ...items.filter((i) => !i.allDay).map((i) => ({ at: i.startMin, node: <ItemCard key={i.key} i={i} /> }))].sort((x, y) => x.at - y.at),
+  ].map((x) => x.node);
 
   const segment = (v: View, text: string, wide = false) => (
     <Link key={v} href={q({ view: v === "day" ? undefined : v })} className={`${wide ? "hidden md:block" : ""} flex-1 rounded-lg px-4 py-2 text-center text-base md:flex-none md:px-6 ${view === v ? "bg-white font-semibold text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}>{text}</Link>
   );
   const strip = days.slice(0, 7).map((d) => ({ day: d, letter: label(d, { weekday: "narrow" }), n: Number(d.slice(8)), href: q({ day: d === today ? undefined : d }), count: (byDay.get(d) ?? []).length }));
   const book = can(perms, "leads", "create");
+  const canCreate = can(perms, "scheduling", "create");
+  const plusOptions: PlusOption[] = [
+    ...(canCreate ? [{ key: "appointment", label: "Sales appointment", hint: "For a customer already in RyzeOS", href: `/schedule/new?type=appointment&day=${day}`, icon: "appt", tone: "bg-violet-100 text-violet-800" } as PlusOption] : []),
+    { key: "task", label: "Task", hint: "A to-do with a due date", href: `/schedule/new?type=task&day=${day}`, icon: "task", tone: "bg-amber-100 text-amber-800" },
+    ...(canCreate ? [{ key: "event", label: "Event", hint: "Meeting, training, ride-along", href: `/schedule/new?type=event&day=${day}`, icon: "event", tone: "bg-sky-100 text-sky-800" } as PlusOption] : []),
+    { key: "timeoff", label: "Book time off", hint: "Blocks the calendar and open slots", href: `/schedule/new?type=timeoff&day=${day}`, icon: "off", tone: "bg-slate-200 text-slate-700" },
+  ];
   const legend = (
     <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
             <span className="flex items-center gap-1.5"><span className="h-3 w-1.5 rounded-full bg-violet-600" />Scheduled</span>
@@ -150,6 +194,9 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
             <span className="flex items-center gap-1.5"><span className="h-3 w-1.5 rounded-full bg-slate-400" />Ran</span>
             <span className="flex items-center gap-1.5"><span className="h-3 w-1.5 rounded-full bg-amber-500" />No-show</span>
             <span className="flex items-center gap-1.5"><span className="h-3 w-3 rounded border-2 border-dashed border-slate-300" />Shadowing</span>
+            <span className="flex items-center gap-1.5"><span className="h-3 w-1.5 rounded-full bg-amber-500" />Task</span>
+            <span className="flex items-center gap-1.5"><span className="h-3 w-1.5 rounded-full bg-sky-600" />Event</span>
+            <span className="flex items-center gap-1.5"><span className="h-3 w-1.5 rounded-full bg-slate-400" />Time off</span>
           </p>
   );
 
@@ -166,7 +213,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           <FilterSheet active={filtersOn}>
             {!own && <RepPicker reps={reps.map((r) => ({ ...r, color: color(r.id) }))} selected={picked} />}
             <ParamSelect name="show" label="Show" value={show} options={[["", "All appointments"], ["assigned", "Assigned"], ["unassigned", "Not assigned"], ["upcoming", "Upcoming"], ["completed", "Completed"]]} />
-            <TaskToolbar everyone={sp.tasks === "all"} toggleHref={(all) => q({ tasks: all ? "all" : undefined })} />
+            <TaskToolbar hideNew everyone={sp.tasks === "all"} toggleHref={(all) => q({ tasks: all ? "all" : undefined })} />
             <div className="border-t border-slate-100 pt-3">{legend}{view === "day" && canAssign && <p className="mt-1 text-xs text-slate-500">On iPad or computer, drag a card to another rep&apos;s column to reassign it.</p>}</div>
             {filtersOn && <Link href={q({ reps: undefined, show: undefined, tasks: undefined })} className="block text-sm text-violet-700 hover:underline">Clear filters</Link>}
             <Link href={`/calendar?day=${day}&days=1`} className="block border-t border-slate-100 pt-3 text-sm text-violet-700 hover:underline">Assign Sales Appointment (list with status buttons) →</Link>
@@ -185,29 +232,29 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
 
       {view === "day" && (
         <>
-          {tasksOn(day).length > 0 && <div className="flex gap-2 overflow-x-auto pb-1">{tasksOn(day).map((t) => <div key={t.id} className="w-56 shrink-0"><TaskChip t={t} me={user.id} linkCustomers={can(perms, "customers")} /></div>)}</div>}
           <CalendarDnd>
             <div className="-mx-4 border-y border-slate-200 bg-slate-100 md:mx-0 md:rounded-xl md:border">
               <FitHeight className="flex snap-x snap-mandatory overflow-auto overscroll-x-contain md:snap-none">
-                {board.map((c) => {
+                {columns.map((c) => {
                   const mine = c.list.filter((a) => (c.id === "none" ? !a.assignedToId : a.assignedToId === c.id));
+                  const items = columnItems(c.id);
                   const done = mine.filter((a) => a.status === "ran" || a.status === "no_show").length;
                   return (
-                    <section key={c.id} data-drop-day={canAssign ? day : undefined} data-drop-rep={canAssign ? c.id : undefined} data-keep-time=""
-                      className={`flex flex-none snap-start flex-col border-r border-slate-200 last:border-r-0 ${board.length === 1 ? "w-full md:max-w-md" : "w-[44vw] min-w-[10.5rem] max-w-[17rem] sm:w-64 sm:max-w-none"}`}>
+                    <section key={c.id} data-drop-day={canAssign && c.id !== "team" ? day : undefined} data-drop-rep={canAssign && c.id !== "team" ? c.id : undefined} data-keep-time=""
+                      className={`flex flex-none snap-start flex-col border-r border-slate-200 last:border-r-0 ${columns.length === 1 ? "w-full md:max-w-md" : "w-[44vw] min-w-[10.5rem] max-w-[17rem] sm:w-64 sm:max-w-none"}`}>
                       <header className="sticky top-0 z-10 flex items-center gap-2 border-b border-slate-200 bg-white px-3 py-3">
-                        <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: c.id === "none" ? "#f59e0b" : color(c.id) }} />
+                        <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: c.id === "none" ? "#f59e0b" : c.id === "team" ? "#94a3b8" : color(c.id) }} />
                         <span className={`min-w-0 flex-1 truncate font-semibold ${c.id === "none" ? "text-amber-800" : "text-slate-900"}`}>{c.name}</span>
-                        <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 text-sm font-medium text-slate-700">{c.id === "none" ? mine.length : `${done}/${mine.length}`}</span>
+                        {c.id !== "team" && <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 text-sm font-medium text-slate-700">{c.id === "none" ? mine.length : `${done}/${mine.length}`}</span>}
                       </header>
                       <div className="flex-1 space-y-3 p-2.5 pb-24">
-                        {c.list.map((a) => <Card key={a.id} a={a} col={c.id} />)}
-                        {!c.list.length && <p className="pt-6 text-center text-sm text-slate-400">Nothing booked</p>}
+                        {merged(c.list, items, c.id)}
+                        {!c.list.length && !items.length && <p className="pt-6 text-center text-sm text-slate-400">Nothing booked</p>}
                       </div>
                     </section>
                   );
                 })}
-                {!board.length && <p className="m-auto text-slate-500">No reps match the filters.</p>}
+                {!columns.length && <p className="m-auto text-slate-500">No reps match the filters.</p>}
               </FitHeight>
             </div>
           </CalendarDnd>
@@ -218,14 +265,14 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         <div className="space-y-5 pb-20">
           {days.map((d) => {
             const list = byDay.get(d) ?? [];
-            if (!list.length && d !== day) return null;
+            const items = itemsOn(d);
+            if (!list.length && !items.length && d !== day) return null;
             return (
               <section key={d} className="space-y-2">
                 <h2 className={`text-sm font-semibold uppercase tracking-wide ${d === day ? "text-violet-700" : "text-slate-500"}`}>
                   {label(d, { weekday: "long", month: "short", day: "numeric" })}{d === today ? " · Today" : ""}<span className="ml-2 font-normal normal-case text-slate-400">{list.length || ""}</span></h2>
-                {tasksOn(d).length > 0 && <div className="space-y-1">{chips(d)}</div>}
-                <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{list.map((a) => <Card key={a.id} a={a} withRep />)}</div>
-                {!list.length && <p className="rounded-xl border border-dashed border-slate-300 py-6 text-center text-sm text-slate-500">Nothing booked.</p>}
+                <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{merged(list, items)}</div>
+                {!list.length && !items.length && <p className="rounded-xl border border-dashed border-slate-300 py-6 text-center text-sm text-slate-500">Nothing booked.</p>}
               </section>
             );
           })}
@@ -253,7 +300,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
               return (
                 <div key={d} data-drop-month-day={canMove ? d : undefined} className={`min-h-28 border-b border-r border-slate-100 p-1.5 ${inMonth ? "" : "bg-slate-50/70"}`}>
                   <Link href={q({ view: undefined, day: d })} className={`inline-flex w-6 h-6 items-center justify-center rounded-full text-xs ${d === today ? "bg-violet-700 text-white" : inMonth ? "text-slate-700 hover:bg-slate-100" : "text-slate-400"}`}>{Number(d.slice(8))}</Link>
-                  {tasksOn(d).length > 0 && <div className="mt-1 space-y-0.5">{chips(d)}</div>}
+                  {itemsOn(d).length > 0 && <div className="mt-1 space-y-0.5">{chips(d).slice(0, 3)}{itemsOn(d).length > 3 && <Link href={q({ view: "list", day: d })} className="block text-[11px] text-violet-700">+{itemsOn(d).length - 3} more</Link>}</div>}
                   <ul className="mt-1 space-y-0.5">
                     {list.slice(0, 4).map((a) => (
                       <li key={a.id} className="truncate text-xs">
@@ -277,10 +324,10 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                   {label(d, { weekday: "short" })} <span className="text-slate-500">{label(d, { month: "numeric", day: "numeric" })}</span><span className="ml-1 text-xs text-slate-400">{(byDay.get(d) ?? []).length || ""}</span></Link>
               ))}
             </div>
-            {days.some((d) => tasksOn(d).length) && (
-              <div className="grid border-b border-slate-200 bg-amber-50/30" style={{ gridTemplateColumns: `3.5rem repeat(7, minmax(0, 1fr))` }}>
-                <div className="pr-1.5 pt-1.5 text-right text-[11px] text-slate-400">Tasks</div>
-                {days.map((d) => <div key={d} className="space-y-0.5 border-l border-slate-200 p-1">{chips(d)}</div>)}
+            {days.some((d) => itemsOn(d).some((i) => i.allDay)) && (
+              <div className="grid border-b border-slate-200" style={{ gridTemplateColumns: `3.5rem repeat(7, minmax(0, 1fr))` }}>
+                <div className="pr-1.5 pt-1.5 text-right text-[11px] text-slate-400">All day</div>
+                {days.map((d) => <div key={d} className="space-y-0.5 border-l border-slate-200 p-1">{itemsOn(d).filter((i) => i.allDay).map((i) => <ItemChip key={i.key} i={i} />)}</div>)}
               </div>
             )}
             <div className="grid relative" style={{ gridTemplateColumns: `3.5rem repeat(7, minmax(0, 1fr))` }}>
@@ -288,14 +335,16 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                 <div key={i} style={{ height: HOUR_PX }} className="text-[11px] text-slate-400 text-right pr-1.5 -mt-1.5">{((START_HOUR + i + 11) % 12) + 1}{START_HOUR + i < 12 ? "am" : "pm"}</div>))}</div>
               {days.map((d) => {
                 const list = byDay.get(d) ?? [];
-                // Side-by-side lanes for overlapping appointments.
+                const timed = itemsOn(d).filter((i) => !i.allDay);
+                // Side-by-side lanes for overlapping appointments, tasks and events.
                 const lanes: number[] = []; const lane = new Map<string, number>();
-                for (const a of list) {
-                  const s = azMinutes(a.startAt);
-                  let l = lanes.findIndex((end) => end <= s);
+                const blocks = [...list.map((a) => ({ id: a.id, s: azMinutes(a.startAt), m: (a.endAt.getTime() - a.startAt.getTime()) / 60_000 })),
+                  ...timed.map((i) => ({ id: i.key, s: i.startMin, m: i.mins }))].sort((x, y) => x.s - y.s);
+                for (const b of blocks) {
+                  let l = lanes.findIndex((end) => end <= b.s);
                   if (l < 0) { l = lanes.length; lanes.push(0); }
-                  lanes[l] = s + Math.max(30, (a.endAt.getTime() - a.startAt.getTime()) / 60_000);
-                  lane.set(a.id, l);
+                  lanes[l] = b.s + Math.max(30, b.m);
+                  lane.set(b.id, l);
                 }
                 const width = 100 / Math.max(1, lanes.length);
                 const nowMin = d === today ? azMinutes(new Date()) : -1;
@@ -317,6 +366,10 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                           {a.customer.billingCity && <p className="truncate opacity-80">{a.customer.billingCity} · {regionOf(a.customer.billingCity)}</p>}
                         </Link>
                       );
+                    })}
+                    {timed.map((i) => {
+                      const s = Math.max(i.startMin, START_HOUR * 60);
+                      return <ItemBlock key={i.key} i={i} style={{ top: ((s - START_HOUR * 60) / 60) * HOUR_PX + 1, height: (Math.max(30, i.mins) / 60) * HOUR_PX - 2, left: `calc(${lane.get(i.key)! * width}% + 2px)`, width: `calc(${width}% - 4px)` }} />;
                     })}
                   </div>
                 );
@@ -349,13 +402,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         <p className="text-xs text-slate-500">Colours are reps; an amber outline means no rep yet. ✓ = confirmed. Click an appointment to open the customer{canMove ? "; drag it to move it" : ""}.</p>
       )}
 
-      {book && (
-        <Link href="/leads?add=1" aria-label="Book an appointment" title="Book an appointment"
-          className="fixed right-4 z-30 flex h-16 w-16 items-center justify-center rounded-full bg-violet-700 text-white shadow-xl hover:bg-violet-800 md:right-8"
-          style={{ bottom: "calc(5.5rem + env(safe-area-inset-bottom))" }}>
-          <svg viewBox="0 0 24 24" className="h-8 w-8" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
-        </Link>
-      )}
+      <PlusMenu options={plusOptions} footer={book ? { key: "lead", label: "New lead", hint: "Someone new: add them and book", href: `/leads?add=1&apptDate=${day}`, icon: "lead", tone: "bg-teal-100 text-teal-800" } : undefined} />
     </div>
   );
 }

@@ -165,6 +165,7 @@ export async function setEventSpotAction(eventId: string, pos: Pos): Promise<{ e
 
 export async function saveContactAction(f: FormData) {
   await requireAccess("events", "edit");
+  await requireAccess("events_directory", "edit");
   const eventId = str(f, "eventId"), id = str(f, "id");
   const data = { name: str(f, "name"), role: str(f, "role") || null, phone: str(f, "phone").replace(/[^\d+]/g, "") || null, email: str(f, "email") || null, notes: str(f, "notes") || null };
   if (!data.name) go(`/events/${eventId}`, { error: "A contact needs a name." });
@@ -176,6 +177,7 @@ export async function saveContactAction(f: FormData) {
 
 export async function deleteContactAction(f: FormData) {
   await requireAccess("events", "edit");
+  await requireAccess("events_directory", "edit");
   await db.eventContact.delete({ where: { id: str(f, "id") } });
   refresh();
 }

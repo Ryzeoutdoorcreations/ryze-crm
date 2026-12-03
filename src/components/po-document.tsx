@@ -3,7 +3,7 @@ import { date, usd } from "@/lib/format";
 type Po = {
   number: number; status: string; neededBy: Date | null; deliverTo: string | null; notes: string | null; sentAt: Date | null; createdAt: Date;
   vendor: { name: string; contactName: string | null; email: string | null; phone: string | null } | null;
-  job: { number: number };
+  job: { number: number } | null;
   lines: { id: string; name: string; quantity: unknown; unit: string; unitCost: unknown; note: string | null }[];
 };
 
@@ -21,7 +21,7 @@ export function PoDocument({ po, showCost }: { po: Po; showCost: boolean }) {
         </div>
         <div className="text-right">
           <p className="text-2xl font-bold">PO #{po.number}</p>
-          <p className="text-sm text-white/70 print:text-slate-500">Job #{po.job.number} · {date(po.sentAt ?? po.createdAt)}</p>
+          <p className="text-sm text-white/70 print:text-slate-500">{po.job ? `Job #${po.job.number} · ` : ""}{date(po.sentAt ?? po.createdAt)}</p>
         </div>
       </header>
       <div className="grid gap-4 px-6 py-5 text-sm sm:grid-cols-3">

@@ -22,7 +22,7 @@ export async function TasksPanel({ everyone, toggleHref, customer }: { everyone?
     db.task.findMany({ where: { ...scope, OR: [{ completedAt: null, dueAt: { lt: azMidnight(addDays(today, customer ? 365 : 15)) } }, { completedAt: { gte: new Date(Date.now() - 86_400_000) } }] },
       orderBy: [{ completedAt: { sort: "desc", nulls: "first" } }, { dueAt: "asc" }], take: 100,
       include: { customer: { select: { id: true, displayName: true } }, createdBy: { select: { id: true, name: true } }, assignees: { include: { user: { select: { id: true, name: true } } } } } }),
-    db.user.findMany({ where: { deletedAt: null, active: true, role: { key: { not: "installer" } } }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    db.user.findMany({ where: { deletedAt: null, active: true, role: { key: { notIn: ["installer", "pergola_installer"] } } }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
   ]);
   const open = tasks.filter((t) => !t.completedAt);
   const groups: [string, typeof tasks][] = [

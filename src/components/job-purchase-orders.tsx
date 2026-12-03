@@ -16,7 +16,9 @@ export async function JobPurchaseOrders({ jobId, canEdit, showCost, stageKey }: 
   const live = pos.filter((p) => p.status !== "cancelled");
   const drafts = live.filter((p) => p.status === "draft").length;
   // What the build would pick up, so the PM sees before tapping (and why nothing would be ordered).
-  const plan = canEdit && !live.length ? await planPurchaseOrders(jobId) : null;
+  // The pergola's own PO (pergola install pipeline) doesn't count: the rest of the job still needs ordering.
+  const main = live.filter((p) => !p.pergolaInstallId);
+  const plan = canEdit && !main.length ? await planPurchaseOrders(jobId) : null;
   return (
     <section id="purchase-orders" className="bg-white rounded-xl border border-slate-200 p-5 space-y-3 scroll-mt-20">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -24,7 +26,7 @@ export async function JobPurchaseOrders({ jobId, canEdit, showCost, stageKey }: 
         {live.length > 0 && <span className="text-sm text-slate-500">{drafts ? `${drafts} to send` : live.every((p) => p.status === "received" || p.status === "will_call") ? "All materials in" : live.some((p) => p.status === "issue") ? "Something's short" : "All sent"}</span>}
         <Link href="/purchase-orders" className="ml-auto text-sm text-violet-700 hover:underline">All POs →</Link>
       </div>
-      {!live.length && (
+      {!main.length && (
         <p className="text-sm text-slate-600">{stageKey === "materials_pending" ? "This job is in Materials Pending." : "When this job moves to Materials Pending, its purchase orders are drafted automatically."}{" "}
           The CRM reads the work order&apos;s products and quantities and adds base materials from the square footage, one PO per vendor.</p>
       )}
@@ -34,6 +36,7 @@ export async function JobPurchaseOrders({ jobId, canEdit, showCost, stageKey }: 
             <Link href={`/purchase-orders/${p.id}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-3 text-sm hover:bg-slate-50">
               <span className="font-semibold text-slate-900">PO #{p.number}</span>
               <span className={p.vendor ? "text-slate-700" : "text-red-700 font-medium"}>{p.vendor?.name ?? "Pick a vendor"}</span>
+              {p.pergolaInstallId && <span className="rounded bg-cyan-100 px-1.5 py-0.5 text-xs font-medium text-cyan-800">Pergola</span>}
               <span className="text-slate-500">{p.lines.length} item{p.lines.length === 1 ? "" : "s"}</span>
               {p.neededBy && <span className="text-slate-500">needed {date(p.neededBy)}</span>}
               {showCost && poTotal(p.lines) > 0 && <span className="tabular-nums text-slate-500">{usd(poTotal(p.lines), 2)}</span>}

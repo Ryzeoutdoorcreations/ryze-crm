@@ -6,7 +6,7 @@ import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
 import { assertCustomer } from "@/lib/scope";
 import { audit } from "@/lib/audit";
-import { can } from "@/lib/permissions";
+import { can, canDeleteJob } from "@/lib/permissions";
 import { usd, date, phone } from "@/lib/format";
 import { FinancingCard } from "@/components/financing-card";
 import { createQuote } from "../../quotes/actions";
@@ -153,7 +153,7 @@ const FEW = 3;
 const TABS = ["overview", "texts", "notes", "photos", "details"] as const;
 type Tab = (typeof TABS)[number];
 
-export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; tab?: string; edit?: string; new?: string; all?: string; work?: string; reviewSent?: string; reviewError?: string; portal?: string }> }) {
+export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; n?: string; tab?: string; edit?: string; new?: string; all?: string; work?: string; reviewSent?: string; reviewError?: string; portal?: string }> }) {
   const session = await requireAccess("customers");
   const { perms } = session;
   const { id } = await params;
@@ -301,6 +301,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
     <div className="mx-auto max-w-3xl xl:grid xl:max-w-[1440px] xl:grid-cols-[minmax(0,1fr)_340px] xl:items-start xl:gap-6">
     <div className="min-w-0 space-y-4 xl:space-y-6">
       {sp.deleted === "quote" && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">Quote deleted.</p>}
+      {sp.deleted === "job" && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">Job{sp.n ? ` #${sp.n}` : ""} deleted. A copy of it is kept in the history.</p>}
       {sp.deleted === "invoice" && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">Invoice deleted. A copy of it is kept in the history.</p>}
 
       <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 xl:p-7">
@@ -441,6 +442,13 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           </Group>
         )}
         </div>
+        {/* Sales reps can't open job pages, so their way to delete a job (their own, before money moves) is here. */}
+        {c.jobs.length > 0 && !can(perms, "production") && canDeleteJob(session.user.role.key) && (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm">
+            <span className="text-slate-500">Job made by mistake?</span>
+            {c.jobs.map((j) => <Link key={j.id} href={`/jobs/${j.id}/delete`} className="rounded-md border border-red-300 px-2.5 py-1 font-medium text-red-700 hover:bg-red-50">Delete job #{j.number}</Link>)}
+          </div>
+        )}
         {(c.jobs.length > 0 || c.reviewOptOut || reviews.length > 0) && (
           <Group id="review" title="Google review">
             <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 text-sm">

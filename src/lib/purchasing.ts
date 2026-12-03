@@ -50,13 +50,18 @@ const toConv = (p: { poUnit: string | null; poPer: unknown; poOp: string; poRoun
 export async function jobWorkLines(jobId: string): Promise<WorkLine[]> {
   const job = await db.job.findUnique({ where: { id: jobId }, select: { quoteId: true } });
   if (!job) return [];
-  const [q, cos] = await Promise.all([
-    job.quoteId ? db.quote.findUnique({ where: { id: job.quoteId }, select: {
+  const [main, cos] = await Promise.all([quoteWorkLines(job.quoteId), changeOrderLines({ jobId })]);
+  return [...main, ...cos];
+}
+
+/** A quote's work order lines (the approved option), the same way as jobWorkLines. Used before the job exists (pergola PO at signing). */
+export async function quoteWorkLines(quoteId: string | null | undefined): Promise<WorkLine[]> {
+  const [q] = await Promise.all([
+    quoteId ? db.quote.findUnique({ where: { id: quoteId }, select: {
       approvedOptionId: true,
       options: { select: { id: true, selected: true, lineItems: { where: { isOptional: false }, orderBy: { order: "asc" }, select: {
         id: true, name: true, description: true, quantity: true, unit: true, qtyNote: true, section: true, productId: true, product: { select: { category: true, vendorId: true, onPo: true, poUnit: true, poPer: true, poOp: true, poRounding: true } },
         selections: { select: { group: { select: { name: true } }, option: { select: { name: true } } } } } } } } } }) : null,
-    changeOrderLines({ jobId }),
   ]);
   const option = q?.options.find((o) => o.id === q.approvedOptionId) ?? q?.options.find((o) => o.selected) ?? q?.options[0];
   const main = (option?.lineItems ?? []).map((l) => {
@@ -71,7 +76,7 @@ export async function jobWorkLines(jobId: string): Promise<WorkLine[]> {
       service: l.product?.category === "service" || l.unit === "HOUR",
     };
   });
-  return [...main, ...cos];
+  return main;
 }
 
 /** Lines of signed change orders added to a job (or one change order), as work order lines. */
@@ -106,7 +111,13 @@ export type Draft = { vendorId: string | null; lines: DraftLine[] };
 
 /** Works out what to order for a job, grouped by vendor (vendorId null = no vendor picked yet). Doesn't save anything. */
 export async function planPurchaseOrders(jobId: string, skipChangeOrders: string[] = []): Promise<{ drafts: Draft[]; notOrdered: WorkLine[] }> {
-  const lines = (await jobWorkLines(jobId)).filter((l) => !l.changeOrderId || !skipChangeOrders.includes(l.changeOrderId));
+  let lines = (await jobWorkLines(jobId)).filter((l) => !l.changeOrderId || !skipChangeOrders.includes(l.changeOrderId));
+  // A job with a pergola install card: the pergola is ordered on its own PO (src/lib/pergola.ts), so it's left out here.
+  if (await db.pergolaInstall.count({ where: { jobId, stage: { not: "cancelled" } } })) {
+    const { isPergolaLine } = await import("./pergola");
+    const styles = await import("./gallery").then((m) => m.galleryStyles());
+    lines = lines.filter((l) => l.changeOrderId || !isPergolaLine(l, styles));
+  }
   return planFromLines(lines);
 }
 
@@ -167,7 +178,7 @@ export async function planFromLines(lines: WorkLine[]): Promise<{ drafts: Draft[
 }
 
 /** The job site address, for "Deliver to". */
-async function jobAddress(jobId: string) {
+export async function jobAddress(jobId: string) {
   const job = await db.job.findUnique({ where: { id: jobId }, select: { customer: { select: { displayName: true } },
     property: { select: { street1: true, street2: true, city: true, state: true, zip: true } } } });
   const p = job?.property;
@@ -184,14 +195,15 @@ export async function buildPurchaseOrders(jobId: string, userId: string | null):
   const own = await db.purchaseOrder.findMany({ where: { jobId, changeOrderId: { not: null }, status: { not: "cancelled" } }, select: { changeOrderId: true } });
   const [{ drafts }, existing, deliverTo, job] = await Promise.all([
     planPurchaseOrders(jobId, own.map((p) => p.changeOrderId!)),
-    db.purchaseOrder.findMany({ where: { jobId, changeOrderId: null }, select: { id: true, status: true, vendorId: true } }),
+    // The pergola's own PO (pergola install pipeline) is never touched or counted here.
+    db.purchaseOrder.findMany({ where: { jobId, changeOrderId: null, pergolaInstallId: null }, select: { id: true, status: true, vendorId: true } }),
     jobAddress(jobId),
     db.job.findUniqueOrThrow({ where: { id: jobId }, select: { startAt: true } }),
   ]);
   const ordered = new Set(existing.filter((p) => PO_ORDERED.includes(p.status)).map((p) => p.vendorId));
   const todo = drafts.filter((d) => !ordered.has(d.vendorId) && d.lines.length);
   await db.$transaction([
-    db.purchaseOrder.deleteMany({ where: { jobId, status: "draft", changeOrderId: null } }),
+    db.purchaseOrder.deleteMany({ where: { jobId, status: "draft", changeOrderId: null, pergolaInstallId: null } }),
     ...todo.map((d) => db.purchaseOrder.create({ data: {
       jobId, vendorId: d.vendorId, deliverTo, createdById: userId,
       // Materials go out the day before the install, per Ryze's proposal timeline.
@@ -227,13 +239,13 @@ export async function changeOrderPurchaseOrders(changeOrderId: string, userId: s
 /** Called when a job moves stage: reaching Materials Pending drafts the POs (once; the PM can rebuild them on the job page). */
 export async function onJobStage(jobId: string, stageKey: string, userId: string | null) {
   if (stageKey !== "materials_pending") return;
-  if (await db.purchaseOrder.count({ where: { jobId } })) return;
+  if (await db.purchaseOrder.count({ where: { jobId, pergolaInstallId: null } })) return;
   await buildPurchaseOrders(jobId, userId);
 }
 
 /** True when the job has POs and every one that isn't cancelled has gone to its vendor. */
 export async function allOrdered(jobId: string) {
-  const pos = await db.purchaseOrder.findMany({ where: { jobId, status: { not: "cancelled" } }, select: { status: true } });
+  const pos = await db.purchaseOrder.findMany({ where: { jobId, status: { not: "cancelled" }, pergolaInstallId: null }, select: { status: true } });
   return pos.length > 0 && pos.every((p) => PO_ORDERED.includes(p.status));
 }
 
@@ -245,12 +257,12 @@ export const vendorNote = (note: string | null) => note?.replace(/(^|\s·\s)For 
 
 /** The email to the vendor, for the Mail app (mailto:). */
 export function poEmail(po: { number: number; neededBy: Date | null; deliverTo: string | null; notes: string | null;
-  vendor: { contactName: string | null } | null; job: { number: number };
+  vendor: { contactName: string | null } | null; job: { number: number } | null;
   lines: { name: string; quantity: unknown; unit: string; note: string | null }[] }, link: string) {
   const when = po.neededBy ? po.neededBy.toLocaleDateString("en-US", { timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric" }) : "as soon as possible";
   const body = [
     `Hi${po.vendor?.contactName ? ` ${po.vendor.contactName.split(" ")[0]}` : ""},`, "",
-    `Please fill Ryze Outdoor Creations purchase order #${po.number} (job #${po.job.number}):`, "",
+    `Please fill Ryze Outdoor Creations purchase order #${po.number}${po.job ? ` (job #${po.job.number})` : ""}:`, "",
     ...po.lines.map((l) => `- ${fmt(Number(l.quantity))} ${l.unit}  ${l.name}${vendorNote(l.note) ? ` (${vendorNote(l.note)})` : ""}`), "",
     `Needed by: ${when}`,
     ...(po.deliverTo ? [`Deliver to: ${po.deliverTo}`] : []),

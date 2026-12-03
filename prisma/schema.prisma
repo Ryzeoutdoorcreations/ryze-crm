@@ -72,6 +72,10 @@ model User {
   managedJobs        Job[]              @relation("JobProjectManager")
   tasksCreated       Task[]             @relation("TaskCreator")
   taskAssignments    TaskAssignee[]
+  calendarEventsMade CalendarEvent[]    @relation("CalendarEventCreator")
+  calendarEvents     CalendarEvent[]    @relation("CalendarEventPeople")
+  timeOff            TimeOff[]          @relation("TimeOffPerson")
+  timeOffBooked      TimeOff[]          @relation("TimeOffBooker")
   crewMember         CrewMember?
   chatMemberships    ChatMember[]
   chatMessages       ChatMessage[]
@@ -91,6 +95,7 @@ model User {
   eventLeads         Opportunity[]      @relation("OpportunityEventWorker")
   textsSent          TextMessage[]
   photo              UserPhoto?
+  pergolaInstalls    PergolaInstall[]   @relation("PergolaInstaller")
 }
 
 /// A person's profile photo (square JPEG, about 600px), kept apart from User so user lists never load the bytes.
@@ -167,20 +172,21 @@ model Customer {
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
 
-  properties    Property[]
-  opportunities Opportunity[]
-  quotes        Quote[]
-  jobs          Job[]
-  invoices      Invoice[]
-  activities    Activity[]
-  appointments  Appointment[]
-  contracts     Contract[]
-  tasks         Task[]
-  serviceCalls  ServiceCall[]
-  texts         TextMessage[]
-  photos        JobPhoto[]
-  photoShare    PhotoShare?
-  changeOrders  ChangeOrder[]
+  properties      Property[]
+  opportunities   Opportunity[]
+  quotes          Quote[]
+  jobs            Job[]
+  invoices        Invoice[]
+  activities      Activity[]
+  appointments    Appointment[]
+  contracts       Contract[]
+  tasks           Task[]
+  serviceCalls    ServiceCall[]
+  texts           TextMessage[]
+  photos          JobPhoto[]
+  photoShare      PhotoShare?
+  changeOrders    ChangeOrder[]
+  pergolaInstalls PergolaInstall[]
 
   @@index([displayName])
   @@index([email])
@@ -613,6 +619,7 @@ model Job {
   reviewRequest     ReviewRequest?
   changeOrders      ChangeOrder[]
   reviews           Review[]
+  pergolaInstalls   PergolaInstall[]
   /// Set when this job is the work for a service call (it sits in the Service Calls column)
   serviceCall       ServiceCall?        @relation("ServiceWork")
   /// Service calls about this finished project
@@ -874,26 +881,26 @@ model ImportChunk {
 /// A contract made from an approved quote: the scope, price and terms are copied in when it is created,
 /// so later edits to the quote or the standard terms never change what the customer signed.
 model Contract {
-  id                  String       @id @default(cuid())
-  number              Int          @unique
-  quoteId             String       @unique
-  quote               Quote        @relation(fields: [quoteId], references: [id])
+  id                  String          @id @default(cuid())
+  number              Int             @unique
+  quoteId             String          @unique
+  quote               Quote           @relation(fields: [quoteId], references: [id])
   opportunityId       String?
-  opportunity         Opportunity? @relation(fields: [opportunityId], references: [id])
+  opportunity         Opportunity?    @relation(fields: [opportunityId], references: [id])
   customerId          String
-  customer            Customer     @relation(fields: [customerId], references: [id])
-  status              String       @default("draft") // draft, sent, viewed, signed, void
+  customer            Customer        @relation(fields: [customerId], references: [id])
+  status              String          @default("draft") // draft, sent, viewed, signed, void
   title               String
   /// { option, items: [{ name, description, quantity, unit, unitPrice, total }], subtotal, discount, total }
   scope               Json
   terms               String
-  total               Decimal      @db.Decimal(12, 2)
-  depositAmount       Decimal      @default(0) @db.Decimal(12, 2)
-  paymentMethod       String       @default("cash") // cash (card, check, ACH) or financing (GoodLeap)
+  total               Decimal         @db.Decimal(12, 2)
+  depositAmount       Decimal         @default(0) @db.Decimal(12, 2)
+  paymentMethod       String          @default("cash") // cash (card, check, ACH) or financing (GoodLeap)
   /// When the customer picked how to pay (after signing, since 2026-11-28 they sign once on the proposal)
   paymentChosenAt     DateTime?
   /// Secret for the customer signing link (/c/<token>)
-  publicToken         String?      @unique
+  publicToken         String?         @unique
   sentAt              DateTime?
   viewedAt            DateTime?
   signedAt            DateTime?
@@ -907,7 +914,7 @@ model Contract {
   /// picked after GoodLeap (or another lender) didn't approve the customer (David, 2026-12-01)
   financingLender     String?
   /// Lenders that turned this customer down, newest last, e.g. ["GoodLeap"]
-  financingDeclined   String[]     @default([])
+  financingDeclined   String[]        @default([])
   /// Skipping the deposit needs a manager: pending (asked), approved or rejected
   depositWaiver       String?
   depositWaiverReason String?
@@ -915,8 +922,9 @@ model Contract {
   /// Install day the rep picked with the customer (Arizona midnight); set when the deal moves to production
   installAt           DateTime?
   createdById         String?
-  createdAt           DateTime     @default(now())
-  updatedAt           DateTime     @updatedAt
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+  pergolaInstall      PergolaInstall?
   invoices            Invoice[]
 
   @@index([customerId])
@@ -1047,6 +1055,46 @@ model TaskAssignee {
 
   @@id([taskId, userId])
   @@index([userId])
+}
+
+/// Something on the calendar that isn't a customer appointment: a team meeting, training, a ride-along (David, 2026-12-02).
+/// No people = the whole team. Booth events for the events team are separate (Event).
+model CalendarEvent {
+  id          String   @id @default(cuid())
+  title       String
+  /// All-day events are stored from Arizona midnight of the first day to Arizona midnight after the last.
+  startAt     DateTime
+  endAt       DateTime
+  allDay      Boolean  @default(false)
+  location    String?
+  notes       String?
+  people      User[]   @relation("CalendarEventPeople")
+  createdById String
+  createdBy   User     @relation("CalendarEventCreator", fields: [createdById], references: [id])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([startAt])
+  @@index([endAt])
+}
+
+/// Someone is off (David, 2026-12-02). Shown on the calendar; a sales rep's time off takes their spot out of
+/// Open slots and online booking, and they can't be assigned appointments during it.
+model TimeOff {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation("TimeOffPerson", fields: [userId], references: [id], onDelete: Cascade)
+  startAt     DateTime
+  endAt       DateTime
+  allDay      Boolean  @default(true)
+  reason      String?
+  createdById String
+  createdBy   User     @relation("TimeOffBooker", fields: [createdById], references: [id])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([userId, startAt])
+  @@index([startAt])
 }
 
 /// A sales appointment recording from Siro (summary and link; the audio stays in Siro)
@@ -1288,34 +1336,39 @@ model BaseMaterial {
 
 /// What the project manager sends a vendor for one job: draft, then sent, then received (or cancelled).
 model PurchaseOrder {
-  id            String              @id @default(cuid())
-  number        Int                 @unique @default(autoincrement())
-  jobId         String
-  job           Job                 @relation(fields: [jobId], references: [id], onDelete: Cascade)
-  vendorId      String?
-  vendor        Vendor?             @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  id               String              @id @default(cuid())
+  number           Int                 @unique @default(autoincrement())
+  /// Empty only for a pergola PO drafted at contract signing, before the project exists (filled in when it's created)
+  jobId            String?
+  job              Job?                @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  /// Set on the pergola's PO (drafted automatically when a contract with a pergola is signed)
+  pergolaInstallId String?
+  pergolaInstall   PergolaInstall?     @relation(fields: [pergolaInstallId], references: [id], onDelete: Cascade)
+  vendorId         String?
+  vendor           Vendor?             @relation(fields: [vendorId], references: [id], onDelete: SetNull)
   /// draft, sent, received, cancelled
-  status        String              @default("draft")
-  neededBy      DateTime?
-  deliverTo     String?
-  notes         String?
-  sentAt        DateTime?
-  receivedAt    DateTime?
+  status           String              @default("draft")
+  neededBy         DateTime?
+  deliverTo        String?
+  notes            String?
+  sentAt           DateTime?
+  receivedAt       DateTime?
   /// What was short or damaged (status issue), or a will-call note
-  deliveryNote  String?
+  deliveryNote     String?
   /// Link the vendor opens to see the PO without a login (/po/<token>)
-  publicToken   String?             @unique
+  publicToken      String?             @unique
   /// Set when this PO only orders a change order's products (drafted when the change order was signed)
-  changeOrderId String?
-  changeOrder   ChangeOrder?        @relation(fields: [changeOrderId], references: [id], onDelete: SetNull)
-  createdById   String?
-  createdAt     DateTime            @default(now())
-  updatedAt     DateTime            @updatedAt
-  lines         PurchaseOrderLine[]
-  bills         VendorBill[]
+  changeOrderId    String?
+  changeOrder      ChangeOrder?        @relation(fields: [changeOrderId], references: [id], onDelete: SetNull)
+  createdById      String?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  lines            PurchaseOrderLine[]
+  bills            VendorBill[]
 
   @@index([jobId])
   @@index([status])
+  @@index([pergolaInstallId])
 }
 
 model PurchaseOrderLine {
@@ -2123,4 +2176,103 @@ model Review {
 
   @@index([reviewedAt])
   @@index([customerId])
+}
+
+/// A post for the business Instagram on the Social calendar (David, 2026-12-02). RyzeOS posts it by itself at
+/// scheduledAt (netlify/functions/publish-social.mts checks every 5 minutes). See src/lib/instagram.ts.
+model SocialPost {
+  id          String        @id @default(cuid())
+  /// feed (one photo, or a carousel of up to 10; a single video goes up as a Reel), reel, story
+  type        String        @default("feed")
+  caption     String        @default("")
+  scheduledAt DateTime
+  /// draft, scheduled, publishing, published, failed
+  status      String        @default("scheduled")
+  error       String?
+  attempts    Int           @default(0)
+  /// Instagram's upload ids while it gets the photos and videos ready: { children: string[], parent?: string, startedAt }
+  containers  Json?
+  /// Only one run works on a post at a time
+  lockedUntil DateTime?
+  igMediaId   String?
+  permalink   String?
+  publishedAt DateTime?
+  createdById String?
+  updatedById String?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  media       SocialMedia[]
+
+  @@index([status, scheduledAt])
+  @@index([scheduledAt])
+}
+
+/// A photo or video on a SocialPost. Bytes go to Netlify Blobs (keys social/<id>, social/<id>/thumb, social/<id>/chunk/<i>);
+/// off Netlify they stay in the row (videos in SocialChunk). A video picked from the Gallery points at its JobPhoto instead.
+model SocialMedia {
+  id           String      @id @default(cuid())
+  postId       String?
+  post         SocialPost? @relation(fields: [postId], references: [id], onDelete: Cascade)
+  order        Int         @default(0)
+  /// photo or video
+  kind         String
+  mime         String
+  sizeBytes    Int?
+  chunks       Int         @default(0)
+  durationS    Float?
+  width        Int?
+  height       Int?
+  blob         Boolean     @default(false)
+  data         Bytes?
+  thumb        Bytes?
+  /// Picked from a job's photos (Gallery): the bytes are that photo's
+  photoId      String?
+  uploadedById String?
+  createdAt    DateTime    @default(now())
+
+  @@index([postId])
+}
+
+model SocialChunk {
+  mediaId String
+  idx     Int
+  data    Bytes
+
+  @@id([mediaId, idx])
+}
+
+// ───────────── Pergola installs ─────────────
+
+/// Pergola install pipeline (David, 2026-12-02): a signed contract with a pergola lands here, its pergola PO is drafted,
+/// and the pergola installer works it through five stages (src/lib/pergola.ts). Separate from the production pipeline,
+/// so a turf + pergola job has both its usual production job and this card.
+model PergolaInstall {
+  id             String          @id @default(cuid())
+  number         Int             @unique @default(autoincrement())
+  customerId     String
+  customer       Customer        @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  contractId     String?         @unique
+  contract       Contract?       @relation(fields: [contractId], references: [id], onDelete: SetNull)
+  /// The production job, once the deal is won (empty until the install date is picked)
+  jobId          String?
+  job            Job?            @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  /// site_visit, visit_scheduled, install_scheduled, in_production, completed (or cancelled when the contract is voided)
+  stage          String          @default("site_visit")
+  stageEnteredAt DateTime        @default(now())
+  installerId    String?
+  installer      User?           @relation("PergolaInstaller", fields: [installerId], references: [id], onDelete: SetNull)
+  siteVisitAt    DateTime?
+  installAt      DateTime?
+  completedAt    DateTime?
+  /// The pergola lines on the contract, by name (what the installer builds)
+  items          String[]        @default([])
+  notes          String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  purchaseOrders PurchaseOrder[]
+
+  @@index([stage])
+  @@index([installerId])
+  @@index([customerId])
+  @@index([jobId])
 }

@@ -22,6 +22,7 @@ export async function sendWelcomeEmail(userId: string, password: string, byUserI
     const first = u.name.trim().split(/\s+/)[0] || "there";
     const login = `${siteUrl()}/login`;
     const what = u.role.key === "installer" ? "where you'll see your jobs and work orders"
+      : u.role.key === "pergola_installer" ? "where you'll see your pergola installs, photos and work orders"
       : u.role.key === "event_staff" ? "where you'll clock in at events and see your hours" : "Ryze's team app";
     const app = appLink.trim()
       ? `On an iPhone or iPad? Get the RyzeOS app here: ${appLink.trim()}`

@@ -14,7 +14,7 @@ export const NAV: { href: string; label: string; module: Module | null; icon: st
   { href: "/texts", label: "Customer texts", module: null, icon: "📱" },
   { href: "/assistant", label: "AXIS", module: "ai", icon: "✨" },
   { href: "/dashboard", label: "Dashboard", module: "dashboard", icon: "📊" },
-  { href: "/new-leads", label: "New leads", module: "leads", icon: "📥" },
+  { href: "/new-leads", label: "Lead pipeline", module: "leads", icon: "📥" },
   { href: "/leads", label: "Book New Lead", module: "leads", icon: "➕" },
   { href: "/schedule", label: "Calendar", module: "scheduling", icon: "📅" },
   { href: "/calendar", label: "Assign Sales Appointment", module: "scheduling", icon: "🗂️" },
@@ -24,12 +24,14 @@ export const NAV: { href: string; label: string; module: Module | null; icon: st
   { href: "/projects", label: "Projects", module: "projects", icon: "📋" },
   { href: "/production", label: "Production Pipeline", module: "production", icon: "🏗️" },
   { href: "/jobs", label: "Jobs", module: "production", icon: "🧰" },
+  { href: "/pergolas", label: "Pergola installs", module: "pergola", icon: "⛱️" },
   { href: "/service", label: "Service calls", module: "warranty", icon: "🛡️" },
   { href: "/events", label: "Events", module: "events", icon: "🎪" },
   { href: "/slots", label: "Open slots", module: null, icon: "🎯" },
   { href: "/purchase-orders", label: "Purchase orders", module: "purchasing", icon: "📦" },
   { href: "/bills", label: "Vendor bills", module: "production", icon: "📨" },
   { href: "/gallery", label: "Gallery", module: null, icon: "🖼️" },
+  { href: "/social", label: "Social", module: "marketing", icon: "📸" },
   { href: "/customers", label: "Customers", module: "customers", icon: "👥" },
   { href: "/quotes", label: "Quotes", module: "quotes", icon: "📝" },
   { href: "/contracts", label: "Contracts", module: "contracts", icon: "✍️" },
@@ -41,7 +43,7 @@ export const NAV: { href: string; label: string; module: Module | null; icon: st
   { href: "/settings", label: "Settings", module: "settings", icon: "⚙️" },
 ];
 /** Bottom tabs on a phone, in order of preference; the first four the person can open are shown. */
-const TAB_ORDER = ["/", "/schedule", "/customers", "/quotes", "/pipeline", "/crew", "/new-leads", "/leads", "/production", "/events", "/slots"];
+const TAB_ORDER = ["/", "/schedule", "/customers", "/quotes", "/pipeline", "/crew", "/new-leads", "/leads", "/production", "/events", "/slots", "/pergolas"];
 
 /** Reps (leaderboard access) see their own commissions; managers who run payouts use Commissions & sub pay instead. */
 export const canSeeMyCommissions = (p: Session["perms"]) => can(p, "sales_performance") && !can(p, "commissions");

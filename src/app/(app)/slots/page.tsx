@@ -8,7 +8,8 @@ import { EventsTabs } from "@/components/events/events-tabs";
 import { CopyLink } from "@/components/copy-link";
 import { AutoRefresh } from "@/components/slots/auto-refresh";
 import { azAt, todayAz, TZ } from "@/lib/events";
-import { canManageSlots, canSeeSlots, dayName, slotBoard, slotConfig, slotsText, timeLabel } from "@/lib/open-slots";
+import { DayTimesFields } from "@/components/slots/day-times-fields";
+import { canManageSlots, canSeeSlots, capacityFor, dayName, slotBoard, slotConfig, slotsText, timeLabel } from "@/lib/open-slots";
 import { saveDayAction, postSlotsAction } from "./actions";
 
 const short = (date: string) => azAt(date, "12:00").toLocaleDateString("en-US", { timeZone: TZ, month: "short", day: "numeric" });
@@ -79,7 +80,8 @@ export default async function SlotsPage({ searchParams }: { searchParams: Promis
           <section key={d.date} id={`d-${d.date}`} className="scroll-mt-20 rounded-2xl border border-slate-200 bg-white p-4">
             <div className="flex items-baseline justify-between gap-3">
               <h2 className="font-semibold text-slate-900">{dayName(d.date, today)} <span className="font-normal text-slate-500">{short(d.date)}</span>
-                {d.changed && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">Changed for this day</span>}</h2>
+                {d.changed && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">Changed for this day</span>}
+                {d.off.length > 0 && <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">Off: {d.off.join(", ")}</span>}</h2>
               <span className={`shrink-0 text-sm font-semibold ${closed ? "text-slate-400" : d.open ? "text-green-700" : "text-slate-500"}`}>
                 {closed ? "Closed" : d.open ? `Need ${d.open}` : "All full 🎉"}</span>
             </div>
@@ -109,14 +111,8 @@ export default async function SlotsPage({ searchParams }: { searchParams: Promis
                 <summary className="cursor-pointer text-violet-700">Change this day only</summary>
                 <form action={saveDayAction} className="mt-2 space-y-2">
                   <input type="hidden" name="date" value={d.date} />
-                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
-                    {cfg.times.map((t) => (
-                      <label key={t} className="text-xs text-slate-600">{timeLabel(t)}
-                        <input type="number" name={`c_${t}`} min={0} max={50} inputMode="numeric" defaultValue={d.slots.find((s) => s.time === t)?.capacity ?? 0}
-                          className="mt-0.5 block w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-base" /></label>
-                    ))}
-                  </div>
-                  <p className="text-xs text-slate-500">How many appointments each time can take on this day (e.g. a rep is off). 0 = none.</p>
+                  <div className="max-w-sm"><DayTimesFields prefix="" day={capacityFor(cfg, d.date)} /></div>
+                  <p className="text-xs text-slate-500">This day&apos;s own start times and how many appointments each takes (e.g. a rep is off, different hours). No times = closed that day.</p>
                   <div className="flex gap-2">
                     <button className="rounded-md bg-violet-700 px-3 py-1.5 font-medium text-white">Save this day</button>
                     {d.changed && <button name="reset" value="1" className="rounded-md border border-slate-300 px-3 py-1.5 text-slate-700">Back to usual</button>}

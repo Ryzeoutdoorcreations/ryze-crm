@@ -46,3 +46,14 @@ export async function unregisterAppPush() {
 
 export const appPushTurnedOff = () => { try { return localStorage.getItem("ryze.appPushOff") === "1"; } catch { return false; } };
 export const clearAppPushOff = () => { try { localStorage.removeItem("ryze.appPushOff"); } catch { /* private mode */ } };
+
+/** Voice input for AXIS with Apple's speech recognizer (ios/App/App/Dictation.swift). Only in app builds that include it. */
+export interface DictationPlugin {
+  start(o: { lang: string }): Promise<void>;
+  stop(): Promise<void>;
+  openSettings(): Promise<void>;
+  addListener(event: "result", fn: (e: { text: string; isFinal: boolean }) => void): Promise<PluginListenerHandle>;
+  addListener(event: "end", fn: (e: { text: string; error?: string }) => void): Promise<PluginListenerHandle>;
+}
+export const Dictation = registerPlugin<DictationPlugin>("Dictation");
+export const hasNativeDictation = () => Capacitor.isNativePlatform() && Capacitor.isPluginAvailable("Dictation");

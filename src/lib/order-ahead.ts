@@ -17,7 +17,8 @@ export const TO_ORDER = "to_order";
 export type SoldWithRule = { id: string; active: boolean; styles: string[]; stageKey: string };
 
 const KEY = "automations.soldWith";
-export const DEFAULT_SOLD_WITH: SoldWithRule[] = [{ id: "long-lead", active: true, styles: ["kitchens", "pergolas"], stageKey: TO_ORDER }];
+// Pergolas left this rule on 2026-12-02: they have their own pipeline now (src/lib/pergola.ts), with the PO drafted at signing.
+export const DEFAULT_SOLD_WITH: SoldWithRule[] = [{ id: "long-lead", active: true, styles: ["kitchens"], stageKey: TO_ORDER }];
 
 export async function soldWithRules(): Promise<SoldWithRule[]> {
   const v = (await db.setting.findUnique({ where: { key: KEY } }))?.value as SoldWithRule[] | undefined;

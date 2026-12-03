@@ -4,8 +4,12 @@ export const MODULES = [
   "production", "scheduling", "projects", "purchasing", "crews", "job_costing", "financials",
   "financing", "commissions", "marketing", "communications", "warranty", "settings",
   "customer_portal", "automations", "reports", "ai", "audit_log", "events",
+  // Events team areas (David, 2026-12-02): so brand ambassadors don't see everything.
+  "events_all", "events_directory",
   // Reports (2026-11-30): each group can be given to a role on its own.
   "reports_money", "reports_production", "reports_profit", "my_reports",
+  // Pergola install pipeline (David, 2026-12-02)
+  "pergola",
 ] as const;
 export type Module = (typeof MODULES)[number];
 
@@ -35,18 +39,24 @@ export const DEFAULT_ROLES: { key: string; name: string; description: string; pe
   { key: "office", name: "Office Staff", description: "Everything except Settings; can manage automations",
     permissions: Object.fromEntries(MODULES.filter((m) => m !== "settings" && m !== "reports_profit").map((m) => [m, ALL])) as PermissionMap },
   { key: "production_manager", name: "Production Manager", description: "Production pipeline, all jobs, quotes and costs",
-    permissions: { customers: R, production: ALL, commissions: ALL, projects: ALL, scheduling: ALL, quotes: R, job_costing: R, crews: RW, purchasing: RW, warranty: RW, reports_production: ["view", "export"], reports_profit: ["view", "export"], ai: R } },
+    permissions: { pergola: ALL, customers: R, production: ALL, commissions: ALL, projects: ALL, scheduling: ALL, quotes: R, job_costing: R, crews: RW, purchasing: RW, warranty: RW, reports_production: ["view", "export"], reports_profit: ["view", "export"], ai: R } },
   // Events team (2026-11-30): the manager runs events, the team and their pay; the team clock in and sign people up at the booth.
   { key: "events_manager", name: "Events Manager", description: "Events, the events team, their hours and pay, and leads from events",
-    permissions: { events: ALL, leads: RW, scheduling: ["view", "create"], customers: R, ai: R } },
-  { key: "event_staff", name: "Brand Ambassador", description: "Events team: clock in at events, sign customers up at the booth, see their own hours, mileage and bonuses",
+    permissions: { events: ALL, events_all: R, events_directory: RW, leads: RW, scheduling: ["view", "create"], customers: R, ai: R } },
+  { key: "event_staff", name: "Brand Ambassador", description: "Events team: the events they're working, clock in, sign customers up at the booth, see their own hours, mileage and bonuses",
     permissions: { events: R, leads: ["create"], scheduling: ["create"], ai: R } },
   // Marketing (2026-12-01): leads and where they come from, ad spend, customer-facing messages and booking. No costs, pay or deleting.
-  { key: "marketing_manager", name: "Marketing Manager", description: "Leads and lead sources, lead source reports and ad spend, customer messages, online booking, events and the team chat. No costs, pay or deleting",
-    permissions: { leads: ["view", "create", "edit", "export"], customers: R, scheduling: R, reports: ["view", "edit", "export"], marketing: ["view", "create", "edit", "export"], events: R, ai: R } },
+  { key: "marketing_manager", name: "Marketing Manager", description: "Leads and lead sources, lead source reports and ad spend, Instagram posts, customer messages, online booking, events and the team chat. No costs, pay or deleting",
+    permissions: { leads: ["view", "create", "edit", "export"], customers: R, scheduling: R, reports: ["view", "edit", "export"], marketing: ["view", "create", "edit", "export"], events: R, events_all: R, events_directory: R, ai: R } },
   { key: "installer", name: "Field Crew", description: "Their jobs: customer name, address and work order. No pricing.",
     permissions: { projects: R, ai: R } },
+  // Pergola installer (David, 2026-12-02): only the pergola install board, with what the job needs. No prices.
+  { key: "pergola_installer", name: "Pergola Installer", description: "Only the pergola install pipeline: the client's name, phone and address, photos and the pergola work order. Books site visits and install dates and moves installs along. No pricing.",
+    permissions: { pergola: RW } },
 ];
+
+/** Every event, not just the ones this person is scheduled to work. */
+export const seesAllEvents = (p: PermissionMap) => can(p, "events_all") || can(p, "events", "edit");
 
 export function can(perms: PermissionMap, module: Module, action: Action = "view"): boolean {
   return perms[module]?.includes(action) ?? false;
@@ -64,6 +74,10 @@ export const canDeleteQuote = (p: PermissionMap, q: { status: string; sentAt: Da
 export const canVoidInvoice = (p: PermissionMap) => can(p, "financials", "approve") || can(p, "financials", "delete");
 /** Remove an invoice, or one payment, for good: Owner and Admin only (David, 2026-12-02). Everyone else voids. */
 export const canDeleteInvoice = (roleKey: string | null | undefined) => roleKey === "owner" || roleKey === "general_manager";
+/** Delete a job for good (David, 2026-12-02): Owner and Admin any job; Sales Reps only their own customers' jobs,
+ *  and only before any money moved (no payments, no finalized commission or sub pay). See src/lib/job-delete.ts. */
+export const canDeleteJob = (roleKey: string | null | undefined) => roleKey === "owner" || roleKey === "general_manager" || roleKey === "sales_rep";
+export const canDeleteAnyJob = (roleKey: string | null | undefined) => roleKey === "owner" || roleKey === "general_manager";
 
 /** Internal cost and margin are hidden unless the user can approve quotes (module 05). */
 export const canSeeCosts = (p: PermissionMap) => can(p, "quotes", "approve") || can(p, "job_costing");
@@ -87,7 +101,7 @@ export const MODULE_INFO: Record<Module, { label: string; built: boolean; note?:
   crews: { label: "Crews", built: false },
   financing: { label: "Financing (GoodLeap)", built: false },
   commissions: { label: "Commissions & sub pay", built: true, note: "Edit = finalize rep commissions and sub payouts" },
-  marketing: { label: "Marketing", built: true, note: "Edit = change customer messages, online booking, and the gallery and reviews settings as they go live" },
+  marketing: { label: "Marketing", built: true, note: "See = the Social calendar (Instagram posts). Edit = schedule Instagram posts and connect Instagram, and change customer messages, online booking, and the gallery and reviews settings" },
   communications: { label: "Calls & texts", built: false },
   warranty: { label: "Warranty & service", built: true, note: "Service calls and warranty checks. Add = open a call; Edit = book visits, close calls and change Settings › Warranty" },
   customer_portal: { label: "Customer portal", built: false },
@@ -99,7 +113,10 @@ export const MODULE_INFO: Record<Module, { label: string; built: boolean; note?:
   my_reports: { label: "Reports: my own numbers", built: true, note: "A rep's own sits, sales and close rate; a setter's own appointments set, sat and sold" },
   ai: { label: "AI assistant", built: true, note: "Ask questions about the CRM; it only sees what this role can see" },
   audit_log: { label: "Audit log", built: false },
-  events: { label: "Events team", built: true, note: "See = events, the events calendar, clocking in and your own hours. Add/Edit = run events and the brand ambassadors. Approve = everyone's pay, rates, mileage and bonuses" },
+  events: { label: "Events team", built: true, note: "See = the Events tab, clocking in, your own hours and the events you're working. Add/Edit = run events, the team, everyone's hours and event results. Approve = everyone's pay, rates, mileage and bonuses" },
+  events_all: { label: "Events: every event", built: true, note: "See = every event on the Events list and calendar. Without it, people see only the events they're scheduled to work. Anyone who can Edit events sees them all" },
+  pergola: { label: "Pergola installs", built: true, note: "See = the Pergola installs board (client name, phone, address, photos and the pergola work order, never prices). Edit = book site visits and install dates and move installs along. Approve = see every install, pick the installer and see the pergola purchase order. Without Approve, people see only installs assigned to them or not assigned yet" },
+  events_directory: { label: "Events: directory & contacts", built: true, note: "See = the Directory tab and the organizer and venue phone numbers and emails on each event. Edit = add and change those contacts (with Events team Edit)" },
 };
 
 export const ACTION_LABELS: Record<Action, string> = { view: "See", create: "Add", edit: "Edit", approve: "Approve", delete: "Delete", export: "Export" };

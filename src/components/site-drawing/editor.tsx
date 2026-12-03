@@ -20,7 +20,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, footprintFt, isOutline, isReference, itemQty, LINE_COLORS, measureAll, ROLL_FT, symbolFt,
-  UNIT_OF, OPS_ITEM, isTonItem, roundTons, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, turfRollsXY, rollsText, OPS_FALLBACK, type Basis, type DrawingData, type DrawSymbol, type LineLook, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind } from "@/lib/site-drawing";
+  UNIT_OF, OPS_ITEM, perOf, finishQty, rollSpec, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, turfRollsXY, rollsText, OPS_FALLBACK, type Basis, type DrawingData, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
 import { saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook } from "@/app/(app)/drawings/actions";
@@ -35,7 +35,9 @@ export type DrawProduct = { id: string; name: string; unit: string; price: numbe
   /** The custom shape (Settings › Drawing shapes) this item is drawn as */
   symbol?: string | null;
   /** The colour and dashes new lines drawn with this item start with (Settings › Drawing shapes › Line looks) */
-  look?: LineLook | null };
+  look?: LineLook | null;
+  /** Design tool settings from the price book (section, draws as, fill, quantity rule) */
+  draw?: ProductDraw | null };
 type Props = {
   id: string; name: string; data: DrawingData; canEdit: boolean; canKits: boolean;
   customer: { id: string; name: string; address: string };
@@ -154,7 +156,7 @@ const PRODUCT_TOOLS: Record<ShapeKind, ToolDef[]> = {
 };
 const ROLL_TOOL: ToolDef = { key: "roll", label: `Turf - ${ROLL_FT} ft wide roll`, icon: ICON.roll };
 /** Turf (David 2026-12-03, second pass): fill the closed area by tapping inside it; the 15 ft rolls are worked out for it. */
-const isTurf = (x: Pick<DrawProduct, "name" | "unit" | "section">) => x.unit === "SQFT" && categoryForProduct(x) === "turf" && !/remov|demo|haul|infill|seam|glue|nail/i.test(x.name);
+const isTurf = (x: DrawProduct) => isTurfItem(x);
 /** Pipe, wire and tubing products bend around the yard, so they start on Freehand. */
 const isFreehand = (x: Pick<DrawProduct, "name">) => /drain|pipe|wire|wiring|poly|tube|tubing|conduit|drip/i.test(x.name);
 /** A product's shape type on the drawing. One with a custom shape is placed as a symbol, whatever its unit. */
@@ -228,12 +230,17 @@ function ProductThumb({ x, sym }: { x: DrawProduct; sym?: DrawSymbol }) {
       {sym.parts.filter((pt) => pt.kind === "area" || pt.kind === "line").map((pt, i) => <path key={i} d={pathD(pt.pts, pt.kind === "area")} fill={pt.kind === "area" ? "#fff" : "none"} stroke={pt.color ?? "#111827"} strokeWidth={1.2} vectorEffect="non-scaling-stroke" />)}
     </svg>;
   }
-  if (x.swatch) return <span className="h-16 w-16 rounded-lg border border-slate-200" style={{ backgroundImage: `url(/settings/price-book/swatch/${x.id}?v=${x.v ?? 0})`, backgroundSize: "cover" }} />;
+  // the look set in the price book (Design tool): pattern or plain colour, outline colour and dashes
+  const pat = x.draw?.pattern, edge = x.look?.color ? { outline: `3px ${x.look.dash ?? "solid"} ${x.look.color}`, outlineOffset: "-3px" } : {};
+  if (c.kind === "area" && pat === "none" && x.draw?.fill) return <span className="h-16 w-16 rounded-lg" style={{ background: `${x.draw.fill}99`, ...edge }} />;
+  if (c.kind === "area" && pat && pat !== "none") { const t = builtInFill(pat); if (t) return <span className="h-16 w-16 rounded-lg" style={{ backgroundImage: `url(${t.url})`, backgroundSize: "48px 48px", ...edge }} />; }
+  if (x.swatch) return <span className="h-16 w-16 rounded-lg border border-slate-200" style={{ backgroundImage: `url(/settings/price-book/swatch/${x.id}?v=${x.v ?? 0})`, backgroundSize: "cover", ...edge }} />;
   // eslint-disable-next-line @next/next/no-img-element
   if (x.photo) return <img src={`/settings/price-book/photo/${x.id}`} alt="" loading="lazy" className="h-16 w-16 rounded-lg object-cover" />;
   const tex = c.kind === "area" ? builtInFill(cat) : null;
-  if (tex) return <span className="h-16 w-16 rounded-lg" style={{ backgroundImage: `url(${tex.url})`, backgroundSize: "48px 48px" }} />;
-  if (c.kind === "line") return <span className="flex h-16 w-16 items-center justify-center"><span className="block h-1.5 w-14 rounded" style={{ background: `repeating-linear-gradient(90deg, ${c.color} 0 12px, transparent 12px 18px)` }} /></span>;
+  if (tex) return <span className="h-16 w-16 rounded-lg" style={{ backgroundImage: `url(${tex.url})`, backgroundSize: "48px 48px", ...edge }} />;
+  if (c.kind === "line") { const lc = x.look?.color ?? c.color, solid = x.look?.dash == null && !!x.look?.color;
+    return <span className="flex h-16 w-16 items-center justify-center"><span className="block h-1.5 w-14 rounded" style={{ background: solid ? lc : x.look?.dash === "dotted" ? `radial-gradient(circle, ${lc} 45%, transparent 50%) 0 0 / 8px 6px repeat-x` : `repeating-linear-gradient(90deg, ${lc} 0 12px, transparent 12px 18px)` }} /></span>; }
   if (c.kind === "count") return <span className="flex h-16 w-16 items-center justify-center text-slate-500">{svg(ICON.symbol, "h-10 w-10")}</span>;
   return <span className="h-16 w-16 rounded-lg" style={{ background: `linear-gradient(135deg, ${c.color}, ${c.color}cc)` }} />;
 }
@@ -1185,13 +1192,13 @@ export function SiteDrawingEditor(p: Props) {
   const isTurfShape = (s: Shape) => s.kind === "area" && !isReference(s.category) && s.items.some((x) => x.basis === "measure" && isTurfItem(productById.get(x.productId)));
   const turfFor = useCallback((s: Shape) => {
     const it = s.kind === "area" ? s.items.find((x) => x.basis === "measure" && isTurfItem(productById.get(x.productId))) : undefined;
-    const tr = it ? turfRolls(s) : null;
+    const tr = it ? turfRolls(s, rollSpec(productById.get(it.productId))) : null;
     if (!it || !tr) return null;
     const inst = s.items.map((x) => productById.get(x.productId)).find((x) => isTurfInstall(x)) ?? defaultInstall;
     return { it, tr, inst, installed: itemQty(it, measured.get(s.id)!) };
   }, [productById, defaultInstall, measured]);
   const lines = useMemo(() => {
-    const totals = new Map<string, number>(), tonIds = new Set<string>(), turf = new Map<string, { installed: number; bought: number; inst: DrawProduct | null }>();
+    const totals = new Map<string, number>(), perIds = new Map<string, ReturnType<typeof perOf>>(), turf = new Map<string, { installed: number; bought: number; inst: DrawProduct | null }>();
     for (const s of shapes) if (!isReference(s.category)) {
       // turf: one line, labor on the installed area + turf on the full 15 ft rolls (the server does the same)
       const t = turfFor(s);
@@ -1201,18 +1208,18 @@ export function SiteDrawingEditor(p: Props) {
       }
       for (const it of s.items) {
         if (t && (it === t.it || isTurfInstall(productById.get(it.productId)))) continue;
-        const tons = isTonItem(productById.get(it.productId), s.kind);
-        if (tons) tonIds.add(it.productId);
-        const q = itemQty(it, measured.get(s.id)!, tons);
+        const per = perOf(productById.get(it.productId), s.kind);
+        if (per) perIds.set(it.productId, per);
+        const q = itemQty(it, measured.get(s.id)!, per?.per ?? false);
         if (q > 0) totals.set(it.productId, (totals.get(it.productId) ?? 0) + q);
       }
     }
-    for (const id of tonIds) totals.set(id, roundTons(totals.get(id) ?? 0));
-    const out: (DrawProduct & { qty: number; total: number; tons?: boolean; turf?: { bought: number; inst: DrawProduct | null; rate: number } })[] = [...totals].flatMap(([id, qty]): (DrawProduct & { qty: number; total: number; tons?: boolean; turf?: { bought: number; inst: DrawProduct | null; rate: number } })[] => {
+    for (const [id, q] of totals) if (!turf.has(id)) totals.set(id, finishQty(productById.get(id), q, perIds.get(id) ?? null));
+    const out: (DrawProduct & { qty: number; total: number; tons?: string; turf?: { bought: number; inst: DrawProduct | null; rate: number } })[] = [...totals].flatMap(([id, qty]): (DrawProduct & { qty: number; total: number; tons?: string; turf?: { bought: number; inst: DrawProduct | null; rate: number } })[] => {
       const pr = productById.get(id), t = turf.get(id);
       if (!pr) return [];
       if (t) { const { unitPrice } = turfLinePrice(t.installed, t.bought, { price: pr.price, cost: 0 }, t.inst ? { price: t.inst.price, cost: 0 } : null); return [{ ...pr, price: unitPrice, qty, total: qty * unitPrice, turf: { bought: t.bought, inst: t.inst, rate: pr.price } }]; }
-      return [{ ...pr, qty, total: qty * pr.price, tons: tonIds.has(id) }];
+      return [{ ...pr, qty, total: qty * pr.price, tons: perIds.get(id)?.unit }];
     });
     // Operations & Logistics is added to every drawing quote (the server does the same when the quote is made)
     if (out.length && !out.some((l) => OPS_ITEM.test(l.name))) {
@@ -1437,7 +1444,8 @@ export function SiteDrawingEditor(p: Props) {
     // Turf: where the 15 ft rolls go (seams, on every turf area) and which way they run (arrows and sizes, on picked ones)
     for (const sel of drawing ? [] : shapes.filter(isTurfShape)) {
       const on = selIds.includes(sel.id) && tool === "select";
-      const pts = ptsOf(sel.id), tr = turfRollsXY(pts.map(([x, y]) => [x, -y]), sel.rollTurn ?? 0);
+      const tp = sel.items.map((x) => productById.get(x.productId)).find((x) => isTurfItem(x));
+      const pts = ptsOf(sel.id), tr = turfRollsXY(pts.map(([x, y]) => [x, -y]), sel.rollTurn ?? 0, rollSpec(tp));
       if (tr) {
         const ca = Math.cos(tr.angle), sa = Math.sin(tr.angle), back = (u: number, v: number): XY => toS([u * ca - v * sa, -(u * sa + v * ca)]);
         tr.strips.forEach((st, k) => {
@@ -1673,7 +1681,8 @@ export function SiteDrawingEditor(p: Props) {
           <h3 className="mb-2 text-sm font-bold text-slate-900">On the quote</h3>
           {sel.items.length ? (
             <ul className="space-y-2">{sel.items.map((it, k) => {
-              const pr = productById.get(it.productId), tons = isTonItem(pr, sel.kind), tf = turfFor(sel), tr = tf && tf.it === it ? tf.tr : null, qty = tons ? roundTons(itemQty(it, m, true)) : itemQty(it, m);
+              const pr = productById.get(it.productId), tf = turfFor(sel), tr = tf && tf.it === it ? tf.tr : null, per = tr ? null : perOf(pr, sel.kind);
+              const raw = itemQty(it, m, it.basis !== "fixed" ? per?.per ?? false : false), qty = tr || it.basis === "fixed" ? raw : finishQty(pr, raw, per), tons = it.basis !== "fixed" ? per : null;
               const set = (patch: Partial<ShapeItem>) => update(sel.id, { items: sel.items.map((x, j) => (j === k ? { ...x, ...patch } : x)) });
               return (
                 <li key={`${it.productId}-${k}`} className="rounded-xl border border-slate-200 p-3">
@@ -1690,10 +1699,11 @@ export function SiteDrawingEditor(p: Props) {
                         onBlur={(e) => set({ factor: Math.max(0, Number(e.target.value) || 0) })} className={`${field} ${it.basis === "fixed" ? "pl-11" : "pl-7"}`} aria-label={it.basis === "fixed" ? "Quantity" : "Multiply by"} />
                     </label>
                   </div>
-                  <p className="mt-1.5 text-xs text-slate-500">= <b className="text-slate-800">{qty.toLocaleString()} {tons ? (qty === 1 ? "ton" : "tons") : pr ? UNIT_LABEL[pr.unit] : ""}</b>{pr && <> · {usd(qty * pr.price)}</>}</p>
-                  {tons && it.basis !== "fixed" && <p className="text-xs text-slate-500">Gravel: 1 ton for every 110 sq ft, rounded up.</p>}
+                  <p className="mt-1.5 text-xs text-slate-500">= <b className="text-slate-800">{qty.toLocaleString()} {tons ? (qty === 1 ? tons.unit : `${tons.unit}s`) : pr ? UNIT_LABEL[pr.unit] : ""}</b>{pr && <> · {usd(qty * pr.price)}</>}</p>
+                  {tons && <p className="text-xs text-slate-500">1 {tons.unit} for every {tons.per} {sel.kind === "line" ? "ft" : "sq ft"}, rounded {tons.round === "nearest" ? "to the nearest" : tons.round}{pr?.draw?.waste ? `, plus ${pr.draw.waste}% waste` : ""}.</p>}
+                  {!tons && !tr && pr?.draw?.waste && it.basis !== "fixed" ? <p className="text-xs text-slate-500">Includes {pr.draw.waste}% waste.</p> : null}
                   {tr && <div className="mt-1.5 rounded-lg bg-emerald-50 px-2.5 py-2 text-xs text-emerald-900" data-testid="turf-rolls">
-                    <p><b>🧵 {rollsText(tr.rolls)}</b></p>
+                    <p><b>🧵 {rollsText(tr.rolls, tr.width)}</b></p>
                     <p className="mt-0.5">One line on the quote: {tf?.inst ? <>labor on the {qty.toLocaleString()} sq ft installed ({tf.inst.name}, ${tf.inst.price.toFixed(2)}/sq ft)</> : <>no turf installation item in the price book, so no labor</>} + the turf on the {tr.bought.toLocaleString()} sq ft of rolls bought (${pr?.price.toFixed(2)}/sq ft). Every roll runs the same way, shown by the arrows.</p>
                     {p.canEdit && <button onClick={() => { setPop("rolls"); if (typeof window !== "undefined" && window.innerWidth < 768) setPanel("none"); }} className="mt-1.5 rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 font-semibold text-emerald-800">↻ Turn the rolls (blade direction)</button>}
                   </div>}
@@ -1721,11 +1731,12 @@ export function SiteDrawingEditor(p: Props) {
   // Products: the price book by section, like ArcSite's product library
   const productsPanel = (() => {
     const q = psearch.trim().toLowerCase();
-    const pool = ptab === "recent" ? recent.map((id) => productById.get(id)).filter((x): x is DrawProduct => !!x) : p.products;
-    const list = pool.filter((x) => !q || `${x.name} ${x.sku ?? ""} ${x.section ?? ""}`.toLowerCase().includes(q));
+    const pool = ptab === "recent" ? recent.map((id) => productById.get(id)).filter((x): x is DrawProduct => !!x) : p.products.filter((x) => !x.draw?.hide);
+    const secOf = (x: DrawProduct) => x.draw?.section?.trim() || x.section?.trim() || "Other";
+    const list = pool.filter((x) => !q || `${x.name} ${x.sku ?? ""} ${secOf(x)}`.toLowerCase().includes(q));
     const groups = new Map<string, DrawProduct[]>();
     if (ptab === "recent") groups.set("Recently used", list);
-    else for (const x of list) { const k = x.section?.trim() || "Other"; groups.set(k, [...(groups.get(k) ?? []), x]); }
+    else for (const x of list) { const k = secOf(x); groups.set(k, [...(groups.get(k) ?? []), x]); }
     const ordered = [...groups].sort((a, b) => (a[0] === "Other" ? 1 : b[0] === "Other" ? -1 : a[0].localeCompare(b[0])));
     const onShape = sel && sel.kind !== "text" ? sel : null;
     const sub = onShape ? (isOutline(onShape.category) ? <>Tap a product to fill <b className="text-slate-700">{onShape.label}</b>.</> : <>Tap a product to add it to <b className="text-slate-700">{onShape.label}</b>.</>)
@@ -1790,7 +1801,7 @@ export function SiteDrawingEditor(p: Props) {
       {lines.length ? <>
         <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 text-sm">{lines.map((l) => (
           <li key={l.id} className="flex gap-3 px-3 py-2.5"><span className="min-w-0 flex-1"><span className="block font-medium text-slate-900">{l.name}</span>
-            <span className="text-xs text-slate-500">{l.turf ? <>{l.qty.toLocaleString()} sq ft installed{l.turf.inst ? ` × $${l.turf.inst.price.toFixed(2)}` : ""} + {l.turf.bought.toLocaleString()} sq ft of turf (full rolls) × ${l.turf.rate.toFixed(2)}</> : <>{l.qty.toLocaleString()} {l.tons ? (l.qty === 1 ? "ton" : "tons") : UNIT_LABEL[l.unit]} × ${l.price.toFixed(2)}</>}</span></span>
+            <span className="text-xs text-slate-500">{l.turf ? <>{l.qty.toLocaleString()} sq ft installed{l.turf.inst ? ` × $${l.turf.inst.price.toFixed(2)}` : ""} + {l.turf.bought.toLocaleString()} sq ft of turf (full rolls) × ${l.turf.rate.toFixed(2)}</> : <>{l.qty.toLocaleString()} {l.tons ? (l.qty === 1 ? l.tons : `${l.tons}s`) : UNIT_LABEL[l.unit]} × ${l.price.toFixed(2)}</>}</span></span>
             <span className="shrink-0 tabular-nums text-slate-800">{usd(l.total)}</span></li>))}
           <li className="flex px-3 py-2.5 font-bold text-slate-900"><span className="flex-1">Estimated total</span><span className="tabular-nums">{usd(total)}</span></li>
         </ul>

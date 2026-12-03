@@ -9,6 +9,10 @@ import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { importArcsiteProducts } from "@/lib/arcsite";
 import { readProductFile } from "@/lib/product-import";
+import { Prisma as P } from "@prisma/client";
+import { cleanLook, cleanProductDraw } from "@/lib/site-drawing";
+import { drawingLineLooks } from "@/lib/site-drawings";
+import { setSetting } from "@/lib/settings";
 
 /** The price book is edited by anyone with Settings access or who can approve quotes (managers). */
 export async function requirePriceBookAdmin() {
@@ -71,8 +75,18 @@ export async function saveProductAction(f: FormData) {
     if (!data.name) throw new Error("Give the item a name.");
     const img = f.get("removePhoto") === "on" ? { imageMime: null, imageData: null } : await photo(f);
     const sw = await swatch(f);
+    const dr = drawFields(f);
     const looks = f.get("hasLooks") ? { selectionGroups: { [id ? "set" : "connect"]: f.getAll("look").map((g) => ({ id: String(g) })) } } : {};
-    const p = id ? await db.product.update({ where: { id }, data: { ...data, ...(img ?? {}), ...sw, ...looks } }) : await db.product.create({ data: { ...data, ...(img ?? {}), ...sw, ...looks } });
+    const p = id ? await db.product.update({ where: { id }, data: { ...data, ...(img ?? {}), ...sw, ...looks, ...dr } }) : await db.product.create({ data: { ...data, ...(img ?? {}), ...sw, ...looks, ...dr } });
+    // Line/outline colour and dashes on the drawing: the same line looks the drawing tool uses (drawings.lineLooks)
+    if (f.get("hasDraw")) {
+      const all = await drawingLineLooks(), look = cleanLook({ color: s(f, "lookColor") || null, dash: s(f, "lookDash") || null });
+      if (JSON.stringify(all[p.id] ?? null) !== JSON.stringify(look)) {
+        if (look) all[p.id] = look; else delete all[p.id];
+        await setSetting("drawings.lineLooks", JSON.stringify(all), user.id);
+      }
+      revalidatePath("/drawings", "layout");
+    }
     await audit(user.id, "product", p.id, id ? "update" : "create", { name: p.name, price: data.price });
     // Install labor: which service on the sub rate sheets this item is paid at (same link as Settings > Crews > rates > links).
     if (f.get("hasLabor")) {
@@ -85,7 +99,36 @@ export async function saveProductAction(f: FormData) {
     msg = `Saved ${p.name}.`;
   } catch (e) { back((e as Error).message, "error"); }
   revalidatePath("/settings/price-book");
-  back(msg, "ok", f.get("q") ? `&q=${encodeURIComponent(s(f, "q"))}` : "");
+  back(msg, "ok", `${f.get("q") ? `&q=${encodeURIComponent(s(f, "q"))}` : ""}${s(f, "view") === "design" ? "&view=design" : ""}`);
+}
+
+/** Design tool fields on the price book form → Product.drawing (see ProductDraw in src/lib/site-drawing.ts). */
+function drawFields(f: FormData) {
+  if (!f.get("hasDraw")) return {};
+  const num = (k: string) => { const v = Number(s(f, k)); return s(f, k) && Number.isFinite(v) ? v : undefined; };
+  const draw = cleanProductDraw({ section: s(f, "drawSection"), hide: f.get("drawShow") !== "on", as: s(f, "drawAs") || null,
+    pattern: s(f, "drawPattern") || null, fill: s(f, "drawPattern") === "none" ? s(f, "drawFill") : null, rule: s(f, "drawRule"),
+    rollW: num("drawRollW"), rollMax: num("drawRollMax"), per: num("drawPer"), perUnit: s(f, "drawPerUnit"), perRound: s(f, "drawPerRound"),
+    waste: num("drawWaste"), min: num("drawMin") });
+  return { drawing: draw ?? P.DbNull };
+}
+
+/** Design tool: renames a section of the drawing's product list (every active item in it moves to the new name). */
+export async function renameDrawSectionAction(f: FormData) {
+  const { user } = await requirePriceBookAdmin();
+  const from = s(f, "from"), to = s(f, "to").slice(0, 60);
+  if (!from || !to) back("Pick a section and type its new name.", "error", "&view=design");
+  const items = await db.product.findMany({ where: { active: true }, select: { id: true, section: true, drawing: true } });
+  let n = 0;
+  for (const p of items) {
+    const d = cleanProductDraw(p.drawing);
+    if ((d?.section || p.section || "Other") !== from) continue;
+    await db.product.update({ where: { id: p.id }, data: { drawing: { ...(d ?? {}), section: to } } });
+    n++;
+  }
+  await audit(user.id, "product", "draw-section", "rename", { from, to, count: n });
+  revalidatePath("/settings/price-book");
+  back(`Renamed ${from} to ${to} (${n} item${n === 1 ? "" : "s"}).`, "ok", "&view=design");
 }
 
 export async function importArcsiteAction() {

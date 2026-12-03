@@ -3,10 +3,10 @@
  * A shape uses its first price book item's drawing swatch (Settings > Price book > Drawing swatch); otherwise a built-in
  * pattern for its type. Runs in the browser: built-in patterns are drawn once on a small canvas and kept as a data URL.
  */
-import type { Shape } from "@/lib/site-drawing";
+import type { ProductDraw, Shape } from "@/lib/site-drawing";
 
 export type Fill = { key: string; url: string; ft: number };
-export type SwatchProduct = { id: string; swatch?: boolean; swatchFt?: number | null; v?: number };
+export type SwatchProduct = { id: string; swatch?: boolean; swatchFt?: number | null; v?: number; draw?: ProductDraw | null };
 
 const cache = new Map<string, string>();
 /** Same numbers every time, so a pattern never shimmers between redraws. */
@@ -90,11 +90,33 @@ export function builtInFill(category: string): Fill | null {
   return { key: `b-${category}`, url, ft: p.ft };
 }
 
-/** What a shape is filled with: its first item that has a drawing swatch, else the built-in pattern for its type. */
+/** A plain see-through colour (Price book › Design tool › Plain colour). */
+export function solidFill(color: string): Fill | null {
+  if (typeof document === "undefined") return null;
+  const key = `c-${color.slice(1)}`;
+  let url = cache.get(key);
+  if (!url) {
+    const cv = document.createElement("canvas");
+    cv.width = cv.height = 8;
+    const c = cv.getContext("2d");
+    if (!c) return null;
+    c.globalAlpha = 0.55; c.fillStyle = color; c.fillRect(0, 0, 8, 8);
+    url = cv.toDataURL("image/png");
+    cache.set(key, url);
+  }
+  return { key, url, ft: 4 };
+}
+
+/**
+ * What a shape is filled with: its first item with a fill set in the price book (a pattern or plain colour) or a
+ * drawing swatch picture, else the built-in pattern for its type.
+ */
 export function fillFor(s: Shape, products: Map<string, SwatchProduct>): Fill | null {
   if (s.kind !== "area") return null;
   for (const it of s.items) {
-    const p = products.get(it.productId);
+    const p = products.get(it.productId), pat = p?.draw?.pattern;
+    if (pat === "none") return p?.draw?.fill ? solidFill(p.draw.fill) : null;
+    if (pat) return builtInFill(pat);
     if (p?.swatch) return { key: `p-${p.id}`, url: `/settings/price-book/swatch/${p.id}${p.v ? `?v=${p.v}` : ""}`, ft: p.swatchFt && p.swatchFt > 0 ? p.swatchFt : 4 };
   }
   return builtInFill(s.category);

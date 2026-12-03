@@ -404,6 +404,9 @@ model Product {
   swatchData       Bytes?
   /// How many feet across one copy of the swatch picture covers on the drawing
   swatchFt         Decimal?          @db.Decimal(6, 2)
+  /// Design tool settings (Price book › Design tool): its section in the drawing's product list, what it draws as,
+  /// its fill pattern/colour and the quantity rule (rolls, 1 per X, waste %, minimum). See ProductDraw in src/lib/site-drawing.ts
+  drawing          Json?
   updatedAt        DateTime          @default(now()) @updatedAt
   lineItems        QuoteLineItem[]
   changeOrderLines ChangeOrderLine[]

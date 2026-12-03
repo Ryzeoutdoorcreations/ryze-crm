@@ -10,7 +10,7 @@ import { getSetting } from "./settings";
 import { salesStage } from "./sales-flow";
 import { optionTotals, applyDiscount } from "./quote-math";
 import { withAlternatives } from "./arcsite";
-import { cleanDrawing, cleanLook, measureAll, itemQty, isTonItem, roundTons, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
+import { cleanDrawing, cleanLook, measureAll, itemQty, perOf, finishQty, rollSpec, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
 import { symbolOf } from "@/components/site-drawing/geometry";
 import { PROPERTY_ORDER } from "@/lib/properties";
 
@@ -23,16 +23,16 @@ export async function drawingLines(raw: unknown) {
   const m = measureAll(data.shapes);
   const ids = [...new Set(data.shapes.flatMap((s) => s.items.map((it) => it.productId)))];
   const products = await db.product.findMany({ where: { id: { in: ids } } });
-  const totals = new Map<string, number>(), tonIds = new Set<string>(), rolls = new Map<string, number[]>();
+  const totals = new Map<string, number>(), perIds = new Map<string, ReturnType<typeof perOf>>(), rolls = new Map<string, number[]>();
   // Turf (David 2026-12-03): one line per turf item. Labor on the installed area + turf on the full 15 ft rolls bought.
   const turf = new Map<string, { installed: number; bought: number; installId: string | null }>();
   let defaultInstall: (typeof products)[number] | null | undefined;
   for (const s of data.shapes) {
     if (isReference(s.category)) continue;
     const turfIt = s.items.find((it) => it.basis === "measure" && isTurfItem(products.find((x) => x.id === it.productId)));
-    const tr = turfIt ? turfRolls(s) : null;
+    const tr = turfIt ? turfRolls(s, rollSpec(products.find((x) => x.id === turfIt.productId))) : null;
     for (const it of s.items) {
-      const pr = products.find((x) => x.id === it.productId), tons = isTonItem(pr, s.kind);
+      const pr = products.find((x) => x.id === it.productId), per = perOf(pr, s.kind);
       if (tr && it === turfIt) {
         const installIt = s.items.find((x) => isTurfInstall(products.find((p) => p.id === x.productId)));
         if (!installIt && defaultInstall === undefined)
@@ -45,13 +45,14 @@ export async function drawingLines(raw: unknown) {
       }
       // the installation item on a turf area is folded into the turf's line
       if (tr && isTurfInstall(pr)) continue;
-      if (tons) tonIds.add(it.productId);
-      const q = itemQty(it, m.get(s.id)!, tons);
+      if (per) perIds.set(it.productId, per);
+      const q = itemQty(it, m.get(s.id)!, per?.per ?? false);
       if (q > 0) totals.set(it.productId, (totals.get(it.productId) ?? 0) + q);
     }
   }
   if (defaultInstall) products.push(defaultInstall);
-  for (const id of tonIds) totals.set(id, roundTons(totals.get(id) ?? 0));
+  // gravel tons and other "1 per X" items round once the shapes are added up; then the price book's waste % and minimum
+  for (const [id, q] of totals) if (!turf.has(id)) totals.set(id, finishQty(products.find((x) => x.id === id), q, perIds.get(id) ?? null));
   type Draft = QuoteLineDraft & { turfMeta?: { installed: number; bought: number; install: { price: number; cost: number } | null } };
   const lines: Draft[] = [];
   for (const [productId, qty] of totals) {

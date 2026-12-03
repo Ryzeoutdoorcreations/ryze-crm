@@ -4,7 +4,7 @@
  * Runs in the browser. Tiles come from /api/map-tile (same site), so the canvas can be saved.
  */
 import { fillFor, type SwatchProduct } from "./textures";
-import { categoryOf, dashArray, isTurfItem, turfRolls, isTonItem, roundTons, SQFT_PER_TON, edgeFt, fmtMeasure, measureAll, isReference, isOutline, symbolFt, type DrawingData, type DrawSymbol, type Pt, type Shape } from "@/lib/site-drawing";
+import { categoryOf, dashArray, isTurfItem, turfRolls, perOf, rollSpec, edgeFt, fmtMeasure, measureAll, isReference, isOutline, symbolFt, type DrawingData, type DrawSymbol, type ProductDraw, type Pt, type Shape } from "@/lib/site-drawing";
 
 const TILE = 256;
 const worldPx = (p: Pt, z: number): [number, number] => {
@@ -24,7 +24,7 @@ function pill(ctx: CanvasRenderingContext2D, text: string, x: number, y: number,
   ctx.fillStyle = fg; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(text, x, y + 1);
 }
 
-export async function drawingPicture(data: DrawingData, title: string, subtitle: string, maxNative = 21, products: Map<string, SwatchProduct & { symbol?: string | null; name?: string; unit?: string }> = new Map(), symbols: Map<string, DrawSymbol> = new Map()): Promise<string | null> {
+export async function drawingPicture(data: DrawingData, title: string, subtitle: string, maxNative = 21, products: Map<string, SwatchProduct & { symbol?: string | null; name?: string; unit?: string; draw?: ProductDraw | null }> = new Map(), symbols: Map<string, DrawSymbol> = new Map()): Promise<string | null> {
   const shapes = data.shapes.filter((s) => s.points.length);
   const pts = shapes.flatMap((s) => s.points);
   if (!pts.length) return null;
@@ -46,15 +46,15 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   W = Math.round(W); H = Math.round(H);
   const measured = measureAll(shapes);
   // The legend for the crew: one row per product (and look), with a sample of how it's drawn and how much there is
-  type Row = { s: Shape; name: string; qty: number; rolls: number[] };
+  type Row = { s: Shape; name: string; qty: number; rolls: number[]; rollW: number };
   const legend = new Map<string, Row>();
   for (const s of shapes) {
     if (s.kind === "text" || s.category === "dimension" || isOutline(s.category)) continue;
     const pid = s.items[0]?.productId, name = (pid && products.get(pid)?.name) || s.label || categoryOf(s.category).label;
     const k = `${pid ?? s.category}|${s.kind}|${s.color ?? ""}|${s.dash ?? ""}|${pid ? "" : name}`, m = measured.get(s.id)!;
-    const row = legend.get(k) ?? { s, name, qty: 0, rolls: [] as number[] };
-    const pp = pid ? products.get(pid) : undefined;
-    if (pp?.name && pp.unit && isTurfItem({ name: pp.name, unit: pp.unit })) row.rolls.push(...(turfRolls(s)?.rolls ?? []));
+    const row = legend.get(k) ?? { s, name, qty: 0, rolls: [] as number[], rollW: 15 };
+    const pp = pid ? products.get(pid) : undefined, pd = pp?.name && pp.unit ? { name: pp.name, unit: pp.unit, draw: pp.draw ?? null } : null;
+    if (pd && isTurfItem(pd)) { const tr = turfRolls(s, rollSpec(pd)); row.rolls.push(...(tr?.rolls ?? [])); row.rollW = tr?.width ?? 15; }
     row.qty += s.category === "structure" ? 0 : m.measure; legend.set(k, row);
   }
   const keyRows = [...legend.values()].sort((a, b) => ["area", "line", "count"].indexOf(a.s.kind) - ["area", "line", "count"].indexOf(b.s.kind) || a.name.localeCompare(b.name));
@@ -269,7 +269,7 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   ctx.font = "400 18px system-ui, sans-serif"; ctx.fillStyle = "#64748b"; ctx.textAlign = "right"; ctx.fillText(subtitle, W - 28, H + 40);
   ctx.textAlign = "left"; ctx.fillStyle = "#0f172a"; ctx.font = "700 17px system-ui, sans-serif"; ctx.fillText("LEGEND", 28, H + 78);
   ctx.fillStyle = "#e2e8f0"; ctx.fillRect(110, H + 71, W - 138, 2);
-  keyRows.forEach(({ s, name, qty, rolls }, k) => {
+  keyRows.forEach(({ s, name, qty, rolls, rollW }, k) => {
     const c = categoryOf(s.category), ref = isReference(s.category) && s.category !== "cutout";
     const col = k % 2, row = Math.floor(k / 2), x = 28 + col * (W / 2), y = H + 116 + row * 46;
     // the sample: drawn the way it is on the plan
@@ -309,8 +309,9 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
     ctx.fillText(label, x + 70, y);
     const nameW = ctx.measureText(label).width;
     ctx.fillStyle = "#475569"; ctx.font = "400 18px system-ui, sans-serif";
-    const pr = s.items[0] ? products.get(s.items[0].productId) : undefined, tons = pr?.name && pr.unit && isTonItem({ name: pr.name, unit: pr.unit }, s.kind) ? roundTons(qty / SQFT_PER_TON) : 0;
-    if (s.category !== "structure") ctx.fillText(s.kind === "count" ? `× ${Math.round(qty)}` : fmtMeasure(qty, s.kind) + (tons ? ` · ${tons} ton${tons === 1 ? "" : "s"}` : "") + (rolls.length ? ` · ${rolls.length} roll${rolls.length === 1 ? "" : "s"} 15' wide: ${rolls.map((l) => `${l}'`).join(", ")}` : ""), x + 80 + nameW, y);
+    const pr = s.items[0] ? products.get(s.items[0].productId) : undefined, per = pr?.name && pr.unit ? perOf({ name: pr.name, unit: pr.unit, draw: pr.draw ?? null }, s.kind) : null;
+    const tons = per ? Math.ceil(qty / per.per - 1e-6) : 0;
+    if (s.category !== "structure") ctx.fillText(s.kind === "count" ? `× ${Math.round(qty)}` : fmtMeasure(qty, s.kind) + (per && tons ? ` · ${tons} ${per.unit}${tons === 1 ? "" : "s"}` : "") + (rolls.length ? ` · ${rolls.length} roll${rolls.length === 1 ? "" : "s"} ${rollW}' wide: ${rolls.map((l) => `${l}'`).join(", ")}` : ""), x + 80 + nameW, y);
   });
   try { return canvas.toDataURL("image/jpeg", 0.86); } catch { return null; }
 }

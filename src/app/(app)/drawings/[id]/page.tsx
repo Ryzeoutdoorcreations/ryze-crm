@@ -33,7 +33,7 @@ export default async function DrawingPage({ params }: { params: Promise<{ id: st
   const address = [prop?.street1 ?? d.customer.billingStreet1, prop?.city ?? d.customer.billingCity].filter(Boolean).join(", ");
   // standard or outskirts Operations & Logistics, by how far the client is from the office (David 2026-12-03)
   const op = await opsFor(prop?.street1 ? { street: prop.street1, city: prop.city, state: prop.state, zip: prop.zip } : { street: d.customer.billingStreet1, city: d.customer.billingCity, state: d.customer.billingState, zip: d.customer.billingZip }, cleanDrawing(d.data).center);
-  const opsProp = op.product ? { id: op.product.id, note: op.miles !== null ? `${Math.round(op.miles)} mi from the office${op.far ? " (outskirts)" : ""}` : "" } : null;
+  const opsProp = op.product ? { id: op.product.id, note: op.miles !== null ? `${op.byZone ? (op.far ? "out of town" : "in town") : op.far ? "outskirts" : "standard"}, ${Math.round(op.miles)} mi from the office` : "" } : null;
   return (
     <SiteDrawingEditor id={d.id} name={d.name} data={cleanDrawing(d.data)} canEdit={can(session.perms, "quotes", "create")} canKits={can(session.perms, "quotes", "approve")}
       customer={{ id: d.customer.id, name: d.customer.displayName, address }}

@@ -13,6 +13,7 @@ import { Prisma as P } from "@prisma/client";
 import { cleanLook, cleanProductDraw } from "@/lib/site-drawing";
 import { drawingLineLooks, drawingSections, orderSections } from "@/lib/site-drawings";
 import { setSetting } from "@/lib/settings";
+import { parseZone } from "@/lib/ops-logistics";
 
 /** The price book is edited by anyone with Settings access or who can approve quotes (managers). */
 export async function requirePriceBookAdmin() {
@@ -309,10 +310,14 @@ export async function setSectionActiveAction(f: FormData) {
 /** Operations & Logistics by distance (David 2026-12-03): the standard item, the outskirts item and the cutoff in miles */
 export async function saveOpsAction(f: FormData) {
   const { user } = await requirePriceBookAdmin();
-  const mi = Number(s(f, "farMiles"));
-  if (!Number.isFinite(mi) || mi <= 0 || mi > 1000) back("Type the miles as a number, e.g. 30.", "error", retOf(f));
-  await Promise.all([setSetting("ops.farMiles", mi, user.id), setSetting("ops.nearId", s(f, "nearId"), user.id), setSetting("ops.farId", s(f, "farId"), user.id)]);
-  await audit(user.id, "product", "ops", "settings", { farMiles: mi, nearId: s(f, "nearId"), farId: s(f, "farId") });
+  const toOps = s(f, "back") === "ops";
+  const done = (msg: string, kind: "ok" | "error" = "ok"): never => toOps ? redirect(`/settings/price-book/ops?${kind}=${encodeURIComponent(msg)}`) : back(msg, kind, retOf(f));
+  const mi = Number(s(f, "farMiles") || 30);
+  if (!Number.isFinite(mi) || mi <= 0 || mi > 1000) done("Type the miles as a number, e.g. 30.", "error");
+  const zone = parseZone(s(f, "zone"));
+  await Promise.all([setSetting("ops.farMiles", mi, user.id), setSetting("ops.nearId", s(f, "nearId"), user.id), setSetting("ops.farId", s(f, "farId"), user.id),
+    ...(f.get("zone") !== null ? [setSetting("ops.zone", zone ? JSON.stringify(zone) : "", user.id)] : [])]);
+  await audit(user.id, "product", "ops", "settings", { farMiles: mi, nearId: s(f, "nearId"), farId: s(f, "farId"), zone: zone?.length ?? 0 });
   revalidatePath("/settings/price-book");
-  back(`Saved: clients more than ${mi} miles from the office get the outskirts Operations & Logistics.`, "ok", retOf(f));
+  done(zone ? `Saved. Clients outside the green area (${zone.length} corners) get the out-of-town Operations & Logistics.` : `Saved. No area drawn, so clients more than ${mi} miles from the office get the out-of-town one.`);
 }

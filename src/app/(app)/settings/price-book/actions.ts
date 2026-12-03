@@ -112,7 +112,7 @@ function drawFields(f: FormData) {
   const draw = cleanProductDraw({ section: s(f, "drawSection"), hide: f.get("drawShow") !== "on", as: s(f, "drawAs") || null,
     pattern: s(f, "drawPattern") || null, fill: s(f, "drawPattern") === "none" ? s(f, "drawFill") : null, rule: s(f, "drawRule"),
     rollW: num("drawRollW"), rollMax: num("drawRollMax"), per: num("drawPer"), perUnit: s(f, "drawPerUnit"), perRound: s(f, "drawPerRound"),
-    waste: num("drawWaste"), min: num("drawMin"), installPrice: num("drawInstallPrice"), installCost: num("drawInstallCost") });
+    waste: num("drawWaste"), min: num("drawMin"), installPrice: num("drawInstallPrice"), installCost: num("drawInstallCost"), over: num("drawOver") });
   return { drawing: draw ?? P.DbNull };
 }
 

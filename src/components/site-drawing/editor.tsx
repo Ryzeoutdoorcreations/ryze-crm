@@ -20,7 +20,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, footprintFt, isOutline, isReference, itemQty, LINE_COLORS, measureAll, ROLL_FT, symbolFt,
-  UNIT_OF, OPS_ITEM, perOf, finishQty, rollSpec, ownInstall, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, turfRollsXY, rollsText, OPS_FALLBACK, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
+  UNIT_OF, OPS_ITEM, perOf, finishQty, rollSpec, ownInstall, overOf, withOverage, isInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, turfRollsXY, rollsText, OPS_FALLBACK, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
 import { saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook } from "@/app/(app)/drawings/actions";
@@ -1227,9 +1227,33 @@ export function SiteDrawingEditor(p: Props) {
       : s.items.map((x) => productById.get(x.productId)).find((x) => isTurfInstall(x)) ?? defaultInstall;
     return { it, tr, inst, installed: itemQty(it, measured.get(s.id)!) };
   }, [productById, defaultInstall, measured]);
+  /** Pavers and other "installed + overage" items on an area: the item, its labor item or own installed price, and the overage % */
+  const overFor = useCallback((s: Shape) => {
+    const it = s.kind === "area" ? s.items.find((x) => x.basis === "measure" && overOf(productById.get(x.productId)) !== null) : undefined;
+    const pr = it ? productById.get(it.productId) : undefined;
+    if (!it || !pr) return null;
+    const own = ownInstall(pr);
+    const inst: DrawProduct | null = own ? { id: `inst-${pr.id}`, name: "installation", unit: "SQFT", price: own.price, section: null, sku: null }
+      : s.items.map((x) => productById.get(x.productId)).find((x) => isInstallFor(x, pr)) ?? p.products.find((x) => isInstallFor(x, pr)) ?? null;
+    return { it, pr, inst, pct: overOf(pr)!, installed: itemQty(it, measured.get(s.id)!) };
+  }, [productById, measured, p.products]);
   const lines = useMemo(() => {
-    const totals = new Map<string, number>(), perIds = new Map<string, ReturnType<typeof perOf>>(), turf = new Map<string, { installed: number; bought: number; inst: DrawProduct | null }>();
+    const totals = new Map<string, number>(), perIds = new Map<string, ReturnType<typeof perOf>>(), turf = new Map<string, { installed: number; bought: number; inst: DrawProduct | null; over?: number }>();
     for (const s of shapes) if (!isReference(s.category)) {
+      // pavers: one line, labor on the installed area + product on the area plus the overage (the server does the same)
+      const o = overFor(s);
+      if (o) {
+        const cur = turf.get(o.it.productId) ?? { installed: 0, bought: 0, inst: o.inst, over: o.pct };
+        cur.installed += o.installed; cur.bought = withOverage(cur.installed, o.pct); turf.set(o.it.productId, cur); totals.set(o.it.productId, cur.installed);
+        for (const it of s.items) {
+          if (it === o.it || isInstallFor(productById.get(it.productId), o.pr)) continue;
+          const per = perOf(productById.get(it.productId), s.kind);
+          if (per) perIds.set(it.productId, per);
+          const q = itemQty(it, measured.get(s.id)!, per?.per ?? false);
+          if (q > 0) totals.set(it.productId, (totals.get(it.productId) ?? 0) + q);
+        }
+        continue;
+      }
       // turf: one line, labor on the installed area + turf on the full 15 ft rolls (the server does the same)
       const t = turfFor(s);
       if (t) {
@@ -1245,10 +1269,10 @@ export function SiteDrawingEditor(p: Props) {
       }
     }
     for (const [id, q] of totals) if (!turf.has(id)) totals.set(id, finishQty(productById.get(id), q, perIds.get(id) ?? null));
-    const out: (DrawProduct & { qty: number; total: number; tons?: string; turf?: { bought: number; inst: DrawProduct | null; rate: number } })[] = [...totals].flatMap(([id, qty]): (DrawProduct & { qty: number; total: number; tons?: string; turf?: { bought: number; inst: DrawProduct | null; rate: number } })[] => {
+    const out: (DrawProduct & { qty: number; total: number; tons?: string; turf?: { bought: number; inst: DrawProduct | null; rate: number; over?: number } })[] = [...totals].flatMap(([id, qty]): (DrawProduct & { qty: number; total: number; tons?: string; turf?: { bought: number; inst: DrawProduct | null; rate: number; over?: number } })[] => {
       const pr = productById.get(id), t = turf.get(id);
       if (!pr) return [];
-      if (t) { const { unitPrice } = turfLinePrice(t.installed, t.bought, { price: pr.price, cost: 0 }, t.inst ? { price: t.inst.price, cost: 0 } : null); return [{ ...pr, price: unitPrice, qty, total: qty * unitPrice, turf: { bought: t.bought, inst: t.inst, rate: pr.price } }]; }
+      if (t) { const { unitPrice } = turfLinePrice(t.installed, t.bought, { price: pr.price, cost: 0 }, t.inst ? { price: t.inst.price, cost: 0 } : null); return [{ ...pr, price: unitPrice, qty, total: qty * unitPrice, turf: { bought: t.bought, inst: t.inst, rate: pr.price, over: t.over } }]; }
       return [{ ...pr, qty, total: qty * pr.price, tons: perIds.get(id)?.unit }];
     });
     // Operations & Logistics is added to every drawing quote (the server does the same when the quote is made)
@@ -1257,7 +1281,7 @@ export function SiteDrawingEditor(p: Props) {
       out.push(ops ? { ...ops, qty: 1, total: ops.price } : { id: "ops", name: OPS_FALLBACK.name, unit: "EACH", price: OPS_FALLBACK.price, section: null, sku: null, qty: 1, total: OPS_FALLBACK.price });
     }
     return out;
-  }, [shapes, measured, productById, p.products, turfFor]);
+  }, [shapes, measured, productById, p.products, turfFor, overFor]);
   const missing = shapes.filter((s) => !s.items.length && !isReference(s.category));
 
   const makeQuote = async () => {
@@ -1716,7 +1740,7 @@ export function SiteDrawingEditor(p: Props) {
           <h3 className="mb-2 text-sm font-bold text-slate-900">On the quote</h3>
           {sel.items.length ? (
             <ul className="space-y-2">{sel.items.map((it, k) => {
-              const pr = productById.get(it.productId), tf = turfFor(sel), tr = tf && tf.it === it ? tf.tr : null, per = tr ? null : perOf(pr, sel.kind);
+              const pr = productById.get(it.productId), tf = turfFor(sel), tr = tf && tf.it === it ? tf.tr : null, per = tr ? null : perOf(pr, sel.kind), of = overFor(sel), ov = of && of.it === it ? of : null;
               const raw = itemQty(it, m, it.basis !== "fixed" ? per?.per ?? false : false), qty = tr || it.basis === "fixed" ? raw : finishQty(pr, raw, per), tons = it.basis !== "fixed" ? per : null;
               const set = (patch: Partial<ShapeItem>) => update(sel.id, { items: sel.items.map((x, j) => (j === k ? { ...x, ...patch } : x)) });
               return (
@@ -1737,6 +1761,7 @@ export function SiteDrawingEditor(p: Props) {
                   <p className="mt-1.5 text-xs text-slate-500">= <b className="text-slate-800">{qty.toLocaleString()} {tons ? (qty === 1 ? tons.unit : `${tons.unit}s`) : pr ? UNIT_LABEL[pr.unit] : ""}</b>{pr && <> · {usd(qty * pr.price)}</>}</p>
                   {tons && <p className="text-xs text-slate-500">1 {tons.unit} for every {tons.per} {sel.kind === "line" ? "ft" : "sq ft"}, rounded {tons.round === "nearest" ? "to the nearest" : tons.round}{pr?.draw?.waste ? `, plus ${pr.draw.waste}% waste` : ""}.</p>}
                   {!tons && !tr && pr?.draw?.waste && it.basis !== "fixed" ? <p className="text-xs text-slate-500">Includes {pr.draw.waste}% waste.</p> : null}
+                  {ov && <p className="mt-1.5 rounded-lg bg-orange-50 px-2.5 py-2 text-xs text-orange-900" data-testid="overage-note">One line on the quote: {ov.inst ? <>labor on the {qty.toLocaleString()} sq ft installed ({ov.inst.name}, ${ov.inst.price.toFixed(2)}/sq ft)</> : <>no installation item or installed price, so no labor</>} + {pr?.name} on {withOverage(qty, ov.pct).toLocaleString()} sq ft ({ov.pct}% overage, ${pr?.price.toFixed(2)}/sq ft).</p>}
                   {tr && <div className="mt-1.5 rounded-lg bg-emerald-50 px-2.5 py-2 text-xs text-emerald-900" data-testid="turf-rolls">
                     <p><b>🧵 {rollsText(tr.rolls, tr.width)}</b></p>
                     <p className="mt-0.5">One line on the quote: {tf?.inst ? <>labor on the {qty.toLocaleString()} sq ft installed ({tf.inst.name}, ${tf.inst.price.toFixed(2)}/sq ft)</> : <>no turf installation item in the price book, so no labor</>} + the turf on the {tr.bought.toLocaleString()} sq ft of rolls bought (${pr?.price.toFixed(2)}/sq ft). Every roll runs the same way, shown by the arrows.</p>
@@ -1837,7 +1862,7 @@ export function SiteDrawingEditor(p: Props) {
       {lines.length ? <>
         <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 text-sm">{lines.map((l) => (
           <li key={l.id} className="flex gap-3 px-3 py-2.5"><span className="min-w-0 flex-1"><span className="block font-medium text-slate-900">{l.name}</span>
-            <span className="text-xs text-slate-500">{l.turf ? <>{l.qty.toLocaleString()} sq ft installed{l.turf.inst ? ` × $${l.turf.inst.price.toFixed(2)}` : ""} + {l.turf.bought.toLocaleString()} sq ft of turf (full rolls) × ${l.turf.rate.toFixed(2)}</> : <>{l.qty.toLocaleString()} {l.tons ? (l.qty === 1 ? l.tons : `${l.tons}s`) : UNIT_LABEL[l.unit]} × ${l.price.toFixed(2)}</>}</span></span>
+            <span className="text-xs text-slate-500">{l.turf ? <>{l.qty.toLocaleString()} sq ft installed{l.turf.inst ? ` × $${l.turf.inst.price.toFixed(2)}` : ""} + {l.turf.bought.toLocaleString()} sq ft {l.turf.over !== undefined ? `of product (+${l.turf.over}% overage)` : "of turf (full rolls)"} × ${l.turf.rate.toFixed(2)}</> : <>{l.qty.toLocaleString()} {l.tons ? (l.qty === 1 ? l.tons : `${l.tons}s`) : UNIT_LABEL[l.unit]} × ${l.price.toFixed(2)}</>}</span></span>
             <span className="shrink-0 tabular-nums text-slate-800">{usd(l.total)}</span></li>))}
           <li className="flex px-3 py-2.5 font-bold text-slate-900"><span className="flex-1">Estimated total</span><span className="tabular-nums">{usd(total)}</span></li>
         </ul>

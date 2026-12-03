@@ -10,7 +10,7 @@ import { getSetting } from "./settings";
 import { salesStage } from "./sales-flow";
 import { optionTotals, applyDiscount } from "./quote-math";
 import { withAlternatives } from "./arcsite";
-import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, perOf, finishQty, rollSpec, ownInstall, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
+import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, perOf, finishQty, rollSpec, ownInstall, overOf, withOverage, isInstallFor, categoryForProduct, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
 import { symbolOf } from "@/components/site-drawing/geometry";
 import { PROPERTY_ORDER } from "@/lib/properties";
 
@@ -27,12 +27,31 @@ export async function drawingLines(raw: unknown) {
   // Turf (David 2026-12-03): one line per turf item. Labor on the installed area + turf on the full 15 ft rolls bought.
   const turf = new Map<string, { installed: number; bought: number; installId: string | null }>();
   let defaultInstall: (typeof products)[number] | null | undefined;
+  // Pavers and other "installed + overage" items (David 2026-12-03): labor on the installed area + product on area + overage %
+  const over = new Map<string, { installed: number; pct: number; installId: string | null }>();
+  let installItems: typeof products | undefined;
   for (const s of data.shapes) {
     if (isReference(s.category)) continue;
     const turfIt = s.items.find((it) => it.basis === "measure" && isTurfItem(products.find((x) => x.id === it.productId)));
     const tr = turfIt ? turfRolls(s, rollSpec(products.find((x) => x.id === turfIt.productId))) : null;
+    const ovIt = s.kind === "area" ? s.items.find((it) => it.basis === "measure" && overOf(products.find((x) => x.id === it.productId)) !== null) : undefined;
+    const ovPr = ovIt ? products.find((x) => x.id === ovIt.productId) : undefined;
     for (const it of s.items) {
       const pr = products.find((x) => x.id === it.productId), per = perOf(pr, s.kind);
+      if (ovIt && ovPr && it === ovIt) {
+        // its installation item: on this shape, else the price book's (Paver installation for pavers)
+        let installId = s.items.map((x) => products.find((p) => p.id === x.productId)).find((x) => isInstallFor(x, ovPr))?.id ?? null;
+        if (!installId) {
+          installItems ??= await db.product.findMany({ where: { active: true, unit: "SQFT", OR: [{ name: { contains: "install", mode: "insensitive" } }, { name: { contains: "labor", mode: "insensitive" } }] }, orderBy: { updatedAt: "desc" } });
+          const found = installItems.find((x) => isInstallFor(x, ovPr));
+          if (found) { installId = found.id; if (!products.some((x) => x.id === found.id)) products.push(found); }
+        }
+        const o = over.get(it.productId) ?? { installed: 0, pct: overOf(ovPr)!, installId };
+        o.installed += itemQty(it, m.get(s.id)!); over.set(it.productId, o); totals.set(it.productId, o.installed);
+        continue;
+      }
+      // the installation item on a paver area is folded into the pavers' line
+      if (ovPr && isInstallFor(pr, ovPr)) continue;
       if (tr && it === turfIt) {
         const installIt = s.items.find((x) => isTurfInstall(products.find((p) => p.id === x.productId)));
         if (!installIt && defaultInstall === undefined)
@@ -52,12 +71,21 @@ export async function drawingLines(raw: unknown) {
   }
   if (defaultInstall) products.push(defaultInstall);
   // gravel tons and other "1 per X" items round once the shapes are added up; then the price book's waste % and minimum
-  for (const [id, q] of totals) if (!turf.has(id)) totals.set(id, finishQty(products.find((x) => x.id === id), q, perIds.get(id) ?? null));
-  type Draft = QuoteLineDraft & { turfMeta?: { installed: number; bought: number; install: { price: number; cost: number } | null } };
+  for (const [id, q] of totals) if (!turf.has(id) && !over.has(id)) totals.set(id, finishQty(products.find((x) => x.id === id), q, perIds.get(id) ?? null));
+  type Draft = QuoteLineDraft & { turfMeta?: { installed: number; bought: number; install: { price: number; cost: number } | null; note?: string } };
   const lines: Draft[] = [];
   for (const [productId, qty] of totals) {
     const p = products.find((x) => x.id === productId);
     if (!p) continue;
+    const o = over.get(p.id), oi = o?.installId ? products.find((x) => x.id === o.installId) : null;
+    if (o) {
+      const bought = withOverage(o.installed, o.pct), noun = categoryOf(categoryForProduct(p)).label.replace(/ \(.*\)$/, "").toLowerCase();
+      lines.push({ productId: p.id, name: p.name, description: p.description, quantity: Math.round(qty * 100) / 100, unit: p.unit, unitPrice: Number(p.price),
+        unitCost: Number(p.materialCost) + Number(p.laborCost), order: lines.length, section: p.section, choiceGroup: p.choiceGroup,
+        turfMeta: { installed: o.installed, bought, install: ownInstall(p) ?? (oi ? { price: Number(oi.price), cost: Number(oi.materialCost) + Number(oi.laborCost) } : null),
+          note: `${Math.round(o.installed).toLocaleString("en-US")} sq ft installed · ${bought.toLocaleString("en-US")} sq ft of ${noun} (${o.pct}% overage)` } });
+      continue;
+    }
     const t = turf.get(p.id), inst = t?.installId ? products.find((x) => x.id === t.installId) : null;
     lines.push({ productId: p.id, name: p.name, description: p.description, quantity: Math.round(qty * 100) / 100, unit: p.unit, unitPrice: Number(p.price),
       unitCost: Number(p.materialCost) + Number(p.laborCost), order: lines.length, section: p.section, choiceGroup: p.choiceGroup,
@@ -74,7 +102,7 @@ export async function drawingLines(raw: unknown) {
   const out = (await withAlternatives(lines as Parameters<typeof withAlternatives>[0])) as Draft[];
   // e.g. "400 sq ft installed · 600 sq ft of turf" (David's example: a 20 × 20 area takes two 15' × 20' rolls)
   return out.map(({ turfMeta, ...l }) => (turfMeta ? { ...l, ...turfLinePrice(turfMeta.installed, turfMeta.bought, { price: l.unitPrice, cost: l.unitCost }, turfMeta.install),
-    qtyNote: `${Math.round(turfMeta.installed).toLocaleString("en-US")} sq ft installed · ${Math.round(turfMeta.bought).toLocaleString("en-US")} sq ft of turf` } : l)) as QuoteLineDraft[];
+    qtyNote: turfMeta.note ?? `${Math.round(turfMeta.installed).toLocaleString("en-US")} sq ft installed · ${Math.round(turfMeta.bought).toLocaleString("en-US")} sq ft of turf` } : l)) as QuoteLineDraft[];
 }
 
 /** Shapes with no price book item yet, so the rep is told before the quote is made. */

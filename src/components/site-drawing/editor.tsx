@@ -51,6 +51,8 @@ type Props = {
   backHref?: string;
   /** What the Fill tool offers (Settings › Drawing shapes › Fill colours & textures) */
   fills?: DrawFill[];
+  /** The product list's section order (Price book › Design tool) */
+  sectionOrder?: string[];
 };
 const TEXT_SIZES = [{ k: 0.75, l: "S" }, { k: 1, l: "M" }, { k: 1.5, l: "L" }, { k: 2, l: "XL" }, { k: 3, l: "XXL" }];
 
@@ -1767,7 +1769,8 @@ export function SiteDrawingEditor(p: Props) {
     const groups = new Map<string, DrawProduct[]>();
     if (ptab === "recent") groups.set("Recently used", list);
     else for (const x of list) { const k = secOf(x); groups.set(k, [...(groups.get(k) ?? []), x]); }
-    const ordered = [...groups].sort((a, b) => (a[0] === "Other" ? 1 : b[0] === "Other" ? -1 : a[0].localeCompare(b[0])));
+    const so = p.sectionOrder ?? [], rank = (n: string) => (so.includes(n) ? so.indexOf(n) : n === "Other" ? 1e6 : 1e5);
+    const ordered = [...groups].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]));
     const onShape = sel && sel.kind !== "text" ? sel : null;
     const sub = onShape ? (isOutline(onShape.category) ? <>Tap a product to fill <b className="text-slate-700">{onShape.label}</b>.</> : <>Tap a product to add it to <b className="text-slate-700">{onShape.label}</b>.</>)
       : "Tap a product, then tap inside an area to fill it, or draw it.";

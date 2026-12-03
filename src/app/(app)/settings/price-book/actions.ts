@@ -11,7 +11,7 @@ import { importArcsiteProducts } from "@/lib/arcsite";
 import { readProductFile } from "@/lib/product-import";
 import { Prisma as P } from "@prisma/client";
 import { cleanLook, cleanProductDraw } from "@/lib/site-drawing";
-import { drawingLineLooks } from "@/lib/site-drawings";
+import { drawingLineLooks, drawingSections, orderSections } from "@/lib/site-drawings";
 import { setSetting } from "@/lib/settings";
 
 /** The price book is edited by anyone with Settings access or who can approve quotes (managers). */
@@ -126,9 +126,58 @@ export async function renameDrawSectionAction(f: FormData) {
     await db.product.update({ where: { id: p.id }, data: { drawing: { ...(d ?? {}), section: to } } });
     n++;
   }
+  const saved = await drawingSections();
+  if (saved.includes(from)) await setSetting("drawings.sections", JSON.stringify([...new Set(saved.map((x) => (x === from ? to : x)))]), user.id);
   await audit(user.id, "product", "draw-section", "rename", { from, to, count: n });
   revalidatePath("/settings/price-book");
   back(`Renamed ${from} to ${to} (${n} item${n === 1 ? "" : "s"}).`, "ok", "&view=design");
+}
+
+const designBack = (msg: string, kind: "ok" | "error" = "ok"): never => back(msg, kind, "&view=design");
+/** Every section name the design tool's list has now: saved ones plus the items' own, in order */
+async function allDrawSections() {
+  const [saved, items] = await Promise.all([drawingSections(), db.product.findMany({ where: { active: true }, select: { section: true, drawing: true } })]);
+  return { saved, all: orderSections([...saved, ...items.map((p) => cleanProductDraw(p.drawing)?.section || p.section || "Other")], saved) };
+}
+
+/** Design tool: a new, empty section in the drawing's product list, named anything (David 2026-12-03). */
+export async function addDrawSectionAction(f: FormData) {
+  const { user } = await requirePriceBookAdmin();
+  const name = s(f, "name").slice(0, 60);
+  if (!name) designBack("Type a name for the section.", "error");
+  const { all } = await allDrawSections();
+  if (all.some((x) => x.toLowerCase() === name.toLowerCase())) designBack(`There's already a section called ${name}.`, "error");
+  await setSetting("drawings.sections", JSON.stringify([...all, name]), user.id);
+  await audit(user.id, "product", "draw-section", "add", { name });
+  revalidatePath("/settings/price-book");
+  designBack(`Added the section ${name}. Move items into it below.`);
+}
+
+/** Design tool: moves an item into a section of the drawing's product list. */
+export async function moveToDrawSectionAction(f: FormData) {
+  await requirePriceBookAdmin();
+  const id = s(f, "productId"), section = s(f, "section").slice(0, 60);
+  const p = id ? await db.product.findUnique({ where: { id }, select: { name: true, drawing: true } }) : null;
+  if (!p || !section) designBack("Pick an item to move.", "error");
+  await db.product.update({ where: { id }, data: { drawing: { ...(cleanProductDraw(p!.drawing) ?? {}), section } } });
+  revalidatePath("/settings/price-book");
+  designBack(`Moved ${p!.name} to ${section}.`);
+}
+
+/** Design tool: moves a section up or down the list, or removes an empty one. */
+export async function arrangeDrawSectionAction(f: FormData) {
+  const { user } = await requirePriceBookAdmin();
+  const name = s(f, "name"), op = s(f, "op");
+  const { all } = await allDrawSections();
+  const i = all.indexOf(name);
+  if (i < 0) designBack("That section is gone already.", "error");
+  let next = [...all];
+  if (op === "up" && i > 0) [next[i - 1], next[i]] = [next[i], next[i - 1]];
+  else if (op === "down" && i < next.length - 1) [next[i + 1], next[i]] = [next[i], next[i + 1]];
+  else if (op === "remove") next = next.filter((x) => x !== name);
+  await setSetting("drawings.sections", JSON.stringify(next), user.id);
+  revalidatePath("/settings/price-book");
+  designBack(op === "remove" ? `Removed ${name}.` : `Moved ${name} ${op}.`);
 }
 
 export async function importArcsiteAction() {

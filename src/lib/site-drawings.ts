@@ -155,6 +155,19 @@ export async function drawingKits(): Promise<Record<string, ShapeItem[]>> {
   try { const v = JSON.parse(String(await getSetting("drawings.kits")) || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
 }
 
+/** Sections of the design tool's product list, in order (made with "Add a section"; items' own sections follow). */
+export async function drawingSections(): Promise<string[]> {
+  try {
+    const v = JSON.parse(String(await getSetting("drawings.sections")) || "[]");
+    return Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === "string" && !!x.trim()).map((x) => x.trim().slice(0, 60)))].slice(0, 100) : [];
+  } catch { return []; }
+}
+/** Orders section names: the saved order first, then the rest A to Z, "Other" last. */
+export function orderSections(names: string[], saved: string[]) {
+  const rank = (n: string) => (saved.includes(n) ? saved.indexOf(n) : n === "Other" ? 1e6 : 1e5);
+  return [...new Set(names)].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+}
+
 /** Fill colours & textures the Fill tool offers (Settings › Drawing shapes); the built-in set until someone changes it. */
 export async function drawingFills(): Promise<DrawFill[]> {
   const raw = String(await getSetting("drawings.fills") || "");

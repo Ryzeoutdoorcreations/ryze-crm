@@ -7,8 +7,8 @@ import { arcsiteReady } from "@/lib/arcsite";
 import { can } from "@/lib/permissions";
 import { DesignToolFields } from "@/components/design-tool-fields";
 import { cleanProductDraw, ruleText, type LineLook } from "@/lib/site-drawing";
-import { drawingLineLooks } from "@/lib/site-drawings";
-import { deleteAllProductsAction, deleteProductAction, importArcsiteAction, importProductFileAction, renameDrawSectionAction, requirePriceBookAdmin, saveProductAction } from "./actions";
+import { drawingLineLooks, drawingSections, orderSections } from "@/lib/site-drawings";
+import { deleteAllProductsAction, deleteProductAction, importArcsiteAction, importProductFileAction, renameDrawSectionAction, requirePriceBookAdmin, saveProductAction, addDrawSectionAction, moveToDrawSectionAction, arrangeDrawSectionAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 const UNIT: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hour" };
@@ -87,19 +87,21 @@ export default async function PriceBookPage({ searchParams }: { searchParams: Pr
   // section option) for every item made this page megabytes of HTML and slow to open on a phone.
   const editing = sp.edit ?? "";
   const hrefFor = (id: string, open: boolean, v = view) => `/settings/price-book?${new URLSearchParams({ ...(q ? { q } : {}), ...(show !== "active" ? { show } : {}), ...(v ? { view: v } : {}), ...(open ? { edit: id } : {}) })}`;
-  const [items, meta, looks, vendors, lineLooks] = await Promise.all([load(q, show), db.product.findMany({ where: { active: true }, select: { section: true, choiceGroup: true, drawing: true } }), db.selectionGroup.findMany({ orderBy: [{ order: "asc" }, { name: "asc" }], select: { id: true, name: true } }),
-    db.vendor.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }), drawingLineLooks()]);
+  const [items, meta, looks, vendors, lineLooks, savedSections] = await Promise.all([load(q, show), db.product.findMany({ where: { active: true }, select: { section: true, choiceGroup: true, drawing: true } }), db.selectionGroup.findMany({ orderBy: [{ order: "asc" }, { name: "asc" }], select: { id: true, name: true } }),
+    db.vendor.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }), drawingLineLooks(), drawingSections()]);
   const [services, linkRows] = await Promise.all([allServices(), db.serviceLink.findMany({ where: { productId: { in: items.map((i) => i.id) } }, select: { productId: true, service: true } })]);
   const laborOf = new Map(linkRows.map((r) => [r.productId!, r.service]));
   const sections = [...new Set(meta.map((m) => m.section).filter(Boolean))] as string[];
   const groups = [...new Set(meta.map((m) => m.choiceGroup).filter(Boolean))] as string[];
   // Design tool sections: the item's own design tool section, else its proposal section (what the drawing's product list shows)
   const drawSec = (p: { section: string | null; drawing: unknown }) => cleanProductDraw(p.drawing)?.section || p.section || "Other";
-  const drawSections = [...new Set(meta.map(drawSec))].sort();
+  const drawSections = orderSections([...savedSections, ...meta.map(drawSec)], savedSections);
   const secCount = new Map<string, number>(); for (const m of meta) secCount.set(drawSec(m), (secCount.get(drawSec(m)) ?? 0) + 1);
   const bySection = new Map<string, typeof items>();
   for (const p of items) { const k = view === "design" ? drawSec(p) : p.section ?? "No section"; bySection.set(k, [...(bySection.get(k) ?? []), p]); }
-  const ordered = view === "design" ? [...bySection.entries()].sort((a, b) => (a[0] === "Other" ? 1 : b[0] === "Other" ? -1 : a[0].localeCompare(b[0]))) : [...bySection.entries()];
+  // design view: every section in the drawing's order, empty ones too (so a new section shows before it has items)
+  const ordered = view === "design" ? (q ? orderSections([...bySection.keys()], drawSections) : drawSections).map((k) => [k, bySection.get(k) ?? []] as [string, typeof items]) : [...bySection.entries()];
+  const moveChoices = view === "design" ? await db.product.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true, section: true, drawing: true } }) : [];
   const formProps = { sections, groups, q, looks, vendors, services, drawSections, view };
   return (
     <div className="space-y-5 max-w-5xl">
@@ -132,6 +134,10 @@ export default async function PriceBookPage({ searchParams }: { searchParams: Pr
       {view === "design" && (
         <div className="space-y-3 rounded-xl border-2 border-amber-200 bg-amber-50/40 p-4 text-sm" data-testid="design-tool-view">
           <p className="text-slate-700">Items grouped the way the <b>site drawing tool&apos;s product list</b> shows them. Tap an item to rename it, move it to another section, change how it looks on the drawing or set its quantity rule. To add a section, type a new section name on an item.</p>
+          <form action={addDrawSectionAction} className="flex flex-wrap items-end gap-2 rounded-lg bg-white p-3" data-testid="add-section">
+            <label className="min-w-0 flex-1 text-xs text-slate-600">Add a section<input name="name" required maxLength={60} placeholder="Name it anything, e.g. Pool & water features" className={`${input} block w-full py-2.5 text-base sm:text-sm`} /></label>
+            <button className="rounded-md bg-violet-700 px-4 py-2.5 font-medium text-white">＋ Add section</button>
+          </form>
           <details className="rounded-lg bg-white p-3">
             <summary className="cursor-pointer font-medium text-violet-700">Rename a section</summary>
             <form action={renameDrawSectionAction} className="mt-2 flex flex-wrap items-end gap-2">
@@ -154,7 +160,21 @@ export default async function PriceBookPage({ searchParams }: { searchParams: Pr
 
       {ordered.map(([sec, list]) => (
         <section key={sec} className="bg-white rounded-xl border border-slate-200">
-          <h2 className="border-b border-slate-100 px-4 py-2.5 font-semibold text-slate-900">{sec} <span className="text-sm font-normal text-slate-400">{list.length}</span></h2>
+          {view === "design" ? (
+            <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-2" data-testid="design-section">
+              <h2 className="min-w-0 flex-1 font-semibold text-slate-900">{sec} <span className="text-sm font-normal text-slate-400">{list.length}</span></h2>
+              {!q && <form action={arrangeDrawSectionAction} className="flex gap-1"><input type="hidden" name="name" value={sec} />
+                <button name="op" value="up" aria-label={`Move ${sec} up`} className="rounded-md border border-slate-200 px-2.5 py-1 text-sm">↑</button>
+                <button name="op" value="down" aria-label={`Move ${sec} down`} className="rounded-md border border-slate-200 px-2.5 py-1 text-sm">↓</button>
+                {!list.length && <button name="op" value="remove" className="rounded-md border border-red-200 px-2.5 py-1 text-sm text-red-700">Remove</button>}</form>}
+              <form action={moveToDrawSectionAction} className="flex w-full min-w-0 gap-2 sm:w-auto"><input type="hidden" name="section" value={sec} />
+                <select name="productId" required defaultValue="" aria-label={`Move an item into ${sec}`} className={`${input} min-w-0 flex-1 sm:w-56`}>
+                  <option value="" disabled>Move an item here…</option>
+                  {moveChoices.filter((m) => drawSec(m) !== sec).map((m) => <option key={m.id} value={m.id}>{m.name} ({drawSec(m)})</option>)}</select>
+                <button className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white">Move</button></form>
+            </div>)
+            : <h2 className="border-b border-slate-100 px-4 py-2.5 font-semibold text-slate-900">{sec} <span className="text-sm font-normal text-slate-400">{list.length}</span></h2>}
+          {view === "design" && !list.length && <p className="px-4 py-3 text-sm text-slate-500">No items yet. Use <b>Move an item here</b>, or open an item and pick this section.</p>}
           <ul className="divide-y divide-slate-100">{list.map((p) => (
             <li key={p.id} id={`item-${p.id}`} className="scroll-mt-20">
                 <Link href={hrefFor(p.id, editing !== p.id)} scroll={false} className={`flex cursor-pointer items-center gap-3 px-4 py-2.5 text-sm hover:bg-slate-50 ${editing === p.id ? "bg-slate-50" : ""}`}>

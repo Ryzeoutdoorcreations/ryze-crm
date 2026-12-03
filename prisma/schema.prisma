@@ -506,6 +506,8 @@ model Quote {
   jobberStatus         String?
   jobberSalesperson    String?
   customFields         Json?
+  /// 3D pergola designer (src/lib/pergola-design.ts): size, colors, fans/lights and where they go, top style. Its picture is QuoteImage source "pergola3d".
+  pergolaDesign        Json?
   images               QuoteImage[]
   createdAt            DateTime     @default(now())
   updatedAt            DateTime     @updatedAt

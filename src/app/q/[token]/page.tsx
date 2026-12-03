@@ -18,6 +18,9 @@ import { createContractFromQuote, sendContract, signContract, depositPercentFor 
 import { NextSteps } from "@/components/next-steps";
 import { BANNER_GRADIENT, proposalBanner } from "@/lib/proposal-banner";
 import { QuoteProposal, type ProposalOption } from "@/components/quote-proposal";
+import { PergolaShowcase } from "@/components/pergola/pergola-showcase";
+import { pergolaChoices } from "@/lib/pergola";
+import { cleanDesign, designPalette } from "@/lib/pergola-design";
 
 // Public customer page for a quote. No login; the unguessable token is the key. ?present=1 is the rep's in-home mode.
 
@@ -159,6 +162,10 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
 
   // The same banner for every client (Settings > Presentation); the job's drawing shows under "Your project" instead.
   const banner = await proposalBanner();
+  // The rep's 3D pergola design (2026-12-03): picture + selections, and the client can turn it around in 3D.
+  const pergolaDesign = q.pergolaDesign ? cleanDesign(q.pergolaDesign) : null;
+  const pergolaImg = q.images.find((i) => i.source === "pergola3d");
+  const pergola = pergolaDesign ? <PergolaShowcase design={pergolaDesign} palette={designPalette(pergolaDesign, await pergolaChoices())} imageUrl={pergolaImg ? `/q/${token}/image/${pergolaImg.id}` : null} brand={BRAND} /> : null;
 
   return (
     <main style={{ ["--brand" as string]: BRAND }} className="min-h-screen bg-[#ecebe7] pb-10 print:bg-white">
@@ -212,7 +219,7 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
         {expired && <div className="rounded-3xl bg-white p-5">This proposal has expired. Please contact us for updated pricing.</div>}
         {error && <div className="rounded-3xl bg-red-50 p-5 text-red-800">{error === "colors" ? "Please choose every color and material before signing." : "Please type your name, sign, and tick the box to approve."}</div>}
         {options.length ? (
-          <QuoteProposal token={token} options={options} discount={Number(q.discount)} showLinePrices={showLinePrices} monthlyFactor={monthlyFactor} downPercent={downPercent} incentive={incentive} yardUrl={yardImg ? `/q/${token}/image/${yardImg.id}` : null}
+          <QuoteProposal token={token} options={options} discount={Number(q.discount)} showLinePrices={showLinePrices} monthlyFactor={monthlyFactor} downPercent={downPercent} incentive={incentive} yardUrl={yardImg ? `/q/${token}/image/${yardImg.id}` : null} pergola={pergola}
             nextSteps={<NextSteps text={timeline} done={done ? 1 : 0} />}
             termsText={contractTerms}
             terms={<div className="space-y-2 text-sm">

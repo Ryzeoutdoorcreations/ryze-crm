@@ -377,7 +377,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
       if (s.kind === "line") {
         if (pts.length < 2) continue;
         if (k === "structure") yard.add(band(pts, false, 0.5, WALL_H, 0, () => mat(STUCCO)));
-        else if (k === "wall") { yard.add(band(pts, false, 0.67, 1.6, 0, () => mat(s.color ?? "#d8cbb6"))); yard.add(band(pts, false, 0.9, 0.12, 1.6, () => mat("#6f6a64"))); }
+        else if (k === "wall") { const wh = s.wallH ? s.wallH / 12 : 1.6; yard.add(band(pts, false, 0.67, wh, 0, () => mat(s.color ?? "#d8cbb6"))); yard.add(band(pts, false, 0.9, 0.12, wh, () => mat("#6f6a64"))); }
         else if (k === "fence") {
           const col = s.color ?? (/iron|metal|steel|alum/.test(name) ? "#262626" : "#8a6a4a");
           yard.add(band(pts, false, 0.12, 5.6, 0.2, () => mat(col)));

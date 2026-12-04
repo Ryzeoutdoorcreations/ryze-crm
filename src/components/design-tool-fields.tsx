@@ -7,13 +7,15 @@
  */
 import { brickCss } from "@/components/site-drawing/brick-line";
 import { useEffect, useState } from "react";
-import { CATEGORIES, LINE_COLORS, PALLET_SIZES, PATTERNS, START_TOOLS, ROLL_MAX_FT, ROLL_WIDTH_FT, SQFT_PER_TON, categoryForProduct, dashArray, isReference, isTonItem, isTurfItem, type LineLook, type ProductDraw } from "@/lib/site-drawing";
+import { BLOCK_H_IN, BLOCK_L_IN, CATEGORIES, LINE_COLORS, PALLET_SIZES, PATTERNS, START_TOOLS, ROLL_MAX_FT, ROLL_WIDTH_FT, SQFT_PER_TON, categoryForProduct, dashArray, isReference, isTonItem, isTurfItem, type LineLook, type ProductDraw } from "@/lib/site-drawing";
 import { builtInFill, solidFill } from "@/components/site-drawing/textures";
 
 const input = "rounded-md border border-slate-300 bg-white px-2 py-2 text-base sm:py-1.5 sm:text-sm";
 const KIND_LABEL = { area: "Areas (sq ft)", line: "Lines (ft)", count: "Symbols (each)" } as const;
 
-export function DesignToolFields({ name, unit, section, draw, look, sections, swatchUrl, price, installItem }: {
+export function DesignToolFields({ name, unit, section, draw, look, sections, swatchUrl, price, installItem, wallInstall }: {
+  /** The block wall installation item (per block laid), the default labor for block wall items */
+  wallInstall?: { name: string; price: number } | null;
   /** The item's price (the turf roll price for turf) and the price book's turf installation item */
   price?: number | null; installItem?: { name: string; price: number } | null;
   name?: string; unit?: string; section?: string | null; draw: ProductDraw | null; look: LineLook | null; sections: string[]; swatchUrl?: string | null;
@@ -26,7 +28,7 @@ export function DesignToolFields({ name, unit, section, draw, look, sections, sw
   const [dash, setDash] = useState(look?.dash ?? "");
   const [preview, setPreview] = useState<string | null>(null);
   const p = { name: name ?? "", unit: unit ?? "EACH", section: section ?? null };
-  const guess = categoryForProduct({ ...p, draw: null });
+  const guess = categoryForProduct({ ...p, draw: rule === "blocks" ? { rule: "blocks" } : null });
   const cat = as || guess, kind = CATEGORIES.find((c) => c.key === cat)?.kind ?? "area";
   // what "Automatic" does for this item today, so the choice is clear
   const autoRule = isTurfItem({ ...p, draw: null }) ? `turf rolls, ${ROLL_WIDTH_FT} ft wide up to ${ROLL_MAX_FT} ft` : isTonItem({ ...p, draw: null }, "area") ? `1 ton per ${SQFT_PER_TON} sq ft` : "as measured";
@@ -108,6 +110,7 @@ export function DesignToolFields({ name, unit, section, draw, look, sections, sw
             {unit === "SQFT" && <option value="overage">Installed + pallets (pavers: labor on the area, product rounded up to whole pallets)</option>}
             {unit === "SQFT" && <option value="rolls">By the roll (turf-style: labor on the area, product on full rolls)</option>}
             <option value="per">1 per amount (tons, pallets, bags…)</option>
+            <option value="blocks">Block wall (blocks from length × layers, labor per block laid, footing per ft)</option>
           </select></label>
         {(rule === "rolls" || (rule === "auto" && isTurfItem({ ...p, draw: null }))) && <div className="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50/60 p-3" data-testid="turf-prices">
           <p className="text-xs font-semibold text-emerald-900">Turf pricing (one line on the quote, two rates)</p>
@@ -131,6 +134,24 @@ export function DesignToolFields({ name, unit, section, draw, look, sections, sw
             <input type="hidden" name="priceWas" value={price ?? ""} />
           </div>
           <p className="text-[11px] text-slate-500">The customer pays labor on the installed area, and the product rounded up to whole pallets. Example: 100 sq ft of pavers on 120 sq ft pallets is 100 sq ft × the installed price + 120 sq ft × the product price. Blank installed price uses the installation item for the same type (e.g. Paver installation) when it&apos;s on the area or in the price book.</p>
+        </div>}
+        {rule === "blocks" && <div className="space-y-2 rounded-lg border border-stone-300 bg-stone-50 p-3" data-testid="block-prices">
+          <p className="text-xs font-semibold text-stone-900">Block wall pricing (one line on the quote: blocks bought)</p>
+          <div className="flex flex-wrap gap-3">
+            <label className="text-xs text-slate-600">Block length (in)<input name="drawBlockL" type="number" step="any" min={1} max={120} defaultValue={draw?.blockL ?? BLOCK_L_IN} className={`${input} block w-24`} /></label>
+            <label className="text-xs text-slate-600">Block height (in, one layer)<input name="drawBlockH" type="number" step="any" min={1} max={48} defaultValue={draw?.blockH ?? BLOCK_H_IN} className={`${input} block w-28`} /></label>
+            <label className="text-xs text-slate-600">Block price ($ each)<input name="drawRollPrice" type="number" step="0.01" min={0} defaultValue={price ?? ""} className={`${input} block w-28`} /></label>
+            <input type="hidden" name="priceWas" value={price ?? ""} />
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <label className="text-xs text-slate-600">Labor price ($ per block laid = per ft per layer)<input name="drawInstallPrice" type="number" step="0.01" min={0} defaultValue={draw?.installPrice ?? ""} placeholder={wallInstall ? String(wallInstall.price) : "0"} className={`${input} block w-40`} /></label>
+            <label className="text-xs text-slate-600">Labor cost ($ per block)<input name="drawInstallCost" type="number" step="0.01" min={0} defaultValue={draw?.installCost ?? ""} placeholder="0" className={`${input} block w-32`} /></label>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <label className="text-xs text-slate-600">Footing price ($ per ft of wall)<input name="drawFootPrice" type="number" step="0.01" min={0} defaultValue={draw?.footPrice ?? ""} placeholder="0" className={`${input} block w-36`} data-testid="foot-price" /></label>
+            <label className="text-xs text-slate-600">Footing cost ($ per ft)<input name="drawFootCost" type="number" step="0.01" min={0} defaultValue={draw?.footCost ?? ""} placeholder="0" className={`${input} block w-32`} /></label>
+          </div>
+          <p className="text-[11px] text-slate-500">{draw?.installPrice === undefined ? (wallInstall ? `Blank labor price uses ${wallInstall.name} ($${wallInstall.price.toFixed(2)} per block). ` : "Blank labor price means no labor is charged. ") : ""}The rep draws the wall and picks its height. Example with 12&quot; × 4&quot; blocks: a 20 ft wall 2 ft tall is 6 layers = 120 blocks laid; +5% waste = 126 blocks bought. The customer pays 126 × the block price + 120 × labor + 20 ft × footing. The purchase order orders the 126 blocks.</p>
         </div>}
         {rule === "rolls" && <div className="flex flex-wrap gap-3">
           <label className="text-xs text-slate-600">Roll width (ft)<input name="drawRollW" type="number" step="any" min={1} max={50} defaultValue={draw?.rollW ?? ROLL_WIDTH_FT} className={`${input} block w-24`} /></label>

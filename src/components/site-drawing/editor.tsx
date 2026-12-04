@@ -21,7 +21,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, footprintFt, isOutline, isReference, itemQty, LINE_COLORS, measureAll, ROLL_FT, symbolFt,
-  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, turfRollsXY, rollsText, OPS_FALLBACK, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
+  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, turfRollsXY, rollsText, OPS_FALLBACK, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
 import { saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook } from "@/app/(app)/drawings/actions";
@@ -243,6 +243,8 @@ function defaultBasis(kind: ShapeKind, unit: string): Basis {
   if ((kind === "area" && unit !== "SQFT") || (kind === "line" && unit !== "LINFT")) return "fixed";
   return "measure";
 }
+/** Block wall items are priced per block but measured along the wall */
+const basisFor = (kind: ShapeKind, x: DrawProduct): Basis => (blockOf(x) ? "measure" : defaultBasis(kind, x.unit));
 const BASIS_LABEL: Record<ShapeKind, Partial<Record<Basis, string>>> = {
   area: { measure: "Square feet", perimeter: "Perimeter (ft)", fixed: "Set number" },
   line: { measure: "Length (ft)", fixed: "Set number" },
@@ -560,7 +562,7 @@ export function SiteDrawingEditor(p: Props) {
     const sym = product?.symbol ? symbolById.get(product.symbol) : undefined;
     // a custom shape priced by the foot or square foot: its own size is the quantity (a 12 ft kitchen is 12 lin ft)
     const symFactor = sym && product ? (product.unit === "LINFT" ? Math.round(Math.max(sym.w, sym.h) * 10) / 10 : product.unit === "SQFT" ? Math.round(sym.w * sym.h) : 1) : 1;
-    const items: ShapeItem[] = product ? [{ productId: product.id, basis: defaultBasis(kind, product.unit), factor: symFactor }]
+    const items: ShapeItem[] = product ? [{ productId: product.id, basis: basisFor(kind, product), factor: symFactor }]
       : isReference(category) ? [] : (kits[category] ?? []).filter((i) => productById.has(i.productId));
     const base = opts.wall ? "Wall" : opts.house ? "House" : opts.dimension ? "Dimension" : drawAs.measure ? "Measurement" : product ? product.name
       : kind === "area" && isOutline(category) ? "Outline" : kind === "line" && isOutline(category) ? "Line" : baseName(category);
@@ -586,7 +588,7 @@ export function SiteDrawingEditor(p: Props) {
   /** A product goes on a shape: an outline is filled with the product's type, a filled shape gets it as another item. */
   const productOnShape = (s: Shape, x: DrawProduct): Shape => {
     const cat = drawCategory(x), kind = categoryOf(cat).kind;
-    const item: ShapeItem = { productId: x.id, basis: defaultBasis(s.kind, x.unit), factor: 1 };
+    const item: ShapeItem = { productId: x.id, basis: basisFor(s.kind, x), factor: 1 };
     const typed = isOutline(s.category) || (isReference(s.category) && s.category !== "cutout" && s.category !== "structure" && s.category !== "dimension");
     const look = looks[x.id];
     if (typed) {
@@ -1292,9 +1294,35 @@ export function SiteDrawingEditor(p: Props) {
       : s.items.map((x) => productById.get(x.productId)).find((x) => isInstallFor(x, pr)) ?? bestInstallFor(p.products, pr) ?? null;
     return { it, pr, inst, pct: overOf(pr)!, pallet: palletOf(pr), installed: itemQty(it, measured.get(s.id)!) };
   }, [productById, measured, p.products]);
+  /** Block walls on a line (or around an area): the block item, its labor (own price or the wall installation item) and the wall's blocks */
+  const defaultWallInstall = useMemo(() => p.products.find((x) => isWallInstall(x)) ?? null, [p.products]);
+  const blockFor = useCallback((s: Shape) => {
+    const it = s.kind === "line" || s.kind === "area" ? s.items.find((x) => blockOf(productById.get(x.productId))) : undefined;
+    const pr = it ? productById.get(it.productId) : undefined, spec = blockOf(pr);
+    if (!it || !pr || !spec) return null;
+    const own = ownInstall(pr), mm = measured.get(s.id)!;
+    const inst: DrawProduct | null = own ? { id: `inst-${pr.id}`, name: "installation", unit: "EACH", price: own.price, section: null, sku: null }
+      : s.items.map((x) => productById.get(x.productId)).find((x) => isWallInstall(x)) ?? defaultWallInstall;
+    return { it, pr, spec, inst, w: wallBlocks(s.kind === "line" ? mm.measure : mm.perimeter, s.wallH, spec) };
+  }, [productById, measured, defaultWallInstall]);
   const lines = useMemo(() => {
+    const blocks = new Map<string, { ft: number; laid: number; inst: DrawProduct | null }>();
     const totals = new Map<string, number>(), perIds = new Map<string, ReturnType<typeof perOf>>(), turf = new Map<string, { installed: number; bought: number; inst: DrawProduct | null; over?: number; pallet?: number | null }>();
     for (const s of shapes) if (!isReference(s.category)) {
+      // block walls: one line, blocks bought (+ waste) with labor per block laid and the footing per ft (the server does the same)
+      const bw = blockFor(s);
+      if (bw) {
+        const cur = blocks.get(bw.it.productId) ?? { ft: 0, laid: 0, inst: bw.inst };
+        cur.ft += bw.w.ft; cur.laid += bw.w.laid; blocks.set(bw.it.productId, cur); totals.set(bw.it.productId, cur.laid);
+        for (const it of s.items) {
+          if (it === bw.it || isWallInstall(productById.get(it.productId))) continue;
+          const per = perOf(productById.get(it.productId), s.kind);
+          if (per) perIds.set(it.productId, per);
+          const q = itemQty(it, measured.get(s.id)!, per?.per ?? false);
+          if (q > 0) totals.set(it.productId, (totals.get(it.productId) ?? 0) + q);
+        }
+        continue;
+      }
       // pavers: one line, labor on the installed area + product on the area plus the overage (the server does the same)
       const o = overFor(s);
       if (o) {
@@ -1323,10 +1351,14 @@ export function SiteDrawingEditor(p: Props) {
         if (q > 0) totals.set(it.productId, (totals.get(it.productId) ?? 0) + q);
       }
     }
-    for (const [id, q] of totals) if (!turf.has(id)) totals.set(id, finishQty(productById.get(id), q, perIds.get(id) ?? null));
+    for (const [id, q] of totals) if (!turf.has(id) && !blocks.has(id)) totals.set(id, finishQty(productById.get(id), q, perIds.get(id) ?? null));
     const out: (DrawProduct & { qty: number; total: number; tons?: string; note?: string; turf?: { bought: number; inst: DrawProduct | null; rate: number; over?: number; pallet?: number | null } })[] = [...totals].flatMap(([id, qty]): (DrawProduct & { qty: number; total: number; tons?: string; note?: string; turf?: { bought: number; inst: DrawProduct | null; rate: number; over?: number; pallet?: number | null } })[] => {
-      const pr = productById.get(id), t = turf.get(id);
+      const pr = productById.get(id), t = turf.get(id), b = blocks.get(id), spec = blockOf(pr);
       if (!pr) return [];
+      if (b && spec) {
+        const bought = blocksBought(b.laid, spec.waste), lp = blockLinePrice({ laid: b.laid, bought, ft: b.ft }, { price: pr.price, cost: 0 }, b.inst ? { price: b.inst.price, cost: 0 } : null, spec);
+        return [{ ...pr, unit: "EACH", price: lp.unitPrice, qty: bought, total: lp.total, note: `${b.ft.toLocaleString()} ft of wall · ${b.laid.toLocaleString()} laid + ${spec.waste}% waste · ${usd(lp.perFt)}/ft` }];
+      }
       if (t) { const { unitPrice } = turfLinePrice(t.installed, t.bought, { price: pr.price, cost: 0 }, t.inst ? { price: t.inst.price, cost: 0 } : null); return [{ ...pr, price: unitPrice, qty, total: qty * unitPrice, turf: { bought: t.bought, inst: t.inst, rate: pr.price, over: t.over, pallet: t.pallet } }]; }
       return [{ ...pr, qty, total: qty * pr.price, tons: perIds.get(id)?.unit }];
     });
@@ -1336,7 +1368,7 @@ export function SiteDrawingEditor(p: Props) {
       out.push(ops ? { ...ops, qty: 1, total: ops.price, note: p.ops?.id === ops.id ? p.ops.note : undefined } : { id: "ops", name: OPS_FALLBACK.name, unit: "EACH", price: OPS_FALLBACK.price, section: null, sku: null, qty: 1, total: OPS_FALLBACK.price });
     }
     return out;
-  }, [shapes, measured, productById, p.products, p.ops, turfFor, overFor]);
+  }, [shapes, measured, productById, p.products, p.ops, turfFor, overFor, blockFor]);
   const missing = shapes.filter((s) => !s.items.length && !isReference(s.category));
 
   const makeQuote = async () => {
@@ -1808,13 +1840,15 @@ export function SiteDrawingEditor(p: Props) {
               const pr = productById.get(it.productId), tf = turfFor(sel), tr = tf && tf.it === it ? tf.tr : null, per = tr ? null : perOf(pr, sel.kind), of = overFor(sel), ov = of && of.it === it ? of : null;
               const raw = itemQty(it, m, it.basis !== "fixed" ? per?.per ?? false : false), qty = tr || it.basis === "fixed" ? raw : finishQty(pr, raw, per), tons = it.basis !== "fixed" ? per : null;
               const set = (patch: Partial<ShapeItem>) => update(sel.id, { items: sel.items.map((x, j) => (j === k ? { ...x, ...patch } : x)) });
+              const bf = blockFor(sel), bw = bf && bf.it === it ? bf : null;
               return (
                 <li key={`${it.productId}-${k}`} className="rounded-xl border border-slate-200 p-3">
                   <div className="flex items-start gap-2">
                     <p className="min-w-0 flex-1 text-sm font-semibold text-slate-900">{pr?.name ?? "Item no longer in the price book"}</p>
                     {p.canEdit && <button onClick={() => update(sel.id, { items: sel.items.filter((_, j) => j !== k) })} className="-m-1 rounded-full p-1.5 text-slate-400 hover:bg-slate-100" aria-label="Remove item">✕</button>}
                   </div>
-                  <div className="mt-2 grid grid-cols-2 gap-2">
+                  {bw && <BlockWallBox bw={bw} wallH={sel.wallH ?? null} canEdit={p.canEdit} onHeight={(h) => update(sel.id, { wallH: h })} />}
+                  {!bw && <><div className="mt-2 grid grid-cols-2 gap-2">
                     <select value={it.basis} disabled={!p.canEdit} onChange={(e) => set({ basis: e.target.value as Basis, factor: e.target.value === "fixed" ? 1 : it.basis === "fixed" ? 1 : it.factor })} className={field} aria-label="Based on">
                       {Object.entries(BASIS_LABEL[sel.kind]).map(([b, l]) => <option key={b} value={b}>{l}</option>)}</select>
                     <label className="relative block">
@@ -1825,7 +1859,7 @@ export function SiteDrawingEditor(p: Props) {
                   </div>
                   <p className="mt-1.5 text-xs text-slate-500">= <b className="text-slate-800">{qty.toLocaleString()} {tons ? (qty === 1 ? tons.unit : `${tons.unit}s`) : pr ? UNIT_LABEL[pr.unit] : ""}</b>{pr && <> · {usd(qty * pr.price)}</>}</p>
                   {tons && <p className="text-xs text-slate-500">1 {tons.unit} for every {tons.per} {sel.kind === "line" ? "ft" : "sq ft"}, rounded {tons.round === "nearest" ? "to the nearest" : tons.round}{pr?.draw?.waste ? `, plus ${pr.draw.waste}% waste` : ""}.</p>}
-                  {!tons && !tr && pr?.draw?.waste && it.basis !== "fixed" ? <p className="text-xs text-slate-500">Includes {pr.draw.waste}% waste.</p> : null}
+                  {!tons && !tr && pr?.draw?.waste && it.basis !== "fixed" ? <p className="text-xs text-slate-500">Includes {pr.draw.waste}% waste.</p> : null}</>}
                   {ov && <p className="mt-1.5 rounded-lg bg-orange-50 px-2.5 py-2 text-xs text-orange-900" data-testid="overage-note">One line on the quote: {ov.inst ? <>labor on the {qty.toLocaleString()} sq ft installed ({ov.inst.name}, ${ov.inst.price.toFixed(2)}/sq ft)</> : <>no installation item or installed price, so no labor</>} + {pr?.name} on {withOverage(qty, ov.pct, ov.pallet).toLocaleString()} sq ft ({ov.pallet ? `rounded up to whole ${ov.pallet} sq ft pallets, ` : ""}${pr?.price.toFixed(2)}/sq ft).</p>}
                   {tr && <div className="mt-1.5 rounded-lg bg-emerald-50 px-2.5 py-2 text-xs text-emerald-900" data-testid="turf-rolls">
                     <p><b>🧵 {rollsText(tr.rolls, tr.width)}</b></p>
@@ -1839,7 +1873,7 @@ export function SiteDrawingEditor(p: Props) {
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="＋ Add a price book item (search)" className={field} />
             <ul className="mt-1 divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200">
               {found.map((x) => (
-                <li key={x.id}><button onClick={() => { update(sel.id, { items: [...sel.items, { productId: x.id, basis: defaultBasis(sel.kind, x.unit), factor: 1 }] }); setSearch(""); }}
+                <li key={x.id}><button onClick={() => { update(sel.id, { items: [...sel.items, { productId: x.id, basis: basisFor(sel.kind, x), factor: 1 }] }); setSearch(""); }}
                   className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm hover:bg-slate-50 active:bg-violet-50">
                   <span className="min-w-0 flex-1 truncate">{x.name}</span><span className="shrink-0 tabular-nums text-slate-500">${x.price.toFixed(2)}/{UNIT_LABEL[x.unit]}</span></button></li>))}
               {!found.length && <li className="px-3 py-2.5 text-sm text-slate-500">No match in the price book.</li>}
@@ -2292,4 +2326,39 @@ export function SiteDrawingEditor(p: Props) {
         onModels={(m) => { setModels(m); later(); }} />}
     </div>
   );
+}
+
+/**
+ * Block wall on a wall line (David 2026-12-03): pick the height and see the layers, blocks and price per ft.
+ * Blocks are 12" × 4" (Easton / Weston), so a foot of height is 3 layers and each layer is 1 block per ft.
+ */
+function BlockWallBox({ bw, wallH, canEdit, onHeight }: {
+  bw: { pr: DrawProduct; spec: NonNullable<ReturnType<typeof blockOf>>; inst: DrawProduct | null; w: ReturnType<typeof wallBlocks> };
+  wallH: number | null; canEdit: boolean; onHeight: (inches: number) => void;
+}) {
+  const { spec, w, inst, pr } = bw;
+  const bought = blocksBought(w.laid, spec.waste);
+  const lp = blockLinePrice({ laid: w.laid, bought, ft: w.ft }, { price: pr.price, cost: 0 }, inst ? { price: inst.price, cost: 0 } : null, spec);
+  const cur = wallH ?? WALL_H_DEFAULT;
+  const setLayers = (n: number) => onHeight(Math.max(1, Math.min(60, n)) * spec.h);
+  const quick = [12, 18, 24, 30, 36].filter((h) => h % spec.h === 0);
+  return (
+    <div className="mt-2 space-y-2 rounded-lg bg-stone-50 p-2.5 text-xs text-stone-800" data-testid="block-wall">
+      <p className="font-semibold text-stone-900">Wall height</p>
+      <div className="flex items-center gap-2">
+        <button type="button" disabled={!canEdit || w.layers <= 1} onClick={() => setLayers(w.layers - 1)} className="h-10 w-10 rounded-lg border border-stone-300 bg-white text-lg font-bold disabled:opacity-40" aria-label="One layer less">−</button>
+        <div className="min-w-0 flex-1 text-center"><p className="text-base font-bold" data-testid="wall-layers">{w.layers} layers</p><p className="text-stone-500">{wallHeightText(w.heightIn)} tall ({spec.h}&quot; a layer)</p></div>
+        <button type="button" disabled={!canEdit} onClick={() => setLayers(w.layers + 1)} className="h-10 w-10 rounded-lg border border-stone-300 bg-white text-lg font-bold disabled:opacity-40" aria-label="One layer more">＋</button>
+      </div>
+      <div className="flex flex-wrap gap-1">{quick.map((h) => (
+        <button type="button" key={h} disabled={!canEdit} onClick={() => onHeight(h)} aria-pressed={cur === h}
+          className={`rounded-full px-2.5 py-1.5 font-semibold ${w.heightIn === h ? "bg-stone-800 text-white" : "bg-white text-stone-700 ring-1 ring-stone-300"}`}>{wallHeightText(h)}</button>))}
+        <label className="flex items-center gap-1 rounded-full bg-white px-2 ring-1 ring-stone-300">
+          <input type="number" inputMode="decimal" min={1} max={240} step="any" disabled={!canEdit} key={cur} defaultValue={cur} onBlur={(e) => { const v = Number(e.target.value); if (v > 0) onHeight(Math.min(240, v)); }}
+            className="w-12 bg-transparent py-1.5 text-right outline-none" aria-label="Wall height in inches" data-testid="wall-height" /> in</label>
+      </div>
+      <p data-testid="block-count"><b>{w.ft.toLocaleString()} ft × {w.layers} layers = {w.laid.toLocaleString()} blocks laid</b>{spec.waste ? <> + {spec.waste}% waste = <b>{bought.toLocaleString()} blocks</b></> : null}</p>
+      <p className="text-stone-600">{bought.toLocaleString()} blocks × ${pr.price.toFixed(2)} + {inst ? <>labor {w.laid.toLocaleString()} × ${inst.price.toFixed(2)} ({inst.name === "installation" ? "this item's installed price" : inst.name.trim()})</> : <>no wall installation item, so no labor</>}{spec.footPrice ? <> + footing {w.ft} ft × ${spec.footPrice.toFixed(2)}</> : null} = <b className="text-stone-900">{usd(lp.total)}</b> · <b className="text-stone-900">{usd(lp.perFt)}/ft</b></p>
+      {!spec.footPrice && <p className="text-amber-700">No footing price set yet (Price book › this item › Design tool).</p>}
+    </div>);
 }

@@ -437,15 +437,15 @@ export const fillKey = (f: DrawFill) => (f.img ? `f:${f.id}` : f.pattern ? `p:${
  *  border lines; the 3D view uses the same pattern. Tan blend is drawn in code; the rest are the Phoenix Paver colour
  *  blends (Slate, Tierra Norte, Territorial, Native, Black) plus Gray, laid in the French pattern of David's swatch:
  *  12 ft square seamless tiles in public/pavers/pavers-*.jpg. Slate, Tierra Norte, Territorial and Native are cut from
- *  David's photo of the real tiles (every paver is one of their 9 sample tiles); Gray and Black are drawn. */
-export const PAVER_COLORS: { key: string; name: string; line: string; photo?: string; mortar?: string; lo?: [number, number, number]; hi?: [number, number, number] }[] = [
+ *  David's photo of the real tiles (every paver is one of their 9 sample tiles); Gray and Black are drawn. Black is for borders only. */
+export const PAVER_COLORS: { key: string; name: string; line: string; photo?: string; /** Only for paver border lines, never a whole area (Black, David 2026-12-03) */ borderOnly?: boolean; mortar?: string; lo?: [number, number, number]; hi?: [number, number, number] }[] = [
   { key: "pavers", name: "Tan blend", line: "#7c2d12", mortar: "#8b7d6b", lo: [170, 155, 125], hi: [220, 205, 175] },
   { key: "pavers_gray", name: "Gray", line: "#6b7280", photo: "/pavers/pavers-gray.jpg" },
   { key: "pavers_slate", name: "Slate", line: "#374151", photo: "/pavers/pavers-slate.jpg" },
   { key: "pavers_tierra_norte", name: "Tierra Norte", line: "#c2410c", photo: "/pavers/pavers-tierra-norte.jpg" },
   { key: "pavers_territorial", name: "Territorial", line: "#78350f", photo: "/pavers/pavers-territorial.jpg" },
   { key: "pavers_native", name: "Native", line: "#7f1d1d", photo: "/pavers/pavers-native.jpg" },
-  { key: "pavers_black", name: "Black", line: "#111827", photo: "/pavers/pavers-black.jpg" },
+  { key: "pavers_black", name: "Black", line: "#111827", photo: "/pavers/pavers-black.jpg", borderOnly: true },
 ];
 export const paverColor = (key: string | null | undefined) => PAVER_COLORS.find((c) => c.key === key) ?? null;
 /** The paver colour a shape shows: its own fill on areas, its line colour on "Pavers" lines (null = not a paver colour) */

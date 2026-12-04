@@ -1796,7 +1796,7 @@ export function SiteDrawingEditor(p: Props) {
         {p.canEdit && isPaverShape(sel) && (
           <div data-testid="paver-colors">
             <h3 className="mb-1 text-sm font-bold text-slate-900">Paver colour</h3>
-            <div className="flex flex-wrap gap-1">{PAVER_COLORS.map((pc) => (
+            <div className="flex flex-wrap gap-1">{PAVER_COLORS.filter((pc) => sel.kind === "line" || !pc.borderOnly).map((pc) => (
               <FillChip key={pc.key} f={{ id: pc.key, name: pc.name, pattern: pc.key }} on={(paverOf(sel)?.key ?? (sel.kind === "area" && !sel.fill ? "pavers" : null)) === pc.key} onClick={() => setPaver([sel.id], pc.key)} />))}</div>
             <p className="mt-1 text-xs text-slate-500">Shows on the drawing, the quote picture and in 3D.</p>
           </div>)}
@@ -2140,7 +2140,7 @@ export function SiteDrawingEditor(p: Props) {
                 <FillChip f={null} on={!fillWith} onClick={() => setFillWith(null)} />
                 <HouseChip on={fillWith === HOUSE_FILL} onClick={() => setFillWith(HOUSE_FILL)} />
                 {(p.fills ?? []).map((f) => <FillChip key={f.id} f={f} on={fillWith === fillKey(f)} onClick={() => setFillWith(fillKey(f))} />)}
-                {PAVER_COLORS.filter((pc) => !(p.fills ?? []).some((f) => f.pattern === pc.key)).map((pc) => (
+                {PAVER_COLORS.filter((pc) => !pc.borderOnly && !(p.fills ?? []).some((f) => f.pattern === pc.key)).map((pc) => (
                   <FillChip key={pc.key} f={{ id: pc.key, name: `${pc.name} pavers`, pattern: pc.key }} on={fillWith === `p:${pc.key}`} onClick={() => setFillWith(`p:${pc.key}`)} />))}
               </div>)}
             {(tool === "text" || tool === "callout") && (
@@ -2212,7 +2212,7 @@ export function SiteDrawingEditor(p: Props) {
                   </div>
                   <p className="px-1 pb-1 pt-2 text-xs text-slate-600">Paver colour</p>
                   <div className="flex flex-wrap gap-1" data-testid="fill-pop-pavers">
-                    {PAVER_COLORS.map((pc) => <FillChip key={pc.key} f={{ id: pc.key, name: pc.name, pattern: pc.key }} on={now === `p:${pc.key}`} onClick={() => fillSel(`p:${pc.key}`)} />)}
+                    {PAVER_COLORS.filter((pc) => !pc.borderOnly).map((pc) => <FillChip key={pc.key} f={{ id: pc.key, name: pc.name, pattern: pc.key }} on={now === `p:${pc.key}`} onClick={() => fillSel(`p:${pc.key}`)} />)}
                   </div>
                 </div>);
             })()}

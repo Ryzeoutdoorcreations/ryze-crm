@@ -433,15 +433,18 @@ export type DrawFill = { id: string; name: string; color?: string | null; patter
 export const FILL_KEY = /^(#[0-9a-f]{6}|p:[a-z_]{1,30}|f:[a-z0-9]{1,24})$/i;
 /** The key a shape stores for a fill */
 export const fillKey = (f: DrawFill) => (f.img ? `f:${f.id}` : f.pattern ? `p:${f.pattern}` : f.color ?? "");
-/** Paver colours (David 2026-12-03: gray is a hot seller). Each is a built-in pattern ("p:<key>") for areas, and a line
- *  colour for "Pavers" border lines; the 3D view uses the same pattern. `mortar` is the joint colour, `lo`/`hi` the
- *  range each brick's shade is picked from (RGB). */
-export const PAVER_COLORS: { key: string; name: string; line: string; mortar: string; lo: [number, number, number]; hi: [number, number, number] }[] = [
+/** Paver colours (David 2026-12-03). Each is a built-in pattern ("p:<key>") for areas and a line colour for "Pavers"
+ *  border lines; the 3D view uses the same pattern. Tan blend is drawn in code; the rest are the Phoenix Paver colour
+ *  blends (phoenixpaver.com: Slate, Tierra Norte, Territorial, Native, Black) plus Gray, recreated in the French pattern
+ *  of David's swatch: 12 ft square seamless tiles in public/pavers/pavers-*.jpg. */
+export const PAVER_COLORS: { key: string; name: string; line: string; photo?: string; mortar?: string; lo?: [number, number, number]; hi?: [number, number, number] }[] = [
   { key: "pavers", name: "Tan blend", line: "#7c2d12", mortar: "#8b7d6b", lo: [170, 155, 125], hi: [220, 205, 175] },
-  { key: "pavers_gray", name: "Gray", line: "#6b7280", mortar: "#70737a", lo: [150, 152, 156], hi: [196, 198, 202] },
-  { key: "pavers_charcoal", name: "Charcoal", line: "#1f2937", mortar: "#3a3c40", lo: [72, 74, 78], hi: [110, 112, 117] },
-  { key: "pavers_red", name: "Red blend", line: "#991b1b", mortar: "#6e5a50", lo: [150, 85, 70], hi: [195, 125, 100] },
-  { key: "pavers_sand", name: "Sand", line: "#a16207", mortar: "#a89c86", lo: [200, 188, 160], hi: [236, 226, 200] },
+  { key: "pavers_gray", name: "Gray", line: "#6b7280", photo: "/pavers/pavers-gray.jpg" },
+  { key: "pavers_slate", name: "Slate", line: "#374151", photo: "/pavers/pavers-slate.jpg" },
+  { key: "pavers_tierra_norte", name: "Tierra Norte", line: "#c2410c", photo: "/pavers/pavers-tierra-norte.jpg" },
+  { key: "pavers_territorial", name: "Territorial", line: "#78350f", photo: "/pavers/pavers-territorial.jpg" },
+  { key: "pavers_native", name: "Native", line: "#7f1d1d", photo: "/pavers/pavers-native.jpg" },
+  { key: "pavers_black", name: "Black", line: "#111827", photo: "/pavers/pavers-black.jpg" },
 ];
 export const paverColor = (key: string | null | undefined) => PAVER_COLORS.find((c) => c.key === key) ?? null;
 /** The paver colour a shape shows: its own fill on areas, its line colour on "Pavers" lines (null = not a paver colour) */

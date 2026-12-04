@@ -101,12 +101,12 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
     if (!f || patterns.has(f.key)) return;
     const img = await loadImg(f.url);
     if (!img) return;
-    const size = Math.max(4, Math.round(f.ft / ftPx)), tile = document.createElement("canvas");
-    tile.width = tile.height = size;
+    const size = Math.max(4, Math.round(f.ft / ftPx)), sizeH = Math.max(4, Math.round((f.h ?? f.ft) / ftPx)), tile = document.createElement("canvas");
+    tile.width = size; tile.height = sizeH;
     const tc = tile.getContext("2d");
     if (!tc) return;
-    const k = Math.max(size / img.width, size / img.height);
-    tc.drawImage(img, (size - img.width * k) / 2, (size - img.height * k) / 2, img.width * k, img.height * k);
+    if (f.h) tc.drawImage(img, 0, 0, size, sizeH); // a photo that isn't square: stretched to exactly its feet
+    else { const k = Math.max(size / img.width, size / img.height); tc.drawImage(img, (size - img.width * k) / 2, (size - img.height * k) / 2, img.width * k, img.height * k); }
     const pat = ctx.createPattern(tile, "repeat");
     if (pat) patterns.set(f.key, pat);
   }));

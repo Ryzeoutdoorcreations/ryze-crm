@@ -298,14 +298,14 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
     const lift = () => 0.004 * ++layer;
     const brickTex = (len: number, w: number, key = "pavers") => {
       const f = builtInFill(key); if (!f) return mat("#b79d80");
-      const t = fillTex(f, aniso).clone(); t.repeat.set(len / f.ft, w / f.ft); return mat("#ffffff", { map: t });
+      const t = fillTex(f, aniso).clone(); t.repeat.set(len / f.ft, w / (f.h ?? f.ft)); return mat("#ffffff", { map: t });
     };
     // paver borders take the shape's paver colour (its own fill, or the line's colour)
     const curbM = (s: Shape) => (len: number) => s.dash === "brick" || /paver|brick/.test(nameOf(s, products)) ? brickTex(len, 0.5, paverOf(s)?.key ?? "pavers") : mat(s.color ?? "#cbc3b5");
     const areaMesh = (pts: XY[], holes: XY[][], k: string, s: Shape | null, fill: Fill | null, color: string) => {
       const h = /pavers|concrete/.test(k) ? 0.15 : /turf|putting/.test(k) ? 0.07 : k === "planter" ? 0.05 : 0.03;
       let top: THREE.Material;
-      if (fill) { const t = fillTex(fill, aniso); const tt = t.clone(); tt.repeat.set(1 / fill.ft, 1 / fill.ft); top = mat("#ffffff", { map: tt, roughness: k === "turf" ? 1 : 0.9 }); }
+      if (fill) { const t = fillTex(fill, aniso); const tt = t.clone(); tt.repeat.set(1 / fill.ft, 1 / (fill.h ?? fill.ft)); top = mat("#ffffff", { map: tt, roughness: k === "turf" ? 1 : 0.9 }); }
       else top = mat(color);
       const m = slab(pts, holes, h, lift(), top, s && /pavers|concrete/.test(k) ? mat("#b5aa98") : sideM);
       return m;

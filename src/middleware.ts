@@ -12,4 +12,4 @@ export function middleware(req: NextRequest) {
   return NextResponse.next();
 }
 
-export const config = { matcher: ["/((?!login|privacy|support|book|meet/|a/|q/|c/|co/|i/|p/|po/|portal|api/public|bbq/|_next|favicon.ico|icon.png|apple-icon.png|ryze-logo.png|icon-192.png|icon-512.png|icon-maskable.png|manifest.webmanifest|sw.js|offline.html|robots.txt).*)"] };
+export const config = { matcher: ["/((?!login|privacy|support|book|meet/|a/|q/|c/|co/|i/|p/|po/|portal|api/public|bbq/|pavers/|_next|favicon.ico|icon.png|apple-icon.png|ryze-logo.png|icon-192.png|icon-512.png|icon-maskable.png|manifest.webmanifest|sw.js|offline.html|robots.txt).*)"] };

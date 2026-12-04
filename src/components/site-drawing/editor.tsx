@@ -33,7 +33,7 @@ import { PAVER_COLORS, paverOf, type ModelSpot } from "@/lib/site-drawing";
 // View in 3D: three.js only loads when it's opened
 const Yard3DView = dynamic(() => import("./yard-3d").then((m) => m.Yard3DView), { ssr: false,
   loading: () => <div className="fixed inset-0 z-[1200] grid place-items-center bg-[#dfe9f3] text-sm text-slate-500">Building 3D…</div> });
-import { builtInFill, fillFor, fillOfChoice, registerFills } from "./textures";
+import { builtInFill, fillFor, fillOfChoice, registerFills, type Fill } from "./textures";
 import { add, alignNudge, bbox, centroid, dist, edgeNormal, fmtFt, makeFrame, nearestOnSeg, polyArea, pushEdge, raysToLines, regionAt,
   rotateAround, setEdgeLength, simplifyLoop, simplifyPath, snapPoint, sub, type Seg, type XY } from "./geometry";
 
@@ -1388,7 +1388,7 @@ export function SiteDrawingEditor(p: Props) {
 
   const drawing = (tool !== "select" && tool !== "multi") || !!placing;
   const areaOrder = useMemo(() => shapes.filter((s) => s.kind === "area").sort((a, b) => polyArea(ftOf.get(b.id) ?? []) - polyArea(ftOf.get(a.id) ?? [])), [shapes, ftOf]);
-  const fills = new Map<string, { key: string; url: string; ft: number }>();
+  const fills = new Map<string, Fill>();
   for (const s of areaOrder) { const f = s.fill || !isReference(s.category) || s.category === "house" ? fillFor(s, productById) : null; if (f) fills.set(s.id, f); }
   // custom shapes' own pattern fills (a turf or paver area drawn inside the shape)
   const symbolFills = [...new Set(shapes.flatMap((s) => symOf(s)?.parts.filter((x) => x.kind === "area").map((x) => x.category) ?? []))].flatMap((c) => builtInFill(c) ?? []);
@@ -2064,8 +2064,8 @@ export function SiteDrawingEditor(p: Props) {
                 <path d={`M${major * view.s},0H0V${major * view.s}`} fill="none" stroke={satellite ? "rgba(255,255,255,.22)" : "#f0c9b8"} strokeWidth={1} />
               </pattern>
               {patternDefs.map((f) => (
-                <pattern key={f.key} id={patId(f.key)} width={f.ft} height={f.ft} patternUnits="userSpaceOnUse">
-                  <image href={f.url} width={f.ft} height={f.ft} preserveAspectRatio="xMidYMid slice" />
+                <pattern key={f.key} id={patId(f.key)} width={f.ft} height={f.h ?? f.ft} patternUnits="userSpaceOnUse">
+                  <image href={f.url} width={f.ft} height={f.h ?? f.ft} preserveAspectRatio={f.h ? "none" : "xMidYMid slice"} />
                 </pattern>))}
             </defs>
             <g id="sd-scene">

@@ -5,7 +5,8 @@
  */
 import { PAVER_COLORS, type DrawFill, type ProductDraw, type Shape } from "@/lib/site-drawing";
 
-export type Fill = { key: string; url: string; ft: number };
+/** A repeating fill: one copy of `url` covers `ft` feet across (and `h` feet down when the picture isn't square). */
+export type Fill = { key: string; url: string; ft: number; h?: number };
 export type SwatchProduct = { id: string; swatch?: boolean; swatchFt?: number | null; v?: number; draw?: ProductDraw | null };
 
 const cache = new Map<string, string>();
@@ -36,12 +37,13 @@ const PAINTERS: Record<string, Painter> = {
     for (let i = 0; i < 3000; i++) { c.fillStyle = `rgba(${30 + r() * 40},${120 + r() * 60},${40 + r() * 30},.7)`; c.fillRect(r() * s, r() * s, 1.2, 1.2); }
   } },
   // pavers in every colour (Tan blend is "pavers"): see PAVER_COLORS
-  ...Object.fromEntries(PAVER_COLORS.map((pc): [string, Painter] => [pc.key, { ft: 4, paint: (c, s, r) => {
-    c.fillStyle = pc.mortar; c.fillRect(0, 0, s, s);
+  ...Object.fromEntries(PAVER_COLORS.filter((pc) => !pc.photo && pc.lo && pc.hi && pc.mortar).map((pc): [string, Painter] => [pc.key, { ft: 4, paint: (c, s, r) => {
+    const lo = pc.lo!, hi = pc.hi!;
+    c.fillStyle = pc.mortar!; c.fillRect(0, 0, s, s);
     const rows = 4, h = s / rows, w = s / 3;
     for (let y = 0; y < rows; y++) for (let x = -1; x < 4; x++) {
       const ox = (y % 2) * (w / 2), t = r();
-      c.fillStyle = `rgb(${pc.lo.map((lo, i) => Math.round(lo + (pc.hi[i] - lo) * t)).join(",")})`;
+      c.fillStyle = `rgb(${lo.map((l, i) => Math.round(l + (hi[i] - l) * t)).join(",")})`;
       c.fillRect(x * w + ox + 1.5, y * h + 1.5, w - 3, h - 3);
       for (let k = 0; k < 40; k++) { c.fillStyle = `rgba(40,35,30,${r() * 0.16})`; c.fillRect(x * w + ox + r() * w, y * h + r() * h, 2, 2); }
     }
@@ -83,8 +85,13 @@ const PAINTERS: Record<string, Painter> = {
   } },
 };
 
+/** Built-in patterns that are pictures (the paver colours recreated from David's swatch), each 12 ft square. */
+const PHOTOS: Record<string, { url: string; ft: number }> = Object.fromEntries(PAVER_COLORS.filter((pc) => pc.photo).map((pc) => [pc.key, { url: pc.photo!, ft: 12 }]));
+
 /** A built-in pattern for a shape type, or null when the type keeps a plain colour. */
 export function builtInFill(category: string): Fill | null {
+  const photo = PHOTOS[category];
+  if (photo) return { key: `b-${category}`, ...photo };
   const p = PAINTERS[category];
   if (!p || typeof document === "undefined") return null;
   let url = cache.get(category);

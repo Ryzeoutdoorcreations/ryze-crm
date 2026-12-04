@@ -5,7 +5,8 @@
  * when they land back on our page, whichever comes first. Each Stripe payment is recorded once (reference = Stripe's
  * payment id), so a repeat webhook never double counts.
  *
- * Env: STRIPE_SECRET_KEY (sk_live_… or sk_test_…), STRIPE_WEBHOOK_SECRET (whsec_…). No SDK: plain HTTPS calls.
+ * Env: STRIPE_SECRET_KEY: best a restricted key (rk_live_…) with Checkout Sessions: Write (Stripe's advice), or a secret key
+ * (sk_live_…); STRIPE_WEBHOOK_SECRET (whsec_…). No SDK: plain HTTPS calls, pinned to one Stripe API version.
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { db } from "./db";
@@ -34,13 +35,19 @@ function form(obj: Record<string, unknown>, prefix = "", out = new URLSearchPara
   return out;
 }
 
-async function stripe<T = Record<string, unknown>>(method: "GET" | "POST", path: string, body?: Record<string, unknown>): Promise<T> {
+// Pinned so a Stripe account upgrade never changes what these calls return.
+const STRIPE_VERSION = "2026-11-18.endive";
+
+class StripeError extends Error { constructor(message: string, public status: number) { super(message); } }
+
+async function stripe<T = Record<string, unknown>>(method: "GET" | "POST", path: string, body?: Record<string, unknown>, idempotencyKey?: string): Promise<T> {
   if (!key()) throw new Error("Online card payments aren't set up yet. Please contact our office to pay.");
   const res = await fetch(`${API}${path}`, { method, cache: "no-store",
-    headers: { Authorization: `Bearer ${key()}`, ...(body ? { "Content-Type": "application/x-www-form-urlencoded" } : {}) },
+    headers: { Authorization: `Bearer ${key()}`, "Stripe-Version": STRIPE_VERSION, ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
+      ...(body ? { "Content-Type": "application/x-www-form-urlencoded" } : {}) },
     body: body ? form(body) : undefined });
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`Stripe: ${(json as { error?: { message?: string } }).error?.message ?? res.statusText}`);
+  if (!res.ok) throw new StripeError(`Stripe: ${(json as { error?: { message?: string } }).error?.message ?? res.statusText}`, res.status);
   return json as T;
 }
 
@@ -51,7 +58,11 @@ export async function stripeStatus() {
   try {
     const a = await stripe<{ settings?: { dashboard?: { display_name?: string } }; business_profile?: { name?: string }; email?: string }>("GET", "/account");
     return { keys, ok: true, error: null, account: a.settings?.dashboard?.display_name || a.business_profile?.name || a.email || "your Stripe account", test: stripeTestMode() };
-  } catch (e) { return { keys, ok: false, error: (e as Error).message, account: null, test: stripeTestMode() }; }
+  } catch (e) {
+    // A restricted key (rk_…) without "Account: read" can't see the account name, but it still works for payments.
+    if (e instanceof StripeError && e.status === 403 && key().startsWith("rk_")) return { keys, ok: true, error: null, account: null, test: stripeTestMode() };
+    return { keys, ok: false, error: (e as Error).message, account: null, test: stripeTestMode() };
+  }
 }
 
 /**
@@ -92,7 +103,7 @@ export async function startCheckout(invoiceId: string, back: string) {
     payment_intent_data: { description: what, metadata: { invoiceId: inv.id, invoiceNumber: String(inv.number) } },
     success_url: `${SITE()}${back}${sep}stripe_session={CHECKOUT_SESSION_ID}`,
     cancel_url: `${SITE()}${back}${sep}stripe=cancelled`,
-  });
+  }, `ryzeos-${inv.id}-${Math.round(amount * 100)}-${Math.floor(Date.now() / 10_000)}`); // a double tap makes one checkout, not two
   await db.activity.create({ data: { type: "payment_link", body: `Customer started an online payment of $${amount.toFixed(2)} on invoice #${inv.number}`, customerId: inv.customerId, jobId: inv.jobId } });
   return session.url;
 }

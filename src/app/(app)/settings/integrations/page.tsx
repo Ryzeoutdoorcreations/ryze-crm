@@ -2,6 +2,8 @@ import { requireAccess } from "@/lib/auth";
 import { arcsiteOwnerAction, arcsitePullAction, goodleapCategoryAction, siroPushUpcomingAction, testEmailAction, testTextAction } from "./actions";
 import { emailStatus } from "@/lib/email";
 import { goodleapStatus } from "@/lib/goodleap";
+import { stripeSite, stripeStatus } from "@/lib/stripe";
+import { headers } from "next/headers";
 import { getSetting } from "@/lib/settings";
 import { siroStatus } from "@/lib/siro";
 import { db } from "@/lib/db";
@@ -17,9 +19,9 @@ const SITE = process.env.URL ?? "https://ryzecrm.netlify.app";
 export default async function IntegrationsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   await requireAccess("settings");
   const sp = await searchParams;
-  const [ghl, arc, siro, recCount, lastRec, gl, glCategory, arcOwner, mail] = await Promise.all([ghlStatus(), arcsiteStatus(), siroStatus(),
+  const [ghl, arc, siro, recCount, lastRec, gl, glCategory, arcOwner, mail, st] = await Promise.all([ghlStatus(), arcsiteStatus(), siroStatus(),
     db.callRecording.count(), db.callRecording.findFirst({ orderBy: { createdAt: "desc" }, select: { createdAt: true } }),
-    goodleapStatus(), getSetting("goodleap.categoryId"), getSetting("arcsite.projectOwner"), emailStatus()]);
+    goodleapStatus(), getSetting("goodleap.categoryId"), getSetting("arcsite.projectOwner"), emailStatus(), stripeStatus()]);
   const dot = (ok: boolean | null) => <span className={`inline-block h-2.5 w-2.5 rounded-full ${ok === null ? "bg-slate-300" : ok ? "bg-green-500" : "bg-red-500"}`} />;
   return (
     <div className="space-y-5 max-w-3xl">
@@ -40,6 +42,17 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
             <button className="rounded-md bg-violet-700 px-4 py-1.5 text-sm font-medium text-white">Send test</button>
           </form>
         )}
+      </section>
+
+      <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
+        <div className="flex items-center gap-2"><h2 className="font-semibold text-slate-900">Stripe (card payments)</h2>
+          <span className="ml-auto flex items-center gap-1.5 text-sm">{dot(st.ok)}{st.ok ? (st.test ? "Connected (test mode)" : "Connected") : st.ok === false ? "Key set, but Stripe said no" : "Not connected"}</span></div>
+        <ul className="text-sm space-y-1">{Object.entries(st.keys).map(([k, set]) => (
+          <li key={k} className="flex items-center gap-2">{dot(set)}<code className="text-xs">{k}</code><span className="text-slate-500">{set ? "set" : "missing"}</span></li>))}</ul>
+        {st.account && <p className="text-sm text-slate-600">Payments go to <b>{st.account}</b>.{st.test ? " Test keys: no real money moves. Use card 4242 4242 4242 4242 with any future date and any CVC." : ""}</p>}
+        {st.error && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-800">{st.error}</p>}
+        <p className="text-sm text-slate-600">Customers get a &quot;Pay online&quot; button on their contract&apos;s deposit step and on their invoice link. They pay on Stripe&apos;s secure page and the payment is recorded on the invoice by itself (deposits move the deal along like a deposit the rep records). A financed balance is never offered: GoodLeap pays that. Refunds are done in Stripe.</p>
+        <p className="text-sm text-slate-600">Webhook address for Stripe: <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs select-all">{stripeSite(await headers())}/api/public/stripe</code> (events: checkout.session.completed, checkout.session.async_payment_succeeded, checkout.session.async_payment_failed).</p>
       </section>
 
       <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">

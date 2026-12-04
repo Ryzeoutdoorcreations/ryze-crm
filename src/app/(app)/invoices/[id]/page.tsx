@@ -13,6 +13,7 @@ import { PrintButton } from "@/components/print-button";
 import { CopyLink } from "@/components/copy-link";
 import { deleteInvoiceAction, deletePaymentAction, emailInvoiceAction, recordPaymentAction, restoreInvoiceAction, sendInvoiceAction, voidInvoiceAction } from "../actions";
 import { emailReady } from "@/lib/email";
+import { payableNow, stripeReady } from "@/lib/stripe";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm block";
 const btn = "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700";
@@ -32,6 +33,8 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const emailOn = emailReady();
   const mayVoid = canVoidInvoice(perms), mayDelete = canDeleteInvoice(session.user.role.key);
   const paidSoFar = Number(inv.paid);
+  // Card payment through Stripe: the customer pays on Stripe's page (on this device or their own) and it's recorded by itself.
+  const online = token && open && stripeReady() ? await payableNow(inv.id) : null;
   const [voidedBy, finalizedPay] = await Promise.all([
     inv.status === "void" && inv.voidedById ? db.user.findUnique({ where: { id: inv.voidedById }, select: { name: true } }) : null,
     (mayVoid || mayDelete) && inv.jobId ? db.payout.count({ where: { jobId: inv.jobId } }) : 0,
@@ -85,6 +88,13 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
       <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-3 print:hidden">
         <h2 className="font-semibold text-slate-900">Record a payment</h2>
         {!open && <p className="text-sm text-slate-500">Nothing is owed on this invoice.</p>}
+        {online && online.amount > 0 && (
+          <form action="/api/public/stripe/pay" method="post" className="space-y-1 rounded-lg border border-violet-200 bg-violet-50 p-3">
+            <input type="hidden" name="invoice" value={token!} />
+            <button className="w-full rounded-lg bg-violet-700 px-4 py-3 text-base font-semibold text-white sm:w-auto">Take card payment with Stripe: {usd(online.amount, 2)}</button>
+            <p className="text-xs text-slate-600">Opens Stripe&apos;s secure page for the {online.label.toLowerCase()} on this device. Hand it to the customer, or send them the invoice link (Copy link above): it has the same Pay button. The payment is recorded here by itself.</p>
+          </form>
+        )}
         {open && can(perms, "financials", "create") && (
           <form action={recordPaymentAction} className="flex flex-wrap items-end gap-2">
             <input type="hidden" name="invoiceId" value={inv.id} />

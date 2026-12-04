@@ -151,7 +151,7 @@ export async function markFinancingDeclined(contractId: string, next: { cash: tr
  * Records the deposit as a payment on the job's invoice (made at signing). The deal moves to Schedule Install
  * once financing is also approved; picking the install date is what starts the project.
  */
-export async function recordDeposit(contractId: string, p: { amount: number; method: string; reference?: string | null; receivedAt: Date }, userId: string) {
+export async function recordDeposit(contractId: string, p: { amount: number; method: string; reference?: string | null; receivedAt: Date }, userId: string | null) {
   const c = await db.contract.findUniqueOrThrow({ where: { id: contractId } });
   if (c.status !== "signed") throw new Error("The contract has to be signed before recording the deposit.");
   if (!(p.amount > 0)) throw new Error("Enter the deposit amount.");

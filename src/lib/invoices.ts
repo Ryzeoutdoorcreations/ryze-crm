@@ -50,7 +50,7 @@ export async function markInvoiceSent(invoiceId: string, userId: string) {
   return updated;
 }
 
-export async function recordPayment(invoiceId: string, p: { amount: number; method: string; reference?: string | null; receivedAt: Date }, userId: string) {
+export async function recordPayment(invoiceId: string, p: { amount: number; method: string; reference?: string | null; receivedAt: Date }, userId: string | null) {
   const inv = await db.invoice.findUniqueOrThrow({ where: { id: invoiceId } });
   if (inv.status === "void") throw new Error("This invoice was voided.");
   if (!(p.amount > 0)) throw new Error("Enter the payment amount.");

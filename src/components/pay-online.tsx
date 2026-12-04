@@ -1,0 +1,30 @@
+import { usd } from "@/lib/format";
+
+/**
+ * The customer's "Pay now" button (Stripe checkout) and what happened when they came back. Server component: a plain
+ * form post, big enough to tap on a phone. Pass either the invoice's or the contract's public token.
+ */
+export function PayOnline({ amount, label, invoice, contract, present, result, cancelled, error, className = "" }: {
+  amount: number; label: string; invoice?: string; contract?: string; present?: boolean;
+  result?: { paid: boolean; processing: boolean; amount: number } | null; cancelled?: boolean; error?: string; className?: string;
+}) {
+  return (
+    <div className={`space-y-3 ${className}`}>
+      {result?.paid && <p className="rounded-xl border border-green-200 bg-green-50 p-4 text-green-900">✓ Thank you! Your payment of {usd(result.amount, 2)} went through. A receipt is on its way to your email.</p>}
+      {result && !result.paid && result.processing && <p className="rounded-xl border border-sky-200 bg-sky-50 p-4 text-sky-900">Your bank payment of {usd(result.amount, 2)} is on its way. Bank transfers take a few business days; we&apos;ll mark it paid as soon as it arrives.</p>}
+      {error && <p className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-800">{error}</p>}
+      {cancelled && <p className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-slate-700">No payment was made. You can try again whenever you&apos;re ready.</p>}
+      {amount > 0 && (
+        <form action="/api/public/stripe/pay" method="post">
+          {invoice && <input type="hidden" name="invoice" value={invoice} />}
+          {contract && <input type="hidden" name="contract" value={contract} />}
+          {present && <input type="hidden" name="present" value="1" />}
+          <button className="w-full rounded-xl bg-violet-700 px-6 py-4 text-lg font-semibold text-white shadow-sm active:bg-violet-800">
+            Pay {label.toLowerCase()} online: {usd(amount, 2)}
+          </button>
+          <p className="mt-2 text-center text-xs text-slate-500">🔒 Secure checkout by Stripe. Pay by card, Apple Pay or Google Pay.</p>
+        </form>
+      )}
+    </div>
+  );
+}

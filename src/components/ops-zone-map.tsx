@@ -39,7 +39,7 @@ export function OpsZoneMap({ initial, office, clients }: { initial: Zones; offic
 
   useEffect(() => {
     let map: import("leaflet").Map | undefined, cancelled = false;
-    (async () => {
+    (async () => { try {
       const L = (await import("leaflet")).default;
       if (cancelled || !el.current) return;
       map = L.map(el.current, { scrollWheelZoom: true });
@@ -49,7 +49,7 @@ export function OpsZoneMap({ initial, office, clients }: { initial: Zones; offic
         html: `<div style="width:18px;height:18px;border-radius:50%;background:${color};border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.5)"></div>` });
       L.marker(office, { icon: L.divIcon({ className: "", iconSize: [30, 30], iconAnchor: [15, 15], html: `<div style="font-size:24px;line-height:30px;text-align:center">🏢</div>` }), zIndexOffset: 2000 })
         .addTo(map).bindTooltip("Ryze office");
-      for (const c of clients) L.circleMarker([c.lat, c.lng], { radius: 4, color: "#334155", weight: 1, fillColor: "#334155", fillOpacity: 0.6 }).addTo(map).bindTooltip(c.name);
+      for (const c of clients) if (Number.isFinite(c.lat) && Number.isFinite(c.lng)) L.circleMarker([c.lat, c.lng], { radius: 4, color: "#334155", weight: 1, fillColor: "#334155", fillOpacity: 0.6 }).addTo(map).bindTooltip(c.name);
       const draw = () => { try { drawNow(); } catch (e) { say(e); } };
       const drawNow = () => {
         const { areas: as, active: act, outside: out } = st.current;
@@ -89,11 +89,11 @@ export function OpsZoneMap({ initial, office, clients }: { initial: Zones; offic
       const all = st.current.areas.flatMap((a) => a.pts);
       if (all.length >= 2) map.fitBounds(L.latLngBounds(all), { padding: [30, 30] });
       else map.setView(office, 9);
-    })();
+    } catch (e) { say(e); } })();
     return () => { cancelled = true; map?.remove(); api.current = null; };
   }, [office, clients]);
   // redraw just after the tap/drag that changed it has finished (removing a corner Leaflet is still handling crashed the screen on iPad)
-  useEffect(() => { const t = setTimeout(() => api.current?.draw(), 0); return () => clearTimeout(t); }, [areas, active, outside]);
+  useEffect(() => { const t = setTimeout(() => { api.current?.draw(); }, 0); return () => clearTimeout(t); }, [areas, active, outside]);
 
   const kept = areas.filter((a) => a.pts.length >= 3);
   const cur = areas[active];

@@ -3,8 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
 import { createQuote } from "@/app/(app)/quotes/actions";
 
-/** Links to this hash open the New quote box on the customer page at once, with no trip to the server. */
-export const NEW_QUOTE_HASH = "#new-quote";
+import { NEW_QUOTE_HASH } from "@/lib/new-quote";
 
 function CreateButton() {
   const { pending } = useFormStatus();

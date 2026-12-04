@@ -54,7 +54,10 @@ export type Shape = {
 /** The satellite picture lined up under the drawing: turned `rot` degrees, scaled by `scale`, then moved dx/dy feet (calibration). */
 export type SatFit = { rot: number; scale: number; dx: number; dy: number };
 /** `origin` is the fixed spot the grid is measured from, so the 1-foot grid lines stay put between visits. */
-export type DrawingData = { center: Pt; zoom: number; shapes: Shape[]; satellite?: boolean; origin?: Pt; sat?: SatFit };
+/** The client's 3D pergola / BBQ design dropped into the yard (View in 3D, David 2026-12-03): where its middle sits and how far
+ *  it's turned (degrees clockwise seen from above). Unset means "put it in the pergola area / on the BBQ symbol". */
+export type ModelSpot = { kind: "pergola" | "bbq"; at: Pt; rot: number };
+export type DrawingData = { center: Pt; zoom: number; shapes: Shape[]; satellite?: boolean; origin?: Pt; sat?: SatFit; models?: ModelSpot[] };
 
 /** Colours for lines (bottom bar › Line). */
 export const LINE_COLORS: { key: string; label: string; color: string }[] = [
@@ -102,6 +105,8 @@ export const CATEGORIES: Category[] = [
   { key: "cutout", kind: "area", label: "Cutout (pool, existing)", color: "#0ea5e9", words: [] },
   { key: "area_other", kind: "area", label: "Other area", color: "#db2777", words: [] },
   { key: "reference", kind: "area", label: "Property outline (not priced)", color: "#e2e8f0", words: [] },
+  // Outline the house and View in 3D builds its walls and roof (David 2026-12-03)
+  { key: "house", kind: "area", label: "House (not priced)", color: "#9ca3af", words: [] },
   { key: "curbing", kind: "line", label: "Curbing / edging", color: "#f59e0b", words: ["curb", "edg", "bender", "border"] },
   { key: "wall", kind: "line", label: "Wall / seat wall", color: "#78716c", words: ["wall", "block"] },
   { key: "fence", kind: "line", label: "Fence", color: "#0f766e", words: ["fence"] },
@@ -118,7 +123,7 @@ export const CATEGORIES: Category[] = [
 ];
 export const categoryOf = (key: string) => CATEGORIES.find((c) => c.key === key) ?? CATEGORIES.find((c) => c.key === "area_other")!;
 /** Outlines that are only there to draw on top of (a Moasure property outline): never priced. */
-export const isReference = (category: string) => category === "reference" || category === "reference_line" || category === "cutout" || category === "text" || category === "structure" || category === "dimension" || isOutline(category);
+export const isReference = (category: string) => category === "reference" || category === "house" || category === "reference_line" || category === "cutout" || category === "text" || category === "structure" || category === "dimension" || isOutline(category);
 /** How wide a symbol is drawn when the rep hasn't sized it (feet). */
 export const symbolFt = (s: Pick<Shape, "category" | "size">) => s.size && s.size > 0 ? s.size : s.category === "tree" ? 5 : s.category === "feature" ? 4 : s.category === "light" ? 1.5 : 2;
 /** Drawn but not filled with a type yet. */
@@ -303,9 +308,13 @@ export function cleanDrawing(raw: unknown): DrawingData {
       ...(s.from && typeof s.from === "object" && typeof s.from.category === "string" && CATEGORIES.some((c) => c.key === s.from?.category) ? { from: { category: s.from.category, label: str(s.from.label, 80) } } : {}),
       ...(typeof s.rollTurn === "number" && Number.isFinite(s.rollTurn) && ((s.rollTurn % 360) + 360) % 360 !== 0 ? { rollTurn: Math.round((((s.rollTurn % 360) + 540) % 360 - 180) * 10) / 10 } : {}) }];
   });
+  const models = (Array.isArray(r.models) ? r.models : []).flatMap((m): ModelSpot[] => {
+    const at = m && (m.kind === "pergola" || m.kind === "bbq") ? pt(m.at) : null;
+    return at ? [{ kind: m.kind, at, rot: ((num(m.rot, 0) % 360) + 360) % 360 }] : [];
+  }).filter((m, i, a) => a.findIndex((x) => x.kind === m.kind) === i);
   const sat = r.sat && typeof r.sat === "object" ? { rot: num(r.sat.rot, 0) % 360, scale: Math.min(5, Math.max(0.2, num(r.sat.scale, 1))), dx: Math.max(-1e5, Math.min(1e5, num(r.sat.dx, 0))), dy: Math.max(-1e5, Math.min(1e5, num(r.sat.dy, 0))) } : null;
   return { center: pt(r.center) ?? [33.3, -111.84], zoom: Math.min(23, Math.max(3, num(r.zoom, 20))), shapes, satellite: r.satellite !== false, ...(pt(r.origin) ? { origin: pt(r.origin)! } : {}),
-    ...(sat && (sat.rot || sat.scale !== 1 || sat.dx || sat.dy) ? { sat } : {}) };
+    ...(sat && (sat.rot || sat.scale !== 1 || sat.dx || sat.dy) ? { sat } : {}), ...(models.length ? { models } : {}) };
 }
 
 /**
@@ -424,8 +433,28 @@ export type DrawFill = { id: string; name: string; color?: string | null; patter
 export const FILL_KEY = /^(#[0-9a-f]{6}|p:[a-z_]{1,30}|f:[a-z0-9]{1,24})$/i;
 /** The key a shape stores for a fill */
 export const fillKey = (f: DrawFill) => (f.img ? `f:${f.id}` : f.pattern ? `p:${f.pattern}` : f.color ?? "");
+/** Paver colours (David 2026-12-03). Each is a built-in pattern ("p:<key>") for areas and a line colour for "Pavers"
+ *  border lines; the 3D view uses the same pattern. Tan blend is drawn in code; the rest are the Phoenix Paver colour
+ *  blends (Slate, Tierra Norte, Territorial, Native, Black) plus Gray, laid in the French pattern of David's swatch:
+ *  12 ft square seamless tiles in public/pavers/pavers-*.jpg. Slate, Tierra Norte, Territorial and Native are cut from
+ *  David's photo of the real tiles (every paver is one of their 9 sample tiles); Gray and Black are drawn. Black is for borders only. */
+export const PAVER_COLORS: { key: string; name: string; line: string; photo?: string; /** Only for paver border lines, never a whole area (Black, David 2026-12-03) */ borderOnly?: boolean; mortar?: string; lo?: [number, number, number]; hi?: [number, number, number] }[] = [
+  { key: "pavers", name: "Tan blend", line: "#7c2d12", mortar: "#8b7d6b", lo: [170, 155, 125], hi: [220, 205, 175] },
+  { key: "pavers_gray", name: "Gray", line: "#6b7280", photo: "/pavers/pavers-gray.jpg" },
+  { key: "pavers_slate", name: "Slate", line: "#374151", photo: "/pavers/pavers-slate.jpg" },
+  { key: "pavers_tierra_norte", name: "Tierra Norte", line: "#c2410c", photo: "/pavers/pavers-tierra-norte.jpg" },
+  { key: "pavers_territorial", name: "Territorial", line: "#78350f", photo: "/pavers/pavers-territorial.jpg" },
+  { key: "pavers_native", name: "Native", line: "#7f1d1d", photo: "/pavers/pavers-native.jpg" },
+  { key: "pavers_black", name: "Black", line: "#111827", photo: "/pavers/pavers-black.jpg", borderOnly: true },
+];
+export const paverColor = (key: string | null | undefined) => PAVER_COLORS.find((c) => c.key === key) ?? null;
+/** The paver colour a shape shows: its own fill on areas, its line colour on "Pavers" lines (null = not a paver colour) */
+export function paverOf(s: Pick<Shape, "fill" | "color" | "kind">) {
+  if (s.fill?.startsWith("p:")) return paverColor(s.fill.slice(2));
+  return s.color ? PAVER_COLORS.find((c) => c.line.toLowerCase() === s.color!.toLowerCase()) ?? null : null;
+}
 export const DEFAULT_FILLS: DrawFill[] = [
-  { id: "grass", name: "Grass", pattern: "turf" }, { id: "concrete", name: "Concrete", pattern: "concrete" }, { id: "pavers", name: "Pavers", pattern: "pavers" },
+  { id: "grass", name: "Grass", pattern: "turf" }, { id: "concrete", name: "Concrete", pattern: "concrete" }, { id: "pavers", name: "Pavers", pattern: "pavers" }, { id: "pavers_gray", name: "Gray pavers", pattern: "pavers_gray" },
   { id: "rock", name: "Rock", pattern: "gravel" }, { id: "dirt", name: "Dirt / mulch", pattern: "planter" },
   { id: "water", name: "Water", color: "#38bdf8" }, { id: "green", name: "Green", color: "#16a34a" }, { id: "tan", name: "Tan", color: "#d6b98c" },
   { id: "gray", name: "Gray", color: "#94a3b8" }, { id: "red", name: "Red", color: "#dc2626" }, { id: "yellow", name: "Yellow", color: "#facc15" }, { id: "white", name: "White", color: "#ffffff" },

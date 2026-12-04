@@ -1,0 +1,591 @@
+"use client";
+/**
+ * "View in 3D" for a site drawing (David 2026-12-03): the 2D drawing raised into a yard you can turn around.
+ *  - areas lie flat with the same swatches as the drawing (turf, pavers, rock…); pavers and concrete are a little raised
+ *  - curbing / paver borders are a low band, seat walls a short block, fences a panel with posts, house walls full height
+ *  - a "House" outline becomes a house: walls, windows and a hip roof with eaves
+ *  - trees, plants, lights and fire pit / BBQ symbols get simple models; custom shapes are raised from their parts
+ *  - the client's 3D pergola and BBQ designs (from their quote) are placed in the pergola area / on the BBQ symbol, and
+ *    can be dragged anywhere and turned; where they sit is saved with the drawing (DrawingData.models)
+ * Clean model look like the pergola designer, not photo-real. Units are feet: x east, z south (down the drawing), y up.
+ */
+import { useEffect, useRef, useState } from "react";
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { buildPergola, dims as pergolaDims, type Palette } from "@/components/pergola/pergola-3d";
+import { build as buildBbq, bounds as bbqBounds } from "@/components/bbq/bbq-3d";
+import type { PergolaDesign } from "@/lib/pergola-design";
+import type { Accessory, BbqDesign, BbqPalette } from "@/lib/bbq-design";
+import { categoryForProduct, categoryOf, paverOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
+import { builtInFill, fillFor, type Fill, type SwatchProduct } from "./textures";
+import { centroid, makeFrame, polyArea, type XY } from "./geometry";
+
+export type YardProduct = SwatchProduct & { name: string; unit: string; section?: string | null; symbol?: string | null; draw?: ProductDraw | null };
+export type YardDesigns = {
+  pergola: { design: PergolaDesign; palette: Palette; quote: number } | null;
+  bbq: { design: BbqDesign; palette: BbqPalette; accessories: Accessory[]; quote: number } | null;
+};
+type Kind = ModelSpot["kind"];
+type Placed = { x: number; z: number; rot: number };
+
+const WALL_H = 9, EAVE = 1.5, PITCH = 5 / 12;
+const STUCCO = "#e4dccd", ROOF = "#7a6e66", GROUND = "#d9ccb0";
+
+// ───────────── small builders ─────────────
+const mat = (hex: string, extra: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ color: new THREE.Color(hex), roughness: 0.85, metalness: 0, ...extra });
+function shadowed<T extends THREE.Object3D>(o: T, cast = true): T { o.traverse((c) => { if ((c as THREE.Mesh).isMesh) { c.castShadow = cast; c.receiveShadow = true; } }); return o; }
+const v2 = ([x, z]: XY) => new THREE.Vector2(x, -z);
+
+/** A flat shape (with holes) raised `h` feet, its top at y0 + h. Caps use material 0, sides material 1. */
+function slab(pts: XY[], holes: XY[][], h: number, y0: number, top: THREE.Material, side: THREE.Material) {
+  const sh = new THREE.Shape(pts.map(v2));
+  for (const hole of holes) if (hole.length > 2) sh.holes.push(new THREE.Path(hole.map(v2)));
+  const m = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: Math.max(0.01, h), bevelEnabled: false }), [top, side]);
+  m.rotation.x = -Math.PI / 2; m.position.y = y0; m.receiveShadow = true; m.castShadow = h > 0.3;
+  return m;
+}
+
+/** A band of boxes along a path (curbing, walls, fences). Boxes overlap at the corners so joints stay closed. */
+function band(pts: XY[], closed: boolean, w: number, h: number, y0: number, material: (len: number) => THREE.Material) {
+  const g = new THREE.Group(), n = pts.length, segs = closed ? n : n - 1;
+  for (let i = 0; i < segs; i++) {
+    const a = pts[i], b = pts[(i + 1) % n], dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz);
+    if (L < 0.05) continue;
+    const ux = dx / L, uz = dz / L, s0 = closed || i > 0 ? w / 2 : 0, s1 = closed || i < segs - 1 ? w / 2 : 0, len = L + s0 + s1, mid = (L + s1 - s0) / 2;
+    const m = new THREE.Mesh(new THREE.BoxGeometry(len, h, w), material(len));
+    m.position.set(a[0] + ux * mid, y0 + h / 2, a[1] + uz * mid); m.rotation.y = -Math.atan2(dz, dx);
+    g.add(m);
+  }
+  return shadowed(g);
+}
+
+/** Moves every corner of a closed outline `d` feet inward (negative: outward), corners kept sharp. */
+function offsetPoly(pts: XY[], d: number): XY[] {
+  let a2 = 0; for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length]; a2 += p[0] * q[1] - q[0] * p[1]; }
+  const sgn = a2 >= 0 ? 1 : -1, n = pts.length;
+  const norm = (p: XY, q: XY): XY => { const L = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1; return [(-(q[1] - p[1]) / L) * sgn, ((q[0] - p[0]) / L) * sgn]; };
+  return pts.map((p, i) => {
+    const prev = pts[(i - 1 + n) % n], next = pts[(i + 1) % n], n1 = norm(prev, p), n2 = norm(p, next);
+    const bx = n1[0] + n2[0], bz = n1[1] + n2[1], dot = 1 + n1[0] * n2[0] + n1[1] * n2[1];
+    if (dot < 0.15) return [p[0] + n2[0] * d, p[1] + n2[1] * d] as XY; // nearly doubles back: don't spike
+    return [p[0] + (bx / dot) * d, p[1] + (bz / dot) * d] as XY;
+  });
+}
+function segCross(a: XY, b: XY, c: XY, d: XY) {
+  const o = (p: XY, q: XY, r: XY) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0;
+}
+/** Is the inset outline still the same shape (every side still points the same way, no sides crossing)? */
+function insetOk(src: XY[], ins: XY[]) {
+  const n = src.length;
+  for (let i = 0; i < n; i++) {
+    const a = src[i], b = src[(i + 1) % n], c = ins[i], d = ins[(i + 1) % n];
+    if ((b[0] - a[0]) * (d[0] - c[0]) + (b[1] - a[1]) * (d[1] - c[1]) <= 0) return false;
+  }
+  for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) {
+    if (i === 0 && j === n - 1) continue;
+    if (segCross(ins[i], ins[(i + 1) % n], ins[j], ins[(j + 1) % n])) return false;
+  }
+  return true;
+}
+function dedupe(pts: XY[]) {
+  const out: XY[] = [];
+  for (const p of pts) { const q = out[out.length - 1]; if (!q || Math.hypot(p[0] - q[0], p[1] - q[1]) > 0.2) out.push(p); }
+  if (out.length > 2 && Math.hypot(out[0][0] - out[out.length - 1][0], out[0][1] - out[out.length - 1][1]) < 0.2) out.pop();
+  return out;
+}
+
+/** A house from its outline: stucco walls with windows and a hip roof (sloped all round, eaves past the walls). */
+function buildHouse(raw: XY[]) {
+  const g = new THREE.Group(), pts = dedupe(raw);
+  if (pts.length < 3) return g;
+  g.add(shadowed(slab(pts, [], WALL_H, 0, mat(STUCCO), mat(STUCCO))));
+  // windows: one every ~11 ft on walls 7 ft or longer
+  const glass = mat("#4a5c6e", { roughness: 0.2, metalness: 0.3 }), trim = mat("#f6f3ee");
+  const inward = offsetPoly(pts, 1);
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (L < 7) continue;
+    const ux = (b[0] - a[0]) / L, uz = (b[1] - a[1]) / L;
+    // outward = away from the inset point's side
+    const mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2, ix = (inward[i][0] + inward[(i + 1) % pts.length][0]) / 2, iz = (inward[i][1] + inward[(i + 1) % pts.length][1]) / 2;
+    let nx = -uz, nz = ux; if ((ix - mx) * nx + (iz - mz) * nz > 0) { nx = -nx; nz = -nz; }
+    const count = Math.max(1, Math.floor(L / 11));
+    for (let k = 0; k < count; k++) {
+      const t = (k + 0.5) / count, px = a[0] + ux * L * t, pz = a[1] + uz * L * t, yaw = -Math.atan2(uz, ux);
+      const fr = new THREE.Mesh(new THREE.BoxGeometry(3.6, 4.6, 0.12), trim); fr.position.set(px + nx * 0.04, 4.6, pz + nz * 0.04); fr.rotation.y = yaw; g.add(fr);
+      const gl = new THREE.Mesh(new THREE.BoxGeometry(3.1, 4.1, 0.12), glass); gl.position.set(px + nx * 0.08, 4.6, pz + nz * 0.08); gl.rotation.y = yaw; g.add(gl);
+    }
+  }
+  // Roof: eaves 1.5 ft past the walls, sloping up to an inset ridge (a hip roof); flat cap on top when it can't close
+  const eave = offsetPoly(pts, -EAVE);
+  let lo = 0, hi = 0;
+  for (const p of eave) for (const q of eave) hi = Math.max(hi, Math.hypot(p[0] - q[0], p[1] - q[1]));
+  hi /= 2;
+  for (let k = 0; k < 28; k++) { const mid = (lo + hi) / 2; if (insetOk(eave, offsetPoly(eave, mid))) lo = mid; else hi = mid; }
+  const inset = lo * 0.995, top = offsetPoly(eave, inset), rise = inset * PITCH, y0 = WALL_H;
+  const pos: number[] = [];
+  const tri = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) => pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+  for (let i = 0; i < eave.length; i++) {
+    const j = (i + 1) % eave.length;
+    const e0 = new THREE.Vector3(eave[i][0], y0, eave[i][1]), e1 = new THREE.Vector3(eave[j][0], y0, eave[j][1]);
+    const t0 = new THREE.Vector3(top[i][0], y0 + rise, top[i][1]), t1 = new THREE.Vector3(top[j][0], y0 + rise, top[j][1]);
+    tri(e0, e1, t1); tri(e0, t1, t0);
+  }
+  const roofM = mat(ROOF, { roughness: 0.9, side: THREE.DoubleSide, flatShading: true });
+  const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geo.computeVertexNormals();
+  g.add(shadowed(new THREE.Mesh(geo, roofM)));
+  if (polyArea(top) > 0.5) { const cap = slab(top, [], 0.01, y0 + rise - 0.005, roofM, roofM); g.add(cap); }
+  // fascia board round the eaves
+  g.add(band(eave, true, 0.15, 0.6, y0 - 0.45, () => mat("#f1ece4")));
+  return g;
+}
+
+/** Tree or plant? (David 2026-12-03: plants look small like a plant, trees stay trees.) By the name first, then by size. */
+const TREE_WORDS = /tree|palm|\bbox\b|mesquite|palo verde|oak|\bash\b|elm|pine|olive|acacia|ironwood|sissoo|willow|eucalyptus|citrus|orange|lemon|ficus/;
+const PLANT_WORDS = /plant|shrub|bush|gallon|\bgal\b|agave|aloe|cactus|cacti|succulent|yucca|grass|flower|lantana|sage|bougainvillea|rosemary|lavender|hesperaloe|ruellia|emu|jasmine|boxwood|hedge|groundcover|perennial|annual/;
+const AGAVE_WORDS = /agave|aloe|yucca|hesperaloe|succulent|desert spoon|sotol/;
+const BLOOM_WORDS = /lantana|bougainvillea|sage|flower|ruellia|emu|lavender|rose|hibiscus|bird of paradise|perennial|annual/;
+export const isTreeShape = (name: string, size: number) => TREE_WORDS.test(name) ? true : PLANT_WORDS.test(name) ? false : size >= 5;
+
+/** A plant: a low leafy shrub (with flowers for bloomers) or an agave-style rosette, never taller than about 3 ft. */
+function plant(x: number, z: number, d: number, name: string, seed: number) {
+  const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = seed * 2.4;
+  const w = Math.max(1, Math.min(d, 4));
+  if (AGAVE_WORDS.test(name)) {
+    const leaf = mat("#7f9c7a", { flatShading: true });
+    for (let i = 0; i < 14; i++) {
+      const ring = i < 8 ? 0 : 1, a = (i / (ring ? 6 : 8)) * Math.PI * 2 + ring * 0.4, len = w * (ring ? 0.42 : 0.55);
+      const c = new THREE.Mesh(new THREE.ConeGeometry(w * 0.07, len, 5), leaf);
+      const arm = new THREE.Group(); arm.rotation.y = a; c.position.set(len * 0.32, len * 0.4, 0); c.rotation.z = -(ring ? 0.55 : 0.95); arm.add(c); g.add(arm);
+    }
+    return shadowed(g);
+  }
+  const greens = ["#4f7d36", "#5d8c3f", "#46702f"], leaf = mat(greens[seed % 3], { flatShading: true });
+  const h = Math.min(2.5, w * 0.55);
+  for (const [ox, oz, k] of [[0, 0, 0.5], [w * 0.2, w * 0.12, 0.36], [-w * 0.18, w * 0.1, 0.34], [w * 0.02, -w * 0.2, 0.35]] as const) {
+    const b = new THREE.Mesh(new THREE.IcosahedronGeometry(w * k, 1), leaf); b.position.set(ox, h * 0.45, oz); b.scale.y = (h / w) * 1.1; g.add(b);
+  }
+  if (BLOOM_WORDS.test(name)) {
+    const col = /lantana/.test(name) ? "#f59e0b" : /bougainvillea|rose|hibiscus/.test(name) ? "#db2777" : /sage|lavender|ruellia|emu/.test(name) ? "#8b5cf6" : "#f472b6";
+    const fm = mat(col, { roughness: 0.6 }), fg = new THREE.SphereGeometry(w * 0.05, 6, 4);
+    for (let i = 0; i < 18; i++) { const a = i * 2.39996, r = w * 0.42 * Math.sqrt((i + 0.5) / 18); const f = new THREE.Mesh(fg, fm); f.position.set(Math.cos(a) * r, h * (0.75 + 0.2 * Math.cos(i)), Math.sin(a) * r); g.add(f); }
+  }
+  return shadowed(g);
+}
+
+function tree(x: number, z: number, d: number, palm: boolean) {
+  const g = new THREE.Group(); g.position.set(x, 0, z);
+  const bark = mat("#6b4a32"), leaf = mat(palm ? "#5f8a3a" : "#4f7d36", { flatShading: true });
+  if (d <= 3 && !palm) { // a shrub
+    const b = new THREE.Mesh(new THREE.IcosahedronGeometry(d / 2, 1), leaf); b.position.y = d * 0.32; b.scale.y = 0.75; g.add(b);
+    return shadowed(g);
+  }
+  if (palm) {
+    const h = Math.max(10, d * 1.8), tr = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.5, h, 10), bark); tr.position.y = h / 2; g.add(tr);
+    for (let i = 0; i < 9; i++) {
+      const arm = new THREE.Group(); arm.position.y = h; arm.rotation.y = (i / 9) * Math.PI * 2;
+      const f = new THREE.Mesh(new THREE.BoxGeometry(d * 0.55, 0.08, 0.9), leaf); f.position.x = d * 0.25; f.rotation.z = -0.45; arm.add(f); g.add(arm);
+    }
+    return shadowed(g);
+  }
+  const h = d * 0.45 + 2, tr = new THREE.Mesh(new THREE.CylinderGeometry(Math.max(0.2, d * 0.04), Math.max(0.3, d * 0.06), h, 8), bark); tr.position.y = h / 2; g.add(tr);
+  const r = d * 0.36;
+  for (const [ox, oy, oz, k] of [[0, 0.35, 0, 1], [r * 0.55, 0, r * 0.2, 0.75], [-r * 0.45, 0.05, -r * 0.35, 0.8], [r * 0.1, 0.1, -r * 0.6, 0.7]] as const) {
+    const b = new THREE.Mesh(new THREE.IcosahedronGeometry(r * k, 1), leaf); b.position.set(ox, h + r * 0.4 + oy * r, oz); g.add(b);
+  }
+  return shadowed(g);
+}
+function pathLight(x: number, z: number) {
+  const g = new THREE.Group(); g.position.set(x, 0, z);
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 1.8, 10), mat("#3b3530", { roughness: 0.5, metalness: 0.4 })); post.position.y = 0.9; g.add(post);
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.2, 0.22, 14), mat("#fff3d6", { emissive: new THREE.Color("#ffcf73"), emissiveIntensity: 1.6 })); cap.position.y = 1.85; g.add(cap);
+  return shadowed(g);
+}
+function feature(x: number, z: number, d: number, rot: number, fire: boolean) {
+  const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = (-rot * Math.PI) / 180;
+  const st = mat("#d9cbb2"), cap = mat("#5a5550", { roughness: 0.6 });
+  if (fire) {
+    const h = 1.5;
+    g.add(new THREE.Mesh(new THREE.BoxGeometry(d, h, d), st)).position.y = h / 2;
+    const top = new THREE.Mesh(new THREE.BoxGeometry(d + 0.2, 0.15, d + 0.2), cap); top.position.y = h + 0.07; g.add(top);
+    const pit = new THREE.Mesh(new THREE.BoxGeometry(d * 0.55, 0.05, d * 0.55), mat("#1c1917")); pit.position.y = h + 0.16; g.add(pit);
+    const glow = new THREE.Mesh(new THREE.ConeGeometry(d * 0.12, 0.7, 8), mat("#ffb347", { emissive: new THREE.Color("#ff8a1f"), emissiveIntensity: 2 })); glow.position.y = h + 0.5; g.add(glow);
+  } else {
+    const L = Math.max(4, d), D = 3, h = 3;
+    g.add(new THREE.Mesh(new THREE.BoxGeometry(L, h, D), st)).position.y = h / 2;
+    const top = new THREE.Mesh(new THREE.BoxGeometry(L + 0.25, 0.15, D + 0.25), cap); top.position.y = h + 0.07; g.add(top);
+    const grill = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.5, 1.8), mat("#b8bcc0", { metalness: 0.7, roughness: 0.3 })); grill.position.set(0, h + 0.4, 0); g.add(grill);
+  }
+  return shadowed(g);
+}
+
+// ───────────── textures ─────────────
+const texCache = new Map<string, THREE.Texture>();
+function fillTex(f: Fill, aniso: number) {
+  let t = texCache.get(f.key);
+  if (!t) {
+    t = new THREE.TextureLoader().load(f.url);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = aniso;
+    texCache.set(f.key, t);
+  }
+  return t;
+}
+
+/** What kind of thing a shape is, looking past "Other" to the product on it (an "Other area" with a turf item is turf). */
+function kindOf(s: Shape, products: Map<string, YardProduct>) {
+  if (!/_other$/.test(s.category) || !s.items[0]) return s.category;
+  const p = products.get(s.items[0].productId);
+  return p ? categoryForProduct({ name: p.name, unit: p.unit, section: p.section ?? null, draw: p.draw ?? null } as Parameters<typeof categoryForProduct>[0]) : s.category;
+}
+const nameOf = (s: Shape, products: Map<string, YardProduct>) => `${s.label} ${s.items.map((i) => products.get(i.productId)?.name ?? "").join(" ")}`.toLowerCase();
+const BBQ_WORDS = /bbq|kitchen|island|grill/;
+
+/** The symbol the BBQ design stands on: one named BBQ / kitchen / island / grill, else a feature that isn't a fire pit. */
+const bbqSpot = (shapes: Shape[], products: Map<string, YardProduct>) => shapes.find((s) => s.kind === "count" && s.points.length && BBQ_WORDS.test(nameOf(s, products)))
+  ?? shapes.find((s) => s.kind === "count" && s.points.length && s.category === "feature" && !/fire/.test(nameOf(s, products)));
+
+/** Where a model sits by default: in the biggest pergola area (lined up with it), or on a BBQ symbol. */
+function autoSpot(kind: Kind, shapes: Shape[], ft: Map<string, XY[]>, products: Map<string, YardProduct>, designs: YardDesigns, house: XY[] | null): Placed | null {
+  if (kind === "pergola") {
+    const areas = shapes.filter((s) => s.kind === "area" && kindOf(s, products) === "pergola" && (ft.get(s.id)?.length ?? 0) > 2);
+    const best = areas.sort((a, b) => polyArea(ft.get(b.id)!) - polyArea(ft.get(a.id)!))[0];
+    if (!best) return null;
+    const pts = ft.get(best.id)!, c = centroid(pts);
+    // smallest rectangle round the area: its long side's direction
+    let bestR: { a: number; w: number; l: number; area: number } | null = null;
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i], q = pts[(i + 1) % pts.length], a = Math.atan2(q[1] - p[1], q[0] - p[0]), ca = Math.cos(-a), sa = Math.sin(-a);
+      const rx = pts.map(([x, z]) => x * ca - z * sa), rz = pts.map(([x, z]) => x * sa + z * ca);
+      const w = Math.max(...rx) - Math.min(...rx), l = Math.max(...rz) - Math.min(...rz);
+      if (!bestR || w * l < bestR.area) bestR = { a, w, l, area: w * l };
+    }
+    let a = bestR!.a;
+    const d = designs.pergola?.design, { W, D } = d ? pergolaDims(d) : { W: bestR!.w, D: bestR!.l };
+    if (Math.abs(bestR!.w - D) + Math.abs(bestR!.l - W) < Math.abs(bestR!.w - W) + Math.abs(bestR!.l - D)) a += Math.PI / 2;
+    // the front (+Z of the pergola) faces away from the house, or down the drawing when there's no house
+    const fx = -Math.sin(a), fz = Math.cos(a), away = house ? (() => { const h = centroid(house); return [c[0] - h[0], c[1] - h[1]]; })() : [0, 1];
+    if (fx * away[0] + fz * away[1] < 0) a += Math.PI;
+    return { x: c[0], z: c[1], rot: ((a * 180) / Math.PI + 360) % 360 };
+  }
+  const spot = bbqSpot(shapes, products);
+  if (!spot) return null;
+  const p = ft.get(spot.id)![0];
+  return { x: p[0], z: p[1], rot: spot.rot ?? 0 };
+}
+
+type ViewName = "corner" | "top" | "eye";
+
+export function Yard3DView({ data, products, symbols, designs, canEdit, onModels, onClose }: {
+  data: DrawingData; products: Map<string, YardProduct>; symbols: Map<string, DrawSymbol>; designs: YardDesigns; canEdit: boolean;
+  onModels: (m: ModelSpot[]) => void; onClose: () => void;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const api = useRef<{ view: (v: ViewName) => void; turn: (deg: number) => void; reset: () => void; picture: () => string | null } | null>(null);
+  const [selected, setSelected] = useState<Kind | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [notes, setNotes] = useState<string[]>([]);
+  const latest = useRef({ onModels, selected }); latest.current = { onModels, selected };
+
+  useEffect(() => {
+    const el = host.current; if (!el) return;
+    let renderer: THREE.WebGLRenderer;
+    try { renderer = new THREE.WebGLRenderer({ antialias: true }); } catch { setFailed(true); return; }
+    const small = Math.min(window.innerWidth, window.innerHeight) < 700;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, small ? 2 : 1.75));
+    renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+    const cv = renderer.domElement;
+    cv.style.display = "block"; cv.style.width = "100%"; cv.style.height = "100%"; cv.style.touchAction = "none";
+    el.appendChild(cv);
+    const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+
+    // ── shapes in feet, centred on the drawing so the camera and shadows sit round it ──
+    const fr = makeFrame(data.origin ?? data.center);
+    const shapes = data.shapes.filter((s) => s.points.length);
+    const raw = new Map(shapes.map((s) => [s.id, s.points.map(fr.toFt)]));
+    const all = [...raw.values()].flat();
+    const bx = all.length ? [Math.min(...all.map((p) => p[0])), Math.max(...all.map((p) => p[0])), Math.min(...all.map((p) => p[1])), Math.max(...all.map((p) => p[1]))] : [-20, 20, -20, 20];
+    const cx = (bx[0] + bx[1]) / 2, cz = (bx[2] + bx[3]) / 2;
+    const ft = new Map([...raw].map(([id, pts]) => [id, pts.map(([x, z]) => [x - cx, z - cz] as XY)]));
+    const ext = Math.max(30, bx[1] - bx[0], bx[3] - bx[2]);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color("#dfe9f3");
+    scene.fog = new THREE.Fog("#dfe9f3", ext * 2.5, ext * 6);
+    scene.add(new THREE.HemisphereLight("#ffffff", "#b9a98f", 1.05));
+    const sun = new THREE.DirectionalLight("#fff4e0", 2.1);
+    sun.position.set(ext * 0.5, ext * 0.9, ext * 0.4); sun.castShadow = true;
+    sun.shadow.mapSize.set(small ? 1024 : 2048, small ? 1024 : 2048);
+    const sc = ext * 0.8 + 10; Object.assign(sun.shadow.camera, { left: -sc, right: sc, top: sc, bottom: -sc, near: 1, far: ext * 4 });
+    sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.03;
+    scene.add(sun);
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(ext * 5, 48), mat(GROUND, { roughness: 1 }));
+    ground.rotation.x = -Math.PI / 2; ground.position.y = -0.01; ground.receiveShadow = true; scene.add(ground);
+
+    const yard = new THREE.Group(); scene.add(yard);
+    const order = [...shapes].sort((a, b) => (a.z ?? 0) - (b.z ?? 0));
+    const sideM = mat("#9a9184");
+    const houses: XY[][] = [];
+    let layer = 0;
+    const lift = () => 0.004 * ++layer;
+    const brickTex = (len: number, w: number, key = "pavers") => {
+      const f = builtInFill(key); if (!f) return mat("#b79d80");
+      const t = fillTex(f, aniso).clone(); t.repeat.set(len / f.ft, w / (f.h ?? f.ft)); return mat("#ffffff", { map: t });
+    };
+    // paver borders take the shape's paver colour (its own fill, or the line's colour)
+    const curbM = (s: Shape) => (len: number) => s.dash === "brick" || /paver|brick/.test(nameOf(s, products)) ? brickTex(len, 0.5, paverOf(s)?.key ?? "pavers") : mat(s.color ?? "#cbc3b5");
+    const areaMesh = (pts: XY[], holes: XY[][], k: string, s: Shape | null, fill: Fill | null, color: string) => {
+      const h = /pavers|concrete/.test(k) ? 0.15 : /turf|putting/.test(k) ? 0.07 : k === "planter" ? 0.05 : 0.03;
+      let top: THREE.Material;
+      if (fill) { const t = fillTex(fill, aniso); const tt = t.clone(); tt.repeat.set(1 / fill.ft, 1 / (fill.h ?? fill.ft)); top = mat("#ffffff", { map: tt, roughness: k === "turf" ? 1 : 0.9 }); }
+      else top = mat(color);
+      const m = slab(pts, holes, h, lift(), top, s && /pavers|concrete/.test(k) ? mat("#b5aa98") : sideM);
+      return m;
+    };
+
+    // the BBQ design stands in for its symbol, unless it was moved somewhere else by hand
+    const hideId = designs.bbq && !data.models?.some((m) => m.kind === "bbq") ? bbqSpot(shapes, products)?.id : undefined;
+    for (const s of order) {
+      if (s.id === hideId) continue;
+      const pts = ft.get(s.id)!, k = kindOf(s, products), name = nameOf(s, products);
+      if (s.kind === "text" || k === "dimension" || k === "demo" || k === "drip" || k === "pergola") continue;
+      if (s.kind === "area") {
+        if (pts.length < 3) continue;
+        if (k === "house") { houses.push(pts); yard.add(buildHouse(pts)); continue; }
+        if (k === "cutout") { // a pool or anything that's already there
+          // sits above every flat surface, so it shows whatever it was drawn on top of
+          const water = slab(pts, [], 0.02, 0.17 + lift(), mat("#3fa7d6", { roughness: 0.15, metalness: 0.1 }), mat("#3fa7d6")); yard.add(water);
+          yard.add(band(pts, true, 1, 0.3, 0, () => mat("#ece6da"))); continue;
+        }
+        const lineOnly = k === "area_other" && s.items.length > 0 && s.items.every((i) => products.get(i.productId)?.unit === "LINFT");
+        if (lineOnly) { yard.add(band(pts, true, 0.5, 0.25, 0, curbM(s))); continue; }
+        // an outline given a fill colour or texture (Fill tool) shows as that surface
+        if ((k === "outline" || k === "reference") && s.fill) {
+          const fk = s.fill.startsWith("p:") ? s.fill.slice(2).replace(/^pavers.*/, "pavers") : "area_other";
+          yard.add(areaMesh(pts, [], fk, s, fillFor(s, products), "#cbd5e1")); continue;
+        }
+        if (k === "outline" || k === "reference") {
+          const line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts.map(([x, z]) => new THREE.Vector3(x, 0.02 + lift(), z))), new THREE.LineBasicMaterial({ color: k === "reference" ? "#8b7d66" : "#475569" }));
+          yard.add(line); continue;
+        }
+        const holes = shapes.filter((c) => c.subtractFrom === s.id && c.kind === "area").map((c) => ft.get(c.id)!);
+        yard.add(areaMesh(pts, holes, k, s, fillFor(s, products), categoryOf(k).color));
+        if (s.dash === "brick") yard.add(band(pts, true, 0.5, 0.22, 0, curbM(s)));
+        continue;
+      }
+      if (s.kind === "line") {
+        if (pts.length < 2) continue;
+        if (k === "structure") yard.add(band(pts, false, 0.5, WALL_H, 0, () => mat(STUCCO)));
+        else if (k === "wall") { yard.add(band(pts, false, 0.67, 1.6, 0, () => mat(s.color ?? "#d8cbb6"))); yard.add(band(pts, false, 0.9, 0.12, 1.6, () => mat("#6f6a64"))); }
+        else if (k === "fence") {
+          const col = s.color ?? (/iron|metal|steel|alum/.test(name) ? "#262626" : "#8a6a4a");
+          yard.add(band(pts, false, 0.12, 5.6, 0.2, () => mat(col)));
+          for (let i = 0; i < pts.length - 1; i++) {
+            const a = pts[i], b = pts[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(L / 8));
+            for (let j = 0; j <= n; j++) { if (j === 0 && i > 0) continue; const t = j / n, p = new THREE.Mesh(new THREE.BoxGeometry(0.35, 6, 0.35), mat(col)); p.position.set(a[0] + (b[0] - a[0]) * t, 3, a[1] + (b[1] - a[1]) * t); yard.add(shadowed(p)); }
+          }
+        } else if (k === "curbing" || s.dash === "brick" || (k === "line_other" && s.items.length)) yard.add(band(pts, false, 0.5, 0.25, 0, curbM(s)));
+        else if (k === "line_outline" || k === "reference_line") {
+          yard.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts.map(([x, z]) => new THREE.Vector3(x, 0.03, z))), new THREE.LineBasicMaterial({ color: "#475569" })));
+        }
+        continue;
+      }
+      if (s.kind === "count") {
+        const symId = s.items[0] ? products.get(s.items[0].productId)?.symbol : null, sym = symId ? symbols.get(symId) : undefined;
+        const d = symbolFt(s);
+        for (const [x, z] of pts) {
+          if (sym) {
+            const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = (-(s.rot ?? 0) * Math.PI) / 180;
+            for (const part of sym.parts) {
+              if (part.pts.length < 2 || part.kind === "text" || part.kind === "count") continue;
+              if (part.kind === "area" && part.pts.length > 2) {
+                const flat = /turf|putting|pavers|concrete|gravel|planter/.test(part.category);
+                if (flat) g.add(areaMesh(part.pts as XY[], [], part.category, null, builtInFill(part.category), categoryOf(part.category).color));
+                else g.add(shadowed(slab(part.pts as XY[], [], 3, 0, mat("#5a5550"), mat(part.color ?? (part.category === "cutout" ? "#3fa7d6" : "#d9cbb2")))));
+              } else if (part.kind === "line") g.add(band(part.pts as XY[], false, 0.5, part.category === "structure" ? WALL_H : 0.6, 0, () => mat(part.color ?? "#cbc3b5")));
+            }
+            yard.add(g);
+          } else if (k === "tree") yard.add(isTreeShape(name, d) ? tree(x, z, Math.max(d, 6), /palm/.test(name)) : plant(x, z, d, name, Math.round(x * 7 + z * 13) & 255));
+          else if (k === "light") yard.add(pathLight(x, z));
+          else if (k === "feature") yard.add(feature(x, z, d, s.rot ?? 0, /fire/.test(name)));
+          else { const b = new THREE.Mesh(new THREE.BoxGeometry(d * 0.6, d * 0.6, d * 0.6), mat(categoryOf(k).color)); b.position.set(x, d * 0.3, z); yard.add(shadowed(b)); }
+        }
+      }
+    }
+
+    // ── the client's pergola and BBQ designs, placed and movable ──
+    const models = new Map<Kind, THREE.Group>();
+    const spots = new Map<Kind, Placed>();
+    const toWorld = (m: ModelSpot): Placed => { const [x, z] = fr.toFt(m.at); return { x: x - cx, z: z - cz, rot: m.rot }; };
+    const place = (k: Kind, p: Placed) => { const g = models.get(k); if (!g) return; g.position.set(p.x, 0, p.z); g.rotation.y = (-p.rot * Math.PI) / 180; spots.set(k, p); };
+    const autoFor = (k: Kind) => autoSpot(k, shapes, ft, products, designs, houses[0] ?? null);
+    const fallback = (k: Kind): Placed => k === "pergola" ? { x: -ext * 0.15, z: ext * 0.15, rot: 0 } : { x: ext * 0.15, z: ext * 0.2, rot: 0 };
+    const missing: string[] = [];
+    if (designs.pergola) {
+      const g = new THREE.Group(); g.add(shadowed(buildPergola(designs.pergola.design, designs.pergola.palette))); g.userData.model = "pergola";
+      models.set("pergola", g); yard.add(g);
+    }
+    if (designs.bbq) {
+      const inner = buildBbq(designs.bbq.design, designs.bbq.palette, new Map(designs.bbq.accessories.map((a) => [a.id, a])), null, false);
+      const b = bbqBounds(designs.bbq.design); inner.position.set(-(b.minX + b.maxX) / 2, 0, -(b.minZ + b.maxZ) / 2);
+      const g = new THREE.Group(); g.add(inner); g.userData.model = "bbq"; models.set("bbq", g); yard.add(g);
+    }
+    for (const k of models.keys()) {
+      const saved = data.models?.find((m) => m.kind === k), auto = autoFor(k);
+      if (!saved && !auto) missing.push(k);
+      place(k, saved ? toWorld(saved) : auto ?? fallback(k));
+    }
+    // pergola areas with no design to drop in still get a pergola sized to the area
+    if (!designs.pergola) for (const s of shapes.filter((x) => x.kind === "area" && kindOf(x, products) === "pergola")) {
+      const pts = ft.get(s.id)!; if (pts.length < 3) continue;
+      const one = autoSpot("pergola", [s], ft, products, { pergola: null, bbq: null }, houses[0] ?? null)!;
+      const a = (one.rot * Math.PI) / 180, ca = Math.cos(-a), sa = Math.sin(-a);
+      const rx = pts.map(([x, z]) => x * ca - z * sa), rz = pts.map(([x, z]) => x * sa + z * ca);
+      const W = Math.max(6, Math.min(40, Math.max(...rx) - Math.min(...rx))), D = Math.max(6, Math.min(40, Math.max(...rz) - Math.min(...rz)));
+      const g = shadowed(buildPergola({ width: W, depth: D, height: 9, mount: "freestanding", wall: "straight", top: "lattice", postColor: null, rafterColor: null, coverColor: null, ceilingColor: null, fan: null, light: null, fans: [], lights: [], notes: "", posts: null, privacy: [] },
+        { post: "#8d8478", rafter: "#8d8478", cover: "#8d8478", ceiling: "#8d8478" }));
+      g.position.set(one.x, 0, one.z); g.rotation.y = -a; yard.add(g);
+    }
+    setNotes(missing.map((k) => k === "pergola" ? "No pergola area on the drawing, so the pergola is set beside the yard. Drag it where it goes." : "No BBQ symbol on the drawing, so the BBQ is set beside the yard. Drag it where it goes."));
+
+    // ── camera ──
+    const camera = new THREE.PerspectiveCamera(42, 1, 0.5, ext * 12);
+    const controls = new OrbitControls(camera, cv);
+    controls.enableDamping = true; controls.dampingFactor = 0.08; controls.minDistance = 5; controls.maxDistance = ext * 4; controls.maxPolarAngle = Math.PI * 0.49;
+    // Eye level stands in the yard looking at the house (or up the drawing when there's no house)
+    const hc = houses[0] ? centroid(houses[0]) : null, away = hc && Math.hypot(hc[0], hc[1]) > 3 ? [-hc[0] / Math.hypot(hc[0], hc[1]), -hc[1] / Math.hypot(hc[0], hc[1])] : [0, 1];
+    const viewFor = (v: ViewName) => {
+      // tall phone screens see less across, so step back
+      const k = Math.max(1, 0.85 / Math.max(0.3, camera.aspect));
+      if (v === "eye") return { pos: new THREE.Vector3(away[0] * ext * 0.45, 5.5, away[1] * ext * 0.45), t: new THREE.Vector3(-away[0] * ext * 0.2, 4.5, -away[1] * ext * 0.2) };
+      const t = new THREE.Vector3(0, 0, 0);
+      const pos = v === "top" ? new THREE.Vector3(0, (ext * 1.35 + 10) * k, 0.01) : new THREE.Vector3((ext * 0.55 + 8) * k, (ext * 0.6 + 10) * k, (ext * 0.75 + 12) * k);
+      return { pos, t };
+    };
+    const setView = (v: ViewName) => { const { pos, t } = viewFor(v); camera.position.copy(pos); controls.target.copy(t); controls.update(); };
+    const resize = () => { const w = el.clientWidth || 1, h = el.clientHeight || 1; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); };
+    resize();
+    setView("corner");
+    const ro = new ResizeObserver(resize); ro.observe(el);
+
+    // ── selection box + dragging a model across the ground ──
+    const boxHelper = new THREE.BoxHelper(new THREE.Object3D(), 0xf59e0b); boxHelper.visible = false; scene.add(boxHelper);
+    let sel: Kind | null = null;
+    const select = (k: Kind | null) => { sel = k; setSelected(k); const g = k ? models.get(k) : null; boxHelper.visible = !!g; if (g) boxHelper.setFromObject(g); };
+    const save = () => {
+      const out: ModelSpot[] = [...spots].map(([kind, p]) => ({ kind, at: fr.toLL([p.x + cx, p.z + cz]), rot: Math.round(p.rot * 10) / 10 }));
+      // only the ones moved by hand are kept, so the rest keep following the pergola area / BBQ symbol
+      latest.current.onModels(out.filter((m) => moved.has(m.kind)));
+    };
+    const moved = new Set<Kind>((data.models ?? []).map((m) => m.kind));
+    const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const setRay = (e: PointerEvent) => { const r = cv.getBoundingClientRect(); ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); ray.setFromCamera(ndc, camera); };
+    const modelAt = (e: PointerEvent): Kind | null => {
+      setRay(e);
+      const hit = ray.intersectObjects([...models.values()], true)[0];
+      let o: THREE.Object3D | null = hit?.object ?? null;
+      while (o) { if (o.userData.model) return o.userData.model as Kind; o = o.parent; }
+      return null;
+    };
+    let down: { x: number; y: number; k: Kind | null; grab: THREE.Vector3 | null; moved: boolean; id: number } | null = null;
+    const onDown = (e: PointerEvent) => {
+      if (e.button !== 0 && e.pointerType === "mouse") return;
+      if (down) { down = null; controls.enabled = true; return; } // a second finger: let it pinch
+      const k = modelAt(e);
+      down = { x: e.clientX, y: e.clientY, k, grab: null, moved: false, id: e.pointerId };
+      if (k && k === sel && canEdit) {
+        const p = new THREE.Vector3(); if (ray.ray.intersectPlane(groundPlane, p)) { const s = spots.get(k)!; down.grab = new THREE.Vector3(p.x - s.x, 0, p.z - s.z); }
+        controls.enabled = false; cv.setPointerCapture(e.pointerId);
+      }
+    };
+    const onMove = (e: PointerEvent) => {
+      if (!down || e.pointerId !== down.id) return;
+      if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) down.moved = true;
+      if (!down.grab || !down.k || !down.moved) return;
+      setRay(e);
+      const p = new THREE.Vector3(); if (!ray.ray.intersectPlane(groundPlane, p)) return;
+      const s = spots.get(down.k)!;
+      place(down.k, { x: Math.round((p.x - down.grab.x) * 2) / 2, z: Math.round((p.z - down.grab.z) * 2) / 2, rot: s.rot });
+      boxHelper.setFromObject(models.get(down.k)!);
+    };
+    const onUp = (e: PointerEvent) => {
+      if (!down || e.pointerId !== down.id) return;
+      const d = down; down = null; controls.enabled = true;
+      if (d.grab && d.moved && d.k) { moved.add(d.k); save(); return; }
+      if (!d.moved) select(d.k);
+    };
+    cv.addEventListener("pointerdown", onDown, { capture: true });
+    cv.addEventListener("pointermove", onMove);
+    cv.addEventListener("pointerup", onUp);
+    cv.addEventListener("pointercancel", onUp);
+
+    api.current = {
+      view: setView,
+      turn: (deg) => { if (!sel) return; const s = spots.get(sel)!; place(sel, { ...s, rot: (((s.rot + deg) % 360) + 360) % 360 }); boxHelper.setFromObject(models.get(sel)!); moved.add(sel); save(); },
+      reset: () => { if (!sel) return; moved.delete(sel); place(sel, autoFor(sel) ?? fallback(sel)); boxHelper.setFromObject(models.get(sel)!); save(); },
+      picture: () => {
+        boxHelper.visible = false; renderer.render(scene, camera);
+        const url = cv.toDataURL("image/jpeg", 0.9); boxHelper.visible = !!sel; return url;
+      },
+    };
+
+    renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+    return () => {
+      renderer.setAnimationLoop(null); ro.disconnect(); controls.dispose();
+      cv.removeEventListener("pointerdown", onDown, { capture: true } as EventListenerOptions);
+      cv.removeEventListener("pointermove", onMove); cv.removeEventListener("pointerup", onUp); cv.removeEventListener("pointercancel", onUp);
+      scene.traverse((o) => {
+        const m = o as THREE.Mesh; m.geometry?.dispose();
+        const mm = m.material as THREE.Material | THREE.Material[] | undefined;
+        (Array.isArray(mm) ? mm : mm ? [mm] : []).forEach((x) => { (x as THREE.MeshStandardMaterial).map?.dispose(); x.dispose(); });
+      });
+      texCache.forEach((t) => t.dispose()); texCache.clear();
+      renderer.dispose(); cv.remove(); api.current = null;
+    };
+    // Built once when opened: the drawing doesn't change while the 3D view is up.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const savePicture = () => {
+    const url = api.current?.picture(); if (!url) return;
+    const a = document.createElement("a"); a.href = url; a.download = "yard-3d.jpg"; a.click();
+  };
+  const btn = "rounded-xl px-3 py-2 text-sm font-semibold shadow-sm active:scale-[.98]";
+  const label = selected === "pergola" ? `Pergola${designs.pergola ? ` (quote #${designs.pergola.quote})` : ""}` : selected === "bbq" ? `BBQ${designs.bbq ? ` (quote #${designs.bbq.quote})` : ""}` : "";
+  return (
+    <div className="fixed inset-0 z-[1200] flex flex-col bg-[#dfe9f3]" data-testid="yard-3d">
+      <header className="flex items-center gap-2 bg-white px-2 pb-2 pt-[calc(0.5rem+env(safe-area-inset-top))] shadow-sm sm:px-3">
+        <button onClick={onClose} className="rounded-xl px-3 py-2 text-sm font-semibold text-violet-700 hover:bg-violet-50">‹ Drawing</button>
+        <h2 className="min-w-0 flex-1 truncate text-center text-base font-bold text-slate-900">3D view</h2>
+        <button onClick={savePicture} className={`${btn} border border-slate-300 bg-white text-slate-800`} aria-label="Save picture">⤓<span className="hidden sm:inline"> Picture</span></button>
+      </header>
+      <div className="relative min-h-0 flex-1">
+        <div ref={host} className="absolute inset-0" />
+        {failed && <p className="absolute inset-x-4 top-6 rounded-xl bg-white p-4 text-center text-sm text-slate-700 shadow">This device couldn&apos;t start 3D. Try again in Safari or Chrome.</p>}
+        <div className="absolute left-1/2 top-3 flex -translate-x-1/2 gap-1 rounded-2xl bg-white/90 p-1 shadow">
+          {(["corner", "top", "eye"] as const).map((v) => (
+            <button key={v} onClick={() => api.current?.view(v)} className="whitespace-nowrap rounded-xl px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-100">{v === "corner" ? "Corner" : v === "top" ? "Top" : "Eye level"}</button>))}
+        </div>
+        {notes.length > 0 && !selected && <div className="absolute inset-x-3 top-16 mx-auto max-w-md space-y-1">{notes.map((n) => <p key={n} className="rounded-xl bg-amber-50/95 px-3 py-2 text-xs text-amber-900 shadow">{n}</p>)}</div>}
+        <div className="absolute inset-x-0 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] flex justify-center px-3">
+          {selected ? (
+            <div className="flex max-w-full flex-wrap items-center justify-center gap-2 rounded-2xl bg-white/95 p-2 shadow-lg">
+              <span className="px-2 text-sm font-bold text-slate-900">{label}</span>
+              {canEdit && <>
+                <button onClick={() => api.current?.turn(-15)} className={`${btn} border border-slate-300 bg-white text-slate-800`} aria-label="Turn left">⟲ 15°</button>
+                <button onClick={() => api.current?.turn(15)} className={`${btn} border border-slate-300 bg-white text-slate-800`} aria-label="Turn right">⟳ 15°</button>
+                <button onClick={() => api.current?.turn(90)} className={`${btn} border border-slate-300 bg-white text-slate-800`}>90°</button>
+                <button onClick={() => api.current?.reset()} className={`${btn} border border-slate-300 bg-white text-slate-800`}>Put back</button>
+              </>}
+              <span className="w-full text-center text-xs text-slate-500">{canEdit ? "Drag it to move it. Tap the ground when you're done." : "Tap the ground to let go."}</span>
+            </div>
+          ) : (
+            <p className="pointer-events-none rounded-full bg-white/85 px-4 py-1.5 text-center text-xs font-medium text-slate-700 shadow">
+              Drag to turn · pinch to zoom{designs.pergola || designs.bbq ? " · tap the pergola or BBQ to move it" : ""}</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

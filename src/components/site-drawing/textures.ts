@@ -3,9 +3,10 @@
  * A shape uses its first price book item's drawing swatch (Settings > Price book > Drawing swatch); otherwise a built-in
  * pattern for its type. Runs in the browser: built-in patterns are drawn once on a small canvas and kept as a data URL.
  */
-import type { DrawFill, ProductDraw, Shape } from "@/lib/site-drawing";
+import { PAVER_COLORS, type DrawFill, type ProductDraw, type Shape } from "@/lib/site-drawing";
 
-export type Fill = { key: string; url: string; ft: number };
+/** A repeating fill: one copy of `url` covers `ft` feet across (and `h` feet down when the picture isn't square). */
+export type Fill = { key: string; url: string; ft: number; h?: number };
 export type SwatchProduct = { id: string; swatch?: boolean; swatchFt?: number | null; v?: number; draw?: ProductDraw | null };
 
 const cache = new Map<string, string>();
@@ -35,16 +36,18 @@ const PAINTERS: Record<string, Painter> = {
     c.fillStyle = "#3f9b3a"; c.fillRect(0, 0, s, s);
     for (let i = 0; i < 3000; i++) { c.fillStyle = `rgba(${30 + r() * 40},${120 + r() * 60},${40 + r() * 30},.7)`; c.fillRect(r() * s, r() * s, 1.2, 1.2); }
   } },
-  pavers: { ft: 4, paint: (c, s, r) => {
-    c.fillStyle = "#8b7d6b"; c.fillRect(0, 0, s, s);
+  // pavers in every colour (Tan blend is "pavers"): see PAVER_COLORS
+  ...Object.fromEntries(PAVER_COLORS.filter((pc) => !pc.photo && pc.lo && pc.hi && pc.mortar).map((pc): [string, Painter] => [pc.key, { ft: 4, paint: (c, s, r) => {
+    const lo = pc.lo!, hi = pc.hi!;
+    c.fillStyle = pc.mortar!; c.fillRect(0, 0, s, s);
     const rows = 4, h = s / rows, w = s / 3;
     for (let y = 0; y < rows; y++) for (let x = -1; x < 4; x++) {
-      const ox = (y % 2) * (w / 2), tone = 150 + Math.floor(r() * 50);
-      c.fillStyle = `rgb(${tone + 20},${tone + 5},${tone - 25})`;
+      const ox = (y % 2) * (w / 2), t = r();
+      c.fillStyle = `rgb(${lo.map((l, i) => Math.round(l + (hi[i] - l) * t)).join(",")})`;
       c.fillRect(x * w + ox + 1.5, y * h + 1.5, w - 3, h - 3);
-      for (let k = 0; k < 40; k++) { c.fillStyle = `rgba(90,70,50,${r() * 0.18})`; c.fillRect(x * w + ox + r() * w, y * h + r() * h, 2, 2); }
+      for (let k = 0; k < 40; k++) { c.fillStyle = `rgba(40,35,30,${r() * 0.16})`; c.fillRect(x * w + ox + r() * w, y * h + r() * h, 2, 2); }
     }
-  } },
+  } }])),
   concrete: { ft: 4, paint: (c, s, r) => {
     c.fillStyle = "#b8b6b0"; c.fillRect(0, 0, s, s);
     for (let i = 0; i < 2500; i++) { const t = 150 + r() * 70; c.fillStyle = `rgba(${t},${t},${t - 5},.6)`; c.fillRect(r() * s, r() * s, 1.5, 1.5); }
@@ -66,6 +69,15 @@ const PAINTERS: Record<string, Painter> = {
     c.fillStyle = "rgba(124,58,237,.18)"; c.fillRect(0, 0, s, s);
     c.fillStyle = "#6b4f3a"; for (let x = 0; x < s; x += s / 4) c.fillRect(x, 0, s / 14, s);
   } },
+  // The house from above: grey roof shingles in staggered rows
+  house: { ft: 4, paint: (c, s, r) => {
+    c.fillStyle = "#9aa1a9"; c.fillRect(0, 0, s, s);
+    const rows = 6, h = s / rows, w = s / 4;
+    for (let y = 0; y < rows; y++) for (let x = -1; x < 5; x++) {
+      const t = 150 + Math.floor(r() * 30); c.fillStyle = `rgb(${t},${t + 4},${t + 10})`;
+      c.fillRect(x * w + (y % 2) * (w / 2) + 1, y * h + 1, w - 2, h - 2);
+    }
+  } },
   demo: { ft: 2, paint: (c, s) => {
     c.fillStyle = "rgba(220,38,38,.18)"; c.fillRect(0, 0, s, s);
     c.strokeStyle = "#dc2626"; c.lineWidth = 3;
@@ -73,8 +85,13 @@ const PAINTERS: Record<string, Painter> = {
   } },
 };
 
+/** Built-in patterns that are pictures (the paver colours recreated from David's swatch), each 12 ft square. */
+const PHOTOS: Record<string, { url: string; ft: number }> = Object.fromEntries(PAVER_COLORS.filter((pc) => pc.photo).map((pc) => [pc.key, { url: pc.photo!, ft: 12 }]));
+
 /** A built-in pattern for a shape type, or null when the type keeps a plain colour. */
 export function builtInFill(category: string): Fill | null {
+  const photo = PHOTOS[category];
+  if (photo) return { key: `b-${category}`, ...photo };
   const p = PAINTERS[category];
   if (!p || typeof document === "undefined") return null;
   let url = cache.get(category);

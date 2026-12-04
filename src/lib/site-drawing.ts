@@ -50,6 +50,10 @@ export type Shape = {
   rollTurn?: number;
   /** A filled outline: what it was before the product went on, so deleting the product leaves the lines (David 2026-12-03) */
   from?: { category: string; label: string } | null;
+  /** Block walls: the block colour (a WALL_COLORS key), shown in 3D and on the quote. Unset = the first colour. */
+  wallColor?: string | null;
+  /** Block walls (David 2026-12-03): how tall the wall is, in inches. Blocks stack 4" a layer, so 24" = 6 layers. Unset = 24". */
+  wallH?: number | null;
 };
 /** The satellite picture lined up under the drawing: turned `rot` degrees, scaled by `scale`, then moved dx/dy feet (calibration). */
 export type SatFit = { rot: number; scale: number; dx: number; dy: number };
@@ -276,7 +280,8 @@ export function offsetPoints(points: Pt[], eastFt: number, northFt: number): Pt[
  *  lin ft items are lines, everything else is a count. The type comes from the item's name and section. */
 export function categoryForProduct(p: DrawP): string {
   if (!p) return "area_other";
-  const kind: ShapeKind = p.unit === "SQFT" ? "area" : p.unit === "LINFT" ? "line" : "count";
+  // block wall items are priced per block but drawn as a wall line (David 2026-12-03)
+  const kind: ShapeKind = drawOf(p)?.rule === "blocks" ? "line" : p.unit === "SQFT" ? "area" : p.unit === "LINFT" ? "line" : "count";
   const as = drawOf(p)?.as;
   if (as && CATEGORIES.some((c) => c.key === as && c.kind === kind)) return as;
   const text = `${p.name} ${p.section ?? ""}`.toLowerCase();
@@ -306,6 +311,8 @@ export function cleanDrawing(raw: unknown): DrawingData {
       ...(s.lock && typeof s.lock.w === "number" && s.lock.w > 0 && s.lock.w <= 200 && (s.lock.e === 0 || s.lock.e === 1) ? { lock: { w: s.lock.w, e: s.lock.e } } : {}),
       ...(typeof s.rot === "number" && Number.isFinite(s.rot) && s.rot % 360 !== 0 ? { rot: ((s.rot % 360) + 360) % 360 } : {}),
       ...(s.from && typeof s.from === "object" && typeof s.from.category === "string" && CATEGORIES.some((c) => c.key === s.from?.category) ? { from: { category: s.from.category, label: str(s.from.label, 80) } } : {}),
+      ...(typeof s.wallColor === "string" && WALL_COLORS.some((c) => c.key === s.wallColor) ? { wallColor: s.wallColor } : {}),
+      ...(typeof s.wallH === "number" && Number.isFinite(s.wallH) && s.wallH > 0 && s.wallH <= 240 ? { wallH: Math.round(s.wallH * 100) / 100 } : {}),
       ...(typeof s.rollTurn === "number" && Number.isFinite(s.rollTurn) && ((s.rollTurn % 360) + 360) % 360 !== 0 ? { rollTurn: Math.round((((s.rollTurn % 360) + 540) % 360 - 180) * 10) / 10 } : {}) }];
   });
   const models = (Array.isArray(r.models) ? r.models : []).flatMap((m): ModelSpot[] => {
@@ -481,7 +488,7 @@ export const PATTERNS: { key: string; label: string }[] = [
   { key: "turf", label: "Turf" }, { key: "putting_green", label: "Putting green" }, { key: "pavers", label: "Pavers" }, { key: "concrete", label: "Concrete" },
   { key: "gravel", label: "Rock / gravel" }, { key: "planter", label: "Planter / mulch" }, { key: "pergola", label: "Pergola" }, { key: "demo", label: "Demo (red hatch)" },
 ];
-export type QtyRule = "auto" | "measure" | "rolls" | "per" | "overage";
+export type QtyRule = "auto" | "measure" | "rolls" | "per" | "overage" | "blocks";
 /** The drawing tools a product can open with when it's picked (David 2026-12-03) */
 export const START_TOOLS = [
   { key: "fill", label: "Fill Area - Pick Internal Point", kinds: ["area"] },
@@ -518,6 +525,10 @@ export type ProductDraw = {
   over?: number;
   /** Pavers come by the pallet (David 2026-12-03): the product rounds up to whole pallets of this many sq ft (100, 112 or 120) */
   pallet?: number;
+  /** "blocks" (block walls, David 2026-12-03): block length and height in inches (Easton/Weston: 12" long, 4" tall, 8" deep) */
+  blockL?: number; blockH?: number;
+  /** Footing under a block wall, $ per linear ft of wall (price and Ryze cost) */
+  footPrice?: number; footCost?: number;
 };
 type DrawP = { name: string; unit: string; section?: string | null; draw?: ProductDraw | null; drawing?: unknown } | null | undefined;
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -531,7 +542,13 @@ export function cleanProductDraw(v: unknown): ProductDraw | null {
   if (typeof r.as === "string" && CATEGORIES.some((c) => c.key === r.as && !isReference(c.key) && c.kind !== "text")) out.as = r.as;
   if (r.pattern === "none" || PATTERNS.some((p) => p.key === r.pattern)) out.pattern = r.pattern as string;
   if (typeof r.fill === "string" && HEX.test(r.fill)) out.fill = r.fill;
-  if (r.rule === "measure" || r.rule === "rolls" || r.rule === "per" || r.rule === "overage") out.rule = r.rule;
+  if (r.rule === "measure" || r.rule === "rolls" || r.rule === "per" || r.rule === "overage" || r.rule === "blocks") out.rule = r.rule;
+  if (out.rule === "blocks") {
+    out.blockL = num(r.blockL, 1, 120) ?? BLOCK_L_IN; out.blockH = num(r.blockH, 1, 48) ?? BLOCK_H_IN;
+    const fp = num(r.footPrice, 0, 10000), fc = num(r.footCost, 0, 10000);
+    if (fp !== undefined) out.footPrice = fp;
+    if (fc !== undefined) out.footCost = fc;
+  }
   // the % overage was dropped (David 2026-12-03): pavers round up to whole pallets instead
   if (out.rule === "overage") { const pl = num(r.pallet, 1, 10000); if (pl) out.pallet = pl; }
   if (out.rule === "rolls") { out.rollW = num(r.rollW, 1, 50) ?? ROLL_WIDTH_FT; out.rollMax = num(r.rollMax, 5, 500) ?? ROLL_MAX_FT; }
@@ -614,11 +631,65 @@ export function finishQty(p: DrawP, total: number, per: ReturnType<typeof perOf>
   if (d?.min && q > 0 && q < d.min) q = d.min;
   return Math.round(q * 100) / 100;
 }
+/**
+ * Block walls (David 2026-12-03, Easton / Weston stone): blocks are 12" long and 4" tall, so every layer takes 1 block per
+ * linear ft and every foot of height is 3 layers. Blocks bought = blocks laid + the waste %, rounded up. Labor is per block
+ * laid (= per linear ft per layer), and the footing is per linear ft of wall. One quote line: quantity = blocks bought.
+ */
+export const BLOCK_L_IN = 12, BLOCK_H_IN = 4, WALL_H_DEFAULT = 24, BLOCK_WASTE_DEFAULT = 5;
+/** Belgard block colours (David's swatch photos 2026-12-03), made into seamless 3 ft x 2 ft running-bond tiles in public/walls */
+export const WALL_COLORS = [
+  { key: "sierra", name: "Sierra", hex: "#8d7a66", photo: "/walls/wall-sierra.jpg" },
+  { key: "shaded_gray", name: "Shaded Gray", hex: "#77736e", photo: "/walls/wall-shaded-gray.jpg" },
+  { key: "bella", name: "Bella", hex: "#8f7a5c", photo: "/walls/wall-bella.jpg" },
+  { key: "hickory", name: "Hickory", hex: "#77706a", photo: "/walls/wall-hickory.jpg" },
+  { key: "anthracite", name: "Anthracite", hex: "#55524f", photo: "/walls/wall-anthracite.jpg" },
+] as const;
+export const wallColor = (key: string | null | undefined) => WALL_COLORS.find((c) => c.key === key) ?? WALL_COLORS[0];
+export type BlockSpec = { len: number; h: number; waste: number; footPrice: number; footCost: number };
+export function blockOf(p: DrawP): BlockSpec | null {
+  const d = drawOf(p);
+  if (d?.rule !== "blocks") return null;
+  return { len: d.blockL ?? BLOCK_L_IN, h: d.blockH ?? BLOCK_H_IN, waste: d.waste ?? 0, footPrice: d.footPrice ?? 0, footCost: d.footCost ?? 0 };
+}
+/** Layers for a wall height (inches): rounded up to a whole layer, at least 1 */
+export const wallLayers = (heightIn: number | null | undefined, blockH = BLOCK_H_IN) => Math.max(1, Math.ceil((heightIn && heightIn > 0 ? heightIn : WALL_H_DEFAULT) / blockH - 1e-6));
+/** One wall: its length (ft, a hair over a foot isn't another foot), layers, blocks per layer and blocks laid */
+export function wallBlocks(lengthFt: number, heightIn: number | null | undefined, spec: Pick<BlockSpec, "len" | "h">) {
+  const ft = Math.max(0, Math.ceil(lengthFt - Math.max(1e-6, lengthFt * 1e-4)));
+  const layers = wallLayers(heightIn, spec.h), perLayer = Math.ceil((ft * 12) / spec.len - 1e-6);
+  return { ft, layers, perLayer, laid: perLayer * layers, heightIn: layers * spec.h };
+}
+/** Blocks to buy for the blocks laid: plus the waste %, rounded up to a whole block */
+export const blocksBought = (laid: number, waste: number) => Math.ceil(laid * (1 + waste / 100) - 1e-6);
+/** The block wall line's price: blocks bought × block price + blocks laid × labor + ft × footing, spread over the blocks bought */
+export function blockLinePrice(w: { laid: number; bought: number; ft: number }, block: { price: number; cost: number }, labor: { price: number; cost: number } | null, spec: BlockSpec) {
+  const total = w.bought * block.price + w.laid * (labor?.price ?? 0) + w.ft * spec.footPrice;
+  const cost = w.bought * block.cost + w.laid * (labor?.cost ?? 0) + w.ft * spec.footCost;
+  const q = Math.max(1, w.bought);
+  return { quantity: w.bought, unitPrice: Math.round((total / q) * 10000) / 10000, unitCost: Math.round((cost / q) * 10000) / 10000, total, perFt: w.ft ? total / w.ft : 0 };
+}
+/** The installation item for block walls: "Wall- Belgard Wall installation" (per linear ft per layer = per block laid) */
+export function isWallInstall(p: { name: string } | null | undefined) {
+  return !!p && /wall/i.test(p.name) && /install|labor|labour/i.test(p.name) && !/remov|demo|haul|pergola|privacy|tv|bbq|kitchen|stucco/i.test(p.name);
+}
+const FT_IN = (inches: number) => { const f = Math.floor(inches / 12), i = Math.round(inches - f * 12); return f && i ? `${f}' ${i}"` : f ? `${f} ft` : `${i}"`; };
+export const wallHeightText = FT_IN;
+/** "40 ft of wall, 2 ft tall (6 layers) · 252 blocks" */
+export function blockNote(w: { ft: number; laid: number; bought: number; walls: { ft: number; layers: number; heightIn: number }[]; colors?: string[] }) {
+  const cs = [...new Set(w.colors ?? [])], color = cs.length ? ` · ${cs.map((c) => wallColor(c).name).join(", ")}` : "";
+  const one = w.walls.length === 1 || w.walls.every((x) => x.layers === w.walls[0].layers);
+  const size = one && w.walls[0] ? `${w.ft.toLocaleString("en-US")} ft of wall, ${FT_IN(w.walls[0].heightIn)} tall (${w.walls[0].layers} layers)` : `${w.ft.toLocaleString("en-US")} ft of wall (${w.walls.length} walls)`;
+  return `${size} · ${w.bought.toLocaleString("en-US")} blocks${color}`;
+}
+
 /** A short summary of the quantity rule, for lists ("1 ton per 110 sq ft · +5% waste") */
 export function ruleText(p: DrawP, kind?: ShapeKind) {
   const d = drawOf(p), per = perOf(p, kind ?? (p?.unit === "LINFT" ? "line" : "area")), u = p?.unit === "LINFT" ? "ft" : "sq ft";
   const ov = overOf(p);
   const pl = palletOf(p);
+  const bl = blockOf(p);
+  if (bl) return [`block wall: ${bl.len}" × ${bl.h}" blocks, ${12 / bl.h} layers per ft of height`, bl.waste ? `+${bl.waste}% waste` : "", bl.footPrice ? `footing $${bl.footPrice}/ft` : ""].filter(Boolean).join(" · ");
   const parts = [ov !== null ? `installed + product${ov ? ` (+${ov}%)` : ""}${pl ? ` in ${pl} sq ft pallets` : ""}` : isTurfItem(p) ? `${rollSpec(p).w} ft rolls up to ${rollSpec(p).max} ft` : per ? `1 ${per.unit} per ${per.per} ${u}` : d?.rule === "measure" ? "as measured" : ""];
   if (d?.waste) parts.push(`+${d.waste}% waste`);
   if (d?.min) parts.push(`min ${d.min}`);

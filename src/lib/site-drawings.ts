@@ -11,7 +11,7 @@ import { salesStage } from "./sales-flow";
 import { optionTotals, applyDiscount } from "./quote-math";
 import { withAlternatives } from "./arcsite";
 import { opsFor } from "./ops-logistics";
-import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, categoryForProduct, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
+import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, categoryForProduct, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, blockOf, wallBlocks, blocksBought, blockLinePrice, blockNote, isWallInstall, wallColor, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
 import { symbolOf } from "@/components/site-drawing/geometry";
 import { PROPERTY_ORDER } from "@/lib/properties";
 
@@ -31,8 +31,31 @@ export async function drawingLines(raw: unknown, ops?: { id: string; name: strin
   // Pavers and other "installed + overage" items (David 2026-12-03): labor on the installed area + product on area + overage %
   const over = new Map<string, { installed: number; pct: number; pallet: number | null; installId: string | null }>();
   let installItems: typeof products | undefined;
+  // Block walls (David 2026-12-03): blocks laid from length × layers, + waste; labor per block laid; footing per ft
+  const blocks = new Map<string, { ft: number; laid: number; walls: { ft: number; layers: number; heightIn: number }[]; colors: string[]; installId: string | null }>();
+  let wallInstall: (typeof products)[number] | null | undefined;
   for (const s of data.shapes) {
     if (isReference(s.category)) continue;
+    const blockIt = s.kind === "line" || s.kind === "area" ? s.items.find((it) => blockOf(products.find((x) => x.id === it.productId))) : undefined;
+    if (blockIt) {
+      const bp = products.find((x) => x.id === blockIt.productId)!, spec = blockOf(bp)!, mm = m.get(s.id)!;
+      let installId = s.items.map((x) => products.find((p) => p.id === x.productId)).find((x) => isWallInstall(x))?.id ?? null;
+      if (!installId && !ownInstall(bp)) {
+        if (wallInstall === undefined) wallInstall = (await db.product.findMany({ where: { active: true, name: { contains: "wall", mode: "insensitive" } }, orderBy: { updatedAt: "desc" } })).find((p) => isWallInstall(p)) ?? null;
+        if (wallInstall) { installId = wallInstall.id; if (!products.some((x) => x.id === wallInstall!.id)) products.push(wallInstall); }
+      }
+      const w = wallBlocks(s.kind === "line" ? mm.measure : mm.perimeter, s.wallH, spec);
+      const b = blocks.get(bp.id) ?? { ft: 0, laid: 0, walls: [], colors: [], installId };
+      b.ft += w.ft; b.laid += w.laid; b.walls.push(w); b.colors.push(wallColor(s.wallColor).key); blocks.set(bp.id, b); totals.set(bp.id, b.laid);
+      for (const it of s.items) {
+        if (it === blockIt || isWallInstall(products.find((x) => x.id === it.productId))) continue;
+        const pr = products.find((x) => x.id === it.productId), per = perOf(pr, s.kind);
+        if (per) perIds.set(it.productId, per);
+        const q = itemQty(it, mm, per?.per ?? false);
+        if (q > 0) totals.set(it.productId, (totals.get(it.productId) ?? 0) + q);
+      }
+      continue;
+    }
     const turfIt = s.items.find((it) => it.basis === "measure" && isTurfItem(products.find((x) => x.id === it.productId)));
     const tr = turfIt ? turfRolls(s, rollSpec(products.find((x) => x.id === turfIt.productId))) : null;
     const ovIt = s.kind === "area" ? s.items.find((it) => it.basis === "measure" && overOf(products.find((x) => x.id === it.productId)) !== null) : undefined;
@@ -72,12 +95,22 @@ export async function drawingLines(raw: unknown, ops?: { id: string; name: strin
   }
   if (defaultInstall) products.push(defaultInstall);
   // gravel tons and other "1 per X" items round once the shapes are added up; then the price book's waste % and minimum
-  for (const [id, q] of totals) if (!turf.has(id) && !over.has(id)) totals.set(id, finishQty(products.find((x) => x.id === id), q, perIds.get(id) ?? null));
+  for (const [id, q] of totals) if (!turf.has(id) && !over.has(id) && !blocks.has(id)) totals.set(id, finishQty(products.find((x) => x.id === id), q, perIds.get(id) ?? null));
   type Draft = QuoteLineDraft & { turfMeta?: { installed: number; bought: number; install: { price: number; cost: number } | null; note?: string } };
   const lines: Draft[] = [];
   for (const [productId, qty] of totals) {
     const p = products.find((x) => x.id === productId);
     if (!p) continue;
+    const bw = blocks.get(p.id);
+    if (bw) {
+      const spec = blockOf(p)!, bi = bw.installId ? products.find((x) => x.id === bw.installId) : null;
+      const labor = ownInstall(p) ?? (bi ? { price: Number(bi.price), cost: Number(bi.materialCost) + Number(bi.laborCost) } : null);
+      const bought = blocksBought(bw.laid, spec.waste);
+      const pr = blockLinePrice({ laid: bw.laid, bought, ft: bw.ft }, { price: Number(p.price), cost: Number(p.materialCost) + Number(p.laborCost) }, labor, spec);
+      lines.push({ productId: p.id, name: p.name, description: p.description, quantity: bought, unit: "EACH", unitPrice: pr.unitPrice, unitCost: pr.unitCost,
+        order: lines.length, section: p.section, choiceGroup: p.choiceGroup, qtyNote: blockNote({ ...bw, bought }) });
+      continue;
+    }
     const o = over.get(p.id), oi = o?.installId ? products.find((x) => x.id === o.installId) : null;
     if (o) {
       const bought = withOverage(o.installed, o.pct, o.pallet), noun = categoryOf(categoryForProduct(p)).label.replace(/ \(.*\)$/, "").toLowerCase();

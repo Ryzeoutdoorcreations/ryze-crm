@@ -7,7 +7,7 @@ import { usd } from "@/lib/format";
 import { arcsiteReady } from "@/lib/arcsite";
 import { can } from "@/lib/permissions";
 import { DesignToolFields } from "@/components/design-tool-fields";
-import { cleanProductDraw, isTurfInstall, ruleText, type LineLook } from "@/lib/site-drawing";
+import { cleanProductDraw, isTurfInstall, isWallInstall, ruleText, type LineLook } from "@/lib/site-drawing";
 import { drawingLineLooks, drawingSections, orderSections } from "@/lib/site-drawings";
 import { deleteAllProductsAction, deleteProductAction, importArcsiteAction, importProductFileAction, renameDrawSectionAction, duplicateProductAction, requirePriceBookAdmin, saveProductAction, addDrawSectionAction, moveToDrawSectionAction, arrangeDrawSectionAction, setSectionActiveAction } from "./actions";
 
@@ -32,7 +32,7 @@ function Group({ title, children, open = true, id }: { title: string; children: 
   );
 }
 
-function ProductForm({ p, defSection, sections, groups, ret, looks, vendors, services, labor, drawSections, lineLook, view, installItem }: { p?: Item; defSection?: string; sections: string[]; groups: string[]; ret: string; looks: { id: string; name: string }[]; vendors: { id: string; name: string }[]; services: string[]; labor?: string; drawSections: string[]; lineLook: LineLook | null; view: string; installItem: { name: string; price: number } | null }) {
+function ProductForm({ p, defSection, sections, groups, ret, looks, vendors, services, labor, drawSections, lineLook, view, installItem, wallInstall }: { p?: Item; defSection?: string; sections: string[]; groups: string[]; ret: string; looks: { id: string; name: string }[]; vendors: { id: string; name: string }[]; services: string[]; labor?: string; drawSections: string[]; lineLook: LineLook | null; view: string; installItem: { name: string; price: number } | null; wallInstall: { name: string; price: number } | null }) {
   const field = `${input} block w-full py-2 text-base sm:py-1.5 sm:text-sm`;
   return (
     <form action={saveProductAction} className="pb-2">
@@ -59,7 +59,7 @@ function ProductForm({ p, defSection, sections, groups, ret, looks, vendors, ser
         <Row label="Labor cost"><input name="laborCost" type="number" step="0.01" defaultValue={p ? Number(p.laborCost) : ""} className={field} /></Row>
       </Group>
       <Group title="Design tool: drawing, look & quantity" id="group-design" open={view === "design" || !p}>
-        <div className="p-3"><DesignToolFields price={p ? Number(p.price) : null} installItem={installItem} name={p?.name} unit={p?.unit ?? "SQFT"} section={p?.section} draw={cleanProductDraw(p?.drawing)} look={lineLook} sections={drawSections}
+        <div className="p-3"><DesignToolFields price={p ? Number(p.price) : null} installItem={installItem} wallInstall={wallInstall} name={p?.name} unit={p?.unit ?? "SQFT"} section={p?.section} draw={cleanProductDraw(p?.drawing)} look={lineLook} sections={drawSections}
           swatchUrl={p?.swatchMime ? `/settings/price-book/swatch/${p.id}?v=${p.updatedAt.getTime()}` : null} /></div>
         {/* Drawing swatch: the pattern this item fills shapes with on site drawings (like ArcSite's product swatches) */}
         <div className="mx-3 mb-3 flex flex-wrap items-end gap-3 rounded-lg bg-slate-50 p-3"><input type="hidden" name="hasSwatch" value="1" />
@@ -154,7 +154,10 @@ export default async function PriceBookPage({ searchParams }: { searchParams: Pr
   // the turf installation item, shown as the default installed price on turf items
   const inst = editing ? (await db.product.findMany({ where: { active: true, unit: "SQFT", name: { contains: "install", mode: "insensitive" } }, orderBy: { updatedAt: "desc" }, select: { name: true, unit: true, section: true, price: true } })).find((x) => isTurfInstall(x)) : null;
   const installItem = inst ? { name: inst.name, price: Number(inst.price) } : null;
-  const formProps = { sections, groups, ret, looks, vendors, services, drawSections, view, installItem };
+  // the block wall installation item (per block laid), shown as the default labor on block wall items
+  const wi = editing ? (await db.product.findMany({ where: { active: true, name: { contains: "wall", mode: "insensitive" } }, orderBy: { updatedAt: "desc" }, select: { name: true, price: true } })).find((x) => isWallInstall(x)) : null;
+  const wallInstall = wi ? { name: wi.name, price: Number(wi.price) } : null;
+  const formProps = { sections, groups, ret, looks, vendors, services, drawSections, view, installItem, wallInstall };
   const banner = (cls = "") => <>{sp.ok && <p className={`rounded-md border border-green-200 bg-green-50 px-4 py-2 text-sm text-green-900 ${cls}`}>{sp.ok}</p>}
     {sp.error && <p className={`rounded-md border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-800 ${cls}`}>{sp.error}</p>}</>;
   const retInput = <input type="hidden" name="ret" value={ret} />;

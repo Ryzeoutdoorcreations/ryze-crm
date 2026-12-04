@@ -19,10 +19,17 @@ type HT = {
 };
 declare global { interface Window { HostedTokenization?: new (key: string, opts: Record<string, unknown>) => HT } }
 
-const field = "border:1px solid #cbd5e1;border-radius:12px;padding:12px;font-size:16px;color:#0f172a;background:#fff;width:100%;box-sizing:border-box";
+// Two rows: card number across the top, then expiry, security code and ZIP side by side (fits a phone).
+const input = "border:1px solid #cbd5e1;border-radius:10px;padding:10px 12px;font-size:16px;color:#0f172a;background:#fff;width:100%;box-sizing:border-box;min-width:0";
 const STYLES = {
-  container: "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif",
-  card: field, expiryMonth: field, expiryYear: field, cvv2: field, avsZip: field,
+  container: "display:flex;flex-wrap:wrap;gap:10px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif",
+  cardContainer: "flex:1 1 100%;min-width:0",
+  expiryContainer: "flex:2 1 0;min-width:0;display:flex;align-items:flex-end;gap:4px",
+  expiryMonth: input, expiryYear: input,
+  expirySeparator: "color:#64748b;padding-bottom:10px",
+  cvv2Container: "flex:1 1 0;min-width:0",
+  avsZipContainer: "flex:1.2 1 0;min-width:0",
+  card: input, cvv2: input, avsZip: input,
   labels: "color:#334155;font-size:14px;font-weight:500",
   fieldErrors: "color:#b91c1c;font-size:13px",
   labelType: "static-top",
@@ -104,7 +111,7 @@ export function CardPayForm({ token, back, amount, name, publicKey, script }: { 
       <label className="block text-sm font-medium text-slate-700">Name on card
         <input name="name" defaultValue={name} required autoComplete="cc-name" className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3 text-base" />
       </label>
-      <div ref={boxEl} id="card-box" className="min-h-[220px]" />
+      <div ref={boxEl} id="card-box" className="min-h-[150px]" />
       {fee && (
         <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
           A {fee.text} of {usd(fee.amount, 2)} applies to this card, so the total is {usd(total, 2)}. Tap Pay to confirm.

@@ -460,7 +460,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
               {canInvoice && sp.new === "invoice" && can(perms, "financials") ? <NewInvoiceForm customerId={c.id} back={`${base}?new=invoice`} defaultKind="standard" open /> : null}
             </>} />
           {can(perms, "financials") && c.invoices.length > 0 && (
-            <BillingCard rows={payments.map((pm) => ({ id: pm.id, item: `Payment · ${pm.method === "goodleap" ? "GoodLeap" : pm.method.toUpperCase() === "ACH" ? "ACH" : pm.method[0].toUpperCase() + pm.method.slice(1)}`,
+            <BillingCard rows={payments.map((pm) => ({ id: pm.id, item: `${Number(pm.amount) < 0 ? "Refund" : "Payment"} · ${pm.method === "goodleap" ? "GoodLeap" : pm.method.toUpperCase() === "ACH" ? "ACH" : pm.method[0].toUpperCase() + pm.method.slice(1)}`,
               appliedTo: `Invoice #${pm.invoice.number}`, href: `/invoices/${pm.invoice.id}`, date: shortDate(pm.receivedAt), amount: usd(pm.amount, 2) }))} />
           )}
         </div>

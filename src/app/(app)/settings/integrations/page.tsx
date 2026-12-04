@@ -46,12 +46,12 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
       </section>
 
       <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
-        <div className="flex items-center gap-2"><h2 className="font-semibold text-slate-900">Patriot Payments (card payments)</h2>
+        <div className="flex items-center gap-2"><h2 className="font-semibold text-slate-900">Card gateway: Tricera / Patriot Payments (card payments)</h2>
           <span className="ml-auto flex items-center gap-1.5 text-sm">{dot(hy.ok)}{hy.ok ? (hy.sandbox ? "Connected (sandbox)" : "Connected") : hy.ok === false ? "Keys set, but the gateway said no" : "Not connected"}</span></div>
         <ul className="text-sm space-y-1">{Object.entries(hy.keys).map(([k, set]) => (
           <li key={k} className="flex items-center gap-2">{dot(set)}<code className="text-xs">{k}</code><span className="text-slate-500">{set ? "set" : "missing"}</span></li>))}</ul>
         {hy.error && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-800">{hy.error}</p>}
-        <p className="text-sm text-slate-600">Once the gateway is connected, the &quot;Pay online&quot; buttons use it instead of Stripe. RyzeOS makes a one-time link to your gateway payment page for exactly what&apos;s owed; the customer pays there and comes back. Payments are checked with the gateway before they&apos;re recorded on the invoice (deposits move the deal along): when the customer comes back, when their page loads, when the gateway&apos;s webhook calls, and every 5 minutes. Voids and refunds done in the gateway come off the invoice the same way.</p>
+        <p className="text-sm text-slate-600">Once the gateway is connected, the &quot;Pay online&quot; buttons open RyzeOS&apos;s own pay page with the gateway&apos;s secure card box (no $5 payment links). The card number goes straight to the gateway; RyzeOS charges exactly what&apos;s owed now and records it on the invoice (deposits move the deal along). Voids and refunds done in the gateway come off the invoice by themselves (webhook, and every 5 minutes).</p>
         <p className="text-sm text-slate-600">Webhook address for the gateway (Webhooks, events transaction.*; optional, it just makes things faster): <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs select-all break-all">{stripeSite(await headers())}/api/public/patriot?key={patriotHookKey()}</code></p>
       </section>
 

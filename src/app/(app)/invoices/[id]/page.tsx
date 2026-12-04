@@ -34,7 +34,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const emailOn = emailReady();
   const mayVoid = canVoidInvoice(perms), mayDelete = canDeleteInvoice(session.user.role.key);
   const paidSoFar = Number(inv.paid);
-  // Card payment online (Patriot gateway, or Stripe): the customer pays on the processor's page (on this device or their own) and it's recorded by itself.
+  // Card payment online (Patriot gateway, or Stripe): the customer pays on our card page or the processor's page (on this device or their own) and it's recorded by itself.
   const online = token && open && onlinePayReady() ? await payableNow(inv.id) : null;
   const [voidedBy, finalizedPay] = await Promise.all([
     inv.status === "void" && inv.voidedById ? db.user.findUnique({ where: { id: inv.voidedById }, select: { name: true } }) : null,

@@ -13,7 +13,7 @@ import { installPhotoGate } from "@/lib/photos";
 import { NextSteps } from "@/components/next-steps";
 import { SignForm } from "./sign-form";
 import { confirmReturn, payableNow } from "@/lib/stripe";
-import { syncPatriotInvoice } from "@/lib/patriot";
+import { justPaidOnline } from "@/lib/patriot";
 import { onlinePayReady, onlineProvider } from "@/lib/online-pay";
 import { PayOnline } from "@/components/pay-online";
 
@@ -127,14 +127,14 @@ async function pickInstallDate(formData: FormData) {
 
 const longDay = (d: Date) => d.toLocaleDateString("en-US", { timeZone: "America/Phoenix", weekday: "long", month: "long", day: "numeric", year: "numeric" });
 
-export default async function PublicContract({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ error?: string; present?: string; payerror?: string; sent?: string; step?: string; stripe_session?: string; stripe?: string }> }) {
+export default async function PublicContract({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ error?: string; present?: string; payerror?: string; sent?: string; step?: string; stripe_session?: string; stripe?: string; paid?: string }> }) {
   const { token } = await params;
   const sp = await searchParams;
   // Back from paying the deposit on Stripe: record it now, so the next step shows straight away.
   let paidOnline: { paid: boolean; processing: boolean; amount: number } | null = sp.stripe_session ? await confirmReturn(sp.stripe_session) : null;
-  // Back from the gateway's pay page (?key=…), or paid there earlier: ask the gateway now, so the next step shows straight away.
+  // Back from our card pay page (?paid=1): thank them for it.
   for (const i of await db.invoice.findMany({ where: { contract: { publicToken: token }, status: { not: "void" } }, select: { id: true } }))
-    paidOnline ??= await syncPatriotInvoice(i.id);
+    if (sp.paid) paidOnline ??= await justPaidOnline(i.id);
   const c = await db.contract.findUnique({ where: { publicToken: token }, include: { customer: true,
     invoices: { where: { status: { not: "void" } }, orderBy: { createdAt: "asc" } }, quote: { include: { property: true } } } });
   if (!c || c.status === "draft") notFound();

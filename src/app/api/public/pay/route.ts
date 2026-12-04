@@ -1,12 +1,12 @@
 /**
  * "Pay online" on a customer's invoice (/i/<token>) or contract (/c/<token>): a plain form post, so it works on any phone
- * or iPad with no app code. Sends the customer to the card processor's secure pay page: the Patriot Payments gateway when it's set up
- * (David 2026-12-04), otherwise Stripe's checkout, which comes back to the page they came from.
+ * or iPad with no app code. With Ryze's card gateway set up (David 2026-12-04), opens our own pay page (/pay/<invoice token>)
+ * with the gateway's secure card box; otherwise Stripe's checkout. Both come back to the page they came from.
  */
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { payableNow, startCheckout, stripeSite } from "@/lib/stripe";
-import { patriotReady, startPatriotPay } from "@/lib/patriot";
+import { patriotReady } from "@/lib/patriot";
 import { ensureContractInvoice } from "@/lib/contracts";
 
 export const maxDuration = 26;
@@ -25,8 +25,10 @@ export async function POST(req: Request) {
   if (!invoiceId) return NextResponse.redirect(`${site}${back}`, 303);
   try {
     if (patriotReady()) {
-      const { amount, label } = await payableNow(invoiceId);
-      return NextResponse.redirect(await startPatriotPay(invoiceId, amount, label, site, back), 303);
+      const { amount } = await payableNow(invoiceId);
+      const i = await db.invoice.findUnique({ where: { id: invoiceId }, select: { publicToken: true } });
+      if (!(amount > 0) || !i?.publicToken) throw new Error("There's nothing to pay online on this invoice right now.");
+      return NextResponse.redirect(`${site}/pay/${i.publicToken}?back=${encodeURIComponent(back)}`, 303);
     }
     return NextResponse.redirect(await startCheckout(invoiceId, back, site), 303);
   } catch (e) {

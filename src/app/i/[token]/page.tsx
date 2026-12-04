@@ -6,7 +6,7 @@ import { InvoiceDocument } from "@/components/invoice-document";
 import { PrintButton } from "@/components/print-button";
 import { usd } from "@/lib/format";
 import { confirmReturn, payableNow } from "@/lib/stripe";
-import { syncPatriotInvoice } from "@/lib/patriot";
+import { justPaidOnline } from "@/lib/patriot";
 import { onlinePayReady, onlineProvider } from "@/lib/online-pay";
 import { PayOnline } from "@/components/pay-online";
 
@@ -15,14 +15,14 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Your Ryze invoice", robots: { index: false, follow: false } };
 
 /** The customer's invoice: what they're getting, what they owe and when, and how to pay. Printable / save as PDF. */
-export default async function PublicInvoice({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ stripe_session?: string; stripe?: string; payerror?: string }> }) {
+export default async function PublicInvoice({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ stripe_session?: string; stripe?: string; payerror?: string; paid?: string }> }) {
   const { token } = await params;
   const sp = await searchParams;
   // Back from Stripe: record the payment now (the webhook does too; whichever is first wins, it's only counted once).
   const stripeResult = sp.stripe_session ? await confirmReturn(sp.stripe_session) : null;
-  // Back from the gateway's pay page (?key=…), or paid there earlier: ask the gateway now, so the invoice shows it straight away.
+  // Back from our card pay page (?paid=1): thank them for it.
   const pre = await db.invoice.findUnique({ where: { publicToken: token }, select: { id: true } });
-  const result = stripeResult ?? (pre ? await syncPatriotInvoice(pre.id) : null);
+  const result = stripeResult ?? (pre && sp.paid ? await justPaidOnline(pre.id) : null);
   const inv = await loadInvoice({ publicToken: token });
   if (!inv || inv.status === "draft") notFound();
   const online = onlinePayReady() ? await payableNow(inv.id) : null;

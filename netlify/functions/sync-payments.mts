@@ -1,4 +1,4 @@
-// Every 5 minutes: records card payments, voids and refunds made through the Patriot Payments gateway (src/lib/patriot.ts).
+// Every 5 minutes: records voids and refunds made in the card gateway (src/lib/patriot.ts).
 // Customers coming back from the pay page and the gateway's webhook usually get there first; this catches the rest.
 import { createHmac } from "node:crypto";
 

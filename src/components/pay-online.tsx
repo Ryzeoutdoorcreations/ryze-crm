@@ -1,7 +1,7 @@
 import { usd } from "@/lib/format";
 
 /**
- * The customer's "Pay now" button (Patriot gateway pay page, or Stripe checkout) and what happened when they came back. Server component: a plain
+ * The customer's "Pay now" button (our card pay page, or Stripe checkout) and what happened when they came back. Server component: a plain
  * form post, big enough to tap on a phone. Pass either the invoice's or the contract's public token.
  */
 export function PayOnline({ amount, label, invoice, contract, present, result, provider, cancelled, error, className = "" }: {
@@ -22,7 +22,7 @@ export function PayOnline({ amount, label, invoice, contract, present, result, p
           <button className="w-full rounded-xl bg-violet-700 px-6 py-4 text-lg font-semibold text-white shadow-sm active:bg-violet-800">
             Pay {label.toLowerCase()} online: {usd(amount, 2)}
           </button>
-          <p className="mt-2 text-center text-xs text-slate-500">{provider === "patriot" ? "🔒 Opens our secure card payment page, then brings you back here." : "🔒 Secure checkout by Stripe. Pay by card, Apple Pay or Google Pay."}</p>
+          <p className="mt-2 text-center text-xs text-slate-500">{provider === "patriot" ? "🔒 Pay by card on our secure page. Your card number goes straight to our card processor." : "🔒 Secure checkout by Stripe. Pay by card, Apple Pay or Google Pay."}</p>
         </form>
       )}
     </div>

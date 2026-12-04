@@ -18,13 +18,29 @@ export function parseAddress(s: string): Addr {
   return { street: parts[0] ?? null, city: parts.length >= 3 ? parts.at(-2)! : null, state: m?.[1] ?? "AZ", zip: m?.[2] ?? null };
 }
 
-/** The standard (in town) area drawn in Price book › Operations & Logistics, or null when none is drawn */
-export function parseZone(raw: unknown): [number, number][] | null {
+export type ZoneArea = { kind: "near" | "far"; pts: [number, number][] };
+/** The areas drawn in Price book › Operations & Logistics: in-town (near) and out-of-town (far) areas, and what everywhere else gets */
+export type Zones = { areas: ZoneArea[]; outside: "near" | "far" };
+const cleanPts = (v: unknown) => (Array.isArray(v) ? v.filter((p) => Array.isArray(p) && p.length === 2 && p.every((n: unknown) => typeof n === "number" && Number.isFinite(n))) as [number, number][] : []).slice(0, 500);
+/** Reads the saved areas; an old single outline is one in-town area. Null when no area is drawn. */
+export function parseZones(raw: unknown): Zones | null {
   try {
-    const v = JSON.parse(String(raw ?? ""));
-    const pts = Array.isArray(v) ? v.filter((p) => Array.isArray(p) && p.length === 2 && p.every((n: unknown) => typeof n === "number" && Number.isFinite(n))) as [number, number][] : [];
-    return pts.length >= 3 ? pts.slice(0, 500) : null;
+    const v = typeof raw === "string" ? JSON.parse(raw || "null") : raw;
+    if (Array.isArray(v)) { const pts = cleanPts(v); return pts.length >= 3 ? { areas: [{ kind: "near", pts }], outside: "far" } : null; }
+    if (!v || typeof v !== "object") return null;
+    const r = v as { areas?: unknown; outside?: unknown };
+    const areas = (Array.isArray(r.areas) ? r.areas : []).slice(0, 50).flatMap((a): ZoneArea[] => {
+      const pts = cleanPts((a as { pts?: unknown })?.pts);
+      return pts.length >= 3 ? [{ kind: (a as { kind?: unknown }).kind === "far" ? "far" : "near", pts }] : [];
+    });
+    return areas.length ? { areas, outside: r.outside === "near" ? "near" : "far" } : null;
   } catch { return null; }
+}
+/** Out of town? Inside an out-of-town area wins, then an in-town area, then what everywhere else gets */
+export function isFarAt(pt: { lat: number; lng: number }, z: Zones) {
+  if (z.areas.some((a) => a.kind === "far" && inZone(pt, a.pts))) return true;
+  if (z.areas.some((a) => a.kind === "near" && inZone(pt, a.pts))) return false;
+  return z.outside === "far";
 }
 /** Ray casting: is the point inside the outline? */
 export function inZone(pt: { lat: number; lng: number }, zone: [number, number][]) {
@@ -43,7 +59,7 @@ export async function opsItems() {
   const ops = list.filter((p) => OPS_ITEM.test(p.name));
   const near = ops.find((p) => p.id === nearId) ?? ops[0] ?? null;
   const far = ops.find((p) => p.id === farId) ?? (ops.length > 1 ? ops.at(-1)! : null);
-  return { farMiles: Number(farMiles) || 30, zone: parseZone(zone), near, far: far && far.id !== near?.id ? far : null, all: ops };
+  return { farMiles: Number(farMiles) || 30, zones: parseZones(zone), near, far: far && far.id !== near?.id ? far : null, all: ops };
 }
 
 /** Where the client is and how far from the office: their address when it can be found, else where the drawing's map is */
@@ -59,10 +75,10 @@ export async function clientSpot(addr: Addr | null, center: Pt | null): Promise<
 
 /** The Operations & Logistics item for a client, and why */
 export async function opsFor(addr: Addr | null, center: Pt | null) {
-  const { farMiles, zone, near, far } = await opsItems();
+  const { farMiles, zones, near, far } = await opsItems();
   if (!far) return { product: near, miles: null as number | null, far: false, byZone: false };
   const c = await clientSpot(addr, center);
   // the drawn in-town area wins; without one, the miles cutoff
-  const isFar = c ? (zone ? !inZone(c.at, zone) : c.miles > farMiles) : false;
-  return { product: isFar ? far : near, miles: c?.miles ?? null, far: isFar, byZone: !!zone };
+  const isFar = c ? (zones ? isFarAt(c.at, zones) : c.miles > farMiles) : false;
+  return { product: isFar ? far : near, miles: c?.miles ?? null, far: isFar, byZone: !!zones };
 }

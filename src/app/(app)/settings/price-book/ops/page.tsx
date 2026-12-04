@@ -29,7 +29,7 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
       <h1 className="text-2xl font-bold text-slate-900">🚚 Operations &amp; Logistics</h1>
       {sp.ok && <p className="rounded-md border border-green-200 bg-green-50 px-4 py-2 text-sm text-green-900">{sp.ok}</p>}
       {sp.error && <p className="rounded-md border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
-      <p className="text-sm text-slate-600">Every quote made from a drawing gets one Operations &amp; Logistics line. Clients inside the green area get the standard one; clients outside it (orange) get the out-of-town one.</p>
+      <p className="text-sm text-slate-600">Every quote made from a drawing gets one Operations &amp; Logistics line. Draw as many areas as you need: clients in a green (in-town) area get the standard one, clients in an orange (out-of-town) area get the out-of-town one.</p>
       {ops.all.length < 2 && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">The price book has {ops.all.length} item named &quot;Operations &amp; Logistics&quot;. Add the second one (duplicate it and rename it, e.g. &quot;Operations &amp; Logistics - Out of town&quot;) to use this.</p>}
       <form action={saveOpsAction} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4">
         <input type="hidden" name="back" value="ops" />
@@ -39,7 +39,7 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
           <label className="text-sm text-slate-700"><span className="flex items-center gap-1.5"><span className="h-3 w-3 rounded bg-orange-400" /> Out of town</span><select name="farId" defaultValue={ops.far?.id ?? ""} className={`${input} mt-1 block w-full`}>
             <option value="">None (always the standard one)</option>{ops.all.map((x) => <option key={x.id} value={x.id}>{x.name} · {usd(x.price, 2)}</option>)}</select></label>
         </div>
-        <OpsZoneMap initial={ops.zone ?? []} office={o ? [o.lat, o.lng] : [33.3062, -111.8413]} clients={clients} />
+        <OpsZoneMap initial={ops.zones ?? { areas: [], outside: "far" }} office={o ? [o.lat, o.lng] : [33.3062, -111.8413]} clients={clients} />
         <details className="text-sm text-slate-600">
           <summary className="cursor-pointer">No area drawn? Use miles instead</summary>
           <label className="mt-2 block text-xs">Out of town starts past (miles from the office, straight line). Only used when no area is drawn.

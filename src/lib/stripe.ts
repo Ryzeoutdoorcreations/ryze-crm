@@ -19,9 +19,18 @@ const API = process.env.STRIPE_API_BASE?.trim() || "https://api.stripe.com/v1";
 const key = () => process.env.STRIPE_SECRET_KEY?.trim() || "";
 const hookSecret = () => process.env.STRIPE_WEBHOOK_SECRET?.trim() || "";
 const r2 = (v: number) => Math.round(v * 100) / 100;
-/** Our own address. On a Netlify deploy preview, the preview's address, so a test payment there comes back to the preview. */
-export const stripeSite = () => ((process.env.CONTEXT === "deploy-preview" && process.env.DEPLOY_PRIME_URL) || process.env.URL || "https://ryzeos.net").replace(/\/$/, "");
-const SITE = stripeSite;
+/**
+ * Our own address, from the request when there is one, so a payment started on a deploy preview (or any domain) comes back
+ * to the same site. Netlify's CONTEXT/DEPLOY_PRIME_URL aren't there at run time, only while building.
+ */
+export function stripeSite(h?: { get(name: string): string | null }) {
+  const host = h?.get("x-forwarded-host") ?? h?.get("host");
+  if (host && /^[a-z0-9.-]+(:\d+)?$/i.test(host)) return `${h?.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https")}://${host}`;
+  return (process.env.URL || "https://ryzeos.net").replace(/\/$/, "");
+}
+/** A key pasted while Stripe showed it hidden (•••) or with spaces can't work; say so plainly. */
+const BAD_KEY = "The Stripe key saved in Netlify has extra characters in it (usually from copying it while Stripe showed it hidden as dots). In Stripe, click Reveal next to the key, copy it again, and save it in Netlify.";
+const keyLooksWrong = () => !!key() && !/^(sk|rk)_(test|live)_[A-Za-z0-9]+$/.test(key());
 
 export const stripeReady = () => !!key();
 export const stripeTestMode = () => key().startsWith("sk_test_") || key().startsWith("rk_test_");
@@ -44,6 +53,7 @@ class StripeError extends Error { constructor(message: string, public status: nu
 
 async function stripe<T = Record<string, unknown>>(method: "GET" | "POST", path: string, body?: Record<string, unknown>, idempotencyKey?: string): Promise<T> {
   if (!key()) throw new Error("Online card payments aren't set up yet. Please contact our office to pay.");
+  if (keyLooksWrong()) throw new Error(BAD_KEY);
   const res = await fetch(`${API}${path}`, { method, cache: "no-store",
     headers: { Authorization: `Bearer ${key()}`, "Stripe-Version": STRIPE_VERSION, ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
       ...(body ? { "Content-Type": "application/x-www-form-urlencoded" } : {}) },
@@ -57,6 +67,7 @@ async function stripe<T = Record<string, unknown>>(method: "GET" | "POST", path:
 export async function stripeStatus() {
   const keys = { STRIPE_SECRET_KEY: !!key(), STRIPE_WEBHOOK_SECRET: !!hookSecret() };
   if (!stripeReady()) return { keys, ok: null as boolean | null, error: null as string | null, account: null as string | null, test: false };
+  if (keyLooksWrong()) return { keys, ok: false, error: BAD_KEY, account: null, test: stripeTestMode() };
   try {
     const a = await stripe<{ settings?: { dashboard?: { display_name?: string } }; business_profile?: { name?: string }; email?: string }>("GET", "/account");
     return { keys, ok: true, error: null, account: a.settings?.dashboard?.display_name || a.business_profile?.name || a.email || "your Stripe account", test: stripeTestMode() };
@@ -89,7 +100,7 @@ export async function payableNow(invoiceId: string) {
 }
 
 /** Starts a Stripe Checkout for what's owed now and returns Stripe's page address. `back` is where to return to. */
-export async function startCheckout(invoiceId: string, back: string) {
+export async function startCheckout(invoiceId: string, back: string, site = stripeSite()) {
   const { inv, amount, label } = await payableNow(invoiceId);
   if (!inv || !(amount > 0)) throw new Error("There's nothing to pay online on this invoice right now.");
   const sep = back.includes("?") ? "&" : "?";
@@ -103,8 +114,8 @@ export async function startCheckout(invoiceId: string, back: string) {
     client_reference_id: inv.id,
     metadata: { invoiceId: inv.id, invoiceNumber: String(inv.number), kind: label.toLowerCase() },
     payment_intent_data: { description: what, metadata: { invoiceId: inv.id, invoiceNumber: String(inv.number) } },
-    success_url: `${SITE()}${back}${sep}stripe_session={CHECKOUT_SESSION_ID}`,
-    cancel_url: `${SITE()}${back}${sep}stripe=cancelled`,
+    success_url: `${site}${back}${sep}stripe_session={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${site}${back}${sep}stripe=cancelled`,
   }, `ryzeos-${inv.id}-${Math.round(amount * 100)}-${Math.floor(Date.now() / 10_000)}`); // a double tap makes one checkout, not two
   await db.activity.create({ data: { type: "payment_link", body: `Customer started an online payment of $${amount.toFixed(2)} on invoice #${inv.number}`, customerId: inv.customerId, jobId: inv.jobId } });
   return session.url;

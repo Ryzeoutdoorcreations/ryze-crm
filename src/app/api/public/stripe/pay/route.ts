@@ -4,7 +4,7 @@
  */
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { startCheckout, stripeSite as SITE } from "@/lib/stripe";
+import { startCheckout, stripeSite } from "@/lib/stripe";
 import { ensureContractInvoice } from "@/lib/contracts";
 
 export const maxDuration = 26;
@@ -12,6 +12,7 @@ export const maxDuration = 26;
 
 export async function POST(req: Request) {
   const f = await req.formData();
+  const site = stripeSite(req.headers);
   const invoiceToken = String(f.get("invoice") ?? "");
   const contractToken = String(f.get("contract") ?? "");
   const inv = invoiceToken ? await db.invoice.findUnique({ where: { publicToken: invoiceToken }, select: { id: true } }) : null;
@@ -20,12 +21,12 @@ export async function POST(req: Request) {
   const invoiceId = inv?.id ?? ctInv?.id;
   // Only ever back to one of our own customer pages.
   const back = inv ? `/i/${invoiceToken}` : ct ? `/c/${contractToken}${f.get("present") ? "?present=1" : ""}` : "/";
-  if (!invoiceId) return NextResponse.redirect(`${SITE()}${back}`, 303);
+  if (!invoiceId) return NextResponse.redirect(`${site}${back}`, 303);
   try {
-    return NextResponse.redirect(await startCheckout(invoiceId, back), 303);
+    return NextResponse.redirect(await startCheckout(invoiceId, back, site), 303);
   } catch (e) {
     console.error("Stripe checkout failed", e);
     const sep = back.includes("?") ? "&" : "?";
-    return NextResponse.redirect(`${SITE()}${back}${sep}payerror=${encodeURIComponent((e as Error).message)}`, 303);
+    return NextResponse.redirect(`${site}${back}${sep}payerror=${encodeURIComponent((e as Error).message)}`, 303);
   }
 }

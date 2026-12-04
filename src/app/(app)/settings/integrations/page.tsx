@@ -3,6 +3,7 @@ import { arcsiteOwnerAction, arcsitePullAction, goodleapCategoryAction, siroPush
 import { emailStatus } from "@/lib/email";
 import { goodleapStatus } from "@/lib/goodleap";
 import { stripeSite, stripeStatus } from "@/lib/stripe";
+import { headers } from "next/headers";
 import { getSetting } from "@/lib/settings";
 import { siroStatus } from "@/lib/siro";
 import { db } from "@/lib/db";
@@ -51,7 +52,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
         {st.account && <p className="text-sm text-slate-600">Payments go to <b>{st.account}</b>.{st.test ? " Test keys: no real money moves. Use card 4242 4242 4242 4242 with any future date and any CVC." : ""}</p>}
         {st.error && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-800">{st.error}</p>}
         <p className="text-sm text-slate-600">Customers get a &quot;Pay online&quot; button on their contract&apos;s deposit step and on their invoice link. They pay on Stripe&apos;s secure page and the payment is recorded on the invoice by itself (deposits move the deal along like a deposit the rep records). A financed balance is never offered: GoodLeap pays that. Refunds are done in Stripe.</p>
-        <p className="text-sm text-slate-600">Webhook address for Stripe: <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs select-all">{stripeSite()}/api/public/stripe</code> (events: checkout.session.completed, checkout.session.async_payment_succeeded, checkout.session.async_payment_failed).</p>
+        <p className="text-sm text-slate-600">Webhook address for Stripe: <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs select-all">{stripeSite(await headers())}/api/public/stripe</code> (events: checkout.session.completed, checkout.session.async_payment_succeeded, checkout.session.async_payment_failed).</p>
       </section>
 
       <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">

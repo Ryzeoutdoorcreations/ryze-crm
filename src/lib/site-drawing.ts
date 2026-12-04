@@ -54,7 +54,10 @@ export type Shape = {
 /** The satellite picture lined up under the drawing: turned `rot` degrees, scaled by `scale`, then moved dx/dy feet (calibration). */
 export type SatFit = { rot: number; scale: number; dx: number; dy: number };
 /** `origin` is the fixed spot the grid is measured from, so the 1-foot grid lines stay put between visits. */
-export type DrawingData = { center: Pt; zoom: number; shapes: Shape[]; satellite?: boolean; origin?: Pt; sat?: SatFit };
+/** The client's 3D pergola / BBQ design dropped into the yard (View in 3D, David 2026-12-03): where its middle sits and how far
+ *  it's turned (degrees clockwise seen from above). Unset means "put it in the pergola area / on the BBQ symbol". */
+export type ModelSpot = { kind: "pergola" | "bbq"; at: Pt; rot: number };
+export type DrawingData = { center: Pt; zoom: number; shapes: Shape[]; satellite?: boolean; origin?: Pt; sat?: SatFit; models?: ModelSpot[] };
 
 /** Colours for lines (bottom bar › Line). */
 export const LINE_COLORS: { key: string; label: string; color: string }[] = [
@@ -102,6 +105,8 @@ export const CATEGORIES: Category[] = [
   { key: "cutout", kind: "area", label: "Cutout (pool, existing)", color: "#0ea5e9", words: [] },
   { key: "area_other", kind: "area", label: "Other area", color: "#db2777", words: [] },
   { key: "reference", kind: "area", label: "Property outline (not priced)", color: "#e2e8f0", words: [] },
+  // Outline the house and View in 3D builds its walls and roof (David 2026-12-03)
+  { key: "house", kind: "area", label: "House (not priced)", color: "#9ca3af", words: [] },
   { key: "curbing", kind: "line", label: "Curbing / edging", color: "#f59e0b", words: ["curb", "edg", "bender", "border"] },
   { key: "wall", kind: "line", label: "Wall / seat wall", color: "#78716c", words: ["wall", "block"] },
   { key: "fence", kind: "line", label: "Fence", color: "#0f766e", words: ["fence"] },
@@ -118,7 +123,7 @@ export const CATEGORIES: Category[] = [
 ];
 export const categoryOf = (key: string) => CATEGORIES.find((c) => c.key === key) ?? CATEGORIES.find((c) => c.key === "area_other")!;
 /** Outlines that are only there to draw on top of (a Moasure property outline): never priced. */
-export const isReference = (category: string) => category === "reference" || category === "reference_line" || category === "cutout" || category === "text" || category === "structure" || category === "dimension" || isOutline(category);
+export const isReference = (category: string) => category === "reference" || category === "house" || category === "reference_line" || category === "cutout" || category === "text" || category === "structure" || category === "dimension" || isOutline(category);
 /** How wide a symbol is drawn when the rep hasn't sized it (feet). */
 export const symbolFt = (s: Pick<Shape, "category" | "size">) => s.size && s.size > 0 ? s.size : s.category === "tree" ? 5 : s.category === "feature" ? 4 : s.category === "light" ? 1.5 : 2;
 /** Drawn but not filled with a type yet. */
@@ -303,9 +308,13 @@ export function cleanDrawing(raw: unknown): DrawingData {
       ...(s.from && typeof s.from === "object" && typeof s.from.category === "string" && CATEGORIES.some((c) => c.key === s.from?.category) ? { from: { category: s.from.category, label: str(s.from.label, 80) } } : {}),
       ...(typeof s.rollTurn === "number" && Number.isFinite(s.rollTurn) && ((s.rollTurn % 360) + 360) % 360 !== 0 ? { rollTurn: Math.round((((s.rollTurn % 360) + 540) % 360 - 180) * 10) / 10 } : {}) }];
   });
+  const models = (Array.isArray(r.models) ? r.models : []).flatMap((m): ModelSpot[] => {
+    const at = m && (m.kind === "pergola" || m.kind === "bbq") ? pt(m.at) : null;
+    return at ? [{ kind: m.kind, at, rot: ((num(m.rot, 0) % 360) + 360) % 360 }] : [];
+  }).filter((m, i, a) => a.findIndex((x) => x.kind === m.kind) === i);
   const sat = r.sat && typeof r.sat === "object" ? { rot: num(r.sat.rot, 0) % 360, scale: Math.min(5, Math.max(0.2, num(r.sat.scale, 1))), dx: Math.max(-1e5, Math.min(1e5, num(r.sat.dx, 0))), dy: Math.max(-1e5, Math.min(1e5, num(r.sat.dy, 0))) } : null;
   return { center: pt(r.center) ?? [33.3, -111.84], zoom: Math.min(23, Math.max(3, num(r.zoom, 20))), shapes, satellite: r.satellite !== false, ...(pt(r.origin) ? { origin: pt(r.origin)! } : {}),
-    ...(sat && (sat.rot || sat.scale !== 1 || sat.dx || sat.dy) ? { sat } : {}) };
+    ...(sat && (sat.rot || sat.scale !== 1 || sat.dx || sat.dy) ? { sat } : {}), ...(models.length ? { models } : {}) };
 }
 
 /**

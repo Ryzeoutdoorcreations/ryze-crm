@@ -97,7 +97,7 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   const ftPx = (156543.03392 * Math.cos((pts[0][0] * Math.PI) / 180)) / 2 ** z * 3.280839895;
   const patterns = new Map<string, CanvasPattern>();
   await Promise.all(shapes.map(async (s) => {
-    const f = isReference(s.category) && !s.fill ? null : fillFor(s, products);
+    const f = isReference(s.category) && !s.fill && s.category !== "house" ? null : fillFor(s, products);
     if (!f || patterns.has(f.key)) return;
     const img = await loadImg(f.url);
     if (!img) return;

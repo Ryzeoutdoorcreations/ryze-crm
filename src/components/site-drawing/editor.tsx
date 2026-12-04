@@ -26,6 +26,13 @@ import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/li
 import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
 import { saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook } from "@/app/(app)/drawings/actions";
 import { drawingPicture } from "./picture";
+import dynamic from "next/dynamic";
+import type { YardDesigns } from "./yard-3d";
+import type { ModelSpot } from "@/lib/site-drawing";
+
+// View in 3D: three.js only loads when it's opened
+const Yard3DView = dynamic(() => import("./yard-3d").then((m) => m.Yard3DView), { ssr: false,
+  loading: () => <div className="fixed inset-0 z-[1200] grid place-items-center bg-[#dfe9f3] text-sm text-slate-500">Building 3D…</div> });
 import { builtInFill, fillFor, fillOfChoice, registerFills } from "./textures";
 import { add, alignNudge, bbox, centroid, dist, edgeNormal, fmtFt, makeFrame, nearestOnSeg, polyArea, pushEdge, raysToLines, regionAt,
   rotateAround, setEdgeLength, simplifyLoop, simplifyPath, snapPoint, sub, type Seg, type XY } from "./geometry";
@@ -56,6 +63,8 @@ type Props = {
   sectionOrder?: string[];
   /** The Operations & Logistics item for this client (standard or outskirts, by distance from the office) and why */
   ops?: { id: string; note: string } | null;
+  /** The client's 3D pergola / BBQ designs, dropped into View in 3D */
+  designs?: YardDesigns;
 };
 const TEXT_SIZES = [{ k: 0.75, l: "S" }, { k: 1, l: "M" }, { k: 1.5, l: "L" }, { k: 2, l: "XL" }, { k: 3, l: "XXL" }];
 
@@ -362,6 +371,9 @@ export function SiteDrawingEditor(p: Props) {
   const [pad, setPad] = useState<Keypad | null>(null);
   const [live, setLive] = useState<Live>({});
   const [zoomNote, setZoomNote] = useState(false);
+  /** View in 3D, and where the pergola / BBQ designs were moved to in it */
+  const [show3d, setShow3d] = useState(false);
+  const [models, setModels] = useState<ModelSpot[]>(p.data.models ?? []);
   const symbolShape = useRef<string | null>(null);
 
   // ───── the canvas: feet around a fixed origin, a view (centre in feet, pixels per foot) and the screen size ─────
@@ -376,7 +388,7 @@ export function SiteDrawingEditor(p: Props) {
     return { cx, cy, s: Math.min(200, Math.max(0.3, s)) };
   });
   const viewRef = useRef(view); viewRef.current = view;
-  const latest = useRef({ name, shapes, satellite, sat }); latest.current = { name, shapes, satellite, sat };
+  const latest = useRef({ name, shapes, satellite, sat, models }); latest.current = { name, shapes, satellite, sat, models };
   const fileInput = useRef<HTMLInputElement>(null);
 
   const measured = useMemo(() => measureAll(shapes), [shapes]);
@@ -416,10 +428,10 @@ export function SiteDrawingEditor(p: Props) {
     if (!p.canEdit) return;
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
     setSave("saving");
-    const { name: n, shapes: s, satellite: on, sat: fit } = latest.current, v = viewRef.current;
+    const { name: n, shapes: s, satellite: on, sat: fit, models: ms } = latest.current, v = viewRef.current;
     const center = frame.toLL([v.cx, v.cy]);
     const zoom = Math.log2((156543.03392 * Math.cos((center[0] * Math.PI) / 180) * 3.280839895) * v.s);
-    const data: DrawingData = { center, zoom, shapes: s, satellite: on, origin, sat: fit };
+    const data: DrawingData = { center, zoom, shapes: s, satellite: on, origin, sat: fit, ...(ms.length ? { models: ms } : {}) };
     try {
       await (symbolMode ? saveSymbol(p.id, n, data) : saveDrawing(p.id, n, data));
       setSave("saved");
@@ -1347,7 +1359,7 @@ export function SiteDrawingEditor(p: Props) {
   const drawing = (tool !== "select" && tool !== "multi") || !!placing;
   const areaOrder = useMemo(() => shapes.filter((s) => s.kind === "area").sort((a, b) => polyArea(ftOf.get(b.id) ?? []) - polyArea(ftOf.get(a.id) ?? [])), [shapes, ftOf]);
   const fills = new Map<string, { key: string; url: string; ft: number }>();
-  for (const s of areaOrder) { const f = s.fill || !isReference(s.category) ? fillFor(s, productById) : null; if (f) fills.set(s.id, f); }
+  for (const s of areaOrder) { const f = s.fill || !isReference(s.category) || s.category === "house" ? fillFor(s, productById) : null; if (f) fills.set(s.id, f); }
   // custom shapes' own pattern fills (a turf or paver area drawn inside the shape)
   const symbolFills = [...new Set(shapes.flatMap((s) => symOf(s)?.parts.filter((x) => x.kind === "area").map((x) => x.category) ?? []))].flatMap((c) => builtInFill(c) ?? []);
   const patternDefs = [...new Map([...fills.values(), ...symbolFills].map((f) => [f.key, f])).values()];
@@ -1997,6 +2009,7 @@ export function SiteDrawingEditor(p: Props) {
         <input value={name} disabled={!p.canEdit} onChange={(e) => { setName(e.target.value); later(); }} aria-label="Drawing name"
           className="min-w-0 flex-1 rounded-lg border border-transparent px-2 py-1.5 text-center text-base font-bold text-slate-900 hover:border-slate-200 focus:border-violet-400 focus:outline-none" />
         <span className={`${save === "phone" ? "inline" : "hidden lg:inline"} text-xs text-slate-500`} aria-live="polite">{save === "saved" ? "Saved" : save === "phone" ? <span className="font-medium text-amber-700">⬆ Saved on phone</span> : save === "error" ? <span className="text-red-600">Not saved, retrying…</span> : "Saving…"}</span>
+        {!symbolMode && <button onClick={() => { setSelIds([]); setShow3d(true); }} aria-label="View in 3D" className={`${btn} border border-slate-300 text-slate-800`} data-testid="view-3d">3D<span className="hidden sm:inline"> View</span></button>}
         <button onClick={() => setPanel(panel === "list" ? "none" : "list")} aria-label="Shapes" className={`${btn} border border-slate-300 text-slate-800`}>☰<span className="hidden sm:inline"> Shapes</span></button>
         {!symbolMode && <button onClick={() => { const open = panel === "quote" ? "none" : "quote"; pick([], open); }} aria-label="Quote" className={`${btn} bg-violet-700 text-white`}>$<span className="hidden sm:inline"> Quote</span>{lines.length > 0 && <span className="ml-0.5 tabular-nums">{usd(total)}</span>}</button>}
       </header>
@@ -2228,6 +2241,9 @@ export function SiteDrawingEditor(p: Props) {
             {problem} <button onClick={() => setProblem(null)} className="ml-2 font-semibold underline">OK</button></div>)}
         {!p.canEdit && <p className="absolute bottom-3 left-3 z-[1000] rounded-xl bg-white/95 px-3 py-2 text-xs text-slate-600 shadow">View only</p>}
       </div>
+      {show3d && <Yard3DView data={{ center: p.data.center, zoom: p.data.zoom, shapes, origin, models }} products={productById} symbols={symbolById}
+        designs={p.designs ?? { pergola: null, bbq: null }} canEdit={p.canEdit} onClose={() => setShow3d(false)}
+        onModels={(m) => { setModels(m); later(); }} />}
     </div>
   );
 }

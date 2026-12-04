@@ -436,7 +436,7 @@ function buildFirepit(p: Firepit, n: number, m: Mats) {
 }
 
 // ───────────── The whole scene ─────────────
-function bounds(d: BbqDesign) {
+export function bounds(d: BbqDesign) {
   const pts: Pt[] = [];
   for (const i of d.islands) for (const e of islandOutline(i)) pts.push(toYard(i, e.a));
   for (const p of d.firepits) { const { w, d: dd } = pitFoot(p); for (const sx of [-1, 1]) for (const sz of [-1, 1]) pts.push(toYard(p, { x: (sx * w) / 2, z: (sz * dd) / 2 })); }
@@ -444,7 +444,8 @@ function bounds(d: BbqDesign) {
   const xs = pts.map((p) => p.x), zs = pts.map((p) => p.z);
   return { minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) };
 }
-function build(design: BbqDesign, pal: BbqPalette, acc: Map<string, Accessory>, selected: string | null) {
+/** The islands and fire pits as a group; `pad` adds the paver patio under them (the site drawing's 3D yard leaves it off). */
+export function build(design: BbqDesign, pal: BbqPalette, acc: Map<string, Accessory>, selected: string | null, withPad = true) {
   const g = new THREE.Group();
   const m = makeMats(pal);
   const bad = new Set(itemProblems(design, acc));
@@ -455,6 +456,7 @@ function build(design: BbqDesign, pal: BbqPalette, acc: Map<string, Accessory>, 
     g.add(buildIsland(i, n, design, acc, mm, selected, bad));
   });
   design.firepits.forEach((p, n) => g.add(buildFirepit(p, n, m)));
+  if (!withPad) return g;
   // Paver patio under everything.
   const b = bounds(design);
   const W = b.maxX - b.minX + 10, D = b.maxZ - b.minZ + 10;

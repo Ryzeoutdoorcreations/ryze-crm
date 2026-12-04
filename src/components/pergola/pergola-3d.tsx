@@ -40,7 +40,8 @@ export function dims(d: PergolaDesign) {
   return { W: d.width ?? PREVIEW_SIZE.width, D: d.depth ?? PREVIEW_SIZE.depth, H: d.height ?? PREVIEW_SIZE.height };
 }
 
-function buildPergola(d: PergolaDesign, pal: Palette) {
+/** The pergola as a group (feet, centered on the roof, front = +Z). Also used by the site drawing's 3D yard. */
+export function buildPergola(d: PergolaDesign, pal: Palette) {
   const g = new THREE.Group();
   const { W, D, H } = dims(d);
   const attached = d.mount === "attached";

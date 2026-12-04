@@ -66,6 +66,15 @@ const PAINTERS: Record<string, Painter> = {
     c.fillStyle = "rgba(124,58,237,.18)"; c.fillRect(0, 0, s, s);
     c.fillStyle = "#6b4f3a"; for (let x = 0; x < s; x += s / 4) c.fillRect(x, 0, s / 14, s);
   } },
+  // The house from above: grey roof shingles in staggered rows
+  house: { ft: 4, paint: (c, s, r) => {
+    c.fillStyle = "#9aa1a9"; c.fillRect(0, 0, s, s);
+    const rows = 6, h = s / rows, w = s / 4;
+    for (let y = 0; y < rows; y++) for (let x = -1; x < 5; x++) {
+      const t = 150 + Math.floor(r() * 30); c.fillStyle = `rgb(${t},${t + 4},${t + 10})`;
+      c.fillRect(x * w + (y % 2) * (w / 2) + 1, y * h + 1, w - 2, h - 2);
+    }
+  } },
   demo: { ft: 2, paint: (c, s) => {
     c.fillStyle = "rgba(220,38,38,.18)"; c.fillRect(0, 0, s, s);
     c.strokeStyle = "#dc2626"; c.lineWidth = 3;

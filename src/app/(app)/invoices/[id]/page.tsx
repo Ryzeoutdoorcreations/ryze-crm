@@ -115,7 +115,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
             <li key={p.id} className="py-2">
               <details>
                 <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                  <span className="min-w-0 grow">{date(p.receivedAt)} · {p.method === "goodleap" || p.method === "financing" ? "GoodLeap" : p.method === "ach" ? "ACH" : p.method[0].toUpperCase() + p.method.slice(1)}{p.reference ? ` · ${p.reference}` : ""}</span>
+                  <span className="min-w-0 grow">{date(p.receivedAt)} · {Number(p.amount) < 0 ? "Refund · " : ""}{p.method === "goodleap" || p.method === "financing" ? "GoodLeap" : p.method === "ach" ? "ACH" : p.method[0].toUpperCase() + p.method.slice(1)}{p.reference ? ` · ${p.reference}` : ""}</span>
                   <span className="tabular-nums font-medium">{usd(p.amount, 2)}</span>
                   <span className="rounded-md border border-red-300 px-2.5 py-1 text-xs font-medium text-red-700">Delete</span>
                 </summary>

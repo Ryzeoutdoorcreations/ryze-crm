@@ -10,7 +10,7 @@
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { db } from "./db";
-import { recordPayment } from "./invoices";
+import { recordPayment, statusFor } from "./invoices";
 import { contractReadiness, recordDeposit } from "./contracts";
 import { loadInvoice } from "./invoice-view";
 
@@ -196,7 +196,48 @@ export function stripeSignatureOk(header: string | null, raw: string) {
   });
 }
 
-export async function handleStripeEvent(ev: { type: string; data: { object: Session } }) {
+type Charge = { id: string; payment_intent: string | { id: string } | null; amount_refunded: number; created: number };
+
+/**
+ * A refund done in Stripe (David, 2026-12-03: refunds are issued in Stripe, by him or his manager). Stripe sends
+ * charge.refunded with the total refunded so far on that payment; we add a negative "refund" payment for whatever part
+ * isn't on the invoice yet, so the invoice's paid amount, balance and status (and reports) follow by themselves. Partial
+ * refunds and repeat webhooks are fine: only the difference is ever added. A payment taken outside RyzeOS (e.g. the Stripe
+ * app) isn't linked to an invoice, so it's skipped. If someone already deleted the original payment by hand, nothing is added.
+ */
+export async function recordRefund(c: Charge) {
+  const pi = typeof c.payment_intent === "string" ? c.payment_intent : c.payment_intent?.id;
+  if (!pi || !(c.amount_refunded > 0)) return { skipped: "no refund" };
+  const original = await db.payment.findFirst({ where: { reference: `Stripe ${pi}`, amount: { gt: 0 } }, orderBy: { createdAt: "asc" } });
+  if (!original) return { skipped: "not a RyzeOS payment" };
+  const ref = `Stripe refund ${pi}`;
+  const refunded = Math.min(r2(c.amount_refunded / 100), Number(original.amount));
+  const added = await db.$transaction(async (tx) => {
+    // One at a time per payment, so two quick partial refunds can't both add the same difference.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${ref}))`;
+    const done = await tx.payment.aggregate({ where: { invoiceId: original.invoiceId, reference: ref }, _sum: { amount: true } });
+    const amount = r2(refunded + Number(done._sum.amount ?? 0)); // done is negative
+    if (!(amount > 0.004)) return null;
+    const inv = await tx.invoice.findUniqueOrThrow({ where: { id: original.invoiceId } });
+    const total = Number(inv.total), paid = r2(Number(inv.paid) - amount);
+    await tx.payment.create({ data: { invoiceId: inv.id, amount: -amount, method: original.method, reference: ref, receivedAt: new Date(), note: "Refunded in Stripe" } });
+    await tx.invoice.update({ where: { id: inv.id }, data: { paid, balance: inv.status === "void" ? 0 : r2(total - paid),
+      status: statusFor({ status: inv.status, total, paid, dueAt: inv.dueAt }) } });
+    return { amount, inv };
+  });
+  if (!added) return { skipped: "already recorded" };
+  const { amount, inv } = added;
+  const whole = refunded >= Number(original.amount);
+  await db.activity.create({ data: { type: "payment_refunded", body: `Refund of $${amount.toFixed(2)} issued in Stripe on invoice #${inv.number} (${whole ? "the whole" : `$${refunded.toFixed(2)} of the`} $${Number(original.amount).toFixed(2)} payment refunded so far). The invoice balance was updated${inv.contractId ? ". If the job is cancelled, void the invoice (and contract) too" : ""}.`, customerId: inv.customerId, jobId: inv.jobId } });
+  return { refunded: amount };
+}
+
+export async function handleStripeEvent(ev: { type: string; data: { object: Session | Charge } }) {
+  if (ev.type === "charge.refunded") return recordRefund(ev.data.object as Charge);
+  return handleCheckoutEvent(ev as { type: string; data: { object: Session } });
+}
+
+async function handleCheckoutEvent(ev: { type: string; data: { object: Session } }) {
   switch (ev.type) {
     case "checkout.session.completed":
       return recordCheckout(ev.data.object); // a bank payment arrives here as "unpaid" and is skipped until it succeeds

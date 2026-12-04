@@ -91,7 +91,7 @@ export function InvoiceDocument({ inv, internal = false }: { inv: InvoiceView; i
         <h2 className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-400">Payments received</h2>
         {inv.payments.length ? (
           <ul className="space-y-1">{inv.payments.map((p) => (
-            <li key={p.id} className="flex justify-between gap-3"><span>{day(p.receivedAt)} · {METHOD[p.method] ?? p.method}{internal && p.reference ? ` · ${p.reference}` : ""}</span>
+            <li key={p.id} className="flex justify-between gap-3"><span>{day(p.receivedAt)} · {Number(p.amount) < 0 ? "Refund · " : ""}{METHOD[p.method] ?? p.method}{internal && p.reference ? ` · ${p.reference}` : ""}</span>
               <span className="tabular-nums">{usd(p.amount, 2)}</span></li>))}</ul>
         ) : <p className="text-slate-500">None yet.</p>}
       </section>

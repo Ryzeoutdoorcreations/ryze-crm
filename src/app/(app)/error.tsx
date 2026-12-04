@@ -17,7 +17,7 @@ export default function ScreenError({ error, reset }: { error: Error & { digest?
         <button onClick={() => window.location.reload()} className="min-h-11 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium">Reload</button>
         <Link href="/" className="grid min-h-11 place-items-center rounded-lg px-4 text-sm font-medium text-violet-700">Home</Link>
       </div>
-      {error.digest && <p className="text-xs text-slate-500">Error code: {error.digest}</p>}
+      {error.digest ? <p className="text-xs text-slate-500">Error code: {error.digest}</p> : error.message && <p className="break-words text-xs text-slate-500">Details: {error.message.slice(0, 200)}</p>}
     </div>
   );
 }

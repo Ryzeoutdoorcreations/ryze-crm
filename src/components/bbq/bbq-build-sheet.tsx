@@ -1,5 +1,6 @@
 "use client";
 import { useRef, type ReactNode } from "react";
+import { SaveDrawingButtons } from "@/components/save-drawing-buttons";
 import {
   BAR_H, COUNTER_H, TOP_T, faceFinish, frontSpan, ft, islandOutline, islandRuns, runStart, runWords, legOuterKey, pitFoot, shortName,
   type Accessory, type BbqDesign, type Island, type Pt,
@@ -197,25 +198,12 @@ export function BbqBuildSheet({ design, accessories, title, className }: { desig
   const drawn = sections.map((s) => { const g = s.draw(0.5, y); y += s.h + 0.6; return g; });
   const H = y + listH;
 
-  const savePng = async () => {
-    const svg = ref.current; if (!svg) return;
-    const xml = new XMLSerializer().serializeToString(svg);
-    const img = new Image();
-    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(xml)}`;
-    await img.decode();
-    const pxW = 2000, pxH = Math.round((pxW * H) / W);
-    const c = document.createElement("canvas"); c.width = pxW; c.height = pxH;
-    const g = c.getContext("2d")!; g.fillStyle = "#fff"; g.fillRect(0, 0, pxW, pxH); g.drawImage(img, 0, 0, pxW, pxH);
-    const a = document.createElement("a"); a.href = c.toDataURL("image/png"); a.download = `${title.replace(/[^\w-]+/g, "-").replace(/^-|-$/g, "") || "bbq"}-builder-drawing.png`; a.click();
-  };
 
   if (!design.islands.length && !design.firepits.length) return <p className="text-sm text-slate-500">Nothing to draw yet.</p>;
   return (
     <div className={className}>
-      <div className="mb-2 flex flex-wrap gap-2 print:hidden">
-        <button type="button" onClick={savePng} className="min-h-11 rounded-xl bg-violet-700 px-4 text-sm font-semibold text-white active:bg-violet-800">⬇ Save picture</button>
-        <button type="button" onClick={() => window.print()} className="min-h-11 rounded-xl border border-violet-300 px-4 text-sm font-semibold text-violet-800">Print</button>
-      </div>
+      <SaveDrawingButtons svgRef={ref} w={W} h={H} version={JSON.stringify(design) + title} printLabel="Print"
+        filename={`${title.replace(/[^\w-]+/g, "-").replace(/^-|-$/g, "") || "bbq"}-builder-drawing.png`} />
       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
         <svg ref={ref} xmlns="http://www.w3.org/2000/svg" viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full min-w-[640px]" style={{ fontFamily: "Arial, Helvetica, sans-serif" }} role="img" aria-label="Builder drawing with measurements">
           <rect x={0} y={0} width={W} height={H} fill="#fff" />

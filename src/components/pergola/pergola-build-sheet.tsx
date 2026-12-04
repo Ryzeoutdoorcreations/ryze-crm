@@ -1,5 +1,6 @@
 "use client";
 import { useRef, type ReactNode } from "react";
+import { SaveDrawingButtons } from "@/components/save-drawing-buttons";
 import {
   NONE, POST_EDGE, PREVIEW_SIZE, SIDE_LABEL, WALL_LABEL, dropWords, ft, lightKind, postLayout, privacyArea, privacyLayout, sideWall,
   type PergolaDesign,
@@ -194,24 +195,11 @@ export function PergolaBuildSheet({ design: d, palette, title, className }: { de
   const listTop = y;
   const H = y + 1.2 + listLines.length * 0.55 + 0.6;
 
-  const savePng = async () => {
-    const svg = ref.current; if (!svg) return;
-    const xml = new XMLSerializer().serializeToString(svg);
-    const img = new Image();
-    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(xml)}`;
-    await img.decode();
-    const pxW = 2000, pxH = Math.round((pxW * H) / Wsheet);
-    const c = document.createElement("canvas"); c.width = pxW; c.height = pxH;
-    const g = c.getContext("2d")!; g.fillStyle = "#fff"; g.fillRect(0, 0, pxW, pxH); g.drawImage(img, 0, 0, pxW, pxH);
-    const a = document.createElement("a"); a.href = c.toDataURL("image/png"); a.download = `${title.replace(/[^\w-]+/g, "-").replace(/^-|-$/g, "") || "pergola"}-installer-plan.png`; a.click();
-  };
 
   return (
     <div className={className}>
-      <div className="mb-2 flex flex-wrap gap-2 print:hidden">
-        <button type="button" onClick={savePng} className="min-h-11 rounded-xl bg-violet-700 px-4 text-sm font-semibold text-white active:bg-violet-800">⬇ Save picture</button>
-        <button type="button" onClick={() => window.print()} className="min-h-11 rounded-xl border border-violet-300 px-4 text-sm font-semibold text-violet-800">Print / PDF</button>
-      </div>
+      <SaveDrawingButtons svgRef={ref} w={Wsheet} h={H} version={JSON.stringify(d) + title} printLabel="Print / PDF"
+        filename={`${title.replace(/[^\w-]+/g, "-").replace(/^-|-$/g, "") || "pergola"}-installer-plan.png`} />
       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
         <svg ref={ref} xmlns="http://www.w3.org/2000/svg" viewBox={`0 0 ${Wsheet} ${H}`} className="block h-auto w-full min-w-[640px]" style={{ fontFamily: "Arial, Helvetica, sans-serif" }} role="img" aria-label="Pergola installer plan with measurements">
           <rect x={0} y={0} width={Wsheet} height={H} fill="#fff" />

@@ -72,6 +72,8 @@
 	<string>RyzeOS uses the camera to take job site photos and attach them to customers, jobs and messages.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>RyzeOS lets you pick photos to attach to customers, jobs and messages.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>RyzeOS saves drawings and photos you choose to your photo library.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>RyzeOS uses the microphone when you ask AXIS a question by voice or record a video for a job or message.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

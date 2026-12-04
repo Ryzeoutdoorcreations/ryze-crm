@@ -20,7 +20,7 @@ type HT = {
 declare global { interface Window { HostedTokenization?: new (key: string, opts: Record<string, unknown>) => HT } }
 
 // Two rows: card number across the top, then expiry, security code and ZIP side by side (fits a phone).
-const input = "border:1px solid #cbd5e1;border-radius:10px;padding:10px 12px;font-size:16px;color:#0f172a;background:#fff;width:100%;box-sizing:border-box;min-width:0";
+const input = "border:1px solid #cbd5e1;border-radius:10px;padding:9px 12px;font-size:16px;color:#0f172a;background:#fff;width:100%;box-sizing:border-box;min-width:0";
 const STYLES = {
   container: "display:flex;flex-wrap:wrap;gap:10px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif",
   cardContainer: "flex:1 1 100%;min-width:0",
@@ -64,7 +64,7 @@ export function CardPayForm({ token, back, amount, name, publicKey, script }: { 
     let gone = false;
     loadScript(script).then(() => {
       if (gone || !window.HostedTokenization) return;
-      const h = new window.HostedTokenization(publicKey, { target: boxEl.current, showZip: true, requireCvv2: true, showFieldErrors: true, styles: STYLES });
+      const h = new window.HostedTokenization(publicKey, { target: boxEl.current, showZip: true, requireCvv2: true, showFieldErrors: false, styles: STYLES });
       h.on("ready", () => setReady(true));
       // A different card can mean a different fee: check again before paying.
       h.on("change", () => { setFee(null); setFeeChecked(false); });

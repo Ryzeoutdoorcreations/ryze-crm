@@ -435,8 +435,9 @@ export const FILL_KEY = /^(#[0-9a-f]{6}|p:[a-z_]{1,30}|f:[a-z0-9]{1,24})$/i;
 export const fillKey = (f: DrawFill) => (f.img ? `f:${f.id}` : f.pattern ? `p:${f.pattern}` : f.color ?? "");
 /** Paver colours (David 2026-12-03). Each is a built-in pattern ("p:<key>") for areas and a line colour for "Pavers"
  *  border lines; the 3D view uses the same pattern. Tan blend is drawn in code; the rest are the Phoenix Paver colour
- *  blends (phoenixpaver.com: Slate, Tierra Norte, Territorial, Native, Black) plus Gray, recreated in the French pattern
- *  of David's swatch: 12 ft square seamless tiles in public/pavers/pavers-*.jpg. */
+ *  blends (Slate, Tierra Norte, Territorial, Native, Black) plus Gray, laid in the French pattern of David's swatch:
+ *  12 ft square seamless tiles in public/pavers/pavers-*.jpg. Slate, Tierra Norte, Territorial and Native are cut from
+ *  David's photo of the real tiles (every paver is one of their 9 sample tiles); Gray and Black are drawn. */
 export const PAVER_COLORS: { key: string; name: string; line: string; photo?: string; mortar?: string; lo?: [number, number, number]; hi?: [number, number, number] }[] = [
   { key: "pavers", name: "Tan blend", line: "#7c2d12", mortar: "#8b7d6b", lo: [170, 155, 125], hi: [220, 205, 175] },
   { key: "pavers_gray", name: "Gray", line: "#6b7280", photo: "/pavers/pavers-gray.jpg" },

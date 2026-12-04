@@ -218,6 +218,7 @@ export default async function PriceBookPage({ searchParams }: { searchParams: Pr
                   </details>)}
               </div>
             </details>
+            <Link href="/settings/price-book/ops" className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700" data-testid="ops-settings">🚚 Operations &amp; Logistics</Link>
             <span className="ml-auto flex items-center gap-1 text-sm">
               {(["active", "inactive", "all"] as const).map((x) => <Link key={x} href={hrefWith({ show: x === "active" ? "" : x, edit: "" })} className={`rounded-md px-2 py-1 ${show === x ? "bg-slate-900 text-white" : "text-slate-500"}`}>{x[0].toUpperCase() + x.slice(1)}</Link>)}
             </span>

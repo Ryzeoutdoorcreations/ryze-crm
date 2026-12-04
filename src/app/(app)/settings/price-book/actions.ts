@@ -13,6 +13,7 @@ import { Prisma as P } from "@prisma/client";
 import { cleanLook, cleanProductDraw } from "@/lib/site-drawing";
 import { drawingLineLooks, drawingSections, orderSections } from "@/lib/site-drawings";
 import { setSetting } from "@/lib/settings";
+import { parseZones } from "@/lib/ops-logistics";
 
 /** The price book is edited by anyone with Settings access or who can approve quotes (managers). */
 export async function requirePriceBookAdmin() {
@@ -304,4 +305,19 @@ export async function setSectionActiveAction(f: FormData) {
   await audit(user.id, "product", "section", on ? "activate" : "deactivate", { section: cat, count: ids.length });
   revalidatePath("/settings/price-book");
   back(`${on ? "Turned on" : "Made inactive"} ${ids.length} item${ids.length === 1 ? "" : "s"} in ${cat}.`, "ok", retOf(f, { show: on ? "" : "inactive", edit: "" }));
+}
+
+/** Operations & Logistics by distance (David 2026-12-03): the standard item, the outskirts item and the cutoff in miles */
+export async function saveOpsAction(f: FormData) {
+  const { user } = await requirePriceBookAdmin();
+  const toOps = s(f, "back") === "ops";
+  const done = (msg: string, kind: "ok" | "error" = "ok"): never => toOps ? redirect(`/settings/price-book/ops?${kind}=${encodeURIComponent(msg)}`) : back(msg, kind, retOf(f));
+  const mi = Number(s(f, "farMiles") || 30);
+  if (!Number.isFinite(mi) || mi <= 0 || mi > 1000) done("Type the miles as a number, e.g. 30.", "error");
+  const zone = parseZones(s(f, "zone"));
+  await Promise.all([setSetting("ops.farMiles", mi, user.id), setSetting("ops.nearId", s(f, "nearId"), user.id), setSetting("ops.farId", s(f, "farId"), user.id),
+    ...(f.get("zone") !== null ? [setSetting("ops.zone", zone ? JSON.stringify(zone) : "", user.id)] : [])]);
+  await audit(user.id, "product", "ops", "settings", { farMiles: mi, nearId: s(f, "nearId"), farId: s(f, "farId"), areas: zone?.areas.length ?? 0 });
+  revalidatePath("/settings/price-book");
+  done(zone ? `Saved ${zone.areas.filter((a) => a.kind === "near").length} in-town and ${zone.areas.filter((a) => a.kind === "far").length} out-of-town area(s). Everywhere else is ${zone.outside === "far" ? "out of town" : "in town"}.` : `Saved. No area drawn, so clients more than ${mi} miles from the office get the out-of-town one.`);
 }

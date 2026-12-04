@@ -81,6 +81,12 @@ export const SETTING_DEFAULTS = {
   "drawings.fills": "",
   // Design tool product list sections, in order (Price book > Design tool, David 2026-12-03): JSON ["Turf", "Pavers & hardscape", ...]
   "drawings.sections": "",
+  // Operations & Logistics by distance (David 2026-12-03): clients farther than ops.farMiles from the office get the far item
+  "ops.farMiles": 30,
+  "ops.nearId": "",
+  "ops.farId": "",
+  // the standard (in town) area drawn on the map, JSON [[lat, lng], ...]; outside it is out of town. Empty = use ops.farMiles
+  "ops.zone": "",
   "drawings.lineLooks": "", // ArcSite user (email) who owns projects the CRM makes when the rep isn't an ArcSite user or no rep is assigned yet
   "goodleap.categoryId": "", // GoodLeap install category used for payment options on quotes (Settings > Integrations)
   // Team messaging for the Field Crew role (mostly subcontractors): "added" = only conversations they're added to

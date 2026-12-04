@@ -10,6 +10,7 @@ import { getSetting } from "./settings";
 import { salesStage } from "./sales-flow";
 import { optionTotals, applyDiscount } from "./quote-math";
 import { withAlternatives } from "./arcsite";
+import { opsFor } from "./ops-logistics";
 import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, categoryForProduct, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
 import { symbolOf } from "@/components/site-drawing/geometry";
 import { PROPERTY_ORDER } from "@/lib/properties";
@@ -18,7 +19,7 @@ export type QuoteLineDraft = { productId: string | null; name: string; descripti
   order: number; section: string | null; choiceGroup: string | null; qtyNote?: string | null; turfRolls?: number[] };
 
 /** The drawing's quote lines: one per price book item, its quantity summed over every shape that uses it. */
-export async function drawingLines(raw: unknown) {
+export async function drawingLines(raw: unknown, ops?: { id: string; name: string; description: string | null; unit: "EACH" | "SQFT" | "LINFT" | "HOUR"; price: unknown; materialCost: unknown; laborCost: unknown; section: string | null } | null) {
   const data = cleanDrawing(raw);
   const m = measureAll(data.shapes);
   const ids = [...new Set(data.shapes.flatMap((s) => s.items.map((it) => it.productId)))];
@@ -93,7 +94,8 @@ export async function drawingLines(raw: unknown) {
   }
   // Operations & Logistics goes on every drawing quote, once
   if (lines.length && !lines.some((l) => OPS_ITEM.test(l.name))) {
-    const ops = (await db.product.findMany({ where: { active: true, name: { contains: "logistics", mode: "insensitive" } }, orderBy: { updatedAt: "desc" } })).find((p) => OPS_ITEM.test(p.name));
+    // the standard or the outskirts one, by how far the client is from the office (ops-logistics.ts)
+    if (ops === undefined) ops = (await db.product.findMany({ where: { active: true, name: { contains: "logistics", mode: "insensitive" } }, orderBy: { updatedAt: "desc" } })).find((p) => OPS_ITEM.test(p.name));
     lines.push(ops
       ? { productId: ops.id, name: ops.name, description: ops.description, quantity: 1, unit: ops.unit, unitPrice: Number(ops.price), unitCost: Number(ops.materialCost) + Number(ops.laborCost), order: lines.length, section: ops.section, choiceGroup: null }
       : { productId: null, name: OPS_FALLBACK.name, description: OPS_FALLBACK.description, quantity: 1, unit: "EACH", unitPrice: OPS_FALLBACK.price, unitCost: 0, order: lines.length, section: null, choiceGroup: null });
@@ -118,8 +120,12 @@ export function shapesWithoutItems(raw: unknown) {
  * Returns the quote and option ids.
  */
 export async function quoteFromDrawing(drawingId: string, userId: string, target: string, image: { mime: string; data: Buffer } | null) {
-  const d = await db.siteDrawing.findUniqueOrThrow({ where: { id: drawingId }, include: { customer: { include: { properties: { take: 1, orderBy: PROPERTY_ORDER } } } } });
-  const lines = await drawingLines(d.data);
+  const d = await db.siteDrawing.findUniqueOrThrow({ where: { id: drawingId }, include: { customer: { include: { properties: { orderBy: PROPERTY_ORDER } } } } });
+  // which Operations & Logistics item: by the client's distance from the office (David 2026-12-03)
+  const prop = d.customer.properties.find((x) => x.id === d.propertyId) ?? d.customer.properties[0];
+  const addr = prop?.street1 ? { street: prop.street1, city: prop.city, state: prop.state, zip: prop.zip } : { street: d.customer.billingStreet1, city: d.customer.billingCity, state: d.customer.billingState, zip: d.customer.billingZip };
+  const ops = await opsFor(addr, cleanDrawing(d.data).center);
+  const lines = await drawingLines(d.data, ops.product);
   if (!lines.length) throw new Error("Nothing to quote yet. Tap a shape and add price book items to it first.");
 
   const prior = d.optionId ? await db.quoteOption.findUnique({ where: { id: d.optionId }, include: { quote: { select: { id: true, status: true, customerId: true } } } }) : null;

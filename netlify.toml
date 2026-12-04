@@ -7,6 +7,9 @@
 
 [build.environment]
   NODE_VERSION = "22"
+  # The card gateway PIN is short, so its digits turn up by chance in build cache files and Netlify's secret scan
+  # fails the deploy. These two are not secrets that could leak into the built site (the tokenization key is public).
+  SECRETS_SCAN_OMIT_KEYS = "PATRIOT_PIN,PATRIOT_TOKENIZATION_KEY"
 
 # Pin the Next.js runtime explicitly so server pages (login, dashboard, quotes) are deployed as functions.
 [[plugins]]

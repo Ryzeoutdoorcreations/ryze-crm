@@ -20,11 +20,21 @@ export function OpsZoneMap({ initial, office, clients }: { initial: Zones; offic
   const [outside, setOutside] = useState<"near" | "far">(initial.outside);
   const [active, setActive] = useState(initial.areas.length ? 0 : -1);
   const api = useRef<{ draw: () => void } | null>(null);
+  // shown under the map if something goes wrong, so a screenshot says what (David 2026-12-03: taps added no corners on his iPad)
+  const [problem, setProblem] = useState("");
+  const [nudge, setNudge] = useState(0);
+  const say = (e: unknown) => { console.error("[ops map]", e); setProblem(e instanceof Error ? `${e.name}: ${e.message}` : String(e)); };
+  useEffect(() => {
+    const onErr = (e: ErrorEvent) => say(e.error ?? e.message);
+    const onRej = (e: PromiseRejectionEvent) => say(e.reason);
+    window.addEventListener("error", onErr); window.addEventListener("unhandledrejection", onRej);
+    return () => { window.removeEventListener("error", onErr); window.removeEventListener("unhandledrejection", onRej); };
+  }, []);
   const st = useRef({ areas, active, outside });
   st.current = { areas, active, outside };
 
   const setPts = (fn: (p: LL[]) => LL[]) => setAreas((cur) => cur.map((a, i) => (i === st.current.active ? { ...a, pts: fn(a.pts) } : a)));
-  const add = (kind: "near" | "far") => { setAreas((cur) => [...cur, { kind, pts: [] }]); setActive(areas.length); };
+  const add = (kind: "near" | "far") => { setAreas((cur) => [...cur, { kind, pts: [] }]); setActive(areas.length); setNudge(0); };
   const remove = (i: number) => { setAreas((cur) => cur.filter((_, j) => j !== i)); setActive(-1); };
 
   useEffect(() => {
@@ -40,7 +50,7 @@ export function OpsZoneMap({ initial, office, clients }: { initial: Zones; offic
       L.marker(office, { icon: L.divIcon({ className: "", iconSize: [30, 30], iconAnchor: [15, 15], html: `<div style="font-size:24px;line-height:30px;text-align:center">🏢</div>` }), zIndexOffset: 2000 })
         .addTo(map).bindTooltip("Ryze office");
       for (const c of clients) L.circleMarker([c.lat, c.lng], { radius: 4, color: "#334155", weight: 1, fillColor: "#334155", fillOpacity: 0.6 }).addTo(map).bindTooltip(c.name);
-      const draw = () => { try { drawNow(); } catch (e) { console.error("[ops map]", e); } };
+      const draw = () => { try { drawNow(); } catch (e) { say(e); } };
       const drawNow = () => {
         const { areas: as, active: act, outside: out } = st.current;
         layer.clearLayers();
@@ -62,7 +72,7 @@ export function OpsZoneMap({ initial, office, clients }: { initial: Zones; offic
       api.current = { draw };
       // a tap adds a corner to the area being drawn, between the two corners it's closest to
       map.on("click", (e: import("leaflet").LeafletMouseEvent) => {
-        if (st.current.active < 0) return;
+        if (st.current.active < 0) { setNudge((n) => n + 1); return; }
         const q: LL = [e.latlng.lat, e.latlng.lng];
         setPts((cur) => {
           if (cur.length < 3) return [...cur, q];
@@ -101,13 +111,14 @@ export function OpsZoneMap({ initial, office, clients }: { initial: Zones; offic
       </div>
       <div className="flex flex-wrap items-center gap-3 text-sm">
         {cur ? <span className="text-slate-700">Drawing <b>{NAME[cur.kind]} {areas.slice(0, active + 1).filter((x) => x.kind === cur.kind).length}</b>: tap the map to add corners{cur.pts.length < 3 ? ` (${cur.pts.length} of at least 3)` : ""}.</span>
-          : <span className="text-slate-500">Tap an area above to change it, or add a new one.</span>}
+          : <span key={nudge} className={nudge ? "rounded-md bg-amber-100 px-2 py-1 font-medium text-amber-900" : "text-slate-500"}>{nudge ? "Nothing is being drawn. Tap an area above, or ＋ In-town / ＋ Out-of-town, then tap the map." : "Tap an area above to change it, or add a new one."}</span>}
         {cur && <span className="ml-auto flex gap-2">
           <button type="button" onClick={() => setPts((c) => c.slice(0, -1))} disabled={!cur.pts.length} className="rounded-md border border-slate-300 px-3 py-1.5 disabled:opacity-40">↶ Undo corner</button>
           <button type="button" onClick={() => setActive(-1)} className="rounded-md bg-slate-900 px-3 py-1.5 font-medium text-white">Done</button>
         </span>}
       </div>
       <div ref={el} className="z-0 h-[60vh] min-h-[360px] w-full rounded-xl border border-slate-200 bg-slate-100" data-testid="ops-zone-map" />
+      {problem && <p className="rounded-md bg-red-50 px-3 py-2 text-xs text-red-800" data-testid="map-problem">Map problem: {problem.slice(0, 300)}</p>}
       <label className="flex flex-wrap items-center gap-2 text-sm text-slate-700">Everywhere not in an area is
         <select value={outside} onChange={(e) => setOutside(e.target.value as "near" | "far")} className="rounded-md border border-slate-300 bg-white px-2 py-2 text-base sm:text-sm" data-testid="zone-outside">
           <option value="far">Out of town</option><option value="near">In town</option></select></label>

@@ -34,7 +34,8 @@ async function hyfin<T = Record<string, unknown>>(method: "GET" | "POST", path: 
   const json = await res.json().catch(() => ({})) as { success?: boolean; errors?: unknown; message?: string };
   if (!res.ok || json.success === false) {
     const why = typeof json.errors === "string" ? json.errors : json.errors ? JSON.stringify(json.errors) : json.message ?? res.statusText;
-    throw new HyfinError(`Hyfin: ${why}`, res.status);
+    const step = `${method} ${path.split("?")[0].replace(/\/[0-9a-f]{24}$/i, "/…")}`;
+    throw new HyfinError(res.status === 403 ? `Hyfin refused ${step} (Forbidden): the API token isn't allowed to do this. Ask Hyfin to give the API user access to ${path.split("/")[1]}s (${why}).` : `Hyfin (${step}): ${why}`, res.status);
   }
   return json as T;
 }
@@ -74,17 +75,19 @@ export async function startHyfinPay(invoiceId: string, amount: number, label: st
 
   const c = inv.customer;
   const [first, ...rest] = (c.displayName ?? "").trim().split(/\s+/);
+  // The customer record is nice to have in Hyfin, not needed: if the token may not make customers, the invoice goes without.
   const cust = await hyfin<{ _id: string }>("POST", "/customer/addUpdate", {
     externalId: c.id,
     primaryContact: { displayName: c.displayName, firstName: first || undefined, lastName: rest.join(" ") || undefined,
       email: c.email || undefined, mobilePhone: c.phone?.replace(/\D/g, "").slice(-10) || undefined },
-  });
+  }).catch((e) => { if (e instanceof HyfinError && e.status === 403) { console.error(e.message); return null; } throw e; });
   const n = await db.hyfinInvoice.count({ where: { invoiceId } });
   const what = `${label} · Invoice #${inv.number}${inv.subject ? `: ${inv.subject}` : ""}`.slice(0, 250);
   const made = await hyfin<{ _id: string; link?: string }>("POST", "/invoice/addUpdate", {
     externalId: `ryzeos-${inv.id}-${n + 1}`,
     invoiceNumber: n ? `${inv.number}-${n + 1}` : String(inv.number),
-    customer: cust._id,
+    customer: cust?._id,
+    billTo: cust ? undefined : { name: c.displayName, emails: c.email ? [c.email] : undefined },
     description: what,
     lines: [{ name: `Ryze Outdoor Creations: ${label}`, description: what, unitPrice: cents(amount), qty: 1, total: cents(amount) }],
     totals: { subtotal: cents(amount), total: cents(amount) },

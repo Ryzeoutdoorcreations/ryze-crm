@@ -93,6 +93,12 @@ export async function stripeStatus() {
  * owed, then (paying by card/check) the balance. A financed balance is GoodLeap's to pay, never the customer's.
  */
 export async function payableNow(invoiceId: string) {
+  const r = await owedNow(invoiceId);
+  // Stripe won't charge under $0.50: no Pay button for less.
+  return r.amount >= 0.5 ? r : { ...r, amount: 0 };
+}
+
+async function owedNow(invoiceId: string) {
   const inv = await loadInvoice({ id: invoiceId });
   if (!inv || inv.status === "void" || inv.status === "draft") return { inv, amount: 0, label: "" };
   const balance = Math.max(Number(inv.balance), 0);

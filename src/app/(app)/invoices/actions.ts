@@ -72,11 +72,22 @@ export async function recordPaymentAction(f: FormData) {
 export async function voidInvoiceAction(f: FormData) {
   const session = await requireAccess("financials");
   const id = str(f, "invoiceId");
-  if (!canVoidInvoice(session.perms)) fail(`/invoices/${id}`, new Error("Your role can't void invoices. Ask an owner or admin."));
   await ownInvoice(session, id);
-  try { await voidInvoice(id, str(f, "reason"), session.user.id); } catch (e) { fail(`/invoices/${id}`, e); }
+  const back = await customerBack(f, id);
+  const no = (msg: string) => back ? redirect(`${back}?qderror=${encodeURIComponent(msg)}#invoices`) : fail(`/invoices/${id}`, new Error(msg));
+  if (!canVoidInvoice(session.perms)) no("Your role can't void invoices. Ask an owner or admin.");
+  try { await voidInvoice(id, str(f, "reason"), session.user.id); } catch (e) { no((e as Error).message); }
   refresh(id);
+  if (back) redirect(`${back}?voided=invoice&n=${(await db.invoice.findUnique({ where: { id }, select: { number: true } }))?.number ?? ""}#invoices`);
   redirect(`/invoices/${id}?ok=${encodeURIComponent("Invoice voided. It no longer counts anywhere. You can undo it from this page.")}`);
+}
+
+/** The customer page's quick delete/void sends `back`; only that customer's own page is accepted. */
+async function customerBack(f: FormData, invoiceId: string) {
+  const back = str(f, "back");
+  if (!back) return null;
+  const inv = await db.invoice.findUnique({ where: { id: invoiceId }, select: { customerId: true } });
+  return inv && back === `/customers/${inv.customerId}` ? back : null;
 }
 
 export async function restoreInvoiceAction(f: FormData) {
@@ -89,19 +100,25 @@ export async function restoreInvoiceAction(f: FormData) {
   redirect(`/invoices/${id}?ok=${encodeURIComponent("The void was undone. The invoice and its payments count again.")}`);
 }
 
-/** Owner and Admin only. The person types the invoice number to confirm. */
+/** Owner and Admin only. The person types the invoice number to confirm, except from the customer page's quick delete
+ *  (`quick`), which only works on an invoice with no payments on it. */
 export async function deleteInvoiceAction(f: FormData) {
   const session = await requireAccess("financials");
   const id = str(f, "invoiceId");
-  if (!canDeleteInvoice(session.user.role.key)) fail(`/invoices/${id}`, new Error("Only an owner or admin can delete an invoice. You can void it instead."));
   await ownInvoice(session, id);
-  const inv = await db.invoice.findUnique({ where: { id }, select: { number: true, customerId: true } });
-  if (!inv) redirect("/invoices");
-  if (str(f, "confirm").replace(/^#/, "") !== String(inv.number)) fail(`/invoices/${id}`, new Error(`Type ${inv.number} in the box to confirm deleting this invoice.`));
-  try { await deleteInvoice(id, str(f, "reason"), session.user.id); } catch (e) { fail(`/invoices/${id}`, e); }
+  const back = await customerBack(f, id);
+  const no = (msg: string) => back ? redirect(`${back}?qderror=${encodeURIComponent(msg)}#invoices`) : fail(`/invoices/${id}`, new Error(msg));
+  if (!canDeleteInvoice(session.user.role.key)) no("Only an owner or admin can delete an invoice. You can void it instead.");
+  const inv = await db.invoice.findUnique({ where: { id }, select: { number: true, customerId: true, paid: true, _count: { select: { payments: true } } } });
+  if (!inv) redirect(back ?? "/invoices");
+  const quick = !!back && str(f, "quick") === "1";
+  if (quick && (Number(inv.paid) > 0 || inv._count.payments > 0))
+    no(`Invoice #${inv.number} has payments on it, so it can't be quick-deleted. Void it, or open it to delete it for good.`);
+  if (!quick && str(f, "confirm").replace(/^#/, "") !== String(inv.number)) no(`Type ${inv.number} in the box to confirm deleting this invoice.`);
+  try { await deleteInvoice(id, str(f, "reason") || (quick ? "Deleted from the customer page (no payments on it)" : ""), session.user.id); } catch (e) { no((e as Error).message); }
   refresh();
   revalidatePath("/contracts", "layout");
-  redirect(`/customers/${inv.customerId}?deleted=invoice`);
+  redirect(`/customers/${inv.customerId}?deleted=invoice&n=${inv.number}${back ? "#invoices" : ""}`);
 }
 
 /** Owner and Admin only: removes one payment and works the invoice's balance out again. */

@@ -6,7 +6,8 @@ import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
 import { assertCustomer } from "@/lib/scope";
 import { audit } from "@/lib/audit";
-import { can, canDeleteJob } from "@/lib/permissions";
+import { can, canDeleteJob, canDeleteInvoice, canDeleteQuote, canVoidInvoice } from "@/lib/permissions";
+import { InvoiceQuickDelete, QuoteQuickDelete } from "@/components/quick-delete";
 import { usd, date, phone } from "@/lib/format";
 import { FinancingCard } from "@/components/financing-card";
 import { NewQuoteForm } from "@/components/new-quote-form";
@@ -145,7 +146,7 @@ const FEW = 3;
 const TABS = ["overview", "texts", "notes", "photos", "details"] as const;
 type Tab = (typeof TABS)[number];
 
-export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; n?: string; tab?: string; edit?: string; new?: string; all?: string; work?: string; reviewSent?: string; reviewError?: string; portal?: string; drawing?: string; address?: string; addrError?: string; addrSaved?: string }> }) {
+export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; voided?: string; qderror?: string; n?: string; tab?: string; edit?: string; new?: string; all?: string; work?: string; reviewSent?: string; reviewError?: string; portal?: string; drawing?: string; address?: string; addrError?: string; addrSaved?: string }> }) {
   const session = await requireAccess("customers");
   const { perms } = session;
   const { id } = await params;
@@ -159,7 +160,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       quotes: { orderBy: { number: "desc" } },
       jobs: { where: { serviceCall: { is: null } }, include: { stage: true, property: { select: { street1: true, city: true } } }, orderBy: { number: "desc" } },
       serviceCalls: { orderBy: { createdAt: "desc" }, include: { job: { select: { visits: { select: { startAt: true, completedAt: true } } } } } },
-      contracts: { select: { id: true, number: true, status: true, total: true, createdAt: true, sentAt: true, signedAt: true }, orderBy: { createdAt: "desc" } },
+      contracts: { select: { id: true, quoteId: true, number: true, status: true, total: true, createdAt: true, sentAt: true, signedAt: true }, orderBy: { createdAt: "desc" } },
       invoices: { orderBy: { number: "desc" } },
       changeOrders: { orderBy: { number: "desc" }, select: { id: true, number: true, title: true, status: true, total: true, createdAt: true, sentAt: true, approvedAt: true,
         jobId: true, doneAt: true, job: { select: { number: true } } } },
@@ -201,9 +202,20 @@ export default async function CustomerPage({ params, searchParams }: { params: P
 
   // Jobber titles often start with the customer's name ("Barbara Sword - Drawing 1"); on their own page that's just noise.
   const bare = (t: string | null | undefined) => t?.replace(new RegExp(`^${c.displayName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*[-–:]\\s*`, "i"), "") || null;
+  // Quick delete on each quote and invoice row (David, 2026-12-04): same rules as the quote and invoice pages.
+  const back = `/customers/${c.id}`;
+  const quoteTrash = (q: (typeof c.quotes)[number]) => {
+    if (!can(perms, "quotes", "edit") || !canDeleteQuote(perms, q)) return null;
+    const k = c.contracts.find((x) => x.quoteId === q.id && x.status !== "void");
+    const j = c.jobs.find((x) => x.quoteId === q.id && x.stage && !x.stage.isLost);
+    return <QuoteQuickDelete q={q} back={back} contract={k} job={j} />;
+  };
+  const mayVoidInv = canVoidInvoice(perms), mayDeleteInv = canDeleteInvoice(session.user.role.key);
+  const invoiceTrash = (i: (typeof c.invoices)[number]) =>
+    <InvoiceQuickDelete inv={{ id: i.id, number: i.number, status: i.status, paid: Number(i.paid) }} back={back} mayVoid={mayVoidInv} mayDelete={mayDeleteInv} />;
   const quoteRows: ListRow[] = c.quotes.map((q) => { const [label, dot] = QUOTE_STATUS[q.status] ?? [q.status, "gray"];
     return { id: q.id, href: `/quotes/${q.id}`, name: bare(q.title) ?? "Untitled quote", sub: [shortDate(q.sentAt ?? q.createdAt), `#${q.number}`], status: { label, dot }, right: usd(q.total),
-      flag: q.discountStatus === "pending" ? "Discount approval" : null }; });
+      flag: q.discountStatus === "pending" ? "Discount approval" : null, action: quoteTrash(q) }; });
   const contractRows: ListRow[] = c.contracts.map((k) => { const [label, dot] = CONTRACT_STATUS[k.status] ?? [k.status, "gray"];
     return { id: k.id, href: can(perms, "contracts") ? `/contracts/${k.id}` : undefined, name: `Contract #${k.number}`, sub: [shortDate(k.signedAt ?? k.sentAt ?? k.createdAt)], status: { label, dot }, right: usd(k.total) }; });
   const jobRows: ListRow[] = c.jobs.map((j) => ({ id: j.id, href: can(perms, "production") ? `/jobs/${j.id}` : undefined, name: bare(j.title) ?? `Job #${j.number}`,
@@ -214,7 +226,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       status: { label: st.label, dot: st.dot }, flag: x.status === "open" && x.coverage === "billable" ? "Billable" : null }; });
   const invoiceRows: ListRow[] = c.invoices.map((i) => { const open = Number(i.balance) > 0 && !["draft", "void", "paid"].includes(i.status);
     return { id: i.id, href: `/invoices/${i.id}`, name: bare(i.subject) ?? `Invoice #${i.number}`, sub: [open && i.dueAt ? `Due ${shortDate(i.dueAt)}` : shortDate(i.issuedAt ?? i.createdAt), `#${i.number}`],
-      status: { label: INVOICE_STATUS[i.status] ?? i.status, dot: INVOICE_DOTS[i.status] ?? "gray" }, right: open ? `${usd(i.balance, 2)} due` : usd(i.total, 2) }; });
+      status: { label: INVOICE_STATUS[i.status] ?? i.status, dot: INVOICE_DOTS[i.status] ?? "gray" }, right: open ? `${usd(i.balance, 2)} due` : usd(i.total, 2), action: invoiceTrash(i) }; });
   const seeCos = canSeeChangeOrders(perms), canCo = canEditChangeOrders(perms);
   const changeOrders = seeCos ? c.changeOrders : [];
   const coRows: ListRow[] = changeOrders.map((k) => { const [label, dot] = CO_STATUS[k.status] ?? [k.status, "gray"];
@@ -227,7 +239,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const t = (d?: Date | null) => (d ? new Date(d).getTime() : 0);
   const workRows: WorkRow[] = [
     ...c.quotes.map((q, i): WorkRow => ({ id: q.id, kind: "quote", href: quoteRows[i].href, title: `Quote #${q.number}`, sub: bare(q.title),
-      dateLabel: q.sentAt ? "Sent" : "Created", date: shortDate(q.sentAt ?? q.createdAt), sort: t(q.sentAt ?? q.createdAt), status: quoteRows[i].status ?? null, amount: [usd(q.total, 2)], flag: quoteRows[i].flag })),
+      dateLabel: q.sentAt ? "Sent" : "Created", date: shortDate(q.sentAt ?? q.createdAt), sort: t(q.sentAt ?? q.createdAt), status: quoteRows[i].status ?? null, amount: [usd(q.total, 2)], flag: quoteRows[i].flag, action: quoteRows[i].action })),
     ...c.contracts.map((k, i): WorkRow => ({ id: k.id, kind: "contract", href: contractRows[i].href, title: `Contract #${k.number}`, sub: null,
       dateLabel: k.signedAt ? "Signed" : k.sentAt ? "Sent" : "Created", date: shortDate(k.signedAt ?? k.sentAt ?? k.createdAt), sort: t(k.signedAt ?? k.sentAt ?? k.createdAt), status: contractRows[i].status ?? null, amount: [usd(k.total, 2)] })),
     ...c.jobs.map((j, i): WorkRow => ({ id: j.id, kind: "job", href: jobRows[i].href, title: `Job #${j.number}`, sub: bare(j.title),
@@ -235,7 +247,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
     ...(can(perms, "financials") ? c.invoices.map((inv, i): WorkRow => { const open = Number(inv.balance) > 0 && !["draft", "void", "paid"].includes(inv.status);
       return { id: inv.id, kind: "invoice", href: invoiceRows[i].href, title: `Invoice #${inv.number}`, sub: bare(inv.subject),
         dateLabel: open && inv.dueAt ? "Due on" : inv.issuedAt ? "Issued" : "Created", date: shortDate(open && inv.dueAt ? inv.dueAt : inv.issuedAt ?? inv.createdAt), sort: t(inv.issuedAt ?? inv.createdAt),
-        status: invoiceRows[i].status ?? null, amount: open ? [`Total ${usd(inv.total, 2)}`, `Balance ${usd(inv.balance, 2)}`] : [usd(inv.total, 2)] }; }) : []),
+        status: invoiceRows[i].status ?? null, amount: open ? [`Total ${usd(inv.total, 2)}`, `Balance ${usd(inv.balance, 2)}`] : [usd(inv.total, 2)], action: invoiceRows[i].action }; }) : []),
     ...changeOrders.map((k, i): WorkRow => ({ id: k.id, kind: "change", href: coRows[i].href, title: `Change order #${k.number}`, sub: [bare(k.title), k.job ? `Job #${k.job.number}` : null].filter(Boolean).join(" · ") || null,
       dateLabel: k.approvedAt ? "Signed" : k.sentAt ? "Sent" : "Created", date: shortDate(k.approvedAt ?? k.sentAt ?? k.createdAt), sort: t(k.approvedAt ?? k.sentAt ?? k.createdAt),
       status: coRows[i].status ?? null, amount: [usd(k.total, 2)], flag: coRows[i].flag })),
@@ -295,9 +307,11 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   return (
     <div className="mx-auto max-w-3xl xl:grid xl:max-w-[1440px] xl:grid-cols-[minmax(0,1fr)_340px] xl:items-start xl:gap-6">
     <div className="min-w-0 space-y-4 xl:space-y-6">
-      {sp.deleted === "quote" && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">Quote deleted.</p>}
+      {sp.deleted === "quote" && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">Quote{sp.n ? ` #${sp.n}` : ""} deleted.</p>}
+      {sp.voided === "invoice" && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">Invoice{sp.n ? ` #${sp.n}` : ""} voided. It stays on record but no longer counts anywhere. You can undo it from the invoice.</p>}
+      {sp.qderror && <p className="rounded-md bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-800">{sp.qderror}</p>}
       {sp.deleted === "job" && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">Job{sp.n ? ` #${sp.n}` : ""} deleted. A copy of it is kept in the history.</p>}
-      {sp.deleted === "invoice" && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">Invoice deleted. A copy of it is kept in the history.</p>}
+      {sp.deleted === "invoice" && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">Invoice{sp.n ? ` #${sp.n}` : ""} deleted. A copy of it is kept in the history.</p>}
 
       <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 xl:p-7">
         {editing ? (

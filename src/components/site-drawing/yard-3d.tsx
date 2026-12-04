@@ -16,7 +16,7 @@ import { buildPergola, dims as pergolaDims, type Palette } from "@/components/pe
 import { build as buildBbq, bounds as bbqBounds } from "@/components/bbq/bbq-3d";
 import type { PergolaDesign } from "@/lib/pergola-design";
 import type { Accessory, BbqDesign, BbqPalette } from "@/lib/bbq-design";
-import { BLOCK_H_IN, BLOCK_L_IN, blockOf, wallLayers, categoryForProduct, categoryOf, paverOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
+import { BLOCK_H_IN, BLOCK_L_IN, blockOf, wallLayers, wallColor, categoryForProduct, categoryOf, paverOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
 import { builtInFill, fillFor, type Fill, type SwatchProduct } from "./textures";
 import { centroid, makeFrame, polyArea, type XY } from "./geometry";
 
@@ -271,8 +271,14 @@ function blockTex(hex: string, lenIn: number, hIn: number, aniso: number) {
   return t;
 }
 /** A block wall's materials for one straight piece (BoxGeometry faces: ends, top, bottom, two faces), textures scaled to feet */
-function blockWallMats(hex: string, lenIn: number, hIn: number, aniso: number, len: number, h: number, w: number) {
-  const face = (u: number) => { const t = blockTex(hex, lenIn, hIn, aniso).clone(); t.repeat.set(u, h); t.needsUpdate = true; return mat("#ffffff", { map: t, roughness: 0.95 }); };
+function blockWallMats(hex: string, lenIn: number, hIn: number, aniso: number, len: number, h: number, w: number, photo?: string) {
+  // David's photo tiles are 3 ft x 2 ft of 12" x 4" blocks (3 blocks x 6 layers); other block sizes use the drawn blocks
+  const usePhoto = photo && lenIn === 12 && hIn === 4;
+  const face = (u: number) => {
+    const t = (usePhoto ? fillTex({ key: `wall:${photo}`, url: photo, ft: 3 }, aniso) : blockTex(hex, lenIn, hIn, aniso)).clone();
+    if (usePhoto) t.repeat.set(u / 3, h / 2); else t.repeat.set(u, h);
+    t.needsUpdate = true; return mat("#ffffff", { map: t, roughness: 0.95 });
+  };
   const top = mat(`#${new THREE.Color(hex).offsetHSL(0, 0, 0.04).getHexString()}`, { roughness: 0.95 });
   return [face(w), face(w), top, top, face(len), face(len)];
 }
@@ -426,9 +432,9 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
           // block walls (Easton / Weston): 8" deep, real 12" x 4" layers, no cap (David 2026-12-03)
           const bp = s.items.map((it) => products.get(it.productId)).find((p) => p && blockOf({ name: p.name, unit: p.unit, draw: p.draw ?? null }));
           const spec = bp ? blockOf({ name: bp.name, unit: bp.unit, draw: bp.draw ?? null }) : null;
-          const lenIn = spec?.len ?? BLOCK_L_IN, hIn = spec?.h ?? BLOCK_H_IN, wh = wallLayers(s.wallH ?? (spec ? null : 19), hIn) * hIn / 12;
+          const wc = wallColor(s.wallColor), lenIn = spec?.len ?? BLOCK_L_IN, hIn = spec?.h ?? BLOCK_H_IN, wh = wallLayers(s.wallH ?? (spec ? null : 19), hIn) * hIn / 12;
           const g = band(pts, false, 0.67, wh, 0, () => mat("#fff"));
-          g.children.forEach((m) => { const box = (m as THREE.Mesh).geometry as THREE.BoxGeometry; const { width, height, depth } = box.parameters; (m as THREE.Mesh).material = blockWallMats(BLOCK_SHADE, lenIn, hIn, aniso, width, height, depth); });
+          g.children.forEach((m) => { const box = (m as THREE.Mesh).geometry as THREE.BoxGeometry; const { width, height, depth } = box.parameters; (m as THREE.Mesh).material = blockWallMats(spec ? wc.hex : BLOCK_SHADE, lenIn, hIn, aniso, width, height, depth, spec ? wc.photo : undefined); });
           yard.add(g);
         }
         else if (k === "fence") {

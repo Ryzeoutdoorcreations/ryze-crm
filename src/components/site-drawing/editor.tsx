@@ -21,7 +21,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, footprintFt, isOutline, isReference, itemQty, LINE_COLORS, measureAll, ROLL_FT, symbolFt,
-  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, turfRollsXY, rollsText, OPS_FALLBACK, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
+  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, turfRollsXY, rollsText, OPS_FALLBACK, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
 import { saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook } from "@/app/(app)/drawings/actions";
@@ -1847,7 +1847,7 @@ export function SiteDrawingEditor(p: Props) {
                     <p className="min-w-0 flex-1 text-sm font-semibold text-slate-900">{pr?.name ?? "Item no longer in the price book"}</p>
                     {p.canEdit && <button onClick={() => update(sel.id, { items: sel.items.filter((_, j) => j !== k) })} className="-m-1 rounded-full p-1.5 text-slate-400 hover:bg-slate-100" aria-label="Remove item">✕</button>}
                   </div>
-                  {bw && <BlockWallBox bw={bw} wallH={sel.wallH ?? null} canEdit={p.canEdit} onHeight={(h) => update(sel.id, { wallH: h })} />}
+                  {bw && <BlockWallBox bw={bw} wallH={sel.wallH ?? null} color={sel.wallColor ?? null} canEdit={p.canEdit} onHeight={(h) => update(sel.id, { wallH: h })} onColor={(c) => update(sel.id, { wallColor: c })} />}
                   {!bw && <><div className="mt-2 grid grid-cols-2 gap-2">
                     <select value={it.basis} disabled={!p.canEdit} onChange={(e) => set({ basis: e.target.value as Basis, factor: e.target.value === "fixed" ? 1 : it.basis === "fixed" ? 1 : it.factor })} className={field} aria-label="Based on">
                       {Object.entries(BASIS_LABEL[sel.kind]).map(([b, l]) => <option key={b} value={b}>{l}</option>)}</select>
@@ -2332,7 +2332,8 @@ export function SiteDrawingEditor(p: Props) {
  * Block wall on a wall line (David 2026-12-03): pick the height and see the layers, blocks and price per ft.
  * Blocks are 12" × 4" (Easton / Weston), so a foot of height is 3 layers and each layer is 1 block per ft.
  */
-function BlockWallBox({ bw, wallH, canEdit, onHeight }: {
+function BlockWallBox({ bw, wallH, color, canEdit, onHeight, onColor }: {
+  color: string | null; onColor: (key: string) => void;
   bw: { pr: DrawProduct; spec: NonNullable<ReturnType<typeof blockOf>>; inst: DrawProduct | null; w: ReturnType<typeof wallBlocks> };
   wallH: number | null; canEdit: boolean; onHeight: (inches: number) => void;
 }) {
@@ -2359,6 +2360,14 @@ function BlockWallBox({ bw, wallH, canEdit, onHeight }: {
       </div>
       <p data-testid="block-count"><b>{w.ft.toLocaleString()} ft × {w.layers} layers = {w.laid.toLocaleString()} blocks laid</b>{spec.waste ? <> + {spec.waste}% waste = <b>{bought.toLocaleString()} blocks</b></> : null}</p>
       <p className="text-stone-600">{bought.toLocaleString()} blocks × ${pr.price.toFixed(2)} + {inst ? <>labor {w.laid.toLocaleString()} × ${inst.price.toFixed(2)} ({inst.name === "installation" ? "this item's installed price" : inst.name.trim()})</> : <>no wall installation item, so no labor</>}{spec.footPrice ? <> + footing {w.ft} ft × ${spec.footPrice.toFixed(2)}</> : null} = <b className="text-stone-900">{usd(lp.total)}</b> · <b className="text-stone-900">{usd(lp.perFt)}/ft</b></p>
+      <p className="pt-1 font-semibold text-stone-900">Block colour</p>
+      <div className="flex flex-wrap gap-1.5" data-testid="wall-colors">{WALL_COLORS.map((c) => {
+        const on = wallColor(color).key === c.key;
+        return <button type="button" key={c.key} disabled={!canEdit} onClick={() => onColor(c.key)} aria-pressed={on}
+          className={`flex flex-col items-center gap-0.5 rounded-lg p-1 ${on ? "bg-white ring-2 ring-stone-800" : "ring-1 ring-stone-200"}`}>
+          <span className="h-9 w-14 rounded" style={{ backgroundImage: `url(${c.photo})`, backgroundSize: "84px 56px" }} aria-hidden />
+          <span className="text-[11px] font-semibold">{c.name}</span></button>;
+      })}</div>
       {!spec.footPrice && <p className="text-amber-700">No footing price set yet (Price book › this item › Design tool).</p>}
     </div>);
 }

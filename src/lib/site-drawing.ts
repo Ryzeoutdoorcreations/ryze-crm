@@ -50,6 +50,8 @@ export type Shape = {
   rollTurn?: number;
   /** A filled outline: what it was before the product went on, so deleting the product leaves the lines (David 2026-12-03) */
   from?: { category: string; label: string } | null;
+  /** Block walls: the block colour (a WALL_COLORS key), shown in 3D and on the quote. Unset = the first colour. */
+  wallColor?: string | null;
   /** Block walls (David 2026-12-03): how tall the wall is, in inches. Blocks stack 4" a layer, so 24" = 6 layers. Unset = 24". */
   wallH?: number | null;
 };
@@ -309,6 +311,7 @@ export function cleanDrawing(raw: unknown): DrawingData {
       ...(s.lock && typeof s.lock.w === "number" && s.lock.w > 0 && s.lock.w <= 200 && (s.lock.e === 0 || s.lock.e === 1) ? { lock: { w: s.lock.w, e: s.lock.e } } : {}),
       ...(typeof s.rot === "number" && Number.isFinite(s.rot) && s.rot % 360 !== 0 ? { rot: ((s.rot % 360) + 360) % 360 } : {}),
       ...(s.from && typeof s.from === "object" && typeof s.from.category === "string" && CATEGORIES.some((c) => c.key === s.from?.category) ? { from: { category: s.from.category, label: str(s.from.label, 80) } } : {}),
+      ...(typeof s.wallColor === "string" && WALL_COLORS.some((c) => c.key === s.wallColor) ? { wallColor: s.wallColor } : {}),
       ...(typeof s.wallH === "number" && Number.isFinite(s.wallH) && s.wallH > 0 && s.wallH <= 240 ? { wallH: Math.round(s.wallH * 100) / 100 } : {}),
       ...(typeof s.rollTurn === "number" && Number.isFinite(s.rollTurn) && ((s.rollTurn % 360) + 360) % 360 !== 0 ? { rollTurn: Math.round((((s.rollTurn % 360) + 540) % 360 - 180) * 10) / 10 } : {}) }];
   });
@@ -634,6 +637,15 @@ export function finishQty(p: DrawP, total: number, per: ReturnType<typeof perOf>
  * laid (= per linear ft per layer), and the footing is per linear ft of wall. One quote line: quantity = blocks bought.
  */
 export const BLOCK_L_IN = 12, BLOCK_H_IN = 4, WALL_H_DEFAULT = 24, BLOCK_WASTE_DEFAULT = 5;
+/** Belgard block colours (David's swatch photos 2026-12-03), made into seamless 3 ft x 2 ft running-bond tiles in public/walls */
+export const WALL_COLORS = [
+  { key: "sierra", name: "Sierra", hex: "#8d7a66", photo: "/walls/wall-sierra.jpg" },
+  { key: "shaded_gray", name: "Shaded Gray", hex: "#77736e", photo: "/walls/wall-shaded-gray.jpg" },
+  { key: "bella", name: "Bella", hex: "#8f7a5c", photo: "/walls/wall-bella.jpg" },
+  { key: "hickory", name: "Hickory", hex: "#77706a", photo: "/walls/wall-hickory.jpg" },
+  { key: "anthracite", name: "Anthracite", hex: "#55524f", photo: "/walls/wall-anthracite.jpg" },
+] as const;
+export const wallColor = (key: string | null | undefined) => WALL_COLORS.find((c) => c.key === key) ?? WALL_COLORS[0];
 export type BlockSpec = { len: number; h: number; waste: number; footPrice: number; footCost: number };
 export function blockOf(p: DrawP): BlockSpec | null {
   const d = drawOf(p);
@@ -664,10 +676,11 @@ export function isWallInstall(p: { name: string } | null | undefined) {
 const FT_IN = (inches: number) => { const f = Math.floor(inches / 12), i = Math.round(inches - f * 12); return f && i ? `${f}' ${i}"` : f ? `${f} ft` : `${i}"`; };
 export const wallHeightText = FT_IN;
 /** "40 ft of wall, 2 ft tall (6 layers) · 252 blocks" */
-export function blockNote(w: { ft: number; laid: number; bought: number; walls: { ft: number; layers: number; heightIn: number }[] }) {
+export function blockNote(w: { ft: number; laid: number; bought: number; walls: { ft: number; layers: number; heightIn: number }[]; colors?: string[] }) {
+  const cs = [...new Set(w.colors ?? [])], color = cs.length ? ` · ${cs.map((c) => wallColor(c).name).join(", ")}` : "";
   const one = w.walls.length === 1 || w.walls.every((x) => x.layers === w.walls[0].layers);
   const size = one && w.walls[0] ? `${w.ft.toLocaleString("en-US")} ft of wall, ${FT_IN(w.walls[0].heightIn)} tall (${w.walls[0].layers} layers)` : `${w.ft.toLocaleString("en-US")} ft of wall (${w.walls.length} walls)`;
-  return `${size} · ${w.bought.toLocaleString("en-US")} blocks`;
+  return `${size} · ${w.bought.toLocaleString("en-US")} blocks${color}`;
 }
 
 /** A short summary of the quantity rule, for lists ("1 ton per 110 sq ft · +5% waste") */

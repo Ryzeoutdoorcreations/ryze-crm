@@ -11,7 +11,7 @@ import { salesStage } from "./sales-flow";
 import { optionTotals, applyDiscount } from "./quote-math";
 import { withAlternatives } from "./arcsite";
 import { opsFor } from "./ops-logistics";
-import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, categoryForProduct, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, blockOf, wallBlocks, blocksBought, blockLinePrice, blockNote, isWallInstall, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
+import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, categoryForProduct, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, blockOf, wallBlocks, blocksBought, blockLinePrice, blockNote, isWallInstall, wallColor, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
 import { symbolOf } from "@/components/site-drawing/geometry";
 import { PROPERTY_ORDER } from "@/lib/properties";
 
@@ -32,7 +32,7 @@ export async function drawingLines(raw: unknown, ops?: { id: string; name: strin
   const over = new Map<string, { installed: number; pct: number; pallet: number | null; installId: string | null }>();
   let installItems: typeof products | undefined;
   // Block walls (David 2026-12-03): blocks laid from length × layers, + waste; labor per block laid; footing per ft
-  const blocks = new Map<string, { ft: number; laid: number; walls: { ft: number; layers: number; heightIn: number }[]; installId: string | null }>();
+  const blocks = new Map<string, { ft: number; laid: number; walls: { ft: number; layers: number; heightIn: number }[]; colors: string[]; installId: string | null }>();
   let wallInstall: (typeof products)[number] | null | undefined;
   for (const s of data.shapes) {
     if (isReference(s.category)) continue;
@@ -45,8 +45,8 @@ export async function drawingLines(raw: unknown, ops?: { id: string; name: strin
         if (wallInstall) { installId = wallInstall.id; if (!products.some((x) => x.id === wallInstall!.id)) products.push(wallInstall); }
       }
       const w = wallBlocks(s.kind === "line" ? mm.measure : mm.perimeter, s.wallH, spec);
-      const b = blocks.get(bp.id) ?? { ft: 0, laid: 0, walls: [], installId };
-      b.ft += w.ft; b.laid += w.laid; b.walls.push(w); blocks.set(bp.id, b); totals.set(bp.id, b.laid);
+      const b = blocks.get(bp.id) ?? { ft: 0, laid: 0, walls: [], colors: [], installId };
+      b.ft += w.ft; b.laid += w.laid; b.walls.push(w); b.colors.push(wallColor(s.wallColor).key); blocks.set(bp.id, b); totals.set(bp.id, b.laid);
       for (const it of s.items) {
         if (it === blockIt || isWallInstall(products.find((x) => x.id === it.productId))) continue;
         const pr = products.find((x) => x.id === it.productId), per = perOf(pr, s.kind);

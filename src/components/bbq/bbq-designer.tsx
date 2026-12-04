@@ -183,8 +183,11 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
   };
   const setOwnLook = (on: boolean) => set((x) => ({ ...x, islands: x.islands.map((i, k) => (k === li ? { ...i, look: on ? islandLook(x, 0) : null } : i)) }));
   const lookIsl = d.islands[li];
-  const showStucco = ownLook ? !!lookIsl && islandUses(lookIsl, "stucco") : li > 0 && lookIsl ? islandUses(lookIsl, "stucco") || usesStucco(d) : usesStucco(d);
-  const showStone = ownLook ? !!lookIsl && islandUses(lookIsl, "stone") : li > 0 && lookIsl ? islandUses(lookIsl, "stone") || usesStone(d) : usesStone(d);
+  // With more than one island, both pickers always show so an island's own stone or stucco can be picked before its sides are painted.
+  const multi = d.islands.length > 1;
+  const showStucco = multi || usesStucco(d);
+  const showStone = multi || usesStone(d);
+  const stoneUnused = multi && !!lookIsl && !islandUses(lookIsl, "stone") && (ownLook || li > 0 || !usesStone(d));
   const sharedNote = li > 0 && !ownLook ? "Same as Island 1. Tap \"Its own colors\" to pick different ones." : null;
 
   // ── Fire pits ──
@@ -510,6 +513,7 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
               {showStone && (
                 <section className={card}>
                   <h2 className={h2}>Stacked stone color{d.islands.length > 1 ? ` · Island ${li + 1}` : ""}</h2>
+                  {stoneUnused && <p className="text-xs text-slate-500">Island {li + 1} has no stacked stone sides yet. Set its sides to Stacked stone under &quot;Facing, side by side&quot; to use this color.</p>}
                   <Swatches list={choices.stoneColors} value={look.stoneColor} onPick={(n) => setLook({ stoneColor: n })} empty="No stacked stone colors set up yet." />
                 </section>)}
 

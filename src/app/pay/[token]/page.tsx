@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import Image from "next/image";
 import { loadInvoice } from "@/lib/invoice-view";
 import { payableNow } from "@/lib/stripe";
-import { patriotPublicKey, patriotReady, patriotScript } from "@/lib/patriot";
+import { patriotPublicKey, patriotReady, patriotScript, saveCardOffer } from "@/lib/patriot";
 import { usd } from "@/lib/format";
 import { CardPayForm } from "@/components/card-pay-form";
 
@@ -23,7 +23,9 @@ export default async function PayPage({ params, searchParams }: { params: Promis
   const back = safeBack((await searchParams).back, token);
   const inv = await loadInvoice({ publicToken: token });
   if (!inv || inv.status === "draft") notFound();
-  const { amount, label } = patriotReady() ? await payableNow(inv.id) : { amount: 0, label: "" };
+  const owed = patriotReady() ? await payableNow(inv.id) : null;
+  const { amount, label } = owed ?? { amount: 0, label: "" };
+  const consent = owed ? saveCardOffer(owed) : null;
   return (
     <main className="min-h-screen bg-[#ecebe7] px-4 py-6">
       <div className="mx-auto max-w-md space-y-4">
@@ -38,7 +40,7 @@ export default async function PayPage({ params, searchParams }: { params: Promis
           <div className="rounded-2xl bg-white p-5 shadow-sm">
             <p className="text-sm text-slate-500">{label} due now</p>
             <p className="text-3xl font-bold tabular-nums text-slate-900">{usd(amount, 2)}</p>
-            <CardPayForm token={token} back={back} amount={amount} name={inv.customer.displayName ?? ""} publicKey={patriotPublicKey()} script={patriotScript()} />
+            <CardPayForm token={token} back={back} amount={amount} name={inv.customer.displayName ?? ""} publicKey={patriotPublicKey()} script={patriotScript()} consent={consent} />
           </div>
         ) : (
           <div className="rounded-2xl bg-white p-5 text-slate-700 shadow-sm">

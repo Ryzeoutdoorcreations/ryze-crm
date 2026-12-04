@@ -79,44 +79,55 @@ const isCredit = (t: Txn) => /refund|credit/i.test(t.transaction_details?.type ?
 const txns = (r: Txn[] | { data?: Txn[]; transactions?: Txn[] }) => (Array.isArray(r) ? r : r.data ?? r.transactions ?? []);
 
 type ChargeRes = { status?: string; status_code?: string; error_message?: string; error_details?: string; reference_number?: number;
-  auth_amount?: number; transaction?: Txn; card_type?: string; last_4?: string };
+  auth_amount?: number; transaction?: Txn; card_type?: string; last_4?: string; card_ref?: string };
 
 /** A problem to show the customer as is (declined card, nothing owed). */
 export class PayDeclined extends Error {}
 
+type Owed = Awaited<ReturnType<typeof payableNow>>;
+
 /**
- * Charges the card-box token for what the customer owes right now on the invoice and records it. The amount always
- * comes from RyzeOS, never from the browser. One charge at a time per invoice, so a double tap can't pay twice.
+ * Cash/card jobs (not financing): when the customer pays a deposit online and a balance will still be left, the pay page
+ * asks to keep the card for the final payment (David, 2026-12-04). Returns the authorization text, or null when not offered.
  */
-export async function chargePatriot(invoiceId: string, p: { nonce: string; expiryMonth: number; expiryYear: number; zip?: string; name: string }) {
-  // The card box's one-time nonce (good for 15 minutes); the gateway wants it as "nonce-…", 26 characters at most.
-  if (!/^[A-Za-z0-9]{4,20}$/.test(p.nonce) || !(p.expiryMonth >= 1 && p.expiryMonth <= 12) || !(p.expiryYear >= 2020))
-    throw new PayDeclined("The card details didn't come through. Please enter them again.");
+export function saveCardOffer(o: Owed) {
+  const inv = o.inv;
+  if (!inv || inv.financed || !(o.amount > 0)) return null;
+  const left = r2(Math.max(Number(inv.balance) - o.amount, 0));
+  if (left < 1) return null;
+  return `I authorize Ryze Outdoor Creations to keep this card on file and charge it for the remaining balance on invoice #${inv.number} `
+    + `(currently $${left.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}, plus any approved change orders and any card fee shown at checkout) `
+    + `when my project is complete or nearly complete. I'll get a receipt by email. I can ask to remove the card at any time by calling (480) 431-6497.`;
+}
+
+/** The customer's card kept for their final payment, if any. */
+export const savedCardFor = (customerId: string) =>
+  db.savedCard.findFirst({ where: { customerId, removedAt: null }, orderBy: { createdAt: "desc" } });
+
+/** One charge for what's owed now on the invoice, from `source`, recorded on the invoice. One at a time per invoice. */
+async function charge(invoiceId: string, source: Record<string, unknown>, opts: { customer: boolean; saveCard?: boolean; who: string },
+  after?: (inv: NonNullable<Owed["inv"]>, res: ChargeRes) => Promise<void>) {
   return db.$transaction(async (tx) => {
     await tx.$executeRaw`select pg_advisory_xact_lock(hashtext(${"ryze-pay:" + invoiceId}))`;
     const { inv, amount, label } = await payableNow(invoiceId);
     if (!inv || !(amount > 0)) throw new PayDeclined("There's nothing left to pay online on this invoice. Thank you!");
     const c = inv.customer;
-    const [first, ...rest] = (p.name || c.displayName || "").trim().split(/\s+/);
     const res = await patriot<ChargeRes>("POST", "/transactions/charge", {
       amount: r2(amount),
-      source: `nonce-${p.nonce}`,
-      expiry_month: Math.trunc(p.expiryMonth),
-      expiry_year: Math.trunc(p.expiryYear),
-      avs_zip: p.zip?.slice(0, 50) || undefined,
-      name: p.name.slice(0, 255) || undefined,
+      ...source,
       transaction_details: { invoice_number: String(inv.number), description: `${label} · Invoice #${inv.number}${inv.subject ? `: ${inv.subject}` : ""}`.slice(0, 255) },
-      billing_info: { first_name: first || undefined, last_name: rest.join(" ") || undefined, zip: p.zip || undefined },
       customer: { email: c.email || undefined, send_receipt: false, identifier: c.displayName?.slice(0, 255) },
-      transaction_flags: { is_customer_initiated: true, cardholder_present: false, card_present: false },
+      // A card on file charged by the office is merchant-initiated; the customer agreed to it when they saved it.
+      transaction_flags: { is_customer_initiated: opts.customer, cardholder_present: false, card_present: false },
+      ...(opts.saveCard ? { save_card: true } : {}),
       ignore_duplicates: false,
     });
     const t = res.transaction;
     const id = t?.id ?? res.reference_number;
     const ok = /^approved$/i.test(res.status ?? "") || res.status_code === "A";
     if (!ok || !id) {
-      await db.activity.create({ data: { type: "payment_problem", body: `Card declined on invoice #${inv.number} ($${amount.toFixed(2)}): ${res.error_message || res.status || "no answer"}`, customerId: inv.customerId, jobId: inv.jobId } });
-      throw new PayDeclined(`Your card wasn't charged: ${res.error_message || "the payment was declined"}. Please check the details or try another card.`);
+      await db.activity.create({ data: { type: "payment_problem", body: `Card declined on invoice #${inv.number} ($${amount.toFixed(2)}, ${opts.who}): ${res.error_message || res.status || "no answer"}`, customerId: inv.customerId, jobId: inv.jobId } });
+      throw new PayDeclined(`The card wasn't charged: ${res.error_message || "the payment was declined"}.${opts.customer ? " Please check the details or try another card." : ""}`);
     }
     // The amount owed is what we asked for; a card surcharge the gateway adds on top isn't ours to count.
     const charged = t?.amount_details?.amount ?? res.auth_amount ?? amount;
@@ -126,8 +137,58 @@ export async function chargePatriot(invoiceId: string, p: { nonce: string; expir
         try { await db.onlinePayment.create({ data: { id: P + id, invoiceId, amount: paid } }); return true; }
         catch (e) { if ((e as { code?: string }).code === "P2002") return false; throw e; }
       } });
+    if (after) await after(inv, res).catch((e) => console.error("After-charge step failed", e));
     return { amount: paid, label, number: inv.number };
   }, { timeout: 25_000, maxWait: 10_000 });
+}
+
+/**
+ * Charges the card box's one-time nonce for what the customer owes right now on the invoice and records it. The amount
+ * always comes from RyzeOS, never from the browser. With `save` (the customer ticked the authorization), the gateway also
+ * keeps the card and we store its token for the final payment.
+ */
+export async function chargePatriot(invoiceId: string, p: { nonce: string; expiryMonth: number; expiryYear: number; zip?: string; name: string;
+  save?: { consent: string; ip?: string } }) {
+  // The card box's one-time nonce (good for 15 minutes); the gateway wants it as "nonce-…", 26 characters at most.
+  if (!/^[A-Za-z0-9]{4,20}$/.test(p.nonce) || !(p.expiryMonth >= 1 && p.expiryMonth <= 12) || !(p.expiryYear >= 2020))
+    throw new PayDeclined("The card details didn't come through. Please enter them again.");
+  const [first, ...rest] = p.name.trim().split(/\s+/);
+  return charge(invoiceId, {
+    source: `nonce-${p.nonce}`,
+    expiry_month: Math.trunc(p.expiryMonth),
+    expiry_year: Math.trunc(p.expiryYear),
+    avs_zip: p.zip?.slice(0, 50) || undefined,
+    name: p.name.slice(0, 255) || undefined,
+    billing_info: { first_name: first || undefined, last_name: rest.join(" ") || undefined, zip: p.zip || undefined },
+  }, { customer: true, saveCard: !!p.save, who: "customer online" }, async (inv, res) => {
+    if (!p.save) return;
+    const ref = res.card_ref;
+    if (!ref || !/^[A-Za-z0-9]{1,22}$/.test(ref)) {
+      await db.activity.create({ data: { type: "payment_problem", body: `The customer agreed to keep their card for the final payment on invoice #${inv.number}, but the card gateway didn't send back a saved card. Collect the final payment another way.`, customerId: inv.customerId, jobId: inv.jobId } });
+      return;
+    }
+    await db.savedCard.updateMany({ where: { customerId: inv.customerId, removedAt: null }, data: { removedAt: new Date() } }); // newest card wins
+    await db.savedCard.create({ data: { customerId: inv.customerId, invoiceId: inv.id, cardRef: ref, brand: res.card_type || null, last4: res.last_4 || null,
+      expMonth: Math.trunc(p.expiryMonth), expYear: Math.trunc(p.expiryYear), consent: p.save.consent, consentName: p.name.slice(0, 255), consentIp: p.save.ip?.slice(0, 100) || null } });
+    await db.activity.create({ data: { type: "card_saved", body: `Customer saved ${res.card_type ?? "a card"} ending ${res.last_4 ?? "?"} for the final payment on invoice #${inv.number} and agreed: "${p.save.consent}"`, customerId: inv.customerId, jobId: inv.jobId } });
+  });
+}
+
+/** The office charges the customer's saved card for what's owed now on the invoice (final payment). */
+export async function chargeSavedCard(invoiceId: string, cardId: string, userName: string) {
+  const card = await db.savedCard.findUnique({ where: { id: cardId } });
+  const inv = await db.invoice.findUnique({ where: { id: invoiceId }, select: { customerId: true, number: true, jobId: true } });
+  if (!card || card.removedAt || !inv || card.customerId !== inv.customerId) throw new PayDeclined("That saved card isn't on file for this customer anymore.");
+  const r = await charge(invoiceId, { source: `tkn-${card.cardRef}`, expiry_month: card.expMonth, expiry_year: card.expYear, name: card.consentName },
+    { customer: false, who: `card on file, by ${userName}` });
+  await db.activity.create({ data: { type: "card_on_file_charged", body: `${userName} charged the card on file (${card.brand ?? "card"} ending ${card.last4 ?? "?"}) $${r.amount.toFixed(2)} for invoice #${inv.number}`, customerId: inv.customerId, jobId: inv.jobId } });
+  return r;
+}
+
+/** Stops using a saved card (the customer asked, or it's expired). The gateway token is simply never used again. */
+export async function removeSavedCard(cardId: string, userId: string, userName: string) {
+  const card = await db.savedCard.update({ where: { id: cardId }, data: { removedAt: new Date(), removedById: userId } });
+  await db.activity.create({ data: { type: "card_removed", body: `${userName} removed the saved card (${card.brand ?? "card"} ending ${card.last4 ?? "?"})`, customerId: card.customerId } });
 }
 
 /** Voids and refunds from the last 3 days of gateway transactions, for payments RyzeOS recorded. Run by the webhook and every 5 minutes. */

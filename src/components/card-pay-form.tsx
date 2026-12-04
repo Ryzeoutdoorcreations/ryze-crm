@@ -51,7 +51,7 @@ const why = (e: unknown) => {
   return (e as Error)?.message || "Please check the card details.";
 };
 
-export function CardPayForm({ token, back, amount, name, publicKey, script }: { token: string; back: string; amount: number; name: string; publicKey: string; script: string }) {
+export function CardPayForm({ token, back, amount, name, publicKey, script, consent }: { token: string; back: string; amount: number; name: string; publicKey: string; script: string; consent?: string | null }) {
   const boxEl = useRef<HTMLDivElement>(null);
   const ht = useRef<HT | null>(null);
   const [ready, setReady] = useState(false);
@@ -95,7 +95,8 @@ export function CardPayForm({ token, back, amount, name, publicKey, script }: { 
       const card = await h.getNonceToken();
       const zip = card.avsZip ?? (await h.getData().catch(() => ({ result: undefined }))).result?.avsZip;
       const res = await fetch("/api/public/pay/charge", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ invoice: token, nonce: card.nonce, expiryMonth: card.expiryMonth, expiryYear: card.expiryYear, zip, name: f.get("name") }) });
+        body: JSON.stringify({ invoice: token, nonce: card.nonce, expiryMonth: card.expiryMonth, expiryYear: card.expiryYear, zip, name: f.get("name"),
+          consent: consent && f.get("consent") ? consent : undefined }) });
       const j = await res.json().catch(() => ({})) as { ok?: boolean; error?: string };
       if (!j.ok) throw new Error(j.error || "Your card wasn't charged. Please try again.");
       location.href = `${back}${back.includes("?") ? "&" : "?"}paid=1`;
@@ -112,6 +113,12 @@ export function CardPayForm({ token, back, amount, name, publicKey, script }: { 
         <input name="name" defaultValue={name} required autoComplete="cc-name" className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3 text-base" />
       </label>
       <div ref={boxEl} id="card-box" className="min-h-[150px]" />
+      {consent && (
+        <label className="flex gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
+          <input type="checkbox" name="consent" required className="mt-0.5 h-5 w-5 shrink-0 accent-violet-700" />
+          <span><span className="font-semibold text-slate-900">Save this card for my final payment.</span> {consent}</span>
+        </label>
+      )}
       {fee && (
         <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
           A {fee.text} of {usd(fee.amount, 2)} applies to this card, so the total is {usd(total, 2)}. Tap Pay to confirm.

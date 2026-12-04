@@ -11,10 +11,11 @@ import { invoiceToken, loadInvoice } from "@/lib/invoice-view";
 import { InvoiceDocument } from "@/components/invoice-document";
 import { PrintButton } from "@/components/print-button";
 import { CopyLink } from "@/components/copy-link";
-import { deleteInvoiceAction, deletePaymentAction, emailInvoiceAction, recordPaymentAction, restoreInvoiceAction, sendInvoiceAction, voidInvoiceAction } from "../actions";
+import { deleteInvoiceAction, deletePaymentAction, emailInvoiceAction, recordPaymentAction, chargeSavedCardAction, removeSavedCardAction, restoreInvoiceAction, sendInvoiceAction, voidInvoiceAction } from "../actions";
 import { emailReady } from "@/lib/email";
 import { payableNow } from "@/lib/stripe";
 import { onlinePayReady } from "@/lib/online-pay";
+import { patriotReady, savedCardFor } from "@/lib/patriot";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm block";
 const btn = "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700";
@@ -36,6 +37,10 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const paidSoFar = Number(inv.paid);
   // Card payment online (Patriot gateway, or Stripe): the customer pays on our card page or the processor's page (on this device or their own) and it's recorded by itself.
   const online = token && open && onlinePayReady() ? await payableNow(inv.id) : null;
+  // Card the customer saved for the final payment (cash/card jobs), and what it would be charged right now.
+  const card = open && patriotReady() ? await savedCardFor(inv.customerId) : null;
+  const cardOwed = card ? (online ?? await payableNow(inv.id)) : null;
+  const mayCharge = can(perms, "financials", "create");
   const [voidedBy, finalizedPay] = await Promise.all([
     inv.status === "void" && inv.voidedById ? db.user.findUnique({ where: { id: inv.voidedById }, select: { name: true } }) : null,
     (mayVoid || mayDelete) && inv.jobId ? db.payout.count({ where: { jobId: inv.jobId } }) : 0,
@@ -95,6 +100,39 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
             <button className="w-full rounded-lg bg-violet-700 px-4 py-3 text-base font-semibold text-white sm:w-auto">Take card payment online: {usd(online.amount, 2)}</button>
             <p className="text-xs text-slate-600">Opens the secure card payment page for the {online.label.toLowerCase()} on this device. Hand it to the customer, or send them the invoice link (Copy link above): it has the same Pay button. The payment is recorded here by itself.</p>
           </form>
+        )}
+        {card && (
+          <div className="space-y-2 rounded-lg border border-green-200 bg-green-50 p-3">
+            <p className="text-sm text-slate-800"><span className="font-semibold">Card on file:</span> {card.brand ?? "Card"} ending {card.last4 ?? "????"}, expires {String(card.expMonth).padStart(2, "0")}/{String(card.expYear).slice(-2)}. Saved {date(card.createdAt)} by {card.consentName}, who authorized the final payment.</p>
+            {mayCharge && (
+              <div className="flex flex-wrap items-center gap-2">
+                {cardOwed && cardOwed.amount > 0 ? (
+                  <details className="confirm-pop">
+                    <summary className="cursor-pointer rounded-lg bg-green-700 px-4 py-2.5 text-sm font-semibold text-white">Charge card on file: {usd(cardOwed.amount, 2)}</summary>
+                    <div className="confirm-pop-panel space-y-3 rounded-2xl bg-white p-5 shadow-xl">
+                      <p className="font-semibold text-slate-900">Charge {usd(cardOwed.amount, 2)} to {card.brand ?? "the card"} ending {card.last4 ?? "????"}?</p>
+                      <p className="text-sm text-slate-600">This is the {cardOwed.label.toLowerCase()} on invoice #{inv.number}. The customer authorized it when they saved the card: &ldquo;{card.consent}&rdquo;</p>
+                      <form action={chargeSavedCardAction}>
+                        <input type="hidden" name="invoiceId" value={inv.id} /><input type="hidden" name="cardId" value={card.id} />
+                        <button className="w-full rounded-xl bg-green-700 px-5 py-3 text-sm font-semibold text-white">Charge {usd(cardOwed.amount, 2)}</button>
+                      </form>
+                    </div>
+                  </details>
+                ) : <p className="text-xs text-slate-600">Nothing to charge right now{inv.financed ? " (financed job)" : ""}.</p>}
+                <details className="confirm-pop">
+                  <summary className="cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700">Remove card</summary>
+                  <div className="confirm-pop-panel space-y-3 rounded-2xl bg-white p-5 shadow-xl">
+                    <p className="font-semibold text-slate-900">Remove the saved card?</p>
+                    <p className="text-sm text-slate-600">RyzeOS won&apos;t charge it again. Use this when the customer asks, or the card has expired.</p>
+                    <form action={removeSavedCardAction}>
+                      <input type="hidden" name="invoiceId" value={inv.id} /><input type="hidden" name="cardId" value={card.id} />
+                      <button className="w-full rounded-xl bg-red-600 px-5 py-3 text-sm font-semibold text-white">Remove card</button>
+                    </form>
+                  </div>
+                </details>
+              </div>
+            )}
+          </div>
         )}
         {open && can(perms, "financials", "create") && (
           <form action={recordPaymentAction} className="flex flex-wrap items-end gap-2">

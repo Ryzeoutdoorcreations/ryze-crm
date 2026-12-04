@@ -2514,3 +2514,24 @@ model OnlinePayment {
   @@index([invoiceId], map: "HyfinPayment_invoiceId_idx")
   @@map("HyfinPayment")
 }
+
+/// A customer's card saved at the card gateway for their final payment (cash/card jobs, David 2026-12-04). Only the
+/// gateway's card token is kept, never the card number; the customer's authorization is kept word for word.
+model SavedCard {
+  id          String    @id @default(cuid())
+  customerId  String
+  invoiceId   String?
+  cardRef     String
+  brand       String?
+  last4       String?
+  expMonth    Int
+  expYear     Int
+  consent     String
+  consentName String
+  consentIp   String?
+  createdAt   DateTime  @default(now())
+  removedAt   DateTime?
+  removedById String?
+
+  @@index([customerId])
+}

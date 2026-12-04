@@ -28,7 +28,7 @@ import { saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing,
 import { drawingPicture } from "./picture";
 import dynamic from "next/dynamic";
 import type { YardDesigns } from "./yard-3d";
-import type { ModelSpot } from "@/lib/site-drawing";
+import { PAVER_COLORS, paverOf, type ModelSpot } from "@/lib/site-drawing";
 
 // View in 3D: three.js only loads when it's opened
 const Yard3DView = dynamic(() => import("./yard-3d").then((m) => m.Yard3DView), { ssr: false,
@@ -76,6 +76,14 @@ function FillChip({ f, on, onClick }: { f: DrawFill | null; on: boolean; onClick
     className={`flex w-14 shrink-0 flex-col items-center gap-1 rounded-xl p-1 text-[10px] font-medium leading-tight text-slate-700 ${on ? "bg-orange-50 ring-2 ring-orange-500" : "hover:bg-slate-100"}`}>
     <span className="h-9 w-9 rounded-lg border border-slate-300" style={f ? { backgroundImage: url ? `url(${url})` : undefined, backgroundSize: "22px 22px", backgroundColor: "#fff" } : { background: "linear-gradient(135deg,#fff 45%,#ef4444 45%,#ef4444 55%,#fff 55%)" }} />
     <span className="line-clamp-2 w-full text-center">{f?.name ?? "None"}</span></button>;
+}
+/** The Fill tool's "House" choice: tap inside the house walls and it becomes the house (View in 3D builds its walls and roof). */
+const HOUSE_FILL = "house";
+function HouseChip({ on, onClick }: { on: boolean; onClick: () => void }) {
+  return <button type="button" onClick={onClick} aria-pressed={on} title="House" aria-label="Fill as the house" data-testid="fill-house"
+    className={`flex w-14 shrink-0 flex-col items-center gap-1 rounded-xl p-1 text-[10px] font-medium leading-tight text-slate-700 ${on ? "bg-orange-50 ring-2 ring-orange-500" : "hover:bg-slate-100"}`}>
+    <span className="grid h-9 w-9 place-items-center rounded-lg border border-slate-300 bg-slate-200 text-lg">🏠</span>
+    <span className="w-full text-center">House</span></button>;
 }
 type Tool = "select" | "multi" | "lines" | "pen" | "rect" | "wall" | "symbol" | "fill" | "distance" | "text" | "callout" | "roll" | "calibrate";
 type Group = "draw" | "fill" | "measure" | "annotate" | "multi" | "product";
@@ -533,7 +541,7 @@ export function SiteDrawingEditor(p: Props) {
   }, []);
 
   // ───── finishing shapes ─────
-  const finishShape = useCallback((ptsFt: XY[], kind: ShapeKind, opts: { wall?: boolean; dimension?: boolean; lock?: Shape["lock"]; fill?: string | null } = {}) => {
+  const finishShape = useCallback((ptsFt: XY[], kind: ShapeKind, opts: { wall?: boolean; dimension?: boolean; lock?: Shape["lock"]; fill?: string | null; house?: boolean } = {}) => {
     const product = drawAs.productId ? productById.get(drawAs.productId) : undefined;
     // A border or curbing product closed into a loop stays a line (its linear feet), not a pink-filled area
     if (kind === "area" && !drawAs.measure && ((product && categoryOf(drawCategory(product)).kind === "line") || (!product && drawAs.category && categoryOf(drawAs.category).kind === "line"))) {
@@ -543,6 +551,7 @@ export function SiteDrawingEditor(p: Props) {
     const pts = ptsFt.map(frame.toLL);
     let category: string;
     if (opts.wall) category = "structure";
+    else if (opts.house) category = "house";
     else if (opts.dimension) category = "dimension";
     else if (drawAs.measure) category = kind === "area" ? "reference" : "reference_line";
     else if (kind === "count") category = drawAs.category ?? symbolCat;
@@ -553,7 +562,7 @@ export function SiteDrawingEditor(p: Props) {
     const symFactor = sym && product ? (product.unit === "LINFT" ? Math.round(Math.max(sym.w, sym.h) * 10) / 10 : product.unit === "SQFT" ? Math.round(sym.w * sym.h) : 1) : 1;
     const items: ShapeItem[] = product ? [{ productId: product.id, basis: defaultBasis(kind, product.unit), factor: symFactor }]
       : isReference(category) ? [] : (kits[category] ?? []).filter((i) => productById.has(i.productId));
-    const base = opts.wall ? "Wall" : opts.dimension ? "Dimension" : drawAs.measure ? "Measurement" : product ? product.name
+    const base = opts.wall ? "Wall" : opts.house ? "House" : opts.dimension ? "Dimension" : drawAs.measure ? "Measurement" : product ? product.name
       : kind === "area" && isOutline(category) ? "Outline" : kind === "line" && isOutline(category) ? "Line" : baseName(category);
     const same = shapes.filter((s) => s.label.startsWith(base)).length;
     const look = product && (kind === "line" || kind === "area") && !opts.wall && !opts.dimension ? looks[product.id] : null;
@@ -606,6 +615,13 @@ export function SiteDrawingEditor(p: Props) {
     const ra = polyArea(region), rc = centroid(region);
     const same = shapes.find((s) => s.kind === "area" && (ftOf.get(s.id)?.length ?? 0) >= 3 && Math.abs(polyArea(ftOf.get(s.id)!) - ra) < Math.max(0.5, ra * 0.01) && dist(centroid(ftOf.get(s.id)!), rc) < 0.5);
     const product = drawAs.productId ? productById.get(drawAs.productId) : undefined;
+    // House: the area inside the walls becomes the house (not priced)
+    if (!product && !drawAs.measure && fillWith === HOUSE_FILL) {
+      if (same) commit(shapes.map((s) => (s.id === same.id ? filled(s, "house") : s)));
+      else if (!finishShape(region, "area", { house: true })) return;
+      setFlash("House filled. Tap 3D to see it built.");
+      return;
+    }
     // a fill colour or texture (no product): just the look, not priced
     if (!product && !drawAs.measure && fillWith) {
       if (same) { commit(shapes.map((s) => (s.id === same.id ? { ...s, fill: fillWith } : s))); setFlash("Filled"); }
@@ -1147,6 +1163,20 @@ export function SiteDrawingEditor(p: Props) {
   };
   /** Fill colour or texture on the picked areas (null takes it off) */
   const fillSel = (fill: string | null) => commit(shapes.map((s) => (selIds.includes(s.id) && s.kind === "area" ? { ...s, fill } : s)));
+  /** Is this a paver area or a "Pavers" border line (gets the paver colour picker)? */
+  const isPaverShape = (x: Shape) => {
+    const names = x.items.map((i) => productById.get(i.productId)?.name ?? "").join(" ");
+    return x.kind === "area" ? x.category === "pavers" || /paver/i.test(names) || !!x.fill?.startsWith("p:pavers")
+      : x.kind === "line" && (x.dash === "brick" || /paver/i.test(names));
+  };
+  /** Paver colour (David 2026-12-03): areas get that colour's paver pattern, border lines its brick colour */
+  const setPaver = (ids: string[], key: string) => {
+    const pc = PAVER_COLORS.find((c) => c.key === key); if (!pc) return;
+    commit(shapes.map((x) => !ids.includes(x.id) ? x : x.kind === "area" ? { ...x, fill: `p:${pc.key}` } : x.kind === "line" ? { ...x, color: pc.line, dash: "brick" as const } : x));
+    setFlash(`${pc.name} pavers`);
+  };
+  /** Makes the picked areas the house */
+  const houseSel = () => { commit(shapes.map((s) => (selIds.includes(s.id) && s.kind === "area" ? { ...filled(s, "house"), items: [], fill: null } : s))); setPop(null); setFlash("Set as the house. Tap 3D to see it built."); };
   /** Line look: dashes and colour on the picked lines and outlines */
   const styleSel = (patch: Pick<Shape, "color"> | Pick<Shape, "dash">) =>
     commit(shapes.map((s) => (selIds.includes(s.id) && styleable(s) ? { ...s, ...patch } : s)));
@@ -1763,6 +1793,14 @@ export function SiteDrawingEditor(p: Props) {
                 <span className="h-4 w-4 shrink-0 rounded" style={{ background: swatch(k.key) }} />{k.label}</button>))}</div>
           </div>)}
 
+        {p.canEdit && isPaverShape(sel) && (
+          <div data-testid="paver-colors">
+            <h3 className="mb-1 text-sm font-bold text-slate-900">Paver colour</h3>
+            <div className="flex flex-wrap gap-1">{PAVER_COLORS.map((pc) => (
+              <FillChip key={pc.key} f={{ id: pc.key, name: pc.name, pattern: pc.key }} on={(paverOf(sel)?.key ?? (sel.kind === "area" && !sel.fill ? "pavers" : null)) === pc.key} onClick={() => setPaver([sel.id], pc.key)} />))}</div>
+            <p className="mt-1 text-xs text-slate-500">Shows on the drawing, the quote picture and in 3D.</p>
+          </div>)}
+
         {!ref && <div>
           <h3 className="mb-2 text-sm font-bold text-slate-900">On the quote</h3>
           {sel.items.length ? (
@@ -2100,7 +2138,10 @@ export function SiteDrawingEditor(p: Props) {
             {tool === "fill" && !drawAs.productId && !drawAs.measure && (
               <div className="mb-1.5 flex gap-1 overflow-x-auto border-b border-slate-100 pb-1.5" data-testid="fill-choices">
                 <FillChip f={null} on={!fillWith} onClick={() => setFillWith(null)} />
+                <HouseChip on={fillWith === HOUSE_FILL} onClick={() => setFillWith(HOUSE_FILL)} />
                 {(p.fills ?? []).map((f) => <FillChip key={f.id} f={f} on={fillWith === fillKey(f)} onClick={() => setFillWith(fillKey(f))} />)}
+                {PAVER_COLORS.filter((pc) => !(p.fills ?? []).some((f) => f.pattern === pc.key)).map((pc) => (
+                  <FillChip key={pc.key} f={{ id: pc.key, name: `${pc.name} pavers`, pattern: pc.key }} on={fillWith === `p:${pc.key}`} onClick={() => setFillWith(`p:${pc.key}`)} />))}
               </div>)}
             {(tool === "text" || tool === "callout") && (
               <div className="mb-1.5 flex items-center gap-1 border-b border-slate-100 pb-1.5" data-testid="text-size-choices">
@@ -2166,7 +2207,12 @@ export function SiteDrawingEditor(p: Props) {
                   <p className="px-1 pb-1 text-xs text-slate-600">Fill colour or texture{areas.some((s) => s.items.length) ? " (shows instead of the product's look)" : ""}</p>
                   <div className="flex flex-wrap gap-1">
                     <FillChip f={null} on={now === null} onClick={() => fillSel(null)} />
+                    <HouseChip on={areas.length > 0 && areas.every((s) => s.category === "house")} onClick={houseSel} />
                     {(p.fills ?? []).map((f) => <FillChip key={f.id} f={f} on={now === fillKey(f)} onClick={() => fillSel(fillKey(f))} />)}
+                  </div>
+                  <p className="px-1 pb-1 pt-2 text-xs text-slate-600">Paver colour</p>
+                  <div className="flex flex-wrap gap-1" data-testid="fill-pop-pavers">
+                    {PAVER_COLORS.map((pc) => <FillChip key={pc.key} f={{ id: pc.key, name: pc.name, pattern: pc.key }} on={now === `p:${pc.key}`} onClick={() => fillSel(`p:${pc.key}`)} />)}
                   </div>
                 </div>);
             })()}

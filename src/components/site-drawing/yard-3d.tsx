@@ -16,7 +16,7 @@ import { buildPergola, dims as pergolaDims, type Palette } from "@/components/pe
 import { build as buildBbq, bounds as bbqBounds } from "@/components/bbq/bbq-3d";
 import type { PergolaDesign } from "@/lib/pergola-design";
 import type { Accessory, BbqDesign, BbqPalette } from "@/lib/bbq-design";
-import { categoryForProduct, categoryOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
+import { categoryForProduct, categoryOf, paverOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
 import { builtInFill, fillFor, type Fill, type SwatchProduct } from "./textures";
 import { centroid, makeFrame, polyArea, type XY } from "./geometry";
 
@@ -296,11 +296,12 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
     const houses: XY[][] = [];
     let layer = 0;
     const lift = () => 0.004 * ++layer;
-    const brickTex = (len: number, w: number) => {
-      const f = builtInFill("pavers"); if (!f) return mat("#b79d80");
+    const brickTex = (len: number, w: number, key = "pavers") => {
+      const f = builtInFill(key); if (!f) return mat("#b79d80");
       const t = fillTex(f, aniso).clone(); t.repeat.set(len / f.ft, w / f.ft); return mat("#ffffff", { map: t });
     };
-    const curbM = (s: Shape) => (len: number) => s.dash === "brick" || /paver|brick/.test(nameOf(s, products)) ? brickTex(len, 0.5) : mat(s.color ?? "#cbc3b5");
+    // paver borders take the shape's paver colour (its own fill, or the line's colour)
+    const curbM = (s: Shape) => (len: number) => s.dash === "brick" || /paver|brick/.test(nameOf(s, products)) ? brickTex(len, 0.5, paverOf(s)?.key ?? "pavers") : mat(s.color ?? "#cbc3b5");
     const areaMesh = (pts: XY[], holes: XY[][], k: string, s: Shape | null, fill: Fill | null, color: string) => {
       const h = /pavers|concrete/.test(k) ? 0.15 : /turf|putting/.test(k) ? 0.07 : k === "planter" ? 0.05 : 0.03;
       let top: THREE.Material;
@@ -326,6 +327,11 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
         }
         const lineOnly = k === "area_other" && s.items.length > 0 && s.items.every((i) => products.get(i.productId)?.unit === "LINFT");
         if (lineOnly) { yard.add(band(pts, true, 0.5, 0.25, 0, curbM(s))); continue; }
+        // an outline given a fill colour or texture (Fill tool) shows as that surface
+        if ((k === "outline" || k === "reference") && s.fill) {
+          const fk = s.fill.startsWith("p:") ? s.fill.slice(2).replace(/^pavers.*/, "pavers") : "area_other";
+          yard.add(areaMesh(pts, [], fk, s, fillFor(s, products), "#cbd5e1")); continue;
+        }
         if (k === "outline" || k === "reference") {
           const line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts.map(([x, z]) => new THREE.Vector3(x, 0.02 + lift(), z))), new THREE.LineBasicMaterial({ color: k === "reference" ? "#8b7d66" : "#475569" }));
           yard.add(line); continue;
@@ -419,7 +425,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
     const viewFor = (v: ViewName) => {
       // tall phone screens see less across, so step back
       const k = Math.max(1, 0.85 / Math.max(0.3, camera.aspect));
-      if (v === "eye") return { pos: new THREE.Vector3(away[0] * ext * 0.32, 5.5, away[1] * ext * 0.32), t: new THREE.Vector3(-away[0] * ext * 0.2, 4.5, -away[1] * ext * 0.2) };
+      if (v === "eye") return { pos: new THREE.Vector3(away[0] * ext * 0.45, 5.5, away[1] * ext * 0.45), t: new THREE.Vector3(-away[0] * ext * 0.2, 4.5, -away[1] * ext * 0.2) };
       const t = new THREE.Vector3(0, 0, 0);
       const pos = v === "top" ? new THREE.Vector3(0, (ext * 1.35 + 10) * k, 0.01) : new THREE.Vector3((ext * 0.55 + 8) * k, (ext * 0.6 + 10) * k, (ext * 0.75 + 12) * k);
       return { pos, t };

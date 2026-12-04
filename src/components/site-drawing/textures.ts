@@ -3,7 +3,7 @@
  * A shape uses its first price book item's drawing swatch (Settings > Price book > Drawing swatch); otherwise a built-in
  * pattern for its type. Runs in the browser: built-in patterns are drawn once on a small canvas and kept as a data URL.
  */
-import type { DrawFill, ProductDraw, Shape } from "@/lib/site-drawing";
+import { PAVER_COLORS, type DrawFill, type ProductDraw, type Shape } from "@/lib/site-drawing";
 
 export type Fill = { key: string; url: string; ft: number };
 export type SwatchProduct = { id: string; swatch?: boolean; swatchFt?: number | null; v?: number; draw?: ProductDraw | null };
@@ -35,16 +35,17 @@ const PAINTERS: Record<string, Painter> = {
     c.fillStyle = "#3f9b3a"; c.fillRect(0, 0, s, s);
     for (let i = 0; i < 3000; i++) { c.fillStyle = `rgba(${30 + r() * 40},${120 + r() * 60},${40 + r() * 30},.7)`; c.fillRect(r() * s, r() * s, 1.2, 1.2); }
   } },
-  pavers: { ft: 4, paint: (c, s, r) => {
-    c.fillStyle = "#8b7d6b"; c.fillRect(0, 0, s, s);
+  // pavers in every colour (Tan blend is "pavers"): see PAVER_COLORS
+  ...Object.fromEntries(PAVER_COLORS.map((pc): [string, Painter] => [pc.key, { ft: 4, paint: (c, s, r) => {
+    c.fillStyle = pc.mortar; c.fillRect(0, 0, s, s);
     const rows = 4, h = s / rows, w = s / 3;
     for (let y = 0; y < rows; y++) for (let x = -1; x < 4; x++) {
-      const ox = (y % 2) * (w / 2), tone = 150 + Math.floor(r() * 50);
-      c.fillStyle = `rgb(${tone + 20},${tone + 5},${tone - 25})`;
+      const ox = (y % 2) * (w / 2), t = r();
+      c.fillStyle = `rgb(${pc.lo.map((lo, i) => Math.round(lo + (pc.hi[i] - lo) * t)).join(",")})`;
       c.fillRect(x * w + ox + 1.5, y * h + 1.5, w - 3, h - 3);
-      for (let k = 0; k < 40; k++) { c.fillStyle = `rgba(90,70,50,${r() * 0.18})`; c.fillRect(x * w + ox + r() * w, y * h + r() * h, 2, 2); }
+      for (let k = 0; k < 40; k++) { c.fillStyle = `rgba(40,35,30,${r() * 0.16})`; c.fillRect(x * w + ox + r() * w, y * h + r() * h, 2, 2); }
     }
-  } },
+  } }])),
   concrete: { ft: 4, paint: (c, s, r) => {
     c.fillStyle = "#b8b6b0"; c.fillRect(0, 0, s, s);
     for (let i = 0; i < 2500; i++) { const t = 150 + r() * 70; c.fillStyle = `rgba(${t},${t},${t - 5},.6)`; c.fillRect(r() * s, r() * s, 1.5, 1.5); }

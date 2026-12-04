@@ -232,8 +232,9 @@ export async function sendApplication(p: { quoteId: string; offerId: string; ema
   const ref = `RYZE-Q${q.number}`;
   const body = { offerId: p.offerId, state: (q.property?.state || q.customer.billingState || "AZ").slice(0, 2).toUpperCase(),
     amount: { type: "USD", value: Math.round(amount * 100) / 100 }, applicant: { firstName, lastName, email }, referenceNumber: ref,
-    // "Apply now on this iPad": no email; the rep opens GoodLeap's application right away and GoodLeap sends them back after.
-    sendEmail: !p.here, ...(p.here && p.returnUrl ? { decisionPageOptions: { redirectUrl: p.returnUrl } } : {}),
+    // "Apply now on this iPad": no email; the rep opens GoodLeap's application right away. (GoodLeap rejects
+    // decisionPageOptions.redirectUrl for Ryze's org: "Redirect url property is not allowed", so there's no auto-return.)
+    sendEmail: !p.here,
     // Payment options on the quote are the autopay (ACH) rate, so the application asks for autopay too.
     enrollments: ["AUTOPAY"] };
   // GoodLeap only lets a sales rep who has a GoodLeap user share an application. Try the rep sending it,

@@ -268,11 +268,14 @@ export async function deleteQuote(formData: FormData) {
   const quoteId = str(formData, "quoteId");
   await ownQuote(session, quoteId);
   const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { contract: { select: { id: true, number: true, status: true } } } });
-  if (!canDeleteQuote(perms, q)) redirect(`/quotes/${q.id}?delerror=${encodeURIComponent("Only a manager can delete a quote that was already sent.")}`);
-  if (q.contract && q.contract.status !== "void")
-    redirect(`/quotes/${q.id}?delerror=${encodeURIComponent(`Void contract #${q.contract.number} first, then you can delete this quote.`)}`);
+  // The customer page's quick delete sends `back` so problems show there instead of on the quote.
+  const back = str(formData, "back");
+  const fromCustomer = back === `/customers/${q.customerId}`;
+  const no = (msg: string) => redirect(fromCustomer ? `${back}?qderror=${encodeURIComponent(msg)}#quotes` : `/quotes/${q.id}?delerror=${encodeURIComponent(msg)}`);
+  if (!canDeleteQuote(perms, q)) no("Only a manager can delete a quote that was already sent.");
+  if (q.contract && q.contract.status !== "void") no(`Void contract #${q.contract.number} first, then you can delete this quote.`);
   const live = await db.job.findFirst({ where: { quoteId, stage: { isLost: false } }, select: { number: true } });
-  if (live) redirect(`/quotes/${q.id}?delerror=${encodeURIComponent(`Project #${live.number} was made from this quote, so it can't be deleted.`)}`);
+  if (live) no(`Project #${live.number} was made from this quote, so it can't be deleted.`);
   await db.financingLoan.updateMany({ where: { quoteId }, data: { quoteId: null } });
   await db.job.updateMany({ where: { quoteId }, data: { quoteId: null } });
   if (q.contract) {
@@ -292,7 +295,8 @@ export async function deleteQuote(formData: FormData) {
     await db.opportunity.update({ where: { id: q.opportunityId }, data: { value: left?.total ?? 0 } });
   }
   revalidatePath("/quotes");
-  redirect(`/customers/${q.customerId}?deleted=quote`);
+  revalidatePath(`/customers/${q.customerId}`);
+  redirect(`/customers/${q.customerId}?deleted=quote&n=${q.number}${fromCustomer ? "#quotes" : ""}`);
 }
 
 /** Copies a quote (all options and lines) into a new draft quote on the same deal, e.g. to start again after a contract was voided. */

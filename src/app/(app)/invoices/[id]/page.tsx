@@ -169,7 +169,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
         </section>
       )}
       {((mayVoid && inv.status !== "void") || mayDelete) && (
-        <section className="space-y-3 rounded-xl border border-red-200 bg-white p-4 sm:p-5 print:hidden">
+        <section id="void-delete" className="scroll-mt-20 space-y-3 rounded-xl border border-red-200 bg-white p-4 sm:p-5 print:hidden">
           <h2 className="font-semibold text-slate-900">Void or delete</h2>
           {inv.status !== "void" && effects.length > 0 && <ul className="list-disc space-y-1 pl-5 text-sm text-slate-600">{effects.map((e) => <li key={e}>{e}</li>)}</ul>}
           {mayVoid && inv.status !== "void" && (

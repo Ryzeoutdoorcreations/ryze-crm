@@ -19,6 +19,8 @@ export type ListRow = {
   flag?: string | null;
   /** Overrides the list's icon for this row. */
   icon?: Icon;
+  /** A small button at the end of the row, outside the link (e.g. the customer page's quick delete). */
+  action?: React.ReactNode;
 };
 
 /** A filter chip. Tapping it applies `set` to the page address; tapping it again (when on) applies `unset`. */
@@ -103,8 +105,8 @@ export function SimpleList(p: {
   );
 }
 
-function RowLink({ href, children }: { href?: string; children: React.ReactNode }) {
-  const cls = "flex items-center gap-3 px-4 py-3";
+function RowLink({ href, children, grow }: { href?: string; children: React.ReactNode; grow?: boolean }) {
+  const cls = `flex items-center gap-3 py-3 ${grow ? "min-w-0 flex-1 pl-4 pr-1" : "px-4"}`;
   if (!href) return <div className={cls}>{children}</div>;
   // Map links open the phone's maps app rather than a page inside RyzeOS.
   if (/^https?:/.test(href)) return <a href={href} target="_blank" rel="noreferrer" className={`${cls} active:bg-slate-100 hover:bg-slate-50`}>{children}</a>;
@@ -116,8 +118,8 @@ export function RowList({ rows, icon, empty }: { rows: ListRow[]; icon: Icon; em
   return (
     <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">
       {rows.map((r) => (
-        <li key={r.id}>
-          <RowLink href={r.href}>
+        <li key={r.id} className={r.action ? "flex items-center" : undefined}>
+          <RowLink href={r.href} grow={!!r.action}>
             <svg viewBox="0 0 24 24" className="h-6 w-6 shrink-0 text-slate-400" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden>{ICONS[r.icon ?? icon]}</svg>
             <div className="min-w-0 flex-1">
               <p className="truncate font-semibold text-slate-900">{r.name}</p>
@@ -131,6 +133,7 @@ export function RowList({ rows, icon, empty }: { rows: ListRow[]; icon: Icon; em
               </div>
             )}
           </RowLink>
+          {r.action && <div className="shrink-0 pr-1.5">{r.action}</div>}
         </li>
       ))}
       {!rows.length && empty && <li className="px-4 py-6 text-center text-sm text-slate-500">{empty}</li>}

@@ -128,6 +128,8 @@ export type WorkRow = {
   id: string; kind: WorkKind; href?: string; title: string; sub?: string | null;
   dateLabel: string; date: string | null; sort: number;
   status: { label: string; dot: Dot | `#${string}` } | null; amount: string[]; flag?: string | null;
+  /** Quick delete (quotes and invoices), at the end of the row. */
+  action?: React.ReactNode;
 };
 export const WORK_KINDS: { kind: WorkKind; label: string; icon: Icon; tint: string }[] = [
   { kind: "quote", label: "Quotes", icon: "quote", tint: "text-rose-500" },
@@ -169,7 +171,7 @@ export function WorkOverview({ rows, filter, filterHref, showAllHref, limit, act
       {shown.length ? (
         <table className="w-full table-fixed text-left text-[15px]">
           <thead className="border-y border-slate-200 text-sm font-semibold text-slate-900">
-            <tr><th className="w-[33%] px-6 py-3">Item</th><th className="w-[19%] px-3 py-3">Date</th><th className="w-[22%] px-3 py-3">Status</th><th className="px-6 py-3 text-right">Amount</th></tr>
+            <tr><th className="w-[33%] px-6 py-3">Item</th><th className="w-[19%] px-3 py-3">Date</th><th className="w-[22%] px-3 py-3">Status</th><th className={`py-3 text-right ${rows.some((x) => x.action) ? "pl-3 pr-[3.75rem]" : "px-6"}`}>Amount</th></tr>
           </thead>
           <tbody className="divide-y divide-slate-200">
             {visible.map((r) => { const k = WORK_KINDS.find((x) => x.kind === r.kind)!;
@@ -186,7 +188,11 @@ export function WorkOverview({ rows, filter, filterHref, showAllHref, limit, act
                   </td>
                   <td className="px-3 py-3.5 align-middle"><p className="text-slate-500">{r.dateLabel}</p><p className="text-slate-900">{r.date ?? "—"}</p></td>
                   <td className="px-3 py-3.5 align-middle"><StatusPill status={r.status} />{r.flag && <p className="mt-1 text-xs font-medium text-amber-700">{r.flag}</p>}</td>
-                  <td className="px-6 py-3.5 text-right align-middle tabular-nums">{r.amount.map((a, i) => <p key={i} className={`whitespace-nowrap ${i ? "text-slate-500" : "text-slate-900"}`}>{a}</p>)}</td>
+                  <td className={`py-3.5 text-right align-middle tabular-nums ${rows.some((x) => x.action) ? "pl-3 pr-2" : "px-6"}`}>
+                    <div className="flex items-center justify-end gap-1">
+                      <div>{r.amount.map((a, i) => <p key={i} className={`whitespace-nowrap ${i ? "text-slate-500" : "text-slate-900"}`}>{a}</p>)}</div>
+                      {rows.some((x) => x.action) && <div className="w-11 shrink-0">{r.action}</div>}
+                    </div></td>
                 </tr>);
             })}
           </tbody>

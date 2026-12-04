@@ -3,6 +3,7 @@ import { arcsiteOwnerAction, arcsitePullAction, goodleapCategoryAction, siroPush
 import { emailStatus } from "@/lib/email";
 import { goodleapStatus } from "@/lib/goodleap";
 import { stripeSite, stripeStatus } from "@/lib/stripe";
+import { hyfinHookKey, hyfinStatus } from "@/lib/hyfin";
 import { headers } from "next/headers";
 import { getSetting } from "@/lib/settings";
 import { siroStatus } from "@/lib/siro";
@@ -19,9 +20,9 @@ const SITE = process.env.URL ?? "https://ryzecrm.netlify.app";
 export default async function IntegrationsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   await requireAccess("settings");
   const sp = await searchParams;
-  const [ghl, arc, siro, recCount, lastRec, gl, glCategory, arcOwner, mail, st] = await Promise.all([ghlStatus(), arcsiteStatus(), siroStatus(),
+  const [ghl, arc, siro, recCount, lastRec, gl, glCategory, arcOwner, mail, st, hy] = await Promise.all([ghlStatus(), arcsiteStatus(), siroStatus(),
     db.callRecording.count(), db.callRecording.findFirst({ orderBy: { createdAt: "desc" }, select: { createdAt: true } }),
-    goodleapStatus(), getSetting("goodleap.categoryId"), getSetting("arcsite.projectOwner"), emailStatus(), stripeStatus()]);
+    goodleapStatus(), getSetting("goodleap.categoryId"), getSetting("arcsite.projectOwner"), emailStatus(), stripeStatus(), hyfinStatus()]);
   const dot = (ok: boolean | null) => <span className={`inline-block h-2.5 w-2.5 rounded-full ${ok === null ? "bg-slate-300" : ok ? "bg-green-500" : "bg-red-500"}`} />;
   return (
     <div className="space-y-5 max-w-3xl">
@@ -45,7 +46,17 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
       </section>
 
       <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
-        <div className="flex items-center gap-2"><h2 className="font-semibold text-slate-900">Stripe (card payments)</h2>
+        <div className="flex items-center gap-2"><h2 className="font-semibold text-slate-900">Hyfin (card payments)</h2>
+          <span className="ml-auto flex items-center gap-1.5 text-sm">{dot(hy.ok)}{hy.ok ? "Connected" : hy.ok === false ? "Keys set, but Hyfin said no" : "Not connected"}</span></div>
+        <ul className="text-sm space-y-1">{Object.entries(hy.keys).map(([k, set]) => (
+          <li key={k} className="flex items-center gap-2">{dot(set)}<code className="text-xs">{k}</code><span className="text-slate-500">{set ? "set" : "missing"}</span></li>))}</ul>
+        {hy.error && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-800">{hy.error}</p>}
+        <p className="text-sm text-slate-600">Once Hyfin is connected, the &quot;Pay online&quot; buttons use Hyfin instead of Stripe. RyzeOS makes a matching invoice in Hyfin for what&apos;s owed and opens Hyfin&apos;s pay page. Payments are recorded on the RyzeOS invoice by themselves (deposits move the deal along), checked when Hyfin calls back, when the customer&apos;s page loads, and every 5 minutes. Refunds done in Hyfin come off the invoice the same way.</p>
+        <p className="text-sm text-slate-600">Hyfin callback address (RyzeOS puts it on each invoice it makes; nothing to set up): <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs select-all break-all">{stripeSite(await headers())}/api/public/hyfin?key={hyfinHookKey()}</code></p>
+      </section>
+
+      <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
+        <div className="flex items-center gap-2"><h2 className="font-semibold text-slate-900">Stripe (card payments{hy.keys.HYFIN_API_TOKEN ? ", not used while Hyfin is set up" : ""})</h2>
           <span className="ml-auto flex items-center gap-1.5 text-sm">{dot(st.ok)}{st.ok ? (st.test ? "Connected (test mode)" : "Connected") : st.ok === false ? "Key set, but Stripe said no" : "Not connected"}</span></div>
         <ul className="text-sm space-y-1">{Object.entries(st.keys).map(([k, set]) => (
           <li key={k} className="flex items-center gap-2">{dot(set)}<code className="text-xs">{k}</code><span className="text-slate-500">{set ? "set" : "missing"}</span></li>))}</ul>

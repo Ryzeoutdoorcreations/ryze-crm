@@ -2487,3 +2487,27 @@ model StripeCheckout {
 
   @@index([invoiceId])
 }
+
+/// An invoice made in Hyfin for an online payment (David 2026-12-04: Hyfin is the card processor, not Stripe).
+/// One per amount asked for; the customer pays it on Hyfin's own page (url).
+model HyfinInvoice {
+  id        String    @id // Hyfin's invoice _id
+  invoiceId String // RyzeOS invoice
+  amount    Decimal   @db.Decimal(12, 2)
+  label     String
+  url       String
+  doneAt    DateTime? // paid, replaced or given up on: no longer checked
+  createdAt DateTime  @default(now())
+
+  @@index([invoiceId])
+}
+
+/// A Hyfin payment recorded on a RyzeOS invoice (claimed once, so it's never counted twice).
+model HyfinPayment {
+  id        String   @id // Hyfin's payment _id
+  invoiceId String
+  amount    Decimal  @db.Decimal(12, 2)
+  createdAt DateTime @default(now())
+
+  @@index([invoiceId])
+}

@@ -10,8 +10,7 @@
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { db } from "./db";
-import { recordPayment, statusFor } from "./invoices";
-import { contractReadiness, recordDeposit } from "./contracts";
+import { recordOnline, recordRefund as refundOnInvoice } from "./online-record";
 import { loadInvoice } from "./invoice-view";
 
 // STRIPE_API_BASE only for local testing against a mock.
@@ -149,27 +148,17 @@ export async function recordCheckout(s: Session, method: "card" | "ach" = "card"
   if (s.payment_status !== "paid") return { skipped: s.payment_status };
   const invoiceId = s.metadata?.invoiceId || s.client_reference_id;
   if (!invoiceId) return { skipped: "not a RyzeOS payment" };
-  const ref = `Stripe ${typeof s.payment_intent === "string" ? s.payment_intent : s.payment_intent?.id ?? s.id}`;
-  const inv = await db.invoice.findUnique({ where: { id: invoiceId }, select: { id: true, contractId: true, status: true } });
-  if (!inv) return { skipped: "invoice not found" };
   const amount = r2((s.amount_total ?? 0) / 100);
-  // Claim this checkout first: if the webhook and the customer's return arrive together, only one gets to record it.
-  try { await db.stripeCheckout.create({ data: { sessionId: s.id, invoiceId: inv.id, amount } }); }
-  catch (e) {
-    if ((e as { code?: string }).code === "P2002") return { skipped: "already recorded" };
-    throw e; // anything else: fail, so Stripe tries again later
-  }
-  const p = { amount, method, reference: ref, receivedAt: new Date(s.created * 1000) };
-  try {
-    if (inv.contractId && !(await contractReadiness(inv.contractId)).depositOk) await recordDeposit(inv.contractId, p, null);
-    else await recordPayment(inv.id, p, null);
-  } catch (e) {
-    // e.g. paid twice in two tabs: the money is in Stripe, so flag it for the office instead of failing over and over.
-    const full = await db.invoice.findUnique({ where: { id: inv.id }, select: { number: true, customerId: true, jobId: true } });
-    if (full) await db.activity.create({ data: { type: "payment_problem", body: `Online payment of $${amount.toFixed(2)} (${ref}) on invoice #${full.number} wasn't recorded: ${(e as Error).message} Check Stripe and refund or record it by hand.`, customerId: full.customerId, jobId: full.jobId } });
-    return { problem: (e as Error).message }; // the claim stays, so the office isn't flagged again on Stripe's retries
-  }
-  return { recorded: amount };
+  return recordOnline({ invoiceId, amount, method, receivedAt: new Date(s.created * 1000),
+    reference: `Stripe ${typeof s.payment_intent === "string" ? s.payment_intent : s.payment_intent?.id ?? s.id}`,
+    // Claim this checkout first: if the webhook and the customer's return arrive together, only one gets to record it.
+    claim: async () => {
+      try { await db.stripeCheckout.create({ data: { sessionId: s.id, invoiceId, amount } }); return true; }
+      catch (e) {
+        if ((e as { code?: string }).code === "P2002") return false;
+        throw e; // anything else: fail, so Stripe tries again later
+      }
+    } });
 }
 
 /** On the customer's return from Stripe: look the session up and record it now, so the page shows it paid. */
@@ -208,28 +197,7 @@ type Charge = { id: string; payment_intent: string | { id: string } | null; amou
 export async function recordRefund(c: Charge) {
   const pi = typeof c.payment_intent === "string" ? c.payment_intent : c.payment_intent?.id;
   if (!pi || !(c.amount_refunded > 0)) return { skipped: "no refund" };
-  const original = await db.payment.findFirst({ where: { reference: `Stripe ${pi}`, amount: { gt: 0 } }, orderBy: { createdAt: "asc" } });
-  if (!original) return { skipped: "not a RyzeOS payment" };
-  const ref = `Stripe refund ${pi}`;
-  const refunded = Math.min(r2(c.amount_refunded / 100), Number(original.amount));
-  const added = await db.$transaction(async (tx) => {
-    // One at a time per payment, so two quick partial refunds can't both add the same difference.
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${ref}))`;
-    const done = await tx.payment.aggregate({ where: { invoiceId: original.invoiceId, reference: ref }, _sum: { amount: true } });
-    const amount = r2(refunded + Number(done._sum.amount ?? 0)); // done is negative
-    if (!(amount > 0.004)) return null;
-    const inv = await tx.invoice.findUniqueOrThrow({ where: { id: original.invoiceId } });
-    const total = Number(inv.total), paid = r2(Number(inv.paid) - amount);
-    await tx.payment.create({ data: { invoiceId: inv.id, amount: -amount, method: original.method, reference: ref, receivedAt: new Date(), note: "Refunded in Stripe" } });
-    await tx.invoice.update({ where: { id: inv.id }, data: { paid, balance: inv.status === "void" ? 0 : r2(total - paid),
-      status: statusFor({ status: inv.status, total, paid, dueAt: inv.dueAt }) } });
-    return { amount, inv };
-  });
-  if (!added) return { skipped: "already recorded" };
-  const { amount, inv } = added;
-  const whole = refunded >= Number(original.amount);
-  await db.activity.create({ data: { type: "payment_refunded", body: `Refund of $${amount.toFixed(2)} issued in Stripe on invoice #${inv.number} (${whole ? "the whole" : `$${refunded.toFixed(2)} of the`} $${Number(original.amount).toFixed(2)} payment refunded so far). The invoice balance was updated${inv.contractId ? ". If the job is cancelled, void the invoice (and contract) too" : ""}.`, customerId: inv.customerId, jobId: inv.jobId } });
-  return { refunded: amount };
+  return refundOnInvoice(`Stripe ${pi}`, r2(c.amount_refunded / 100), "Stripe");
 }
 
 export async function handleStripeEvent(ev: { type: string; data: { object: Session | Charge } }) {

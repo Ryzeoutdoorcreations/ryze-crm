@@ -16,6 +16,7 @@
  * moves the drawing. Shapes are saved as lat/lng (so the satellite view and Moasure imports line up) and saved by
  * themselves a moment after every change. "Quote" fills in a RyzeOS quote.
  */
+import { BrickPath, brickCss } from "./brick-line";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -256,7 +257,7 @@ function ProductThumb({ x, sym }: { x: DrawProduct; sym?: DrawSymbol }) {
     </svg>;
   }
   // the look set in the price book (Design tool): pattern or plain colour, outline colour and dashes
-  const pat = x.draw?.pattern, edge = x.look?.color ? { outline: `3px ${x.look.dash ?? "solid"} ${x.look.color}`, outlineOffset: "-3px" } : {};
+  const pat = x.draw?.pattern, edge = x.look?.color ? { outline: `3px ${x.look.dash === "brick" ? "double" : x.look.dash ?? "solid"} ${x.look.color}`, outlineOffset: "-3px" } : {};
   if (c.kind === "area" && pat === "none" && x.draw?.fill) return <span className="h-16 w-16 rounded-lg" style={{ background: `${x.draw.fill}99`, ...edge }} />;
   if (c.kind === "area" && pat && pat !== "none") { const t = builtInFill(pat); if (t) return <span className="h-16 w-16 rounded-lg" style={{ backgroundImage: `url(${t.url})`, backgroundSize: "48px 48px", ...edge }} />; }
   if (x.swatch) return <span className="h-16 w-16 rounded-lg border border-slate-200" style={{ backgroundImage: `url(/settings/price-book/swatch/${x.id}?v=${x.v ?? 0})`, backgroundSize: "cover", ...edge }} />;
@@ -265,7 +266,7 @@ function ProductThumb({ x, sym }: { x: DrawProduct; sym?: DrawSymbol }) {
   const tex = c.kind === "area" ? builtInFill(cat) : null;
   if (tex) return <span className="h-16 w-16 rounded-lg" style={{ backgroundImage: `url(${tex.url})`, backgroundSize: "48px 48px", ...edge }} />;
   if (c.kind === "line") { const lc = x.look?.color ?? c.color, solid = x.look?.dash == null && !!x.look?.color;
-    return <span className="flex h-16 w-16 items-center justify-center"><span className="block h-1.5 w-14 rounded" style={{ background: solid ? lc : x.look?.dash === "dotted" ? `radial-gradient(circle, ${lc} 45%, transparent 50%) 0 0 / 8px 6px repeat-x` : `repeating-linear-gradient(90deg, ${lc} 0 12px, transparent 12px 18px)` }} /></span>; }
+    return <span className="flex h-16 w-16 items-center justify-center">{x.look?.dash === "brick" ? <span className="block h-2.5 w-14" style={brickCss(lc)} /> : <span className="block h-1.5 w-14 rounded" style={{ background: solid ? lc : x.look?.dash === "dotted" ? `radial-gradient(circle, ${lc} 45%, transparent 50%) 0 0 / 8px 6px repeat-x` : `repeating-linear-gradient(90deg, ${lc} 0 12px, transparent 12px 18px)` }} />}</span>; }
   if (c.kind === "count") return <span className="flex h-16 w-16 items-center justify-center text-slate-500">{svg(ICON.symbol, "h-10 w-10")}</span>;
   return <span className="h-16 w-16 rounded-lg" style={{ background: `linear-gradient(135deg, ${c.color}, ${c.color}cc)` }} />;
 }
@@ -1385,7 +1386,8 @@ export function SiteDrawingEditor(p: Props) {
       const wpx = s.color || s.dash ? 3 : f ? 1.6 : 2.4, da = s.dash ? dashArray(s.dash, wpx) : s.category === "reference" ? [8, 6] : null;
       return <g key={s.id}>
         <path data-sid={s.id} d={pathD(pts, true)} fill={fillAttr} stroke="none" style={{ pointerEvents: drawing ? "none" : "visiblePainted" }} />
-        <path d={pathD(pts, true)} fill="none" stroke={col} strokeWidth={wpx} strokeDasharray={da?.join(" ")} strokeLinecap={s.dash === "dotted" ? "round" : "butt"} strokeLinejoin="round" vectorEffect="non-scaling-stroke" style={{ pointerEvents: "none" }} />
+        {s.dash === "brick" ? <BrickPath d={pathD(pts, true) + "Z"} color={s.color ?? "#7c2d12"} w={wpx} />
+          : <path d={pathD(pts, true)} fill="none" stroke={col} strokeWidth={wpx} strokeDasharray={da?.join(" ")} strokeLinecap={s.dash === "dotted" ? "round" : "butt"} strokeLinejoin="round" vectorEffect="non-scaling-stroke" style={{ pointerEvents: "none" }} />}
         <path {...hit(s.id)} d={pathD(pts, true)} fill="none" stroke="transparent" strokeWidth={14} vectorEffect="non-scaling-stroke" />
       </g>;
     }
@@ -1403,7 +1405,8 @@ export function SiteDrawingEditor(p: Props) {
       const col = s.color ?? (priced ? c.color : ink), wpx = priced ? 4 : 2.4;
       const da = s.dash ? dashArray(s.dash, wpx) : s.category === "reference_line" ? [8, 6] : priced && /border|curb|edg/i.test(s.label) && !s.color ? [12, 5, 3, 5] : null;
       return <g key={s.id}>
-        <path d={pathD(pts, false)} fill="none" stroke={col} strokeWidth={wpx} strokeDasharray={da?.join(" ")} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" style={{ pointerEvents: "none" }} />
+        {s.dash === "brick" ? <BrickPath d={pathD(pts, false)} color={s.color ?? (priced ? c.color : "#7c2d12")} w={wpx} />
+          : <path d={pathD(pts, false)} fill="none" stroke={col} strokeWidth={wpx} strokeDasharray={da?.join(" ")} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" style={{ pointerEvents: "none" }} />}
         <path {...hit(s.id)} d={pathD(pts, false)} fill="none" stroke="transparent" strokeWidth={18} vectorEffect="non-scaling-stroke" />
       </g>;
     }
@@ -2125,9 +2128,10 @@ export function SiteDrawingEditor(p: Props) {
               const colNow = st.every((s) => (s.color ?? null) === (st[0]?.color ?? null)) ? st[0]?.color ?? null : undefined;
               return (
                 <div className="absolute bottom-full left-1/2 mb-2 w-max max-w-[calc(100vw-1rem)] -translate-x-1/2 rounded-2xl bg-white p-2 shadow-xl" data-testid="line-style">
-                  <div className="flex gap-1">{([[null, "Solid"], ["dashed", "Dashed"], ["dotted", "Dotted"]] as const).map(([d, l]) => (
-                    <button key={l} onClick={() => styleSel({ dash: d })} aria-pressed={dashNow === d} className={`flex flex-1 flex-col items-center gap-1 rounded-xl px-3 py-2 text-xs font-medium ${dashNow === d ? "bg-orange-50 text-orange-700 ring-2 ring-orange-500" : "text-slate-700 hover:bg-slate-100"}`}>
-                      <svg width="48" height="10" aria-hidden><line x1="3" y1="5" x2="45" y2="5" stroke="currentColor" strokeWidth="3.5" strokeLinecap={d === "dotted" ? "round" : "butt"} strokeDasharray={dashArray(d, 3.5)?.join(" ")} /></svg>{l}</button>))}</div>
+                  <div className="flex gap-1">{([[null, "Solid"], ["dashed", "Dashed"], ["dotted", "Dotted"], ["brick", "Pavers"]] as const).map(([d, l]) => (
+                    <button key={l} onClick={() => styleSel({ dash: d })} aria-pressed={dashNow === d} data-testid={`dash-${d ?? "solid"}`} className={`flex flex-1 flex-col items-center gap-1 rounded-xl px-3 py-2 text-xs font-medium ${dashNow === d ? "bg-orange-50 text-orange-700 ring-2 ring-orange-500" : "text-slate-700 hover:bg-slate-100"}`}>
+                      {d === "brick" ? <span className="my-px block h-2 w-12" style={brickCss("#9a3412")} aria-hidden />
+                        : <svg width="48" height="10" aria-hidden><line x1="3" y1="5" x2="45" y2="5" stroke="currentColor" strokeWidth="3.5" strokeLinecap={d === "dotted" ? "round" : "butt"} strokeDasharray={dashArray(d, 3.5)?.join(" ")} /></svg>}{l}</button>))}</div>
                   <div className="mt-2 flex flex-wrap items-center justify-center gap-2 px-1 pb-1">
                     {LINE_COLORS.map((c) => <button key={c.key} onClick={() => styleSel({ color: c.color })} aria-label={c.label} aria-pressed={colNow === c.color} title={c.label}
                       className={`h-9 w-9 rounded-full ring-offset-2 ${colNow === c.color ? "ring-[3px] ring-slate-900" : "ring-1 ring-slate-300"}`} style={{ background: c.color }} />)}

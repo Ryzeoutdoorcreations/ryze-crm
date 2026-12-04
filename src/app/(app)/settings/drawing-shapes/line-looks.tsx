@@ -1,4 +1,5 @@
 "use client";
+import { brickCss } from "@/components/site-drawing/brick-line";
 import { useState, useTransition } from "react";
 import { saveLineLook } from "@/app/(app)/drawings/actions";
 import { dashArray, LINE_COLORS, type LineLook } from "@/lib/site-drawing";
@@ -24,9 +25,9 @@ export function LineLooks({ products, initial }: { products: { id: string; name:
         return (
           <li key={p.id} className="flex flex-wrap items-center gap-3 px-4 py-3" data-testid="line-look">
             <div className="min-w-[10rem] flex-1"><p className="text-sm font-semibold text-slate-900">{p.name}</p>
-              <svg width="120" height="12" className="mt-1" aria-hidden><line x1="3" y1="6" x2="117" y2="6" stroke={col} strokeWidth="4" strokeLinecap={l?.dash === "dotted" ? "round" : "butt"} strokeDasharray={dashArray(l?.dash ?? null, 4)?.join(" ")} /></svg></div>
+              {l?.dash === "brick" ? <span className="mt-1 block h-2.5 w-[114px]" style={brickCss(l?.color ?? "#9a3412")} aria-hidden /> : <svg width="120" height="12" className="mt-1" aria-hidden><line x1="3" y1="6" x2="117" y2="6" stroke={col} strokeWidth="4" strokeLinecap={l?.dash === "dotted" ? "round" : "butt"} strokeDasharray={dashArray(l?.dash ?? null, 4)?.join(" ")} /></svg>}</div>
             <div className="flex rounded-lg bg-slate-100 p-0.5 text-xs font-semibold">
-              {([[null, "Solid"], ["dashed", "Dashed"], ["dotted", "Dotted"]] as const).map(([d, n]) => (
+              {([[null, "Solid"], ["dashed", "Dashed"], ["dotted", "Dotted"], ["brick", "Pavers"]] as const).map(([d, n]) => (
                 <button key={n} onClick={() => set(p.id, { dash: d })} aria-pressed={(l?.dash ?? null) === d} className={`rounded-md px-2.5 py-1.5 ${(l?.dash ?? null) === d ? "bg-white text-slate-900 shadow" : "text-slate-500"}`}>{n}</button>))}
             </div>
             <div className="flex items-center gap-1.5">

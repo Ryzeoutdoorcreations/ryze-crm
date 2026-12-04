@@ -3,6 +3,7 @@
  * the satellite view under the shapes, every edge's length, a scale bar, and a legend for the crew (names live only in the legend).
  * Runs in the browser. Tiles come from /api/map-tile (same site), so the canvas can be saved.
  */
+import { strokeBrick } from "./brick-line";
 import { fillFor, type SwatchProduct } from "./textures";
 import { categoryOf, dashArray, isTurfItem, turfRolls, perOf, rollSpec, edgeFt, fmtMeasure, measureAll, isReference, isOutline, symbolFt, type DrawingData, type DrawSymbol, type ProductDraw, type Pt, type Shape } from "@/lib/site-drawing";
 
@@ -116,14 +117,15 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   for (const s of order) {
     const c = categoryOf(s.category), xy = s.points.map(at), ref = isReference(s.category) && s.category !== "cutout";
     ctx.setLineDash(ref && !isOutline(s.category) ? [14, 10] : []);
-    if (s.dash) ctx.setLineDash(dashArray(s.dash, 5)!);
+    if (s.dash && s.dash !== "brick") ctx.setLineDash(dashArray(s.dash, 5)!);
     ctx.lineCap = s.dash === "dotted" ? "round" : "butt";
     if (s.kind === "area" && xy.length >= 3) {
       ctx.beginPath(); xy.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath();
       const f = s.fill || (!ref && s.category !== "cutout") ? fillFor(s, products) : null, pat = f ? patterns.get(f.key) : undefined;
       if (pat) { ctx.globalAlpha = 0.95; ctx.fillStyle = pat; ctx.fill(); ctx.globalAlpha = 1; }
       else if (!ref) { ctx.fillStyle = c.color + (s.category === "cutout" ? "88" : "59"); ctx.fill(); }
-      ctx.strokeStyle = s.color ?? (pat ? (light ? "#1f2937" : "#ffffff") : ref ? ink : c.color); ctx.lineWidth = s.color || s.dash ? 5 : pat ? 2 : ref ? 3 : 4; ctx.stroke();
+      ctx.strokeStyle = s.color ?? (pat ? (light ? "#1f2937" : "#ffffff") : ref ? ink : c.color); ctx.lineWidth = s.color || s.dash ? 5 : pat ? 2 : ref ? 3 : 4;
+      if (s.dash === "brick") strokeBrick(ctx, s.color ?? "#7c2d12", 5); else ctx.stroke();
     } else if (s.category === "structure" && xy.length >= 2) {
       // house walls: a thick grey band with a dark edge, like ArcSite's Wall
       const wpx = Math.max(8, 0.7 / ftPx);
@@ -137,7 +139,8 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
     } else if (s.kind === "line" && xy.length >= 2) {
       ctx.beginPath(); xy.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
       if (!light) { ctx.strokeStyle = "rgba(15,23,42,.55)"; ctx.lineWidth = 9; ctx.stroke(); }
-      ctx.strokeStyle = s.color ?? (ref ? ink : c.color); ctx.lineWidth = ref ? 3 : 6; ctx.stroke();
+      if (s.dash === "brick") strokeBrick(ctx, s.color ?? (ref ? "#7c2d12" : c.color), 6);
+      else { ctx.strokeStyle = s.color ?? (ref ? ink : c.color); ctx.lineWidth = ref ? 3 : 6; ctx.stroke(); }
     } else if (s.kind === "count" && symFor(s)) {
       // a custom shape (Settings › Drawing shapes) at its real size, turned the way the rep turned it
       const sy = symFor(s)!;
@@ -154,7 +157,7 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
             ctx.closePath();
             ctx.fillStyle = isOutline(part.category) || isReference(part.category) ? "#ffffff" : pc.color + "66"; ctx.fill();
           }
-          ctx.setLineDash(part.dash ? dashArray(part.dash, 2.5 * ftPx)! : []);
+          ctx.setLineDash(part.dash && part.dash !== "brick" ? dashArray(part.dash, 2.5 * ftPx)! : []);
           ctx.strokeStyle = part.color ?? (part.category === "structure" ? "#4b5563" : part.kind === "area" || isReference(part.category) || isOutline(part.category) ? "#111827" : pc.color);
           ctx.lineWidth = (part.category === "structure" ? 6 : 2.5) * ftPx; ctx.stroke();
         }
@@ -279,7 +282,7 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
     const col = k % 2, row = Math.floor(k / 2), x = 28 + col * (W / 2), y = H + 116 + row * 46;
     // the sample: drawn the way it is on the plan
     const sx = x, sy = y - 24, sw = 56, sh = 30;
-    ctx.save(); ctx.setLineDash(s.dash ? dashArray(s.dash, 4)! : ref ? [10, 7] : []); ctx.lineCap = s.dash === "dotted" ? "round" : "butt";
+    ctx.save(); ctx.setLineDash(s.dash && s.dash !== "brick" ? dashArray(s.dash, 4)! : ref ? [10, 7] : []); ctx.lineCap = s.dash === "dotted" ? "round" : "butt";
     if (s.category === "structure") { ctx.fillStyle = "#6b7280"; ctx.fillRect(sx, sy + 9, sw, 12); ctx.strokeStyle = "#111827"; ctx.lineWidth = 2; ctx.strokeRect(sx, sy + 9, sw, 12); }
     else if (s.kind === "area") {
       const f = s.fill || (!ref && s.category !== "cutout") ? fillFor(s, products) : null, pat = f ? patterns.get(f.key) : undefined;
@@ -288,7 +291,8 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
       ctx.strokeStyle = s.color ?? (pat ? "#1f2937" : ref ? "#111827" : c.color); ctx.lineWidth = s.color || s.dash ? 4 : 2.5; ctx.stroke();
     } else if (s.kind === "line") {
       ctx.beginPath(); ctx.moveTo(sx + 2, sy + sh / 2); ctx.lineTo(sx + sw - 2, sy + sh / 2);
-      ctx.strokeStyle = s.color ?? (ref ? "#111827" : c.color); ctx.lineWidth = ref ? 3 : 6; ctx.stroke();
+      if (s.dash === "brick") strokeBrick(ctx, s.color ?? (ref ? "#7c2d12" : c.color), 5);
+      else { ctx.strokeStyle = s.color ?? (ref ? "#111827" : c.color); ctx.lineWidth = ref ? 3 : 6; ctx.stroke(); }
     } else {
       const sy2 = symFor(s);
       if (sy2) {

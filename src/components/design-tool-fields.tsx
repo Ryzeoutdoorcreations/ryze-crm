@@ -5,6 +5,7 @@
  * looks on the drawing (pattern or plain colour, outline colour and dashes) and how the drawn amount becomes the quote
  * quantity (as measured, rolls, 1 per X, waste %, minimum). The fields post with the price book form (saveProductAction).
  */
+import { brickCss } from "@/components/site-drawing/brick-line";
 import { useEffect, useState } from "react";
 import { CATEGORIES, LINE_COLORS, PALLET_SIZES, PATTERNS, START_TOOLS, ROLL_MAX_FT, ROLL_WIDTH_FT, SQFT_PER_TON, categoryForProduct, dashArray, isReference, isTonItem, isTurfItem, type LineLook, type ProductDraw } from "@/lib/site-drawing";
 import { builtInFill, solidFill } from "@/components/site-drawing/textures";
@@ -62,8 +63,9 @@ export function DesignToolFields({ name, unit, section, draw, look, sections, sw
       <div className="flex flex-wrap items-start gap-4 rounded-lg bg-white p-3">
         <span className="h-20 w-20 shrink-0 rounded-lg border border-slate-200" data-testid="look-preview"
           style={{ backgroundColor: kind === "area" ? undefined : "#f8fafc", backgroundImage: kind === "area" && preview ? `url(${preview})` : undefined, backgroundSize: "40px 40px",
-            outline: color ? `4px ${dash === "dashed" ? "dashed" : dash === "dotted" ? "dotted" : "solid"} ${color}` : undefined, outlineOffset: "-4px" }} aria-hidden>
-          {kind !== "area" && <svg viewBox="0 0 80 80" className="h-full w-full"><line x1="8" y1="40" x2="72" y2="40" stroke={color || (CATEGORIES.find((c) => c.key === cat)?.color ?? "#111827")} strokeWidth="5"
+            outline: color ? `4px ${dash === "dashed" ? "dashed" : dash === "dotted" ? "dotted" : dash === "brick" ? "double" : "solid"} ${color}` : undefined, outlineOffset: "-4px" }} aria-hidden>
+          {kind !== "area" && dash === "brick" && <span className="mx-auto mt-[34px] block h-3 w-16" style={brickCss(color || "#9a3412")} />}
+          {kind !== "area" && dash !== "brick" && <svg viewBox="0 0 80 80" className="h-full w-full"><line x1="8" y1="40" x2="72" y2="40" stroke={color || (CATEGORIES.find((c) => c.key === cat)?.color ?? "#111827")} strokeWidth="5"
             strokeLinecap={dash === "dotted" ? "round" : "butt"} strokeDasharray={dashArray((dash || null) as LineLook["dash"], 5)?.join(" ")} /></svg>}
         </span>
         <div className="min-w-0 flex-1 space-y-2">
@@ -91,7 +93,7 @@ export function DesignToolFields({ name, unit, section, draw, look, sections, sw
             <span className="text-xs text-slate-600">{kind === "area" ? "Outline" : "Line"}</span>
             <input type="hidden" name="lookDash" value={dash} />
             <div className="flex rounded-lg bg-slate-100 p-0.5 text-xs font-semibold">
-              {([["", "Solid"], ["dashed", "Dashed"], ["dotted", "Dotted"]] as const).map(([d, n]) => (
+              {([["", "Solid"], ["dashed", "Dashed"], ["dotted", "Dotted"], ["brick", "Pavers"]] as const).map(([d, n]) => (
                 <button type="button" key={n} onClick={() => setDash(d)} aria-pressed={dash === d} className={`rounded-md px-3 py-1.5 ${dash === d ? "bg-white text-slate-900 shadow" : "text-slate-500"}`}>{n}</button>))}
             </div>
           </div>

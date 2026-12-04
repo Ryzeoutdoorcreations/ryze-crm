@@ -1,4 +1,6 @@
-import { goodleapReady, paymentOptions } from "@/lib/goodleap";
+import Link from "next/link";
+import { db } from "@/lib/db";
+import { goodleapReady, paymentOptions, pretty } from "@/lib/goodleap";
 import { depositFor } from "@/lib/contracts";
 import { sendApplicationAction } from "@/app/(app)/financing/actions";
 
@@ -11,7 +13,7 @@ export async function PaymentOptions({ quoteId, amount, email, canSend }: { quot
   // Ryze always takes a deposit (10% by default), so GoodLeap finances the rest.
   const down = await depositFor(quoteId);
   const financed = Math.round((amount - down) * 100) / 100;
-  const res = await paymentOptions(financed);
+  const [res, sent] = await Promise.all([paymentOptions(financed), db.financingLoan.findMany({ where: { quoteId }, orderBy: { createdAt: "desc" }, take: 3 })]);
   if (!res) return null;
   const rows = res.options.filter((o) => o.monthly || o.termMonths || o.apr);
   const money = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -26,6 +28,16 @@ export async function PaymentOptions({ quoteId, amount, email, canSend }: { quot
             <span className="tabular-nums font-medium">{o.monthly ? `${money(o.monthly)}/mo` : ""}</span></li>))}</ul>
       ) : !res.error && <p className="text-xs text-slate-500">GoodLeap didn&apos;t return payment amounts for this total.</p>}
       <p className="text-xs text-slate-400">Estimates with autopay. Final terms depend on approval.</p>
+      {sent.length > 0 && (
+        <div className="space-y-1.5 rounded-lg border border-violet-200 bg-violet-50 p-3 text-xs text-slate-700">
+          <p className="font-medium text-slate-900">Application sent</p>
+          {sent.map((l) => (
+            <p key={l.id}><b>{pretty(l.status)}</b>{l.shareEmail ? ` · emailed to ${l.shareEmail}` : ""}
+              {l.shareLink && !l.goodleapLoanId && <> · <a href={l.shareLink} target="_blank" rel="noreferrer" className="font-medium text-violet-700 underline">open the application</a></>}
+              {l.lastError && <span className="block text-red-700">Last check failed: {l.lastError}</span>}</p>))}
+          <p><Link href={`/customers/${sent[0].customerId}?tab=details#financing`} className="font-medium text-violet-700 underline">See the loan on the customer</Link> (status is checked every hour, or tap Check now there).</p>
+        </div>
+      )}
       {canSend && res.options.length > 0 && (
         <form action={sendApplicationAction} className="space-y-2 border-t border-slate-100 pt-3">
           <input type="hidden" name="quoteId" value={quoteId} />

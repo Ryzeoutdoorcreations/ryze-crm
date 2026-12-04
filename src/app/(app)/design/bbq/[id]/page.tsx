@@ -13,16 +13,18 @@ export const metadata = { title: "BBQ island builder" };
 export default async function DraftBbqPage({ params }: { params: Promise<{ id: string }> }) {
   const s = await requireAccess("quotes");
   const { id } = await params;
-  const d = await db.pergolaDraft.findUnique({ where: { id }, select: { id: true, kind: true, design: true, createdById: true, quoteId: true, linkedAt: true } });
+  const d = await db.pergolaDraft.findUnique({ where: { id }, select: { id: true, kind: true, design: true, createdById: true, quoteId: true, linkedAt: true, customerId: true } });
   if (!d || (d.createdById !== s.user.id && !can(s.perms, "quotes", "approve"))) notFound();
   if (d.kind !== "bbq") redirect(`/design/pergola/${d.id}`);
   if (d.linkedAt && d.quoteId) redirect(`/quotes/${d.quoteId}/bbq`);
   const [choices, prices, kp] = await Promise.all([bbqChoices(), bbqPrices(), kitchenProducts(false)]);
+  const pc = d.customerId ? await db.customer.findUnique({ where: { id: d.customerId }, select: { id: true, displayName: true, billingStreet1: true, billingCity: true, phone: true } }) : null;
+  const preset = pc ? { id: pc.id, name: pc.displayName, sub: [pc.billingStreet1, pc.billingCity].filter(Boolean).join(", ") || pc.phone || "" } : null;
   return (
     <div className="mx-auto max-w-7xl">
       <BbqDraftDesigner initial={d.design ? cleanBbq(d.design) : EMPTY_BBQ} choices={choices} accessories={kp.accessories} prices={prices} readOnly={!can(s.perms, "quotes", "edit")}
         canCreate={can(s.perms, "quotes", "create")} save={saveBbqDraft.bind(null, d.id)} search={searchCustomers} quotesFor={openQuotesFor}
-        link={linkBbqDraft.bind(null, d.id)} />
+        preset={preset} link={linkBbqDraft.bind(null, d.id)} />
     </div>
   );
 }

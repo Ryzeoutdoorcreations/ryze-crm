@@ -1,5 +1,5 @@
 "use client";
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { CustomerPicker, type PickedCustomer } from "./customer-picker";
 
 type QuoteRow = { id: string; label: string; status: string; hasDesign: boolean; hasBbq?: boolean };
@@ -8,7 +8,7 @@ type QuoteRow = { id: string; label: string; status: string; hasDesign: boolean;
  * "Link to a client" on a Ryze Design Tool pergola: pick the client, then a new quote or one of their open quotes.
  * Saves the design first so the latest change goes with it.
  */
-export function LinkClient({ saveNow, search, quotesFor, link, canCreate, kind = "pergola" }: {
+export function LinkClient({ saveNow, search, quotesFor, link, canCreate, kind = "pergola", preset }: {
   saveNow: () => Promise<void>;
   search: (q: string) => Promise<PickedCustomer[]>;
   quotesFor: (customerId: string) => Promise<QuoteRow[]>;
@@ -16,14 +16,17 @@ export function LinkClient({ saveNow, search, quotesFor, link, canCreate, kind =
   canCreate: boolean;
   /** Which Design Tool design this is (the wording and which existing design it would replace). */
   kind?: "pergola" | "bbq";
+  /** Started from a customer page's Create menu: that client is already picked. */
+  preset?: PickedCustomer | null;
 }) {
   const what = kind === "bbq" ? "outdoor kitchen" : "pergola";
-  const [open, setOpen] = useState(false);
-  const [client, setClient] = useState<PickedCustomer | null>(null);
+  const [open, setOpen] = useState(!!preset);
+  const [client, setClient] = useState<PickedCustomer | null>(preset ?? null);
   const [quotes, setQuotes] = useState<QuoteRow[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [pending, start] = useTransition();
 
+  useEffect(() => { if (preset) quotesFor(preset.id).then(setQuotes, () => setQuotes([])); }, [preset, quotesFor]);
   const pick = async (c: PickedCustomer) => { setClient(c); setQuotes(null); setQuotes(await quotesFor(c.id).catch(() => [])); };
   const go = (quoteId: string | null) => start(async () => {
     setErr(null);
@@ -36,8 +39,9 @@ export function LinkClient({ saveNow, search, quotesFor, link, canCreate, kind =
     <section className="space-y-3 rounded-2xl border-2 border-violet-300 bg-violet-50 p-4">
       <div className="flex items-center justify-between gap-2">
         <div>
-          <h2 className="font-semibold text-slate-900">🔗 Link to a client</h2>
-          <p className="text-xs text-slate-600">When the design is done, attach it to a client&apos;s quote. It stays here as a draft until then.</p>
+          <h2 className="font-semibold text-slate-900">🔗 {preset ? `Add to ${preset.name}'s quote` : "Link to a client"}</h2>
+          <p className="text-xs text-slate-600">{preset ? "When the design is done, pick a new quote or one of their open quotes. It stays a draft until then."
+            : <>When the design is done, attach it to a client&apos;s quote. It stays here as a draft until then.</>}</p>
         </div>
         {!open && <button type="button" onClick={() => setOpen(true)} className="min-h-11 shrink-0 rounded-xl bg-violet-700 px-4 text-sm font-semibold text-white">Pick client</button>}
       </div>

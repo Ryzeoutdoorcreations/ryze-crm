@@ -38,7 +38,7 @@ import { canEditChangeOrders, canSeeChangeOrders } from "@/lib/change-order-acce
 import { NoteForm } from "@/components/offline/note-form";
 import { PROPERTY_ORDER, fullAddress as addressOf } from "@/lib/properties";
 import { saveAddressAction, deleteAddressAction } from "./address-actions";
-import { DesktopHeader, InfoRow, linkCls, PropertiesCard, WorkOverview, BillingCard, PlusMenu, MoneyCard, TagsCard, LastCommunicationCard, NotesCard,
+import { DesktopHeader, Menu, InfoRow, linkCls, PropertiesCard, WorkOverview, BillingCard, PlusMenu, MoneyCard, TagsCard, LastCommunicationCard, NotesCard,
   WORK_KINDS, type WorkKind, type WorkRow } from "@/components/customer-desktop";
 
 /** Fix a customer's name, phone or email. A new phone number also re-sorts their texts (see phoneChanged). */
@@ -263,6 +263,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   // ?address=<id> fixes one address, ?address=new adds another (a second property, a rental, a parent's house…).
   const addrEdit = canEdit && sp.address ? (sp.address === "new" ? "new" : c.properties.find((p) => p.id === sp.address) ?? null) : null;
   const canQuote = can(perms, "quotes", "create");
+  const canDesign = can(perms, "quotes", "edit");
   const canService = can(perms, "warranty", "create");
   const canInvoice = can(perms, "financials", "create");
   const newLink = (what: string) => <Link href={sp.new === what ? base : `${base}?new=${what}#${what}s`} scroll={false} className="text-sm font-medium text-violet-700">{sp.new === what ? "Cancel" : "＋ New"}</Link>;
@@ -285,6 +286,9 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const createItems = [
     canQuote && { label: "Quote", href: `${base}${NEW_QUOTE_HASH}` },
     canQuote && { label: "Site drawing", href: `/drawings/new?customer=${c.id}` },
+    // Opening these makes a new design draft for this client, so plain links (no prefetch).
+    canDesign && { label: "3D pergola", href: `/design/start?kind=pergola&customer=${c.id}`, plain: true },
+    canDesign && { label: "BBQ island or fire pit", href: `/design/start?kind=bbq&customer=${c.id}`, plain: true },
     canInvoice && can(perms, "financials") && { label: "Invoice", href: `${base}?new=invoice#work` },
     canCo && c.jobs.length > 0 && { label: "Change order", href: `/change-orders/new?customer=${c.id}` },
     can(perms, "scheduling", "edit") && { label: "Appointment", href: `${base}#appointments` },
@@ -404,7 +408,10 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           <div className="xl:hidden">
           <div className="flex items-start justify-between gap-3">
             <h1 className="min-w-0 text-2xl font-bold leading-tight text-slate-900">{c.displayName}</h1>
-            {canEdit && <Link href={`${base}?edit=1`} className="-mr-1 shrink-0 rounded-lg px-2 py-1 text-sm font-medium text-violet-700 hover:bg-violet-50">Edit</Link>}
+            <div className="-mr-1 flex shrink-0 items-center gap-1">
+              {canEdit && <Link href={`${base}?edit=1`} className="shrink-0 rounded-lg px-2 py-1 text-sm font-medium text-violet-700 hover:bg-violet-50">Edit</Link>}
+              <Menu label="Create" items={createItems} button={<span className="flex h-9 items-center gap-1 rounded-lg bg-violet-700 px-3 text-sm font-semibold text-white active:bg-violet-800">＋ Create</span>} />
+            </div>
           </div>
           <div className="mt-1.5 flex flex-wrap gap-1.5 text-xs">
             <span className={`rounded-full px-2.5 py-0.5 font-semibold ${badge.cls}`}>{badge.label}</span>
@@ -453,7 +460,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           <WorkOverview rows={workRows} filter={workFilter} limit={8}
             filterHref={(k) => `${base}${k ? `?work=${k}` : ""}#work`}
             showAllHref={sp.all === "work" ? null : `${base}?all=work${workFilter ? `&work=${workFilter}` : ""}#work`}
-            action={<PlusMenu label="New" items={createItems.slice(0, 3)} />}
+            action={<PlusMenu label="New" items={createItems.slice(0, 5)} />}
             top={<>
               {canQuote && <NewQuoteForm customerId={c.id} inputClass={input} initialOpen={sp.new === "quote" || (c.isTest && !c.quotes.length)} cancelable
                 className="flex gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3" />}

@@ -24,6 +24,7 @@ export async function POST(req: Request) {
   try {
     return NextResponse.redirect(await startCheckout(invoiceId, back), 303);
   } catch (e) {
+    console.error("Stripe checkout failed", e);
     const sep = back.includes("?") ? "&" : "?";
     return NextResponse.redirect(`${SITE()}${back}${sep}payerror=${encodeURIComponent((e as Error).message)}`, 303);
   }

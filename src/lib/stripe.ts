@@ -19,7 +19,9 @@ const API = process.env.STRIPE_API_BASE?.trim() || "https://api.stripe.com/v1";
 const key = () => process.env.STRIPE_SECRET_KEY?.trim() || "";
 const hookSecret = () => process.env.STRIPE_WEBHOOK_SECRET?.trim() || "";
 const r2 = (v: number) => Math.round(v * 100) / 100;
-const SITE = () => (process.env.URL ?? "https://ryzeos.net").replace(/\/$/, "");
+/** Our own address. On a Netlify deploy preview, the preview's address, so a test payment there comes back to the preview. */
+export const stripeSite = () => ((process.env.CONTEXT === "deploy-preview" && process.env.DEPLOY_PRIME_URL) || process.env.URL || "https://ryzeos.net").replace(/\/$/, "");
+const SITE = stripeSite;
 
 export const stripeReady = () => !!key();
 export const stripeTestMode = () => key().startsWith("sk_test_") || key().startsWith("rk_test_");

@@ -4,12 +4,11 @@
  */
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { startCheckout } from "@/lib/stripe";
+import { startCheckout, stripeSite as SITE } from "@/lib/stripe";
 import { ensureContractInvoice } from "@/lib/contracts";
 
 export const maxDuration = 26;
 
-const SITE = () => (process.env.URL ?? "https://ryzeos.net").replace(/\/$/, "");
 
 export async function POST(req: Request) {
   const f = await req.formData();

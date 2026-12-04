@@ -16,7 +16,9 @@ import { loadInvoice } from "./invoice-view";
 
 // STRIPE_API_BASE only for local testing against a mock.
 const API = process.env.STRIPE_API_BASE?.trim() || "https://api.stripe.com/v1";
-const key = () => process.env.STRIPE_SECRET_KEY?.trim() || "";
+const rawKey = () => process.env.STRIPE_SECRET_KEY ?? "";
+/** The key itself, even if it was pasted with a bullet, quotes, a label or spaces around it. */
+const key = () => rawKey().match(/(sk|rk)_(test|live)_[A-Za-z0-9]{10,}/)?.[0] ?? rawKey().trim();
 const hookSecret = () => process.env.STRIPE_WEBHOOK_SECRET?.trim() || "";
 const r2 = (v: number) => Math.round(v * 100) / 100;
 /**
@@ -29,7 +31,13 @@ export function stripeSite(h?: { get(name: string): string | null }) {
   return (process.env.URL || "https://ryzeos.net").replace(/\/$/, "");
 }
 /** A key pasted while Stripe showed it hidden (•••) or with spaces can't work; say so plainly. */
-const BAD_KEY = "The Stripe key saved in Netlify has extra characters in it (usually from copying it while Stripe showed it hidden as dots). In Stripe, click Reveal next to the key, copy it again, and save it in Netlify.";
+/** What's wrong with the saved key, without showing the secret part. */
+function badKeyMessage() {
+  const v = rawKey().trim();
+  const odd = [...v].map((ch, i) => ({ ch, i })).find(({ ch }) => !/[A-Za-z0-9_]/.test(ch));
+  const what = odd ? ` It has "${odd.ch}" (character ${odd.i + 1} of ${v.length})${odd.ch === "•" ? ", which is how Stripe hides a key" : ""}.` : ` It is ${v.length} characters and doesn't start with sk_test_, sk_live_, rk_test_ or rk_live_.`;
+  return `The Stripe key saved in Netlify (STRIPE_SECRET_KEY) isn't a full key.${what} It starts "${v.slice(0, 8)}". In Stripe, click Reveal next to the Secret key, copy it, paste it as the Deploy Previews value in Netlify, then retry the deploy.`;
+}
 const keyLooksWrong = () => !!key() && !/^(sk|rk)_(test|live)_[A-Za-z0-9]+$/.test(key());
 
 export const stripeReady = () => !!key();
@@ -53,7 +61,7 @@ class StripeError extends Error { constructor(message: string, public status: nu
 
 async function stripe<T = Record<string, unknown>>(method: "GET" | "POST", path: string, body?: Record<string, unknown>, idempotencyKey?: string): Promise<T> {
   if (!key()) throw new Error("Online card payments aren't set up yet. Please contact our office to pay.");
-  if (keyLooksWrong()) throw new Error(BAD_KEY);
+  if (keyLooksWrong()) throw new Error(badKeyMessage());
   const res = await fetch(`${API}${path}`, { method, cache: "no-store",
     headers: { Authorization: `Bearer ${key()}`, "Stripe-Version": STRIPE_VERSION, ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
       ...(body ? { "Content-Type": "application/x-www-form-urlencoded" } : {}) },
@@ -67,7 +75,7 @@ async function stripe<T = Record<string, unknown>>(method: "GET" | "POST", path:
 export async function stripeStatus() {
   const keys = { STRIPE_SECRET_KEY: !!key(), STRIPE_WEBHOOK_SECRET: !!hookSecret() };
   if (!stripeReady()) return { keys, ok: null as boolean | null, error: null as string | null, account: null as string | null, test: false };
-  if (keyLooksWrong()) return { keys, ok: false, error: BAD_KEY, account: null, test: stripeTestMode() };
+  if (keyLooksWrong()) return { keys, ok: false, error: badKeyMessage(), account: null, test: stripeTestMode() };
   try {
     const a = await stripe<{ settings?: { dashboard?: { display_name?: string } }; business_profile?: { name?: string }; email?: string }>("GET", "/account");
     return { keys, ok: true, error: null, account: a.settings?.dashboard?.display_name || a.business_profile?.name || a.email || "your Stripe account", test: stripeTestMode() };

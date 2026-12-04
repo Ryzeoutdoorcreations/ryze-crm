@@ -36,7 +36,9 @@ function badKeyMessage() {
   const v = rawKey().trim();
   const odd = [...v].map((ch, i) => ({ ch, i })).find(({ ch }) => !/[A-Za-z0-9_]/.test(ch));
   const what = odd ? ` It has "${odd.ch}" (character ${odd.i + 1} of ${v.length})${odd.ch === "•" ? ", which is how Stripe hides a key" : ""}.` : ` It is ${v.length} characters and doesn't start with sk_test_, sk_live_, rk_test_ or rk_live_.`;
-  return `The Stripe key saved in Netlify (STRIPE_SECRET_KEY) isn't a full key.${what} It starts "${v.slice(0, 8)}". In Stripe, click Reveal next to the Secret key, copy it, paste it as the Deploy Previews value in Netlify, then retry the deploy.`;
+  if (v.startsWith("whsec_")) return "STRIPE_SECRET_KEY in Netlify holds the webhook signing secret (whsec_…). That one belongs in STRIPE_WEBHOOK_SECRET. Put the Secret key (sk_test_… or sk_live_…) in STRIPE_SECRET_KEY, then retry the deploy.";
+  if (v.startsWith("pk_")) return "STRIPE_SECRET_KEY in Netlify holds the publishable key (pk_…). Use the Secret key (sk_test_… or sk_live_…) instead, then retry the deploy.";
+  return `The Stripe key saved in Netlify (STRIPE_SECRET_KEY) isn't a full key.${what} In Stripe, click Reveal next to the Secret key, copy it, paste it as the Deploy Previews value in Netlify, then retry the deploy.`;
 }
 const keyLooksWrong = () => !!key() && !/^(sk|rk)_(test|live)_[A-Za-z0-9]+$/.test(key());
 

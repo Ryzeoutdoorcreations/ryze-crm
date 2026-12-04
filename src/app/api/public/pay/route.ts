@@ -31,7 +31,15 @@ export async function POST(req: Request) {
     return NextResponse.redirect(await startCheckout(invoiceId, back, site), 303);
   } catch (e) {
     console.error("Online payment start failed", e);
+    const msg = (e as Error).message;
+    // Setup problems (keys, permissions) are for the office, not the customer: log them on the customer, show a plain note.
+    const setup = /^Hyfin|^Stripe|STRIPE_|refused/.test(msg);
+    if (setup) {
+      const i = await db.invoice.findUnique({ where: { id: invoiceId }, select: { number: true, customerId: true, jobId: true } });
+      if (i) await db.activity.create({ data: { type: "payment_problem", body: `Online payment couldn't start on invoice #${i.number}: ${msg}`, customerId: i.customerId, jobId: i.jobId } });
+    }
+    const show = setup ? `Online payment isn't available right now. Please call our office at (480) 431-6497 to pay by card. (${msg.slice(0, 160)})` : msg;
     const sep = back.includes("?") ? "&" : "?";
-    return NextResponse.redirect(`${site}${back}${sep}payerror=${encodeURIComponent((e as Error).message)}`, 303);
+    return NextResponse.redirect(`${site}${back}${sep}payerror=${encodeURIComponent(show)}`, 303);
   }
 }

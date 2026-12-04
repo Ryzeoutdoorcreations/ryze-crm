@@ -52,7 +52,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
           <li key={k} className="flex items-center gap-2">{dot(set)}<code className="text-xs">{k}</code><span className="text-slate-500">{set ? "set" : "missing"}</span></li>))}</ul>
         {hy.error && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-800">{hy.error}</p>}
         <p className="text-sm text-slate-600">Once the gateway is connected, the &quot;Pay online&quot; buttons open RyzeOS&apos;s own pay page with the gateway&apos;s secure card box (no $5 payment links). The card number goes straight to the gateway; RyzeOS charges exactly what&apos;s owed now and records it on the invoice (deposits move the deal along). Voids and refunds done in the gateway come off the invoice by themselves (webhook, and every 5 minutes).</p>
-        <p className="text-sm text-slate-600">Webhook address for the gateway (Webhooks, events transaction.*; optional, it just makes things faster): <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs select-all break-all">{stripeSite(await headers())}/api/public/patriot?key={patriotHookKey()}</code></p>
+        <p className="text-sm text-slate-600">Webhook address for the gateway (Webhooks, events transaction.*; optional, it just makes things faster). Opening it also checks the gateway for refunds right away: <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs select-all break-all">{stripeSite(await headers())}/api/public/patriot?key={patriotHookKey()}</code></p>
       </section>
 
       <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">

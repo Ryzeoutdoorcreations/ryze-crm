@@ -15,3 +15,6 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: (e as Error).message }); // still 200: the 5-minute check catches up
   }
 }
+
+/** Same check from a plain link (e.g. tapping the address on Settings > Integrations after a refund in the gateway). */
+export const GET = POST;

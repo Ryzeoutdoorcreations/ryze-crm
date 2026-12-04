@@ -6,7 +6,7 @@ import { InvoiceDocument } from "@/components/invoice-document";
 import { PrintButton } from "@/components/print-button";
 import { usd } from "@/lib/format";
 import { confirmReturn, payableNow } from "@/lib/stripe";
-import { syncHyfinInvoice } from "@/lib/hyfin";
+import { syncPatriotInvoice } from "@/lib/patriot";
 import { onlinePayReady, onlineProvider } from "@/lib/online-pay";
 import { PayOnline } from "@/components/pay-online";
 
@@ -20,9 +20,9 @@ export default async function PublicInvoice({ params, searchParams }: { params: 
   const sp = await searchParams;
   // Back from Stripe: record the payment now (the webhook does too; whichever is first wins, it's only counted once).
   const stripeResult = sp.stripe_session ? await confirmReturn(sp.stripe_session) : null;
-  // Paid on Hyfin's page (it doesn't send customers back): check now, so the invoice shows it as soon as they look.
+  // Back from the gateway's pay page (?key=…), or paid there earlier: ask the gateway now, so the invoice shows it straight away.
   const pre = await db.invoice.findUnique({ where: { publicToken: token }, select: { id: true } });
-  const result = stripeResult ?? (pre ? await syncHyfinInvoice(pre.id) : null);
+  const result = stripeResult ?? (pre ? await syncPatriotInvoice(pre.id) : null);
   const inv = await loadInvoice({ publicToken: token });
   if (!inv || inv.status === "draft") notFound();
   const online = onlinePayReady() ? await payableNow(inv.id) : null;

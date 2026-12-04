@@ -13,7 +13,7 @@ import { installPhotoGate } from "@/lib/photos";
 import { NextSteps } from "@/components/next-steps";
 import { SignForm } from "./sign-form";
 import { confirmReturn, payableNow } from "@/lib/stripe";
-import { syncHyfinInvoice } from "@/lib/hyfin";
+import { syncPatriotInvoice } from "@/lib/patriot";
 import { onlinePayReady, onlineProvider } from "@/lib/online-pay";
 import { PayOnline } from "@/components/pay-online";
 
@@ -132,9 +132,9 @@ export default async function PublicContract({ params, searchParams }: { params:
   const sp = await searchParams;
   // Back from paying the deposit on Stripe: record it now, so the next step shows straight away.
   let paidOnline: { paid: boolean; processing: boolean; amount: number } | null = sp.stripe_session ? await confirmReturn(sp.stripe_session) : null;
-  // Paid on Hyfin's page (it doesn't send customers back): check now, so the next step shows straight away.
+  // Back from the gateway's pay page (?key=…), or paid there earlier: ask the gateway now, so the next step shows straight away.
   for (const i of await db.invoice.findMany({ where: { contract: { publicToken: token }, status: { not: "void" } }, select: { id: true } }))
-    paidOnline ??= await syncHyfinInvoice(i.id);
+    paidOnline ??= await syncPatriotInvoice(i.id);
   const c = await db.contract.findUnique({ where: { publicToken: token }, include: { customer: true,
     invoices: { where: { status: { not: "void" } }, orderBy: { createdAt: "asc" } }, quote: { include: { property: true } } } });
   if (!c || c.status === "draft") notFound();

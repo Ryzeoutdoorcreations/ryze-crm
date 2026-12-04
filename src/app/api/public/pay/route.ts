@@ -1,12 +1,12 @@
 /**
  * "Pay online" on a customer's invoice (/i/<token>) or contract (/c/<token>): a plain form post, so it works on any phone
- * or iPad with no app code. Sends the customer to the card processor's secure pay page: Hyfin when it's set up
+ * or iPad with no app code. Sends the customer to the card processor's secure pay page: the Patriot Payments gateway when it's set up
  * (David 2026-12-04), otherwise Stripe's checkout, which comes back to the page they came from.
  */
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { payableNow, startCheckout, stripeSite } from "@/lib/stripe";
-import { hyfinReady, startHyfinPay } from "@/lib/hyfin";
+import { patriotReady, startPatriotPay } from "@/lib/patriot";
 import { ensureContractInvoice } from "@/lib/contracts";
 
 export const maxDuration = 26;
@@ -24,16 +24,16 @@ export async function POST(req: Request) {
   const back = inv ? `/i/${invoiceToken}` : ct ? `/c/${contractToken}${f.get("present") ? "?present=1" : ""}` : "/";
   if (!invoiceId) return NextResponse.redirect(`${site}${back}`, 303);
   try {
-    if (hyfinReady()) {
+    if (patriotReady()) {
       const { amount, label } = await payableNow(invoiceId);
-      return NextResponse.redirect(await startHyfinPay(invoiceId, amount, label, site), 303);
+      return NextResponse.redirect(await startPatriotPay(invoiceId, amount, label, site, back), 303);
     }
     return NextResponse.redirect(await startCheckout(invoiceId, back, site), 303);
   } catch (e) {
     console.error("Online payment start failed", e);
     const msg = (e as Error).message;
     // Setup problems (keys, permissions) are for the office, not the customer: log them on the customer, show a plain note.
-    const setup = /^Hyfin|^Stripe|STRIPE_|refused/.test(msg);
+    const setup = /^Patriot|^Stripe|STRIPE_|refused/.test(msg);
     if (setup) {
       const i = await db.invoice.findUnique({ where: { id: invoiceId }, select: { number: true, customerId: true, jobId: true } });
       if (i) await db.activity.create({ data: { type: "payment_problem", body: `Online payment couldn't start on invoice #${i.number}: ${msg}`, customerId: i.customerId, jobId: i.jobId } });

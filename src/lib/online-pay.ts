@@ -1,6 +1,6 @@
-/** Which card processor the Pay online buttons use: Hyfin once it's set up (David 2026-12-04), else Stripe. */
-import { hyfinReady } from "./hyfin";
+/** Which card processor the Pay online buttons use: the Patriot Payments gateway once it's set up (David 2026-12-04), else Stripe. */
+import { patriotReady } from "./patriot";
 import { stripeReady } from "./stripe";
 
-export const onlinePayReady = () => hyfinReady() || stripeReady();
-export const onlineProvider = (): "hyfin" | "stripe" | null => (hyfinReady() ? "hyfin" : stripeReady() ? "stripe" : null);
+export const onlinePayReady = () => patriotReady() || stripeReady();
+export const onlineProvider = (): "patriot" | "stripe" | null => (patriotReady() ? "patriot" : stripeReady() ? "stripe" : null);

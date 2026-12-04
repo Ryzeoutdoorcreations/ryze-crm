@@ -1,6 +1,6 @@
 /**
- * Recording online card payments and refunds on a RyzeOS invoice, whichever processor took the money (Hyfin since
- * 2026-12-04, Stripe before that). Each processor claims its own payment first, so a payment is only ever counted once.
+ * Recording online card payments and refunds on a RyzeOS invoice, whichever processor took the money (the Patriot
+ * Payments gateway since 2026-12-04, Stripe before that). Each processor claims its own payment first, so a payment is only ever counted once.
  */
 import { db } from "./db";
 import { recordPayment, statusFor } from "./invoices";

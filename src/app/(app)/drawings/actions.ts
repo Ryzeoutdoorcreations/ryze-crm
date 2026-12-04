@@ -71,6 +71,7 @@ export async function deleteDrawing(formData: FormData) {
   const { session, d } = await ownDrawing(str(formData, "drawingId"), "edit");
   await db.siteDrawing.delete({ where: { id: d.id } });
   await audit(session.user.id, "site_drawing", d.id, "delete", { name: d.name });
+  revalidatePath(`/customers/${d.customerId}`);
   redirect(`/customers/${d.customerId}?drawing=deleted#drawings`);
 }
 
@@ -80,6 +81,9 @@ export async function copyDrawing(formData: FormData) {
   const full = await db.siteDrawing.findUniqueOrThrow({ where: { id: d.id } });
   const copy = await db.siteDrawing.create({ data: { customerId: full.customerId, propertyId: full.propertyId, opportunityId: full.opportunityId,
     name: `${full.name} (copy)`.slice(0, 80), data: full.data ?? {}, createdById: session.user.id, updatedById: session.user.id } });
+  await audit(session.user.id, "site_drawing", copy.id, "create", { name: copy.name, copiedFrom: d.id });
+  // from the customer page: stay there, with the copy at the top of the list (David 2026-12-03)
+  if (str(formData, "back") === "customer") { revalidatePath(`/customers/${full.customerId}`); redirect(`/customers/${full.customerId}?drawing=copied#drawings`); }
   redirect(`/drawings/${copy.id}`);
 }
 

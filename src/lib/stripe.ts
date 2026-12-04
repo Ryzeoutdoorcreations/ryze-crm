@@ -10,8 +10,7 @@
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { db } from "./db";
-import { recordPayment } from "./invoices";
-import { contractReadiness, recordDeposit } from "./contracts";
+import { recordOnline, recordRefund as refundOnInvoice } from "./online-record";
 import { loadInvoice } from "./invoice-view";
 
 // STRIPE_API_BASE only for local testing against a mock.
@@ -149,27 +148,17 @@ export async function recordCheckout(s: Session, method: "card" | "ach" = "card"
   if (s.payment_status !== "paid") return { skipped: s.payment_status };
   const invoiceId = s.metadata?.invoiceId || s.client_reference_id;
   if (!invoiceId) return { skipped: "not a RyzeOS payment" };
-  const ref = `Stripe ${typeof s.payment_intent === "string" ? s.payment_intent : s.payment_intent?.id ?? s.id}`;
-  const inv = await db.invoice.findUnique({ where: { id: invoiceId }, select: { id: true, contractId: true, status: true } });
-  if (!inv) return { skipped: "invoice not found" };
   const amount = r2((s.amount_total ?? 0) / 100);
-  // Claim this checkout first: if the webhook and the customer's return arrive together, only one gets to record it.
-  try { await db.stripeCheckout.create({ data: { sessionId: s.id, invoiceId: inv.id, amount } }); }
-  catch (e) {
-    if ((e as { code?: string }).code === "P2002") return { skipped: "already recorded" };
-    throw e; // anything else: fail, so Stripe tries again later
-  }
-  const p = { amount, method, reference: ref, receivedAt: new Date(s.created * 1000) };
-  try {
-    if (inv.contractId && !(await contractReadiness(inv.contractId)).depositOk) await recordDeposit(inv.contractId, p, null);
-    else await recordPayment(inv.id, p, null);
-  } catch (e) {
-    // e.g. paid twice in two tabs: the money is in Stripe, so flag it for the office instead of failing over and over.
-    const full = await db.invoice.findUnique({ where: { id: inv.id }, select: { number: true, customerId: true, jobId: true } });
-    if (full) await db.activity.create({ data: { type: "payment_problem", body: `Online payment of $${amount.toFixed(2)} (${ref}) on invoice #${full.number} wasn't recorded: ${(e as Error).message} Check Stripe and refund or record it by hand.`, customerId: full.customerId, jobId: full.jobId } });
-    return { problem: (e as Error).message }; // the claim stays, so the office isn't flagged again on Stripe's retries
-  }
-  return { recorded: amount };
+  return recordOnline({ invoiceId, amount, method, receivedAt: new Date(s.created * 1000),
+    reference: `Stripe ${typeof s.payment_intent === "string" ? s.payment_intent : s.payment_intent?.id ?? s.id}`,
+    // Claim this checkout first: if the webhook and the customer's return arrive together, only one gets to record it.
+    claim: async () => {
+      try { await db.stripeCheckout.create({ data: { sessionId: s.id, invoiceId, amount } }); return true; }
+      catch (e) {
+        if ((e as { code?: string }).code === "P2002") return false;
+        throw e; // anything else: fail, so Stripe tries again later
+      }
+    } });
 }
 
 /** On the customer's return from Stripe: look the session up and record it now, so the page shows it paid. */
@@ -196,7 +185,27 @@ export function stripeSignatureOk(header: string | null, raw: string) {
   });
 }
 
-export async function handleStripeEvent(ev: { type: string; data: { object: Session } }) {
+type Charge = { id: string; payment_intent: string | { id: string } | null; amount_refunded: number; created: number };
+
+/**
+ * A refund done in Stripe (David, 2026-12-03: refunds are issued in Stripe, by him or his manager). Stripe sends
+ * charge.refunded with the total refunded so far on that payment; we add a negative "refund" payment for whatever part
+ * isn't on the invoice yet, so the invoice's paid amount, balance and status (and reports) follow by themselves. Partial
+ * refunds and repeat webhooks are fine: only the difference is ever added. A payment taken outside RyzeOS (e.g. the Stripe
+ * app) isn't linked to an invoice, so it's skipped. If someone already deleted the original payment by hand, nothing is added.
+ */
+export async function recordRefund(c: Charge) {
+  const pi = typeof c.payment_intent === "string" ? c.payment_intent : c.payment_intent?.id;
+  if (!pi || !(c.amount_refunded > 0)) return { skipped: "no refund" };
+  return refundOnInvoice(`Stripe ${pi}`, r2(c.amount_refunded / 100), "Stripe");
+}
+
+export async function handleStripeEvent(ev: { type: string; data: { object: Session | Charge } }) {
+  if (ev.type === "charge.refunded") return recordRefund(ev.data.object as Charge);
+  return handleCheckoutEvent(ev as { type: string; data: { object: Session } });
+}
+
+async function handleCheckoutEvent(ev: { type: string; data: { object: Session } }) {
   switch (ev.type) {
     case "checkout.session.completed":
       return recordCheckout(ev.data.object); // a bank payment arrives here as "unpaid" and is skipped until it succeeds

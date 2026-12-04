@@ -1,10 +1,13 @@
+import { db } from "@/lib/db";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { loadInvoice } from "@/lib/invoice-view";
 import { InvoiceDocument } from "@/components/invoice-document";
 import { PrintButton } from "@/components/print-button";
 import { usd } from "@/lib/format";
-import { confirmReturn, payableNow, stripeReady } from "@/lib/stripe";
+import { confirmReturn, payableNow } from "@/lib/stripe";
+import { justPaidOnline } from "@/lib/patriot";
+import { onlinePayReady, onlineProvider } from "@/lib/online-pay";
 import { PayOnline } from "@/components/pay-online";
 
 export const dynamic = "force-dynamic";
@@ -12,14 +15,17 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Your Ryze invoice", robots: { index: false, follow: false } };
 
 /** The customer's invoice: what they're getting, what they owe and when, and how to pay. Printable / save as PDF. */
-export default async function PublicInvoice({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ stripe_session?: string; stripe?: string; payerror?: string }> }) {
+export default async function PublicInvoice({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ stripe_session?: string; stripe?: string; payerror?: string; paid?: string }> }) {
   const { token } = await params;
   const sp = await searchParams;
   // Back from Stripe: record the payment now (the webhook does too; whichever is first wins, it's only counted once).
-  const result = sp.stripe_session ? await confirmReturn(sp.stripe_session) : null;
+  const stripeResult = sp.stripe_session ? await confirmReturn(sp.stripe_session) : null;
+  // Back from our card pay page (?paid=1): thank them for it.
+  const pre = await db.invoice.findUnique({ where: { publicToken: token }, select: { id: true } });
+  const result = stripeResult ?? (pre && sp.paid ? await justPaidOnline(pre.id) : null);
   const inv = await loadInvoice({ publicToken: token });
   if (!inv || inv.status === "draft") notFound();
-  const online = stripeReady() ? await payableNow(inv.id) : null;
+  const online = onlinePayReady() ? await payableNow(inv.id) : null;
   const owing = inv.status !== "void" && Number(inv.balance) > 0;
   const dueNow = inv.rows.find((r) => !r.done && !/GoodLeap/.test(r.label));
   return (
@@ -35,7 +41,7 @@ export default async function PublicInvoice({ params, searchParams }: { params: 
         )}
         {sp.payerror && <p className="rounded-2xl border border-red-200 bg-red-50 p-4 text-red-800 print:hidden">{sp.payerror}</p>}
         {(online?.amount || result || sp.stripe) && (
-          <PayOnline amount={online?.amount ?? 0} label={online?.label ?? ""} invoice={token} result={result} cancelled={sp.stripe === "cancelled"} className="print:hidden" />
+          <PayOnline amount={online?.amount ?? 0} label={online?.label ?? ""} invoice={token} result={result} provider={onlineProvider()} cancelled={sp.stripe === "cancelled"} className="print:hidden" />
         )}
         <InvoiceDocument inv={inv} />
         {owing && (

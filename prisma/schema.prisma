@@ -2487,3 +2487,51 @@ model StripeCheckout {
 
   @@index([invoiceId])
 }
+
+/// A one-time online pay link made for a RyzeOS invoice (Patriot Payments gateway payment page since 2026-12-04;
+/// the table was first made for Hyfin, hence its name). id = "<processor>:<link key>".
+model OnlinePayLink {
+  id        String    @id
+  invoiceId String // RyzeOS invoice
+  amount    Decimal   @db.Decimal(12, 2)
+  label     String
+  url       String
+  doneAt    DateTime? // paid, replaced or given up on: no longer checked
+  createdAt DateTime  @default(now())
+
+  @@index([invoiceId], map: "HyfinInvoice_invoiceId_idx")
+  @@map("HyfinInvoice")
+}
+
+/// A gateway transaction recorded on a RyzeOS invoice (claimed once, so it's never counted twice). id = "<processor>:<transaction id>".
+/// Refunds are claimed here too, with a negative amount.
+model OnlinePayment {
+  id        String   @id
+  invoiceId String
+  amount    Decimal  @db.Decimal(12, 2)
+  createdAt DateTime @default(now())
+
+  @@index([invoiceId], map: "HyfinPayment_invoiceId_idx")
+  @@map("HyfinPayment")
+}
+
+/// A customer's card saved at the card gateway for their final payment (cash/card jobs, David 2026-12-04). Only the
+/// gateway's card token is kept, never the card number; the customer's authorization is kept word for word.
+model SavedCard {
+  id          String    @id @default(cuid())
+  customerId  String
+  invoiceId   String?
+  cardRef     String
+  brand       String?
+  last4       String?
+  expMonth    Int
+  expYear     Int
+  consent     String
+  consentName String
+  consentIp   String?
+  createdAt   DateTime  @default(now())
+  removedAt   DateTime?
+  removedById String?
+
+  @@index([customerId])
+}

@@ -3,6 +3,7 @@ import { arcsiteOwnerAction, arcsitePullAction, goodleapCategoryAction, goodleap
 import { emailStatus } from "@/lib/email";
 import { goodleapStatus } from "@/lib/goodleap";
 import { stripeSite, stripeStatus } from "@/lib/stripe";
+import { patriotHookKey, patriotStatus } from "@/lib/patriot";
 import { headers } from "next/headers";
 import { getSetting } from "@/lib/settings";
 import { siroStatus } from "@/lib/siro";
@@ -19,9 +20,9 @@ const SITE = process.env.URL ?? "https://ryzecrm.netlify.app";
 export default async function IntegrationsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   await requireAccess("settings");
   const sp = await searchParams;
-  const [ghl, arc, siro, recCount, lastRec, gl, glCategory, glSubmitter, arcOwner, mail, st] = await Promise.all([ghlStatus(), arcsiteStatus(), siroStatus(),
+  const [ghl, arc, siro, recCount, lastRec, gl, glCategory, glSubmitter, arcOwner, mail, st, hy] = await Promise.all([ghlStatus(), arcsiteStatus(), siroStatus(),
     db.callRecording.count(), db.callRecording.findFirst({ orderBy: { createdAt: "desc" }, select: { createdAt: true } }),
-    goodleapStatus(), getSetting("goodleap.categoryId"), getSetting("goodleap.submitterEmail"), getSetting("arcsite.projectOwner"), emailStatus(), stripeStatus()]);
+    goodleapStatus(), getSetting("goodleap.categoryId"), getSetting("goodleap.submitterEmail"), getSetting("arcsite.projectOwner"), emailStatus(), stripeStatus(), patriotStatus()]);
   const dot = (ok: boolean | null) => <span className={`inline-block h-2.5 w-2.5 rounded-full ${ok === null ? "bg-slate-300" : ok ? "bg-green-500" : "bg-red-500"}`} />;
   return (
     <div className="space-y-5 max-w-3xl">
@@ -45,14 +46,24 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
       </section>
 
       <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
-        <div className="flex items-center gap-2"><h2 className="font-semibold text-slate-900">Stripe (card payments)</h2>
+        <div className="flex items-center gap-2"><h2 className="font-semibold text-slate-900">Card gateway: Tricera / Patriot Payments (card payments)</h2>
+          <span className="ml-auto flex items-center gap-1.5 text-sm">{dot(hy.ok)}{hy.ok ? (hy.sandbox ? "Connected (sandbox)" : "Connected") : hy.ok === false ? "Keys set, but the gateway said no" : "Not connected"}</span></div>
+        <ul className="text-sm space-y-1">{Object.entries(hy.keys).map(([k, set]) => (
+          <li key={k} className="flex items-center gap-2">{dot(set)}<code className="text-xs">{k}</code><span className="text-slate-500">{set ? "set" : "missing"}</span></li>))}</ul>
+        {hy.error && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-800">{hy.error}</p>}
+        <p className="text-sm text-slate-600">Once the gateway is connected, the &quot;Pay online&quot; buttons open RyzeOS&apos;s own pay page with the gateway&apos;s secure card box (no $5 payment links). The card number goes straight to the gateway; RyzeOS charges exactly what&apos;s owed now and records it on the invoice (deposits move the deal along). Voids and refunds done in the gateway come off the invoice by themselves (webhook, and every 5 minutes).</p>
+        <p className="text-sm text-slate-600">Webhook address for the gateway (Webhooks, events transaction.*; optional, it just makes things faster). Opening it also checks the gateway for refunds right away: <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs select-all break-all">{stripeSite(await headers())}/api/public/patriot?key={patriotHookKey()}</code></p>
+      </section>
+
+      <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
+        <div className="flex items-center gap-2"><h2 className="font-semibold text-slate-900">Stripe (card payments{hy.keys.PATRIOT_SOURCE_KEY ? ", not used while Patriot is set up" : ""})</h2>
           <span className="ml-auto flex items-center gap-1.5 text-sm">{dot(st.ok)}{st.ok ? (st.test ? "Connected (test mode)" : "Connected") : st.ok === false ? "Key set, but Stripe said no" : "Not connected"}</span></div>
         <ul className="text-sm space-y-1">{Object.entries(st.keys).map(([k, set]) => (
           <li key={k} className="flex items-center gap-2">{dot(set)}<code className="text-xs">{k}</code><span className="text-slate-500">{set ? "set" : "missing"}</span></li>))}</ul>
         {st.account && <p className="text-sm text-slate-600">Payments go to <b>{st.account}</b>.{st.test ? " Test keys: no real money moves. Use card 4242 4242 4242 4242 with any future date and any CVC." : ""}</p>}
         {st.error && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-800">{st.error}</p>}
-        <p className="text-sm text-slate-600">Customers get a &quot;Pay online&quot; button on their contract&apos;s deposit step and on their invoice link. They pay on Stripe&apos;s secure page and the payment is recorded on the invoice by itself (deposits move the deal along like a deposit the rep records). A financed balance is never offered: GoodLeap pays that. Refunds are done in Stripe.</p>
-        <p className="text-sm text-slate-600">Webhook address for Stripe: <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs select-all">{stripeSite(await headers())}/api/public/stripe</code> (events: checkout.session.completed, checkout.session.async_payment_succeeded, checkout.session.async_payment_failed).</p>
+        <p className="text-sm text-slate-600">Customers get a &quot;Pay online&quot; button on their contract&apos;s deposit step and on their invoice link. They pay on Stripe&apos;s secure page and the payment is recorded on the invoice by itself (deposits move the deal along like a deposit the rep records). A financed balance is never offered: GoodLeap pays that. Refunds are done in Stripe, and the invoice is updated by itself.</p>
+        <p className="text-sm text-slate-600">Webhook address for Stripe: <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs select-all">{stripeSite(await headers())}/api/public/stripe</code> (events: checkout.session.completed, checkout.session.async_payment_succeeded, checkout.session.async_payment_failed, charge.refunded).</p>
       </section>
 
       <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">

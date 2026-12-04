@@ -1,12 +1,12 @@
 import { usd } from "@/lib/format";
 
 /**
- * The customer's "Pay now" button (Stripe checkout) and what happened when they came back. Server component: a plain
+ * The customer's "Pay now" button (our card pay page, or Stripe checkout) and what happened when they came back. Server component: a plain
  * form post, big enough to tap on a phone. Pass either the invoice's or the contract's public token.
  */
-export function PayOnline({ amount, label, invoice, contract, present, result, cancelled, error, className = "" }: {
+export function PayOnline({ amount, label, invoice, contract, present, result, provider, cancelled, error, className = "" }: {
   amount: number; label: string; invoice?: string; contract?: string; present?: boolean;
-  result?: { paid: boolean; processing: boolean; amount: number } | null; cancelled?: boolean; error?: string; className?: string;
+  result?: { paid: boolean; processing: boolean; amount: number } | null; provider?: "patriot" | "stripe" | null; cancelled?: boolean; error?: string; className?: string;
 }) {
   return (
     <div className={`space-y-3 ${className}`}>
@@ -15,14 +15,14 @@ export function PayOnline({ amount, label, invoice, contract, present, result, c
       {error && <p className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-800">{error}</p>}
       {cancelled && <p className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-slate-700">No payment was made. You can try again whenever you&apos;re ready.</p>}
       {amount > 0 && (
-        <form action="/api/public/stripe/pay" method="post">
+        <form action="/api/public/pay" method="post">
           {invoice && <input type="hidden" name="invoice" value={invoice} />}
           {contract && <input type="hidden" name="contract" value={contract} />}
           {present && <input type="hidden" name="present" value="1" />}
           <button className="w-full rounded-xl bg-violet-700 px-6 py-4 text-lg font-semibold text-white shadow-sm active:bg-violet-800">
             Pay {label.toLowerCase()} online: {usd(amount, 2)}
           </button>
-          <p className="mt-2 text-center text-xs text-slate-500">🔒 Secure checkout by Stripe. Pay by card, Apple Pay or Google Pay.</p>
+          <p className="mt-2 text-center text-xs text-slate-500">{provider === "patriot" ? "🔒 Pay by card on our secure page. Your card number goes straight to our card processor." : "🔒 Secure checkout by Stripe. Pay by card, Apple Pay or Google Pay."}</p>
         </form>
       )}
     </div>

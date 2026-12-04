@@ -117,3 +117,32 @@ export async function deletePaymentAction(f: FormData) {
   revalidatePath("/contracts", "layout");
   redirect(`/invoices/${id}?ok=${encodeURIComponent("Payment deleted. The invoice balance was updated.")}`);
 }
+
+/** Final payment: charge the card the customer saved (and authorized) when they paid their deposit online. */
+export async function chargeSavedCardAction(f: FormData) {
+  const session = await requireAccess("financials", "create");
+  const id = str(f, "invoiceId");
+  await ownInvoice(session, id);
+  let msg = "";
+  try {
+    const { chargeSavedCard } = await import("@/lib/patriot");
+    const r = await chargeSavedCard(id, str(f, "cardId"), session.user.name);
+    msg = `Charged ${usd(r.amount, 2)} to the card on file.`;
+  } catch (e) { fail(`/invoices/${id}`, e); }
+  refresh(id);
+  redirect(`/invoices/${id}?ok=${encodeURIComponent(msg)}`);
+}
+
+export async function removeSavedCardAction(f: FormData) {
+  const session = await requireAccess("financials", "create");
+  const id = str(f, "invoiceId");
+  await ownInvoice(session, id);
+  const card = await db.savedCard.findUnique({ where: { id: str(f, "cardId") }, select: { id: true, customerId: true } });
+  const inv = await db.invoice.findUnique({ where: { id }, select: { customerId: true } });
+  if (card && inv && card.customerId === inv.customerId) {
+    const { removeSavedCard } = await import("@/lib/patriot");
+    await removeSavedCard(card.id, session.user.id, session.user.name);
+  }
+  refresh(id);
+  redirect(`/invoices/${id}?ok=${encodeURIComponent("Saved card removed.")}`);
+}

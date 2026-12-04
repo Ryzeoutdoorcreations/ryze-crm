@@ -12,7 +12,7 @@ import { InstallPhotos } from "@/components/photos/install-photos";
 import { installPhotoGate } from "@/lib/photos";
 import { NextSteps } from "@/components/next-steps";
 import { SignForm } from "./sign-form";
-import { confirmReturn, payableNow, stripeReady } from "@/lib/stripe";
+import { confirmReturn, payableNow, stripeReady, stripeSite } from "@/lib/stripe";
 import { PayOnline } from "@/components/pay-online";
 
 /*
@@ -84,9 +84,16 @@ async function startFinancing(formData: FormData) {
   "use server";
   const { token, present, c, s, rep } = await load(formData);
   if (!c || c.status !== "signed" || c.paymentMethod !== "financing") return back(token, present);
-  let msg = "sent=1";
-  try { await sendApplication({ quoteId: c.quoteId, offerId: String(formData.get("offerId") ?? ""), email: String(formData.get("email") ?? "") }, rep ? s!.user.id : null); }
+  let msg = "sent=1", link: string | null = null;
+  // "Apply now on this iPad" (rep only): open GoodLeap's application right away; GoodLeap sends them back here after.
+  const here = rep && !!formData.get("here");
+  try {
+    const r = await sendApplication({ quoteId: c.quoteId, offerId: String(formData.get("offerId") ?? ""), email: String(formData.get("email") ?? ""), here,
+      returnUrl: `${stripeSite(await headers())}/c/${token}${present ? "?present=1&" : "?"}applied=1#top` }, rep ? s!.user.id : null);
+    if (here) link = r.link;
+  }
   catch (e) { msg = err((e as Error).message); }
+  if (link) redirect(link);
   back(token, present, msg);
 }
 
@@ -125,7 +132,7 @@ async function pickInstallDate(formData: FormData) {
 
 const longDay = (d: Date) => d.toLocaleDateString("en-US", { timeZone: "America/Phoenix", weekday: "long", month: "long", day: "numeric", year: "numeric" });
 
-export default async function PublicContract({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ error?: string; present?: string; payerror?: string; sent?: string; step?: string; stripe_session?: string; stripe?: string }> }) {
+export default async function PublicContract({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ error?: string; present?: string; payerror?: string; sent?: string; applied?: string; step?: string; stripe_session?: string; stripe?: string }> }) {
   const { token } = await params;
   const sp = await searchParams;
   // Back from paying the deposit on Stripe: record it now, so the next step shows straight away.
@@ -329,17 +336,19 @@ export default async function PublicContract({ params, searchParams }: { params:
               ) : loan ? (
                 <p className="text-slate-600">{loan.goodleapLoanId ? `Application received by GoodLeap (${pretty(loan.status)}).` : `Application emailed to ${loan.shareEmail}.`}{" "}
                   {rep ? "Once GoodLeap approves it, this moves on by itself, or mark it approved below." : "Check your email to finish it. We'll move ahead as soon as GoodLeap approves it."}
-                  {!rep && loan.shareLink && !loan.goodleapLoanId && <> <a href={loan.shareLink} className="font-medium text-violet-700 underline">Open your application</a></>}</p>
+                  {loan.shareLink && !loan.goodleapLoanId && <> <a href={loan.shareLink} className="font-medium text-violet-700 underline">{rep ? "Open the application on this iPad" : "Open your application"}</a></>}</p>
               ) : <p className="text-slate-600">{rep ? "Send GoodLeap's secure application to the customer's email. They apply on their phone; RyzeOS never sees their SSN or income." : "Apply with GoodLeap: we'll email you their secure application. It takes a few minutes on your phone."}</p>}
             </div>
             {sp.sent && <p className="rounded-lg bg-green-50 p-3 text-green-800">Application sent. Check the email inbox for a message from GoodLeap.</p>}
+            {sp.applied && <p className="rounded-lg bg-green-50 p-3 text-green-800">Back from GoodLeap. Once it approves, this moves on by itself. Tap Check GoodLeap now to see the decision.</p>}
             {offers.length > 0 && (
               <form action={startFinancing} className="grid gap-3 sm:grid-cols-2">
                 {hidden}
                 <label className="text-sm font-medium text-slate-700">Loan program<select name="offerId" className={field}>
                   {offers.map((o) => <option key={o.offerId} value={o.offerId}>{o.name}{o.monthly ? ` ($${o.monthly.toFixed(2)}/mo)` : ""}</option>)}</select></label>
                 <label className="text-sm font-medium text-slate-700">{rep ? "Customer email" : "Your email"}<input name="email" type="email" required defaultValue={loan?.shareEmail ?? c.customer.email ?? ""} className={field} /></label>
-                <button className={`${btn} sm:col-span-2`}>{loan ? "Send again" : "Email application"}</button>
+                {rep && <button name="here" value="1" className={`${btn} sm:col-span-2`}>Apply now on this iPad</button>}
+                <button className={rep ? "rounded-xl border border-slate-300 px-5 py-3 font-medium sm:col-span-2" : `${btn} sm:col-span-2`}>{loan ? "Email it again" : rep ? "Email the application instead" : "Email application"}</button>
               </form>
             )}
             {goodleap && !offers.length && !loan && <p className="text-sm text-slate-500">{rep ? "GoodLeap isn't connected yet, so send the application from GoodLeap as usual, then mark it approved here." : "Your project consultant will send your GoodLeap application."}</p>}

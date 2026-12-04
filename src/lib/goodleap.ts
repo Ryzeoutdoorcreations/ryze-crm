@@ -218,7 +218,7 @@ export async function refreshOpenLoans() {
  * ShareApp: GoodLeap emails the customer a link to apply on GoodLeap's own site (their SSN and income never touch the CRM).
  * The quote's reference number ties the loan back here; the hourly check picks it up once they submit.
  */
-export async function sendApplication(p: { quoteId: string; offerId: string; email: string }, userId: string | null) {
+export async function sendApplication(p: { quoteId: string; offerId: string; email: string; here?: boolean; returnUrl?: string }, userId: string | null) {
   const q = await db.quote.findUniqueOrThrow({ where: { id: p.quoteId }, include: { customer: true, property: true } });
   const email = p.email.trim().toLowerCase();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error("Enter the customer's email address.");
@@ -231,7 +231,9 @@ export async function sendApplication(p: { quoteId: string; offerId: string; ema
   const lastName = q.customer.lastName || parts.slice(1).join(" ") || "-";
   const ref = `RYZE-Q${q.number}`;
   const body = { offerId: p.offerId, state: (q.property?.state || q.customer.billingState || "AZ").slice(0, 2).toUpperCase(),
-    amount: { type: "USD", value: Math.round(amount * 100) / 100 }, applicant: { firstName, lastName, email }, sendEmail: true, referenceNumber: ref,
+    amount: { type: "USD", value: Math.round(amount * 100) / 100 }, applicant: { firstName, lastName, email }, referenceNumber: ref,
+    // "Apply now on this iPad": no email; the rep opens GoodLeap's application right away and GoodLeap sends them back after.
+    sendEmail: !p.here, ...(p.here && p.returnUrl ? { decisionPageOptions: { redirectUrl: p.returnUrl } } : {}),
     // Payment options on the quote are the autopay (ACH) rate, so the application asks for autopay too.
     enrollments: ["AUTOPAY"] };
   // GoodLeap only lets a sales rep who has a GoodLeap user share an application. Try the rep sending it,
@@ -252,9 +254,10 @@ export async function sendApplication(p: { quoteId: string; offerId: string; ema
     update: { shareLink: link, shareEmail: email, amount, quoteId: q.id },
     create: { referenceNumber: ref, customerId: q.customerId, opportunityId: q.opportunityId, quoteId: q.id, shareLink: link, shareEmail: email, amount, status: "APPLICATION_SENT", createdById: userId } });
   if (!q.customer.email) await db.customer.update({ where: { id: q.customerId }, data: { email } });
-  await db.activity.create({ data: { type: "financing", body: `GoodLeap application sent to ${email} for $${amount.toLocaleString("en-US", { minimumFractionDigits: 2 })} (quote #${q.number})`,
+  await db.activity.create({ data: { type: "financing", body: `GoodLeap application ${p.here ? "started on the rep's iPad" : `sent to ${email}`} for $${amount.toLocaleString("en-US", { minimumFractionDigits: 2 })} (quote #${q.number})`,
     customerId: q.customerId, opportunityId: q.opportunityId, userId } });
-  await audit(userId, "financing_loan", loan.id, "share_app", { quoteId: q.id, offerId: p.offerId, amount });
+  await audit(userId, "financing_loan", loan.id, p.here ? "apply_here" : "share_app", { quoteId: q.id, offerId: p.offerId, amount });
+  if (p.here && !link) throw new Error("GoodLeap didn't return an application link. Try Email application instead.");
   return { link };
 }
 

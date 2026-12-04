@@ -40,7 +40,8 @@ export function OpsZoneMap({ initial, office, clients }: { initial: Zones; offic
       L.marker(office, { icon: L.divIcon({ className: "", iconSize: [30, 30], iconAnchor: [15, 15], html: `<div style="font-size:24px;line-height:30px;text-align:center">🏢</div>` }), zIndexOffset: 2000 })
         .addTo(map).bindTooltip("Ryze office");
       for (const c of clients) L.circleMarker([c.lat, c.lng], { radius: 4, color: "#334155", weight: 1, fillColor: "#334155", fillOpacity: 0.6 }).addTo(map).bindTooltip(c.name);
-      const draw = () => {
+      const draw = () => { try { drawNow(); } catch (e) { console.error("[ops map]", e); } };
+      const drawNow = () => {
         const { areas: as, active: act, outside: out } = st.current;
         layer.clearLayers();
         // everywhere not in an area, lightly tinted the colour it gets
@@ -81,7 +82,8 @@ export function OpsZoneMap({ initial, office, clients }: { initial: Zones; offic
     })();
     return () => { cancelled = true; map?.remove(); api.current = null; };
   }, [office, clients]);
-  useEffect(() => { api.current?.draw(); }, [areas, active, outside]);
+  // redraw just after the tap/drag that changed it has finished (removing a corner Leaflet is still handling crashed the screen on iPad)
+  useEffect(() => { const t = setTimeout(() => api.current?.draw(), 0); return () => clearTimeout(t); }, [areas, active, outside]);
 
   const kept = areas.filter((a) => a.pts.length >= 3);
   const cur = areas[active];

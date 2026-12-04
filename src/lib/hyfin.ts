@@ -7,7 +7,7 @@
  * webhook, the customer's page loading, and a check every 5 minutes all just ask Hyfin (with our token) what was paid.
  * Refunds and returned/voided payments done in Hyfin take the money back off the invoice the same way.
  *
- * API v4 (https://hyfin.app/docs/4.0.md): {HYFIN_BASE_URL}/api/v4/site/{HYFIN_SITE_ID}/…, header x-access-token.
+ * API v4 (Hyfin developer docs, "4.0"): {HYFIN_BASE_URL}/api/v4/site/{HYFIN_SITE_ID}/…, header x-access-token.
  * Env: HYFIN_API_TOKEN, HYFIN_SITE_ID, HYFIN_BASE_URL (the host Hyfin issues; API access is turned on per site by Hyfin).
  */
 import { createHmac, timingSafeEqual } from "node:crypto";

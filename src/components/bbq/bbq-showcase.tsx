@@ -17,7 +17,7 @@ export function BbqShowcase({ design, palette, accessories, imageUrl, forCrew = 
   const [live, setLive] = useState(!imageUrl);
   const acc = new Map(accessories.map((a) => [a.id, a]));
   const rows = bbqRows(design, acc);
-  const swatch: Record<string, string> = { Countertop: palette.counter, "Stucco color": palette.stucco, "Stacked stone color": swatchBg({ hex: palette.stone, img: palette.stoneImg }) };
+  const swatch: Record<string, string | undefined> = { Countertop: palette.counter, "Stucco color": palette.stucco, "Stacked stone color": swatchBg({ hex: palette.stone, img: palette.stoneImg }) };
   const words = itemWords(design, acc);
   const numbers = new Map(design.items.filter((p) => acc.get(p.productId)?.mount !== "none").map((p, k) => [p.uid, k + 1]));
   return (

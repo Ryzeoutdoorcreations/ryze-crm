@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { brickCss } from "@/components/site-drawing/brick-line";
 import { PoFormula } from "@/components/po-formula";
 import { allServices } from "@/lib/install-rates";
 import { db } from "@/lib/db";
@@ -114,6 +115,7 @@ const QTY_DEFAULT: Record<string, string> = { SQFT: "Area / sq ft", LINFT: "Leng
 function Visual({ p, look }: { p: Item; look: LineLook | null }) {
   const d = cleanProductDraw(p.drawing), v = p.updatedAt.getTime();
   if (p.swatchMime && p.unit !== "LINFT") return <img src={`/settings/price-book/swatch/${p.id}?v=${v}`} alt="" loading="lazy" decoding="async" className="h-9 w-9 shrink-0 rounded border border-slate-200 object-cover" />;
+  if (look?.dash === "brick" && p.unit !== "SQFT") return <span className="block h-2.5 w-9 shrink-0" style={brickCss(look.color ?? "#9a3412")} aria-hidden />;
   if (p.unit === "LINFT" || (look?.color && p.unit !== "SQFT")) return (
     <svg viewBox="0 0 36 36" className="h-9 w-9 shrink-0" aria-hidden><line x1="3" y1="18" x2="33" y2="18" stroke={look?.color ?? "#334155"} strokeWidth="3"
       strokeLinecap={look?.dash === "dotted" ? "round" : "butt"} strokeDasharray={look?.dash === "dashed" ? "7 4" : look?.dash === "dotted" ? "0.1 5" : undefined} /></svg>);

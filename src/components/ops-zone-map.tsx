@@ -43,6 +43,12 @@ export function OpsZoneMap({ initial, office, clients }: { initial: Zones; offic
       const L = (await import("leaflet")).default;
       if (cancelled || !el.current) return;
       map = L.map(el.current, { scrollWheelZoom: true });
+      // Set the view before adding anything: layers added to a map with no view yet wait for it, and on live (with client
+      // dots) the area shapes then got drawn before their drawing surface was ready ("Cannot read properties of undefined
+      // (reading 'min')" - David 2026-12-03: no corners, areas or pins showed).
+      const all = st.current.areas.flatMap((a) => a.pts);
+      if (all.length >= 2) map.fitBounds(L.latLngBounds(all), { padding: [30, 30] });
+      else map.setView(office, 9);
       L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "&copy; OpenStreetMap contributors" }).addTo(map);
       const layer = L.layerGroup().addTo(map);
       const pin = (color: string) => L.divIcon({ className: "", iconSize: [18, 18], iconAnchor: [9, 9],
@@ -86,9 +92,6 @@ export function OpsZoneMap({ initial, office, clients }: { initial: Zones; offic
         });
       });
       draw();
-      const all = st.current.areas.flatMap((a) => a.pts);
-      if (all.length >= 2) map.fitBounds(L.latLngBounds(all), { padding: [30, 30] });
-      else map.setView(office, 9);
     } catch (e) { say(e); } })();
     return () => { cancelled = true; map?.remove(); api.current = null; };
   }, [office, clients]);

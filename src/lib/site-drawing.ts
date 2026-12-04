@@ -39,7 +39,7 @@ export type Shape = {
   fill?: string | null;
   /** Line look picked from the bottom bar: a colour (lines and outlines) and dashes */
   color?: string | null;
-  dash?: "dashed" | "dotted" | null;
+  dash?: "dashed" | "dotted" | "brick" | null;
   /** Layer: higher is drawn on top (Bring to Front / Send to Back). Unset is 0. */
   z?: number;
   /** A turf roll: its width is fixed (15 ft) so only its length can change. `e` is which sides are the width (0: sides 0 and 2, 1: sides 1 and 3). */
@@ -64,11 +64,18 @@ export const LINE_COLORS: { key: string; label: string; color: string }[] = [
 ];
 /** Dash pattern for a line look, in screen pixels for a line about `w` pixels wide. */
 export const dashArray = (dash: Shape["dash"], w: number) => (dash === "dashed" ? [w * 4, w * 2.5] : dash === "dotted" ? [0.1, w * 2.4] : null);
+export const isDash = (v: unknown): v is NonNullable<Shape["dash"]> => v === "dashed" || v === "dotted" || v === "brick";
+/** "Paver border" look (David 2026-12-03): a thin band of bricks. Drawn as three strokes on the same path, in screen pixels
+ *  for a line about `w` pixels wide: the outline, the lighter brick face inside it, then the joints across it. */
+export function brickStrokes(color: string, w: number): { color: string; width: number; dash?: number[]; alpha?: number }[] {
+  const band = Math.max(7, w * 2.2), brick = band * 1.8;
+  return [{ color, width: band }, { color: "#ffffff", width: band - 2.4 }, { color, width: band - 2.4, alpha: 0.28 }, { color, width: band, dash: [1.4, brick - 1.4] }];
+}
 /** A price book item's line look on drawings (Settings › Drawing shapes › Line looks). */
 export type LineLook = { color?: string | null; dash?: Shape["dash"] };
 export function cleanLook(v: unknown): LineLook | null {
   const r = (v ?? {}) as LineLook;
-  const color = typeof r.color === "string" && /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : null, dash = r.dash === "dashed" || r.dash === "dotted" ? r.dash : null;
+  const color = typeof r.color === "string" && /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : null, dash = isDash(r.dash) ? r.dash : null;
   return color || dash ? { color, dash } : null;
 }
 /** Turf comes in rolls this wide (feet). Turf products draw as a roll whose width reps can't change. */
@@ -288,7 +295,7 @@ export function cleanDrawing(raw: unknown): DrawingData {
       subtractFrom: typeof s.subtractFrom === "string" && s.subtractFrom ? s.subtractFrom.slice(0, 40) : null,
       pergolaDesignId: typeof s.pergolaDesignId === "string" ? s.pergolaDesignId.slice(0, 60) : null, notes: str(s.notes, 1000) || null,
       ...(s.dims === true ? { dims: true } : {}), ...(typeof s.size === "number" && Number.isFinite(s.size) && s.size > 0 && s.size <= 200 ? { size: s.size } : {}),
-      ...(typeof s.color === "string" && /^#[0-9a-f]{6}$/i.test(s.color) ? { color: s.color } : {}), ...(s.dash === "dashed" || s.dash === "dotted" ? { dash: s.dash } : {}),
+      ...(typeof s.color === "string" && /^#[0-9a-f]{6}$/i.test(s.color) ? { color: s.color } : {}), ...(isDash(s.dash) ? { dash: s.dash } : {}),
       ...(s.kind === "area" && typeof s.fill === "string" && FILL_KEY.test(s.fill) ? { fill: s.fill } : {}),
       ...(typeof s.z === "number" && Number.isFinite(s.z) && s.z !== 0 ? { z: Math.max(-1e4, Math.min(1e4, s.z)) } : {}),
       ...(s.lock && typeof s.lock.w === "number" && s.lock.w > 0 && s.lock.w <= 200 && (s.lock.e === 0 || s.lock.e === 1) ? { lock: { w: s.lock.w, e: s.lock.e } } : {}),

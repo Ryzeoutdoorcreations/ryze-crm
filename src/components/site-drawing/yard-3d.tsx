@@ -16,7 +16,7 @@ import { buildPergola, dims as pergolaDims, type Palette } from "@/components/pe
 import { build as buildBbq, bounds as bbqBounds } from "@/components/bbq/bbq-3d";
 import type { PergolaDesign } from "@/lib/pergola-design";
 import type { Accessory, BbqDesign, BbqPalette } from "@/lib/bbq-design";
-import { categoryForProduct, categoryOf, paverOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
+import { BLOCK_H_IN, BLOCK_L_IN, blockOf, wallLayers, categoryForProduct, categoryOf, paverOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
 import { builtInFill, fillFor, type Fill, type SwatchProduct } from "./textures";
 import { centroid, makeFrame, polyArea, type XY } from "./geometry";
 
@@ -221,6 +221,8 @@ function feature(x: number, z: number, d: number, rot: number, fire: boolean) {
 }
 
 // ───────────── textures ─────────────
+/** Easton / Weston block colour until David's swatch photo is in (a warm tan, like "Sierra") */
+const BLOCK_SHADE = "#c9b79c";
 const texCache = new Map<string, THREE.Texture>();
 function fillTex(f: Fill, aniso: number) {
   let t = texCache.get(f.key);
@@ -230,6 +232,49 @@ function fillTex(f: Fill, aniso: number) {
     texCache.set(f.key, t);
   }
   return t;
+}
+
+/**
+ * Block wall face (David 2026-12-03, Easton / Weston stone): a 1 ft x 1 ft tile of 12" x 4" blocks laid in running bond, 3 layers,
+ * each block a little different in shade, with soft tumbled edges and tight dry-stack joints. Swapped for David's photo swatch
+ * once it's in (public/walls/…).
+ */
+function blockTex(hex: string, lenIn: number, hIn: number, aniso: number) {
+  const key = `block:${hex}:${lenIn}:${hIn}`;
+  let t = texCache.get(key);
+  if (t) return t;
+  const px = 512, rows = Math.max(1, Math.round(12 / hIn)), cols = Math.max(1, Math.round(12 / lenIn)), rh = px / rows, cw = px / cols;
+  const c = document.createElement("canvas"); c.width = c.height = px;
+  const g = c.getContext("2d")!, base = new THREE.Color(hex);
+  let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  g.fillStyle = "#4a4239"; g.fillRect(0, 0, px, px);
+  for (let r = 0; r < rows; r++) {
+    const off = r % 2 ? cw / 2 : 0;
+    for (let k = -1; k <= cols; k++) {
+      const x = k * cw + off, y = r * rh, j = 2.5;
+      const col = base.clone().offsetHSL((rnd() - 0.5) * 0.02, (rnd() - 0.5) * 0.06, (rnd() - 0.5) * 0.09);
+      const grad = g.createLinearGradient(0, y, 0, y + rh);
+      grad.addColorStop(0, `#${col.clone().offsetHSL(0, 0, 0.05).getHexString()}`); grad.addColorStop(0.5, `#${col.getHexString()}`); grad.addColorStop(1, `#${col.clone().offsetHSL(0, 0, -0.07).getHexString()}`);
+      g.fillStyle = grad;
+      g.beginPath(); (g as CanvasRenderingContext2D & { roundRect: (x: number, y: number, w: number, h: number, r: number) => void }).roundRect(x + j, y + j, cw - 2 * j, rh - 2 * j, 9); g.fill();
+      // stone grain: specks and pits
+      for (let i = 0; i < 260; i++) {
+        const sx = x + j + rnd() * (cw - 2 * j), sy = y + j + rnd() * (rh - 2 * j), d = rnd();
+        g.fillStyle = d < 0.5 ? `rgba(0,0,0,${0.05 + rnd() * 0.08})` : `rgba(255,255,255,${0.04 + rnd() * 0.07})`;
+        g.fillRect(sx, sy, 1 + rnd() * 3, 1 + rnd() * 2);
+      }
+    }
+  }
+  t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = aniso;
+  texCache.set(key, t);
+  return t;
+}
+/** A block wall's materials for one straight piece (BoxGeometry faces: ends, top, bottom, two faces), textures scaled to feet */
+function blockWallMats(hex: string, lenIn: number, hIn: number, aniso: number, len: number, h: number, w: number) {
+  const face = (u: number) => { const t = blockTex(hex, lenIn, hIn, aniso).clone(); t.repeat.set(u, h); t.needsUpdate = true; return mat("#ffffff", { map: t, roughness: 0.95 }); };
+  const top = mat(`#${new THREE.Color(hex).offsetHSL(0, 0, 0.04).getHexString()}`, { roughness: 0.95 });
+  return [face(w), face(w), top, top, face(len), face(len)];
 }
 
 /** What kind of thing a shape is, looking past "Other" to the product on it (an "Other area" with a turf item is turf). */
@@ -377,7 +422,15 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
       if (s.kind === "line") {
         if (pts.length < 2) continue;
         if (k === "structure") yard.add(band(pts, false, 0.5, WALL_H, 0, () => mat(STUCCO)));
-        else if (k === "wall") { const wh = s.wallH ? s.wallH / 12 : 1.6; yard.add(band(pts, false, 0.67, wh, 0, () => mat(s.color ?? "#d8cbb6"))); yard.add(band(pts, false, 0.9, 0.12, wh, () => mat("#6f6a64"))); }
+        else if (k === "wall") {
+          // block walls (Easton / Weston): 8" deep, real 12" x 4" layers, no cap (David 2026-12-03)
+          const bp = s.items.map((it) => products.get(it.productId)).find((p) => p && blockOf({ name: p.name, unit: p.unit, draw: p.draw ?? null }));
+          const spec = bp ? blockOf({ name: bp.name, unit: bp.unit, draw: bp.draw ?? null }) : null;
+          const lenIn = spec?.len ?? BLOCK_L_IN, hIn = spec?.h ?? BLOCK_H_IN, wh = wallLayers(s.wallH ?? (spec ? null : 19), hIn) * hIn / 12;
+          const g = band(pts, false, 0.67, wh, 0, () => mat("#fff"));
+          g.children.forEach((m) => { const box = (m as THREE.Mesh).geometry as THREE.BoxGeometry; const { width, height, depth } = box.parameters; (m as THREE.Mesh).material = blockWallMats(BLOCK_SHADE, lenIn, hIn, aniso, width, height, depth); });
+          yard.add(g);
+        }
         else if (k === "fence") {
           const col = s.color ?? (/iron|metal|steel|alum/.test(name) ? "#262626" : "#8a6a4a");
           yard.add(band(pts, false, 0.12, 5.6, 0.2, () => mat(col)));

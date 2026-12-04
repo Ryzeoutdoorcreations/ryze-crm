@@ -60,7 +60,8 @@ export type SatFit = { rot: number; scale: number; dx: number; dy: number };
 /** `origin` is the fixed spot the grid is measured from, so the 1-foot grid lines stay put between visits. */
 /** The client's 3D pergola / BBQ design dropped into the yard (View in 3D, David 2026-12-03): where its middle sits and how far
  *  it's turned (degrees clockwise seen from above). Unset means "put it in the pergola area / on the BBQ symbol". */
-export type ModelSpot = { kind: "pergola" | "bbq"; at: Pt; rot: number };
+/** `hidden`: taken out of the 3D yard because the client doesn't want it (David 2026-12-03). The quote is left as it is. */
+export type ModelSpot = { kind: "pergola" | "bbq" | "firepit"; at: Pt; rot: number; hidden?: boolean };
 export type DrawingData = { center: Pt; zoom: number; shapes: Shape[]; satellite?: boolean; origin?: Pt; sat?: SatFit; models?: ModelSpot[] };
 
 /** Colours for lines (bottom bar › Line). */
@@ -316,8 +317,8 @@ export function cleanDrawing(raw: unknown): DrawingData {
       ...(typeof s.rollTurn === "number" && Number.isFinite(s.rollTurn) && ((s.rollTurn % 360) + 360) % 360 !== 0 ? { rollTurn: Math.round((((s.rollTurn % 360) + 540) % 360 - 180) * 10) / 10 } : {}) }];
   });
   const models = (Array.isArray(r.models) ? r.models : []).flatMap((m): ModelSpot[] => {
-    const at = m && (m.kind === "pergola" || m.kind === "bbq") ? pt(m.at) : null;
-    return at ? [{ kind: m.kind, at, rot: ((num(m.rot, 0) % 360) + 360) % 360 }] : [];
+    const at = m && (m.kind === "pergola" || m.kind === "bbq" || m.kind === "firepit") ? pt(m.at) : null;
+    return at ? [{ kind: m.kind, at, rot: ((num(m.rot, 0) % 360) + 360) % 360, ...(m.hidden === true ? { hidden: true } : {}) }] : [];
   }).filter((m, i, a) => a.findIndex((x) => x.kind === m.kind) === i);
   const sat = r.sat && typeof r.sat === "object" ? { rot: num(r.sat.rot, 0) % 360, scale: Math.min(5, Math.max(0.2, num(r.sat.scale, 1))), dx: Math.max(-1e5, Math.min(1e5, num(r.sat.dx, 0))), dy: Math.max(-1e5, Math.min(1e5, num(r.sat.dy, 0))) } : null;
   return { center: pt(r.center) ?? [33.3, -111.84], zoom: Math.min(23, Math.max(3, num(r.zoom, 20))), shapes, satellite: r.satellite !== false, ...(pt(r.origin) ? { origin: pt(r.origin)! } : {}),

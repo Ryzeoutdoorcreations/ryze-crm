@@ -206,7 +206,7 @@ export default async function PriceBookPage({ searchParams }: { searchParams: Pr
             <details className="group">
               <summary className="cursor-pointer list-none rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 [&::-webkit-details-marker]:hidden">⇪ Import &amp; export ▾</summary>
               <div className="absolute z-20 mt-2 w-[min(28rem,calc(100vw-2rem))] space-y-3 rounded-xl border border-slate-200 bg-white p-4 text-sm shadow-lg">
-                {arcsiteReady() && <form action={importArcsiteAction}><button className="w-full rounded-md border border-slate-300 px-3 py-2">Import products from ArcSite</button></form>}
+                {(await arcsiteReady()) && <form action={importArcsiteAction}><button className="w-full rounded-md border border-slate-300 px-3 py-2">Import products from ArcSite</button></form>}
                 <form action={importProductFileAction} className="space-y-2">
                   <p className="font-medium text-slate-800">Import a product list (CSV or Excel)</p>
                   <p className="text-xs text-slate-500">First row = column names. We read <b>Name</b>, <b>SKU</b>, <b>Price</b>, <b>Cost</b>, <b>Labor cost</b>, <b>Unit</b>, <b>Description</b>, <b>Category</b> (proposal section) and <b>Choice group</b>. Same SKU or name updates the item; blank cells don&apos;t erase anything.</p>

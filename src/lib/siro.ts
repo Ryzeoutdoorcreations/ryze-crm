@@ -10,6 +10,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { db } from "./db";
+import { integrationOn, switchedOffMessage } from "./integration-switch";
 import { PROPERTY_ORDER } from "@/lib/properties";
 
 const AUTH = process.env.SIRO_AUTH_URL ?? "https://auth.siro.ai/oauth2/token";
@@ -17,12 +18,15 @@ const FN = (process.env.SIRO_FUNCTIONS_URL ?? "https://functions.siro.ai/api-ext
 const id = () => (process.env.SIRO_CLIENT_ID ?? "").trim();
 const sec = () => (process.env.SIRO_CLIENT_SECRET ?? "").trim();
 const hookSecret = () => (process.env.SIRO_WEBHOOK_SECRET ?? "").trim();
-export const siroReady = () => !!id() && !!sec();
+export const siroKeysSet = () => !!id() && !!sec();
+/** Keys set and not switched off in Settings > Integrations. */
+export const siroReady = async () => siroKeysSet() && await integrationOn("siro");
 
 let cached: { token: string; until: number } | null = null;
 async function accessToken() {
   if (cached && cached.until > Date.now()) return cached.token;
-  if (!siroReady()) throw new Error("SIRO_CLIENT_ID and SIRO_CLIENT_SECRET aren't set in Netlify.");
+  if (siroKeysSet() && !(await integrationOn("siro"))) throw new Error(switchedOffMessage("siro"));
+  if (!siroKeysSet()) throw new Error("SIRO_CLIENT_ID and SIRO_CLIENT_SECRET aren't set in Netlify.");
   const res = await fetch(AUTH, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ grant_type: "client_credentials", client_id: id(), client_secret: sec() }), cache: "no-store" });
   const j = await res.json().catch(() => ({})) as { access_token?: string; expires_in?: number; error?: string; error_description?: string; message?: string };
@@ -41,7 +45,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 export async function siroStatus() {
   const keys = { SIRO_CLIENT_ID: !!id(), SIRO_CLIENT_SECRET: !!sec(), SIRO_WEBHOOK_SECRET: !!hookSecret() };
-  if (!siroReady()) return { keys, ok: null as boolean | null, error: null as string | null };
+  if (!siroKeysSet()) return { keys, ok: null as boolean | null, error: null as string | null };
   try { await accessToken(); return { keys, ok: true, error: null }; }
   catch (e) { return { keys, ok: false, error: (e as Error).message }; }
 }
@@ -79,7 +83,7 @@ export async function pushAppointmentToSiro(appointmentId: string) {
 
 /** Never lets Siro being down or not set up break booking. */
 export async function pushAppointmentToSiroQuietly(appointmentId: string) {
-  if (!siroReady()) return;
+  if (!(await siroReady())) return;
   // Practice appointments from training (test customers) stay inside RyzeOS.
   if (await db.appointment.count({ where: { id: appointmentId, customer: { isTest: true } } })) return;
   try { await pushAppointmentToSiro(appointmentId); } catch (e) { console.error("Siro sync failed", appointmentId, (e as Error).message); }

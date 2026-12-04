@@ -127,7 +127,7 @@ export async function sendPortalLink(customerId: string, by: "email" | "text" | 
   if (by !== "email") {
     if (!c.phone) missed.push("no mobile number");
     else if (c.textOptOut) missed.push("texted STOP");
-    else if (!textingReady()) missed.push("texting isn't connected");
+    else if (!(await textingReady())) missed.push("texting isn't connected");
     else {
       try { await sendCustomerText(c.id, `Hi ${first}, here's your Ryze Outdoor Creations customer portal: ${link} It shows your project, documents, photos and payments.`, userId); done.push("text"); }
       catch (e) { missed.push(`text failed (${(e as Error).message})`); }
@@ -135,7 +135,7 @@ export async function sendPortalLink(customerId: string, by: "email" | "text" | 
   }
   if (by !== "text") {
     if (!c.email) missed.push("no email address");
-    else if (!emailReady()) missed.push("email isn't connected");
+    else if (!(await emailReady())) missed.push("email isn't connected");
     else {
       const { html, text } = renderEmail({ greeting: `Hi ${first},`, button: { label: "Open my Ryze portal", url: link }, footer: await companyLine(),
         paragraphs: ["Here's your link to your Ryze Outdoor Creations customer portal. It shows where your project stands, your upcoming visits, your proposal, agreement and invoices, your project photos and your warranty.",

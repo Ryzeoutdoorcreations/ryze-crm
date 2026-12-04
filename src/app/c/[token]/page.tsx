@@ -194,7 +194,7 @@ export default async function PublicContract({ params, searchParams }: { params:
   const lender = lenderName(c), goodleap = !c.financingLender;
   const nextLenders = rep && signed && financing ? ["GoodLeap", ...(await otherLenders())].filter((l) => l !== lender && !c.financingDeclined.includes(l)) : [];
   const loan = signed && financing && goodleap ? await db.financingLoan.findFirst({ where: { quoteId: c.quoteId }, orderBy: { createdAt: "desc" } }) : null;
-  const offers = signed && financing && goodleap && !r?.financingOk && (!loan || rep) && goodleapReady() ? (await paymentOptions(Math.max(total - deposit, 0)).catch(() => null))?.options ?? [] : [];
+  const offers = signed && financing && goodleap && !r?.financingOk && (!loan || rep) && (await goodleapReady()) ? (await paymentOptions(Math.max(total - deposit, 0)).catch(() => null))?.options ?? [] : [];
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
   const pretty = (s: string | null) => (s ?? "").toLowerCase().replace(/_/g, " ");
 
@@ -203,7 +203,7 @@ export default async function PublicContract({ params, searchParams }: { params:
   const changeable = signed && await canChoosePayment(c);
   const current = open ? "sign" : !r ? "none" : (!c.paymentChosenAt || (sp.step === "pay" && changeable)) ? "pay"
     : !r.depositOk ? "deposit" : financing && !r.financingOk ? "financing" : "install";
-  const online = current === "deposit" && inv && onlinePayReady() && c.depositWaiver !== "pending" ? await payableNow(inv.id) : null;
+  const online = current === "deposit" && inv && (await onlinePayReady()) && c.depositWaiver !== "pending" ? await payableNow(inv.id) : null;
   const flow = ["sign", "pay", "deposit", ...(financing ? ["financing"] : []), "install"];
   const names: Record<string, string> = { pay: "Payment", sign: "Sign", deposit: "Deposit", financing: "Financing", install: "Install date" };
   const at = flow.indexOf(current);
@@ -301,7 +301,7 @@ export default async function PublicContract({ params, searchParams }: { params:
               <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">{rep ? "Waiting for a manager to approve going ahead without a deposit. This screen moves on once they approve." : "Our office is reviewing your deposit. We'll be in touch."}</p>
             ) : rep ? (<>
               {online && online.amount > 0 && (<>
-                <PayOnline amount={online.amount} label="Deposit" contract={token} present result={paidOnline} provider={onlineProvider()} cancelled={sp.stripe === "cancelled"} error={sp.payerror} />
+                <PayOnline amount={online.amount} label="Deposit" contract={token} present result={paidOnline} provider={(await onlineProvider())} cancelled={sp.stripe === "cancelled"} error={sp.payerror} />
                 <p className="text-center text-xs text-slate-500">Hand the iPad to the customer to pay on the secure card page, or record a check or card-reader payment below.{" "}
                   <a href={`/c/${token}?present=1#top`} className="underline">Paid already? Refresh</a></p>
               </>)}
@@ -322,7 +322,7 @@ export default async function PublicContract({ params, searchParams }: { params:
                 <p className="mt-2 text-xs text-slate-500">The deal stays at its current stage until a manager approves.</p>
               </details>
             </>) : online && online.amount > 0 ? (<>
-              <PayOnline amount={online.amount} label="Deposit" contract={token} result={paidOnline} provider={onlineProvider()} cancelled={sp.stripe === "cancelled"} error={sp.payerror} />
+              <PayOnline amount={online.amount} label="Deposit" contract={token} result={paidOnline} provider={(await onlineProvider())} cancelled={sp.stripe === "cancelled"} error={sp.payerror} />
               <p className="text-sm text-slate-600">Prefer to pay by check? Make it out to <b>Ryze Outdoor Creations</b> and give it to your project consultant.</p>
             </>) : <p className="text-slate-600">Thank you, {first}! Your project consultant will collect the deposit by card, check or bank transfer. Questions? Just reply to the message we sent you.</p>}
             {financing && !r.financingOk && declinedBox}

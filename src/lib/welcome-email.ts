@@ -18,7 +18,7 @@ export async function sendWelcomeEmail(userId: string, password: string, byUserI
     db.onboardingSubmission.findFirst({ where: { userId, status: "pending" }, select: { packet: { select: { name: true } } } }),
   ]);
   let result: WelcomeResult;
-  if (!emailReady()) result = { sent: false, reason: "Email isn't connected yet (Settings → Integrations → Email)." };
+  if (!(await emailReady())) result = { sent: false, reason: "Email isn't connected yet (Settings → Integrations → Email)." };
   else {
     const first = u.name.trim().split(/\s+/)[0] || "there";
     const login = `${siteUrl()}/login`;

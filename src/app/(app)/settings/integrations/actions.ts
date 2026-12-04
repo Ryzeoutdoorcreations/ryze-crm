@@ -7,6 +7,20 @@ import { renderEmail, sendEmail } from "@/lib/email";
 import { syncProject } from "@/lib/arcsite";
 import { pushUpcomingToSiro } from "@/lib/siro";
 import { setSetting } from "@/lib/settings";
+import { INTEGRATIONS, isIntegrationId, setIntegrationState } from "@/lib/integration-switch";
+
+/** Owner only: switch an integration on or off, or remove it from RyzeOS (off + hidden + its saved settings cleared). */
+export async function integrationSwitchAction(f: FormData) {
+  const { user } = await requireAccess("settings", "edit");
+  const back = (q: string) => redirect(`/settings/integrations?${q}`);
+  if (user.role.key !== "owner") back(`error=${encodeURIComponent("Only the Owner can switch integrations on or off.")}`);
+  const id = String(f.get("id") ?? ""), to = String(f.get("to") ?? "");
+  if (!isIntegrationId(id) || !["on", "off", "removed"].includes(to)) back(`error=${encodeURIComponent("Unknown integration.")}`);
+  const key = id as keyof typeof INTEGRATIONS, name = INTEGRATIONS[key].name;
+  await setIntegrationState(key, to === "on" ? null : (to as "off" | "removed"), user.id);
+  await audit(user.id, "integration", key, to === "on" ? "switch_on" : to === "off" ? "switch_off" : "remove");
+  back(`ok=${encodeURIComponent(to === "on" ? `${name} is switched on.` : to === "off" ? `${name} is switched off. Nothing was deleted; switch it back on any time.` : `${name} was removed from RyzeOS.`)}${to === "removed" ? "" : `#${key}`}`);
+}
 
 export async function goodleapCategoryAction(f: FormData) {
   const { user } = await requireAccess("settings", "edit");

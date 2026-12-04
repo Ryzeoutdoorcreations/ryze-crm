@@ -10,6 +10,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { Prisma, type PricingUnit } from "@prisma/client";
 import { db } from "./db";
 import { audit } from "./audit";
+import { integrationOn, switchedOffMessage } from "./integration-switch";
 import { getSetting } from "./settings";
 import { salesStage } from "./sales-flow";
 import { optionTotals, applyDiscount } from "./quote-math";
@@ -18,7 +19,9 @@ import { PROPERTY_ORDER } from "@/lib/properties";
 const BASE = (process.env.ARCSITE_BASE_URL ?? "https://api.arcsite.com/v1").replace(/\/$/, "");
 const token = () => (process.env.ARCSITE_API_TOKEN ?? "").trim();
 const secret = () => (process.env.ARCSITE_WEBHOOK_SECRET ?? "").trim();
-export const arcsiteReady = () => !!token();
+export const arcsiteKeysSet = () => !!token();
+/** Keys set and not switched off in Settings > Integrations. */
+export const arcsiteReady = async () => arcsiteKeysSet() && await integrationOn("arcsite");
 
 type Address = { street?: string | null; city?: string | null; state?: string | null; zip_code?: string | null } | null;
 export type ArcProject = { id: string; name?: string | null; job_number?: string | null;
@@ -33,6 +36,7 @@ class ArcsiteError extends Error { constructor(msg: string, public status: numbe
 
 async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   if (!token()) throw new Error("ARCSITE_API_TOKEN isn't set in Netlify.");
+  if (!(await integrationOn("arcsite"))) throw new Error(switchedOffMessage("arcsite"));
   const res = await fetch(`${BASE}${path}`, { method, headers: { Authorization: `Bearer ${token()}`, Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined, cache: "no-store" });
   if (!res.ok) {
@@ -395,7 +399,7 @@ export async function pushDealToArcsite(opportunityId: string, repId: string | n
 
 /** Never lets ArcSite being down or not set up break booking. */
 export async function pushAppointmentToArcsiteQuietly(appointmentId: string) {
-  if (!arcsiteReady()) return;
+  if (!(await arcsiteReady())) return;
   // Practice appointments from training (test customers) stay inside RyzeOS.
   if (await db.appointment.count({ where: { id: appointmentId, customer: { isTest: true } } })) return;
   try { await pushAppointmentToArcsite(appointmentId); } catch (e) { console.error("ArcSite project push failed", appointmentId, (e as Error).message); }

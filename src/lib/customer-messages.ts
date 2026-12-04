@@ -147,7 +147,7 @@ async function deliver(p: { kind: MessageKind; ref: string; customer: Customer; 
     if (t.channel === "both" || t.channel === "text") {
       if (!p.customer.phone) missed.push("no phone number");
       else if (p.customer.textOptOut) missed.push("texted STOP");
-      else if (!textingReady()) missed.push("texting isn't connected");
+      else if (!(await textingReady())) missed.push("texting isn't connected");
       else {
         try { await sendCustomerText(p.customer.id, text, p.userId, p.media); done.push("text"); }
         catch (e) { missed.push(`text failed (${(e as Error).message})`); }
@@ -155,7 +155,7 @@ async function deliver(p: { kind: MessageKind; ref: string; customer: Customer; 
     }
     if (t.channel === "both" || t.channel === "email") {
       if (!p.customer.email) missed.push("no email address");
-      else if (!emailReady()) missed.push("email isn't connected");
+      else if (!(await emailReady())) missed.push("email isn't connected");
       else {
         const paragraphs = fillTemplate(t.email, vars).split(/\n+/).map((s) => s.trim()).filter(Boolean);
         const button = p.link && MESSAGE_KINDS[p.kind].button ? { label: MESSAGE_KINDS[p.kind].button!, url: p.link } : undefined;

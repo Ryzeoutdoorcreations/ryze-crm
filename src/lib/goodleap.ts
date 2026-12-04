@@ -11,16 +11,20 @@ import { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { advanceIfReady, depositFor } from "./contracts";
 import { audit } from "./audit";
+import { integrationOn, switchedOffMessage } from "./integration-switch";
 
 export const GOODLEAP_PRODUCTION_URL = "https://api.goodleap.com/posfinancing/rest/v2";
 const base = () => ((process.env.GOODLEAP_BASE_URL ?? "").trim() || GOODLEAP_PRODUCTION_URL).replace(/\/$/, "");
 export const goodleapBaseUrl = base;
 const orgId = () => (process.env.GOODLEAP_ORG_ID ?? "").trim();
 const orgKey = () => (process.env.GOODLEAP_ORG_KEY ?? "").trim();
-export const goodleapReady = () => !!base() && !!orgId() && !!orgKey();
+export const goodleapKeysSet = () => !!base() && !!orgId() && !!orgKey();
+/** Keys set and not switched off in Settings > Integrations. */
+export const goodleapReady = async () => goodleapKeysSet() && await integrationOn("goodleap");
 
 async function gl<T = unknown>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
-  if (!goodleapReady()) throw new Error("GOODLEAP_ORG_ID and GOODLEAP_ORG_KEY must both be set in Netlify.");
+  if (goodleapKeysSet() && !(await integrationOn("goodleap"))) throw new Error(switchedOffMessage("goodleap"));
+  if (!goodleapKeysSet()) throw new Error("GOODLEAP_ORG_ID and GOODLEAP_ORG_KEY must both be set in Netlify.");
   const res = await fetch(`${base()}${path}`, { method, cache: "no-store", signal: AbortSignal.timeout(10_000),
     headers: { Authorization: `Basic ${Buffer.from(`${orgId()}:${orgKey()}`).toString("base64")}`, Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined });
@@ -66,7 +70,7 @@ export async function goodleapCategories() {
 export async function goodleapStatus() {
   const keys = { GOODLEAP_ORG_ID: !!orgId(), GOODLEAP_ORG_KEY: !!orgKey() };
   const where = { baseUrl: base(), sandbox: /sandbox/i.test(base()) };
-  if (!goodleapReady()) return { ...where, keys, ok: null as boolean | null, error: null as string | null, categories: [] as { id: string; name: string }[] };
+  if (!goodleapKeysSet()) return { ...where, keys, ok: null as boolean | null, error: null as string | null, categories: [] as { id: string; name: string }[] };
   try { return { ...where, keys, ok: true, error: null, categories: await goodleapCategories() }; }
   catch (e) { return { ...where, keys, ok: false, error: (e as Error).message, categories: [] }; }
 }
@@ -123,7 +127,7 @@ export type PaymentOption = { offerId: string; name: string; monthly: number | n
 
 /** GoodLeap's offers for Ryze's install category with the estimated monthly payment for `amount` (autopay rate). */
 export async function paymentOptions(amount: number): Promise<{ options: PaymentOption[]; error?: string } | null> {
-  if (!goodleapReady() || amount <= 0) return null;
+  if (amount <= 0 || !(await goodleapReady())) return null;
   const cat = await categoryId();
   if (!cat) return { options: [], error: "Pick your install category in Settings → Integrations → GoodLeap." };
   try {
@@ -206,7 +210,7 @@ export async function refreshLoan(id: string) {
 const DONE = /fund|sold|paid|complete|closed|cancel|declin|denied|withdraw|expire/i;
 /** Hourly: refresh every loan that isn't finished. */
 export async function refreshOpenLoans() {
-  if (!goodleapReady()) return 0;
+  if (!(await goodleapReady())) return 0;
   const open = await db.financingLoan.findMany({ where: { OR: [{ status: null }, { NOT: { status: { contains: "FUND", mode: "insensitive" } } }],
     createdAt: { gte: new Date(Date.now() - 180 * 86_400_000) } }, select: { id: true, status: true }, take: 200 });
   let n = 0;

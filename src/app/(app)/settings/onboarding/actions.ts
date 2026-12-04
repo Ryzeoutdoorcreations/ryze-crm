@@ -110,7 +110,7 @@ export async function remindPaperwork(f: FormData) {
 }
 
 async function remindEmail(userId: string, byId: string) {
-  if (!emailReady()) return false;
+  if (!(await emailReady())) return false;
   const [u, by] = await Promise.all([
     db.user.findUnique({ where: { id: userId }, select: { name: true, email: true } }),
     db.user.findUnique({ where: { id: byId }, select: { name: true, email: true } }),

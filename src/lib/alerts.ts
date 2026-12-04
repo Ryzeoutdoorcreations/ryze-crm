@@ -23,7 +23,7 @@ async function quoteAudience(quoteId: string) {
 async function send(people: { id: string; email: string; name: string }[], a: { title: string; body: string; url: string; tag: string; subject: string; paragraphs: string[]; button: string }) {
   await Promise.allSettled([
     notify(people.map((u) => u.id), "quote", { title: a.title, body: a.body, url: a.url, tag: a.tag }),
-    ...(emailReady() ? people.map((u) => {
+    ...((await emailReady()) ? people.map((u) => {
       const { html, text } = renderEmail({ greeting: `Hi ${u.name.split(/\s+/)[0]},`, signoff: "RyzeOS", paragraphs: a.paragraphs, button: { label: a.button, url: `${siteUrl()}${a.url}` } });
       return sendEmail({ to: u.email, subject: a.subject, html, text });
     }) : []),

@@ -32,13 +32,13 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
   const token = inv.status === "draft" || inv.status === "void" ? null : await invoiceToken(inv.id);
   const site = process.env.URL ?? "https://ryzecrm.netlify.app";
-  const emailOn = emailReady();
+  const emailOn = (await emailReady());
   const mayVoid = canVoidInvoice(perms), mayDelete = canDeleteInvoice(session.user.role.key);
   const paidSoFar = Number(inv.paid);
   // Card payment online (Patriot gateway, or Stripe): the customer pays on our card page or the processor's page (on this device or their own) and it's recorded by itself.
-  const online = token && open && onlinePayReady() ? await payableNow(inv.id) : null;
+  const online = token && open && (await onlinePayReady()) ? await payableNow(inv.id) : null;
   // Card the customer saved for the final payment (cash/card jobs), and what it would be charged right now.
-  const card = open && patriotReady() ? await savedCardFor(inv.customerId) : null;
+  const card = open && (await patriotReady()) ? await savedCardFor(inv.customerId) : null;
   const cardOwed = card ? (online ?? await payableNow(inv.id)) : null;
   const mayCharge = can(perms, "financials", "create");
   const [voidedBy, finalizedPay] = await Promise.all([

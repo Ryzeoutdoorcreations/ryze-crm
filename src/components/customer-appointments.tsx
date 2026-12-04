@@ -39,8 +39,8 @@ export async function CustomerAppointments({ customerId, focusId, canEdit: canEd
     canEditAny ? listReps() : Promise.resolve([]),
   ]);
   if (!appts.length) return null;
-  const [omwSent, omwChannel] = await Promise.all([onMyWaySent(appts.map((a) => a.id)), messageSettings().then((m) => m.on_my_way.channel)]);
-  const omwNote = omwChannel === "email" ? "The customer gets an email." : !textingReady() && omwChannel !== "off"
+  const [omwSent, omwChannel, siroOn] = await Promise.all([onMyWaySent(appts.map((a) => a.id)), messageSettings().then((m) => m.on_my_way.channel), siroReady()]);
+  const omwNote = omwChannel === "email" ? "The customer gets an email." : !(await textingReady()) && omwChannel !== "off"
     ? (omwChannel === "text" ? "Texts start once GoHighLevel is connected, so nothing goes out yet. Switch it to email in Settings > Customer messages." : "Goes by email for now. Texts start once GoHighLevel is connected.")
     : null;
   return (
@@ -83,7 +83,7 @@ export async function CustomerAppointments({ customerId, focusId, canEdit: canEd
             )}
             {canEdit && omwChannel !== "off" && onMyWayOpen(a) ? <OnMyWay appointmentId={a.id} last={sentLine} note={omwNote} />
               : sentLine && <p className="text-sm text-slate-600">🚗 {sentLine}</p>}
-            {siroReady() && (a.status === "scheduled" || a.status === "confirmed") && (
+            {siroOn && (a.status === "scheduled" || a.status === "confirmed") && (
               <a href={`siro://record?${new URLSearchParams({ appointmentId: a.id, ...(a.opportunityId ? { opportunityId: a.opportunityId } : {}) })}`}
                 className="flex w-full items-center justify-center gap-2 rounded-lg bg-red-600 px-4 py-3 text-base font-semibold text-white shadow-sm hover:bg-red-700 sm:w-auto sm:inline-flex">
                 <span className="inline-block h-3 w-3 rounded-full bg-white" />Start recording in Siro</a>

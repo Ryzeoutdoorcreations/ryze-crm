@@ -26,7 +26,7 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
     db.crewMember.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true, userId: true } }),
     getSetting("users.appLink"),
   ]);
-  const canEmail = emailReady();
+  const canEmail = (await emailReady());
   // Onboarding paperwork status per person (newest first), for Owners and Admins.
   const paperworkOn = canManagePaperwork(me.role.key);
   const [paperwork, packets] = paperworkOn ? await Promise.all([

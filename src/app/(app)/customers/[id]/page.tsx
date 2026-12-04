@@ -557,7 +557,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       {tab === "texts" && texts && (
         <section id="texts">
           <div className="mb-1 flex justify-end px-1"><Link href={`/texts/${c.id}`} className="text-sm text-violet-700">Full screen</Link></div>
-          <TextConversation customerId={c.id} initial={texts.rows} optOut={texts.optOut} canSend={canSendTexts(perms)} ready={textingReady()} templates={textTemplates} />
+          <TextConversation customerId={c.id} initial={texts.rows} optOut={texts.optOut} canSend={canSendTexts(perms)} ready={(await textingReady())} templates={textTemplates} />
         </section>
       )}
 
@@ -603,7 +603,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
 
         {can(perms, "financials") && <FinancingCard customerId={c.id} back={tabHref("details")} ok={sp.finok} error={sp.finerror}
           canLink={can(perms, "financials", "create") || can(perms, "financials", "edit")} canInstall={can(perms, "financials", "edit") || can(perms, "production", "edit")} />}
-        {arcsiteReady() && (() => {
+        {(await arcsiteReady()) && (() => {
           const open = c.opportunities.filter((o) => !o.stage.isLost);
           const projects = [...new Map([...c.opportunities.filter((o) => o.arcsiteProjectId).map((o) => [o.arcsiteProjectId!, o.title] as const),
             ...c.quotes.filter((q) => q.arcsiteProjectId).map((q) => [q.arcsiteProjectId!, q.title ?? "ArcSite project"] as const)])];
@@ -645,8 +645,8 @@ export default async function CustomerPage({ params, searchParams }: { params: P
               {sp.portal && <p className="mt-2 rounded-lg bg-slate-50 p-2 text-sm text-slate-700">{sp.portal}</p>}
               <form action={sendPortalLinkAction} className="mt-3 flex flex-wrap gap-2">
                 <input type="hidden" name="customerId" value={c.id} />
-                {c.phone && textingReady() && !c.textOptOut && <button name="by" value="text" className={small}>Text link</button>}
-                {c.email && emailReady() && <button name="by" value="email" className={small}>Email link</button>}
+                {c.phone && (await textingReady()) && !c.textOptOut && <button name="by" value="text" className={small}>Text link</button>}
+                {c.email && (await emailReady()) && <button name="by" value="email" className={small}>Email link</button>}
                 <CopyLink text={link} label="Copy link" className={small} />
                 <a href={link} target="_blank" rel="noreferrer" className={small}>Open as customer ↗</a>
               </form>

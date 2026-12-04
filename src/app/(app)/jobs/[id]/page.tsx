@@ -85,7 +85,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   const pendingCos = coEditor ? await db.changeOrder.findMany({ where: { jobId: job.id, status: { in: ["draft", "sent", "viewed"] } }, orderBy: { number: "asc" }, select: { id: true, number: true, status: true } }) : [];
   const toOrder = job.stage?.key === TO_ORDER ? await orderAheadFor(job.quoteId) : null;
   const senders = sentUps.length ? await db.user.findMany({ where: { id: { in: sentUps.map((u) => u.sentById).filter(Boolean) as string[] } }, select: { id: true, name: true } }) : [];
-  const via = [job.customer.phone && textingReady() ? "text" : null, job.customer.email && emailReady() ? "email" : null].filter(Boolean).join(" + ") || (job.customer.phone || job.customer.email ? "text / email (not connected here)" : "(no phone or email on file)");
+  const via = [job.customer.phone && (await textingReady()) ? "text" : null, job.customer.email && (await emailReady()) ? "email" : null].filter(Boolean).join(" + ") || (job.customer.phone || job.customer.email ? "text / email (not connected here)" : "(no phone or email on file)");
   const noteCount = timeline.filter((a) => a.type === "job_note").length;
   const live = job.invoices.filter((i) => i.status !== "void");
   const invoiced = live.reduce((s, i) => s + Number(i.total), 0), paid = live.reduce((s, i) => s + Number(i.paid), 0);

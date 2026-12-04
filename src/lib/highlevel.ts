@@ -5,11 +5,14 @@
  * so it also shows in HighLevel's Conversations like any other text.
  */
 import { e164 } from "./phone";
+import { integrationOn, switchedOffMessage } from "./integration-switch";
 
 const BASE = process.env.GHL_BASE_URL || "https://services.leadconnectorhq.com";
 const VERSION = process.env.GHL_API_VERSION || "2021-07-28";
 
-export const ghlReady = () => !!(process.env.GHL_TOKEN?.trim() && process.env.GHL_LOCATION_ID?.trim());
+export const ghlKeysSet = () => !!(process.env.GHL_TOKEN?.trim() && process.env.GHL_LOCATION_ID?.trim());
+/** Keys set and not switched off in Settings > Integrations. */
+export const ghlReady = async () => ghlKeysSet() && await integrationOn("highlevel");
 const headers = () => ({ Authorization: `Bearer ${process.env.GHL_TOKEN!.trim()}`, Version: VERSION, "Content-Type": "application/json", Accept: "application/json" });
 const why = (j: unknown, status: number) => {
   const o = j as { message?: string | string[]; error?: string; msg?: string };
@@ -17,6 +20,7 @@ const why = (j: unknown, status: number) => {
 };
 
 async function call<T>(path: string, init: RequestInit = {}) {
+  if (!(await integrationOn("highlevel"))) throw new Error(switchedOffMessage("highlevel"));
   const res = await fetch(`${BASE}${path}`, { ...init, headers: headers(), signal: AbortSignal.timeout(15_000) });
   const j = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(`HighLevel: ${why(j, res.status)}`);
@@ -77,7 +81,7 @@ export async function ghlContactByPhone(phone: string) {
 /** For Settings → Integrations: are the keys set, and does HighLevel accept them? */
 export async function ghlStatus() {
   const keys = { GHL_TOKEN: !!process.env.GHL_TOKEN?.trim(), GHL_LOCATION_ID: !!process.env.GHL_LOCATION_ID?.trim() };
-  if (!ghlReady()) return { keys, ok: null as boolean | null, error: null as string | null, readTexts: false, readError: null as string | null };
+  if (!ghlKeysSet()) return { keys, ok: null as boolean | null, error: null as string | null, readTexts: false, readError: null as string | null };
   try {
     await call(`/contacts/?locationId=${encodeURIComponent(process.env.GHL_LOCATION_ID!.trim())}&limit=1`);
     // Two-way texting also needs to read conversations; an older token may only have contact and send scopes.

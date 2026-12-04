@@ -9,7 +9,7 @@ const tone = (s?: string | null) => !s ? "bg-slate-100 text-slate-700" : /fund|p
 /** GoodLeap loans for a customer (or one job): status, link a loan, and "install complete". */
 export async function FinancingCard({ customerId, jobId, back, canLink, canInstall, ok, error }:
   { customerId: string; jobId?: string; back: string; canLink: boolean; canInstall: boolean; ok?: string; error?: string }) {
-  if (!goodleapReady()) return null;
+  if (!(await goodleapReady())) return null;
   const loans = await db.financingLoan.findMany({ where: { customerId }, orderBy: { createdAt: "desc" } });
   if (!loans.length && !canLink) return null;
   return (

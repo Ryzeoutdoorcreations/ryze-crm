@@ -7,6 +7,7 @@
 import { NextResponse } from "next/server";
 import { highlevelKeyOk, recordText, syncContactTexts } from "@/lib/customer-texts";
 import { ghlContact } from "@/lib/highlevel";
+import { integrationOn } from "@/lib/integration-switch";
 
 type Body = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
@@ -15,6 +16,8 @@ const obj = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? (
 export async function POST(req: Request) {
   const url = new URL(req.url);
   if (!highlevelKeyOk(req.headers.get("x-ryze-key") ?? url.searchParams.get("key"))) return NextResponse.json({ error: "Wrong or missing key" }, { status: 401 });
+  // Switched off: ignore it (texts sent while off are read back from HighLevel once it's switched on again).
+  if (!(await integrationOn("highlevel"))) return NextResponse.json({ ok: true, skipped: "HighLevel is switched off in RyzeOS" });
   let b: Body;
   try { b = (await req.json()) as Body; } catch { return NextResponse.json({ error: "Send JSON" }, { status: 400 }); }
   const msg = obj(b.message);

@@ -279,7 +279,12 @@ function blockWallMats(hex: string, lenIn: number, hIn: number, aniso: number, l
     if (usePhoto) t.repeat.set(u / 3, h / 2); else t.repeat.set(u, h);
     t.needsUpdate = true; return mat("#ffffff", { map: t, roughness: 0.95 });
   };
-  const top = mat(`#${new THREE.Color(hex).offsetHSL(0, 0, 0.04).getHexString()}`, { roughness: 0.95 });
+  // the top shows the same blocks seen from above: one layer of the tile stretched across the 8" depth, a joint every block
+  const top = (() => {
+    const t = (usePhoto ? fillTex({ key: `wall:${photo}`, url: photo, ft: 3 }, aniso) : blockTex(hex, lenIn, hIn, aniso)).clone();
+    if (usePhoto) t.repeat.set(len / 3, 1 / 6); else t.repeat.set(len, hIn / 12);
+    t.needsUpdate = true; return mat("#ffffff", { map: t, roughness: 0.95 });
+  })();
   return [face(w), face(w), top, top, face(len), face(len)];
 }
 

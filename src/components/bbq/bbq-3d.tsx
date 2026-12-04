@@ -448,7 +448,12 @@ function build(design: BbqDesign, pal: BbqPalette, acc: Map<string, Accessory>, 
   const g = new THREE.Group();
   const m = makeMats(pal);
   const bad = new Set(itemProblems(design, acc));
-  design.islands.forEach((i, n) => g.add(buildIsland(i, n, design, acc, m, selected, bad)));
+  // An island with its own colors gets its own materials (the steel and glass are shared).
+  design.islands.forEach((i, n) => {
+    const own = n > 0 && i.look && pal.islands?.[n];
+    const mm = own ? { ...makeMats({ ...pal, ...pal.islands[n] }), steel: m.steel, darkSteel: m.darkSteel, black: m.black, glass: m.glass } : m;
+    g.add(buildIsland(i, n, design, acc, mm, selected, bad));
+  });
   design.firepits.forEach((p, n) => g.add(buildFirepit(p, n, m)));
   // Paver patio under everything.
   const b = bounds(design);

@@ -4,8 +4,8 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import {
   DEPTH, LIMITS, PIT_HEIGHT, frontEdge, pitFoot, pitPerimeter, bbqChecklist, bbqLines, bbqPalette, faceFinish, fitAt, ft, islandLength, islandOutline, itemProblems, legLength, legOuterKey,
-  newFirepit, newIsland, pitCap, runOf, islandRuns, barRuns, runWords, runStart, shortName, unpricedParts, usesStone, usesStucco,
-  STUCCO_TEXTURES, swatchBg, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices, type ColorChoice, type FaceKey, type Finish, type Firepit, type FirepitStyle, type Island, type Placed, type Run,
+  newFirepit, newIsland, pitCap, runOf, islandRuns, barRuns, runWords, runStart, shortName, unpricedParts, usesStone, usesStucco, islandLook, islandUses,
+  STUCCO_TEXTURES, swatchBg, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices, type ColorChoice, type IslandLook, type FaceKey, type Finish, type Firepit, type FirepitStyle, type Island, type Placed, type Run,
 } from "@/lib/bbq-design";
 import type { Bbq3DHandle, BbqViewName } from "./bbq-3d";
 import { BbqPlan, type PlanPick } from "./bbq-plan";
@@ -80,6 +80,8 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
 }) {
   const [d, setD] = useState<BbqDesign>(initial);
   const [pick, setPick] = useState<PlanPick>(initial.islands.length ? { kind: "island", index: 0 } : initial.firepits.length ? { kind: "pit", index: 0 } : null);
+  /** Which island the countertop, stucco and stone picks are for. */
+  const [lookIdx, setLookIdx] = useState(0);
   const [selItem, setSelItem] = useState<string | null>(null);
   const [brush, setBrush] = useState<Finish | null>(null);
   const [show, setShow] = useState(false);
@@ -157,12 +159,33 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
     setPick({ kind: "island", index: n });
   };
   const removeIsland = (n: number) => {
-    set((x) => ({ ...x, islands: x.islands.filter((_, k) => k !== n),
-      items: x.items.filter((p) => p.island !== n).map((p) => (p.island > n ? { ...p, island: p.island - 1 } : p)) }));
+    set((x) => {
+      const islands = x.islands.filter((_, k) => k !== n);
+      // Island 1's picks are the design's own: when island 1 goes, the next island keeps its own colors by taking that place.
+      const lift = n === 0 && islands[0]?.look ? islands[0].look : null;
+      if (lift) islands[0] = { ...islands[0], look: null };
+      return { ...x, ...(lift ?? {}), islands,
+      items: x.items.filter((p) => p.island !== n).map((p) => (p.island > n ? { ...p, island: p.island - 1 } : p)) };
+    });
+    setLookIdx(0);
     setPick(d.islands.length > 1 ? { kind: "island", index: 0 } : d.firepits.length ? { kind: "pit", index: 0 } : null);
   };
   const setFace = (n: number, k: FaceKey, f: Finish) => setIsland(n, { faces: { ...d.islands[n].faces, [k]: f } });
   const setAllFaces = (n: number, f: Finish) => setIsland(n, { faces: Object.fromEntries(islandOutline(d.islands[n]).map((e) => [e.key, f])) });
+
+  // ── Colors (island 1's are the design's own; later islands can have their own) ──
+  const li = lookIdx < d.islands.length ? lookIdx : 0;
+  const ownLook = li > 0 && !!d.islands[li]?.look;
+  const look = islandLook(d, li);
+  const setLook = (patch: Partial<IslandLook>) => {
+    if (!ownLook) { set(patch); return; }
+    set((x) => ({ ...x, islands: x.islands.map((i, k) => (k === li && i.look ? { ...i, look: { ...i.look, ...patch } } : i)) }));
+  };
+  const setOwnLook = (on: boolean) => set((x) => ({ ...x, islands: x.islands.map((i, k) => (k === li ? { ...i, look: on ? islandLook(x, 0) : null } : i)) }));
+  const lookIsl = d.islands[li];
+  const showStucco = ownLook ? !!lookIsl && islandUses(lookIsl, "stucco") : li > 0 && lookIsl ? islandUses(lookIsl, "stucco") || usesStucco(d) : usesStucco(d);
+  const showStone = ownLook ? !!lookIsl && islandUses(lookIsl, "stone") : li > 0 && lookIsl ? islandUses(lookIsl, "stone") || usesStone(d) : usesStone(d);
+  const sharedNote = li > 0 && !ownLook ? "Same as Island 1. Tap \"Its own colors\" to pick different ones." : null;
 
   // ── Fire pits ──
   const pitIdx = pick?.kind === "pit" ? pick.index : -1;
@@ -439,12 +462,27 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
                 </section>
               )}
 
+              {/* Colors: with more than one island, pick which island they're for */}
+              {d.islands.length > 1 && (
+                <section className={card}>
+                  <h2 className={h2}>Colors for</h2>
+                  <div className="flex flex-wrap gap-2">
+                    {d.islands.map((i, n) => <Toggle key={n} on={li === n} onClick={() => setLookIdx(n)}>Island {n + 1}{n > 0 && i.look ? " ★" : ""}</Toggle>)}
+                  </div>
+                  {li > 0 && (
+                    <div className="mt-3 grid grid-cols-2 gap-2">
+                      <Toggle on={!ownLook} onClick={() => setOwnLook(false)}>Same as Island 1</Toggle>
+                      <Toggle on={ownLook} onClick={() => setOwnLook(true)}>Its own colors</Toggle>
+                    </div>)}
+                  <p className="mt-2 text-xs text-slate-500">{li === 0 ? `Island 1's picks${d.firepits.length ? " (the fire pits use them too)" : ""}. Islands set to "Same as Island 1" follow them.` : ownLook ? `Picks below change Island ${li + 1} only.` : sharedNote}</p>
+                </section>)}
+
               {/* Countertop */}
               {d.islands.length > 0 && (
                 <section className={card}>
-                  <h2 className={h2}>Countertop</h2>
-                  <Chips value={d.counterStyle} onPick={(k) => set({ counterStyle: k })} options={choices.counterStyles.map((s) => ({ key: s, label: s }))} />
-                  <Swatches list={choices.counterColors} value={d.counterColor} onPick={(n) => set({ counterColor: n })} empty="No countertop colors set up yet (Settings, BBQ island designer)." />
+                  <h2 className={h2}>Countertop{d.islands.length > 1 ? ` · Island ${li + 1}` : ""}</h2>
+                  <Chips value={look.counterStyle} onPick={(k) => setLook({ counterStyle: k })} options={choices.counterStyles.map((s) => ({ key: s, label: s }))} />
+                  <Swatches list={choices.counterColors} value={look.counterColor} onPick={(n) => setLook({ counterColor: n })} empty="No countertop colors set up yet (Settings, BBQ island designer)." />
                 </section>)}
               {d.firepits.length > 0 && (
                 <section className={card}>
@@ -453,26 +491,26 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
                     {d.capColor && <button type="button" onClick={() => set({ capColor: null })} className="font-semibold text-violet-700 underline">Match the countertop instead</button>}</p>}
                   <Swatches list={choices.counterColors} value={pitCap(d)} onPick={(n) => set({ capColor: n })} empty="No tile colors set up yet (Settings, BBQ island designer)." />
                 </section>)}
-              {usesStucco(d) && (
+              {showStucco && (
                 <section className={card}>
-                  <h2 className={h2}>Stucco</h2>
+                  <h2 className={h2}>Stucco{d.islands.length > 1 ? ` · Island ${li + 1}` : ""}</h2>
                   <div className="grid grid-cols-2 gap-2">
                     {STUCCO_TEXTURES.map((t) => {
-                      const on = d.stuccoTexture === t.key;
+                      const on = look.stuccoTexture === t.key;
                       return (
-                        <button key={t.key} type="button" onClick={() => set({ stuccoTexture: t.key })} aria-pressed={on}
+                        <button key={t.key} type="button" onClick={() => setLook({ stuccoTexture: t.key })} aria-pressed={on}
                           className={`flex items-center gap-3 rounded-xl border p-2 text-left text-sm font-medium transition active:scale-95 ${on ? "border-violet-600 ring-2 ring-violet-300 text-violet-900" : "border-slate-200 text-slate-700"}`}>
                           <span className="h-12 w-12 shrink-0 rounded-lg border border-black/10" style={{ background: swatchBg({ hex: "#ddd", img: t.img }) }} />
                           <span className="leading-tight">{t.label}</span>
                         </button>);
                     })}
                   </div>
-                  <Swatches list={choices.stuccoColors} value={d.stuccoColor} onPick={(n) => set({ stuccoColor: n })} empty="No stucco colors set up yet." />
+                  <Swatches list={choices.stuccoColors} value={look.stuccoColor} onPick={(n) => setLook({ stuccoColor: n })} empty="No stucco colors set up yet." />
                 </section>)}
-              {usesStone(d) && (
+              {showStone && (
                 <section className={card}>
-                  <h2 className={h2}>Stacked stone color</h2>
-                  <Swatches list={choices.stoneColors} value={d.stoneColor} onPick={(n) => set({ stoneColor: n })} empty="No stacked stone colors set up yet." />
+                  <h2 className={h2}>Stacked stone color{d.islands.length > 1 ? ` · Island ${li + 1}` : ""}</h2>
+                  <Swatches list={choices.stoneColors} value={look.stoneColor} onPick={(n) => setLook({ stoneColor: n })} empty="No stacked stone colors set up yet." />
                 </section>)}
 
               {/* Grill & accessories from the price book */}

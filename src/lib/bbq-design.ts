@@ -50,6 +50,8 @@ export type Island = {
   /** Raised backsplash with bar seating along the back (and along the outside of the L's leg). */
   bar: boolean;
   barLeg: boolean;
+  /** Its own countertop, stucco and stone picks (islands after the first; David 2026-12-03). Missing = same as island 1. */
+  look?: IslandLook | null;
   /** Where it sits in the yard (center of the main run, feet) and which way it faces (degrees, 0 = cook side toward the front). */
   x: number;
   z: number;
@@ -103,6 +105,13 @@ export function frontEdge(d: Pick<BbqDesign, "islands" | "firepits">) {
   return Number.isFinite(z) ? z : null;
 }
 export type StuccoTexture = "smooth" | "textured";
+/** Countertop, stucco and stone picks. The design's own fields are island 1's (and the fire pits'); later islands can have their own. */
+export type IslandLook = { counterStyle: string | null; counterColor: string | null; stuccoColor: string | null; stuccoTexture: StuccoTexture | null; stoneColor: string | null };
+export const LOOK_KEYS: (keyof IslandLook)[] = ["counterStyle", "counterColor", "stuccoColor", "stuccoTexture", "stoneColor"];
+const baseLook = (d: BbqDesign): IslandLook => ({ counterStyle: d.counterStyle, counterColor: d.counterColor, stuccoColor: d.stuccoColor, stuccoTexture: d.stuccoTexture, stoneColor: d.stoneColor });
+/** The picks that apply to island n: its own when it has them, else island 1's. */
+export const islandLook = (d: BbqDesign, n: number): IslandLook => { const own = n > 0 ? d.islands[n]?.look : null; return own ? { ...own } : baseLook(d); };
+export const hasOwnLook = (d: BbqDesign) => d.islands.some((i, n) => n > 0 && !!i.look);
 export const STUCCO_TEXTURES: { key: StuccoTexture; label: string; img: string }[] = [
   { key: "smooth", label: "Smooth (Freestyle)", img: "/bbq/stucco/freestyle.webp" },
   { key: "textured", label: "Textured (Sandblast)", img: "/bbq/stucco/sandblast.webp" },
@@ -347,14 +356,17 @@ const FACE_KEYS: FaceKey[] = ["front", "back", "left", "right", "legInner", "leg
 export function cleanBbq(raw: unknown): BbqDesign {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 80) : null);
-  const islands: Island[] = (Array.isArray(r.islands) ? r.islands : []).slice(0, LIMITS.maxIslands).map((v): Island => {
+  const islands: Island[] = (Array.isArray(r.islands) ? r.islands : []).slice(0, LIMITS.maxIslands).map((v, n): Island => {
     const o = (v ?? {}) as Record<string, unknown>;
     const faces: Island["faces"] = {};
     const f = (o.faces ?? {}) as Record<string, unknown>;
     for (const k of FACE_KEYS) if (f[k] === "stucco" || f[k] === "stone") faces[k] = f[k] as Finish;
     const len = o.length === null || o.length === undefined || o.length === "" ? null : Math.round(clamp(o.length, LIMITS.minLength, LIMITS.maxLength, PREVIEW_LENGTH));
     const shape = o.shape === "L" ? "L" : "straight";
-    return { length: len, shape, legLength: Math.round(clamp(o.legLength, LIMITS.minLeg, LIMITS.maxLeg, 8)), legSide: o.legSide === "left" ? "left" : "right", faces,
+    const lk = o.look && typeof o.look === "object" ? (o.look as Record<string, unknown>) : null;
+    const look: IslandLook | null = lk ? { counterStyle: str(lk.counterStyle), counterColor: str(lk.counterColor), stuccoColor: str(lk.stuccoColor),
+      stuccoTexture: lk.stuccoTexture === "smooth" || lk.stuccoTexture === "textured" ? lk.stuccoTexture : null, stoneColor: str(lk.stoneColor) } : null;
+    return { look: n > 0 ? look : null, length: len, shape, legLength: Math.round(clamp(o.legLength, LIMITS.minLeg, LIMITS.maxLeg, 8)), legSide: o.legSide === "left" ? "left" : "right", faces,
       bar: !!o.bar, barLeg: shape === "L" && !!o.barLeg, x: Math.round(clamp(o.x, -LIMITS.yard, LIMITS.yard, 0) * 2) / 2, z: Math.round(clamp(o.z, -LIMITS.yard, LIMITS.yard, 0) * 2) / 2, rot: rotOf(o.rot) };
   });
   const firepits: Firepit[] = (Array.isArray(r.firepits) ? r.firepits : []).slice(0, LIMITS.maxFirepits).map((v): Firepit => {
@@ -382,7 +394,9 @@ export function ft(n: number) { const whole = Math.floor(n + 1e-9); const inch =
 // ───────────── Measurements ─────────────
 /** Countertop length along the islands' cook side: straight = length, L = both legs' outside lengths minus the shared 3 ft corner. */
 export const linearFeet = (i: Island) => (i.shape === "L" ? islandLength(i) + legLength(i) - DEPTH : islandLength(i));
-const usesFinish = (d: BbqDesign, f: Finish) => d.islands.some((i) => faceKeys(i).some((k) => faceFinish(i, k) === f)) || d.firepits.some((p) => p.style && p.finish === f);
+export const islandUses = (i: Island, f: Finish) => faceKeys(i).some((k) => faceFinish(i, k) === f);
+/** Island 1, the islands without their own picks, and the fire pits share the design's colors. */
+const usesFinish = (d: BbqDesign, f: Finish) => d.islands.some((i, n) => (n === 0 || !i.look) && islandUses(i, f)) || d.firepits.some((p) => p.style && p.finish === f);
 export const usesStucco = (d: BbqDesign) => usesFinish(d, "stucco");
 export const usesStone = (d: BbqDesign) => usesFinish(d, "stone");
 const barOn = (i: Island, k: FaceKey) => (k === "back" && i.bar) || (i.shape === "L" && i.barLeg && k === legOuterKey(i));
@@ -405,12 +419,14 @@ export const FIREPIT_LABEL: Record<FirepitStyle, string> = { square: "Square fir
 // ───────────── Choices (Settings > BBQ island designer) ─────────────
 export type BbqChoices = { counterStyles: string[]; counterColors: ColorChoice[]; stuccoColors: ColorChoice[]; stoneColors: ColorChoice[] };
 export const colorHex = (list: ColorChoice[], name: string | null, fallback: string) => list.find((c) => c.name === name)?.hex ?? fallback;
-export type BbqPalette = { counter: string; /** Photo of the countertop, used as the 3D texture. */ counterImg: string | null; counterName: string; counterStyle: string; stucco: string; stuccoImg: string | null; stone: string; /** Photo of the stacked stone, used as the 3D texture. */ stoneImg: string | null; /** Fire pit cap tile. */ cap: string; capImg: string | null; capName: string };
-export const bbqPalette = (d: BbqDesign, c: BbqChoices): BbqPalette => ({
-  counter: colorHex(c.counterColors, d.counterColor, "#d9d7d2"), counterImg: c.counterColors.find((x) => x.name === d.counterColor)?.img ?? null, counterName: d.counterColor ?? "", counterStyle: d.counterStyle ?? "",
-  stucco: colorHex(c.stuccoColors, d.stuccoColor, "#d8cbb6"), stuccoImg: STUCCO_TEXTURES.find((t) => t.key === d.stuccoTexture)?.img ?? null, stone: colorHex(c.stoneColors, d.stoneColor, "#9a8f80"), stoneImg: c.stoneColors.find((x) => x.name === d.stoneColor)?.img ?? null,
+export type BbqPalette = IslandPalette & { /** Each island's own colors (same as the rest unless it has its own picks). */ islands: IslandPalette[] };
+export type IslandPalette = { counter: string; /** Photo of the countertop, used as the 3D texture. */ counterImg: string | null; counterName: string; counterStyle: string; stucco: string; stuccoImg: string | null; stone: string; /** Photo of the stacked stone, used as the 3D texture. */ stoneImg: string | null; /** Fire pit cap tile. */ cap: string; capImg: string | null; capName: string };
+const lookPalette = (l: IslandLook, d: BbqDesign, c: BbqChoices): IslandPalette => ({
+  counter: colorHex(c.counterColors, l.counterColor, "#d9d7d2"), counterImg: c.counterColors.find((x) => x.name === l.counterColor)?.img ?? null, counterName: l.counterColor ?? "", counterStyle: l.counterStyle ?? "",
+  stucco: colorHex(c.stuccoColors, l.stuccoColor, "#d8cbb6"), stuccoImg: STUCCO_TEXTURES.find((t) => t.key === l.stuccoTexture)?.img ?? null, stone: colorHex(c.stoneColors, l.stoneColor, "#9a8f80"), stoneImg: c.stoneColors.find((x) => x.name === l.stoneColor)?.img ?? null,
   cap: colorHex(c.counterColors, pitCap(d), "#d9d7d2"), capImg: c.counterColors.find((x) => x.name === pitCap(d))?.img ?? null, capName: pitCap(d) ?? "",
 });
+export const bbqPalette = (d: BbqDesign, c: BbqChoices): BbqPalette => ({ ...lookPalette(baseLook(d), d, c), islands: d.islands.map((_, n) => lookPalette(islandLook(d, n), d, c)) });
 /** The fire pit cap tile: its own pick, else the island countertop's. */
 export const pitCap = (d: BbqDesign) => d.capColor ?? d.counterColor;
 
@@ -434,6 +450,12 @@ export function bbqChecklist(d: BbqDesign | null, acc?: Map<string, Accessory>):
     items.push({ key: "stuccoColor", label: "Stucco color", done: !!x.stuccoColor, value: x.stuccoColor ?? undefined });
   }
   if (usesStone(x)) items.push({ key: "stoneColor", label: "Stacked stone color", done: !!x.stoneColor, value: x.stoneColor ?? undefined });
+  x.islands.forEach((i, n) => {
+    if (n === 0 || !i.look) return;
+    const l = i.look;
+    const need = [!!l.counterStyle, !!l.counterColor, ...(islandUses(i, "stucco") ? [!!l.stuccoTexture, !!l.stuccoColor] : []), ...(islandUses(i, "stone") ? [!!l.stoneColor] : [])];
+    items.push({ key: `look${n}`, label: `Island ${n + 1} colors`, done: need.every(Boolean), value: lookWords(i, l) || undefined });
+  });
   x.firepits.forEach((p, n) => {
     const name = x.firepits.length > 1 ? `Fire pit ${n + 1}` : "Fire pit";
     items.push({ key: `pit${n}`, label: `${name} shape and size`, done: !!p.style, value: p.style ? `${p.style === "square" ? "Square" : "Rectangle"}, ${pitSizeWords(p)}` : undefined });
@@ -446,6 +468,15 @@ export function bbqChecklist(d: BbqDesign | null, acc?: Map<string, Accessory>):
 }
 export const bbqComplete = (d: BbqDesign | null, acc?: Map<string, Accessory>) => bbqChecklist(d, acc).every((i) => i.done);
 export const bbqMissing = (d: BbqDesign | null, acc?: Map<string, Accessory>) => bbqChecklist(d, acc).filter((i) => !i.done).map((i) => i.label.toLowerCase());
+
+/** An island's own picks in words: "Porcelain tile Onyx Noir countertop; Cotton 442 smooth stucco; Jura Slate stacked stone". */
+export function lookWords(i: Island, l: IslandLook) {
+  const counter = [l.counterStyle, l.counterColor].filter(Boolean).join(" ");
+  const tex = l.stuccoTexture === "smooth" ? "smooth" : l.stuccoTexture === "textured" ? "textured" : "";
+  return [counter ? `${counter} countertop` : null,
+    islandUses(i, "stucco") && (l.stuccoColor || tex) ? `${[l.stuccoColor, tex].filter(Boolean).join(" ")} stucco` : null,
+    islandUses(i, "stone") && l.stoneColor ? `${l.stoneColor} stacked stone` : null].filter(Boolean).join("; ");
+}
 
 /** Where each item sits, in words, for the crew. */
 export function itemWords(d: BbqDesign, acc: Map<string, Accessory>) {
@@ -467,6 +498,9 @@ export function bbqRows(d: BbqDesign, acc: Map<string, Accessory>): { label: str
     rows.push({ label: name, value: `${i.shape === "L" ? `L shape, ${ft(islandLength(i))} × ${ft(legLength(i))} (leg on the ${i.legSide})` : `${ft(islandLength(i))} long × 3′ deep`}${i.bar || i.barLeg ? ", raised bar with seating" : ""}` });
     rows.push({ label: `${name} facing`, value: stone.length === 0 ? "Stucco all around" : stone.length === outline.length ? "Stacked stone all around" : `Stacked stone: ${stone.join(", ")}; stucco on the rest` });
   });
+  d.islands.forEach((i, n) => { if (n > 0 && i.look) rows.push({ label: `Island ${n + 1} colors`, value: lookWords(i, i.look) || "Not picked yet" }); });
+  const own = hasOwnLook(d);
+  if (own) rows.push({ label: "Colors", value: `Island 1${d.islands.some((i, n) => n > 0 && !i.look) ? " and the islands without their own colors" : ""}${d.firepits.length ? " and the fire pits" : ""} use the picks below` });
   if (d.islands.length) rows.push({ label: "Countertop", value: [d.counterStyle, d.counterColor].filter(Boolean).join(" · ") || "Not picked yet" });
   if (d.firepits.length) rows.push({ label: "Fire pit cap", value: pitCap(d) ?? "Not picked yet" });
   if (usesStucco(d) && d.stuccoTexture) rows.push({ label: "Stucco finish", value: stuccoTextureLabel(d.stuccoTexture)! });
@@ -540,17 +574,24 @@ export function bbqLines(d: BbqDesign, price: BbqPrices, cost: BbqCosts, acc: Ma
   d.islands.forEach((i, n) => {
     if (i.length === null) return;
     const lf = linearFeet(i);
-    const counter = [d.counterStyle, d.counterColor].filter(Boolean).join(" ");
+    const l = islandLook(d, n);
+    const counter = [l.counterStyle, l.counterColor].filter(Boolean).join(" ");
+    const own = n > 0 && !!i.look;
+    const colors = own ? [islandUses(i, "stucco") && l.stuccoColor ? `Stucco: ${[l.stuccoColor, stuccoTextureLabel(l.stuccoTexture)].filter(Boolean).join(", ")}` : null,
+      islandUses(i, "stone") && l.stoneColor ? `Stacked stone: ${l.stoneColor}` : null].filter(Boolean).join(". ") : "";
     add({ name: `Outdoor kitchen island${d.islands.length > 1 ? ` ${n + 1}` : ""}${i.shape === "L" ? ", L shape" : ""}, ${lf} lin ft`, unit: "LINFT", quantity: lf, unitPrice: price.islandPerFt, unitCost: cost.islandPerFt,
       productId: islandProductId, qtyNote: `${lf} lin ft`,
-      description: [`${i.shape === "L" ? `${ft(islandLength(i))} × ${ft(legLength(i))} L shape` : `${ft(islandLength(i))} long`}, 3′ deep, steel frame`, finishWords(i), counter ? `${counter} countertop` : null].filter(Boolean).join(". ") + "." });
+      description: [`${i.shape === "L" ? `${ft(islandLength(i))} × ${ft(legLength(i))} L shape` : `${ft(islandLength(i))} long`}, 3′ deep, steel frame`, finishWords(i), counter ? `${counter} countertop` : null, colors || null].filter(Boolean).join(". ") + "." });
     const bf = barFeet(i);
     if (bf) add({ name: `Raised bar with seating${d.islands.length > 1 ? `, island ${n + 1}` : ""}`, unit: "LINFT", quantity: bf, unitPrice: price.barPerFt, unitCost: cost.barPerFt, qtyNote: `${bf} lin ft`,
       description: "Backsplash raised to bar height (42″) with a bar top overhang for stools. Extra over the island price." });
   });
   const sa = Math.ceil(stoneArea(d));
   if (sa > 0) add({ name: "Stacked stone facing (upgrade from stucco)", unit: "SQFT", quantity: sa, unitPrice: price.stonePerSqft, unitCost: cost.stonePerSqft, qtyNote: `${sa} sq ft`,
-    description: d.stoneColor ? `Color: ${d.stoneColor}.` : null });
+    description: (() => {
+      const cs = [...new Set([...(usesStone(d) && d.stoneColor ? [d.stoneColor] : []), ...d.islands.flatMap((i, n) => (n > 0 && i.look && islandUses(i, "stone") && i.look.stoneColor ? [i.look.stoneColor] : []))])];
+      return cs.length ? `Color: ${cs.join(", ")}.` : null;
+    })() });
   // Accessories: one line per price book item, with how many.
   const counts = new Map<string, number>();
   for (const p of d.items) if (acc.has(p.productId) && d.islands[p.island]) counts.set(p.productId, (counts.get(p.productId) ?? 0) + 1);

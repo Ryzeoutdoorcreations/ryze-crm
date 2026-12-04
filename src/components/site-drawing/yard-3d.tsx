@@ -141,6 +141,39 @@ function buildHouse(raw: XY[]) {
   return g;
 }
 
+/** Tree or plant? (David 2026-12-03: plants look small like a plant, trees stay trees.) By the name first, then by size. */
+const TREE_WORDS = /tree|palm|\bbox\b|mesquite|palo verde|oak|\bash\b|elm|pine|olive|acacia|ironwood|sissoo|willow|eucalyptus|citrus|orange|lemon|ficus/;
+const PLANT_WORDS = /plant|shrub|bush|gallon|\bgal\b|agave|aloe|cactus|cacti|succulent|yucca|grass|flower|lantana|sage|bougainvillea|rosemary|lavender|hesperaloe|ruellia|emu|jasmine|boxwood|hedge|groundcover|perennial|annual/;
+const AGAVE_WORDS = /agave|aloe|yucca|hesperaloe|succulent|desert spoon|sotol/;
+const BLOOM_WORDS = /lantana|bougainvillea|sage|flower|ruellia|emu|lavender|rose|hibiscus|bird of paradise|perennial|annual/;
+export const isTreeShape = (name: string, size: number) => TREE_WORDS.test(name) ? true : PLANT_WORDS.test(name) ? false : size >= 5;
+
+/** A plant: a low leafy shrub (with flowers for bloomers) or an agave-style rosette, never taller than about 3 ft. */
+function plant(x: number, z: number, d: number, name: string, seed: number) {
+  const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = seed * 2.4;
+  const w = Math.max(1, Math.min(d, 4));
+  if (AGAVE_WORDS.test(name)) {
+    const leaf = mat("#7f9c7a", { flatShading: true });
+    for (let i = 0; i < 14; i++) {
+      const ring = i < 8 ? 0 : 1, a = (i / (ring ? 6 : 8)) * Math.PI * 2 + ring * 0.4, len = w * (ring ? 0.42 : 0.55);
+      const c = new THREE.Mesh(new THREE.ConeGeometry(w * 0.07, len, 5), leaf);
+      const arm = new THREE.Group(); arm.rotation.y = a; c.position.set(len * 0.32, len * 0.4, 0); c.rotation.z = -(ring ? 0.55 : 0.95); arm.add(c); g.add(arm);
+    }
+    return shadowed(g);
+  }
+  const greens = ["#4f7d36", "#5d8c3f", "#46702f"], leaf = mat(greens[seed % 3], { flatShading: true });
+  const h = Math.min(2.5, w * 0.55);
+  for (const [ox, oz, k] of [[0, 0, 0.5], [w * 0.2, w * 0.12, 0.36], [-w * 0.18, w * 0.1, 0.34], [w * 0.02, -w * 0.2, 0.35]] as const) {
+    const b = new THREE.Mesh(new THREE.IcosahedronGeometry(w * k, 1), leaf); b.position.set(ox, h * 0.45, oz); b.scale.y = (h / w) * 1.1; g.add(b);
+  }
+  if (BLOOM_WORDS.test(name)) {
+    const col = /lantana/.test(name) ? "#f59e0b" : /bougainvillea|rose|hibiscus/.test(name) ? "#db2777" : /sage|lavender|ruellia|emu/.test(name) ? "#8b5cf6" : "#f472b6";
+    const fm = mat(col, { roughness: 0.6 }), fg = new THREE.SphereGeometry(w * 0.05, 6, 4);
+    for (let i = 0; i < 18; i++) { const a = i * 2.39996, r = w * 0.42 * Math.sqrt((i + 0.5) / 18); const f = new THREE.Mesh(fg, fm); f.position.set(Math.cos(a) * r, h * (0.75 + 0.2 * Math.cos(i)), Math.sin(a) * r); g.add(f); }
+  }
+  return shadowed(g);
+}
+
 function tree(x: number, z: number, d: number, palm: boolean) {
   const g = new THREE.Group(); g.position.set(x, 0, z);
   const bark = mat("#6b4a32"), leaf = mat(palm ? "#5f8a3a" : "#4f7d36", { flatShading: true });
@@ -373,7 +406,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
               } else if (part.kind === "line") g.add(band(part.pts as XY[], false, 0.5, part.category === "structure" ? WALL_H : 0.6, 0, () => mat(part.color ?? "#cbc3b5")));
             }
             yard.add(g);
-          } else if (k === "tree") yard.add(tree(x, z, d, /palm/.test(name)));
+          } else if (k === "tree") yard.add(isTreeShape(name, d) ? tree(x, z, Math.max(d, 6), /palm/.test(name)) : plant(x, z, d, name, Math.round(x * 7 + z * 13) & 255));
           else if (k === "light") yard.add(pathLight(x, z));
           else if (k === "feature") yard.add(feature(x, z, d, s.rot ?? 0, /fire/.test(name)));
           else { const b = new THREE.Mesh(new THREE.BoxGeometry(d * 0.6, d * 0.6, d * 0.6), mat(categoryOf(k).color)); b.position.set(x, d * 0.3, z); yard.add(shadowed(b)); }

@@ -116,6 +116,9 @@ async function offerPayments(offerIds: string[], amount: number, promo: string |
   return [];
 }
 
+/** GoodLeap's offer "term" is in years (2, 3, 5, …); show months. */
+const termMonths = (t: number | null) => (t == null ? null : t <= 30 ? t * 12 : t);
+
 export type PaymentOption = { offerId: string; name: string; monthly: number | null; termMonths: number | null; apr: number | null };
 
 /** GoodLeap's offers for Ryze's install category with the estimated monthly payment for `amount` (autopay rate). */
@@ -137,7 +140,7 @@ export async function paymentOptions(amount: number): Promise<{ options: Payment
       const p = pays.find((x) => String(x.offerId ?? "") === id) ?? (pays.length === offers.length ? pays[i] : undefined);
       return { offerId: id, name: pickStr(o, ["name", "productName", "productDescription"]) ?? `Offer ${i + 1}`,
         monthly: monthlyFrom(p),
-        termMonths: pickNum(o, ["term", "termMonths", "termInMonths", "loanTerm"]) ?? pickNum(p, ["term", "termMonths", "termInMonths"]),
+        termMonths: termMonths(pickNum(o, ["term", "termMonths", "termInMonths", "loanTerm"]) ?? pickNum(p, ["term", "termMonths", "termInMonths"])),
         apr: pickNum(o, ["apr", "rate", "interestRate", "aprPercent"]) ?? pickNum(p, ["apr", "rate", "interestRate"]) };
     });
     return { options };
@@ -227,10 +230,23 @@ export async function sendApplication(p: { quoteId: string; offerId: string; ema
   const firstName = q.customer.firstName || parts[0] || q.customer.displayName;
   const lastName = q.customer.lastName || parts.slice(1).join(" ") || "-";
   const ref = `RYZE-Q${q.number}`;
-  const res = await gl<Obj>("POST", "/loans-share", { offerId: p.offerId, state: (q.property?.state || q.customer.billingState || "AZ").slice(0, 2).toUpperCase(),
+  const body = { offerId: p.offerId, state: (q.property?.state || q.customer.billingState || "AZ").slice(0, 2).toUpperCase(),
     amount: { type: "USD", value: Math.round(amount * 100) / 100 }, applicant: { firstName, lastName, email }, sendEmail: true, referenceNumber: ref,
     // Payment options on the quote are the autopay (ACH) rate, so the application asks for autopay too.
-    enrollments: ["AUTOPAY"] });
+    enrollments: ["AUTOPAY"] };
+  // GoodLeap only lets a sales rep who has a GoodLeap user share an application. Try the rep sending it,
+  // then the fallback user from Settings → Integrations.
+  const submitters = await submittersFor(userId);
+  let res: Obj | null = null;
+  for (const [i, submittingUser] of submitters.entries()) {
+    try { res = await gl<Obj>("POST", "/loans-share", { ...body, submittingUser }); break; }
+    catch (e) {
+      if (!/LOAN_SHARE_REQUIRES_VALID_SALES_REP/.test((e as Error).message)) throw e;
+      if (i === submitters.length - 1) throw new Error(`GoodLeap doesn't have a user for ${submitters.map((s) => s.email).join(" or ")}, so it won't send the application. `
+        + "Add that person as a user in GoodLeap's Origin portal (same email as their RyzeOS login), or set the GoodLeap fallback user in Settings → Integrations.");
+    }
+  }
+  if (!res) throw new Error("GoodLeap didn't send the application.");
   const link = pickStr(res, ["link", "url", "applicationUrl"]);
   const loan = await db.financingLoan.upsert({ where: { referenceNumber: ref },
     update: { shareLink: link, shareEmail: email, amount, quoteId: q.id },
@@ -240,6 +256,24 @@ export async function sendApplication(p: { quoteId: string; offerId: string; ema
     customerId: q.customerId, opportunityId: q.opportunityId, userId } });
   await audit(userId, "financing_loan", loan.id, "share_app", { quoteId: q.id, offerId: p.offerId, amount });
   return { link };
+}
+
+/** Who GoodLeap should see as the sales rep: the RyzeOS user sending it, then the fallback user from Settings. */
+async function submittersFor(userId: string | null) {
+  const row = await db.setting.findUnique({ where: { key: "goodleap.submitterEmail" } });
+  const fallback = row?.value ? String(row.value).trim().toLowerCase() : "";
+  const people: { firstName: string; lastName: string; email: string; phone?: string }[] = [];
+  const add = (u: { name: string; email: string; phone: string | null }) => {
+    const email = u.email.trim().toLowerCase();
+    if (!email || people.some((x) => x.email === email)) return;
+    const [first, ...rest] = (u.name || email.split("@")[0]).trim().split(/\s+/);
+    const phone = (u.phone ?? "").replace(/\D/g, "").slice(-10);
+    people.push({ firstName: first || "Ryze", lastName: rest.join(" ") || "Team", email, ...(phone.length === 10 ? { phone } : {}) });
+  };
+  if (userId) { const u = await db.user.findUnique({ where: { id: userId }, select: { name: true, email: true, phone: true } }); if (u) add(u); }
+  if (fallback) add((await db.user.findUnique({ where: { email: fallback }, select: { name: true, email: true, phone: true } })) ?? { name: "", email: fallback, phone: null });
+  if (!people.length) throw new Error("Set the GoodLeap fallback user in Settings → Integrations so GoodLeap knows which sales rep is sending this.");
+  return people;
 }
 
 /** Tells GoodLeap the install is done (this is what releases the install funding). */

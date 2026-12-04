@@ -88,7 +88,8 @@ export const SETTING_DEFAULTS = {
   // the standard (in town) area drawn on the map, JSON [[lat, lng], ...]; outside it is out of town. Empty = use ops.farMiles
   "ops.zone": "",
   "drawings.lineLooks": "", // ArcSite user (email) who owns projects the CRM makes when the rep isn't an ArcSite user or no rep is assigned yet
-  "goodleap.categoryId": "", // GoodLeap install category used for payment options on quotes (Settings > Integrations)
+  "goodleap.categoryId": "",
+  "goodleap.submitterEmail": "", // GoodLeap user who sends applications when the rep has no GoodLeap login (Settings > Integrations) // GoodLeap install category used for payment options on quotes (Settings > Integrations)
   // Team messaging for the Field Crew role (mostly subcontractors): "added" = only conversations they're added to
   // (DMs and private channels), never the company-wide channels; "all" = same as staff; "none" = no Messages at all.
   "messages.fieldCrew": "added",

@@ -14,6 +14,14 @@ export async function goodleapCategoryAction(f: FormData) {
   redirect(`/settings/integrations?ok=${encodeURIComponent("GoodLeap install category saved.")}`);
 }
 
+export async function goodleapSubmitterAction(f: FormData) {
+  const { user } = await requireAccess("settings", "edit");
+  const email = String(f.get("email") ?? "").trim().toLowerCase();
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) redirect(`/settings/integrations?error=${encodeURIComponent("Enter an email address.")}`);
+  await setSetting("goodleap.submitterEmail", email, user.id);
+  redirect(`/settings/integrations?ok=${encodeURIComponent("GoodLeap fallback user saved.")}`);
+}
+
 export async function testTextAction(f: FormData) {
   const { user } = await requireAccess("settings", "edit");
   const to = String(f.get("to") ?? "");

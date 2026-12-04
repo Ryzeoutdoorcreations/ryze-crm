@@ -1,5 +1,5 @@
 /**
- * Our card pay page sends the one-time card token here (never the card number). We charge what's owed right now on the
+ * Our card pay page sends the card box's one-time nonce here (never the card number). We charge what's owed right now on the
  * invoice and record it, then the page goes back to the customer's invoice or contract with a thank-you.
  */
 import { NextResponse } from "next/server";
@@ -9,11 +9,12 @@ import { chargePatriot, PayDeclined, patriotReady } from "@/lib/patriot";
 export const maxDuration = 26;
 
 export async function POST(req: Request) {
-  const b = await req.json().catch(() => ({})) as { invoice?: string; token?: string; name?: string; zip?: string };
+  const b = await req.json().catch(() => ({})) as { invoice?: string; nonce?: string; expiryMonth?: number; expiryYear?: number; name?: string; zip?: string };
   const inv = b.invoice ? await db.invoice.findUnique({ where: { publicToken: String(b.invoice) }, select: { id: true, number: true, customerId: true, jobId: true } }) : null;
   if (!inv || !patriotReady()) return NextResponse.json({ error: "Online payment isn't available right now. Please call our office at (480) 431-6497." }, { status: 400 });
   try {
-    const r = await chargePatriot(inv.id, { token: String(b.token ?? ""), name: String(b.name ?? "").trim(), zip: String(b.zip ?? "").trim() || undefined });
+    const r = await chargePatriot(inv.id, { nonce: String(b.nonce ?? ""), expiryMonth: Number(b.expiryMonth), expiryYear: Number(b.expiryYear),
+      name: String(b.name ?? "").trim(), zip: String(b.zip ?? "").trim() || undefined });
     return NextResponse.json({ ok: true, amount: r.amount });
   } catch (e) {
     if (e instanceof PayDeclined) return NextResponse.json({ error: e.message }, { status: 402 });

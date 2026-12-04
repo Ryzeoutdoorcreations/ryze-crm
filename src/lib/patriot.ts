@@ -8,8 +8,8 @@
  * (POST /transactions/charge) and records the payment. Card numbers never touch RyzeOS.
  * Voids and refunds done in the gateway come off the invoice: checked when the gateway's webhook pings us and every 5 minutes.
  *
- * Env: PATRIOT_SOURCE_KEY + PATRIOT_PIN (Control Panel > Source Management; Basic auth), PATRIOT_TOKENIZATION_KEY (the
- * public key the card box uses), optional PATRIOT_SANDBOX=1, PATRIOT_BASE_URL only to point somewhere else (local tests).
+ * Env: PATRIOT_SOURCE_KEY + PATRIOT_PIN (Control Panel > Source Management; Basic auth), PATRIOT_TOKENIZATION_KEY (a
+ * second key of type "Tokenization", pk_…, used by the card box in the browser), PATRIOT_TOKENIZATION_URL to override the card box script, optional PATRIOT_SANDBOX=1, PATRIOT_BASE_URL only to point somewhere else (local tests).
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { db } from "./db";
@@ -27,7 +27,8 @@ export const patriotReady = () => !!(env("PATRIOT_SOURCE_KEY") && env("PATRIOT_T
 export const patriotPublicKey = () => env("PATRIOT_TOKENIZATION_KEY");
 export const patriotSandbox = () => env("PATRIOT_SANDBOX") === "1";
 /** The gateway's Hosted Tokenization script for the card box (PATRIOT_TOKENIZATION_URL overrides it, e.g. for local tests). */
-export const patriotScript = () => env("PATRIOT_TOKENIZATION_URL") || "";
+export const patriotScript = () => env("PATRIOT_TOKENIZATION_URL")
+  || (env("PATRIOT_SANDBOX") === "1" ? "https://tokenization.sandbox.patriotssecure.com/tokenization/v0.3" : "https://tokenization.tricerasecure.com/tokenization/v0.3");
 
 class PatriotError extends Error { constructor(message: string, public status: number) { super(message); } }
 
@@ -87,8 +88,10 @@ export class PayDeclined extends Error {}
  * Charges the card-box token for what the customer owes right now on the invoice and records it. The amount always
  * comes from RyzeOS, never from the browser. One charge at a time per invoice, so a double tap can't pay twice.
  */
-export async function chargePatriot(invoiceId: string, p: { token: string; name: string; zip?: string }) {
-  if (!/^[A-Za-z0-9_-]{6,120}$/.test(p.token)) throw new PayDeclined("The card details didn't come through. Please enter them again.");
+export async function chargePatriot(invoiceId: string, p: { nonce: string; expiryMonth: number; expiryYear: number; zip?: string; name: string }) {
+  // The card box's one-time nonce (good for 15 minutes); the gateway wants it as "nonce-…", 26 characters at most.
+  if (!/^[A-Za-z0-9]{4,20}$/.test(p.nonce) || !(p.expiryMonth >= 1 && p.expiryMonth <= 12) || !(p.expiryYear >= 2020))
+    throw new PayDeclined("The card details didn't come through. Please enter them again.");
   return db.$transaction(async (tx) => {
     await tx.$executeRaw`select pg_advisory_xact_lock(hashtext(${"ryze-pay:" + invoiceId}))`;
     const { inv, amount, label } = await payableNow(invoiceId);
@@ -97,11 +100,15 @@ export async function chargePatriot(invoiceId: string, p: { token: string; name:
     const [first, ...rest] = (p.name || c.displayName || "").trim().split(/\s+/);
     const res = await patriot<ChargeRes>("POST", "/transactions/charge", {
       amount: r2(amount),
-      source: p.token,
+      source: `nonce-${p.nonce}`,
+      expiry_month: Math.trunc(p.expiryMonth),
+      expiry_year: Math.trunc(p.expiryYear),
+      avs_zip: p.zip?.slice(0, 50) || undefined,
       name: p.name.slice(0, 255) || undefined,
       transaction_details: { invoice_number: String(inv.number), description: `${label} · Invoice #${inv.number}${inv.subject ? `: ${inv.subject}` : ""}`.slice(0, 255) },
       billing_info: { first_name: first || undefined, last_name: rest.join(" ") || undefined, zip: p.zip || undefined },
       customer: { email: c.email || undefined, send_receipt: false, identifier: c.displayName?.slice(0, 255) },
+      transaction_flags: { is_customer_initiated: true, cardholder_present: false, card_present: false },
       ignore_duplicates: false,
     });
     const t = res.transaction;

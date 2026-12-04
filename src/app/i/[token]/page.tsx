@@ -4,14 +4,22 @@ import { loadInvoice } from "@/lib/invoice-view";
 import { InvoiceDocument } from "@/components/invoice-document";
 import { PrintButton } from "@/components/print-button";
 import { usd } from "@/lib/format";
+import { confirmReturn, payableNow, stripeReady } from "@/lib/stripe";
+import { PayOnline } from "@/components/pay-online";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = { title: "Your Ryze invoice", robots: { index: false, follow: false } };
 
 /** The customer's invoice: what they're getting, what they owe and when, and how to pay. Printable / save as PDF. */
-export default async function PublicInvoice({ params }: { params: Promise<{ token: string }> }) {
+export default async function PublicInvoice({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ stripe_session?: string; stripe?: string; payerror?: string }> }) {
   const { token } = await params;
+  const sp = await searchParams;
+  // Back from Stripe: record the payment now (the webhook does too; whichever is first wins, it's only counted once).
+  const result = sp.stripe_session ? await confirmReturn(sp.stripe_session) : null;
   const inv = await loadInvoice({ publicToken: token });
   if (!inv || inv.status === "draft") notFound();
+  const online = stripeReady() ? await payableNow(inv.id) : null;
   const owing = inv.status !== "void" && Number(inv.balance) > 0;
   const dueNow = inv.rows.find((r) => !r.done && !/GoodLeap/.test(r.label));
   return (
@@ -25,12 +33,16 @@ export default async function PublicInvoice({ params }: { params: Promise<{ toke
             <p className="mt-1 text-sm text-white/90">{dueNow.note.endsWith("due now") ? "Due now" : dueNow.note}</p>
           </div>
         )}
+        {sp.payerror && <p className="rounded-2xl border border-red-200 bg-red-50 p-4 text-red-800 print:hidden">{sp.payerror}</p>}
+        {(online?.amount || result || sp.stripe) && (
+          <PayOnline amount={online?.amount ?? 0} label={online?.label ?? ""} invoice={token} result={result} cancelled={sp.stripe === "cancelled"} className="print:hidden" />
+        )}
         <InvoiceDocument inv={inv} />
         {owing && (
           <section className="rounded-2xl bg-white p-5 text-sm text-slate-700">
             <h2 className="font-semibold text-slate-900">How to pay</h2>
             <ul className="mt-2 list-disc space-y-1 pl-5">
-              <li>Credit card: your Ryze rep or our office can take it, in person or over the phone.</li>
+              <li>{online?.amount ? "Online: press the Pay button above to pay securely by card." : "Credit card: your Ryze rep or our office can take it, in person or over the phone."}</li>
               <li>Check: made out to <b>Ryze Outdoor Creations</b>, with invoice #{inv.number} on the memo line.</li>
               {inv.financed && <li>GoodLeap: your financed amount is paid by GoodLeap after your project is complete. Nothing to send for that part.</li>}
             </ul>

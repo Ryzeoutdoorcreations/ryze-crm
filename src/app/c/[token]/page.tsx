@@ -12,6 +12,8 @@ import { InstallPhotos } from "@/components/photos/install-photos";
 import { installPhotoGate } from "@/lib/photos";
 import { NextSteps } from "@/components/next-steps";
 import { SignForm } from "./sign-form";
+import { confirmReturn, payableNow, stripeReady } from "@/lib/stripe";
+import { PayOnline } from "@/components/pay-online";
 
 /*
  * Public contract page. No login; the unguessable token is the key. The same steps run whether the customer
@@ -123,9 +125,11 @@ async function pickInstallDate(formData: FormData) {
 
 const longDay = (d: Date) => d.toLocaleDateString("en-US", { timeZone: "America/Phoenix", weekday: "long", month: "long", day: "numeric", year: "numeric" });
 
-export default async function PublicContract({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ error?: string; present?: string; payerror?: string; sent?: string; step?: string }> }) {
+export default async function PublicContract({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ error?: string; present?: string; payerror?: string; sent?: string; step?: string; stripe_session?: string; stripe?: string }> }) {
   const { token } = await params;
   const sp = await searchParams;
+  // Back from paying the deposit on Stripe: record it now, so the next step shows straight away.
+  const paidOnline = sp.stripe_session ? await confirmReturn(sp.stripe_session) : null;
   const c = await db.contract.findUnique({ where: { publicToken: token }, include: { customer: true,
     invoices: { where: { status: { not: "void" } }, orderBy: { createdAt: "asc" } }, quote: { include: { property: true } } } });
   if (!c || c.status === "draft") notFound();
@@ -187,6 +191,7 @@ export default async function PublicContract({ params, searchParams }: { params:
   const changeable = signed && await canChoosePayment(c);
   const current = open ? "sign" : !r ? "none" : (!c.paymentChosenAt || (sp.step === "pay" && changeable)) ? "pay"
     : !r.depositOk ? "deposit" : financing && !r.financingOk ? "financing" : "install";
+  const online = current === "deposit" && inv && stripeReady() && c.depositWaiver !== "pending" ? await payableNow(inv.id) : null;
   const flow = ["sign", "pay", "deposit", ...(financing ? ["financing"] : []), "install"];
   const names: Record<string, string> = { pay: "Payment", sign: "Sign", deposit: "Deposit", financing: "Financing", install: "Install date" };
   const at = flow.indexOf(current);
@@ -239,6 +244,7 @@ export default async function PublicContract({ params, searchParams }: { params:
         {c.status === "void" && <div className="rounded-lg bg-slate-100 border border-slate-200 p-4">This contract is no longer active. Please contact us.</div>}
         {sp.error && <div className="rounded-lg bg-red-50 border border-red-200 p-4 text-red-800">Please type your name, sign in the box and tick the agreement to sign.</div>}
         {sp.payerror && <div className="rounded-lg bg-red-50 border border-red-200 p-4 text-red-800">{sp.payerror}</div>}
+        {paidOnline && current !== "deposit" && <PayOnline amount={0} label="" result={paidOnline} />}
 
         {/* Step: how they'll pay */}
         {current === "pay" && (
@@ -282,6 +288,11 @@ export default async function PublicContract({ params, searchParams }: { params:
             {c.depositWaiver === "pending" ? (
               <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">{rep ? "Waiting for a manager to approve going ahead without a deposit. This screen moves on once they approve." : "Our office is reviewing your deposit. We'll be in touch."}</p>
             ) : rep ? (<>
+              {online && online.amount > 0 && (<>
+                <PayOnline amount={online.amount} label="Deposit" contract={token} present result={paidOnline} cancelled={sp.stripe === "cancelled"} />
+                <p className="text-center text-xs text-slate-500">Hand the iPad to the customer to pay on Stripe&apos;s secure page, or record a check or card-reader payment below.{" "}
+                  <a href={`/c/${token}?present=1#top`} className="underline">Paid already? Refresh</a></p>
+              </>)}
               <form action={collectDeposit} className="grid gap-3 sm:grid-cols-3">
                 {hidden}
                 <label className="text-sm font-medium text-slate-700">Amount<input name="amount" defaultValue={Math.max(deposit - r.depositPaid, 0).toFixed(2)} inputMode="decimal" className={field} /></label>
@@ -298,6 +309,9 @@ export default async function PublicContract({ params, searchParams }: { params:
                 </form>
                 <p className="mt-2 text-xs text-slate-500">The deal stays at its current stage until a manager approves.</p>
               </details>
+            </>) : online && online.amount > 0 ? (<>
+              <PayOnline amount={online.amount} label="Deposit" contract={token} result={paidOnline} cancelled={sp.stripe === "cancelled"} />
+              <p className="text-sm text-slate-600">Prefer to pay by check? Make it out to <b>Ryze Outdoor Creations</b> and give it to your project consultant.</p>
             </>) : <p className="text-slate-600">Thank you, {first}! Your project consultant will collect the deposit by card, check or bank transfer. Questions? Just reply to the message we sent you.</p>}
             {financing && !r.financingOk && declinedBox}
           </section>

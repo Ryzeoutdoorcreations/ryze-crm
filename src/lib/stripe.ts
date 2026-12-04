@@ -1,0 +1,174 @@
+/**
+ * Stripe online payments (David, 2026-12-03): GoodLeap is for financing only; card (and bank) payments go through Stripe.
+ * The customer presses "Pay now" on their invoice (/i/<token>) or contract (/c/<token>), pays on Stripe's own secure
+ * checkout page, and the payment is recorded on the invoice by itself: from the webhook (/api/public/stripe) and also
+ * when they land back on our page, whichever comes first. Each Stripe payment is recorded once (reference = Stripe's
+ * payment id), so a repeat webhook never double counts.
+ *
+ * Env: STRIPE_SECRET_KEY (sk_live_… or sk_test_…), STRIPE_WEBHOOK_SECRET (whsec_…). No SDK: plain HTTPS calls.
+ */
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { db } from "./db";
+import { recordPayment } from "./invoices";
+import { contractReadiness, recordDeposit } from "./contracts";
+import { loadInvoice } from "./invoice-view";
+
+// STRIPE_API_BASE only for local testing against a mock.
+const API = process.env.STRIPE_API_BASE?.trim() || "https://api.stripe.com/v1";
+const key = () => process.env.STRIPE_SECRET_KEY?.trim() || "";
+const hookSecret = () => process.env.STRIPE_WEBHOOK_SECRET?.trim() || "";
+const r2 = (v: number) => Math.round(v * 100) / 100;
+const SITE = () => (process.env.URL ?? "https://ryzeos.net").replace(/\/$/, "");
+
+export const stripeReady = () => !!key();
+export const stripeTestMode = () => key().startsWith("sk_test_") || key().startsWith("rk_test_");
+
+/** Flattens { a: { b: 1 } } into Stripe's form encoding a[b]=1. */
+function form(obj: Record<string, unknown>, prefix = "", out = new URLSearchParams()) {
+  for (const [k, v] of Object.entries(obj)) {
+    if (v === undefined || v === null) continue;
+    const name = prefix ? `${prefix}[${k}]` : k;
+    if (typeof v === "object") form(v as Record<string, unknown>, name, out);
+    else out.append(name, String(v));
+  }
+  return out;
+}
+
+async function stripe<T = Record<string, unknown>>(method: "GET" | "POST", path: string, body?: Record<string, unknown>): Promise<T> {
+  if (!key()) throw new Error("Online card payments aren't set up yet. Please contact our office to pay.");
+  const res = await fetch(`${API}${path}`, { method, cache: "no-store",
+    headers: { Authorization: `Bearer ${key()}`, ...(body ? { "Content-Type": "application/x-www-form-urlencoded" } : {}) },
+    body: body ? form(body) : undefined });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`Stripe: ${(json as { error?: { message?: string } }).error?.message ?? res.statusText}`);
+  return json as T;
+}
+
+/** For Settings > Integrations. */
+export async function stripeStatus() {
+  const keys = { STRIPE_SECRET_KEY: !!key(), STRIPE_WEBHOOK_SECRET: !!hookSecret() };
+  if (!stripeReady()) return { keys, ok: null as boolean | null, error: null as string | null, account: null as string | null, test: false };
+  try {
+    const a = await stripe<{ settings?: { dashboard?: { display_name?: string } }; business_profile?: { name?: string }; email?: string }>("GET", "/account");
+    return { keys, ok: true, error: null, account: a.settings?.dashboard?.display_name || a.business_profile?.name || a.email || "your Stripe account", test: stripeTestMode() };
+  } catch (e) { return { keys, ok: false, error: (e as Error).message, account: null, test: stripeTestMode() }; }
+}
+
+/**
+ * What the customer can pay online right now on an invoice. On the job invoice made at signing: the deposit still
+ * owed, then (paying by card/check) the balance. A financed balance is GoodLeap's to pay, never the customer's.
+ */
+export async function payableNow(invoiceId: string) {
+  const inv = await loadInvoice({ id: invoiceId });
+  if (!inv || inv.status === "void" || inv.status === "draft") return { inv, amount: 0, label: "" };
+  const balance = Math.max(Number(inv.balance), 0);
+  if (inv.kind === "project" && inv.rows.length) {
+    const [dep, rest] = inv.rows;
+    if (!dep.done) {
+      const lender = inv.payments.filter((x) => x.method === "goodleap" || x.method === "financing").reduce((t, x) => t + Number(x.amount), 0);
+      const owed = dep.amount - Math.max(Number(inv.paid) - lender, 0);
+      return { inv, amount: r2(Math.max(Math.min(owed, balance), 0)), label: "Deposit" };
+    }
+    if (inv.financed) return { inv, amount: 0, label: "" };
+    return { inv, amount: rest && !rest.done ? r2(balance) : 0, label: "Balance" };
+  }
+  return { inv, amount: r2(balance), label: "Balance" };
+}
+
+/** Starts a Stripe Checkout for what's owed now and returns Stripe's page address. `back` is where to return to. */
+export async function startCheckout(invoiceId: string, back: string) {
+  const { inv, amount, label } = await payableNow(invoiceId);
+  if (!inv || !(amount > 0)) throw new Error("There's nothing to pay online on this invoice right now.");
+  const sep = back.includes("?") ? "&" : "?";
+  const what = `${label} · Invoice #${inv.number}`;
+  const session = await stripe<{ id: string; url: string }>("POST", "/checkout/sessions", {
+    mode: "payment",
+    // Payment methods come from the Stripe dashboard (Settings > Payment methods): card, Apple Pay, Google Pay, bank.
+    line_items: { 0: { quantity: 1, price_data: { currency: "usd", unit_amount: Math.round(amount * 100),
+      product_data: { name: `Ryze Outdoor Creations: ${what}`, description: inv.subject ?? undefined } } } },
+    customer_email: inv.customer.email || undefined,
+    client_reference_id: inv.id,
+    metadata: { invoiceId: inv.id, invoiceNumber: String(inv.number), kind: label.toLowerCase() },
+    payment_intent_data: { description: what, metadata: { invoiceId: inv.id, invoiceNumber: String(inv.number) } },
+    success_url: `${SITE()}${back}${sep}stripe_session={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${SITE()}${back}${sep}stripe=cancelled`,
+  });
+  await db.activity.create({ data: { type: "payment_link", body: `Customer started an online payment of $${amount.toFixed(2)} on invoice #${inv.number}`, customerId: inv.customerId, jobId: inv.jobId } });
+  return session.url;
+}
+
+type Session = { id: string; payment_status: string; amount_total: number | null; payment_intent: string | { id: string } | null;
+  metadata?: Record<string, string>; client_reference_id?: string | null; created: number;
+};
+
+/**
+ * Records a paid Checkout on its invoice, once. Deposits on a contract go through the deposit step (which moves the deal
+ * along); anything else is a plain payment. Bank payments (ACH) only count once Stripe says the money arrived.
+ */
+export async function recordCheckout(s: Session, method: "card" | "ach" = "card") {
+  if (s.payment_status !== "paid") return { skipped: s.payment_status };
+  const invoiceId = s.metadata?.invoiceId || s.client_reference_id;
+  if (!invoiceId) return { skipped: "not a RyzeOS payment" };
+  const ref = `Stripe ${typeof s.payment_intent === "string" ? s.payment_intent : s.payment_intent?.id ?? s.id}`;
+  const inv = await db.invoice.findUnique({ where: { id: invoiceId }, select: { id: true, contractId: true, status: true } });
+  if (!inv) return { skipped: "invoice not found" };
+  const amount = r2((s.amount_total ?? 0) / 100);
+  // Claim this checkout first: if the webhook and the customer's return arrive together, only one gets to record it.
+  try { await db.stripeCheckout.create({ data: { sessionId: s.id, invoiceId: inv.id, amount } }); }
+  catch (e) {
+    if ((e as { code?: string }).code === "P2002") return { skipped: "already recorded" };
+    throw e; // anything else: fail, so Stripe tries again later
+  }
+  const p = { amount, method, reference: ref, receivedAt: new Date(s.created * 1000) };
+  try {
+    if (inv.contractId && !(await contractReadiness(inv.contractId)).depositOk) await recordDeposit(inv.contractId, p, null);
+    else await recordPayment(inv.id, p, null);
+  } catch (e) {
+    // e.g. paid twice in two tabs: the money is in Stripe, so flag it for the office instead of failing over and over.
+    const full = await db.invoice.findUnique({ where: { id: inv.id }, select: { number: true, customerId: true, jobId: true } });
+    if (full) await db.activity.create({ data: { type: "payment_problem", body: `Online payment of $${amount.toFixed(2)} (${ref}) on invoice #${full.number} wasn't recorded: ${(e as Error).message} Check Stripe and refund or record it by hand.`, customerId: full.customerId, jobId: full.jobId } });
+    return { problem: (e as Error).message }; // the claim stays, so the office isn't flagged again on Stripe's retries
+  }
+  return { recorded: amount };
+}
+
+/** On the customer's return from Stripe: look the session up and record it now, so the page shows it paid. */
+export async function confirmReturn(sessionId: string) {
+  if (!stripeReady() || !/^cs_[A-Za-z0-9_]+$/.test(sessionId)) return null;
+  try {
+    const s = await stripe<Session>("GET", `/checkout/sessions/${sessionId}`);
+    const r = await recordCheckout(s);
+    return { paid: s.payment_status === "paid", processing: s.payment_status === "unpaid", amount: r2((s.amount_total ?? 0) / 100), ...r };
+  } catch (e) { console.error("Stripe return check failed", e); return null; }
+}
+
+/** Checks Stripe's webhook signature header (t=…,v1=…) against the raw body; rejects anything older than 5 minutes. */
+export function stripeSignatureOk(header: string | null, raw: string) {
+  const secret = hookSecret();
+  if (!secret || !header) return false;
+  const parts = Object.fromEntries(header.split(",").map((p) => p.split("=", 2)).filter((p) => p.length === 2).map(([k, v]) => [k.trim(), v]));
+  const t = Number(parts.t);
+  if (!t || Math.abs(Date.now() / 1000 - t) > 300) return false;
+  const want = createHmac("sha256", secret).update(`${t}.${raw}`).digest();
+  return header.split(",").filter((p) => p.trim().startsWith("v1=")).some((p) => {
+    const got = Buffer.from(p.trim().slice(3), "hex");
+    return got.length === want.length && timingSafeEqual(got, want);
+  });
+}
+
+export async function handleStripeEvent(ev: { type: string; data: { object: Session } }) {
+  switch (ev.type) {
+    case "checkout.session.completed":
+      return recordCheckout(ev.data.object); // a bank payment arrives here as "unpaid" and is skipped until it succeeds
+    case "checkout.session.async_payment_succeeded":
+      return recordCheckout(ev.data.object, "ach");
+    case "checkout.session.async_payment_failed": {
+      const s = ev.data.object, invoiceId = s.metadata?.invoiceId;
+      const inv = invoiceId ? await db.invoice.findUnique({ where: { id: invoiceId }, select: { number: true, customerId: true, jobId: true } }) : null;
+      if (inv) await db.activity.create({ data: { type: "payment_failed", body: `Online bank payment of $${((s.amount_total ?? 0) / 100).toFixed(2)} on invoice #${inv.number} failed`, customerId: inv.customerId, jobId: inv.jobId } });
+      return { failed: true };
+    }
+    default:
+      return { ignored: ev.type };
+  }
+}

@@ -1,5 +1,5 @@
 import { requireAccess } from "@/lib/auth";
-import { arcsiteOwnerAction, arcsitePullAction, goodleapCategoryAction, siroPushUpcomingAction, testEmailAction, testTextAction } from "./actions";
+import { arcsiteOwnerAction, arcsitePullAction, goodleapCategoryAction, goodleapSubmitterAction, siroPushUpcomingAction, testEmailAction, testTextAction } from "./actions";
 import { emailStatus } from "@/lib/email";
 import { goodleapStatus } from "@/lib/goodleap";
 import { stripeSite, stripeStatus } from "@/lib/stripe";
@@ -20,9 +20,9 @@ const SITE = process.env.URL ?? "https://ryzecrm.netlify.app";
 export default async function IntegrationsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   await requireAccess("settings");
   const sp = await searchParams;
-  const [ghl, arc, siro, recCount, lastRec, gl, glCategory, arcOwner, mail, st, hy] = await Promise.all([ghlStatus(), arcsiteStatus(), siroStatus(),
+  const [ghl, arc, siro, recCount, lastRec, gl, glCategory, glSubmitter, arcOwner, mail, st, hy] = await Promise.all([ghlStatus(), arcsiteStatus(), siroStatus(),
     db.callRecording.count(), db.callRecording.findFirst({ orderBy: { createdAt: "desc" }, select: { createdAt: true } }),
-    goodleapStatus(), getSetting("goodleap.categoryId"), getSetting("arcsite.projectOwner"), emailStatus(), stripeStatus(), patriotStatus()]);
+    goodleapStatus(), getSetting("goodleap.categoryId"), getSetting("goodleap.submitterEmail"), getSetting("arcsite.projectOwner"), emailStatus(), stripeStatus(), patriotStatus()]);
   const dot = (ok: boolean | null) => <span className={`inline-block h-2.5 w-2.5 rounded-full ${ok === null ? "bg-slate-300" : ok ? "bg-green-500" : "bg-red-500"}`} />;
   return (
     <div className="space-y-5 max-w-3xl">
@@ -82,6 +82,14 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
                 {gl.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
             <button className="rounded-md bg-violet-700 px-4 py-1.5 text-sm font-medium text-white">Save</button>
             {!glCategory && <span className="text-xs text-amber-800">Pick one so quotes can show payment options (usually Home Improvement).</span>}
+          </form>
+        )}
+        {gl.ok && (
+          <form action={goodleapSubmitterAction} className="flex flex-wrap items-end gap-2 border-t border-slate-100 pt-3">
+            <label className="text-xs text-slate-600">Fallback GoodLeap user (email)
+              <input name="email" type="email" defaultValue={glSubmitter} placeholder="you@ryzeoutdoorcreations.com" className="block w-72 rounded-md border border-slate-300 px-2 py-1.5 text-sm" /></label>
+            <button className="rounded-md bg-violet-700 px-4 py-1.5 text-sm font-medium text-white">Save</button>
+            <span className="basis-full text-xs text-slate-500">GoodLeap only sends applications from a sales rep who has a GoodLeap user. RyzeOS tries the rep who clicks Send first (by their RyzeOS email), then this person. Use an email that has a login in GoodLeap&apos;s Origin portal.</span>
           </form>
         )}
       </section>

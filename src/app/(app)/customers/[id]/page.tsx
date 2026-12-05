@@ -39,6 +39,7 @@ import { canEditChangeOrders, canSeeChangeOrders } from "@/lib/change-order-acce
 import { NoteForm } from "@/components/offline/note-form";
 import { PROPERTY_ORDER, fullAddress as addressOf } from "@/lib/properties";
 import { saveAddressAction, deleteAddressAction } from "./address-actions";
+import { canChangeRep } from "@/lib/reps";
 import { DesktopHeader, Menu, InfoRow, linkCls, PropertiesCard, WorkOverview, BillingCard, PlusMenu, MoneyCard, TagsCard, LastCommunicationCard, NotesCard,
   WORK_KINDS, type WorkKind, type WorkRow } from "@/components/customer-desktop";
 
@@ -486,7 +487,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           )}
         </div>
         {can(perms, "scheduling") && (
-          <CustomerAppointments customerId={c.id} focusId={sp.appt} canEdit={can(perms, "scheduling", "edit")} canPickRep={!session.user.role.ownRecordsOnly} userId={session.user.id}
+          <CustomerAppointments customerId={c.id} focusId={sp.appt} canEdit={can(perms, "scheduling", "edit")} canPickRep={!session.user.role.ownRecordsOnly} canChangeRep={canChangeRep(session.user.role.key)} userId={session.user.id}
             back={`/customers/${c.id}${sp.appt ? `?appt=${sp.appt}` : ""}`} saved={!!sp.apptSaved} error={sp.apptError} />
         )}
         {can(perms, "quotes") && <SiteDrawingsCard customerId={c.id} canCreate={canQuote} canEdit={can(perms, "quotes", "edit")} deleted={sp.drawing === "deleted"} copied={sp.drawing === "copied"} />}

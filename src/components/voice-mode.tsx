@@ -28,7 +28,14 @@ type Recognition = { lang: string; interimResults: boolean; continuous: boolean;
 const recognitionClass = () => (typeof window === "undefined" ? null
   : ((window as unknown as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition }).SpeechRecognition
     ?? (window as unknown as { webkitSpeechRecognition?: new () => Recognition }).webkitSpeechRecognition ?? null));
-const engineFor = (): Engine => (hasNativeVoiceMode() ? "native" : hasNativeDictation() ? "dictation" : recognitionClass() ? "web" : "none");
+/**
+ * Safety net: if the app closed while the native voice mode was starting (a crash in 1.4's first TestFlight build),
+ * this flag is still set next time, and the older Dictation way is used instead of crashing again.
+ */
+const NATIVE_FLAG = "ryze-ai:voiceModeStarting";
+const nativeLooksSafe = () => { try { return localStorage.getItem(NATIVE_FLAG) !== "1"; } catch { return true; } };
+const markNativeStarting = (on: boolean) => { try { if (on) localStorage.setItem(NATIVE_FLAG, "1"); else localStorage.removeItem(NATIVE_FLAG); } catch {} };
+const engineFor = (): Engine => (hasNativeVoiceMode() && nativeLooksSafe() ? "native" : hasNativeDictation() ? "dictation" : recognitionClass() ? "web" : "none");
 /** Phones and tablets: no talking over AXIS in the browser (the mic would hear the speaker), tap instead. */
 const touchDevice = () => typeof window !== "undefined" && (isApple() || window.matchMedia?.("(pointer: coarse)").matches);
 
@@ -102,7 +109,11 @@ class Speaker {
       if (this.stopped) break;
       if (!this.started) { this.started = true; this.onStart(); }
       try {
-        if (clip instanceof Blob && this.native) await VoiceMode.play({ data: await blobToBase64(clip) });
+        if (clip instanceof Blob && this.native) {
+          const data = await blobToBase64(clip);
+          markNativeStarting(true);
+          try { await VoiceMode.play({ data }); } finally { markNativeStarting(false); }
+        }
         else if (clip instanceof Blob) await this.playHtml(clip);
         else await this.playBuiltIn(this.texts[i]);
       } catch {
@@ -311,7 +322,13 @@ export function VoiceModeScreen({ ask, stopAnswer, naturalVoice, onClose }: { as
       subs.current.push(VoiceMode.addListener("utterance", (e) => { if (!mutedRef.current) void handleUtterance(e.text); }));
       subs.current.push(VoiceMode.addListener("level", (e) => { level.current = phaseRef.current === "speaking" ? e.out : phaseRef.current === "listening" ? e.mic : 0; }));
       subs.current.push(VoiceMode.addListener("ended", () => { cutOff(); setProblem("Voice mode stopped (a call or another app took over the audio). Tap the orb to start again."); setPhase("error"); }));
-      VoiceMode.start({ lang: "en-US", pauseSeconds: 1.2 }).then(() => { if (open.current) listen(); }).catch((err: { code?: string; message?: string }) => {
+      markNativeStarting(true);
+      VoiceMode.start({ lang: "en-US", pauseSeconds: 1.2 }).then(() => {
+        // Clear the crash flag once it has kept running for a few seconds.
+        setTimeout(() => markNativeStarting(false), 4000);
+        if (open.current) listen();
+      }).catch((err: { code?: string; message?: string }) => {
+        markNativeStarting(false);
         setProblem(err.code === "denied" ? "RyzeOS isn't allowed to use the microphone. Turn on Microphone and Speech Recognition for RyzeOS in the iPhone Settings app." : err.message || "Couldn't start voice mode.");
         setPhase("error");
       });

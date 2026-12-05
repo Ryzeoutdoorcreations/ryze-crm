@@ -50,7 +50,7 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   type Row = { s: Shape; name: string; qty: number; rolls: number[]; rollW: number };
   const legend = new Map<string, Row>();
   for (const s of shapes) {
-    if (s.kind === "text" || s.category === "dimension" || isOutline(s.category)) continue;
+    if (s.kind === "text" || s.category === "dimension" || s.category === "door" || isOutline(s.category)) continue;
     const pid = s.items[0]?.productId, name = (pid && products.get(pid)?.name) || s.label || categoryOf(s.category).label;
     const k = `${pid ?? s.category}|${s.kind}|${s.color ?? ""}|${s.dash ?? ""}|${pid ? "" : name}`, m = measured.get(s.id)!;
     const row = legend.get(k) ?? { s, name, qty: 0, rolls: [] as number[], rollW: 15 };
@@ -126,6 +126,12 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
       else if (!ref) { ctx.fillStyle = c.color + (s.category === "cutout" ? "88" : "59"); ctx.fill(); }
       ctx.strokeStyle = s.color ?? (pat ? (light ? "#1f2937" : "#ffffff") : ref ? ink : c.color); ctx.lineWidth = s.color || s.dash ? 5 : pat ? 2 : ref ? 3 : 4;
       if (s.dash === "brick") strokeBrick(ctx, s.color ?? "#7c2d12", 5); else ctx.stroke();
+    } else if (s.category === "door" && xy.length >= 2) {
+      // a door on the house: a gap in the wall with a blue line across it
+      ctx.setLineDash([]); ctx.lineCap = "butt";
+      ctx.beginPath(); ctx.moveTo(xy[0][0], xy[0][1]); ctx.lineTo(xy[1][0], xy[1][1]);
+      ctx.strokeStyle = "#ffffff"; ctx.lineWidth = Math.max(10, 0.9 / ftPx); ctx.stroke();
+      ctx.strokeStyle = "#0369a1"; ctx.lineWidth = 4; ctx.stroke();
     } else if (s.category === "structure" && xy.length >= 2) {
       // house walls: a thick grey band with a dark edge, like ArcSite's Wall
       const wpx = Math.max(8, 0.7 / ftPx);

@@ -11,6 +11,7 @@
  * Each shape carries price book items; "Make quote" turns every item into quote lines (quantity = the measurement × factor).
  */
 
+import { isDoorType, type DoorType } from "./house-doors";
 export type Pt = [number, number]; // [lat, lng]
 export type ShapeKind = "area" | "line" | "count" | "text";
 /** What an item's quantity is based on: the shape's main measurement, an area's perimeter, or a fixed number. */
@@ -59,6 +60,8 @@ export type Shape = {
   wallColor?: string | null;
   /** Block walls (David 2026-12-03): how tall the wall is, in inches. Blocks stack 4" a layer, so 24" = 6 layers. Unset = 24". */
   wallH?: number | null;
+  /** Doors on the house (David 2026-12-05): which door this is (a DOOR_TYPES key). Only on category "door" lines. */
+  doorType?: DoorType | null;
 };
 /** The satellite picture lined up under the drawing: turned `rot` degrees, scaled by `scale`, then moved dx/dy feet (calibration). */
 export type SatFit = { rot: number; scale: number; dx: number; dy: number };
@@ -128,6 +131,8 @@ export const CATEGORIES: Category[] = [
   { key: "line_other", kind: "line", label: "Other line", color: "#be185d", words: [] },
   { key: "reference_line", kind: "line", label: "Reference line (not priced)", color: "#e2e8f0", words: [] },
   { key: "structure", kind: "line", label: "Wall (house, not priced)", color: "#4b5563", words: [] },
+  // Doors placed on the house walls with the Doors tool; View in 3D puts them in the wall (David 2026-12-05)
+  { key: "door", kind: "line", label: "Door (house, not priced)", color: "#0369a1", words: [] },
   { key: "dimension", kind: "line", label: "Dimension (not priced)", color: "#1d4ed8", words: [] },
   { key: "tree", kind: "count", label: "Tree / plant", color: "#22c55e", words: ["tree", "plant", "shrub"] },
   { key: "light", kind: "count", label: "Light", color: "#facc15", words: ["light", "lamp"] },
@@ -139,7 +144,7 @@ export const CATEGORIES: Category[] = [
 ];
 export const categoryOf = (key: string) => CATEGORIES.find((c) => c.key === key) ?? CATEGORIES.find((c) => c.key === "area_other")!;
 /** Outlines that are only there to draw on top of (a Moasure property outline): never priced. */
-export const isReference = (category: string) => category === "reference" || category === "house" || category === "reference_line" || category === "cutout" || category === "text" || category === "structure" || category === "dimension" || category === "kitchen3d" || isOutline(category);
+export const isReference = (category: string) => category === "reference" || category === "house" || category === "reference_line" || category === "cutout" || category === "text" || category === "structure" || category === "door" || category === "dimension" || category === "kitchen3d" || isOutline(category);
 /** How wide a symbol is drawn when the rep hasn't sized it (feet). */
 export const symbolFt = (s: Pick<Shape, "category" | "size">) => s.size && s.size > 0 ? s.size : s.category === "tree" ? 5 : s.category === "feature" ? 4 : s.category === "light" ? 1.5 : 2;
 /** Drawn but not filled with a type yet. */
@@ -325,6 +330,7 @@ export function cleanDrawing(raw: unknown): DrawingData {
       ...(typeof s.rot === "number" && Number.isFinite(s.rot) && s.rot % 360 !== 0 ? { rot: ((s.rot % 360) + 360) % 360 } : {}),
       ...(s.from && typeof s.from === "object" && typeof s.from.category === "string" && CATEGORIES.some((c) => c.key === s.from?.category) ? { from: { category: s.from.category, label: str(s.from.label, 80) } } : {}),
       ...(typeof s.wallColor === "string" && WALL_COLORS.some((c) => c.key === s.wallColor) ? { wallColor: s.wallColor } : {}),
+      ...(isDoorType(s.doorType) ? { doorType: s.doorType } : {}),
       ...(typeof s.wallH === "number" && Number.isFinite(s.wallH) && s.wallH > 0 && s.wallH <= 240 ? { wallH: Math.round(s.wallH * 100) / 100 } : {}),
       ...(typeof s.rollTurn === "number" && Number.isFinite(s.rollTurn) && ((s.rollTurn % 360) + 360) % 360 !== 0 ? { rollTurn: Math.round((((s.rollTurn % 360) + 540) % 360 - 180) * 10) / 10 } : {}) }];
   });

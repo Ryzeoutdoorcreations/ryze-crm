@@ -2472,7 +2472,7 @@ export function SiteDrawingEditor(p: Props) {
         designs={yardDesigns} canEdit={p.canEdit} onClose={() => setShow3d(false)}
         onModels={(m) => { setModels(m); later(); }} />}
       {building && p.builder && (
-        <div className="fixed inset-0 z-[1300] overflow-y-auto overscroll-contain bg-slate-50" data-testid="drawing-builder" role="dialog" aria-label={building.kind === "pergola" ? "Pergola builder" : "Outdoor kitchen and fire pit builder"}>
+        <div className="fixed inset-0 z-[1300] overflow-y-auto overscroll-contain bg-slate-50 text-slate-800" data-testid="drawing-builder" role="dialog" aria-label={building.kind === "pergola" ? "Pergola builder" : "Outdoor kitchen and fire pit builder"}>
           <div className="sticky top-0 z-20 flex h-[calc(3rem+max(0.625rem,env(safe-area-inset-top)))] items-end bg-white/95 px-4 pb-2.5 shadow-sm backdrop-blur">
             <p className="min-w-0 truncate text-sm text-slate-600">📐 <b className="text-slate-900">{name}</b> · {p.customer.name}</p>
           </div>

@@ -234,20 +234,21 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         <>
           <CalendarDnd>
             <div className="-mx-4 border-y border-slate-200 bg-slate-100 md:mx-0 md:rounded-xl md:border">
-              <FitHeight className="flex snap-x snap-mandatory overflow-auto overscroll-x-contain md:snap-none">
+              <FitHeight min={240} className="flex snap-x snap-mandatory overflow-x-auto overflow-y-hidden overscroll-x-contain md:snap-none">
                 {columns.map((c) => {
                   const mine = c.list.filter((a) => (c.id === "none" ? !a.assignedToId : a.assignedToId === c.id));
                   const items = columnItems(c.id);
                   const done = mine.filter((a) => a.status === "ran" || a.status === "no_show").length;
                   return (
                     <section key={c.id} data-drop-day={canAssign && c.id !== "team" ? day : undefined} data-drop-rep={canAssign && c.id !== "team" ? c.id : undefined} data-keep-time=""
-                      className={`flex flex-none snap-start flex-col border-r border-slate-200 last:border-r-0 ${columns.length === 1 ? "w-full md:max-w-md" : "w-[44vw] min-w-[10.5rem] max-w-[17rem] sm:w-64 sm:max-w-none"}`}>
-                      <header className="sticky top-0 z-10 flex items-center gap-2 border-b border-slate-200 bg-white px-3 py-3">
+                      className={`flex h-full min-h-0 flex-none snap-start flex-col border-r border-slate-200 last:border-r-0 ${columns.length === 1 ? "w-full md:max-w-md" : "w-[44vw] min-w-[10.5rem] max-w-[17rem] sm:w-64 sm:max-w-none"}`}>
+                      <header className="z-10 flex shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-3 py-3">
                         <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: c.id === "none" ? "#f59e0b" : c.id === "team" ? "#94a3b8" : color(c.id) }} />
                         <span className={`min-w-0 flex-1 truncate font-semibold ${c.id === "none" ? "text-amber-800" : "text-slate-900"}`}>{c.name}</span>
                         {c.id !== "team" && <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 text-sm font-medium text-slate-700">{c.id === "none" ? mine.length : `${done}/${mine.length}`}</span>}
                       </header>
-                      <div className="flex-1 space-y-3 p-2.5 pb-24">
+                      {/* Each column scrolls up and down on its own; the board only swipes sideways. pb-28 keeps the last card above the + and AXIS buttons. */}
+                      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-y-contain p-2.5 pb-28 [-webkit-overflow-scrolling:touch]">
                         {merged(c.list, items, c.id)}
                         {!c.list.length && !items.length && <p className="pt-6 text-center text-sm text-slate-400">Nothing booked</p>}
                       </div>

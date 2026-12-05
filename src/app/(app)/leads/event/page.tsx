@@ -68,7 +68,7 @@ export default async function EventLeadPage({ searchParams }: { searchParams: Pr
         <AddressFields lookup={placesReady()} big />
         <QualifyFields big />
         <textarea name="notes" placeholder="Anything else they mentioned?" rows={2} className={big} />
-        <BookNowFields reps={reps} large open date={sp.apptDate} time={sp.apptTime} slots={canSeeSlots(perms, user.role.ownRecordsOnly)} />
+        <BookNowFields reps={reps} large open date={sp.apptDate} time={sp.apptTime} slots={canSeeSlots(perms, user.role.ownRecordsOnly)} selfOnly={user.role.ownRecordsOnly} />
         <button data-tour="add-lead" className="w-full rounded-lg bg-violet-700 py-4 text-lg font-semibold text-white">Save and next</button>
       </form>
     </div>

@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { can } from "@/lib/permissions";
-import { ownAppointment, ownOpportunity } from "@/lib/scope";
+import { customerScope, ownAppointment, ownOpportunity } from "@/lib/scope";
 import { canChangeRep } from "@/lib/reps";
 import { onMyWayMessage } from "@/lib/customer-messages";
 import { activeRun, notePracticeCustomer } from "@/lib/tutorial-runs";
@@ -34,11 +34,27 @@ async function bookFromLeadForm(f: FormData, opportunityId: string, session: Awa
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Pick a date.");
     const startAt = new Date(`${date}T${time}:00-07:00`);
     // Practice (training) appointments never go on a real rep's calendar.
-    const appt = await bookAppointment({ opportunityId, repId: practice ? null : str(f, "apptRepId"), startAt, minutes: Number(str(f, "apptMinutes")) || 90, notes: str(f, "apptNotes") || null }, session.user.id);
+    const appt = await bookAppointment({ opportunityId, repId: practice ? null : session.user.role.ownRecordsOnly ? session.user.id : str(f, "apptRepId"), startAt, minutes: Number(str(f, "apptMinutes")) || 90, notes: str(f, "apptNotes") || null }, session.user.id);
     return { booked: `${fmtAz(appt.startAt)}`, day: date };
   } catch (e) {
-    return { error: `The lead is saved, but the appointment wasn't booked: ${(e as Error).message} You can book it from the Lead pipeline.` };
+    return { error: `The lead is saved, but the appointment wasn't booked: ${(e as Error).message} ${session.user.role.ownRecordsOnly ? "You can book it from their customer page." : "You can book it from the Lead pipeline."}` };
   }
+}
+
+/**
+ * Sales Reps booking a new lead (David 2026-12-05): a new lead becomes theirs (customer + deal). Someone already in RyzeOS who
+ * isn't theirs stays with whoever has them: nothing is booked, and the rep is told to ask the office. Returns that message.
+ */
+async function claimForRep(session: Awaited<ReturnType<typeof requireAccess>>, res: { duplicate?: boolean; customer: { id: string }; opportunity: { id: string } }) {
+  if (!session.user.role.ownRecordsOnly) return null;
+  const me = session.user.id;
+  if (res.duplicate) {
+    const mine = await db.customer.count({ where: { id: res.customer.id, ...customerScope(session) } });
+    return mine ? null : "This person is already in RyzeOS with another rep. Ask the office to book them.";
+  }
+  await db.customer.updateMany({ where: { id: res.customer.id, assignedToId: null }, data: { assignedToId: me } });
+  await db.opportunity.updateMany({ where: { id: res.opportunity.id, ownerId: null }, data: { ownerId: me } });
+  return null;
 }
 
 /** Training: a form sent from practice mode, by someone whose walkthrough is running, makes a practice (test) customer. */
@@ -67,6 +83,8 @@ export async function addLead(formData: FormData) {
   let res;
   try { res = await createLead(ev ? { ...lead, campaign: ev.name } : lead, session.user.id); }
   catch (e) { redirect(`/leads?error=${encodeURIComponent((e as Error).message)}`); }
+  const taken = await claimForRep(session, res);
+  if (taken) redirect(`/leads?error=${encodeURIComponent(taken)}`);
   if (!res.duplicate && (ev || worker)) {
     await db.opportunity.update({ where: { id: res.opportunity.id }, data: { eventId: ev?.id ?? null, eventWorkerId: worker?.userId ?? null, setterId: worker?.userId ?? undefined } });
     revalidatePath("/events", "layout");
@@ -106,6 +124,8 @@ export async function addEventLead(formData: FormData) {
   let res;
   try { res = await createLead({ ...leadFrom(formData), campaign: event, source: "Events" }, session.user.id); }
   catch (e) { redirect(`/leads/event?${new URLSearchParams({ ...keep, error: (e as Error).message })}`); }
+  const taken = await claimForRep(session, res);
+  if (taken) redirect(`/leads/event?${new URLSearchParams({ ...keep, error: taken })}`);
   // A brand-new deal gets the event and the credit. An existing customer's open deal keeps whoever it already had.
   if (!res.duplicate) await db.opportunity.update({ where: { id: res.opportunity.id }, data: { eventId: ev?.id ?? null, eventWorkerId: worker?.userId ?? null, setterId: worker?.userId ?? undefined } });
   const appt = await bookFromLeadForm(formData, res.opportunity.id, session);

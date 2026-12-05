@@ -98,7 +98,7 @@ export default async function NewCalendarItem({ searchParams }: { searchParams: 
         <form action={bookCustomerAppointmentAction} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4">
           <input type="hidden" name="back" value={self} />
           <div className="space-y-1"><p className="text-sm font-medium text-slate-700">Customer</p><CustomerField initial={asHit(preCustomer)} required /></div>
-          {!user.role.ownRecordsOnly && <p className="text-sm text-slate-500">Someone new? <Link href={`/leads?add=1&apptDate=${day}`} className="font-medium text-violet-700 hover:underline">Book a new lead</Link> instead.</p>}
+          <p className="text-sm text-slate-500">Someone new? <Link href={`/leads?add=1&apptDate=${day}`} className="font-medium text-violet-700 hover:underline">Book a new lead</Link> instead.</p>
           <div className="grid grid-cols-2 gap-3">
             <label className={lab}><span>Date</span><input type="date" name="day" defaultValue={day} min={today} required className={field} /></label>
             <label className={lab}><span>Time</span><TimeSelect name="time" defaultValue="10:00" required className={field} /></label>

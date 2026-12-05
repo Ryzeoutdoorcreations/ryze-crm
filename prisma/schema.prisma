@@ -2456,10 +2456,13 @@ model PergolaDraft {
   customerId  String?
   quoteId     String?
   linkedAt    DateTime?
+  /// Built from the Pergola / Outdoor kitchen / Fire pit tools inside this site drawing; copied onto the quote by "Make quote"
+  drawingId   String?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
   @@index([createdById, linkedAt])
+  @@index([drawingId])
 }
 
 /// A save made on a phone (often with no signal) and uploaded later. The id comes from the phone, so a save that is

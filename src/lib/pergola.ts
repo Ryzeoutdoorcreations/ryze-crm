@@ -270,11 +270,12 @@ export async function pergolaCosts(): Promise<PergolaCosts> {
  * fans, lights, privacy wall, and the permit choice. They go on the option that already has them (else the first option)
  * and are rebuilt on every design save; the rep's other lines are left alone.
  */
-export async function syncPergolaLines(quoteId: string, design: PergolaDesign) {
+/** `prefer`: the option the lines go in (the site drawing's own option when built inside the drawing). */
+export async function syncPergolaLines(quoteId: string, design: PergolaDesign, prefer?: string | null) {
   const [prices, costs] = await Promise.all([pergolaPrices(), pergolaCosts()]);
   const lines = pergolaLines(design, prices, costs);
   const options = await db.quoteOption.findMany({ where: { quoteId }, orderBy: { order: "asc" }, select: { id: true, lineItems: { where: { designKey: DESIGN_KEY }, select: { id: true }, take: 1 } } });
-  let optionId = options.find((o) => o.lineItems.length)?.id ?? options[0]?.id;
+  let optionId = (prefer && options.some((o) => o.id === prefer) ? prefer : null) ?? options.find((o) => o.lineItems.length)?.id ?? options[0]?.id;
   if (!optionId) optionId = (await db.quoteOption.create({ data: { quoteId, name: "Option A", order: 0, selected: true } })).id;
   const base = await db.quoteLineItem.aggregate({ where: { optionId, designKey: null }, _max: { order: true } });
   const start = (base._max.order ?? -1) + 1;

@@ -16,6 +16,7 @@ import { NativeApp } from "@/components/native-app";
 import { ThemeSync } from "@/components/theme-picker";
 import { asTheme } from "@/lib/theme";
 import { pendingPaperwork } from "@/lib/onboarding";
+import { needsRepProfile } from "@/lib/rep-profile";
 import { OfflineStatus } from "@/components/offline/offline-status";
 import { Coach } from "@/components/tutorial/coach";
 import { buildTour, tourFor, type TourKey } from "@/lib/tutorials";
@@ -35,6 +36,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   if (session.user.mustChangePassword) redirect("/account/password");
   // New teammates fill out and e-sign their onboarding paperwork before anything else opens (Settings > Onboarding paperwork).
   if (await pendingPaperwork(session.user.id)) redirect("/onboarding");
+  // Sales Reps add their photo and bio (used in the customer's "Meet your rep" text and email) before going on.
+  if (needsRepProfile(session.user)) redirect("/account/profile");
   // Guided training for their role (src/lib/tutorials.ts): new teammates get it on their first screen after paperwork.
   const roleTour = tourFor(session.user.role.key, session.perms);
   const [chat, run] = await Promise.all([chatAccess(session), currentRun(session.user, roleTour)]);

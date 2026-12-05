@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { listReps } from "@/lib/reps";
+import { pickableReps } from "@/lib/rep-pick";
 import { ymd } from "@/lib/day-map";
 import { customerScope } from "@/lib/scope";
 import { formWhen, canEditEvent, canBookTimeOffFor } from "@/lib/calendar-items";
@@ -102,7 +103,7 @@ export default async function NewCalendarItem({ searchParams }: { searchParams: 
             <label className={lab}><span>Date</span><input type="date" name="day" defaultValue={day} min={today} required className={field} /></label>
             <label className={lab}><span>Time</span><TimeSelect name="time" defaultValue="10:00" required className={field} /></label>
             <label className={lab}><span>Length</span><select name="minutes" defaultValue="90" className={field}><option value="60">1 hr</option><option value="90">1.5 hr</option><option value="120">2 hr</option></select></label>
-            <label className={lab}><span>Rep</span><select name="repId" defaultValue="" className={field}><option value="">No rep yet</option>{(await listReps()).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
+            <label className={lab}><span>Rep</span><select name="repId" defaultValue="" className={field}><option value="">No rep yet</option>{pickableReps(await listReps()).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
           </div>
           <label className={lab}><span>Notes</span><input name="notes" placeholder="Gate code, what they want…" className={field} /></label>
           <LiveBookingMap dateField="day" />

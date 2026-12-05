@@ -11,7 +11,7 @@ export function VoiceTest() {
     try { (navigator as unknown as { audioSession?: { type: string } }).audioSession!.type = "playback"; } catch {}
     setState({ busy: true });
     try {
-      const r = await fetch("/api/ai/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "Hi! This is Axis. You have three appointments today, and the first one is at nine." }) });
+      const r = await fetch("/api/ai/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "Hi! This is Onyx. You have three appointments today, and the first one is at nine." }) });
       if (!r.ok) throw new Error(((await r.json().catch(() => null)) as { error?: string } | null)?.error || `Error ${r.status}`);
       el.src = URL.createObjectURL(await r.blob());
       await el.play();

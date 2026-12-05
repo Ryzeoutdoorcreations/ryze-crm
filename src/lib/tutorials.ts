@@ -33,7 +33,7 @@ export const NAV_HELP: Record<string, string> = {
   "/": "Home: today's appointments and to-dos, and a button for every screen you use.",
   "/messages": "Team messages: channels and direct messages with the rest of Ryze.",
   "/texts": "Customer texts: text customers from RyzeOS.",
-  "/assistant": "AXIS, your AI assistant. Ask it anything about RyzeOS or your customers.",
+  "/assistant": "Onyx, your AI assistant. Ask it anything about RyzeOS or your customers.",
   "/dashboard": "Company numbers at a glance.",
   "/new-leads": "Lead pipeline: every lead by stage, from New to Confirmed.",
   "/leads": "Book New Lead: add someone you're talking to and book their appointment.",
@@ -169,7 +169,7 @@ export function buildTour(key: TourKey, o: { first: string; items: { href: strin
     steps = [
       { title: `Welcome, ${o.first}!`, advance: "next", body: "Here's a quick tour of the screens you'll use in RyzeOS. Tap the highlighted button each time to move on." },
       ...shown.map((h): TourStep => ({ title: label(h), target: `nav:${h}`, advance: "tap", body: `${NAV_HELP[h] ?? ""} Tap ${label(h)}.` })),
-      ...(has("/assistant") ? [{ title: "Ask AXIS", target: '[data-tour-nav="/assistant"]', advance: "next" as const, body: "Stuck? Tap the AXIS circle and ask, like \"how do I book time off?\" It only sees what your role can see." }] : []),
+      ...(has("/assistant") ? [{ title: "Ask Onyx", target: '[data-tour-nav="/assistant"]', advance: "next" as const, body: "Stuck? Tap the Onyx circle and ask, like \"how do I book time off?\" It only sees what your role can see." }] : []),
     ];
   }
   const done: TourStep = key === "basics" ? { title: "You're ready 🎉", advance: "next", body: "That's the tour. Replay it any time from More › Training." } : steps.pop()!;

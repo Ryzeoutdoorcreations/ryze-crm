@@ -16,6 +16,13 @@ export const TITLE_MAX = 60;
 export const repPhotoUrl = (u: { id: string; photoAt: Date | null }, absolute = true) =>
   u.photoAt ? `${absolute ? siteUrl() : ""}/api/public/rep-photo/${u.id}?v=${u.photoAt.getTime()}` : null;
 
+/**
+ * Sales Reps must add a photo and bio before the app opens (David, 2026-12-05), so every "Meet your rep" intro has them.
+ * Apple's App Review demo login is left alone so the review isn't blocked.
+ */
+export const needsRepProfile = (u: { email: string; photoAt: Date | null; bio: string | null; role: { key: string } }) =>
+  u.role.key === "sales_rep" && u.email !== "appreview@ryzeos.net" && (!u.photoAt || !u.bio?.trim());
+
 export const repPageUrl = (id: string) => `${siteUrl()}/meet/${id}`;
 
 /** Yourself, or Owner/Admin (anyone who can edit Settings). */

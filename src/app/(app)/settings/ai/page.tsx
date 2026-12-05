@@ -50,7 +50,7 @@ export default async function AiSettings() {
   return (
     <div className="max-w-3xl space-y-6">
       <h1 className="text-2xl font-bold text-slate-900">AI assistant</h1>
-      <p className="text-sm text-slate-600">AXIS answers the team&apos;s questions about the CRM (✨ Ask AXIS at the top of every screen). It only sees what each person&apos;s role can see, and it can&apos;t change anything. Quick lookups use Claude Haiku; harder questions use Claude Sonnet automatically.</p>
+      <p className="text-sm text-slate-600">Onyx answers the team&apos;s questions about the CRM (tap the Onyx circle in the middle of the bottom bar). It only sees what each person&apos;s role can see, and it can&apos;t change anything. Quick lookups use Claude Haiku; harder questions use Claude Sonnet automatically.</p>
 
       {!keySet && (
         <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
@@ -68,7 +68,7 @@ export default async function AiSettings() {
 
       {!eleven && (
         <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700">
-          <p className="font-semibold text-slate-900">Turn on the AXIS voice (ElevenLabs)</p>
+          <p className="font-semibold text-slate-900">Turn on the Onyx voice (ElevenLabs)</p>
           <p className="mt-2">ElevenLabs has very lifelike voices (hundreds to pick from) and a speed setting. About $0.04 per 1,000 characters on its fast model, roughly 5¢ per minute of talking, counted in the monthly limit below.</p>
           <ol className="mt-2 list-decimal space-y-1 pl-5">
             <li>Go to <a className="text-violet-700 underline" href="https://elevenlabs.io" target="_blank" rel="noreferrer">elevenlabs.io</a> and sign up. A paid plan (Starter $6/month or Creator $22/month) includes more characters each month.</li>
@@ -116,7 +116,7 @@ export default async function AiSettings() {
           <select name="speed" defaultValue={String(speed)} className="mt-1 block rounded-md border border-slate-300 px-2 py-1.5">
             {SPEEDS.map((x) => <option key={x} value={x}>{x === 1 ? "Normal (1×)" : x < 1 ? `Slower (${x}×)` : `Faster (${x}×)`}</option>)}
           </select>
-          <span className="mt-1 block text-xs font-normal text-slate-500">How fast AXIS talks when it reads answers aloud and in voice mode.</span></label>
+          <span className="mt-1 block text-xs font-normal text-slate-500">How fast Onyx talks when it reads answers aloud and in voice mode.</span></label>
         <button className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white">Save</button>
       </form>
       <div className="rounded-xl border border-slate-200 bg-white p-4"><VoiceTest /></div>

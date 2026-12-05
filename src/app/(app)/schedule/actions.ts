@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { customerScope } from "@/lib/scope";
-import { bookAppointment } from "@/lib/leads";
+import { bookAppointment, leadSourceId } from "@/lib/leads";
 import { salesStage } from "@/lib/sales-flow";
 import { audit } from "@/lib/audit";
 import { createTask, updateTask, setTaskDone, deleteTask } from "@/lib/tasks";
@@ -35,11 +35,17 @@ export async function bookCustomerAppointmentAction(f: FormData) {
     if (!c) throw new Error("You can't book for that customer.");
     let opp = await db.opportunity.findFirst({ where: { customerId: c.id, stage: { isWon: false, isLost: false } }, orderBy: { updatedAt: "desc" } });
     if (!opp) {
+      // Every new deal needs a lead source (CFO review, 2026-12-04): the customer's, or one picked on the form.
+      const picked = await leadSourceId(str(f, "source"));
+      const sourceId = picked ?? c.leadSourceId;
+      if (!sourceId) throw new Error("Pick a lead source: this customer doesn't have one yet.");
+      if (!c.leadSourceId) await db.customer.update({ where: { id: c.id }, data: { leadSourceId: sourceId } });
       const stage = await salesStage("new_lead");
-      opp = await db.opportunity.create({ data: { title: `${c.displayName} project`, customerId: c.id, propertyId: c.properties[0]?.id ?? null, stageId: stage.id, leadSourceId: c.leadSourceId } });
+      opp = await db.opportunity.create({ data: { title: `${c.displayName} project`, customerId: c.id, propertyId: c.properties[0]?.id ?? null, stageId: stage.id, leadSourceId: sourceId } });
       await db.activity.create({ data: { type: "lead_created", body: "New deal started from the Calendar (existing customer)", customerId: c.id, opportunityId: opp.id, userId: session.user.id } });
       await audit(session.user.id, "opportunity", opp.id, "lead_created", { from: "calendar" });
     }
+    else if (!opp.leadSourceId && str(f, "source")) await db.opportunity.update({ where: { id: opp.id }, data: { leadSourceId: await leadSourceId(str(f, "source")) } });
     await bookAppointment({ opportunityId: opp.id, repId: str(f, "repId") || null, startAt: new Date(`${day}T${time}:00-07:00`),
       minutes: Number(str(f, "minutes")) || 90, notes: str(f, "notes") || null }, session.user.id);
     revalidatePath(`/customers/${c.id}`);

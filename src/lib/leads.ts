@@ -44,6 +44,9 @@ export async function createLead(input: LeadInput, userId: string | null, opts: 
   const email = clean(input.email)?.toLowerCase() ?? null;
   if (!displayName && !phone && !email) throw new Error("A lead needs at least a name, phone or email.");
 
+  // A person entering a lead must say where it came from (CFO review, 2026-12-04: blank sources break cost per lead).
+  // Lead links (website, Meta, HighLevel, online booking) always pass one, with their own fallback.
+  if (userId && !clean(input.source)) throw new Error("Pick a lead source: where did this lead come from?");
   const sourceId = await leadSourceId(input.source);
   // Training practice leads are always their own test customer: never matched to a real one, never sent anything.
   const sameContact = !opts.practice && (phone || email) ? await db.customer.findMany({

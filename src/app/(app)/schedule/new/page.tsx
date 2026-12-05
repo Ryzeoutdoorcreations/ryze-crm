@@ -105,6 +105,9 @@ export default async function NewCalendarItem({ searchParams }: { searchParams: 
             <label className={lab}><span>Length</span><select name="minutes" defaultValue="90" className={field}><option value="60">1 hr</option><option value="90">1.5 hr</option><option value="120">2 hr</option></select></label>
             <label className={lab}><span>Rep</span><select name="repId" defaultValue="" className={field}><option value="">No rep yet</option>{pickableReps(await listReps()).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
           </div>
+          <label className={lab}><span>Lead source <span className="font-normal text-slate-500">(needed if the customer doesn&apos;t have one yet)</span></span>
+            <select name="source" defaultValue="" className={field}><option value="">Keep the customer&apos;s source</option>
+              {(await db.leadSource.findMany({ where: { active: true, NOT: { name: { startsWith: "Jobber" } } }, orderBy: { name: "asc" }, select: { name: true } })).map((x) => <option key={x.name}>{x.name}</option>)}</select></label>
           <label className={lab}><span>Notes</span><input name="notes" placeholder="Gate code, what they want…" className={field} /></label>
           <LiveBookingMap dateField="day" />
           <button className="w-full rounded-xl bg-violet-700 px-4 py-3 text-base font-semibold text-white sm:w-auto">Book appointment</button>

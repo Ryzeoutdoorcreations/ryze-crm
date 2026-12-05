@@ -300,7 +300,7 @@ export type ProfitRow = {
   feePct: number | null; fee: number; financed: boolean; cost: number; profit: number; margin: number; notes: string[];
 };
 
-const profitSelect = { id: true, number: true, title: true, completedAt: true, customer: { select: { displayName: true } },
+export const profitSelect = { id: true, number: true, title: true, completedAt: true, customer: { select: { displayName: true } },
   quote: { select: { contract: { select: { total: true, depositAmount: true, paymentMethod: true } } } },
   changeOrders: { where: { status: "approved", appliedAt: { not: null } }, select: { total: true } } } satisfies Prisma.JobSelect;
 
@@ -312,7 +312,7 @@ const profitSelect = { id: true, number: true, title: true, completedAt: true, c
  * - commission: the rep payout the PM finalized, or 10% of the contract less deductions until then (estimate)
  * - GoodLeap fee: the dealer fee % × the amount financed (financed deals only).
  */
-async function profitRows(jobs: Prisma.JobGetPayload<{ select: typeof profitSelect }>[]): Promise<ProfitRow[]> {
+export async function profitRows(jobs: Prisma.JobGetPayload<{ select: typeof profitSelect }>[]): Promise<ProfitRow[]> {
   const ids = jobs.map((j) => j.id);
   if (!ids.length) return [];
   const [reps, subs, loans, mats] = await Promise.all([repRows(ids), subRows(ids),

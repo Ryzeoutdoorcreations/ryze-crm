@@ -9,9 +9,16 @@ import { pushUpcomingToSiro } from "@/lib/siro";
 import { setSetting } from "@/lib/settings";
 import { INTEGRATIONS, isIntegrationId, setIntegrationState } from "@/lib/integration-switch";
 
+/** The Integrations screen shows private webhook links and keys in full, so only the Owner can use it (CFO review, 2026-12-04). */
+async function requireOwner() {
+  const s = await requireAccess("settings", "edit");
+  if (s.user.role.key !== "owner") redirect("/settings");
+  return s;
+}
+
 /** Owner only: switch an integration on or off, or remove it from RyzeOS (off + hidden + its saved settings cleared). */
 export async function integrationSwitchAction(f: FormData) {
-  const { user } = await requireAccess("settings", "edit");
+  const { user } = await requireOwner();
   const back = (q: string) => redirect(`/settings/integrations?${q}`);
   if (user.role.key !== "owner") back(`error=${encodeURIComponent("Only the Owner can switch integrations on or off.")}`);
   const id = String(f.get("id") ?? ""), to = String(f.get("to") ?? "");
@@ -25,13 +32,13 @@ export async function integrationSwitchAction(f: FormData) {
 }
 
 export async function goodleapCategoryAction(f: FormData) {
-  const { user } = await requireAccess("settings", "edit");
+  const { user } = await requireOwner();
   await setSetting("goodleap.categoryId", String(f.get("categoryId") ?? ""), user.id);
   redirect(`/settings/integrations?ok=${encodeURIComponent("GoodLeap install category saved.")}`);
 }
 
 export async function goodleapSubmitterAction(f: FormData) {
-  const { user } = await requireAccess("settings", "edit");
+  const { user } = await requireOwner();
   const email = String(f.get("email") ?? "").trim().toLowerCase();
   if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) redirect(`/settings/integrations?error=${encodeURIComponent("Enter an email address.")}`);
   await setSetting("goodleap.submitterEmail", email, user.id);
@@ -39,7 +46,7 @@ export async function goodleapSubmitterAction(f: FormData) {
 }
 
 export async function testTextAction(f: FormData) {
-  const { user } = await requireAccess("settings", "edit");
+  const { user } = await requireOwner();
   const to = String(f.get("to") ?? "");
   let q: string;
   try {
@@ -51,7 +58,7 @@ export async function testTextAction(f: FormData) {
 }
 
 export async function arcsitePullAction(f: FormData) {
-  const { user } = await requireAccess("settings", "edit");
+  const { user } = await requireOwner();
   const raw = String(f.get("project") ?? "").trim();
   // Accept a bare ID or a pasted ArcSite link that ends in the project ID.
   const id = raw.match(/(\d{6,})\/?(?:[?#].*)?$/)?.[1] ?? raw;
@@ -71,7 +78,7 @@ export async function arcsitePullAction(f: FormData) {
 }
 
 export async function siroPushUpcomingAction() {
-  const { user } = await requireAccess("settings", "edit");
+  const { user } = await requireOwner();
   let q: string;
   try {
     const r = await pushUpcomingToSiro();
@@ -82,13 +89,13 @@ export async function siroPushUpcomingAction() {
 }
 
 export async function arcsiteOwnerAction(f: FormData) {
-  const { user } = await requireAccess("settings", "edit");
+  const { user } = await requireOwner();
   await setSetting("arcsite.projectOwner", String(f.get("owner") ?? "").trim(), user.id);
   redirect(`/settings/integrations?ok=${encodeURIComponent("ArcSite settings saved.")}`);
 }
 
 export async function testEmailAction(f: FormData) {
-  const { user } = await requireAccess("settings", "edit");
+  const { user } = await requireOwner();
   const to = String(f.get("to") ?? "").trim();
   let q: string;
   try {
@@ -105,7 +112,7 @@ const qboBack = (q: string): never => redirect(`/settings/integrations?${q}#quic
 
 /** QuickBooks: start date, what to send, and which QuickBooks item/accounts to use. */
 export async function quickbooksConfigAction(f: FormData) {
-  const { user } = await requireAccess("settings", "edit");
+  const { user } = await requireOwner();
   if (user.role.key !== "owner") qboBack(`error=${encodeURIComponent("Only the Owner can change the QuickBooks settings.")}`);
   const { getQboConfig, saveQboConfig, qboConfigProblems } = await import("@/lib/quickbooks");
   const s = (k: string) => String(f.get(k) ?? "").trim();
@@ -121,7 +128,7 @@ export async function quickbooksConfigAction(f: FormData) {
 }
 
 export async function quickbooksSyncAction() {
-  const { user } = await requireAccess("settings", "edit");
+  const { user } = await requireOwner();
   const { syncQuickBooks } = await import("@/lib/quickbooks");
   const r = await syncQuickBooks(22_000);
   await audit(user.id, "integration", "quickbooks", "sync_now", r);
@@ -131,7 +138,7 @@ export async function quickbooksSyncAction() {
 }
 
 export async function quickbooksDisconnectAction() {
-  const { user } = await requireAccess("settings", "edit");
+  const { user } = await requireOwner();
   if (user.role.key !== "owner") qboBack(`error=${encodeURIComponent("Only the Owner can disconnect QuickBooks.")}`);
   const { qboDisconnect } = await import("@/lib/quickbooks");
   await qboDisconnect();

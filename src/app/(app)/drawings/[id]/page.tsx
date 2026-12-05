@@ -8,9 +8,10 @@ import { cleanDrawing, cleanProductDraw } from "@/lib/site-drawing";
 import { drawingKits, drawingFills, drawingLineLooks, drawingSections, symbolsForDrawing, tileProvider } from "@/lib/site-drawings";
 import { SiteDrawingEditor } from "@/components/site-drawing/editor";
 import { PROPERTY_ORDER } from "@/lib/properties";
-import { pergolaChoices } from "@/lib/pergola";
+import { pergolaChoices, pergolaPrices } from "@/lib/pergola";
 import { cleanDesign, designPalette } from "@/lib/pergola-design";
-import { bbqChoices, kitchenProducts } from "@/lib/bbq";
+import { bbqChoices, bbqPrices, kitchenProducts } from "@/lib/bbq";
+import { drawingDesigns } from "@/lib/drawing-design-store";
 import { bbqPalette, cleanBbq } from "@/lib/bbq-design";
 import type { YardDesigns } from "@/components/site-drawing/yard-3d";
 
@@ -35,7 +36,7 @@ export default async function DrawingPage({ params }: { params: Promise<{ id: st
     customer: { select: { id: true, displayName: true, billingStreet1: true, billingCity: true, billingState: true, billingZip: true, properties: { select: { id: true, street1: true, city: true, state: true, zip: true }, orderBy: PROPERTY_ORDER } } } } });
   if (!d) notFound();
   await assertCustomer(session, d.customerId);
-  const [products, kits, quotes, linked, provider, sym, looks, fills, sectionOrder, designs] = await Promise.all([
+  const [products, kits, quotes, linked, provider, sym, looks, fills, sectionOrder, designs, own, pChoices, bChoices, bPrices, kp, pPrices] = await Promise.all([
     db.product.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true, unit: true, price: true, section: true, sku: true, imageMime: true, swatchMime: true, swatchFt: true, updatedAt: true, drawing: true } }),
     drawingKits(),
     db.quote.findMany({ where: { customerId: d.customerId, status: "draft" }, orderBy: { number: "desc" }, select: { id: true, number: true, title: true } }),
@@ -46,6 +47,9 @@ export default async function DrawingPage({ params }: { params: Promise<{ id: st
     drawingFills(),
     drawingSections(),
     yardDesigns(d.customerId, d.quoteId).catch(() => ({ pergola: null, bbq: null })),
+    // the Pergola / Outdoor kitchen / Fire pit builders inside the drawing (David 2026-12-05)
+    drawingDesigns(d.id).catch(() => ({ pergola: null, bbq: null, quote: null })),
+    pergolaChoices(), bbqChoices(), bbqPrices(), kitchenProducts(false), pergolaPrices(),
   ]);
   const prop = d.customer.properties.find((x) => x.id === d.propertyId) ?? d.customer.properties[0];
   const address = [prop?.street1 ?? d.customer.billingStreet1, prop?.city ?? d.customer.billingCity].filter(Boolean).join(", ");
@@ -56,6 +60,7 @@ export default async function DrawingPage({ params }: { params: Promise<{ id: st
     <SiteDrawingEditor id={d.id} name={d.name} data={cleanDrawing(d.data)} canEdit={can(session.perms, "quotes", "create")} canKits={can(session.perms, "quotes", "approve")}
       customer={{ id: d.customer.id, name: d.customer.displayName, address }}
       products={products.map(({ imageMime, swatchMime, swatchFt, updatedAt, drawing, ...x }) => ({ ...x, draw: cleanProductDraw(drawing), price: Number(x.price), photo: !!imageMime, swatch: !!swatchMime, swatchFt: swatchFt != null ? Number(swatchFt) : null, v: updatedAt.getTime(), symbol: sym.byProduct.get(x.id) ?? null, look: looks[x.id] ?? null }))} kits={kits} quotes={quotes} symbols={sym.symbols}
-      linked={linked ? { id: linked.id, number: linked.number, status: linked.status, option: linked.options[0]?.name ?? null } : null} provider={provider} fills={fills} sectionOrder={sectionOrder} ops={opsProp} designs={designs} />
+      linked={linked ? { id: linked.id, number: linked.number, status: linked.status, option: linked.options[0]?.name ?? null } : null} provider={provider} fills={fills} sectionOrder={sectionOrder} ops={opsProp} designs={designs}
+      builder={{ pergola: own.pergola, bbq: own.bbq, quote: own.quote, pergolaChoices: pChoices, bbqChoices: bChoices, prices: bPrices, pergolaPrices: pPrices, accessories: kp.accessories }} />
   );
 }

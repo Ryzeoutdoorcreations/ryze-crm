@@ -303,6 +303,16 @@ const bbqSpot = (shapes: Shape[], products: Map<string, YardProduct>) => shapes.
 
 /** Where a model sits by default: in the biggest pergola area (lined up with it), or on a BBQ symbol. */
 function autoSpot(kind: Kind, shapes: Shape[], ft: Map<string, XY[]>, products: Map<string, YardProduct>, designs: YardDesigns, house: XY[] | null): Placed | null {
+  // footprints placed by the builders inside the drawing (David 2026-12-05): the design stands right on them, turned the same way
+  const tagged = shapes.filter((s) => s.design === kind && (ft.get(s.id)?.length ?? 0) > 2);
+  if (tagged.length && kind !== "pergola") {
+    const all = tagged.flatMap((s) => ft.get(s.id)!), xs = all.map((p) => p[0]), zs = all.map((p) => p[1]);
+    return { x: (Math.min(...xs) + Math.max(...xs)) / 2, z: (Math.min(...zs) + Math.max(...zs)) / 2, rot: tagged[0].rot ?? 0 };
+  }
+  if (kind === "pergola" && tagged.length) {
+    const pts = ft.get(tagged[0].id)!, c = centroid(pts);
+    return { x: c[0], z: c[1], rot: tagged[0].rot ?? 0 };
+  }
   if (kind === "pergola") {
     const areas = shapes.filter((s) => s.kind === "area" && kindOf(s, products) === "pergola" && (ft.get(s.id)?.length ?? 0) > 2);
     const best = areas.sort((a, b) => polyArea(ft.get(b.id)!) - polyArea(ft.get(a.id)!))[0];
@@ -409,7 +419,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
       if (symFrom >= 0) { symObjs = yard.children.slice(symFrom); symFrom = -1; }
       if (s.id === symId) symFrom = yard.children.length;
       const pts = ft.get(s.id)!, k = kindOf(s, products), name = nameOf(s, products);
-      if (s.kind === "text" || k === "dimension" || k === "demo" || k === "drip" || k === "pergola") continue;
+      if (s.kind === "text" || k === "dimension" || k === "demo" || k === "drip" || k === "pergola" || k === "kitchen3d") continue;
       if (s.kind === "area") {
         if (pts.length < 3) continue;
         if (k === "house") { houses.push(pts); yard.add(buildHouse(pts)); continue; }
@@ -490,7 +500,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
     const toWorld = (m: ModelSpot): Placed => { const [x, z] = fr.toFt(m.at); return { x: x - cx, z: z - cz, rot: m.rot }; };
     const place = (k: Kind, p: Placed) => { const g = models.get(k); if (!g) return; g.position.set(p.x, 0, p.z); g.rotation.y = (-p.rot * Math.PI) / 180; spots.set(k, p); };
     // fire pits split off a BBQ design go wherever the BBQ goes until they're moved
-    const autoFor = (k: Kind) => autoSpot(k === "firepit" && models.has("bbq") ? "bbq" : k, shapes, ft, products, designs, houses[0] ?? null);
+    const autoFor = (k: Kind) => autoSpot(k === "firepit" && models.has("bbq") && !shapes.some((s) => s.design === "firepit") ? "bbq" : k, shapes, ft, products, designs, houses[0] ?? null);
     const fallback = (k: Kind): Placed => k === "firepit" && spots.has("bbq") ? spots.get("bbq")! : k === "pergola" ? { x: -ext * 0.15, z: ext * 0.15, rot: 0 } : { x: ext * 0.15, z: ext * 0.2, rot: 0 };
     const missing: string[] = [];
     if (designs.pergola) {

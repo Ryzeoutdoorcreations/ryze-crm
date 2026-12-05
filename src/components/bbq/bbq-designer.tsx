@@ -74,9 +74,11 @@ const GROUPS: { label: string; kinds: Accessory["kind"][] }[] = [
  * The rep's 3D BBQ island & fire pit builder. Every change shows in 3D right away and saves itself a moment later
  * (with a picture for the proposal). "Show client" hides the controls so the client just sees the design.
  */
-export function BbqDesigner({ initial, choices, accessories, prices, save, readOnly, backHref, title, doneLabel = "Save & back to quote", extra }: {
+export function BbqDesigner({ initial, choices, accessories, prices, save, readOnly, backHref, title, doneLabel = "Save & back to quote", extra, onDone }: {
   initial: BbqDesign; choices: BbqChoices; accessories: Accessory[]; prices: BbqPrices; save: SaveFn; readOnly: boolean; backHref: string; title: string;
   doneLabel?: string; extra?: (saveNow: () => Promise<void>) => React.ReactNode;
+  /** Opened inside another screen (the site drawing): back and done save, then hand the design back instead of leaving the page. */
+  onDone?: (design: BbqDesign) => void;
 }) {
   const [d, setD] = useState<BbqDesign>(initial);
   const [pick, setPick] = useState<PlanPick>(initial.islands.length ? { kind: "island", index: 0 } : initial.firepits.length ? { kind: "pit", index: 0 } : null);
@@ -254,7 +256,9 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
       {!show && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
-            <Link href={backHref} className="text-sm text-violet-700 hover:underline">← {title}</Link>
+            {onDone
+              ? <button type="button" onClick={async () => { if (!readOnly) await doSave(); onDone(latest.current); }} className="text-sm text-violet-700 hover:underline">← {title}</button>
+              : <Link href={backHref} className="text-sm text-violet-700 hover:underline">← {title}</Link>}
             <h1 className="text-2xl font-bold text-slate-900">BBQ island &amp; fire pit builder</h1>
           </div>
           <div className="flex items-center gap-2">
@@ -605,7 +609,7 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
 
             {!readOnly && (
               <div className="z-10 flex lg:sticky lg:bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] gap-2 rounded-2xl bg-white/95 p-2 shadow-lg ring-1 ring-slate-200 backdrop-blur">
-                <button type="button" onClick={async () => { await doSave(); window.location.href = backHref; }}
+                <button type="button" onClick={async () => { await doSave(); if (onDone) onDone(latest.current); else window.location.href = backHref; }}
                   className="min-h-12 flex-1 rounded-xl bg-violet-700 px-4 text-base font-semibold text-white active:bg-violet-800">{status === "saving" ? "Saving…" : doneLabel}</button>
               </div>
             )}

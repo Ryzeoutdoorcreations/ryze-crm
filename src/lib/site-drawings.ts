@@ -2,6 +2,7 @@
  * Site drawings on the server: turning a drawing into quote lines (the same quote/option/picture pattern ArcSite
  * designs use, see src/lib/arcsite.ts), and the satellite map tiles the drawing screen shows.
  */
+import { pushDrawingDesigns } from "@/lib/drawing-design-store";
 import "server-only";
 import type { PricingUnit } from "@prisma/client";
 import { db } from "./db";
@@ -19,7 +20,7 @@ export type QuoteLineDraft = { productId: string | null; name: string; descripti
   order: number; section: string | null; choiceGroup: string | null; qtyNote?: string | null; turfRolls?: number[] };
 
 /** The drawing's quote lines: one per price book item, its quantity summed over every shape that uses it. */
-export async function drawingLines(raw: unknown, ops?: { id: string; name: string; description: string | null; unit: "EACH" | "SQFT" | "LINFT" | "HOUR"; price: unknown; materialCost: unknown; laborCost: unknown; section: string | null } | null) {
+export async function drawingLines(raw: unknown, ops?: { id: string; name: string; description: string | null; unit: "EACH" | "SQFT" | "LINFT" | "HOUR"; price: unknown; materialCost: unknown; laborCost: unknown; section: string | null } | null, force = false) {
   const data = cleanDrawing(raw);
   const m = measureAll(data.shapes);
   const ids = [...new Set(data.shapes.flatMap((s) => s.items.map((it) => it.productId)))];
@@ -126,7 +127,8 @@ export async function drawingLines(raw: unknown, ops?: { id: string; name: strin
       ...(t ? { turfRolls: rolls.get(p.id), turfMeta: { installed: t.installed, bought: t.bought, install: ownInstall(p) ?? (inst ? { price: Number(inst.price), cost: Number(inst.materialCost) + Number(inst.laborCost) } : null) } } : {}) });
   }
   // Operations & Logistics goes on every drawing quote, once
-  if (lines.length && !lines.some((l) => OPS_ITEM.test(l.name))) {
+  // `force`: the drawing only has 3D builder designs (their lines come from the builder), but still carries Operations & Logistics
+  if ((lines.length || force) && !lines.some((l) => OPS_ITEM.test(l.name))) {
     // the standard or the outskirts one, by how far the client is from the office (ops-logistics.ts)
     if (ops === undefined) ops = (await db.product.findMany({ where: { active: true, name: { contains: "logistics", mode: "insensitive" } }, orderBy: { updatedAt: "desc" } })).find((p) => OPS_ITEM.test(p.name));
     lines.push(ops
@@ -142,7 +144,7 @@ export async function drawingLines(raw: unknown, ops?: { id: string; name: strin
 
 /** Shapes with no price book item yet, so the rep is told before the quote is made. */
 export function shapesWithoutItems(raw: unknown) {
-  return cleanDrawing(raw).shapes.filter((s) => !s.items.length && !isReference(s.category)).map((s) => s.label || categoryOf(s.category).label);
+  return cleanDrawing(raw).shapes.filter((s) => !s.items.length && !s.design && !isReference(s.category)).map((s) => s.label || categoryOf(s.category).label);
 }
 
 /**
@@ -158,7 +160,8 @@ export async function quoteFromDrawing(drawingId: string, userId: string, target
   const prop = d.customer.properties.find((x) => x.id === d.propertyId) ?? d.customer.properties[0];
   const addr = prop?.street1 ? { street: prop.street1, city: prop.city, state: prop.state, zip: prop.zip } : { street: d.customer.billingStreet1, city: d.customer.billingCity, state: d.customer.billingState, zip: d.customer.billingZip };
   const ops = await opsFor(addr, cleanDrawing(d.data).center);
-  const lines = await drawingLines(d.data, ops.product);
+  const designed = cleanDrawing(d.data).shapes.some((s) => s.design);
+  const lines = await drawingLines(d.data, ops.product, designed);
   if (!lines.length) throw new Error("Nothing to quote yet. Tap a shape and add price book items to it first.");
 
   const prior = d.optionId ? await db.quoteOption.findUnique({ where: { id: d.optionId }, include: { quote: { select: { id: true, status: true, customerId: true } } } }) : null;
@@ -199,7 +202,8 @@ export async function quoteFromDrawing(drawingId: string, userId: string, target
     optionId = (await db.quoteOption.create({ data: { quoteId, name: d.name, order: count } })).id;
   }
   await db.$transaction([
-    db.quoteLineItem.deleteMany({ where: { optionId } }),
+    // lines from the 3D pergola / BBQ builders stay (they're rebuilt from the design, not the drawing)
+    db.quoteLineItem.deleteMany({ where: { optionId, designKey: null } }),
     db.quoteOption.update({ where: { id: optionId }, data: { name: d.name } }),
     db.quoteLineItem.createMany({ data: lines.map((l) => ({ ...l, optionId: optionId! })) }),
     db.siteDrawing.update({ where: { id: d.id }, data: { quoteId, optionId, updatedById: userId, ...(image ? { imageMime: image.mime, imageData: image.data } : {}) } }),
@@ -208,6 +212,8 @@ export async function quoteFromDrawing(drawingId: string, userId: string, target
     db.quoteImage.deleteMany({ where: { quoteId, source: `sitemap:${d.id}` } }),
     db.quoteImage.create({ data: { quoteId, optionId, source: `sitemap:${d.id}`, mime: image.mime, data: image.data } }),
   ]);
+  // designs built with the drawing's Pergola / Outdoor kitchen / Fire pit tools before it had a quote
+  await pushDrawingDesigns(d.id, quoteId, optionId);
   const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });
   const best = Math.max(0, ...q.options.map((o) => optionTotals(o.lineItems).price));
   const { total } = applyDiscount(best, Number(q.discount));

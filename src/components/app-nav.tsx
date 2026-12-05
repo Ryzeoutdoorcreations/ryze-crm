@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { barLayout } from "@/lib/bottom-bar";
 import { ThemePicker } from "@/components/theme-picker";
 import type { Theme } from "@/lib/theme";
 import { OfflineBadge, clearOfflineCopies, useOutbox } from "@/components/offline/offline-status";
@@ -14,6 +15,13 @@ const active = (path: string, href: string) => (href === "/" ? path === "/" : pa
  * Every screen size: a slim top bar and a bottom bar with the main screens (4 on a phone, 6 on iPad and computer)
  * and a "More" sheet for the rest, so pages get the full width (David, 2026-11-28: no sidebar).
  */
+// Literal class names so Tailwind keeps them (slots 0-8: up to 7 tabs plus AXIS).
+const ORDER = {
+  base: ["order-[0]", "order-[1]", "order-[2]", "order-[3]", "order-[4]", "order-[5]", "order-[6]", "order-[7]", "order-[8]"],
+  md: ["md:order-[0]", "md:order-[1]", "md:order-[2]", "md:order-[3]", "md:order-[4]", "md:order-[5]", "md:order-[6]", "md:order-[7]", "md:order-[8]"],
+  lg: ["lg:order-[0]", "lg:order-[1]", "lg:order-[2]", "lg:order-[3]", "lg:order-[4]", "lg:order-[5]", "lg:order-[6]", "lg:order-[7]", "lg:order-[8]"],
+};
+
 export function AppNav({ items, tabs, user, role, logout, messages, texts, theme = "light" }: { items: NavItem[]; tabs: string[]; user: string; role: string; logout: () => Promise<void>; messages?: boolean; texts?: boolean; theme?: Theme }) {
   const path = usePathname();
   const [open, setOpen] = useState(false);
@@ -47,6 +55,16 @@ export function AppNav({ items, tabs, user, role, logout, messages, texts, theme
   const waiting = useOutbox().length;
   const [signOutNote, setSignOutNote] = useState(false);
   const tabItems = tabs.map((h) => items.find((i) => i.href === h)).filter(Boolean) as NavItem[];
+  // AXIS at the true center of the bar on every screen size (barLayout in nav.ts); without AXIS, the old 4 / all split.
+  const hasAxis = tabItems.some((n) => n.href === "/assistant");
+  const others = tabItems.filter((n) => n.href !== "/assistant").map((n) => n.href);
+  const bar = barLayout(others.length);
+  const barPlace = (href: string, i: number) => {
+    if (!hasAxis) return i >= 4 ? "hidden md:flex" : "flex";
+    const at = (t: keyof typeof bar) => (href === "/assistant" ? bar[t].axis : bar[t].slots[others.indexOf(href)]);
+    const b = at("base"), m = at("md"), l = at("lg");
+    return [b === null ? "hidden" : `flex ${ORDER.base[b]}`, m === null ? "md:hidden" : `md:flex ${ORDER.md[m]}`, l === null ? "lg:hidden" : `lg:flex ${ORDER.lg[l]}`].join(" ");
+  };
   const link = (n: NavItem, cls: string, tab = false) => tab && n.href === "/assistant" ? (
     // AXIS in the middle of the bottom bar (David 2026-12-04): a raised glowing circle with AXIS inside, no label.
     <Link key={n.href} href={n.href} data-tour-nav={n.href} aria-label="AXIS assistant" aria-current={active(path, n.href) ? "page" : undefined}
@@ -78,9 +96,9 @@ export function AppNav({ items, tabs, user, role, logout, messages, texts, theme
 
       {/* Bottom bar (all screens): the main screens, big enough for a thumb, plus "More" */}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
-        <div className="mx-auto flex max-w-4xl">
-        {tabItems.map((n, i) => link(n, `${i >= 4 ? "hidden md:flex" : "flex"} flex-1 flex-col items-center gap-0.5 py-2 text-[11px] md:text-xs text-slate-500 aria-[current=page]:text-violet-700`, true))}
-        <button type="button" data-tour-nav="more" onClick={() => setOpen(true)} className="flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] md:text-xs text-slate-500">
+        <div className="mx-auto flex max-w-4xl lg:max-w-5xl">
+        {tabItems.map((n, i) => link(n, `${barPlace(n.href, i)} flex-1 flex-col items-center gap-0.5 py-2 text-[11px] md:text-xs text-slate-500 aria-[current=page]:text-violet-700`, true))}
+        <button type="button" data-tour-nav="more" onClick={() => setOpen(true)} className="order-last flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] md:text-xs text-slate-500">
           <span aria-hidden className="text-lg leading-none">☰</span><span>More</span></button>
         </div>
       </nav>

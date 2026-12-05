@@ -72,9 +72,10 @@ export function navFor(session: Session, opts: { messages: boolean } = { message
   // Production-side roles (no sales pipeline) get Projects as their second tab.
   const order = can(session.perms, "pipeline") ? [...TAB_ORDER, "/projects"] : ["/", "/projects", ...TAB_ORDER.slice(1)];
   // David 2026-12-04: AXIS gets the middle bottom tab (3rd). Phones show 4 tabs, so there it's Home, Calendar, AXIS,
-  // Customers (Quotes moves to More); wider screens keep Quotes and the pipelines after them.
+  // Customers (Quotes moves to More); wider screens keep Quotes and the pipelines after them. barLayout (bottom-bar.ts) centers it.
   const hasAxis = items.some((i) => i.href === "/assistant");
   const picked = order.filter((h) => items.some((i) => i.href === h));
-  const tabs = hasAxis ? [...picked.slice(0, 2), "/assistant", ...picked.slice(2)].slice(0, 7) : picked.slice(0, 6);
+  const tabs = hasAxis ? [...picked.slice(0, 2), "/assistant", ...picked.slice(2)].slice(0, 8) : picked.slice(0, 6);
   return { items, tabs };
 }
+

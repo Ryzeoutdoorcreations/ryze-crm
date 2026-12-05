@@ -2,6 +2,7 @@ import { TimeSelect } from "./time-select";
 import { AddressPicker } from "@/components/address-picker";
 import { PROPERTY_ORDER, addressOption } from "@/lib/properties";
 import { ShadowPicker } from "./shadow-picker";
+import { RepChanger } from "./rep-changer";
 import { OnMyWay } from "./on-my-way";
 import { messageSettings, onMyWayOpen, onMyWaySent } from "@/lib/customer-messages";
 import { textingReady } from "@/lib/texting";
@@ -27,8 +28,8 @@ const NEXT: Record<string, [keyof typeof APPOINTMENT_STATUS, string][]> = {
  * The customer's sales appointments at the top of their page: upcoming ones (and the one opened from the
  * calendar, `focusId`), with details and an edit form for day, time, length, rep and notes.
  */
-export async function CustomerAppointments({ customerId, focusId, canEdit: canEditAny, canPickRep, userId, back, saved, error }:
-  { customerId: string; focusId?: string; canEdit: boolean; canPickRep: boolean; userId?: string; back: string; saved?: boolean; error?: string }) {
+export async function CustomerAppointments({ customerId, focusId, canEdit: canEditAny, canPickRep, canChangeRep = false, userId, back, saved, error }:
+  { customerId: string; focusId?: string; canEdit: boolean; canPickRep: boolean; canChangeRep?: boolean; userId?: string; back: string; saved?: boolean; error?: string }) {
   const [appts, reps] = await Promise.all([
     db.appointment.findMany({
       where: { customerId, OR: [{ status: { in: ["scheduled", "confirmed"] } }, ...(focusId ? [{ id: focusId }] : [])] },
@@ -39,6 +40,7 @@ export async function CustomerAppointments({ customerId, focusId, canEdit: canEd
     canEditAny ? listReps() : Promise.resolve([]),
   ]);
   if (!appts.length) return null;
+  const busy = canChangeRep ? await busyReps(appts.filter((a) => a.status === "scheduled" || a.status === "confirmed")) : {};
   const [omwSent, omwChannel, siroOn] = await Promise.all([onMyWaySent(appts.map((a) => a.id)), messageSettings().then((m) => m.on_my_way.channel), siroReady()]);
   const omwNote = omwChannel === "email" ? "The customer gets an email." : !(await textingReady()) && omwChannel !== "off"
     ? (omwChannel === "text" ? "Texts start once GoHighLevel is connected, so nothing goes out yet. Switch it to email in Settings > Customer messages." : "Goes by email for now. Texts start once GoHighLevel is connected.")
@@ -68,7 +70,11 @@ export async function CustomerAppointments({ customerId, focusId, canEdit: canEd
               <span className={`text-xs rounded px-2 py-0.5 ${STATUS_STYLE[a.status] ?? ""}`}>{APPOINTMENT_STATUS[a.status as keyof typeof APPOINTMENT_STATUS] ?? a.status}</span>
             </div>
             <dl className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
-              <div><dt className="inline text-slate-500">Rep: </dt><dd className={`inline ${a.assignedTo ? "" : "text-amber-700"}`}>{a.assignedTo?.name ?? "No rep yet"}</dd></div>
+              <div><dt className="inline text-slate-500">Rep: </dt><dd className={`inline ${a.assignedTo ? "" : "text-amber-700"}`}>{a.assignedTo?.name ?? "No rep yet"}</dd>
+                {editable && canChangeRep && reps.length > 0 && (
+                  <RepChanger appointmentId={a.id} current={a.assignedToId && a.assignedTo ? { id: a.assignedToId, name: a.assignedTo.name } : null}
+                    when={a.startAt.toLocaleString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+                    reps={reps.map((r) => ({ ...r, busy: busy[a.id]?.[r.id] ?? null }))} />)}</div>
               {a.shadows.length > 0 && !(editable && canPickRep) && <div><dt className="inline text-slate-500">Shadowing: </dt><dd className="inline">{a.shadows.map((s) => s.name).join(", ")}</dd></div>}
               <div><dt className="inline text-slate-500">Where: </dt><dd className="inline">{[addr.street1, addr.city].filter(Boolean).join(", ") || "No address"}{addr.city ? ` · ${regionOf(addr.city)}` : ""}</dd></div>
               {a.opportunity && <div><dt className="inline text-slate-500">Deal: </dt><dd className="inline">{a.opportunity.stage.name}</dd></div>}
@@ -118,4 +124,23 @@ export async function CustomerAppointments({ customerId, focusId, canEdit: canEd
       })}
     </section>
   );
+}
+
+/** For each appointment, the reps who are already booked (or off) at that time, with a short reason. */
+async function busyReps(appts: { id: string; startAt: Date; endAt: Date }[]) {
+  const out: Record<string, Record<string, string>> = {};
+  if (!appts.length) return out;
+  const from = new Date(Math.min(...appts.map((a) => a.startAt.getTime()))), to = new Date(Math.max(...appts.map((a) => a.endAt.getTime())));
+  const [others, off] = await Promise.all([
+    db.appointment.findMany({ where: { status: { in: ["scheduled", "confirmed"] }, customer: { isTest: false }, startAt: { lt: to }, endAt: { gt: from }, NOT: { id: { in: appts.map((a) => a.id) } } },
+      select: { startAt: true, endAt: true, assignedToId: true, shadows: { select: { id: true } }, customer: { select: { displayName: true } } } }),
+    db.timeOff.findMany({ where: { startAt: { lt: to }, endAt: { gt: from } }, select: { userId: true, startAt: true, endAt: true } }),
+  ]);
+  for (const a of appts) {
+    const m: Record<string, string> = (out[a.id] = {});
+    const overlaps = (x: { startAt: Date; endAt: Date }) => x.startAt < a.endAt && x.endAt > a.startAt;
+    for (const t of off) if (overlaps(t)) m[t.userId] = "Time off";
+    for (const o of others) if (overlaps(o)) for (const id of [o.assignedToId, ...o.shadows.map((s) => s.id)]) if (id && !m[id]) m[id] = `Busy: ${o.customer.displayName}`;
+  }
+  return out;
 }

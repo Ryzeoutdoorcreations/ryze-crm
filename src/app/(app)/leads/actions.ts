@@ -5,6 +5,7 @@ import { requireAccess } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { ownAppointment, ownOpportunity } from "@/lib/scope";
+import { canChangeRep } from "@/lib/reps";
 import { onMyWayMessage } from "@/lib/customer-messages";
 import { activeRun, notePracticeCustomer } from "@/lib/tutorial-runs";
 import { assignAppointmentRep, setAppointmentShadows, rescheduleAppointment, bookAppointment, createLead, logContact, markLeadLost, setAppointmentStatus, CONTACT_OUTCOMES, APPOINTMENT_STATUS, type ContactOutcome } from "@/lib/leads";
@@ -162,6 +163,16 @@ export async function assignRepAction(_prev: { error?: string; ok?: boolean } | 
   // Reassigning appointments is for the people who run the schedule, not for reps limited to their own.
   if (session.user.role.ownRecordsOnly) return { error: "Ask the office to change the rep." };
   try { await assignAppointmentRep(str(formData, "appointmentId"), str(formData, "repId") || null, user.id); }
+  catch (e) { return { error: (e as Error).message }; }
+  refresh();
+  return { ok: true };
+}
+
+/** "Change rep" on the customer page's appointment card: owners, admins, sales managers and the office only. */
+export async function changeRepAction(appointmentId: string, repId: string | null) {
+  const session = await requireAccess("scheduling", "edit");
+  if (!canChangeRep(session.user.role.key)) return { error: "Only owners, admins, managers and the office can change the rep." };
+  try { await assignAppointmentRep(appointmentId, repId || null, session.user.id); }
   catch (e) { return { error: (e as Error).message }; }
   refresh();
   return { ok: true };

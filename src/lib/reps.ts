@@ -6,3 +6,7 @@ export const REP_ROLES = ["sales_rep", "sales_manager", "owner", "general_manage
 
 export const listReps = () =>
   db.user.findMany({ where: { active: true, email: { not: APP_REVIEW_EMAIL }, role: { key: { in: REP_ROLES } } }, orderBy: { name: "asc" }, select: { id: true, name: true } });
+
+/** Roles that can swap the rep on an appointment from the customer page: owners, admins, sales managers and the office. */
+export const REP_CHANGER_ROLES = ["owner", "general_manager", "sales_manager", "office"];
+export const canChangeRep = (roleKey: string) => REP_CHANGER_ROLES.includes(roleKey);

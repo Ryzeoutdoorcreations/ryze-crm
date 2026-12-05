@@ -9,6 +9,7 @@ import { textingReady } from "@/lib/texting";
 import { db } from "@/lib/db";
 import { siroReady } from "@/lib/siro";
 import { listReps } from "@/lib/reps";
+import { pickableReps } from "@/lib/rep-pick";
 import { regionOf } from "@/lib/geo";
 import { APPOINTMENT_STATUS } from "@/lib/leads";
 import { updateAppointmentAction } from "@/app/(app)/leads/actions";
@@ -74,7 +75,7 @@ export async function CustomerAppointments({ customerId, focusId, canEdit: canEd
                 {editable && canChangeRep && reps.length > 0 && (
                   <RepChanger appointmentId={a.id} current={a.assignedToId && a.assignedTo ? { id: a.assignedToId, name: a.assignedTo.name } : null}
                     when={a.startAt.toLocaleString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
-                    reps={reps.map((r) => ({ ...r, busy: busy[a.id]?.[r.id] ?? null }))} />)}</div>
+                    reps={pickableReps(reps, a.assignedToId).map((r) => ({ id: r.id, name: r.name, busy: busy[a.id]?.[r.id] ?? null }))} />)}</div>
               {a.shadows.length > 0 && !(editable && canPickRep) && <div><dt className="inline text-slate-500">Shadowing: </dt><dd className="inline">{a.shadows.map((s) => s.name).join(", ")}</dd></div>}
               <div><dt className="inline text-slate-500">Where: </dt><dd className="inline">{[addr.street1, addr.city].filter(Boolean).join(", ") || "No address"}{addr.city ? ` · ${regionOf(addr.city)}` : ""}</dd></div>
               {a.opportunity && <div><dt className="inline text-slate-500">Deal: </dt><dd className="inline">{a.opportunity.stage.name}</dd></div>}
@@ -112,7 +113,7 @@ export async function CustomerAppointments({ customerId, focusId, canEdit: canEd
                     {[...new Set([60, 90, 120, minutes])].sort((x, y) => x - y).map((m) => <option key={m} value={m}>{m % 60 ? `${(m / 60).toFixed(1)} hr` : `${m / 60} hr`}</option>)}</select></label>
                   {canPickRep && (
                     <label className="text-xs text-slate-600">Rep<select name="repId" defaultValue={a.assignedToId ?? ""} className={input}>
-                      <option value="">No rep yet</option>{reps.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
+                      <option value="">No rep yet</option>{pickableReps(reps, a.assignedToId).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
                   )}
                   <label className="text-xs text-slate-600 grow">Notes<input name="notes" defaultValue={a.notes ?? ""} className={`${input} w-full`} /></label>
                   <button className="rounded-md bg-violet-700 px-3 py-1.5 text-sm font-medium text-white">Save</button>

@@ -97,3 +97,20 @@ export async function runConfirmationsNow() {
   revalidatePath("/settings/automations");
   redirect(`/settings/automations?ok=${encodeURIComponent(n ? `Sent ${n} confirmation message${n === 1 ? "" : "s"}.` : "Checked. Nothing is due right now.")}#confirmations`);
 }
+
+/** Reps' appointment alerts (src/lib/rep-alerts.ts): on assign, on move, and the morning summary. */
+export async function saveRepAlerts(f: FormData) {
+  const { user } = await requireAccess("automations", "edit");
+  const { saveRepAlertConfig } = await import("@/lib/rep-alerts");
+  await saveRepAlertConfig({ onAssign: f.get("onAssign") === "on", onMove: f.get("onMove") === "on", morning: f.get("morning") === "on", morningAt: str(f, "morningAt") }, user.id);
+  revalidatePath("/settings/automations");
+  redirect(`/settings/automations?ok=${encodeURIComponent("Rep appointment alerts saved.")}#rep-alerts`);
+}
+
+/** Sends today's morning summary to just the person tapping it. */
+export async function testRepAlert() {
+  const { user } = await requireAccess("automations", "edit");
+  const { sendTestMorningAlert } = await import("@/lib/rep-alerts");
+  const n = await sendTestMorningAlert(user.id);
+  redirect(`/settings/automations?ok=${encodeURIComponent(`Test sent to your phone and 🔔${n ? ` with your ${n} appointment${n === 1 ? "" : "s"} today` : ""}. If nothing shows on your phone, open Messages and tap Turn on notifications.`)}#rep-alerts`);
+}

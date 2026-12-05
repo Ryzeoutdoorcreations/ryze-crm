@@ -1,4 +1,5 @@
-// Every 15 minutes: the day-before "please confirm your appointment" texts/emails (9 AM, and again 12:30 PM with no answer).
+// Every 15 minutes: the day-before "please confirm your appointment" texts/emails (9 AM, and again 12:30 PM with no answer),
+// and the reps' morning appointment summary (6:30 AM, src/lib/rep-alerts.ts).
 // The times live in Settings > Automations; this just checks what's due. Same key as the hourly automations.
 import { createHmac } from "node:crypto";
 

@@ -1,10 +1,17 @@
-/** Called every hour by netlify/functions/run-automations.mts, and every 15 minutes with ?only=confirmations by appointment-confirmations.mts. */
+/**
+ * Called every hour by netlify/functions/run-automations.mts, and every 15 minutes with ?only=confirmations by
+ * appointment-confirmations.mts (day-before confirmations + the reps' 6:30 AM appointment summary).
+ */
 import { NextResponse } from "next/server";
 import { automationKeyOk, runAutomations } from "@/lib/automations";
 import { sweepConfirmations } from "@/lib/appointment-confirm";
+import { sweepMorningAlerts } from "@/lib/rep-alerts";
 
 export async function POST(req: Request) {
   if (!automationKeyOk(req.headers.get("x-ryze-key"))) return NextResponse.json({ error: "Wrong or missing key" }, { status: 401 });
-  if (new URL(req.url).searchParams.get("only") === "confirmations") return NextResponse.json({ ok: true, sent: await sweepConfirmations() });
+  if (new URL(req.url).searchParams.get("only") === "confirmations") {
+    const [sent, morning] = await Promise.all([sweepConfirmations(), sweepMorningAlerts().catch((e) => { console.error("morning alerts", e); return 0; })]);
+    return NextResponse.json({ ok: true, sent, morning });
+  }
   return NextResponse.json({ ok: true, results: await runAutomations() });
 }

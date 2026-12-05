@@ -140,18 +140,43 @@ public class VoiceModePlugin: CAPPlugin, CAPBridgedPlugin {
             self.notifyListeners("level", data: ["mic": self.muted ? 0 : self.micLevel, "out": self.player.engine != nil && self.player.isPlaying ? self.outLevel : 0])
         }
         let center = NotificationCenter.default
+        // Something else took the audio for a moment (a call, Siri, another app, the page's own sound): when it's
+        // over, pick up again. Only give up if the audio can't be started again.
         observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { [weak self] note in
-            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt, AVAudioSession.InterruptionType(rawValue: raw) == .began else { return }
-            self?.endConversation("interrupted")
+            guard let self = self, self.running, let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            if type == .began { self.cutPlayback(); return }
+            if !self.recover() { self.endConversation("interrupted") }
         })
-        // AirPods connected or removed: the audio engine stops, so start it again on the new route.
+        // AirPods in or out, or iOS re-routing audio: the engine may stop. Wait a moment for things to settle,
+        // then start it again (turning on echo cancellation itself can post this right after starting).
         observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] _ in
             guard let self = self, self.running else { return }
-            let ids = Array(self.playing.keys)
-            self.stopPlayer()
-            ids.forEach { self.finishClip($0, interrupted: true) }
-            do { try self.startEngine(); self.restartRecognition() } catch { self.endConversation("audio") }
+            self.recoverTimer?.invalidate()
+            self.recoverTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
+                guard let self = self, self.running, !self.engine.isRunning else { return }
+                if !self.recover() { self.endConversation("audio") }
+            }
         })
+    }
+    private var recoverTimer: Timer?
+
+    private func cutPlayback() {
+        let ids = Array(playing.keys)
+        stopPlayer()
+        ids.forEach { finishClip($0, interrupted: true) }
+    }
+
+    /// Gets the mic and voice going again after an interruption or route change. False if it can't.
+    private func recover() -> Bool {
+        guard running else { return false }
+        cutPlayback()
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth])
+        try? session.setActive(true, options: [])
+        if engine.isRunning { return true }
+        do { try engine.start(); restartRecognition(); return true } catch {}
+        do { try startEngine(); restartRecognition(); return true } catch { return false }
     }
 
     private func startEngine() throws {
@@ -315,6 +340,7 @@ public class VoiceModePlugin: CAPPlugin, CAPBridgedPlugin {
         levelTimer?.invalidate(); levelTimer = nil
         silenceTimer?.invalidate(); silenceTimer = nil
         restartTimer?.invalidate(); restartTimer = nil
+        recoverTimer?.invalidate(); recoverTimer = nil
         let ids = Array(playing.keys)
         stopPlayer()
         ids.forEach { finishClip($0, interrupted: true) }

@@ -19,6 +19,7 @@ import type { Accessory, BbqDesign, BbqPalette } from "@/lib/bbq-design";
 import { BLOCK_H_IN, BLOCK_L_IN, blockOf, wallLayers, wallColor, categoryForProduct, categoryOf, paverOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
 import { builtInFill, fillFor, type Fill, type SwatchProduct } from "./textures";
 import { centroid, makeFrame, polyArea, type XY } from "./geometry";
+import { bbqPieces, boxCenter, modelSpot, pergolaPieces, turnedCenter } from "@/lib/drawing-designs";
 import { doorDef, doorOnWall, nearestWall, type DoorDef } from "@/lib/house-doors";
 
 export type YardProduct = SwatchProduct & { name: string; unit: string; section?: string | null; symbol?: string | null; draw?: ProductDraw | null };
@@ -28,6 +29,12 @@ export type YardDesigns = {
   bbq: { design: BbqDesign; palette: BbqPalette; accessories: Accessory[]; quote: number } | null;
 };
 type Kind = ModelSpot["kind"];
+/** A model in the yard: a whole design not on the drawing yet ("pergola" | "bbq" | "firepit"), or one piece standing on its
+ *  footprint on the drawing ("f:<shape id>": each pergola, island and fire pit moves on its own; David 2026-12-05). */
+type MKey = string;
+const isKind = (k: MKey): k is Kind => k === "pergola" || k === "bbq" || k === "firepit";
+/** A piece moved or turned here: where its middle now sits on the drawing (feet) and its turn. `gone` = taken off the drawing. */
+export type PieceMove = { id: string; x: number; z: number; rot: number; gone?: boolean };
 type Placed = { x: number; z: number; rot: number };
 
 const WALL_H = 9, EAVE = 1.5, PITCH = 5 / 12;
@@ -357,12 +364,12 @@ const bbqSpot = (shapes: Shape[], products: Map<string, YardProduct>) => shapes.
 function autoSpot(kind: Kind, shapes: Shape[], ft: Map<string, XY[]>, products: Map<string, YardProduct>, designs: YardDesigns, house: XY[] | null): Placed | null {
   // footprints placed by the builders inside the drawing (David 2026-12-05): the design stands right on them, turned the same way
   const tagged = shapes.filter((s) => s.design === kind && !s.designIdx && (ft.get(s.id)?.length ?? 0) > 2);
-  if (tagged.length && kind !== "pergola") {
-    const all = tagged.flatMap((s) => ft.get(s.id)!), xs = all.map((p) => p[0]), zs = all.map((p) => p[1]);
-    return { x: (Math.min(...xs) + Math.max(...xs)) / 2, z: (Math.min(...zs) + Math.max(...zs)) / 2, rot: tagged[0].rot ?? 0 };
-  }
-  if (kind === "pergola" && tagged.length) {
-    const pts = ft.get(tagged[0].id)!, c = centroid(pts);
+  // measured along the footprints' own turn, so the model lands exactly on what the 2D drawing shows (David 2026-12-05)
+  if (tagged.length) {
+    const pieces = kind === "pergola" ? (designs.pergola?.design ? pergolaPieces(designs.pergola.design) : []) : designs.bbq ? bbqPieces(designs.bbq.design) : [];
+    const spot = modelSpot(kind, pieces, (kind === "pergola" ? tagged.slice(0, 1) : tagged).map((s) => ft.get(s.id)!), tagged[0].rot ?? 0);
+    if (spot) return spot;
+    const c = centroid(ft.get(tagged[0].id)!);
     return { x: c[0], z: c[1], rot: tagged[0].rot ?? 0 };
   }
   if (kind === "pergola") {
@@ -394,17 +401,18 @@ function autoSpot(kind: Kind, shapes: Shape[], ft: Map<string, XY[]>, products: 
 
 type ViewName = "corner" | "top" | "eye";
 
-export function Yard3DView({ data, products, symbols, designs, canEdit, onModels, onClose }: {
+export function Yard3DView({ data, products, symbols, designs, canEdit, onModels, onPiece, onClose }: {
   data: DrawingData; products: Map<string, YardProduct>; symbols: Map<string, DrawSymbol>; designs: YardDesigns; canEdit: boolean;
-  onModels: (m: ModelSpot[]) => void; onClose: () => void;
+  onModels: (m: ModelSpot[]) => void; onPiece?: (m: PieceMove) => void; onClose: () => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const api = useRef<{ view: (v: ViewName) => void; turn: (deg: number) => void; reset: () => void; remove: () => void; restore: (k: Kind) => void; picture: () => string | null } | null>(null);
   const [removed, setRemoved] = useState<Kind[]>([]);
-  const [selected, setSelected] = useState<Kind | null>(null);
+  const [selected, setSelected] = useState<MKey | null>(null);
+  const [pieceLabel, setPieceLabel] = useState<Record<MKey, string>>({});
   const [failed, setFailed] = useState(false);
   const [notes, setNotes] = useState<string[]>([]);
-  const latest = useRef({ onModels, selected }); latest.current = { onModels, selected };
+  const latest = useRef({ onModels, onPiece, selected }); latest.current = { onModels, onPiece, selected };
 
   useEffect(() => {
     const el = host.current; if (!el) return;
@@ -561,45 +569,71 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
     if (symFrom >= 0) symObjs = yard.children.slice(symFrom);
 
     // ── the client's pergola and BBQ designs: added by the rep, placed and movable ──
-    const models = new Map<Kind, THREE.Group>();
-    const spots = new Map<Kind, Placed>();
+    const models = new Map<MKey, THREE.Group>();
+    const spots = new Map<MKey, Placed>();
     const toWorld = (m: ModelSpot): Placed => { const [x, z] = fr.toFt(m.at); return { x: x - cx, z: z - cz, rot: m.rot }; };
-    const place = (k: Kind, p: Placed) => { const g = models.get(k); if (!g) return; g.position.set(p.x, 0, p.z); g.rotation.y = (-p.rot * Math.PI) / 180; spots.set(k, p); };
+    /** An invisible box round a model so a tap anywhere on it picks it (a lattice top is mostly gaps). Call before it's placed. */
+    const hitM = new THREE.MeshBasicMaterial({ visible: false });
+    const addHitBox = (g: THREE.Group) => {
+      const b = new THREE.Box3().setFromObject(g); if (b.isEmpty()) return;
+      const sz = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3());
+      const m = new THREE.Mesh(new THREE.BoxGeometry(sz.x, sz.y, sz.z), hitM); m.position.copy(c); g.add(m);
+    };
+    const place = (k: MKey, p: Placed) => { const g = models.get(k); if (!g) return; g.position.set(p.x, 0, p.z); g.rotation.y = (-p.rot * Math.PI) / 180; spots.set(k, p); };
     // fire pits split off a BBQ design go wherever the BBQ goes until they're moved
     const autoFor = (k: Kind) => autoSpot(k === "firepit" && models.has("bbq") && !shapes.some((s) => s.design === "firepit") ? "bbq" : k, shapes, ft, products, designs, houses[0] ?? null);
     const fallback = (k: Kind): Placed => k === "firepit" && spots.has("bbq") ? spots.get("bbq")! : k === "pergola" ? { x: -ext * 0.15, z: ext * 0.15, rot: 0 } : { x: ext * 0.15, z: ext * 0.2, rot: 0 };
     const missing: string[] = [];
-    if (designs.pergola) {
-      const g = new THREE.Group(); g.add(shadowed(buildPergola(designs.pergola.design, designs.pergola.palette))); g.userData.model = "pergola";
+    // ── designs on the drawing: every footprint is its own piece, standing exactly on it and moved on its own ──
+    const feet = (tag: Kind) => shapes.filter((s) => s.design === tag && (ft.get(s.id)?.length ?? 0) > 2);
+    const pieceName = new Map<MKey, string>(), pieceStart = new Map<MKey, Placed>();
+    const addPiece = (s: Shape, inner: THREE.Object3D, mid: XY, name: string) => {
+      const key = `f:${s.id}`, rot = s.rot ?? 0, [x, z] = turnedCenter([ft.get(s.id)!], rot);
+      inner.position.x -= mid[0]; inner.position.z -= mid[1];
+      const g = new THREE.Group(); g.add(inner); addHitBox(g); g.userData.model = key; models.set(key, g); yard.add(g);
+      pieceName.set(key, name); pieceStart.set(key, { x, z, rot }); place(key, { x, z, rot });
+    };
+    const pergolaFeet = feet("pergola");
+    for (const s of pergolaFeet) {
+      const one = s.designIdx ? designs.pergola?.more?.find((m) => m.index === s.designIdx) : designs.pergola;
+      if (!one?.design.width || !one.design.depth) continue;
+      addPiece(s, shadowed(buildPergola(one.design, one.palette)), [0, 0], pergolaFeet.length > 1 ? `Pergola ${(s.designIdx ?? 0) + 1}` : "Pergola");
+    }
+    const bbqFeet = feet("bbq"), pitFeet = feet("firepit");
+    if (designs.bbq && (bbqFeet.length || pitFeet.length)) {
+      // one build of the whole design, split into its islands and fire pits (each sits where the builder has it)
+      const d = designs.bbq.design, acc = new Map(designs.bbq.accessories.map((a) => [a.id, a]));
+      const whole = buildBbq(d, designs.bbq.palette, acc, null, false), kids = [...whole.children], pcs = bbqPieces(d);
+      const isl = pcs.filter((x) => x.tag === "bbq"), pit = pcs.filter((x) => x.tag === "firepit");
+      bbqFeet.slice(0, d.islands.length).forEach((s, i) => addPiece(s, shadowed(kids[i]), boxCenter([isl[i].pts]), d.islands.length > 1 ? `BBQ island ${i + 1}` : "BBQ island"));
+      pitFeet.slice(0, d.firepits.length).forEach((s, i) => addPiece(s, shadowed(kids[d.islands.length + i]), boxCenter([pit[i].pts]), d.firepits.length > 1 ? `Fire pit ${i + 1}` : "Fire pit"));
+    }
+    setPieceLabel(Object.fromEntries(pieceName));
+    const onDrawing = (k: Kind) => k === "pergola" ? pergolaFeet.some((s) => !s.designIdx) : bbqFeet.length > 0 || pitFeet.length > 0;
+    if (designs.pergola && !onDrawing("pergola")) {
+      const g = new THREE.Group(); g.add(shadowed(buildPergola(designs.pergola.design, designs.pergola.palette))); addHitBox(g); g.userData.model = "pergola";
       models.set("pergola", g); yard.add(g);
     }
-    if (designs.bbq) {
+    if (designs.bbq && !onDrawing("bbq")) {
       // islands and fire pits are separate pieces, so either can be moved or taken out on its own; both start where the design has them
       const d = designs.bbq.design, b = bbqBounds(d), acc = new Map(designs.bbq.accessories.map((a) => [a.id, a]));
       const parts: [Kind, typeof d][] = d.islands.length && d.firepits.length ? [["bbq", { ...d, firepits: [] }], ["firepit", { ...d, islands: [], items: [] }]] : [[d.islands.length ? "bbq" : "firepit", d]];
       for (const [k, dd] of parts) {
         const inner = buildBbq(dd, designs.bbq.palette, acc, null, false); inner.position.set(-(b.minX + b.maxX) / 2, 0, -(b.minZ + b.maxZ) / 2);
-        const g = new THREE.Group(); g.add(inner); g.userData.model = k; models.set(k, g); yard.add(g);
+        const g = new THREE.Group(); g.add(inner); addHitBox(g); g.userData.model = k; models.set(k, g); yard.add(g);
       }
     }
     // not added yet (or taken out): every design starts out of the yard until the rep adds it (David 2026-12-03)
-    const gone = new Set<Kind>([...models.keys()].filter((k) => !data.models?.some((m) => m.kind === k && !m.hidden)));
-    for (const k of [...models.keys()].sort((a, b) => Number(a === "firepit") - Number(b === "firepit"))) {
+    const gone = new Set<MKey>([...models.keys()].filter((k) => isKind(k) && !data.models?.some((m) => m.kind === k && !m.hidden)));
+    for (const k of ([...models.keys()].filter(isKind) as Kind[]).sort((a, b) => Number(a === "firepit") - Number(b === "firepit"))) {
       const saved = data.models?.find((m) => m.kind === k && !m.hidden && !m.auto), auto = autoFor(k);
       if (!saved && !auto && !gone.has(k) && !(k === "firepit" && models.has("bbq"))) missing.push(k);
       place(k, saved ? toWorld(saved) : auto ?? fallback(k));
       models.get(k)!.visible = !gone.has(k);
     }
-    // the quote's other pergolas, each on its own footprint (turned the same way)
-    for (const m of designs.pergola?.more ?? []) {
-      const s = shapes.find((x) => x.design === "pergola" && x.designIdx === m.index && (ft.get(x.id)?.length ?? 0) > 2);
-      if (!s) continue;
-      const c = centroid(ft.get(s.id)!), g = shadowed(buildPergola(m.design, m.palette));
-      g.position.set(c[0], 0, c[1]); g.rotation.y = (-(s.rot ?? 0) * Math.PI) / 180; yard.add(g);
-    }
     // pergola areas with no design to drop in still get a pergola sized to the area
     const areaPergolas: THREE.Object3D[] = [];
-    for (const s of shapes.filter((x) => x.kind === "area" && kindOf(x, products) === "pergola" && !x.designIdx)) {
+    for (const s of shapes.filter((x) => x.kind === "area" && kindOf(x, products) === "pergola" && !x.design && !x.designIdx)) {
       const pts = ft.get(s.id)!; if (pts.length < 3) continue;
       const one = autoSpot("pergola", [s], ft, products, { pergola: null, bbq: null }, houses[0] ?? null)!;
       const a = (one.rot * Math.PI) / 180, ca = Math.cos(-a), sa = Math.sin(-a);
@@ -613,9 +647,9 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
     // the stand-ins give way to the real designs once they're added: the plain pergola in its area, the BBQ symbol
     const standIns = () => {
       for (const o of areaPergolas) o.visible = !(models.has("pergola") && !gone.has("pergola"));
-      for (const o of symObjs) o.visible = !(models.has("bbq") && !gone.has("bbq") && !moved.has("bbq"));
+      for (const o of symObjs) o.visible = !((models.has("bbq") && !gone.has("bbq") && !moved.has("bbq")) || bbqFeet.length > 0);
     };
-    setRemoved([...gone].filter((k) => models.has(k)));
+    setRemoved(([...gone].filter((k) => models.has(k) && isKind(k))) as Kind[]);
 
     // ── camera ──
     const camera = new THREE.PerspectiveCamera(42, 1, 0.5, ext * 12);
@@ -639,27 +673,29 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
 
     // ── selection box + dragging a model across the ground ──
     const boxHelper = new THREE.BoxHelper(new THREE.Object3D(), 0xf59e0b); boxHelper.visible = false; scene.add(boxHelper);
-    let sel: Kind | null = null;
-    const select = (k: Kind | null) => { sel = k; setSelected(k); const g = k ? models.get(k) : null; boxHelper.visible = !!g; if (g) boxHelper.setFromObject(g); };
+    let sel: MKey | null = null;
+    const select = (k: MKey | null) => { sel = k; setSelected(k); const g = k ? models.get(k) : null; boxHelper.visible = !!g; if (g) boxHelper.setFromObject(g); };
+    /** A piece changed: its footprint on the drawing follows (feet back in the drawing's own grid). */
+    const savePiece = (k: MKey, gone = false) => { const p = spots.get(k)!; latest.current.onPiece?.({ id: k.slice(2), x: p.x + cx, z: p.z + cz, rot: p.rot, gone }); };
     const save = () => {
-      const out: ModelSpot[] = [...spots].map(([kind, p]) => ({ kind, at: fr.toLL([p.x + cx, p.z + cz]), rot: Math.round(p.rot * 10) / 10 }));
+      const out: ModelSpot[] = ([...spots].filter(([k]) => isKind(k)) as [Kind, Placed][]).map(([kind, p]) => ({ kind, at: fr.toLL([p.x + cx, p.z + cz]), rot: Math.round(p.rot * 10) / 10 }));
       // only the ones moved by hand are kept, so the rest keep following the pergola area / BBQ symbol
       // added ones are kept (not added = left out); ones not moved by hand keep following the pergola area / BBQ symbol
       latest.current.onModels(out.filter((m) => !gone.has(m.kind)).map((m) => (moved.has(m.kind) ? m : { ...m, auto: true })));
       standIns();
     };
-    const moved = new Set<Kind>((data.models ?? []).filter((m) => !m.hidden && !m.auto).map((m) => m.kind));
+    const moved = new Set<MKey>((data.models ?? []).filter((m) => !m.hidden && !m.auto).map((m) => m.kind));
     standIns();
     const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     const setRay = (e: PointerEvent) => { const r = cv.getBoundingClientRect(); ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); ray.setFromCamera(ndc, camera); };
-    const modelAt = (e: PointerEvent): Kind | null => {
+    const modelAt = (e: PointerEvent): MKey | null => {
       setRay(e);
       const hit = ray.intersectObjects([...models.values()].filter((g) => g.visible), true)[0];
       let o: THREE.Object3D | null = hit?.object ?? null;
-      while (o) { if (o.userData.model) return o.userData.model as Kind; o = o.parent; }
+      while (o) { if (o.userData.model) return o.userData.model as MKey; o = o.parent; }
       return null;
     };
-    let down: { x: number; y: number; k: Kind | null; grab: THREE.Vector3 | null; moved: boolean; id: number } | null = null;
+    let down: { x: number; y: number; k: MKey | null; grab: THREE.Vector3 | null; moved: boolean; id: number } | null = null;
     const onDown = (e: PointerEvent) => {
       if (e.button !== 0 && e.pointerType === "mouse") return;
       if (down) { down = null; controls.enabled = true; return; } // a second finger: let it pinch
@@ -683,7 +719,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
     const onUp = (e: PointerEvent) => {
       if (!down || e.pointerId !== down.id) return;
       const d = down; down = null; controls.enabled = true;
-      if (d.grab && d.moved && d.k) { moved.add(d.k); save(); return; }
+      if (d.grab && d.moved && d.k) { if (isKind(d.k)) { moved.add(d.k); save(); } else savePiece(d.k); return; }
       if (!d.moved) select(d.k);
     };
     cv.addEventListener("pointerdown", onDown, { capture: true });
@@ -693,10 +729,21 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
 
     api.current = {
       view: setView,
-      turn: (deg) => { if (!sel) return; const s = spots.get(sel)!; place(sel, { ...s, rot: (((s.rot + deg) % 360) + 360) % 360 }); boxHelper.setFromObject(models.get(sel)!); moved.add(sel); save(); },
-      reset: () => { if (!sel) return; moved.delete(sel); place(sel, autoFor(sel) ?? fallback(sel)); boxHelper.setFromObject(models.get(sel)!); save(); },
-      remove: () => { if (!sel) return; const k = sel; models.get(k)!.visible = false; gone.add(k); select(null); setRemoved([...gone]); save(); },
-      restore: (k) => { if (!models.has(k)) return; models.get(k)!.visible = true; gone.delete(k); setRemoved([...gone]); select(k); save(); boxHelper.setFromObject(models.get(k)!); },
+      turn: (deg) => {
+        if (!sel) return; const s = spots.get(sel)!; place(sel, { ...s, rot: (((s.rot + deg) % 360) + 360) % 360 }); boxHelper.setFromObject(models.get(sel)!);
+        if (isKind(sel)) { moved.add(sel); save(); } else savePiece(sel);
+      },
+      reset: () => {
+        if (!sel) return;
+        if (!isKind(sel)) { place(sel, pieceStart.get(sel)!); boxHelper.setFromObject(models.get(sel)!); savePiece(sel); return; }
+        moved.delete(sel); place(sel, autoFor(sel) ?? fallback(sel)); boxHelper.setFromObject(models.get(sel)!); save();
+      },
+      remove: () => {
+        if (!sel) return; const k = sel; models.get(k)!.visible = false; select(null);
+        if (!isKind(k)) { savePiece(k, true); return; } // a piece on the drawing: its footprint comes off the drawing too
+        gone.add(k); setRemoved(([...gone].filter(isKind)) as Kind[]); save();
+      },
+      restore: (k) => { if (!models.has(k)) return; models.get(k)!.visible = true; gone.delete(k); setRemoved(([...gone].filter(isKind)) as Kind[]); select(k); save(); boxHelper.setFromObject(models.get(k)!); },
       picture: () => {
         boxHelper.visible = false; renderer.render(scene, camera);
         const url = cv.toDataURL("image/jpeg", 0.9); boxHelper.visible = !!sel; return url;
@@ -727,7 +774,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
   const btn = "rounded-xl px-3 py-2 text-sm font-semibold shadow-sm active:scale-[.98]";
   const modelName = (k: Kind) => (k === "pergola" ? "Pergola" : k === "firepit" ? "Fire pit" : "BBQ island");
   const quoteOf = (k: Kind) => (k === "pergola" ? designs.pergola?.quote : designs.bbq?.quote);
-  const label = selected ? `${modelName(selected)}${quoteOf(selected) ? ` (quote #${quoteOf(selected)})` : ""}` : "";
+  const label = !selected ? "" : isKind(selected) ? `${modelName(selected)}${quoteOf(selected) ? ` (quote #${quoteOf(selected)})` : ""}` : pieceLabel[selected] ?? "";
   return (
     <div className="fixed inset-0 z-[1200] flex flex-col bg-[#dfe9f3]" data-testid="yard-3d">
       <header className="flex items-center gap-2 bg-white px-2 pb-2 pt-[calc(0.5rem+env(safe-area-inset-top))] shadow-sm sm:px-3">

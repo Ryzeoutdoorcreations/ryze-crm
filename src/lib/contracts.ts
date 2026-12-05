@@ -228,7 +228,7 @@ export async function scheduleInstall(contractId: string, day: string, userId: s
   if (!c.opportunityId) throw new Error("This contract isn't linked to a sales deal.");
   // David (2026-11-30): no install date until the job site photos are in. Moving the date later doesn't ask again.
   if (!c.installAt) {
-    const gate = await installPhotoGate(c.customerId);
+    const gate = await installPhotoGate(c.customerId, c.quoteId);
     if (!gate.ok) throw new Error(gateMessage(gate) ?? "Add the job site photos first.");
   }
   await advanceDeal(c.opportunityId, "schedule_install", `contract #${c.number}`, userId);

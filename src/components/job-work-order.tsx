@@ -1,5 +1,6 @@
 import { db } from "@/lib/db";
 import { rollSpec, rollsText } from "@/lib/site-drawing";
+import { designLabel, READY } from "@/lib/photos";
 
 const UNIT: Record<string, string> = { EACH: "ea", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hr" };
 
@@ -22,7 +23,13 @@ export async function JobWorkOrder({ jobId, quoteId, visitNotes, changeOrders = 
   const option = q?.options.find((o) => o.id === q.approvedOptionId) ?? q?.options.find((o) => o.selected) ?? q?.options[0];
   const img = (id: string) => `/jobs/${jobId}/image/${id}`;
   const lineImg = new Map((q?.images ?? []).filter((i) => i.lineItemId).map((i) => [i.lineItemId!, i.id]));
-  const photos = (q?.images ?? []).filter((i) => !i.lineItemId && !i.source?.startsWith("arcsitepdf:") && (!i.optionId || i.optionId === option?.id));
+  // Designs first (site drawing, 3D designs): they come over from the signed quote by themselves (David, 2026-12-05).
+  const photos = (q?.images ?? []).filter((i) => !i.lineItemId && !i.source?.startsWith("arcsitepdf:") && (!i.optionId || i.optionId === option?.id))
+    .sort((a, b) => Number(!designLabel(a.source)) - Number(!designLabel(b.source)));
+  // No design on the quote (like Jobber jobs): show the design screenshot uploaded when the install was booked.
+  const uploaded = photos.some((p) => designLabel(p.source)) ? [] : await db.jobPhoto.findMany({
+    where: { customer: { jobs: { some: { id: jobId } } }, requirement: { name: { contains: "design", mode: "insensitive" } }, ...READY },
+    select: { id: true }, orderBy: { createdAt: "desc" }, take: 3 });
   const sections = new Map<string, NonNullable<typeof option>["lineItems"]>();
   for (const l of option?.lineItems ?? []) sections.set(l.section || "", [...(sections.get(l.section || "") ?? []), l]);
 
@@ -37,12 +44,17 @@ export async function JobWorkOrder({ jobId, quoteId, visitNotes, changeOrders = 
         <div className="space-y-1">{visitNotes.map((v) => (
           <p key={v.id} className="text-sm whitespace-pre-wrap rounded-md bg-amber-50 border border-amber-200 p-2 text-amber-900"><b className="font-medium">{v.when}:</b> {v.text}</p>))}</div>
       )}
-      {photos.length > 0 && (
-        <div className="flex gap-2 overflow-x-auto pb-1">{photos.map((p) => (
+      {photos.length + uploaded.length > 0 && (
+        <div className="flex gap-2 overflow-x-auto pb-1">{uploaded.map((p) => (
+          <a key={p.id} href={`/api/job-photos/${p.id}`} target="_blank" rel="noreferrer" className="shrink-0">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={`/api/job-photos/${p.id}?thumb=1`} alt="Design" loading="lazy" className="h-40 w-auto max-w-[18rem] rounded-lg border border-slate-200 object-cover" />
+            <span className="mt-0.5 block text-xs text-slate-500">Design screenshot</span>
+          </a>))}{photos.map((p) => (
           <a key={p.id} href={img(p.id)} target="_blank" rel="noreferrer" className="shrink-0">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={img(p.id)} alt={p.source === "yard" ? "Yard photo" : "Design"} loading="lazy" className="h-40 w-auto max-w-[18rem] rounded-lg border border-slate-200 object-cover" />
-            <span className="mt-0.5 block text-xs text-slate-500">{p.source === "yard" ? "Yard photo" : p.source?.startsWith("arcsite") ? "ArcSite design" : p.source?.startsWith("sitemap:") ? "Site drawing" : "Photo"}</span>
+            <img src={img(p.id)} alt={designLabel(p.source) ?? (p.source === "yard" ? "Yard photo" : "Photo")} loading="lazy" className="h-40 w-auto max-w-[18rem] rounded-lg border border-slate-200 object-cover" />
+            <span className="mt-0.5 block text-xs text-slate-500">{designLabel(p.source) ?? (p.source === "yard" ? "Yard photo" : "Photo")}</span>
           </a>))}</div>
       )}
       {!option ? <p className="text-sm text-slate-500">No quote is linked to this job, so there&apos;s no product list.</p> : (

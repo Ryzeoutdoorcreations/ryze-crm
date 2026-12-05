@@ -7,9 +7,11 @@ import { uploadMedia } from "@/components/job-photo-upload";
 /**
  * On the Pick install date step: the rep adds the job site photos and the design screenshot right there.
  * The date can't be saved until there are enough photos and every "required to book" photo is in.
+ * A design on the signed quote (drawing tool, 3D builders) goes with the job by itself, so it shows here as done (David, 2026-12-05).
  */
-export function InstallPhotos({ customerId, have, need, requirements, missing, big }: {
-  customerId: string; have: number; need: number; requirements: ReqOption[]; missing: { id: string; name: string; help: string | null }[]; big?: boolean;
+export function InstallPhotos({ customerId, have, need, requirements, missing, designs = [], big }: {
+  customerId: string; have: number; need: number; requirements: ReqOption[]; missing: { id: string; name: string; help: string | null }[];
+  designs?: { id: string; label: string; url: string }[]; big?: boolean;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -28,6 +30,18 @@ export function InstallPhotos({ customerId, have, need, requirements, missing, b
 
   return (
     <div className="space-y-2">
+      {designs.length > 0 && (
+        <div className={row(true)}>
+          {dot(true, "🖼")}
+          <span className="min-w-0 flex-1 text-sm"><b className="block text-slate-900">Design attached from the quote</b>
+            <span className="text-slate-600">The crew and project manager see it on the work order. Nothing to upload.</span></span>
+          <div className="flex w-full gap-2 overflow-x-auto pb-1">{designs.map((d) => (
+            <a key={d.id} href={d.url} target="_blank" rel="noreferrer" className="shrink-0">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={d.url} alt={d.label} loading="lazy" className={`${big ? "h-28" : "h-20"} w-auto max-w-[14rem] rounded-lg border border-green-200 bg-white object-contain`} />
+              <span className="mt-0.5 block text-xs text-slate-600">{d.label}</span>
+            </a>))}</div>
+        </div>)}
       {missing.map((m) => (
         <div key={m.id} className={row(false)}>
           {dot(false, "🖼")}

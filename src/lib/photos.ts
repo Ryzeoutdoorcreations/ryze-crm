@@ -27,10 +27,14 @@ export const isTag = (t: string): t is PhotoTag => t in PHOTO_TAGS;
 /** Tags that belong to a job (the rest belong to the customer). */
 export const JOB_TAGS: PhotoTag[] = ["before", "during", "after"];
 
+const OLD_DESIGN_HELP = "Upload a screenshot of the design (ArcSite). Needed before the install can be booked";
+const DESIGN_HELP = "This quote has no design from the drawing tool or 3D builders (like an old Jobber job), so upload a picture of it. Needed before the install can be booked";
+
 /** The starting list (2026-12-01). David edits it in Settings > Required photos. */
 const DEFAULT_REQUIREMENTS: { name: string; phase: PhotoTag; help?: string; requiredToBook?: boolean }[] = [
   // David (2026-11-30): the install can't be booked without the design screenshot.
-  { name: "Design screenshot", phase: "site_survey", help: "Upload a screenshot of the design (ArcSite). Needed before the install can be booked", requiredToBook: true },
+  // David (2026-12-05): a design from the drawing tool / 3D builders on the signed quote counts, so this is only asked for without one.
+  { name: "Design screenshot", phase: "site_survey", help: DESIGN_HELP, requiredToBook: true },
   // David (2026-11-30): plain numbered areas instead of named spots, and no required Before photos.
   { name: "Area 1", phase: "site_survey" },
   { name: "Area 2", phase: "site_survey" },
@@ -70,8 +74,17 @@ async function dedupeRequirements() {
   deduped = true;
 }
 
+/** One time (2026-12-05): the old ArcSite wording on the design screenshot, unless someone already changed it. */
+let designHelpFixed = false;
+async function fixDesignHelp() {
+  if (designHelpFixed) return;
+  designHelpFixed = true;
+  await db.photoRequirement.updateMany({ where: { help: OLD_DESIGN_HELP }, data: { help: DESIGN_HELP } }).catch(() => {});
+}
+
 export async function activeRequirements() {
   await ensureRequirements();
+  await fixDesignHelp();
   return db.photoRequirement.findMany({ where: { active: true }, orderBy: [{ order: "asc" }] });
 }
 
@@ -279,21 +292,58 @@ export async function installPhotoCount(customerId: string) {
   return photos + yard;
 }
 
+// ───────────── Designs on the quote ─────────────
+
+/** Quote pictures that are the job's design (not yard photos or line item photos), by where they came from. */
+const DESIGN_SOURCES: { match: (s: string) => boolean; label: string }[] = [
+  { match: (s) => s.startsWith("sitemap:"), label: "Site drawing" },
+  { match: (s) => s === "pergola3d", label: "Pergola 3D design" },
+  { match: (s) => s === "bbq3d", label: "Outdoor kitchen 3D design" },
+  { match: (s) => s.startsWith("arcsite:"), label: "ArcSite design" },
+];
+
+/** What a quote picture is, for its caption ("Site drawing", "Pergola 3D design"), or null when it isn't a design. */
+export function designLabel(source: string | null | undefined) {
+  return (source && DESIGN_SOURCES.find((d) => d.match(source))?.label) || null;
+}
+
+/**
+ * The designs on a quote (David, 2026-12-05): site drawings, pergola and outdoor kitchen 3D designs, and old ArcSite
+ * drawings, for the option the customer picked. They go with the job automatically (the job keeps the signed quote),
+ * so the crew and PM see them on the work order without anyone uploading a screenshot.
+ */
+export async function quoteDesigns(quoteId: string | null | undefined) {
+  if (!quoteId) return [];
+  const q = await db.quote.findUnique({ where: { id: quoteId }, select: { approvedOptionId: true, options: { select: { id: true, selected: true }, orderBy: { order: "asc" } },
+    images: { where: { lineItemId: null, OR: [{ source: { startsWith: "sitemap:" } }, { source: { in: ["pergola3d", "bbq3d"] } }, { source: { startsWith: "arcsite:" } }] },
+      select: { id: true, optionId: true, source: true }, orderBy: { createdAt: "asc" } } } });
+  if (!q) return [];
+  const option = q.approvedOptionId ?? q.options.find((o) => o.selected)?.id ?? q.options[0]?.id ?? null;
+  return q.images.filter((i) => !i.optionId || i.optionId === option)
+    .map((i) => ({ id: i.id, label: designLabel(i.source) ?? "Design", url: `/quotes/${quoteId}/image/${i.id}` }));
+}
+
+/** A "required to book" photo that a design on the quote stands in for (the design screenshot). */
+const isDesignRequirement = (name: string) => /design/i.test(name);
+
 /**
  * The install can't be booked until the customer has enough photos, and every photo marked "Required to book the install"
- * (the design screenshot) is in (David, 2026-11-30).
+ * (the design screenshot) is in (David, 2026-11-30). A design on the signed quote counts as the design screenshot
+ * (David, 2026-12-05), so it's only asked for when there's none (like jobs from Jobber); uploading one stays optional.
  */
-export async function installPhotoGate(customerId: string) {
+export async function installPhotoGate(customerId: string, quoteId?: string | null) {
   const { getSetting } = await import("@/lib/settings");
-  const [need, have, reqs, filled] = await Promise.all([
+  const [need, have, reqs, filled, designs] = await Promise.all([
     getSetting("photos.minBeforeInstall").then((n) => Math.max(0, Number(n) || 0)),
     installPhotoCount(customerId),
     activeRequirements(),
     db.jobPhoto.findMany({ where: { customerId, requirementId: { not: null }, ...READY }, select: { requirementId: true }, distinct: ["requirementId"] }),
+    quoteDesigns(quoteId),
   ]);
   const got = new Set(filled.map((f) => f.requirementId));
-  const missing = reqs.filter((r) => r.requiredToBook && !got.has(r.id)).map((r) => ({ id: r.id, name: r.name, help: r.help }));
-  return { need, have, missing, ok: have >= need && !missing.length,
+  const missing = reqs.filter((r) => r.requiredToBook && !got.has(r.id) && !(designs.length && isDesignRequirement(r.name)))
+    .map((r) => ({ id: r.id, name: r.name, help: r.help }));
+  return { need, have, missing, designs, ok: have >= need && !missing.length,
     requirements: reqs.filter((r) => r.phase === "site_survey").map((r) => ({ id: r.id, name: r.name, phase: r.phase, help: r.help, requiredToBook: r.requiredToBook })) };
 }
 

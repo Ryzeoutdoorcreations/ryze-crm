@@ -10,6 +10,7 @@ import { PunchList } from "@/components/punch-list";
 import { JobCompleteButton } from "@/components/job-complete-button";
 import { completeBlockers } from "@/lib/job-complete";
 import { ChangeOrderBanner } from "@/components/change-order-banner";
+import { designLabel } from "@/lib/photos";
 
 const TZ = "America/Phoenix";
 const when = (d: Date | null, allDay: boolean) => !d ? "Not scheduled" : d.toLocaleString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", ...(allDay ? {} : { hour: "numeric", minute: "2-digit" }) });
@@ -34,7 +35,9 @@ export default async function MyJobsPage() {
         changeOrders: { where: { status: "approved", appliedAt: { not: null } }, orderBy: { number: "asc" }, select: { id: true, number: true, title: true, notes: true, approvedAt: true, doneAt: true,
           lines: { orderBy: { order: "asc" }, select: { id: true, name: true, description: true, quantity: true, unit: true } } } },
         property: { select: { street1: true, street2: true, city: true, state: true, zip: true } },
-        quote: { select: { approvedOptionId: true, options: { select: { id: true, selected: true, lineItems: { where: { isOptional: false }, orderBy: { order: "asc" },
+        // The design (site drawing, 3D designs) comes over from the signed quote by itself (David, 2026-12-05). Pictures only, no prices.
+        quote: { select: { approvedOptionId: true, images: { where: { lineItemId: null, OR: [{ source: { startsWith: "sitemap:" } }, { source: { in: ["pergola3d", "bbq3d"] } }, { source: { startsWith: "arcsite:" } }] },
+          select: { id: true, optionId: true, source: true }, orderBy: { createdAt: "asc" } }, options: { select: { id: true, selected: true, lineItems: { where: { isOptional: false }, orderBy: { order: "asc" },
           select: { id: true, name: true, description: true, quantity: true, unit: true, selections: { select: { id: true, group: { select: { name: true } }, option: { select: { name: true } } } } } } } } } } } } },
   }) : [];
   const upcoming = visits.filter((v) => !v.completedAt && (!v.startAt || ymd(v.startAt) >= today));
@@ -50,6 +53,7 @@ export default async function MyJobsPage() {
     const address = p ? [p.street1, p.street2, [p.city, p.state].filter(Boolean).join(", "), p.zip].filter(Boolean).join(", ") : null;
     const q = v.job?.quote;
     const option = q?.options.find((o) => o.id === q.approvedOptionId) ?? q?.options.find((o) => o.selected) ?? q?.options[0];
+    const designs = (q?.images ?? []).filter((i) => !i.optionId || i.optionId === option?.id);
     return (
       <li key={v.id} className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
         <div className="flex flex-wrap items-baseline gap-x-3">
@@ -89,9 +93,16 @@ export default async function MyJobsPage() {
             </div>
           );
         })()}
-        {option && option.lineItems.length > 0 && (
+        {option && (option.lineItems.length > 0 || designs.length > 0) && (
           <details open={!v.completedAt}>
             <summary className="cursor-pointer text-sm font-medium text-slate-800">Work order ({option.lineItems.length} item{option.lineItems.length === 1 ? "" : "s"}){v.job?.changeOrders.length ? <span className="font-semibold text-orange-700"> + change order{v.job.changeOrders.length === 1 ? "" : "s"} above</span> : null}</summary>
+            {designs.length > 0 && v.job && (
+              <div className="mt-2 flex gap-2 overflow-x-auto pb-1">{designs.map((d) => (
+                <a key={d.id} href={`/jobs/${v.job!.id}/image/${d.id}`} target="_blank" rel="noreferrer" className="shrink-0">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={`/jobs/${v.job!.id}/image/${d.id}`} alt={designLabel(d.source) ?? "Design"} loading="lazy" className="h-36 w-auto max-w-[16rem] rounded-lg border border-slate-200 bg-white object-contain" />
+                  <span className="mt-0.5 block text-xs text-slate-500">{designLabel(d.source) ?? "Design"}</span>
+                </a>))}</div>)}
             <ul className="mt-2 space-y-1 text-sm">
               {option.lineItems.map((l) => (
                 <li key={l.id} className="border-t border-slate-100 pt-1">

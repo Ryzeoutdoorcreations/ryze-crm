@@ -34,7 +34,7 @@ export default async function PhotoSettingsPage({ searchParams }: { searchParams
         <label className="text-sm font-medium text-slate-800">Photos needed before a rep can book the install
           <input name="min" type="number" min={0} max={50} defaultValue={Number(min)} className={`${input} mt-1 block w-24`} /></label>
         <button className="rounded-lg bg-violet-700 px-4 py-2 text-sm font-medium text-white">Save</button>
-        <p className="w-full text-xs text-slate-500">Counted from the customer&apos;s Photos tab (and any yard photos on their quotes). 0 turns this off. Photos marked &ldquo;Needed to book install&rdquo; below (like the design screenshot) are needed too.</p>
+        <p className="w-full text-xs text-slate-500">Counted from the customer&apos;s Photos tab (and any yard photos on their quotes). 0 turns this off. Photos marked &ldquo;Needed to book install&rdquo; below are needed too. The design screenshot is skipped when the signed quote already has a design from the drawing tool or 3D builders.</p>
       </form>
 
       {Object.keys(WHEN).map((phase) => {

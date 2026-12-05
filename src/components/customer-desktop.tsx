@@ -29,8 +29,8 @@ export const D_ICON = {
 };
 
 /** A small menu that opens under its button (no script needed). */
-export function Menu({ label, button, items, align = "right" }: { label: string; button: React.ReactNode; items: ({ label: string; href: string; external?: boolean } | false | null | undefined)[]; align?: "left" | "right" }) {
-  const shown = items.filter(Boolean) as { label: string; href: string; external?: boolean }[];
+export function Menu({ label, button, items, align = "right" }: { label: string; button: React.ReactNode; items: ({ label: string; href: string; external?: boolean; plain?: boolean } | false | null | undefined)[]; align?: "left" | "right" }) {
+  const shown = items.filter(Boolean) as { label: string; href: string; external?: boolean; plain?: boolean }[];
   if (!shown.length) return null;
   return (
     <details className="relative">
@@ -38,6 +38,7 @@ export function Menu({ label, button, items, align = "right" }: { label: string;
       <div className={`absolute z-30 mt-2 w-56 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-lg ${align === "right" ? "right-0" : "left-0"}`}>
         {shown.map((i) => i.external
           ? <a key={i.label} href={i.href} target="_blank" rel="noreferrer" className="block px-4 py-2.5 text-sm text-slate-800 hover:bg-slate-50">{i.label}</a>
+          : i.plain ? <a key={i.label} href={i.href} className="block px-4 py-2.5 text-sm text-slate-800 hover:bg-slate-50">{i.label}</a>
           : <Link key={i.label} href={i.href} scroll={false} className="block px-4 py-2.5 text-sm text-slate-800 hover:bg-slate-50">{i.label}</Link>)}
       </div>
     </details>

@@ -33,6 +33,7 @@ import { EMPTY_DESIGN, MAX_PERGOLAS, allPergolaLines, designPalette, type Pergol
 import { EMPTY_BBQ, EMPTY_FIREPIT, bbqLines, bbqPalette, frontEdge, newFirepit, newIsland, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices } from "@/lib/bbq-design";
 import { bbqPieces, boxCenter, pergolaPieces, placePieces } from "@/lib/drawing-designs";
 import { saveDrawingDesign } from "@/app/(app)/drawings/actions";
+import { DOOR_TYPES, doorDef, doorOnWall, nearestWall, type DoorType } from "@/lib/house-doors";
 
 // The pergola / BBQ builders (three.js) only load when one of the tools is opened
 const PergolaDesigner = dynamic(() => import("@/components/pergola/pergola-designer").then((m) => m.PergolaDesigner), { ssr: false,
@@ -100,7 +101,7 @@ function HouseChip({ on, onClick }: { on: boolean; onClick: () => void }) {
     <span className="grid h-9 w-9 place-items-center rounded-lg border border-slate-300 bg-slate-200 text-lg">🏠</span>
     <span className="w-full text-center">House</span></button>;
 }
-type Tool = "select" | "multi" | "lines" | "pen" | "rect" | "wall" | "symbol" | "fill" | "distance" | "text" | "callout" | "roll" | "calibrate";
+type Tool = "select" | "multi" | "lines" | "pen" | "rect" | "wall" | "symbol" | "fill" | "distance" | "text" | "callout" | "roll" | "calibrate" | "door";
 type Group = "draw" | "fill" | "measure" | "annotate" | "multi" | "product";
 type Panel = "none" | "shape" | "list" | "quote" | "import" | "products";
 /** What the next drawn shape becomes: a price book product's type (ArcSite: pick the product, then draw it), or a measurement. */
@@ -160,6 +161,7 @@ const ICON = {
   trash: "M4 7h16M10 11v6M14 11v6M5 7l1 13h12l1-13M9 7V4h6v3",
   pergola: "M2 6h20M2 9h20M5 3v3M9.5 3v3M14.5 3v3M19 3v3M4 9v12M20 9v12",
   kitchen: "M3 11h18v9H3zM3 14.5h18M7 11V7h10v4M9 7V4.5M15 7V4.5M8 17.5h2M14 17.5h2",
+  door: "M5 21V3h14v18M2 21h20M12 3v18M10 12h0.01M14 12h0.01",
   firepit: "M3 16h18v4H3zM12 3c1.5 2.5 4 4 4 7.5a4 4 0 01-8 0c0-1.8 1-3 2-4 .2 1.6.9 2.5 2 3 .4-2-.3-4.3 0-6.5z",
   cube: "M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12L4 7.5M12 12v9",
   undo: "M9 14L4 9l5-5M4 9h11a5 5 0 010 10h-3",
@@ -242,6 +244,7 @@ const HINT: Record<Exclude<Tool, "select">, string> = {
   text: "Tap where the text goes.",
   callout: "Tap the thing to point at, then where the text goes.",
   roll: `Drag along the yard to roll out the turf. It's ${ROLL_FT} ft wide; drag a short end later to change the length.`,
+  door: "Tap the house wall where the door goes. It snaps onto the wall; drag it along the wall after.",
   calibrate: "Drag along something in the satellite picture you know the length of (a garage door, a house wall). Then type its real length.",
 };
 const rid = () => Math.random().toString(36).slice(2, 10);
@@ -407,6 +410,9 @@ export function SiteDrawingEditor(p: Props) {
   const [built, setBuilt] = useState<{ pergolas: PergolaDesign[]; bbq: BbqDesign | null }>({ pergolas: p.builder?.pergolas ?? [], bbq: p.builder?.bbq ?? null });
   /** The Pergola tool's little menu once the drawing has a pergola: open one of them, or start another (David 2026-12-05) */
   const [pergolaMenu, setPergolaMenu] = useState(false);
+  /** Doors tool (David 2026-12-05): the door picked to put on the house, and its little menu */
+  const [doorType, setDoorType] = useState<DoorType>("slider6");
+  const [doorMenu, setDoorMenu] = useState(false);
   const [building, setBuilding] = useState<BuilderOpen | null>(null);
   const symbolShape = useRef<string | null>(null);
 
@@ -513,8 +519,12 @@ export function SiteDrawingEditor(p: Props) {
     later();
   }, [later]);
   const update = (id: string, patch: Partial<Shape>) => commit(shapes.map((s) => (s.id === id ? { ...s, ...patch } : s)));
-  const setPts = (map: Record<string, XY[]>, extra?: Record<string, Partial<Shape>>) =>
-    commit(shapes.map((s) => (map[s.id] || extra?.[s.id] ? { ...s, ...(map[s.id] ? { points: map[s.id].map(frame.toLL) } : {}), ...(extra?.[s.id] ?? {}) } : s)));
+  const setPts = (map0: Record<string, XY[]>, extra?: Record<string, Partial<Shape>>) => {
+    // doors stay on the house wall when they're dragged (David 2026-12-05)
+    const map = { ...map0 };
+    for (const s of shapes) if (s.category === "door" && map[s.id]) map[s.id] = resnapDoor(map[s.id], null, map0);
+    return commit(shapes.map((s) => (map[s.id] || extra?.[s.id] ? { ...s, ...(map[s.id] ? { points: map[s.id].map(frame.toLL) } : {}), ...(extra?.[s.id] ?? {}) } : s)));
+  };
   const forgetGone = (next: Shape[]) => setSelIds((ids) => ids.filter((id) => next.some((s) => s.id === id)));
   const undo = () => {
     if (draft.length) { setDraft(draft.slice(0, -1)); return; }
@@ -668,6 +678,29 @@ export function SiteDrawingEditor(p: Props) {
     else if (s && drawAs.measure) setFlash(`Measured ${Math.round(ra).toLocaleString()} sq ft`);
     else if (s) pick([s.id], panel === "products" ? "products" : "none");
   };
+  /** The house's walls in feet: house outlines (closed) and Wall lines (open). `moved` = points being moved right now. */
+  const houseWalls = (moved?: Record<string, XY[]>) => shapes.filter((s) => (s.kind === "area" && s.category === "house") || (s.kind === "line" && s.category === "structure"))
+    .map((s) => ({ pts: moved?.[s.id] ?? ftOf.get(s.id) ?? [], closed: s.kind === "area" }));
+  const pickDoor = (k: DoorType) => {
+    setDoorMenu(false); setMenu(null);
+    if (!houseWalls().length) { setFlash("Draw the house first: outline it, then Fill › House (or draw its walls with Wall)."); return; }
+    cancelDraw(); pick([]); setDoorType(k); setTool("door");
+  };
+  const placeDoor = (w: XY) => {
+    const d = doorDef(doorType), hit = nearestWall(w, houseWalls(), Math.max(4, 30 / view.s));
+    if (!hit) { setFlash("Tap right on a house wall."); return; }
+    const ab = doorOnWall(hit, d.width);
+    if (!ab) { setFlash(`That wall is too short for a ${d.short} (${d.width} ft).`); return; }
+    const s: Shape = { id: rid(), kind: "line", category: "door", label: d.label, points: ab.map(frame.toLL), items: [], doorType: d.key, z: 8 };
+    commit([...shapes, s]); setTool("select"); pick([s.id]);
+    setFlash(`${d.label} on the house. Tap 3D to see it.`);
+  };
+  /** A door moved, or turned into another type: back onto the nearest wall (it keeps its width unless `width` is given). */
+  const resnapDoor = (pts: XY[], width: number | null, moved?: Record<string, XY[]>): XY[] => {
+    if (pts.length < 2) return pts;
+    const c: XY = [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2], hit = nearestWall(c, houseWalls(moved), 6);
+    return (hit && doorOnWall(hit, width ?? dist(pts[0], pts[1]))) || pts;
+  };
   const placeSymbol = (w: XY) => {
     // custom shapes (an outdoor kitchen) are one shape each, so each can be turned on its own
     const pr = drawAs.productId ? productById.get(drawAs.productId) : undefined;
@@ -704,7 +737,7 @@ export function SiteDrawingEditor(p: Props) {
     pointers.current.set(e.pointerId, { x: sp[0], y: sp[1], type: e.pointerType });
     if (e.pointerType === "pen") penSeen.current = true;
     try { box.current.setPointerCapture(e.pointerId); } catch { /* still works */ }
-    setMenu(null);
+    setMenu(null); setPergolaMenu(false); setDoorMenu(false);
     if (pointers.current.size === 2) {
       // second finger: whatever the first finger started becomes a pinch (an unfinished drag is dropped)
       if (g.current?.k === "pen" || g.current?.k === "rect" || g.current?.k === "box") setLive({});
@@ -1084,6 +1117,7 @@ export function SiteDrawingEditor(p: Props) {
   const onTap = (h: string, w: XY) => {
     if (h === "tool:fill") { fillAt(w); return; }
     if (h === "tool:symbol") { placeSymbol(w); return; }
+    if (h === "tool:door") { placeDoor(w); return; }
     if (h === "tool:text") { addText([w]); return; }
     if (h === "tool:callout") { if (draft.length) addText([w, draft[0]]); else setDraft([w]); return; }
     if (h === "dup") { duplicateSel(); return; }
@@ -1614,6 +1648,26 @@ export function SiteDrawingEditor(p: Props) {
           <path d={pathD(pts, false)} fill="none" stroke="#6b7280" strokeWidth={wpx} strokeLinejoin="miter" vectorEffect="non-scaling-stroke" />
         </g>;
       }
+      if (s.category === "door") {
+        // a gap in the wall with the door's panels (sliders) or swing (doors); garage doors dashed
+        const d = doorDef(s.doorType), [a, b] = pts, L = dist(a, b) || 1, u: XY = [(b[0] - a[0]) / L, (b[1] - a[1]) / L], nrm: XY = [-u[1], u[0]];
+        const at = (t: number, o: number): XY => [a[0] + u[0] * L * t + nrm[0] * o, a[1] + u[1] * L * t + nrm[1] * o];
+        const seg = (p1: XY, p2: XY) => `M${p1[0]},${p1[1]}L${p2[0]},${p2[1]}`;
+        let glyph = "";
+        if (d.key === "single" || d.key === "french") {
+          const leaves = d.key === "french" ? [[0, 0.5], [1, 0.5]] : [[0, 1]];
+          for (const [hinge, frac] of leaves) {
+            const h0 = at(hinge, 0), r = L * frac, dir = hinge ? -1 : 1, tip: XY = [h0[0] + nrm[0] * r, h0[1] + nrm[1] * r], end = at(hinge + dir * frac, 0);
+            glyph += `${seg(h0, tip)}M${tip[0]},${tip[1]}A${r},${r} 0 0 ${hinge ? 0 : 1} ${end[0]},${end[1]}`;
+          }
+        } else if (d.key !== "garage") for (let k = 0; k < d.panels; k++) glyph += seg(at(k / d.panels - (k ? 0.04 : 0), k % 2 ? 0.18 : -0.18), at((k + 1) / d.panels + (k < d.panels - 1 ? 0.04 : 0), k % 2 ? 0.18 : -0.18));
+        return <g key={s.id} {...hit(s.id)} data-testid="door-shape">
+          <path d={seg(a, b)} stroke="#ffffff" strokeWidth={0.9} strokeLinecap="butt" />
+          <path d={seg(a, b)} stroke="#0369a1" strokeWidth={d.key === "garage" ? 2.5 : 1.2} strokeDasharray={d.key === "garage" ? "6 4" : undefined} vectorEffect="non-scaling-stroke" />
+          {glyph && <path d={glyph} fill="none" stroke="#0369a1" strokeWidth={2} vectorEffect="non-scaling-stroke" />}
+          <path d={seg(a, b)} stroke="transparent" strokeWidth={22} vectorEffect="non-scaling-stroke" />
+        </g>;
+      }
       if (s.category === "dimension") return <path key={s.id} {...hit(s.id)} d={pathD(pts, false)} fill="none" stroke="transparent" strokeWidth={18} vectorEffect="non-scaling-stroke" />;
       const priced = !isReference(s.category);
       const col = s.color ?? (priced ? c.color : ink), wpx = priced ? 4 : 2.4;
@@ -1950,6 +2004,15 @@ export function SiteDrawingEditor(p: Props) {
               {shapes.filter((s) => s.kind === "area" && s.id !== sel.id && s.category !== "cutout").map((s) => <option key={s.id} value={s.id}>{s.label || categoryOf(s.category).label}</option>)}
             </select></label>)}
 
+        {sel.category === "door" && (
+          <div className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900" data-testid="door-panel">
+            <p className="font-semibold">Door on the house</p>
+            <p className="mt-0.5 text-sky-800">Shows in View in 3D. Not priced. Drag it along the wall to move it.</p>
+            <label className="mt-2 block text-xs font-medium text-sky-900">Door
+              <select value={sel.doorType ?? "slider6"} disabled={!p.canEdit} onChange={(e) => { const d = doorDef(e.target.value); setPts({ [sel.id]: resnapDoor(ftOf.get(sel.id) ?? [], d.width) }, { [sel.id]: { doorType: d.key, label: d.label } }); }} className={`mt-1 ${field}`} data-testid="door-type">
+                {DOOR_TYPES.map((d) => <option key={d.key} value={d.key}>{d.label}</option>)}
+              </select></label>
+          </div>)}
         {sel.design ? (
           <div className="rounded-xl border border-violet-200 bg-violet-50 p-3 text-sm text-violet-900" data-testid="design-shape">
             <p className="font-semibold">Built in 3D</p>
@@ -1967,7 +2030,7 @@ export function SiteDrawingEditor(p: Props) {
           <div>
             <h3 className="mb-1 text-sm font-bold text-slate-900">{sel.kind === "area" ? "Fill this shape with" : "This line is"}</h3>
             <p className="mb-2 text-xs text-slate-500">Or pick an exact product in <button onClick={() => setPanel("products")} className="font-semibold text-violet-700">Products</button>.</p>
-            <div className="grid grid-cols-2 gap-2">{CATEGORIES.filter((k) => k.kind === sel.kind && !isOutline(k.key)).map((k) => (
+            <div className="grid grid-cols-2 gap-2">{CATEGORIES.filter((k) => k.kind === sel.kind && !isOutline(k.key) && k.key !== "door").map((k) => (
               <button key={k.key} onClick={() => fill(sel, k.key)} className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-3 text-left text-sm font-medium text-slate-800 hover:border-violet-400 active:bg-violet-50">
                 <span className="h-4 w-4 shrink-0 rounded" style={{ background: swatch(k.key) }} />{k.label}</button>))}</div>
           </div>)}
@@ -2188,16 +2251,17 @@ export function SiteDrawingEditor(p: Props) {
     <button key={key} onClick={onClick} aria-label={label} aria-pressed={on}
       className={`flex h-[3.6rem] w-[3.9rem] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl text-[10.5px] font-medium leading-tight md:h-[3.9rem] md:w-[4.75rem] ${on ? "bg-orange-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}>
       {svg(icon)}<span>{label}</span></button>);
-  const openGroup = (g2: Group) => { setMenu(menu === g2 ? null : g2); };
+  const openGroup = (g2: Group) => { setPergolaMenu(false); setDoorMenu(false); setMenu(menu === g2 ? null : g2); };
   const rail = p.canEdit && !placing && (
     <nav className="absolute inset-x-0 bottom-0 z-[1002] flex gap-0.5 overflow-x-auto border-t border-slate-200 bg-white px-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))] pt-1 md:inset-x-auto md:bottom-0 md:right-0 md:top-0 md:w-[5.75rem] md:flex-col md:items-center md:overflow-y-auto md:border-l md:border-t-0 md:px-0 md:py-2"
       aria-label="Drawing tools">
       {!symbolMode && railBtn("products", "Products", ICON.products, panel === "products" || !!drawAs.productId, () => { setMenu(null); setPanel(panel === "products" ? "none" : "products"); })}
       {/* the 3D builders, right here in the drawing (David 2026-12-05) */}
       {!symbolMode && p.builder && railBtn("b-pergola", "Pergola", ICON.pergola, building?.kind === "pergola" || pergolaMenu, () => {
-        if (!built.pergolas.some((x) => x.width)) openBuilder("pergola", null, 0); else { setMenu(null); setPergolaMenu(!pergolaMenu); } })}
+        if (!built.pergolas.some((x) => x.width)) openBuilder("pergola", null, 0); else { setMenu(null); setDoorMenu(false); setPergolaMenu(!pergolaMenu); } })}
       {!symbolMode && p.builder && railBtn("b-kitchen", "Kitchen", ICON.kitchen, building?.start === "island", () => openBuilder("kitchen"))}
       {!symbolMode && p.builder && railBtn("b-firepit", "Fire pit", ICON.firepit, building?.start === "firepit", () => openBuilder("firepit"))}
+      {!symbolMode && railBtn("doors", "Doors", ICON.door, tool === "door" || doorMenu, () => { if (tool === "door") { setTool("select"); return; } setMenu(null); setPergolaMenu(false); setDoorMenu(!doorMenu); })}
       {railBtn("multi", "Multi-Select", ICON.multi, tool === "multi", () => { cancelDraw(); setTool(tool === "multi" ? "select" : "multi"); setMenu(null); })}
       {railBtn("draw", "Draw", ICON.draw, menu === "draw" || (activeDef?.group === "draw" && tool !== "wall"), () => openGroup("draw"))}
       {railBtn("wall", "Wall", ICON.wall, tool === "wall", () => { setMenu(null); setDraft([]); setLive({}); setDrawAs({}); pick([]); setTool(tool === "wall" ? "select" : "wall"); })}
@@ -2284,6 +2348,14 @@ export function SiteDrawingEditor(p: Props) {
                 <span className="font-medium">Pergola {n + 1}</span><span className="text-sm text-slate-500">{d.width && d.depth ? `${d.width} × ${d.depth} ft` : "size not set"}</span></button>))}
             {built.pergolas.length < MAX_PERGOLAS && (
               <button role="menuitem" onClick={() => openBuilder("pergola", null, built.pergolas.length)} className="mt-1 w-full rounded-xl border border-dashed border-violet-300 px-4 py-3 text-left text-[15px] font-semibold text-violet-700 hover:bg-violet-50" data-testid="another-pergola">＋ Another pergola</button>)}
+          </div>)}
+
+        {doorMenu && (
+          <div className="absolute inset-x-2 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-[1004] rounded-2xl bg-white p-2 shadow-2xl md:inset-x-auto md:bottom-auto md:right-[6.25rem] md:top-3 md:min-w-[17rem]" role="menu" aria-label="Doors" data-testid="door-menu">
+            <p className="px-4 pb-1 pt-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Put a door on the house</p>
+            {DOOR_TYPES.map((d) => (
+              <button key={d.key} role="menuitem" onClick={() => pickDoor(d.key)} className="flex w-full items-center justify-between gap-3 rounded-xl px-4 py-2.5 text-left text-[15px] text-slate-700 hover:bg-slate-50">
+                <span className="font-medium">{d.label.replace(/ \d+ ft.*$/, "")}</span><span className="text-sm text-slate-500">{d.width} ft wide</span></button>))}
           </div>)}
 
         {/* Grid or satellite, show everything, zoom (top left, like ArcSite's Layer button) */}

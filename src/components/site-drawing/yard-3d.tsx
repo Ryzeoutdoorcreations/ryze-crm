@@ -19,6 +19,7 @@ import type { Accessory, BbqDesign, BbqPalette } from "@/lib/bbq-design";
 import { BLOCK_H_IN, BLOCK_L_IN, blockOf, wallLayers, wallColor, categoryForProduct, categoryOf, paverOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
 import { builtInFill, fillFor, type Fill, type SwatchProduct } from "./textures";
 import { centroid, makeFrame, polyArea, type XY } from "./geometry";
+import { doorDef, doorOnWall, nearestWall, type DoorDef } from "@/lib/house-doors";
 
 export type YardProduct = SwatchProduct & { name: string; unit: string; section?: string | null; symbol?: string | null; draw?: ProductDraw | null };
 export type YardDesigns = {
@@ -96,24 +97,74 @@ function dedupe(pts: XY[]) {
   return out;
 }
 
-/** A house from its outline: stucco walls with windows and a hip roof (sloped all round, eaves past the walls). */
-function buildHouse(raw: XY[]) {
+/** A door drawn on the house (David 2026-12-05). */
+type YardDoor = { id: string; at: XY; width: number; def: DoorDef; a: XY; b: XY };
+/** Builds one door standing in a wall from a to b, its face `out` (1 or -1: which side of the wall is outside). */
+function doorMesh(a: XY, b: XY, nx: number, nz: number, def: DoorDef) {
+  const L = Math.hypot(b[0] - a[0], b[1] - a[1]), ux = (b[0] - a[0]) / L, uz = (b[1] - a[1]) / L, yaw = -Math.atan2(uz, ux);
+  const out = nx * -uz + nz * ux >= 0 ? 1 : -1; // the box's own front (local +z) is (-uz, ux)
+  const g = new THREE.Group(); g.position.set((a[0] + b[0]) / 2, 0, (a[1] + b[1]) / 2); g.rotation.y = yaw;
+  const H = def.height, box = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material) => {
+    const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z * out); g.add(o); return o;
+  };
+  const trim = mat("#f6f3ee"), bronze = mat("#34302c", { roughness: 0.5, metalness: 0.4 }), glass = mat("#3f5568", { roughness: 0.1, metalness: 0.35 });
+  box(L + 0.5, H + 0.25, 0.1, 0, (H + 0.25) / 2, 0.04, trim); // trim round the opening
+  if (def.key === "garage") {
+    box(L, H, 0.1, 0, H / 2, 0.09, mat("#ece7de"));
+    for (let k = 1; k < 4; k++) box(L - 0.1, 0.06, 0.1, 0, (H / 4) * k, 0.12, mat("#c9c2b5"));
+    return g;
+  }
+  if (def.key === "single") {
+    box(L - 0.1, H - 0.05, 0.12, 0, (H - 0.05) / 2, 0.09, mat("#6b4a33", { roughness: 0.7 }));
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 8), mat("#c8a24a", { metalness: 0.7, roughness: 0.3 })); knob.position.set(L / 2 - 0.45, 3.1, 0.2 * out); g.add(knob);
+    return g;
+  }
+  // glass doors: dark frames, one pane each; sliders' panes sit a little in and out of each other
+  const n = def.panels, pw = L / n;
+  for (let k = 0; k < n; k++) {
+    const x = -L / 2 + pw * (k + 0.5), z = def.key === "french" ? 0.09 : k % 2 ? 0.13 : 0.08, w = def.key === "french" ? pw : pw + (k && k < n ? 0.1 : 0);
+    box(w, H - 0.05, 0.08, x, (H - 0.05) / 2, z, bronze);
+    box(w - 0.45, H - 0.55, 0.09, x, (H - 0.05) / 2, z + 0.01, glass);
+    if (def.key === "french") { const h = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.6, 0.08), mat("#c8a24a", { metalness: 0.7 })); h.position.set(x + (k ? -1 : 1) * (pw / 2 - 0.3), 3.2, (z + 0.08) * out); g.add(h); }
+  }
+  return g;
+}
+/** The doors that sit on these walls: [edge index, from, to along the edge] for each, and their meshes. Claimed doors are added to `taken`. */
+function doorsOn(pts: XY[], closed: boolean, doors: YardDoor[], taken: Set<string>) {
+  const on: { edge: number; s0: number; s1: number; door: YardDoor; ab: [XY, XY] }[] = [];
+  for (const d of doors) {
+    if (taken.has(d.id)) continue;
+    const hit = nearestWall(d.at, [{ pts, closed }], 3), ab = hit && doorOnWall(hit, Math.min(d.width, hit.len - 1));
+    if (!hit || !ab) continue;
+    taken.add(d.id);
+    const w = Math.hypot(ab[1][0] - ab[0][0], ab[1][1] - ab[0][1]), c = Math.hypot((ab[0][0] + ab[1][0]) / 2 - hit.a[0], (ab[0][1] + ab[1][1]) / 2 - hit.a[1]);
+    on.push({ edge: hit.edge, s0: c - w / 2, s1: c + w / 2, door: d, ab });
+  }
+  return on;
+}
+
+/** A house from its outline: stucco walls with windows and doors, and a hip roof (sloped all round, eaves past the walls). */
+function buildHouse(raw: XY[], doors: YardDoor[] = [], taken = new Set<string>()) {
   const g = new THREE.Group(), pts = dedupe(raw);
   if (pts.length < 3) return g;
+  const mine = doorsOn(pts, true, doors, taken);
   g.add(shadowed(slab(pts, [], WALL_H, 0, mat(STUCCO), mat(STUCCO))));
   // windows: one every ~11 ft on walls 7 ft or longer
   const glass = mat("#4a5c6e", { roughness: 0.2, metalness: 0.3 }), trim = mat("#f6f3ee");
   const inward = offsetPoly(pts, 1);
   for (let i = 0; i < pts.length; i++) {
     const a = pts[i], b = pts[(i + 1) % pts.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (L < 7) continue;
+    if (L < 7 && !mine.some((d) => d.edge === i)) continue;
     const ux = (b[0] - a[0]) / L, uz = (b[1] - a[1]) / L;
     // outward = away from the inset point's side
     const mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2, ix = (inward[i][0] + inward[(i + 1) % pts.length][0]) / 2, iz = (inward[i][1] + inward[(i + 1) % pts.length][1]) / 2;
     let nx = -uz, nz = ux; if ((ix - mx) * nx + (iz - mz) * nz > 0) { nx = -nx; nz = -nz; }
-    const count = Math.max(1, Math.floor(L / 11));
+    for (const d of mine) if (d.edge === i) g.add(doorMesh(d.ab[0], d.ab[1], nx, nz, d.door.def));
+    const count = L < 7 ? 0 : Math.max(1, Math.floor(L / 11));
     for (let k = 0; k < count; k++) {
-      const t = (k + 0.5) / count, px = a[0] + ux * L * t, pz = a[1] + uz * L * t, yaw = -Math.atan2(uz, ux);
+      const t = (k + 0.5) / count;
+      if (mine.some((d) => d.edge === i && L * t + 2.3 > d.s0 && L * t - 2.3 < d.s1)) continue; // no window where a door is
+      const px = a[0] + ux * L * t, pz = a[1] + uz * L * t, yaw = -Math.atan2(uz, ux);
       const fr = new THREE.Mesh(new THREE.BoxGeometry(3.6, 4.6, 0.12), trim); fr.position.set(px + nx * 0.04, 4.6, pz + nz * 0.04); fr.rotation.y = yaw; g.add(fr);
       const gl = new THREE.Mesh(new THREE.BoxGeometry(3.1, 4.1, 0.12), glass); gl.position.set(px + nx * 0.08, 4.6, pz + nz * 0.08); gl.rotation.y = yaw; g.add(gl);
     }
@@ -395,6 +446,12 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
     const order = [...shapes].sort((a, b) => (a.z ?? 0) - (b.z ?? 0));
     const sideM = mat("#9a9184");
     const houses: XY[][] = [];
+    // doors on the house (David 2026-12-05): each house / wall line takes the doors drawn on it
+    const doors: YardDoor[] = shapes.filter((s) => s.category === "door" && s.points.length >= 2).map((s) => {
+      const [a, b] = ft.get(s.id)!;
+      return { id: s.id, a, b, at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as XY, width: Math.hypot(b[0] - a[0], b[1] - a[1]), def: doorDef(s.doorType) };
+    });
+    const doorsTaken = new Set<string>();
     let layer = 0;
     const lift = () => 0.004 * ++layer;
     const brickTex = (len: number, w: number, key = "pavers") => {
@@ -423,7 +480,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
       if (s.kind === "text" || k === "dimension" || k === "demo" || k === "drip" || k === "pergola" || k === "kitchen3d") continue;
       if (s.kind === "area") {
         if (pts.length < 3) continue;
-        if (k === "house") { houses.push(pts); yard.add(buildHouse(pts)); continue; }
+        if (k === "house") { houses.push(pts); yard.add(buildHouse(pts, doors, doorsTaken)); continue; }
         if (k === "cutout") { // a pool or anything that's already there
           // sits above every flat surface, so it shows whatever it was drawn on top of
           const water = slab(pts, [], 0.02, 0.17 + lift(), mat("#3fa7d6", { roughness: 0.15, metalness: 0.1 }), mat("#3fa7d6")); yard.add(water);
@@ -447,7 +504,15 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
       }
       if (s.kind === "line") {
         if (pts.length < 2) continue;
-        if (k === "structure") yard.add(band(pts, false, 0.5, WALL_H, 0, () => mat(STUCCO)));
+        if (k === "door") continue; // built into the house or wall it's on
+        if (k === "structure") {
+          yard.add(band(pts, false, 0.5, WALL_H, 0, () => mat(STUCCO)));
+          // a door on a hand-drawn wall shows on both faces
+          for (const d of doorsOn(pts, false, doors, doorsTaken)) {
+            const [a, b] = d.ab, L = Math.hypot(b[0] - a[0], b[1] - a[1]), nx = -(b[1] - a[1]) / L, nz = (b[0] - a[0]) / L;
+            for (const sg of [1, -1]) { const m = doorMesh(a, b, nx * sg, nz * sg, d.door.def); m.position.x += nx * sg * 0.25; m.position.z += nz * sg * 0.25; yard.add(m); }
+          }
+        }
         else if (k === "wall") {
           // block walls (Easton / Weston): 8" deep, real 12" x 4" layers, no cap (David 2026-12-03)
           const bp = s.items.map((it) => products.get(it.productId)).find((p) => p && blockOf({ name: p.name, unit: p.unit, draw: p.draw ?? null }));

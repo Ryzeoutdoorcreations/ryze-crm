@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { requireAccess } from "@/lib/auth";
-import { arcsiteOwnerAction, arcsitePullAction, goodleapCategoryAction, goodleapSubmitterAction, integrationSwitchAction, siroPushUpcomingAction, testEmailAction, testTextAction } from "./actions";
+import { arcsiteOwnerAction, arcsitePullAction, goodleapCategoryAction, goodleapSubmitterAction, integrationSwitchAction, quickbooksConfigAction, quickbooksDisconnectAction, quickbooksSyncAction, siroPushUpcomingAction, testEmailAction, testTextAction } from "./actions";
+import { qboStatus } from "@/lib/quickbooks";
 import { emailStatus } from "@/lib/email";
 import { goodleapStatus } from "@/lib/goodleap";
 import { stripeSite, stripeStatus } from "@/lib/stripe";
@@ -30,6 +31,7 @@ const OFF_NOTES: Record<IntegrationId, string> = {
   goodleap: "Quotes and contracts stop showing GoodLeap payment options, applications can't be sent, and loan statuses stop updating. Loans already linked stay on the job.",
   arcsite: "Designs saved in ArcSite stop becoming quotes (ArcSite's messages are ignored), and new appointments aren't sent to ArcSite. Old quotes stay. You can pull a project in later.",
   siro: "Appointments stop going to Siro, the Start recording button is hidden, and new recordings from Siro are ignored. Old recordings stay.",
+  quickbooks: "Nothing new is sent to QuickBooks until it's back on. Everything already in QuickBooks stays as it is. When it's switched back on, whatever was missed is sent then.",
   highlevel: "RyzeOS stops sending and reading texts through HighLevel. New leads from the HighLevel lead link still come in, so no leads are lost. Replies that come in while it's off show up once it's back on.",
 };
 
@@ -100,6 +102,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
     db.callRecording.count(), db.callRecording.findFirst({ orderBy: { createdAt: "desc" }, select: { createdAt: true } }),
     live("goodleap", goodleapStatus), getSetting("goodleap.categoryId"), getSetting("goodleap.submitterEmail"), getSetting("arcsite.projectOwner"),
     live("email", emailStatus), live("stripe", stripeStatus), live("patriot", patriotStatus), headers()]);
+  const qb = await live("quickbooks", qboStatus);
   const site = stripeSite(h);
   const removed = (Object.keys(INTEGRATIONS) as IntegrationId[]).filter((id) => states[id] === "removed");
   const keyList = (keys: Record<string, boolean>, optional: string[] = []) => (
@@ -229,6 +232,67 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
             <label className="text-xs text-slate-600">Send a test text to<input name="to" required placeholder="Your cell, e.g. 602-555-1234" className="block rounded-md border border-slate-300 px-2 py-1.5 text-sm" /></label>
             <button className="rounded-md bg-violet-700 px-4 py-1.5 text-sm font-medium text-white">Send test</button>
           </form>
+        )}
+      </>; }}</IntegrationCard>
+
+
+      <IntegrationCard id="quickbooks" title="QuickBooks Online (accounting)" state={states.quickbooks} owner={owner}
+        status={() => <>{dot(qb!.ok)}{qb!.ok ? `Connected${qb!.company ? ` to ${qb!.company}` : ""}${qb!.sandbox ? " (sandbox)" : ""}` : qb!.ok === false ? "Connected, but QuickBooks said no" : qb!.keys.QBO_CLIENT_ID && qb!.keys.QBO_CLIENT_SECRET ? "Keys set, not connected yet" : "Not connected"}</>}>{() => { const q = qb!; const cfg = q.config; const sel = "block w-full rounded-md border border-slate-300 px-2 py-2 text-sm"; return <>
+        {keyList(q.keys, ["QBO_SANDBOX"])}
+        {q.error && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-800">{q.error}</p>}
+        <p className="text-sm text-slate-600">Sends RyzeOS money records to QuickBooks so nobody types them in twice: customers, invoices, payments (card, check, cash, ACH, GoodLeap), approved vendor bills, and finalized sub pay and commissions (as bills to the sub or rep). Only records dated on or after the start date go; anything imported from Jobber and test customers never go. Every 15 minutes, or press Sync now. Nothing in QuickBooks is read back into RyzeOS, and QuickBooks never emails your customers.</p>
+        {!q.connected && (
+          <div className="space-y-2 border-t border-slate-100 pt-3 text-sm text-slate-600">
+            <p>Redirect URI for your Intuit developer app (copy it exactly):</p>
+            <div className="flex flex-wrap items-center gap-2"><code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs select-all break-all">{q.redirectUri}</code><CopyLink text={q.redirectUri} label="Copy" className="rounded-md bg-violet-700 px-3 py-1 text-sm font-medium text-white" /></div>
+            {owner && q.keys.QBO_CLIENT_ID && q.keys.QBO_CLIENT_SECRET
+              ? <a href="/api/quickbooks/connect" className="inline-block rounded-xl bg-[#2CA01C] px-5 py-3 font-semibold text-white" data-testid="qbo-connect">Connect to QuickBooks</a>
+              : <p className="text-xs text-slate-500">{owner ? "Add QBO_CLIENT_ID and QBO_CLIENT_SECRET in Netlify, then the Connect to QuickBooks button shows here." : "The Owner connects QuickBooks."}</p>}
+          </div>
+        )}
+        {q.connected && q.ok && (
+          <form action={quickbooksConfigAction} className="space-y-3 border-t border-slate-100 pt-3">
+            <label className="block text-xs text-slate-600">Start date: send records dated on or after this day. Pick the day after the last one you typed into QuickBooks by hand.
+              <input type="date" name="startDate" defaultValue={cfg.startDate} required className="mt-1 block rounded-md border border-slate-300 px-2 py-2 text-sm" /></label>
+            <fieldset className="grid gap-2 sm:grid-cols-2 text-sm">
+              <legend className="mb-1 text-xs text-slate-600">What to send</legend>
+              {([["sales", "Customers, invoices and payments"], ["bills", "Approved vendor bills"], ["subPay", "Finalized sub pay"], ["commissions", "Finalized rep commissions"]] as const).map(([k, l]) => (
+                <label key={k} className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2.5"><input type="checkbox" name={k} defaultChecked={cfg[k]} className="h-5 w-5" />{l}</label>))}
+            </fieldset>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="text-xs text-slate-600">Product/service on invoice lines (sets the income account)
+                <select name="incomeItemId" defaultValue={cfg.incomeItemId} className={sel}><option value="">Pick one…</option>{q.items.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}</select></label>
+              <label className="text-xs text-slate-600">Payments go into
+                <select name="depositAccountId" defaultValue={cfg.depositAccountId} className={sel}><option value="">Undeposited Funds (recommended)</option>{q.depositAccounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+              {([["materialsAccountId", "Expense account for vendor bills (materials)"], ["subPayAccountId", "Expense account for sub pay"], ["commissionAccountId", "Expense account for commissions"]] as const).map(([k, l]) => (
+                <label key={k} className="text-xs text-slate-600">{l}
+                  <select name={k} defaultValue={cfg[k]} className={sel}><option value="">Pick one…</option>{q.expenseAccounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>))}
+            </div>
+            <p className="text-xs text-slate-500">Ask your CFO or bookkeeper which ones to pick. Customers and vendors already in QuickBooks with the same name are reused, not doubled.</p>
+            {owner && <button className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white">Save</button>}
+          </form>
+        )}
+        {q.connected && (
+          <div className="space-y-2 border-t border-slate-100 pt-3 text-sm">
+            <p className="text-slate-600">In QuickBooks so far: {(["customer", "invoice", "payment", "bill", "vendor"] as const).map((k, i) => <span key={k}>{i ? " · " : ""}<b>{q.counts[k] ?? 0}</b> {k}s</span>)}</p>
+            {q.lastRun && <p className="text-slate-600">Last sync {new Date(q.lastRun.at).toLocaleString("en-US", { timeZone: "America/Phoenix", dateStyle: "medium", timeStyle: "short" })}: {q.lastRun.error ? <span className="text-red-700">{q.lastRun.error}</span> : `${q.lastRun.sent} new, ${q.lastRun.updated} changed${q.lastRun.failed ? `, ${q.lastRun.failed} failed` : ""}`}</p>}
+            {q.problems.length > 0 && (
+              <details className="rounded-lg border border-amber-200 bg-amber-50 p-3" open>
+                <summary className="cursor-pointer font-medium text-amber-900">Needs attention ({q.problems.length})</summary>
+                <ul className="mt-2 space-y-1.5 text-xs text-amber-900">{q.problems.map((p, i) => <li key={i}><b>{p.label}</b>: {p.error}</li>)}</ul>
+                <p className="mt-2 text-xs text-amber-800">These are tried again by themselves after you fix the cause (in RyzeOS or QuickBooks).</p>
+              </details>)}
+            <div className="flex flex-wrap items-center gap-3">
+              <form action={quickbooksSyncAction}><button className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white" data-testid="qbo-sync">Sync now</button></form>
+              {owner && <details className="confirm-pop">
+                <summary className="cursor-pointer text-xs font-medium text-red-700 hover:underline">Disconnect</summary>
+                <div className="confirm-pop-panel space-y-3 rounded-2xl border border-slate-200 bg-white p-5 text-sm shadow-xl">
+                  <p className="text-base font-semibold text-slate-900">Disconnect QuickBooks?</p>
+                  <p className="text-slate-600">RyzeOS stops sending to QuickBooks and forgets the sign-in. Nothing already in QuickBooks is changed. Connect again any time; records already sent won&apos;t be sent twice.</p>
+                  <form action={quickbooksDisconnectAction}><button className="w-full rounded-xl bg-red-600 px-4 py-3 font-semibold text-white">Yes, disconnect</button></form>
+                </div></details>}
+            </div>
+          </div>
         )}
       </>; }}</IntegrationCard>
 

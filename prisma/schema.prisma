@@ -2535,3 +2535,27 @@ model SavedCard {
 
   @@index([customerId])
 }
+
+/// QuickBooks Online sync (2026-12-05): which QuickBooks record each RyzeOS record became, so nothing is sent twice.
+/// kind: customer, vendor, invoice, payment, bill, paymethod. localId: the RyzeOS id (vendors: "vendor:<id>", "crew:<id>", "rep:<userId>";
+/// bills: "vbill:<id>" for vendor bills, "payout:<id>" for sub pay and commissions; paymethod: the method word).
+/// qboId is empty when the last try failed (error says why; it's tried again on the next sync).
+model QboLink {
+  id        String   @id @default(cuid())
+  /// The QuickBooks company (realm) it was sent to; connecting a different company starts fresh
+  realmId   String
+  kind      String
+  localId   String
+  qboId     String?
+  /// QuickBooks' version stamp, needed to update or void it
+  syncToken String?
+  /// Fingerprint of what was last sent; a change sends an update
+  hash      String?
+  error     String?
+  /// Short label shown on Settings > Integrations ("Invoice #1043", "Moon Valley Nursery bill 5521")
+  label     String?
+  syncedAt  DateTime @default(now()) @updatedAt
+
+  @@unique([realmId, kind, localId])
+  @@index([realmId, error])
+}

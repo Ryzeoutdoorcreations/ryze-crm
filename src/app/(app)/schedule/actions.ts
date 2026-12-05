@@ -46,7 +46,7 @@ export async function bookCustomerAppointmentAction(f: FormData) {
       await audit(session.user.id, "opportunity", opp.id, "lead_created", { from: "calendar" });
     }
     else if (!opp.leadSourceId && str(f, "source")) await db.opportunity.update({ where: { id: opp.id }, data: { leadSourceId: await leadSourceId(str(f, "source")) } });
-    await bookAppointment({ opportunityId: opp.id, repId: str(f, "repId") || null, startAt: new Date(`${day}T${time}:00-07:00`),
+    await bookAppointment({ opportunityId: opp.id, repId: session.user.role.ownRecordsOnly ? session.user.id : str(f, "repId") || null, startAt: new Date(`${day}T${time}:00-07:00`),
       minutes: Number(str(f, "minutes")) || 90, notes: str(f, "notes") || null }, session.user.id);
     revalidatePath(`/customers/${c.id}`);
   } catch (e) {

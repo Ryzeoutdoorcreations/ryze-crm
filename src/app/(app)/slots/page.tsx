@@ -22,7 +22,7 @@ export default async function SlotsPage({ searchParams }: { searchParams: Promis
   const session = await getSession();
   if (!session) redirect("/login");
   const { perms, user } = session;
-  if (!canSeeSlots(perms)) redirect("/?denied=events");
+  if (!canSeeSlots(perms, user.role.ownRecordsOnly)) redirect("/?denied=events");
   const sp = await searchParams;
   const manage = canManageSlots(session);
   const cfg = await slotConfig();

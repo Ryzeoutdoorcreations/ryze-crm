@@ -103,7 +103,7 @@ export default async function NewCalendarItem({ searchParams }: { searchParams: 
             <label className={lab}><span>Date</span><input type="date" name="day" defaultValue={day} min={today} required className={field} /></label>
             <label className={lab}><span>Time</span><TimeSelect name="time" defaultValue="10:00" required className={field} /></label>
             <label className={lab}><span>Length</span><select name="minutes" defaultValue="90" className={field}><option value="60">1 hr</option><option value="90">1.5 hr</option><option value="120">2 hr</option></select></label>
-            <label className={lab}><span>Rep</span><select name="repId" defaultValue="" className={field}><option value="">No rep yet</option>{pickableReps(await listReps()).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
+            {user.role.ownRecordsOnly ? <div className={lab}><span className="block">Rep</span><span className="block py-2.5 text-base text-slate-900">You</span></div> : <label className={lab}><span>Rep</span><select name="repId" defaultValue="" className={field}><option value="">No rep yet</option>{pickableReps(await listReps()).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>}
           </div>
           <label className={lab}><span>Lead source <span className="font-normal text-slate-500">(needed if the customer doesn&apos;t have one yet)</span></span>
             <select name="source" defaultValue="" className={field}><option value="">Keep the customer&apos;s source</option>

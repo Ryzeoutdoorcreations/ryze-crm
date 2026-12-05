@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
 import { appointmentScope, ownOpportunity } from "@/lib/scope";
 import { can } from "@/lib/permissions";
@@ -11,6 +12,8 @@ export default async function AppointmentMapPage({ searchParams }: { searchParam
   const session = await requireAccess("scheduling");
   const { perms } = session;
   const sp = await searchParams;
+  // Booking and assigning from the map is for the office; Sales Reps use their own calendar's Map view (David 2026-12-05).
+  if (session.user.role.ownRecordsOnly) redirect(`/schedule?view=map${/^\d{4}-\d{2}-\d{2}$/.test(sp.day ?? "") ? `&day=${sp.day}` : ""}`);
   if (sp.lead) await ownOpportunity(session, sp.lead);
   const today = ymd(new Date());
   const data = await dayMap({ scope: appointmentScope(session), day: sp.day ?? (sp.lead ? addDays(today, 1) : today), rep: sp.rep, leadId: sp.lead });

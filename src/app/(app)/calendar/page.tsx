@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
 import { can } from "@/lib/permissions";
@@ -34,6 +35,9 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const { user, perms } = session;
   const own = session.user.role.ownRecordsOnly;
   const sp = await searchParams;
+  // Assign Sales Appointment is the office's screen. Sales Reps get their own calendar instead (David 2026-12-05),
+  // so old links and phone alerts (/calendar?day=…&rep=mine) still land on the right day.
+  if (own) redirect(`/schedule${/^\d{4}-\d{2}-\d{2}$/.test(sp.day ?? "") ? `?day=${sp.day}` : ""}`);
   const today = ymd(new Date());
   const day = /^\d{4}-\d{2}-\d{2}$/.test(sp.day ?? "") ? sp.day! : today;
   const span = sp.days === "1" ? 1 : 7;

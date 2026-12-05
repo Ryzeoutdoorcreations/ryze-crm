@@ -150,6 +150,28 @@ export async function chargeSavedCardAction(f: FormData) {
   redirect(`/invoices/${id}?ok=${encodeURIComponent(msg)}`);
 }
 
+/** Refund a card payment taken through RyzeOS back to the customer's card (Owner/Admin, like deleting a payment). */
+export async function refundCardPaymentAction(f: FormData) {
+  const session = await requireAccess("financials");
+  const id = str(f, "invoiceId"), paymentId = str(f, "paymentId");
+  if (!canDeleteInvoice(session.user.role.key)) fail(`/invoices/${id}`, new Error("Only an owner or admin can refund a payment."));
+  await ownInvoice(session, id);
+  const pay = await db.payment.findUnique({ where: { id: paymentId }, select: { invoiceId: true } });
+  if (!pay || pay.invoiceId !== id) fail(`/invoices/${id}`, new Error("That payment isn't on this invoice anymore."));
+  const full = str(f, "how") !== "part";
+  const amount = full ? null : money(f, "amount");
+  if (!full && !(amount! > 0)) fail(`/invoices/${id}`, new Error("Enter the amount to refund."));
+  let msg = "";
+  try {
+    const { refundCardPayment } = await import("@/lib/patriot");
+    const r = await refundCardPayment(paymentId, amount, str(f, "reason"), session.user.name);
+    msg = `${usd(r.amount, 2)} ${r.kind} back to the customer's card. The invoice balance was updated.`;
+  } catch (e) { fail(`/invoices/${id}`, e); }
+  refresh(id);
+  revalidatePath("/contracts", "layout");
+  redirect(`/invoices/${id}?ok=${encodeURIComponent(msg)}`);
+}
+
 export async function removeSavedCardAction(f: FormData) {
   const session = await requireAccess("financials", "create");
   const id = str(f, "invoiceId");

@@ -11,7 +11,7 @@ import { invoiceToken, loadInvoice } from "@/lib/invoice-view";
 import { InvoiceDocument } from "@/components/invoice-document";
 import { PrintButton } from "@/components/print-button";
 import { CopyLink } from "@/components/copy-link";
-import { deleteInvoiceAction, deletePaymentAction, emailInvoiceAction, recordPaymentAction, chargeSavedCardAction, removeSavedCardAction, restoreInvoiceAction, sendInvoiceAction, voidInvoiceAction } from "../actions";
+import { deleteInvoiceAction, deletePaymentAction, emailInvoiceAction, recordPaymentAction, chargeSavedCardAction, refundCardPaymentAction, removeSavedCardAction, restoreInvoiceAction, sendInvoiceAction, voidInvoiceAction } from "../actions";
 import { emailReady } from "@/lib/email";
 import { payableNow } from "@/lib/stripe";
 import { onlinePayReady } from "@/lib/online-pay";
@@ -41,13 +41,22 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const card = open && (await patriotReady()) ? await savedCardFor(inv.customerId) : null;
   const cardOwed = card ? (online ?? await payableNow(inv.id)) : null;
   const mayCharge = can(perms, "financials", "create");
+  // Card payments taken through RyzeOS that can still be refunded to the card from here: payment id -> amount left.
+  const refundable = new Map<string, number>();
+  if (mayDelete && (await patriotReady())) for (const p of inv.payments) {
+    const m = p.reference?.match(/^Patriot (\d+)$/);
+    if (!m || !(Number(p.amount) > 0)) continue;
+    const back = inv.payments.filter((q) => q.reference === `Patriot refund ${m[1]}`).reduce((t, q) => t + Number(q.amount), 0);
+    const left = Math.round((Number(p.amount) + back) * 100) / 100;
+    if (left > 0) refundable.set(p.id, left);
+  }
   const [voidedBy, finalizedPay] = await Promise.all([
     inv.status === "void" && inv.voidedById ? db.user.findUnique({ where: { id: inv.voidedById }, select: { name: true } }) : null,
     (mayVoid || mayDelete) && inv.jobId ? db.payout.count({ where: { jobId: inv.jobId } }) : 0,
   ]);
   // What changes when this invoice stops counting, in plain words, shown before voiding or deleting.
   const effects = [
-    paidSoFar > 0 && `The ${usd(paidSoFar, 2)} paid on it stops counting as collected (reports, the customer's balance${inv.contract ? ", the contract's deposit" : ""}). If money has to go back to the customer, refund it outside RyzeOS (GoodLeap, card processor or a check).`,
+    paidSoFar > 0 && `The ${usd(paidSoFar, 2)} paid on it stops counting as collected (reports, the customer's balance${inv.contract ? ", the contract's deposit" : ""}). If money has to go back to the customer, refund card payments under Payments on this invoice first (before voiding); anything else is refunded outside RyzeOS (GoodLeap or a check).`,
     inv.contract && `This is the invoice for contract #${inv.contract.number}. A fresh invoice for the contract is made the next time a payment is recorded on it.`,
     inv.job && `Job #${inv.job.number} will show this much less invoiced, and the rep's commission waits until the job is fully invoiced and paid again.`,
     finalizedPay > 0 && "Commission or crew pay was already finalized for this job. That stays as it is; change it on the Payouts page if needed.",
@@ -149,17 +158,34 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
       {mayDelete && inv.payments.length > 0 && (
         <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 print:hidden">
           <h2 className="font-semibold text-slate-900">Payments on this invoice</h2>
-          <p className="text-sm text-slate-500">Delete a payment that was entered by mistake or didn&apos;t go through (like a bounced check). The balance is worked out again{inv.contract ? ", and the contract's deposit with it" : ""}. A copy is kept in the history.</p>
+          <p className="text-sm text-slate-500">Refund a card payment back to the customer&apos;s card, or delete a payment that was entered by mistake or didn&apos;t go through (like a bounced check). The balance is worked out again{inv.contract ? ", and the contract's deposit with it" : ""}. A copy is kept in the history.</p>
           <ul className="divide-y divide-slate-100">{inv.payments.map((p) => (
             <li key={p.id} className="py-2">
               <details>
                 <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 text-sm">
                   <span className="min-w-0 grow">{date(p.receivedAt)} · {Number(p.amount) < 0 ? "Refund · " : ""}{p.method === "goodleap" || p.method === "financing" ? "GoodLeap" : p.method === "ach" ? "ACH" : p.method[0].toUpperCase() + p.method.slice(1)}{p.reference ? ` · ${p.reference}` : ""}</span>
                   <span className="tabular-nums font-medium">{usd(p.amount, 2)}</span>
+                  {refundable.has(p.id) && <span className="rounded-md border border-violet-300 px-2.5 py-1 text-xs font-medium text-violet-700">Refund</span>}
                   <span className="rounded-md border border-red-300 px-2.5 py-1 text-xs font-medium text-red-700">Delete</span>
                 </summary>
+                {refundable.has(p.id) && (
+                  <form action={refundCardPaymentAction} className="mt-2 space-y-2 rounded-lg bg-violet-50 p-3">
+                    <input type="hidden" name="invoiceId" value={inv.id} /><input type="hidden" name="paymentId" value={p.id} />
+                    <p className="text-sm font-medium text-violet-950">Refund to the customer&apos;s card</p>
+                    <p className="text-xs text-violet-900">The money goes back to the card it came from{refundable.get(p.id)! < Number(p.amount) ? ` (${usd(refundable.get(p.id)!, 2)} of this payment is left to refund)` : ""}. Same day it&apos;s a void and the charge disappears; after that it&apos;s a refund that takes 5 to 10 days to reach the customer. The invoice balance is updated right away. This can&apos;t be undone.</p>
+                    <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm text-violet-950">
+                      <label className="flex items-center gap-2"><input type="radio" name="how" value="full" defaultChecked className="h-4 w-4 accent-violet-700" /> All {usd(refundable.get(p.id)!, 2)}</label>
+                      <label className="flex items-center gap-2"><input type="radio" name="how" value="part" className="h-4 w-4 accent-violet-700" /> Part of it: $
+                        <input name="amount" inputMode="decimal" placeholder="0.00" className="w-28 rounded-md border border-violet-300 bg-white px-2 py-1.5 text-base sm:text-sm" /></label>
+                    </div>
+                    <label className="block text-xs text-violet-900">Reason (required)
+                      <input name="reason" required maxLength={300} placeholder="Customer cancelled, overcharged…" className="mt-1 block w-full rounded-md border border-violet-300 bg-white px-3 py-2 text-base sm:text-sm" /></label>
+                    <button className="w-full rounded-lg bg-violet-700 px-4 py-2.5 text-sm font-medium text-white sm:w-auto">Refund to card</button>
+                  </form>
+                )}
                 <form action={deletePaymentAction} className="mt-2 space-y-2 rounded-lg bg-red-50 p-3">
                   <input type="hidden" name="invoiceId" value={inv.id} /><input type="hidden" name="paymentId" value={p.id} />
+                  {refundable.has(p.id) && <p className="text-xs text-red-900">Deleting doesn&apos;t give the customer their money back. To send it back to their card, use Refund above.</p>}
                   <label className="block text-xs text-red-900">Why are you deleting this {usd(p.amount, 2)} payment? (required)
                     <input name="reason" required maxLength={500} placeholder="Entered twice, check bounced…" className="mt-1 block w-full rounded-md border border-red-300 bg-white px-3 py-2 text-base sm:text-sm" /></label>
                   <button className="w-full rounded-lg bg-red-800 px-4 py-2.5 text-sm font-medium text-white sm:w-auto">Delete this payment</button>

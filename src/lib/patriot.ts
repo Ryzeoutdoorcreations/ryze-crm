@@ -195,6 +195,52 @@ export async function removeSavedCard(cardId: string, userId: string, userName: 
   await db.activity.create({ data: { type: "card_removed", body: `${userName} removed the saved card (${card.brand ?? "card"} ending ${card.last4 ?? "?"})`, customerId: card.customerId } });
 }
 
+type ReverseRes = { status?: string; status_code?: string; error_message?: string; error_details?: string; type?: string; reference_number?: number };
+
+/** How much of a card payment taken through RyzeOS (reference "Patriot <id>") can still be refunded. */
+export async function refundableLeft(paymentId: string) {
+  const pay = await db.payment.findUnique({ where: { id: paymentId }, include: { invoice: { select: { id: true, number: true, customerId: true, jobId: true } } } });
+  const m = pay?.reference?.match(/^Patriot (\d+)$/);
+  if (!pay || !m || !(Number(pay.amount) > 0)) return null;
+  const done = await db.payment.aggregate({ where: { invoiceId: pay.invoiceId, reference: `Patriot refund ${m[1]}` }, _sum: { amount: true } });
+  return { pay, txnId: m[1], refunded: r2(Math.abs(Number(done._sum.amount ?? 0))), left: r2(Number(pay.amount) + Number(done._sum.amount ?? 0)) };
+}
+
+/**
+ * Refund (or void, if it hasn't settled yet) a card payment from RyzeOS (David, 2026-12-04). The gateway's reversal
+ * picks void, adjust or refund on its own. A full refund of an untouched payment also gives back any card fee the
+ * customer paid. Recorded on the invoice right away; the 5-minute gateway check then knows it's already counted.
+ */
+export async function refundCardPayment(paymentId: string, amount: number | null, reason: string, userName: string) {
+  if (!(await patriotReady())) throw new Error("The card gateway isn't set up or is switched off in Settings > Integrations.");
+  if (!reason.trim()) throw new Error("Please type a reason for the refund.");
+  const first = await refundableLeft(paymentId);
+  if (!first) throw new Error("Only card payments taken through RyzeOS can be refunded here. Refund other payments where they were taken.");
+  const { pay, txnId } = first;
+  return db.$transaction(async (tx) => {
+    // One refund at a time per payment, so two quick taps can't both go through.
+    await tx.$executeRaw`select pg_advisory_xact_lock(hashtext(${"ryze-refund:" + txnId}))`;
+    const { left, refunded } = (await refundableLeft(paymentId))!;
+    const amt = amount == null ? left : r2(amount);
+    if (!(left > 0)) throw new Error("This payment has already been refunded in full.");
+    if (!(amt >= 0.01) || amt > left + 0.004) throw new Error(`Enter an amount between $0.01 and $${left.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.`);
+    const whole = refunded === 0 && amt >= left - 0.004;
+    const res = await patriot<ReverseRes>("POST", "/transactions/reversal", {
+      reference_number: Number(txnId),
+      ...(whole ? {} : { amount: amt }), // no amount = the whole charge back, card fee included
+      transaction_details: { description: `Refund · Invoice #${pay.invoice.number}: ${reason}`.slice(0, 255), clerk: userName.slice(0, 64) },
+    });
+    if (!(/^approved$/i.test(res.status ?? "") || res.status_code === "A"))
+      throw new Error(`The card gateway didn't refund it: ${res.error_message || res.error_details || res.status || "no answer"}. Nothing was changed.`);
+    // A refund is a new gateway transaction: claim it so the 5-minute check doesn't count it again.
+    if (res.reference_number && String(res.reference_number) !== txnId)
+      await db.onlinePayment.create({ data: { id: P + res.reference_number, invoiceId: pay.invoiceId, amount: -amt } }).catch(() => {});
+    const kind = /void/i.test(res.type ?? "") ? "voided" : /adjust/i.test(res.type ?? "") ? "reduced (not settled yet)" : "refunded";
+    await recordRefund(`Patriot ${txnId}`, r2(refunded + amt), `RyzeOS by ${userName} (${kind === "refunded" ? "" : kind + ", "}reason: ${reason.slice(0, 300)})`);
+    return { amount: amt, kind, number: pay.invoice.number };
+  }, { timeout: 25_000, maxWait: 10_000 });
+}
+
 /** Voids and refunds from the last 3 days of gateway transactions, for payments RyzeOS recorded. Run by the webhook and every 5 minutes. */
 export async function syncPatriot() {
   if (!(await patriotReady())) return { skipped: "not set up or switched off" };

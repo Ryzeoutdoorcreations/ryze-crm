@@ -24,6 +24,8 @@ export async function integrationSwitchAction(f: FormData) {
   const id = String(f.get("id") ?? ""), to = String(f.get("to") ?? "");
   if (!isIntegrationId(id) || !["on", "off", "removed"].includes(to)) back(`error=${encodeURIComponent("Unknown integration.")}`);
   const key = id as keyof typeof INTEGRATIONS, name = INTEGRATIONS[key].name;
+  // Removing QuickBooks also cancels the sign-in at Intuit (its saved sign-in is cleared below with its other settings).
+  if (key === "quickbooks" && to === "removed") await (await import("@/lib/quickbooks")).qboDisconnect().catch(() => null);
   await setIntegrationState(key, to === "on" ? null : (to as "off" | "removed"), user.id);
   await audit(user.id, "integration", key, to === "on" ? "switch_on" : to === "off" ? "switch_off" : "remove");
   back(`ok=${encodeURIComponent(to === "on" ? `${name} is switched on.` : to === "off" ? `${name} is switched off. Nothing was deleted; switch it back on any time.` : `${name} was removed from RyzeOS.`)}${to === "removed" ? "" : `#${key}`}`);
@@ -104,4 +106,42 @@ export async function testEmailAction(f: FormData) {
     q = `ok=${encodeURIComponent(`Test email sent to ${to}. Check that inbox (and the spam folder).`)}`;
   } catch (e) { q = `error=${encodeURIComponent((e as Error).message)}`; }
   redirect(`/settings/integrations?${q}`);
+}
+
+const qboBack = (q: string): never => redirect(`/settings/integrations?${q}#quickbooks`);
+
+/** QuickBooks: start date, what to send, and which QuickBooks item/accounts to use. */
+export async function quickbooksConfigAction(f: FormData) {
+  const { user } = await requireOwner();
+  if (user.role.key !== "owner") qboBack(`error=${encodeURIComponent("Only the Owner can change the QuickBooks settings.")}`);
+  const { getQboConfig, saveQboConfig, qboConfigProblems } = await import("@/lib/quickbooks");
+  const s = (k: string) => String(f.get(k) ?? "").trim();
+  const cur = await getQboConfig();
+  const startDate = s("startDate");
+  if (startDate && !/^\d{4}-\d{2}-\d{2}$/.test(startDate)) qboBack(`error=${encodeURIComponent("Pick a start date.")}`);
+  const next = { ...cur, startDate, sales: f.has("sales"), bills: f.has("bills"), subPay: f.has("subPay"), commissions: f.has("commissions"),
+    incomeItemId: s("incomeItemId"), depositAccountId: s("depositAccountId"), materialsAccountId: s("materialsAccountId"), subPayAccountId: s("subPayAccountId"), commissionAccountId: s("commissionAccountId") };
+  await saveQboConfig(next, user.id);
+  await audit(user.id, "integration", "quickbooks", "settings", next);
+  const missing = qboConfigProblems(next);
+  qboBack(missing.length ? `error=${encodeURIComponent(`Saved. Still needed before anything is sent: ${missing.join(", ")}.`)}` : `ok=${encodeURIComponent("QuickBooks settings saved. Press Sync now, or wait up to 15 minutes.")}`);
+}
+
+export async function quickbooksSyncAction() {
+  const { user } = await requireOwner();
+  const { syncQuickBooks } = await import("@/lib/quickbooks");
+  const r = await syncQuickBooks(22_000);
+  await audit(user.id, "integration", "quickbooks", "sync_now", r);
+  if (r.error) qboBack(`error=${encodeURIComponent(r.error)}`);
+  const n = r.sent + r.updated;
+  qboBack(`${r.failed ? "error" : "ok"}=${encodeURIComponent(`${n ? `Sent ${r.sent} new and ${r.updated} changed record${r.sent + r.updated === 1 ? "" : "s"} to QuickBooks.` : "QuickBooks was already up to date."}${r.failed ? ` ${r.failed} couldn't be sent; see "Needs attention" below.` : ""}${r.more ? " More to go: press Sync now again (or it carries on by itself within 15 minutes)." : ""}`)}`);
+}
+
+export async function quickbooksDisconnectAction() {
+  const { user } = await requireOwner();
+  if (user.role.key !== "owner") qboBack(`error=${encodeURIComponent("Only the Owner can disconnect QuickBooks.")}`);
+  const { qboDisconnect } = await import("@/lib/quickbooks");
+  await qboDisconnect();
+  await audit(user.id, "integration", "quickbooks", "disconnect");
+  qboBack(`ok=${encodeURIComponent("QuickBooks disconnected. Nothing in QuickBooks was changed.")}`);
 }

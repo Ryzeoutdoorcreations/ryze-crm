@@ -20,6 +20,7 @@ export const INTEGRATIONS = {
   arcsite: { name: "ArcSite", env: ["ARCSITE_API_TOKEN", "ARCSITE_WEBHOOK_SECRET"], settings: ["arcsite.projectOwner"] },
   siro: { name: "Siro", env: ["SIRO_CLIENT_ID", "SIRO_CLIENT_SECRET", "SIRO_WEBHOOK_SECRET"], settings: [] },
   highlevel: { name: "HighLevel", env: ["GHL_TOKEN", "GHL_LOCATION_ID", "GHL_API_VERSION"], settings: [] },
+  quickbooks: { name: "QuickBooks Online", env: ["QBO_CLIENT_ID", "QBO_CLIENT_SECRET", "QBO_SANDBOX"], settings: ["quickbooks.tokens", "quickbooks.config", "quickbooks.lastRun"] },
 } as const satisfies Record<string, { name: string; env: readonly string[]; settings: readonly string[] }>;
 
 export type IntegrationId = keyof typeof INTEGRATIONS;

@@ -15,6 +15,7 @@ import { appointmentScope, customerScope, invoiceScope, jobScope, opportunitySco
 import { addDays, azMidnight, ymd } from "../day-map";
 import { companyTotals, leaderboard, PERIODS, type Period } from "../leaderboard";
 import { PROPERTY_ORDER } from "@/lib/properties";
+import { LESSONS, trackForRole, trackInfo } from "@/lib/training-library";
 
 export type AiSession = NonNullable<Awaited<ReturnType<typeof getSession>>>;
 
@@ -300,6 +301,26 @@ const TOOLS: Tool[] = [
         customer: t.customer?.displayName, ...(t.customer && can(s.perms, "customers") ? { link: `/customers/${t.customer.id}` } : {}) })) };
     },
   }),
+  tool({
+    name: "how_to",
+    description: "Step-by-step instructions for doing something in RyzeOS, from the team's training library (More › Training): e.g. drawing a yard, the 3D pergola or BBQ designer, building or presenting a quote, e-signing, taking a deposit by card/check/GoodLeap, booking the install, change orders, no-sale check-ins, calendar, events sign-ups, assigning reps. Use it for any 'how do I…' question. Pass a few keywords.",
+    schema: { properties: { keywords: { type: "string", description: "What they want to do, e.g. \"take deposit check\" or \"pergola posts\"" } }, required: ["keywords"] },
+    input: z.object({ keywords: z.string().min(1).max(200) }),
+    allowed: () => true,
+    run: async (s, { keywords }) => {
+      const words = keywords.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2);
+      const mine = trackForRole(s.user.role.key);
+      const scored = LESSONS.map((l) => {
+        const hay = [l.title, l.summary, ...l.steps.map((x) => `${x.title} ${x.body}`), ...(l.tips ?? [])].join(" ").toLowerCase();
+        const head = `${l.title} ${l.summary}`.toLowerCase();
+        const score = words.reduce((n, w) => n + (head.includes(w) ? 3 : 0) + (hay.includes(w) ? 1 : 0), 0) + (l.track === mine ? 0.5 : 0);
+        return { l, score };
+      }).filter((x) => x.score >= 1).sort((a, b) => b.score - a.score).slice(0, 2);
+      if (!scored.length) return { found: false, note: "No lesson matches. Answer from what you know, and point them to More › Training." };
+      return { lessons: scored.map(({ l }) => ({ title: l.title, for: `${trackInfo(l.track).name}${l.who ? ` (${l.who})` : ""}`, link: `/training/${l.slug}`,
+        steps: l.steps.map((x, i) => `${i + 1}. ${x.title}: ${x.body.replace(/\*\*/g, "")}`), tips: l.tips })) };
+    },
+  }),
 ];
 
 /** The tools this person's role can use, in a fixed order (keeps the prompt cache warm). */
@@ -324,5 +345,5 @@ export async function runTool(s: AiSession, name: string, input: unknown): Promi
 export const TOOL_LABELS: Record<string, string> = {
   search_customers: "Searching customers", get_customer: "Opening the customer", list_appointments: "Checking the calendar",
   sales_pipeline: "Checking the sales pipeline", list_quotes: "Looking at quotes", production_jobs: "Checking production",
-  install_schedule: "Checking the install schedule", list_invoices: "Looking at invoices", sales_numbers: "Pulling sales numbers", my_tasks: "Checking your tasks",
+  install_schedule: "Checking the install schedule", list_invoices: "Looking at invoices", sales_numbers: "Pulling sales numbers", my_tasks: "Checking your tasks", how_to: "Checking the training lessons",
 };

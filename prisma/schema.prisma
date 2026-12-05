@@ -2602,3 +2602,15 @@ model QboLink {
   @@unique([realmId, kind, localId])
   @@index([realmId, error])
 }
+
+/// A lesson someone marked done in the training library (More › Training; lessons in src/lib/training-library.ts).
+model TrainingLessonDone {
+  id     String   @id @default(cuid())
+  userId String
+  /// Lesson slug from src/lib/training-library.ts
+  lesson String
+  doneAt DateTime @default(now())
+
+  @@unique([userId, lesson])
+  @@index([userId])
+}

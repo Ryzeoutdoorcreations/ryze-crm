@@ -5,6 +5,7 @@ import { mergePermissions, type PermissionMap } from "@/lib/permissions";
 import { tourFor, tourInfo } from "@/lib/tutorials";
 import { canManageTraining } from "@/lib/tutorial-runs";
 import { assignTrainingAction } from "@/app/(app)/training/actions";
+import { lessonsFor, trackForRole, trackInfo } from "@/lib/training-library";
 
 const when = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoenix", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const BADGE: Record<string, [string, string]> = {
@@ -18,23 +19,29 @@ export default async function TrainingSettings({ searchParams }: { searchParams:
   if (!session) redirect("/login");
   if (!canManageTraining(session.user.role.key)) redirect("/settings");
   const sp = await searchParams;
-  const [users, runs] = await Promise.all([
+  const [users, runs, lessonsDone] = await Promise.all([
     db.user.findMany({ where: { active: true, deletedAt: null }, orderBy: { name: "asc" }, select: { id: true, name: true, permissionOverrides: true, role: true } }),
     db.tutorialRun.findMany({ orderBy: { updatedAt: "desc" }, select: { userId: true, status: true, step: true, tour: true, startedAt: true, finishedAt: true, updatedAt: true } }),
+    db.trainingLessonDone.findMany({ select: { userId: true, lesson: true } }),
   ]);
+  // Training library progress: lessons done in their own role's tab.
+  const doneBy = new Map<string, Set<string>>();
+  for (const d of lessonsDone) { if (!doneBy.has(d.userId)) doneBy.set(d.userId, new Set()); doneBy.get(d.userId)!.add(d.lesson); }
   const latest = new Map<string, (typeof runs)[number]>();
   for (const r of runs) if (!latest.has(r.userId)) latest.set(r.userId, r);
   const everDone = new Set(runs.filter((r) => r.status === "done").map((r) => r.userId));
   const rows = users.map((u) => {
     const tour = tourInfo(tourFor(u.role.key, mergePermissions(u.role.permissions as PermissionMap, u.permissionOverrides as PermissionMap | null)));
-    return { ...u, tour, run: latest.get(u.id) ?? null, done: everDone.has(u.id) };
+    const track = trackInfo(trackForRole(u.role.key)), lessons = lessonsFor(track.key), mine = doneBy.get(u.id);
+    const lessonsDoneN = lessons.filter((l) => mine?.has(l.slug)).length;
+    return { ...u, tour, run: latest.get(u.id) ?? null, done: everDone.has(u.id), library: { name: track.name, done: lessonsDoneN, total: lessons.length } };
   });
   const notDone = rows.filter((r) => !r.done && r.run?.status !== "assigned" && r.run?.status !== "active");
   return (
     <div className="mx-auto max-w-4xl space-y-5">
       <header>
         <h1 className="text-2xl font-bold text-slate-900">Training</h1>
-        <p className="text-sm text-slate-500">Each person gets a walkthrough for their role on their first sign-in, right after their onboarding paperwork. It runs on the real screens with a practice customer. Assign it again and it opens on their next screen.</p>
+        <p className="text-sm text-slate-500">Each person gets a walkthrough for their role on their first sign-in, right after their onboarding paperwork. It runs on the real screens with a practice customer. Assign it again and it opens on their next screen. The 📚 line shows how many lessons of their role&apos;s training library (More › Training) they&apos;ve marked done.</p>
       </header>
       {sp.ok && <p className="rounded-xl border border-green-200 bg-green-50 px-4 py-2 text-sm text-green-900">{sp.ok}</p>}
       <div className="grid gap-3 sm:grid-cols-3">
@@ -59,6 +66,7 @@ export default async function TrainingSettings({ searchParams }: { searchParams:
               <div className="min-w-0 flex-1">
                 <p className="truncate font-medium text-slate-900">{r.name}</p>
                 <p className="truncate text-sm text-slate-500">{r.role.name} · {r.tour.name}</p>
+                <p className="truncate text-xs text-slate-500">📚 {r.library.name} lessons: <span className={r.library.done === r.library.total ? "font-medium text-emerald-700" : ""}>{r.library.done} of {r.library.total}</span></p>
               </div>
               <div className="text-right">
                 <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${cls}`}>{label}</span>

@@ -27,7 +27,7 @@ export default async function DesignToolPage() {
   const edit = can(s.perms, "quotes", "edit");
   const drawingsReady = Prisma.dmmf.datamodel.models.some((m) => m.name === "SiteDrawing");
   const [drafts, linked] = await Promise.all([
-    db.pergolaDraft.findMany({ where: { linkedAt: null, ...(manager ? {} : { createdById: s.user.id }) }, orderBy: { updatedAt: "desc" }, take: 30,
+    db.pergolaDraft.findMany({ where: { linkedAt: null, drawingId: null, ...(manager ? {} : { createdById: s.user.id }) }, orderBy: { updatedAt: "desc" }, take: 30,
       select: { id: true, kind: true, design: true, updatedAt: true, imageMime: true, createdById: true, createdBy: { select: { name: true } } } }),
     db.pergolaDraft.findMany({ where: { linkedAt: { not: null }, createdById: s.user.id }, orderBy: { linkedAt: "desc" }, take: 5,
       select: { id: true, quoteId: true, linkedAt: true, customerId: true } }),

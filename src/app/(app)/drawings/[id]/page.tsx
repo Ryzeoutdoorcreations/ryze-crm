@@ -48,7 +48,7 @@ export default async function DrawingPage({ params }: { params: Promise<{ id: st
     drawingSections(),
     yardDesigns(d.customerId, d.quoteId).catch(() => ({ pergola: null, bbq: null })),
     // the Pergola / Outdoor kitchen / Fire pit builders inside the drawing (David 2026-12-05)
-    drawingDesigns(d.id).catch(() => ({ pergola: null, bbq: null, quote: null })),
+    drawingDesigns(d.id).catch(() => ({ pergolas: [], bbq: null, quote: null })),
     pergolaChoices(), bbqChoices(), bbqPrices(), kitchenProducts(false), pergolaPrices(),
   ]);
   const prop = d.customer.properties.find((x) => x.id === d.propertyId) ?? d.customer.properties[0];
@@ -61,6 +61,6 @@ export default async function DrawingPage({ params }: { params: Promise<{ id: st
       customer={{ id: d.customer.id, name: d.customer.displayName, address }}
       products={products.map(({ imageMime, swatchMime, swatchFt, updatedAt, drawing, ...x }) => ({ ...x, draw: cleanProductDraw(drawing), price: Number(x.price), photo: !!imageMime, swatch: !!swatchMime, swatchFt: swatchFt != null ? Number(swatchFt) : null, v: updatedAt.getTime(), symbol: sym.byProduct.get(x.id) ?? null, look: looks[x.id] ?? null }))} kits={kits} quotes={quotes} symbols={sym.symbols}
       linked={linked ? { id: linked.id, number: linked.number, status: linked.status, option: linked.options[0]?.name ?? null } : null} provider={provider} fills={fills} sectionOrder={sectionOrder} ops={opsProp} designs={designs}
-      builder={{ pergola: own.pergola, bbq: own.bbq, quote: own.quote, pergolaChoices: pChoices, bbqChoices: bChoices, prices: bPrices, pergolaPrices: pPrices, accessories: kp.accessories }} />
+      builder={{ pergolas: own.pergolas, bbq: own.bbq, quote: own.quote, pergolaChoices: pChoices, bbqChoices: bChoices, prices: bPrices, pergolaPrices: pPrices, accessories: kp.accessories }} />
   );
 }

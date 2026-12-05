@@ -15,7 +15,8 @@ import { goodleapPlans, concession } from "@/lib/goodleap-plans";
 import { addLine, addOption, approveDiscount, copyQuote, deleteLine, deleteQuote, deleteOption, approveIncentive, presentQuote, renameOption, sendQuote, setDiscount, setGoodleapPlan, setIncentive, setLineSelection, updateLine, uploadYardPhoto } from "../actions";
 import { selectionsForLines, type LineSelectionView } from "@/lib/selections";
 import { quoteHasPergola } from "@/lib/pergola";
-import { cleanDesign, designChecklist } from "@/lib/pergola-design";
+import { designChecklist, MAX_PERGOLAS, pergolaImageSource, pergolasOf } from "@/lib/pergola-design";
+import { removePergolaDesign } from "./pergola/actions";
 import { accessoryMap, kitchenProducts } from "@/lib/bbq";
 import { bbqChecklist, cleanBbq } from "@/lib/bbq-design";
 import { AddressPicker } from "@/components/address-picker";
@@ -84,10 +85,15 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
   const conc = q.dealerFeePercent !== null ? concession(offPct, Number(q.dealerFeePercent), capPct) : null;
   const publicUrl = q.publicToken ? `/q/${q.publicToken}` : null;
   // 3D pergola designer (2026-12-03): a quote with a pergola can't go out until its design checklist is done.
-  const [hasPergola, pergolaPic] = await Promise.all([quoteHasPergola(q.id),
-    db.quoteImage.findFirst({ where: { quoteId: q.id, source: "pergola3d" }, select: { id: true }, orderBy: { createdAt: "desc" } })]);
-  const pergolaChecks = designChecklist(q.pergolaDesign ? cleanDesign(q.pergolaDesign) : null);
-  const pergolaLeft = pergolaChecks.filter((c) => !c.done);
+  const [hasPergola, pergolaPics] = await Promise.all([quoteHasPergola(q.id),
+    db.quoteImage.findMany({ where: { quoteId: q.id, source: { startsWith: "pergola3d" } }, select: { id: true, source: true }, orderBy: { createdAt: "desc" } })]);
+  // a quote can have more than one pergola (David 2026-12-05)
+  const pergolaList = pergolasOf(q.pergolaDesign);
+  const pergolas = (pergolaList.length ? pergolaList : [null]).map((d, n) => {
+    const checks = designChecklist(d);
+    return { n, d, checks, left: checks.filter((c) => !c.done), pic: pergolaPics.find((x) => x.source === pergolaImageSource(n)) ?? null };
+  });
+  const pergolaLocked = ["approved", "converted", "archived"].includes(q.status);
   // 3D BBQ island & fire pit builder (2026-12-03): same idea, shown once a design is started.
   const [bbqPic, bbqChecks] = q.bbqDesign ? await Promise.all([
     db.quoteImage.findFirst({ where: { quoteId: q.id, source: "bbq3d" }, select: { id: true }, orderBy: { createdAt: "desc" } }),
@@ -179,22 +185,35 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
         </>}
       </nav>
 
-      {(hasPergola || q.pergolaDesign) && (
-        <section className={`rounded-xl border p-4 ${pergolaLeft.length ? "border-amber-300 bg-amber-50" : "border-green-200 bg-green-50"}`}>
+      {(hasPergola || q.pergolaDesign) && <div className="space-y-2">{pergolas.map(({ n, d, checks, left, pic }) => {
+        const href = `/quotes/${q.id}/pergola${n ? `?n=${n + 1}` : ""}`, many = pergolas.length > 1;
+        return (
+        <section key={n} className={`rounded-xl border p-4 ${left.length ? "border-amber-300 bg-amber-50" : "border-green-200 bg-green-50"}`}>
           <div className="flex flex-wrap items-center gap-4">
-            {pergolaPic && <Link href={`/quotes/${q.id}/pergola`} className="shrink-0"><img src={`/quotes/${q.id}/image/${pergolaPic.id}`} alt="3D pergola design" className="h-24 w-40 rounded-lg border border-white object-cover shadow-sm" /></Link>}
+            {pic && <Link href={href} className="shrink-0"><img src={`/quotes/${q.id}/image/${pic.id}`} alt={`3D pergola design${many ? ` ${n + 1}` : ""}`} className="h-24 w-40 rounded-lg border border-white object-cover shadow-sm" /></Link>}
             <div className="min-w-0 flex-1">
-              <h2 className="font-semibold text-slate-900">🏗️ Pergola design {pergolaLeft.length ? <span className="text-sm font-medium text-amber-900">· {pergolaChecks.length - pergolaLeft.length} of {pergolaChecks.length} done</span> : <span className="text-sm font-medium text-green-800">· complete ✓</span>}</h2>
-              <p className="text-sm text-slate-700">{pergolaLeft.length
-                ? <>Build it in 3D with the client. Still needed before this quote can be sent or presented: <b>{pergolaLeft.map((c) => c.label.replace(/ \(.*\)$/, "").toLowerCase()).join(", ")}</b>.</>
-                : pergolaChecks.filter((c) => c.value).map((c) => PERGOLA_PREFIX[c.key] ? `${PERGOLA_PREFIX[c.key]}: ${c.value}` : c.value).join(" · ")}</p>
+              <h2 className="font-semibold text-slate-900">🏗️ Pergola{many ? ` ${n + 1}` : ""} design {left.length ? <span className="text-sm font-medium text-amber-900">· {checks.length - left.length} of {checks.length} done</span> : <span className="text-sm font-medium text-green-800">· complete ✓</span>}</h2>
+              <p className="text-sm text-slate-700">{left.length
+                ? <>Build it in 3D with the client. Still needed before this quote can be sent or presented: <b>{left.map((c) => c.label.replace(/ \(.*\)$/, "").toLowerCase()).join(", ")}</b>.</>
+                : checks.filter((c) => c.value).map((c) => PERGOLA_PREFIX[c.key] ? `${PERGOLA_PREFIX[c.key]}: ${c.value}` : c.value).join(" · ")}</p>
             </div>
-            <Link href={`/quotes/${q.id}/pergola`} data-tour="pergola-designer" className={`${btn} min-h-11 grid place-items-center ${pergolaLeft.length ? "bg-violet-700 text-white" : "border border-violet-300 bg-white text-violet-800"}`}>
-              {q.pergolaDesign ? (edit && !["approved", "converted", "archived"].includes(q.status) ? "Open 3D designer" : "View 3D design") : "Start 3D design"}</Link>
-            {!!q.pergolaDesign && <Link href={`/quotes/${q.id}/pergola/plan`} className={`${btn} min-h-11 grid place-items-center border border-violet-300 bg-white text-violet-800`}>📐 Installer plan</Link>}
+            <Link href={href} data-tour={n === 0 ? "pergola-designer" : undefined} className={`${btn} min-h-11 grid place-items-center ${left.length ? "bg-violet-700 text-white" : "border border-violet-300 bg-white text-violet-800"}`}>
+              {d ? (edit && !pergolaLocked ? "Open 3D designer" : "View 3D design") : "Start 3D design"}</Link>
+            {n === 0 && !!q.pergolaDesign && <Link href={`/quotes/${q.id}/pergola/plan`} className={`${btn} min-h-11 grid place-items-center border border-violet-300 bg-white text-violet-800`}>📐 Installer plan</Link>}
+            {many && edit && !pergolaLocked && (
+              <details className="confirm-pop">
+                <summary className={`${btn} min-h-11 grid cursor-pointer place-items-center border border-red-200 bg-white text-red-700`}>Remove</summary>
+                <div className="confirm-pop-panel rounded-2xl border border-slate-200 bg-white p-5 text-sm shadow-xl">
+                  <p className="font-medium text-slate-900">Take pergola {n + 1} off this quote?</p>
+                  <p className="mt-1 text-slate-500">Its design, picture and quote lines go. The other pergolas stay.</p>
+                  <form action={async () => { "use server"; await removePergolaDesign(q.id, n); }}><button className={`${btn} mt-3 w-full bg-red-600 text-white`}>Yes, remove it</button></form>
+                </div>
+              </details>)}
           </div>
-        </section>
-      )}
+        </section>); })}
+        {edit && !pergolaLocked && !!q.pergolaDesign && pergolas.length < MAX_PERGOLAS && (
+          <Link href={`/quotes/${q.id}/pergola?n=${pergolas.length + 1}`} className="block rounded-xl border border-dashed border-violet-300 bg-white px-4 py-3 text-sm font-semibold text-violet-700">＋ Another pergola</Link>)}
+      </div>}
 
       {!!q.bbqDesign && (
         <section className={`rounded-xl border p-4 ${bbqLeft.length ? "border-amber-300 bg-amber-50" : "border-green-200 bg-green-50"}`}>

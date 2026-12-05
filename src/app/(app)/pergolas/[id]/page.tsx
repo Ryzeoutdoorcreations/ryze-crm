@@ -140,22 +140,20 @@ export default async function PergolaInstallPage({ params, searchParams }: { par
         {i.completedAt && <p className="text-sm text-green-700">Completed {longDay(i.completedAt)}</p>}
       </section>
 
-      {/* The rep's 3D design: sizes, colors, top, fans/lights and where they go */}
-      {design && (
-        <section className={`${card} space-y-3`}>
-          <h2 className="font-semibold text-slate-900">Pergola design</h2>
-          <PergolaShowcase design={design.design} palette={designPalette(design.design, choices)} forInstaller
-            imageUrl={design.imageId ? `/pergolas/${i.id}/design-image?v=${design.imageAt}` : null} />
-        </section>
-      )}
+      {/* The rep's 3D design: sizes, colors, top, fans/lights and where they go (one section per pergola, David 2026-12-05) */}
+      {design?.all.map((p, n) => (
+        <section key={`d${n}`} className={`${card} space-y-3`}>
+          <h2 className="font-semibold text-slate-900">Pergola{design.all.length > 1 ? ` ${n + 1}` : ""} design</h2>
+          <PergolaShowcase design={p.design} palette={designPalette(p.design, choices)} forInstaller
+            imageUrl={p.imageId ? `/pergolas/${i.id}/design-image?v=${p.imageAt}${n ? `&n=${n + 1}` : ""}` : null} />
+        </section>))}
 
       {/* Installer plan (David 2026-12-03): every measurement and pick, to scale, to save or print */}
-      {design && (
-        <section className={`${card} space-y-2`}>
-          <h2 className="font-semibold text-slate-900">📐 Installer plan</h2>
-          <PergolaBuildSheet design={design.design} palette={designPalette(design.design, choices)} title={`Pergola install #${i.number}`} />
-        </section>
-      )}
+      {design?.all.map((p, n) => (
+        <section key={`p${n}`} className={`${card} space-y-2`}>
+          <h2 className="font-semibold text-slate-900">📐 Installer plan{design.all.length > 1 ? `, pergola ${n + 1}` : ""}</h2>
+          <PergolaBuildSheet design={p.design} palette={designPalette(p.design, choices)} title={`Pergola install #${i.number}${design.all.length > 1 ? ` · pergola ${n + 1}` : ""}`} />
+        </section>))}
 
       {/* Work order: pergola lines only, no prices */}
       <section className={`${card} space-y-2`}>

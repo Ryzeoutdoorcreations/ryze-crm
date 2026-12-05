@@ -74,13 +74,15 @@ function Stepper({ label, value, onChange, min, max }: { label: string; value: n
  * The rep's 3D pergola designer. Every change shows in 3D right away and saves itself a moment later (with a picture
  * for the proposal). "Show client" hides the controls so the client just sees the pergola.
  */
-export function PergolaDesigner({ initial, choices, save, readOnly, backHref, title, doneLabel = "Save & back to quote", extra, onDone }: {
+export function PergolaDesigner({ initial, choices, save, readOnly, backHref, title, doneLabel = "Save & back to quote", extra, onDone, heading }: {
   initial: PergolaDesign; choices: PergolaChoices; save: SaveFn; readOnly: boolean; backHref: string; title: string;
   doneLabel?: string;
   /** Shown at the top of the choices (e.g. "Link to a client" in the Ryze Design Tool); gets a function that saves right away. */
   extra?: (saveNow: () => Promise<void>) => React.ReactNode;
   /** Opened inside another screen (the site drawing): back and done save, then hand the design back instead of leaving the page. */
   onDone?: (design: PergolaDesign) => void;
+  /** "Pergola 2" when the quote has more than one */
+  heading?: string;
 }) {
   const [d, setD] = useState<PergolaDesign>(initial);
   const [mode, setMode] = useState<"fans" | "lights">("fans");
@@ -170,7 +172,7 @@ export function PergolaDesigner({ initial, choices, save, readOnly, backHref, ti
             {onDone
               ? <button type="button" onClick={async () => { if (!readOnly) await doSave(); onDone(latest.current); }} className="text-sm text-violet-700 hover:underline">← {title}</button>
               : <Link href={backHref} className="text-sm text-violet-700 hover:underline">← {title}</Link>}
-            <h1 className="text-2xl font-bold text-slate-900">Pergola designer</h1>
+            <h1 className="text-2xl font-bold text-slate-900">{heading ? `${heading} designer` : "Pergola designer"}</h1>
           </div>
           <div className="flex items-center gap-2">
             <span className={`text-sm ${status === "error" ? "text-red-700" : status === "saved" ? "text-green-700" : "text-slate-500"}`}>{statusText}</span>

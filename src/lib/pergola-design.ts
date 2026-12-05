@@ -126,7 +126,25 @@ export const lightKind = (name: string | null) => !name || name === NONE ? "none
 
 const SIDES: unknown[] = ["front", "back", "left", "right"];
 /** Makes whatever was saved (or posted) into a clean design. */
+/*
+ * More than one pergola on a quote (David 2026-12-05). Quote.pergolaDesign holds one design (as before) or
+ * { pergolas: [design, design, …] } once a second one is added. cleanDesign() on either gives pergola 1, so screens that
+ * only know one pergola keep working; pergolasOf() gives them all.
+ */
+export const MAX_PERGOLAS = 4;
+export function pergolasOf(raw: unknown): PergolaDesign[] {
+  if (!raw || typeof raw !== "object") return [];
+  const list = (raw as { pergolas?: unknown }).pergolas;
+  return Array.isArray(list) ? list.slice(0, MAX_PERGOLAS).map((x) => cleanDesign(x)) : [cleanDesign(raw)];
+}
+/** What goes in Quote.pergolaDesign: one design as it always was, or the list. */
+export const packPergolas = (list: PergolaDesign[]): PergolaDesign | { pergolas: PergolaDesign[] } | null =>
+  list.length === 0 ? null : list.length === 1 ? list[0] : { pergolas: list.slice(0, MAX_PERGOLAS) };
+/** Picture source on QuoteImage for pergola n (0 = the first, "pergola3d" as before). */
+export const pergolaImageSource = (n: number) => (n === 0 ? "pergola3d" : `pergola3d:${n + 1}`);
+
 export function cleanDesign(raw: unknown): PergolaDesign {
+  if (raw && typeof raw === "object" && Array.isArray((raw as { pergolas?: unknown }).pergolas)) raw = (raw as { pergolas: unknown[] }).pergolas[0];
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const num = (v: unknown, lo: number, hi: number) => { const n = Number(v); return v === null || v === "" || v === undefined || !Number.isFinite(n) ? null : Math.min(hi, Math.max(lo, Math.round(n * 2) / 2)); };
   const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 80) : null);
@@ -229,7 +247,7 @@ export type DesignLine = { name: string; description: string | null; quantity: n
   choiceGroup: string | null; isOptional: boolean; qtyNote: string | null; order: number };
 
 /** The quote lines a design adds (David's prices). Lines only appear once the part is chosen. */
-export function pergolaLines(d: PergolaDesign, price: PergolaPrices, cost: PergolaCosts = DEFAULT_COSTS): DesignLine[] {
+export function pergolaLines(d: PergolaDesign, price: PergolaPrices, cost: PergolaCosts = DEFAULT_COSTS, opts: { noPermit?: boolean } = {}): DesignLine[] {
   const out: DesignLine[] = [];
   const add = (l: Omit<DesignLine, "section" | "choiceGroup" | "isOptional" | "qtyNote" | "order" | "unitCost"> & Partial<DesignLine>) =>
     out.push({ section: "Pergola", choiceGroup: null, isOptional: false, qtyNote: null, unitCost: 0, order: out.length, ...l });
@@ -250,9 +268,21 @@ export function pergolaLines(d: PergolaDesign, price: PergolaPrices, cost: Pergo
   }
   const pa = Math.ceil(privacyArea(d));
   if (pa > 0) add({ name: "Pergola privacy wall", description: `2×6 boards running left to right, post to post: ${privacySummary(d)}.`, unit: "SQFT", quantity: pa, unitPrice: price.privacyPerSqft, unitCost: cost.privacyPerSqft, qtyNote: `${pa} sq ft` });
-  if (out.length) {
+  if (out.length && !opts.noPermit) {
     add({ name: "Accept permit cost", description: `${PERMIT_ACCEPT} ${PERMIT_NOTE}`, unit: "EACH", quantity: 1, unitPrice: price.permit, unitCost: price.permit, choiceGroup: "Permit", section: "Permit" });
     add({ name: "Decline permit", description: PERMIT_DECLINE, unit: "EACH", quantity: 1, unitPrice: 0, choiceGroup: "Permit", section: "Permit", isOptional: true });
   }
+  return out;
+}
+/** Every pergola's lines: later ones are named "Pergola 2 …" in their own section, and the permit choice comes once. */
+export function allPergolaLines(list: PergolaDesign[], price: PergolaPrices, cost: PergolaCosts = DEFAULT_COSTS): DesignLine[] {
+  if (list.length <= 1) return list[0] ? pergolaLines(list[0], price, cost) : [];
+  const out: DesignLine[] = [];
+  list.forEach((d, n) => {
+    for (const l of pergolaLines(d, price, cost, { noPermit: true }))
+      out.push({ ...l, name: l.name.replace(/^Pergola/, `Pergola ${n + 1}`), section: `Pergola ${n + 1}`, order: out.length });
+  });
+  const permit = out.length ? pergolaLines(list.find((d) => pergolaLines(d, price, cost).length) ?? list[0], price, cost).filter((x) => x.choiceGroup === "Permit") : [];
+  for (const l of permit) out.push({ ...l, order: out.length });
   return out;
 }

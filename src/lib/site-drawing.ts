@@ -32,6 +32,8 @@ export type Shape = {
   /** Placed by the Pergola / Outdoor kitchen / Fire pit builders inside the drawing (David 2026-12-05): its footprint on the
    *  drawing. Priced by the builder's own quote lines, never by drawing items. `rot` = how far the design is turned. */
   design?: DesignTag | null;
+  /** Pergolas: which of the quote's pergolas this is (0 / unset = the first; David 2026-12-05) */
+  designIdx?: number;
   notes?: string | null;
   /** "Add Dimensions": every side shows a dimension line on the drawing and its picture */
   dims?: boolean;
@@ -313,7 +315,8 @@ export function cleanDrawing(raw: unknown): DrawingData {
     return [{ id: str(s.id, 40) || Math.random().toString(36).slice(2, 10), kind: s.kind, category: s.kind === "text" ? "text" : str(s.category, 40) || `${s.kind}_other`, label: str(s.label, s.kind === "text" ? 300 : 80),
       points, items, override: typeof s.override === "number" && Number.isFinite(s.override) && s.override >= 0 ? s.override : null,
       subtractFrom: typeof s.subtractFrom === "string" && s.subtractFrom ? s.subtractFrom.slice(0, 40) : null,
-      pergolaDesignId: typeof s.pergolaDesignId === "string" ? s.pergolaDesignId.slice(0, 60) : null, ...(isDesignTag(s.design) ? { design: s.design } : {}), notes: str(s.notes, 1000) || null,
+      pergolaDesignId: typeof s.pergolaDesignId === "string" ? s.pergolaDesignId.slice(0, 60) : null, ...(isDesignTag(s.design) ? { design: s.design } : {}),
+      ...(typeof s.designIdx === "number" && Number.isInteger(s.designIdx) && s.designIdx > 0 && s.designIdx < 10 ? { designIdx: s.designIdx } : {}), notes: str(s.notes, 1000) || null,
       ...(s.dims === true ? { dims: true } : {}), ...(typeof s.size === "number" && Number.isFinite(s.size) && s.size > 0 && s.size <= 200 ? { size: s.size } : {}),
       ...(typeof s.color === "string" && /^#[0-9a-f]{6}$/i.test(s.color) ? { color: s.color } : {}), ...(isDash(s.dash) ? { dash: s.dash } : {}),
       ...(s.kind === "area" && typeof s.fill === "string" && FILL_KEY.test(s.fill) ? { fill: s.fill } : {}),

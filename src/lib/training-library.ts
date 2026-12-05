@@ -57,8 +57,10 @@ export const LESSONS: Lesson[] = [
     summary: "Home, your alerts, and what RyzeOS needs from you today.",
     open: { href: "/", label: "Open Home" },
     steps: [
+      { title: "First sign-in: your photo and bio", shot: "rep-profile",
+        body: "The first time you sign in, RyzeOS asks for **your photo, title and a short bio** before it opens. Customers get them in the \"Meet your rep\" text and email before your appointment, so they know who's coming. Use a friendly, well-lit photo of your face, then tap **Save and continue**. You can change it any time: More › your name." },
       { title: "Home is your day", shot: "home",
-        body: "Open RyzeOS and Home shows **Your appointments today**, in time order with the address. Tap one to open that customer.\n\nThe bottom bar is the same everywhere: **Home**, **Calendar**, **AXIS** (the circle in the middle), **Customers** and **More**." },
+        body: "Open RyzeOS and Home shows **Your appointments today**, in time order with the address. Tap one to open that customer.\n\nThe bottom bar is the same everywhere: **Home**, **Calendar**, **Onyx** (the circle in the middle), **Customers** and **More**." },
       { title: "Alerts on your phone",
         body: "You get a phone alert the moment the office assigns you an appointment, and again if one of yours moves to a new time. At **6:30 AM** you get one alert listing the whole day.\n\nAppointments are assigned the night before, so check your alerts in the evening too." },
       { title: "The bell", shot: "alerts",
@@ -298,7 +300,7 @@ export const LESSONS: Lesson[] = [
       { title: "You'll get an alert",
         body: "When an appointment is given to you, you get a phone alert right away, and the customer gets a \"Meet your rep\" message with your photo and bio." },
     ],
-    tips: ["Add your photo and bio: tap More, then your name at the bottom. Customers see it in the \"Meet your rep\" message."],
+    tips: ["Update your photo or bio any time: tap More, then your name at the bottom."],
   },
   {
     slug: "messages", track: "sales", title: "Team messages", emoji: "💬", minutes: 2,
@@ -314,12 +316,12 @@ export const LESSONS: Lesson[] = [
     ],
   },
   {
-    slug: "axis", track: "sales", title: "Ask AXIS (and talk to it)", emoji: "✨", minutes: 2,
+    slug: "onyx", track: "sales", title: "Ask Onyx (and talk to it)", emoji: "✨", minutes: 2,
     summary: "Your AI assistant: questions about your day, deals and how RyzeOS works.",
-    open: { href: "/assistant", label: "Open AXIS" },
+    open: { href: "/assistant", label: "Open Onyx" },
     steps: [
-      { title: "Ask anything", shot: "axis",
-        body: "Tap the **AXIS** circle in the middle of the bottom bar. Type or tap a suggestion: \"What appointments do I have tomorrow?\", \"Which of my deals are stuck?\", \"How do I book time off?\"\n\nAXIS only sees what your login can see, and it can make mistakes, so check anything important." },
+      { title: "Ask anything", shot: "onyx",
+        body: "Tap the **Onyx** circle in the middle of the bottom bar. Type or tap a suggestion: \"What appointments do I have tomorrow?\", \"Which of my deals are stuck?\", \"How do I book time off?\"\n\nOnyx only sees what your login can see, and it can make mistakes, so check anything important." },
       { title: "Voice mode", shot: "voice-mode",
         body: "Tap the waveform button next to the box to talk hands-free. The orb listens, thinks and answers out loud in a sentence or two. Tap the mic to mute, or ✕ to go back. Great for the drive between appointments." },
       { title: "Your past chats",
@@ -357,7 +359,7 @@ export const LESSONS: Lesson[] = [
     open: { href: "/events", label: "Open Events" },
     steps: [
       { title: "Home", shot: "ev-home",
-        body: "Your Home has **Book New Lead**, **Events** and **Open slots**. The bottom bar has the same, plus AXIS in the middle." },
+        body: "Your Home has **Book New Lead**, **Events** and **Open slots**. The bottom bar has the same, plus Onyx in the middle." },
       { title: "Events", shot: "ev-list",
         body: "Tap **Events**. You see the events you're scheduled to work: **Today**, **Upcoming**, **Past**. Tap one for the address, hours and who's working it." },
       { title: "The event page", shot: "ev-event",
@@ -423,13 +425,13 @@ export const LESSONS: Lesson[] = [
     ],
   },
   {
-    slug: "events-tools", track: "events", title: "Messages and AXIS", emoji: "💬", minutes: 1,
+    slug: "events-tools", track: "events", title: "Messages and Onyx", emoji: "💬", minutes: 1,
     summary: "Stay in touch with the team and get quick answers.",
     steps: [
       { title: "Messages", shot: "messages",
         body: "Tap 💬 at the top for team channels and direct messages. Type @ and a name to get someone's attention." },
-      { title: "AXIS", shot: "axis",
-        body: "Tap the AXIS circle and ask, like \"how do I sign up a customer?\" or \"what events am I working this week?\" Tap the waveform to talk to it instead of typing." },
+      { title: "Onyx", shot: "onyx",
+        body: "Tap the Onyx circle and ask, like \"how do I sign up a customer?\" or \"what events am I working this week?\" Tap the waveform to talk to it instead of typing." },
     ],
   },
 
@@ -539,11 +541,11 @@ export const LESSONS: Lesson[] = [
     ],
   },
   {
-    slug: "office-tools", track: "office", title: "Messages and AXIS", emoji: "💬", minutes: 1,
+    slug: "office-tools", track: "office", title: "Messages and Onyx", emoji: "💬", minutes: 1,
     summary: "Team chat and quick answers.",
     steps: [
       { title: "Messages", shot: "messages", body: "Tap 💬 at the top for channels and direct messages with the team." },
-      { title: "AXIS", shot: "axis", body: "Tap the AXIS circle and ask, like \"which appointments tomorrow have no rep?\" Tap the waveform to talk instead of typing." },
+      { title: "Onyx", shot: "onyx", body: "Tap the Onyx circle and ask, like \"which appointments tomorrow have no rep?\" Tap the waveform to talk instead of typing." },
     ],
   },
 ];

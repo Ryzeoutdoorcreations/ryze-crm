@@ -127,6 +127,9 @@ public class VoiceModePlugin: CAPPlugin, CAPBridgedPlugin {
         }
         recognizer = rec
         muted = false
+        useVoiceProcessing = true
+        configChanges = []
+        lastError = ""
 
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth])
@@ -146,20 +149,29 @@ public class VoiceModePlugin: CAPPlugin, CAPBridgedPlugin {
             guard let self = self, self.running, let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
             if type == .began { self.cutPlayback(); return }
-            if !self.recover() { self.endConversation("interrupted") }
+            if !self.recover() { self.endConversation("interrupted: \(self.lastError)") }
         })
         // AirPods in or out, or iOS re-routing audio: the engine may stop. Wait a moment for things to settle,
         // then start it again (turning on echo cancellation itself can post this right after starting).
         observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] _ in
             guard let self = self, self.running else { return }
+            // Endless re-routing with echo cancellation on (seen on TestFlight 1.4): turn it off and carry on.
+            let now = Date()
+            self.configChanges = self.configChanges.filter { now.timeIntervalSince($0) < 5 } + [now]
+            if self.configChanges.count >= 3 && self.useVoiceProcessing { self.useVoiceProcessing = false; self.configChanges = [] }
             self.recoverTimer?.invalidate()
             self.recoverTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
                 guard let self = self, self.running, !self.engine.isRunning else { return }
-                if !self.recover() { self.endConversation("audio") }
+                if !self.recover() { self.endConversation("audio: \(self.lastError)") }
             }
         })
     }
     private var recoverTimer: Timer?
+    /// Echo cancellation. If the phone won't run the audio with it, voice mode keeps going without it
+    /// (then the mic is ignored while AXIS talks, and you tap the orb to interrupt).
+    private var useVoiceProcessing = true
+    private var lastError = ""
+    private var configChanges: [Date] = []
 
     private func cutPlayback() {
         let ids = Array(playing.keys)
@@ -174,9 +186,11 @@ public class VoiceModePlugin: CAPPlugin, CAPBridgedPlugin {
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth])
         try? session.setActive(true, options: [])
-        if engine.isRunning { return true }
-        do { try engine.start(); restartRecognition(); return true } catch {}
-        do { try startEngine(); restartRecognition(); return true } catch { return false }
+        if engine.isRunning && (useVoiceProcessing || !engine.inputNode.isVoiceProcessingEnabled) { return true }
+        if useVoiceProcessing || !engine.inputNode.isVoiceProcessingEnabled {
+            do { try engine.start(); restartRecognition(); return true } catch { lastError = error.localizedDescription }
+        }
+        do { try startEngine(); restartRecognition(); return true } catch { lastError = error.localizedDescription; return false }
     }
 
     private func startEngine() throws {
@@ -188,8 +202,10 @@ public class VoiceModePlugin: CAPPlugin, CAPBridgedPlugin {
 
         let input = engine.inputNode
         // Echo cancellation: AXIS's voice (played below through this same engine) is removed from what the mic hears.
-        try input.setVoiceProcessingEnabled(true)
-        if #available(iOS 17.0, *) {
+        if useVoiceProcessing {
+            do { try input.setVoiceProcessingEnabled(true) } catch { useVoiceProcessing = false; lastError = "echo cancellation: \(error.localizedDescription)" }
+        }
+        if useVoiceProcessing, #available(iOS 17.0, *) {
             input.voiceProcessingOtherAudioDuckingConfiguration = AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
         }
         engine.attach(player)
@@ -200,18 +216,28 @@ public class VoiceModePlugin: CAPPlugin, CAPBridgedPlugin {
         guard format.sampleRate > 0, format.channelCount > 0 else {
             throw NSError(domain: "VoiceMode", code: 3, userInfo: [NSLocalizedDescriptionKey: "the microphone isn't available right now"])
         }
+        let voicePlayer = player
         // nil = the mic's own format, so a sample-rate mismatch can't crash it.
         input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
             guard let self = self else { return }
             self.micLevel = VoiceModePlugin.level(buffer)
-            if !self.muted { self.request?.append(buffer) }
+            // Without echo cancellation the mic would hear AXIS itself, so it's ignored while AXIS talks.
+            if !self.muted && (self.useVoiceProcessing || !voicePlayer.isPlaying) { self.request?.append(buffer) }
         }
         player.installTap(onBus: 0, bufferSize: 1024, format: playFormat) { [weak self] buffer, _ in
             self?.outLevel = VoiceModePlugin.level(buffer)
         }
         tapsInstalled = true
         engine.prepare()
-        try engine.start()
+        do {
+            try engine.start()
+        } catch {
+            lastError = error.localizedDescription
+            // Try once more without echo cancellation before giving up.
+            guard useVoiceProcessing else { throw error }
+            useVoiceProcessing = false
+            try startEngine()
+        }
     }
 
     /// Stops the engine and removes taps, only on nodes that are attached (anything else crashes).

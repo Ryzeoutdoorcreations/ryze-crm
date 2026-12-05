@@ -6,7 +6,7 @@ import { requireAccess } from "@/lib/auth";
 import { assertCustomer, customerScope, ownQuote } from "@/lib/scope";
 import { audit } from "@/lib/audit";
 import { can } from "@/lib/permissions";
-import { cleanDesign, EMPTY_DESIGN } from "@/lib/pergola-design";
+import { cleanDesign, EMPTY_DESIGN, packPergolas, pergolasOf } from "@/lib/pergola-design";
 import { createDraftQuote } from "@/lib/quote-create";
 import { syncPergolaLines } from "@/lib/pergola";
 import { EMPTY_BBQ, EMPTY_FIREPIT, cleanBbq } from "@/lib/bbq-design";
@@ -97,13 +97,16 @@ export async function linkPergolaDraft(id: string, customerId: string, quoteId: 
     if (!can(s.perms, "quotes", "create")) return "Your role can't start new quotes. Pick one of the client's quotes.";
     target = (await createDraftQuote(s.user.id, customerId, d.title || "Pergola")).id;
   }
+  // it becomes the quote's (first) pergola; any other pergolas on that quote stay
+  const list = pergolasOf((await db.quote.findUnique({ where: { id: target }, select: { pergolaDesign: true } }))?.pergolaDesign);
+  list[0] = cleanDesign(d.design);
   await db.$transaction([
-    db.quote.update({ where: { id: target }, data: { pergolaDesign: cleanDesign(d.design) } }),
+    db.quote.update({ where: { id: target }, data: { pergolaDesign: packPergolas(list) ?? undefined } }),
     ...(d.imageData && d.imageMime ? [db.quoteImage.deleteMany({ where: { quoteId: target, source: "pergola3d" } }),
       db.quoteImage.create({ data: { quoteId: target, source: "pergola3d", mime: d.imageMime, data: d.imageData } })] : []),
     db.pergolaDraft.update({ where: { id }, data: { customerId, quoteId: target, linkedAt: new Date() } }),
   ]);
-  await syncPergolaLines(target, cleanDesign(d.design));
+  await syncPergolaLines(target, list);
   const q = await db.quote.findUniqueOrThrow({ where: { id: target }, select: { number: true, customerId: true, opportunityId: true } });
   await db.activity.create({ data: { type: "note", body: `3D pergola design from the Ryze Design Tool linked to quote #${q.number}`, customerId: q.customerId, opportunityId: q.opportunityId, userId: s.user.id } }).catch(() => null);
   await audit(s.user.id, "quote", target, "pergola_design_linked", { draftId: id });

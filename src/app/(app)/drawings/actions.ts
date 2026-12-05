@@ -167,13 +167,13 @@ export async function saveLineLook(productId: string, look: unknown) {
  * Autosave from the Pergola / Outdoor kitchen / Fire pit builders opened inside the drawing (David 2026-12-05): onto the
  * drawing's draft quote (with its quote lines), or kept with the drawing until "Make quote".
  */
-export async function saveDrawingDesign(drawingId: string, kind: "pergola" | "bbq", json: string, snapshot: string | null): Promise<{ ok: boolean; error?: string }> {
+export async function saveDrawingDesign(drawingId: string, kind: "pergola" | "bbq", json: string, snapshot: string | null, index = 0): Promise<{ ok: boolean; error?: string }> {
   try {
     const { session, d } = await ownDrawing(drawingId);
     if (kind !== "pergola" && kind !== "bbq") return { ok: false, error: "Unknown design." };
     let raw: unknown;
     try { raw = JSON.parse(json); } catch { return { ok: false, error: "Couldn't read the design." }; }
-    const r = await storeDrawingDesign(drawingId, d.customerId, session.user.id, kind, raw, snapshot);
+    const r = await storeDrawingDesign(drawingId, d.customerId, session.user.id, kind, raw, snapshot, index);
     if (r.quoteId) revalidatePath(`/quotes/${r.quoteId}`);
     return { ok: true };
   } catch (e) { return { ok: false, error: (e as Error).message || "Couldn't save." }; }

@@ -13,10 +13,10 @@ export type Piece = { tag: DesignTag; label: string; pts: XY[] };
 const ftText = (n: number) => `${Math.round(n * 10) / 10}`;
 
 /** The pergola's roof, centred on 0,0 (front toward +y). Nothing until a size is picked. */
-export function pergolaPieces(d: PergolaDesign): Piece[] {
+export function pergolaPieces(d: PergolaDesign, index = 0): Piece[] {
   if (!d.width || !d.depth) return [];
   const w = d.width / 2, h = d.depth / 2;
-  return [{ tag: "pergola", label: `Pergola ${ftText(d.width)} × ${ftText(d.depth)} ft (3D)`, pts: [[-w, -h], [w, -h], [w, h], [-w, h]] }];
+  return [{ tag: "pergola", label: `Pergola${index ? ` ${index + 1}` : ""} ${ftText(d.width)} × ${ftText(d.depth)} ft (3D)`, pts: [[-w, -h], [w, -h], [w, h], [-w, h]] }];
 }
 
 /** Each island's outline (tag "bbq") and each fire pit's square (tag "firepit"), where they sit in the builder's yard. */

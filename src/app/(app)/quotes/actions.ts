@@ -316,7 +316,7 @@ export async function copyQuote(formData: FormData) {
       quantity: l.quantity, unit: l.unit, unitPrice: l.unitPrice, unitCost: l.unitCost, isOptional: l.isOptional, choiceGroup: l.choiceGroup, section: l.section, qtyNote: l.qtyNote, designKey: l.designKey, turfRolls: l.turfRolls, order: l.order,
       selections: { create: l.selections.map((x) => ({ groupId: x.groupId, optionId: x.optionId, appliedDiff: x.appliedDiff, pickedBy: x.pickedBy })) } })) } })) } } });
   // The 3D pergola design's picture comes along too, so the copy's proposal shows it right away.
-  for (const source of ["pergola3d", "bbq3d"]) {
+  for (const source of ["pergola3d", "pergola3d:2", "pergola3d:3", "pergola3d:4", "bbq3d"]) {
     const pic = await db.quoteImage.findFirst({ where: { quoteId: src.id, source }, orderBy: { createdAt: "desc" }, select: { mime: true, data: true } });
     if (pic) await db.quoteImage.create({ data: { quoteId: q.id, source, mime: pic.mime, data: pic.data } });
   }

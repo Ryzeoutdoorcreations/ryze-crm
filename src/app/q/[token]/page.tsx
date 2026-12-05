@@ -23,7 +23,7 @@ import { BbqShowcase } from "@/components/bbq/bbq-showcase";
 import { bbqChoices, kitchenProducts } from "@/lib/bbq";
 import { bbqPalette, cleanBbq } from "@/lib/bbq-design";
 import { pergolaChoices } from "@/lib/pergola";
-import { cleanDesign, designPalette } from "@/lib/pergola-design";
+import { cleanDesign, pergolasOf, pergolaImageSource, designPalette } from "@/lib/pergola-design";
 
 // Public customer page for a quote. No login; the unguessable token is the key. ?present=1 is the rep's in-home mode.
 
@@ -167,13 +167,19 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
   const banner = await proposalBanner();
   // The rep's 3D pergola design (2026-12-03): picture + selections, and the client can turn it around in 3D.
   const pergolaDesign = q.pergolaDesign ? cleanDesign(q.pergolaDesign) : null;
-  const pergolaImg = q.images.find((i) => i.source === "pergola3d");
   // The 3D BBQ island / fire pit design (2026-12-03). Item prices and costs are left out of what the browser gets.
   const bbqDesign = q.bbqDesign ? cleanBbq(q.bbqDesign) : null;
   const bbqImg = q.images.find((i) => i.source === "bbq3d");
   const bbq = bbqDesign ? <BbqShowcase design={bbqDesign} palette={bbqPalette(bbqDesign, await bbqChoices())} brand={BRAND} imageUrl={bbqImg ? `/q/${token}/image/${bbqImg.id}` : null}
     accessories={(await kitchenProducts(false)).accessories.map((a) => ({ ...a, price: 0, description: null }))} /> : null;
-  const pergola = pergolaDesign ? <PergolaShowcase design={pergolaDesign} palette={designPalette(pergolaDesign, await pergolaChoices())} imageUrl={pergolaImg ? `/q/${token}/image/${pergolaImg.id}` : null} brand={BRAND} /> : null;
+  // more than one pergola (David 2026-12-05): each one with its own picture, numbered
+  const pergolaList = pergolaDesign ? pergolasOf(q.pergolaDesign) : [];
+  const pChoices = pergolaList.length ? await pergolaChoices() : null;
+  const pergola = pergolaList.length && pChoices ? <div className="space-y-6">{pergolaList.map((d, n) => {
+    const img = q.images.find((i) => i.source === pergolaImageSource(n));
+    return <div key={n} className="space-y-2">{pergolaList.length > 1 && <h4 className="text-lg font-semibold text-slate-900">Pergola {n + 1}</h4>}
+      <PergolaShowcase design={d} palette={designPalette(d, pChoices)} imageUrl={img ? `/q/${token}/image/${img.id}` : null} brand={BRAND} /></div>;
+  })}</div> : null;
 
   return (
     <main style={{ ["--brand" as string]: BRAND }} className="min-h-screen bg-[#ecebe7] pb-10 print:bg-white">

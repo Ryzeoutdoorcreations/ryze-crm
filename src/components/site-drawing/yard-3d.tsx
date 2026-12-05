@@ -22,7 +22,8 @@ import { centroid, makeFrame, polyArea, type XY } from "./geometry";
 
 export type YardProduct = SwatchProduct & { name: string; unit: string; section?: string | null; symbol?: string | null; draw?: ProductDraw | null };
 export type YardDesigns = {
-  pergola: { design: PergolaDesign; palette: Palette; quote: number } | null;
+  /** `more`: the quote's other pergolas (David 2026-12-05), standing on their footprints on the drawing */
+  pergola: { design: PergolaDesign; palette: Palette; quote: number; more?: { design: PergolaDesign; palette: Palette; index: number }[] } | null;
   bbq: { design: BbqDesign; palette: BbqPalette; accessories: Accessory[]; quote: number } | null;
 };
 type Kind = ModelSpot["kind"];
@@ -304,7 +305,7 @@ const bbqSpot = (shapes: Shape[], products: Map<string, YardProduct>) => shapes.
 /** Where a model sits by default: in the biggest pergola area (lined up with it), or on a BBQ symbol. */
 function autoSpot(kind: Kind, shapes: Shape[], ft: Map<string, XY[]>, products: Map<string, YardProduct>, designs: YardDesigns, house: XY[] | null): Placed | null {
   // footprints placed by the builders inside the drawing (David 2026-12-05): the design stands right on them, turned the same way
-  const tagged = shapes.filter((s) => s.design === kind && (ft.get(s.id)?.length ?? 0) > 2);
+  const tagged = shapes.filter((s) => s.design === kind && !s.designIdx && (ft.get(s.id)?.length ?? 0) > 2);
   if (tagged.length && kind !== "pergola") {
     const all = tagged.flatMap((s) => ft.get(s.id)!), xs = all.map((p) => p[0]), zs = all.map((p) => p[1]);
     return { x: (Math.min(...xs) + Math.max(...xs)) / 2, z: (Math.min(...zs) + Math.max(...zs)) / 2, rot: tagged[0].rot ?? 0 };
@@ -524,9 +525,16 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
       place(k, saved ? toWorld(saved) : auto ?? fallback(k));
       models.get(k)!.visible = !gone.has(k);
     }
+    // the quote's other pergolas, each on its own footprint (turned the same way)
+    for (const m of designs.pergola?.more ?? []) {
+      const s = shapes.find((x) => x.design === "pergola" && x.designIdx === m.index && (ft.get(x.id)?.length ?? 0) > 2);
+      if (!s) continue;
+      const c = centroid(ft.get(s.id)!), g = shadowed(buildPergola(m.design, m.palette));
+      g.position.set(c[0], 0, c[1]); g.rotation.y = (-(s.rot ?? 0) * Math.PI) / 180; yard.add(g);
+    }
     // pergola areas with no design to drop in still get a pergola sized to the area
     const areaPergolas: THREE.Object3D[] = [];
-    for (const s of shapes.filter((x) => x.kind === "area" && kindOf(x, products) === "pergola")) {
+    for (const s of shapes.filter((x) => x.kind === "area" && kindOf(x, products) === "pergola" && !x.designIdx)) {
       const pts = ft.get(s.id)!; if (pts.length < 3) continue;
       const one = autoSpot("pergola", [s], ft, products, { pergola: null, bbq: null }, houses[0] ?? null)!;
       const a = (one.rot * Math.PI) / 180, ca = Math.cos(-a), sa = Math.sin(-a);

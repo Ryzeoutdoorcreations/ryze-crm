@@ -38,6 +38,7 @@ import { CO_STATUS } from "@/lib/change-orders";
 import { canEditChangeOrders, canSeeChangeOrders } from "@/lib/change-order-access";
 import { NoteForm } from "@/components/offline/note-form";
 import { PROPERTY_ORDER, fullAddress as addressOf } from "@/lib/properties";
+import { leadSourceId } from "@/lib/leads";
 import { saveAddressAction, deleteAddressAction } from "./address-actions";
 import { canChangeRep } from "@/lib/reps";
 import { DesktopHeader, Menu, InfoRow, linkCls, PropertiesCard, WorkOverview, BillingCard, PlusMenu, MoneyCard, TagsCard, LastCommunicationCard, NotesCard,
@@ -60,6 +61,24 @@ async function updateContact(formData: FormData) {
   const oldDigits = (before.phone ?? "").replace(/\D/g, "").slice(-10);
   if (oldDigits !== (newPhone ?? "").slice(-10)) await phoneChanged(id, newPhone);
   await audit(session.user.id, "customer", id, "update_contact", { before, after: { displayName, phone: newPhone, email } });
+  revalidatePath(`/customers/${id}`);
+  redirect(`/customers/${id}`);
+}
+
+/** Fill in a missing lead source (CFO review, 2026-12-04). Their deals with no source get it too. */
+async function setLeadSourceAction(formData: FormData) {
+  "use server";
+  const session = await requireAccess("customers", "edit");
+  const id = String(formData.get("customerId"));
+  await assertCustomer(session, id);
+  const sourceId = await leadSourceId(String(formData.get("source") ?? ""));
+  if (sourceId) {
+    await db.$transaction([
+      db.customer.update({ where: { id }, data: { leadSourceId: sourceId } }),
+      db.opportunity.updateMany({ where: { customerId: id, leadSourceId: null }, data: { leadSourceId: sourceId } }),
+    ]);
+    await audit(session.user.id, "customer", id, "set_lead_source", { sourceId });
+  }
   revalidatePath(`/customers/${id}`);
   redirect(`/customers/${id}`);
 }
@@ -199,6 +218,14 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const badge = c.archived ? { label: "Archived", cls: "bg-slate-200 text-slate-600" } : openJob ? { label: "Active", cls: "bg-green-100 text-green-800" }
     : c.jobs.length ? { label: "Past customer", cls: "bg-violet-100 text-violet-800" } : { label: "Lead", cls: "bg-sky-100 text-sky-800" };
   const canEdit = can(perms, "customers", "edit");
+  const leadSources = canEdit && !c.leadSource ? await db.leadSource.findMany({ where: { active: true, NOT: { name: { startsWith: "Jobber" } } }, orderBy: { name: "asc" }, select: { name: true } }) : [];
+  const sourcePicker = (
+    <form action={setLeadSourceAction} className="flex items-center gap-1.5">
+                  <input type="hidden" name="customerId" value={c.id} />
+                  <select name="source" required defaultValue="" className="min-w-0 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-sm text-slate-800">
+                    <option value="" disabled>Not set: pick one</option>{leadSources.map((x) => <option key={x.name}>{x.name}</option>)}</select>
+                  <button className="rounded-md border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700">Save</button>
+                </form>);
   const tile = "flex flex-col items-center gap-1 rounded-xl bg-slate-100 py-3 text-sm font-medium text-slate-700 hover:bg-slate-200 active:bg-slate-200";
   const off = "flex flex-col items-center gap-1 rounded-xl bg-slate-50 py-3 text-sm font-medium text-slate-300";
 
@@ -413,7 +440,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
               {fullAddress && <InfoRow label={c.properties.length > 1 ? "Main address" : "Address"}><Directions address={fullAddress} className={`${linkCls} text-left`}>{fullAddress}</Directions></InfoRow>}
             </>}
             right={<>
-              <InfoRow label="Lead source">{c.leadSource?.name ?? <span className="text-slate-400">Not set</span>}</InfoRow>
+              <InfoRow label="Lead source">{c.leadSource?.name ?? (canEdit ? sourcePicker : <span className="text-slate-400">Not set</span>)}</InfoRow>
               {c.assignedTo && <InfoRow label="Sales rep">{c.assignedTo.name}</InfoRow>}
               {c.referredBy && <InfoRow label="Referred by"><Link href={`/customers/${c.referredBy.id}`} className={linkCls}>{c.referredBy.displayName}</Link></InfoRow>}
               {reviewLine && <InfoRow label="Google review"><Link href={`${base}#review`} className="hover:underline">{reviewLine}</Link></InfoRow>}
@@ -435,6 +462,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             {c.leadSource && <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-600">{c.leadSource.name}</span>}
             {c.tags.map((t) => <span key={t} className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-600">{t}</span>)}
           </div>
+          {!c.leadSource && canEdit && <div className="mt-2 text-sm"><span className="mr-1.5 text-slate-500">Lead source:</span><span className="inline-block align-middle">{sourcePicker}</span></div>}
           <div className="mt-3 space-y-0.5 text-sm text-slate-600">
             {fullAddress && <p>{fullAddress}{c.properties.length > 1 && <Link href={`${tabHref("details")}#properties`} className="ml-1.5 font-medium text-violet-700">+{c.properties.length - 1} more</Link>}</p>}
             {(c.phone || c.email) && <p className="truncate">{[phone(c.phone), c.email].filter(Boolean).join(" · ")}</p>}

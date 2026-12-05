@@ -38,10 +38,11 @@ export const SETTINGS_GROUPS: { title: string; items: { href: string; label: str
     { href: "/settings/automations", label: "Automations", icon: "⚡", blurb: "Rules that run on their own" },
     { href: "/settings/customer-messages", label: "Customer messages", icon: "📨", blurb: "Automatic texts and emails to customers" },
     { href: "/settings/reviews", label: "Google reviews", icon: "⭐", blurb: "NiceJob review requests after a job" },
-    { href: "/settings/integrations", label: "Integrations", icon: "🔌", blurb: "Email, phones, financing and more" },
+    { href: "/settings/integrations", label: "Integrations", icon: "🔌", blurb: "Email, payments, financing (Owner only)" },
     { href: "/settings/ai", label: "AI assistant", icon: "✨", blurb: "AXIS, voice and monthly budget" },
     { href: "/settings/jobber", label: "Jobber migration", icon: "📥", blurb: "Copy everything from Jobber (Owner only)" },
     { href: "/settings/backup", label: "Backup", icon: "💾", blurb: "Download a copy of everything" },
+    { href: "/settings/data-export", label: "Data export", icon: "📊", blurb: "Six tables for the CFO + nightly Google Sheet" },
   ] },
 ];
 

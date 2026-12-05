@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { requireAccess } from "@/lib/auth";
+import { redirect } from "next/navigation";
 import { arcsiteOwnerAction, arcsitePullAction, goodleapCategoryAction, goodleapSubmitterAction, integrationSwitchAction, siroPushUpcomingAction, testEmailAction, testTextAction } from "./actions";
 import { emailStatus } from "@/lib/email";
 import { goodleapStatus } from "@/lib/goodleap";
@@ -91,7 +92,9 @@ function IntegrationCard({ id, title, state, owner, status, children }: { id: In
 
 export default async function IntegrationsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   const session = await requireAccess("settings");
-  const owner = session.user.role.key === "owner";
+  // Webhook links and keys are shown in full here: Owner only (CFO review, 2026-12-04).
+  if (session.user.role.key !== "owner") redirect("/settings");
+  const owner = true;
   const sp = await searchParams;
   const states = await integrationStates();
   // A switched-off or removed integration isn't checked with its service (faster, and nothing is sent to it).

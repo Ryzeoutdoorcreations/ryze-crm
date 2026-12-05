@@ -201,6 +201,12 @@ async function appointmentMessage(appointmentId: string, userId: string | null, 
   } catch (e) { console.error("appointment message", e); return { error: (e as Error).message }; }
 }
 
+const INTRO_SKIP: Record<string, string> = {
+  "test customer": "this is a test customer (its name has \"test\" in it, or it was made in practice mode), and automatic messages never go to test customers",
+  off: "it's turned off in Settings › Customer messages",
+  "already sent": "this customer already got this rep's intro for this appointment",
+};
+
 /**
  * "Meet your rep": after a rep is assigned to an upcoming design appointment. Once per appointment and rep (a rep change
  * sends the new rep's intro; switching back to the first rep doesn't send it again).
@@ -211,11 +217,20 @@ export async function repIntroMessage(appointmentId: string, userId: string | nu
       assignedTo: { select: { id: true, name: true, jobTitle: true, bio: true, photoAt: true, active: true } }, customer: { select: CUSTOMER } } });
     const r = a.assignedTo;
     if (!r || !r.active) return { skipped: "no rep" };
-    if (a.type !== "sales" || !["scheduled", "confirmed"].includes(a.status) || a.startAt <= new Date()) return { skipped: "not an upcoming design appointment" };
+    if (a.type !== "sales" || !["scheduled", "confirmed"].includes(a.status) || a.startAt <= new Date()) {
+      const why = a.startAt <= new Date() ? "the appointment time has already passed" : a.type !== "sales" ? "it only goes for design (sales) appointments" : "the appointment isn't scheduled or confirmed";
+      await db.activity.create({ data: { type: "email", customerId: a.customer.id, opportunityId: a.opportunityId, userId, body: `"Meet your rep" message for ${r.name} not sent: ${why}` } });
+      return { skipped: "not an upcoming design appointment" };
+    }
     const photo = repPhotoUrl(r), page = repPageUrl(r.id), title = r.jobTitle?.trim() || DEFAULT_TITLE;
-    return deliver({ kind: "rep_intro", ref: `rep:${a.id}:${r.id}`, customer: a.customer, userId, opportunityId: a.opportunityId,
+    const res = await deliver({ kind: "rep_intro", ref: `rep:${a.id}:${r.id}`, customer: a.customer, userId, opportunityId: a.opportunityId,
       vars: { day: day(a.startAt), time: time(a.startAt), rep: r.name.split(" ")[0], repfull: r.name, title, page },
       person: { name: r.name, title, bio: r.bio, photo, link: page }, media: photo ? [photo] : undefined });
+    // A skipped intro used to leave no trace, so a test looked like "nothing happened". Say why on the timeline.
+    const why = "skipped" in res ? INTRO_SKIP[res.skipped as string] : "error" in res ? `something went wrong (${res.error})` : null;
+    if (why) await db.activity.create({ data: { type: "email", customerId: a.customer.id, opportunityId: a.opportunityId, userId,
+      body: `"Meet your rep" message for ${r.name} not sent: ${why}` } });
+    return res;
   } catch (e) { console.error("rep intro message", e); return { error: (e as Error).message }; }
 }
 

@@ -11,6 +11,7 @@ import { refreshOpenLoans } from "./goodleap";
 import { startInstallDays } from "./projects";
 import { sweepReviewRequests } from "./reviews";
 import { sweepConfirmations } from "./appointment-confirm";
+import { sweepMorningAlerts } from "./rep-alerts";
 
 const THROTTLE_MS = 10 * 60_000;
 
@@ -60,6 +61,9 @@ export async function runAutomations(userId: string | null = null) {
   // Day-before "please confirm" texts/emails (they also run every 15 minutes on their own; a second run sends nothing twice).
   const confirms = await sweepConfirmations().catch((e) => { console.error("appointment confirmations", e); return 0; });
   if (confirms) results.push({ rule: "Day-before appointment confirmations sent", moved: confirms });
+  // Reps' morning appointment summary (also checked every 15 minutes; it only ever goes once a day).
+  const morning = await sweepMorningAlerts().catch((e) => { console.error("morning appointment alerts", e); return 0; });
+  if (morning) results.push({ rule: "Morning appointment alerts sent to reps", moved: morning });
   await db.setting.upsert({ where: { key: "automations.lastRunAt" }, update: { value: new Date().toISOString() }, create: { key: "automations.lastRunAt", value: new Date().toISOString() } });
   return results;
 }

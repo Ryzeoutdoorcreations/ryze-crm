@@ -258,7 +258,7 @@ function NotificationBell({ path, first, count }: { path: string; first: boolean
                           <span aria-hidden className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${x.readAt ? "bg-transparent" : "bg-violet-600"}`} />
                           <span className="min-w-0 flex-1">
                             <span className={`block text-sm ${x.readAt ? "text-slate-700" : "font-semibold"}`}>{x.title}</span>
-                            <span className="mt-0.5 line-clamp-2 block text-sm text-slate-500">{x.body}</span>
+                            <span className={`mt-0.5 block text-sm text-slate-500 ${x.body.includes("\n") ? "whitespace-pre-line line-clamp-8" : "line-clamp-2"}`}>{x.body}</span>
                             <span className="mt-1 block text-xs text-slate-400">{ago(x.createdAt)}</span>
                           </span>
                         </button>

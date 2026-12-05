@@ -11,6 +11,7 @@ import { appointmentBookedMessage, appointmentMovedMessage, repIntroMessage } fr
 import { audit } from "./audit";
 import { advanceDeal, moveDeal, salesStage } from "./sales-flow";
 import { claimTexts } from "./customer-texts";
+import { alertRepAboutAppointment } from "./rep-alerts";
 
 export type LeadInput = {
   firstName?: string; lastName?: string; name?: string; phone?: string; email?: string;
@@ -170,6 +171,7 @@ export async function bookAppointment(p: { opportunityId: string; repId?: string
   await pushAppointmentToArcsiteQuietly(appt.id);
   await appointmentBookedMessage(appt.id, userId);
   if (repId) await repIntroMessage(appt.id, userId);
+  if (repId) await alertRepAboutAppointment(appt.id, repId, userId);
   return appt;
 }
 
@@ -187,6 +189,7 @@ export async function assignAppointmentRep(appointmentId: string, repId: string 
   await pushAppointmentToSiroQuietly(a.id);
   if (repId) await pushAppointmentToArcsiteQuietly(a.id);
   if (repId) await repIntroMessage(a.id, userId);
+  if (repId) await alertRepAboutAppointment(a.id, repId, userId);
   return updated;
 }
 
@@ -225,5 +228,7 @@ export async function rescheduleAppointment(appointmentId: string, startAt: Date
   if (rep && rep !== a.assignedToId) await pushAppointmentToArcsiteQuietly(a.id);
   if (moved) await appointmentMovedMessage(a.id, userId);
   if (rep && rep !== a.assignedToId) await repIntroMessage(a.id, userId);
+  if (rep && rep !== a.assignedToId) await alertRepAboutAppointment(a.id, rep, userId);
+  else if (rep && moved) await alertRepAboutAppointment(a.id, rep, userId, "moved");
   return updated;
 }

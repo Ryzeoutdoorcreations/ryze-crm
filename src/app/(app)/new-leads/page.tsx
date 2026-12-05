@@ -8,6 +8,7 @@ import { phone } from "@/lib/format";
 import { listReps } from "@/lib/reps";
 import { CONTACT_OUTCOMES } from "@/lib/leads";
 import { regionOf } from "@/lib/geo";
+import { isQualified, qualifyingLine, type QualRead } from "@/lib/qualify";
 import { BookForm } from "@/components/book-form";
 import { LeadBoard, type LeadCard, type LeadColumn } from "@/components/lead-board";
 import { confirmLeadAction, logContactAction, lostAction, moveLeadAction } from "../leads/actions";
@@ -94,10 +95,10 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
     if (sp.source) q.set("source", sp.source);
     return `/new-leads${q.size ? `?${q}` : ""}`;
   };
-  const card = (o: { id: string; customerId: string; createdAt: Date; stageEnteredAt: Date; campaign: string | null; leadSource: { name: string } | null;
+  const card = (o: QualRead & { id: string; customerId: string; createdAt: Date; stageEnteredAt: Date; campaign: string | null; leadSource: { name: string } | null;
     customer: { displayName: string; phone: string | null; billingCity: string | null } }, extra: Partial<LeadCard> = {}): LeadCard => ({
     id: o.id, customerId: o.customerId, name: o.customer.displayName, phone: o.customer.phone, source: [o.leadSource?.name ?? "No source", o.campaign].filter(Boolean).join(" · "),
-    city: o.customer.billingCity, since: o.stageEnteredAt.toISOString(), late: false, note: null, ...extra });
+    city: o.customer.billingCity, since: o.stageEnteredAt.toISOString(), late: false, note: null, qualified: isQualified(o), qual: qualifyingLine(o) || null, ...extra });
   const open = all.filter((o) => !sp.source || o.leadSourceId === sp.source);
   const fmt = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const newCards = open.filter(fresh).map((o) => card(o, { since: o.createdAt.toISOString(), late: Date.now() - o.createdAt.getTime() > FLAG_MINUTES * 60_000 }));
@@ -154,6 +155,9 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
                 <div className="min-w-0 flex-1">
                   <Link href={`/customers/${o.customerId}`} className="block truncate text-lg font-semibold text-slate-900 hover:text-violet-700">{o.customer.displayName}</Link>
                   <p className="text-sm text-slate-500">{[o.leadSource?.name ?? "No source", o.campaign, where].filter(Boolean).join(" · ")}</p>
+                  {(isQualified(o) || qualifyingLine(o)) && <p className="mt-1 text-xs text-slate-600">
+                    {isQualified(o) && <span className="mr-1.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900 ring-1 ring-amber-300">⭐ Qualified</span>}
+                    {qualifyingLine(o)}</p>}
                 </div>
                 <span className={`shrink-0 rounded px-2 py-0.5 text-xs ${isNew ? (late ? "bg-red-100 text-red-800" : "bg-sky-100 text-sky-800") : "bg-slate-100 text-slate-700"}`}>
                   {isNew ? `New · ${ago(o.createdAt)}` : `${o.activities.length} ${o.activities.length === 1 ? "try" : "tries"}`}</span>

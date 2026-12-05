@@ -1,0 +1,38 @@
+"use server";
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { getSession, requireAccess } from "@/lib/auth";
+import { db } from "@/lib/db";
+import { can } from "@/lib/permissions";
+import { ownAppointment, ownOpportunity } from "@/lib/scope";
+import { qualifyingFromForm, qualifyingLine } from "@/lib/qualify";
+import { saveCheckin, type NoSaleInput } from "@/lib/no-sale";
+import { audit } from "@/lib/audit";
+
+/** Customer page "Qualifying" card: edits the deal's timeline, budget, decision makers… (setters, office, the deal's rep). */
+export async function saveQualifyingAction(formData: FormData) {
+  const session = await getSession();
+  if (!session) redirect("/login");
+  if (!can(session.perms, "leads", "edit") && !can(session.perms, "scheduling", "edit")) redirect("/");
+  const id = String(formData.get("opportunityId") ?? "");
+  await ownOpportunity(session, id);
+  const data = qualifyingFromForm(formData, { clear: true });
+  const o = await db.opportunity.update({ where: { id }, data, select: { customerId: true } });
+  const line = qualifyingLine(data);
+  await db.activity.create({ data: { type: "note", body: `Qualifying updated${line ? `: ${line}` : " (cleared)"}`, customerId: o.customerId, opportunityId: id, userId: session.user.id } });
+  await audit(session.user.id, "opportunity", id, "qualifying", data);
+  revalidatePath(`/customers/${o.customerId}`); revalidatePath("/new-leads"); revalidatePath("/pipeline");
+  redirect(`/customers/${o.customerId}?qualified=1#qualifying`);
+}
+
+/** The rep's check-in after a sales appointment ran: sold, or the no-sale questions. */
+export async function saveCheckinAction(appointmentId: string, p: NoSaleInput) {
+  const session = await requireAccess("scheduling", "edit");
+  await ownAppointment(session, appointmentId, { running: true });
+  try { await saveCheckin(appointmentId, p, session.user.id); }
+  catch (e) { return { error: (e as Error).message }; }
+  const a = await db.appointment.findUnique({ where: { id: appointmentId }, select: { customerId: true } });
+  if (a) revalidatePath(`/customers/${a.customerId}`);
+  revalidatePath("/"); revalidatePath("/reports"); revalidatePath("/schedule"); revalidatePath("/calendar");
+  return { ok: true };
+}

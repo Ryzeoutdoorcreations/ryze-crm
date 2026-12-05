@@ -1,0 +1,92 @@
+"use client";
+import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { LIKELIHOOD, OBJECTIONS } from "@/lib/qualify";
+import { saveCheckinAction } from "@/app/(app)/leads/qualify-actions";
+
+const pill = (on: boolean) => `rounded-full border px-3.5 py-2 text-sm transition ${on ? "border-violet-700 bg-violet-700 text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`;
+const q = "text-sm font-medium text-slate-800";
+
+/**
+ * "How did it go?" after a sales appointment ran (David, 2026-12-05). Sold just closes the card;
+ * No sale asks: both decision makers there, the objection, follow-up scheduled (with date), price quoted, how likely.
+ */
+export function NoSaleCheckin({ appointmentId, title, when, price, tomorrow }: { appointmentId: string; title: string; when: string; price?: number | null; tomorrow: string }) {
+  const router = useRouter();
+  const [mode, setMode] = useState<"ask" | "no_sale">("ask");
+  const [dm, setDm] = useState<boolean | null>(null);
+  const [objection, setObjection] = useState("");
+  const [note, setNote] = useState("");
+  const [follow, setFollow] = useState<boolean | null>(null);
+  const [day, setDay] = useState(tomorrow);
+  const [time, setTime] = useState("");
+  const [quoted, setQuoted] = useState(price ? String(Math.round(price)) : "");
+  const [likely, setLikely] = useState<number | null>(null);
+  const [error, setError] = useState("");
+  const [done, setDone] = useState("");
+  const [pending, start] = useTransition();
+
+  const send = (outcome: "sold" | "no_sale") => start(async () => {
+    setError("");
+    const amount = Number(quoted.replace(/[$,\s]/g, ""));
+    const r = await saveCheckinAction(appointmentId, outcome === "sold" ? { outcome } : {
+      outcome, decisionMakers: dm, objection: objection || null, objectionNote: note || null,
+      followUpDay: follow === null ? undefined : follow ? day : null, followUpTime: follow ? time || null : null,
+      priceQuoted: amount > 0 ? amount : null, likelihood: likely });
+    if (r.error) { setError(r.error); return; }
+    setDone(outcome === "sold" ? "🎉 Nice work! Marked as sold." : follow ? "Saved. The follow-up is on your to-dos." : "Saved. Thanks!");
+    router.refresh();
+  });
+
+  if (done) return <div className="rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-900">{done}</div>;
+  return (
+    <div data-tour="no-sale-checkin" className="space-y-4 rounded-xl border-2 border-amber-300 bg-amber-50 p-4">
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-wide text-amber-800">Appointment check-in</p>
+        <p className="font-semibold text-slate-900">{title}: how did it go?</p>
+        <p className="text-sm text-slate-600">{when}</p>
+      </div>
+      {mode === "ask" ? (
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" disabled={pending} onClick={() => send("sold")} className="rounded-lg bg-green-600 px-3 py-3 text-base font-semibold text-white disabled:opacity-60">✅ Sold</button>
+          <button type="button" disabled={pending} onClick={() => setMode("no_sale")} className="rounded-lg bg-slate-800 px-3 py-3 text-base font-semibold text-white disabled:opacity-60">No sale</button>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div><p className={q}>Were both decision makers there?</p>
+            <div className="mt-1.5 flex gap-2">
+              <button type="button" onClick={() => setDm(true)} className={pill(dm === true)}>Yes</button>
+              <button type="button" onClick={() => setDm(false)} className={pill(dm === false)}>No</button></div></div>
+          <div><p className={q}>What was the objection?</p>
+            <div className="mt-1.5 flex flex-wrap gap-2">
+              {Object.entries(OBJECTIONS).map(([k, v]) => <button key={k} type="button" onClick={() => setObjection(k)} className={pill(objection === k)}>{v}</button>)}</div>
+            <input value={note} onChange={(e) => setNote(e.target.value)} placeholder={objection === "other" ? "What was it?" : "Details (optional)"}
+              className="mt-2 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm" /></div>
+          <div><p className={q}>Do you have a follow-up scheduled?</p>
+            <div className="mt-1.5 flex gap-2">
+              <button type="button" onClick={() => setFollow(true)} className={pill(follow === true)}>Yes</button>
+              <button type="button" onClick={() => setFollow(false)} className={pill(follow === false)}>No</button></div>
+            {follow && <div className="mt-2 flex flex-wrap gap-2">
+              <label className="text-xs text-slate-600">Date<input type="date" value={day} onChange={(e) => setDay(e.target.value)} className="block rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm" /></label>
+              <label className="text-xs text-slate-600">Time (optional)<input type="time" value={time} onChange={(e) => setTime(e.target.value)} className="block rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm" /></label>
+            </div>}</div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className={`${q} block`}>Price quoted
+              <span className="relative mt-1.5 block"><span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">$</span>
+                <input value={quoted} onChange={(e) => setQuoted(e.target.value)} inputMode="numeric" placeholder="0" className="w-full rounded-md border border-slate-300 bg-white py-2 pl-6 pr-3 text-sm font-normal" /></span></label>
+            <div><p className={q}>How likely is it to still close?</p>
+              <div className="mt-1.5 flex gap-1.5">
+                {Object.entries(LIKELIHOOD).map(([k, v]) => <button key={k} type="button" title={v} aria-label={`${k}: ${v}`} onClick={() => setLikely(Number(k))} className={`${pill(likely === Number(k))} w-10 px-0`}>{k}</button>)}</div>
+              <p className="mt-1 text-xs text-slate-500">{likely ? LIKELIHOOD[likely as keyof typeof LIKELIHOOD] : "1 = not happening, 5 = very likely"}</p></div>
+          </div>
+          {error && <p className="text-sm text-red-700">{error}</p>}
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={pending} onClick={() => send("no_sale")} className="rounded-lg bg-violet-700 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60">{pending ? "Saving…" : "Save"}</button>
+            <button type="button" disabled={pending} onClick={() => { setMode("ask"); setError(""); }} className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm text-slate-700">Back</button>
+          </div>
+        </div>
+      )}
+      {mode === "ask" && error && <p className="text-sm text-red-700">{error}</p>}
+    </div>
+  );
+}

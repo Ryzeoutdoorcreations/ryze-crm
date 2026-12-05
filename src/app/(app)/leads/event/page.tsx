@@ -11,6 +11,7 @@ import { addDay, eventDays, eventTeam, todayAz } from "@/lib/events";
 import { addEventLead } from "../actions";
 import { activeRun } from "@/lib/tutorial-runs";
 import { PracticeBanner } from "@/components/tutorial/practice-banner";
+import { QualifyFields } from "@/components/qualify-fields";
 
 const big = "w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-lg";
 
@@ -65,7 +66,8 @@ export default async function EventLeadPage({ searchParams }: { searchParams: Pr
         <input name="phone" placeholder="Phone" inputMode="tel" required autoComplete="off" defaultValue={practice ? "(480) 555-0100" : undefined} className={big} />
         <input name="email" placeholder="Email" type="email" autoComplete="off" className={big} />
         <AddressFields lookup={placesReady()} big />
-        <textarea name="notes" placeholder="What are they interested in? (turf, pavers, pergola…)" rows={2} className={big} />
+        <QualifyFields big />
+        <textarea name="notes" placeholder="Anything else they mentioned?" rows={2} className={big} />
         <BookNowFields reps={reps} large open date={sp.apptDate} time={sp.apptTime} slots={canSeeSlots(perms)} />
         <button data-tour="add-lead" className="w-full rounded-lg bg-violet-700 py-4 text-lg font-semibold text-white">Save and next</button>
       </form>

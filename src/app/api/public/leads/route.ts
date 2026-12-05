@@ -9,7 +9,7 @@ import { NextResponse } from "next/server";
 import { createLead, type LeadInput } from "@/lib/leads";
 import { alertNewLead } from "@/lib/customer-texts";
 
-const ALIASES: Record<keyof LeadInput, string[]> = {
+const ALIASES: Record<Exclude<keyof LeadInput, "qualifying">, string[]> = {
   name: ["name", "full_name", "fullname", "customer_name", "contact_name"],
   firstName: ["firstname", "first_name", "first"],
   lastName: ["lastname", "last_name", "last"],

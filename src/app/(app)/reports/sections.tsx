@@ -5,6 +5,7 @@ import {
   leadSourceReport, monthLabel, moneyReport, productionReport, profitReport, reviewsReport, salesReport, setterReport, type ReportPeriod,
 } from "@/lib/reports";
 import { Bars, Card, Empty, Note, Row, Stat, Stats, Table } from "./ui";
+import { leadQualityReport, type QualRow } from "@/lib/qualify-report";
 
 const pc = (n: number) => `${n}%`;
 const money = (n: number | null) => (n === null ? "—" : usd(n));
@@ -270,6 +271,82 @@ export async function ReviewsSection({ p }: { p: ReportPeriod }) {
         A request counts on the day it was handed to NiceJob; tests from Settings aren&apos;t counted. A review counts on the day it was left, whatever the stars, and is matched
         to the customer by email, then phone, then name, and to the rep who sold their job. Response rate compares the two in the same period, so a review that comes in early next
         month counts next month.
+      </Note>
+    </div>
+  );
+}
+
+const QUAL_HEAD = ["Leads", "Sat", "Sold", "Close rate", "Revenue", "Avg sale"];
+const qualCells = (x: QualRow) => [x.leads, x.sat, x.sold, pc(x.closeRate), usd(x.revenue), x.sold ? usd(x.avgSale) : "—"];
+const azShort = (d: Date) => d.toLocaleDateString("en-US", { timeZone: "America/Phoenix", month: "short", day: "numeric" });
+
+/** Lead quality (David, 2026-12-05): lead form qualifying answers vs. what sold, and the reps' no-sale check-ins. */
+export async function LeadQualitySection({ p }: { p: ReportPeriod }) {
+  const { leads: l, checkins: c } = await leadQualityReport(p);
+  const table = (title: string, first: string, rows: QualRow[], note?: string) => (
+    <Card title={title} note={note}>
+      <Table head={[first, ...QUAL_HEAD]}>
+        {rows.map((x) => <Row key={x.label} cells={[x.label, ...qualCells(x)]} />)}
+        {!rows.length && <Empty cols={7} text="No answers yet in this period." />}
+      </Table>
+    </Card>
+  );
+  return (
+    <div className="space-y-6">
+      <Stats>
+        <Stat tone="dark" label="New leads" value={l.total.leads} sub={`${l.asked} with qualifying answers`} />
+        <Stat tone="amber" label="⭐ Qualified" value={l.qualified.leads} sub={`${pc(l.total.leads ? Math.round((l.qualified.leads / l.total.leads) * 1000) / 10 : 0)} of leads`} />
+        <Stat label="Qualified close rate" value={pc(l.qualified.closeRate)} sub={`${l.qualified.sold} of ${l.qualified.sat} sits`} />
+        <Stat label="Everyone else" value={pc(l.notQualified.closeRate)} sub={`${l.notQualified.sold} of ${l.notQualified.sat} sits`} />
+      </Stats>
+      {table("Qualified vs. not", "Group", [l.qualified, l.notQualified], "Qualified = 0–6 month timeline, gave a budget, and both decision makers can be at the appointment.")}
+      {table("By timeline", "Timeline", l.timeline)}
+      {table("By estimated budget", "Budget", l.budget)}
+      {table("Both decision makers", "Decision makers", l.decisionMakers)}
+      {table("By project", "Project", l.projects, "A lead that picked more than one project counts once in each.")}
+      <div className="grid gap-6 lg:grid-cols-2">
+        {table("Homeowner", "Homeowner", l.homeowner)}
+        {table("Paying with", "Paying with", l.financing)}
+      </div>
+
+      <h2 className="border-t border-slate-200 pt-6 text-xl font-bold text-slate-900">Appointments that didn&apos;t close</h2>
+      <Stats>
+        <Stat tone="dark" label="No-sale check-ins" value={c.noSale} sub={`of ${c.ran} appointments that ran`} />
+        <Stat label="Both decision makers there" value={c.noSale ? pc(Math.round((c.bothThere / c.noSale) * 1000) / 10) : "—"} sub={`${c.notBoth} without both`} />
+        <Stat label="Follow-up scheduled" value={c.noSale ? pc(Math.round((c.followUps / c.noSale) * 1000) / 10) : "—"} sub={c.avgLikelihood !== null ? `Avg ${c.avgLikelihood}/5 likely to close` : undefined} />
+        <Stat tone={c.missing ? "amber" : undefined} label="Check-ins missing" value={c.missing} sub={c.avgQuoted !== null ? `Avg quoted ${usd(c.avgQuoted)}` : "Ran, not signed, no check-in"} />
+      </Stats>
+      <Card title="Top objections">
+        {c.objections.length ? <Bars labelWidth="13rem" rows={c.objections.map((o) => ({ label: o.label, value: o.count, sub: pc(Math.round((o.count / c.noSale) * 1000) / 10) }))} format={(n) => String(n)} />
+          : <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-500">No no-sale check-ins in this period yet.</p>}
+      </Card>
+      <Card title="By rep" note="Ran = sales appointments marked Ran. Sold = signed, or the rep checked in as sold.">
+        <Table head={["Rep", "Ran", "Sold", "No sale", "Missing", "Both DMs there", "Follow-ups"]}>
+          {c.reps.map((r) => <Row key={r.id} cells={[r.name, r.ran, r.sold, r.noSale, r.missing ? <span key="m" className="font-semibold text-amber-700">{r.missing}</span> : 0,
+            r.noSale ? `${r.bothThere} of ${r.noSale}` : "—", r.noSale ? `${r.followUps} of ${r.noSale}` : "—"]} />)}
+          {!c.reps.length && <Empty cols={7} text="No appointments ran in this period." />}
+        </Table>
+      </Card>
+      <Card title="No-sale deals to chase" note="Most likely to close first, then the biggest quote.">
+        <Table head={["Customer", "Rep", "Ran", "Objection", "Both DMs", "Follow-up", "Quoted", "Likely"]}>
+          {c.list.slice(0, 50).map((x) => <Row key={x.id} cells={[
+            <Link key="c" href={`/customers/${x.customerId}`} className="font-medium text-violet-700 hover:underline">{x.customer}{x.signedSince && <span className="ml-1 text-xs text-green-700">signed since</span>}</Link>,
+            x.rep, azShort(x.ranAt), <span key="o" className="inline-block max-w-[16rem] truncate align-bottom" title={x.note ?? undefined}>{x.objection}{x.note ? ` · ${x.note}` : ""}</span>,
+            x.bothThere == null ? "—" : x.bothThere ? "Yes" : "No", x.followUpAt ? azShort(x.followUpAt) : "None", x.quoted ? usd(x.quoted) : "—", x.likelihood ? `${x.likelihood}/5` : "—"]} />)}
+          {!c.list.length && <Empty cols={8} text="No no-sale check-ins in this period yet." />}
+        </Table>
+      </Card>
+      {c.missingList.length > 0 && (
+        <Card title="Still waiting on a check-in" note="Ran, didn't sign, and the rep hasn't said how it went. Reps see these on their home screen.">
+          <Table head={["Customer", "Rep", "Ran"]}>
+            {c.missingList.map((x) => <Row key={x.id} cells={[<Link key="c" href={`/customers/${x.customerId}`} className="font-medium text-violet-700 hover:underline">{x.customer}</Link>, x.rep, azShort(x.ranAt)]} />)}
+          </Table>
+        </Card>
+      )}
+      <Note>
+        Top half: leads that came in during this period, grouped by the answers on the lead form (Book New Lead, Event sign-up, or the Qualifying card on the customer page).
+        Sat = had a sales appointment that happened; sold and revenue = signed sales that still count, whenever they signed; close rate = sold ÷ sat.
+        Bottom half: sales appointments marked Ran in this period and the rep&apos;s check-in. Jobber history and test customers aren&apos;t counted.
       </Note>
     </div>
   );

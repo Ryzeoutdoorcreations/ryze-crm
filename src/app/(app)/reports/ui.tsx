@@ -52,13 +52,13 @@ export function Row({ cells, highlight, foot }: { cells: ReactNode[]; highlight?
 export const Empty = ({ cols, text }: { cols: number; text: string }) => <tr><td colSpan={cols} className="px-4 py-8 text-center text-slate-500">{text}</td></tr>;
 
 /** Horizontal bars, one per row (e.g. revenue by month). Bars are scaled to the biggest value. */
-export function Bars({ rows, format }: { rows: { label: string; value: number; sub?: string; color?: string }[]; format: (n: number) => string }) {
+export function Bars({ rows, format, labelWidth }: { rows: { label: string; value: number; sub?: string; color?: string }[]; format: (n: number) => string; /** wider labels (e.g. objections) */ labelWidth?: string }) {
   const max = Math.max(...rows.map((r) => r.value), 0);
   if (!rows.length) return null;
   return (
     <div className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-3">
       {rows.map((r) => (
-        <div key={r.label} className="grid grid-cols-[5.5rem_1fr_auto] items-center gap-2 text-sm">
+        <div key={r.label} className="grid grid-cols-[5.5rem_1fr_auto] items-center gap-2 text-sm" style={labelWidth ? { gridTemplateColumns: `minmax(0,${labelWidth}) 1fr auto` } : undefined}>
           <span className="truncate text-slate-600">{r.label}</span>
           <span className="h-3 overflow-hidden rounded-full bg-slate-100"><span className="block h-full rounded-full" style={{ width: `${max ? (r.value / max) * 100 : 0}%`, background: r.color ?? "#7c3aed" }} /></span>
           <span className="text-right tabular-nums text-slate-900">{format(r.value)}{r.sub && <span className="ml-1 text-xs text-slate-500">{r.sub}</span>}</span>

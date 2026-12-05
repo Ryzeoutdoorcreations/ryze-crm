@@ -12,11 +12,14 @@ import { audit } from "./audit";
 import { advanceDeal, moveDeal, salesStage } from "./sales-flow";
 import { claimTexts } from "./customer-texts";
 import { alertRepAboutAppointment } from "./rep-alerts";
+import type { Qualifying } from "./qualify";
 
 export type LeadInput = {
   firstName?: string; lastName?: string; name?: string; phone?: string; email?: string;
   street?: string; city?: string; state?: string; zip?: string;
   source?: string; campaign?: string; notes?: string;
+  /** Timeline, budget, decision makers… from the lead form (src/lib/qualify.ts) */
+  qualifying?: Qualifying;
 };
 
 const clean = (s?: string | null) => (s ?? "").replace(/\s+/g, " ").trim() || null;
@@ -77,7 +80,10 @@ export async function createLead(input: LeadInput, userId: string | null, opts: 
 
   const open = await db.opportunity.findFirst({ where: { customerId: customer.id, stage: { isWon: false, isLost: false } }, orderBy: { updatedAt: "desc" } });
   const what = [clean(input.source), clean(input.campaign)].filter(Boolean).join(" · ") || "manual entry";
+  const qual = input.qualifying && Object.keys(input.qualifying).length ? input.qualifying : null;
   if (open) {
+    // Newer answers from this inquiry update the open deal; questions left blank keep what it had.
+    if (qual) await db.opportunity.update({ where: { id: open.id }, data: qual });
     await db.activity.create({ data: { type: "lead_repeat", body: `New inquiry from an existing customer (${what})${input.notes ? `: ${clean(input.notes)}` : ""}`, customerId: customer.id, opportunityId: open.id, userId } });
     await audit(userId, "opportunity", open.id, "lead_repeat", { source: input.source ?? null });
     return { customer, opportunity: open, duplicate: true };
@@ -85,7 +91,7 @@ export async function createLead(input: LeadInput, userId: string | null, opts: 
   const stage = await salesStage("new_lead");
   const opportunity = await db.opportunity.create({ data: {
     title: `${customer.displayName} project`, customerId: customer.id, propertyId, stageId: stage.id, leadSourceId: sourceId ?? customer.leadSourceId,
-    campaign: clean(input.campaign) } });
+    campaign: clean(input.campaign), ...(qual ?? {}) } });
   await db.activity.create({ data: { type: "lead_created", body: `New lead (${what})${input.notes ? `: ${clean(input.notes)}` : ""}`, customerId: customer.id, opportunityId: opportunity.id, userId } });
   await audit(userId, "opportunity", opportunity.id, "lead_created", { source: input.source ?? null, matchedCustomer: !!match });
   return { customer, opportunity, duplicate: false };

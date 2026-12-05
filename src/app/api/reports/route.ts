@@ -5,6 +5,7 @@ import {
   AGING, REPORT_TABS, leadSourceReport, monthLabel, moneyReport, productionReport, profitReport, reportPeriod, reportTabsFor,
   reviewsReport, salesReport, setterReport, type ReportTab,
 } from "@/lib/reports";
+import { leadQualityReport } from "@/lib/qualify-report";
 
 export const dynamic = "force-dynamic";
 
@@ -47,6 +48,20 @@ async function build(tab: ReportTab, p: ReturnType<typeof reportPeriod>, me: { i
     return [["Setter", "Set", "Sat", "Sit rate (%)", "No-show", "Cancelled", "Upcoming", "Sold", "Close rate (%)", "Revenue ($)"],
       ...r.rows.map((x) => [x.name, x.set, x.sat, x.sitRate, x.noShow, x.cancelled, x.upcoming, x.sold, x.closeRate, x.revenue]),
       ["Everyone", r.total.set, r.total.sat, r.total.sitRate, r.total.noShow, r.total.cancelled, r.total.upcoming, r.total.sold, r.total.closeRate, r.total.revenue]];
+  }
+  if (tab === "quality") {
+    const { leads: l, checkins: c } = await leadQualityReport(p);
+    const head = ["Leads", "Sat", "Sold", "Close rate (%)", "Revenue ($)"];
+    const part = (title: string, rows: { label: string; leads: number; sat: number; sold: number; closeRate: number; revenue: number }[]): Cell[][] =>
+      [[title, ...head], ...rows.map((x) => [x.label, x.leads, x.sat, x.sold, x.closeRate, x.revenue]), blank];
+    return [
+      ...part("Qualified", [l.qualified, l.notQualified, l.total]), ...part("Timeline", l.timeline), ...part("Budget", l.budget),
+      ...part("Both decision makers", l.decisionMakers), ...part("Project", l.projects), ...part("Homeowner", l.homeowner), ...part("Paying with", l.financing),
+      ["Objection", "No-sale check-ins"], ...c.objections.map((o) => [o.label, o.count]), blank,
+      ["Rep", "Ran", "Sold", "No sale", "Missing check-in", "Both DMs there", "Follow-ups"], ...c.reps.map((r) => [r.name, r.ran, r.sold, r.noSale, r.missing, r.bothThere, r.followUps]), blank,
+      ["No-sale customer", "Rep", "Ran", "Objection", "Details", "Both DMs there", "Follow-up", "Price quoted ($)", "Likelihood (1-5)"],
+      ...c.list.map((x) => [x.customer, x.rep, x.ranAt, x.objection, x.note, x.bothThere == null ? null : x.bothThere ? "Yes" : "No", x.followUpAt, x.quoted, x.likelihood]),
+    ];
   }
   if (tab === "sources") {
     const r = await leadSourceReport(p);

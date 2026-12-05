@@ -10,7 +10,8 @@ import { useOptimistic, useTransition } from "react";
  * Confirm button) once they've confirmed with the customer: the deal goes to Appointment Confirmed in the Sales pipeline, ready for a rep.
  */
 export type LeadColumnKey = "new" | "attempting" | "follow_up" | "booked" | "confirmed" | "lost";
-export type LeadCard = { id: string; customerId: string; name: string; phone: string | null; source: string; city: string | null; since: string; late: boolean; note: string | null; appointmentId?: string | null };
+export type LeadCard = { id: string; customerId: string; name: string; phone: string | null; source: string; city: string | null; since: string; late: boolean; note: string | null; appointmentId?: string | null;
+  /** Lead qualifying (src/lib/qualify.ts): the ⭐ badge, and a short line of the answers */ qualified?: boolean; qual?: string | null };
 export type LeadColumn = { key: LeadColumnKey; name: string; color: string; hint: string; count: number; cards: LeadCard[] };
 
 /** Where a card can be moved to by hand, from each column. New is where leads arrive; Confirmed and Not interested are the end. */
@@ -84,6 +85,9 @@ export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm }: {
                   <span className={`shrink-0 text-xs ${card.late ? "font-medium text-red-700" : "text-slate-500"}`}>{age(card.since)}</span>
                 </div>
                 <p className="mt-0.5 truncate text-xs text-slate-500">{[card.source, card.city].filter(Boolean).join(" · ")}</p>
+                {(card.qualified || card.qual) && <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-600">
+                  {card.qualified && <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900 ring-1 ring-amber-300">⭐ Qualified</span>}
+                  {!card.qualified && card.qual && <span className="truncate">{card.qual}</span>}</p>}
                 {card.note && <p className="mt-1 line-clamp-2 text-xs text-slate-600">{card.note}</p>}
                 {card.late && <p className="mt-1 text-xs text-red-700">Not contacted yet</p>}
                 {col.key === "booked" && (

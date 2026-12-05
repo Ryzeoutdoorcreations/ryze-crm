@@ -112,7 +112,10 @@ const MAX_ROUNDS = 6;
 /**
  * Answers the last question in `history`, streaming events to `emit`. Records the cost afterwards.
  */
-export async function ask(s: AiSession, history: ChatTurn[], deep: boolean, emit: (e: AskEvent) => void) {
+/** Voice mode: a live spoken back-and-forth, so answers are short (cheaper to read aloud, too). */
+const SPOKEN = `This is a live spoken conversation in voice mode: the person is talking to you and hears your answer read aloud. Answer in one to three short, natural spoken sentences. No markdown, links, lists, bullets or symbols. Round numbers when it helps ("about twelve thousand dollars"). If there's a lot to say, give the most important part and offer to go on. If what they said sounds cut off or unclear, ask a short follow-up question.`;
+
+export async function ask(s: AiSession, history: ChatTurn[], deep: boolean, emit: (e: AskEvent) => void, opts: { voice?: boolean } = {}) {
   if (!process.env.ANTHROPIC_API_KEY) return emit({ type: "error", text: "The AI assistant isn't set up yet. An owner needs to add the Anthropic API key in Netlify (Settings > AI assistant has the steps)." });
   if (!(await getSetting("ai.enabled"))) return emit({ type: "error", text: "The AI assistant is turned off right now. An owner can turn it on in Settings > AI assistant." });
   const budget = Number(await getSetting("ai.monthlyBudget")) || 0;
@@ -140,6 +143,7 @@ export async function ask(s: AiSession, history: ChatTurn[], deep: boolean, emit
         system: [
           { type: "text", text: STABLE, cache_control: { type: "ephemeral" } },
           { type: "text", text: personal(s, screens) },
+          ...(opts.voice ? [{ type: "text" as const, text: SPOKEN }] : []),
         ],
         tools: tools.map((t) => t.def),
         messages,

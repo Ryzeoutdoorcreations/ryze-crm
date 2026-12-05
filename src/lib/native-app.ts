@@ -57,3 +57,21 @@ export interface DictationPlugin {
 }
 export const Dictation = registerPlugin<DictationPlugin>("Dictation");
 export const hasNativeDictation = () => Capacitor.isNativePlatform() && Capacitor.isPluginAvailable("Dictation");
+
+/**
+ * AXIS hands-free voice mode with echo cancellation (ios/App/App/VoiceMode.swift, app 1.4+). The mic stays open and
+ * AXIS's voice plays through the same audio engine, so you can talk over AXIS to interrupt it.
+ */
+export interface VoiceModePlugin {
+  start(o: { lang: string; pauseSeconds?: number }): Promise<void>;
+  stop(): Promise<void>;
+  setMuted(o: { muted: boolean }): Promise<void>;
+  /** One MP3 clip as base64; resolves when it has played (or was cut off). */
+  play(o: { data: string }): Promise<{ interrupted: boolean }>;
+  stopPlaying(): Promise<void>;
+  addListener(event: "partial" | "utterance", fn: (e: { text: string }) => void): Promise<PluginListenerHandle>;
+  addListener(event: "level", fn: (e: { mic: number; out: number }) => void): Promise<PluginListenerHandle>;
+  addListener(event: "ended", fn: (e: { reason: string }) => void): Promise<PluginListenerHandle>;
+}
+export const VoiceMode = registerPlugin<VoiceModePlugin>("VoiceMode");
+export const hasNativeVoiceMode = () => Capacitor.isNativePlatform() && Capacitor.isPluginAvailable("VoiceMode");

@@ -24,7 +24,7 @@ export async function POST(req: Request) {
   const stream = new ReadableStream({
     async start(controller) {
       const emit = (e: AskEvent) => { try { controller.enqueue(enc.encode(`${JSON.stringify(e)}\n`)); } catch {} };
-      try { await ask(s, history, body?.deep === true, emit); }
+      try { await ask(s, history, body?.deep === true, emit, { voice: body?.voice === true }); }
       finally { controller.close(); }
     },
   });

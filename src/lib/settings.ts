@@ -102,6 +102,11 @@ export const SETTING_DEFAULTS = {
   "ai.voice": "Algenib", // David 2026-11-29 picked Algenib: Google Cloud voice for reading answers aloud; one of VOICES in src/lib/ai/voice.ts
   // How the voice should sound (Google Gemini voices follow it). Empty = Google's Chirp 3 HD voice with no style.
   "ai.voiceStyle": "Friendly, upbeat and natural, like a helpful coworker giving a quick update. Brisk pace, clear, American English. Not robotic or salesy.",
+  // Who reads answers aloud (David 2026-12-04 asked for more natural voices with speed control): "google" or "elevenlabs" (needs ELEVENLABS_API_KEY).
+  "ai.voiceProvider": "google",
+  "ai.elevenVoice": "", // ElevenLabs voice id picked in Settings > AI assistant; empty = the first voice on the account
+  "ai.elevenModel": "eleven_flash_v2_5", // eleven_flash_v2_5 (fastest, $0.04/1K chars) or eleven_multilingual_v2 (most natural, $0.08/1K)
+  "ai.voiceSpeed": 1, // reading speed for both providers, 0.7 to 1.2 (1 = normal)
   "ai.monthlyBudget": 50, // David 2026-11-29: the assistant stops answering for the rest of the month once this many dollars are spent
   "commissions.ratePercent": 10, // David 2026-11-29: reps get 10% of the gross contract total, paid once the job is complete and the money is collected
   // GoodLeap dealer fee by loan plan, one per line "Plan | fee %" (the plans Ryze uses, from David 2026-11-29; fees match GoodLeap's HE rate sheet updated 10.16.2026).

@@ -75,7 +75,7 @@
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>RyzeOS saves drawings and photos you choose to your photo library.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>RyzeOS uses the microphone when you ask AXIS a question by voice or record a video for a job or message.</string>
+	<string>RyzeOS uses the microphone when you talk with AXIS (voice questions and hands-free voice mode) or record a video for a job or message.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>RyzeOS turns what you say into text when you ask AXIS a question by voice.</string>
 	<key>UIBackgroundModes</key>

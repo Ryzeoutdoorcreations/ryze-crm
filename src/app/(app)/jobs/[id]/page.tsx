@@ -10,7 +10,7 @@ import { requireAccess } from "@/lib/auth";
 import { can, canDeleteJob, canSeeCosts } from "@/lib/permissions";
 import { assertCustomer } from "@/lib/scope";
 import { date, daysSince, phone, usd } from "@/lib/format";
-import { INVOICE_KINDS, INVOICE_STATUS, STATUS_STYLE, jobBalanceToBill } from "@/lib/invoices";
+import { INVOICE_KINDS, INVOICE_STATUS, STATUS_STYLE, fromJobber, jobBalanceToBill, openInJobber } from "@/lib/invoices";
 import { NewInvoiceForm } from "@/components/new-invoice-form";
 import { FinancingCard } from "@/components/financing-card";
 import { itemsOrderedAction, updateJobAction, voidAdjustmentAction } from "../actions";
@@ -343,9 +343,10 @@ export default async function JobPage({ params, searchParams }: { params: Promis
               <tr key={i.id} className="border-t border-slate-100 first:border-0">
                 <td className="py-1.5 pr-3"><Link href={`/invoices/${i.id}`} className="text-violet-700 hover:underline">#{i.number}</Link></td>
                 <td className="py-1.5 pr-3">{i.subject}{i.kind !== "standard" && <span className="ml-2 text-xs text-slate-500">{INVOICE_KINDS[i.kind]}</span>}</td>
-                <td className="py-1.5 pr-3"><span className={`text-xs rounded px-2 py-0.5 ${STATUS_STYLE[i.status] ?? ""}`}>{INVOICE_STATUS[i.status] ?? i.status}</span></td>
+                <td className="py-1.5 pr-3">{openInJobber(i) ? <span className="text-xs rounded px-2 py-0.5 bg-slate-100 text-slate-600">Open in Jobber</span>
+                  : <span className={`text-xs rounded px-2 py-0.5 ${STATUS_STYLE[i.status] ?? ""}`}>{INVOICE_STATUS[i.status] ?? i.status}</span>}</td>
                 <td className="py-1.5 pr-3 text-right tabular-nums">{usd(i.total, 2)}</td>
-                <td className="py-1.5 text-right tabular-nums text-slate-500">bal {usd(i.balance, 2)}</td></tr>))}
+                <td className="py-1.5 text-right tabular-nums text-slate-500">{fromJobber(i) ? "Jobber" : `bal ${usd(i.balance, 2)}`}</td></tr>))}
             </tbody></table>
           ) : <p className="text-sm text-slate-500">No invoices yet.</p>}
           {can(perms, "financials", "create") && <NewInvoiceForm customerId={job.customerId} jobId={job.id} back={`/jobs/${job.id}`} suggested={toBill} defaultKind={live.length ? "progress" : "deposit"} />}

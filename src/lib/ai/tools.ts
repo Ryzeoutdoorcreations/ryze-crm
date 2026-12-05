@@ -22,6 +22,8 @@ const TZ = "America/Phoenix";
 const when = (d: Date | null | undefined) => (d ? d.toLocaleString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : null);
 const day = (d: Date | null | undefined) => (d ? d.toLocaleDateString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", year: "numeric" }) : null);
 const money = (n: Prisma.Decimal | number | null | undefined) => (n == null ? null : Math.round(Number(n) * 100) / 100);
+/** Jobber invoices are history: collected and closed in Jobber, never owed in RyzeOS. */
+const JOBBER_NOTE = { fromJobber: "History only: collected and closed in Jobber, not owed in RyzeOS" };
 const addr = (p?: { street1: string | null; city: string | null; state: string | null; zip: string | null } | null) =>
   p ? [p.street1, [p.city, p.state].filter(Boolean).join(", "), p.zip].filter(Boolean).join(", ") || null : null;
 const contains = (q: string) => ({ contains: q, mode: "insensitive" as const });
@@ -96,7 +98,7 @@ const TOOLS: Tool[] = [
         can(p, "production") || can(p, "financials") ? db.job.findMany({ where: { customerId }, orderBy: { createdAt: "desc" }, take: 5,
           select: { id: true, number: true, title: true, contractValue: true, startAt: true, completedAt: true, stage: { select: { name: true } }, projectManager: { select: { name: true } } } }) : null,
         can(p, "financials") ? db.invoice.findMany({ where: { customerId }, orderBy: { createdAt: "desc" }, take: 5,
-          select: { id: true, number: true, subject: true, status: true, total: true, paid: true, balance: true, dueAt: true } }) : null,
+          select: { id: true, jobberId: true, number: true, subject: true, status: true, total: true, paid: true, balance: true, dueAt: true } }) : null,
         db.activity.findMany({ where: { customerId, type: { in: ["note", "call", "text", "email", "contact_attempt"] } }, orderBy: { occurredAt: "desc" }, take: 8,
           select: { type: true, body: true, occurredAt: true, user: { select: { name: true } } } }),
       ]);
@@ -106,7 +108,7 @@ const TOOLS: Tool[] = [
         appointments: appts?.map((a) => ({ when: when(a.startAt), type: a.type, status: a.status, rep: a.assignedTo?.name ?? "not assigned yet", shadowing: a.shadows.map((x) => x.name), notes: a.notes })),
         quotes: quotes?.map((q) => ({ number: q.number, title: q.title, status: q.status, total: money(q.total), discount: money(q.discount), sent: day(q.sentAt), approved: day(q.approvedAt), link: `/quotes/${q.id}` })),
         jobs: jobs?.map((j) => ({ number: j.number, title: j.title, stage: j.stage?.name, contractValue: money(j.contractValue), start: day(j.startAt), completed: day(j.completedAt), projectManager: j.projectManager?.name, ...(can(p, "production") ? { link: `/jobs/${j.id}` } : {}) })),
-        invoices: invoices?.map((i) => ({ number: i.number, subject: i.subject, status: i.status, total: money(i.total), paid: money(i.paid), balance: money(i.balance), due: day(i.dueAt), link: `/invoices/${i.id}` })),
+        invoices: invoices?.map((i) => ({ number: i.number, subject: i.subject, status: i.status, total: money(i.total), paid: money(i.paid), ...(i.jobberId ? JOBBER_NOTE : { balance: money(i.balance) }), due: day(i.dueAt), link: `/invoices/${i.id}` })),
         recentNotes: notes.map((n) => ({ when: when(n.occurredAt), type: n.type, by: n.user?.name, text: n.body?.slice(0, 400) })),
       };
     },
@@ -255,18 +257,19 @@ const TOOLS: Tool[] = [
 
   tool({
     name: "list_invoices",
-    description: "Invoices and what's owed: optionally by status (draft, sent, past_due, partial, paid, void) or customer name. Returns the total outstanding balance too.",
+    description: "Invoices and what's owed: optionally by status (draft, sent, past_due, partial, paid, void) or customer name. Returns the total outstanding balance too. Invoices imported from Jobber are history collected in Jobber: they are never owed in RyzeOS and are left out of the balance.",
     schema: { properties: { status: { type: "string" }, customerName: { type: "string" } } },
     input: z.object({ status: z.string().max(20).optional(), customerName: z.string().max(80).optional() }),
     allowed: (s) => can(s.perms, "financials"),
     run: async (s, { status, customerName }) => {
       const where: Prisma.InvoiceWhereInput = { AND: [invoiceScope(s), { customer: { isTest: false } }, status ? { status } : { status: { not: "void" } }, customerName ? { customer: { displayName: contains(customerName) } } : {}] };
-      const [rows, sum] = await Promise.all([
-        db.invoice.findMany({ where, orderBy: { updatedAt: "desc" }, take: 25, select: { id: true, number: true, subject: true, status: true, total: true, paid: true, balance: true, dueAt: true, customer: { select: { displayName: true } } } }),
+      const [rows, sum, owedHere] = await Promise.all([
+        db.invoice.findMany({ where, orderBy: { updatedAt: "desc" }, take: 25, select: { id: true, jobberId: true, number: true, subject: true, status: true, total: true, paid: true, balance: true, dueAt: true, customer: { select: { displayName: true } } } }),
         db.invoice.aggregate({ where, _sum: { balance: true }, _count: { _all: true } }),
+        db.invoice.aggregate({ where: { AND: [where, { jobberId: null }] }, _sum: { balance: true } }),
       ]);
-      return { matching: sum._count._all, totalBalanceOwed: money(sum._sum.balance ?? 0),
-        invoices: rows.map((i) => ({ number: i.number, customer: i.customer.displayName, subject: i.subject, status: i.status, total: money(i.total), paid: money(i.paid), balance: money(i.balance), due: day(i.dueAt), link: `/invoices/${i.id}` })) };
+      return { matching: sum._count._all, totalBalanceOwed: money(owedHere._sum.balance ?? 0),
+        invoices: rows.map((i) => ({ number: i.number, customer: i.customer.displayName, subject: i.subject, status: i.status, total: money(i.total), paid: money(i.paid), ...(i.jobberId ? JOBBER_NOTE : { balance: money(i.balance) }), due: day(i.dueAt), link: `/invoices/${i.id}` })) };
     },
   }),
 

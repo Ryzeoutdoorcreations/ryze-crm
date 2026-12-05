@@ -25,7 +25,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
   const [byStage, unpaid, found, total, sums] = await Promise.all([
     db.job.groupBy({ by: ["stageId"], where: scope, _count: true, _sum: { contractValue: true } }),
     // Jobber's export doesn't tie invoices to jobs, so this is every open invoice the user can see.
-    db.invoice.aggregate({ where: { status: { in: ["sent", "partial", "past_due"] }, customer: { isTest: false }, AND: [invoiceScope(session)] }, _sum: { balance: true } }),
+    db.invoice.aggregate({ where: { status: { in: ["sent", "partial", "past_due"] }, jobberId: null, customer: { isTest: false }, AND: [invoiceScope(session)] }, _sum: { balance: true } }),
     db.job.findMany({ where, orderBy: { number: "desc" }, skip: (p - 1) * PAGE, take: PAGE, include: {
       customer: { select: { id: true, displayName: true } }, stage: true, property: { select: { street1: true, city: true } },
       projectManager: { select: { name: true } } } }),

@@ -26,7 +26,7 @@ export default async function PublicInvoice({ params, searchParams }: { params: 
   const inv = await loadInvoice({ publicToken: token });
   if (!inv || inv.status === "draft") notFound();
   const online = (await onlinePayReady()) ? await payableNow(inv.id) : null;
-  const owing = inv.status !== "void" && Number(inv.balance) > 0;
+  const owing = inv.status !== "void" && !inv.jobberId && Number(inv.balance) > 0;
   const dueNow = inv.rows.find((r) => !r.done && !/GoodLeap/.test(r.label));
   return (
     <main className="min-h-screen bg-[#ecebe7] px-4 py-6 print:bg-white print:p-0">

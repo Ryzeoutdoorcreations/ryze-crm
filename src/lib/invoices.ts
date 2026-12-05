@@ -1,4 +1,6 @@
 /** Invoices beyond the contract deposit: create, send, record payments, void. Amounts are whole invoices (no line items yet). */
+import type { Prisma } from "@prisma/client";
+import type { Dot } from "@/components/simple-list";
 import { db } from "./db";
 import { paymentReceivedMessage } from "./customer-messages";
 import { audit } from "./audit";
@@ -13,6 +15,27 @@ export const STATUS_STYLE: Record<string, string> = {
   past_due: "bg-red-100 text-red-800", paid: "bg-green-100 text-green-800", void: "bg-slate-200 text-slate-500 line-through",
 };
 export const PAYMENT_METHODS = ["goodleap", "card", "ach", "check", "cash", "financing"] as const;
+
+/**
+ * Invoices imported from Jobber are history only (David, 2026-12-04). Jobber is still where they're collected and closed
+ * until the switch-over, so RyzeOS never treats them as owed: they're left out of unpaid and past-due totals, customer
+ * balances, the customer portal and the AI assistant, and they can't be paid, charged or emailed from RyzeOS. Their
+ * final status comes in with Settings > Jobber migration > Sync changes. Anything still unpaid after leaving Jobber is
+ * billed with a new RyzeOS invoice ("Bill the rest in RyzeOS" on the Jobber invoice).
+ */
+export const fromJobber = (inv: { jobberId?: string | null }) => !!inv.jobberId;
+/** Where-filter for invoices RyzeOS collects itself (everything not imported from Jobber). */
+export const COLLECTED_HERE = { jobberId: null } satisfies Prisma.InvoiceWhereInput;
+/** Open in Jobber: imported, with a balance Jobber hasn't closed yet. */
+export const openInJobber = (inv: { jobberId?: string | null; status: string; balance: unknown }) =>
+  fromJobber(inv) && Number(inv.balance) > 0 && !["draft", "void", "paid"].includes(inv.status);
+/** What RyzeOS counts as still owed on an invoice (nothing on Jobber history). */
+export const owedHere = (inv: { jobberId?: string | null; status: string; balance: unknown }) =>
+  !fromJobber(inv) && Number(inv.balance) > 0 && !["draft", "void", "paid"].includes(inv.status);
+/** Label and dot colour for a list row: Jobber invoices with a balance say "Open in Jobber" instead of Sent or Past due. */
+export const listStatus = (inv: { jobberId?: string | null; status: string; balance: unknown }, dots: Record<string, Dot>) =>
+  openInJobber(inv) ? { label: "Open in Jobber", dot: "gray" as Dot } : { label: INVOICE_STATUS[inv.status] ?? inv.status, dot: dots[inv.status] ?? ("gray" as Dot) };
+const JOBBER_NOTE = "This invoice came from Jobber. Collect it in Jobber; its final status comes over with Sync changes. If something is still owed after you leave Jobber, use Bill the rest in RyzeOS on the invoice.";
 
 /** Status from the money: paid in full, partly paid, past due, or as it was. */
 export function statusFor(inv: { status: string; total: number; paid: number; dueAt: Date | null }) {
@@ -43,6 +66,7 @@ export async function createInvoice(p: { customerId: string; jobId?: string | nu
 
 export async function markInvoiceSent(invoiceId: string, userId: string) {
   const inv = await db.invoice.findUniqueOrThrow({ where: { id: invoiceId } });
+  if (fromJobber(inv)) throw new Error(JOBBER_NOTE);
   if (inv.status !== "draft") return inv;
   const updated = await db.invoice.update({ where: { id: inv.id }, data: { status: statusFor({ ...inv, status: "sent", total: Number(inv.total), paid: Number(inv.paid) }), issuedAt: new Date() } });
   await db.activity.create({ data: { type: "invoice_sent", body: `Invoice #${inv.number} marked as sent`, customerId: inv.customerId, jobId: inv.jobId, userId } });
@@ -52,6 +76,7 @@ export async function markInvoiceSent(invoiceId: string, userId: string) {
 
 export async function recordPayment(invoiceId: string, p: { amount: number; method: string; reference?: string | null; receivedAt: Date }, userId: string | null) {
   const inv = await db.invoice.findUniqueOrThrow({ where: { id: invoiceId } });
+  if (fromJobber(inv)) throw new Error(JOBBER_NOTE);
   if (inv.status === "void") throw new Error("This invoice was voided.");
   if (!(p.amount > 0)) throw new Error("Enter the payment amount.");
   const paid = r2(Number(inv.paid) + p.amount), total = Number(inv.total);
@@ -63,6 +88,21 @@ export async function recordPayment(invoiceId: string, p: { amount: number; meth
   await db.activity.create({ data: { type: "payment", body: `Payment of $${p.amount.toFixed(2)} (${p.method}) on invoice #${inv.number}`, customerId: inv.customerId, jobId: inv.jobId, userId } });
   await audit(userId, "invoice", inv.id, "payment", { amount: p.amount, method: p.method });
   await paymentReceivedMessage(payment.id, userId);
+}
+
+/**
+ * After leaving Jobber: bills what a Jobber invoice still shows as owed with a new RyzeOS invoice (same customer and job),
+ * which RyzeOS then collects like any other. The Jobber invoice stays as history and never counts.
+ */
+export async function billJobberRest(invoiceId: string, userId: string) {
+  const inv = await db.invoice.findUniqueOrThrow({ where: { id: invoiceId } });
+  if (!openInJobber(inv)) throw new Error("Nothing is open on this Jobber invoice.");
+  const subject = `Balance from Jobber invoice #${inv.number}`;
+  const already = await db.invoice.findFirst({ where: { customerId: inv.customerId, subject, status: { not: "void" }, ...COLLECTED_HERE }, select: { id: true, number: true } });
+  if (already) throw new Error(`Invoice #${already.number} already bills this balance.`);
+  const made = await createInvoice({ customerId: inv.customerId, jobId: inv.jobId, kind: "standard", subject, amount: r2(Number(inv.balance)) }, userId);
+  await audit(userId, "invoice", inv.id, "billed_in_ryzeos", { newInvoiceId: made.id, amount: Number(inv.balance) });
+  return made;
 }
 
 /**

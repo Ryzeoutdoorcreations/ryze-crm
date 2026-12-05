@@ -100,6 +100,8 @@ export default function JobberDashboard({ initial, callback }: { initial: Jobber
         </div>
         <p className="mt-3 text-xs text-slate-500">You can close this page: it keeps going on its own. A big account can take an hour or more because Jobber limits how fast apps may read.
           Files are saved to {v.storage === "supabase" ? "Supabase Storage" : v.storage === "blobs" ? "Netlify storage (add the Supabase keys to use Supabase Storage)" : "the database (test copy)"}.</p>
+        <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">Invoices from Jobber are history only: keep collecting and closing them in Jobber. They never count as owed in RyzeOS and can&apos;t be paid here.
+          On your last day in Jobber, run <b>Sync changes</b> once more so their final paid status comes over. Anything still unpaid after that: open the invoice and tap <b>Bill the rest in RyzeOS</b>.</p>
       </Card>
 
       {run && (

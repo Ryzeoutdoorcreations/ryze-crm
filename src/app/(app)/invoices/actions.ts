@@ -3,7 +3,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
 import { assertCustomer, ownInvoice, ownJob } from "@/lib/scope";
-import { createInvoice, deleteInvoice, deletePayment, markInvoiceSent, recordPayment, restoreInvoice, voidInvoice } from "@/lib/invoices";
+import { billJobberRest, createInvoice, deleteInvoice, deletePayment, markInvoiceSent, recordPayment, restoreInvoice, voidInvoice } from "@/lib/invoices";
 import { canDeleteInvoice, canVoidInvoice } from "@/lib/permissions";
 import { db } from "@/lib/db";
 import { invoiceToken } from "@/lib/invoice-view";
@@ -34,8 +34,19 @@ export async function sendInvoiceAction(f: FormData) {
   const session = await requireAccess("financials", "edit");
   const id = str(f, "invoiceId");
   await ownInvoice(session, id);
-  await markInvoiceSent(id, session.user.id);
+  try { await markInvoiceSent(id, session.user.id); } catch (e) { fail(`/invoices/${id}`, e); }
   refresh(id);
+}
+
+/** A Jobber invoice still open after leaving Jobber: bill the balance with a new RyzeOS invoice. */
+export async function billJobberRestAction(f: FormData) {
+  const session = await requireAccess("financials", "create");
+  const id = str(f, "invoiceId");
+  await ownInvoice(session, id);
+  let newId = "";
+  try { newId = (await billJobberRest(id, session.user.id)).id; } catch (e) { fail(`/invoices/${id}`, e); }
+  refresh(id);
+  redirect(`/invoices/${newId}?ok=${encodeURIComponent("New RyzeOS invoice made for the Jobber balance. It's a draft: email it or mark it sent.")}`);
 }
 
 /** Emails the customer their invoice link (and marks a draft as sent). */
@@ -43,7 +54,8 @@ export async function emailInvoiceAction(f: FormData) {
   const session = await requireAccess("financials", "edit");
   const id = str(f, "invoiceId");
   await ownInvoice(session, id);
-  const inv = await markInvoiceSent(id, session.user.id);
+  let inv: Awaited<ReturnType<typeof markInvoiceSent>>;
+  try { inv = await markInvoiceSent(id, session.user.id); } catch (e) { return fail(`/invoices/${id}`, e); }
   if (inv.status === "void") return fail(`/invoices/${id}`, new Error("This invoice was voided."));
   const token = await invoiceToken(id);
   const balance = Number(inv.balance);

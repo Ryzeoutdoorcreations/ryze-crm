@@ -109,7 +109,8 @@ export async function signChangeOrder(token: string, sig: { name: string; signat
 async function jobInvoice(jobId: string) {
   const job = await db.job.findUniqueOrThrow({ where: { id: jobId }, select: { quote: { select: { contract: { select: { id: true } } } } } });
   const contractId = job.quote?.contract?.id;
-  const live = await db.invoice.findMany({ where: { status: { not: "void" }, OR: [{ jobId }, ...(contractId ? [{ contractId }] : [])] }, orderBy: { createdAt: "asc" } });
+  // Never a Jobber invoice (history, collected in Jobber): a change order on a Jobber job gets its own RyzeOS invoice.
+  const live = await db.invoice.findMany({ where: { status: { not: "void" }, jobberId: null, OR: [{ jobId }, ...(contractId ? [{ contractId }] : [])] }, orderBy: { createdAt: "asc" } });
   return live.find((i) => i.kind === "project") ?? live[live.length - 1] ?? null;
 }
 

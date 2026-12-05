@@ -20,7 +20,7 @@ import { textTemplates as templatesFor } from "@/lib/text-templates";
 import { customerTexts } from "../../texts/actions";
 import { textingReady } from "@/lib/texting";
 import { NewInvoiceForm } from "@/components/new-invoice-form";
-import { INVOICE_STATUS } from "@/lib/invoices";
+import { fromJobber, listStatus, owedHere } from "@/lib/invoices";
 import { Directions } from "@/components/directions";
 import { serviceState } from "@/lib/warranty";
 import { RowList, shortDate, addressLine, type ListRow } from "@/components/simple-list";
@@ -188,7 +188,8 @@ export default async function CustomerPage({ params, searchParams }: { params: P
     db.customerMessage.findFirst({ where: { customerId: c.id, channels: { not: "pending" } }, orderBy: { sentAt: "desc" }, select: { body: true, kind: true, channels: true, sentAt: true } }),
   ]);
   const lastAct = c.activities.find((a) => ["text", "email", "call", "contact_attempt", "quote_sent"].includes(a.type));
-  const balance = c.invoices.reduce((s, i) => s + Number(i.balance), 0);
+  // Jobber invoices are history (collected in Jobber), so they never add to what the customer owes here.
+  const balance = c.invoices.filter((i) => !fromJobber(i)).reduce((s, i) => s + Number(i.balance), 0);
   const lifetime = c.invoices.filter((i) => i.status !== "void").reduce((s, i) => s + Number(i.paid), 0);
   const home = c.properties[0];
   const fullAddress = home ? addressOf(home)
@@ -225,9 +226,9 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const serviceRows: ListRow[] = c.serviceCalls.map((x) => { const st = serviceState(x);
     return { id: x.id, href: can(perms, "warranty") ? `/service/${x.id}` : undefined, name: x.issue.split("\n")[0], sub: [`Service #${x.number}`, shortDate(x.createdAt)],
       status: { label: st.label, dot: st.dot }, flag: x.status === "open" && x.coverage === "billable" ? "Billable" : null }; });
-  const invoiceRows: ListRow[] = c.invoices.map((i) => { const open = Number(i.balance) > 0 && !["draft", "void", "paid"].includes(i.status);
+  const invoiceRows: ListRow[] = c.invoices.map((i) => { const open = owedHere(i);
     return { id: i.id, href: `/invoices/${i.id}`, name: bare(i.subject) ?? `Invoice #${i.number}`, sub: [open && i.dueAt ? `Due ${shortDate(i.dueAt)}` : shortDate(i.issuedAt ?? i.createdAt), `#${i.number}`],
-      status: { label: INVOICE_STATUS[i.status] ?? i.status, dot: INVOICE_DOTS[i.status] ?? "gray" }, right: open ? `${usd(i.balance, 2)} due` : usd(i.total, 2), action: invoiceTrash(i) }; });
+      status: listStatus(i, INVOICE_DOTS), right: open ? `${usd(i.balance, 2)} due` : usd(i.total, 2), action: invoiceTrash(i) }; });
   const seeCos = canSeeChangeOrders(perms), canCo = canEditChangeOrders(perms);
   const changeOrders = seeCos ? c.changeOrders : [];
   const coRows: ListRow[] = changeOrders.map((k) => { const [label, dot] = CO_STATUS[k.status] ?? [k.status, "gray"];
@@ -245,7 +246,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       dateLabel: k.signedAt ? "Signed" : k.sentAt ? "Sent" : "Created", date: shortDate(k.signedAt ?? k.sentAt ?? k.createdAt), sort: t(k.signedAt ?? k.sentAt ?? k.createdAt), status: contractRows[i].status ?? null, amount: [usd(k.total, 2)] })),
     ...c.jobs.map((j, i): WorkRow => ({ id: j.id, kind: "job", href: jobRows[i].href, title: `Job #${j.number}`, sub: bare(j.title),
       dateLabel: j.startAt ? "Scheduled for" : "Created", date: shortDate(j.startAt ?? j.createdAt), sort: t(j.createdAt), status: jobRows[i].status ?? null, amount: [usd(j.contractValue, 2)] })),
-    ...(can(perms, "financials") ? c.invoices.map((inv, i): WorkRow => { const open = Number(inv.balance) > 0 && !["draft", "void", "paid"].includes(inv.status);
+    ...(can(perms, "financials") ? c.invoices.map((inv, i): WorkRow => { const open = owedHere(inv);
       return { id: inv.id, kind: "invoice", href: invoiceRows[i].href, title: `Invoice #${inv.number}`, sub: bare(inv.subject),
         dateLabel: open && inv.dueAt ? "Due on" : inv.issuedAt ? "Issued" : "Created", date: shortDate(open && inv.dueAt ? inv.dueAt : inv.issuedAt ?? inv.createdAt), sort: t(inv.issuedAt ?? inv.createdAt),
         status: invoiceRows[i].status ?? null, amount: open ? [`Total ${usd(inv.total, 2)}`, `Balance ${usd(inv.balance, 2)}`] : [usd(inv.total, 2)], action: invoiceRows[i].action }; }) : []),

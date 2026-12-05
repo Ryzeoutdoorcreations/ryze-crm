@@ -61,7 +61,9 @@ export function navFor(session: Session, opts: { messages: boolean } = { message
     : n.href === "/gallery" ? canSeeGallery(session.perms)
     : n.href === "/bills" ? canSeeCosts(session.perms) && can(session.perms, "production") // same rule as canSeeBills
 
-    : n.href === "/slots" ? canSeeSlots(session.perms)
+    : n.href === "/slots" ? canSeeSlots(session.perms, session.user.role.ownRecordsOnly)
+    // Assign Sales Appointment is for the office; Sales Reps only see their own appointments (David 2026-12-05).
+    : n.href === "/calendar" ? can(session.perms, "scheduling") && !session.user.role.ownRecordsOnly
     : n.href === "/change-orders" ? canSeeChangeOrders(session.perms)
     : n.href === "/my-commissions" ? canSeeMyCommissions(session.perms)
     // Book New Lead needs Leads "Add", not "See": brand ambassadors can book leads without seeing everyone else's.

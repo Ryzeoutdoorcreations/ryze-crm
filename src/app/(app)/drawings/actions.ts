@@ -9,6 +9,7 @@ import { setSetting } from "@/lib/settings";
 import { cleanDrawing, cleanFills, cleanLook, CATEGORIES, type ShapeItem } from "@/lib/site-drawing";
 import { drawingKits, drawingLineLooks, drawingSymbols, quoteFromDrawing, type StoredSymbol } from "@/lib/site-drawings";
 import { locate } from "@/lib/geo";
+import { storeDrawingDesign } from "@/lib/drawing-design-store";
 import { PROPERTY_ORDER } from "@/lib/properties";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -160,4 +161,20 @@ export async function saveLineLook(productId: string, look: unknown) {
   await setSetting("drawings.lineLooks", JSON.stringify(looks), session.user.id);
   revalidatePath("/settings/drawing-shapes");
   return { ok: true as const };
+}
+
+/**
+ * Autosave from the Pergola / Outdoor kitchen / Fire pit builders opened inside the drawing (David 2026-12-05): onto the
+ * drawing's draft quote (with its quote lines), or kept with the drawing until "Make quote".
+ */
+export async function saveDrawingDesign(drawingId: string, kind: "pergola" | "bbq", json: string, snapshot: string | null): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const { session, d } = await ownDrawing(drawingId);
+    if (kind !== "pergola" && kind !== "bbq") return { ok: false, error: "Unknown design." };
+    let raw: unknown;
+    try { raw = JSON.parse(json); } catch { return { ok: false, error: "Couldn't read the design." }; }
+    const r = await storeDrawingDesign(drawingId, d.customerId, session.user.id, kind, raw, snapshot);
+    if (r.quoteId) revalidatePath(`/quotes/${r.quoteId}`);
+    return { ok: true };
+  } catch (e) { return { ok: false, error: (e as Error).message || "Couldn't save." }; }
 }

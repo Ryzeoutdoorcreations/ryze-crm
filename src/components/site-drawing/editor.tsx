@@ -28,7 +28,17 @@ import { saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing,
 import { drawingPicture } from "./picture";
 import dynamic from "next/dynamic";
 import type { YardDesigns } from "./yard-3d";
-import { PAVER_COLORS, paverOf, type ModelSpot } from "@/lib/site-drawing";
+import { PAVER_COLORS, paverOf, type ModelSpot, type DesignTag } from "@/lib/site-drawing";
+import { EMPTY_DESIGN, designPalette, pergolaLines, type PergolaChoices, type PergolaDesign, type PergolaPrices } from "@/lib/pergola-design";
+import { EMPTY_BBQ, EMPTY_FIREPIT, bbqLines, bbqPalette, frontEdge, newFirepit, newIsland, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices } from "@/lib/bbq-design";
+import { bbqPieces, boxCenter, pergolaPieces, placePieces } from "@/lib/drawing-designs";
+import { saveDrawingDesign } from "@/app/(app)/drawings/actions";
+
+// The pergola / BBQ builders (three.js) only load when one of the tools is opened
+const PergolaDesigner = dynamic(() => import("@/components/pergola/pergola-designer").then((m) => m.PergolaDesigner), { ssr: false,
+  loading: () => <div className="grid min-h-[60vh] place-items-center text-sm text-slate-500">Opening the pergola builder…</div> });
+const BbqDesigner = dynamic(() => import("@/components/bbq/bbq-designer").then((m) => m.BbqDesigner), { ssr: false,
+  loading: () => <div className="grid min-h-[60vh] place-items-center text-sm text-slate-500">Opening the builder…</div> });
 
 // View in 3D: three.js only loads when it's opened
 const Yard3DView = dynamic(() => import("./yard-3d").then((m) => m.Yard3DView), { ssr: false,
@@ -65,7 +75,12 @@ type Props = {
   ops?: { id: string; note: string } | null;
   /** The client's 3D pergola / BBQ designs, dropped into View in 3D */
   designs?: YardDesigns;
+  /** The Pergola / Outdoor kitchen / Fire pit tools (David 2026-12-05): the same builders as the quote's, opened right in the drawing */
+  builder?: DrawingBuilder;
 };
+export type DrawingBuilder = { pergola: PergolaDesign | null; bbq: BbqDesign | null; quote: number | null; pergolaChoices: PergolaChoices; bbqChoices: BbqChoices;
+  prices: BbqPrices; pergolaPrices: PergolaPrices; accessories: Accessory[] };
+type BuilderOpen = { kind: "pergola" | "bbq"; start: "island" | "firepit" | null; initial: PergolaDesign | BbqDesign; link?: string | null };
 const TEXT_SIZES = [{ k: 0.75, l: "S" }, { k: 1, l: "M" }, { k: 1.5, l: "L" }, { k: 2, l: "XL" }, { k: 3, l: "XXL" }];
 
 /** A fill choice's little square (pattern or colour) */
@@ -143,6 +158,10 @@ const ICON = {
   dims: "M3 8h18M3 5v6M21 5v6M3 15h8v5H3zM14 15h7v5h-7z",
   attributes: "M4 6h16M4 12h16M4 18h10",
   trash: "M4 7h16M10 11v6M14 11v6M5 7l1 13h12l1-13M9 7V4h6v3",
+  pergola: "M2 6h20M2 9h20M5 3v3M9.5 3v3M14.5 3v3M19 3v3M4 9v12M20 9v12",
+  kitchen: "M3 11h18v9H3zM3 14.5h18M7 11V7h10v4M9 7V4.5M15 7V4.5M8 17.5h2M14 17.5h2",
+  firepit: "M3 16h18v4H3zM12 3c1.5 2.5 4 4 4 7.5a4 4 0 01-8 0c0-1.8 1-3 2-4 .2 1.6.9 2.5 2 3 .4-2-.3-4.3 0-6.5z",
+  cube: "M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12L4 7.5M12 12v9",
   undo: "M9 14L4 9l5-5M4 9h11a5 5 0 010 10h-3",
   redo: "M15 14l5-5-5-5M20 9H9a5 5 0 000 10h3",
   layers: "M12 3l9 5-9 5-9-5zM3 13l9 5 9-5",
@@ -384,6 +403,9 @@ export function SiteDrawingEditor(p: Props) {
   /** View in 3D, and where the pergola / BBQ designs were moved to in it */
   const [show3d, setShow3d] = useState(false);
   const [models, setModels] = useState<ModelSpot[]>(p.data.models ?? []);
+  /** The Pergola / Outdoor kitchen / Fire pit builders: the designs as last saved, and the one open now */
+  const [built, setBuilt] = useState<{ pergola: PergolaDesign | null; bbq: BbqDesign | null }>({ pergola: p.builder?.pergola ?? null, bbq: p.builder?.bbq ?? null });
+  const [building, setBuilding] = useState<BuilderOpen | null>(null);
   const symbolShape = useRef<string | null>(null);
 
   // ───── the canvas: feet around a fixed origin, a view (centre in feet, pixels per foot) and the screen size ─────
@@ -888,7 +910,7 @@ export function SiteDrawingEditor(p: Props) {
         for (const id of G.ids) {
           preview[id] = rotateAround(ftOf.get(id) ?? [], G.c, (deg * Math.PI) / 180);
           const s = shapes.find((x) => x.id === id);
-          if (s && symOf(s)) rot[id] = (s.rot ?? 0) + deg;
+          if (s && (symOf(s) || s.design)) rot[id] = (s.rot ?? 0) + deg;
         }
         setLive({ preview, rot, note: `Turned ${deg}°` });
         return;
@@ -1160,7 +1182,7 @@ export function SiteDrawingEditor(p: Props) {
   };
   const rotateSel = (deg: number) => {
     const c = groupCenter(), map: Record<string, XY[]> = {}, extra: Record<string, Partial<Shape>> = {};
-    for (const s of selected) { map[s.id] = rotateAround(ftOf.get(s.id) ?? [], c, (deg * Math.PI) / 180); if (symOf(s)) extra[s.id] = { rot: (s.rot ?? 0) + deg }; }
+    for (const s of selected) { map[s.id] = rotateAround(ftOf.get(s.id) ?? [], c, (deg * Math.PI) / 180); if (symOf(s) || s.design) extra[s.id] = { rot: (s.rot ?? 0) + deg }; }
     setPts(map, extra);
   };
   /** Fill colour or texture on the picked areas (null takes it off) */
@@ -1363,13 +1385,122 @@ export function SiteDrawingEditor(p: Props) {
       return [{ ...pr, qty, total: qty * pr.price, tons: perIds.get(id)?.unit }];
     });
     // Operations & Logistics is added to every drawing quote (the server does the same when the quote is made)
-    if (out.length && !out.some((l) => OPS_ITEM.test(l.name))) {
+    if ((out.length || shapes.some((x) => x.design)) && !out.some((l) => OPS_ITEM.test(l.name))) {
       const ops = (p.ops ? p.products.find((x) => x.id === p.ops!.id) : undefined) ?? p.products.find((x) => OPS_ITEM.test(x.name));
       out.push(ops ? { ...ops, qty: 1, total: ops.price, note: p.ops?.id === ops.id ? p.ops.note : undefined } : { id: "ops", name: OPS_FALLBACK.name, unit: "EACH", price: OPS_FALLBACK.price, section: null, sku: null, qty: 1, total: OPS_FALLBACK.price });
     }
     return out;
   }, [shapes, measured, productById, p.products, p.ops, turfFor, overFor, blockFor]);
-  const missing = shapes.filter((s) => !s.items.length && !isReference(s.category));
+  const missing = shapes.filter((s) => !s.items.length && !s.design && !isReference(s.category));
+
+  // ───── Pergola / Outdoor kitchen / Fire pit builders inside the drawing (David 2026-12-05) ─────
+  /** Opens a builder. `link`: a pergola area drawn by hand that the new pergola design takes the place of (and its size). */
+  const openBuilder = (tool: "pergola" | "kitchen" | "firepit", link: string | null = null) => {
+    if (!p.builder) return;
+    setMenu(null); setPanel("none"); setPop(null); cancelDraw();
+    if (tool === "pergola") {
+      let initial = built.pergola ?? EMPTY_DESIGN;
+      const ls = link ? shapes.find((x) => x.id === link) : null;
+      if (ls && !built.pergola?.width) {
+        const pts = ftOf.get(ls.id) ?? [];
+        const fp = footprintFt(ls.points) ?? { width: 12, length: 12 };
+        const w = pts.length === 4 ? dist(pts[0], pts[1]) : fp.width, dd = pts.length === 4 ? dist(pts[1], pts[2]) : fp.length;
+        initial = { ...initial, width: Math.max(4, Math.round(w)), depth: Math.max(4, Math.round(dd)) };
+      }
+      setBuilding({ kind: "pergola", start: null, initial, link: ls?.id ?? null });
+      return;
+    }
+    const b = built.bbq;
+    let initial: BbqDesign;
+    if (tool === "kitchen") initial = !b ? EMPTY_BBQ : b.islands.length ? b
+      : { ...b, islands: [{ ...newIsland(0), z: b.firepits.length ? Math.floor(Math.min(...b.firepits.map((f) => f.z)) - 8) : 0 }] };
+    else if (!b) initial = EMPTY_FIREPIT;
+    else if (b.firepits.length) initial = b;
+    else { const f = frontEdge(b); initial = { ...b, firepits: [{ ...newFirepit(0, b.islands.length > 0), x: b.islands[0]?.x ?? 0, z: f === null ? 0 : Math.ceil(f + 6 + 2) }] }; }
+    setBuilding({ kind: "bbq", start: tool === "kitchen" ? "island" : "firepit", initial });
+  };
+
+  /**
+   * The finished design goes on the drawing as its footprint (priced by the builder's own quote lines, never by drawing
+   * items). Pieces already on the drawing keep where the rep put them and how far they're turned; new ones go next to
+   * them the way the builder lays them out, or in the middle of the screen.
+   */
+  const placeDesign = (kind: "pergola" | "bbq", design: PergolaDesign | BbqDesign, link: string | null) => {
+    const pieces = kind === "pergola" ? pergolaPieces(design as PergolaDesign) : bbqPieces(design as BbqDesign);
+    const tags: DesignTag[] = kind === "pergola" ? ["pergola"] : ["bbq", "firepit"];
+    const linked = link ? shapes.find((x) => x.id === link) : null;
+    type Fit = { at: XY; c: XY; rot: number };
+    const groups = tags.map((tag) => {
+      const pcs = pieces.filter((x) => x.tag === tag), old = shapes.filter((x) => x.design === tag);
+      let fit: Fit | null = null;
+      if (pcs.length && old.length) fit = { at: boxCenter(old.map((x) => ftOf.get(x.id) ?? [])), c: boxCenter(pcs.map((x) => x.pts)), rot: old[0].rot ?? 0 };
+      else if (pcs.length && linked && tag === "pergola") {
+        const pts = ftOf.get(linked.id) ?? [];
+        const a = pts.length > 1 ? (Math.atan2(pts[1][1] - pts[0][1], pts[1][0] - pts[0][0]) * 180) / Math.PI : 0;
+        fit = { at: centroid(pts), c: [0, 0], rot: Math.round(((a % 180) + 180) % 180) };
+      }
+      return { tag, pcs, old, fit };
+    });
+    const v = viewRef.current, all = pieces.map((x) => x.pts), allC = boxCenter(all);
+    // a brand-new design goes in the middle of the screen, or beside the other builder designs so it doesn't sit on them
+    const others = shapes.filter((x) => x.design && !tags.includes(x.design)).flatMap((x) => ftOf.get(x.id) ?? []);
+    let start: XY = [v.cx, v.cy];
+    if (others.length && all.flat().length) {
+      const ob = bbox(others), nb = bbox(all.flat()), hw = (nb.x1 - nb.x0) / 2, hh = (nb.y1 - nb.y0) / 2;
+      if (start[0] + hw > ob.x0 && start[0] - hw < ob.x1 && start[1] + hh > ob.y0 && start[1] - hh < ob.y1) start = [ob.x1 + 4 + hw, (ob.y0 + ob.y1) / 2];
+    }
+    const anchor = groups.find((g) => g.fit);
+    let next = shapes.filter((x) => !tags.includes(x.design as DesignTag) && x.id !== linked?.id);
+    const added: Shape[] = [];
+    for (const g of groups) {
+      if (!g.pcs.length) continue;
+      // a piece new to the drawing keeps its spot from the builder next to the ones already placed
+      const fit: Fit = g.fit ?? (anchor?.fit ? { ...anchor.fit, c: boxCenter(anchor.pcs.map((x) => x.pts)) } : { at: start, c: allC, rot: 0 });
+      const placed = placePieces(g.pcs.map((x) => x.pts), fit.c, fit.at, fit.rot);
+      g.pcs.forEach((pc, i) => added.push({ id: rid(), kind: "area", category: pc.tag === "pergola" ? "pergola" : "kitchen3d", label: pc.label,
+        points: placed[i].map(frame.toLL), items: [], design: pc.tag, ...(fit.rot % 360 ? { rot: ((fit.rot % 360) + 360) % 360 } : {}), z: 5 }));
+    }
+    next = [...next, ...added];
+    commit(next);
+    // and it's added to View in 3D, standing on its footprint
+    setModels((m) => {
+      const keep = m.filter((x) => !tags.includes(x.kind));
+      const on = tags.filter((t) => added.some((a) => a.design === t));
+      return [...keep, ...on.map((t): ModelSpot => {
+        const prev = m.find((x) => x.kind === t && !x.hidden);
+        const a = added.find((x) => x.design === t)!;
+        return prev && !prev.auto && groups.find((g) => g.tag === t)?.old.length ? prev : { kind: t, at: a.points[0], rot: 0, auto: true };
+      })];
+    });
+    later();
+    if (added.length) { setSelIds(added.map((x) => x.id)); setFlash(`${kind === "pergola" ? "Pergola" : added.length > 1 ? "Outdoor kitchen and fire pit" : added[0].design === "firepit" ? "Fire pit" : "Outdoor kitchen"} placed on the drawing. Drag it where it goes.`); }
+    else if (kind === "pergola") setFlash("Pick the pergola's size in the builder to put it on the drawing.");
+  };
+
+  /** The builder's own quote lines, shown with the drawing's so the total matches the quote */
+  const builderLines = useMemo(() => {
+    const out: { key: string; name: string; total: number }[] = [];
+    const b = built.bbq, pb = p.builder, pd = built.pergola;
+    if (pb && pd?.width && pd.depth) out.push({ key: "pergola3d", name: `Pergola ${pd.width} × ${pd.depth} ft (3D builder)`,
+      total: pergolaLines(pd, pb.pergolaPrices).filter((l) => !l.isOptional).reduce((s2, l) => s2 + l.quantity * l.unitPrice, 0) });
+    if (pb && b && (b.islands.length || b.firepits.length)) {
+      const acc = new Map(pb.accessories.map((a) => [a.id, a]));
+      const t = bbqLines(b, pb.prices, { islandPerFt: 0, stonePerSqft: 0, barPerFt: 0, pitGas: 0, gasLine: 0 }, acc).filter((l) => !l.isOptional).reduce((s2, l) => s2 + l.quantity * l.unitPrice, 0);
+      out.push({ key: "bbq3d", name: b.islands.length && b.firepits.length ? "Outdoor kitchen & fire pit (3D builder)" : b.islands.length ? "Outdoor kitchen (3D builder)" : "Fire pit (3D builder)", total: t });
+    }
+    return out;
+  }, [built.bbq, built.pergola, p.builder]);
+
+  /** View in 3D: the designs built in this drawing win over ones found on the client's other quotes */
+  const yardDesigns = useMemo((): YardDesigns => {
+    const pb = p.builder, fallback = p.designs ?? { pergola: null, bbq: null };
+    if (!pb) return fallback;
+    const pd = built.pergola, bd = built.bbq;
+    return {
+      pergola: pd?.width && pd.depth ? { design: pd, palette: designPalette(pd, pb.pergolaChoices), quote: pb.quote ?? 0 } : fallback.pergola,
+      bbq: bd && (bd.islands.length || bd.firepits.length) ? { design: bd, palette: bbqPalette(bd, pb.bbqChoices), accessories: pb.accessories.map((a) => ({ ...a, price: 0, cost: 0, description: null })), quote: pb.quote ?? 0 } : fallback.bbq,
+    };
+  }, [built, p.builder, p.designs]);
 
   const makeQuote = async () => {
     setBusy("Making the drawing picture…"); setProblem(null);
@@ -1810,10 +1941,17 @@ export function SiteDrawingEditor(p: Props) {
               {shapes.filter((s) => s.kind === "area" && s.id !== sel.id && s.category !== "cutout").map((s) => <option key={s.id} value={s.id}>{s.label || categoryOf(s.category).label}</option>)}
             </select></label>)}
 
-        {foot && (
+        {sel.design ? (
+          <div className="rounded-xl border border-violet-200 bg-violet-50 p-3 text-sm text-violet-900" data-testid="design-shape">
+            <p className="font-semibold">Built in 3D</p>
+            <p className="mt-0.5 text-violet-800">Priced by the {sel.design === "pergola" ? "pergola" : "outdoor kitchen & fire pit"} builder, so the quote gets the same lines as the builder. Move or turn it here; change its size and options in the builder. Deleting it here only takes it off the drawing.</p>
+            {p.builder && <button onClick={() => openBuilder(sel.design === "pergola" ? "pergola" : sel.design === "firepit" ? "firepit" : "kitchen")} className={`${btn} mt-2 w-full bg-violet-700 text-white`}>Edit in 3D</button>}
+          </div>
+        ) : foot && (
           <div className="rounded-xl border border-violet-200 bg-violet-50 p-3 text-sm text-violet-900">
             <p className="font-semibold">Pergola about {foot.width} × {foot.length} ft</p>
-            <p className="mt-0.5 text-violet-800">{sel.pergolaDesignId ? "A 3D design is linked to this pergola." : "Design it in 3D from the quote once this drawing is quoted."}</p>
+            <p className="mt-0.5 text-violet-800">{p.builder && p.canEdit ? `Build it in 3D: it opens the pergola builder at this size${built.pergola?.width ? " (this drawing already has a pergola design; this area takes its place)" : ""}, and its own price replaces any items on this area.` : "Design it in 3D from the quote once this drawing is quoted."}</p>
+            {p.builder && p.canEdit && <button onClick={() => openBuilder("pergola", sel.id)} className={`${btn} mt-2 w-full bg-violet-700 text-white`} data-testid="build-pergola-3d">Build this pergola in 3D</button>}
           </div>)}
 
         {isOutline(sel.category) && p.canEdit && (
@@ -1955,7 +2093,7 @@ export function SiteDrawingEditor(p: Props) {
     </SidePanel>
   );
 
-  const total = lines.reduce((t, l) => t + l.total, 0);
+  const total = lines.reduce((t, l) => t + l.total, 0) + builderLines.reduce((t, l) => t + l.total, 0);
   const quotePanel = (
     <SidePanel title="Quote from this drawing" onClose={() => setPanel("none")}>
       {lines.length ? <>
@@ -1963,6 +2101,10 @@ export function SiteDrawingEditor(p: Props) {
           <li key={l.id} className="flex gap-3 px-3 py-2.5"><span className="min-w-0 flex-1"><span className="block font-medium text-slate-900">{l.name}</span>
             <span className="text-xs text-slate-500">{l.turf ? <>{l.qty.toLocaleString()} sq ft installed{l.turf.inst ? ` × $${l.turf.inst.price.toFixed(2)}` : ""} + {l.turf.bought.toLocaleString()} sq ft {l.turf.over !== undefined ? `of product${l.turf.pallet ? ` (${l.turf.bought / l.turf.pallet} × ${l.turf.pallet} sq ft pallets)` : ""}` : "of turf (full rolls)"} × ${l.turf.rate.toFixed(2)}</> : <>{l.qty.toLocaleString()} {l.tons ? (l.qty === 1 ? l.tons : `${l.tons}s`) : UNIT_LABEL[l.unit]} × ${l.price.toFixed(2)}{l.note ? ` · ${l.note}` : ""}</>}</span></span>
             <span className="shrink-0 tabular-nums text-slate-800">{usd(l.total)}</span></li>))}
+          {builderLines.map((l) => (
+            <li key={l.key} className="flex gap-3 px-3 py-2.5" data-testid={`quote-${l.key}`}><span className="min-w-0 flex-1"><span className="block font-medium text-slate-900">{l.name}</span>
+              <span className="text-xs text-slate-500">Priced by the builder, the same lines as on the quote</span></span>
+              <span className="shrink-0 tabular-nums text-slate-800">{usd(l.total)}</span></li>))}
           <li className="flex px-3 py-2.5 font-bold text-slate-900"><span className="flex-1">Estimated total</span><span className="tabular-nums">{usd(total)}</span></li>
         </ul>
         <p className="text-xs text-slate-500">Price book prices. Change prices, add other items and discounts on the quote. Turf and paver choices from the price book come along as options for the customer.</p>
@@ -2042,6 +2184,10 @@ export function SiteDrawingEditor(p: Props) {
     <nav className="absolute inset-x-0 bottom-0 z-[1002] flex gap-0.5 overflow-x-auto border-t border-slate-200 bg-white px-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))] pt-1 md:inset-x-auto md:bottom-0 md:right-0 md:top-0 md:w-[5.75rem] md:flex-col md:items-center md:overflow-y-auto md:border-l md:border-t-0 md:px-0 md:py-2"
       aria-label="Drawing tools">
       {!symbolMode && railBtn("products", "Products", ICON.products, panel === "products" || !!drawAs.productId, () => { setMenu(null); setPanel(panel === "products" ? "none" : "products"); })}
+      {/* the 3D builders, right here in the drawing (David 2026-12-05) */}
+      {!symbolMode && p.builder && railBtn("b-pergola", "Pergola", ICON.pergola, building?.kind === "pergola", () => openBuilder("pergola"))}
+      {!symbolMode && p.builder && railBtn("b-kitchen", "Kitchen", ICON.kitchen, building?.start === "island", () => openBuilder("kitchen"))}
+      {!symbolMode && p.builder && railBtn("b-firepit", "Fire pit", ICON.firepit, building?.start === "firepit", () => openBuilder("firepit"))}
       {railBtn("multi", "Multi-Select", ICON.multi, tool === "multi", () => { cancelDraw(); setTool(tool === "multi" ? "select" : "multi"); setMenu(null); })}
       {railBtn("draw", "Draw", ICON.draw, menu === "draw" || (activeDef?.group === "draw" && tool !== "wall"), () => openGroup("draw"))}
       {railBtn("wall", "Wall", ICON.wall, tool === "wall", () => { setMenu(null); setDraft([]); setLive({}); setDrawAs({}); pick([]); setTool(tool === "wall" ? "select" : "wall"); })}
@@ -2277,6 +2423,7 @@ export function SiteDrawingEditor(p: Props) {
               {!(sel?.kind === "text") && barAction("mirror", "Mirror", ICON.mirror, mirrorSel)}
               {barAction("fit", "Zoom to Fit", ICON.fit, () => fitTo(selIds.flatMap((id) => ftOf.get(id) ?? [])))}
               {sel && sel.kind !== "text" && !symbolMode && barAction("products", "Products", ICON.products, () => setPanel(panel === "products" ? "none" : "products"), panel === "products" ? "text-orange-600" : "text-slate-700")}
+              {sel?.design && p.builder && barAction("edit3d", "Edit in 3D", ICON.cube, () => openBuilder(sel.design === "pergola" ? "pergola" : sel.design === "firepit" ? "firepit" : "kitchen"), "text-violet-700")}
               {sel && barAction("attributes", "Attributes", ICON.attributes, () => setPanel(panel === "shape" ? "none" : "shape"), panel === "shape" ? "text-orange-600" : "text-slate-700")}
               {selected.some((s) => s.kind === "area" || s.kind === "line") && barAction("dims", selected.every((s) => s.dims || !(s.kind === "area" || s.kind === "line")) ? "Hide Dimensions" : "Add Dimensions", ICON.dims, toggleDims)}
               <details className="confirm-pop flex">
@@ -2322,8 +2469,24 @@ export function SiteDrawingEditor(p: Props) {
         {!p.canEdit && <p className="absolute bottom-3 left-3 z-[1000] rounded-xl bg-white/95 px-3 py-2 text-xs text-slate-600 shadow">View only</p>}
       </div>
       {show3d && <Yard3DView data={{ center: p.data.center, zoom: p.data.zoom, shapes, origin, models }} products={productById} symbols={symbolById}
-        designs={p.designs ?? { pergola: null, bbq: null }} canEdit={p.canEdit} onClose={() => setShow3d(false)}
+        designs={yardDesigns} canEdit={p.canEdit} onClose={() => setShow3d(false)}
         onModels={(m) => { setModels(m); later(); }} />}
+      {building && p.builder && (
+        <div className="fixed inset-0 z-[1300] overflow-y-auto overscroll-contain bg-slate-50" data-testid="drawing-builder" role="dialog" aria-label={building.kind === "pergola" ? "Pergola builder" : "Outdoor kitchen and fire pit builder"}>
+          <div className="sticky top-0 z-20 flex h-[calc(3rem+max(0.625rem,env(safe-area-inset-top)))] items-end bg-white/95 px-4 pb-2.5 shadow-sm backdrop-blur">
+            <p className="min-w-0 truncate text-sm text-slate-600">📐 <b className="text-slate-900">{name}</b> · {p.customer.name}</p>
+          </div>
+          <div className="mx-auto max-w-7xl px-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] pt-3">
+            {building.kind === "pergola"
+              ? <PergolaDesigner initial={building.initial as PergolaDesign} choices={p.builder.pergolaChoices} readOnly={!p.canEdit} backHref="#" title="Back to the drawing" doneLabel="Save & put on the drawing"
+                  save={(json, shot) => saveDrawingDesign(p.id, "pergola", json, shot)}
+                  onDone={(d) => { setBuilt((b) => ({ ...b, pergola: d })); setBuilding(null); if (p.canEdit) placeDesign("pergola", d, building.link ?? null); }} />
+              : <BbqDesigner initial={building.initial as BbqDesign} choices={p.builder.bbqChoices} accessories={p.builder.accessories} prices={p.builder.prices} readOnly={!p.canEdit}
+                  backHref="#" title="Back to the drawing" doneLabel="Save & put on the drawing"
+                  save={(json, shot) => saveDrawingDesign(p.id, "bbq", json, shot)}
+                  onDone={(d) => { setBuilt((b) => ({ ...b, bbq: d })); setBuilding(null); if (p.canEdit) placeDesign("bbq", d, null); }} />}
+          </div>
+        </div>)}
     </div>
   );
 }

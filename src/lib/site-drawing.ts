@@ -29,6 +29,9 @@ export type Shape = {
   items: ShapeItem[];
   /** Hook for the 3D pergola designer: the design made for this pergola area, once that tool exists */
   pergolaDesignId?: string | null;
+  /** Placed by the Pergola / Outdoor kitchen / Fire pit builders inside the drawing (David 2026-12-05): its footprint on the
+   *  drawing. Priced by the builder's own quote lines, never by drawing items. `rot` = how far the design is turned. */
+  design?: DesignTag | null;
   notes?: string | null;
   /** "Add Dimensions": every side shows a dimension line on the drawing and its picture */
   dims?: boolean;
@@ -62,6 +65,9 @@ export type SatFit = { rot: number; scale: number; dx: number; dy: number };
  *  it's turned (degrees clockwise seen from above). Unset means "put it in the pergola area / on the BBQ symbol". */
 /** Designs are only in the 3D yard once the rep adds them (David 2026-12-03): no entry = not added. `auto` = added but not moved by
  *  hand, so it sits in the pergola area / on the BBQ symbol (`at` is ignored). `hidden` (older saves) = taken out. The quote is left as it is. */
+/** Which 3D builder a shape on the drawing came from. */
+export type DesignTag = "pergola" | "bbq" | "firepit";
+export const isDesignTag = (v: unknown): v is DesignTag => v === "pergola" || v === "bbq" || v === "firepit";
 export type ModelSpot = { kind: "pergola" | "bbq" | "firepit"; at: Pt; rot: number; hidden?: boolean; auto?: boolean };
 export type DrawingData = { center: Pt; zoom: number; shapes: Shape[]; satellite?: boolean; origin?: Pt; sat?: SatFit; models?: ModelSpot[] };
 
@@ -123,13 +129,15 @@ export const CATEGORIES: Category[] = [
   { key: "dimension", kind: "line", label: "Dimension (not priced)", color: "#1d4ed8", words: [] },
   { key: "tree", kind: "count", label: "Tree / plant", color: "#22c55e", words: ["tree", "plant", "shrub"] },
   { key: "light", kind: "count", label: "Light", color: "#facc15", words: ["light", "lamp"] },
+  // Footprints the Outdoor kitchen / Fire pit builders place on the drawing (priced by the builder, not the drawing)
+  { key: "kitchen3d", kind: "area", label: "Outdoor kitchen / fire pit (3D builder)", color: "#c2410c", words: [] },
   { key: "feature", kind: "count", label: "Fire pit / BBQ / feature", color: "#f97316", words: ["fire", "bbq", "island", "kitchen", "fountain"] },
   { key: "count_other", kind: "count", label: "Other item", color: "#a855f7", words: [] },
   { key: "text", kind: "text", label: "Text", color: "#0f172a", words: [] },
 ];
 export const categoryOf = (key: string) => CATEGORIES.find((c) => c.key === key) ?? CATEGORIES.find((c) => c.key === "area_other")!;
 /** Outlines that are only there to draw on top of (a Moasure property outline): never priced. */
-export const isReference = (category: string) => category === "reference" || category === "house" || category === "reference_line" || category === "cutout" || category === "text" || category === "structure" || category === "dimension" || isOutline(category);
+export const isReference = (category: string) => category === "reference" || category === "house" || category === "reference_line" || category === "cutout" || category === "text" || category === "structure" || category === "dimension" || category === "kitchen3d" || isOutline(category);
 /** How wide a symbol is drawn when the rep hasn't sized it (feet). */
 export const symbolFt = (s: Pick<Shape, "category" | "size">) => s.size && s.size > 0 ? s.size : s.category === "tree" ? 5 : s.category === "feature" ? 4 : s.category === "light" ? 1.5 : 2;
 /** Drawn but not filled with a type yet. */
@@ -305,7 +313,7 @@ export function cleanDrawing(raw: unknown): DrawingData {
     return [{ id: str(s.id, 40) || Math.random().toString(36).slice(2, 10), kind: s.kind, category: s.kind === "text" ? "text" : str(s.category, 40) || `${s.kind}_other`, label: str(s.label, s.kind === "text" ? 300 : 80),
       points, items, override: typeof s.override === "number" && Number.isFinite(s.override) && s.override >= 0 ? s.override : null,
       subtractFrom: typeof s.subtractFrom === "string" && s.subtractFrom ? s.subtractFrom.slice(0, 40) : null,
-      pergolaDesignId: typeof s.pergolaDesignId === "string" ? s.pergolaDesignId.slice(0, 60) : null, notes: str(s.notes, 1000) || null,
+      pergolaDesignId: typeof s.pergolaDesignId === "string" ? s.pergolaDesignId.slice(0, 60) : null, ...(isDesignTag(s.design) ? { design: s.design } : {}), notes: str(s.notes, 1000) || null,
       ...(s.dims === true ? { dims: true } : {}), ...(typeof s.size === "number" && Number.isFinite(s.size) && s.size > 0 && s.size <= 200 ? { size: s.size } : {}),
       ...(typeof s.color === "string" && /^#[0-9a-f]{6}$/i.test(s.color) ? { color: s.color } : {}), ...(isDash(s.dash) ? { dash: s.dash } : {}),
       ...(s.kind === "area" && typeof s.fill === "string" && FILL_KEY.test(s.fill) ? { fill: s.fill } : {}),

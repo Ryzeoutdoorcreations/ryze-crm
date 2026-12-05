@@ -217,7 +217,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
         <section className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 min-w-0">
           {edit && (
             <div className="flex flex-wrap gap-2 items-center">
-              <form action={renameOption} className="flex min-w-0 max-w-full gap-2"><input type="hidden" name="optionId" value={opt.id} />
+              <form action={renameOption} className="flex min-w-0 flex-1 gap-2"><input type="hidden" name="optionId" value={opt.id} />
                 <input name="name" defaultValue={opt.name} className={`${input} min-w-0 flex-1`} aria-label="Option name" /><button className={`${btn} border border-slate-300`}>Rename</button></form>
               {q.options.length > 1 && <form action={deleteOption}><input type="hidden" name="optionId" value={opt.id} /><button className={`${btn} text-red-600`}>Delete option</button></form>}
             </div>

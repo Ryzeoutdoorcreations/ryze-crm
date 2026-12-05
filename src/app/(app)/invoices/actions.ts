@@ -12,7 +12,7 @@ import { usd } from "@/lib/format";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const money = (f: FormData, k: string) => Number(str(f, k).replace(/[$,\s]/g, ""));
-const refresh = (id?: string) => { revalidatePath("/invoices"); if (id) revalidatePath(`/invoices/${id}`); revalidatePath("/jobs", "layout"); revalidatePath("/customers", "layout"); };
+const refresh = (id?: string) => { revalidatePath("/invoices"); if (id) revalidatePath(`/invoices/${id}`); revalidatePath("/jobs", "layout"); revalidatePath("/customers", "layout"); revalidatePath("/pipeline"); revalidatePath("/contracts", "layout"); };
 const fail = (path: string, e: unknown) => redirect(`${path}${path.includes("?") ? "&" : "?"}error=${encodeURIComponent((e as Error).message)}`);
 
 export async function createInvoiceAction(f: FormData) {

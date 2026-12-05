@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
 import { can } from "@/lib/permissions";
@@ -34,6 +35,9 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const { user, perms } = session;
   const own = session.user.role.ownRecordsOnly;
   const sp = await searchParams;
+  // Assign Sales Appointment is the office's screen. Sales Reps get their own calendar instead (David 2026-12-05),
+  // so old links and phone alerts (/calendar?day=…&rep=mine) still land on the right day.
+  if (own) redirect(`/schedule${/^\d{4}-\d{2}-\d{2}$/.test(sp.day ?? "") ? `?day=${sp.day}` : ""}`);
   const today = ymd(new Date());
   const day = /^\d{4}-\d{2}-\d{2}$/.test(sp.day ?? "") ? sp.day! : today;
   const span = sp.days === "1" ? 1 : 7;
@@ -62,7 +66,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     <div className="space-y-5 max-w-5xl">
       <div className="flex flex-wrap gap-3 items-center justify-between">
         <h1 className="text-2xl font-bold text-slate-900">Assign Sales Appointment</h1>
-        <div className="flex gap-2 text-sm items-center">
+        <div className="flex flex-wrap gap-2 text-sm items-center">
           <Link href={q({ day: addDays(day, -span) })} className="rounded-md border border-slate-300 bg-white px-3 py-1">← Back</Link>
           <Link href={q({ day: today })} className="rounded-md border border-slate-300 bg-white px-3 py-1">Today</Link>
           <Link href={q({ day: addDays(day, span) })} className="rounded-md border border-slate-300 bg-white px-3 py-1">Next →</Link>

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
 import { appointmentScope, ownOpportunity } from "@/lib/scope";
 import { can } from "@/lib/permissions";
@@ -11,6 +12,8 @@ export default async function AppointmentMapPage({ searchParams }: { searchParam
   const session = await requireAccess("scheduling");
   const { perms } = session;
   const sp = await searchParams;
+  // Booking and assigning from the map is for the office; Sales Reps use their own calendar's Map view (David 2026-12-05).
+  if (session.user.role.ownRecordsOnly) redirect(`/schedule?view=map${/^\d{4}-\d{2}-\d{2}$/.test(sp.day ?? "") ? `&day=${sp.day}` : ""}`);
   if (sp.lead) await ownOpportunity(session, sp.lead);
   const today = ymd(new Date());
   const data = await dayMap({ scope: appointmentScope(session), day: sp.day ?? (sp.lead ? addDays(today, 1) : today), rep: sp.rep, leadId: sp.lead });
@@ -21,7 +24,7 @@ export default async function AppointmentMapPage({ searchParams }: { searchParam
     <div className="space-y-4 max-w-6xl">
       <div className="flex flex-wrap gap-3 items-center justify-between">
         <h1 className="text-2xl font-bold text-slate-900">Sales Appointment map</h1>
-        <div className="flex gap-2 text-sm items-center">
+        <div className="flex flex-wrap gap-2 text-sm items-center">
           <Link href={q({ day: addDays(day, -1) })} className="rounded-md border border-slate-300 bg-white px-3 py-1">← Day</Link>
           <Link href={q({ day: today })} className="rounded-md border border-slate-300 bg-white px-3 py-1">Today</Link>
           <Link href={q({ day: addDays(day, 1) })} className="rounded-md border border-slate-300 bg-white px-3 py-1">Day →</Link>

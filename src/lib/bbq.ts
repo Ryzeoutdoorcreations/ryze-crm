@@ -72,11 +72,12 @@ export async function bbqSendBlock(quoteId: string) {
  * gas line, fire pits, and the permit choice. They go on the option that already has them (else the first option) and are
  * rebuilt on every save.
  */
-export async function syncBbqLines(quoteId: string, design: BbqDesign) {
+/** `prefer`: the option the lines go in (the site drawing's own option when built inside the drawing). */
+export async function syncBbqLines(quoteId: string, design: BbqDesign, prefer?: string | null) {
   const [prices, costs, kp] = await Promise.all([bbqPrices(), bbqCosts(), kitchenProducts(true)]);
   const lines = bbqLines(design, prices, costs, accessoryMap(kp.accessories), kp.islandProductId);
   const options = await db.quoteOption.findMany({ where: { quoteId }, orderBy: { order: "asc" }, select: { id: true, lineItems: { where: { designKey: BBQ_KEY }, select: { id: true }, take: 1 } } });
-  let optionId = options.find((o) => o.lineItems.length)?.id ?? options[0]?.id;
+  let optionId = (prefer && options.some((o) => o.id === prefer) ? prefer : null) ?? options.find((o) => o.lineItems.length)?.id ?? options[0]?.id;
   if (!optionId) optionId = (await db.quoteOption.create({ data: { quoteId, name: "Option A", order: 0, selected: true } })).id;
   const base = await db.quoteLineItem.aggregate({ where: { optionId, OR: [{ designKey: null }, { designKey: { not: BBQ_KEY } }] }, _max: { order: true } });
   const start = (base._max.order ?? -1) + 1;

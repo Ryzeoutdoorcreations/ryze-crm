@@ -15,6 +15,7 @@ import { CalendarTabs } from "@/components/calendar-tabs";
 import { TaskToolbar } from "@/components/task-toolbar";
 import { tasksByDay, taskWhen } from "@/lib/tasks";
 import { calendarItems, daysCovered } from "@/lib/calendar-items";
+import { visitDays } from "@/lib/visits";
 import { ItemCard, ItemChip, ItemBlock, type CalItem } from "@/components/schedule/calendar-item";
 import { PlusMenu, type PlusOption } from "@/components/schedule/plus-menu";
 import { DayMapPanel } from "@/components/day-map-panel";
@@ -68,7 +69,14 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   };
   const show = sp.show && SHOW[sp.show] ? sp.show : "";
   const repWhere = picked.length ? { OR: [...(pickedIds.length ? [{ assignedToId: { in: pickedIds } }, { shadows: { some: { id: { in: pickedIds } } } }] : []), ...(picked.includes("none") ? [{ assignedToId: null }] : [])] } : {};
-  const [appts, reps, taskMap, map, extra] = await Promise.all([
+  // Sales Reps (David 2026-12-05): their own installs show on their calendar too, since they can't open the production calendar.
+  // "Own" = jobs on a deal they own, or for a customer assigned to them.
+  const installsFor = own ? db.visit.findMany({ where: { startAt: { lt: azMidnight(addDays(from, count)) }, OR: [{ endAt: { gt: azMidnight(from) } }, { endAt: null, startAt: { gte: azMidnight(from) } }],
+    job: { customer: { isTest: false }, stage: { isLost: false }, OR: [{ opportunity: { ownerId: user.id } }, { customer: { assignedToId: user.id } }] } },
+    orderBy: { startAt: "asc" }, take: 300,
+    select: { id: true, title: true, allDay: true, startAt: true, endAt: true, completedAt: true,
+      job: { select: { number: true, title: true, customerId: true, customer: { select: { displayName: true } }, property: { select: { city: true } } } } } }) : Promise.resolve([]);
+  const [appts, reps, taskMap, map, extra, installs] = await Promise.all([
     db.appointment.findMany({ where: { ...appointmentScope(session), status: { not: "cancelled" }, startAt: { gte: azMidnight(from), lt: azMidnight(addDays(from, count)) }, AND: [repWhere, show ? SHOW[show] : {}, hidePractice(session.user.id)] },
       orderBy: { startAt: "asc" }, take: 1500,
       include: { assignedTo: { select: { id: true, name: true } }, shadows: { select: { id: true, name: true } },
@@ -77,6 +85,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     tasksByDay(session, from, count, sp.tasks === "all"),
     view === "map" ? dayMap({ scope: appointmentScope(session), day, rep: picked.length === 1 ? picked[0] : undefined }) : Promise.resolve(null),
     calendarItems(session, from, count),
+    installsFor,
   ]);
   type Appt = (typeof appts)[number];
   // Tasks, events and time off, by Arizona day (David, 2026-12-02: shown in the calendar itself, not in a strip above it).
@@ -97,6 +106,18 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     const whole = o.allDay || (ymd(o.startAt) < d && ymd(o.endAt) > d);
     put(d, { key: `o${o.id}`, kind: "timeoff", id: o.id, title: `${o.user.name} off`, allDay: whole, startMin: whole ? 0 : azMinutes(o.startAt), mins: (o.endAt.getTime() - o.startAt.getTime()) / 60_000,
       when: whole ? "All day" : `${clock(o.startAt)} – ${clock(o.endAt)}`, people: [o.userId], sub: o.reason ?? undefined });
+  }
+  for (const v of installs) {
+    if (!v.startAt || !v.job) continue;
+    const span = visitDays(v.startAt, v.endAt);
+    for (const [n, d] of span.entries()) {
+      if (d < from || d >= addDays(from, count)) continue;
+      const whole = v.allDay || span.length > 1 || !v.endAt;
+      put(d, { key: `i${v.id}${d}`, kind: "install", id: v.id, title: v.job.customer.displayName, allDay: whole, startMin: whole ? 0 : azMinutes(v.startAt),
+        mins: v.endAt ? (v.endAt.getTime() - v.startAt.getTime()) / 60_000 : 60, href: `/customers/${v.job.customerId}`,
+        when: whole ? (span.length > 1 ? `All day · day ${n + 1} of ${span.length}` : "All day") : `${clock(v.startAt)} – ${clock(v.endAt!)}`,
+        people: [user.id], sub: [`Job #${v.job.number}`, [v.title, v.job.title].find((x) => x && !/^install$/i.test(x)), v.job.property?.city].filter(Boolean).join(" · "), done: !!v.completedAt });
+    }
   }
   const pickedSet = new Set(pickedIds);
   /** With reps picked in the filters, only their items (and whole-team events) show. */
@@ -197,6 +218,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
             <span className="flex items-center gap-1.5"><span className="h-3 w-1.5 rounded-full bg-amber-500" />Task</span>
             <span className="flex items-center gap-1.5"><span className="h-3 w-1.5 rounded-full bg-sky-600" />Event</span>
             <span className="flex items-center gap-1.5"><span className="h-3 w-1.5 rounded-full bg-slate-400" />Time off</span>
+            {own && <span className="flex items-center gap-1.5"><span className="h-3 w-1.5 rounded-full bg-emerald-600" />Install</span>}
           </p>
   );
 
@@ -216,7 +238,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
             <TaskToolbar hideNew everyone={sp.tasks === "all"} toggleHref={(all) => q({ tasks: all ? "all" : undefined })} />
             <div className="border-t border-slate-100 pt-3">{legend}{view === "day" && canAssign && <p className="mt-1 text-xs text-slate-500">On iPad or computer, drag a card to another rep&apos;s column to reassign it.</p>}</div>
             {filtersOn && <Link href={q({ reps: undefined, show: undefined, tasks: undefined })} className="block text-sm text-violet-700 hover:underline">Clear filters</Link>}
-            <Link href={`/calendar?day=${day}&days=1`} className="block border-t border-slate-100 pt-3 text-sm text-violet-700 hover:underline">Assign Sales Appointment (list with status buttons) →</Link>
+            {!own && <Link href={`/calendar?day=${day}&days=1`} className="block border-t border-slate-100 pt-3 text-sm text-violet-700 hover:underline">Assign Sales Appointment (list with status buttons) →</Link>}
           </FilterSheet>
         </div>
       </div>

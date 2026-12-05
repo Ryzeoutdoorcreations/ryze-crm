@@ -11,7 +11,7 @@ export type PickerData = { days: PickerDay[]; region: string | null };
 /** Open slots for the booking form: each day's times with what's still open, and how many are already booked in the lead's region. */
 export async function loadOpenSlots(city?: string): Promise<PickerData | null> {
   const s = await getSession();
-  if (!s || !canSeeSlots(s.perms)) return null;
+  if (!s || !canSeeSlots(s.perms, s.user.role.ownRecordsOnly)) return null;
   const region = regionOf(city?.trim() || null);
   const today = todayAz();
   const board = await slotBoard();

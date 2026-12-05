@@ -140,13 +140,14 @@ export async function bookAction(formData: FormData) {
   try {
     if (!date || !time) throw new Error("Pick a date and time.");
     // Arizona has no daylight saving time, so its offset is always -07:00.
-    await bookAppointment({ opportunityId: str(formData, "opportunityId"), repId: str(formData, "repId"), startAt: new Date(`${date}T${time}:00-07:00`),
+    // Sales Reps book their own appointments only; picking the rep is the office's job (David 2026-12-05).
+    await bookAppointment({ opportunityId: str(formData, "opportunityId"), repId: session.user.role.ownRecordsOnly ? user.id : str(formData, "repId"), startAt: new Date(`${date}T${time}:00-07:00`),
       minutes: Number(str(formData, "minutes")) || 90, notes: str(formData, "notes") || null }, user.id);
   } catch (e) {
     redirect(`${back}${back.includes("?") ? "&" : "?"}error=${encodeURIComponent((e as Error).message)}`);
   }
   refresh();
-  redirect(`/calendar?day=${date}`);
+  redirect(session.user.role.ownRecordsOnly ? `/schedule?day=${date}` : `/calendar?day=${date}`);
 }
 
 export async function appointmentStatusAction(formData: FormData) {

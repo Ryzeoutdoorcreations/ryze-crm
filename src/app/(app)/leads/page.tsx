@@ -84,7 +84,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
               ambassadors={ambassadors} defaultSource={eventSource} defaultWorkerId={onTeam ? user.id : undefined} className={input} />
             <input name="notes" placeholder="What are they interested in?" className={input} />
             <QualifyFields className="sm:col-span-3" />
-            {book && <BookNowFields reps={reps} date={sp.apptDate} time={sp.apptTime} open slots={canSeeSlots(perms)} />}
+            {book && <BookNowFields reps={reps} date={sp.apptDate} time={sp.apptTime} open slots={canSeeSlots(perms, user.role.ownRecordsOnly)} />}
             <button data-tour="add-lead" className="sm:col-span-3 rounded-lg bg-violet-700 px-4 py-2.5 text-sm font-medium text-white sm:justify-self-start">Add lead</button>
           </form>
         </section>

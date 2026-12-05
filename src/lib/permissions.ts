@@ -66,6 +66,15 @@ export function mergePermissions(role: PermissionMap, overrides?: PermissionMap 
   return { ...role, ...(overrides ?? {}) };
 }
 
+/** "Only their own records" roles (Sales Rep). David 2026-12-05: no Lead pipeline, no booking leads or assigning sales
+ *  appointments, whatever the role screen says, so the rules hold even if a box gets ticked later. */
+export function ownRecordsLimits(perms: PermissionMap, ownRecordsOnly: boolean): PermissionMap {
+  if (!ownRecordsOnly) return perms;
+  const rest = { ...perms };
+  delete rest.leads;
+  return rest;
+}
+
 /** Delete a quote: quote delete permission, or quote edit permission while it is still an unsent draft. */
 export const canDeleteQuote = (p: PermissionMap, q: { status: string; sentAt: Date | null }) =>
   can(p, "quotes", "delete") || (can(p, "quotes", "edit") && q.status === "draft" && !q.sentAt);

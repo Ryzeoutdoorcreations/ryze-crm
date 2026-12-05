@@ -22,7 +22,7 @@ public class VoiceModePlugin: CAPPlugin, CAPBridgedPlugin {
     ]
 
     private var engine = AVAudioEngine()
-    private let player = AVAudioPlayerNode()
+    private var player = AVAudioPlayerNode()
     /// AXIS's voice is converted to this before playing (Google sends 24 kHz mono MP3).
     private let playFormat = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1)!
     private var recognizer: SFSpeechRecognizer?
@@ -89,6 +89,7 @@ public class VoiceModePlugin: CAPPlugin, CAPBridgedPlugin {
             guard self.running else { call.reject("Voice mode isn't running."); return }
             do {
                 let buffer = try self.decode(data)
+                guard self.engine.isRunning, self.player.engine != nil else { call.reject("The audio isn't ready."); return }
                 self.playing[id] = call
                 self.player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
                     DispatchQueue.main.async { self?.finishClip(id, interrupted: false) }
@@ -103,7 +104,7 @@ public class VoiceModePlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func stopPlaying(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             let ids = Array(self.playing.keys)
-            self.player.stop()
+            self.stopPlayer()
             ids.forEach { self.finishClip($0, interrupted: true) }
             call.resolve()
         }
@@ -136,7 +137,7 @@ public class VoiceModePlugin: CAPPlugin, CAPBridgedPlugin {
 
         levelTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 15.0, repeats: true) { [weak self] _ in
             guard let self = self, self.running else { return }
-            self.notifyListeners("level", data: ["mic": self.muted ? 0 : self.micLevel, "out": self.player.isPlaying ? self.outLevel : 0])
+            self.notifyListeners("level", data: ["mic": self.muted ? 0 : self.micLevel, "out": self.player.engine != nil && self.player.isPlaying ? self.outLevel : 0])
         }
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { [weak self] note in
@@ -147,18 +148,18 @@ public class VoiceModePlugin: CAPPlugin, CAPBridgedPlugin {
         observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] _ in
             guard let self = self, self.running else { return }
             let ids = Array(self.playing.keys)
-            self.player.stop()
+            self.stopPlayer()
             ids.forEach { self.finishClip($0, interrupted: true) }
             do { try self.startEngine(); self.restartRecognition() } catch { self.endConversation("audio") }
         })
     }
 
     private func startEngine() throws {
-        if engine.isRunning { engine.stop() }
-        engine.inputNode.removeTap(onBus: 0)
-        player.removeTap(onBus: 0)
-        if engine.attachedNodes.contains(player) { engine.detach(player) }
+        releaseEngine()
+        // A fresh engine and player each time (AirPods in/out etc.). Taps can only be touched on attached nodes,
+        // or AVFoundation throws an exception that crashes the app (1.4 TestFlight crash, 2026-12-05).
         engine = AVAudioEngine()
+        player = AVAudioPlayerNode()
 
         let input = engine.inputNode
         // Echo cancellation: AXIS's voice (played below through this same engine) is removed from what the mic hears.
@@ -171,7 +172,11 @@ public class VoiceModePlugin: CAPPlugin, CAPBridgedPlugin {
         player.volume = 1
 
         let format = input.outputFormat(forBus: 0)
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            throw NSError(domain: "VoiceMode", code: 3, userInfo: [NSLocalizedDescriptionKey: "the microphone isn't available right now"])
+        }
+        // nil = the mic's own format, so a sample-rate mismatch can't crash it.
+        input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
             guard let self = self else { return }
             self.micLevel = VoiceModePlugin.level(buffer)
             if !self.muted { self.request?.append(buffer) }
@@ -179,9 +184,23 @@ public class VoiceModePlugin: CAPPlugin, CAPBridgedPlugin {
         player.installTap(onBus: 0, bufferSize: 1024, format: playFormat) { [weak self] buffer, _ in
             self?.outLevel = VoiceModePlugin.level(buffer)
         }
+        tapsInstalled = true
         engine.prepare()
         try engine.start()
     }
+
+    /// Stops the engine and removes taps, only on nodes that are attached (anything else crashes).
+    private func releaseEngine() {
+        if engine.isRunning { engine.stop() }
+        if tapsInstalled {
+            engine.inputNode.removeTap(onBus: 0)
+            if player.engine != nil { player.removeTap(onBus: 0) }
+            tapsInstalled = false
+        }
+        if player.engine != nil { engine.detach(player) }
+    }
+    private var tapsInstalled = false
+    private func stopPlayer() { if player.engine != nil { player.stop() } }
 
     /// Loudness of a buffer as 0...1 (roughly: quiet room ~0.05, normal talking 0.3-0.7).
     private static func level(_ buffer: AVAudioPCMBuffer) -> Float {
@@ -297,14 +316,12 @@ public class VoiceModePlugin: CAPPlugin, CAPBridgedPlugin {
         silenceTimer?.invalidate(); silenceTimer = nil
         restartTimer?.invalidate(); restartTimer = nil
         let ids = Array(playing.keys)
-        player.stop()
+        stopPlayer()
         ids.forEach { finishClip($0, interrupted: true) }
         request?.endAudio(); request = nil
         task?.cancel(); task = nil
-        if engine.isRunning { engine.stop() }
-        engine.inputNode.removeTap(onBus: 0)
-        player.removeTap(onBus: 0)
-        try? engine.inputNode.setVoiceProcessingEnabled(false)
+        releaseEngine()
+        if engine.inputNode.isVoiceProcessingEnabled { try? engine.inputNode.setVoiceProcessingEnabled(false) }
         // Back to playback so the rest of AXIS can read answers aloud (even with the Silent switch on).
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .default, options: [])

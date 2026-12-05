@@ -429,7 +429,7 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
       {/* Top: chat list, name, read aloud and new chat, like ChatGPT */}
       <div className="flex items-center gap-1 pb-1">
         <button type="button" onClick={() => setShowHistory(true)} aria-label="Your chats" className={iconBtn}><Icon d={I.menu} className="h-5 w-5" /></button>
-        <h1 className="flex-1 text-center text-[17px] font-semibold text-slate-900">AXIS</h1>
+        <h1 className="flex-1 text-center text-[17px] font-semibold text-slate-900">Onyx</h1>
         <button type="button" onClick={toggleReadAloud} aria-pressed={readAloud} aria-label={readAloud ? "Stop reading answers aloud" : "Read answers aloud"}
           title={readAloud ? "Reading answers aloud" : "Read answers aloud"}
           className={`${iconBtn} ${readAloud ? "bg-violet-100 text-violet-700" : ""}`}><Icon d={I.speaker} className="h-5 w-5" /></button>
@@ -509,7 +509,7 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
             className={`flex items-end gap-1 rounded-[28px] border bg-white py-1.5 pl-4 pr-1.5 shadow-sm ${listening ? "border-red-300" : "border-slate-200 focus-within:border-slate-300"}`}>
             <textarea ref={box} value={input} onChange={(e) => setInput(e.target.value)} rows={1} enterKeyHint="send"
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !("ontouchstart" in window)) { e.preventDefault(); submit(); } }}
-              placeholder={listening ? "Listening… tap the mic when you're done" : "Ask AXIS"} aria-label="Your question"
+              placeholder={listening ? "Listening… tap the mic when you're done" : "Ask Onyx"} aria-label="Your question"
               className="max-h-[140px] min-h-10 flex-1 resize-none bg-transparent py-2 text-base leading-6 text-slate-900 outline-none placeholder:text-slate-400" />
             <button type="button" onClick={toggleMic} aria-label={listening ? "Stop listening" : "Ask by voice"} aria-pressed={listening}
               title={micSupported ? "Ask by voice" : "Use your keyboard's dictation"}
@@ -522,11 +522,11 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
               <button type="submit" aria-label="Send"
                 className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-slate-900 text-white"><Icon d={I.up} className="h-5 w-5" /></button>
             ) : (
-              <button type="button" onClick={openVoiceMode} aria-label="Voice mode: talk with AXIS hands-free" title="Voice mode"
+              <button type="button" onClick={openVoiceMode} aria-label="Voice mode: talk with Onyx hands-free" title="Voice mode"
                 className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-slate-900 text-white"><Icon d={I.wave} className="h-5 w-5" /></button>
             )}
           </form>
-          <p className="mt-1.5 text-center text-[11px] text-slate-400">AXIS only sees what your login can see and can make mistakes. Check important info.</p>
+          <p className="mt-1.5 text-center text-[11px] text-slate-400">Onyx only sees what your login can see and can make mistakes. Check important info.</p>
         </div>
       </div>
 

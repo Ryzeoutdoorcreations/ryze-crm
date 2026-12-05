@@ -67,10 +67,10 @@ export function AppNav({ items, tabs, user, role, logout, messages, texts, theme
   };
   const link = (n: NavItem, cls: string, tab = false) => tab && n.href === "/assistant" ? (
     // AXIS in the middle of the bottom bar (David 2026-12-04): a raised glowing circle with AXIS inside, no label.
-    <Link key={n.href} href={n.href} data-tour-nav={n.href} aria-label="AXIS assistant" aria-current={active(path, n.href) ? "page" : undefined}
+    <Link key={n.href} href={n.href} data-tour-nav={n.href} aria-label="Onyx assistant" aria-current={active(path, n.href) ? "page" : undefined}
       className={`${cls.replace(/\btext-\S+/g, "")} relative !py-0`}>
       <span aria-hidden className="absolute -top-5 grid h-14 w-14 place-items-center rounded-full bg-[conic-gradient(from_200deg,#7c3aed,#c026d3,#38bdf8,#7c3aed)] p-[2.5px] shadow-[0_6px_18px_rgba(124,58,237,0.45)] ring-4 ring-white">
-        <span className="grid h-full w-full place-items-center rounded-full bg-[radial-gradient(circle_at_35%_30%,#8b5cf6,#4c1d95)] text-[11px] font-bold tracking-[0.12em] text-white">AXIS</span>
+        <span className="grid h-full w-full place-items-center rounded-full bg-[radial-gradient(circle_at_35%_30%,#8b5cf6,#4c1d95)] text-[11px] font-bold tracking-[0.12em] text-white">Onyx</span>
       </span>
     </Link>
   ) : (

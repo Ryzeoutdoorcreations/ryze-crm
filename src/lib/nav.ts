@@ -12,7 +12,7 @@ export const NAV: { href: string; label: string; module: Module | null; icon: st
   { href: "/", label: "Home", module: null, icon: "🏠" },
   { href: "/messages", label: "Messages", module: null, icon: "💬" },
   { href: "/texts", label: "Customer texts", module: null, icon: "📱" },
-  { href: "/assistant", label: "AXIS", module: "ai", icon: "✨" },
+  { href: "/assistant", label: "Onyx", module: "ai", icon: "✨" },
   { href: "/dashboard", label: "Dashboard", module: "dashboard", icon: "📊" },
   { href: "/new-leads", label: "Lead pipeline", module: "leads", icon: "📥" },
   { href: "/leads", label: "Book New Lead", module: "leads", icon: "➕" },

@@ -432,14 +432,14 @@ export function VoiceModeScreen({ ask, stopAnswer, naturalVoice, onClose }: { as
     : phase === "paused" ? "Tap the orb to talk" : "";
 
   return (
-    <div className="fixed inset-0 z-[70] flex flex-col bg-black text-white" role="dialog" aria-label="AXIS voice mode">
+    <div className="fixed inset-0 z-[70] flex flex-col bg-black text-white" role="dialog" aria-label="Onyx voice mode">
       <style>{`
         @keyframes axis-swirl { to { transform: rotate(360deg); } }
         @keyframes axis-drift { 0%,100% { transform: translate(-6%, 4%) scale(1.1); } 50% { transform: translate(6%, -5%) scale(1.25); } }
         @keyframes axis-breathe { 0%,100% { opacity: 1; } 50% { opacity: .65; } }
       `}</style>
       <div className="flex items-center justify-between px-4 pt-[calc(env(safe-area-inset-top)+0.75rem)]">
-        <span className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-medium tracking-wide text-white/80">AXIS voice</span>
+        <span className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-medium tracking-wide text-white/80">Onyx voice</span>
         {muted && <span className="rounded-full bg-red-500/20 px-3 py-1.5 text-xs font-medium text-red-200">Muted</span>}
       </div>
 

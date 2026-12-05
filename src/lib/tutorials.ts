@@ -169,7 +169,7 @@ export function buildTour(key: TourKey, o: { first: string; items: { href: strin
     steps = [
       { title: `Welcome, ${o.first}!`, advance: "next", body: "Here's a quick tour of the screens you'll use in RyzeOS. Tap the highlighted button each time to move on." },
       ...shown.map((h): TourStep => ({ title: label(h), target: `nav:${h}`, advance: "tap", body: `${NAV_HELP[h] ?? ""} Tap ${label(h)}.` })),
-      ...(has("/assistant") ? [{ title: "Ask AXIS", target: '[data-tour="axis"]', advance: "next" as const, body: "Stuck? Ask AXIS, like \"how do I book time off?\" It only sees what your role can see." }] : []),
+      ...(has("/assistant") ? [{ title: "Ask AXIS", target: '[data-tour-nav="/assistant"]', advance: "next" as const, body: "Stuck? Tap the AXIS circle and ask, like \"how do I book time off?\" It only sees what your role can see." }] : []),
     ];
   }
   const done: TourStep = key === "basics" ? { title: "You're ready 🎉", advance: "next", body: "That's the tour. Replay it any time from More › Training." } : steps.pop()!;

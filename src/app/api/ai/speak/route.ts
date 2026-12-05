@@ -1,10 +1,10 @@
-/** Reads an answer aloud in a natural voice (Google Cloud Text-to-Speech) and returns an MP3 clip. */
+/** Reads an answer aloud in a natural voice (Google Cloud Text-to-Speech or ElevenLabs, per Settings > AI assistant) and returns an MP3 clip. */
 import { getSession } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { db } from "@/lib/db";
 import { getSetting } from "@/lib/settings";
 import { monthSpend } from "@/lib/ai/assistant";
-import { naturalVoiceReady, synthesize, ttsCostMicros } from "@/lib/ai/voice";
+import { naturalVoiceReady, synthesizeWith, ttsCostMicros } from "@/lib/ai/voice";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 26;
@@ -19,18 +19,19 @@ export async function POST(req: Request) {
   const text = typeof body?.text === "string" ? body.text.trim().slice(0, 3000) : "";
   if (!text) return Response.json({ error: "Nothing to read." }, { status: 400 });
   // All checks at once, so the clip starts sooner.
-  const [enabled, budget, spent, recent, voice, style] = await Promise.all([
+  const [enabled, budget, spent, recent, voice, style, provider, elevenVoice, elevenModel, speed] = await Promise.all([
     getSetting("ai.enabled"), getSetting("ai.monthlyBudget"), monthSpend(),
     db.aiUsage.count({ where: { userId: s.user.id, model: { startsWith: "tts:" }, createdAt: { gte: new Date(Date.now() - 3600_000) } } }),
     getSetting("ai.voice"), getSetting("ai.voiceStyle"),
+    getSetting("ai.voiceProvider"), getSetting("ai.elevenVoice"), getSetting("ai.elevenModel"), getSetting("ai.voiceSpeed"),
   ]);
   if (!enabled) return Response.json({ error: "The assistant is turned off." }, { status: 403 });
   if (spent >= (Number(budget) || 0)) return Response.json({ error: "This month's AI spending limit is reached." }, { status: 402 });
   // Answers are read in a few clips each, so this allows about 100 answers an hour.
   if (recent >= 400) return Response.json({ error: "Too many read-alouds this hour." }, { status: 429 });
 
-  const r = await synthesize(text, String(voice), String(style));
+  const r = await synthesizeWith(text, { provider: String(provider), googleVoice: String(voice), style: String(style), elevenVoice: String(elevenVoice), elevenModel: String(elevenModel), speed: Number(speed) || 1 });
   if ("error" in r) return Response.json({ error: r.error }, { status: r.status });
-  await db.aiUsage.create({ data: { userId: s.user.id, model: r.model, inputTokens: text.length, costMicros: ttsCostMicros(text.length) } }).catch(() => {});
+  await db.aiUsage.create({ data: { userId: s.user.id, model: r.model, inputTokens: text.length, costMicros: ttsCostMicros(text.length, r.model) } }).catch(() => {});
   return new Response(new Uint8Array(r.audio), { headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store" } });
 }

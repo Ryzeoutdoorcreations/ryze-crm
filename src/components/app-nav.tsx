@@ -15,7 +15,6 @@ const active = (path: string, href: string) => (href === "/" ? path === "/" : pa
  * and a "More" sheet for the rest, so pages get the full width (David, 2026-11-28: no sidebar).
  */
 export function AppNav({ items, tabs, user, role, logout, messages, texts, theme = "light" }: { items: NavItem[]; tabs: string[]; user: string; role: string; logout: () => Promise<void>; messages?: boolean; texts?: boolean; theme?: Theme }) {
-  const ai = items.some((i) => i.href === "/assistant");
   const path = usePathname();
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [path]);
@@ -48,7 +47,15 @@ export function AppNav({ items, tabs, user, role, logout, messages, texts, theme
   const waiting = useOutbox().length;
   const [signOutNote, setSignOutNote] = useState(false);
   const tabItems = tabs.map((h) => items.find((i) => i.href === h)).filter(Boolean) as NavItem[];
-  const link = (n: NavItem, cls: string) => (
+  const link = (n: NavItem, cls: string, tab = false) => tab && n.href === "/assistant" ? (
+    // AXIS in the middle of the bottom bar (David 2026-12-04): a raised glowing circle with AXIS inside, no label.
+    <Link key={n.href} href={n.href} data-tour-nav={n.href} aria-label="AXIS assistant" aria-current={active(path, n.href) ? "page" : undefined}
+      className={`${cls.replace(/\btext-\S+/g, "")} relative !py-0`}>
+      <span aria-hidden className="absolute -top-5 grid h-14 w-14 place-items-center rounded-full bg-[conic-gradient(from_200deg,#7c3aed,#c026d3,#38bdf8,#7c3aed)] p-[2.5px] shadow-[0_6px_18px_rgba(124,58,237,0.45)] ring-4 ring-white">
+        <span className="grid h-full w-full place-items-center rounded-full bg-[radial-gradient(circle_at_35%_30%,#8b5cf6,#4c1d95)] text-[11px] font-bold tracking-[0.12em] text-white">AXIS</span>
+      </span>
+    </Link>
+  ) : (
     <Link key={n.href} href={n.href} data-tour-nav={n.href} aria-current={active(path, n.href) ? "page" : undefined} className={cls}>
       <span aria-hidden className="text-lg leading-none">{n.icon}</span><span>{n.label}</span>
     </Link>
@@ -63,21 +70,16 @@ export function AppNav({ items, tabs, user, role, logout, messages, texts, theme
           <span className={`font-bold ${waiting ? "max-sm:hidden" : "max-[359px]:hidden"}`}>Ryze<span className="text-violet-400">OS</span></span>
         </Link>
         <OfflineBadge />
-        {ai && (
-          <Link href="/assistant" data-tour="axis" aria-label="Ask AXIS" aria-current={path.startsWith("/assistant") ? "page" : undefined}
-            className="ml-auto flex h-9 items-center gap-1.5 rounded-full bg-white/10 px-3 text-sm font-medium hover:bg-white/15 aria-[current=page]:bg-violet-600">
-            <span aria-hidden>✨</span><span className="max-[389px]:hidden">Ask AXIS</span>
-          </Link>
-        )}
-        {texts && <TextsButton path={path} first={!ai} count={badges.texts} />}
-        {messages && <MessagesButton path={path} first={!ai && !texts} count={badges.messages} />}
-        <NotificationBell path={path} first={!ai && !texts && !messages} count={badges.notifications} />
+        {/* AXIS moved from here to the middle of the bottom bar (David 2026-12-04). */}
+        {texts && <TextsButton path={path} first count={badges.texts} />}
+        {messages && <MessagesButton path={path} first={!texts} count={badges.messages} />}
+        <NotificationBell path={path} first={!texts && !messages} count={badges.notifications} />
       </header>
 
       {/* Bottom bar (all screens): the main screens, big enough for a thumb, plus "More" */}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
         <div className="mx-auto flex max-w-4xl">
-        {tabItems.map((n, i) => link(n, `${i >= 4 ? "hidden md:flex" : "flex"} flex-1 flex-col items-center gap-0.5 py-2 text-[11px] md:text-xs text-slate-500 aria-[current=page]:text-violet-700`))}
+        {tabItems.map((n, i) => link(n, `${i >= 4 ? "hidden md:flex" : "flex"} flex-1 flex-col items-center gap-0.5 py-2 text-[11px] md:text-xs text-slate-500 aria-[current=page]:text-violet-700`, true))}
         <button type="button" data-tour-nav="more" onClick={() => setOpen(true)} className="flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] md:text-xs text-slate-500">
           <span aria-hidden className="text-lg leading-none">☰</span><span>More</span></button>
         </div>

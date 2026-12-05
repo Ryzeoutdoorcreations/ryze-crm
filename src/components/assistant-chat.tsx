@@ -3,6 +3,8 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Capacitor, type PluginListenerHandle } from "@capacitor/core";
 import { Dictation, hasNativeDictation } from "@/lib/native-app";
+import { VoiceModeScreen, unlockVoiceModeAudio, type VoiceAsk } from "@/components/voice-mode";
+import { speakable, isApple, playThroughSilentMode, stopSilentClip, voiceEl, unlockVoiceEl, pickVoice, chunks, voiceParts } from "@/lib/speech";
 
 type Msg = { role: "user" | "assistant"; text: string; status?: string; model?: "quick" | "deep"; error?: boolean; pending?: boolean; stopped?: boolean };
 type Chat = { id: string; title: string; updated: number; msgs: Msg[] };
@@ -32,6 +34,7 @@ const I = {
   down: "M12 5v14M5.5 12.5L12 19l6.5-6.5",
   trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
   close: "M6 6l12 12M18 6L6 18",
+  wave: "M4 10v4M8 6v12M12 9v6M16 4v16M20 10v4",
 };
 
 /* ───────── Voice: the phone's or computer's own speech, free ───────── */
@@ -41,79 +44,6 @@ type Recognition = { lang: string; interimResults: boolean; continuous: boolean;
 const recognitionClass = () => (typeof window === "undefined" ? null
   : ((window as unknown as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition }).SpeechRecognition
     ?? (window as unknown as { webkitSpeechRecognition?: new () => Recognition }).webkitSpeechRecognition ?? null));
-
-/** What gets read aloud: the answer without links, bullets or markdown symbols. */
-const speakable = (t: string) => t.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/#(\d)/g, "number $1").replace(/[*_`#>]/g, "").replace(/\s*[·|]\s*|\s+[—–]\s+/g, ", ").replace(/^\s*([-•]|\d+[.)])\s+/gm, "")
-  .split(/\n+/).map((l) => l.trim()).filter(Boolean).map((l) => (/[.!?:;,]$/.test(l) ? l : `${l}.`)).join(" ").replace(/\s+/g, " ").trim();
-
-/** iPhone or iPad (iPadOS reports itself as a Mac with a touch screen). */
-const isApple = () => typeof navigator !== "undefined" && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
-
-/**
- * iPhones mute web audio in Silent mode unless the page asks for "playback" audio (like a music app). Two ways, both free:
- * Safari 16.4+'s audioSession setting, and quietly playing a silent clip, which switches older iPhones over too.
- * Both have to start from a tap.
- */
-let silentClip: HTMLAudioElement | null = null;
-function silentWavUrl() {
-  const rate = 8000, n = rate / 2; // half a second of silence
-  const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
-  const str = (o: number, t: string) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
-  str(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); str(8, "WAVE"); str(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, "data"); v.setUint32(40, n * 2, true);
-  return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
-}
-function playThroughSilentMode() {
-  try { const nav = navigator as Navigator & { audioSession?: { type: string } }; if (nav.audioSession) nav.audioSession.type = "playback"; } catch {}
-  try {
-    if (!silentClip) { silentClip = new Audio(silentWavUrl()); silentClip.loop = true; silentClip.setAttribute("playsinline", ""); }
-    void silentClip.play().catch(() => {});
-  } catch {}
-}
-function stopSilentClip() { try { silentClip?.pause(); } catch {} }
-
-/** One audio player for the natural voice. iPhones only let it play later if it was started by a tap, so taps "unlock" it. */
-let voiceEl: HTMLAudioElement | null = null;
-function unlockVoiceEl() {
-  try {
-    if (!voiceEl) { voiceEl = new Audio(); voiceEl.setAttribute("playsinline", ""); }
-    if (!voiceEl.paused) return;
-    voiceEl.src = silentWavUrl();
-    void voiceEl.play().then(() => voiceEl?.pause()).catch(() => {});
-  } catch {}
-}
-
-function pickVoice(): SpeechSynthesisVoice | null {
-  const voices = window.speechSynthesis?.getVoices() ?? [];
-  // Only voices already on the device: "Enhanced" voices that aren't downloaded, and some online voices, play nothing.
-  const en = voices.filter((v) => v.lang?.toLowerCase().replace("_", "-").startsWith("en-us") && v.localService !== false);
-  return en.find((v) => v.default) ?? en.find((v) => /samantha|google us english|aria|jenny/i.test(v.name) && !/enhanced|premium/i.test(v.name)) ?? en.find((v) => !/enhanced|premium/i.test(v.name)) ?? null;
-}
-
-/** Splits at the end of a sentence only, never inside "$1,234.50" or "3.5". */
-const sentencesOf = (text: string) => text.split(/(?<=[.!?])\s+(?=[A-Z"(])/).map((x) => x.trim()).filter(Boolean);
-
-/** Short pieces: Chrome stops reading after about 15 seconds of one long utterance. */
-function chunks(text: string) {
-  const out: string[] = [];
-  for (const sentence of sentencesOf(text)) {
-    const last = out[out.length - 1];
-    if (last && last.length + sentence.length < 180) out[out.length - 1] = `${last} ${sentence}`; else out.push(sentence);
-  }
-  return out.map((c) => c.trim()).filter(Boolean);
-}
-
-/** Clips for the natural voice: a short first one so reading starts quickly, then bigger ones (at most 6). */
-function voiceParts(text: string) {
-  const sentences = sentencesOf(text);
-  if (!sentences.length) return [];
-  const out = [sentences[0]];
-  for (const sentence of sentences.slice(1)) {
-    const last = out[out.length - 1];
-    if (out.length > 1 && (last.length + sentence.length < 450 || out.length >= 6)) out[out.length - 1] = `${last} ${sentence}`; else out.push(sentence);
-  }
-  return out;
-}
 
 /* ───────── Answer formatting: paragraphs, bullets, bold and in-app links ───────── */
 function inline(text: string, key: string) {
@@ -316,12 +246,12 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
   const startEdit = (i: number) => { setEditing(i); setInput(msgs[i].text); setTimeout(() => box.current?.focus(), 0); };
   const submit = () => { if (editing !== null) void send(input, { history: msgs.slice(0, editing) }); else void send(input); };
 
-  async function send(question: string, opts: { deep?: boolean; history?: Msg[] } = {}) {
+  async function send(question: string, opts: { deep?: boolean; history?: Msg[]; voice?: boolean; onText?: (soFar: string) => void } = {}): Promise<{ text: string; error?: boolean; aborted?: boolean }> {
     const q = question.trim();
-    if (!q || busy) return;
+    if (!q || (busy && !opts.voice)) return { text: "", aborted: true };
     stopSpeaking();
     const spoken = viaVoice.current; viaVoice.current = false;
-    if (spoken || readAloud) unlockSpeech();
+    if (!opts.voice && (spoken || readAloud)) unlockSpeech();
     const base = (opts.history ?? msgs).filter((m) => !m.error);
     const next: Msg[] = [...base, { role: "user", text: q }, { role: "assistant", text: "", pending: true, status: "Thinking…" }];
     const idx = next.length - 1;
@@ -329,14 +259,15 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
     followRef.current = true; setAtBottom(true);
     const ctrl = new AbortController(); abortRef.current = ctrl;
     const update = (f: (m: Msg) => Msg) => setMsgs((all) => all.map((m, i) => (i === idx ? f(m) : m)));
-    let answer = "";
+    let answer = "", failed = false;
     try {
       const r = await fetch("/api/ai/ask", { method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", signal: ctrl.signal,
-        body: JSON.stringify({ deep: !!opts.deep, messages: next.slice(0, -1).map(({ role, text }) => ({ role, text })) }) });
+        body: JSON.stringify({ deep: !!opts.deep, voice: !!opts.voice, messages: next.slice(0, -1).map(({ role, text }) => ({ role, text })) }) });
       if (!r.ok || !r.body) {
         const err = await r.json().catch(() => ({}));
-        update((m) => ({ ...m, pending: false, error: true, status: undefined, text: err.error ?? "Couldn't reach the assistant. Check your connection and try again." }));
-        return;
+        const why: string = err.error ?? "Couldn't reach the assistant. Check your connection and try again.";
+        update((m) => ({ ...m, pending: false, error: true, status: undefined, text: why }));
+        return { text: why, error: true };
       }
       const reader = r.body.getReader();
       const dec = new TextDecoder();
@@ -350,24 +281,40 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
           const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
           if (!line) continue;
           const e = JSON.parse(line);
-          if (e.type === "text") { answer += e.text; update((m) => ({ ...m, text: answer, status: undefined })); }
+          if (e.type === "text") { answer += e.text; update((m) => ({ ...m, text: answer, status: undefined })); opts.onText?.(answer); }
           else if (e.type === "status") { if (answer && !answer.endsWith("\n\n")) answer += "\n\n"; update((m) => ({ ...m, status: e.text })); }
-          else if (e.type === "error") { answer = e.text; update((m) => ({ ...m, text: e.text, error: true, status: undefined })); }
+          else if (e.type === "error") { answer = e.text; failed = true; update((m) => ({ ...m, text: e.text, error: true, status: undefined })); }
           else if (e.type === "done") update((m) => ({ ...m, model: e.model }));
         }
       }
       answer = answer.trim();
       update((m) => ({ ...m, pending: false, status: undefined, text: m.error ? m.text : answer || "I couldn't come up with an answer. Try asking another way." }));
+      if (opts.voice) return { text: answer || "I couldn't come up with an answer. Try asking another way.", error: failed };
       if (answer && (spoken || readAloud)) speak(answer, idx); else stopSilentClip();
+      return { text: answer, error: failed };
     } catch {
-      if (ctrl.signal.aborted) update((m) => ({ ...m, pending: false, stopped: true, status: undefined, text: answer.trim() }));
-      else update((m) => ({ ...m, pending: false, error: true, status: undefined, text: answer || "Couldn't reach the assistant. Check your connection and try again." }));
+      if (ctrl.signal.aborted) { update((m) => ({ ...m, pending: false, stopped: true, status: undefined, text: answer.trim() })); return { text: answer, aborted: true }; }
+      const why = answer || "Couldn't reach the assistant. Check your connection and try again.";
+      update((m) => ({ ...m, pending: false, error: true, status: undefined, text: why }));
+      return { text: why, error: true };
     } finally {
-      if (!answer) stopSilentClip();
+      if (!answer && !opts.voice) stopSilentClip();
       if (abortRef.current === ctrl) abortRef.current = null;
       setBusy(false);
     }
   }
+
+  // Voice mode: hands-free spoken back-and-forth on a full-screen orb (voice-mode.tsx). Turns land in this chat.
+  const [voiceMode, setVoiceMode] = useState(false);
+  const sendRef = useRef(send); sendRef.current = send;
+  const voiceAsk = useCallback<VoiceAsk>((q, onText) => sendRef.current(q, { voice: true, onText }), []);
+  const stopAnswerStable = useCallback(() => abortRef.current?.abort(), []);
+  const openVoiceMode = () => {
+    stopAnswer(); stopSpeaking(); setMicHint("");
+    if (listening) { if (hasNativeDictation()) void Dictation.stop().catch(() => {}); else recog.current?.abort(); }
+    unlockVoiceModeAudio(naturalVoice);
+    setVoiceMode(true);
+  };
 
   /** Why voice didn't work, in plain words with the exact setting to change on this device. */
   function micBlockedHint(error: string) {
@@ -564,14 +511,19 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
             {busy ? (
               <button type="button" onClick={stopAnswer} aria-label="Stop answering" title="Stop"
                 className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-slate-900 text-white"><span className="h-3.5 w-3.5 rounded-[3px] bg-white" /></button>
+            ) : input.trim() ? (
+              <button type="submit" aria-label="Send"
+                className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-slate-900 text-white"><Icon d={I.up} className="h-5 w-5" /></button>
             ) : (
-              <button type="submit" disabled={!input.trim()} aria-label="Send"
-                className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-slate-900 text-white disabled:bg-slate-200 disabled:text-slate-400"><Icon d={I.up} className="h-5 w-5" /></button>
+              <button type="button" onClick={openVoiceMode} aria-label="Voice mode: talk with AXIS hands-free" title="Voice mode"
+                className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-slate-900 text-white"><Icon d={I.wave} className="h-5 w-5" /></button>
             )}
           </form>
           <p className="mt-1.5 text-center text-[11px] text-slate-400">AXIS only sees what your login can see and can make mistakes. Check important info.</p>
         </div>
       </div>
+
+      {voiceMode && <VoiceModeScreen ask={voiceAsk} stopAnswer={stopAnswerStable} naturalVoice={naturalVoice} onClose={() => { stopAnswerStable(); setVoiceMode(false); }} />}
 
       {/* Chat list: slides in from the left, like ChatGPT's sidebar */}
       {showHistory && (

@@ -261,7 +261,7 @@ export const LESSONS: Lesson[] = [
       { title: "Pick the install date", shot: "install-date",
         body: "The last step is **Pick the install date**. Choose the day together and tap **Book install**. That wins the deal (Closed Won) and puts the project in production as **Scheduled By Rep**, with the install on the calendar. Customers can't pick it themselves." },
       { title: "Before you can book",
-        body: "Two things have to be in first:\n\n**Design screenshot**: tap **Upload** and add a picture of the design.\n**Job site photos**: tap **Take photos** and take at least 3 of the work areas." },
+        body: "**Job site photos** have to be in first: tap **Take photos** and take at least 3 of the work areas.\n\n**The design comes over by itself.** The site drawing and any pergola or outdoor kitchen design on the signed quote show as **Design attached from the quote**, and the crew and project manager see them on the work order. Nothing to upload.\n\nOnly when the quote has no design (like an old Jobber job) does it ask for a **Design screenshot**: tap **Upload** and add a picture of the design." },
       { title: "What happens next",
         body: "The customer gets their welcome page, the project team calls within 2 days, and a 🎉 SOLD card posts in #show-me-the-money." },
     ],

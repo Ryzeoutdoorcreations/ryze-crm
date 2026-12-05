@@ -33,7 +33,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
   const host = (await headers()).get("host") ?? "ryzecrm.netlify.app";
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
   const ready = c.status === "signed" ? await contractReadiness(c.id) : null;
-  const gate = ready?.ready && !ready.scheduled ? await installPhotoGate(c.customerId) : null;
+  const gate = ready?.ready && !ready.scheduled ? await installPhotoGate(c.customerId, c.quoteId) : null;
   const installDay = c.installAt?.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
   // Switching between card/check and GoodLeap after signing (David, 2026-12-01): what the deposit would become.
   const financed = c.paymentMethod === "financing";
@@ -132,7 +132,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
                 .filter(([t]) => t !== "Financing approved" || c.paymentMethod === "financing")
                 .map(([t, ok]) => <li key={t} className={`rounded-md border px-3 py-2 ${ok ? "border-green-200 bg-green-50 text-green-800" : "border-slate-200 text-slate-600"}`}>{ok ? "✓" : "○"} {t}</li>)}
             </ol>)}
-          {ready?.ready && edit && gate && !ready.scheduled && <InstallPhotos customerId={c.customerId} have={gate.have} need={gate.need} requirements={gate.requirements} missing={gate.missing} />}
+          {ready?.ready && edit && gate && !ready.scheduled && <InstallPhotos customerId={c.customerId} have={gate.have} need={gate.need} requirements={gate.requirements} missing={gate.missing} designs={gate.designs} />}
           {ready?.ready && edit && (
             <form action={scheduleInstallAction} className="flex flex-wrap items-end gap-2 rounded-md border border-violet-200 bg-violet-50 px-3 py-2">
               <input type="hidden" name="contractId" value={c.id} />

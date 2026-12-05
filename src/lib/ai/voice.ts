@@ -69,7 +69,8 @@ async function synthesizeEleven(text: string, c: VoiceChoice): Promise<{ audio: 
 
 /** Reads text aloud with the voice picked in Settings > AI assistant. ElevenLabs falls back to Google if it fails and Google is set up. */
 export async function synthesizeWith(text: string, c: VoiceChoice): Promise<{ audio: Buffer; model: string } | { error: string; status: number }> {
-  if (c.provider === "elevenlabs" && elevenReady()) {
+  // David 2026-12-05: ElevenLabs only (Google settings removed). Google stays only as a quiet backup if its key is still set.
+  if (elevenReady()) {
     const r = await synthesizeEleven(text, c);
     if (!("error" in r) || !process.env.GOOGLE_TTS_API_KEY) return r;
   }

@@ -18,7 +18,10 @@ public class DictationPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "openSettings", returnType: CAPPluginReturnPromise),
     ]
 
-    private let engine = AVAudioEngine()
+    /// A fresh engine every time: an old one can keep a stale mic format (after AXIS's voice played, AirPods, etc.)
+    /// and installing the mic tap with it throws an exception that crashes the app (TestFlight 1.4, 2026-12-05).
+    private var engine = AVAudioEngine()
+    private var tapInstalled = false
     private var recognizer: SFSpeechRecognizer?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
@@ -86,10 +89,16 @@ public class DictationPlugin: CAPPlugin, CAPBridgedPlugin {
         req.shouldReportPartialResults = true
         request = req
 
+        if engine.isRunning { engine.stop() }
+        if tapInstalled { engine.inputNode.removeTap(onBus: 0); tapInstalled = false }
+        engine = AVAudioEngine()
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
-        input.removeTap(onBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            throw NSError(domain: "Dictation", code: 2, userInfo: [NSLocalizedDescriptionKey: "the microphone isn't available right now"])
+        }
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in req.append(buffer) }
+        tapInstalled = true
         engine.prepare()
         try engine.start()
         running = true
@@ -131,7 +140,7 @@ public class DictationPlugin: CAPPlugin, CAPBridgedPlugin {
     private func cleanUp() {
         silenceTimer?.invalidate(); silenceTimer = nil
         if engine.isRunning { engine.stop() }
-        engine.inputNode.removeTap(onBus: 0)
+        if tapInstalled { engine.inputNode.removeTap(onBus: 0); tapInstalled = false }
         request?.endAudio(); request = nil
         task?.cancel(); task = nil
         // Back to playback so AXIS can read answers aloud (even with the Silent switch on).

@@ -47,7 +47,7 @@ export async function loadPortal(customerId: string) {
       select: { id: true, number: true, title: true, status: true, total: true, sentAt: true, approvedAt: true, publicToken: true } }),
     db.contract.findMany({ where: { customerId, publicToken: { not: null }, status: { in: ["sent", "viewed", "signed"] } }, orderBy: { createdAt: "desc" },
       select: { id: true, number: true, title: true, status: true, total: true, signedAt: true, publicToken: true, installAt: true } }),
-    db.invoice.findMany({ where: { customerId, status: { notIn: ["draft", "void"] } }, orderBy: { createdAt: "desc" }, select: { id: true } }),
+    db.invoice.findMany({ where: { customerId, status: { notIn: ["draft", "void"] }, jobberId: null }, orderBy: { createdAt: "desc" }, select: { id: true } }),
     db.appointment.findMany({ where: { customerId, startAt: { gte: now }, status: { in: ["scheduled", "confirmed"] } }, orderBy: { startAt: "asc" },
       select: { type: true, startAt: true, assignedTo: { select: { name: true } } } }),
     db.serviceCall.findMany({ where: { customerId }, orderBy: { createdAt: "desc" }, select: { id: true, number: true, issue: true, status: true, createdAt: true,

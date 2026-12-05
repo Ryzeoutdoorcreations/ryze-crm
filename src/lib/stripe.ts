@@ -103,7 +103,8 @@ export async function payableNow(invoiceId: string) {
 
 async function owedNow(invoiceId: string) {
   const inv = await loadInvoice({ id: invoiceId });
-  if (!inv || inv.status === "void" || inv.status === "draft") return { inv, amount: 0, label: "" };
+  // Jobber invoices are collected in Jobber, never paid or charged from RyzeOS.
+  if (!inv || inv.status === "void" || inv.status === "draft" || inv.jobberId) return { inv, amount: 0, label: "" };
   const balance = Math.max(Number(inv.balance), 0);
   if (inv.kind === "project" && inv.rows.length) {
     const [dep, rest] = inv.rows;

@@ -6,12 +6,12 @@ import { can, canDeleteInvoice, canVoidInvoice } from "@/lib/permissions";
 import { db } from "@/lib/db";
 import { assertCustomer } from "@/lib/scope";
 import { date, usd } from "@/lib/format";
-import { INVOICE_KINDS, PAYMENT_METHODS } from "@/lib/invoices";
+import { INVOICE_KINDS, PAYMENT_METHODS, fromJobber, openInJobber } from "@/lib/invoices";
 import { invoiceToken, loadInvoice } from "@/lib/invoice-view";
 import { InvoiceDocument } from "@/components/invoice-document";
 import { PrintButton } from "@/components/print-button";
 import { CopyLink } from "@/components/copy-link";
-import { deleteInvoiceAction, deletePaymentAction, emailInvoiceAction, recordPaymentAction, chargeSavedCardAction, refundCardPaymentAction, removeSavedCardAction, restoreInvoiceAction, sendInvoiceAction, voidInvoiceAction } from "../actions";
+import { billJobberRestAction, deleteInvoiceAction, deletePaymentAction, emailInvoiceAction, recordPaymentAction, chargeSavedCardAction, refundCardPaymentAction, removeSavedCardAction, restoreInvoiceAction, sendInvoiceAction, voidInvoiceAction } from "../actions";
 import { emailReady } from "@/lib/email";
 import { payableNow } from "@/lib/stripe";
 import { onlinePayReady } from "@/lib/online-pay";
@@ -28,9 +28,11 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const inv = await loadInvoice({ id });
   if (!inv) notFound();
   await assertCustomer(session, inv.customerId);
-  const open = inv.status !== "void" && Number(inv.balance) > 0;
+  // Jobber invoices are history: collected and closed in Jobber, never owed, paid, charged or emailed from RyzeOS.
+  const jobber = fromJobber(inv), jobberOpen = openInJobber(inv);
+  const open = !jobber && inv.status !== "void" && Number(inv.balance) > 0;
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
-  const token = inv.status === "draft" || inv.status === "void" ? null : await invoiceToken(inv.id);
+  const token = jobber || inv.status === "draft" || inv.status === "void" ? null : await invoiceToken(inv.id);
   const site = process.env.URL ?? "https://ryzecrm.netlify.app";
   const emailOn = (await emailReady());
   const mayVoid = canVoidInvoice(perms), mayDelete = canDeleteInvoice(session.user.role.key);
@@ -55,7 +57,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
     (mayVoid || mayDelete) && inv.jobId ? db.payout.count({ where: { jobId: inv.jobId } }) : 0,
   ]);
   // What changes when this invoice stops counting, in plain words, shown before voiding or deleting.
-  const effects = [
+  const effects = jobber ? ["This invoice came from Jobber, so it doesn't count in RyzeOS totals either way. If Jobber still has it, the next Sync changes sets it back to what Jobber shows: void or delete it in Jobber too."] : [
     paidSoFar > 0 && `The ${usd(paidSoFar, 2)} paid on it stops counting as collected (reports, the customer's balance${inv.contract ? ", the contract's deposit" : ""}). If money has to go back to the customer, refund card payments under Payments on this invoice first (before voiding); anything else is refunded outside RyzeOS (GoodLeap or a check).`,
     inv.contract && `This is the invoice for contract #${inv.contract.number}. A fresh invoice for the contract is made the next time a payment is recorded on it.`,
     inv.job && `Job #${inv.job.number} will show this much less invoiced, and the rep's commission waits until the job is fully invoiced and paid again.`,
@@ -84,11 +86,30 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
             <button className={btn}>Undo void</button></form>}
         </div>
       )}
+      {jobber && (
+        <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 print:hidden">
+          <p><b>From Jobber: history only.</b> {jobberOpen
+            ? <>Jobber shows {usd(inv.balance, 2)} still open. Collect and close it in Jobber. RyzeOS doesn&apos;t count it as owed anywhere (unpaid totals, the customer&apos;s balance, reports, the customer portal), and it can&apos;t be paid or charged here.</>
+            : <>It doesn&apos;t count in RyzeOS totals or reports, and it can&apos;t be paid or charged here.</>}</p>
+          {jobberOpen && <p className="text-amber-900">Its final status comes over when you run <b>Sync changes</b> in <Link href="/settings/jobber" className="underline">Settings &gt; Jobber migration</Link> (do one last sync before you leave Jobber).</p>}
+          {jobberOpen && can(perms, "financials", "create") && (
+            <details className="confirm-pop">
+              <summary className="inline-block cursor-pointer rounded-lg border border-amber-300 bg-white px-3 py-2 font-medium text-amber-900">Bill the rest in RyzeOS</summary>
+              <div className="confirm-pop-panel space-y-3 rounded-2xl bg-white p-5 shadow-xl">
+                <p className="font-semibold text-slate-900">Bill {usd(inv.balance, 2)} with a new RyzeOS invoice?</p>
+                <p className="text-sm text-slate-600">Only for money still owed after you&apos;ve stopped using Jobber. RyzeOS makes a new draft invoice for {inv.customer.displayName}{inv.job ? ` on job #${inv.job.number}` : ""} and collects it like any other. This Jobber invoice stays as history. Don&apos;t also collect it in Jobber.</p>
+                <form action={billJobberRestAction}><input type="hidden" name="invoiceId" value={inv.id} />
+                  <button className="w-full rounded-xl bg-violet-700 px-5 py-3 text-sm font-semibold text-white">Make the RyzeOS invoice</button></form>
+              </div>
+            </details>
+          )}
+        </div>
+      )}
       <InvoiceDocument inv={inv} internal />
       <JobberHistory invoiceId={inv.id} />
       {inv.financed && open && <p className="text-xs text-slate-500 print:hidden">When GoodLeap pays, record it below with the method GoodLeap. It isn&apos;t counted as paid before then.</p>}
 
-      {inv.status !== "void" && can(perms, "financials", "edit") && (emailOn || inv.status === "draft") && (
+      {!jobber && inv.status !== "void" && can(perms, "financials", "edit") && (emailOn || inv.status === "draft") && (
         <div className="flex flex-wrap items-center gap-3 text-sm print:hidden">
           {emailOn && (inv.customer.email
             ? <form action={emailInvoiceAction}><input type="hidden" name="invoiceId" value={inv.id} />
@@ -100,7 +121,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
         </div>
       )}
 
-      <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-3 print:hidden">
+      {!jobber && <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-3 print:hidden">
         <h2 className="font-semibold text-slate-900">Record a payment</h2>
         {!open && <p className="text-sm text-slate-500">Nothing is owed on this invoice.</p>}
         {online && online.amount > 0 && (
@@ -153,7 +174,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
             <button className="rounded-md bg-green-700 px-3 py-1.5 text-sm font-medium text-white">Record payment</button>
           </form>
         )}
-      </section>
+      </section>}
 
       {mayDelete && inv.payments.length > 0 && (
         <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 print:hidden">

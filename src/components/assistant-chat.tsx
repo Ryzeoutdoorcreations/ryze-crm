@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Capacitor, type PluginListenerHandle } from "@capacitor/core";
-import { Dictation, hasNativeDictation } from "@/lib/native-app";
+import { Dictation, hasNativeDictation, crashGuard } from "@/lib/native-app";
 import { VoiceModeScreen, unlockVoiceModeAudio, type VoiceAsk } from "@/components/voice-mode";
 import { speakable, isApple, playThroughSilentMode, stopSilentClip, voiceEl, unlockVoiceEl, pickVoice, chunks, voiceParts } from "@/lib/speech";
 
@@ -333,11 +333,14 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
 
   /** In the App Store app: Apple's own speech recognizer, since iPhone blocks the website kind inside apps. */
   async function startNativeMic() {
+    // The app closed the last time the mic started in this app version: don't crash again.
+    if (crashGuard.tripped("dictation")) { setMicHint("Voice stopped working in this version of the app. Update RyzeOS from the App Store or TestFlight. For now, tap the microphone on your keyboard to dictate."); return; }
     stopSpeaking();
     dropNativeSubs();
     setMicHint(""); setMicFix(false); setListening(true);
-    nativeSubs.current.push(Dictation.addListener("result", (e) => setInput(e.text.trimStart())));
+    nativeSubs.current.push(Dictation.addListener("result", (e) => { crashGuard.ok("dictation"); setInput(e.text.trimStart()); }));
     nativeSubs.current.push(Dictation.addListener("end", (e) => {
+      crashGuard.ok("dictation");
       dropNativeSubs(); setListening(false);
       const said = e.text.trim();
       if (said) { viaVoice.current = true; void send(said); }
@@ -345,8 +348,11 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
       else setMicHint("I didn't hear anything. Tap the mic and try again.");
     }));
     try {
+      crashGuard.start("dictation");
       await Dictation.start({ lang: "en-US" });
+      setTimeout(() => crashGuard.ok("dictation"), 3000);
     } catch (err) {
+      crashGuard.ok("dictation");
       dropNativeSubs(); setListening(false);
       const denied = (err as { code?: string }).code === "denied";
       setMicHint(denied ? "RyzeOS isn't allowed to use the microphone. Tap Open Settings, turn on Microphone and Speech Recognition, then come back and try again."

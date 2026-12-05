@@ -15,7 +15,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PluginListenerHandle } from "@capacitor/core";
-import { Dictation, hasNativeDictation, VoiceMode, hasNativeVoiceMode } from "@/lib/native-app";
+import { Dictation, hasNativeDictation, VoiceMode, hasNativeVoiceMode, crashGuard } from "@/lib/native-app";
 import { speakable, isApple, playThroughSilentMode, stopSilentClip, voiceEl, unlockVoiceEl, pickVoice, sentencesOf } from "@/lib/speech";
 
 export type VoiceAsk = (question: string, onText: (soFar: string) => void) => Promise<{ text: string; error?: boolean; aborted?: boolean }>;
@@ -32,10 +32,9 @@ const recognitionClass = () => (typeof window === "undefined" ? null
  * Safety net: if the app closed while the native voice mode was starting (a crash in 1.4's first TestFlight build),
  * this flag is still set next time, and the older Dictation way is used instead of crashing again.
  */
-const NATIVE_FLAG = "ryze-ai:voiceModeStarting";
-const nativeLooksSafe = () => { try { return localStorage.getItem(NATIVE_FLAG) !== "1"; } catch { return true; } };
-const markNativeStarting = (on: boolean) => { try { if (on) localStorage.setItem(NATIVE_FLAG, "1"); else localStorage.removeItem(NATIVE_FLAG); } catch {} };
-const engineFor = (): Engine => (hasNativeVoiceMode() && nativeLooksSafe() ? "native" : hasNativeDictation() ? "dictation" : recognitionClass() ? "web" : "none");
+const markNativeStarting = (on: boolean) => (on ? crashGuard.start("voiceMode") : crashGuard.ok("voiceMode"));
+const engineFor = (): Engine => (hasNativeVoiceMode() && !crashGuard.tripped("voiceMode") ? "native"
+  : hasNativeDictation() ? (crashGuard.tripped("dictation") ? "none" : "dictation") : recognitionClass() ? "web" : "none");
 /** Phones and tablets: no talking over AXIS in the browser (the mic would hear the speaker), tap instead. */
 const touchDevice = () => typeof window !== "undefined" && (isApple() || window.matchMedia?.("(pointer: coarse)").matches);
 
@@ -248,14 +247,17 @@ export function VoiceModeScreen({ ask, stopAnswer, naturalVoice, onClose }: { as
     };
     if (kind === "dictation") {
       dropSubs();
-      subs.current.push(Dictation.addListener("result", (e) => { if (phaseRef.current === "listening") setCaption(e.text.trim()); }));
+      subs.current.push(Dictation.addListener("result", (e) => { crashGuard.ok("dictation"); if (phaseRef.current === "listening") setCaption(e.text.trim()); }));
       subs.current.push(Dictation.addListener("end", (e) => {
+        crashGuard.ok("dictation");
         dropSubs();
         if (!open.current || phaseRef.current !== "listening") return;
         const said = e.text.trim();
         if (said) void handleUtterance(said); else heardNothing();
       }));
-      Dictation.start({ lang: "en-US" }).catch((err: { code?: string; message?: string }) => {
+      crashGuard.start("dictation");
+      Dictation.start({ lang: "en-US" }).then(() => setTimeout(() => crashGuard.ok("dictation"), 3000)).catch((err: { code?: string; message?: string }) => {
+        crashGuard.ok("dictation");
         dropSubs();
         setProblem(err.code === "denied" ? "RyzeOS isn't allowed to use the microphone. Turn on Microphone and Speech Recognition for RyzeOS in the iPhone Settings app." : err.message || "Couldn't start listening.");
         setPhase("error");
@@ -312,7 +314,7 @@ export function VoiceModeScreen({ ask, stopAnswer, naturalVoice, onClose }: { as
     open.current = true;
     const kind = engineFor();
     engine.current = kind;
-    if (kind === "none") { setProblem("Voice mode isn't supported in this browser. Try Safari, Chrome or Edge, or the RyzeOS app."); setPhase("error"); return; }
+    if (kind === "none") { setProblem(hasNativeDictation() ? "Voice stopped working in this version of the app. Update RyzeOS from the App Store or TestFlight, then try again." : "Voice mode isn't supported in this browser. Try Safari, Chrome or Edge, or the RyzeOS app."); setPhase("error"); return; }
     if (kind === "native") {
       subs.current.push(VoiceMode.addListener("partial", (e) => {
         if (mutedRef.current) return;

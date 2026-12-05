@@ -75,3 +75,21 @@ export interface VoiceModePlugin {
 }
 export const VoiceMode = registerPlugin<VoiceModePlugin>("VoiceMode");
 export const hasNativeVoiceMode = () => Capacitor.isNativePlatform() && Capacitor.isPluginAvailable("VoiceMode");
+
+/**
+ * Crash guard for native voice code (TestFlight 1.4 crashed on the mic, 2026-12-05). A flag is set while native code
+ * starts; if the app died there, the flag is still set next time and the feature is skipped instead of crashing
+ * again. The flag remembers the app build, so a new app version tries again.
+ */
+let appBuild = "";
+if (typeof window !== "undefined" && Capacitor.isNativePlatform()) {
+  void import("@capacitor/app").then(({ App }) => App.getInfo()).then((i) => { appBuild = i.build; }).catch(() => {});
+}
+const crashKey = (name: string) => `ryze-crash:${name}`;
+export const crashGuard = {
+  start(name: string) { try { localStorage.setItem(crashKey(name), appBuild || "?"); } catch {} },
+  ok(name: string) { try { localStorage.removeItem(crashKey(name)); } catch {} },
+  tripped(name: string) {
+    try { const v = localStorage.getItem(crashKey(name)); return v !== null && (v === "?" || !appBuild || v === appBuild); } catch { return false; }
+  },
+};

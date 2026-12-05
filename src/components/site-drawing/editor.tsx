@@ -27,11 +27,11 @@ import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from 
 import { saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook } from "@/app/(app)/drawings/actions";
 import { drawingPicture } from "./picture";
 import dynamic from "next/dynamic";
-import type { YardDesigns } from "./yard-3d";
+import type { PieceMove, YardDesigns } from "./yard-3d";
 import { PAVER_COLORS, paverOf, type ModelSpot, type DesignTag } from "@/lib/site-drawing";
 import { EMPTY_DESIGN, MAX_PERGOLAS, allPergolaLines, designPalette, type PergolaChoices, type PergolaDesign, type PergolaPrices } from "@/lib/pergola-design";
 import { EMPTY_BBQ, EMPTY_FIREPIT, bbqLines, bbqPalette, frontEdge, newFirepit, newIsland, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices } from "@/lib/bbq-design";
-import { bbqPieces, boxCenter, pergolaPieces, placePieces } from "@/lib/drawing-designs";
+import { bbqPieces, boxCenter, pergolaPieces, placePieces, turnedCenter } from "@/lib/drawing-designs";
 import { saveDrawingDesign } from "@/app/(app)/drawings/actions";
 import { DOOR_TYPES, doorDef, doorOnWall, nearestWall, type DoorType } from "@/lib/house-doors";
 
@@ -1464,6 +1464,17 @@ export function SiteDrawingEditor(p: Props) {
    * items). Pieces already on the drawing keep where the rep put them and how far they're turned; new ones go next to
    * them the way the builder lays them out, or in the middle of the screen.
    */
+  /** A pergola, island or fire pit moved, turned or deleted in View in 3D: its footprint on the drawing follows, so 2D and 3D
+   *  always match (David 2026-12-05). x/z = where its middle now sits (drawing feet). */
+  const onPiece3d = (m: PieceMove) => {
+    const s0 = shapes.find((x) => x.id === m.id), pts = s0 ? ftOf.get(s0.id) ?? [] : [];
+    if (!s0 || !pts.length) return;
+    if (m.gone) { commit(shapes.filter((x) => x.id !== m.id)); return; }
+    const from = turnedCenter([pts], s0.rot ?? 0), turn = m.rot - (s0.rot ?? 0), r = (turn * Math.PI) / 180, cos = Math.cos(r), sin = Math.sin(r);
+    const moved = pts.map(([px, py]): XY => { const dx = px - from[0], dy = py - from[1]; return [m.x + dx * cos - dy * sin, m.z + dx * sin + dy * cos]; });
+    const rot = ((m.rot % 360) + 360) % 360;
+    commit(shapes.map((x) => (x.id === m.id ? { ...x, points: moved.map(frame.toLL), rot: rot || undefined } : x)));
+  };
   const placeDesign = (kind: "pergola" | "bbq", design: PergolaDesign | BbqDesign, link: string | null, index = 0) => {
     const pieces = kind === "pergola" ? pergolaPieces(design as PergolaDesign, index) : bbqPieces(design as BbqDesign);
     const tags: DesignTag[] = kind === "pergola" ? ["pergola"] : ["bbq", "firepit"];
@@ -1474,7 +1485,7 @@ export function SiteDrawingEditor(p: Props) {
     const groups = tags.map((tag) => {
       const pcs = pieces.filter((x) => x.tag === tag), old = shapes.filter((x) => x.design === tag && mine(x));
       let fit: Fit | null = null;
-      if (pcs.length && old.length) fit = { at: boxCenter(old.map((x) => ftOf.get(x.id) ?? [])), c: boxCenter(pcs.map((x) => x.pts)), rot: old[0].rot ?? 0 };
+      if (pcs.length && old.length) fit = { at: turnedCenter(old.map((x) => ftOf.get(x.id) ?? []), old[0].rot ?? 0), c: boxCenter(pcs.map((x) => x.pts)), rot: old[0].rot ?? 0 };
       else if (pcs.length && linked && tag === "pergola") {
         const pts = ftOf.get(linked.id) ?? [];
         const a = pts.length > 1 ? (Math.atan2(pts[1][1] - pts[0][1], pts[1][0] - pts[0][0]) * 180) / Math.PI : 0;
@@ -1498,8 +1509,14 @@ export function SiteDrawingEditor(p: Props) {
       // a piece new to the drawing keeps its spot from the builder next to the ones already placed
       const fit: Fit = g.fit ?? (anchor?.fit ? { ...anchor.fit, c: boxCenter(anchor.pcs.map((x) => x.pts)) } : { at: start, c: allC, rot: 0 });
       const placed = placePieces(g.pcs.map((x) => x.pts), fit.c, fit.at, fit.rot);
-      g.pcs.forEach((pc, i) => added.push({ id: rid(), kind: "area", category: pc.tag === "pergola" ? "pergola" : "kitchen3d", label: pc.label,
-        points: placed[i].map(frame.toLL), items: [], design: pc.tag, ...(kind === "pergola" && index ? { designIdx: index } : {}), ...(fit.rot % 360 ? { rot: ((fit.rot % 360) + 360) % 360 } : {}), z: 5 }));
+      g.pcs.forEach((pc, i) => {
+        // each island / fire pit already on the drawing keeps its own spot and turn (they can be moved one by one; David 2026-12-05)
+        const was = g.old.length === g.pcs.length ? g.old[i] : undefined, wasPts = was ? ftOf.get(was.id) ?? [] : [];
+        const rot = was ? was.rot ?? 0 : fit.rot;
+        const pts = was && wasPts.length ? placePieces([pc.pts], boxCenter([pc.pts]), turnedCenter([wasPts], rot), rot)[0] : placed[i];
+        added.push({ id: rid(), kind: "area", category: pc.tag === "pergola" ? "pergola" : "kitchen3d", label: pc.label,
+          points: pts.map(frame.toLL), items: [], design: pc.tag, ...(kind === "pergola" && index ? { designIdx: index } : {}), ...(rot % 360 ? { rot: ((rot % 360) + 360) % 360 } : {}), z: 5 });
+      });
     }
     next = [...next, ...added];
     commit(next);
@@ -2560,7 +2577,7 @@ export function SiteDrawingEditor(p: Props) {
       </div>
       {show3d && <Yard3DView data={{ center: p.data.center, zoom: p.data.zoom, shapes, origin, models }} products={productById} symbols={symbolById}
         designs={yardDesigns} canEdit={p.canEdit} onClose={() => setShow3d(false)}
-        onModels={(m) => { setModels(m); later(); }} />}
+        onModels={(m) => { setModels(m); later(); }} onPiece={onPiece3d} />}
       {building && p.builder && (
         <div className="fixed inset-0 z-[1300] overflow-y-auto overscroll-contain bg-slate-50 text-slate-800" data-testid="drawing-builder" role="dialog" aria-label={building.kind === "pergola" ? "Pergola builder" : "Outdoor kitchen and fire pit builder"}>
           <div className="sticky top-0 z-20 flex h-[calc(3rem+max(0.625rem,env(safe-area-inset-top)))] items-end bg-white/95 px-4 pb-2.5 shadow-sm backdrop-blur">

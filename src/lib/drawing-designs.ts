@@ -46,3 +46,28 @@ export function placePieces(list: XY[][], c: XY, at: XY, deg: number): XY[][] {
   const r = (deg * Math.PI) / 180, cos = Math.cos(r), sin = Math.sin(r);
   return list.map((pts) => pts.map(([x, y]) => { const dx = x - c[0], dy = y - c[1]; return [at[0] + dx * cos - dy * sin, at[1] + dx * sin + dy * cos] as XY; }));
 }
+
+/** The middle of outlines that were turned `deg` clockwise, measured along their own turn (so an L-shaped or turned kitchen
+ *  gets the same middle placePieces used, not the middle of the tilted box round it). */
+export function turnedCenter(placed: XY[][], deg: number): XY {
+  const r = (deg * Math.PI) / 180, cos = Math.cos(r), sin = Math.sin(r);
+  const u = boxCenter(placed.map((pts) => pts.map(([x, y]) => [x * cos + y * sin, -x * sin + y * cos] as XY)));
+  return [u[0] * cos - u[1] * sin, u[0] * sin + u[1] * cos];
+}
+
+/** Where point `p` of a design (in the builder's own feet) sits on the drawing, from the footprints placed for its `pieces`.
+ *  View in 3D stands the models with this, so they land exactly on their 2D footprints (David 2026-12-05). */
+export function designPoint(pieces: XY[][], placed: XY[][], deg: number, p: XY): XY {
+  const at = turnedCenter(placed, deg), c = boxCenter(pieces), r = (deg * Math.PI) / 180, cos = Math.cos(r), sin = Math.sin(r);
+  const dx = p[0] - c[0], dy = p[1] - c[1];
+  return [at[0] + dx * cos - dy * sin, at[1] + dx * sin + dy * cos];
+}
+
+/** Where View in 3D stands a design's model, from the footprints placed for it: a pergola by its middle, an outdoor kitchen /
+ *  fire pit by the middle of the whole BBQ design (both models are built round that). Null without footprints. */
+export function modelSpot(tag: DesignTag, pieces: Piece[], placed: XY[][], deg: number): { x: number; z: number; rot: number } | null {
+  const own = pieces.filter((p) => p.tag === tag).map((p) => p.pts);
+  if (!own.length || !placed.length) return null;
+  const [x, z] = designPoint(own, placed, deg, tag === "pergola" ? [0, 0] : boxCenter(pieces.map((p) => p.pts)));
+  return { x, z, rot: deg };
+}

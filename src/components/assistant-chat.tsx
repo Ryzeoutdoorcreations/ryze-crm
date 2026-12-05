@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Capacitor, type PluginListenerHandle } from "@capacitor/core";
-import { Dictation, hasNativeDictation, crashGuard } from "@/lib/native-app";
+import { Dictation, hasNativeDictation, hasNativeVoiceMode, crashGuard } from "@/lib/native-app";
 import { VoiceModeScreen, unlockVoiceModeAudio, type VoiceAsk } from "@/components/voice-mode";
 import { speakable, isApple, playThroughSilentMode, stopSilentClip, voiceEl, unlockVoiceEl, pickVoice, chunks, voiceParts } from "@/lib/speech";
 
@@ -312,7 +312,8 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
   const openVoiceMode = () => {
     stopAnswer(); stopSpeaking(); setMicHint("");
     if (listening) { if (hasNativeDictation()) void Dictation.stop().catch(() => {}); else recog.current?.abort(); }
-    unlockVoiceModeAudio(naturalVoice);
+    // The app's native voice mode plays AXIS itself; page audio here would interrupt its microphone.
+    if (!hasNativeVoiceMode()) unlockVoiceModeAudio(naturalVoice);
     setVoiceMode(true);
   };
 

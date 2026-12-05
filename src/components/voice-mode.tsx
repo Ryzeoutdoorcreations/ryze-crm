@@ -323,7 +323,7 @@ export function VoiceModeScreen({ ask, stopAnswer, naturalVoice, onClose }: { as
       }));
       subs.current.push(VoiceMode.addListener("utterance", (e) => { if (!mutedRef.current) void handleUtterance(e.text); }));
       subs.current.push(VoiceMode.addListener("level", (e) => { level.current = phaseRef.current === "speaking" ? e.out : phaseRef.current === "listening" ? e.mic : 0; }));
-      subs.current.push(VoiceMode.addListener("ended", () => { cutOff(); setProblem("Voice mode stopped (a call or another app took over the audio). Tap the orb to start again."); setPhase("error"); }));
+      subs.current.push(VoiceMode.addListener("ended", (e) => { cutOff(); setProblem(`Voice mode stopped (a call or another app took over the audio${e.reason ? `, ${e.reason}` : ""}). Tap the orb to start again.`); setPhase("error"); }));
       markNativeStarting(true);
       VoiceMode.start({ lang: "en-US", pauseSeconds: 1.2 }).then(() => {
         // Clear the crash flag once it has kept running for a few seconds.
@@ -400,7 +400,7 @@ export function VoiceModeScreen({ ask, stopAnswer, naturalVoice, onClose }: { as
   // ───────── Buttons ─────────
   const tapOrb = () => {
     const p = phaseRef.current;
-    unlockVoiceEl();
+    if (engine.current !== "native") unlockVoiceEl();
     if (p === "speaking" || p === "thinking") { cutOff(); setYouSaid(""); listen(); return; }
     if (p === "paused" || p === "error") {
       if (muted) setMuted(false);

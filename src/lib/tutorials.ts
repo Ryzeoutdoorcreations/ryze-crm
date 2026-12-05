@@ -63,7 +63,7 @@ export const NAV_HELP: Record<string, string> = {
   "/my-commissions": "My commissions: what you've earned and when it pays.",
   "/crew": "My jobs: your jobs with the address and work order.",
   "/settings": "Settings: users, roles, prices and how RyzeOS works.",
-  "/training": "Training: replay this walkthrough any time.",
+  "/training": "Training: step-by-step lessons for your role, and this walkthrough to replay any time.",
 };
 
 const PRACTICE_NOTE = "Anything you make in training is a practice customer. It never reaches a real customer, the pipelines or the reports, and it's removed when you finish.";

@@ -5,6 +5,7 @@ import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { tourFor, TOUR_KEYS } from "@/lib/tutorials";
 import { mergePermissions, type PermissionMap } from "@/lib/permissions";
+import { lessonBySlug } from "@/lib/training-library";
 import { assignRun, canManageTraining, endRun, saveStep, startRun } from "@/lib/tutorial-runs";
 
 async function me() {
@@ -51,4 +52,16 @@ export async function assignTrainingAction(formData: FormData) {
   }
   revalidatePath("/settings/training");
   redirect(`/settings/training?ok=${encodeURIComponent(users.length === 1 ? `Training assigned to ${users[0].name}. It opens on their next screen.` : `Training assigned to ${users.length} people.`)}`);
+}
+
+/** Training library: mark a lesson done (or not done) for the person signed in. */
+export async function markLessonAction(formData: FormData) {
+  const s = await me();
+  const slug = String(formData.get("lesson") ?? "");
+  if (!lessonBySlug(slug)) redirect("/training");
+  if (formData.get("undo")) await db.trainingLessonDone.deleteMany({ where: { userId: s.user.id, lesson: slug } });
+  else await db.trainingLessonDone.upsert({ where: { userId_lesson: { userId: s.user.id, lesson: slug } }, update: {}, create: { userId: s.user.id, lesson: slug } });
+  revalidatePath("/training");
+  const next = String(formData.get("next") ?? "");
+  redirect(next && !formData.get("undo") ? `/training/${next}` : `/training/${slug}`);
 }

@@ -154,7 +154,7 @@ export async function syncContactTexts(contactId: string, phone: string, opts: {
 
 /** Brings one customer's conversation up to date (opening it, or after a reply). Quietly does nothing if GoHighLevel can't be reached. */
 export async function syncCustomerTexts(customerId: string, opts: { alert?: boolean } = {}) {
-  if (!ghlReady()) return 0;
+  if (!(await ghlReady())) return 0;
   const c = await db.customer.findUnique({ where: { id: customerId }, select: { phone: true, ghlContactId: true } });
   if (!c?.phone) return 0;
   try {
@@ -172,7 +172,7 @@ const CURSOR = "texts.syncCursor";
 
 /** Every 2 minutes: conversations with anything new since last time. Also sends the "nobody answered" reminders. */
 export async function syncRecentTexts() {
-  if (!ghlReady()) return { skipped: "GoHighLevel not connected" };
+  if (!(await ghlReady())) return { skipped: "GoHighLevel not connected" };
   const row = await db.setting.findUnique({ where: { key: CURSOR } });
   const since = row ? Number(row.value) : Date.now() - 2 * 3600_000;
   let newest = since, added = 0, checked = 0;
@@ -199,7 +199,7 @@ export async function sendCustomerText(customerId: string, body: string, userId:
   if (!c?.phone) throw new Error("This customer has no phone number.");
   if (c.textOptOut) throw new Error(`${c.displayName} texted STOP, so texts to them are blocked. They can text START to Ryze's number to turn texts back on.`);
   const phone = e164(c.phone) ?? c.phone;
-  if (ghlReady()) {
+  if ((await ghlReady())) {
     let r;
     try { r = await ghlSendText(c.phone, text, c.displayName, c.ghlContactId, media); }
     catch (e) {

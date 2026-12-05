@@ -75,7 +75,7 @@ export default async function ChecklistSettingsPage({ searchParams }: { searchPa
         <div>
           <h2 className="text-lg font-bold text-slate-900">Customer updates</h2>
           <p className="text-sm text-slate-600">Texts (and an email copy) to the customer when their install is booked and when the project is complete.
-            {" "}Texting: <b>{textingReady() ? "connected" : "not connected"}</b> · Email: <b>{emailReady() ? "connected" : "not connected"}</b>.</p>
+            {" "}Texting: <b>{(await textingReady()) ? "connected" : "not connected"}</b> · Email: <b>{(await emailReady()) ? "connected" : "not connected"}</b>.</p>
         </div>
         <fieldset className="flex flex-wrap gap-2">
           {Object.entries(UPDATE_MODES).map(([k, l]) => (

@@ -25,7 +25,7 @@ export default async function PublicInvoice({ params, searchParams }: { params: 
   const result = stripeResult ?? (pre && sp.paid ? await justPaidOnline(pre.id) : null);
   const inv = await loadInvoice({ publicToken: token });
   if (!inv || inv.status === "draft") notFound();
-  const online = onlinePayReady() ? await payableNow(inv.id) : null;
+  const online = (await onlinePayReady()) ? await payableNow(inv.id) : null;
   const owing = inv.status !== "void" && Number(inv.balance) > 0;
   const dueNow = inv.rows.find((r) => !r.done && !/GoodLeap/.test(r.label));
   return (
@@ -41,7 +41,7 @@ export default async function PublicInvoice({ params, searchParams }: { params: 
         )}
         {sp.payerror && <p className="rounded-2xl border border-red-200 bg-red-50 p-4 text-red-800 print:hidden">{sp.payerror}</p>}
         {(online?.amount || result || sp.stripe) && (
-          <PayOnline amount={online?.amount ?? 0} label={online?.label ?? ""} invoice={token} result={result} provider={onlineProvider()} cancelled={sp.stripe === "cancelled"} className="print:hidden" />
+          <PayOnline amount={online?.amount ?? 0} label={online?.label ?? ""} invoice={token} result={result} provider={(await onlineProvider())} cancelled={sp.stripe === "cancelled"} className="print:hidden" />
         )}
         <InvoiceDocument inv={inv} />
         {owing && (

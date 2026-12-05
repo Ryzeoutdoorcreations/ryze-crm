@@ -48,7 +48,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
   const { perms } = session;
   const { id } = await params;
   const { option: optionParam, finok, finerror, delerror, sendok, senderror } = await searchParams;
-  const emailOn = emailReady();
+  const emailOn = (await emailReady());
   const q = await db.quote.findUnique({ where: { id }, include: { customer: { include: { properties: { orderBy: PROPERTY_ORDER } } }, property: true, contract: { select: { id: true, number: true, status: true } },
     options: { orderBy: { order: "asc" }, include: { lineItems: { orderBy: { order: "asc" } } } } } });
   if (!q) notFound();

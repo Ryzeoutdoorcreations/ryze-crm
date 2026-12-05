@@ -23,7 +23,7 @@ export default async function PayPage({ params, searchParams }: { params: Promis
   const back = safeBack((await searchParams).back, token);
   const inv = await loadInvoice({ publicToken: token });
   if (!inv || inv.status === "draft") notFound();
-  const owed = patriotReady() ? await payableNow(inv.id) : null;
+  const owed = (await patriotReady()) ? await payableNow(inv.id) : null;
   const { amount, label } = owed ?? { amount: 0, label: "" };
   const consent = owed ? saveCardOffer(owed) : null;
   return (

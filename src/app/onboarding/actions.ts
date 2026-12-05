@@ -98,7 +98,7 @@ export async function submitPaperwork(p: Progress): Promise<{ ok: true; id: stri
   const managers = await db.user.findMany({ where: { active: true, deletedAt: null, role: { key: { in: PAPERWORK_ROLES } } }, select: { id: true, email: true, name: true, role: { select: { key: true } } } });
   const url = `/settings/onboarding?tab=people#p-${sub.id}`;
   await notify(managers.map((u) => u.id), "onboarding", { title: `${session.user.name} signed their paperwork`, body: `${packet.name} is done. Tap to see the signed copy.`, url }).catch(() => {});
-  if (emailReady()) {
+  if ((await emailReady())) {
     for (const o of managers.filter((u) => u.role.key === "owner")) {
       const { html, text } = renderEmail({
         greeting: `Hi ${o.name.split(" ")[0] || "there"},`,

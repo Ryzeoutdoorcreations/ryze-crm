@@ -13,7 +13,7 @@ const when = (d: Date) => d.toLocaleString("en-US", { timeZone: TZ, weekday: "sh
 /** Settings › Automations: the day-before "please confirm" texts/emails and how tomorrow's appointments stand. */
 export async function ConfirmationsSection({ canEdit }: { canEdit: boolean }) {
   const { date, cfg, rows, movedAway } = await tomorrowConfirmations();
-  const texting = textingReady(), email = emailReady();
+  const texting = (await textingReady()), email = (await emailReady());
   const dayName = new Date(`${date}T12:00:00-07:00`).toLocaleDateString("en-US", { timeZone: TZ, weekday: "long", month: "long", day: "numeric" });
   const counts = { confirmed: 0, waiting: 0, notSent: 0, other: 0 };
   const status = rows.map((r) => {

@@ -224,7 +224,7 @@ export default async function ChangeOrderPage({ params, searchParams }: { params
                 {/* One form per button: the button's own name/value isn't always sent with a server action. */}
                 <form action={sendAction} className="grid"><input type="hidden" name="id" value={co.id} /><input type="hidden" name="how" value="present" />
                   <button className={`${btn} bg-violet-700 py-2.5 text-white`}>✍️ Customer signs on this device</button></form>
-                {emailReady() && co.customer.email && <form action={sendAction} className="grid"><input type="hidden" name="id" value={co.id} /><input type="hidden" name="how" value="email" />
+                {(await emailReady()) && co.customer.email && <form action={sendAction} className="grid"><input type="hidden" name="id" value={co.id} /><input type="hidden" name="how" value="email" />
                   <button className={`${btn} border border-slate-300 text-slate-800`}>Email it to {co.customer.email}</button></form>}
                 {!link && <form action={sendAction} className="grid"><input type="hidden" name="id" value={co.id} /><input type="hidden" name="how" value="link" />
                   <button className={`${btn} border border-slate-300 text-slate-800`}>Get a link to text them</button></form>}

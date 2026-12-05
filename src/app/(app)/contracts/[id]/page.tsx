@@ -70,7 +70,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
             title="The signed Home Improvement Contract as a PDF: customer, address, price, deposit, amount financed and signature">📄 HIC for GoodLeap (PDF)</a>}
           {edit && ["draft", "sent", "viewed"].includes(c.status) && (
             <form action={sendContractAction}><input type="hidden" name="contractId" value={c.id} />
-              <button className={`${btn} bg-violet-700 text-white`}>{emailReady() && c.customer.email ? (c.publicToken ? "Email signing link again" : "Email for signature") : c.publicToken ? "Re-share signing link" : "Send for signature"}</button></form>)}
+              <button className={`${btn} bg-violet-700 text-white`}>{(await emailReady()) && c.customer.email ? (c.publicToken ? "Email signing link again" : "Email for signature") : c.publicToken ? "Re-share signing link" : "Send for signature"}</button></form>)}
         </div>
       </div>
       {sp.ok && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">{sp.ok.startsWith("Emailed") ? "✉️" : "✓"} {sp.ok}</p>}

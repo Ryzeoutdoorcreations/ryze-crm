@@ -24,7 +24,7 @@ export async function POST(req: Request) {
   const back = inv ? `/i/${invoiceToken}` : ct ? `/c/${contractToken}${f.get("present") ? "?present=1" : ""}` : "/";
   if (!invoiceId) return NextResponse.redirect(`${site}${back}`, 303);
   try {
-    if (patriotReady()) {
+    if ((await patriotReady())) {
       const { amount } = await payableNow(invoiceId);
       const i = await db.invoice.findUnique({ where: { id: invoiceId }, select: { publicToken: true } });
       if (!(amount > 0) || !i?.publicToken) throw new Error("There's nothing to pay online on this invoice right now.");

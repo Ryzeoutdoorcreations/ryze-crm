@@ -56,7 +56,7 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       <div className="flex items-center justify-between gap-3"><h1 className="text-2xl font-bold">Texts</h1>
-        {!textingReady() && <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs text-amber-900">GoHighLevel not connected</span>}</div>
+        {!(await textingReady()) && <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs text-amber-900">GoHighLevel not connected</span>}</div>
       <form className="flex gap-2"><input name="q" defaultValue={q} placeholder="Search name, number or message" className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-base" />
         {sp.show && <input type="hidden" name="show" value={sp.show} />}</form>
       <div className="flex flex-wrap gap-2">{chip(undefined, "All")}{chip("unread", "Unread")}{unknown && chip("unknown", "Unknown numbers")}</div>

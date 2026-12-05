@@ -15,6 +15,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { db } from "./db";
 import { payableNow } from "./stripe";
 import { recordOnline, recordRefund } from "./online-record";
+import { integrationOn, switchedOffMessage } from "./integration-switch";
 
 const env = (k: string) => process.env[k]?.trim() ?? "";
 const base = () => env("PATRIOT_BASE_URL").replace(/\/+$/, "")
@@ -22,7 +23,9 @@ const base = () => env("PATRIOT_BASE_URL").replace(/\/+$/, "")
 const r2 = (v: number) => Math.round(v * 100) / 100;
 const P = "patriot:";
 
-export const patriotReady = () => !!(env("PATRIOT_SOURCE_KEY") && env("PATRIOT_TOKENIZATION_KEY"));
+export const patriotKeysSet = () => !!(env("PATRIOT_SOURCE_KEY") && env("PATRIOT_TOKENIZATION_KEY"));
+/** Keys set and not switched off in Settings > Integrations. */
+export const patriotReady = async () => patriotKeysSet() && await integrationOn("patriot");
 /** The public key for the card box on our pay page (safe to show in the browser). */
 export const patriotPublicKey = () => env("PATRIOT_TOKENIZATION_KEY");
 export const patriotSandbox = () => env("PATRIOT_SANDBOX") === "1";
@@ -33,7 +36,8 @@ export const patriotScript = () => env("PATRIOT_TOKENIZATION_URL")
 class PatriotError extends Error { constructor(message: string, public status: number) { super(message); } }
 
 async function patriot<T = Record<string, unknown>>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
-  if (!patriotReady()) throw new Error("Online card payments aren't set up yet. Please contact our office to pay.");
+  if (patriotKeysSet() && !(await integrationOn("patriot"))) throw new Error(switchedOffMessage("patriot"));
+  if (!patriotKeysSet()) throw new Error("Online card payments aren't set up yet. Please contact our office to pay.");
   const auth = Buffer.from(`${env("PATRIOT_SOURCE_KEY")}:${env("PATRIOT_PIN")}`).toString("base64");
   const res = await fetch(`${base()}${path}`, { method, cache: "no-store",
     headers: { Authorization: `Basic ${auth}`, "User-Agent": "RyzeOS/1.0 (Ryze Outdoor Creations CRM)", Accept: "application/json",
@@ -62,7 +66,7 @@ export function patriotHookKeyOk(given: string | null) {
 export async function patriotStatus() {
   const keys = { PATRIOT_SOURCE_KEY: !!env("PATRIOT_SOURCE_KEY"), PATRIOT_PIN: !!env("PATRIOT_PIN"), PATRIOT_TOKENIZATION_KEY: !!env("PATRIOT_TOKENIZATION_KEY") };
   const sandbox = env("PATRIOT_SANDBOX") === "1";
-  if (!patriotReady()) return { keys, sandbox, ok: null as boolean | null, error: null as string | null };
+  if (!patriotKeysSet()) return { keys, sandbox, ok: null as boolean | null, error: null as string | null };
   try { await patriot("GET", "/transactions?limit=1"); return { keys, sandbox, ok: true, error: null }; }
   catch (e) { return { keys, sandbox, ok: false, error: (e as Error).message }; }
 }
@@ -193,7 +197,7 @@ export async function removeSavedCard(cardId: string, userId: string, userName: 
 
 /** Voids and refunds from the last 3 days of gateway transactions, for payments RyzeOS recorded. Run by the webhook and every 5 minutes. */
 export async function syncPatriot() {
-  if (!patriotReady()) return { skipped: "not set up" };
+  if (!(await patriotReady())) return { skipped: "not set up or switched off" };
   let refunded = 0;
   const from = new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 10);
   const recent: Txn[] = [];

@@ -18,7 +18,7 @@ export default async function CustomerMessagesPage({ searchParams }: { searchPar
   const sp = await searchParams;
   const [all, ups, phone] = await Promise.all([messageSettings(), updateSettings(), getSetting("company.phone")]);
   const sample = { ...SAMPLE, phone };
-  const texting = textingReady(), email = emailReady();
+  const texting = (await textingReady()), email = (await emailReady());
 
   return (
     <div className="space-y-4 max-w-3xl">

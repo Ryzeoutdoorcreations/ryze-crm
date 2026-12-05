@@ -12,6 +12,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { db } from "./db";
 import { recordOnline, recordRefund as refundOnInvoice } from "./online-record";
 import { loadInvoice } from "./invoice-view";
+import { integrationOn } from "./integration-switch";
 
 // STRIPE_API_BASE only for local testing against a mock.
 const API = process.env.STRIPE_API_BASE?.trim() || "https://api.stripe.com/v1";
@@ -41,7 +42,9 @@ function badKeyMessage() {
 }
 const keyLooksWrong = () => !!key() && !/^(sk|rk)_(test|live)_[A-Za-z0-9]+$/.test(key());
 
-export const stripeReady = () => !!key();
+export const stripeKeysSet = () => !!key();
+/** Keys set and not switched off in Settings > Integrations. */
+export const stripeReady = async () => stripeKeysSet() && await integrationOn("stripe");
 export const stripeTestMode = () => key().startsWith("sk_test_") || key().startsWith("rk_test_");
 
 /** Flattens { a: { b: 1 } } into Stripe's form encoding a[b]=1. */
@@ -62,6 +65,7 @@ class StripeError extends Error { constructor(message: string, public status: nu
 
 async function stripe<T = Record<string, unknown>>(method: "GET" | "POST", path: string, body?: Record<string, unknown>, idempotencyKey?: string): Promise<T> {
   if (!key()) throw new Error("Online card payments aren't set up yet. Please contact our office to pay.");
+  if (!(await integrationOn("stripe"))) throw new Error("Online card payments aren't available right now. Please contact our office to pay.");
   if (keyLooksWrong()) throw new Error(badKeyMessage());
   const res = await fetch(`${API}${path}`, { method, cache: "no-store",
     headers: { Authorization: `Bearer ${key()}`, "Stripe-Version": STRIPE_VERSION, ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
@@ -75,7 +79,7 @@ async function stripe<T = Record<string, unknown>>(method: "GET" | "POST", path:
 /** For Settings > Integrations. */
 export async function stripeStatus() {
   const keys = { STRIPE_SECRET_KEY: !!key(), STRIPE_WEBHOOK_SECRET: !!hookSecret() };
-  if (!stripeReady()) return { keys, ok: null as boolean | null, error: null as string | null, account: null as string | null, test: false };
+  if (!stripeKeysSet()) return { keys, ok: null as boolean | null, error: null as string | null, account: null as string | null, test: false };
   if (keyLooksWrong()) return { keys, ok: false, error: badKeyMessage(), account: null, test: stripeTestMode() };
   try {
     const a = await stripe<{ settings?: { dashboard?: { display_name?: string } }; business_profile?: { name?: string }; email?: string }>("GET", "/account");
@@ -163,7 +167,7 @@ export async function recordCheckout(s: Session, method: "card" | "ach" = "card"
 
 /** On the customer's return from Stripe: look the session up and record it now, so the page shows it paid. */
 export async function confirmReturn(sessionId: string) {
-  if (!stripeReady() || !/^cs_[A-Za-z0-9_]+$/.test(sessionId)) return null;
+  if (!(await stripeReady()) || !/^cs_[A-Za-z0-9_]+$/.test(sessionId)) return null;
   try {
     const s = await stripe<Session>("GET", `/checkout/sessions/${sessionId}`);
     const r = await recordCheckout(s);

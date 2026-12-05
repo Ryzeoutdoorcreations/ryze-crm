@@ -82,10 +82,10 @@ export async function sendUpdate(jobId: string, kind: UpdateKind, body: string, 
   const c = job.customer;
   const done: string[] = [], failed: string[] = [];
   // Through the customer's text thread, so it shows on their Texts tab and a STOP is honored.
-  if (c.phone && !c.textOptOut && textingReady()) {
+  if (c.phone && !c.textOptOut && (await textingReady())) {
     try { await sendCustomerText(job.customerId, body, userId); done.push("text"); } catch (e) { failed.push(`text failed (${(e as Error).message})`); }
   } else failed.push(!c.phone ? "no phone number" : c.textOptOut ? "texted STOP" : "texting isn't connected");
-  if (c.email && emailReady()) {
+  if (c.email && (await emailReady())) {
     const first = c.firstName?.trim() || c.displayName.split(/\s+/)[0];
     // The email repeats the text without its own greeting.
     const paragraphs = body.replace(new RegExp(`^Hi ${first.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")},\\s*`), "").split(/\n+/).filter(Boolean);

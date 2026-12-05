@@ -7,13 +7,16 @@
 import "server-only";
 import { db } from "./db";
 import { getSetting } from "./settings";
+import { integrationOn, switchedOffMessage } from "./integration-switch";
 
 const API = "https://api.resend.com";
 /** The live site address (Netlify sets URL to the primary domain). */
 export const siteUrl = () => process.env.URL ?? "https://ryzeos.net";
 const BRAND = "#6d28d9";
 
-export const emailReady = () => !!(process.env.RESEND_API_KEY?.trim() && process.env.EMAIL_FROM?.trim());
+export const emailKeysSet = () => !!(process.env.RESEND_API_KEY?.trim() && process.env.EMAIL_FROM?.trim());
+/** Keys set and not switched off in Settings > Integrations. */
+export const emailReady = async () => emailKeysSet() && await integrationOn("email");
 export const emailFrom = () => process.env.EMAIL_FROM?.trim() || null;
 const validEmail = (s: string | null | undefined) => !!s && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(s.trim());
 
@@ -78,7 +81,8 @@ export async function companyLine() {
 }
 
 export async function sendEmail(m: { to: string; subject: string; html: string; text: string; replyTo?: string | null }) {
-  if (!emailReady()) throw new Error("Email isn't connected yet. Add RESEND_API_KEY and EMAIL_FROM in Netlify (see Settings → Integrations).");
+  if (emailKeysSet() && !(await integrationOn("email"))) throw new Error(switchedOffMessage("email"));
+  if (!emailKeysSet()) throw new Error("Email isn't connected yet. Add RESEND_API_KEY and EMAIL_FROM in Netlify (see Settings → Integrations).");
   if (!validEmail(m.to)) throw new Error(`"${m.to}" doesn't look like an email address.`);
   const setting = process.env.EMAIL_REPLY_TO?.trim();
   const replyTo = setting?.toLowerCase() === "rep" ? m.replyTo : setting;
@@ -97,7 +101,8 @@ export async function emailCustomer(p: {
   customerId: string; userId: string | null; subject: string; paragraphs: string[]; button: { label: string; url: string };
   log: string; opportunityId?: string | null; jobId?: string | null;
 }): Promise<EmailResult> {
-  if (!emailReady()) return { sent: false, reason: "Email isn't connected yet, so nothing was emailed. Share the link yourself for now." };
+  if (emailKeysSet() && !(await integrationOn("email"))) return { sent: false, reason: `${switchedOffMessage("email")} Nothing was emailed; share the link yourself for now.` };
+  if (!emailKeysSet()) return { sent: false, reason: "Email isn't connected yet, so nothing was emailed. Share the link yourself for now." };
   const [c, u] = await Promise.all([
     db.customer.findUniqueOrThrow({ where: { id: p.customerId }, select: { email: true, firstName: true, displayName: true } }),
     p.userId ? db.user.findUnique({ where: { id: p.userId }, select: { email: true } }) : null]);
@@ -118,7 +123,7 @@ export async function emailStatus() {
   const keys = { RESEND_API_KEY: !!process.env.RESEND_API_KEY?.trim(), EMAIL_FROM: !!process.env.EMAIL_FROM?.trim(), EMAIL_REPLY_TO: !!process.env.EMAIL_REPLY_TO?.trim() };
   const from = emailFrom();
   const domain = from?.match(/@([^\s>]+)/)?.[1]?.toLowerCase() ?? null;
-  if (!emailReady()) return { keys, from, domain, ok: null as boolean | null, domainStatus: null as string | null, error: null as string | null };
+  if (!emailKeysSet()) return { keys, from, domain, ok: null as boolean | null, domainStatus: null as string | null, error: null as string | null };
   try {
     const j = await resend<{ data?: { name: string; status: string }[] }>("/domains");
     const d = j.data?.find((x) => x.name.toLowerCase() === domain);

@@ -9,7 +9,7 @@ import { sendApplicationAction } from "@/app/(app)/financing/actions";
  * Rendered inside <Suspense>, so a slow GoodLeap never holds up the quote page.
  */
 export async function PaymentOptions({ quoteId, amount, email, canSend }: { quoteId: string; amount: number; email: string | null; canSend: boolean }) {
-  if (!goodleapReady() || amount <= 0) return null;
+  if (!(await goodleapReady()) || amount <= 0) return null;
   // Ryze always takes a deposit (10% by default), so GoodLeap finances the rest.
   const down = await depositFor(quoteId);
   const financed = Math.round((amount - down) * 100) / 100;

@@ -12,7 +12,7 @@ export const maxDuration = 26;
 export async function POST(req: Request) {
   const b = await req.json().catch(() => ({})) as { invoice?: string; nonce?: string; expiryMonth?: number; expiryYear?: number; name?: string; zip?: string; consent?: string };
   const inv = b.invoice ? await db.invoice.findUnique({ where: { publicToken: String(b.invoice) }, select: { id: true, number: true, customerId: true, jobId: true } }) : null;
-  if (!inv || !patriotReady()) return NextResponse.json({ error: "Online payment isn't available right now. Please call our office at (480) 431-6497." }, { status: 400 });
+  if (!inv || !(await patriotReady())) return NextResponse.json({ error: "Online payment isn't available right now. Please call our office at (480) 431-6497." }, { status: 400 });
   // Cash/card jobs: keeping the card for the final payment is part of paying the deposit online (David 2026-12-04), so the
   // customer must have ticked the exact authorization we show now.
   const offer = saveCardOffer(await payableNow(inv.id));

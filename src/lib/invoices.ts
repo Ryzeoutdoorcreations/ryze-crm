@@ -87,6 +87,12 @@ export async function recordPayment(invoiceId: string, p: { amount: number; meth
   ]);
   await db.activity.create({ data: { type: "payment", body: `Payment of $${p.amount.toFixed(2)} (${p.method}) on invoice #${inv.number}`, customerId: inv.customerId, jobId: inv.jobId, userId } });
   await audit(userId, "invoice", inv.id, "payment", { amount: p.amount, method: p.method });
+  // A deposit recorded here (not from the contract page) still moves the deal on to Schedule Install.
+  if (inv.contractId) {
+    const { advanceIfReady } = await import("./contracts");
+    const c = await db.contract.findUnique({ where: { id: inv.contractId }, select: { status: true } });
+    if (c?.status === "signed") await advanceIfReady(inv.contractId, userId);
+  }
   await paymentReceivedMessage(payment.id, userId);
 }
 

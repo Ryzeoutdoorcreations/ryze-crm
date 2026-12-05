@@ -24,7 +24,7 @@ export default async function AppointmentMapPage({ searchParams }: { searchParam
     <div className="space-y-4 max-w-6xl">
       <div className="flex flex-wrap gap-3 items-center justify-between">
         <h1 className="text-2xl font-bold text-slate-900">Sales Appointment map</h1>
-        <div className="flex gap-2 text-sm items-center">
+        <div className="flex flex-wrap gap-2 text-sm items-center">
           <Link href={q({ day: addDays(day, -1) })} className="rounded-md border border-slate-300 bg-white px-3 py-1">← Day</Link>
           <Link href={q({ day: today })} className="rounded-md border border-slate-300 bg-white px-3 py-1">Today</Link>
           <Link href={q({ day: addDays(day, 1) })} className="rounded-md border border-slate-300 bg-white px-3 py-1">Day →</Link>

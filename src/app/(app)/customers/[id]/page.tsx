@@ -13,6 +13,7 @@ import { FinancingCard } from "@/components/financing-card";
 import { NewQuoteForm } from "@/components/new-quote-form";
 import { NEW_QUOTE_HASH } from "@/lib/new-quote";
 import { CustomerAppointments } from "@/components/customer-appointments";
+import { LeadQualifyCard } from "@/components/lead-qualify-card";
 import { TasksPanel } from "@/components/tasks-panel";
 import { TextConversation } from "@/components/text-conversation";
 import { canSendTexts, phoneChanged, textsAllowed } from "@/lib/customer-texts";
@@ -166,7 +167,7 @@ const FEW = 3;
 const TABS = ["overview", "texts", "notes", "photos", "details"] as const;
 type Tab = (typeof TABS)[number];
 
-export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; voided?: string; qderror?: string; n?: string; tab?: string; edit?: string; new?: string; all?: string; work?: string; reviewSent?: string; reviewError?: string; portal?: string; drawing?: string; address?: string; addrError?: string; addrSaved?: string }> }) {
+export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; voided?: string; qderror?: string; n?: string; tab?: string; edit?: string; new?: string; all?: string; work?: string; reviewSent?: string; reviewError?: string; portal?: string; drawing?: string; address?: string; addrError?: string; addrSaved?: string; qualified?: string }> }) {
   const session = await requireAccess("customers");
   const { perms } = session;
   const { id } = await params;
@@ -515,6 +516,8 @@ export default async function CustomerPage({ params, searchParams }: { params: P
               appliedTo: `Invoice #${pm.invoice.number}`, href: `/invoices/${pm.invoice.id}`, date: shortDate(pm.receivedAt), amount: usd(pm.amount, 2) }))} />
           )}
         </div>
+        {(can(perms, "leads") || can(perms, "scheduling")) && <LeadQualifyCard customerId={c.id} canEdit={can(perms, "leads", "edit") || can(perms, "scheduling", "edit")} canCheckin={can(perms, "scheduling", "edit")}
+          userId={session.user.id} repOnly={session.user.role.ownRecordsOnly} saved={!!sp.qualified} />}
         {can(perms, "scheduling") && (
           <CustomerAppointments customerId={c.id} focusId={sp.appt} canEdit={can(perms, "scheduling", "edit")} canPickRep={!session.user.role.ownRecordsOnly} canChangeRep={canChangeRep(session.user.role.key)} userId={session.user.id}
             back={`/customers/${c.id}${sp.appt ? `?appt=${sp.appt}` : ""}`} saved={!!sp.apptSaved} error={sp.apptError} />

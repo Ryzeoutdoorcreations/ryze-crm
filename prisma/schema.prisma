@@ -94,6 +94,7 @@ model User {
   eventShifts        EventShift[]
   timeEntries        TimeEntry[]            @relation("TimeEntryWorker")
   eventLeads         Opportunity[]          @relation("OpportunityEventWorker")
+  noSaleReports      NoSaleReport[]         @relation("NoSaleRep")
   textsSent          TextMessage[]
   photo              UserPhoto?
   pergolaInstalls    PergolaInstall[]       @relation("PergolaInstaller")
@@ -274,44 +275,56 @@ model PipelineStage {
 }
 
 model Opportunity {
-  id               String        @id @default(cuid())
-  title            String
-  customerId       String
-  customer         Customer      @relation(fields: [customerId], references: [id])
-  propertyId       String?
-  property         Property?     @relation(fields: [propertyId], references: [id])
-  stageId          String
-  stage            PipelineStage @relation(fields: [stageId], references: [id])
-  stageEnteredAt   DateTime      @default(now())
-  ownerId          String?
-  owner            User?         @relation("OpportunityOwner", fields: [ownerId], references: [id])
-  setterId         String?
-  setter           User?         @relation("OpportunitySetter", fields: [setterId], references: [id])
+  id                 String        @id @default(cuid())
+  title              String
+  customerId         String
+  customer           Customer      @relation(fields: [customerId], references: [id])
+  propertyId         String?
+  property           Property?     @relation(fields: [propertyId], references: [id])
+  stageId            String
+  stage              PipelineStage @relation(fields: [stageId], references: [id])
+  stageEnteredAt     DateTime      @default(now())
+  ownerId            String?
+  owner              User?         @relation("OpportunityOwner", fields: [ownerId], references: [id])
+  setterId           String?
+  setter             User?         @relation("OpportunitySetter", fields: [setterId], references: [id])
   /// The ArcSite project made for this deal when its appointment was booked (CRM → ArcSite)
-  arcsiteProjectId String?       @unique
-  leadSourceId     String?
-  leadSource       LeadSource?   @relation(fields: [leadSourceId], references: [id])
-  campaign         String?
-  value            Decimal       @default(0) @db.Decimal(12, 2)
-  nextActionAt     DateTime?
-  nextActionNote   String?
-  lostReason       String?
-  firstContactAt   DateTime?
-  closedAt         DateTime?
+  arcsiteProjectId   String?       @unique
+  leadSourceId       String?
+  leadSource         LeadSource?   @relation(fields: [leadSourceId], references: [id])
+  campaign           String?
+  value              Decimal       @default(0) @db.Decimal(12, 2)
+  nextActionAt       DateTime?
+  nextActionNote     String?
+  lostReason         String?
+  firstContactAt     DateTime?
+  closedAt           DateTime?
   /// The event this lead came from (events team), and the event worker credited with it for bonuses
-  eventId          String?
-  event            Event?        @relation(fields: [eventId], references: [id], onDelete: SetNull)
-  eventWorkerId    String?
-  eventWorker      User?         @relation("OpportunityEventWorker", fields: [eventWorkerId], references: [id], onDelete: SetNull)
-  jobberRequestId  String?       @unique
-  createdAt        DateTime      @default(now())
-  updatedAt        DateTime      @updatedAt
+  eventId            String?
+  event              Event?        @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  eventWorkerId      String?
+  eventWorker        User?         @relation("OpportunityEventWorker", fields: [eventWorkerId], references: [id], onDelete: SetNull)
+  jobberRequestId    String?       @unique
+  /// Lead qualifying, asked on the lead forms (David, 2026-12-05; src/lib/qualify.ts). Timeline: 0_3, 3_6 or later
+  qualTimeline       String?
+  /// Estimated budget the customer gave
+  qualBudget         Decimal?      @db.Decimal(12, 2)
+  /// Can both decision makers be at the appointment?
+  qualDecisionMakers Boolean?
+  /// What they want done (Turf, Pavers, Pergola…)
+  qualProjects       String[]      @default([])
+  qualHomeowner      Boolean?
+  /// cash, financing or unsure
+  qualFinancing      String?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
 
-  quotes       Quote[]
-  activities   Activity[]
-  appointments Appointment[]
-  job          Job?
-  contracts    Contract[]
+  noSaleReports NoSaleReport[]
+  quotes        Quote[]
+  activities    Activity[]
+  appointments  Appointment[]
+  job           Job?
+  contracts     Contract[]
 
   @@index([stageId])
   @@index([customerId])
@@ -343,29 +356,59 @@ model Activity {
 }
 
 model Appointment {
-  id            String          @id @default(cuid())
+  id            String                   @id @default(cuid())
   type          String // sales, measure, install, service
-  status        String          @default("scheduled") // scheduled, confirmed, ran, no_show, cancelled
+  status        String                   @default("scheduled") // scheduled, confirmed, ran, no_show, cancelled
   startAt       DateTime
   endAt         DateTime
   customerId    String
-  customer      Customer        @relation(fields: [customerId], references: [id])
+  customer      Customer                 @relation(fields: [customerId], references: [id])
   opportunityId String?
-  opportunity   Opportunity?    @relation(fields: [opportunityId], references: [id])
+  opportunity   Opportunity?             @relation(fields: [opportunityId], references: [id])
   assignedToId  String?
-  assignedTo    User?           @relation(fields: [assignedToId], references: [id])
+  assignedTo    User?                    @relation(fields: [assignedToId], references: [id])
   notes         String?
   /// Extra reps riding along (e.g. a new rep shadowing). They see the appointment; credit stays with assignedTo.
-  shadows       User[]          @relation("AppointmentShadows")
-  createdAt     DateTime        @default(now())
+  shadows       User[]                   @relation("AppointmentShadows")
+  createdAt     DateTime                 @default(now())
   recordings    CallRecording[]
   /// The day-before "Confirm or reschedule" texts/emails and what the customer answered (src/lib/appointment-confirm.ts)
   confirmation  AppointmentConfirmation?
+  /// The rep's quick check-in after a sales appointment that didn't close (src/lib/qualify.ts)
+  noSale        NoSaleReport?
 
   @@index([startAt])
   @@index([customerId])
   @@index([assignedToId, startAt])
   @@index([opportunityId])
+}
+
+/// The rep's answers after a sales appointment ran (David, 2026-12-05): sold, or a no-sale with why.
+model NoSaleReport {
+  id             String       @id @default(cuid())
+  appointmentId  String       @unique
+  appointment    Appointment  @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  opportunityId  String?
+  opportunity    Opportunity? @relation(fields: [opportunityId], references: [id], onDelete: SetNull)
+  repId          String?
+  rep            User?        @relation("NoSaleRep", fields: [repId], references: [id], onDelete: SetNull)
+  /// no_sale or sold
+  outcome        String
+  /// Were both decision makers there?
+  decisionMakers Boolean?
+  /// A key of OBJECTIONS in src/lib/qualify.ts
+  objection      String?
+  objectionNote  String?
+  /// When the follow-up is (a task is made for the rep); null = no follow-up scheduled
+  followUpAt     DateTime?
+  priceQuoted    Decimal?     @db.Decimal(12, 2)
+  /// 1 to 5: how likely it still closes
+  likelihood     Int?
+  createdById    String?
+  createdAt      DateTime     @default(now())
+
+  @@index([opportunityId])
+  @@index([createdAt])
 }
 
 // ───────────── Price book and quotes ─────────────
@@ -2480,10 +2523,10 @@ model TutorialRun {
 /// A Stripe Checkout already recorded as a payment. The row is claimed before recording, so the webhook and the customer's
 /// return to our page can't both record the same payment.
 model StripeCheckout {
-  sessionId  String   @id
-  invoiceId  String
-  amount     Decimal  @db.Decimal(12, 2)
-  createdAt  DateTime @default(now())
+  sessionId String   @id
+  invoiceId String
+  amount    Decimal  @db.Decimal(12, 2)
+  createdAt DateTime @default(now())
 
   @@index([invoiceId])
 }

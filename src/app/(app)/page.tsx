@@ -7,6 +7,7 @@ import { navFor } from "@/lib/nav";
 import { myAppointments } from "@/lib/scope";
 import { quoteOfTheDay } from "@/lib/daily-quote";
 import { azMidnight, addDays } from "@/lib/day-map";
+import { checkinsDueWhere } from "@/lib/no-sale";
 
 const AZ = "America/Phoenix";
 const time = (d: Date) => d.toLocaleTimeString("en-US", { timeZone: AZ, hour: "numeric", minute: "2-digit" });
@@ -23,13 +24,16 @@ export default async function Home() {
   const hello = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
   const first = user.name.split(/\s+/)[0];
 
-  const [quote, appts, tasks, trained] = await Promise.all([
+  const [quote, appts, tasks, trained, checkins] = await Promise.all([
     quoteOfTheDay(now),
     can(perms, "scheduling") ? db.appointment.findMany({ where: { ...myAppointments(user.id), startAt: { gte: dayStart, lt: dayEnd }, status: { not: "cancelled" } },
       orderBy: { startAt: "asc" }, include: { assignedTo: { select: { name: true } }, customer: { select: { id: true, displayName: true, billingStreet1: true, billingCity: true, isTest: true } } } }) : [],
     db.task.findMany({ where: { completedAt: null, dueAt: { lt: dayEnd }, assignees: { some: { userId: user.id } } }, orderBy: { dueAt: "asc" }, take: 8,
       include: { customer: { select: { id: true, displayName: true } } } }),
     db.tutorialRun.count({ where: { userId: user.id, status: { in: ["done", "active", "assigned"] } } }),
+    // Sales appointments this person ran that didn't sign and still need the quick "how did it go?" check-in (David, 2026-12-05).
+    can(perms, "scheduling", "edit") ? db.appointment.findMany({ where: checkinsDueWhere(user.id), orderBy: { startAt: "desc" }, take: 10,
+      select: { id: true, startAt: true, customer: { select: { id: true, displayName: true } } } }) : [],
   ]);
   // Messages, Customer texts and AXIS already have buttons in the top bar, so they get no tile here.
   const IN_TOP_BAR = ["/", "/messages", "/texts", "/assistant", "/training"];
@@ -58,6 +62,19 @@ export default async function Home() {
             <span className="block text-sm text-violet-900/80">A few minutes, one tap at a time, on the real screens.</span></span>
           <span aria-hidden className="text-xl">›</span>
         </Link>
+      )}
+
+      {checkins.length > 0 && (
+        <section data-tour="checkins-due" className="rounded-2xl border-2 border-amber-300 bg-amber-50 p-4">
+          <h2 className="font-semibold text-slate-900">Finish your appointment check-ins</h2>
+          <p className="text-sm text-slate-600">Sold or no sale? Takes 20 seconds each.</p>
+          <ul className="mt-2 divide-y divide-amber-200">{checkins.map((a) => (
+            <li key={a.id}><Link href={`/customers/${a.customer.id}#checkins`} className="flex items-center gap-3 py-3">
+              <span className="w-20 shrink-0 text-sm text-slate-500">{a.startAt.toLocaleDateString("en-US", { timeZone: AZ, month: "short", day: "numeric" })}</span>
+              <span className="min-w-0 flex-1 truncate font-medium text-slate-900">{a.customer.displayName}</span>
+              <span aria-hidden className="text-amber-700">›</span>
+            </Link></li>))}</ul>
+        </section>
       )}
 
       {(appts.length > 0 || tasks.length > 0) && (

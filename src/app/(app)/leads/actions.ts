@@ -8,6 +8,7 @@ import { ownAppointment, ownOpportunity } from "@/lib/scope";
 import { canChangeRep } from "@/lib/reps";
 import { onMyWayMessage } from "@/lib/customer-messages";
 import { activeRun, notePracticeCustomer } from "@/lib/tutorial-runs";
+import { qualifyingFromForm } from "@/lib/qualify";
 import { assignAppointmentRep, setAppointmentShadows, rescheduleAppointment, bookAppointment, createLead, logContact, markLeadLost, setAppointmentStatus, CONTACT_OUTCOMES, APPOINTMENT_STATUS, type ContactOutcome } from "@/lib/leads";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -15,7 +16,8 @@ const refresh = () => { revalidatePath("/leads"); revalidatePath("/new-leads"); 
 
 function leadFrom(f: FormData) {
   return { firstName: str(f, "firstName"), lastName: str(f, "lastName"), phone: str(f, "phone"), email: str(f, "email"), street: str(f, "street"),
-    city: str(f, "city"), zip: str(f, "zip"), source: str(f, "source"), campaign: str(f, "campaign"), notes: str(f, "notes") };
+    city: str(f, "city"), zip: str(f, "zip"), source: str(f, "source"), campaign: str(f, "campaign"), notes: str(f, "notes"),
+    qualifying: qualifyingFromForm(f) };
 }
 
 const fmtAz = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });

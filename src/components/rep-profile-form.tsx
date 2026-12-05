@@ -22,7 +22,9 @@ async function squarePhoto(file: File): Promise<Blob> {
  * Photo + title + bio that customers see in the "Meet your rep" text and email. Used in My account (your own)
  * and Settings > Users (Owner/Admin, anyone's).
  */
-export function RepProfileForm(p: { userId: string; name: string; title: string; bio: string; photo: string | null; defaultTitle: string; bioMax: number; titleMax: number; self: boolean }) {
+export function RepProfileForm(p: { userId: string; name: string; title: string; bio: string; photo: string | null; defaultTitle: string; bioMax: number; titleMax: number; self: boolean;
+  /** First sign-in setup: photo and bio are both needed, and saving goes on into the app. */
+  required?: { next: string } }) {
   const router = useRouter();
   const [preview, setPreview] = useState<string | null>(p.photo);
   const [blob, setBlob] = useState<Blob | null>(null);
@@ -43,8 +45,10 @@ export function RepProfileForm(p: { userId: string; name: string; title: string;
     } catch { setMsg({ ok: false, text: "Couldn't read that photo. Try a JPG or PNG." }); }
   };
 
+  const missing = p.required ? [!preview && "a photo", !bio.trim() && "a short bio"].filter(Boolean) as string[] : [];
   const submit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (missing.length) { setMsg({ ok: false, text: `Add ${missing.join(" and ")} to continue.` }); return; }
     const f = new FormData(e.currentTarget);
     f.delete("file");
     if (blob) f.set("photo", new File([blob], "profile.jpg", { type: "image/jpeg" }));
@@ -52,6 +56,7 @@ export function RepProfileForm(p: { userId: string; name: string; title: string;
     start(async () => {
       const r = await saveProfileAction(f);
       if ("error" in r) setMsg({ ok: false, text: r.error });
+      else if (p.required) { setMsg({ ok: true, text: "Saved! Opening RyzeOS…" }); router.replace(p.required.next); router.refresh(); }
       else { setMsg({ ok: true, text: "Saved." }); setBlob(null); router.refresh(); }
     });
   };
@@ -81,7 +86,7 @@ export function RepProfileForm(p: { userId: string; name: string; title: string;
           className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-base sm:text-sm" /></label>
       <p className="text-right text-xs text-slate-400">{bio.length}/{p.bioMax}</p>
       <div className="flex flex-wrap items-center gap-3">
-        <button disabled={busy} className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-60">{busy ? "Saving…" : "Save profile"}</button>
+        <button disabled={busy} className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-60">{busy ? "Saving…" : p.required ? "Save and continue" : "Save profile"}</button>
         <a href={`/meet/${p.userId}`} target="_blank" rel="noreferrer" className="text-sm text-violet-700 hover:underline">See what customers see ›</a>
         {msg && <span className={`text-sm ${msg.ok ? "text-green-700" : "text-red-700"}`}>{msg.text}</span>}
       </div>

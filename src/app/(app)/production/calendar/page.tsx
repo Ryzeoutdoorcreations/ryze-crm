@@ -13,6 +13,7 @@ import { CalendarTabs } from "@/components/calendar-tabs";
 import { TaskToolbar } from "@/components/task-toolbar";
 import { TaskChip } from "@/components/task-chip";
 import { tasksByDay } from "@/lib/tasks";
+import { FitHeight } from "@/components/schedule/fit-height";
 
 const TZ = "America/Phoenix";
 const time = (d: Date) => d.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" }).replace(":00", "").replace(" AM", "a").replace(" PM", "p");
@@ -114,17 +115,20 @@ export default async function ProductionCalendar({ searchParams }: { searchParam
 
       <VisitDnd>
         {view === "day" ? (
-          <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+          <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
             {tasksOn(day).length > 0 && <div className="flex flex-wrap items-start gap-1 border-b border-slate-200 bg-amber-50/30 p-1.5"><span className="pt-0.5 pr-1 text-[11px] text-slate-400">Tasks</span>{tasksOn(day).map((t) => <div key={t.id} className="w-56"><TaskChip t={t} me={session.user.id} linkCustomers={can(perms, "customers")} /></div>)}</div>}
-            <div className="grid" style={{ gridTemplateColumns: `repeat(${Math.max(crewCols.length, 1)}, minmax(170px, 1fr))` }}>
+            {/* Each crew column scrolls up and down on its own; the board only swipes sideways. */}
+            <FitHeight min={240} className="overflow-x-auto overflow-y-hidden overscroll-x-contain">
+            <div className="grid h-full min-w-full grid-rows-1" style={{ gridTemplateColumns: `repeat(${Math.max(crewCols.length, 1)}, minmax(170px, 1fr))` }}>
               {crewCols.map((c) => (
-                <div key={c.id} className="border-l border-slate-200 first:border-l-0">
-                  <div className="border-b border-slate-200 bg-slate-50 px-2 py-2 text-sm text-slate-700 truncate">
+                <div key={c.id} className="flex h-full min-h-0 flex-col border-l border-slate-200 first:border-l-0">
+                  <div className="shrink-0 border-b border-slate-200 bg-slate-50 px-2 py-2 text-sm text-slate-700 truncate">
                     <span className="mr-1.5 inline-block h-2.5 w-2.5 rounded-full" style={{ background: color(c.id === "none" ? null : c.id) }} />{c.name} <span className="text-xs text-slate-400">{c.list.length || ""}</span></div>
-                  <div data-drop-day={canMove ? day : undefined} className="min-h-72 space-y-1.5 p-1.5">{c.list.map((v) => <Card key={v.id} v={v} d={day} />)}</div>
+                  <div data-drop-day={canMove ? day : undefined} className="min-h-0 flex-1 space-y-1.5 overflow-y-auto overscroll-y-contain p-1.5 pb-28 [-webkit-overflow-scrolling:touch]">{c.list.map((v) => <Card key={v.id} v={v} d={day} />)}</div>
                 </div>))}
               {!crewCols.length && <p className="p-8 text-center text-slate-500" data-drop-day={canMove ? day : undefined}>Nothing booked this day.</p>}
             </div>
+            </FitHeight>
           </div>
         ) : view === "week" ? (
           <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">

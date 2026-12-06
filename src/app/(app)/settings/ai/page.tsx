@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { revalidatePath } from "next/cache";
 import { requireAccess } from "@/lib/auth";
 import { audit } from "@/lib/audit";
@@ -51,6 +52,7 @@ export default async function AiSettings() {
     <div className="max-w-3xl space-y-6">
       <h1 className="text-2xl font-bold text-slate-900">AI assistant</h1>
       <p className="text-sm text-slate-600">Onyx answers the team&apos;s questions about the CRM (tap the Onyx circle in the middle of the bottom bar). It only sees what each person&apos;s role can see, and it can&apos;t change anything. Quick lookups use Claude Haiku; harder questions use Claude Sonnet automatically.</p>
+      <Link href="/academy/manage/onyx" className="flex items-center gap-3 rounded-2xl border border-violet-300 bg-violet-50 p-4 text-violet-950"><span className="text-2xl" aria-hidden>🧠</span><span className="flex-1"><b className="block">Teach Onyx</b><span className="text-sm">What Onyx knows about turf, pavers, gravel and the industry, and questions it couldn&apos;t answer.</span></span><span aria-hidden>›</span></Link>
 
       {!keySet && (
         <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">

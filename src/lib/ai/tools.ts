@@ -15,8 +15,8 @@ import { appointmentScope, customerScope, invoiceScope, jobScope, opportunitySco
 import { addDays, azMidnight, ymd } from "../day-map";
 import { companyTotals, leaderboard, PERIODS, type Period } from "../leaderboard";
 import { PROPERTY_ORDER } from "@/lib/properties";
-import { lessonText } from "@/lib/academy";
-import { searchAcademy } from "@/lib/academy-server";
+import { logMiss, searchKnowledge } from "@/lib/onyx-knowledge";
+import { canManageAcademy } from "@/lib/academy-server";
 import { OBJECTIONS } from "@/lib/qualify";
 import { actionSchema, prepare, reason, findRep, findUser, type ActionCard } from "./actions";
 
@@ -323,18 +323,29 @@ const TOOLS: Tool[] = [
     },
   }),
   tool({
-    name: "academy",
-    description: "Search Ryze Academy, the company's training library and knowledge base: Ryze's products and services (turf, infill, pavers, walls, pergolas, BBQ islands, fire pits, gravel, irrigation, lighting: options, colors, specs, warranties), how installs are done, the sales process, objections, pricing rules, deposits and financing, company policies, operations, safety, and step-by-step how-tos for every RyzeOS screen. Use it for any product, policy, process or 'how do I…' question before answering. Pass a few keywords.",
-    schema: { properties: { keywords: { type: "string", description: "What they asked about, e.g. \"infill pets\", \"pergola permit\", \"take deposit check\", \"price objection\"" } }, required: ["keywords"] },
-    input: z.object({ keywords: z.string().min(1).max(200) }),
+    name: "knowledge",
+    description: "Search what Onyx knows: Ryze Academy lessons (Ryze's own products, standards, install methods, warranties, sales process, objections, pricing rules, policies, and how-tos for every RyzeOS screen) plus the Onyx knowledge base of field facts about artificial turf, infill, pavers, travertine, gravel, rock, decomposed granite, base and compaction, drainage, walls, pergolas, BBQ islands, fire features, lighting, irrigation, desert plants, Arizona soil and climate, HOAs, competitors and the landscape industry. Use it for any product, install, industry, policy, process or 'how do I…' question before answering. Pass the question or a few keywords. Search again with other words if the first results don't answer it.",
+    schema: { properties: { keywords: { type: "string", description: "What they asked, e.g. \"how hot does turf get\", \"gravel tons per square foot\", \"pavers vs concrete\", \"take deposit check\"" } }, required: ["keywords"] },
+    input: z.object({ keywords: z.string().min(1).max(300) }),
     allowed: () => true,
     run: async (s, { keywords }) => {
-      const hits = await searchAcademy(s, keywords, 3);
-      if (!hits.length) return { found: false, note: "Nothing in Ryze Academy matches. Don't invent Ryze-specific facts (specs, prices, warranties, install methods, policies); say you don't have it and suggest asking a manager." };
-      return { lessons: hits.map((h) => ({ title: h.title, course: h.course, link: `/academy/lesson/${h.id}`,
-        status: h.approval === "approved" ? "approved" : "PENDING APPROVAL (draft, may change; say so)",
-        text: lessonText({ title: h.title, summary: h.summary, steps: h.steps }, { skipPending: true }).slice(0, 3500) })) };
+      const hits = await searchKnowledge(s, keywords, 5);
+      if (!hits.length) {
+        await logMiss(s.user.id, keywords);
+        return { found: false, note: "Nothing in Onyx's knowledge matches. Try other words once. If it's a general industry question, you may answer from general knowledge, saying it's general industry info and not a Ryze standard. Never invent Ryze-specific facts (Ryze products, specs, prices, warranties, install methods, policies); say you don't have that and suggest asking a manager." };
+      }
+      return { results: hits.map((h) => h.kind === "lesson"
+        ? { from: h.approved ? "Ryze Academy lesson (Ryze standard)" : "Ryze Academy lesson, PENDING APPROVAL (draft, may change; say so)", title: h.title, course: h.course, link: `/academy/lesson/${h.id}`, text: h.text.slice(0, 2500) }
+        : { from: h.source === "ryze" ? "Ryze fact (Ryze standard)" : `General industry knowledge (not a Ryze standard${h.reviewed ? "" : ", not yet reviewed by Ryze"})`, question: h.title, text: h.text.slice(0, 2500) }) };
     },
+  }),
+  tool({
+    name: "report_gap",
+    description: "Call this when you couldn't properly answer a product, install or industry question from the knowledge tool (nothing relevant, or the results didn't cover what they asked). It saves the question so an owner can teach Onyx the answer. Doesn't show anything to the person.",
+    schema: { properties: { question: { type: "string", description: "The question as the person asked it" } }, required: ["question"] },
+    input: z.object({ question: z.string().min(1).max(500) }),
+    allowed: () => true,
+    run: async (s, { question }) => { await logMiss(s.user.id, question); return { saved: true }; },
   }),
 
   // ───────── Actions on command: each only shows a confirm card. Nothing saves until the person confirms. ─────────
@@ -414,6 +425,17 @@ const TOOLS: Tool[] = [
     allowed: (s) => can(s.perms, "scheduling", "edit"),
     run: (s, i) => propose(s, async () => ({ kind: "on_my_way", appointmentId: i.appointmentId, minutes: i.minutes })),
   }),
+  tool({
+    name: "propose_teach",
+    description: "Owner/Admin only: save something they're teaching you (\"remember that…\", \"teach Onyx…\", \"from now on tell reps…\") to the Onyx knowledge base as a Ryze standard, so every rep's Onyx answers with it. Write it as the question a rep would ask plus a short, clear answer in their words. Shows a confirm card; nothing is saved until they confirm.",
+    schema: { properties: {
+      topic: { type: "string", enum: ["turf", "pavers", "gravel", "walls", "pergolas", "kitchens", "fire", "lighting", "irrigation", "plants", "arizona", "business"] },
+      question: { type: "string" }, answer: { type: "string" }, keywords: { type: "string", description: "Other words reps might use" },
+    }, required: ["topic", "question", "answer"] },
+    input: z.object({ topic: z.string().max(20), question: z.string().min(3).max(300), answer: z.string().min(1).max(4000), keywords: z.string().max(300).optional() }),
+    allowed: (s) => canManageAcademy(s.user.role.key),
+    run: (s, i) => propose(s, async () => ({ kind: "teach_fact", topic: i.topic, question: i.question, answer: i.answer, keywords: i.keywords ?? "" })),
+  }),
 ];
 
 /** The tools this person's role can use, in a fixed order (keeps the prompt cache warm). */
@@ -443,7 +465,7 @@ export async function runTool(s: AiSession, name: string, input: unknown): Promi
 export const TOOL_LABELS: Record<string, string> = {
   search_customers: "Searching customers", get_customer: "Opening the customer", list_appointments: "Checking the calendar",
   sales_pipeline: "Checking the sales pipeline", list_quotes: "Looking at quotes", production_jobs: "Checking production",
-  install_schedule: "Checking the install schedule", list_invoices: "Looking at invoices", sales_numbers: "Pulling sales numbers", my_tasks: "Checking your tasks", academy: "Checking Ryze Academy",
+  install_schedule: "Checking the install schedule", list_invoices: "Looking at invoices", sales_numbers: "Pulling sales numbers", my_tasks: "Checking your tasks", knowledge: "Checking what I know", report_gap: "Making a note", propose_teach: "Getting it ready to save",
   propose_book_appointment: "Getting the booking ready", propose_move_appointment: "Getting the change ready", propose_appointment_result: "Getting it ready",
   propose_task: "Getting the task ready", propose_note: "Getting the note ready", propose_on_my_way: "Getting the message ready",
 };

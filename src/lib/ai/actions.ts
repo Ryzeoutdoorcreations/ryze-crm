@@ -23,6 +23,8 @@ import { listReps } from "../reps";
 import { audit } from "../audit";
 import { APP_REVIEW_EMAIL } from "../app-review";
 import { PROPERTY_ORDER } from "../properties";
+import { canManageAcademy } from "../academy-server";
+import { factData, invalidateKnowledge, isTopic, topicLabel } from "../onyx-knowledge";
 import type { AiSession } from "./tools";
 
 const TZ = "America/Phoenix";
@@ -43,6 +45,7 @@ export const actionSchema = z.discriminatedUnion("kind", [
     customerId: id.nullable().optional(), assigneeIds: z.array(id).max(10).default([]) }),
   z.object({ kind: z.literal("add_note"), customerId: id, text: z.string().min(1).max(2000) }),
   z.object({ kind: z.literal("on_my_way"), appointmentId: id, minutes: z.number().int() }),
+  z.object({ kind: z.literal("teach_fact"), topic: z.string().max(20), question: z.string().min(3).max(300), answer: z.string().min(1).max(4000), keywords: z.string().max(300).default("") }),
 ]);
 export type OnyxAction = z.infer<typeof actionSchema>;
 
@@ -172,6 +175,13 @@ export async function prepare(s: AiSession, a: OnyxAction): Promise<ActionCard> 
         warn: sent.length ? `Already sent at ${sent[0].sentAt.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" })}. This sends an update.` : `Texts and/or emails ${name} (Settings > Customer messages).`,
         spoken: `Text ${name} that you're about ${etaWords(a.minutes)} away?` };
     }
+    case "teach_fact": {
+      if (!canManageAcademy(s.user.role.key)) refuse("Only an Owner or Admin can teach Onyx. Ask a manager to add it.");
+      if (!isTopic(a.topic)) refuse("Pick a topic: turf, pavers, gravel, walls, pergolas, kitchens, fire, lighting, irrigation, plants, arizona or business.");
+      return { ...base, title: "Teach Onyx", confirm: "Save it", lines: [`Topic: ${topicLabel(a.topic)}`, `Question: ${a.question}`, `Answer: ${a.answer}`],
+        warn: "Saved as a Ryze standard. Every rep's Onyx will answer with it. Edit it any time in Ryze Academy > Manage > Teach Onyx.",
+        spoken: `Save this for everyone: ${a.question} ${a.answer}?` };
+    }
   }
 }
 
@@ -217,6 +227,12 @@ export async function perform(s: AiSession, a: OnyxAction): Promise<ActionResult
       if (r.error) refuse(r.error);
       const ap = await db.appointment.findUnique({ where: { id: a.appointmentId }, select: { customerId: true } });
       return { ok: r.ok ?? "Sent.", warn: r.warn, customerId: ap?.customerId, link: ap ? `/customers/${ap.customerId}` : undefined };
+    }
+    case "teach_fact": {
+      const f = await db.onyxFact.create({ data: { ...factData(a), source: "ryze", status: "live", reviewed: true, createdById: uid, updatedById: uid } });
+      await audit(uid, "onyx_fact", f.id, "create", { from: "onyx" });
+      invalidateKnowledge();
+      return { ok: "Got it. Onyx will use that from now on.", link: `/academy/manage/onyx/${f.id}` };
     }
   }
 }

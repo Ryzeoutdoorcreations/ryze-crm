@@ -2880,3 +2880,42 @@ model GoogleCalendarItem {
   @@unique([userId, key])
   @@index([userId, startAt])
 }
+
+/// Onyx knowledge base (David 2026-12-06): short facts Onyx answers reps from, next to Ryze Academy lessons.
+/// source "ryze" = Ryze's own standard (wins); "general" = general industry knowledge (Onyx says it's general).
+model OnyxFact {
+  id          String   @id @default(cuid())
+  /// Stable key for starting facts (src/lib/onyx-knowledge-seed.ts), null for facts added in the app
+  key         String?  @unique
+  /// turf | pavers | gravel | walls | pergolas | kitchens | fire | lighting | irrigation | plants | arizona | business
+  topic       String
+  /// The question a rep would ask, e.g. "How hot does turf get in summer?"
+  question    String
+  answer      String
+  /// Other words reps might use, to help Onyx find it
+  keywords    String   @default("")
+  source      String   @default("ryze")
+  /// live (Onyx uses it) | off | draft (from a document, waiting for review)
+  status      String   @default("live")
+  /// everyone | team (sees customer prices) | managers (sees costs)
+  audience    String   @default("everyone")
+  reviewed    Boolean  @default(false)
+  createdById String?
+  updatedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([topic])
+  @@index([status])
+}
+
+/// A question Onyx couldn't answer from the knowledge base, so an admin can teach it.
+model OnyxMiss {
+  id        String   @id @default(cuid())
+  userId    String?
+  question  String
+  resolved  Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([resolved, createdAt])
+}

@@ -33,10 +33,11 @@ export default async function ManagePage({ searchParams }: { searchParams: Promi
       </header>
       {sp.ok && <p className="rounded-xl bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{sp.ok}</p>}
       {sp.err && <p className="rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-800">{sp.err}</p>}
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Link href="/academy/manage/approvals" className="rounded-2xl border border-amber-300 bg-amber-50 p-4"><span className="block text-2xl font-bold text-amber-900">{totalPending}</span><span className="text-sm text-amber-900">lessons pending approval ›</span></Link>
         <Link href="/academy/team" className="rounded-2xl border border-slate-200 bg-white p-4"><span className="block text-2xl" aria-hidden>📊</span><span className="text-sm text-slate-700">Team progress ›</span></Link>
         <Link href="/academy/manage/scenarios" className="rounded-2xl border border-slate-200 bg-white p-4"><span className="block text-2xl" aria-hidden>🎭</span><span className="text-sm text-slate-700">Sales practice customers ›</span></Link>
+        <Link href="/academy/manage/onyx" className="rounded-2xl border border-violet-300 bg-violet-50 p-4"><span className="block text-2xl" aria-hidden>🧠</span><span className="text-sm text-violet-900">Teach Onyx ›</span></Link>
       </div>
 
       {cats.map((c, ci) => (

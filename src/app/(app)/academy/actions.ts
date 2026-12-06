@@ -341,12 +341,18 @@ export async function saveScenarioAction(formData: FormData) {
   await admin();
   const id = str(formData, "id", 40);
   const focus = str(formData, "focus", 20);
+  const prevSc = id ? await db.academyScenario.findUnique({ where: { id }, select: { kind: true, courseId: true } }) : null;
+  const isSim = prevSc?.kind === "simulation";
   const data = { title: str(formData, "title", 120) || "New customer", persona: str(formData, "persona", 3000), focus: isSkill(focus) ? focus : "full",
     difficulty: Math.min(3, Math.max(1, Number(formData.get("difficulty")) || 2)), active: formData.get("active") === "on",
     ...(formData.has("objective") ? {
       objective: str(formData, "objective", 1000), expected: str(formData, "expected", 1000), wordTrack: str(formData, "wordTrack", 2000),
       criteria: str(formData, "criteria", 4000), mistakes: str(formData, "mistakes", 4000), aiEnabled: formData.get("aiEnabled") === "on",
-      courseId: (await db.academyCourse.findUnique({ where: { id: str(formData, "courseId", 40) || "-" }, select: { id: true } }))?.id ?? null,
+      courseId: isSim ? prevSc!.courseId : (await db.academyCourse.findUnique({ where: { id: str(formData, "courseId", 40) || "-" }, select: { id: true } }))?.id ?? null,
+    } : {}),
+    ...(isSim && formData.has("opening") ? {
+      level: str(formData, "level", 40), style: str(formData, "style", 60), investment: Math.round(Number(formData.get("investment"))) || null,
+      opening: str(formData, "opening", 1000), hidden: str(formData, "hidden", 3000), outcome: str(formData, "outcome", 1000), inHome: formData.get("inHome") === "on",
     } : {}) };
   if (!data.persona) redirect("/academy/manage/scenarios?err=Describe+the+customer");
   if (id) await db.academyScenario.update({ where: { id }, data });

@@ -26,6 +26,11 @@ export default async function CoursePage({ params }: { params: Promise<{ id: str
     checkStatsFor(s.user.id, [id]).then((m) => m.get(id)!),
   ]);
   const guide = asGuide(course.guide);
+  const prog0 = await db.academyProgram.findUnique({ where: { categoryId: course.categoryId }, select: { key: true } });
+  if (guide.simulator && prog0) redirect(`/academy/p/${prog0.key}/simulator`);
+  const simRows = await db.academyScenario.findMany({ where: { kind: "simulation", active: true, mapCourses: { array_contains: [id] } }, orderBy: { order: "asc" }, select: { id: true, key: true, title: true, opening: true } });
+  const simPassed = new Set(simRows.length ? (await db.academyRoleplay.findMany({ where: { userId: s.user.id, kind: "sim", passed: true, scenarioId: { in: simRows.map((x) => x.id) } }, select: { scenarioId: true } })).map((x) => x.scenarioId) : []);
+  const sims = simRows.map((x) => ({ id: x.id, key: x.key ?? "", title: x.title, opening: x.opening, passed: simPassed.has(x.id) }));
   const scenarios = await db.academyScenario.findMany({ where: { courseId: id, active: true }, orderBy: [{ order: "asc" }, { createdAt: "asc" }], select: { id: true, title: true, expected: true } });
   const practiced = new Set(scenarios.length ? (await db.academyPractice.findMany({ where: { userId: s.user.id, scenarioId: { in: scenarios.map((x) => x.id) } }, select: { scenarioId: true } })).map((x) => x.scenarioId) : []);
   const p = prog.get(id)!;
@@ -119,7 +124,7 @@ export default async function CoursePage({ params }: { params: Promise<{ id: str
         </section>
       ))}
 
-      <GuideDetails guide={guide} scenarios={scenarios} practiced={practiced} />
+      <GuideDetails guide={guide} scenarios={scenarios} practiced={practiced} sims={sims} simBase={prog0 ? `/academy/p/${prog0.key}/simulator` : undefined} />
 
       {examCount > 0 && (
         <section className="rounded-2xl border border-slate-200 bg-white p-5">

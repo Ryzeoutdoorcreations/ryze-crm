@@ -10,19 +10,31 @@ import { db } from "@/lib/db";
 import { shuffled, type QuizQuestion } from "@/lib/academy";
 import { asQuiz, canManageAcademy, learnerCourseWhere, progressFor, type CourseProgress, type Session } from "@/lib/academy-server";
 
-export type Requirements = { lessons: boolean; lessonChecks: boolean; courseExams: boolean; finalExam: boolean; managerSignoff: boolean };
-export const DEFAULT_REQS: Requirements = { lessons: true, lessonChecks: true, courseExams: true, finalExam: true, managerSignoff: true };
+export type Requirements = { lessons: boolean; lessonChecks: boolean; courseExams: boolean; finalExam: boolean; managerSignoff: boolean; simulations: boolean };
+/** Simulator settings for programs with Onyx AI simulations (Advanced Sales Mastery): pass mark, how many distinct passes, which ones. */
+export type SimSettings = { simPass: number; simMin: number; simRequired: string[] };
+export const DEFAULT_REQS: Requirements = { lessons: true, lessonChecks: true, courseExams: true, finalExam: true, managerSignoff: true, simulations: false };
 export const REQ_LABELS: Record<keyof Requirements, string> = {
   lessons: "Complete every lesson",
   lessonChecks: "Answer every lesson's knowledge check correctly",
   courseExams: "Pass each course's final assessment",
   finalExam: "Pass the comprehensive final assessment",
   managerSignoff: "Manager approval of practical roleplay competency",
+  simulations: "Pass the required Onyx AI simulations",
 };
-export const asReqs = (v: unknown): Requirements => ({ ...DEFAULT_REQS, ...((v && typeof v === "object" ? v : {}) as Partial<Requirements>) });
+export const REQ_KEYS = Object.keys(REQ_LABELS) as (keyof Requirements)[];
+export const asReqs = (v: unknown): Requirements => {
+  const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  return Object.fromEntries(REQ_KEYS.map((k) => [k, typeof o[k] === "boolean" ? o[k] : DEFAULT_REQS[k]])) as Requirements;
+};
+export const asSim = (v: unknown): SimSettings => {
+  const o = (v && typeof v === "object" ? v : {}) as Partial<SimSettings>;
+  return { simPass: Number(o.simPass) || 90, simMin: Number(o.simMin) || 10, simRequired: Array.isArray(o.simRequired) ? o.simRequired.map(String) : [] };
+};
+export const simLabel = (st: SimSettings) => `Pass at least ${st.simMin} different Onyx AI simulations (${st.simPass}%+)${st.simRequired.length ? `, including ${st.simRequired.join(", ")}` : ""}`;
 
 /** Course guide (objective, goal, Ryze standard, common mistakes, execution checklist, coaching label). */
-export type CourseGuide = { objective?: string; goal?: string; standard?: string; mistakes?: string[]; checklist?: string[]; coachFor?: string; closing?: string };
+export type CourseGuide = { objective?: string; goal?: string; standard?: string; mistakes?: string[]; checklist?: string[]; coachFor?: string; closing?: string; review?: string; simulator?: boolean };
 export const asGuide = (v: unknown): CourseGuide => (v && typeof v === "object" ? (v as CourseGuide) : {});
 
 export async function programForCategory(categoryId: string) {
@@ -30,9 +42,10 @@ export async function programForCategory(categoryId: string) {
 }
 
 /** Published courses of a program, in order. */
-export async function programCourses(categoryId: string) {
-  return db.academyCourse.findMany({ where: { categoryId, status: "published" }, orderBy: [{ order: "asc" }, { title: "asc" }],
+export async function programCourses(categoryId: string, withSimulator = false) {
+  const rows = await db.academyCourse.findMany({ where: { categoryId, status: "published" }, orderBy: [{ order: "asc" }, { title: "asc" }],
     select: { id: true, title: true, emoji: true, summary: true, guide: true, examDraw: true, exam: true, passScore: true } });
+  return withSimulator ? rows : rows.filter((c) => !asGuide(c.guide).simulator);
 }
 
 export type ProgramStatus = {
@@ -41,18 +54,45 @@ export type ProgramStatus = {
   finalBest: number | null; finalPassed: boolean; signoff: { at: Date; managerId: string; note: string } | null;
   cert: { id: string; issuedAt: Date; finalScore: number | null } | null;
   checks: { key: keyof Requirements; label: string; ok: boolean }[]; eligible: boolean;
+  /** Onyx AI simulations (programs that have them): distinct scenarios passed, required ones still missing */
+  sims: { total: number; passed: string[]; missing: string[]; settings: SimSettings; ok: boolean } | null;
 };
+
+/** The simulation scenarios of a program (grouped under its simulator course). */
+export async function programSims(categoryId: string) {
+  const sim = (await programCourses(categoryId, true)).find((c) => asGuide(c.guide).simulator);
+  // Public fields only: hidden facts, expected execution and outcomes never leave the server for trainee pages.
+  return sim ? db.academyScenario.findMany({ where: { courseId: sim.id, kind: "simulation", active: true }, orderBy: { order: "asc" },
+    select: { id: true, key: true, title: true, level: true, style: true, investment: true, opening: true, mapCourses: true, focus: true } }) : [];
+}
+
+/** Which simulations each person passed (a manager's correction counts, since it updates `passed`). */
+export async function simPasses(userIds: string[], scenarioIds: string[]) {
+  const rows = scenarioIds.length && userIds.length ? await db.academyRoleplay.findMany({ where: { userId: { in: userIds }, kind: "sim", scenarioId: { in: scenarioIds }, endedAt: { not: null } },
+    select: { userId: true, scenarioId: true, passed: true, score: true, status: true, createdAt: true } }) : [];
+  return rows;
+}
 
 /** Where one person stands in a program, and whether every required step is met. */
 export async function programStatus(userId: string, program: { id: string; categoryId: string; requirements: unknown; finalPass: number }): Promise<ProgramStatus> {
   const reqs = asReqs(program.requirements);
   const courses = await programCourses(program.categoryId);
   const prog = await progressFor(userId, courses.map((c) => c.id));
-  const [finals, signoff, cert] = await Promise.all([
+  const [finals, signoff, cert, simList] = await Promise.all([
     db.academyAttempt.findMany({ where: { userId, programId: program.id }, select: { score: true, passed: true } }),
     db.academySignoff.findFirst({ where: { userId, programId: program.id }, orderBy: { createdAt: "desc" } }),
     db.academyProgramCert.findUnique({ where: { userId_programId: { userId, programId: program.id } } }),
+    programSims(program.categoryId),
   ]);
+  let sims: ProgramStatus["sims"] = null;
+  if (simList.length) {
+    const settings = asSim(program.requirements);
+    const runs = await simPasses([userId], simList.map((x) => x.id));
+    const keyOf = new Map(simList.map((x) => [x.id, x.key ?? x.id]));
+    const passed = [...new Set(runs.filter((r) => r.passed).map((r) => keyOf.get(r.scenarioId!)!))];
+    const missing = settings.simRequired.filter((k) => !passed.includes(k));
+    sims = { total: simList.length, passed, missing, settings, ok: passed.length >= Math.min(settings.simMin, simList.length) && !missing.length };
+  }
   const rows = courses.map((c) => ({ id: c.id, title: c.title, emoji: c.emoji, p: prog.get(c.id)! }));
   const lessons = rows.reduce((n, r) => n + r.p.lessons, 0), done = rows.reduce((n, r) => n + r.p.done, 0);
   const withExam = rows.filter((r) => r.p.hasExam);
@@ -60,10 +100,11 @@ export async function programStatus(userId: string, program: { id: string; categ
   const finalBest = finals.length ? Math.max(...finals.map((f) => f.score)) : null;
   const finalPassed = finals.some((f) => f.passed);
   const allLessons = lessons > 0 && done >= lessons;
-  const checks = (Object.keys(REQ_LABELS) as (keyof Requirements)[]).filter((k) => reqs[k]).map((k) => ({
-    key: k, label: REQ_LABELS[k],
+  const checks = REQ_KEYS.filter((k) => reqs[k] && (k !== "simulations" || sims)).map((k) => ({
+    key: k, label: k === "simulations" && sims ? simLabel(sims.settings) : REQ_LABELS[k],
     // Lessons with a check are only "done" once answered right, so the two lesson rules are met together.
-    ok: k === "lessons" || k === "lessonChecks" ? allLessons : k === "courseExams" ? examsPassed >= withExam.length : k === "finalExam" ? finalPassed : !!signoff,
+    ok: k === "lessons" || k === "lessonChecks" ? allLessons : k === "courseExams" ? examsPassed >= withExam.length : k === "finalExam" ? finalPassed
+      : k === "simulations" ? !!sims?.ok : !!signoff,
   }));
   return {
     courses: rows, lessons, done, pct: lessons ? Math.round((done / lessons) * 100) : 0,
@@ -71,7 +112,7 @@ export async function programStatus(userId: string, program: { id: string; categ
     examsPassed, examsTotal: withExam.length, finalBest, finalPassed,
     signoff: signoff ? { at: signoff.createdAt, managerId: signoff.managerId, note: signoff.note } : null,
     cert: cert ? { id: cert.id, issuedAt: cert.issuedAt, finalScore: cert.finalScore } : null,
-    checks, eligible: checks.every((c) => c.ok),
+    checks, eligible: checks.every((c) => c.ok), sims,
   };
 }
 
@@ -117,6 +158,11 @@ export const PROGRAM_CULTURE: Record<string, { values: string[]; tagline: string
     tagline: "More Than a Backyard — It's a Lifestyle.",
     certificate: "Ryze 10-Step Sales Process Certification",
   },
+  asm: {
+    values: ["Strive To Be The Best", "Bring Energy & Intention Everyday", "No Excuses, Show Up", "Have An Open Mind", "Team Over Self"],
+    tagline: "More Than a Backyard — It's a Lifestyle.",
+    certificate: "Ryze Elite Closer Certification",
+  },
 };
 export const certificateName = (p: { key: string; title: string }) => PROGRAM_CULTURE[p.key]?.certificate ?? `${p.title} Certification`;
 
@@ -140,6 +186,8 @@ export type StepStat = { courseId: string; title: string; lessons: number; done:
 export type ProgramRow = {
   userId: string; lessons: number; done: number; pct: number; firstTryPct: number | null; failed: number; practiced: number; scenarios: number;
   finalBest: number | null; finalPassed: boolean; signoff: Date | null; cert: Date | null; lastActive: Date | null; steps: StepStat[]; weak: StepStat[]; started: boolean;
+  /** Onyx AI simulations: distinct passed, total available, completed attempts, average score of completed attempts */
+  sim: { passed: number; total: number; attempts: number; avg: number | null } | null;
 };
 
 /**
@@ -159,6 +207,8 @@ export async function programTeamReport(program: { id: string; categoryId: strin
   ]);
   const courseOf = new Map(lessons.map((l) => [l.id, l.module.courseId]));
   const scenCourse = new Map(scen.map((x) => [x.id, x.courseId!]));
+  const simList = await programSims(program.categoryId);
+  const simRuns = await simPasses(userIds, simList.map((x) => x.id));
   const [progress, lessonTries, examTries, finals, practice, signoffs, certs, resets] = await Promise.all([
     db.academyProgress.findMany({ where: { userId: { in: userIds }, lessonId: { in: [...courseOf.keys()] } }, select: { userId: true, lessonId: true, completedAt: true } }),
     db.academyAttempt.findMany({ where: { userId: { in: userIds }, lessonId: { in: [...courseOf.keys()] } }, orderBy: { createdAt: "asc" }, select: { userId: true, lessonId: true, passed: true, createdAt: true } }),
@@ -206,7 +256,12 @@ export async function programTeamReport(program: { id: string; categoryId: strin
       finalBest: mine.length ? Math.max(...mine.map((f) => f.score)) : null, finalPassed: mine.some((f) => f.passed),
       signoff: signoffs.find((x) => x.userId === userId)?.createdAt ?? null, cert: certs.find((x) => x.userId === userId)?.issuedAt ?? null,
       lastActive: times.length ? new Date(Math.max(...times.map((t) => t.getTime()))) : null,
-      steps, weak: steps.filter((x) => x.weak), started: times.length > 0,
+      steps, weak: steps.filter((x) => x.weak), started: times.length > 0 || simRuns.some((r) => r.userId === userId),
+      sim: simList.length ? (() => {
+        const mineRuns = simRuns.filter((r) => r.userId === userId && r.status === "completed");
+        return { passed: new Set(mineRuns.filter((r) => r.passed).map((r) => r.scenarioId)).size, total: simList.length, attempts: mineRuns.length,
+          avg: mineRuns.length ? Math.round(mineRuns.reduce((n, r) => n + (r.score ?? 0), 0) / mineRuns.length) : null };
+      })() : null,
     });
   }
   return out;

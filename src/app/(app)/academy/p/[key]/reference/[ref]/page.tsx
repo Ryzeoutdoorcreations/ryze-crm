@@ -5,6 +5,7 @@ import { canManageAcademy } from "@/lib/academy-server";
 import { programFor, referenceFor } from "@/lib/academy-program";
 import { Rich } from "@/components/academy/rich";
 import { DiscountCalculator } from "@/components/academy/discount-calculator";
+import { ComparisonWorksheet } from "@/components/academy/comparison-worksheet";
 import { PrintButton } from "@/components/academy/print-button";
 
 /** One Quick Reference resource. */
@@ -29,6 +30,8 @@ export default async function ReferencePage({ params }: { params: Promise<{ key:
           <DiscountCalculator />
           <Link href={`/academy/p/${program.key}/reference/discount-policy`} className="block text-center text-sm font-semibold text-violet-700">Read the Discount Authorization Policy ›</Link>
         </>
+      ) : r.kind === "comparison_worksheet" ? (
+        <>{r.body && <p className="text-slate-600">{r.body}</p>}<ComparisonWorksheet /></>
       ) : (
         <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6"><Rich text={r.body} /></div>
       )}

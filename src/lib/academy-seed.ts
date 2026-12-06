@@ -15,6 +15,7 @@ import { SEED_CATEGORIES, SEED_SCENARIOS, type SeedCourse } from "@/lib/academy-
 import { CATEGORY, CURRICULUM_VERSION, PRODUCT_COURSES } from "@/lib/academy-product-curriculum";
 import { SALES_COURSES, SALES_PROGRAM, SALES_REFERENCES, SALES_SCENARIOS, SALES_VERSION } from "@/lib/academy-curriculum/sales";
 import { DEFAULT_REQS } from "@/lib/academy-program";
+import { ASM_COURSES, ASM_PROGRAM, ASM_REFERENCES, ASM_SIMS, ASM_VERSION } from "@/lib/academy-curriculum/advanced";
 
 const FLAG = "academy.seeded";
 let ready = false;
@@ -39,7 +40,7 @@ function ryzeosCourses(): SeedCourse[] {
 
 export async function ensureAcademy() {
   if (ready) return;
-  if (await db.setting.findUnique({ where: { key: FLAG } })) { await ensureProductCurriculum(); await ensureSalesProgram(); ready = true; return; }
+  if (await db.setting.findUnique({ where: { key: FLAG } })) { await ensureProductCurriculum(); await ensureSalesProgram(); await ensureAdvancedSales(); ready = true; return; }
   await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('academy.seeded'))`;
     if (await tx.setting.findUnique({ where: { key: FLAG } })) return;
@@ -80,6 +81,7 @@ export async function ensureAcademy() {
   }, { timeout: 60_000 });
   await ensureProductCurriculum();
   await ensureSalesProgram();
+  await ensureAdvancedSales();
   ready = true;
 }
 
@@ -215,5 +217,74 @@ async function ensureSalesProgram() {
     }
     await tx.setting.upsert({ where: { key: SP_FLAG }, update: { value: { version: SALES_VERSION, ...counts, at: new Date().toISOString() } },
       create: { key: SP_FLAG, value: { version: SALES_VERSION, ...counts, at: new Date().toISOString() } } });
+  }, { timeout: 120_000 });
+}
+
+const ASM_FLAG = "academy.advancedSales";
+
+/**
+ * Loads Advanced Sales Mastery (David 2026-12-06) once per ASM_VERSION into the existing Advanced Sales Mastery
+ * category: 11 instructional courses (164 lessons + knowledge checks), Course 12 (the Onyx AI Sales Simulator, no
+ * lessons) with its 30 simulation scenarios, the Quick Reference and the program with the Elite Closer certification
+ * requirements. The earlier Advanced Sales courses (Objections, Negotiation & Closing) are archived with people's
+ * records kept; nobody gets credit for them. Product Knowledge and the 10-Step Sales Process are not touched.
+ * Stable keys + flag + advisory lock: running twice never duplicates.
+ */
+async function ensureAdvancedSales() {
+  if (!ASM_VERSION || !ASM_COURSES.length) return;
+  const cur = await db.setting.findUnique({ where: { key: ASM_FLAG } });
+  if ((cur?.value as { version?: string } | null)?.version === ASM_VERSION) return;
+  await db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('academy.advancedSales'))`;
+    const again = await tx.setting.findUnique({ where: { key: ASM_FLAG } });
+    if ((again?.value as { version?: string } | null)?.version === ASM_VERSION) return;
+    const cat = await tx.academyCategory.upsert({ where: { slug: "advanced-sales" }, update: { name: ASM_PROGRAM.title, description: ASM_PROGRAM.summary, archived: false },
+      create: { slug: "advanced-sales", name: ASM_PROGRAM.title, description: ASM_PROGRAM.summary, emoji: "🏆", color: "#7c3aed", order: 4 } });
+    const keep = ASM_COURSES.map((c) => c.key);
+    const archived = await tx.academyCourse.updateMany({ where: { categoryId: cat.id, status: { not: "archived" }, NOT: { key: { in: keep } } }, data: { status: "archived" } });
+    const counts = { courses: 0, lessons: 0, checks: 0, simulations: 0, references: 0, archived: archived.count };
+    const ids = new Map<string, string>();
+    for (const [oi, sc] of ASM_COURSES.entries()) {
+      const found = await tx.academyCourse.findUnique({ where: { key: sc.key }, select: { id: true } });
+      if (found) { ids.set(sc.key, found.id); continue; }
+      const lessons = sc.modules.reduce((n, m) => n + m.lessons.length, 0);
+      const course = await tx.academyCourse.create({ data: {
+        categoryId: cat.id, key: sc.key, title: sc.title, summary: sc.summary, emoji: sc.emoji, audience: sc.audience, status: sc.status, order: oi,
+        certificate: lessons > 0, passScore: 90, examDraw: Math.min(10, lessons), guide: sc.guide as unknown as Prisma.InputJsonValue,
+      } });
+      ids.set(sc.key, course.id);
+      counts.courses++;
+      for (const [mi, m] of sc.modules.entries()) {
+        const mod = await tx.academyModule.create({ data: { courseId: course.id, title: m.title, summary: m.summary ?? "", order: mi } });
+        await tx.academyLesson.createMany({ skipDuplicates: true, data: m.lessons.map((l, li) => ({
+          moduleId: mod.id, title: l.title, emoji: l.emoji, summary: l.summary, minutes: l.minutes ?? 3, order: li, approval: l.approval,
+          approvedAt: new Date(), legacySlug: l.legacySlug ?? null,
+          steps: l.steps as unknown as Prisma.InputJsonValue, quiz: (l.quiz ?? undefined) as Prisma.InputJsonValue | undefined,
+        })) });
+        counts.lessons += m.lessons.length;
+        counts.checks += m.lessons.filter((l) => l.quiz?.questions.length).length;
+      }
+      if (sc.assign?.roles.length) await tx.academyAssignment.createMany({ data: sc.assign.roles.map((roleKey) => ({ courseId: course.id, roleKey, dueDays: sc.assign!.dueDays })) });
+    }
+    const requirements = { lessons: true, lessonChecks: true, courseExams: true, finalExam: false, managerSignoff: true, simulations: true,
+      simPass: ASM_PROGRAM.simPass, simMin: ASM_PROGRAM.simMin, simRequired: ASM_PROGRAM.simRequired };
+    const program = await tx.academyProgram.upsert({ where: { key: ASM_PROGRAM.key }, update: { categoryId: cat.id, title: ASM_PROGRAM.title, summary: ASM_PROGRAM.summary },
+      create: { key: ASM_PROGRAM.key, categoryId: cat.id, title: ASM_PROGRAM.title, summary: ASM_PROGRAM.summary, requirements, finalDraw: 40, finalPass: 90 } });
+    const simCourse = ids.get(ASM_COURSES.find((c) => c.guide.simulator)!.key) ?? null;
+    for (const x of ASM_SIMS) {
+      const data = { title: x.title, persona: `${x.level} · ${x.style}`, focus: x.focus, difficulty: x.difficulty, order: x.order, active: true, kind: "simulation",
+        courseId: simCourse, level: x.level, style: x.style, investment: x.investment, opening: x.opening, hidden: x.hidden, expected: x.expected, outcome: x.outcome,
+        inHome: x.inHome, mapCourses: x.courses.flatMap((k) => (ids.get(k) ? [ids.get(k)!] : [])) };
+      await tx.academyScenario.upsert({ where: { key: x.key }, update: {}, create: { key: x.key, ...data } });
+      counts.simulations++;
+    }
+    const postClose = SALES_REFERENCES.find((r) => r.slug === "post-close-questions")?.body ?? "";
+    for (const r of ASM_REFERENCES) {
+      const body = r.body === "POSTCLOSE" ? `From the Ryze 10-Step Sales Process (Contract Signing & Post-Close Questions).\n\n${postClose}` : r.body;
+      await tx.academyReference.upsert({ where: { key: r.key }, update: {}, create: { key: r.key, programId: program.id, title: r.title, emoji: r.emoji, body, kind: r.kind, order: r.order } });
+      counts.references++;
+    }
+    await tx.setting.upsert({ where: { key: ASM_FLAG }, update: { value: { version: ASM_VERSION, ...counts, at: new Date().toISOString() } },
+      create: { key: ASM_FLAG, value: { version: ASM_VERSION, ...counts, at: new Date().toISOString() } } });
   }, { timeout: 120_000 });
 }

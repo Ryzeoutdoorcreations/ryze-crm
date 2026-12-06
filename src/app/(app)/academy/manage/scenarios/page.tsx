@@ -37,12 +37,26 @@ export default async function Scenarios({ searchParams }: { searchParams: Promis
               <label>Skill<select name="focus" defaultValue={x?.focus ?? "full"} className={field}>{Object.entries(SKILLS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
               <label>Difficulty<select name="difficulty" defaultValue={String(x?.difficulty ?? 2)} className={field}><option value="1">Easy</option><option value="2">Normal</option><option value="3">Tough</option></select></label>
             </div>
-            <label className="block">Sales step (Roleplay Center group)<select name="courseId" defaultValue={x?.courseId ?? ""} className={field}><option value="">None (practice customer only)</option>{steps.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}</select></label>
+            {x?.kind !== "simulation" && <label className="block">Sales step (Roleplay Center group)<select name="courseId" defaultValue={x?.courseId ?? ""} className={field}><option value="">None (practice customer only)</option>{steps.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}</select></label>}
             <textarea name="objective" defaultValue={x?.objective} rows={2} placeholder="Objective (what the rep is training)" className={field} />
-            <textarea name="expected" defaultValue={x?.expected} rows={2} placeholder="Expected behavior (what good looks like)" className={field} />
+            <textarea name="expected" defaultValue={x?.expected} rows={2} placeholder={x?.kind === "simulation" ? "Expected execution (instructor only)" : "Expected behavior (what good looks like)"} className={field} />
             <textarea name="wordTrack" defaultValue={x?.wordTrack} rows={2} placeholder="Recommended response (optional)" className={field} />
             <textarea name="criteria" defaultValue={x?.criteria} rows={4} placeholder={"Evaluation criteria, one per line"} className={field} />
             <textarea name="mistakes" defaultValue={x?.mistakes} rows={4} placeholder={"Mistakes to avoid, one per line"} className={field} />
+            {x?.kind === "simulation" && (
+              <div className="space-y-2 rounded-xl border border-violet-200 bg-violet-50/50 p-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-violet-800">Onyx simulation ({x.key})</p>
+                <div className="grid grid-cols-3 gap-2">
+                  <input name="level" defaultValue={x.level} placeholder="Level" className={field} aria-label="Level" />
+                  <input name="style" defaultValue={x.style} placeholder="Style" className={field} aria-label="Communication style" />
+                  <input name="investment" type="number" defaultValue={x.investment ?? ""} placeholder="Project $" className={field} aria-label="Simulated project investment" />
+                </div>
+                <textarea name="opening" defaultValue={x.opening} rows={2} placeholder="Homeowner opening (shown to the trainee)" className={field} />
+                <textarea name="hidden" defaultValue={x.hidden} rows={3} placeholder="Hidden homeowner facts (never shown to the trainee)" className={field} />
+                <textarea name="outcome" defaultValue={x.outcome} rows={2} placeholder="Possible outcome (instructor only)" className={field} />
+                <label className="flex items-center gap-2"><input type="checkbox" name="inHome" defaultChecked={x.inHome} className="h-5 w-5" /> In-home appointment (mandatory MOD call applies when unsold)</label>
+              </div>
+            )}
             <label className="flex items-center gap-2"><input type="checkbox" name="aiEnabled" defaultChecked={x?.aiEnabled ?? true} className="h-5 w-5" /> Reps can practice it with the AI homeowner</label>
             <label className="flex items-center gap-2"><input type="checkbox" name="active" defaultChecked={x?.active ?? true} className="h-5 w-5" /> Show to reps</label>
             <button className="w-full rounded-xl bg-violet-700 py-2.5 font-semibold text-white">Save</button>

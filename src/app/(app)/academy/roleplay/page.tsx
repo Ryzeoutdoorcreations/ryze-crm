@@ -25,7 +25,7 @@ export default async function RoleplayHome({ searchParams }: { searchParams: Pro
   await ensureAcademy();
   const sp = await searchParams;
   const [list, past, practice] = await Promise.all([
-    db.academyScenario.findMany({ where: { active: true }, orderBy: [{ order: "asc" }, { createdAt: "asc" }] }),
+    db.academyScenario.findMany({ where: { active: true, kind: "roleplay" }, orderBy: [{ order: "asc" }, { createdAt: "asc" }] }),
     db.academyRoleplay.findMany({ where: { userId: s.user.id }, orderBy: { createdAt: "desc" }, take: 8, select: { id: true, focus: true, score: true, createdAt: true, endedAt: true, scenarioId: true } }),
     db.academyPractice.findMany({ where: { userId: s.user.id }, orderBy: { createdAt: "desc" }, select: { scenarioId: true, createdAt: true } }),
   ]);

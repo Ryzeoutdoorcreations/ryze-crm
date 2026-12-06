@@ -59,7 +59,7 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
         return (
           <section key={pg.id} className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
             <div className="border-b border-slate-100 px-4 py-3">
-              <h2 className="font-semibold text-slate-900">🤝 {pg.title}</h2>
+              <h2 className="font-semibold text-slate-900">{pg.key === "asm" ? "🏆" : "🤝"} {pg.title}</h2>
               <p className="text-sm text-slate-500">{avgPct}% average completion · {ft.length ? `${Math.round(ft.reduce((n, x) => n + (x.p.firstTryPct ?? 0), 0) / ft.length)}% right first try` : "no checks answered yet"} · {people.filter((x) => x.p.cert).length} certified · {coach} need coaching</p>
             </div>
             <ul className="divide-y divide-slate-100">
@@ -73,7 +73,7 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
                     </span>
                   </div>
                   <div className="mt-2 flex items-center gap-2"><div className="flex-1"><Bar pct={p.pct} /></div><span className="w-12 text-right text-xs text-slate-500">{p.pct}%</span></div>
-                  <p className="mt-1 text-xs text-slate-500">{p.done}/{p.lessons} lessons · {p.firstTryPct != null ? `${p.firstTryPct}% first try` : "no checks yet"} · {p.failed} failed {p.failed === 1 ? "attempt" : "attempts"} · 🎭 {p.practiced}/{p.scenarios} roleplays · final {p.finalPassed ? `passed ${p.finalBest}%` : p.finalBest != null ? `best ${p.finalBest}%` : "not taken"} · sign-off {p.signoff ? "✓" : "–"}</p>
+                  <p className="mt-1 text-xs text-slate-500">{p.done}/{p.lessons} lessons · {p.firstTryPct != null ? `${p.firstTryPct}% first try` : "no checks yet"} · {p.failed} failed {p.failed === 1 ? "attempt" : "attempts"} {p.sim ? ` · 🤖 ${p.sim.passed}/${p.sim.total} simulations passed${p.sim.avg != null ? ` (avg ${p.sim.avg})` : ""}` : ` · 🎭 ${p.practiced}/${p.scenarios} roleplays · final ${p.finalPassed ? `passed ${p.finalBest}%` : p.finalBest != null ? `best ${p.finalBest}%` : "not taken"}`} · sign-off {p.signoff ? "✓" : "–"}</p>
                   {p.weak.length > 0 && <p className="mt-1 text-xs font-medium text-amber-800">Weak: {p.weak.map((w) => w.title).join(", ")}</p>}
                 </Link></li>
               ))}

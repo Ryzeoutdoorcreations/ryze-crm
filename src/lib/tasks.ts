@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { audit } from "./audit";
 import { addDays, azMidnight, ymd } from "./day-map";
+import { alertTaskPeople } from "./task-alerts";
 
 export const taskWhen = (dueAt: Date, hasTime: boolean) => {
   const day = ymd(dueAt), today = ymd(new Date());
@@ -24,6 +25,7 @@ export async function createTask(p: { title: string; day: string; time?: string;
     assignees: { create: [...new Set(p.assigneeIds)].filter((id) => id && id !== userId).map((uid) => ({ userId: uid })) } } });
   if (task.customerId) await db.activity.create({ data: { type: "task", body: `Task added: ${title} (due ${taskWhen(dueAt, hasTime)})`, customerId: task.customerId, userId } });
   await audit(userId, "task", task.id, "create", { customerId: task.customerId, assignees: p.assigneeIds });
+  await alertTaskPeople(task.id, [task.createdById, ...p.assigneeIds], userId);
   return task;
 }
 
@@ -34,11 +36,17 @@ export async function updateTask(taskId: string, p: { title: string; day: string
   if (!/^\d{4}-\d{2}-\d{2}$/.test(p.day)) throw new Error("Pick a due date.");
   const hasTime = /^\d{2}:\d{2}$/.test(p.time ?? "");
   const dueAt = new Date(`${p.day}T${hasTime ? p.time : "12:00"}:00-07:00`);
-  const cur = await db.task.findUniqueOrThrow({ where: { id: taskId } });
+  const cur = await db.task.findUniqueOrThrow({ where: { id: taskId }, include: { assignees: { select: { userId: true } } } });
   const people = [...new Set(p.assigneeIds)].filter((id) => id && id !== cur.createdById);
+  const moved = cur.dueAt.getTime() !== dueAt.getTime() || cur.hasTime !== hasTime;
   const task = await db.task.update({ where: { id: taskId }, data: { title, notes: p.notes?.trim() || null, dueAt, hasTime, customerId: p.customerId || null,
+    ...(moved ? { remindedAt: null } : {}),
     assignees: { deleteMany: {}, create: people.map((uid) => ({ userId: uid })) } } });
   await audit(userId, "task", task.id, "update", { customerId: task.customerId, assignees: people });
+  // Newly added teammates are told they're on it; if the day/time changed, everyone already on it hears that.
+  const before = new Set(cur.assignees.map((a) => a.userId));
+  await alertTaskPeople(task.id, people.filter((id) => !before.has(id)), userId);
+  if (moved) await alertTaskPeople(task.id, [cur.createdById, ...people.filter((id) => before.has(id))], userId, "moved");
   return task;
 }
 

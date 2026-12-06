@@ -29,7 +29,7 @@ import { drawingPicture } from "./picture";
 import dynamic from "next/dynamic";
 import type { PieceMove, YardDesigns } from "./yard-3d";
 import { PAVER_COLORS, paverOf, type ModelSpot, type DesignTag } from "@/lib/site-drawing";
-import { EMPTY_DESIGN, MAX_PERGOLAS, allPergolaLines, designPalette, type PergolaChoices, type PergolaDesign, type PergolaPrices } from "@/lib/pergola-design";
+import { EMPTY_DESIGN, MAX_PERGOLAS, allPergolaLines, designComplete, designPalette, type PergolaChoices, type PergolaDesign, type PergolaPrices } from "@/lib/pergola-design";
 import { EMPTY_BBQ, EMPTY_FIREPIT, bbqLines, bbqPalette, frontEdge, newFirepit, newIsland, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices } from "@/lib/bbq-design";
 import { bbqPieces, boxCenter, pergolaPieces, placePieces, turnedCenter } from "@/lib/drawing-designs";
 import { saveDrawingDesign } from "@/app/(app)/drawings/actions";
@@ -2311,7 +2311,7 @@ export function SiteDrawingEditor(p: Props) {
   return (
     <div className="fixed inset-0 z-[55] flex flex-col bg-slate-900" data-testid="site-drawing" data-tour="drawing"
       /* For the hands-on sales training (src/lib/tutorials.ts): what's on the drawing so far, so its steps know when to move on. */
-      data-priced={lines.length ? 1 : 0} data-pergola={!building && built.pergolas.some((x) => x.width) ? 1 : 0}
+      data-priced={lines.length ? 1 : 0} data-pergola={!building && built.pergolas.some((x) => x.width) && built.pergolas.every((x) => !x.width || designComplete(x)) ? 1 : 0}
       data-island={!building && built.bbq?.islands.length ? 1 : 0} data-firepit={!building && built.bbq?.firepits.length ? 1 : 0}>
       {/* Top bar */}
       <header className="flex items-center gap-1.5 bg-white px-2 pb-2 pt-[calc(0.5rem+env(safe-area-inset-top))] shadow-sm sm:gap-2 sm:px-3">

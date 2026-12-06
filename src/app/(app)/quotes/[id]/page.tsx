@@ -99,6 +99,8 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
     db.quoteImage.findFirst({ where: { quoteId: q.id, source: "bbq3d" }, select: { id: true }, orderBy: { createdAt: "desc" } }),
     kitchenProducts(false).then((k) => bbqChecklist(cleanBbq(q.bbqDesign), accessoryMap(k.accessories)))]) : [null, []];
   const bbqLeft = bbqChecks.filter((c) => !c.done);
+  // Present and Send stay blocked until every 3D design checklist is done (the training run waits on this too).
+  const designsReady = !((hasPergola || q.pergolaDesign) && pergolas.some((p) => p.left.length)) && !bbqLeft.length;
 
   return (
     <div className="space-y-4 max-w-6xl">
@@ -117,7 +119,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
         <div className="flex flex-wrap gap-2 items-center">
           {publicUrl && <a href={publicUrl} target="_blank" className={`${btn} border border-slate-300`}>Customer view</a>}
           {edit && !["converted", "archived"].includes(q.status) && (
-            <form action={presentQuote} data-tour="present"><input type="hidden" name="quoteId" value={q.id} />
+            <form action={presentQuote} data-tour="present" data-ready={designsReady ? 1 : 0}><input type="hidden" name="quoteId" value={q.id} />
               <button disabled={q.discountStatus === "pending"} className={`${btn} border border-violet-300 text-violet-800 disabled:opacity-40`}>▶ Present</button></form>)}
           {edit && !["converted", "archived"].includes(q.status) && (
             <form action={sendQuote}><input type="hidden" name="quoteId" value={q.id} />
@@ -188,7 +190,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
       {(hasPergola || q.pergolaDesign) && <div className="space-y-2">{pergolas.map(({ n, d, checks, left, pic }) => {
         const href = `/quotes/${q.id}/pergola${n ? `?n=${n + 1}` : ""}`, many = pergolas.length > 1;
         return (
-        <section key={n} className={`rounded-xl border p-4 ${left.length ? "border-amber-300 bg-amber-50" : "border-green-200 bg-green-50"}`}>
+        <section key={n} data-tour={left.length ? "design-todo" : undefined} className={`rounded-xl border p-4 ${left.length ? "border-amber-300 bg-amber-50" : "border-green-200 bg-green-50"}`}>
           <div className="flex flex-wrap items-center gap-4">
             {pic && <Link href={href} className="shrink-0"><img src={`/quotes/${q.id}/image/${pic.id}`} alt={`3D pergola design${many ? ` ${n + 1}` : ""}`} className="h-24 w-40 rounded-lg border border-white object-cover shadow-sm" /></Link>}
             <div className="min-w-0 flex-1">
@@ -216,7 +218,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
       </div>}
 
       {!!q.bbqDesign && (
-        <section className={`rounded-xl border p-4 ${bbqLeft.length ? "border-amber-300 bg-amber-50" : "border-green-200 bg-green-50"}`}>
+        <section data-tour={bbqLeft.length ? "design-todo" : undefined} className={`rounded-xl border p-4 ${bbqLeft.length ? "border-amber-300 bg-amber-50" : "border-green-200 bg-green-50"}`}>
           <div className="flex flex-wrap items-center gap-4">
             {bbqPic && <Link href={`/quotes/${q.id}/bbq`} className="shrink-0"><img src={`/quotes/${q.id}/image/${bbqPic.id}`} alt="3D BBQ island design" className="h-24 w-40 rounded-lg border border-white object-cover shadow-sm" /></Link>}
             <div className="min-w-0 flex-1">

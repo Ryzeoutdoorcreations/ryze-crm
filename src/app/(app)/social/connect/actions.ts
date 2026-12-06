@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { getSession } from "@/lib/auth";
 import { canEditSocial } from "@/lib/social-rules";
-import { connectInstagram, disconnectInstagram } from "@/lib/instagram";
+import { connectInstagram, disconnectInstagram, saveMetaApp } from "@/lib/instagram";
 
 async function editor() {
   const s = await getSession();
@@ -30,4 +30,16 @@ export async function disconnectInstagramAction() {
   await disconnectInstagram(s.user.id);
   revalidatePath("/social");
   redirect("/social/connect?ok=Disconnected.+Nothing+will+post+until+you+connect+again.");
+}
+
+export async function saveMetaAppAction(fd: FormData) {
+  const s = await editor();
+  let to: string;
+  try {
+    await saveMetaApp({ appId: String(fd.get("appId") ?? ""), configId: String(fd.get("configId") ?? ""), appSecret: String(fd.get("appSecret") ?? "") }, s.user.id);
+    to = `/social/connect?${new URLSearchParams({ ok: "Meta app saved. Now press Connect with Facebook." })}`;
+  } catch (e) {
+    to = `/social/connect?${new URLSearchParams({ error: (e as Error).message })}`;
+  }
+  redirect(to);
 }

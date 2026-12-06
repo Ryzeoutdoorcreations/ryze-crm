@@ -10,7 +10,7 @@ import { thumbOf, videoInfo } from "@/components/job-photo-upload";
 import { hashtagCount, MAX_CAPTION, MAX_CAROUSEL, MAX_HASHTAGS, MAX_RATIO, MIN_RATIO, POST_TYPES, postProblem, type PostType } from "@/lib/social-rules";
 
 export type FormItem = { key: string; kind: "photo" | "video"; preview: string | null; mediaId?: string; file?: File; galleryId?: string; libraryId?: string; durationS?: number | null; sizeBytes?: number | null };
-type LibItem = { id: string; kind: "photo" | "video"; name: string; folder: string; durationS: number | null; sizeBytes: number | null; ready: boolean; v: number };
+type LibItem = { id: string; kind: "photo" | "video"; name: string; folder: string; durationS: number | null; sizeBytes: number | null; ready: boolean; v: number; usedAt: string | null };
 type GalleryJob = { id: string; label: string; title: string | null; photos: { id: string; video: boolean; v: number }[] };
 
 const MAX_SIDE = 1440;
@@ -49,9 +49,10 @@ async function send(url: string, init: RequestInit): Promise<Record<string, unkn
   }
 }
 
-async function uploadPhoto(src: Blob, feed: boolean) {
+async function uploadPhoto(src: Blob, feed: boolean, libraryRef?: string) {
   const p = await instagramJpeg(src, feed);
   const fd = new FormData();
+  if (libraryRef) fd.set("libraryRef", libraryRef);
   fd.set("photo", p.file);
   if (p.thumb) fd.set("thumb", new File([p.thumb], "thumb.jpg", { type: "image/jpeg" }));
   fd.set("width", String(p.width)); fd.set("height", String(p.height));
@@ -90,6 +91,9 @@ export function SocialPostForm({ post, defaultDay, defaultTime, connected, canGa
   const [gallery, setGallery] = useState<GalleryJob[] | null | "open">(null);
   const [lib, setLib] = useState<{ items: LibItem[]; folders: string[] } | null | "open">(null);
   const [libFolder, setLibFolder] = useState<string | null>(null);
+  const [libUsed, setLibUsed] = useState(false);
+  /** Watch / look at a Library or Gallery file before adding it (David 2026-12-06: videos aren't titled). */
+  const [peek, setPeek] = useState<{ kind: "photo" | "video"; src: string; poster: string; name: string; picked: boolean; add: () => void } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const urls = useRef<string[]>([]);
   useEffect(() => () => urls.current.forEach((u) => URL.revokeObjectURL(u)), []);
@@ -173,7 +177,7 @@ export function SocialPostForm({ post, defaultDay, defaultTime, connected, canGa
         } else if (it.libraryId) {
           setBusy(`Preparing photo${label}…`);
           const b = await fetch(`/api/social/media/${it.libraryId}`).then((r) => { if (!r.ok) throw new Error("Couldn't load that Library photo."); return r.blob(); });
-          id = await uploadPhoto(b, type === "feed");
+          id = await uploadPhoto(b, type === "feed", it.libraryId);
         } else if (it.galleryId && it.kind === "video") {
           setBusy(`Adding video${label}…`);
           const r = await send("/api/social/media/from-photo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ photoId: it.galleryId }) });
@@ -300,7 +304,7 @@ export function SocialPostForm({ post, defaultDay, defaultTime, connected, canGa
           <div className="max-h-[85vh] w-full overflow-y-auto rounded-t-2xl bg-white p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:max-w-2xl sm:rounded-2xl" onClick={(e) => e.stopPropagation()}>
             <div className="sticky -top-4 z-10 -mx-4 -mt-4 mb-3 space-y-2 bg-white px-4 pb-2 pt-4">
               <div className="flex items-center justify-between">
-                <h2 className="font-semibold text-slate-900">From the Library</h2>
+                <div><h2 className="font-semibold text-slate-900">From the Library</h2><p className="text-xs text-slate-500">Tap one to watch it, then Add to post.</p></div>
                 <button type="button" onClick={() => setLib(null)} className="rounded-lg bg-violet-700 px-4 py-1.5 text-sm font-semibold text-white">Done</button>
               </div>
               {lib !== "open" && lib.folders.length > 0 && (
@@ -309,15 +313,22 @@ export function SocialPostForm({ post, defaultDay, defaultTime, connected, canGa
                     <button key={f ?? "__all"} type="button" onClick={() => setLibFolder(f)}
                       className={`shrink-0 rounded-full px-3 py-1 text-sm font-medium ${libFolder === f ? "bg-violet-700 text-white" : "bg-slate-100 text-slate-700"}`}>{f === null ? "All" : `📁 ${f}`}</button>))}
                 </div>)}
+              {lib !== "open" && (
+                <div className="flex w-fit rounded-xl bg-slate-100 p-1 text-sm">
+                  {[false, true].map((u) => (
+                    <button key={String(u)} type="button" onClick={() => setLibUsed(u)}
+                      className={`rounded-lg px-3 py-1 font-medium ${libUsed === u ? "bg-white text-violet-800 shadow-sm" : "text-slate-600"}`}>
+                      {u ? `Used (${lib.items.filter((i) => i.usedAt).length})` : `New (${lib.items.filter((i) => !i.usedAt).length})`}</button>))}
+                </div>)}
             </div>
             {lib === "open" ? <p className="text-sm text-slate-500">Loading…</p>
               : !lib.items.length ? <p className="text-sm text-slate-500">The Library is empty. Add videos and photos on Social › 📁 Library.</p>
               : (
                 <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-5">
-                  {lib.items.filter((i) => libFolder === null || i.folder === libFolder).map((i) => {
+                  {lib.items.filter((i) => (libFolder === null || i.folder === libFolder) && !!i.usedAt === libUsed).map((i) => {
                     const picked = items.some((x) => x.libraryId === i.id);
                     return (
-                      <button key={i.id} type="button" disabled={picked || items.length >= maxItems} onClick={() => pickLibrary(i)} className="text-left disabled:opacity-60">
+                      <button key={i.id} type="button" onClick={() => setPeek({ kind: i.kind, src: `/api/social/media/${i.id}?v=${i.v}`, poster: `/api/social/media/${i.id}?thumb=1&v=${i.v}`, name: i.name, picked, add: () => pickLibrary(i) })} className="text-left">
                         <span className={`relative block aspect-square overflow-hidden rounded-lg bg-slate-100 ${picked ? "ring-4 ring-violet-600" : ""}`}>
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img src={`/api/social/media/${i.id}?thumb=1&v=${i.v}`} alt="" loading="lazy" className="h-full w-full object-cover" />
@@ -347,7 +358,7 @@ export function SocialPostForm({ post, defaultDay, defaultTime, connected, canGa
                     {j.photos.map((p) => {
                       const picked = items.some((i) => i.galleryId === p.id);
                       return (
-                        <button key={p.id} type="button" disabled={picked || items.length >= maxItems} onClick={() => pickGallery(p)}
+                        <button key={p.id} type="button" onClick={() => setPeek({ kind: p.video ? "video" : "photo", src: `/api/gallery/${p.id}?v=${p.v}`, poster: `/api/gallery/${p.id}?v=${p.v}&thumb=1`, name: j.label, picked, add: () => pickGallery(p) })}
                           className={`relative aspect-square overflow-hidden rounded-lg bg-slate-100 ${picked ? "ring-4 ring-violet-600" : ""} disabled:opacity-60`}>
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img src={`/api/gallery/${p.id}?v=${p.v}&thumb=1`} alt="" loading="lazy" className="h-full w-full object-cover" />
@@ -357,6 +368,24 @@ export function SocialPostForm({ post, defaultDay, defaultTime, connected, canGa
                     })}
                   </div>
                 </section>))}
+          </div>
+        </div>)}
+      {peek && (
+        <div className="fixed inset-0 z-[70] flex flex-col bg-black/90 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-[calc(0.75rem+env(safe-area-inset-top))]" onClick={() => setPeek(null)}>
+          <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-2 pb-2" onClick={(e) => e.stopPropagation()}>
+            <p className="min-w-0 truncate text-sm font-medium text-white">{peek.name}</p>
+            <button type="button" onClick={() => setPeek(null)} className="shrink-0 rounded-lg bg-white/15 px-3 py-1.5 text-sm font-medium text-white">‹ Back</button>
+          </div>
+          <div className="flex min-h-0 flex-1 items-center justify-center" onClick={(e) => e.stopPropagation()}>
+            {peek.kind === "video"
+              ? <video key={peek.src} src={peek.src} poster={peek.poster} controls autoPlay playsInline className="max-h-full max-w-full rounded-lg" />
+              // eslint-disable-next-line @next/next/no-img-element
+              : <img src={peek.src} alt="" className="max-h-full max-w-full rounded-lg object-contain" />}
+          </div>
+          <div className="mx-auto w-full max-w-3xl pt-3" onClick={(e) => e.stopPropagation()}>
+            {peek.picked ? <p className="rounded-xl bg-white/15 px-4 py-3 text-center text-base font-semibold text-white">✓ Already on this post</p>
+              : items.length >= maxItems ? <p className="rounded-xl bg-white/15 px-4 py-3 text-center text-sm text-white">This {POST_TYPES[type]} is full. Remove one to add this.</p>
+              : <button type="button" onClick={() => { peek.add(); setPeek(null); }} className="w-full rounded-xl bg-violet-600 px-4 py-3 text-base font-semibold text-white">＋ Add to post</button>}
           </div>
         </div>)}
     </div>

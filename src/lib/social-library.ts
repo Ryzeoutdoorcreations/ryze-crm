@@ -10,17 +10,17 @@ import { audit } from "@/lib/audit";
 import { deleteSocialMedia } from "@/lib/social-media";
 
 export type LibraryItem = { id: string; kind: "photo" | "video"; name: string; folder: string; sizeBytes: number | null; durationS: number | null;
-  width: number | null; height: number | null; createdAt: string; ready: boolean; v: number };
+  width: number | null; height: number | null; createdAt: string; ready: boolean; v: number; usedAt: string | null };
 
 export const cleanFolder = (f: unknown) => String(f ?? "").replace(/[\u0000-\u001f/\\]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
 export const cleanName = (n: unknown) => String(n ?? "").replace(/[\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
 
 export async function libraryItems(): Promise<LibraryItem[]> {
   const rows = await db.socialMedia.findMany({ where: { library: true }, orderBy: { createdAt: "desc" }, take: 2000,
-    select: { id: true, kind: true, name: true, folder: true, sizeBytes: true, durationS: true, width: true, height: true, createdAt: true, chunks: true } });
+    select: { id: true, kind: true, name: true, folder: true, sizeBytes: true, durationS: true, width: true, height: true, createdAt: true, chunks: true, usedAt: true } });
   return rows.map((r) => ({ id: r.id, kind: r.kind === "video" ? "video" : "photo", name: r.name || (r.kind === "video" ? "Video" : "Photo"), folder: r.folder,
     sizeBytes: r.sizeBytes, durationS: r.durationS, width: r.width, height: r.height, createdAt: r.createdAt.toISOString(),
-    ready: r.kind !== "video" || r.chunks > 0, v: r.createdAt.getTime() }));
+    ready: r.kind !== "video" || r.chunks > 0, v: r.createdAt.getTime(), usedAt: r.usedAt?.toISOString() ?? null }));
 }
 
 export async function libraryFolders(): Promise<string[]> {
@@ -28,10 +28,11 @@ export async function libraryFolders(): Promise<string[]> {
   return rows.map((r) => r.folder).sort((a, b) => a.localeCompare(b));
 }
 
-export async function updateLibraryItem(userId: string, id: string, input: { name?: unknown; folder?: unknown }) {
+export async function updateLibraryItem(userId: string, id: string, input: { name?: unknown; folder?: unknown; used?: unknown }) {
   const m = await db.socialMedia.findFirst({ where: { id, library: true }, select: { id: true } });
   if (!m) throw new Error("That file was deleted.");
-  const data: { name?: string; folder?: string } = {};
+  const data: { name?: string; folder?: string; usedAt?: Date | null } = {};
+  if (typeof input.used === "boolean") data.usedAt = input.used ? new Date() : null;
   if (input.name !== undefined) { const n = cleanName(input.name); if (!n) throw new Error("Give it a name."); data.name = n; }
   if (input.folder !== undefined) data.folder = cleanFolder(input.folder);
   await db.socialMedia.update({ where: { id }, data });
@@ -56,6 +57,13 @@ export async function libraryVideoForPost(userId: string, id: string) {
   const m = await db.socialMedia.findFirst({ where: { id, library: true, kind: "video" } });
   if (!m || !m.chunks) throw new Error("That video isn't in the Library (or hasn't finished uploading).");
   const r = await db.socialMedia.create({ data: { kind: "video", mime: m.mime, sizeBytes: m.sizeBytes, chunks: m.chunks, blob: m.blob, durationS: m.durationS,
-    width: m.width, height: m.height, sourceId: m.id, uploadedById: userId }, select: { id: true } });
+    width: m.width, height: m.height, sourceId: m.id, libraryRefId: m.id, uploadedById: userId }, select: { id: true } });
   return { id: r.id, durationS: m.durationS, sizeBytes: m.sizeBytes };
+}
+
+/** A post went out on Instagram: its Library files move to Used (David 2026-12-06), so they aren't posted twice by accident. */
+export async function markLibraryUsed(postId: string) {
+  const rows = await db.socialMedia.findMany({ where: { postId, libraryRefId: { not: null } }, select: { libraryRefId: true } });
+  const ids = rows.map((r) => r.libraryRefId!).filter(Boolean);
+  if (ids.length) await db.socialMedia.updateMany({ where: { id: { in: ids }, library: true, usedAt: null }, data: { usedAt: new Date() } });
 }

@@ -13,12 +13,13 @@
  * Every turn is saved in the chat like a typed question. Answers are kept short in voice mode (ask's `voice` flag),
  * which keeps the AI and voice costs low; both still count toward Settings > AI assistant's monthly limit.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { PluginListenerHandle } from "@capacitor/core";
 import { Dictation, hasNativeDictation, VoiceMode, hasNativeVoiceMode, crashGuard } from "@/lib/native-app";
 import { speakable, isApple, playThroughSilentMode, stopSilentClip, voiceEl, unlockVoiceEl, pickVoice, sentencesOf } from "@/lib/speech";
 
-export type VoiceAsk = (question: string, onText: (soFar: string) => void) => Promise<{ text: string; error?: boolean; aborted?: boolean }>;
+/** `persona` (Onyx Simulator): which simulated person answered, so it's read in that person's voice and labelled. */
+export type VoiceAsk = (question: string, onText: (soFar: string) => void) => Promise<{ text: string; error?: boolean; aborted?: boolean; persona?: "homeowner" | "mod"; speaker?: string }>;
 type Phase = "starting" | "listening" | "thinking" | "speaking" | "paused" | "error";
 type Engine = "native" | "dictation" | "web" | "none";
 
@@ -58,6 +59,8 @@ class Speaker {
   private wake: (() => void) | null = null;
   private stopped = false;
   started = false;
+  /** Onyx Simulator: read in the homeowner's or MOD's voice instead of Onyx's. */
+  persona?: "homeowner" | "mod";
   done: Promise<void>;
   constructor(private natural: boolean, private native: boolean, private onStart: () => void) { this.done = this.run(); }
 
@@ -88,7 +91,7 @@ class Speaker {
   private queue(text: string) {
     this.texts.push(text);
     this.clips.push(this.natural
-      ? fetch("/api/ai/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) })
+      ? fetch("/api/ai/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, persona: this.persona }) })
         .then((r) => (r.ok ? r.blob() : null)).catch(() => null)
       : Promise.resolve(null));
     this.wake?.();
@@ -146,12 +149,20 @@ class Speaker {
   }
 }
 
-export function VoiceModeScreen({ ask, stopAnswer, naturalVoice, onClose }: { ask: VoiceAsk; stopAnswer: () => void; naturalVoice: boolean; onClose: () => void }) {
+/**
+ * Optional for other screens (Onyx Simulator): `badge` replaces "Onyx voice", `children` shows under the captions
+ * (e.g. who you're talking to).
+ */
+export function VoiceModeScreen({ ask, stopAnswer, naturalVoice, onClose, badge = "Onyx voice", children, intro }:
+  { ask: VoiceAsk; stopAnswer: () => void; naturalVoice: boolean; onClose: () => void; badge?: string; children?: ReactNode;
+    /** Read this aloud first, then listen (Onyx Simulator: the homeowner's last line, so the rep hears where things stand). */
+    intro?: { text: string; persona?: "homeowner" | "mod"; speaker?: string } }) {
   const [phase, setPhase] = useState<Phase>("starting");
   const [muted, setMuted] = useState(false);
   const [caption, setCaption] = useState("");
   const [youSaid, setYouSaid] = useState("");
   const [problem, setProblem] = useState("");
+  const [who, setWho] = useState("");
   const engine = useRef<Engine>("none");
   const phaseRef = useRef<Phase>("starting"); phaseRef.current = phase;
   const mutedRef = useRef(false); mutedRef.current = muted;
@@ -208,6 +219,8 @@ export function VoiceModeScreen({ ask, stopAnswer, naturalVoice, onClose }: { as
       sp.feed(soFar);
     });
     if (turn.current !== my || r.aborted) return;
+    if (r.persona) sp.persona = r.persona;
+    setWho(r.speaker ?? "");
     answerText.current = r.text;
     setCaption(speakable(r.text));
     sp.feed(r.text, true);
@@ -309,6 +322,23 @@ export function VoiceModeScreen({ ask, stopAnswer, naturalVoice, onClose }: { as
     if (recog.current) { const r = recog.current; recog.current = null; try { r.abort(); } catch {} }
   };
 
+  /** First turn: read the intro aloud (if any), then listen. */
+  const begin = () => {
+    if (!intro?.text) { listen(); return; }
+    const my = ++turn.current;
+    setCaption(speakable(intro.text)); setWho(intro.speaker ?? ""); setPhase("thinking");
+    const sp = new Speaker(naturalVoice, engine.current === "native", () => { if (turn.current === my) setPhase("speaking"); });
+    sp.persona = intro.persona;
+    speaker.current = sp;
+    sp.feed(intro.text, true);
+    void sp.done.then(() => {
+      if (turn.current !== my || !open.current) return;
+      speaker.current = null;
+      if (mutedRef.current) { setPhase("paused"); return; }
+      listenRef.current();
+    });
+  };
+
   // ───────── Start and end ─────────
   useEffect(() => {
     open.current = true;
@@ -328,14 +358,14 @@ export function VoiceModeScreen({ ask, stopAnswer, naturalVoice, onClose }: { as
       VoiceMode.start({ lang: "en-US", pauseSeconds: 1.2 }).then(() => {
         // Clear the crash flag once it has kept running for a few seconds.
         setTimeout(() => markNativeStarting(false), 4000);
-        if (open.current) listen();
+        if (open.current) begin();
       }).catch((err: { code?: string; message?: string }) => {
         markNativeStarting(false);
         setProblem(err.code === "denied" ? "RyzeOS isn't allowed to use the microphone. Turn on Microphone and Speech Recognition for RyzeOS in the iPhone Settings app." : err.message || "Couldn't start voice mode.");
         setPhase("error");
       });
     } else {
-      listen();
+      begin();
       // On computers: an echo-cancelled mic level for the orb, and talking over AXIS interrupts it.
       if (kind === "web" && !touchDevice() && navigator.mediaDevices?.getUserMedia) {
         void navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then((stream) => {
@@ -432,14 +462,14 @@ export function VoiceModeScreen({ ask, stopAnswer, naturalVoice, onClose }: { as
     : phase === "paused" ? "Tap the orb to talk" : "";
 
   return (
-    <div className="fixed inset-0 z-[70] flex flex-col bg-black text-white" role="dialog" aria-label="Onyx voice mode">
+    <div className="fixed inset-0 z-[70] flex flex-col bg-black text-white" role="dialog" aria-label={`${badge} mode`}>
       <style>{`
         @keyframes axis-swirl { to { transform: rotate(360deg); } }
         @keyframes axis-drift { 0%,100% { transform: translate(-6%, 4%) scale(1.1); } 50% { transform: translate(6%, -5%) scale(1.25); } }
         @keyframes axis-breathe { 0%,100% { opacity: 1; } 50% { opacity: .65; } }
       `}</style>
       <div className="flex items-center justify-between px-4 pt-[calc(env(safe-area-inset-top)+0.75rem)]">
-        <span className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-medium tracking-wide text-white/80">Onyx voice</span>
+        <span className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-medium tracking-wide text-white/80">{badge}</span>
         {muted && <span className="rounded-full bg-red-500/20 px-3 py-1.5 text-xs font-medium text-red-200">Muted</span>}
       </div>
 
@@ -466,9 +496,11 @@ export function VoiceModeScreen({ ask, stopAnswer, naturalVoice, onClose }: { as
         {problem ? <p className="text-sm text-amber-200">{problem}</p> : (
           <>
             {youSaid && <p className="line-clamp-2 text-sm text-white/50">“{youSaid}”</p>}
+            {caption && who && <p className="mt-2 text-[11px] font-semibold uppercase tracking-wide text-white/50">{who}</p>}
             {caption && <p className="mt-1 line-clamp-4 text-base leading-6 text-white/90">{caption}</p>}
           </>
         )}
+        {children && <div className="mt-4">{children}</div>}
       </div>
 
       <div className="flex items-center justify-center gap-6 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] pt-2">

@@ -46,6 +46,30 @@ export async function elevenVoices(): Promise<{ id: string; name: string; about:
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/**
+ * Onyx Simulator voices (David 2026-12-06): the homeowner and the simulated MOD each get their own voice, different
+ * from Onyx's, so the rep hears two different people. ElevenLabs: picked from the account's own voices (anything but
+ * the Onyx voice), so it works with whatever voices the account has. Google backup: fixed voices.
+ */
+let personaCache: { at: number; ids: string[] } | null = null;
+export async function personaVoice(persona: "homeowner" | "mod", c: VoiceChoice): Promise<VoiceChoice> {
+  const google = persona === "mod" ? "Charon" : "Aoede";
+  const style = persona === "mod"
+    ? "A calm, confident sales manager on a phone call. Natural, warm, professional, American English."
+    : "An ordinary homeowner talking in their own backyard. Relaxed, natural, conversational, American English. Not salesy.";
+  let elevenVoice = c.elevenVoice;
+  if (elevenReady()) {
+    if (!personaCache || Date.now() - personaCache.at > 3600_000) {
+      const list = await elevenVoices();
+      if (!("error" in list)) personaCache = { at: Date.now(), ids: list.map((v) => v.id) };
+    }
+    const others = (personaCache?.ids ?? []).filter((id) => id !== c.elevenVoice);
+    const pick = others[persona === "mod" ? 1 : 0] ?? others[0];
+    if (pick) elevenVoice = pick;
+  }
+  return { ...c, googleVoice: google, style, elevenVoice };
+}
+
 async function synthesizeEleven(text: string, c: VoiceChoice): Promise<{ audio: Buffer; model: string } | { error: string; status: number }> {
   const key = process.env.ELEVENLABS_API_KEY!;
   const base = process.env.ELEVENLABS_BASE_URL ?? "https://api.elevenlabs.io";

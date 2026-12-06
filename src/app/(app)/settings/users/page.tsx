@@ -10,12 +10,16 @@ import { addUser, deleteUser, saveAppLink, updateUser } from "./actions";
 import { RepProfileForm } from "@/components/rep-profile-form";
 import { BIO_MAX, DEFAULT_TITLE, TITLE_MAX, repPhotoUrl } from "@/lib/rep-profile";
 import { canManagePaperwork } from "@/lib/onboarding";
+import Link from "next/link";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
 const SITE = process.env.URL ?? "https://ryzeos.net";
+// Order of the role tabs; any role not listed here follows, by name.
+const ROLE_ORDER = ["owner", "general_manager", "office", "sales_rep", "setter", "production_manager", "installer", "pergola_installer", "marketing_manager", "events_manager", "event_staff"];
+const rank = (key: string) => { const i = ROLE_ORDER.indexOf(key); return i < 0 ? ROLE_ORDER.length : i; };
 const when = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoenix", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-export default async function UsersPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
+export default async function UsersPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string; role?: string }> }) {
   const { user: me, perms } = await requireAccess("settings");
   const canEditUsers = can(perms, "settings", "edit");
   const canDelete = can(perms, "settings", "delete");
@@ -27,6 +31,12 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
     getSetting("users.appLink"),
   ]);
   const canEmail = (await emailReady());
+  // Role tabs: All, then one per role that has people in it (with a count).
+  const roleTabs = roles.map((r) => ({ key: r.key, name: r.name, count: users.filter((u) => u.roleId === r.id).length }))
+    .filter((t) => t.count > 0).sort((a, b) => rank(a.key) - rank(b.key) || a.name.localeCompare(b.name));
+  const roleTab = roleTabs.find((t) => t.key === sp.role)?.key ?? "all";
+  const shown = roleTab === "all" ? users : users.filter((u) => u.role.key === roleTab);
+  const tabHref = (key: string) => (key === "all" ? "/settings/users" : `/settings/users?role=${encodeURIComponent(key)}`);
   // Onboarding paperwork status per person (newest first), for Owners and Admins.
   const paperworkOn = canManagePaperwork(me.role.key);
   const [paperwork, packets] = paperworkOn ? await Promise.all([
@@ -83,8 +93,21 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
           : "A temporary password is made for them, with a message you can copy and send. (Connect email in Settings → Integrations to send it automatically.)"}</p>
       </form>
 
+      <nav aria-label="Filter users by role" className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0">
+        {[{ key: "all", name: "All", count: users.length }, ...roleTabs].map((t) => {
+          const on = t.key === roleTab;
+          return (
+            <Link key={t.key} href={tabHref(t.key)} scroll={false} aria-current={on ? "page" : undefined}
+              className={`shrink-0 whitespace-nowrap rounded-full border px-3.5 py-2 text-sm font-medium ${on ? "border-violet-700 bg-violet-700 text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`}>
+              {t.name} <span className={`ml-1 rounded-full px-1.5 text-xs ${on ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600"}`}>{t.count}</span>
+            </Link>
+          );
+        })}
+      </nav>
+
       <ul className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100">
-        {users.map((u) => (
+        {shown.length === 0 && <li className="p-4 text-sm text-slate-500">No one has this role yet.</li>}
+        {shown.map((u) => (
           <li key={u.id} className={`p-4 space-y-2 ${u.active ? "" : "opacity-60"}`}>
             <div className="flex flex-wrap gap-x-4 gap-y-2 items-center">
               {/* eslint-disable-next-line @next/next/no-img-element */}

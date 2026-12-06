@@ -34,7 +34,7 @@ const sameRect = (a: Rect | null, b: Rect | null) => !!a && !!b && Math.abs(a.to
 /**
  * Guided training on the real screens (David, 2026-12-03). A dimmed screen with a hole over the one thing to tap;
  * taps anywhere else are blocked, so people follow the steps in order. Every step can still be skipped, and the ✕
- * leaves the training (it can be picked up again from More › Training).
+ * leaves the training (it can be picked up again from More › Ryze Academy).
  */
 export function Coach({ run, tour }: { run: CoachRun | null; tour: Tour }) {
   const router = useRouter();
@@ -79,7 +79,7 @@ export function Coach({ run, tour }: { run: CoachRun | null; tour: Tour }) {
     try { await endTrainingAction(runId, how); } catch {}
     setStatus(null); setBusy(false);
     // The practice run's customer, quote and contract are gone now, so leave its screens for Training.
-    if (tour.key === "practice") router.push("/training?track=sales&practiced=1");
+    if (tour.key === "practice") router.push("/academy?practiced=1");
     else router.refresh();
   }, [runId, router, tour.key]);
 
@@ -207,7 +207,7 @@ export function Coach({ run, tour }: { run: CoachRun | null; tour: Tour }) {
   const free = !!step.free;
   const away = !onPage;
   // On the Training screen itself (where they'd come to start over) the "on another screen" card stays out of the way.
-  const showAway = away && settled && !path.startsWith("/training");
+  const showAway = away && settled && !path.startsWith("/training") && !path.startsWith("/academy");
   const hole = !away && rect;
   const total = tour.steps.length;
   // Card sits away from the spotlight: at the top when the target is in the lower half, otherwise at the bottom.
@@ -245,7 +245,7 @@ export function Coach({ run, tour }: { run: CoachRun | null; tour: Tour }) {
               <summary aria-label="Leave training" className="grid h-8 w-8 cursor-pointer place-items-center rounded-full bg-slate-100 text-sm text-slate-600">✕</summary>
               <div className="confirm-pop-panel space-y-3 rounded-2xl bg-white p-5 text-slate-900 shadow-xl">
                 <p className="font-semibold">Leave the training?</p>
-                <p className="text-sm text-slate-600">You can start it again any time from More › Training. Your practice customer is deleted.</p>
+                <p className="text-sm text-slate-600">You can start it again any time from More › Ryze Academy. Your practice customer is deleted.</p>
                 <div className="flex gap-2">
                   <button type="button" onClick={(e) => e.currentTarget.closest("details")?.removeAttribute("open")} className="flex-1 rounded-xl bg-violet-700 py-3 font-semibold text-white">Keep going</button>
                   <button type="button" disabled={busy} onClick={() => finish("skipped")} className="flex-1 rounded-xl border border-slate-300 py-3 font-medium text-slate-700">Leave for now</button>

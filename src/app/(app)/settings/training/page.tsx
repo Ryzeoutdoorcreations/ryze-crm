@@ -48,7 +48,7 @@ export default async function TrainingSettings({ searchParams }: { searchParams:
     <div className="mx-auto max-w-4xl space-y-5">
       <header>
         <h1 className="text-2xl font-bold text-slate-900">Training</h1>
-        <p className="text-sm text-slate-500">Each person gets a walkthrough for their role on their first sign-in, right after their onboarding paperwork. It runs on the real screens with a practice customer. Assign it again and it opens on their next screen. The 📚 line shows how many lessons of their role&apos;s training library (More › Training) they&apos;ve marked done.</p>
+        <p className="text-sm text-slate-500">Each person gets a walkthrough for their role on their first sign-in, right after their onboarding paperwork. It runs on the real screens with a practice customer. Assign it again and it opens on their next screen. The 📚 line shows how many lessons of their role&apos;s training library they&apos;ve marked done (full Academy progress: Ryze Academy › Team progress).</p>
       </header>
       {sp.ok && <p className="rounded-xl border border-green-200 bg-green-50 px-4 py-2 text-sm text-green-900">{sp.ok}</p>}
       <div className="grid gap-3 sm:grid-cols-3">

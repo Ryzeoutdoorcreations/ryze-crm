@@ -28,7 +28,7 @@ const PRICES: Record<string, { in: number; out: number }> = {
 const priceFor = (model: string) => PRICES[model] ?? PRICES[Object.keys(PRICES).find((k) => model.startsWith(k)) ?? DEEP_MODEL];
 
 type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number; micros: number };
-function costMicros(model: string, u: Anthropic.Beta.BetaUsage) {
+export function costMicros(model: string, u: Anthropic.Beta.BetaUsage) {
   const p = priceFor(model);
   return Math.ceil(u.input_tokens * p.in + (u.cache_creation_input_tokens ?? 0) * p.in * 1.25 + (u.cache_read_input_tokens ?? 0) * p.in * 0.1 + u.output_tokens * p.out);
 }
@@ -66,7 +66,7 @@ How to answer:
 - If a propose tool says they can't do it, tell them why in plain words. Never try another way around it.
 - Anything else (quotes, invoices, payments, deleting, changing customers' details, new leads) you can't do: tell them which screen to use.
 - Messages like "[Confirmed and saved: ...]" or "[Cancelled ...]" in the conversation tell you what happened to a confirm card.
-- For how-to questions about the app, look it up with how_to first and give the steps from the lesson, then link the lesson (its link) so they can see the pictures. Otherwise explain using the screens below.
+- For questions about Ryze's products, installs, warranties, pricing rules, the sales process, objections, company policies, procedures, or how to do something in the app, look it up with the academy tool first. Answer from the lesson and link it (its link) so they can see the pictures. Lessons marked PENDING APPROVAL are drafts: say the answer isn't approved yet. Never fill in Ryze-specific details (specs, prices, warranties, install methods, policies) that the lessons don't give; say you don't have that and suggest asking a manager. Otherwise explain using the screens below.
 
 How Ryze sells (for context):
 - Leads come from the events team, Google LSA and Meta. Setters book appointments; sales reps are assigned the night before.

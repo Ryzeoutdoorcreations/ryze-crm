@@ -2617,3 +2617,207 @@ model TrainingLessonDone {
   @@unique([userId, lesson])
   @@index([userId])
 }
+
+// ───────────── Ryze Academy (David 2026-12-05): the company LMS ─────────────
+// Category → Course → Module → Lesson → Assessment (quiz on a lesson, final exam on a course) → Certificate.
+// All content is data: Owner/Admin edit it in the app. The starting content is loaded once by src/lib/academy-seed.ts.
+
+model AcademyCategory {
+  id          String          @id @default(cuid())
+  slug        String          @unique
+  name        String
+  emoji       String          @default("📘")
+  description String          @default("")
+  /// Tailwind-free hex used for the tile
+  color       String          @default("#6d28d9")
+  order       Int             @default(0)
+  archived    Boolean         @default(false)
+  courses     AcademyCourse[]
+}
+
+model AcademyCourse {
+  id           String               @id @default(cuid())
+  categoryId   String
+  category     AcademyCategory      @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  /// Stable key for the starting courses (seed), null for courses made in the app
+  key          String?              @unique
+  title        String
+  summary      String               @default("")
+  emoji        String               @default("📘")
+  coverMediaId String?
+  /// draft | published | archived
+  status       String               @default("draft")
+  /// everyone | team (sees customer prices) | managers (sees costs)
+  audience     String               @default("everyone")
+  order        Int                  @default(0)
+  /// Final exam: { questions: [{ q, choices[], answer, explain? }] }
+  exam         Json?
+  passScore    Int                  @default(80)
+  certificate  Boolean              @default(true)
+  createdById  String?
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+  modules      AcademyModule[]
+  assignments  AcademyAssignment[]
+  certificates AcademyCertificate[]
+
+  @@index([categoryId])
+}
+
+model AcademyModule {
+  id       String          @id @default(cuid())
+  courseId String
+  course   AcademyCourse   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  title    String
+  summary  String          @default("")
+  order    Int             @default(0)
+  lessons  AcademyLesson[]
+
+  @@index([courseId])
+}
+
+model AcademyLesson {
+  id           String            @id @default(cuid())
+  moduleId     String
+  module       AcademyModule     @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  /// Slug of the old Training library lesson this came from (src/lib/training-library.ts), so old links still work
+  legacySlug   String?           @unique
+  title        String
+  emoji        String            @default("📘")
+  summary      String            @default("")
+  minutes      Int               @default(3)
+  /// [{ title, body, media: [{ type: photo|video|image|link, id?, src?, url?, caption? }] }]
+  steps        Json
+  /// Downloads: [{ name, mediaId? , url? }]
+  resources    Json?
+  /// Quiz: { questions: [{ q, choices[], answer, explain? }] }
+  quiz         Json?
+  /// approved | pending (pending administrative approval: shown with a banner, Onyx says so)
+  approval     String            @default("pending")
+  approvedById String?
+  approvedAt   DateTime?
+  order        Int               @default(0)
+  updatedById  String?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+  progress     AcademyProgress[]
+
+  @@index([moduleId])
+}
+
+model AcademyProgress {
+  id          String        @id @default(cuid())
+  userId      String
+  lessonId    String
+  lesson      AcademyLesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  completedAt DateTime      @default(now())
+
+  @@unique([userId, lessonId])
+  @@index([userId])
+}
+
+/// One try at a lesson quiz (lessonId) or a course final exam (courseId).
+model AcademyAttempt {
+  id        String   @id @default(cuid())
+  userId    String
+  lessonId  String?
+  courseId  String?
+  score     Int
+  passed    Boolean
+  answers   Json
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([lessonId])
+  @@index([courseId])
+}
+
+model AcademyCertificate {
+  id       String        @id @default(cuid())
+  userId   String
+  courseId String
+  course   AcademyCourse @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  /// Final exam score, if the course has one
+  score    Int?
+  issuedAt DateTime      @default(now())
+
+  @@unique([userId, courseId])
+  @@index([userId])
+}
+
+/// A course assigned to a role (everyone with it, due dueDays after they start or after it's assigned, whichever is later)
+/// or to one person (due dueAt).
+model AcademyAssignment {
+  id           String        @id @default(cuid())
+  courseId     String
+  course       AcademyCourse @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  roleKey      String?
+  userId       String?
+  dueDays      Int?
+  dueAt        DateTime?
+  assignedById String?
+  createdAt    DateTime      @default(now())
+
+  @@index([courseId])
+  @@index([userId])
+  @@index([roleKey])
+}
+
+/// Photos, videos and downloads added to Academy lessons. Bytes in Netlify Blobs (academy/<id>…), else here.
+model AcademyMedia {
+  id           String   @id @default(cuid())
+  /// photo | video | file
+  kind         String
+  mime         String
+  name         String?
+  sizeBytes    Int?
+  chunks       Int      @default(0)
+  width        Int?
+  height       Int?
+  blob         Boolean  @default(false)
+  data         Bytes?
+  thumb        Bytes?
+  uploadedById String?
+  createdAt    DateTime @default(now())
+}
+
+model AcademyChunk {
+  id      String @id @default(cuid())
+  mediaId String
+  idx     Int
+  data    Bytes
+
+  @@unique([mediaId, idx])
+}
+
+/// AI sales roleplay customers (editable by Owner/Admin).
+model AcademyScenario {
+  id         String   @id @default(cuid())
+  key        String?  @unique
+  title      String
+  /// Who the homeowner is, what they want, their worries: what the AI plays
+  persona    String
+  /// discovery | presentation | objections | negotiation | closing | full
+  focus      String   @default("full")
+  /// 1 easy, 2 normal, 3 tough
+  difficulty Int      @default(2)
+  order      Int      @default(0)
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+}
+
+model AcademyRoleplay {
+  id         String    @id @default(cuid())
+  userId     String
+  scenarioId String?
+  focus      String
+  /// [{ role: rep|customer, text }]
+  messages   Json
+  score      Int?
+  /// { summary, strengths[], improve[], skills: { discovery: n, ... } }
+  feedback   Json?
+  createdAt  DateTime  @default(now())
+  endedAt    DateTime?
+
+  @@index([userId])
+}

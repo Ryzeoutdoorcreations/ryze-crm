@@ -69,7 +69,7 @@ export const NAV_HELP: Record<string, string> = {
   "/my-commissions": "My commissions: what you've earned and when it pays.",
   "/crew": "My jobs: your jobs with the address and work order.",
   "/settings": "Settings: users, roles, prices and how RyzeOS works.",
-  "/training": "Training: step-by-step lessons for your role, and this walkthrough to replay any time.",
+  "/academy": "Ryze Academy: courses on our products, installs, sales and RyzeOS, plus this walkthrough to replay any time.",
 };
 
 const PRACTICE_NOTE = "Anything you make in training is a practice customer. It never reaches a real customer, the pipelines or the reports, and it's removed when you finish.";
@@ -113,7 +113,7 @@ const TOURS: Record<TourKey, Omit<Tour, "steps"> & { steps: (o: { first: string 
       { title: "Your calendar", target: "nav:/schedule", advance: "tap", body: `${NAV_HELP["/schedule"]} Tap + to add a task or block time off.` },
       { title: "Your commissions", target: "nav:/my-commissions", advance: "tap", body: "My commissions: 10% of the contract, paid once the job is done and the money is in." },
       { title: "You're ready 🎉", advance: "next",
-        body: "When you're back from an appointment, the quote, contract and deposit all happen from the customer's page. Replay this any time from More › Training." },
+        body: "When you're back from an appointment, the quote, contract and deposit all happen from the customer's page. Replay this any time from More › Ryze Academy." },
     ] },
   setter: { key: "setter", name: "Booking leads", minutes: 3, blurb: "Book a new lead with an appointment and work the Lead pipeline.",
     steps: ({ first }) => [
@@ -126,7 +126,7 @@ const TOURS: Record<TourKey, Omit<Tour, "steps"> & { steps: (o: { first: string 
       { title: "Working a lead", on: "^/new-leads", href: "/new-leads", advance: "next",
         body: "Tap a lead to call or text and log what happened, or drag it to the next column. Once the office confirms an appointment, the deal moves to the Sales pipeline for a rep." },
       { title: "Open slots", target: "nav:/slots", advance: "tap", body: `${NAV_HELP["/slots"]} Book into the times that still have room.` },
-      { title: "You're ready 🎉", advance: "next", body: "Replay this any time from More › Training." },
+      { title: "You're ready 🎉", advance: "next", body: "Replay this any time from More › Ryze Academy." },
     ] },
   ambassador: { key: "ambassador", name: "Events team training", minutes: 3, blurb: "Your events, signing up a customer at the booth with an appointment, and your hours.",
     steps: ({ first }) => [
@@ -141,7 +141,7 @@ const TOURS: Record<TourKey, Omit<Tour, "steps"> & { steps: (o: { first: string 
       { title: "Back to Events", target: "nav:/events", advance: "tap", body: "Tap Events." },
       { title: "Your hours and pay", on: "^/events", href: "/events", target: '[data-tour="my-hours"]', advance: "tap",
         body: "My hours shows your hours, miles and bonuses: $40 when your lead's appointment runs and $100 when it sells. Tap My hours." },
-      { title: "You're ready 🎉", advance: "next", body: "Replay this any time from More › Training." },
+      { title: "You're ready 🎉", advance: "next", body: "Replay this any time from More › Ryze Academy." },
     ] },
   practice: { key: "practice", name: "Full sales practice run", minutes: 20,
     blurb: "A whole sale from start to finish on a practice customer: site drawing, pergola, outdoor kitchen and fire pit, quote, proposal, contract, deposit and install date.",
@@ -205,7 +205,7 @@ function practiceSteps(first: string): TourStep[] {
     { title: "Book the install", on: "^/c/", target: '[data-tour="install-date"]', advance: "seen", until: '[data-tour="installed"]',
       body: "Pick the install day together and tap Book install. That wins the deal and puts the project in production. Real installs need the job site photos first; practice skips them." },
     { title: "You sold it! 🎉", on: "^/c/", advance: "next",
-      body: "That's a whole sale, start to finish. On a real one, the customer now gets their welcome text and email, and the sale posts in #show-me-the-money. Tap Finish to delete the practice customer. Run it again any time from More › Training." },
+      body: "That's a whole sale, start to finish. On a real one, the customer now gets their welcome text and email, and the sale posts in #show-me-the-money. Tap Finish to delete the practice customer. Run it again any time from More › Ryze Academy." },
   ];
 }
 
@@ -242,10 +242,10 @@ export function buildTour(key: TourKey, o: { first: string; items: { href: strin
       ...(has("/assistant") ? [{ title: "Ask Onyx", target: '[data-tour-nav="/assistant"]', advance: "next" as const, body: "Stuck? Tap the Onyx circle and ask, like \"how do I book time off?\" It only sees what your role can see." }] : []),
     ];
   }
-  const done: TourStep = key === "basics" ? { title: "You're ready 🎉", advance: "next", body: "That's the tour. Replay it any time from More › Training." } : steps.pop()!;
+  const done: TourStep = key === "basics" ? { title: "You're ready 🎉", advance: "next", body: "That's the tour. Replay it any time from More › Ryze Academy." } : steps.pop()!;
   const extra: TourStep[] = [
     { title: "Everything else", target: '[data-tour-nav="more"]', advance: "tap", body: "More has every other screen you can open, your account and sign out. Tap More." },
-    { title: "Replay training", target: '[data-tour-nav="/training"]', advance: "next", body: "Training lives here, so you can run this again any time." },
+    { title: "Ryze Academy", target: '[data-tour-nav="/academy"]', advance: "next", body: "Ryze Academy lives here: your assigned courses on our products, installs and sales, and this walkthrough to run again any time." },
     ...(o.settings ? [{ title: "Your team's training", target: '[data-tour-nav="/settings"]', advance: "next" as const,
       body: "Settings › Training shows who has finished their training, and lets you assign it again." }] : []),
   ];

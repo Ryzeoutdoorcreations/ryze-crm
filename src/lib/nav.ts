@@ -41,7 +41,7 @@ export const NAV: { href: string; label: string; module: Module | null; icon: st
   { href: "/payouts", label: "Commissions & sub pay", module: "commissions", icon: "🧾" },
   { href: "/my-commissions", label: "My commissions", module: "sales_performance", icon: "💰" },
   { href: "/crew", label: "My jobs", module: "projects", icon: "🛠️" },
-  { href: "/training", label: "Training", module: null, icon: "🎓" },
+  { href: "/academy", label: "Ryze Academy", module: null, icon: "🎓" },
   { href: "/settings", label: "Settings", module: "settings", icon: "⚙️" },
 ];
 /** Bottom tabs on a phone, in order of preference; the first four the person can open are shown. */

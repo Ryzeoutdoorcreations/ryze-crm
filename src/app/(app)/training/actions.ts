@@ -43,7 +43,7 @@ export async function startTrainingForm() {
 /** "Train now" (Training › Sales Reps): a whole sale on a practice customer. Opens the practice customer's page. */
 export async function startPracticeForm() {
   const s = await me();
-  if (!can(s.perms, "quotes", "create")) redirect("/training");
+  if (!can(s.perms, "quotes", "create")) redirect("/academy");
   const r = await startTrainingAction("practice");
   redirect(r.customerId ? `/customers/${r.customerId}` : "/");
 }

@@ -1105,6 +1105,8 @@ model Task {
   createdBy     User           @relation("TaskCreator", fields: [createdById], references: [id])
   completedAt   DateTime?
   completedById String?
+  /// When the "task is due" reminder went out (src/lib/task-alerts.ts). Cleared when the due date/time changes.
+  remindedAt    DateTime?
   createdAt     DateTime       @default(now())
   assignees     TaskAssignee[]
 

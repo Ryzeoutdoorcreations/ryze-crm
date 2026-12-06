@@ -18,14 +18,19 @@ import { notify } from "@/lib/notifications";
 import { publicMediaUrl, SOCIAL_MEDIA_SELECT, deleteSocialMedia } from "@/lib/social-media";
 import { postProblem, isPostType } from "@/lib/social-rules";
 
-// INSTAGRAM_API_BASE is only for testing against a stand-in server.
+// INSTAGRAM_API_BASE / INSTAGRAM_FB_API_BASE are only for testing against a stand-in server.
 const API = process.env.INSTAGRAM_API_BASE ?? "https://graph.instagram.com";
+const FB_VERSION = "v26.0";
+const FB_API = process.env.INSTAGRAM_FB_API_BASE ?? `https://graph.facebook.com/${FB_VERSION}`;
 const SETTING = "instagram.connection";
 
 export type IgConnection = {
   token: string; userId: string; username: string; picture: string | null; accountType: string | null;
   connectedAt: string; connectedById: string; refreshedAt: string; expiresAt: string | null;
   lastError?: string | null;
+  /** "facebook" = connected through Facebook Login for Business (Meta's "Unified login", required for apps made after
+   *  late 2026): same publishing calls, but on graph.facebook.com and with a Facebook token. Missing = Instagram Login. */
+  via?: "instagram" | "facebook";
 };
 /** What the screens may show (never the token). */
 export type IgStatus = { connected: false } | { connected: true; username: string; picture: string | null; expiresAt: string | null; lastError: string | null };
@@ -34,11 +39,12 @@ class IgError extends Error {
   constructor(msg: string, public code?: number, public transient = false) { super(msg); }
 }
 
-async function ig<T = Record<string, unknown>>(path: string, token: string, opts: { method?: "GET" | "POST"; params?: Record<string, string | undefined> } = {}): Promise<T> {
-  const params = new URLSearchParams({ access_token: token });
+type IgOpts = { method?: "GET" | "POST"; params?: Record<string, string | undefined>; base?: string };
+async function ig<T = Record<string, unknown>>(path: string, token: string, opts: IgOpts = {}): Promise<T> {
+  const params = new URLSearchParams(token ? { access_token: token } : {});
   for (const [k, v] of Object.entries(opts.params ?? {})) if (v !== undefined) params.set(k, v);
   const method = opts.method ?? "GET";
-  const url = `${API}/${path.replace(/^\//, "")}${method === "GET" ? `?${params}` : ""}`;
+  const url = `${opts.base ?? API}/${path.replace(/^\//, "")}${method === "GET" ? `?${params}` : ""}`;
   let res: Response;
   try {
     res = await fetch(url, { method, headers: method === "POST" ? { "Content-Type": "application/x-www-form-urlencoded" } : {},
@@ -54,6 +60,10 @@ async function ig<T = Record<string, unknown>>(path: string, token: string, opts
   }
   return j;
 }
+
+/** One call for a saved connection, on the right host for how it was connected. */
+const call = <T = Record<string, unknown>>(c: IgConnection, path: string, opts: IgOpts = {}) =>
+  ig<T>(path, c.token, { ...opts, base: c.via === "facebook" ? FB_API : API });
 
 // ───────────── The connection ─────────────
 
@@ -75,7 +85,9 @@ async function saveConnection(c: IgConnection, userId: string | null) {
 /** Checks a pasted token with Instagram and saves it. Returns the account's @name. */
 export async function connectInstagram(rawToken: string, userId: string) {
   const token = rawToken.trim().replace(/^Bearer\s+/i, "");
-  if (!/^[A-Za-z0-9_\-|.]{40,}$/.test(token)) throw new Error("That doesn't look like an access token. Copy the whole token from the Meta dashboard (it's long and starts with IG).");
+  if (!/^[A-Za-z0-9_\-|.]{40,}$/.test(token)) throw new Error("That doesn't look like an access token. Copy the whole token from the Meta dashboard (it's long and starts with IG or EAA).");
+  // A Facebook token (Graph API Explorer, or a system user's token from Business settings).
+  if (token.startsWith("EAA")) return connectWithFacebookToken(token, userId);
   const me = await ig<{ user_id?: string; id?: string; username?: string; profile_picture_url?: string; account_type?: string }>("me", token,
     { params: { fields: "user_id,username,profile_picture_url,account_type" } })
     .catch((e: Error) => { throw new Error(`Instagram didn't accept that token: ${e.message}`); });
@@ -103,6 +115,13 @@ export async function disconnectInstagram(userId: string) {
 /** Renews the token once a week (it lasts 60 days; Instagram allows renewing after the first day). */
 async function refreshIfOld(c: IgConnection): Promise<IgConnection> {
   if (Date.now() - new Date(c.refreshedAt).getTime() < 7 * 86_400_000) return c;
+  if (c.via === "facebook") {
+    // Facebook tokens can't be renewed by themselves; the default "Unified login" one never runs out. Warn ahead if this one does.
+    const soon = c.expiresAt && new Date(c.expiresAt).getTime() - Date.now() < 10 * 86_400_000;
+    const next = { ...c, refreshedAt: new Date().toISOString(), lastError: soon ? "The Instagram connection runs out soon. Press Connect with Facebook again on the Social › Connect page." : c.lastError ?? null };
+    await saveConnection(next, null);
+    return next;
+  }
   try {
     const r = await ig<{ access_token: string; expires_in: number }>("refresh_access_token", c.token, { params: { grant_type: "ig_refresh_token" } });
     const next = { ...c, token: r.access_token || c.token, refreshedAt: new Date().toISOString(), expiresAt: r.expires_in ? new Date(Date.now() + r.expires_in * 1000).toISOString() : c.expiresAt, lastError: null };
@@ -113,6 +132,128 @@ async function refreshIfOld(c: IgConnection): Promise<IgConnection> {
     await saveConnection({ ...c, lastError: `Couldn't renew the Instagram connection: ${(e as Error).message}` }, null);
     return c;
   }
+}
+
+// ───────────── Connect with Facebook (Meta "Unified login") ─────────────
+// Meta apps made after late 2026 can't use "API setup with Instagram login". They get "API setup with Unified login":
+// Facebook Login for Business with a configuration (config_id) that lists the Instagram permissions. The owner signs
+// in with Facebook, picks the business Instagram, and Meta hands back a token (by default a business system-user token
+// that never expires). Posting then uses the same calls as before, on graph.facebook.com.
+
+const APP_SETTING = "instagram.app";
+type MetaAppSaved = { appId: string; appSecret: string; configId: string };
+export type MetaAppStatus = { appId: string; configId: string; hasSecret: boolean; fromEnv: boolean; redirectUri: string };
+
+export const fbRedirectUri = () => process.env.META_REDIRECT_URI?.trim() || `${(process.env.URL || "https://ryzeos.net").replace(/\/$/, "")}/api/social/instagram/callback`;
+
+async function metaApp(): Promise<MetaAppSaved & { fromEnv: boolean }> {
+  const r = await db.setting.findUnique({ where: { key: APP_SETTING } });
+  const v = (r?.value ?? {}) as Partial<MetaAppSaved>;
+  const env = { appId: process.env.META_APP_ID?.trim(), appSecret: process.env.META_APP_SECRET?.trim(), configId: process.env.META_IG_CONFIG_ID?.trim() };
+  return { appId: env.appId || v.appId || "", appSecret: env.appSecret || v.appSecret || "", configId: env.configId || v.configId || "", fromEnv: !!(env.appId && env.appSecret) };
+}
+
+/** What the Connect page shows about the Meta app (never the secret). */
+export async function metaAppStatus(): Promise<MetaAppStatus> {
+  const a = await metaApp();
+  return { appId: a.appId, configId: a.configId, hasSecret: !!a.appSecret, fromEnv: a.fromEnv, redirectUri: fbRedirectUri() };
+}
+export const metaAppReady = (a: MetaAppStatus) => !!(a.appId && a.configId && a.hasSecret);
+
+/** Saves the App ID, Configuration ID and (when typed) App secret from the Meta dashboard. */
+export async function saveMetaApp(input: { appId: string; configId: string; appSecret: string }, userId: string) {
+  const appId = input.appId.trim(), configId = input.configId.trim(), secret = input.appSecret.trim();
+  if (!/^\d{6,20}$/.test(appId)) throw new Error("The App ID is a long number. Find it in the Meta dashboard under App settings › Basic.");
+  if (!/^\d{6,20}$/.test(configId)) throw new Error("The Configuration ID is a long number. It shows after you create the configuration under API setup with Unified login.");
+  if (secret && !/^[a-f0-9]{32}$/i.test(secret)) throw new Error("The App secret is 32 letters and numbers. In App settings › Basic, press Show next to App secret and copy all of it.");
+  const r = await db.setting.findUnique({ where: { key: APP_SETTING } });
+  const prev = (r?.value ?? {}) as Partial<MetaAppSaved>;
+  const appSecret = secret || prev.appSecret || "";
+  if (!appSecret) throw new Error("Paste the App secret too (App settings › Basic › App secret › Show).");
+  const value: MetaAppSaved = { appId, configId, appSecret };
+  await db.setting.upsert({ where: { key: APP_SETTING }, update: { value, updatedById: userId }, create: { key: APP_SETTING, value, updatedById: userId } });
+  await audit(userId, "setting", APP_SETTING, "meta_app_saved", { appId, configId });
+}
+
+export async function fbAuthorizeUrl(state: string) {
+  const a = await metaApp();
+  if (!a.appId || !a.appSecret || !a.configId) throw new Error("Save the App ID, App secret and Configuration ID first (step 2 on this page).");
+  const q = new URLSearchParams({ client_id: a.appId, config_id: a.configId, redirect_uri: fbRedirectUri(), response_type: "code", override_default_response_type: "true", state });
+  return `https://www.facebook.com/${FB_VERSION}/dialog/oauth?${q}`;
+}
+
+type FoundAccount = { id: string; username: string; picture: string | null; token: string };
+
+/** Which Instagram accounts this Facebook token can post to. */
+async function findInstagramAccounts(token: string): Promise<FoundAccount[]> {
+  const fb = <T,>(path: string, params: Record<string, string> = {}) => ig<T>(path, token, { params, base: FB_API });
+  const found: FoundAccount[] = [];
+  const add = (a: { id?: string; username?: string; profile_picture_url?: string } | undefined, t: string) => {
+    if (a?.id && !found.some((f) => f.id === a.id)) found.push({ id: a.id, username: a.username ?? "", picture: a.profile_picture_url ?? null, token: t });
+  };
+  // Unified login (system-user token): the accounts picked on Meta's screen.
+  try {
+    const r = await fb<{ data?: { id?: string; username?: string; profile_picture_url?: string }[] }>("me/assigned_instagram_accounts", { fields: "id,username,profile_picture_url" });
+    for (const a of r.data ?? []) add(a, token);
+  } catch { /* not a system-user token */ }
+  // A person's token: Instagram accounts linked to their Facebook Pages (posting with the Page's token).
+  if (!found.length) {
+    try {
+      const r = await fb<{ data?: { access_token?: string; instagram_business_account?: { id?: string; username?: string; profile_picture_url?: string } }[] }>(
+        "me/accounts", { fields: "access_token,instagram_business_account{id,username,profile_picture_url}", limit: "100" });
+      for (const p of r.data ?? []) add(p.instagram_business_account, p.access_token || token);
+    } catch { /* no Pages permission */ }
+  }
+  // Fill in any missing @names.
+  for (const f of found) {
+    if (f.username) continue;
+    const u = await ig<{ username?: string; profile_picture_url?: string }>(f.id, f.token, { params: { fields: "username,profile_picture_url" }, base: FB_API }).catch(() => ({} as { username?: string; profile_picture_url?: string }));
+    f.username = u.username ?? ""; f.picture ??= u.profile_picture_url ?? null;
+  }
+  return found.filter((f) => f.username);
+}
+
+/** When a token runs out (null = never), asked with the app's own token. Best effort. */
+async function tokenExpiry(token: string): Promise<string | null> {
+  const a = await metaApp();
+  if (!a.appId || !a.appSecret) return null;
+  try {
+    const r = await ig<{ data?: { expires_at?: number; data_access_expires_at?: number } }>("debug_token", `${a.appId}|${a.appSecret}`, { params: { input_token: token }, base: FB_API });
+    const at = r.data?.expires_at;
+    return at ? new Date(at * 1000).toISOString() : null;
+  } catch { return null; }
+}
+
+/** Swaps a short (1-2 hour) person token for a 60-day one, when the app keys are saved. Page tokens made from it never run out. */
+async function longLived(token: string): Promise<string> {
+  const a = await metaApp();
+  if (!a.appId || !a.appSecret) return token;
+  try {
+    const r = await ig<{ access_token?: string }>("oauth/access_token", token, { params: { grant_type: "fb_exchange_token", client_id: a.appId, client_secret: a.appSecret, fb_exchange_token: token }, base: FB_API });
+    return r.access_token || token;
+  } catch { return token; }
+}
+
+async function connectWithFacebookToken(rawToken: string, userId: string): Promise<string> {
+  const token = await longLived(rawToken);
+  const accounts = await findInstagramAccounts(token);
+  if (!accounts.length) throw new Error("Facebook signed you in, but no Instagram business account came with it. On Meta's screen, make sure the business Instagram is checked (and that it's a Business or Creator account linked to your business portfolio or Facebook Page), then try again.");
+  const pick = accounts.find((a) => /ryze/i.test(a.username)) ?? accounts[0];
+  const now = new Date().toISOString();
+  await saveConnection({ token: pick.token, userId: pick.id, username: pick.username, picture: pick.picture, accountType: "BUSINESS",
+    connectedAt: now, connectedById: userId, refreshedAt: now, expiresAt: await tokenExpiry(pick.token), lastError: null, via: "facebook" }, userId);
+  await audit(userId, "setting", SETTING, "instagram_connect", { username: pick.username, via: "facebook" });
+  return pick.username;
+}
+
+/** Facebook sends the person back with a code; swap it for a token and save the Instagram account. Returns the @name. */
+export async function fbFinishConnect(code: string, userId: string): Promise<string> {
+  const a = await metaApp();
+  if (!a.appId || !a.appSecret) throw new Error("The Meta app keys are missing. Save them on this page and press Connect with Facebook again.");
+  const r = await ig<{ access_token?: string }>("oauth/access_token", "", { params: { client_id: a.appId, client_secret: a.appSecret, redirect_uri: fbRedirectUri(), code }, base: FB_API })
+    .catch((e: Error) => { throw new Error(`Facebook didn't finish the sign-in: ${e.message}`); });
+  if (!r.access_token) throw new Error("Facebook didn't send back a token. Press Connect with Facebook again.");
+  return connectWithFacebookToken(r.access_token, userId);
 }
 
 // ───────────── Posting ─────────────
@@ -140,7 +281,7 @@ async function createContainers(c: IgConnection, p: PostRow, fallback: boolean):
   const caption = p.caption.trim() || undefined;
   const url = (m: PostRow["media"][number]) => publicMediaUrl(m, !fallback);
   const one = (m: PostRow["media"][number], extra: Record<string, string | undefined>) =>
-    ig<{ id: string }>(`${c.userId}/media`, c.token, { method: "POST", params: { ...(m.kind === "video" ? { video_url: url(m) } : { image_url: url(m) }), ...extra } });
+    call<{ id: string }>(c, `${c.userId}/media`, { method: "POST", params: { ...(m.kind === "video" ? { video_url: url(m) } : { image_url: url(m) }), ...extra } });
   const startedAt = new Date().toISOString();
   if (p.type === "story") {
     const r = await one(p.media[0], { media_type: "STORIES" });
@@ -161,7 +302,7 @@ async function createContainers(c: IgConnection, p: PostRow, fallback: boolean):
 
 type Check = "ready" | "waiting" | { error: string };
 async function containerState(c: IgConnection, id: string): Promise<Check> {
-  const r = await ig<{ status_code?: string; status?: string }>(id, c.token, { params: { fields: "status_code,status" } });
+  const r = await call<{ status_code?: string; status?: string }>(c, id, { params: { fields: "status_code,status" } });
   if (r.status_code === "FINISHED" || r.status_code === "PUBLISHED") return "ready";
   if (r.status_code === "ERROR" || r.status_code === "EXPIRED") return { error: r.status || `Instagram couldn't process the file (${r.status_code}).` };
   return "waiting";
@@ -223,15 +364,15 @@ export async function advancePost(id: string, waitMs = 8000): Promise<{ id: stri
       return { id, result: "processing" };
     }
     if (!cont.parent) {
-      const parent = await ig<{ id: string }>(`${c.userId}/media`, c.token, { method: "POST", params: { media_type: "CAROUSEL", children: cont.children.join(","), caption: p.caption.trim() || undefined } });
+      const parent = await call<{ id: string }>(c, `${c.userId}/media`, { method: "POST", params: { media_type: "CAROUSEL", children: cont.children.join(","), caption: p.caption.trim() || undefined } });
       cont = { ...cont, parent: parent.id };
       await db.socialPost.update({ where: { id }, data: { containers: cont } });
       const r2 = await allReady(c, [parent.id], Math.max(waitMs, 3000));
       if (typeof r2 === "object") throw new IgError(r2.error);
       if (r2 === "waiting") { await release(id); return { id, result: "processing" }; }
     }
-    const pub = await ig<{ id: string }>(`${c.userId}/media_publish`, c.token, { method: "POST", params: { creation_id: cont.parent! } });
-    const link = await ig<{ permalink?: string }>(pub.id, c.token, { params: { fields: "permalink" } }).catch(() => ({ permalink: undefined }));
+    const pub = await call<{ id: string }>(c, `${c.userId}/media_publish`, { method: "POST", params: { creation_id: cont.parent! } });
+    const link = await call<{ permalink?: string }>(c, pub.id, { params: { fields: "permalink" } }).catch(() => ({ permalink: undefined }));
     await release(id, { status: "published", igMediaId: pub.id, permalink: link.permalink ?? null, publishedAt: new Date(), error: null, containers: Prisma.DbNull });
     await audit(p.updatedById ?? p.createdById, "social_post", id, "instagram_published", { igMediaId: pub.id });
     return { id, result: "published" };

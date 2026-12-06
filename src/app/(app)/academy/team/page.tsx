@@ -4,6 +4,8 @@ import { getSession } from "@/lib/auth";
 import { ensureAcademy } from "@/lib/academy-seed";
 import { canSeeTeam, teamReport, teamUsers } from "@/lib/academy-server";
 import { Bar, azDate } from "@/components/academy/ui";
+import { db } from "@/lib/db";
+import { programTeamReport } from "@/lib/academy-program";
 
 /** Managers: completion, scores, overdue training and certificates for their people. */
 export default async function TeamPage({ searchParams }: { searchParams: Promise<{ role?: string; sort?: string }> }) {
@@ -23,6 +25,15 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
   const avg = scored.length ? Math.round(scored.reduce((n, r) => n + (r.avgScore ?? 0), 0) / scored.length) : null;
   const overduePeople = rows.filter((r) => r.overdue).length;
   const certs = rows.reduce((n, r) => n + r.certificates, 0);
+  // Training programs (Ryze 10-Step Sales Process): people assigned to it or who started it.
+  const programs = await db.academyProgram.findMany({ orderBy: { createdAt: "asc" } });
+  const programViews = await Promise.all(programs.map(async (pg) => {
+    const assigns = await db.academyAssignment.findMany({ where: { course: { categoryId: pg.categoryId, status: "published" } }, select: { roleKey: true, userId: true } });
+    const rep = await programTeamReport(pg, rows.map((r) => r.id));
+    const people = rows.filter((r) => assigns.some((a) => a.userId === r.id || a.roleKey === r.roleKey) || rep.get(r.id)?.started).map((r) => ({ r, p: rep.get(r.id)! }))
+      .sort((a, b) => Number(b.p.weak.length > 0) - Number(a.p.weak.length > 0) || a.p.pct - b.p.pct);
+    return { pg, people };
+  }));
   const q = (p: Record<string, string | undefined>) => `/academy/team?${new URLSearchParams(Object.entries({ role: sp.role, sort: sp.sort, ...p }).filter(([, v]) => v) as [string, string][])}`;
   return (
     <div className="mx-auto max-w-5xl space-y-4 pb-6">
@@ -41,6 +52,36 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
       <div className="flex gap-3 text-sm text-slate-500">Sort:
         {[["", "Needs attention"], ["name", "Name"], ["score", "Lowest score"]].map(([k, l]) => <Link key={k} href={q({ sort: k || undefined })} className={(sp.sort ?? "") === k ? "font-semibold text-violet-700" : ""}>{l}</Link>)}
       </div>
+      {programViews.filter((v) => v.people.length).map(({ pg, people }) => {
+        const avgPct = Math.round(people.reduce((n, x) => n + x.p.pct, 0) / people.length);
+        const ft = people.filter((x) => x.p.firstTryPct != null);
+        const coach = people.filter((x) => x.p.weak.length).length;
+        return (
+          <section key={pg.id} className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+            <div className="border-b border-slate-100 px-4 py-3">
+              <h2 className="font-semibold text-slate-900">🤝 {pg.title}</h2>
+              <p className="text-sm text-slate-500">{avgPct}% average completion · {ft.length ? `${Math.round(ft.reduce((n, x) => n + (x.p.firstTryPct ?? 0), 0) / ft.length)}% right first try` : "no checks answered yet"} · {people.filter((x) => x.p.cert).length} certified · {coach} need coaching</p>
+            </div>
+            <ul className="divide-y divide-slate-100">
+              {people.map(({ r, p }) => (
+                <li key={r.id}><Link href={`/academy/team/${r.id}#program-${pg.key}`} className="block px-4 py-3 active:bg-slate-50">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="min-w-0"><span className="block truncate font-semibold text-slate-900">{r.name}</span><span className="text-xs text-slate-500">{r.role}{p.lastActive ? ` · active ${azDate(p.lastActive)}` : " · not started"}</span></span>
+                    <span className="flex shrink-0 flex-wrap justify-end gap-1.5 text-xs">
+                      {p.cert ? <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-800">🏆 Certified {azDate(p.cert)}</span> : null}
+                      {p.weak.length > 0 && <span className="rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-900">Needs coaching</span>}
+                    </span>
+                  </div>
+                  <div className="mt-2 flex items-center gap-2"><div className="flex-1"><Bar pct={p.pct} /></div><span className="w-12 text-right text-xs text-slate-500">{p.pct}%</span></div>
+                  <p className="mt-1 text-xs text-slate-500">{p.done}/{p.lessons} lessons · {p.firstTryPct != null ? `${p.firstTryPct}% first try` : "no checks yet"} · {p.failed} failed {p.failed === 1 ? "attempt" : "attempts"} · 🎭 {p.practiced}/{p.scenarios} roleplays · final {p.finalPassed ? `passed ${p.finalBest}%` : p.finalBest != null ? `best ${p.finalBest}%` : "not taken"} · sign-off {p.signoff ? "✓" : "–"}</p>
+                  {p.weak.length > 0 && <p className="mt-1 text-xs font-medium text-amber-800">Weak: {p.weak.map((w) => w.title).join(", ")}</p>}
+                </Link></li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
+      <h2 className="pt-1 text-lg font-semibold text-slate-900">All assigned training</h2>
       <ul className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white">
         {rows.map((r) => (
           <li key={r.id}>

@@ -2658,6 +2658,10 @@ model AcademyCourse {
   exam         Json?
   passScore    Int                  @default(80)
   certificate  Boolean              @default(true)
+  /// Course guide (sales program, David 2026-12-06): { objective, goal, standard, mistakes[], checklist[], coachFor }
+  guide        Json?
+  /// Final exam drawn from the course's own lesson checks: how many questions (0 = use `exam` / none)
+  examDraw     Int                  @default(0)
   createdById  String?
   createdAt    DateTime             @default(now())
   updatedAt    DateTime             @updatedAt
@@ -2726,6 +2730,8 @@ model AcademyAttempt {
   userId    String
   lessonId  String?
   courseId  String?
+  /// Program final exam
+  programId String?
   score     Int
   passed    Boolean
   answers   Json
@@ -2756,6 +2762,8 @@ model AcademyReset {
   userId     String
   courseId   String
   resetById  String?
+  /// What they had before the reset (lessons done with dates, certificate), kept for the record (David 2026-12-06)
+  snapshot   Json?
   createdAt  DateTime @default(now())
 
   @@index([userId, courseId])
@@ -2819,7 +2827,99 @@ model AcademyScenario {
   difficulty Int      @default(2)
   order      Int      @default(0)
   active     Boolean  @default(true)
+  /// Sales process step (course) this scenario belongs to, for the Roleplay Center
+  courseId   String?
+  /// Scenario card (David 2026-12-06): what the rep is training, what good looks like, the word track, mistakes, how it's judged
+  objective  String   @default("")
+  expected   String   @default("")
+  wordTrack  String   @default("")
+  mistakes   String   @default("")
+  criteria   String   @default("")
+  /// false = card only (no AI homeowner)
+  aiEnabled  Boolean  @default(true)
   createdAt  DateTime @default(now())
+
+  @@index([courseId])
+}
+
+/// A rep marked a roleplay scenario as practiced (with a partner, or after an AI run).
+model AcademyPractice {
+  id         String   @id @default(cuid())
+  userId     String
+  scenarioId String
+  roleplayId String?
+  createdAt  DateTime @default(now())
+
+  @@index([userId])
+  @@index([scenarioId])
+}
+
+/// A manager's coaching note on a rep: on a scenario, a course (sales step), or general. rating 1-5 optional.
+model AcademyCoaching {
+  id         String   @id @default(cuid())
+  userId     String
+  coachId    String
+  scenarioId String?
+  courseId   String?
+  rating     Int?
+  note       String
+  createdAt  DateTime @default(now())
+
+  @@index([userId])
+}
+
+/// A training program over one Academy category (e.g. "Ryze 10-Step Sales Process") with its own certification.
+model AcademyProgram {
+  id           String   @id @default(cuid())
+  key          String   @unique
+  categoryId   String   @unique
+  title        String
+  summary      String   @default("")
+  /// { lessons, lessonChecks, courseExams, finalExam, managerSignoff } booleans; editable by Owner/Admin
+  requirements Json
+  /// Comprehensive final exam drawn from every course's lesson checks: question count and pass mark
+  finalDraw    Int      @default(30)
+  finalPass    Int      @default(90)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+/// Manager sign-off of practical roleplay competency for a program (latest one counts; all kept).
+model AcademySignoff {
+  id        String   @id @default(cuid())
+  userId    String
+  programId String
+  managerId String
+  note      String   @default("")
+  createdAt DateTime @default(now())
+
+  @@index([userId, programId])
+}
+
+model AcademyProgramCert {
+  id         String   @id @default(cuid())
+  userId     String
+  programId  String
+  finalScore Int?
+  issuedAt   DateTime @default(now())
+
+  @@unique([userId, programId])
+}
+
+/// Quick Reference resources for a program (word tracks, policies, cheat sheets). kind text | discount_calculator.
+model AcademyReference {
+  id        String   @id @default(cuid())
+  key       String?  @unique
+  programId String?
+  title     String
+  emoji     String   @default("📄")
+  body      String   @default("")
+  kind      String   @default("text")
+  order     Int      @default(0)
+  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now())
+
+  @@index([programId])
 }
 
 model AcademyRoleplay {

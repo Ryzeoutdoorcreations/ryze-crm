@@ -14,17 +14,21 @@ export default async function Scenarios({ searchParams }: { searchParams: Promis
   if (!s) redirect("/login");
   if (!canManageAcademy(s.user.role.key)) redirect("/academy");
   const sp = await searchParams;
-  const list = await db.academyScenario.findMany({ orderBy: [{ order: "asc" }, { createdAt: "asc" }] });
+  const [list, steps] = await Promise.all([
+    db.academyScenario.findMany({ orderBy: [{ active: "desc" }, { order: "asc" }, { createdAt: "asc" }] }),
+    db.academyCourse.findMany({ where: { status: "published", category: { slug: "sales" } }, orderBy: { order: "asc" }, select: { id: true, title: true } }),
+  ]);
+  const stepName = (id: string | null) => steps.find((c) => c.id === id)?.title;
   return (
     <div className="mx-auto max-w-3xl space-y-4 pb-6">
       <Link href="/academy/manage" className="text-sm text-violet-700">‹ Manage courses</Link>
-      <h1 className="text-2xl font-bold text-slate-900">🎭 Sales practice customers</h1>
+      <h1 className="text-2xl font-bold text-slate-900">🎭 Roleplay scenarios</h1>
       <p className="text-slate-600">The AI plays these homeowners. Describe who they are, what they want, and what they&apos;ll push back on. The AI also reads the approved Academy lessons, so it won&apos;t invent Ryze facts.</p>
       {sp.ok && <p className="rounded-xl bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{sp.ok}</p>}
       {sp.err && <p className="rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-800">{sp.err}</p>}
       {[...list, null].map((x) => (
         <details key={x?.id ?? "new"} className="rounded-2xl border border-slate-200 bg-white p-4" open={!x && !list.length}>
-          <summary className="cursor-pointer font-semibold text-slate-900">{x ? `${x.title}${x.active ? "" : " (off)"}` : "+ New customer"}</summary>
+          <summary className="cursor-pointer font-semibold text-slate-900">{x ? `${x.title}${x.active ? "" : " (off)"}` : "+ New scenario"}{x && stepName(x.courseId) && <span className="ml-2 text-xs font-normal text-slate-500">{stepName(x.courseId)}</span>}</summary>
           <form action={saveScenarioAction} className="mt-3 space-y-2 text-sm">
             {x && <input type="hidden" name="id" value={x.id} />}
             <input name="title" defaultValue={x?.title} placeholder="Short title, like: Price shopper with 3 quotes" className={field} />
@@ -33,6 +37,13 @@ export default async function Scenarios({ searchParams }: { searchParams: Promis
               <label>Skill<select name="focus" defaultValue={x?.focus ?? "full"} className={field}>{Object.entries(SKILLS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
               <label>Difficulty<select name="difficulty" defaultValue={String(x?.difficulty ?? 2)} className={field}><option value="1">Easy</option><option value="2">Normal</option><option value="3">Tough</option></select></label>
             </div>
+            <label className="block">Sales step (Roleplay Center group)<select name="courseId" defaultValue={x?.courseId ?? ""} className={field}><option value="">None (practice customer only)</option>{steps.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}</select></label>
+            <textarea name="objective" defaultValue={x?.objective} rows={2} placeholder="Objective (what the rep is training)" className={field} />
+            <textarea name="expected" defaultValue={x?.expected} rows={2} placeholder="Expected behavior (what good looks like)" className={field} />
+            <textarea name="wordTrack" defaultValue={x?.wordTrack} rows={2} placeholder="Recommended response (optional)" className={field} />
+            <textarea name="criteria" defaultValue={x?.criteria} rows={4} placeholder={"Evaluation criteria, one per line"} className={field} />
+            <textarea name="mistakes" defaultValue={x?.mistakes} rows={4} placeholder={"Mistakes to avoid, one per line"} className={field} />
+            <label className="flex items-center gap-2"><input type="checkbox" name="aiEnabled" defaultChecked={x?.aiEnabled ?? true} className="h-5 w-5" /> Reps can practice it with the AI homeowner</label>
             <label className="flex items-center gap-2"><input type="checkbox" name="active" defaultChecked={x?.active ?? true} className="h-5 w-5" /> Show to reps</label>
             <button className="w-full rounded-xl bg-violet-700 py-2.5 font-semibold text-white">Save</button>
           </form>

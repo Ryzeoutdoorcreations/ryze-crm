@@ -3,7 +3,9 @@ import { notFound, redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { ensureAcademy } from "@/lib/academy-seed";
-import { canManageAcademy, learnerCourseWhere, progressFor } from "@/lib/academy-server";
+import { canManageAcademy, canSeeTeam, learnerCourseWhere, progressFor } from "@/lib/academy-server";
+import { programStatus } from "@/lib/academy-program";
+import { ProgramPanel } from "@/components/academy/program";
 import { CourseCard } from "@/components/academy/ui";
 import { LEARN_STATES, learnState } from "@/lib/academy";
 
@@ -18,6 +20,8 @@ export default async function CategoryPage({ params }: { params: Promise<{ slug:
   const courses = await db.academyCourse.findMany({ where: { categoryId: cat.id, ...learnerCourseWhere(s), category: undefined }, orderBy: [{ order: "asc" }, { title: "asc" }],
     select: { id: true, title: true, emoji: true, summary: true, _count: { select: { modules: true } } } });
   const prog = await progressFor(s.user.id, courses.map((c) => c.id));
+  const program = await db.academyProgram.findUnique({ where: { categoryId: cat.id } });
+  const st = program ? await programStatus(s.user.id, program) : null;
   const drafts = canManageAcademy(s.user.role.key) ? await db.academyCourse.count({ where: { categoryId: cat.id, status: "draft" } }) : 0;
   return (
     <div className="mx-auto max-w-5xl space-y-5 pb-6">
@@ -27,6 +31,8 @@ export default async function CategoryPage({ params }: { params: Promise<{ slug:
         <h1 className="mt-2 text-2xl font-bold sm:text-3xl">{cat.name}</h1>
         {cat.description && <p className="mt-1 max-w-2xl text-white/80">{cat.description}</p>}
       </header>
+      {program && st && courses.length > 0 && <ProgramPanel program={program} st={st} manage={canManageAcademy(s.user.role.key)} team={canSeeTeam(s.user.role.key)} />}
+      {program && courses.length > 0 && <h2 className="pt-1 text-lg font-semibold text-slate-900">The {courses.length} steps</h2>}
       {courses.length ? (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {courses.map((c) => <CourseCard key={c.id} href={`/academy/course/${c.id}`} emoji={c.emoji} title={c.title} sub={c.summary} pct={prog.get(c.id)?.pct ?? 0} color={cat.color}

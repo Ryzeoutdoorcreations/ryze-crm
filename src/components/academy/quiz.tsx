@@ -11,7 +11,11 @@ export type QuizQ = { q: string; choices: { text: string; i: number }[] };
  * Right answers lock in; missed ones can be tried again without the answer being shown first.
  * A single-question lesson check shows as "Knowledge check" with feedback right under the question.
  */
-export function QuizRunner({ target, questions, pass, next, courseHref, passedBefore }: { target: { lessonId?: string; courseId?: string }; questions: QuizQ[]; pass: number; next?: { href: string; label: string } | null; courseHref: string; passedBefore?: boolean }) {
+export function QuizRunner({ target, questions, pass, next, courseHref, passedBefore, drawn, doneText = "You completed this course!", backLabel = "Back to the course" }: {
+  target: { lessonId?: string; courseId?: string; programId?: string }; questions: QuizQ[]; pass: number; next?: { href: string; label: string } | null; courseHref: string; passedBefore?: boolean;
+  /** Drawn test (final assessment from lesson checks): the lesson each question came from. A fail means a new test, not a retry. */
+  drawn?: string[]; doneText?: string; backLabel?: string;
+}) {
   const [picks, setPicks] = useState<number[]>(() => questions.map(() => -1));
   const [locked, setLocked] = useState<Set<number>>(() => new Set());
   const [res, setRes] = useState<QuizResult | null>(null);
@@ -23,7 +27,7 @@ export function QuizRunner({ target, questions, pass, next, courseHref, passedBe
 
   const submit = () => start(async () => {
     setErr("");
-    const r = await submitQuizAction(target, picks);
+    const r = await submitQuizAction(drawn ? { ...target, lessonIds: drawn } : target, picks);
     if ("error" in r) { setErr(r.error); return; }
     setRes(r); setTries((t) => t + 1);
     setLocked(new Set(r.results.flatMap((x, i) => (x.correct ? [i] : []))));
@@ -33,7 +37,7 @@ export function QuizRunner({ target, questions, pass, next, courseHref, passedBe
 
   const missed = res ? res.results.filter((x) => !x.correct).length : 0;
   const nextBtn = res?.passed && next ? <Link href={next.href} className="rounded-xl bg-violet-700 px-4 py-2.5 font-semibold text-white">{next.label} ›</Link> : null;
-  const backBtn = res?.passed ? <Link href={courseHref} className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 font-semibold text-slate-800">Back to the course</Link> : null;
+  const backBtn = res?.passed ? <Link href={courseHref} className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 font-semibold text-slate-800">{backLabel}</Link> : null;
 
   return (
     <div className="space-y-4">
@@ -42,9 +46,11 @@ export function QuizRunner({ target, questions, pass, next, courseHref, passedBe
           <p className="text-4xl" aria-hidden>{res.certified ? "🏅" : res.passed ? "🎉" : "💪"}</p>
           <p className="mt-1 text-2xl font-bold">{res.score}%</p>
           <p className="text-sm">{res.right} of {res.total} right · {target.lessonId ? "every answer must be right" : `pass mark ${res.pass}%`}</p>
-          <p className="mt-2 font-semibold">{res.certified ? "You completed this course!" : res.passed ? "Passed!" : `${missed} to fix. Your right answers are saved, try the others again.`}</p>
+          <p className="mt-2 font-semibold">{res.certified ? doneText : res.passed ? "Passed!" : drawn ? `Not passed yet. ${missed} missed. Review the lessons, then take a new test (new questions each time).` : `${missed} to fix. Your right answers are saved, try the others again.`}</p>
           <div className="mt-3 flex flex-wrap justify-center gap-2">
-            {!res.passed && <button onClick={retry} className="rounded-xl bg-violet-700 px-4 py-2.5 font-semibold text-white">Try the missed {missed === 1 ? "one" : "ones"} again</button>}
+            {!res.passed && drawn && <button onClick={() => window.location.reload()} className="rounded-xl bg-violet-700 px-4 py-2.5 font-semibold text-white">Take a new test</button>}
+            {!res.passed && drawn && <Link href={courseHref} className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 font-semibold text-slate-800">{backLabel}</Link>}
+            {!res.passed && !drawn && <button onClick={retry} className="rounded-xl bg-violet-700 px-4 py-2.5 font-semibold text-white">Try the missed {missed === 1 ? "one" : "ones"} again</button>}
             {nextBtn}{backBtn}
           </div>
         </div>
@@ -72,7 +78,7 @@ export function QuizRunner({ target, questions, pass, next, courseHref, passedBe
                   );
                 })}
               </div>
-              {r && !r.correct && r.answer === null && <p className="mt-2 text-sm font-medium text-rose-700">Not quite. {single ? "Re-read the lesson and try again." : "Try this one again."}</p>}
+              {r && !r.correct && r.answer === null && <p className="mt-2 text-sm font-medium text-rose-700">{drawn ? "Missed." : `Not quite. ${single ? "Re-read the lesson and try again." : "Try this one again."}`}</p>}
               {r?.correct && <p className="mt-2 text-sm font-semibold text-emerald-700">Correct!</p>}
               {r?.explain && <p className="mt-1 rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-700">{r.explain}</p>}
               {single && res && (

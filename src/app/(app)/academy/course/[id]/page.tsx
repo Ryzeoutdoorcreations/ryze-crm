@@ -6,6 +6,8 @@ import { ensureAcademy } from "@/lib/academy-seed";
 import { asQuiz, assignmentsFor, canManageAcademy, checkStatsFor, completedOn, courseOutline, learnerCourseWhere, progressFor } from "@/lib/academy-server";
 import { LEARN_STATES, learnState } from "@/lib/academy";
 import { Bar, DueChip, PendingBadge, azDate } from "@/components/academy/ui";
+import { GuideDetails, GuideIntro } from "@/components/academy/program";
+import { asGuide } from "@/lib/academy-program";
 
 /** A course: progress, modules and lessons in order, final exam and certificate. */
 export default async function CoursePage({ params }: { params: Promise<{ id: string }> }) {
@@ -23,6 +25,9 @@ export default async function CoursePage({ params }: { params: Promise<{ id: str
     db.academyAttempt.findFirst({ where: { userId: s.user.id, courseId: id }, orderBy: { score: "desc" }, select: { score: true, passed: true } }),
     checkStatsFor(s.user.id, [id]).then((m) => m.get(id)!),
   ]);
+  const guide = asGuide(course.guide);
+  const scenarios = await db.academyScenario.findMany({ where: { courseId: id, active: true }, orderBy: [{ order: "asc" }, { createdAt: "asc" }], select: { id: true, title: true, expected: true } });
+  const practiced = new Set(scenarios.length ? (await db.academyPractice.findMany({ where: { userId: s.user.id, scenarioId: { in: scenarios.map((x) => x.id) } }, select: { scenarioId: true } })).map((x) => x.scenarioId) : []);
   const p = prog.get(id)!;
   const state = learnState(p);
   const finished = await completedOn(s.user.id, id, p);
@@ -31,6 +36,7 @@ export default async function CoursePage({ params }: { params: Promise<{ id: str
   const next = all.find((l) => !doneSet.has(l.id));
   const mine = assigned.find((a) => a.courseId === id);
   const exam = asQuiz(course.exam);
+  const examCount = course.examDraw > 0 ? Math.min(course.examDraw, all.filter((l) => asQuiz(l.quiz)).length) : exam?.questions.length ?? 0;
   const lessonsDone = p.lessons > 0 && p.done >= p.lessons;
   let n = 0;
   return (
@@ -48,7 +54,7 @@ export default async function CoursePage({ params }: { params: Promise<{ id: str
           </div>
           <h1 className="mt-2 text-2xl font-bold sm:text-3xl">{course.title}</h1>
           {course.summary && <p className="mt-1 text-white/80">{course.summary}</p>}
-          <p className="mt-2 text-sm text-white/70">{outline.length} module{outline.length === 1 ? "" : "s"} · {all.length} lessons · about {all.reduce((m, l) => m + l.minutes, 0)} min{exam ? " · final quiz" : ""}{course.certificate ? " · certificate" : ""}</p>
+          <p className="mt-2 text-sm text-white/70">{outline.length} module{outline.length === 1 ? "" : "s"} · {all.length} lessons · about {all.reduce((m, l) => m + l.minutes, 0)} min{examCount ? ` · final ${course.examDraw > 0 ? "assessment" : "quiz"}` : ""}{course.certificate ? " · certificate" : ""}</p>
         </div>
         <div className="bg-black/20 px-5 py-3 sm:px-7">
           <div className="mb-1 flex justify-between text-sm"><span>{p.pct}% complete</span><span>{p.done}/{p.lessons} lessons</span></div>
@@ -77,6 +83,8 @@ export default async function CoursePage({ params }: { params: Promise<{ id: str
       ) : next ? (
         <Link href={`/academy/lesson/${next.id}`} className="block rounded-2xl bg-violet-700 py-3.5 text-center text-lg font-semibold text-white">{p.done ? "Continue" : "Start"}: {next.title} ›</Link>
       ) : null}
+
+      <GuideIntro guide={guide} />
 
       {manage && <Link href={`/academy/manage/course/${id}`} className="block rounded-xl border border-slate-300 bg-white py-2.5 text-center text-sm font-semibold text-slate-800">✏️ Edit this course</Link>}
 
@@ -111,12 +119,14 @@ export default async function CoursePage({ params }: { params: Promise<{ id: str
         </section>
       ))}
 
-      {exam && (
+      <GuideDetails guide={guide} scenarios={scenarios} practiced={practiced} />
+
+      {examCount > 0 && (
         <section className="rounded-2xl border border-slate-200 bg-white p-5">
-          <h2 className="font-semibold text-slate-900">📝 Final quiz</h2>
-          <p className="mt-1 text-sm text-slate-600">{exam.questions.length} questions · pass with {course.passScore}%{best ? ` · your best: ${best.score}%${best.passed ? " ✓" : ""}` : ""}</p>
+          <h2 className="font-semibold text-slate-900">📝 Final {course.examDraw > 0 ? "assessment" : "quiz"}</h2>
+          <p className="mt-1 text-sm text-slate-600">{examCount} questions{course.examDraw > 0 ? " drawn from this course's lessons" : ""} · pass with {course.passScore}%{best ? ` · your best: ${best.score}%${best.passed ? " ✓" : ""}` : ""}</p>
           {lessonsDone || p.examPassed ? (
-            <Link href={`/academy/course/${id}/exam`} className="mt-3 block rounded-xl bg-violet-700 py-3 text-center font-semibold text-white">{best ? "Take it again" : "Take the final quiz"}</Link>
+            <Link href={`/academy/course/${id}/exam`} className="mt-3 block rounded-xl bg-violet-700 py-3 text-center font-semibold text-white">{best ? "Take it again" : `Take the final ${course.examDraw > 0 ? "assessment" : "quiz"}`}</Link>
           ) : <p className="mt-3 rounded-xl bg-slate-50 px-3 py-2.5 text-sm text-slate-500">Finish every lesson to unlock it.</p>}
         </section>
       )}

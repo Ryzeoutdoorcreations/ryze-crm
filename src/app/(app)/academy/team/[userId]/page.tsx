@@ -6,20 +6,22 @@ import { canManageAcademy, checkStatsFor, progressFor, teamReport, teamRolesFor 
 import { Bar, DueChip, azDate } from "@/components/academy/ui";
 import { LEARN_STATES, SKILLS, learnState, type Skill } from "@/lib/academy";
 import { addAssignmentAction, resetCourseAction } from "../../actions";
+import { asGuide, programStatus, programTeamReport } from "@/lib/academy-program";
+import { ProgramCoach } from "@/components/academy/program-coach";
 
 /** One person's training: courses, due dates, quiz scores, certificates and sales practice. */
-export default async function PersonPage({ params, searchParams }: { params: Promise<{ userId: string }>; searchParams: Promise<{ ok?: string }> }) {
+export default async function PersonPage({ params, searchParams }: { params: Promise<{ userId: string }>; searchParams: Promise<{ ok?: string; err?: string }> }) {
   const s = await getSession();
   if (!s) redirect("/login");
   const { userId } = await params;
-  const { ok } = await searchParams;
+  const { ok, err } = await searchParams;
   const admin = canManageAcademy(s.user.role.key);
   const u = await db.user.findUnique({ where: { id: userId }, select: { id: true, name: true, createdAt: true, role: { select: { key: true, name: true } } } });
   const roles = teamRolesFor(s.user.role.key);
   if (!u || !(roles === null || roles.includes(u.role.key))) notFound();
   const [r] = await teamReport([u]);
   const [attempts, certs, plays, courses] = await Promise.all([
-    db.academyAttempt.findMany({ where: { userId }, orderBy: { createdAt: "desc" }, take: 30, select: { id: true, score: true, passed: true, createdAt: true, lessonId: true, courseId: true } }),
+    db.academyAttempt.findMany({ where: { userId }, orderBy: { createdAt: "desc" }, take: 30, select: { id: true, score: true, passed: true, createdAt: true, lessonId: true, courseId: true, programId: true } }),
     db.academyCertificate.findMany({ where: { userId }, orderBy: { issuedAt: "desc" }, include: { course: { select: { title: true } } } }),
     db.academyRoleplay.findMany({ where: { userId, endedAt: { not: null } }, orderBy: { createdAt: "desc" }, take: 10, select: { id: true, focus: true, score: true, createdAt: true } }),
     canManageAcademy(s.user.role.key) ? db.academyCourse.findMany({ where: { status: "published" }, orderBy: { title: "asc" }, select: { id: true, title: true } }) : Promise.resolve([]),
@@ -34,7 +36,30 @@ export default async function PersonPage({ params, searchParams }: { params: Pro
   const [prog, checks] = await Promise.all([progressFor(userId, allIds), checkStatsFor(userId, allIds)]);
   const names = new Map<string, string>();
   for (const l of await db.academyLesson.findMany({ where: { id: { in: attempts.flatMap((a) => (a.lessonId ? [a.lessonId] : [])) } }, select: { id: true, title: true } })) names.set(l.id, l.title);
-  for (const c of await db.academyCourse.findMany({ where: { id: { in: attempts.flatMap((a) => (a.courseId ? [a.courseId] : [])) } }, select: { id: true, title: true } })) names.set(c.id, `${c.title} (final quiz)`);
+  for (const c of await db.academyCourse.findMany({ where: { id: { in: attempts.flatMap((a) => (a.courseId ? [a.courseId] : [])) } }, select: { id: true, title: true } })) names.set(c.id, `${c.title} (final)`);
+  const finalNames = new Map((await db.academyProgram.findMany({ select: { id: true, title: true } })).map((p) => [p.id, `${p.title} (comprehensive final)`]));
+  // Training programs (Ryze 10-Step Sales Process) this person is in: coaching panel.
+  const programPanels = await Promise.all((await db.academyProgram.findMany({ orderBy: { createdAt: "asc" } })).map(async (pg) => {
+    const row = (await programTeamReport(pg, [u.id])).get(u.id)!;
+    const inIt = row.started || r.courses.some((c) => row.steps.some((x) => x.courseId === c.courseId));
+    if (!inIt) return null;
+    const stepIds = row.steps.map((x) => x.courseId);
+    const [st, guides, scenarios, notes, signoffs, resets] = await Promise.all([
+      programStatus(u.id, pg),
+      db.academyCourse.findMany({ where: { id: { in: stepIds } }, select: { id: true, guide: true } }),
+      db.academyScenario.findMany({ where: { courseId: { in: stepIds }, active: true }, orderBy: { order: "asc" }, select: { id: true, title: true, courseId: true } }),
+      db.academyCoaching.findMany({ where: { userId: u.id, OR: [{ courseId: { in: stepIds } }, { courseId: null }] }, orderBy: { createdAt: "desc" }, take: 50 }),
+      db.academySignoff.findMany({ where: { userId: u.id, programId: pg.id }, orderBy: { createdAt: "desc" } }),
+      db.academyReset.findMany({ where: { userId: u.id, courseId: { in: stepIds } }, orderBy: { createdAt: "desc" } }),
+    ]);
+    const people = new Map((await db.user.findMany({ where: { id: { in: [...notes.map((n) => n.coachId), ...signoffs.map((x) => x.managerId), ...resets.flatMap((x) => (x.resetById ? [x.resetById] : []))] } }, select: { id: true, name: true } })).map((x) => [x.id, x.name]));
+    const stepTitle = (id: string | null) => row.steps.find((x) => x.courseId === id)?.title;
+    return <ProgramCoach key={pg.id} program={pg} user={u} row={row} st={st} canCoach={u.id !== s.user.id || admin}
+      guides={guides.map((g) => ({ id: g.id, coachFor: asGuide(g.guide).coachFor }))} scenarios={scenarios}
+      notes={notes.map((n) => ({ id: n.id, note: n.note, rating: n.rating, createdAt: n.createdAt, coach: people.get(n.coachId) ?? "Manager", step: stepTitle(n.courseId), scenario: scenarios.find((x) => x.id === n.scenarioId)?.title }))}
+      signoffs={signoffs.map((x) => ({ id: x.id, createdAt: x.createdAt, by: people.get(x.managerId) ?? "Manager", note: x.note }))}
+      resets={resets.map((x) => { const snap = (x.snapshot ?? {}) as { lessons?: unknown[]; certificate?: unknown }; return { id: x.id, createdAt: x.createdAt, step: stepTitle(x.courseId) ?? "Step", by: (x.resetById && people.get(x.resetById)) || "Manager", lessons: snap.lessons?.length ?? 0, certified: !!snap.certificate }; })} />;
+  }));
   function CourseRow({ id, title, chip, overdue, past }: { id: string; title: string; chip?: React.ReactNode; overdue?: boolean; past?: boolean }) {
     const p = prog.get(id) ?? { lessons: 0, done: 0, pct: 0, certified: null, examPassed: false, hasExam: false };
     const st = learnState(p), ck = checks.get(id);
@@ -67,8 +92,10 @@ export default async function PersonPage({ params, searchParams }: { params: Pro
   return (
     <div className="mx-auto max-w-3xl space-y-4 pb-6">
       {ok && <p className="rounded-xl bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-800">✓ {ok}</p>}
+      {err && <p className="rounded-xl bg-rose-50 px-3 py-2 text-sm font-medium text-rose-800">{err}</p>}
       <Link href="/academy/team" className="text-sm text-violet-700">‹ Team progress</Link>
       <header><h1 className="text-2xl font-bold text-slate-900">{u.name}</h1><p className="text-slate-600">{u.role.name} · {r.pct}% of assigned training · {r.avgScore != null ? `${r.avgScore}% average score` : "no quizzes yet"}</p></header>
+      {programPanels}
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
         <h2 className="border-b border-slate-100 px-4 py-3 font-semibold text-slate-900">Assigned courses</h2>
         <ul className="divide-y divide-slate-100">
@@ -103,7 +130,7 @@ export default async function PersonPage({ params, searchParams }: { params: Pro
         <ul className="divide-y divide-slate-100 text-sm">
           {attempts.map((a) => (
             <li key={a.id} className="flex items-center justify-between gap-2 px-4 py-2.5">
-              <span className="min-w-0 truncate">{names.get(a.lessonId ?? a.courseId ?? "") ?? "Quiz"}</span>
+              <span className="min-w-0 truncate">{names.get(a.lessonId ?? a.courseId ?? "") ?? (a.programId ? finalNames.get(a.programId) : undefined) ?? "Quiz"}</span>
               <span className="shrink-0 text-slate-500">{azDate(a.createdAt)} · <b className={a.passed ? "text-emerald-700" : "text-rose-700"}>{a.score}%</b></span>
             </li>
           ))}

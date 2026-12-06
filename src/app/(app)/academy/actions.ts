@@ -5,7 +5,8 @@ import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { cleanQuiz, cleanResources, cleanSteps, gradeQuiz, isAudience, isSkill, isStatus } from "@/lib/academy";
-import { asQuiz, canManageAcademy, learnerCourseWhere, maybeCertify } from "@/lib/academy-server";
+import { asQuiz, canManageAcademy, learnerCourseWhere, maybeCertify, resetCourse } from "@/lib/academy-server";
+import { drawSize, gradeDrawn, maybeCertifyProgram, programStatus } from "@/lib/academy-program";
 
 async function me() {
   const s = await getSession();
@@ -48,8 +49,9 @@ export type QuizResult = { score: number; right: number; total: number; passed: 
  * passed, so the learner retries the missed ones without being shown the answer first. Every try is saved
  * (AcademyAttempt), so the first answer and the wrong tries stay on record.
  */
-export async function submitQuizAction(target: { lessonId?: string; courseId?: string }, answers: number[]): Promise<QuizResult | { error: string }> {
+export async function submitQuizAction(target: { lessonId?: string; courseId?: string; programId?: string; lessonIds?: string[] }, answers: number[]): Promise<QuizResult | { error: string }> {
   const s = await me();
+  if (target.lessonIds) return submitDrawn(s, target, answers);
   const where = learnerCourseWhere(s);
   let quiz = null, courseId = "", pass = 80;
   if (target.lessonId) {
@@ -71,6 +73,47 @@ export async function submitQuizAction(target: { lessonId?: string; courseId?: s
     const correct = clean[i] === q.answer;
     return correct || passed ? { correct, answer: q.answer, explain: q.explain } : { correct, answer: null };
   }) };
+}
+
+/**
+ * A final assessment drawn from lesson checks: a course's (examDraw > 0) or a program's comprehensive final.
+ * The questions were drawn when the page opened; here each answer is checked against its lesson's own check, the
+ * number of questions must match the draw size and every question must belong to that course or program.
+ * Missed answers are never revealed on a fail (the learner takes a freshly drawn test instead).
+ */
+async function submitDrawn(s: Awaited<ReturnType<typeof me>>, target: { courseId?: string; programId?: string; lessonIds?: string[] }, answers: number[]): Promise<QuizResult | { error: string }> {
+  const where = learnerCourseWhere(s);
+  const ids = (target.lessonIds ?? []).slice(0, 200).map((x) => String(x).slice(0, 40));
+  let courseIds: string[] = [], n = 0, pass = 90, courseId: string | null = null, programId: string | null = null;
+  if (target.programId) {
+    const p = await db.academyProgram.findUnique({ where: { id: target.programId } });
+    if (!p) return { error: "That assessment isn't available." };
+    courseIds = (await db.academyCourse.findMany({ where: { categoryId: p.categoryId, ...where }, select: { id: true } })).map((c) => c.id);
+    const st = await programStatus(s.user.id, p);
+    if (st.done < st.lessons) return { error: "Finish every lesson first." };
+    n = p.finalDraw; pass = p.finalPass; programId = p.id;
+  } else if (target.courseId) {
+    const c = await db.academyCourse.findFirst({ where: { id: target.courseId, ...where }, select: { id: true, examDraw: true, passScore: true } });
+    if (!c || c.examDraw <= 0) return { error: "That assessment isn't available." };
+    courseIds = [c.id]; n = c.examDraw; pass = c.passScore; courseId = c.id;
+  }
+  if (!courseIds.length) return { error: "That assessment isn't available." };
+  const size = await drawSize(courseIds, n);
+  if (ids.length !== size || new Set(ids).size !== ids.length) return { error: "This test changed. Reload the page for a new one." };
+  const g = await gradeDrawn(ids.map((lessonId, i) => ({ lessonId, choice: Number.isInteger(answers[i]) ? answers[i] : -1 })), courseIds);
+  if (!g.valid) return { error: "This test changed. Reload the page for a new one." };
+  const passed = g.score >= pass;
+  await db.academyAttempt.create({ data: { userId: s.user.id, courseId, programId, score: g.score, passed, answers: json(ids.map((lessonId, i) => ({ lessonId, choice: answers[i] ?? -1 }))) } });
+  let certified = false;
+  if (passed && courseId) certified = !!(await maybeCertify(s.user.id, courseId));
+  if (passed && courseId) {
+    const prog = await db.academyCourse.findUnique({ where: { id: courseId }, select: { categoryId: true } }).then((c) => c && db.academyProgram.findUnique({ where: { categoryId: c.categoryId } }));
+    if (prog) await maybeCertifyProgram(s.user.id, prog.id);
+  }
+  if (passed && programId) certified = !!(await maybeCertifyProgram(s.user.id, programId));
+  refresh();
+  return { score: g.score, right: g.right, total: g.total, passed, pass, certified,
+    results: g.results.map((r) => (passed || r.correct ? { correct: r.correct, answer: passed ? r.answer : null, explain: passed ? r.explain : undefined } : { correct: false, answer: null })) };
 }
 
 // ───────────── Categories ─────────────
@@ -141,6 +184,7 @@ export async function saveCourseAction(formData: FormData) {
     ...(isStatus(status) ? { status } : {}), ...(isAudience(audience) ? { audience } : {}),
     ...(categoryId && (await db.academyCategory.findUnique({ where: { id: categoryId } })) ? { categoryId } : {}),
     passScore: pass, certificate: formData.get("certificate") === "on",
+    ...(formData.has("examDraw") ? { examDraw: Math.min(100, Math.max(0, Math.round(Number(formData.get("examDraw")) || 0))) } : {}),
   } });
   refresh();
   redirect(`/academy/manage/course/${id}?ok=Saved`);
@@ -278,11 +322,7 @@ export async function addAssignmentAction(formData: FormData) {
 export async function resetCourseAction(formData: FormData) {
   const s = await admin();
   const userId = str(formData, "userId", 40), courseId = str(formData, "courseId", 40);
-  await db.$transaction([
-    db.academyReset.create({ data: { userId, courseId, resetById: s.user.id } }),
-    db.academyProgress.deleteMany({ where: { userId, lesson: { module: { courseId } } } }),
-    db.academyCertificate.deleteMany({ where: { userId, courseId } }),
-  ]);
+  await resetCourse(userId, courseId, s.user.id);
   refresh();
   redirect(`/academy/team/${userId}?ok=Training+reset`);
 }
@@ -302,7 +342,12 @@ export async function saveScenarioAction(formData: FormData) {
   const id = str(formData, "id", 40);
   const focus = str(formData, "focus", 20);
   const data = { title: str(formData, "title", 120) || "New customer", persona: str(formData, "persona", 3000), focus: isSkill(focus) ? focus : "full",
-    difficulty: Math.min(3, Math.max(1, Number(formData.get("difficulty")) || 2)), active: formData.get("active") === "on" };
+    difficulty: Math.min(3, Math.max(1, Number(formData.get("difficulty")) || 2)), active: formData.get("active") === "on",
+    ...(formData.has("objective") ? {
+      objective: str(formData, "objective", 1000), expected: str(formData, "expected", 1000), wordTrack: str(formData, "wordTrack", 2000),
+      criteria: str(formData, "criteria", 4000), mistakes: str(formData, "mistakes", 4000), aiEnabled: formData.get("aiEnabled") === "on",
+      courseId: (await db.academyCourse.findUnique({ where: { id: str(formData, "courseId", 40) || "-" }, select: { id: true } }))?.id ?? null,
+    } : {}) };
   if (!data.persona) redirect("/academy/manage/scenarios?err=Describe+the+customer");
   if (id) await db.academyScenario.update({ where: { id }, data });
   else await db.academyScenario.create({ data: { ...data, order: ((await db.academyScenario.aggregate({ _max: { order: true } }))._max.order ?? 0) + 1 } });

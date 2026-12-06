@@ -6,7 +6,7 @@ import { db } from "@/lib/db";
 import { getSetting, setSetting } from "@/lib/settings";
 import { DEEP_MODEL, monthSpend, monthStart, QUICK_MODEL } from "@/lib/ai/assistant";
 import { VoiceTest } from "@/components/voice-test";
-import { ELEVEN_MODELS, elevenReady, elevenVoices, SPEEDS } from "@/lib/ai/voice";
+import { ELEVEN_MODELS, elevenReady, elevenUsage, elevenVoices, SPEEDS } from "@/lib/ai/voice";
 
 async function save(formData: FormData) {
   "use server";
@@ -25,17 +25,23 @@ async function save(formData: FormData) {
 }
 
 const usd = (n: number) => `$${n.toFixed(n < 10 ? 2 : 0)}`;
+const money = (n: number, cur: string) => (cur === "USD" ? `$${n.toFixed(2)}` : `${n.toFixed(2)} ${cur}`);
+const day = (d: Date | null) => (d ? d.toLocaleDateString("en-US", { timeZone: "America/Phoenix", month: "short", day: "numeric" }) : "");
+const plan = (t: string) => t.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
 export default async function AiSettings() {
   await requireAccess("settings", "edit");
   const from = monthStart();
-  const [enabled, budget, spent, byUser, asked, byModel, elevenVoice, elevenModel, speed, elevenList] = await Promise.all([
+  const [enabled, budget, spent, byUser, asked, byModel, elevenVoice, elevenModel, speed, elevenList, usage, ourVoice] = await Promise.all([
     getSetting("ai.enabled"), getSetting("ai.monthlyBudget"), monthSpend(),
     db.aiUsage.groupBy({ by: ["userId"], where: { createdAt: { gte: from } }, _sum: { costMicros: true }, orderBy: { _sum: { costMicros: "desc" } } }),
     db.aiUsage.groupBy({ by: ["userId"], where: { createdAt: { gte: from }, NOT: { model: { startsWith: "tts:" } } }, _count: { _all: true } }),
     db.aiUsage.groupBy({ by: ["model"], where: { createdAt: { gte: from } }, _count: { _all: true }, _sum: { costMicros: true } }),
     getSetting("ai.elevenVoice"), getSetting("ai.elevenModel"), getSetting("ai.voiceSpeed"),
     elevenReady() ? elevenVoices() : Promise.resolve(null),
+    elevenReady() ? elevenUsage() : Promise.resolve(null),
+    // RyzeOS's own count of what it sent to ElevenLabs this month (inputTokens holds the characters for voice clips).
+    db.aiUsage.aggregate({ where: { createdAt: { gte: from }, model: { startsWith: "tts:eleven" } }, _sum: { inputTokens: true, costMicros: true }, _count: { _all: true } }),
   ]);
   const eleven = elevenReady();
   const ids = byUser.map((u) => u.userId).filter((x): x is string => !!x);
@@ -89,6 +95,44 @@ export default async function AiSettings() {
         <div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-xs text-slate-500">Quick / deep answers</p><p className="text-2xl font-bold">{quick.n} / {deep.n}</p><p className="text-xs text-slate-500">{usd(quick.c)} Haiku · {usd(deep.c)} Sonnet{tts.n ? ` · ${usd(tts.c)} voice (${tts.n} voice clips)` : ""}</p></div>
       </div>
       <div className="h-2 overflow-hidden rounded-full bg-slate-200"><div className={`h-full ${pct >= 90 ? "bg-red-500" : pct >= 70 ? "bg-amber-500" : "bg-violet-600"}`} style={{ width: `${pct}%` }} /></div>
+
+      {usage && (
+        <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="font-semibold text-slate-900">Onyx voice usage (ElevenLabs)</h2>
+            <a className="text-sm text-violet-700 underline" href="https://elevenlabs.io/app/subscription" target="_blank" rel="noreferrer">Open ElevenLabs billing</a>
+          </div>
+          {"error" in usage ? (
+            usage.error === "permission" ? (
+              <div className="space-y-1 text-sm text-slate-700">
+                <p>The ElevenLabs key RyzeOS uses isn&apos;t allowed to read your plan and usage yet. To fix it:</p>
+                <ol className="list-decimal space-y-1 pl-5">
+                  <li>On <a className="text-violet-700 underline" href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noreferrer">elevenlabs.io, API Keys</a>, click the &quot;RyzeOS&quot; key.</li>
+                  <li>Under permissions, set <b>User</b> to <b>Read</b> and save. Then reload this page.</li>
+                </ol>
+              </div>
+            ) : <p className="text-sm text-red-700">Couldn&apos;t load your ElevenLabs usage: {usage.error}</p>
+          ) : (() => {
+            const left = Math.max(usage.limit - usage.used, 0);
+            const p = usage.limit ? Math.min(100, Math.round((usage.used / usage.limit) * 100)) : 0;
+            return (
+              <>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Plan</p><p className="text-xl font-bold">{plan(usage.tier)}</p>
+                    <p className="text-xs text-slate-500">{usage.nextBill ? `Next bill ${money(usage.nextBill.cents / 100, usage.currency)}${usage.nextBill.at ? ` on ${day(usage.nextBill.at)}` : ""}` : usage.status ? `Status: ${usage.status.replace(/_/g, " ")}` : ""}</p></div>
+                  <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Credits used this period</p><p className="text-xl font-bold">{usage.used.toLocaleString()}</p>
+                    <p className="text-xs text-slate-500">of {usage.limit.toLocaleString()} ({p}%){usage.resetsAt ? ` · resets ${day(usage.resetsAt)}` : ""}</p></div>
+                  <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Extra charges so far</p><p className="text-xl font-bold">{money(usage.overage, usage.currency)}</p>
+                    <p className="text-xs text-slate-500">{usage.overageOn ? "Use past the plan is billed extra" : "Voice stops at the plan limit (no extra charges)"}</p></div>
+                </div>
+                <div className="h-2 overflow-hidden rounded-full bg-slate-200"><div className={`h-full ${p >= 90 ? "bg-red-500" : p >= 70 ? "bg-amber-500" : "bg-violet-600"}`} style={{ width: `${p}%` }} /></div>
+                <p className="text-xs text-slate-500">{left.toLocaleString()} credits left. You pay the plan price each period however much you use, plus any extra charges. These numbers come straight from your ElevenLabs account, so they include anything else that uses it.</p>
+              </>
+            );
+          })()}
+          <p className="text-xs text-slate-500">RyzeOS sent {(ourVoice._sum.inputTokens ?? 0).toLocaleString()} characters to ElevenLabs this month in {ourVoice._count._all.toLocaleString()} voice clip{ourVoice._count._all === 1 ? "" : "s"} (about {usd((ourVoice._sum.costMicros ?? 0) / 1e6)} at pay-as-you-go prices, counted in the monthly limit above). The Fast model uses half a credit per character.</p>
+        </div>
+      )}
 
       {/* Keyed on the saved values: after Save, React resets the form, and without a fresh mount the dropdowns
           jumped back to their first option even though the new choice was saved (David 2026-12-05). */}

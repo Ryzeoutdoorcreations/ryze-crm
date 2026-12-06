@@ -117,7 +117,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
         <div className="flex flex-wrap gap-2 items-center">
           {publicUrl && <a href={publicUrl} target="_blank" className={`${btn} border border-slate-300`}>Customer view</a>}
           {edit && !["converted", "archived"].includes(q.status) && (
-            <form action={presentQuote}><input type="hidden" name="quoteId" value={q.id} />
+            <form action={presentQuote} data-tour="present"><input type="hidden" name="quoteId" value={q.id} />
               <button disabled={q.discountStatus === "pending"} className={`${btn} border border-violet-300 text-violet-800 disabled:opacity-40`}>▶ Present</button></form>)}
           {edit && !["converted", "archived"].includes(q.status) && (
             <form action={sendQuote}><input type="hidden" name="quoteId" value={q.id} />
@@ -379,7 +379,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
           <div className="bg-white rounded-xl border border-slate-200 p-4 text-sm space-y-2">
             <h2 className="font-semibold text-slate-900">Discount</h2>
             {edit ? (
-              <form action={setDiscount} className="flex gap-2">
+              <form action={setDiscount} data-tour="discount" className="flex gap-2">
                 <input type="hidden" name="quoteId" value={q.id} />
                 <input name="discount" type="number" step="0.01" defaultValue={Number(q.discount) || ""} placeholder="0" className={`${input} w-24`} />
                 <select name="mode" className={input}><option value="amount">$</option><option value="percent">%</option></select>

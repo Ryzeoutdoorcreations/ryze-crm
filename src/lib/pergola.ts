@@ -78,8 +78,9 @@ async function installers() {
  */
 export async function startPergolaInstall(contractId: string, userId: string | null = null) {
   const c = await db.contract.findUnique({ where: { id: contractId }, select: { id: true, number: true, status: true, quoteId: true, customerId: true, opportunityId: true,
-    customer: { select: { displayName: true } }, pergolaInstall: { select: { id: true, stage: true } } } });
-  if (!c || c.status !== "signed") return null;
+    customer: { select: { displayName: true, isTest: true } }, pergolaInstall: { select: { id: true, stage: true } } } });
+  // Training practice customers never reach the pergola board, its purchase order or the installers.
+  if (!c || c.status !== "signed" || c.customer.isTest) return null;
   const [styles, lines] = await Promise.all([galleryStyles(), quoteWorkLines(c.quoteId)]);
   const pergola = lines.filter((l) => isPergolaLine(l, styles));
   if (!pergola.length) return null;

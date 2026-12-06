@@ -5,7 +5,7 @@ import { db } from "./db";
 import type { Scope } from "./contracts";
 
 const include = {
-  customer: { select: { id: true, displayName: true, phone: true, email: true, billingStreet1: true, billingCity: true, billingState: true, billingZip: true } },
+  customer: { select: { id: true, displayName: true, phone: true, email: true, billingStreet1: true, billingCity: true, billingState: true, billingZip: true, isTest: true } },
   job: { select: { id: true, number: true, title: true, property: { select: { street1: true, city: true, state: true, zip: true } } } },
   contract: { select: { id: true, number: true, title: true, quoteId: true, scope: true, paymentMethod: true, financingLender: true, paymentChosenAt: true, depositAmount: true, depositWaiver: true,
     signedAt: true, signerName: true, publicToken: true, installAt: true, quote: { select: { property: { select: { street1: true, city: true, state: true, zip: true } } } } } },

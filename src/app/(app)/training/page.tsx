@@ -5,7 +5,8 @@ import { db } from "@/lib/db";
 import { tourFor, tourInfo } from "@/lib/tutorials";
 import { canManageTraining } from "@/lib/tutorial-runs";
 import { TRACKS, lessonsFor, trackForRole, trackInfo } from "@/lib/training-library";
-import { startTrainingForm } from "./actions";
+import { can } from "@/lib/permissions";
+import { startPracticeForm, startTrainingForm } from "./actions";
 
 const when = (d: Date) => d.toLocaleDateString("en-US", { timeZone: "America/Phoenix", month: "short", day: "numeric", year: "numeric" });
 
@@ -13,7 +14,7 @@ const when = (d: Date) => d.toLocaleDateString("en-US", { timeZone: "America/Pho
  * More › Training: the training library (step-by-step lessons with screenshots, a tab per role; David 2026-12-05)
  * plus the guided walkthrough for this person's role. Everyone can open every tab; they land on their own.
  */
-export default async function TrainingPage({ searchParams }: { searchParams: Promise<{ track?: string }> }) {
+export default async function TrainingPage({ searchParams }: { searchParams: Promise<{ track?: string; practiced?: string }> }) {
   const session = await getSession();
   if (!session) redirect("/login");
   const sp = await searchParams;
@@ -21,8 +22,9 @@ export default async function TrainingPage({ searchParams }: { searchParams: Pro
   const track = trackInfo(sp.track ?? mine);
   const lessons = lessonsFor(track.key);
   const t = tourInfo(tourFor(session.user.role.key, session.perms));
-  const [last, done] = await Promise.all([
-    db.tutorialRun.findFirst({ where: { userId: session.user.id }, orderBy: { updatedAt: "desc" } }),
+  const [last, lastPractice, done] = await Promise.all([
+    db.tutorialRun.findFirst({ where: { userId: session.user.id, tour: { not: "practice" } }, orderBy: { updatedAt: "desc" } }),
+    db.tutorialRun.findFirst({ where: { userId: session.user.id, tour: "practice" }, orderBy: { updatedAt: "desc" } }),
     db.trainingLessonDone.findMany({ where: { userId: session.user.id }, select: { lesson: true } }),
   ]);
   const doneSet = new Set(done.map((d) => d.lesson));
@@ -49,6 +51,20 @@ export default async function TrainingPage({ searchParams }: { searchParams: Pro
           </Link>
         ))}
       </nav>
+
+      {sp.practiced && <p className="rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-900">🎉 Practice run finished. The practice customer, quote and contract are deleted. Run it again any time.</p>}
+
+      {track.key === "sales" && can(session.perms, "quotes", "create") && (
+        <section data-tour="train-now" className="rounded-2xl bg-gradient-to-br from-violet-700 to-fuchsia-700 p-5 text-white shadow-sm">
+          <p className="text-3xl" aria-hidden>🎯</p>
+          <h2 className="mt-1 text-xl font-bold">Train now: a whole sale, hands-on</h2>
+          <p className="mt-1 text-[15px] text-violet-100">{tourInfo("practice").blurb} RyzeOS makes the practice customer for you and walks you through every screen.</p>
+          <p className="mt-2 text-sm text-violet-200">About {tourInfo("practice").minutes} minutes{lastPractice?.status === "done" ? ` · Last finished ${when(lastPractice.finishedAt ?? lastPractice.updatedAt)}` : ""} · No card is charged, nobody gets a text or email, and nothing shows in reports or commissions. The practice customer is deleted when you finish.</p>
+          <form action={startPracticeForm} className="mt-4">
+            <button className="w-full rounded-xl bg-white py-3.5 text-lg font-semibold text-violet-800">{lastPractice?.status === "active" ? "Start over" : "Train now"}</button>
+          </form>
+        </section>
+      )}
 
       <section className="rounded-2xl border border-slate-200 bg-white p-5">
         <div className="flex items-start justify-between gap-3">

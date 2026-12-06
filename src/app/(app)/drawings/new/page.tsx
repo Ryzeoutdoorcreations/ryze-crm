@@ -28,7 +28,7 @@ export default async function NewDrawing({ searchParams }: { searchParams: Promi
           <label className="block text-sm font-medium text-slate-700">Property
             <select name="propertyId" className={field}>{c.properties.map((p) => <option key={p.id} value={p.id}>{[p.street1, p.city].filter(Boolean).join(", ") || "Property"}</option>)}</select></label>)}
         <p className="text-sm text-slate-500">Draw on a grid in feet, like ArcSite (or switch to the satellite view of the address), or bring in a Moasure measurement.</p>
-        <button className="w-full rounded-xl bg-violet-700 px-4 py-3 text-base font-semibold text-white">Start drawing</button>
+        <button data-tour="start-drawing" className="w-full rounded-xl bg-violet-700 px-4 py-3 text-base font-semibold text-white">Start drawing</button>
       </form>
     </div>
   );

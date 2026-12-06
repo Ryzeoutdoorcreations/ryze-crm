@@ -172,7 +172,7 @@ export default async function PublicContract({ params, searchParams }: { params:
       <main style={{ ["--brand" as string]: "#6d28d9" }} className="min-h-screen bg-[#ecebe7] px-4 py-8">
         <div className="mx-auto max-w-4xl space-y-6">
           {rep && <a href={`/contracts/${c.id}`} className="text-xs text-slate-500 underline">← Back to CRM</a>}
-          <section className="overflow-hidden rounded-[2rem] bg-[linear-gradient(120deg,#0b0b14,#3b0f7a_45%,#c2187a_80%,#22d3ee)] p-8 text-center text-white sm:p-12">
+          <section data-tour="installed" className="overflow-hidden rounded-[2rem] bg-[linear-gradient(120deg,#0b0b14,#3b0f7a_45%,#c2187a_80%,#22d3ee)] p-8 text-center text-white sm:p-12">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/ryze-logo.png" alt="Ryze Outdoor Creations" className="mx-auto h-28 w-28 rounded-2xl bg-black object-contain ring-4 ring-white/80" />
             <h1 className="mt-6 text-3xl font-bold sm:text-4xl">Welcome to the Ryze family, {first}! 🎉</h1>
@@ -194,7 +194,9 @@ export default async function PublicContract({ params, searchParams }: { params:
   const lender = lenderName(c), goodleap = !c.financingLender;
   const nextLenders = rep && signed && financing ? ["GoodLeap", ...(await otherLenders())].filter((l) => l !== lender && !c.financingDeclined.includes(l)) : [];
   const loan = signed && financing && goodleap ? await db.financingLoan.findFirst({ where: { quoteId: c.quoteId }, orderBy: { createdAt: "desc" } }) : null;
-  const offers = signed && financing && goodleap && !r?.financingOk && (!loan || rep) && (await goodleapReady()) ? (await paymentOptions(Math.max(total - deposit, 0)).catch(() => null))?.options ?? [] : [];
+  // Training practice customers never reach GoodLeap: the rep practices with the "approved it" button instead.
+  const practice = c.customer.isTest;
+  const offers = !practice && signed && financing && goodleap && !r?.financingOk && (!loan || rep) && (await goodleapReady()) ? (await paymentOptions(Math.max(total - deposit, 0)).catch(() => null))?.options ?? [] : [];
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
   const pretty = (s: string | null) => (s ?? "").toLowerCase().replace(/_/g, " ");
 
@@ -260,7 +262,7 @@ export default async function PublicContract({ params, searchParams }: { params:
 
         {/* Step: how they'll pay */}
         {current === "pay" && (
-          <form action={setPayment} className={`${card} space-y-4`}>
+          <form action={setPayment} data-tour="pay-choice" className={`${card} space-y-4`}>
             {hidden}
             <div>
               {signed && <p className="text-sm font-medium text-green-700">✓ Signed by {c.signerName}</p>}
@@ -305,7 +307,8 @@ export default async function PublicContract({ params, searchParams }: { params:
                 <p className="text-center text-xs text-slate-500">Hand the iPad to the customer to pay on the secure card page, or record a check or card-reader payment below.{" "}
                   <a href={`/c/${token}?present=1#top`} className="underline">Paid already? Refresh</a></p>
               </>)}
-              <form action={collectDeposit} className="grid gap-3 sm:grid-cols-3">
+              {practice && <p data-tour="practice-deposit" className="rounded-lg border border-violet-200 bg-violet-50 p-3 text-sm text-violet-900">🎓 Practice customer: no card is ever charged. On a real deal, the customer pays the deposit on the secure card page right here (or you record a check). For practice, tap Record deposit below.</p>}
+              <form action={collectDeposit} data-tour="record-deposit" className="grid gap-3 sm:grid-cols-3">
                 {hidden}
                 <label className="text-sm font-medium text-slate-700">Amount<input name="amount" defaultValue={Math.max(deposit - r.depositPaid, 0).toFixed(2)} inputMode="decimal" className={field} /></label>
                 <label className="text-sm font-medium text-slate-700">Paid by<select name="method" className={field}><option value="card">Card</option><option value="check">Check</option><option value="cash">Cash</option><option value="ach">Bank transfer</option></select></label>
@@ -356,7 +359,8 @@ export default async function PublicContract({ params, searchParams }: { params:
                 <button className={rep ? "rounded-xl border border-slate-300 px-5 py-3 font-medium sm:col-span-2" : `${btn} sm:col-span-2`}>{loan ? "Email it again" : rep ? "Email the application instead" : "Email application"}</button>
               </form>
             )}
-            {goodleap && !offers.length && !loan && <p className="text-sm text-slate-500">{rep ? "GoodLeap isn't connected yet, so send the application from GoodLeap as usual, then mark it approved here." : "Your project consultant will send your GoodLeap application."}</p>}
+            {practice && <p className="rounded-lg border border-violet-200 bg-violet-50 p-3 text-sm text-violet-900">🎓 Practice customer: nothing goes to GoodLeap. On a real deal you&apos;d send the application here. Tap the green button to practice the next step.</p>}
+            {!practice && goodleap && !offers.length && !loan && <p className="text-sm text-slate-500">{rep ? "GoodLeap isn't connected yet, so send the application from GoodLeap as usual, then mark it approved here." : "Your project consultant will send your GoodLeap application."}</p>}
             {rep && (
               <form action={financingStatus} className="flex flex-wrap gap-2 border-t border-slate-100 pt-4">
                 {hidden}
@@ -378,7 +382,7 @@ export default async function PublicContract({ params, searchParams }: { params:
             </div>
             {rep && gate && <InstallPhotos customerId={c.customerId} have={gate.have} need={gate.need} requirements={gate.requirements} missing={gate.missing} designs={gate.designs} big />}
             {rep && (
-              <form action={pickInstallDate} className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
+              <form action={pickInstallDate} data-tour="install-date" className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
                 {hidden}
                 <label className="text-sm font-medium text-slate-700">Install day<input type="date" name="day" required min={today} className={field} /></label>
                 <button disabled={!!gate && !gate.ok} className={`${btn} disabled:opacity-40`}>Book install</button>

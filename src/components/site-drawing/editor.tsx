@@ -2208,7 +2208,7 @@ export function SiteDrawingEditor(p: Props) {
             {p.quotes.filter((q) => q.id !== (p.linked?.status === "draft" ? p.linked.id : "")).map((q) => <option key={q.id} value={q.id}>Quote #{q.number}{q.title ? ` ${q.title}` : ""}: add as another option</option>)}
           </select></label>
         {p.linked && p.linked.status !== "draft" && <p className="text-xs text-slate-500">Quote #{p.linked.number} was already sent, so it stays as it is.</p>}
-        <button onClick={makeQuote} disabled={!lines.length || !!busy} className={`${btn} w-full bg-violet-700 py-3.5 text-base text-white`}>{busy ?? (target === "auto" ? `Update quote #${p.linked?.number}` : "Make quote")}</button>
+        <button onClick={makeQuote} disabled={!lines.length || !!busy} data-tour="make-quote" className={`${btn} w-full bg-violet-700 py-3.5 text-base text-white`}>{busy ?? (target === "auto" ? `Update quote #${p.linked?.number}` : "Make quote")}</button>
         <p className="text-xs text-slate-500">The drawing&apos;s picture goes on the quote, the customer&apos;s proposal and the crew&apos;s work order.</p>
       </>}
     </SidePanel>
@@ -2265,7 +2265,7 @@ export function SiteDrawingEditor(p: Props) {
   const product = drawAs.productId ? productById.get(drawAs.productId) : null;
   const modeName = activeDef ? (activeDef.group === "product" ? activeDef.def.label : activeDef.def.key === "wall" ? "Wall" : `${GROUP_NAME[activeDef.group]} - ${activeDef.def.label}`) : "";
   const railBtn = (key: string, label: string, icon: string, on: boolean, onClick: () => void) => (
-    <button key={key} onClick={onClick} aria-label={label} aria-pressed={on}
+    <button key={key} onClick={onClick} aria-label={label} aria-pressed={on} data-tour={`rail-${key}`}
       className={`flex h-[3.6rem] w-[3.9rem] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl text-[10.5px] font-medium leading-tight md:h-[3.9rem] md:w-[4.75rem] ${on ? "bg-orange-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}>
       {svg(icon)}<span>{label}</span></button>);
   const openGroup = (g2: Group) => { setPergolaMenu(false); setDoorMenu(false); setMenu(menu === g2 ? null : g2); };
@@ -2309,7 +2309,10 @@ export function SiteDrawingEditor(p: Props) {
   const chipProduct = sel && sel.items[0] ? productById.get(sel.items[0].productId) : null;
 
   return (
-    <div className="fixed inset-0 z-[55] flex flex-col bg-slate-900" data-testid="site-drawing">
+    <div className="fixed inset-0 z-[55] flex flex-col bg-slate-900" data-testid="site-drawing" data-tour="drawing"
+      /* For the hands-on sales training (src/lib/tutorials.ts): what's on the drawing so far, so its steps know when to move on. */
+      data-priced={lines.length ? 1 : 0} data-pergola={!building && built.pergolas.some((x) => x.width) ? 1 : 0}
+      data-island={!building && built.bbq?.islands.length ? 1 : 0} data-firepit={!building && built.bbq?.firepits.length ? 1 : 0}>
       {/* Top bar */}
       <header className="flex items-center gap-1.5 bg-white px-2 pb-2 pt-[calc(0.5rem+env(safe-area-inset-top))] shadow-sm sm:gap-2 sm:px-3">
         <Link href={p.backHref ?? `/customers/${p.customer.id}#drawings`} onClick={() => { if (save !== "saved") void flush(); }} className="rounded-xl px-2.5 py-2 text-sm font-semibold text-violet-700 hover:bg-violet-50" aria-label={`Back to ${p.customer.name}`}>‹<span className="hidden sm:inline"> {p.customer.name}</span></Link>
@@ -2320,7 +2323,7 @@ export function SiteDrawingEditor(p: Props) {
         <span className={`${save === "phone" ? "inline" : "hidden lg:inline"} text-xs text-slate-500`} aria-live="polite">{save === "saved" ? "Saved" : save === "phone" ? <span className="font-medium text-amber-700">⬆ Saved on phone</span> : save === "error" ? <span className="text-red-600">Not saved, retrying…</span> : "Saving…"}</span>
         {!symbolMode && <button onClick={() => { setSelIds([]); setShow3d(true); }} aria-label="View in 3D" className={`${btn} border border-slate-300 text-slate-800`} data-testid="view-3d">3D<span className="hidden sm:inline"> View</span></button>}
         <button onClick={() => setPanel(panel === "list" ? "none" : "list")} aria-label="Shapes" className={`${btn} border border-slate-300 text-slate-800`}>☰<span className="hidden sm:inline"> Shapes</span></button>
-        {!symbolMode && <button onClick={() => { const open = panel === "quote" ? "none" : "quote"; pick([], open); }} aria-label="Quote" className={`${btn} bg-violet-700 text-white`}>$<span className="hidden sm:inline"> Quote</span>{lines.length > 0 && <span className="ml-0.5 tabular-nums">{usd(total)}</span>}</button>}
+        {!symbolMode && <button onClick={() => { const open = panel === "quote" ? "none" : "quote"; pick([], open); }} aria-label="Quote" data-tour="drawing-quote" className={`${btn} bg-violet-700 text-white`}>$<span className="hidden sm:inline"> Quote</span>{lines.length > 0 && <span className="ml-0.5 tabular-nums">{usd(total)}</span>}</button>}
       </header>
 
       <div className="relative min-h-0 flex-1">

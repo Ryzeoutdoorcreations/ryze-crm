@@ -340,6 +340,9 @@ export async function installPhotoGate(customerId: string, quoteId?: string | nu
     db.jobPhoto.findMany({ where: { customerId, requirementId: { not: null }, ...READY }, select: { requirementId: true }, distinct: ["requirementId"] }),
     quoteDesigns(quoteId),
   ]);
+  // Training practice customers: the walkthrough explains the photo rule, but doesn't make them take real photos.
+  if ((await db.customer.findUnique({ where: { id: customerId }, select: { isTest: true } }))?.isTest)
+    return { need: 0, have, missing: [] as { id: string; name: string; help: string | null }[], designs, ok: true, requirements: [] as { id: string; name: string; phase: string; help: string | null; requiredToBook: boolean }[] };
   const got = new Set(filled.map((f) => f.requirementId));
   const missing = reqs.filter((r) => r.requiredToBook && !got.has(r.id) && !(designs.length && isDesignRequirement(r.name)))
     .map((r) => ({ id: r.id, name: r.name, help: r.help }));

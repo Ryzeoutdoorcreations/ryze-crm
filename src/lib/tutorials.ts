@@ -6,7 +6,7 @@
  */
 import { can, type PermissionMap } from "./permissions";
 
-export type TourKey = "sales" | "setter" | "ambassador" | "basics";
+export type TourKey = "sales" | "setter" | "ambassador" | "basics" | "practice";
 
 export type TourStep = {
   title: string;
@@ -19,11 +19,17 @@ export type TourStep = {
   href?: string;
   /**
    * How the step moves on: "next" (they tap Next), "tap" (they tap the spotlighted thing), "url" (the page they land on
-   * matches `until`) or "value" (Next unlocks once the `watch` field has something in it).
+   * matches `until`), "value" (Next unlocks once the `watch` field has something in it) or "seen" (moves on once
+   * something matching the CSS selector in `until` shows up on screen, e.g. the drawing has a pergola on it).
    */
-  advance: "next" | "tap" | "url" | "value";
+  advance: "next" | "tap" | "url" | "value" | "seen";
   until?: string;
   watch?: string;
+  /**
+   * Hands-on steps (the practice run): the screen isn't dimmed, so they can use the whole page (draw, build in 3D),
+   * and the card sits small at the top and can be tucked away.
+   */
+  free?: boolean;
 };
 
 export type Tour = { key: TourKey; name: string; minutes: number; blurb: string; steps: TourStep[] };
@@ -137,9 +143,71 @@ const TOURS: Record<TourKey, Omit<Tour, "steps"> & { steps: (o: { first: string 
         body: "My hours shows your hours, miles and bonuses: $40 when your lead's appointment runs and $100 when it sells. Tap My hours." },
       { title: "You're ready 🎉", advance: "next", body: "Replay this any time from More › Training." },
     ] },
+  practice: { key: "practice", name: "Full sales practice run", minutes: 20,
+    blurb: "A whole sale from start to finish on a practice customer: site drawing, pergola, outdoor kitchen and fire pit, quote, proposal, contract, deposit and install date.",
+    steps: ({ first }) => practiceSteps(first) },
   basics: { key: "basics", name: "Your screens", minutes: 2, blurb: "A quick tour of the screens your role uses.",
     steps: () => [] },
 };
+
+/**
+ * "Train now" (David, 2026-12-05): the rep does a whole sale on the real screens with a practice customer made for them.
+ * Nothing real happens: practice (test) customers are never charged, texted, emailed, sent to GoodLeap, QuickBooks or
+ * the CFO export, never alert a manager, and never show in pipelines, reports, commissions or the leaderboard.
+ * Everything made for them is deleted when the run ends (src/lib/tutorial-runs.ts).
+ */
+const DRAWING = "^/drawings/(?!new)[^/?]+(\\?|$)";
+const QUOTE = "^/quotes/[^/]+$";
+function practiceSteps(first: string): TourStep[] {
+  return [
+    { title: `Let's make a sale, ${first}!`, advance: "next",
+      body: "You'll do a whole sale on the real screens: draw the yard, build a pergola, an outdoor kitchen and a fire pit, make the quote, present it, sign the contract, take the deposit and book the install. We made you a practice customer for it. No card is charged, nobody gets a text or email, and the practice customer is deleted when you finish." },
+    { title: "Your practice customer", on: "^/customers/[^/]+$", href: "practice:customer", target: "main h1", advance: "next",
+      body: "This is the customer's page, like you'd open from your appointment. Their address, call and text buttons, appointments, drawings and quotes all live here." },
+    { title: "Start the site drawing", on: "^/customers/[^/]+$", href: "practice:customer", target: '[data-tour="new-drawing"]', advance: "url", until: "^/drawings/new",
+      body: "Every sale starts with the yard. Tap to start a site drawing." },
+    { title: "Name it", on: "^/drawings/new", target: '[data-tour="start-drawing"]', advance: "url", until: DRAWING, href: "practice:customer",
+      body: "\"Backyard\" is fine. Tap Start drawing." },
+    { title: "Draw the turf", on: DRAWING, href: "practice:customer", free: true, advance: "seen", until: '[data-tour="drawing"][data-priced="1"]',
+      body: "Tap Draw › Rectangle and drag a box for the yard with your finger or Apple Pencil. Lengths snap to whole feet. Then, with the box picked, tap Products and choose a turf to fill it. This moves on once something on the drawing has a price." },
+    { title: "Add a pergola", on: DRAWING, href: "practice:customer", target: '[data-tour="rail-b-pergola"]', advance: "tap",
+      body: "Pergolas, kitchens and fire pits are built right inside the drawing. Tap Pergola." },
+    { title: "Build the pergola", on: DRAWING, href: "practice:customer", free: true, advance: "seen", until: '[data-tour="drawing"][data-pergola="1"]',
+      body: "Set the size and the roof (lattice or solid), pick the colors, then the fan and lights. Finish its checklist, then tap Save & put on the drawing." },
+    { title: "Add an outdoor kitchen", on: DRAWING, href: "practice:customer", target: '[data-tour="rail-b-kitchen"]', advance: "tap",
+      body: "Now the BBQ island. Tap Kitchen." },
+    { title: "Build the island", on: DRAWING, href: "practice:customer", free: true, advance: "seen", until: '[data-tour="drawing"][data-island="1"]',
+      body: "Set the length (straight or L), stucco or stacked stone, the countertop and stucco colors, then add a grill (and pick propane or natural gas) and doors. Finish its checklist, then tap Save & put on the drawing." },
+    { title: "Add a fire pit", on: DRAWING, href: "practice:customer", target: '[data-tour="rail-b-firepit"]', advance: "tap",
+      body: "Tap Fire pit." },
+    { title: "Build the fire pit", on: DRAWING, href: "practice:customer", free: true, advance: "seen", until: '[data-tour="drawing"][data-firepit="1"]',
+      body: "A fire pit is added next to the island. Tap 🔥 Fire pit under What's in the yard, pick square or rectangle and its size (up to 20\" tall), wood or gas, and finish the checklist. Then tap Save & put on the drawing." },
+    { title: "Put it all in place", on: DRAWING, href: "practice:customer", free: true, advance: "next",
+      body: "Drag the pergola, kitchen and fire pit to where they go. Tap 3D View to show the customer their yard, then come back. Tap Next when it looks right." },
+    { title: "Open the quote", on: DRAWING, href: "practice:customer", target: '[data-tour="drawing-quote"]', advance: "tap",
+      body: "The $ button shows what the drawing comes to. Tap it." },
+    { title: "Make the quote", on: DRAWING, href: "practice:customer", target: '[data-tour="make-quote"]', advance: "url", until: "^/quotes/[^/?]+",
+      body: "Every line from the drawing and the 3D builders goes onto the quote, with the pictures. Tap Make quote." },
+    { title: "Your quote", on: QUOTE, href: "practice:customer", target: "main h1", advance: "next",
+      body: "Everything from the drawing is on the quote, priced from the price book, with the drawing and 3D pictures. Scroll down to add anything else. The customer sees quantities, not line prices." },
+    { title: "Discounts", on: QUOTE, href: "practice:customer", target: '[data-tour="discount"]', advance: "next",
+      body: "Your max discount plus GoodLeap fees is 15%. Over your limit, a manager has to approve it before you can present (in practice it's approved on its own)." },
+    { title: "Present it", on: QUOTE, href: "practice:customer", target: '[data-tour="present"]', advance: "url", until: "^/q/",
+      body: "In the home, you present on your iPad. Tap Present." },
+    { title: "The slides", on: "^/q/[^/]+/deck", free: true, advance: "url", until: "^/q/[^/?]+(\\?|$)",
+      body: "Ryze's slides play first. Walk them through, then tap See your proposal." },
+    { title: "The proposal", on: "^/q/[^/]+$", free: true, advance: "url", until: "^/c/",
+      body: "This is what the customer sees: the drawing, the 3D pergola and kitchen, what's included and the price. Hand them the iPad: they pick their colors, type their name, sign and tap to approve. That one signature also signs the contract. (Practice: sign it yourself.)" },
+    { title: "How they'll pay", on: "^/c/", target: '[data-tour="pay-choice"]', advance: "seen", until: '[data-tour="record-deposit"], [data-tour="install-date"]',
+      body: "Card or check is a 50% deposit; GoodLeap financing is 10% down. For practice, tap Pay with a deposit. (Nothing ever goes to GoodLeap from a practice customer.)" },
+    { title: "Take the deposit", on: "^/c/", target: '[data-tour="record-deposit"]', advance: "seen", until: '[data-tour="install-date"]',
+      body: "On a real deal the customer pays on the secure card page right here, or you record their check. No card is ever charged in practice: tap Record deposit and continue." },
+    { title: "Book the install", on: "^/c/", target: '[data-tour="install-date"]', advance: "seen", until: '[data-tour="installed"]',
+      body: "Pick the install day together and tap Book install. That wins the deal and puts the project in production. Real installs need the job site photos first; practice skips them." },
+    { title: "You sold it! 🎉", on: "^/c/", advance: "next",
+      body: "That's a whole sale, start to finish. On a real one, the customer now gets their welcome text and email, and the sale posts in #show-me-the-money. Tap Finish to delete the practice customer. Run it again any time from More › Training." },
+  ];
+}
 
 /** Which walkthrough a role gets. Anyone whose role can't do a walkthrough's steps gets the screen-by-screen tour. */
 export function tourFor(roleKey: string, perms: PermissionMap): TourKey {
@@ -152,7 +220,7 @@ export function tourFor(roleKey: string, perms: PermissionMap): TourKey {
   return "basics";
 }
 
-export const TOUR_KEYS: TourKey[] = ["sales", "setter", "ambassador", "basics"];
+export const TOUR_KEYS: TourKey[] = ["sales", "setter", "ambassador", "basics", "practice"];
 export const tourInfo = (key: string) => TOURS[(TOUR_KEYS as string[]).includes(key) ? (key as TourKey) : "basics"];
 
 /**
@@ -164,6 +232,8 @@ export function buildTour(key: TourKey, o: { first: string; items: { href: strin
   const has = (href: string) => o.items.some((i) => i.href === href);
   const label = (href: string) => o.items.find((i) => i.href === href)?.label ?? href;
   let steps = t.steps({ first: o.first }).filter((s) => !s.target?.startsWith("nav:") || has(s.target.slice(4)));
+  // The practice run ends on its own last step: no tour of the nav afterwards.
+  if (key === "practice") return { key, name: t.name, minutes: t.minutes, blurb: t.blurb, steps };
   if (key === "basics") {
     const shown = o.tabs.filter((h) => h !== "/").slice(0, 4);
     steps = [

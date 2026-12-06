@@ -3,6 +3,7 @@ import { requireAccess } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import { arcsiteOwnerAction, arcsitePullAction, goodleapCategoryAction, goodleapSubmitterAction, integrationSwitchAction, quickbooksConfigAction, quickbooksDisconnectAction, quickbooksSyncAction, siroPushUpcomingAction, testEmailAction, testTextAction } from "./actions";
 import { qboStatus } from "@/lib/quickbooks";
+import { gcalConnections, gcalKeysSet, gcalRedirectUri } from "@/lib/google-calendar";
 import { emailStatus } from "@/lib/email";
 import { goodleapStatus } from "@/lib/goodleap";
 import { stripeSite, stripeStatus } from "@/lib/stripe";
@@ -33,6 +34,7 @@ const OFF_NOTES: Record<IntegrationId, string> = {
   arcsite: "Designs saved in ArcSite stop becoming quotes (ArcSite's messages are ignored), and new appointments aren't sent to ArcSite. Old quotes stay. You can pull a project in later.",
   siro: "Appointments stop going to Siro, the Start recording button is hidden, and new recordings from Siro are ignored. Old recordings stay.",
   quickbooks: "Nothing new is sent to QuickBooks until it's back on. Everything already in QuickBooks stays as it is. When it's switched back on, whatever was missed is sent then.",
+  googlecalendar: "Staff Google Calendars stop syncing: nothing new goes to Google, and Google busy times stop blocking RyzeOS. Everyone stays connected, and it catches up when it's back on.",
   highlevel: "RyzeOS stops sending and reading texts through HighLevel. New leads from the HighLevel lead link still come in, so no leads are lost. Replies that come in while it's off show up once it's back on.",
 };
 
@@ -106,6 +108,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
     live("goodleap", goodleapStatus), getSetting("goodleap.categoryId"), getSetting("goodleap.submitterEmail"), getSetting("arcsite.projectOwner"),
     live("email", emailStatus), live("stripe", stripeStatus), live("patriot", patriotStatus), headers()]);
   const qb = await live("quickbooks", qboStatus);
+  const gcal = await gcalConnections();
   const site = stripeSite(h);
   const removed = (Object.keys(INTEGRATIONS) as IntegrationId[]).filter((id) => states[id] === "removed");
   const keyList = (keys: Record<string, boolean>, optional: string[] = []) => (
@@ -298,6 +301,23 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
           </div>
         )}
       </>; }}</IntegrationCard>
+
+      <IntegrationCard id="googlecalendar" title="Google Calendar (staff calendars)" state={states.googlecalendar} owner={owner}
+        status={() => <>{dot(gcalKeysSet() ? true : null)}{gcalKeysSet() ? `Ready · ${gcal.length} ${gcal.length === 1 ? "person" : "people"} connected` : "Keys not set yet"}</>}>{() => <>
+        {keyList({ GOOGLE_CALENDAR_CLIENT_ID: !!process.env.GOOGLE_CALENDAR_CLIENT_ID?.trim(), GOOGLE_CALENDAR_CLIENT_SECRET: !!process.env.GOOGLE_CALENDAR_CLIENT_SECRET?.trim() })}
+        <p className="text-sm text-slate-600">Each person connects their own Google Calendar in My account. Their RyzeOS appointments, installs, tasks, events and time off go on a &quot;RyzeOS&quot; calendar in their Google account, and their Google busy times block that time in RyzeOS (Open slots, online booking, assigning). Only &quot;busy&quot; is read, never event details. Practice customers never sync. Every 5 minutes.</p>
+        <div className="space-y-2 border-t border-slate-100 pt-3 text-sm text-slate-600">
+          <p>Authorized redirect URI for your Google Cloud OAuth client (copy it exactly):</p>
+          <div className="flex flex-wrap items-center gap-2"><code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs select-all break-all">{gcalRedirectUri()}</code><CopyLink text={gcalRedirectUri()} label="Copy" className="rounded-md bg-violet-700 px-3 py-1 text-sm font-medium text-white" /></div>
+        </div>
+        {gcal.length > 0 && (
+          <ul className="divide-y divide-slate-100 border-t border-slate-100 pt-1 text-sm" data-testid="gcal-people">{gcal.map((c) => (
+            <li key={c.userId} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 py-2">
+              {dot(c.needsReconnect || c.lastError ? false : true)}<span className="font-medium text-slate-800">{c.user.name}</span>
+              <span className="text-slate-500">{[c.googleEmail, c.push && c.pull ? "both ways" : c.push ? "to Google only" : "busy times only"].filter(Boolean).join(" · ")}</span>
+              {(c.needsReconnect || c.lastError) && <span className="basis-full text-xs text-red-700">{c.lastError}</span>}
+            </li>))}</ul>)}
+      </>}</IntegrationCard>
 
       {removed.length > 0 && (
         <section className="rounded-xl border border-dashed border-slate-300 p-5 space-y-3" data-testid="removed-integrations">

@@ -60,13 +60,17 @@ export default async function CalendarItemPage({ params }: { params: Promise<{ k
     const o = await db.timeOff.findUnique({ where: { id }, include: { user: { select: { name: true } }, createdBy: { select: { id: true, name: true } } } });
     if (!o) notFound();
     if (user.role.ownRecordsOnly && o.userId !== user.id) notFound();
-    title = `${o.user.name} is off`; when = whenLabel(o); day = ymd(o.startAt);
-    rows = [
+    const google = o.source === "google";
+    title = google ? `${o.user.name} is busy` : `${o.user.name} is off`; when = whenLabel(o); day = ymd(o.startAt);
+    rows = google ? [
+      ["From", "Their own Google Calendar (only the time shows, never the details)"],
+      ["Open slots", "Nobody can book them over it. To change it, they change it in Google Calendar; RyzeOS catches up within 5 minutes."],
+    ] : [
       ...(o.reason ? [["Reason", o.reason] as [string, React.ReactNode]] : []),
       ["Booked by", o.createdBy.name],
       ["Open slots", "Takes this person out of Open slots and online booking if they're a sales rep"],
     ];
-    canEdit = canDelete = canBookTimeOffFor(session, o.userId);
+    canEdit = canDelete = !google && canBookTimeOffFor(session, o.userId);
     deleteAction = deleteTimeOffAction;
   }
 
@@ -77,7 +81,7 @@ export default async function CalendarItemPage({ params }: { params: Promise<{ k
         <div className="flex gap-3 p-4">
           <span className={`w-1.5 shrink-0 self-stretch rounded-full ${TONE[k]}`} />
           <div className="min-w-0 space-y-1">
-            <p className="text-sm font-medium uppercase tracking-wide text-slate-500">{KINDS[k]}</p>
+            <p className="text-sm font-medium uppercase tracking-wide text-slate-500">{title.endsWith(" is busy") ? "Busy" : KINDS[k]}</p>
             <h1 className="text-2xl font-bold leading-tight text-slate-900">{title}</h1>
             <p className="text-base text-slate-700">{when}</p>
           </div>

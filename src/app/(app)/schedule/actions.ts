@@ -119,6 +119,7 @@ export async function saveTimeOffAction(f: FormData) {
     if (id) {
       const cur = await db.timeOff.findUnique({ where: { id } });
       if (!cur || !(canBookTimeOffFor(s, cur.userId))) throw new Error("You can't change that time off.");
+      if (cur.source === "google") throw new Error("That busy time comes from Google Calendar. Change it there.");
     }
     await saveTimeOff({ userId, ...w, reason: str(f, "reason") }, s.user.id, id || undefined);
   } catch (e) {
@@ -132,6 +133,7 @@ export async function deleteTimeOffAction(f: FormData) {
   const s = await requireAccess("scheduling");
   const t = await db.timeOff.findUnique({ where: { id: str(f, "id") } });
   if (!t || !(canBookTimeOffFor(s, t.userId))) throw new Error("You can't delete that time off.");
+  if (t.source === "google") throw new Error("That busy time comes from Google Calendar. Change it there.");
   await deleteTimeOff(t.id, s.user.id);
   done(t.startAt.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }));
 }

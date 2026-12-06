@@ -2,6 +2,7 @@
 import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
 import { audit } from "@/lib/audit";
+import { db } from "@/lib/db";
 import { sendText } from "@/lib/texting";
 import { renderEmail, sendEmail } from "@/lib/email";
 import { syncProject } from "@/lib/arcsite";
@@ -27,6 +28,8 @@ export async function integrationSwitchAction(f: FormData) {
   // Removing QuickBooks also cancels the sign-in at Intuit (its saved sign-in is cleared below with its other settings).
   if (key === "quickbooks" && to === "removed") await (await import("@/lib/quickbooks")).qboDisconnect().catch(() => null);
   await setIntegrationState(key, to === "on" ? null : (to as "off" | "removed"), user.id);
+  // Google busy times can't be kept up to date while it's off, so they stop blocking slots (read again when it's back on).
+  if (key === "googlecalendar" && to !== "on") await db.timeOff.deleteMany({ where: { source: "google" } });
   await audit(user.id, "integration", key, to === "on" ? "switch_on" : to === "off" ? "switch_off" : "remove");
   back(`ok=${encodeURIComponent(to === "on" ? `${name} is switched on.` : to === "off" ? `${name} is switched off. Nothing was deleted; switch it back on any time.` : `${name} was removed from RyzeOS.`)}${to === "removed" ? "" : `#${key}`}`);
 }

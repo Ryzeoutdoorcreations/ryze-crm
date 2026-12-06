@@ -104,8 +104,8 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
       sub: [e.location, e.people.length ? e.people.map((p) => p.name.split(" ")[0]).join(", ") : "Whole team"].filter(Boolean).join(" · ") });
   for (const o of extra.timeOff) for (const d of daysCovered(o, from, count)) {
     const whole = o.allDay || (ymd(o.startAt) < d && ymd(o.endAt) > d);
-    put(d, { key: `o${o.id}`, kind: "timeoff", id: o.id, title: `${o.user.name} off`, allDay: whole, startMin: whole ? 0 : azMinutes(o.startAt), mins: (o.endAt.getTime() - o.startAt.getTime()) / 60_000,
-      when: whole ? "All day" : `${clock(o.startAt)} – ${clock(o.endAt)}`, people: [o.userId], sub: o.reason ?? undefined });
+    put(d, { key: `o${o.id}`, kind: "timeoff", id: o.id, title: o.source === "google" ? `${o.user.name} busy` : `${o.user.name} off`, allDay: whole, startMin: whole ? 0 : azMinutes(o.startAt), mins: (o.endAt.getTime() - o.startAt.getTime()) / 60_000,
+      when: whole ? "All day" : `${clock(o.startAt)} – ${clock(o.endAt)}`, people: [o.userId], sub: o.source === "google" ? "Google Calendar" : o.reason ?? undefined });
   }
   for (const v of installs) {
     if (!v.startAt || !v.job) continue;

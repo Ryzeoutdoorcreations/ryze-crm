@@ -68,6 +68,9 @@ const islandSelectors = [
   ...["600", "700", "800", "900", "950"].map((s) => `[class*="bg-slate-${s}"]`),
   '[class*="bg-black"]',
   ...PALETTES.filter((p) => p !== "slate").flatMap((p) => ["500", "600", "700", "800", "900"].map((s) => `[class*="bg-${p}-${s}"]`)),
+  // Dark gradient cards (e.g. bg-gradient-to-br from-violet-800 to-slate-900 with white text) stay dark too.
+  ...["600", "700", "800", "900", "950"].map((s) => `[class*="from-slate-${s}"]`),
+  ...PALETTES.filter((p) => p !== "slate").flatMap((p) => ["500", "600", "700", "800", "900"].map((s) => `[class*="from-${p}-${s}"]`)),
 ];
 
 const DARK = [".theme-dark", "@media (prefers-color-scheme: dark)"] as const;

@@ -114,3 +114,40 @@ export async function synthesize(text: string, voiceName: string, style: string,
   if (!j?.audioContent) return { error: "Couldn't make the voice clip.", status: 502 };
   return { audio: Buffer.from(j.audioContent, "base64"), model: gemini ? `tts:${GEMINI_TTS_MODEL}` : "tts:chirp3-hd" };
 }
+
+export type ElevenUsage = {
+  tier: string; status: string; used: number; limit: number; resetsAt: Date | null; currency: string;
+  nextBill: { cents: number; at: Date | null } | null; overage: number; overageOn: boolean;
+};
+
+/** What the ElevenLabs account has used this billing period (David 2026-12-06: "how do I know how much I've spent"). */
+export async function elevenUsage(): Promise<ElevenUsage | { error: string }> {
+  const key = process.env.ELEVENLABS_API_KEY;
+  if (!key) return { error: "ElevenLabs isn't set up." };
+  const base = process.env.ELEVENLABS_BASE_URL ?? "https://api.elevenlabs.io";
+  const r = await fetch(`${base}/v1/user/subscription`, { headers: { "xi-api-key": key }, cache: "no-store" }).catch(() => null);
+  if (!r) return { error: "Couldn't reach ElevenLabs." };
+  if (!r.ok) {
+    const detail = await r.text().catch(() => "");
+    let msg = detail.slice(0, 200);
+    try { const d = JSON.parse(detail) as { detail?: { message?: string; status?: string } | string }; msg = typeof d.detail === "string" ? d.detail : d.detail?.message ?? msg; } catch {}
+    // Keys made with limited access need "User: Read" turned on to see the plan and usage.
+    if (r.status === 401 || /permission/i.test(msg)) return { error: "permission" };
+    return { error: `ElevenLabs said: ${msg || `error ${r.status}`}` };
+  }
+  const j = (await r.json().catch(() => null)) as {
+    tier?: string; status?: string; character_count?: number; character_limit?: number; next_character_count_reset_unix?: number | null;
+    currency?: string | null; next_invoice?: { amount_due_cents?: number; next_payment_attempt_unix?: number | null } | null;
+    current_overage?: { amount?: string | number } | null; max_credit_limit_extension?: number | string | null;
+  } | null;
+  if (!j) return { error: "ElevenLabs sent back something unexpected." };
+  const at = (u?: number | null) => (u ? new Date(u * 1000) : null);
+  return {
+    tier: String(j.tier ?? "unknown"), status: String(j.status ?? ""),
+    used: Number(j.character_count) || 0, limit: Number(j.character_limit) || 0,
+    resetsAt: at(j.next_character_count_reset_unix), currency: String(j.currency ?? "usd").toUpperCase(),
+    nextBill: j.next_invoice ? { cents: Number(j.next_invoice.amount_due_cents) || 0, at: at(j.next_invoice.next_payment_attempt_unix) } : null,
+    overage: Number(j.current_overage?.amount) || 0,
+    overageOn: j.max_credit_limit_extension === "unlimited" || Number(j.max_credit_limit_extension) > 0,
+  };
+}

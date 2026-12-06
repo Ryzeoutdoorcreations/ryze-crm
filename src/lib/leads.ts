@@ -124,9 +124,10 @@ export async function checkClash(repId: string, startAt: Date, endAt: Date, exce
   const clash = await db.appointment.findFirst({ where: { OR: [{ assignedToId: repId }, { shadows: { some: { id: repId } } }], status: { in: ["scheduled", "confirmed"] }, customer: { isTest: false }, startAt: { lt: endAt }, endAt: { gt: startAt },
     ...(exceptId ? { NOT: { id: exceptId } } : {}) }, include: { customer: { select: { displayName: true } } } });
   if (clash) throw new Error(`${who} already has ${clash.customer.displayName} at that time.`);
-  const off = await db.timeOff.findFirst({ where: { userId: repId, startAt: { lt: endAt }, endAt: { gt: startAt } }, select: { reason: true } });
+  const off = await db.timeOff.findFirst({ where: { userId: repId, startAt: { lt: endAt }, endAt: { gt: startAt } }, select: { reason: true, source: true }, orderBy: { source: { sort: "asc", nulls: "first" } } });
   if (off) {
     const name = who === "That rep" ? (await db.user.findUnique({ where: { id: repId }, select: { name: true } }))?.name ?? who : who;
+    if (off.source === "google") throw new Error(`${name} is busy then (on their Google Calendar).`);
     throw new Error(`${name} has time off then${off.reason ? ` (${off.reason})` : ""}.`);
   }
 }

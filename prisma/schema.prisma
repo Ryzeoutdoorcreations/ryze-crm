@@ -62,20 +62,20 @@ model User {
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 
-  ownedOpportunities Opportunity[]          @relation("OpportunityOwner")
-  setOpportunities   Opportunity[]          @relation("OpportunitySetter")
+  ownedOpportunities Opportunity[]             @relation("OpportunityOwner")
+  setOpportunities   Opportunity[]             @relation("OpportunitySetter")
   assignedCustomers  Customer[]
   activities         Activity[]
   appointments       Appointment[]
-  shadowAppointments Appointment[]          @relation("AppointmentShadows")
+  shadowAppointments Appointment[]             @relation("AppointmentShadows")
   auditLogs          AuditLog[]
-  managedJobs        Job[]                  @relation("JobProjectManager")
-  tasksCreated       Task[]                 @relation("TaskCreator")
+  managedJobs        Job[]                     @relation("JobProjectManager")
+  tasksCreated       Task[]                    @relation("TaskCreator")
   taskAssignments    TaskAssignee[]
-  calendarEventsMade CalendarEvent[]        @relation("CalendarEventCreator")
-  calendarEvents     CalendarEvent[]        @relation("CalendarEventPeople")
-  timeOff            TimeOff[]              @relation("TimeOffPerson")
-  timeOffBooked      TimeOff[]              @relation("TimeOffBooker")
+  calendarEventsMade CalendarEvent[]           @relation("CalendarEventCreator")
+  calendarEvents     CalendarEvent[]           @relation("CalendarEventPeople")
+  timeOff            TimeOff[]                 @relation("TimeOffPerson")
+  timeOffBooked      TimeOff[]                 @relation("TimeOffBooker")
   crewMember         CrewMember?
   onboarding         OnboardingSubmission[]
   chatMemberships    ChatMember[]
@@ -87,18 +87,19 @@ model User {
   checklistTicks     JobChecklistItem[]
   jobPhotos          JobPhoto[]
   jobCheckIns        JobCheckIn[]
-  punchItemsAdded    PunchItem[]            @relation("PunchAddedBy")
-  punchItemsDone     PunchItem[]            @relation("PunchDoneBy")
+  punchItemsAdded    PunchItem[]               @relation("PunchAddedBy")
+  punchItemsDone     PunchItem[]               @relation("PunchDoneBy")
   signOffsTaken      JobSignOff[]
   eventStaff         EventStaff?
   eventShifts        EventShift[]
-  timeEntries        TimeEntry[]            @relation("TimeEntryWorker")
-  eventLeads         Opportunity[]          @relation("OpportunityEventWorker")
-  noSaleReports      NoSaleReport[]         @relation("NoSaleRep")
+  timeEntries        TimeEntry[]               @relation("TimeEntryWorker")
+  eventLeads         Opportunity[]             @relation("OpportunityEventWorker")
+  noSaleReports      NoSaleReport[]            @relation("NoSaleRep")
   textsSent          TextMessage[]
   photo              UserPhoto?
-  pergolaInstalls    PergolaInstall[]       @relation("PergolaInstaller")
-  pergolaDrafts      PergolaDraft[]         @relation("PergolaDrafts")
+  pergolaInstalls    PergolaInstall[]          @relation("PergolaInstaller")
+  pergolaDrafts      PergolaDraft[]            @relation("PergolaDrafts")
+  googleCalendar     GoogleCalendarConnection?
 }
 
 /// A person's profile photo (square JPEG, about 600px), kept apart from User so user lists never load the bytes.
@@ -1152,6 +1153,9 @@ model TimeOff {
   endAt       DateTime
   allDay      Boolean  @default(true)
   reason      String?
+  /// null = booked in RyzeOS. "google" = a busy time read from the person's own Google Calendar (src/lib/google-calendar.ts):
+  /// no details are kept, it can't be edited in RyzeOS, and it's replaced on every sync.
+  source      String?
   createdById String
   createdBy   User     @relation("TimeOffBooker", fields: [createdById], references: [id])
   createdAt   DateTime @default(now())
@@ -2820,4 +2824,47 @@ model AcademyRoleplay {
   endedAt    DateTime?
 
   @@index([userId])
+}
+
+/// A staff member's own Google Calendar, connected from My account (David, 2026-12-06). src/lib/google-calendar.ts
+/// RyzeOS → Google: their appointments, installs, tasks, events and time off go on a "RyzeOS" calendar in their Google account.
+/// Google → RyzeOS: busy times on their main Google calendar block that time in RyzeOS (saved as TimeOff with source "google").
+model GoogleCalendarConnection {
+  userId          String    @id
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  googleEmail     String?
+  /// The "RyzeOS" calendar RyzeOS made in their Google account
+  calendarId      String?
+  /// Encrypted (AES-256-GCM, key from AUTH_SECRET)
+  refreshTokenEnc String
+  accessToken     String?
+  accessExpiresAt DateTime?
+  /// Send RyzeOS work to Google
+  push            Boolean   @default(true)
+  /// Block RyzeOS time when they're busy in Google
+  pull            Boolean   @default(true)
+  /// Google said the sign-in no longer works (they removed access); they need to tap Connect again
+  needsReconnect  Boolean   @default(false)
+  lastSyncAt      DateTime?
+  lastError       String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([lastSyncAt])
+}
+
+/// Which Google event each RyzeOS item became on someone's RyzeOS calendar, so it's updated or removed instead of doubled.
+model GoogleCalendarItem {
+  id        String   @id @default(cuid())
+  userId    String
+  /// "appt:<id>", "visit:<id>", "task:<id>", "event:<id>", "off:<id>", "booth:<eventId>:<day>", "pergola-visit:<id>", "pergola:<id>"
+  key       String
+  eventId   String
+  /// Hash of what was last sent, so unchanged items aren't sent again
+  hash      String
+  startAt   DateTime
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, key])
+  @@index([userId, startAt])
 }

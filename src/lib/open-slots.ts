@@ -95,9 +95,10 @@ export async function slotBoard(c?: SlotConfig, now = new Date()): Promise<SlotD
     where: { type: "sales", status: { not: "cancelled" }, customer: { isTest: false }, startAt: { gte: azAt(today, "00:00"), lt: azAt(addDay(last, 1), "00:00") } },
     select: { startAt: true, customer: { select: { billingCity: true } }, opportunity: { select: { property: { select: { city: true } } } } } }) : [];
   // Sales reps with time off: each one off during a start time takes one appointment out of it (David, 2026-12-02).
+  // Busy times from a rep's own Google Calendar (source "google") count the same way.
   const off = cfg.times.length ? await db.timeOff.findMany({
     where: { startAt: { lt: azAt(addDay(last, 1), "00:00") }, endAt: { gt: azAt(today, "00:00") }, user: { active: true, deletedAt: null, role: { key: "sales_rep" } } },
-    select: { userId: true, startAt: true, endAt: true, user: { select: { name: true } } } }) : [];
+    select: { userId: true, startAt: true, endAt: true, source: true, user: { select: { name: true } } } }) : [];
   /** Distinct reps off at a start time (an appointment there runs about 90 minutes). */
   const offAt = (d: string, t: string) => {
     const s = azAt(d, t), e = new Date(s.getTime() + 90 * 60_000);
@@ -123,7 +124,7 @@ export async function slotBoard(c?: SlotConfig, now = new Date()): Promise<SlotD
       const past = azAt(d, t) <= now;
       return { time: t, capacity, booked: b, open: past ? 0 : Math.max(0, capacity - b), past, regions: regions.get(`${d} ${t}`) ?? {} };
     });
-    const dayOff = [...new Set(off.filter((o) => o.startAt < azAt(addDay(d, 1), "00:00") && o.endAt > azAt(d, "00:00")).map((o) => o.user.name))];
+    const dayOff = [...new Set(off.filter((o) => !o.source && o.startAt < azAt(addDay(d, 1), "00:00") && o.endAt > azAt(d, "00:00")).map((o) => o.user.name))];
     days.push({ date: d, changed: !!cfg.dates[d], off: dayOff, slots, open: slots.reduce((n, s) => n + s.open, 0),
       booked: slots.reduce((n, s) => n + s.booked, 0), capacity: slots.reduce((n, s) => n + s.capacity, 0) });
   }

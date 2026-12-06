@@ -41,7 +41,7 @@ export default async function NewCalendarItem({ searchParams }: { searchParams: 
   ]);
   if (id && !task && !event && !off) notFound();
   if (event && !canEditEvent(session, event.createdById)) notFound();
-  if (off && !canBookTimeOffFor(session, off.userId)) notFound();
+  if (off && (off.source === "google" || !canBookTimeOffFor(session, off.userId))) notFound();
   if (task && user.role.ownRecordsOnly && task.createdById !== user.id && !task.assignees.some((a) => a.userId === user.id)) notFound();
 
   const asHit = (c: { id: string; displayName: string; billingStreet1: string | null; billingCity: string | null; billingZip: string | null } | null | undefined): CustomerHit | null =>

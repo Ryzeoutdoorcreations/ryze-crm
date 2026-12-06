@@ -135,12 +135,12 @@ async function busyReps(appts: { id: string; startAt: Date; endAt: Date }[]) {
   const [others, off] = await Promise.all([
     db.appointment.findMany({ where: { status: { in: ["scheduled", "confirmed"] }, customer: { isTest: false }, startAt: { lt: to }, endAt: { gt: from }, NOT: { id: { in: appts.map((a) => a.id) } } },
       select: { startAt: true, endAt: true, assignedToId: true, shadows: { select: { id: true } }, customer: { select: { displayName: true } } } }),
-    db.timeOff.findMany({ where: { startAt: { lt: to }, endAt: { gt: from } }, select: { userId: true, startAt: true, endAt: true } }),
+    db.timeOff.findMany({ where: { startAt: { lt: to }, endAt: { gt: from } }, select: { userId: true, startAt: true, endAt: true, source: true } }),
   ]);
   for (const a of appts) {
     const m: Record<string, string> = (out[a.id] = {});
     const overlaps = (x: { startAt: Date; endAt: Date }) => x.startAt < a.endAt && x.endAt > a.startAt;
-    for (const t of off) if (overlaps(t)) m[t.userId] = "Time off";
+    for (const t of off) if (overlaps(t) && (!m[t.userId] || !t.source)) m[t.userId] = t.source === "google" ? "Busy (Google Calendar)" : "Time off";
     for (const o of others) if (overlaps(o)) for (const id of [o.assignedToId, ...o.shadows.map((s) => s.id)]) if (id && !m[id]) m[id] = `Busy: ${o.customer.displayName}`;
   }
   return out;

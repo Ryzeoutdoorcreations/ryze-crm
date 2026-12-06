@@ -12,8 +12,9 @@ const usd = (n: number) => n.toLocaleString("en-US", { style: "currency", curren
 
 async function quoteAudience(quoteId: string) {
   const q = await db.quote.findUnique({ where: { id: quoteId }, select: { number: true, title: true, createdById: true,
-    customer: { select: { displayName: true } }, opportunity: { select: { ownerId: true, owner: { select: { name: true } } } } } });
-  if (!q) return null;
+    customer: { select: { displayName: true, isTest: true } }, opportunity: { select: { ownerId: true, owner: { select: { name: true } } } } } });
+  // Training practice customers never alert anyone.
+  if (!q || q.customer.isTest) return null;
   const repId = q.opportunity?.ownerId ?? q.createdById ?? null;
   const people = await db.user.findMany({ where: { active: true, deletedAt: null, OR: [{ role: { key: { in: MANAGER_ROLES } } }, ...(repId ? [{ id: repId }] : [])] },
     select: { id: true, email: true, name: true } });

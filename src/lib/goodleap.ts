@@ -224,6 +224,7 @@ export async function refreshOpenLoans() {
  */
 export async function sendApplication(p: { quoteId: string; offerId: string; email: string; here?: boolean; returnUrl?: string }, userId: string | null) {
   const q = await db.quote.findUniqueOrThrow({ where: { id: p.quoteId }, include: { customer: true, property: true } });
+  if (q.customer.isTest) throw new Error("This is a practice customer, so nothing goes to GoodLeap.");
   const email = p.email.trim().toLowerCase();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error("Enter the customer's email address.");
   if (!p.offerId) throw new Error("Pick a loan program.");

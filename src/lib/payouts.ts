@@ -51,7 +51,7 @@ const jobInclude = {
 
 async function loadJobs(jobIds?: string[], ownerId?: string) {
   return db.job.findMany({
-    where: { ...(jobIds ? { id: { in: jobIds } } : {}), ...(ownerId ? { opportunity: { ownerId } } : {}), quote: { contract: { status: "signed" } } },
+    where: { ...(jobIds ? { id: { in: jobIds } } : {}), ...(ownerId ? { opportunity: { ownerId } } : {}), quote: { contract: { status: "signed" } }, customer: { isTest: false } },
     include: jobInclude, orderBy: { number: "desc" }, take: jobIds ? undefined : 400,
   });
 }

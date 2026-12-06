@@ -116,6 +116,11 @@ export async function deleteLine(formData: FormData) {
   await recalc(line.option.quoteId);
 }
 
+/** Training practice customers: no manager is asked, so the rep can finish the practice run (the walkthrough explains real approvals). */
+async function practiceQuote(quoteId: string) {
+  return !!(await db.quote.findUnique({ where: { id: quoteId }, select: { customer: { select: { isTest: true } } } }))?.customer.isTest;
+}
+
 export async function setDiscount(formData: FormData) {
   const session = await requireAccess("quotes", "edit");
   const { user, perms } = session;
@@ -126,7 +131,7 @@ export async function setDiscount(formData: FormData) {
   const amount = str(formData, "mode") === "percent" ? (best * num(formData, "discount")) / 100 : num(formData, "discount");
   const { percent } = applyDiscount(best, amount);
   const limit = await getSetting("quotes.discountApprovalPercent");
-  const needsApproval = percent > limit && !can(perms, "quotes", "approve");
+  const needsApproval = percent > limit && !can(perms, "quotes", "approve") && !(await practiceQuote(quoteId));
   await db.quote.update({ where: { id: quoteId }, data: { discount: amount, discountStatus: amount <= 0 ? "none" : needsApproval ? "pending" : "approved",
     discountApprovedById: needsApproval || amount <= 0 ? null : user.id } });
   await audit(user.id, "quote", quoteId, "discount", { amount, percent: Math.round(percent * 10) / 10, needsApproval });
@@ -222,7 +227,7 @@ export async function setIncentive(formData: FormData) {
   const expires = ends === "today" ? new Date(`${new Date().toLocaleDateString("en-CA", { timeZone: "America/Phoenix" })}T23:59:00-07:00`) : new Date(Date.now() + (Number(ends) || 48) * 3_600_000);
   const { percent } = applyDiscount(best, Number(q.discount) + amount);
   const limit = await getSetting("quotes.discountApprovalPercent");
-  const status = percent > limit && !can(perms, "quotes", "approve") ? "pending" : "approved";
+  const status = percent > limit && !can(perms, "quotes", "approve") && !(await practiceQuote(quoteId)) ? "pending" : "approved";
   await db.quote.update({ where: { id: quoteId }, data: { incentiveAmount: amount, incentiveLabel: str(formData, "label").slice(0, 80) || "Sign today and save", incentiveExpiresAt: expires, incentiveStatus: status } });
   await audit(user.id, "quote", quoteId, "incentive", { amount, expires, status });
   if (status === "pending") await alertIncentiveNeedsApproval(quoteId, user.id, { amount, label: str(formData, "label").slice(0, 80) || "Sign today and save" }).catch((e) => console.error("approval alert", e));

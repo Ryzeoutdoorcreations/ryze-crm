@@ -195,7 +195,8 @@ export async function syncRecentTexts() {
 export async function sendCustomerText(customerId: string, body: string, userId: string | null, media?: string[]) {
   const text = body.trim();
   if (!text) throw new Error("Type a message.");
-  const c = await db.customer.findUnique({ where: { id: customerId }, select: { phone: true, displayName: true, ghlContactId: true, textOptOut: true } });
+  const c = await db.customer.findUnique({ where: { id: customerId }, select: { phone: true, displayName: true, ghlContactId: true, textOptOut: true, isTest: true } });
+  if (c?.isTest) throw new Error("This is a practice customer, so no text was sent.");
   if (!c?.phone) throw new Error("This customer has no phone number.");
   if (c.textOptOut) throw new Error(`${c.displayName} texted STOP, so texts to them are blocked. They can text START to Ryze's number to turn texts back on.`);
   const phone = e164(c.phone) ?? c.phone;

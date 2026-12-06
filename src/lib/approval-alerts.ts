@@ -9,7 +9,9 @@ import { approvers, notify } from "./notifications";
 const usd = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 
 async function quoteInfo(quoteId: string) {
-  return db.quote.findUnique({ where: { id: quoteId }, select: { number: true, createdById: true, customer: { select: { displayName: true } }, opportunity: { select: { ownerId: true } } } });
+  const q = await db.quote.findUnique({ where: { id: quoteId }, select: { number: true, createdById: true, customer: { select: { displayName: true, isTest: true } }, opportunity: { select: { ownerId: true } } } });
+  // Training practice customers never alert managers.
+  return q?.customer.isTest ? null : q;
 }
 
 async function who(userId: string) {
@@ -40,8 +42,8 @@ export async function alertIncentiveNeedsApproval(quoteId: string, requesterId: 
 
 /** The rep asked to go ahead without the deposit. */
 export async function alertDepositWaiverNeedsApproval(contractId: string, requesterId: string, reason: string) {
-  const c = await db.contract.findUnique({ where: { id: contractId }, select: { number: true, customer: { select: { displayName: true } } } });
-  if (!c) return;
+  const c = await db.contract.findUnique({ where: { id: contractId }, select: { number: true, customer: { select: { displayName: true, isTest: true } } } });
+  if (!c || c.customer.isTest) return;
   await notify(await approvers(requesterId), "approval", {
     title: `🙋 Approval needed: no deposit for ${c.customer.displayName}`,
     body: `${await who(requesterId)} asked to skip the deposit on contract #${c.number}: "${reason.trim().slice(0, 140)}"`,
@@ -62,7 +64,8 @@ export async function alertQuoteDecision(quoteId: string, deciderId: string, wha
 }
 
 export async function alertDepositWaiverDecision(contractId: string, deciderId: string, approved: boolean) {
-  const c = await db.contract.findUnique({ where: { id: contractId }, select: { number: true, createdById: true, customer: { select: { displayName: true } }, opportunity: { select: { ownerId: true } } } });
+  const c = await db.contract.findUnique({ where: { id: contractId }, select: { number: true, createdById: true, customer: { select: { displayName: true, isTest: true } }, opportunity: { select: { ownerId: true } } } });
+  if (c?.customer.isTest) return;
   const rep = c?.opportunity?.ownerId ?? c?.createdById;
   if (!c || !rep || rep === deciderId) return;
   await notify([rep], "approval_decision", {

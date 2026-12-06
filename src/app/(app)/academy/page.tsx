@@ -4,16 +4,21 @@ import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { ensureAcademy } from "@/lib/academy-seed";
 import { assignmentsFor, audiencesForSession, canManageAcademy, canSeeTeam, learnerCourseWhere, progressFor } from "@/lib/academy-server";
-import { CourseCard, DueChip } from "@/components/academy/ui";
-import { startTrainingForm } from "../training/actions";
+import { CourseCard, DueChip, azDate } from "@/components/academy/ui";
+import { can } from "@/lib/permissions";
+import { tourInfo } from "@/lib/tutorials";
+import { startPracticeForm, startTrainingForm } from "../training/actions";
 
 /**
  * Ryze Academy home (David 2026-12-05): your assigned courses, every category, search, sales practice and certificates.
  */
-export default async function AcademyHome() {
+export default async function AcademyHome({ searchParams }: { searchParams: Promise<{ practiced?: string }> }) {
   const s = await getSession();
   if (!s) redirect("/login");
   await ensureAcademy();
+  const sp = await searchParams;
+  const canPractice = can(s.perms, "quotes", "create");
+  const lastPractice = canPractice ? await db.tutorialRun.findFirst({ where: { userId: s.user.id, tour: "practice" }, orderBy: { updatedAt: "desc" } }) : null;
   const where = learnerCourseWhere(s);
   const [assigned, categories, certs, scenarios] = await Promise.all([
     assignmentsFor(s.user),
@@ -52,6 +57,20 @@ export default async function AcademyHome() {
           </div>
         </div>
       </header>
+
+      {sp.practiced && <p className="rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-900">🎉 Practice run finished. The practice customer, quote and contract are deleted. Run it again any time.</p>}
+
+      {canPractice && (
+        <section data-tour="train-now" className="rounded-2xl bg-gradient-to-br from-violet-700 to-fuchsia-700 p-5 text-white shadow-sm">
+          <p className="text-3xl" aria-hidden>🎯</p>
+          <h2 className="mt-1 text-xl font-bold">Train now: a whole sale, hands-on</h2>
+          <p className="mt-1 text-[15px] text-violet-100">{tourInfo("practice").blurb} RyzeOS makes the practice customer for you and walks you through every screen.</p>
+          <p className="mt-2 text-sm text-violet-200">About {tourInfo("practice").minutes} minutes{lastPractice?.status === "done" ? ` · Last finished ${azDate(lastPractice.finishedAt ?? lastPractice.updatedAt)}` : ""} · No card is charged, nobody gets a text or email, and nothing shows in reports or commissions. The practice customer is deleted when you finish.</p>
+          <form action={startPracticeForm} className="mt-4">
+            <button className="w-full rounded-xl bg-white py-3.5 text-lg font-semibold text-violet-800">{lastPractice?.status === "active" ? "Start over" : "Train now"}</button>
+          </form>
+        </section>
+      )}
 
       {(manage || canSeeTeam(s.user.role.key)) && (
         <nav className="flex flex-wrap gap-2">

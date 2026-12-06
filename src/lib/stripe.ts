@@ -105,6 +105,8 @@ async function owedNow(invoiceId: string) {
   const inv = await loadInvoice({ id: invoiceId });
   // Jobber invoices are collected in Jobber, never paid or charged from RyzeOS.
   if (!inv || inv.status === "void" || inv.status === "draft" || inv.jobberId) return { inv, amount: 0, label: "" };
+  // Training practice (test) customers: nothing is ever charged, so no Pay button, Stripe checkout or card charge.
+  if (inv.customer.isTest) return { inv, amount: 0, label: "" };
   const balance = Math.max(Number(inv.balance), 0);
   if (inv.kind === "project" && inv.rows.length) {
     const [dep, rest] = inv.rows;

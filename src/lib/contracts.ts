@@ -285,6 +285,8 @@ export async function requestDepositWaiver(contractId: string, reason: string, u
   await db.contract.update({ where: { id: contractId }, data: { depositWaiver: "pending", depositWaiverReason: reason.trim().slice(0, 500), depositWaiverById: null } });
   await db.activity.create({ data: { type: "approval_needed", body: `No deposit on contract #${c.number}: manager approval needed (${reason.trim().slice(0, 200)})`, customerId: c.customerId, opportunityId: c.opportunityId, userId } });
   await audit(userId, "contract", contractId, "deposit_waiver_requested", { reason });
+  // Training practice customers: approved straight away, so the practice run can go on (nobody is asked).
+  if ((await db.customer.findUnique({ where: { id: c.customerId }, select: { isTest: true } }))?.isTest) return decideDepositWaiver(contractId, true, userId);
   await alertDepositWaiverNeedsApproval(contractId, userId, reason).catch((e) => console.error("approval alert", e));
 }
 

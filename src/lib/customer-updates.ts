@@ -78,8 +78,9 @@ const fill = (t: string, v: Record<string, string>) => t.replace(/\{(\w+)\}/g, (
 
 /** Sends one update by text and email (whichever the customer has and Ryze has connected). Never throws. */
 export async function sendUpdate(jobId: string, kind: UpdateKind, body: string, userId: string | null, ref?: string) {
-  const job = await db.job.findUniqueOrThrow({ where: { id: jobId }, select: { customerId: true, customer: { select: { phone: true, email: true, displayName: true, firstName: true, textOptOut: true } } } });
+  const job = await db.job.findUniqueOrThrow({ where: { id: jobId }, select: { customerId: true, customer: { select: { phone: true, email: true, displayName: true, firstName: true, textOptOut: true, isTest: true } } } });
   const c = job.customer;
+  if (c.isTest) return { error: "This is a practice customer, so nothing was sent." };
   const done: string[] = [], failed: string[] = [];
   // Through the customer's text thread, so it shows on their Texts tab and a STOP is honored.
   if (c.phone && !c.textOptOut && (await textingReady())) {

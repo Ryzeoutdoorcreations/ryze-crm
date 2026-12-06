@@ -27,14 +27,21 @@ export default async function TrainingSettings({ searchParams }: { searchParams:
   // Training library progress: lessons done in their own role's tab.
   const doneBy = new Map<string, Set<string>>();
   for (const d of lessonsDone) { if (!doneBy.has(d.userId)) doneBy.set(d.userId, new Set()); doneBy.get(d.userId)!.add(d.lesson); }
+  // "Train now" practice sales runs are counted on their own line, not as the role walkthrough.
+  const walk = runs.filter((r) => r.tour !== "practice");
+  const practiced = new Map<string, { n: number; last: Date }>();
+  for (const r of runs) if (r.tour === "practice" && r.status === "done") {
+    const p = practiced.get(r.userId), at = r.finishedAt ?? r.updatedAt;
+    practiced.set(r.userId, { n: (p?.n ?? 0) + 1, last: p && p.last > at ? p.last : at });
+  }
   const latest = new Map<string, (typeof runs)[number]>();
-  for (const r of runs) if (!latest.has(r.userId)) latest.set(r.userId, r);
-  const everDone = new Set(runs.filter((r) => r.status === "done").map((r) => r.userId));
+  for (const r of walk) if (!latest.has(r.userId)) latest.set(r.userId, r);
+  const everDone = new Set(walk.filter((r) => r.status === "done").map((r) => r.userId));
   const rows = users.map((u) => {
     const tour = tourInfo(tourFor(u.role.key, mergePermissions(u.role.permissions as PermissionMap, u.permissionOverrides as PermissionMap | null)));
     const track = trackInfo(trackForRole(u.role.key)), lessons = lessonsFor(track.key), mine = doneBy.get(u.id);
     const lessonsDoneN = lessons.filter((l) => mine?.has(l.slug)).length;
-    return { ...u, tour, run: latest.get(u.id) ?? null, done: everDone.has(u.id), library: { name: track.name, done: lessonsDoneN, total: lessons.length } };
+    return { ...u, tour, run: latest.get(u.id) ?? null, done: everDone.has(u.id), library: { name: track.name, done: lessonsDoneN, total: lessons.length }, practice: practiced.get(u.id) ?? null, sales: track.key === "sales" };
   });
   const notDone = rows.filter((r) => !r.done && r.run?.status !== "assigned" && r.run?.status !== "active");
   return (
@@ -66,6 +73,7 @@ export default async function TrainingSettings({ searchParams }: { searchParams:
               <div className="min-w-0 flex-1">
                 <p className="truncate font-medium text-slate-900">{r.name}</p>
                 <p className="truncate text-sm text-slate-500">{r.role.name} · {r.tour.name}</p>
+                {(r.sales || r.practice) && <p className="truncate text-xs text-slate-500">🎯 Practice sales run: {r.practice ? <span className="font-medium text-emerald-700">finished {r.practice.n === 1 ? "once" : `${r.practice.n} times`}, last {when(r.practice.last)}</span> : "not yet"}</p>}
                 <p className="truncate text-xs text-slate-500">📚 {r.library.name} lessons: <span className={r.library.done === r.library.total ? "font-medium text-emerald-700" : ""}>{r.library.done} of {r.library.total}</span></p>
               </div>
               <div className="text-right">

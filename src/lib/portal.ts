@@ -120,7 +120,8 @@ export async function requestLoginLink(contact: string, ip: string) {
 
 /** Sends the customer a sign-in link by text and/or email. Returns how it went, for the office's screen. */
 export async function sendPortalLink(customerId: string, by: "email" | "text" | "both", userId: string | null, ms = MESSAGE_LINK_DAYS * 86_400_000) {
-  const c = await db.customer.findUniqueOrThrow({ where: { id: customerId }, select: { id: true, displayName: true, firstName: true, email: true, phone: true, textOptOut: true } });
+  const c = await db.customer.findUniqueOrThrow({ where: { id: customerId }, select: { id: true, displayName: true, firstName: true, email: true, phone: true, textOptOut: true, isTest: true } });
+  if (c.isTest) return { sent: [] as string[], missed: ["practice customer, so nothing was sent"] };
   const link = await portalLink(c.id, ms);
   const first = c.firstName?.trim() || c.displayName.split(/[\s/&]+/)[0];
   const done: string[] = [], missed: string[] = [];

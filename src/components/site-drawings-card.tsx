@@ -13,7 +13,7 @@ export async function SiteDrawingsCard({ customerId, canCreate, canEdit, deleted
     <section id="drawings" className="scroll-mt-20">
       <div className="mb-2 flex items-center justify-between px-1">
         <h2 className="text-base font-bold text-slate-900">Site drawings{rows.length > 0 && <span className="ml-1.5 font-normal text-slate-400">{rows.length}</span>}</h2>
-        {canCreate && <Link href={`/drawings/new?customer=${customerId}`} className="text-sm font-medium text-violet-700">＋ New</Link>}
+        {canCreate && <Link href={`/drawings/new?customer=${customerId}`} data-tour="new-drawing" className="text-sm font-medium text-violet-700">＋ New</Link>}
       </div>
       {deleted && <p className="mb-2 rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-900">Drawing deleted.</p>}
       {copied && <p className="mb-2 rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-900">Drawing duplicated. The copy is at the top.</p>}
@@ -52,7 +52,7 @@ export async function SiteDrawingsCard({ customerId, canCreate, canEdit, deleted
             </details>}
             </li>);
         })}</ul>
-      ) : <Link href={`/drawings/new?customer=${customerId}`} className="block rounded-xl border border-dashed border-slate-300 bg-white px-4 py-4 text-sm text-slate-500 hover:border-violet-300">
+      ) : <Link href={`/drawings/new?customer=${customerId}`} data-tour="new-drawing" className="block rounded-xl border border-dashed border-slate-300 bg-white px-4 py-4 text-sm text-slate-500 hover:border-violet-300">
           📐 Draw the yard on the satellite map (or bring in a Moasure measurement) and turn it into a quote.</Link>}
     </section>
   );

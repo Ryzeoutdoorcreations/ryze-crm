@@ -44,9 +44,9 @@ export function Rich({ text }: { text: string }) {
           const [head, ...body] = rows;
           return (
             <div key={i} className="-mx-1 overflow-x-auto">
-              <table className="w-full min-w-[480px] border-collapse overflow-hidden rounded-xl text-left text-sm">
-                <thead><tr className="bg-slate-900 text-white">{head.map((c, j) => <th key={j} className="px-3 py-2 font-semibold">{inline(c)}</th>)}</tr></thead>
-                <tbody>{body.map((r, k) => <tr key={k} className={k % 2 ? "bg-slate-50" : "bg-white"}>{r.map((c, j) => <td key={j} className={`border-t border-slate-200 px-3 py-2 align-top ${j === 0 ? "font-medium text-slate-900" : ""}`}>{inline(c)}</td>)}</tr>)}</tbody>
+              <table className={`w-full ${head.length > 4 ? "min-w-[520px]" : ""} border-collapse overflow-hidden rounded-xl text-left text-sm`}>
+                <thead><tr className="bg-slate-900 text-white">{head.map((c, j) => <th key={j} className="px-2.5 py-2 font-semibold sm:px-3">{inline(c)}</th>)}</tr></thead>
+                <tbody>{body.map((r, k) => <tr key={k} className={k % 2 ? "bg-slate-50" : "bg-white"}>{r.map((c, j) => <td key={j} className={`border-t border-slate-200 px-2.5 py-2 align-top sm:px-3 ${j === 0 ? "font-medium text-slate-900" : ""}`}>{inline(c)}</td>)}</tr>)}</tbody>
               </table>
             </div>
           );

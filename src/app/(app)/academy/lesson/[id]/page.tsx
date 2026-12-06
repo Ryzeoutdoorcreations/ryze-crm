@@ -67,7 +67,7 @@ export default async function LessonPage({ params }: { params: Promise<{ id: str
           <li key={k} className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
             {st.title && (
               <h2 className="mb-2 flex items-center gap-2.5 text-lg font-semibold text-slate-900">
-                {steps.length > 1 && <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-violet-100 text-sm font-bold text-violet-800">{k + 1}</span>}{st.title}
+                {steps.length > 1 && steps.every((x) => x.title) && <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-violet-100 text-sm font-bold text-violet-800">{k + 1}</span>}{st.title}
               </h2>
             )}
             {st.body && <Rich text={st.body} />}

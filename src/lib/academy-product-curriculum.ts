@@ -10,9 +10,13 @@
  * Lesson text format: see src/lib/academy.ts ("RYZE STANDARD:" box, "| a | b |" tables, "### " headings).
  */
 import type { SeedCourse } from "./academy-seed-content";
+import { turf } from "./academy-curriculum/c01-turf";
+import { pavers } from "./academy-curriculum/c02-pavers";
+import { gravel, pergolas, walls } from "./academy-curriculum/c03-c05";
+import { fire, irrigation, kitchens, lighting, plants } from "./academy-curriculum/c06-c10";
 
 /** Bump to load a new version of the curriculum (archives the previous version's courses, keeps everyone's records). */
-export const CURRICULUM_VERSION = "";
+export const CURRICULUM_VERSION = "2026-12-06";
 
 export const CATEGORY = {
   name: "Product Knowledge & Installation Standards",
@@ -20,4 +24,4 @@ export const CATEGORY = {
 };
 
 /** Courses in order: 01. Artificial Turf … 10. Plants & Landscaping. */
-export const PRODUCT_COURSES: SeedCourse[] = [];
+export const PRODUCT_COURSES: SeedCourse[] = [turf, pavers, gravel, walls, pergolas, kitchens, fire, lighting, irrigation, plants];

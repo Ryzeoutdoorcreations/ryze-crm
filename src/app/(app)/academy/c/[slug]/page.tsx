@@ -1,0 +1,38 @@
+import Link from "next/link";
+import { notFound, redirect } from "next/navigation";
+import { getSession } from "@/lib/auth";
+import { db } from "@/lib/db";
+import { ensureAcademy } from "@/lib/academy-seed";
+import { canManageAcademy, learnerCourseWhere, progressFor } from "@/lib/academy-server";
+import { CourseCard } from "@/components/academy/ui";
+
+/** One Academy category and its published courses. */
+export default async function CategoryPage({ params }: { params: Promise<{ slug: string }> }) {
+  const s = await getSession();
+  if (!s) redirect("/login");
+  await ensureAcademy();
+  const { slug } = await params;
+  const cat = await db.academyCategory.findUnique({ where: { slug } });
+  if (!cat || (cat.archived && !canManageAcademy(s.user.role.key))) notFound();
+  const courses = await db.academyCourse.findMany({ where: { categoryId: cat.id, ...learnerCourseWhere(s), category: undefined }, orderBy: [{ order: "asc" }, { title: "asc" }],
+    select: { id: true, title: true, emoji: true, summary: true, _count: { select: { modules: true } } } });
+  const prog = await progressFor(s.user.id, courses.map((c) => c.id));
+  const drafts = canManageAcademy(s.user.role.key) ? await db.academyCourse.count({ where: { categoryId: cat.id, status: "draft" } }) : 0;
+  return (
+    <div className="mx-auto max-w-5xl space-y-5 pb-6">
+      <Link href="/academy" className="text-sm text-violet-700">‹ Ryze Academy</Link>
+      <header className="rounded-3xl p-5 text-white sm:p-7" style={{ background: `linear-gradient(135deg, ${cat.color}, #0f172a)` }}>
+        <span className="text-4xl" aria-hidden>{cat.emoji}</span>
+        <h1 className="mt-2 text-2xl font-bold sm:text-3xl">{cat.name}</h1>
+        {cat.description && <p className="mt-1 max-w-2xl text-white/80">{cat.description}</p>}
+      </header>
+      {courses.length ? (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {courses.map((c) => <CourseCard key={c.id} href={`/academy/course/${c.id}`} emoji={c.emoji} title={c.title} sub={c.summary} pct={prog.get(c.id)?.pct ?? 0} color={cat.color}
+            chip={prog.get(c.id)?.certified ? <span className="rounded-full bg-white/90 px-2 py-0.5 text-xs font-semibold text-emerald-800">🏅 Certified</span> : undefined} />)}
+        </div>
+      ) : <p className="rounded-2xl border border-dashed border-slate-300 bg-white p-5 text-sm text-slate-500">No published courses here yet.</p>}
+      {drafts > 0 && <Link href="/academy/manage" className="block rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">{drafts} draft course{drafts === 1 ? "" : "s"} in this category are waiting to be reviewed and published. <b>Manage courses ›</b></Link>}
+    </div>
+  );
+}

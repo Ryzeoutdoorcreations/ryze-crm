@@ -36,7 +36,7 @@ export default async function Home() {
       select: { id: true, startAt: true, customer: { select: { id: true, displayName: true } } } }) : [],
   ]);
   // Messages, Customer texts and AXIS already have buttons in the top bar, so they get no tile here.
-  const IN_TOP_BAR = ["/", "/messages", "/texts", "/assistant", "/training"];
+  const IN_TOP_BAR = ["/", "/messages", "/texts", "/assistant", "/academy"];
   const tiles = navFor(session).items.filter((i) => !IN_TOP_BAR.includes(i.href));
   // The last tile stretches to fill its row, so the grid never ends with one lonely tile (2 columns on a phone, 3 on an iPad, 4 on desktop).
   const PHONE = ["", "col-span-2"], IPAD = ["sm:col-span-1", "sm:col-span-3", "sm:col-span-2"], DESK = ["lg:col-span-1", "lg:col-span-4", "lg:col-span-3", "lg:col-span-2"];
@@ -56,7 +56,7 @@ export default async function Home() {
       </section>
 
       {!trained && (
-        <Link href="/training" className="flex items-center gap-4 rounded-2xl border border-violet-200 bg-violet-50 p-4 text-violet-950">
+        <Link href="/academy" className="flex items-center gap-4 rounded-2xl border border-violet-200 bg-violet-50 p-4 text-violet-950">
           <span aria-hidden className="text-3xl">🎓</span>
           <span className="min-w-0 flex-1"><span className="block font-semibold">Take your RyzeOS training</span>
             <span className="block text-sm text-violet-900/80">A few minutes, one tap at a time, on the real screens.</span></span>

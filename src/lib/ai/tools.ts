@@ -15,7 +15,8 @@ import { appointmentScope, customerScope, invoiceScope, jobScope, opportunitySco
 import { addDays, azMidnight, ymd } from "../day-map";
 import { companyTotals, leaderboard, PERIODS, type Period } from "../leaderboard";
 import { PROPERTY_ORDER } from "@/lib/properties";
-import { LESSONS, trackForRole, trackInfo } from "@/lib/training-library";
+import { lessonText } from "@/lib/academy";
+import { searchAcademy } from "@/lib/academy-server";
 
 export type AiSession = NonNullable<Awaited<ReturnType<typeof getSession>>>;
 
@@ -302,23 +303,17 @@ const TOOLS: Tool[] = [
     },
   }),
   tool({
-    name: "how_to",
-    description: "Step-by-step instructions for doing something in RyzeOS, from the team's training library (More › Training): e.g. drawing a yard, the 3D pergola or BBQ designer, building or presenting a quote, e-signing, taking a deposit by card/check/GoodLeap, booking the install, change orders, no-sale check-ins, calendar, events sign-ups, assigning reps. Use it for any 'how do I…' question. Pass a few keywords.",
-    schema: { properties: { keywords: { type: "string", description: "What they want to do, e.g. \"take deposit check\" or \"pergola posts\"" } }, required: ["keywords"] },
+    name: "academy",
+    description: "Search Ryze Academy, the company's training library and knowledge base: Ryze's products and services (turf, infill, pavers, walls, pergolas, BBQ islands, fire pits, gravel, irrigation, lighting: options, colors, specs, warranties), how installs are done, the sales process, objections, pricing rules, deposits and financing, company policies, operations, safety, and step-by-step how-tos for every RyzeOS screen. Use it for any product, policy, process or 'how do I…' question before answering. Pass a few keywords.",
+    schema: { properties: { keywords: { type: "string", description: "What they asked about, e.g. \"infill pets\", \"pergola permit\", \"take deposit check\", \"price objection\"" } }, required: ["keywords"] },
     input: z.object({ keywords: z.string().min(1).max(200) }),
     allowed: () => true,
     run: async (s, { keywords }) => {
-      const words = keywords.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2);
-      const mine = trackForRole(s.user.role.key);
-      const scored = LESSONS.map((l) => {
-        const hay = [l.title, l.summary, ...l.steps.map((x) => `${x.title} ${x.body}`), ...(l.tips ?? [])].join(" ").toLowerCase();
-        const head = `${l.title} ${l.summary}`.toLowerCase();
-        const score = words.reduce((n, w) => n + (head.includes(w) ? 3 : 0) + (hay.includes(w) ? 1 : 0), 0) + (l.track === mine ? 0.5 : 0);
-        return { l, score };
-      }).filter((x) => x.score >= 1).sort((a, b) => b.score - a.score).slice(0, 2);
-      if (!scored.length) return { found: false, note: "No lesson matches. Answer from what you know, and point them to More › Training." };
-      return { lessons: scored.map(({ l }) => ({ title: l.title, for: `${trackInfo(l.track).name}${l.who ? ` (${l.who})` : ""}`, link: `/training/${l.slug}`,
-        steps: l.steps.map((x, i) => `${i + 1}. ${x.title}: ${x.body.replace(/\*\*/g, "")}`), tips: l.tips })) };
+      const hits = await searchAcademy(s, keywords, 3);
+      if (!hits.length) return { found: false, note: "Nothing in Ryze Academy matches. Don't invent Ryze-specific facts (specs, prices, warranties, install methods, policies); say you don't have it and suggest asking a manager." };
+      return { lessons: hits.map((h) => ({ title: h.title, course: h.course, link: `/academy/lesson/${h.id}`,
+        status: h.approval === "approved" ? "approved" : "PENDING APPROVAL (draft, may change; say so)",
+        text: lessonText({ title: h.title, summary: h.summary, steps: h.steps }, { skipPending: true }).slice(0, 3500) })) };
     },
   }),
 ];
@@ -345,5 +340,5 @@ export async function runTool(s: AiSession, name: string, input: unknown): Promi
 export const TOOL_LABELS: Record<string, string> = {
   search_customers: "Searching customers", get_customer: "Opening the customer", list_appointments: "Checking the calendar",
   sales_pipeline: "Checking the sales pipeline", list_quotes: "Looking at quotes", production_jobs: "Checking production",
-  install_schedule: "Checking the install schedule", list_invoices: "Looking at invoices", sales_numbers: "Pulling sales numbers", my_tasks: "Checking your tasks", how_to: "Checking the training lessons",
+  install_schedule: "Checking the install schedule", list_invoices: "Looking at invoices", sales_numbers: "Pulling sales numbers", my_tasks: "Checking your tasks", academy: "Checking Ryze Academy",
 };

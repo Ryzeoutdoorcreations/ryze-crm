@@ -6,6 +6,7 @@ import { teamRolesFor } from "@/lib/academy-server";
 import type { Evaluation, SimEvent, SimTurn } from "@/lib/academy-simulator";
 import { levelLabel, simPassMark } from "@/lib/academy-simulator";
 import { SimChat } from "@/components/academy/sim-chat";
+import { naturalVoiceReady } from "@/lib/ai/voice";
 import { azDate } from "@/components/academy/ui";
 import { reviewSimAction, startSimAction } from "../actions";
 
@@ -132,7 +133,7 @@ export default async function SimPage({ params, searchParams }: { params: Promis
           <ul className="mt-1 space-y-1">{reviews.map((x, i) => <li key={i} className="text-slate-700">{azDate(new Date(x.at))} · {x.byName}: {x.from.score ?? "–"} → {x.to.score ?? "–"}, {x.to.passed ? "passed" : "not passed"}. {x.note}</li>)}</ul>
         </section>
       )}
-      <SimChat id={r.id} initial={r.messages as SimTurn[]} ended={ended} mine={mine} />
+      <SimChat id={r.id} initial={r.messages as SimTurn[]} ended={ended} mine={mine} naturalVoice={naturalVoiceReady()} />
     </div>
   );
 }

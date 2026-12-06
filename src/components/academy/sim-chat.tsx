@@ -1,15 +1,19 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { endSimAction, simSayAction } from "@/app/(app)/academy/sim/actions";
+import { VoiceModeScreen, unlockVoiceModeAudio, type VoiceAsk } from "@/components/voice-mode";
+import { hasNativeVoiceMode } from "@/lib/native-app";
 
 type Turn = { role: "rep" | "customer" | "mod"; to?: "customer" | "mod"; text: string };
 
 /**
  * The simulation conversation. "Talking to" switches between the homeowner and a simulated MOD call (a separate
  * manager role; the homeowner never plays the manager). End & get scored runs the evaluation.
+ * 🎙 Talk (David 2026-12-06): the same hands-free voice mode as Onyx. The rep talks out loud; the homeowner and the
+ * MOD answer out loud, each in their own voice. Every spoken turn lands in the transcript, so scoring is the same.
  */
-export function SimChat({ id, initial, ended, mine }: { id: string; initial: Turn[]; ended: boolean; mine: boolean }) {
+export function SimChat({ id, initial, ended, mine, naturalVoice = false }: { id: string; initial: Turn[]; ended: boolean; mine: boolean; naturalVoice?: boolean }) {
   const [turns, setTurns] = useState<Turn[]>(initial);
   const [to, setTo] = useState<"customer" | "mod">(() => ([...initial].reverse().find((t) => t.role === "rep")?.to === "mod" ? "mod" : "customer"));
   const [text, setText] = useState("");
@@ -31,6 +35,33 @@ export function SimChat({ id, initial, ended, mine }: { id: string; initial: Tur
       else setTurns((x) => [...x, { role: r.from === "mod" ? "mod" : "customer", text: r.reply }]);
     });
   };
+  // ───────── Voice ─────────
+  const [voice, setVoice] = useState(false);
+  const toRef = useRef(to); toRef.current = to;
+  const voiceAsk = useCallback<VoiceAsk>(async (said) => {
+    const target = toRef.current;
+    setErr("");
+    setTurns((x) => [...x, { role: "rep", to: target, text: said }]);
+    const r = await simSayAction(id, said, target);
+    if ("error" in r) {
+      setTurns((x) => x.slice(0, -1));
+      return { text: r.error ?? "That didn't go through. Try again.", error: true };
+    }
+    const mod = r.from === "mod";
+    setTurns((x) => [...x, { role: mod ? "mod" : "customer", text: r.reply }]);
+    return { text: r.reply, persona: mod ? "mod" : "homeowner", speaker: mod ? "📞 MOD (simulated)" : "🏠 Homeowner (fictional)" };
+  }, [id]);
+  const noop = useCallback(() => {}, []);
+  const openVoice = () => {
+    // The app's native voice mode plays the voices itself; page audio here would interrupt its microphone.
+    if (!hasNativeVoiceMode()) unlockVoiceModeAudio(naturalVoice);
+    setVoice(true);
+  };
+  const last = turns[turns.length - 1];
+  const intro = last && last.role !== "rep"
+    ? { text: last.text, persona: last.role === "mod" ? "mod" as const : "homeowner" as const, speaker: last.role === "mod" ? "📞 MOD (simulated)" : "🏠 Homeowner (fictional)" }
+    : undefined;
+
   const finish = () => startEnd(async () => { const r = await endSimAction(id); if ("error" in r && r.error) setErr(r.error); else router.refresh(); });
 
   return (
@@ -62,8 +93,20 @@ export function SimChat({ id, initial, ended, mine }: { id: string; initial: Tur
               className="min-w-0 flex-1 resize-none rounded-xl border border-slate-300 px-3 py-2 text-[15px]" aria-label="Your message" />
             <button onClick={send} disabled={busy || !text.trim()} className={`shrink-0 rounded-xl px-4 font-semibold text-white disabled:opacity-50 ${to === "mod" ? "bg-amber-600" : "bg-violet-700"}`}>Send</button>
           </div>
-          <button onClick={finish} disabled={ending || busy} className="w-full rounded-xl border border-violet-300 py-2.5 text-sm font-semibold text-violet-800 disabled:opacity-50">{ending ? "Scoring…" : "End & get scored"}</button>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" onClick={openVoice} disabled={busy || ending} className="rounded-xl bg-slate-900 py-2.5 text-sm font-semibold text-white disabled:opacity-50">🎙 Talk out loud</button>
+            <button onClick={finish} disabled={ending || busy} className="rounded-xl border border-violet-300 py-2.5 text-sm font-semibold text-violet-800 disabled:opacity-50">{ending ? "Scoring…" : "End & get scored"}</button>
+          </div>
         </div>
+      )}
+      {voice && (
+        <VoiceModeScreen ask={voiceAsk} stopAnswer={noop} naturalVoice={naturalVoice} badge="Onyx Simulator" intro={intro} onClose={() => setVoice(false)}>
+          <div className="mx-auto grid max-w-sm grid-cols-2 gap-1 rounded-xl bg-white/10 p-1 text-sm font-semibold" role="tablist" aria-label="Talking to">
+            <button type="button" role="tab" aria-selected={to === "customer"} onClick={() => setTo("customer")} className={`rounded-lg py-2 ${to === "customer" ? "bg-white text-violet-800" : "text-white/70"}`}>🏠 Homeowner</button>
+            <button type="button" role="tab" aria-selected={to === "mod"} onClick={() => setTo("mod")} className={`rounded-lg py-2 ${to === "mod" ? "bg-amber-400 text-amber-950" : "text-white/70"}`}>📞 Call MOD</button>
+          </div>
+          <button type="button" onClick={() => { setVoice(false); finish(); }} disabled={ending} className="mt-3 text-sm font-semibold text-white/70 underline underline-offset-4">End &amp; get scored</button>
+        </VoiceModeScreen>
       )}
     </div>
   );

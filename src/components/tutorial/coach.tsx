@@ -228,7 +228,7 @@ export function Coach({ run, tour }: { run: CoachRun | null; tour: Tour }) {
           <div className={block} style={{ top: rect!.top, left: rect!.left + rect!.width, right: 0, height: rect!.height }} />
           <div aria-hidden className="pointer-events-none fixed z-[1400] animate-pulse rounded-xl ring-4 ring-violet-400" style={rect!} />
         </>
-      ) : !step.target || missing ? <div className={`${block} inset-0`} /> : null)}
+      ) : !step.target ? <div className={`${block} inset-0`} /> : null)}
 
       {free && !away && tucked && (
         <button type="button" data-coach onClick={() => setTucked(false)} aria-label="Show the training step"
@@ -266,7 +266,7 @@ export function Coach({ run, tour }: { run: CoachRun | null; tour: Tour }) {
           ) : (
             <>
               <p className="mt-1 text-[15px] leading-snug text-slate-700">{step.body}</p>
-              {missing && <p className="mt-2 text-sm text-amber-700">Can&apos;t find that on this screen. Scroll a little, or skip this step.</p>}
+              {missing && !free && <p className="mt-2 text-sm text-amber-700">Can&apos;t find that on this screen. Scroll a little, <button type="button" onClick={() => location.reload()} className="font-semibold underline">reload the screen</button>, or skip this step.</p>}
               <div className="mt-3 flex items-center gap-2">
                 {step.advance === "next" || step.advance === "value" ? (
                   <button type="button" disabled={step.advance === "value" && !ready} onClick={() => go(idx + 1)}

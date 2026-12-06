@@ -5,8 +5,67 @@ import { Capacitor, type PluginListenerHandle } from "@capacitor/core";
 import { Dictation, hasNativeDictation, hasNativeVoiceMode, crashGuard } from "@/lib/native-app";
 import { VoiceModeScreen, unlockVoiceModeAudio, type VoiceAsk } from "@/components/voice-mode";
 import { speakable, isApple, playThroughSilentMode, stopSilentClip, voiceEl, unlockVoiceEl, pickVoice, chunks, voiceParts } from "@/lib/speech";
+import type { ActionCard } from "@/lib/ai/actions";
+import { confirmOnyxAction } from "@/app/(app)/assistant/actions";
 
-type Msg = { role: "user" | "assistant"; text: string; status?: string; model?: "quick" | "deep"; error?: boolean; pending?: boolean; stopped?: boolean };
+/** An Onyx confirm card (book, move, mark ran…) and what happened to it. Nothing saves until the person confirms. */
+type Card = ActionCard & { state: "pending" | "saving" | "done" | "cancelled" | "error" | "skipped"; result?: string; link?: string; warn2?: string; error?: string };
+type Msg = { role: "user" | "assistant"; text: string; status?: string; model?: "quick" | "deep"; error?: boolean; pending?: boolean; stopped?: boolean; card?: Card };
+
+/** Cards older than this ask to be re-asked: the calendar may have changed since. */
+const CARD_TTL = 30 * 60_000;
+/** A short spoken or typed "yes" / "no" answers the open confirm card directly. */
+const YES = /^(yes|yeah|yep|yup|ya|sure|ok|okay|do it|go ahead|go for it|confirm|confirmed|book it|send it|move it|save it|add it|please do|correct|that's right|sounds good|perfect|absolutely|definitely)\b/i;
+const NO = /^(no|nope|nah|cancel|stop|don't|do not|never ?mind|forget it|hold on|wait)\b/i;
+const HEDGE = /\b(but|change|instead|actually|different|not|wrong|make it)\b/i;
+function cardAnswer(q: string): "yes" | "no" | null {
+  const t = q.trim().toLowerCase().replace(/[.!,]+$/g, "");
+  if (t.length > 60) return null;
+  if (NO.test(t)) return "no";
+  if (YES.test(t) && !HEDGE.test(t)) return "yes";
+  return null;
+}
+/** What the model is told about a card, so it knows what was (and wasn't) saved. */
+function cardNote(c?: Card) {
+  if (!c) return "";
+  if (c.state === "done") return `\n\n[Confirmed and saved: ${c.result ?? c.title}]`;
+  if (c.state === "cancelled") return "\n\n[Cancelled by the person: nothing was saved]";
+  if (c.state === "error") return `\n\n[They confirmed but it didn't save: ${c.error}]`;
+  return "\n\n[Confirm card not answered: nothing was saved]";
+}
+
+function ConfirmCard({ card, onConfirm, onCancel }: { card: Card; onConfirm: () => void; onCancel: () => void }) {
+  const expired = card.state === "pending" && Date.now() - card.createdAt > CARD_TTL;
+  const done = card.state === "done";
+  return (
+    <div className={`mt-3 overflow-hidden rounded-2xl border ${done ? "border-emerald-300 bg-emerald-50" : card.state === "error" ? "border-amber-300 bg-amber-50" : "border-violet-200 bg-white"} shadow-sm`}>
+      <div className="px-4 pb-3 pt-3">
+        <p className={`text-[13px] font-semibold uppercase tracking-wide ${done ? "text-emerald-700" : "text-violet-700"}`}>{done ? "✓ Done" : card.title}</p>
+        {done ? (
+          <p className="mt-1 text-[15px] text-slate-900">{card.result} {card.link && <Link href={card.link} className="font-medium text-violet-700 underline underline-offset-2">Open</Link>}</p>
+        ) : (
+          <ul className="mt-1.5 space-y-1 text-[15px] leading-6 text-slate-800">
+            {card.lines.map((l, i) => { const k = l.indexOf(": "); return <li key={i}>{k > 0 ? <><span className="text-slate-500">{l.slice(0, k)}:</span> {l.slice(k + 2)}</> : l}</li>; })}
+          </ul>
+        )}
+        {!done && card.warn && <p className="mt-2 text-[13px] text-slate-500">{card.warn}</p>}
+        {done && card.warn2 && <p className="mt-1 text-[13px] text-amber-700">{card.warn2}</p>}
+        {card.state === "error" && <p className="mt-2 text-[14px] font-medium text-amber-900">Not saved: {card.error}</p>}
+        {card.state === "cancelled" && <p className="mt-2 text-[13px] text-slate-500">Cancelled. Nothing was saved.</p>}
+        {card.state === "skipped" && <p className="mt-2 text-[13px] text-slate-500">Not confirmed. Nothing was saved.</p>}
+        {expired && <p className="mt-2 text-[13px] text-slate-500">This is over 30 minutes old. Ask Onyx again so it checks the calendar fresh.</p>}
+      </div>
+      {(card.state === "pending" || card.state === "saving") && !expired && (
+        <div className="flex gap-2 border-t border-violet-100 bg-violet-50/60 px-3 py-2.5">
+          <button type="button" onClick={onConfirm} disabled={card.state === "saving"}
+            className="h-11 flex-1 rounded-xl bg-violet-700 px-4 text-[15px] font-semibold text-white active:bg-violet-800 disabled:opacity-60">{card.state === "saving" ? "Saving…" : card.confirm}</button>
+          <button type="button" onClick={onCancel} disabled={card.state === "saving"}
+            className="h-11 rounded-xl border border-slate-300 bg-white px-4 text-[15px] font-medium text-slate-700 active:bg-slate-100 disabled:opacity-60">Cancel</button>
+        </div>
+      )}
+    </div>
+  );
+}
 type Chat = { id: string; title: string; updated: number; msgs: Msg[] };
 const newId = () => Math.random().toString(36).slice(2, 10);
 const titleOf = (msgs: Msg[]) => { const q = msgs.find((m) => m.role === "user")?.text.trim() ?? "New chat"; return q.length > 48 ? `${q.slice(0, 46).trimEnd()}…` : q; };
@@ -246,13 +305,54 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
   const startEdit = (i: number) => { setEditing(i); setInput(msgs[i].text); setTimeout(() => box.current?.focus(), 0); };
   const submit = () => { if (editing !== null) void send(input, { history: msgs.slice(0, editing) }); else void send(input); };
 
+  /** The confirm card still waiting for an answer, if it's on the latest answer. */
+  function openCard(list: Msg[]) {
+    const idx = list.length - 1;
+    const m = list[idx];
+    return m?.role === "assistant" && m.card?.state === "pending" && Date.now() - m.card.createdAt < CARD_TTL ? { idx, card: m.card } : null;
+  }
+  const setCard = (idx: number, f: (c: Card) => Card) => setMsgs((all) => all.map((m, i) => (i === idx && m.card ? { ...m, card: f(m.card) } : m)));
+  /** Saves a confirmed card through the same server actions the screens use. Returns a sentence to show or say. */
+  async function confirmCard(idx: number, card: Card): Promise<string> {
+    if (card.state !== "pending") return "";
+    setCard(idx, (c) => ({ ...c, state: "saving" }));
+    try {
+      const r = await confirmOnyxAction(card.action);
+      if ("error" in r) { setCard(idx, (c) => ({ ...c, state: "error", error: r.error })); return `That didn't save. ${r.error}`; }
+      setCard(idx, (c) => ({ ...c, state: "done", result: r.ok, link: r.link, warn2: r.warn }));
+      return `Done. ${r.ok}${r.warn ? ` ${r.warn}` : ""}`;
+    } catch {
+      setCard(idx, (c) => ({ ...c, state: "error", error: "Couldn't reach RyzeOS. Check your connection and try again." }));
+      return "That didn't save. Check your connection and try again.";
+    }
+  }
+  const cancelCard = (idx: number) => setCard(idx, (c) => (c.state === "pending" ? { ...c, state: "cancelled" } : c));
+  /** "Yes" or "no" typed or said to an open card: save or cancel it, and answer in the chat. */
+  async function answerCard(idx: number, q: string, yes: "yes" | "no", voice: boolean): Promise<{ text: string; error?: boolean }> {
+    const card = msgs[idx]?.card;
+    stopSpeaking();
+    const at = msgs.length + 1;
+    setMsgs((all) => [...all, { role: "user", text: q }, { role: "assistant", text: "", pending: true, status: yes === "yes" ? "Saving…" : undefined }]);
+    setInput(""); followRef.current = true; setAtBottom(true);
+    let reply = "Okay, I won't. Nothing was saved.";
+    if (yes === "no") cancelCard(idx);
+    else if (card) reply = await confirmCard(idx, card);
+    setMsgs((all) => all.map((m, i) => (i === at ? { ...m, text: reply, pending: false, status: undefined, error: reply.startsWith("That didn't") } : m)));
+    if (!voice && (viaVoice.current || readAloud)) { viaVoice.current = false; speak(reply, at); }
+    return { text: reply, error: reply.startsWith("That didn't") };
+  }
+
   async function send(question: string, opts: { deep?: boolean; history?: Msg[]; voice?: boolean; onText?: (soFar: string) => void } = {}): Promise<{ text: string; error?: boolean; aborted?: boolean }> {
     const q = question.trim();
     if (!q || (busy && !opts.voice)) return { text: "", aborted: true };
     stopSpeaking();
     const spoken = viaVoice.current; viaVoice.current = false;
     if (!opts.voice && (spoken || readAloud)) unlockSpeech();
-    const base = (opts.history ?? msgs).filter((m) => !m.error);
+    // A short "yes" / "no" answers the open confirm card here, without asking the model again.
+    const open = openCard(opts.history ?? msgs);
+    const answer0 = open && !opts.history ? cardAnswer(q) : null;
+    if (open && answer0) return answerCard(open.idx, q, answer0, !!opts.voice);
+    const base = (opts.history ?? msgs).filter((m) => !m.error).map((m) => (m.card?.state === "pending" ? { ...m, card: { ...m.card, state: "skipped" as const } } : m));
     const next: Msg[] = [...base, { role: "user", text: q }, { role: "assistant", text: "", pending: true, status: "Thinking…" }];
     const idx = next.length - 1;
     setMsgs(next); setInput(""); setBusy(true); setEditing(null);
@@ -262,7 +362,7 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
     let answer = "", failed = false;
     try {
       const r = await fetch("/api/ai/ask", { method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", signal: ctrl.signal,
-        body: JSON.stringify({ deep: !!opts.deep, voice: !!opts.voice, messages: next.slice(0, -1).map(({ role, text }) => ({ role, text })) }) });
+        body: JSON.stringify({ deep: !!opts.deep, voice: !!opts.voice, messages: next.slice(0, -1).map(({ role, text, card }) => ({ role, text: `${text}${cardNote(card)}`.trim() || "(confirm card)" })) }) });
       if (!r.ok || !r.body) {
         const err = await r.json().catch(() => ({}));
         const why: string = err.error ?? "Couldn't reach the assistant. Check your connection and try again.";
@@ -282,6 +382,7 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
           if (!line) continue;
           const e = JSON.parse(line);
           if (e.type === "text") { answer += e.text; update((m) => ({ ...m, text: answer, status: undefined })); opts.onText?.(answer); }
+          else if (e.type === "action") update((m) => ({ ...m, card: { ...e.card, state: "pending" } }));
           else if (e.type === "status") { if (answer && !answer.endsWith("\n\n")) answer += "\n\n"; update((m) => ({ ...m, status: e.text })); }
           else if (e.type === "error") { answer = e.text; failed = true; update((m) => ({ ...m, text: e.text, error: true, status: undefined })); }
           else if (e.type === "done") update((m) => ({ ...m, model: e.model }));
@@ -466,6 +567,7 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
               <div className="text-[16px] leading-7 text-slate-900">
                 {m.text ? <div className={m.error ? "rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900" : ""}><Answer text={m.text} /></div> : null}
                 {m.pending && !m.text && !m.status && <span className="inline-block h-3.5 w-3.5 animate-pulse rounded-full bg-slate-900" aria-label="Thinking" />}
+                {m.card && <ConfirmCard card={m.card} onConfirm={() => void confirmCard(i, m.card!)} onCancel={() => cancelCard(i)} />}
                 {m.status && <p className="mt-1 flex items-center gap-2 text-sm text-slate-500"><span className="inline-block h-2.5 w-2.5 animate-pulse rounded-full bg-slate-900" />{m.status}</p>}
                 {m.stopped && <p className="mt-1 text-sm text-slate-400">{m.text ? "Stopped" : "You stopped this answer."}</p>}
                 {!m.pending && (

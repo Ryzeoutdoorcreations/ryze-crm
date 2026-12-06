@@ -3,7 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { canManageAcademy } from "@/lib/academy-server";
-import { REQ_LABELS, asReqs, type Requirements } from "@/lib/academy-program";
+import { REQ_LABELS, asReqs, asSim, programSims, type Requirements } from "@/lib/academy-program";
 import { deleteReferenceAction, saveProgramAction, saveReferenceAction } from "../../../program-actions";
 
 const input = "mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-[15px] text-slate-900";
@@ -22,6 +22,8 @@ export default async function ProgramManagePage({ params, searchParams }: { para
     db.academyCourse.findMany({ where: { categoryId: program.categoryId, status: "published" }, orderBy: { order: "asc" }, select: { id: true, title: true, examDraw: true, passScore: true } }),
   ]);
   const reqs = asReqs(program.requirements);
+  const sim = asSim(program.requirements);
+  const sims = await programSims(program.categoryId);
   return (
     <div className="mx-auto max-w-3xl space-y-5 pb-6">
       <Link href={`/academy/c/${cat?.slug ?? ""}`} className="text-sm text-violet-700">‹ {program.title}</Link>
@@ -33,9 +35,23 @@ export default async function ProgramManagePage({ params, searchParams }: { para
         <input type="hidden" name="id" value={program.id} />
         <h2 className="font-semibold text-slate-900">Certification requirements</h2>
         <p className="text-sm text-slate-500">The certificate is issued automatically when every checked requirement is met, never before.</p>
-        {(Object.keys(REQ_LABELS) as (keyof Requirements)[]).map((k) => (
+        {(Object.keys(REQ_LABELS) as (keyof Requirements)[]).filter((k) => k !== "simulations" || sims.length).map((k) => (
           <label key={k} className="flex items-center gap-3 text-[15px] text-slate-800"><input type="checkbox" name={`req_${k}`} defaultChecked={reqs[k]} className="h-5 w-5" />{REQ_LABELS[k]}</label>
         ))}
+        {sims.length > 0 && (
+          <div className="space-y-2 rounded-xl border border-violet-200 bg-violet-50/50 p-3 text-sm">
+            <input type="hidden" name="simForm" value="1" />
+            <h3 className="font-semibold text-slate-900">Onyx AI simulations</h3>
+            <div className="grid grid-cols-2 gap-3">
+              <label>Pass mark (score)<input name="simPass" type="number" min={1} max={100} defaultValue={sim.simPass} className={input} /></label>
+              <label>Different simulations to pass<input name="simMin" type="number" min={0} max={sims.length} defaultValue={sim.simMin} className={input} /></label>
+            </div>
+            <p className="text-slate-600">Required simulations (must be among the passes):</p>
+            <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+              {sims.map((x) => <label key={x.id} className="flex items-center gap-2"><input type="checkbox" name="simRequired" value={x.key ?? ""} defaultChecked={sim.simRequired.includes(x.key ?? "")} className="h-4 w-4" />{x.key} {x.title}</label>)}
+            </div>
+          </div>
+        )}
         <h2 className="pt-2 font-semibold text-slate-900">Comprehensive final assessment</h2>
         <div className="grid grid-cols-2 gap-3 text-sm">
           <label>Questions (drawn from every lesson check)<input name="finalDraw" type="number" min={5} max={200} defaultValue={program.finalDraw} className={input} /></label>

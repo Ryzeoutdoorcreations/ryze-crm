@@ -6,7 +6,7 @@ import { canManageAcademy, checkStatsFor, progressFor, teamReport, teamRolesFor 
 import { Bar, DueChip, azDate } from "@/components/academy/ui";
 import { LEARN_STATES, SKILLS, learnState, type Skill } from "@/lib/academy";
 import { addAssignmentAction, resetCourseAction } from "../../actions";
-import { asGuide, programStatus, programTeamReport } from "@/lib/academy-program";
+import { asGuide, programSims, programStatus, programTeamReport } from "@/lib/academy-program";
 import { ProgramCoach } from "@/components/academy/program-coach";
 
 /** One person's training: courses, due dates, quiz scores, certificates and sales practice. */
@@ -44,19 +44,23 @@ export default async function PersonPage({ params, searchParams }: { params: Pro
     const inIt = row.started || r.courses.some((c) => row.steps.some((x) => x.courseId === c.courseId));
     if (!inIt) return null;
     const stepIds = row.steps.map((x) => x.courseId);
+    const simList = await programSims(pg.categoryId);
+    const simRuns = simList.length ? await db.academyRoleplay.findMany({ where: { userId: u.id, kind: "sim", scenarioId: { in: simList.map((x) => x.id) } }, orderBy: { createdAt: "desc" }, take: 30,
+      select: { id: true, scenarioId: true, score: true, passed: true, status: true, endedAt: true, createdAt: true, review: true } }) : [];
     const [st, guides, scenarios, notes, signoffs, resets] = await Promise.all([
       programStatus(u.id, pg),
       db.academyCourse.findMany({ where: { id: { in: stepIds } }, select: { id: true, guide: true } }),
       db.academyScenario.findMany({ where: { courseId: { in: stepIds }, active: true }, orderBy: { order: "asc" }, select: { id: true, title: true, courseId: true } }),
-      db.academyCoaching.findMany({ where: { userId: u.id, OR: [{ courseId: { in: stepIds } }, { courseId: null }] }, orderBy: { createdAt: "desc" }, take: 50 }),
+      db.academyCoaching.findMany({ where: { userId: u.id, OR: [{ courseId: { in: stepIds } }, { courseId: null, ...(simList.length ? {} : { kind: { not: "sim" } }) }] }, orderBy: { createdAt: "desc" }, take: 50 }),
       db.academySignoff.findMany({ where: { userId: u.id, programId: pg.id }, orderBy: { createdAt: "desc" } }),
       db.academyReset.findMany({ where: { userId: u.id, courseId: { in: stepIds } }, orderBy: { createdAt: "desc" } }),
     ]);
     const people = new Map((await db.user.findMany({ where: { id: { in: [...notes.map((n) => n.coachId), ...signoffs.map((x) => x.managerId), ...resets.flatMap((x) => (x.resetById ? [x.resetById] : []))] } }, select: { id: true, name: true } })).map((x) => [x.id, x.name]));
     const stepTitle = (id: string | null) => row.steps.find((x) => x.courseId === id)?.title;
     return <ProgramCoach key={pg.id} program={pg} user={u} row={row} st={st} canCoach={u.id !== s.user.id || admin}
+      sims={simList.map((x) => ({ id: x.id, key: x.key ?? "", title: x.title }))} simRuns={simRuns.map((r) => ({ ...r, reviewed: Array.isArray(r.review) && r.review.length > 0 }))}
       guides={guides.map((g) => ({ id: g.id, coachFor: asGuide(g.guide).coachFor }))} scenarios={scenarios}
-      notes={notes.map((n) => ({ id: n.id, note: n.note, rating: n.rating, createdAt: n.createdAt, coach: people.get(n.coachId) ?? "Manager", step: stepTitle(n.courseId), scenario: scenarios.find((x) => x.id === n.scenarioId)?.title }))}
+      notes={notes.map((n) => ({ id: n.id, note: n.note, rating: n.rating, createdAt: n.createdAt, coach: people.get(n.coachId) ?? "Manager", step: stepTitle(n.courseId), scenario: scenarios.find((x) => x.id === n.scenarioId)?.title ?? simList.find((x) => x.id === n.scenarioId)?.title }))}
       signoffs={signoffs.map((x) => ({ id: x.id, createdAt: x.createdAt, by: people.get(x.managerId) ?? "Manager", note: x.note }))}
       resets={resets.map((x) => { const snap = (x.snapshot ?? {}) as { lessons?: unknown[]; certificate?: unknown }; return { id: x.id, createdAt: x.createdAt, step: stepTitle(x.courseId) ?? "Step", by: (x.resetById && people.get(x.resetById)) || "Manager", lessons: snap.lessons?.length ?? 0, certified: !!snap.certificate }; })} />;
   }));

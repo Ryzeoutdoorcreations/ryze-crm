@@ -14,23 +14,23 @@ import { asSteps, type Session } from "@/lib/academy-server";
 export type Turn = { role: "rep" | "customer"; text: string };
 export type Feedback = { summary: string; strengths: string[]; improve: string[]; skills: Partial<Record<Exclude<Skill, "full">, number>>; tryInstead: { you: string; try: string }[] };
 
-const client = () => new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, maxRetries: 1, timeout: 22_000 });
+export const client = () => new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, maxRetries: 1, timeout: 22_000 });
 const MAX_TURNS = 60;
 
-async function guard(): Promise<string | null> {
+export async function guard(): Promise<string | null> {
   if (!process.env.ANTHROPIC_API_KEY) return "AI isn't set up yet (the Anthropic API key is missing).";
   if (!(await getSetting("ai.enabled"))) return "AI is turned off right now. An owner can turn it on in Settings > AI assistant.";
   if ((await monthSpend()) >= (Number(await getSetting("ai.monthlyBudget")) || 0)) return "AI has reached this month's spending limit. An owner can raise it in Settings > AI assistant.";
   return null;
 }
 
-async function record(userId: string, msg: Anthropic.Message) {
+export async function record(userId: string, msg: Anthropic.Message) {
   await db.aiUsage.create({ data: { userId, model: msg.model, inputTokens: msg.usage.input_tokens, outputTokens: msg.usage.output_tokens,
     cacheReadTokens: msg.usage.cache_read_input_tokens ?? 0, cacheWriteTokens: msg.usage.cache_creation_input_tokens ?? 0, toolCalls: 0,
     costMicros: costMicros(msg.model, msg.usage as unknown as Anthropic.Beta.BetaUsage) } }).catch((e) => console.error("roleplay usage", e));
 }
 
-const textOf = (m: Anthropic.Message) => m.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("").trim();
+export const textOf = (m: Anthropic.Message) => m.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("").trim();
 
 function customerSystem(persona: string, difficulty: number) {
   return `You are role-playing a homeowner in Arizona during an in-home sales appointment with a sales rep from Ryze Outdoor Creations (artificial turf, pavers, walls, aluminum pergolas, BBQ islands and fire pits). This is practice for the rep.
@@ -62,7 +62,7 @@ async function stage(sc: Sc) {
 export async function startRoleplay(s: Session, scenarioId: string) {
   const err = await guard();
   if (err) return { error: err };
-  const sc = await db.academyScenario.findFirst({ where: { id: scenarioId, active: true } });
+  const sc = await db.academyScenario.findFirst({ where: { id: scenarioId, active: true, kind: "roleplay" } });
   if (!sc) return { error: "That practice customer isn't available." };
   const msg = await client().messages.create({ model: QUICK_MODEL, max_tokens: 200, system: customerSystem(sc.persona, sc.difficulty),
     messages: [{ role: "user", content: await stage(sc) }] });

@@ -2837,6 +2837,20 @@ model AcademyScenario {
   criteria   String   @default("")
   /// false = card only (no AI homeowner)
   aiEnabled  Boolean  @default(true)
+  /// roleplay (Roleplay Center card) | simulation (Onyx AI Sales Simulator, Advanced Sales Mastery 2026-12-06)
+  kind       String   @default("roleplay")
+  /// Simulation public details: Intermediate | Advanced | Expert, communication style, simulated project $, opening line
+  level      String   @default("")
+  style      String   @default("")
+  investment Int?
+  opening    String   @default("")
+  /// Server-only (never shown to the trainee): hidden homeowner facts and possible outcome
+  hidden     String   @default("")
+  outcome    String   @default("")
+  /// Courses that assign this simulation: course ids
+  mapCourses Json?
+  /// In-home appointment (mandatory MOD call applies when unsold); false for follow-up contacts
+  inHome     Boolean  @default(true)
   createdAt  DateTime @default(now())
 
   @@index([courseId])
@@ -2863,6 +2877,9 @@ model AcademyCoaching {
   courseId   String?
   rating     Int?
   note       String
+  /// note | reassign | sim (simulation assigned to practice)
+  kind       String   @default("note")
+  dueAt      DateTime?
   createdAt  DateTime @default(now())
 
   @@index([userId])
@@ -2932,6 +2949,19 @@ model AcademyRoleplay {
   score      Int?
   /// { summary, strengths[], improve[], skills: { discovery: n, ... } }
   feedback   Json?
+  /// practice (sales practice) | sim (Onyx AI Sales Simulator)
+  kind       String    @default("practice")
+  /// Simulator: completed | incomplete (not enough to score); null while active
+  status     String?
+  /// sold | unsold | follow_up | incomplete
+  outcome    String?
+  passed     Boolean?
+  /// Simulator event log: MOD calls, simulated authorizations
+  events     Json?
+  /// Structured evaluation (criteria, evidence, violations, coverage, suggested lessons, improved word track)
+  evaluation Json?
+  /// Manager corrections, newest last: [{ by, at, from, to, note }]
+  review     Json?
   createdAt  DateTime  @default(now())
   endedAt    DateTime?
 

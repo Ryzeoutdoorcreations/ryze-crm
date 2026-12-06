@@ -36,8 +36,8 @@ export default async function ProgramCertificatePage({ params, searchParams }: {
           <h1 className="mt-2 text-3xl font-bold text-slate-900 sm:text-4xl">{certificateName(program)}</h1>
           <p className="mt-6 text-slate-500">This certifies that</p>
           <p className="mt-1 text-3xl font-semibold text-slate-900">{user.name}</p>
-          <p className="mx-auto mt-4 max-w-lg text-slate-600">has completed every lesson, knowledge check and step assessment of the {program.title}, passed the comprehensive final assessment and demonstrated roleplay competency to management.</p>
-          <p className="mt-6 text-slate-700">{azDate(cert.issuedAt)}{cert.finalScore != null ? ` · Final assessment ${cert.finalScore}%` : ""}</p>
+          <p className="mx-auto mt-4 max-w-lg text-slate-600">{program.key === "asm" ? `has completed every lesson, knowledge check and course assessment of ${program.title}, passed the required Onyx AI sales simulations and demonstrated practical competency to management.` : `has completed every lesson, knowledge check and step assessment of the ${program.title}, passed the comprehensive final assessment and demonstrated roleplay competency to management.`}</p>
+          <p className="mt-6 text-slate-700">{azDate(cert.issuedAt)}{cert.finalScore != null && program.key !== "asm" ? ` · Final assessment ${cert.finalScore}%` : ""}</p>
           <p className="mt-6 text-xs text-slate-400">Ryze Outdoor Creations · Chandler, Arizona · Certificate {cert.id.slice(-8).toUpperCase()}</p>
         </div>
       </div>

@@ -8,7 +8,8 @@ import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { canManageAcademy, resetCourse, teamRolesFor } from "@/lib/academy-server";
-import { maybeCertifyProgram, REQ_LABELS, type Requirements } from "@/lib/academy-program";
+import { asSim, maybeCertifyProgram, REQ_KEYS } from "@/lib/academy-program";
+import { audit } from "@/lib/audit";
 
 async function me() {
   const s = await getSession();
@@ -61,7 +62,8 @@ export async function signoffAction(formData: FormData) {
   const programId = str(formData, "programId", 40);
   const ret = back(formData, `/academy/team/${userId}`);
   if (!(await db.academyProgram.findUnique({ where: { id: programId } }))) redirect(ret);
-  await db.academySignoff.create({ data: { userId, programId, managerId: s.user.id, note: str(formData, "note", 1000) } });
+  const so = await db.academySignoff.create({ data: { userId, programId, managerId: s.user.id, note: str(formData, "note", 1000) } });
+  await audit(s.user.id, "academy_signoff", so.id, "approve", { userId, programId });
   const cert = await maybeCertifyProgram(userId, programId);
   refresh();
   redirect(withMsg(ret, "ok", cert ? "Roleplay approved. Certification issued" : "Roleplay competency approved"));
@@ -81,6 +83,7 @@ export async function coachReassignAction(formData: FormData) {
   if (!c) redirect(withMsg(ret, "err", "Pick a sales step"));
   const days = Math.min(90, Math.max(1, Number(formData.get("days")) || 7));
   await resetCourse(userId, c.id, s.user.id);
+  await audit(s.user.id, "academy_course", c.id, "reassign", { userId, days });
   await db.academyAssignment.create({ data: { courseId: c.id, userId, dueAt: new Date(Date.now() + days * 86_400_000), assignedById: s.user.id } });
   const why = str(formData, "note", 1000);
   const label = (c.guide as { coachFor?: string } | null)?.coachFor;
@@ -99,11 +102,18 @@ async function admin() {
 
 /** Certification requirements and the comprehensive final exam (question count, pass mark). */
 export async function saveProgramAction(formData: FormData) {
-  await admin();
+  const s = await admin();
   const id = str(formData, "id", 40);
   const p = await db.academyProgram.findUnique({ where: { id } });
   if (!p) redirect("/academy/manage");
-  const requirements = Object.fromEntries((Object.keys(REQ_LABELS) as (keyof Requirements)[]).map((k) => [k, formData.get(`req_${k}`) === "on"])) as Requirements;
+  const old = asSim(p.requirements);
+  const requirements = {
+    ...Object.fromEntries(REQ_KEYS.map((k) => [k, formData.get(`req_${k}`) === "on"])),
+    simPass: Math.min(100, Math.max(1, Math.round(Number(formData.get("simPass")) || old.simPass))),
+    simMin: Math.min(100, Math.max(0, Math.round(Number(formData.get("simMin") ?? old.simMin)))),
+    simRequired: formData.get("simForm") ? formData.getAll("simRequired").map((x) => String(x).slice(0, 20)) : old.simRequired,
+  };
+  await audit(s.user.id, "academy_program", id, "settings", { from: p.requirements, to: requirements, finalDraw: formData.get("finalDraw"), finalPass: formData.get("finalPass") });
   await db.academyProgram.update({ where: { id }, data: {
     requirements, finalDraw: Math.min(200, Math.max(5, Math.round(Number(formData.get("finalDraw")) || p.finalDraw))),
     finalPass: Math.min(100, Math.max(1, Math.round(Number(formData.get("finalPass")) || p.finalPass))),

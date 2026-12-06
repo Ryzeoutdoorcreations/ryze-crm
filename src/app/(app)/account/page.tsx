@@ -1,4 +1,5 @@
 import { getSession } from "@/lib/auth";
+import { certificateName, programStatus } from "@/lib/academy-program";
 import { redirect } from "next/navigation";
 import { changeOwnPassword, deleteOwnAccount, unblockPerson, updateOwnName } from "@/lib/account-actions";
 import { db } from "@/lib/db";
@@ -22,6 +23,16 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
   const [gReady, gConn] = await Promise.all([gcalReady(), gcalConnection(user.id)]);
   const gUrl = gReady ? await gcalAuthorizeUrl(user) : null;
   const blocked = blockRows.length ? await db.user.findMany({ where: { id: { in: blockRows.map((b) => b.blockedId) } }, select: { id: true, name: true }, orderBy: { name: "asc" } }) : [];
+  // Training certifications (Ryze Academy programs, e.g. the Ryze 10-Step Sales Process).
+  const programs = await db.academyProgram.findMany({ orderBy: { createdAt: "asc" } });
+  const certRows = await db.academyProgramCert.findMany({ where: { userId: user.id } });
+  const myPrograms = (await Promise.all(programs.map(async (pg) => {
+    const assigned = await db.academyAssignment.count({ where: { course: { categoryId: pg.categoryId, status: "published" }, OR: [{ userId: user.id }, { roleKey: user.role.key }] } });
+    const cert = certRows.find((c) => c.programId === pg.id);
+    if (!assigned && !cert) return null;
+    const st = cert ? null : await programStatus(user.id, pg);
+    return { pg, cert, st };
+  }))).filter((x) => x !== null);
   return (
     <div className="space-y-5 max-w-xl">
       <h1 className="text-2xl font-bold text-slate-900">My account</h1>
@@ -32,6 +43,13 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
           <p className="font-semibold text-slate-900">Your signed paperwork</p>
           {signedPaperwork.map((s) => <a key={s.id} href={`/api/onboarding/signed/${s.id}`} target="_blank" rel="noreferrer" className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2 text-sm hover:bg-slate-50">
             <span>📄 {s.packet.name}</span><span className="text-slate-500">{s.completedAt?.toLocaleDateString("en-US", { timeZone: "America/Phoenix" })}</span></a>)}
+        </section>)}
+      {myPrograms.length > 0 && (
+        <section className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
+          <p className="font-semibold text-slate-900">Training certification</p>
+          {myPrograms.map(({ pg, cert, st }) => cert
+            ? <a key={pg.id} href={`/academy/p/${pg.key}/certificate`} className="flex items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900"><span>🏆 {certificateName(pg)}</span><span>Certified {cert.issuedAt.toLocaleDateString("en-US", { timeZone: "America/Phoenix" })}</span></a>
+            : <a key={pg.id} href="/academy" className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2 text-sm hover:bg-slate-50"><span>🤝 {pg.title}</span><span className="text-slate-500">{st && st.done > 0 ? `In progress · ${st.pct}%` : "Not started"}</span></a>)}
         </section>)}
       <form action={updateOwnName} className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
         <p className="font-semibold text-slate-900">Your details</p>

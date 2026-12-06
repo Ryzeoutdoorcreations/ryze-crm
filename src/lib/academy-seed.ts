@@ -13,6 +13,8 @@ import { LESSONS, TRACKS, WIDE } from "@/lib/training-library";
 import type { AcademyStep } from "@/lib/academy";
 import { SEED_CATEGORIES, SEED_SCENARIOS, type SeedCourse } from "@/lib/academy-seed-content";
 import { CATEGORY, CURRICULUM_VERSION, PRODUCT_COURSES } from "@/lib/academy-product-curriculum";
+import { SALES_COURSES, SALES_PROGRAM, SALES_REFERENCES, SALES_SCENARIOS, SALES_VERSION } from "@/lib/academy-curriculum/sales";
+import { DEFAULT_REQS } from "@/lib/academy-program";
 
 const FLAG = "academy.seeded";
 let ready = false;
@@ -37,7 +39,7 @@ function ryzeosCourses(): SeedCourse[] {
 
 export async function ensureAcademy() {
   if (ready) return;
-  if (await db.setting.findUnique({ where: { key: FLAG } })) { await ensureProductCurriculum(); ready = true; return; }
+  if (await db.setting.findUnique({ where: { key: FLAG } })) { await ensureProductCurriculum(); await ensureSalesProgram(); ready = true; return; }
   await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('academy.seeded'))`;
     if (await tx.setting.findUnique({ where: { key: FLAG } })) return;
@@ -77,6 +79,7 @@ export async function ensureAcademy() {
     await tx.setting.create({ data: { key: FLAG, value: { ...counts, at: new Date().toISOString() } } });
   }, { timeout: 60_000 });
   await ensureProductCurriculum();
+  await ensureSalesProgram();
   ready = true;
 }
 
@@ -92,7 +95,7 @@ const PC_FLAG = "academy.productCurriculum";
 async function ensureProductCurriculum() {
   if (!CURRICULUM_VERSION || !PRODUCT_COURSES.length) return;
   const cur = await db.setting.findUnique({ where: { key: PC_FLAG } });
-  if ((cur?.value as { version?: string } | null)?.version === CURRICULUM_VERSION) return;
+  if ((cur?.value as { version?: string } | null)?.version === CURRICULUM_VERSION) { await patchSamplePolicy(); return; }
   await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('academy.productCurriculum'))`;
     const again = await tx.setting.findUnique({ where: { key: PC_FLAG } });
@@ -125,5 +128,92 @@ async function ensureProductCurriculum() {
     }
     await tx.setting.upsert({ where: { key: PC_FLAG }, update: { value: { version: CURRICULUM_VERSION, ...counts, at: new Date().toISOString() } },
       create: { key: PC_FLAG, value: { version: CURRICULUM_VERSION, ...counts, at: new Date().toISOString() } } });
+  }, { timeout: 120_000 });
+}
+
+/**
+ * David 2026-12-06 (sales policy): reps never leave physical samples with customers. The 2026-12-06 product curriculum
+ * had two turf lessons that said to leave samples; this rewrites just those two lessons in the database (once), from
+ * the corrected text in src/lib/academy-curriculum/c01-turf.ts. Nothing else about the course changes.
+ */
+async function patchSamplePolicy() {
+  const FLAG2 = "academy.patch.samples-2026-12-06";
+  if (await db.setting.findUnique({ where: { key: FLAG2 } })) return;
+  const turf = PRODUCT_COURSES.find((c) => c.key === "pk01-turf");
+  const fixed = turf?.modules.flatMap((m) => m.lessons).filter((l) => l.title === "Presenting Turf Samples" || l.title === "Presenting Samples") ?? [];
+  const rows = await db.academyLesson.findMany({ where: { title: { in: fixed.map((l) => l.title) }, module: { course: { key: `pk01-turf@${CURRICULUM_VERSION}` } } }, select: { id: true, title: true, steps: true } });
+  for (const r of rows) {
+    if (!/leave (appropriate|suitable) samples|samples with the customer/i.test(JSON.stringify(r.steps))) continue;
+    const l = fixed.find((x) => x.title === r.title)!;
+    await db.academyLesson.update({ where: { id: r.id }, data: { summary: l.summary, steps: l.steps as unknown as Prisma.InputJsonValue, quiz: l.quiz as unknown as Prisma.InputJsonValue } });
+  }
+  await db.setting.create({ data: { key: FLAG2, value: { fixed: rows.length, at: new Date().toISOString() } } });
+}
+
+const SP_FLAG = "academy.salesProgram";
+
+/**
+ * Loads the Ryze 10-Step Sales Process (David 2026-12-06) once per SALES_VERSION: 10 courses (one per step), their
+ * lessons and knowledge checks, the 78 roleplay scenarios, the Quick Reference and the program (final exam settings
+ * and certification requirements). It replaces the old sales training: every other course in the sales and
+ * advanced-sales categories (Sales Process, Pricing Guide, Objections, Negotiation & Closing) is archived with people's
+ * records kept, the advanced-sales category is archived and the 6 old practice customers are turned off. The new
+ * lessons are new rows, so nobody gets credit for the old courses. Every row has a stable key, so running again
+ * (or two servers at once, thanks to the advisory lock) never makes duplicates.
+ */
+async function ensureSalesProgram() {
+  if (!SALES_VERSION || !SALES_COURSES.length) return;
+  const cur = await db.setting.findUnique({ where: { key: SP_FLAG } });
+  if ((cur?.value as { version?: string } | null)?.version === SALES_VERSION) return;
+  await db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('academy.salesProgram'))`;
+    const again = await tx.setting.findUnique({ where: { key: SP_FLAG } });
+    if ((again?.value as { version?: string } | null)?.version === SALES_VERSION) return;
+    const cat = await tx.academyCategory.upsert({ where: { slug: "sales" }, update: { name: SALES_PROGRAM.title, description: SALES_PROGRAM.summary, archived: false },
+      create: { slug: "sales", name: SALES_PROGRAM.title, description: SALES_PROGRAM.summary, emoji: "🤝", color: "#059669", order: 3 } });
+    const keep = SALES_COURSES.map((c) => c.key);
+    // Advanced Sales Mastery (category advanced-sales) is its own program and is left alone here.
+    const archived = await tx.academyCourse.updateMany({ where: { category: { slug: "sales" }, status: { not: "archived" }, NOT: { key: { in: keep } } }, data: { status: "archived" } });
+    const oldScenarios = await tx.academyScenario.updateMany({ where: { key: { in: SEED_SCENARIOS.map((x) => x.key) } }, data: { active: false } });
+    const counts = { courses: 0, lessons: 0, checks: 0, scenarios: 0, references: 0, archived: archived.count, oldScenarios: oldScenarios.count };
+    const courseIds = new Map<string, string>();
+    for (const [oi, sc] of SALES_COURSES.entries()) {
+      const found = await tx.academyCourse.findUnique({ where: { key: sc.key }, select: { id: true } });
+      if (found) { courseIds.set(sc.key, found.id); continue; }
+      const lessons = sc.modules.reduce((n, m) => n + m.lessons.length, 0);
+      const course = await tx.academyCourse.create({ data: {
+        categoryId: cat.id, key: sc.key, title: sc.title, summary: sc.summary, emoji: sc.emoji, audience: sc.audience, status: sc.status, order: oi,
+        certificate: true, passScore: 90, examDraw: Math.min(10, lessons), guide: sc.guide as unknown as Prisma.InputJsonValue,
+      } });
+      courseIds.set(sc.key, course.id);
+      counts.courses++;
+      for (const [mi, m] of sc.modules.entries()) {
+        const mod = await tx.academyModule.create({ data: { courseId: course.id, title: m.title, summary: m.summary ?? "", order: mi } });
+        // Lesson keys (legacySlug "sales10-01.01") are unique, so a lesson can never be created twice.
+        await tx.academyLesson.createMany({ skipDuplicates: true, data: m.lessons.map((l, li) => ({
+          moduleId: mod.id, title: l.title, emoji: l.emoji, summary: l.summary, minutes: l.minutes ?? 3, order: li, approval: l.approval,
+          approvedAt: new Date(), legacySlug: l.legacySlug ?? null,
+          steps: l.steps as unknown as Prisma.InputJsonValue, quiz: (l.quiz ?? undefined) as Prisma.InputJsonValue | undefined,
+        })) });
+        counts.lessons += m.lessons.length;
+        counts.checks += m.lessons.filter((l) => l.quiz?.questions.length).length;
+      }
+      if (sc.assign?.roles.length) await tx.academyAssignment.createMany({ data: sc.assign.roles.map((roleKey) => ({ courseId: course.id, roleKey, dueDays: sc.assign!.dueDays })) });
+    }
+    const program = await tx.academyProgram.upsert({ where: { key: SALES_PROGRAM.key }, update: { categoryId: cat.id, title: SALES_PROGRAM.title, summary: SALES_PROGRAM.summary },
+      create: { key: SALES_PROGRAM.key, categoryId: cat.id, title: SALES_PROGRAM.title, summary: SALES_PROGRAM.summary, requirements: DEFAULT_REQS, finalDraw: 40, finalPass: 90 } });
+    const bullets = (xs: string[]) => xs.map((x) => `- ${x}`).join("\n");
+    for (const [i, s] of SALES_SCENARIOS.entries()) {
+      const data = { title: s.title, persona: s.persona, focus: s.focus, difficulty: s.difficulty, order: 100 + i, active: true, courseId: courseIds.get(s.course) ?? null,
+        objective: s.objective, expected: s.expected, wordTrack: s.wordTrack, mistakes: bullets(s.mistakes), criteria: bullets(s.criteria) };
+      await tx.academyScenario.upsert({ where: { key: s.key }, update: {}, create: { key: s.key, ...data } });
+      counts.scenarios++;
+    }
+    for (const r of SALES_REFERENCES) {
+      await tx.academyReference.upsert({ where: { key: r.key }, update: {}, create: { key: r.key, programId: program.id, title: r.title, emoji: r.emoji, body: r.body, kind: r.kind, order: r.order } });
+      counts.references++;
+    }
+    await tx.setting.upsert({ where: { key: SP_FLAG }, update: { value: { version: SALES_VERSION, ...counts, at: new Date().toISOString() } },
+      create: { key: SP_FLAG, value: { version: SALES_VERSION, ...counts, at: new Date().toISOString() } } });
   }, { timeout: 120_000 });
 }

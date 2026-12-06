@@ -64,6 +64,8 @@ export default async function ManageCourse({ params, searchParams }: { params: P
           <label className="col-span-2">Who can see it
             <select name="audience" defaultValue={course.audience} className={input}>{AUDIENCES.map((a) => <option key={a.key} value={a.key}>{a.label}: {a.help}</option>)}</select></label>
           <label>Pass %<input name="passScore" type="number" min={0} max={100} defaultValue={course.passScore} className={input} /></label>
+          <label className="col-span-2">Final assessment drawn from the lesson checks: how many questions (0 = use the written final quiz below)
+            <input name="examDraw" type="number" min={0} max={100} defaultValue={course.examDraw} className={input} /></label>
           <label className="flex items-end gap-2 pb-2.5"><input type="checkbox" name="certificate" defaultChecked={course.certificate} className="h-5 w-5" /> Give a certificate when finished</label>
           <button className="col-span-2 rounded-xl bg-slate-900 py-2.5 font-semibold text-white">Save details</button>
         </form>

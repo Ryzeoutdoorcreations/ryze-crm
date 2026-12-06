@@ -407,7 +407,7 @@ export async function runSocialPublisher() {
     results.push(await advancePost(p.id, 5000));
   }
   // Photos and videos uploaded on the form but never saved to a post (the page was closed).
-  const orphans = await db.socialMedia.findMany({ where: { postId: null, createdAt: { lt: new Date(Date.now() - 86_400_000) } }, select: { id: true }, take: 50 });
+  const orphans = await db.socialMedia.findMany({ where: { postId: null, library: false, createdAt: { lt: new Date(Date.now() - 86_400_000) } }, select: { id: true }, take: 50 });
   if (orphans.length) await deleteSocialMedia(orphans.map((o) => o.id));
   // Renew the token even in weeks with no posts.
   const c = await igConnection();

@@ -2295,10 +2295,18 @@ model SocialMedia {
   thumb        Bytes?
   /// Picked from a job's photos (Gallery): the bytes are that photo's
   photoId      String?
+  /// Social Library (David 2026-12-06): a video/photo saved for later, like a Drive folder. Not on a post.
+  library      Boolean     @default(false)
+  /// Library folder name ("" = no folder) and file name
+  folder       String      @default("")
+  name         String?
+  /// A Library video put on a post: not copied, the bytes are that Library item's
+  sourceId     String?
   uploadedById String?
   createdAt    DateTime    @default(now())
 
   @@index([postId])
+  @@index([library, folder])
 }
 
 model SocialChunk {

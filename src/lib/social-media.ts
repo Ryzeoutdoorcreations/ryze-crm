@@ -31,10 +31,12 @@ const ab = (b: Buffer) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLeng
 const key = (id: string, part: "data" | "thumb") => (part === "data" ? `social/${id}` : `social/${id}/thumb`);
 const chunkKey = (id: string, i: number) => `social/${id}/chunk/${i}`;
 
-type M = { id: string; blob: boolean; kind: string; mime: string; chunks: number; sizeBytes: number | null; photoId: string | null };
+type M = { id: string; blob: boolean; kind: string; mime: string; chunks: number; sizeBytes: number | null; photoId: string | null; sourceId?: string | null };
+/** Where the bytes are stored: a Library video on a post reads the Library item's. */
+const bytesId = (m: { id: string; sourceId?: string | null }) => m.sourceId || m.id;
 
 /** A new photo: bytes to Blobs if it can, otherwise into the row. */
-export async function saveSocialPhoto(data: { mime: string; width: number | null; height: number | null; uploadedById: string }, bytes: Buffer, thumb: Buffer | null) {
+export async function saveSocialPhoto(data: { mime: string; width: number | null; height: number | null; uploadedById: string; library?: boolean; folder?: string; name?: string | null }, bytes: Buffer, thumb: Buffer | null) {
   const m = await db.socialMedia.create({ data: { ...data, kind: "photo", sizeBytes: bytes.length }, select: { id: true } });
   const s = await store();
   let inBlobs = false;
@@ -62,8 +64,8 @@ export async function putSocialChunk(m: { id: string; blob: boolean }, i: number
 export async function getSocialChunk(m: M, i: number): Promise<Uint8Array | null> {
   if (m.photoId) return getPhotoChunk({ id: m.photoId, blob: m.blob }, i);
   const s = m.blob ? await store() : null;
-  if (s) { const b = await s.get(chunkKey(m.id, i), { type: "arrayBuffer" }).catch(() => null); if (b) return new Uint8Array(b); }
-  const r = await db.socialChunk.findUnique({ where: { mediaId_idx: { mediaId: m.id, idx: i } }, select: { data: true } });
+  if (s) { const b = await s.get(chunkKey(bytesId(m), i), { type: "arrayBuffer" }).catch(() => null); if (b) return new Uint8Array(b); }
+  const r = await db.socialChunk.findUnique({ where: { mediaId_idx: { mediaId: bytesId(m), idx: i } }, select: { data: true } });
   return r ? new Uint8Array(r.data) : null;
 }
 const chunkSize = (m: M) => (m.photoId ? PHOTO_CHUNK : CHUNK);
@@ -71,8 +73,8 @@ const chunkSize = (m: M) => (m.photoId ? PHOTO_CHUNK : CHUNK);
 export async function getSocialPart(m: M, part: "data" | "thumb"): Promise<Uint8Array | null> {
   if (m.photoId) return getPhotoPart({ id: m.photoId, blob: m.blob }, part);
   const s = m.blob ? await store() : null;
-  if (s) { const b = await s.get(key(m.id, part), { type: "arrayBuffer" }).catch(() => null); if (b) return new Uint8Array(b); }
-  const row = await db.socialMedia.findUnique({ where: { id: m.id }, select: { data: part === "data", thumb: part === "thumb" } });
+  if (s) { const b = await s.get(key(bytesId(m), part), { type: "arrayBuffer" }).catch(() => null); if (b) return new Uint8Array(b); }
+  const row = await db.socialMedia.findUnique({ where: { id: bytesId(m) }, select: { data: part === "data", thumb: part === "thumb" } });
   const v = part === "data" ? row?.data : row?.thumb;
   return v ? new Uint8Array(v) : null;
 }
@@ -80,10 +82,10 @@ export async function getSocialPart(m: M, part: "data" | "thumb"): Promise<Uint8
 /** Removes the bytes of media no longer on any post (Gallery videos are left alone: they belong to the job). */
 export async function deleteSocialMedia(ids: string[]) {
   if (!ids.length) return;
-  const rows = await db.socialMedia.findMany({ where: { id: { in: ids } }, select: { id: true, chunks: true, photoId: true, blob: true } });
+  const rows = await db.socialMedia.findMany({ where: { id: { in: ids } }, select: { id: true, chunks: true, photoId: true, blob: true, sourceId: true } });
   const s = await store();
   for (const r of rows) {
-    if (r.photoId || !s || !r.blob) continue;
+    if (r.photoId || r.sourceId || !s || !r.blob) continue;
     await s.delete(key(r.id, "data")).catch(() => {});
     await s.delete(key(r.id, "thumb")).catch(() => {});
     for (let i = 0; i < r.chunks; i++) await s.delete(chunkKey(r.id, i)).catch(() => {});
@@ -92,7 +94,7 @@ export async function deleteSocialMedia(ids: string[]) {
   await db.socialMedia.deleteMany({ where: { id: { in: ids } } });
 }
 
-export const SOCIAL_MEDIA_SELECT = { id: true, blob: true, kind: true, mime: true, chunks: true, sizeBytes: true, photoId: true } as const;
+export const SOCIAL_MEDIA_SELECT = { id: true, blob: true, kind: true, mime: true, chunks: true, sizeBytes: true, photoId: true, sourceId: true } as const;
 
 /** Sends a photo or video (Range requests get one stored piece at a time, so every answer stays small). */
 export async function serveSocialMedia(req: Request, m: M, cache: "private" | "public") {
@@ -149,7 +151,7 @@ type Ticket = { id: string; k?: string; n?: number; s?: number; m?: string; e: n
 
 export function socialToken(m: M, hours = 6) {
   const t: Ticket = { id: m.id, e: Math.floor(Date.now() / 1000) + hours * 3600 };
-  if (m.kind === "video" && m.blob) Object.assign(t, { k: m.photoId ? `photo/${m.photoId}` : `social/${m.id}`, n: m.chunks, s: m.sizeBytes ?? 0, m: m.mime });
+  if (m.kind === "video" && m.blob) Object.assign(t, { k: m.photoId ? `photo/${m.photoId}` : `social/${bytesId(m)}`, n: m.chunks, s: m.sizeBytes ?? 0, m: m.mime });
   const payload = b64u(JSON.stringify(t));
   return `${payload}.${sign(payload)}`;
 }

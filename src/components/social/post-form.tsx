@@ -9,7 +9,8 @@ import { useRouter } from "next/navigation";
 import { thumbOf, videoInfo } from "@/components/job-photo-upload";
 import { hashtagCount, MAX_CAPTION, MAX_CAROUSEL, MAX_HASHTAGS, MAX_RATIO, MIN_RATIO, POST_TYPES, postProblem, type PostType } from "@/lib/social-rules";
 
-export type FormItem = { key: string; kind: "photo" | "video"; preview: string | null; mediaId?: string; file?: File; galleryId?: string; durationS?: number | null; sizeBytes?: number | null };
+export type FormItem = { key: string; kind: "photo" | "video"; preview: string | null; mediaId?: string; file?: File; galleryId?: string; libraryId?: string; durationS?: number | null; sizeBytes?: number | null };
+type LibItem = { id: string; kind: "photo" | "video"; name: string; folder: string; durationS: number | null; sizeBytes: number | null; ready: boolean; v: number };
 type GalleryJob = { id: string; label: string; title: string | null; photos: { id: string; video: boolean; v: number }[] };
 
 const MAX_SIDE = 1440;
@@ -74,19 +75,21 @@ async function uploadVideo(file: File, onProgress: (f: number) => void) {
   return id;
 }
 
-export function SocialPostForm({ post, defaultDay, defaultTime, connected, canGallery }: {
+export function SocialPostForm({ post, defaultDay, defaultTime, connected, canGallery, initialItems }: {
   post?: { id: string; type: PostType; caption: string; day: string; time: string; status: string; items: FormItem[] };
-  defaultDay: string; defaultTime: string; connected: boolean; canGallery: boolean;
+  defaultDay: string; defaultTime: string; connected: boolean; canGallery: boolean; initialItems?: FormItem[];
 }) {
   const router = useRouter();
-  const [type, setType] = useState<PostType>(post?.type ?? "feed");
+  const [type, setType] = useState<PostType>(post?.type ?? (initialItems?.length === 1 && initialItems[0].kind === "video" ? "reel" : "feed"));
   const [caption, setCaption] = useState(post?.caption ?? "");
   const [day, setDay] = useState(post?.day ?? defaultDay);
   const [time, setTime] = useState(post?.time ?? defaultTime);
-  const [items, setItems] = useState<FormItem[]>(post?.items ?? []);
+  const [items, setItems] = useState<FormItem[]>(post?.items ?? initialItems ?? []);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [gallery, setGallery] = useState<GalleryJob[] | null | "open">(null);
+  const [lib, setLib] = useState<{ items: LibItem[]; folders: string[] } | null | "open">(null);
+  const [libFolder, setLibFolder] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const urls = useRef<string[]>([]);
   useEffect(() => () => urls.current.forEach((u) => URL.revokeObjectURL(u)), []);
@@ -127,6 +130,21 @@ export function SocialPostForm({ post, defaultDay, defaultTime, connected, canGa
     } catch { setGallery([]); }
   }
 
+  async function openLibrary() {
+    setLib("open");
+    try {
+      const j = await fetch("/api/social/library").then((r) => r.json());
+      setLib({ items: (j.items ?? []).filter((i: LibItem) => i.ready), folders: j.folders ?? [] });
+    } catch { setLib({ items: [], folders: [] }); }
+  }
+
+  function pickLibrary(i: LibItem) {
+    setItems((cur) => {
+      if (!cur.length && i.kind === "video" && type === "feed") setType("reel");
+      return [...cur, { key: `l-${i.id}-${Date.now()}`, kind: i.kind, preview: `/api/social/media/${i.id}?thumb=1&v=${i.v}`, libraryId: i.id, durationS: i.durationS, sizeBytes: i.sizeBytes }];
+    });
+  }
+
   function pickGallery(p: { id: string; video: boolean; v: number }) {
     setItems((cur) => [...cur, { key: `g-${p.id}-${Date.now()}`, kind: p.video ? "video" : "photo", preview: `/api/gallery/${p.id}?v=${p.v}&thumb=1`, galleryId: p.id }]);
   }
@@ -148,7 +166,15 @@ export function SocialPostForm({ post, defaultDay, defaultTime, connected, canGa
         const label = items.length > 1 ? ` ${n + 1} of ${items.length}` : "";
         if (it.mediaId) { ids.push(it.mediaId); continue; }
         let id: string;
-        if (it.galleryId && it.kind === "video") {
+        if (it.libraryId && it.kind === "video") {
+          setBusy(`Adding video${label}…`);
+          const r = await send("/api/social/media/from-library", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: it.libraryId }) });
+          id = String(r.id);
+        } else if (it.libraryId) {
+          setBusy(`Preparing photo${label}…`);
+          const b = await fetch(`/api/social/media/${it.libraryId}`).then((r) => { if (!r.ok) throw new Error("Couldn't load that Library photo."); return r.blob(); });
+          id = await uploadPhoto(b, type === "feed");
+        } else if (it.galleryId && it.kind === "video") {
           setBusy(`Adding video${label}…`);
           const r = await send("/api/social/media/from-photo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ photoId: it.galleryId }) });
           id = String(r.id);
@@ -167,7 +193,7 @@ export function SocialPostForm({ post, defaultDay, defaultTime, connected, canGa
         ids.push(id);
       }
       // Uploaded once: a second Save (after an error) doesn't send them again.
-      if (done.size) setItems((cur) => cur.map((x) => (done.has(x.key) ? { ...x, mediaId: done.get(x.key), file: undefined, galleryId: undefined } : x)));
+      if (done.size) setItems((cur) => cur.map((x) => (done.has(x.key) ? { ...x, mediaId: done.get(x.key), file: undefined, galleryId: undefined, libraryId: undefined } : x)));
       setBusy("Saving…");
       const now = new Date(Date.now() - 7 * 3_600_000).toISOString();
       const body = { type, caption, draft: mode === "draft", mediaIds: ids,
@@ -226,6 +252,11 @@ export function SocialPostForm({ post, defaultDay, defaultTime, connected, canGa
               className="flex h-28 w-24 shrink-0 flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-slate-300 text-slate-600">
               <span className="text-2xl">＋</span><span className="text-xs font-medium">Photo / video</span>
             </button>)}
+          {items.length < maxItems && (
+            <button type="button" disabled={!!busy} onClick={openLibrary}
+              className="flex h-28 w-24 shrink-0 flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-slate-300 text-slate-600">
+              <span className="text-2xl">📁</span><span className="text-xs font-medium">From Library</span>
+            </button>)}
           {items.length < maxItems && canGallery && (
             <button type="button" disabled={!!busy} onClick={openGallery}
               className="flex h-28 w-24 shrink-0 flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-slate-300 text-slate-600">
@@ -263,6 +294,42 @@ export function SocialPostForm({ post, defaultDay, defaultTime, connected, canGa
         {connected && <button type="button" disabled={!!busy} onClick={() => save("now")} className="rounded-xl border border-violet-300 bg-white px-6 py-3 text-base font-semibold text-violet-800 disabled:opacity-60">Post now</button>}
         <button type="button" disabled={!!busy} onClick={() => save("draft")} className="rounded-xl px-6 py-3 text-base font-medium text-slate-600 disabled:opacity-60">Save draft</button>
       </div>
+
+      {lib !== null && (
+        <div className="fixed inset-0 z-[60] flex items-end bg-slate-900/55 sm:items-center sm:justify-center" onClick={() => setLib(null)}>
+          <div className="max-h-[85vh] w-full overflow-y-auto rounded-t-2xl bg-white p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:max-w-2xl sm:rounded-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="sticky -top-4 z-10 -mx-4 -mt-4 mb-3 space-y-2 bg-white px-4 pb-2 pt-4">
+              <div className="flex items-center justify-between">
+                <h2 className="font-semibold text-slate-900">From the Library</h2>
+                <button type="button" onClick={() => setLib(null)} className="rounded-lg bg-violet-700 px-4 py-1.5 text-sm font-semibold text-white">Done</button>
+              </div>
+              {lib !== "open" && lib.folders.length > 0 && (
+                <div className="-mx-1 flex gap-2 overflow-x-auto px-1">
+                  {[null, ...lib.folders].map((f) => (
+                    <button key={f ?? "__all"} type="button" onClick={() => setLibFolder(f)}
+                      className={`shrink-0 rounded-full px-3 py-1 text-sm font-medium ${libFolder === f ? "bg-violet-700 text-white" : "bg-slate-100 text-slate-700"}`}>{f === null ? "All" : `📁 ${f}`}</button>))}
+                </div>)}
+            </div>
+            {lib === "open" ? <p className="text-sm text-slate-500">Loading…</p>
+              : !lib.items.length ? <p className="text-sm text-slate-500">The Library is empty. Add videos and photos on Social › 📁 Library.</p>
+              : (
+                <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-5">
+                  {lib.items.filter((i) => libFolder === null || i.folder === libFolder).map((i) => {
+                    const picked = items.some((x) => x.libraryId === i.id);
+                    return (
+                      <button key={i.id} type="button" disabled={picked || items.length >= maxItems} onClick={() => pickLibrary(i)} className="text-left disabled:opacity-60">
+                        <span className={`relative block aspect-square overflow-hidden rounded-lg bg-slate-100 ${picked ? "ring-4 ring-violet-600" : ""}`}>
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={`/api/social/media/${i.id}?thumb=1&v=${i.v}`} alt="" loading="lazy" className="h-full w-full object-cover" />
+                          {i.kind === "video" && <span className="absolute bottom-0.5 left-0.5 rounded bg-black/60 px-1 text-[10px] text-white">▶ {i.durationS ? `${Math.round(i.durationS)}s` : ""}</span>}
+                          {picked && <span className="absolute right-0.5 top-0.5 rounded-full bg-violet-700 px-1.5 text-[10px] font-bold text-white">✓</span>}
+                        </span>
+                        <span className="mt-0.5 block truncate text-[11px] text-slate-600">{i.name}</span>
+                      </button>);
+                  })}
+                </div>)}
+          </div>
+        </div>)}
 
       {gallery !== null && (
         <div className="fixed inset-0 z-[60] flex items-end bg-slate-900/55 sm:items-center sm:justify-center" onClick={() => setGallery(null)}>

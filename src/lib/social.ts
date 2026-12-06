@@ -16,7 +16,7 @@ export async function savePost(userId: string, input: SavePostInput, id?: string
   const when = azDate(input.day, input.time);
   if (Number.isNaN(when.getTime())) throw new Error("Pick a day and time.");
   const ids = [...new Set((input.mediaIds ?? []).filter((x) => typeof x === "string"))];
-  const media = await db.socialMedia.findMany({ where: { id: { in: ids } }, select: { id: true, kind: true, chunks: true, durationS: true, sizeBytes: true, postId: true, uploadedById: true } });
+  const media = await db.socialMedia.findMany({ where: { id: { in: ids }, library: false }, select: { id: true, kind: true, chunks: true, durationS: true, sizeBytes: true, postId: true, uploadedById: true } });
   if (media.length !== ids.length || media.some((m) => m.postId && m.postId !== id)) throw new Error("A photo or video is missing. Remove it and add it again.");
   if (media.some((m) => !m.postId && m.uploadedById !== userId)) throw new Error("A photo or video is missing. Remove it and add it again.");
   if (media.some((m) => m.kind === "video" && !m.chunks)) throw new Error("A video hasn't finished uploading.");

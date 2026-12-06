@@ -120,7 +120,7 @@ export async function markLeadLost(opportunityId: string, reason: string, userId
 }
 
 /** Throws if the rep already has an open appointment overlapping this time (running it or shadowing on it). */
-async function checkClash(repId: string, startAt: Date, endAt: Date, exceptId?: string, who = "That rep") {
+export async function checkClash(repId: string, startAt: Date, endAt: Date, exceptId?: string, who = "That rep") {
   const clash = await db.appointment.findFirst({ where: { OR: [{ assignedToId: repId }, { shadows: { some: { id: repId } } }], status: { in: ["scheduled", "confirmed"] }, customer: { isTest: false }, startAt: { lt: endAt }, endAt: { gt: startAt },
     ...(exceptId ? { NOT: { id: exceptId } } : {}) }, include: { customer: { select: { displayName: true } } } });
   if (clash) throw new Error(`${who} already has ${clash.customer.displayName} at that time.`);

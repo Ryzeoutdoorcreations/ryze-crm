@@ -4,7 +4,8 @@ import "server-only";
  *   - Claude Haiku answers quick lookups; Claude Sonnet takes the harder questions (picked automatically, or "Think harder").
  *   - A monthly spending cap in Settings > AI assistant; it stops answering for the rest of the month once it's reached.
  *   - It only sees what the person's role can see: the tools in ./tools.ts run as them, with the same filters as the screens.
- * Answers only for now. It doesn't change anything in the CRM.
+ * Actions on command (2026-12-05): it can book, move, mark results, add tasks/notes and send "On my way", but only through
+ * a confirm card the person taps (or a spoken yes); see ./actions.ts.
  */
 import Anthropic from "@anthropic-ai/sdk";
 import { db } from "../db";
@@ -13,6 +14,7 @@ import { navFor } from "../nav";
 import { getSetting } from "../settings";
 import { chatAccess } from "../chat";
 import { runTool, TOOL_LABELS, toolsFor, type AiSession } from "./tools";
+import type { ActionCard } from "./actions";
 
 export const QUICK_MODEL = "claude-haiku-5-5";
 export const DEEP_MODEL = "claude-sonnet-5-5";
@@ -58,13 +60,28 @@ How to answer:
 - When you mention a record a tool gave you a link for, link it in markdown, like [Jane Smith](/customers/abc123). Only use links exactly as the tools return them, or the screen links listed below.
 - Dates and times are Arizona time (America/Phoenix). Say "Tuesday, Dec 2 at 9:00 AM" rather than ISO dates.
 - You can only see what this person's role allows. If they ask for something outside that, or a tool says it isn't available, tell them it isn't something their login can see and suggest asking a manager. Never try to work around it.
-- You can't change anything yet: you can't book, move, text, email or edit records. Tell them which screen to use instead.
+- You can do some things for them, always through a confirm card they approve: book a sales appointment for an existing customer, move an appointment or change its rep, mark an appointment ran / no-show / cancelled with the sold or no-sale check-in, add a task, add a customer note, and send the "On my way" message. Use the propose_* tools. They never save anything: they put a confirm card on the person's screen. After one succeeds, ask in one short sentence if they want to go ahead (for example "Want me to book it?"). Never say it's done until a later message says it was confirmed and saved.
+- Look up the customer or appointment first to get its id. If something needed is missing or unclear (which customer, the day, the time), ask a short question instead of guessing. Times are Arizona time; "3" during the workday means 3:00 PM.
+- One action at a time: propose one, wait for their answer, then the next.
+- If a propose tool says they can't do it, tell them why in plain words. Never try another way around it.
+- Anything else (quotes, invoices, payments, deleting, changing customers' details, new leads) you can't do: tell them which screen to use.
+- Messages like "[Confirmed and saved: ...]" or "[Cancelled ...]" in the conversation tell you what happened to a confirm card.
 - For questions about Ryze's products, installs, warranties, pricing rules, the sales process, objections, company policies, procedures, or how to do something in the app, look it up with the academy tool first. Answer from the lesson and link it (its link) so they can see the pictures. Lessons marked PENDING APPROVAL are drafts: say the answer isn't approved yet. Never fill in Ryze-specific details (specs, prices, warranties, install methods, policies) that the lessons don't give; say you don't have that and suggest asking a manager. Otherwise explain using the screens below.
 
 How Ryze sells (for context):
 - Leads come from the events team, Google LSA and Meta. Setters book appointments; sales reps are assigned the night before.
 - Sales pipeline stages move automatically from what happens: contact logged, appointment booked/confirmed/ran, quote presented, contract signed and deposit collected (Closed Won, which creates the job in production). Deals with no activity move to Rehash after 72 hours.
 - Each job has one invoice. The deposit is a payment on it; GoodLeap financing is recorded only after the job is complete and submitted for funding.`;
+
+/** The next two weeks as "Sat Dec 6 = 2026-12-06", so day names turn into the right dates. */
+function upcomingDays() {
+  const out: string[] = [];
+  for (let i = 0; i < 14; i++) {
+    const d = new Date(Date.now() + i * 86_400_000);
+    out.push(`${d.toLocaleDateString("en-US", { timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric" })} = ${d.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" })}`);
+  }
+  return out.join(", ");
+}
 
 function personal(s: AiSession, screens: { href: string; label: string }[]) {
   const p = s.perms;
@@ -75,6 +92,7 @@ function personal(s: AiSession, screens: { href: string; label: string }[]) {
   if (can(p, "quotes")) rules.push("Deposits: 50% at signing for card or check, 10% for GoodLeap-financed deals; skipping the deposit needs manager approval.");
   const now = new Date().toLocaleString("en-US", { timeZone: "America/Phoenix", weekday: "long", month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
   return `You're talking with ${s.user.name} (role: ${s.user.role.name}). Right now it is ${now} in Arizona; today's date is ${new Date().toLocaleDateString("en-CA", { timeZone: "America/Phoenix" })}.
+Dates ahead (for "Tuesday", "next week"): ${upcomingDays()}.
 ${rules.join("\n")}
 Screens this person can open (link them like [Calendar](/schedule)):
 ${screens.map((x) => `- ${x.label}: ${x.href}`).join("\n")}`;
@@ -83,6 +101,7 @@ ${screens.map((x) => `- ${x.label}: ${x.href}`).join("\n")}`;
 export type AskEvent =
   | { type: "status"; text: string }
   | { type: "text"; text: string }
+  | { type: "action"; card: ActionCard }
   | { type: "done"; model: "quick" | "deep"; costCents: number }
   | { type: "error"; text: string };
 
@@ -113,7 +132,7 @@ const MAX_ROUNDS = 6;
  * Answers the last question in `history`, streaming events to `emit`. Records the cost afterwards.
  */
 /** Voice mode: a live spoken back-and-forth, so answers are short (cheaper to read aloud, too). */
-const SPOKEN = `This is a live spoken conversation in voice mode: the person is talking to you and hears your answer read aloud. Answer in one to three short, natural spoken sentences. No markdown, links, lists, bullets or symbols. Round numbers when it helps ("about twelve thousand dollars"). If there's a lot to say, give the most important part and offer to go on. If what they said sounds cut off or unclear, ask a short follow-up question.`;
+const SPOKEN = `This is a live spoken conversation in voice mode: the person is talking to you and hears your answer read aloud. Answer in one to three short, natural spoken sentences. No markdown, links, lists, bullets or symbols. Round numbers when it helps ("about twelve thousand dollars"). If there's a lot to say, give the most important part and offer to go on. If what they said sounds cut off or unclear, ask a short follow-up question. When a propose tool puts a confirm card up, say what you're about to do in one sentence and ask "Should I go ahead?" (they answer yes or no out loud).`;
 
 export async function ask(s: AiSession, history: ChatTurn[], deep: boolean, emit: (e: AskEvent) => void, opts: { voice?: boolean } = {}) {
   if (!process.env.ANTHROPIC_API_KEY) return emit({ type: "error", text: "The AI assistant isn't set up yet. An owner needs to add the Anthropic API key in Netlify (Settings > AI assistant has the steps)." });
@@ -173,6 +192,7 @@ export async function ask(s: AiSession, history: ChatTurn[], deep: boolean, emit
       toolCalls += calls.length;
       const results = await Promise.all(calls.map(async (c) => {
         const r = await runTool(s, c.name, c.input);
+        if (r.card) emit({ type: "action", card: r.card });
         return { type: "tool_result" as const, tool_use_id: c.id, content: r.content, ...(r.isError ? { is_error: true } : {}) };
       }));
       messages.push({ role: "user", content: results });

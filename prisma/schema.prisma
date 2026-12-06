@@ -2304,6 +2304,10 @@ model SocialMedia {
   name         String?
   /// A Library video put on a post: not copied, the bytes are that Library item's
   sourceId     String?
+  /// On a post: the Library file it came from (photo or video), so the file is marked Used once the post goes out
+  libraryRefId String?
+  /// Library file: when it went out on Instagram (or was marked Used by hand). Empty = New.
+  usedAt       DateTime?
   uploadedById String?
   createdAt    DateTime    @default(now())
 

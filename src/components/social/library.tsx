@@ -77,6 +77,8 @@ export function SocialLibrary({ items, folders: savedFolders, canEdit }: { items
   const [extraFolders, setExtraFolders] = useState<string[]>([]);
   const [q, setQ] = useState("");
   const [kind, setKind] = useState<"all" | "video" | "photo">("all");
+  /** New = not posted yet; Used = went out on Instagram (or marked by hand). */
+  const [used, setUsed] = useState(false);
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [dragging, setDragging] = useState(false);
   const [open, setOpen] = useState<LibraryItem | null>(null);
@@ -89,9 +91,11 @@ export function SocialLibrary({ items, folders: savedFolders, canEdit }: { items
   const depth = useRef(0);
 
   const folders = useMemo(() => [...new Set([...savedFolders, ...extraFolders])].sort((a, b) => a.localeCompare(b)), [savedFolders, extraFolders]);
-  const shown = useMemo(() => items.filter((i) => (folder === null || i.folder === folder) && (kind === "all" || i.kind === kind)
-    && (!q.trim() || i.name.toLowerCase().includes(q.trim().toLowerCase()))), [items, folder, kind, q]);
-  const counts = useMemo(() => { const m = new Map<string, number>(); for (const i of items) m.set(i.folder, (m.get(i.folder) ?? 0) + 1); return m; }, [items]);
+  const tabItems = useMemo(() => items.filter((i) => !!i.usedAt === used), [items, used]);
+  const shown = useMemo(() => tabItems.filter((i) => (folder === null || i.folder === folder) && (kind === "all" || i.kind === kind)
+    && (!q.trim() || i.name.toLowerCase().includes(q.trim().toLowerCase()))), [tabItems, folder, kind, q]);
+  const counts = useMemo(() => { const m = new Map<string, number>(); for (const i of tabItems) m.set(i.folder, (m.get(i.folder) ?? 0) + 1); return m; }, [tabItems]);
+  const usedCount = useMemo(() => items.filter((i) => i.usedAt).length, [items]);
   const uploading = uploads.some((u) => !u.done && !u.error);
 
   const addFiles = useCallback((list: FileList | File[] | null) => {
@@ -149,6 +153,10 @@ export function SocialLibrary({ items, folders: savedFolders, canEdit }: { items
     try { await call("/api/social/library/bulk", "PATCH", { ids, folder: to }); setMsg({ ok: `Moved ${ids.length === 1 ? "it" : `${ids.length} files`} to ${to || "No folder"}.` }); setPicked(new Set()); setSelecting(false); router.refresh(); }
     catch (e) { setMsg({ error: (e as Error).message }); }
   }
+  async function markUsed(ids: string[], to: boolean) {
+    try { await call("/api/social/library/bulk", "PATCH", { ids, used: to }); setMsg({ ok: `${ids.length === 1 ? "Moved it" : `Moved ${ids.length} files`} to ${to ? "Used" : "New"}.` }); setPicked(new Set()); setSelecting(false); setOpen(null); router.refresh(); }
+    catch (e) { setMsg({ error: (e as Error).message }); }
+  }
   async function remove(ids: string[]) {
     try {
       const r = await call("/api/social/library", "DELETE", { ids }) as { deleted: number; kept: string[] };
@@ -194,8 +202,17 @@ export function SocialLibrary({ items, folders: savedFolders, canEdit }: { items
       {msg?.ok && <p className="rounded-md border border-green-200 bg-green-50 px-4 py-2 text-sm text-green-900">{msg.ok}</p>}
       {msg?.error && <p className="rounded-md border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-800">{msg.error}</p>}
 
+      <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
+        {[false, true].map((u) => (
+          <button key={String(u)} type="button" onClick={() => { setUsed(u); setPicked(new Set()); }}
+            className={`rounded-lg py-2 text-sm font-semibold ${used === u ? "bg-white text-violet-800 shadow-sm" : "text-slate-600"}`}>
+            {u ? `✓ Used (${usedCount})` : `New (${items.length - usedCount})`}
+          </button>))}
+      </div>
+      {used && <p className="-mt-2 text-xs text-slate-500">Files move here by themselves once a post with them goes out on Instagram. Tap one and press Move back to New to use it again.</p>}
+
       <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
-        <button type="button" className={chip(folder === null)} onClick={() => setFolder(null)}>All ({items.length})</button>
+        <button type="button" className={chip(folder === null)} onClick={() => setFolder(null)}>All ({tabItems.length})</button>
         {folders.map((f) => <button key={f} type="button" className={chip(folder === f)} onClick={() => setFolder(f)}>📁 {f} ({counts.get(f) ?? 0})</button>)}
         {(counts.get("") ?? 0) > 0 && folders.length > 0 && <button type="button" className={chip(folder === "")} onClick={() => setFolder("")}>No folder ({counts.get("")})</button>}
         {canEdit && (newFolder === null
@@ -226,6 +243,7 @@ export function SocialLibrary({ items, folders: savedFolders, canEdit }: { items
             {folders.map((f) => <option key={f} value={f}>{f}</option>)}
           </select>
           {picked.size <= 10 && <Link href={`/social/new?lib=${[...picked].join(",")}`} className="rounded-lg bg-violet-600 px-3 py-1 font-semibold">Make a post</Link>}
+          <button type="button" onClick={() => markUsed([...picked], !used)} className="rounded-lg bg-white/15 px-3 py-1 font-semibold">{used ? "Move to New" : "Mark used"}</button>
           <details className="confirm-pop ml-auto">
             <summary className="cursor-pointer rounded-lg bg-red-600 px-3 py-1 font-semibold">Delete</summary>
             <div className="confirm-pop-panel space-y-3 rounded-2xl bg-white p-5 text-slate-900 shadow-xl">
@@ -236,10 +254,10 @@ export function SocialLibrary({ items, folders: savedFolders, canEdit }: { items
           </details>
         </div>)}
 
-      {!items.length ? (
+      {!items.length || (!tabItems.length && !used) ? (
         <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-600">Nothing here yet. {canEdit ? "Drag in videos and photos, or tap the box above." : ""}</p>
       ) : !shown.length ? (
-        <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-600">No files match.</p>
+        <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-600">{used && !tabItems.length ? "Nothing used yet. Files land here once they're posted." : "No files match."}</p>
       ) : (
         <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-6">
           {shown.map((i) => {
@@ -252,6 +270,7 @@ export function SocialLibrary({ items, folders: savedFolders, canEdit }: { items
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={`/api/social/media/${i.id}?thumb=1&v=${i.v}`} alt="" loading="lazy" className="h-full w-full object-cover" onError={(e) => { e.currentTarget.style.visibility = "hidden"; }} />
                   {i.kind === "video" && <span className="absolute bottom-1 left-1 rounded bg-black/65 px-1.5 text-[11px] font-medium text-white">▶ {mmss(i.durationS)}</span>}
+                  {i.usedAt && <span className="absolute right-1 top-1 rounded bg-green-600 px-1.5 text-[10px] font-semibold text-white">✓ Used</span>}
                   {!i.ready && <span className="absolute inset-0 flex items-center justify-center bg-white/70 text-xs font-medium text-slate-700">Uploading…</span>}
                   {selecting && <span className={`absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full border-2 border-white text-xs font-bold ${sel ? "bg-violet-700 text-white" : "bg-black/30"}`}>{sel ? "✓" : ""}</span>}
                 </div>
@@ -261,7 +280,7 @@ export function SocialLibrary({ items, folders: savedFolders, canEdit }: { items
           })}
         </div>)}
 
-      {open && <Preview item={open} folders={folders} canEdit={canEdit} onClose={() => setOpen(null)} onDelete={() => remove([open.id])}
+      {open && <Preview item={open} folders={folders} canEdit={canEdit} onClose={() => setOpen(null)} onDelete={() => remove([open.id])} onUsed={(to) => markUsed([open.id], to)}
         onSaved={(m) => { setMsg({ ok: m }); setOpen(null); router.refresh(); }} />}
 
       {dragging && (
@@ -276,8 +295,8 @@ export function SocialLibrary({ items, folders: savedFolders, canEdit }: { items
   );
 }
 
-function Preview({ item, folders, canEdit, onClose, onDelete, onSaved }: {
-  item: LibraryItem; folders: string[]; canEdit: boolean; onClose: () => void; onDelete: () => void; onSaved: (msg: string) => void;
+function Preview({ item, folders, canEdit, onClose, onDelete, onSaved, onUsed }: {
+  item: LibraryItem; folders: string[]; canEdit: boolean; onClose: () => void; onDelete: () => void; onSaved: (msg: string) => void; onUsed: (to: boolean) => void;
 }) {
   const [name, setName] = useState(item.name);
   const [folder, setFolder] = useState(item.folder);
@@ -309,11 +328,15 @@ function Preview({ item, folders, canEdit, onClose, onDelete, onSaved }: {
         </div>
         <p className="mt-2 text-xs text-slate-500">
           {[item.kind === "video" ? `Video ${mmss(item.durationS)}` : "Photo", item.width && item.height ? `${item.width}×${item.height}` : "", size(item.sizeBytes),
-            `added ${new Date(item.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Phoenix" })}`].filter(Boolean).join(" · ")}
+            `added ${new Date(item.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Phoenix" })}`,
+            item.usedAt ? `used ${new Date(item.usedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Phoenix" })}` : ""].filter(Boolean).join(" · ")}
         </p>
 
         <div className="mt-3 grid gap-2 sm:grid-cols-2">
           <Link href={`/social/new?lib=${item.id}`} className="rounded-xl bg-violet-700 px-4 py-3 text-center text-base font-semibold text-white">Use in a post</Link>
+          {canEdit && (
+            <button type="button" onClick={() => onUsed(!item.usedAt)} className="rounded-xl border border-slate-300 px-4 py-3 text-center text-base font-medium text-slate-800 sm:col-span-2 sm:order-last">
+              {item.usedAt ? "↩ Move back to New" : "✓ Mark as used"}</button>)}
           <a href={src} download={`${item.name}.${item.kind === "video" ? "mp4" : "jpg"}`} className="rounded-xl border border-slate-300 px-4 py-3 text-center text-base font-medium text-slate-800">Download</a>
         </div>
 

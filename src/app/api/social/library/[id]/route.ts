@@ -11,9 +11,9 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   try {
     if (id === "bulk") {
       const ids = Array.isArray(body.ids) ? body.ids.filter((x): x is string => typeof x === "string").slice(0, 200) : [];
-      for (const x of ids) await updateLibraryItem(s.user.id, x, { folder: body.folder });
+      for (const x of ids) await updateLibraryItem(s.user.id, x, { folder: body.folder, used: (body as { used?: unknown }).used });
     } else {
-      await updateLibraryItem(s.user.id, id, { name: body.name, folder: body.folder });
+      await updateLibraryItem(s.user.id, id, { name: body.name, folder: body.folder, used: (body as { used?: unknown }).used });
     }
     return Response.json({ ok: true });
   } catch (e) {

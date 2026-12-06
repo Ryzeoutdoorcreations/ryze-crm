@@ -17,6 +17,7 @@ import { audit } from "@/lib/audit";
 import { notify } from "@/lib/notifications";
 import { publicMediaUrl, SOCIAL_MEDIA_SELECT, deleteSocialMedia } from "@/lib/social-media";
 import { postProblem, isPostType } from "@/lib/social-rules";
+import { markLibraryUsed } from "@/lib/social-library";
 
 // INSTAGRAM_API_BASE / INSTAGRAM_FB_API_BASE are only for testing against a stand-in server.
 const API = process.env.INSTAGRAM_API_BASE ?? "https://graph.instagram.com";
@@ -373,6 +374,7 @@ export async function advancePost(id: string, waitMs = 8000): Promise<{ id: stri
     }
     const pub = await call<{ id: string }>(c, `${c.userId}/media_publish`, { method: "POST", params: { creation_id: cont.parent! } });
     const link = await call<{ permalink?: string }>(c, pub.id, { params: { fields: "permalink" } }).catch(() => ({ permalink: undefined }));
+    await markLibraryUsed(id).catch((e) => console.error("social: mark library used", e));
     await release(id, { status: "published", igMediaId: pub.id, permalink: link.permalink ?? null, publishedAt: new Date(), error: null, containers: Prisma.DbNull });
     await audit(p.updatedById ?? p.createdById, "social_post", id, "instagram_published", { igMediaId: pub.id });
     return { id, result: "published" };

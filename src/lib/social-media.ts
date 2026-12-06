@@ -36,7 +36,7 @@ type M = { id: string; blob: boolean; kind: string; mime: string; chunks: number
 const bytesId = (m: { id: string; sourceId?: string | null }) => m.sourceId || m.id;
 
 /** A new photo: bytes to Blobs if it can, otherwise into the row. */
-export async function saveSocialPhoto(data: { mime: string; width: number | null; height: number | null; uploadedById: string; library?: boolean; folder?: string; name?: string | null }, bytes: Buffer, thumb: Buffer | null) {
+export async function saveSocialPhoto(data: { mime: string; width: number | null; height: number | null; uploadedById: string; library?: boolean; folder?: string; name?: string | null; libraryRefId?: string }, bytes: Buffer, thumb: Buffer | null) {
   const m = await db.socialMedia.create({ data: { ...data, kind: "photo", sizeBytes: bytes.length }, select: { id: true } });
   const s = await store();
   let inBlobs = false;

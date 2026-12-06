@@ -34,6 +34,9 @@ export async function POST(req: Request) {
   if (!(photo instanceof File) || !photo.type.startsWith("image/")) return Response.json({ error: "That isn't a photo." }, { status: 400 });
   if (photo.type !== "image/jpeg") return Response.json({ error: "Instagram only takes JPEG photos." }, { status: 400 });
   if (photo.size > MAX_PHOTO) return Response.json({ error: "That photo is too big." }, { status: 400 });
-  const id = await saveSocialPhoto({ mime: "image/jpeg", width, height, uploadedById: s.user.id, ...lib }, Buffer.from(await photo.arrayBuffer()), thumbBuf);
+  // A Library photo re-made for a post: remember which file, so it moves to Used once the post goes out.
+  const ref = String(f.get("libraryRef") ?? "");
+  const libraryRefId = ref && (await db.socialMedia.findFirst({ where: { id: ref, library: true }, select: { id: true } })) ? ref : undefined;
+  const id = await saveSocialPhoto({ mime: "image/jpeg", width, height, uploadedById: s.user.id, ...lib, ...(libraryRefId ? { libraryRefId } : {}) }, Buffer.from(await photo.arrayBuffer()), thumbBuf);
   return Response.json({ id });
 }

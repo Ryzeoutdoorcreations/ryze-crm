@@ -2749,6 +2749,18 @@ model AcademyCertificate {
   @@index([userId])
 }
 
+/// An admin reset someone's training in a course (David 2026-12-06). Final-exam passes before this don't count;
+/// all quiz tries stay in AcademyAttempt as history.
+model AcademyReset {
+  id         String   @id @default(cuid())
+  userId     String
+  courseId   String
+  resetById  String?
+  createdAt  DateTime @default(now())
+
+  @@index([userId, courseId])
+}
+
 /// A course assigned to a role (everyone with it, due dueDays after they start or after it's assigned, whichever is later)
 /// or to one person (due dueAt).
 model AcademyAssignment {

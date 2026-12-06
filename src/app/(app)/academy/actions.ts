@@ -39,16 +39,22 @@ export async function completeLessonAction(formData: FormData) {
   redirect(next && !formData.get("undo") ? `/academy/lesson/${next}` : `/academy/lesson/${id}`);
 }
 
-export type QuizResult = { score: number; right: number; total: number; passed: boolean; pass: number; results: { correct: boolean; answer: number; explain?: string }[]; certified: boolean };
+export type QuizResult = { score: number; right: number; total: number; passed: boolean; pass: number; results: { correct: boolean; answer: number | null; explain?: string }[]; certified: boolean };
 
-/** Grade a lesson quiz or a course final exam. Answers are checked here, never in the browser. */
+/**
+ * Grade a lesson knowledge check or a course final exam. Answers are checked here, never in the browser.
+ * Lesson checks need every answer right (David 2026-12-06: the correct answer is required to finish the lesson);
+ * final exams use the course pass mark. The right answer of a missed question is only sent back once the quiz is
+ * passed, so the learner retries the missed ones without being shown the answer first. Every try is saved
+ * (AcademyAttempt), so the first answer and the wrong tries stay on record.
+ */
 export async function submitQuizAction(target: { lessonId?: string; courseId?: string }, answers: number[]): Promise<QuizResult | { error: string }> {
   const s = await me();
   const where = learnerCourseWhere(s);
   let quiz = null, courseId = "", pass = 80;
   if (target.lessonId) {
-    const l = await db.academyLesson.findFirst({ where: { id: target.lessonId, module: { course: where } }, select: { quiz: true, module: { select: { course: { select: { id: true, passScore: true } } } } } });
-    quiz = asQuiz(l?.quiz); courseId = l?.module.course.id ?? ""; pass = l?.module.course.passScore ?? 80;
+    const l = await db.academyLesson.findFirst({ where: { id: target.lessonId, module: { course: where } }, select: { quiz: true, module: { select: { course: { select: { id: true } } } } } });
+    quiz = asQuiz(l?.quiz); courseId = l?.module.course.id ?? ""; pass = 100;
   } else if (target.courseId) {
     const c = await db.academyCourse.findFirst({ where: { id: target.courseId, ...where }, select: { id: true, exam: true, passScore: true } });
     quiz = asQuiz(c?.exam); courseId = c?.id ?? ""; pass = c?.passScore ?? 80;
@@ -61,7 +67,10 @@ export async function submitQuizAction(target: { lessonId?: string; courseId?: s
   if (passed && target.lessonId) await db.academyProgress.upsert({ where: { userId_lessonId: { userId: s.user.id, lessonId: target.lessonId } }, update: {}, create: { userId: s.user.id, lessonId: target.lessonId } });
   const cert = passed ? await maybeCertify(s.user.id, courseId) : null;
   refresh();
-  return { ...g, passed, pass, certified: !!cert, results: quiz.questions.map((q, i) => ({ correct: clean[i] === q.answer, answer: q.answer, explain: q.explain })) };
+  return { ...g, passed, pass, certified: !!cert, results: quiz.questions.map((q, i) => {
+    const correct = clean[i] === q.answer;
+    return correct || passed ? { correct, answer: q.answer, explain: q.explain } : { correct, answer: null };
+  }) };
 }
 
 // ───────────── Categories ─────────────
@@ -258,7 +267,24 @@ export async function addAssignmentAction(formData: FormData) {
   await db.academyAssignment.create({ data: { courseId, assignedById: s.user.id, ...(kind === "role" ? { roleKey: key } : { userId: key }),
     dueDays: !dueAt && Number.isFinite(days) && days > 0 ? Math.round(days) : null, dueAt } });
   refresh();
-  redirect(`/academy/manage/course/${courseId}?ok=Assigned`);
+  const ret = str(formData, "ret", 120);
+  redirect(ret.startsWith("/academy/team/") ? `${ret}?ok=Assigned` : `/academy/manage/course/${courseId}?ok=Assigned`);
+}
+
+/**
+ * Reset one person's progress in a course so they take it again (David 2026-12-06: reset or reassign training).
+ * Their finished lessons and certificate for it are cleared; every quiz try stays on record (AcademyAttempt).
+ */
+export async function resetCourseAction(formData: FormData) {
+  const s = await admin();
+  const userId = str(formData, "userId", 40), courseId = str(formData, "courseId", 40);
+  await db.$transaction([
+    db.academyReset.create({ data: { userId, courseId, resetById: s.user.id } }),
+    db.academyProgress.deleteMany({ where: { userId, lesson: { module: { courseId } } } }),
+    db.academyCertificate.deleteMany({ where: { userId, courseId } }),
+  ]);
+  refresh();
+  redirect(`/academy/team/${userId}?ok=Training+reset`);
 }
 
 export async function removeAssignmentAction(formData: FormData) {

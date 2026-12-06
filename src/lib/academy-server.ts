@@ -73,13 +73,14 @@ export async function progressFor(userId: string, courseIds: string[]): Promise<
     db.academyProgress.findMany({ where: { userId, lesson: { module: { courseId: { in: courseIds } } } }, select: { lessonId: true } }),
     db.academyCertificate.findMany({ where: { userId, courseId: { in: courseIds } }, select: { courseId: true, issuedAt: true } }),
     db.academyCourse.findMany({ where: { id: { in: courseIds } }, select: { id: true, exam: true } }),
-    db.academyAttempt.findMany({ where: { userId, courseId: { in: courseIds }, passed: true }, select: { courseId: true } }),
+    db.academyAttempt.findMany({ where: { userId, courseId: { in: courseIds }, passed: true }, select: { courseId: true, createdAt: true } }),
   ]);
+  const resets = await db.academyReset.findMany({ where: { userId, courseId: { in: courseIds } }, select: { courseId: true, createdAt: true } });
   const doneSet = new Set(done.map((d) => d.lessonId));
   for (const id of courseIds) out.set(id, { lessons: 0, done: 0, pct: 0, certified: null, examPassed: false, hasExam: false });
   for (const l of lessons) { const p = out.get(l.module.courseId)!; p.lessons++; if (doneSet.has(l.id)) p.done++; }
   for (const c of courses) out.get(c.id)!.hasExam = !!asQuiz(c.exam);
-  for (const e of exams) if (e.courseId) out.get(e.courseId)!.examPassed = true;
+  for (const e of exams) if (e.courseId && !resets.some((r) => r.courseId === e.courseId && r.createdAt > e.createdAt)) out.get(e.courseId)!.examPassed = true;
   for (const c of certs) out.get(c.courseId)!.certified = c.issuedAt;
   for (const p of out.values()) {
     const parts = p.lessons + (p.hasExam ? 1 : 0);
@@ -148,9 +149,10 @@ export async function teamReport(users: { id: string; name: string; createdAt: D
     db.academyLesson.findMany({ where: { module: { course: { status: "published" } } }, select: { id: true, module: { select: { courseId: true } } } }),
     db.academyProgress.findMany({ where: { userId: { in: ids } }, select: { userId: true, lessonId: true, completedAt: true } }),
     db.academyCertificate.findMany({ where: { userId: { in: ids } }, select: { userId: true, courseId: true, issuedAt: true } }),
-    db.academyAttempt.findMany({ where: { userId: { in: ids }, courseId: { not: null }, passed: true }, select: { userId: true, courseId: true } }),
+    db.academyAttempt.findMany({ where: { userId: { in: ids }, courseId: { not: null }, passed: true }, select: { userId: true, courseId: true, createdAt: true } }),
     db.academyAttempt.findMany({ where: { userId: { in: ids } }, select: { userId: true, lessonId: true, courseId: true, score: true, createdAt: true } }),
   ]);
+  const resets = await db.academyReset.findMany({ where: { userId: { in: ids } }, select: { userId: true, courseId: true, createdAt: true } });
   const courseById = new Map(courses.map((c) => [c.id, c]));
   const lessonsBy = new Map<string, string[]>();
   for (const l of lessons) lessonsBy.set(l.module.courseId, [...(lessonsBy.get(l.module.courseId) ?? []), l.id]);
@@ -168,7 +170,7 @@ export async function teamReport(users: { id: string; name: string; createdAt: D
     const rows = [...mine.entries()].filter(([cid]) => courseById.has(cid)).map(([courseId, dueAt]) => {
       const ls = lessonsBy.get(courseId) ?? [];
       const hasExam = !!asQuiz(courseById.get(courseId)!.exam);
-      const passed = examPasses.some((e) => e.userId === u.id && e.courseId === courseId);
+      const passed = examPasses.some((e) => e.userId === u.id && e.courseId === courseId && !resets.some((r) => r.userId === u.id && r.courseId === courseId && r.createdAt > e.createdAt));
       const cert = myCerts.find((c) => c.courseId === courseId)?.issuedAt ?? null;
       const parts = ls.length + (hasExam ? 1 : 0);
       const pct = cert ? 100 : parts ? Math.round(((ls.filter((l) => done.has(l)).length + (passed ? 1 : 0)) / parts) * 100) : 0;
@@ -194,4 +196,34 @@ export async function teamUsers(s: Session) {
   const roles = teamRolesFor(s.user.role.key);
   return db.user.findMany({ where: { active: true, deletedAt: null, ...(roles === null ? {} : { role: { key: { in: roles } } }) }, orderBy: { name: "asc" },
     select: { id: true, name: true, createdAt: true, role: { select: { key: true, name: true } } } });
+}
+
+export type CheckStats = { answered: number; firstTry: number; wrongTries: number; firstTryPct: number | null };
+
+/**
+ * Knowledge check performance per course for one person: lessons answered, right on the first answer, and wrong tries
+ * (from every saved AcademyAttempt; nothing is deleted when training is reset, so the history stays).
+ */
+export async function checkStatsFor(userId: string, courseIds: string[]): Promise<Map<string, CheckStats>> {
+  const out = new Map<string, CheckStats>(courseIds.map((id) => [id, { answered: 0, firstTry: 0, wrongTries: 0, firstTryPct: null }]));
+  if (!courseIds.length) return out;
+  const lessons = await db.academyLesson.findMany({ where: { module: { courseId: { in: courseIds } } }, select: { id: true, module: { select: { courseId: true } } } });
+  const courseOf = new Map(lessons.map((l) => [l.id, l.module.courseId]));
+  const attempts = await db.academyAttempt.findMany({ where: { userId, lessonId: { in: [...courseOf.keys()] } }, orderBy: { createdAt: "asc" }, select: { lessonId: true, passed: true } });
+  const seen = new Set<string>();
+  for (const a of attempts) {
+    const st = out.get(courseOf.get(a.lessonId!)!)!;
+    if (!seen.has(a.lessonId!)) { seen.add(a.lessonId!); st.answered++; if (a.passed) st.firstTry++; }
+    if (!a.passed) st.wrongTries++;
+  }
+  for (const st of out.values()) st.firstTryPct = st.answered ? Math.round((st.firstTry / st.answered) * 100) : null;
+  return out;
+}
+
+/** When a course was finished: the certificate date, else the last lesson finished once every lesson is done. */
+export async function completedOn(userId: string, courseId: string, p: CourseProgress): Promise<Date | null> {
+  if (p.certified) return p.certified;
+  if (!p.lessons || p.done < p.lessons || (p.hasExam && !p.examPassed)) return null;
+  const last = await db.academyProgress.findFirst({ where: { userId, lesson: { module: { courseId } } }, orderBy: { completedAt: "desc" }, select: { completedAt: true } });
+  return last?.completedAt ?? null;
 }

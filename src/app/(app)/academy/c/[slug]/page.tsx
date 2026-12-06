@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { ensureAcademy } from "@/lib/academy-seed";
 import { canManageAcademy, learnerCourseWhere, progressFor } from "@/lib/academy-server";
 import { CourseCard } from "@/components/academy/ui";
+import { LEARN_STATES, learnState } from "@/lib/academy";
 
 /** One Academy category and its published courses. */
 export default async function CategoryPage({ params }: { params: Promise<{ slug: string }> }) {
@@ -29,7 +30,8 @@ export default async function CategoryPage({ params }: { params: Promise<{ slug:
       {courses.length ? (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {courses.map((c) => <CourseCard key={c.id} href={`/academy/course/${c.id}`} emoji={c.emoji} title={c.title} sub={c.summary} pct={prog.get(c.id)?.pct ?? 0} color={cat.color}
-            chip={prog.get(c.id)?.certified ? <span className="rounded-full bg-white/90 px-2 py-0.5 text-xs font-semibold text-emerald-800">🏅 Certified</span> : undefined} />)}
+            meta={`${c._count.modules} module${c._count.modules === 1 ? "" : "s"} · ${prog.get(c.id)?.done ?? 0}/${prog.get(c.id)?.lessons ?? 0} lessons`}
+            chip={(() => { const st = learnState(prog.get(c.id) ?? { done: 0, lessons: 0, pct: 0, certified: null }); return <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${LEARN_STATES[st].tone}`}>{LEARN_STATES[st].label}</span>; })()} />)}
         </div>
       ) : <p className="rounded-2xl border border-dashed border-slate-300 bg-white p-5 text-sm text-slate-500">No published courses here yet.</p>}
       {drafts > 0 && <Link href="/academy/manage" className="block rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">{drafts} draft course{drafts === 1 ? "" : "s"} in this category are waiting to be reviewed and published. <b>Manage courses ›</b></Link>}

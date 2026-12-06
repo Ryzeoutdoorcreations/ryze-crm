@@ -16,7 +16,7 @@ export function DueChip({ dueAt, done }: { dueAt: Date | null; done: boolean }) 
   return <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${days <= 3 ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-600"}`}>Due {days === 0 ? "today" : azDate(dueAt).replace(/, \d{4}$/, "")}</span>;
 }
 
-export function CourseCard({ href, emoji, title, sub, pct, color, chip }: { href: string; emoji: string; title: string; sub: string; pct: number | null; color: string; chip?: ReactNode }) {
+export function CourseCard({ href, emoji, title, sub, pct, color, chip, meta }: { href: string; emoji: string; title: string; sub: string; pct: number | null; color: string; chip?: ReactNode; meta?: string }) {
   return (
     <Link href={href} className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition active:scale-[0.99]">
       <div className="flex h-20 items-center justify-between px-4" style={{ background: `linear-gradient(135deg, ${color}, ${color}cc 60%, #0f172a)` }}>
@@ -26,7 +26,7 @@ export function CourseCard({ href, emoji, title, sub, pct, color, chip }: { href
       <div className="flex flex-1 flex-col gap-1 p-4">
         <span className="font-semibold leading-snug text-slate-900">{title}</span>
         <span className="line-clamp-2 text-sm text-slate-500">{sub}</span>
-        {pct !== null && <div className="mt-auto pt-2"><Bar pct={pct} /><span className="mt-1 block text-xs text-slate-500">{pct}% complete</span></div>}
+        {pct !== null && <div className="mt-auto pt-2"><Bar pct={pct} /><span className="mt-1 block text-xs text-slate-500">{pct}% complete{meta ? ` · ${meta}` : ""}</span></div>}
       </div>
     </Link>
   );

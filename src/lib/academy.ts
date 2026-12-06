@@ -55,6 +55,25 @@ export type Skill = keyof typeof SKILLS;
 export const isSkill = (k: string): k is Skill => k in SKILLS;
 
 export const CONFIRM = "TO CONFIRM:";
+/** A paragraph starting "RYZE STANDARD:" shows as the branded "The Ryze Standard" box (approved company procedure). */
+export const RYZE_STANDARD = "RYZE STANDARD:";
+
+/** Answer choices in random order, keeping each one's original number (graded by that number on the server). */
+export function shuffled(choices: string[]): { text: string; i: number }[] {
+  const out = choices.map((text, i) => ({ text, i }));
+  for (let k = out.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [out[k], out[j]] = [out[j], out[k]]; }
+  return out;
+}
+
+/** Not Started / In Progress / Completed, from lesson progress and the certificate. */
+export type LearnState = "not_started" | "in_progress" | "completed";
+export const LEARN_STATES: Record<LearnState, { label: string; tone: string }> = {
+  not_started: { label: "Not Started", tone: "bg-slate-100 text-slate-700" },
+  in_progress: { label: "In Progress", tone: "bg-sky-100 text-sky-800" },
+  completed: { label: "Completed", tone: "bg-emerald-100 text-emerald-800" },
+};
+export const learnState = (p: { done: number; lessons: number; pct: number; certified: Date | null; examPassed?: boolean }): LearnState =>
+  p.certified || p.pct >= 100 ? "completed" : p.done > 0 || p.examPassed ? "in_progress" : "not_started";
 /** How many "TO CONFIRM" notes are still in a lesson. */
 export const toConfirm = (steps: AcademyStep[]) =>
   steps.reduce((n, s) => n + s.body.split(/\n\s*\n/).filter((p) => p.trim().startsWith(CONFIRM)).length, 0);

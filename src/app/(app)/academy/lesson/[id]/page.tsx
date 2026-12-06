@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { cleanResources } from "@/lib/academy";
+import { cleanResources, shuffled } from "@/lib/academy";
 import { ensureAcademy } from "@/lib/academy-seed";
 import { asQuiz, asSteps, canManageAcademy, courseOutline, learnerCourseWhere } from "@/lib/academy-server";
 import { MediaList, Rich } from "@/components/academy/rich";
@@ -91,8 +91,9 @@ export default async function LessonPage({ params }: { params: Promise<{ id: str
 
       {quiz ? (
         <section className="space-y-3">
-          <h2 className="text-lg font-semibold text-slate-900">📝 Quiz {done && <span className="ml-1 text-sm font-normal text-emerald-700">✓ passed</span>}</h2>
-          <QuizRunner target={{ lessonId: l.id }} questions={quiz.questions.map((x) => ({ q: x.q, choices: x.choices }))} pass={course.passScore}
+          <h2 className="text-lg font-semibold text-slate-900">{quiz.questions.length === 1 ? "✅ Knowledge check" : "📝 Quiz"} {done && <span className="ml-1 text-sm font-normal text-emerald-700">✓ passed</span>}</h2>
+          {!done && <p className="-mt-2 text-sm text-slate-500">Answer correctly to complete this lesson.</p>}
+          <QuizRunner target={{ lessonId: l.id }} questions={quiz.questions.map((x) => ({ q: x.q, choices: shuffled(x.choices) }))} pass={100} passedBefore={!!done}
             next={next ? { href: `/academy/lesson/${next.id}`, label: `Next: ${next.title}` } : null} courseHref={`/academy/course/${course.id}`} />
         </section>
       ) : (

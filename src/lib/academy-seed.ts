@@ -12,6 +12,7 @@ import { db } from "@/lib/db";
 import { LESSONS, TRACKS, WIDE } from "@/lib/training-library";
 import type { AcademyStep } from "@/lib/academy";
 import { SEED_CATEGORIES, SEED_SCENARIOS, type SeedCourse } from "@/lib/academy-seed-content";
+import { CATEGORY, CURRICULUM_VERSION, PRODUCT_COURSES } from "@/lib/academy-product-curriculum";
 
 const FLAG = "academy.seeded";
 let ready = false;
@@ -36,7 +37,7 @@ function ryzeosCourses(): SeedCourse[] {
 
 export async function ensureAcademy() {
   if (ready) return;
-  if (await db.setting.findUnique({ where: { key: FLAG } })) { ready = true; return; }
+  if (await db.setting.findUnique({ where: { key: FLAG } })) { await ensureProductCurriculum(); ready = true; return; }
   await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('academy.seeded'))`;
     if (await tx.setting.findUnique({ where: { key: FLAG } })) return;
@@ -75,5 +76,54 @@ export async function ensureAcademy() {
       ON CONFLICT ("userId", "lessonId") DO NOTHING`;
     await tx.setting.create({ data: { key: FLAG, value: { ...counts, at: new Date().toISOString() } } });
   }, { timeout: 60_000 });
+  await ensureProductCurriculum();
   ready = true;
+}
+
+const PC_FLAG = "academy.productCurriculum";
+
+/**
+ * Loads Ryze's master Product Knowledge & Installation Standards curriculum (David 2026-12-06), once per
+ * CURRICULUM_VERSION. It replaces, never merges: every other course in the Product Knowledge and Installation and
+ * Service Standards categories is archived (hidden from employees, Onyx and search; people's records on them stay for
+ * the office), the Installation category is archived, and Product Knowledge is renamed. The new lessons are new rows,
+ * so everyone takes the new curriculum no matter what they finished before.
+ */
+async function ensureProductCurriculum() {
+  if (!CURRICULUM_VERSION || !PRODUCT_COURSES.length) return;
+  const cur = await db.setting.findUnique({ where: { key: PC_FLAG } });
+  if ((cur?.value as { version?: string } | null)?.version === CURRICULUM_VERSION) return;
+  await db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('academy.productCurriculum'))`;
+    const again = await tx.setting.findUnique({ where: { key: PC_FLAG } });
+    if ((again?.value as { version?: string } | null)?.version === CURRICULUM_VERSION) return;
+    const cat = await tx.academyCategory.upsert({ where: { slug: "products" }, update: { name: CATEGORY.name, description: CATEGORY.description, archived: false },
+      create: { slug: "products", name: CATEGORY.name, description: CATEGORY.description, emoji: "🧱", color: "#0891b2", order: 1 } });
+    const keep = PRODUCT_COURSES.map((c) => `${c.key}@${CURRICULUM_VERSION}`);
+    const archived = await tx.academyCourse.updateMany({ where: { category: { slug: { in: ["products", "installs"] } }, status: { not: "archived" }, NOT: { key: { in: keep } } }, data: { status: "archived" } });
+    await tx.academyCategory.updateMany({ where: { slug: "installs" }, data: { archived: true } });
+    const counts = { courses: 0, modules: 0, lessons: 0, archived: archived.count };
+    for (const [oi, sc] of PRODUCT_COURSES.entries()) {
+      const key = `${sc.key}@${CURRICULUM_VERSION}`;
+      if (await tx.academyCourse.findUnique({ where: { key } })) continue;
+      const course = await tx.academyCourse.create({ data: {
+        categoryId: cat.id, key, title: sc.title, summary: sc.summary, emoji: sc.emoji, audience: sc.audience, status: sc.status, order: oi,
+        certificate: true, exam: (sc.exam ?? undefined) as Prisma.InputJsonValue | undefined,
+      } });
+      counts.courses++;
+      for (const [mi, m] of sc.modules.entries()) {
+        const mod = await tx.academyModule.create({ data: { courseId: course.id, title: m.title, summary: m.summary ?? "", order: mi } });
+        counts.modules++;
+        await tx.academyLesson.createMany({ data: m.lessons.map((l, li) => ({
+          moduleId: mod.id, title: l.title, emoji: l.emoji, summary: l.summary, minutes: l.minutes ?? 4, order: li, approval: l.approval,
+          approvedAt: l.approval === "approved" ? new Date() : null,
+          steps: l.steps as unknown as Prisma.InputJsonValue, quiz: (l.quiz ?? undefined) as Prisma.InputJsonValue | undefined,
+        })) });
+        counts.lessons += m.lessons.length;
+      }
+      if (sc.assign?.roles.length) await tx.academyAssignment.createMany({ data: sc.assign.roles.map((roleKey) => ({ courseId: course.id, roleKey, dueDays: sc.assign!.dueDays })) });
+    }
+    await tx.setting.upsert({ where: { key: PC_FLAG }, update: { value: { version: CURRICULUM_VERSION, ...counts, at: new Date().toISOString() } },
+      create: { key: PC_FLAG, value: { version: CURRICULUM_VERSION, ...counts, at: new Date().toISOString() } } });
+  }, { timeout: 120_000 });
 }

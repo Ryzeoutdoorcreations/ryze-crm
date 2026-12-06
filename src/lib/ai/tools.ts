@@ -16,6 +16,8 @@ import { addDays, azMidnight, ymd } from "../day-map";
 import { companyTotals, leaderboard, PERIODS, type Period } from "../leaderboard";
 import { PROPERTY_ORDER } from "@/lib/properties";
 import { LESSONS, trackForRole, trackInfo } from "@/lib/training-library";
+import { OBJECTIONS } from "@/lib/qualify";
+import { actionSchema, prepare, reason, findRep, findUser, type ActionCard } from "./actions";
 
 export type AiSession = NonNullable<Awaited<ReturnType<typeof getSession>>>;
 
@@ -39,6 +41,24 @@ function customerSearch(q: string): Prisma.CustomerWhereInput {
     { properties: { some: { street1: contains(q) } } },
   ] };
 }
+
+
+/** "9:00" → "09:00". */
+const hhmm = (t: string) => t.padStart(5, "0");
+
+/** Builds the action, checks it as this person and hands back the confirm card. A refusal goes back to Onyx in plain words. */
+async function propose(s: AiSession, build: () => Promise<unknown>) {
+  try {
+    const action = actionSchema.parse(await build());
+    const card = await prepare(s, action);
+    return { [CARD]: card, shownToPerson: card.lines, ...(card.warn ? { note: card.warn } : {}),
+      next: "A confirm card is now on their screen. Nothing is saved yet: don't say it's done. Ask them, in one short sentence, to confirm (they can tap the button or say yes)." };
+  } catch (e) {
+    if (e instanceof z.ZodError) return { error: `Can't do that as asked: ${e.issues.map((x) => `${x.path.join(".")} ${x.message}`).join("; ")}` };
+    return { error: reason(e) };
+  }
+}
+export const CARD = "__card";
 
 type Tool = {
   def: Anthropic.Beta.BetaTool;
@@ -93,7 +113,7 @@ const TOOLS: Tool[] = [
         can(p, "pipeline") ? db.opportunity.findMany({ where: { customerId, ...opportunityScope(s) }, orderBy: { updatedAt: "desc" }, take: 5,
           select: { title: true, value: true, stageEnteredAt: true, nextActionAt: true, nextActionNote: true, lostReason: true, stage: { select: { name: true } }, owner: { select: { name: true } }, setter: { select: { name: true } }, leadSource: { select: { name: true } } } }) : null,
         can(p, "scheduling") ? db.appointment.findMany({ where: { customerId, ...appointmentScope(s) }, orderBy: { startAt: "desc" }, take: 5,
-          select: { type: true, status: true, startAt: true, assignedTo: { select: { name: true } }, shadows: { select: { name: true } }, notes: true } }) : null,
+          select: { id: true, type: true, status: true, startAt: true, assignedTo: { select: { name: true } }, shadows: { select: { name: true } }, notes: true } }) : null,
         can(p, "quotes") ? db.quote.findMany({ where: { customerId }, orderBy: { updatedAt: "desc" }, take: 5,
           select: { id: true, number: true, title: true, status: true, total: true, discount: true, sentAt: true, approvedAt: true } }) : null,
         can(p, "production") || can(p, "financials") ? db.job.findMany({ where: { customerId }, orderBy: { createdAt: "desc" }, take: 5,
@@ -106,7 +126,7 @@ const TOOLS: Tool[] = [
       return {
         customer: { name: c.displayName, phone: c.phone, email: c.email, addresses: c.properties.map(addr).filter(Boolean), leadSource: c.leadSource?.name, assignedRep: c.assignedTo?.name, tags: c.tags, notes: c.notes, customerSince: day(c.createdAt), link: `/customers/${c.id}` },
         deals: deals?.map((d) => ({ title: d.title, stage: d.stage.name, inStageSince: day(d.stageEnteredAt), value: money(d.value), rep: d.owner?.name, setter: d.setter?.name, source: d.leadSource?.name, nextAction: d.nextActionAt ? `${day(d.nextActionAt)} ${d.nextActionNote ?? ""}`.trim() : null, lostReason: d.lostReason })),
-        appointments: appts?.map((a) => ({ when: when(a.startAt), type: a.type, status: a.status, rep: a.assignedTo?.name ?? "not assigned yet", shadowing: a.shadows.map((x) => x.name), notes: a.notes })),
+        appointments: appts?.map((a) => ({ appointmentId: a.id, when: when(a.startAt), type: a.type, status: a.status, rep: a.assignedTo?.name ?? "not assigned yet", shadowing: a.shadows.map((x) => x.name), notes: a.notes })),
         quotes: quotes?.map((q) => ({ number: q.number, title: q.title, status: q.status, total: money(q.total), discount: money(q.discount), sent: day(q.sentAt), approved: day(q.approvedAt), link: `/quotes/${q.id}` })),
         jobs: jobs?.map((j) => ({ number: j.number, title: j.title, stage: j.stage?.name, contractValue: money(j.contractValue), start: day(j.startAt), completed: day(j.completedAt), projectManager: j.projectManager?.name, ...(can(p, "production") ? { link: `/jobs/${j.id}` } : {}) })),
         invoices: invoices?.map((i) => ({ number: i.number, subject: i.subject, status: i.status, total: money(i.total), paid: money(i.paid), ...(i.jobberId ? JOBBER_NOTE : { balance: money(i.balance) }), due: day(i.dueAt), link: `/invoices/${i.id}` })),
@@ -130,10 +150,10 @@ const TOOLS: Tool[] = [
         where: { AND: [appointmentScope(s), { startAt: { gte: azMidnight(from), lt: azMidnight(addDays(to, 1)) } },
           unassignedOnly ? { assignedToId: null } : {}, repName ? { OR: [{ assignedTo: { name: contains(repName) } }, { shadows: { some: { name: contains(repName) } } }] } : {}, { customer: { isTest: false } }] },
         orderBy: { startAt: "asc" }, take: 60,
-        select: { type: true, status: true, startAt: true, notes: true, assignedTo: { select: { name: true } }, shadows: { select: { name: true } },
+        select: { id: true, type: true, status: true, startAt: true, notes: true, assignedTo: { select: { name: true } }, shadows: { select: { name: true } },
           customer: { select: { id: true, displayName: true, phone: true, billingCity: true, properties: { take: 1, orderBy: PROPERTY_ORDER, select: { street1: true, city: true, state: true, zip: true } } } } },
       });
-      return { count: rows.length, appointments: rows.map((a) => ({ when: when(a.startAt), type: a.type, status: a.status, rep: a.assignedTo?.name ?? "not assigned yet", shadowing: a.shadows.map((x) => x.name),
+      return { count: rows.length, appointments: rows.map((a) => ({ appointmentId: a.id, customerId: a.customer.id, when: when(a.startAt), type: a.type, status: a.status, rep: a.assignedTo?.name ?? "not assigned yet", shadowing: a.shadows.map((x) => x.name),
         customer: a.customer.displayName, phone: a.customer.phone, address: addr(a.customer.properties[0]) ?? a.customer.billingCity, notes: a.notes?.slice(0, 200),
         ...(can(s.perms, "customers") ? { link: `/customers/${a.customer.id}` } : {}) })) };
     },
@@ -321,20 +341,103 @@ const TOOLS: Tool[] = [
         steps: l.steps.map((x, i) => `${i + 1}. ${x.title}: ${x.body.replace(/\*\*/g, "")}`), tips: l.tips })) };
     },
   }),
+
+  // ───────── Actions on command: each only shows a confirm card. Nothing saves until the person confirms. ─────────
+  tool({
+    name: "propose_book_appointment",
+    description: "Book a sales appointment for a customer who is already in RyzeOS (find their id with search_customers first). Shows the person a confirm card; nothing is saved until they confirm. Ask for anything missing (customer, day, time) before calling. Check the rep's calendar with list_appointments if they ask for a free time.",
+    schema: { properties: {
+      customerId: { type: "string" }, date: { type: "string", description: "YYYY-MM-DD (Arizona)" }, time: { type: "string", description: "24-hour HH:MM (Arizona), e.g. 14:30" },
+      minutes: { type: "integer", description: "Length, default 90" }, repName: { type: "string", description: "Rep to assign (leave out for 'rep to be assigned')" },
+      notes: { type: "string" }, leadSource: { type: "string", description: "Only if asked for one: Events, Google LSA, Meta, Website or Referral" },
+    }, required: ["customerId", "date", "time"] },
+    input: z.object({ customerId: z.string().min(1).max(40), date: dateStr, time: z.string().regex(/^\d{1,2}:\d{2}$/), minutes: z.number().int().min(15).max(480).optional(),
+      repName: z.string().max(60).optional(), notes: z.string().max(1000).optional(), leadSource: z.string().max(60).optional() }),
+    allowed: (s) => can(s.perms, "scheduling", "create"),
+    run: (s, i) => propose(s, async () => ({ kind: "book_appointment", customerId: i.customerId, day: i.date, time: hhmm(i.time), minutes: i.minutes,
+      repId: i.repName ? (await findRep(i.repName)).id : null, notes: i.notes, source: i.leadSource })),
+  }),
+  tool({
+    name: "propose_move_appointment",
+    description: "Move an appointment to a new day and/or time, and/or change its rep. Needs the appointmentId from list_appointments or get_customer. Shows a confirm card; nothing is saved until they confirm.",
+    schema: { properties: {
+      appointmentId: { type: "string" }, date: { type: "string", description: "New day YYYY-MM-DD (leave out to keep the day)" },
+      time: { type: "string", description: "New 24-hour HH:MM (leave out to keep the time)" }, repName: { type: "string", description: "New rep, or \"none\" for no rep. Leave out to keep the rep." },
+    }, required: ["appointmentId"] },
+    input: z.object({ appointmentId: z.string().min(1).max(40), date: dateStr.optional(), time: z.string().regex(/^\d{1,2}:\d{2}$/).optional(), repName: z.string().max(60).optional() }),
+    allowed: (s) => can(s.perms, "scheduling", "edit"),
+    run: (s, i) => propose(s, async () => ({ kind: "move_appointment", appointmentId: i.appointmentId, day: i.date, time: i.time ? hhmm(i.time) : undefined,
+      repId: i.repName === undefined ? undefined : /^(none|no rep|nobody|unassigned)$/i.test(i.repName.trim()) ? null : (await findRep(i.repName)).id })),
+  }),
+  tool({
+    name: "propose_appointment_result",
+    description: "Mark an appointment ran, no-show or cancelled. For a sales appointment that ran, also record the check-in: sold, or no sale with why. For no sale you need all of: were both decision makers there, the main objection, and the follow-up date (or none); ask for any you don't have (price quoted and 1-5 likelihood are optional). Shows a confirm card; nothing is saved until they confirm.",
+    schema: { properties: {
+      appointmentId: { type: "string" }, status: { type: "string", enum: ["ran", "no_show", "cancelled"] },
+      outcome: { type: "string", enum: ["sold", "no_sale"], description: "Sales appointments that ran" },
+      bothDecisionMakers: { type: "boolean" }, objection: { type: "string", enum: Object.keys(OBJECTIONS), description: Object.entries(OBJECTIONS).map(([k, v]) => `${k}: ${v}`).join("; ") },
+      objectionNote: { type: "string", description: "Their words; required when objection is other" },
+      followUpDate: { type: "string", description: "YYYY-MM-DD, or \"none\"" }, followUpTime: { type: "string", description: "24-hour HH:MM, optional" },
+      priceQuoted: { type: "number" }, likelihood: { type: "integer", description: "1 (not happening) to 5 (very likely)" },
+    }, required: ["appointmentId", "status"] },
+    input: z.object({ appointmentId: z.string().min(1).max(40), status: z.enum(["ran", "no_show", "cancelled"]), outcome: z.enum(["sold", "no_sale"]).optional(),
+      bothDecisionMakers: z.boolean().optional(), objection: z.string().max(20).optional(), objectionNote: z.string().max(500).optional(),
+      followUpDate: z.string().max(10).optional(), followUpTime: z.string().regex(/^\d{1,2}:\d{2}$/).optional(), priceQuoted: z.number().min(0).optional(), likelihood: z.number().int().min(1).max(5).optional() }),
+    allowed: (s) => can(s.perms, "scheduling", "edit"),
+    run: (s, i) => propose(s, async () => ({ kind: "appointment_result", appointmentId: i.appointmentId, status: i.status,
+      checkin: !i.outcome ? undefined : i.outcome === "sold" ? { outcome: "sold" } : { outcome: "no_sale", decisionMakers: i.bothDecisionMakers ?? null, objection: i.objection ?? null,
+        objectionNote: i.objectionNote ?? null, followUpDay: i.followUpDate === undefined ? undefined : /^\d{4}-\d{2}-\d{2}$/.test(i.followUpDate) ? i.followUpDate : null,
+        followUpTime: i.followUpTime ? hhmm(i.followUpTime) : null, priceQuoted: i.priceQuoted ?? null, likelihood: i.likelihood ?? null } })),
+  }),
+  tool({
+    name: "propose_task",
+    description: "Add a follow-up task (to-do) for this person, optionally about a customer and shared with teammates. Shows a confirm card; nothing is saved until they confirm.",
+    schema: { properties: {
+      title: { type: "string" }, date: { type: "string", description: "Due day YYYY-MM-DD" }, time: { type: "string", description: "24-hour HH:MM, optional" },
+      notes: { type: "string" }, customerId: { type: "string", description: "From search_customers, if it's about a customer" },
+      alsoFor: { type: "array", items: { type: "string" }, description: "Teammates' names to put on it too" },
+    }, required: ["title", "date"] },
+    input: z.object({ title: z.string().min(1).max(200), date: dateStr, time: z.string().regex(/^\d{1,2}:\d{2}$/).optional(), notes: z.string().max(1000).optional(),
+      customerId: z.string().max(40).optional(), alsoFor: z.array(z.string().max(60)).max(10).optional() }),
+    allowed: (s) => can(s.perms, "scheduling") || can(s.perms, "customers") || can(s.perms, "leads"),
+    run: (s, i) => propose(s, async () => ({ kind: "add_task", title: i.title, day: i.date, time: i.time ? hhmm(i.time) : undefined, notes: i.notes, customerId: i.customerId || null,
+      assigneeIds: await Promise.all((i.alsoFor ?? []).map(async (n) => (await findUser(n)).id)) })),
+  }),
+  tool({
+    name: "propose_note",
+    description: "Add a note to a customer's activity feed. Shows a confirm card; nothing is saved until they confirm.",
+    schema: { properties: { customerId: { type: "string" }, text: { type: "string" } }, required: ["customerId", "text"] },
+    input: z.object({ customerId: z.string().min(1).max(40), text: z.string().min(1).max(2000) }),
+    allowed: (s) => can(s.perms, "customers", "edit"),
+    run: (s, i) => propose(s, async () => ({ kind: "add_note", customerId: i.customerId, text: i.text })),
+  }),
+  tool({
+    name: "propose_on_my_way",
+    description: "Send the customer the \"On my way\" text/email for today's appointment, with an ETA of 15, 30, 45 or 60 minutes (round to the nearest). Needs the appointmentId. Shows a confirm card; nothing is sent until they confirm.",
+    schema: { properties: { appointmentId: { type: "string" }, minutes: { type: "integer", enum: [15, 30, 45, 60] } }, required: ["appointmentId", "minutes"] },
+    input: z.object({ appointmentId: z.string().min(1).max(40), minutes: z.number().int() }),
+    allowed: (s) => can(s.perms, "scheduling", "edit"),
+    run: (s, i) => propose(s, async () => ({ kind: "on_my_way", appointmentId: i.appointmentId, minutes: i.minutes })),
+  }),
 ];
 
 /** The tools this person's role can use, in a fixed order (keeps the prompt cache warm). */
 export const toolsFor = (s: AiSession) => TOOLS.filter((t) => t.allowed(s));
 
 /** Runs one tool call. Anything wrong comes back as an error the model can read and recover from. */
-export async function runTool(s: AiSession, name: string, input: unknown): Promise<{ content: string; isError: boolean }> {
+export async function runTool(s: AiSession, name: string, input: unknown): Promise<{ content: string; isError: boolean; card?: ActionCard }> {
   const t = toolsFor(s).find((x) => x.def.name === name);
   if (!t) return { content: "That lookup isn't available for this person's role.", isError: true };
   const parsed = t.input.safeParse(input);
   if (!parsed.success) return { content: `Invalid input: ${parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}`, isError: true };
   try {
     const out = await t.run(s, parsed.data as never);
-    return { content: JSON.stringify(out).slice(0, 30_000), isError: false };
+    // A propose_* tool's confirm card goes to the screen, not to the model.
+    if (out && typeof out === "object" && CARD in out) {
+      const { [CARD]: card, ...rest } = out as Record<string, unknown>;
+      return { content: JSON.stringify(rest), isError: false, card: card as ActionCard };
+    }
+    return { content: JSON.stringify(out).slice(0, 30_000), isError: !!(out && typeof out === "object" && "error" in out && name.startsWith("propose_")) };
   } catch (e) {
     console.error("AI tool failed", name, e);
     return { content: "The lookup failed. Try a narrower question.", isError: true };
@@ -346,4 +449,6 @@ export const TOOL_LABELS: Record<string, string> = {
   search_customers: "Searching customers", get_customer: "Opening the customer", list_appointments: "Checking the calendar",
   sales_pipeline: "Checking the sales pipeline", list_quotes: "Looking at quotes", production_jobs: "Checking production",
   install_schedule: "Checking the install schedule", list_invoices: "Looking at invoices", sales_numbers: "Pulling sales numbers", my_tasks: "Checking your tasks", how_to: "Checking the training lessons",
+  propose_book_appointment: "Getting the booking ready", propose_move_appointment: "Getting the change ready", propose_appointment_result: "Getting it ready",
+  propose_task: "Getting the task ready", propose_note: "Getting the note ready", propose_on_my_way: "Getting the message ready",
 };

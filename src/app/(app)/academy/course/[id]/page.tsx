@@ -3,7 +3,8 @@ import { notFound, redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { ensureAcademy } from "@/lib/academy-seed";
-import { asQuiz, assignmentsFor, canManageAcademy, courseOutline, learnerCourseWhere, progressFor } from "@/lib/academy-server";
+import { asQuiz, assignmentsFor, canManageAcademy, checkStatsFor, completedOn, courseOutline, learnerCourseWhere, progressFor } from "@/lib/academy-server";
+import { LEARN_STATES, learnState } from "@/lib/academy";
 import { Bar, DueChip, PendingBadge, azDate } from "@/components/academy/ui";
 
 /** A course: progress, modules and lessons in order, final exam and certificate. */
@@ -15,13 +16,16 @@ export default async function CoursePage({ params }: { params: Promise<{ id: str
   const manage = canManageAcademy(s.user.role.key);
   const course = await db.academyCourse.findFirst({ where: { id, ...(manage ? {} : learnerCourseWhere(s)) }, include: { category: true } });
   if (!course) notFound();
-  const [outline, prog, done, assigned, cert, best] = await Promise.all([
+  const [outline, prog, done, assigned, cert, best, checks] = await Promise.all([
     courseOutline(id), progressFor(s.user.id, [id]),
     db.academyProgress.findMany({ where: { userId: s.user.id, lesson: { module: { courseId: id } } }, select: { lessonId: true } }),
     assignmentsFor(s.user), db.academyCertificate.findUnique({ where: { userId_courseId: { userId: s.user.id, courseId: id } } }),
     db.academyAttempt.findFirst({ where: { userId: s.user.id, courseId: id }, orderBy: { score: "desc" }, select: { score: true, passed: true } }),
+    checkStatsFor(s.user.id, [id]).then((m) => m.get(id)!),
   ]);
   const p = prog.get(id)!;
+  const state = learnState(p);
+  const finished = await completedOn(s.user.id, id, p);
   const doneSet = new Set(done.map((d) => d.lessonId));
   const all = outline.flatMap((m) => m.lessons);
   const next = all.find((l) => !doneSet.has(l.id));
@@ -37,19 +41,34 @@ export default async function CoursePage({ params }: { params: Promise<{ id: str
           <div className="flex items-start justify-between gap-3">
             <span className="text-5xl" aria-hidden>{course.emoji}</span>
             <div className="flex flex-wrap justify-end gap-1.5">
+              <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${LEARN_STATES[state].tone}`}>{LEARN_STATES[state].label}</span>
               {course.status !== "published" && <span className="rounded-full bg-white/90 px-2 py-0.5 text-xs font-semibold capitalize text-slate-800">{course.status}</span>}
               {mine && <DueChip dueAt={mine.dueAt} done={!!cert} />}
             </div>
           </div>
           <h1 className="mt-2 text-2xl font-bold sm:text-3xl">{course.title}</h1>
           {course.summary && <p className="mt-1 text-white/80">{course.summary}</p>}
-          <p className="mt-2 text-sm text-white/70">{all.length} lessons · about {all.reduce((m, l) => m + l.minutes, 0)} min{exam ? " · final quiz" : ""}{course.certificate ? " · certificate" : ""}</p>
+          <p className="mt-2 text-sm text-white/70">{outline.length} module{outline.length === 1 ? "" : "s"} · {all.length} lessons · about {all.reduce((m, l) => m + l.minutes, 0)} min{exam ? " · final quiz" : ""}{course.certificate ? " · certificate" : ""}</p>
         </div>
         <div className="bg-black/20 px-5 py-3 sm:px-7">
           <div className="mb-1 flex justify-between text-sm"><span>{p.pct}% complete</span><span>{p.done}/{p.lessons} lessons</span></div>
           <Bar pct={p.pct} tone="bg-emerald-400" />
         </div>
       </header>
+
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {[
+          ["Completed", `${p.done} lesson${p.done === 1 ? "" : "s"}`],
+          ["Remaining", `${Math.max(0, p.lessons - p.done)} lesson${p.lessons - p.done === 1 ? "" : "s"}`],
+          ["Knowledge checks", checks.firstTryPct != null ? `${checks.firstTryPct}% right first try` : "None answered yet"],
+          ["Completion date", finished ? azDate(finished) : "Not yet"],
+        ].map(([k, v]) => (
+          <div key={k} className="rounded-2xl border border-slate-200 bg-white px-3 py-2.5">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{k}</p>
+            <p className="text-sm font-semibold text-slate-900">{v}</p>
+          </div>
+        ))}
+      </div>
 
       {cert ? (
         <Link href={`/academy/certificate/${cert.id}`} className="flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-900">
@@ -78,7 +97,7 @@ export default async function CoursePage({ params }: { params: Promise<{ id: str
                     <span className="min-w-0 flex-1">
                       <span className="block font-medium text-slate-900"><span aria-hidden>{l.emoji}</span> {l.title}</span>
                       <span className="flex flex-wrap items-center gap-1.5 text-sm text-slate-500">
-                        {l.approval !== "approved" && <PendingBadge />}{asQuiz(l.quiz) && <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-semibold text-violet-800">Quiz</span>}
+                        {l.approval !== "approved" && <PendingBadge />}{asQuiz(l.quiz) && <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-semibold text-violet-800">{asQuiz(l.quiz)!.questions.length === 1 ? "Check" : "Quiz"}</span>}
                         <span className="truncate">{l.summary}</span>
                       </span>
                     </span>

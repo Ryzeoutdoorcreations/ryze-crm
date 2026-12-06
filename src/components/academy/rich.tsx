@@ -1,12 +1,24 @@
 import type { ReactNode } from "react";
-import { CONFIRM, embedUrl, type AcademyMedia } from "@/lib/academy";
+import { CONFIRM, RYZE_STANDARD, embedUrl, type AcademyMedia } from "@/lib/academy";
 
 /** **bold** inside a line. */
 function inline(text: string): ReactNode[] {
   return text.split(/(\*\*[^*]+\*\*)/g).map((part, i) => (part.startsWith("**") && part.endsWith("**") && part.length > 4 ? <b key={i} className="font-semibold text-slate-900">{part.slice(2, -2)}</b> : part));
 }
 
-/** Lesson text: paragraphs, "- " bullets, **bold**, and "TO CONFIRM:" boxes (pending administrative approval). */
+const cells = (line: string) => line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+
+/** Bullets and plain lines inside a box. */
+function Block({ text }: { text: string }) {
+  const lines = text.split("\n").filter((l) => l.trim());
+  const items = lines.filter((l) => /^\s*-\s+/.test(l)), head = lines.filter((l) => !/^\s*-\s+/.test(l));
+  return <>{head.length > 0 && <p className="whitespace-pre-line">{inline(head.join("\n"))}</p>}{items.length > 0 && <ul className="mt-1 list-disc space-y-1 pl-5">{items.map((l, j) => <li key={j}>{inline(l.replace(/^\s*-\s+/, ""))}</li>)}</ul>}</>;
+}
+
+/**
+ * Lesson text: paragraphs, "- " bullets, **bold**, "### " sub-headings, "| a | b |" tables (comparison tables),
+ * "RYZE STANDARD:" boxes (approved company procedure) and "TO CONFIRM:" boxes (pending administrative approval).
+ */
 export function Rich({ text }: { text: string }) {
   const paras = text.replace(/\r/g, "").split(/\n\s*\n/).filter((p) => p.trim());
   return (
@@ -19,7 +31,26 @@ export function Rich({ text }: { text: string }) {
             {inline(t.slice(CONFIRM.length).trim())}
           </div>
         );
+        if (t.toUpperCase().startsWith(RYZE_STANDARD)) return (
+          <div key={i} className="rounded-xl border-l-4 border-violet-700 bg-violet-50 px-4 py-3 text-[15px] text-slate-800">
+            <p className="mb-1 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-violet-800"><span aria-hidden>🛡️</span> The Ryze Standard</p>
+            <Block text={t.slice(RYZE_STANDARD.length).trim()} />
+          </div>
+        );
+        if (/^#{2,4}\s/.test(t) && !t.includes("\n")) return <h3 key={i} className="pt-1 text-base font-semibold text-slate-900">{inline(t.replace(/^#+\s*/, ""))}</h3>;
         const lines = t.split("\n");
+        if (lines.length >= 2 && lines.every((l) => l.trim().startsWith("|"))) {
+          const rows = lines.filter((l) => !/^\s*\|?[\s:|-]+\|?\s*$/.test(l)).map(cells);
+          const [head, ...body] = rows;
+          return (
+            <div key={i} className="-mx-1 overflow-x-auto">
+              <table className={`w-full ${head.length > 4 ? "min-w-[520px]" : ""} border-collapse overflow-hidden rounded-xl text-left text-sm`}>
+                <thead><tr className="bg-slate-900 text-white">{head.map((c, j) => <th key={j} className="px-2.5 py-2 font-semibold sm:px-3">{inline(c)}</th>)}</tr></thead>
+                <tbody>{body.map((r, k) => <tr key={k} className={k % 2 ? "bg-slate-50" : "bg-white"}>{r.map((c, j) => <td key={j} className={`border-t border-slate-200 px-2.5 py-2 align-top sm:px-3 ${j === 0 ? "font-medium text-slate-900" : ""}`}>{inline(c)}</td>)}</tr>)}</tbody>
+              </table>
+            </div>
+          );
+        }
         if (lines.every((l) => /^\s*-\s+/.test(l))) return <ul key={i} className="list-disc space-y-1 pl-5">{lines.map((l, j) => <li key={j}>{inline(l.replace(/^\s*-\s+/, ""))}</li>)}</ul>;
         if (lines.some((l) => /^\s*-\s+/.test(l))) {
           const head = lines.filter((l) => !/^\s*-\s+/.test(l)), items = lines.filter((l) => /^\s*-\s+/.test(l));

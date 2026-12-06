@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
-import { CONFIRM, toConfirm, type AcademyMedia, type AcademyResource, type AcademyStep, type Quiz } from "@/lib/academy";
+import { CONFIRM, RYZE_STANDARD, toConfirm, type AcademyMedia, type AcademyResource, type AcademyStep, type Quiz } from "@/lib/academy";
 import { saveLessonAction } from "@/app/(app)/academy/actions";
 import { MediaList, Rich } from "./rich";
 import { QuizEditor } from "./quiz-editor";
@@ -77,6 +77,8 @@ export function LessonEditor({ initial, modules, courseId }: { initial: Draft; m
         <summary className="cursor-pointer font-semibold text-slate-800">How to write a step</summary>
         <ul className="mt-2 list-disc space-y-1 pl-5">
           <li>Blank line = new paragraph. Start lines with <b>- </b> for bullets. Wrap words in <b>**two stars**</b> for bold.</li>
+          <li>A paragraph starting <b>{RYZE_STANDARD}</b> shows as the purple &quot;The Ryze Standard&quot; box (our approved procedure).</li>
+          <li>Lines like <b>| Turf | Pile | Weight |</b> make a comparison table (first row = headings). <b>### Title</b> makes a small heading.</li>
           <li>A paragraph starting <b>{CONFIRM}</b> shows as an amber &quot;Pending approval&quot; box. Replace it with the real answer when you know it.</li>
           <li>Add photos or videos from your phone, or paste a YouTube, Vimeo or Loom link to show the video in the lesson.</li>
         </ul>
@@ -99,6 +101,7 @@ export function LessonEditor({ initial, modules, courseId }: { initial: Draft; m
             <input value={s.title} onChange={(e) => setStep(i, { title: e.target.value })} placeholder="Step title" className={`${field} font-medium`} />
             <textarea value={s.body} onChange={(e) => setStep(i, { body: e.target.value })} rows={Math.min(16, Math.max(4, s.body.split("\n").length + 1))} placeholder="What to know or do" className={field} />
             <button type="button" onClick={() => setStep(i, { body: `${s.body.trim()}${s.body.trim() ? "\n\n" : ""}${CONFIRM} ` })} className="text-xs font-semibold text-amber-700">+ Add a &quot;pending approval&quot; note</button>
+            <button type="button" onClick={() => setStep(i, { body: `${s.body.trim()}${s.body.trim() ? "\n\n" : ""}${RYZE_STANDARD} ` })} className="ml-3 text-xs font-semibold text-violet-700">+ Add a Ryze Standard box</button>
             {!!s.media?.length && (
               <ul className="space-y-1.5">
                 {s.media.map((m, k) => (

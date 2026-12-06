@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { cleanResources } from "@/lib/academy";
+import { cleanResources, shuffled } from "@/lib/academy";
 import { ensureAcademy } from "@/lib/academy-seed";
 import { asQuiz, asSteps, canManageAcademy, courseOutline, learnerCourseWhere } from "@/lib/academy-server";
 import { MediaList, Rich } from "@/components/academy/rich";
@@ -67,7 +67,7 @@ export default async function LessonPage({ params }: { params: Promise<{ id: str
           <li key={k} className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
             {st.title && (
               <h2 className="mb-2 flex items-center gap-2.5 text-lg font-semibold text-slate-900">
-                {steps.length > 1 && <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-violet-100 text-sm font-bold text-violet-800">{k + 1}</span>}{st.title}
+                {steps.length > 1 && steps.every((x) => x.title) && <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-violet-100 text-sm font-bold text-violet-800">{k + 1}</span>}{st.title}
               </h2>
             )}
             {st.body && <Rich text={st.body} />}
@@ -91,8 +91,9 @@ export default async function LessonPage({ params }: { params: Promise<{ id: str
 
       {quiz ? (
         <section className="space-y-3">
-          <h2 className="text-lg font-semibold text-slate-900">📝 Quiz {done && <span className="ml-1 text-sm font-normal text-emerald-700">✓ passed</span>}</h2>
-          <QuizRunner target={{ lessonId: l.id }} questions={quiz.questions.map((x) => ({ q: x.q, choices: x.choices }))} pass={course.passScore}
+          <h2 className="text-lg font-semibold text-slate-900">{quiz.questions.length === 1 ? "✅ Knowledge check" : "📝 Quiz"} {done && <span className="ml-1 text-sm font-normal text-emerald-700">✓ passed</span>}</h2>
+          {!done && <p className="-mt-2 text-sm text-slate-500">Answer correctly to complete this lesson.</p>}
+          <QuizRunner target={{ lessonId: l.id }} questions={quiz.questions.map((x) => ({ q: x.q, choices: shuffled(x.choices) }))} pass={100} passedBefore={!!done}
             next={next ? { href: `/academy/lesson/${next.id}`, label: `Next: ${next.title}` } : null} courseHref={`/academy/course/${course.id}`} />
         </section>
       ) : (

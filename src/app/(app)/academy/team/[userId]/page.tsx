@@ -2,16 +2,18 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { canManageAcademy, teamReport, teamRolesFor } from "@/lib/academy-server";
+import { canManageAcademy, checkStatsFor, progressFor, teamReport, teamRolesFor } from "@/lib/academy-server";
 import { Bar, DueChip, azDate } from "@/components/academy/ui";
-import { SKILLS, type Skill } from "@/lib/academy";
-import { addAssignmentAction } from "../../actions";
+import { LEARN_STATES, SKILLS, learnState, type Skill } from "@/lib/academy";
+import { addAssignmentAction, resetCourseAction } from "../../actions";
 
 /** One person's training: courses, due dates, quiz scores, certificates and sales practice. */
-export default async function PersonPage({ params }: { params: Promise<{ userId: string }> }) {
+export default async function PersonPage({ params, searchParams }: { params: Promise<{ userId: string }>; searchParams: Promise<{ ok?: string }> }) {
   const s = await getSession();
   if (!s) redirect("/login");
   const { userId } = await params;
+  const { ok } = await searchParams;
+  const admin = canManageAcademy(s.user.role.key);
   const u = await db.user.findUnique({ where: { id: userId }, select: { id: true, name: true, createdAt: true, role: { select: { key: true, name: true } } } });
   const roles = teamRolesFor(s.user.role.key);
   if (!u || !(roles === null || roles.includes(u.role.key))) notFound();
@@ -22,33 +24,80 @@ export default async function PersonPage({ params }: { params: Promise<{ userId:
     db.academyRoleplay.findMany({ where: { userId, endedAt: { not: null } }, orderBy: { createdAt: "desc" }, take: 10, select: { id: true, focus: true, score: true, createdAt: true } }),
     canManageAcademy(s.user.role.key) ? db.academyCourse.findMany({ where: { status: "published" }, orderBy: { title: "asc" }, select: { id: true, title: true } }) : Promise.resolve([]),
   ]);
+  // Courses they started but weren't assigned, and archived courses (history kept for the office).
+  const touched = await db.academyCourse.findMany({ where: { OR: [{ modules: { some: { lessons: { some: { progress: { some: { userId } } } } } } }, { certificates: { some: { userId } } }] },
+    select: { id: true, title: true, status: true }, orderBy: { title: "asc" } });
+  const assignedIds = new Set(r.courses.map((c) => c.courseId));
+  const others = touched.filter((c) => c.status === "published" && !assignedIds.has(c.id));
+  const archived = touched.filter((c) => c.status === "archived");
+  const allIds = [...assignedIds, ...touched.map((c) => c.id)];
+  const [prog, checks] = await Promise.all([progressFor(userId, allIds), checkStatsFor(userId, allIds)]);
   const names = new Map<string, string>();
   for (const l of await db.academyLesson.findMany({ where: { id: { in: attempts.flatMap((a) => (a.lessonId ? [a.lessonId] : [])) } }, select: { id: true, title: true } })) names.set(l.id, l.title);
   for (const c of await db.academyCourse.findMany({ where: { id: { in: attempts.flatMap((a) => (a.courseId ? [a.courseId] : [])) } }, select: { id: true, title: true } })) names.set(c.id, `${c.title} (final quiz)`);
+  function CourseRow({ id, title, chip, overdue, past }: { id: string; title: string; chip?: React.ReactNode; overdue?: boolean; past?: boolean }) {
+    const p = prog.get(id) ?? { lessons: 0, done: 0, pct: 0, certified: null, examPassed: false, hasExam: false };
+    const st = learnState(p), ck = checks.get(id);
+    return (
+      <li className="px-4 py-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-medium text-slate-900">{title}</span>
+          <span className="flex shrink-0 gap-1.5"><span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${LEARN_STATES[st].tone}`}>{LEARN_STATES[st].label}</span>{chip}</span>
+        </div>
+        <div className="mt-1.5 flex items-center gap-2"><div className="flex-1"><Bar pct={p.pct} tone={overdue ? "bg-rose-500" : past ? "bg-slate-400" : "bg-emerald-500"} /></div><span className="text-xs text-slate-500">{p.pct}%</span></div>
+        <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+          <span>{p.done}/{p.lessons} lessons{ck?.answered ? ` · knowledge checks ${ck.firstTryPct}% right first try · ${ck.wrongTries} wrong ${ck.wrongTries === 1 ? "try" : "tries"}` : ""}{p.certified ? ` · completed ${azDate(p.certified)}` : ""}</span>
+          {admin && !past && p.done > 0 && (
+            <details className="confirm-pop inline-block">
+              <summary className="cursor-pointer list-none font-semibold text-rose-700">↺ Reset</summary>
+              <div className="confirm-pop-panel space-y-3 rounded-2xl bg-white p-5 text-sm text-slate-700 shadow-xl" role="dialog">
+                <p className="font-semibold text-slate-900">Reset {u!.name}&apos;s progress in {title}?</p>
+                <p>Their finished lessons{p.certified ? " and completion" : ""} are cleared so they take it again. Their past quiz answers stay on record.</p>
+                <form action={resetCourseAction} className="flex gap-2">
+                  <input type="hidden" name="userId" value={u!.id} /><input type="hidden" name="courseId" value={id} />
+                  <button className="flex-1 rounded-xl bg-rose-600 py-2.5 font-semibold text-white">Reset training</button>
+                </form>
+              </div>
+            </details>
+          )}
+        </div>
+      </li>
+    );
+  }
   return (
     <div className="mx-auto max-w-3xl space-y-4 pb-6">
+      {ok && <p className="rounded-xl bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-800">✓ {ok}</p>}
       <Link href="/academy/team" className="text-sm text-violet-700">‹ Team progress</Link>
       <header><h1 className="text-2xl font-bold text-slate-900">{u.name}</h1><p className="text-slate-600">{u.role.name} · {r.pct}% of assigned training · {r.avgScore != null ? `${r.avgScore}% average score` : "no quizzes yet"}</p></header>
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
         <h2 className="border-b border-slate-100 px-4 py-3 font-semibold text-slate-900">Assigned courses</h2>
         <ul className="divide-y divide-slate-100">
           {r.courses.map((c) => (
-            <li key={c.courseId} className="px-4 py-3">
-              <div className="flex items-center justify-between gap-2"><span className="font-medium text-slate-900">{c.title}</span><DueChip dueAt={c.dueAt} done={!!c.certified} /></div>
-              <div className="mt-1.5 flex items-center gap-2"><div className="flex-1"><Bar pct={c.pct} tone={c.overdue ? "bg-rose-500" : "bg-emerald-500"} /></div><span className="text-xs text-slate-500">{c.pct}%</span></div>
-            </li>
+            <CourseRow key={c.courseId} id={c.courseId} title={c.title} chip={<DueChip dueAt={c.dueAt} done={!!c.certified} />} overdue={c.overdue} />
           ))}
           {!r.courses.length && <li className="px-4 py-3 text-sm text-slate-500">Nothing assigned.</li>}
         </ul>
         {courses.length > 0 && (
           <form action={addAssignmentAction} className="flex flex-wrap gap-2 border-t border-slate-100 bg-slate-50 p-3 text-sm">
-            <input type="hidden" name="who" value={`user:${u.id}`} />
+            <input type="hidden" name="who" value={`user:${u.id}`} /><input type="hidden" name="ret" value={`/academy/team/${u.id}`} />
             <select name="courseId" required className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2">{courses.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}</select>
             <input name="dueDays" type="number" min={1} placeholder="Due in days" className="w-28 rounded-xl border border-slate-300 bg-white px-3 py-2" />
             <button className="rounded-xl bg-violet-700 px-3 py-2 font-semibold text-white">Assign</button>
           </form>
         )}
       </section>
+      {others.length > 0 && (
+        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+          <h2 className="border-b border-slate-100 px-4 py-3 font-semibold text-slate-900">Other courses started</h2>
+          <ul className="divide-y divide-slate-100">{others.map((c) => <CourseRow key={c.id} id={c.id} title={c.title} />)}</ul>
+        </section>
+      )}
+      {archived.length > 0 && (
+        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+          <h2 className="border-b border-slate-100 px-4 py-3 font-semibold text-slate-900">Past training <span className="text-sm font-normal text-slate-500">· archived courses, kept for the record</span></h2>
+          <ul className="divide-y divide-slate-100">{archived.map((c) => <CourseRow key={c.id} id={c.id} title={c.title} past />)}</ul>
+        </section>
+      )}
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
         <h2 className="border-b border-slate-100 px-4 py-3 font-semibold text-slate-900">Quiz results</h2>
         <ul className="divide-y divide-slate-100 text-sm">

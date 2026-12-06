@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { tourFor, TOUR_KEYS } from "@/lib/tutorials";
-import { mergePermissions, type PermissionMap } from "@/lib/permissions";
+import { can, mergePermissions, type PermissionMap } from "@/lib/permissions";
 import { lessonBySlug } from "@/lib/training-library";
 import { assignRun, canManageTraining, endRun, saveStep, startRun } from "@/lib/tutorial-runs";
 
@@ -38,6 +38,14 @@ export async function endTrainingAction(runId: string, status: "done" | "skipped
 export async function startTrainingForm() {
   await startTrainingAction();
   redirect("/");
+}
+
+/** "Train now" (Training › Sales Reps): a whole sale on a practice customer. Opens the practice customer's page. */
+export async function startPracticeForm() {
+  const s = await me();
+  if (!can(s.perms, "quotes", "create")) redirect("/training");
+  const r = await startTrainingAction("practice");
+  redirect(r.customerId ? `/customers/${r.customerId}` : "/");
 }
 
 /** Settings › Training: Owner/Admin assigns it again to one person, or to everyone who hasn't finished. */

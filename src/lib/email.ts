@@ -101,6 +101,8 @@ export async function emailCustomer(p: {
   customerId: string; userId: string | null; subject: string; paragraphs: string[]; button: { label: string; url: string };
   log: string; opportunityId?: string | null; jobId?: string | null;
 }): Promise<EmailResult> {
+  if ((await db.customer.findUnique({ where: { id: p.customerId }, select: { isTest: true } }))?.isTest)
+    return { sent: false, reason: "This is a practice customer, so nothing was emailed." };
   if (emailKeysSet() && !(await integrationOn("email"))) return { sent: false, reason: `${switchedOffMessage("email")} Nothing was emailed; share the link yourself for now.` };
   if (!emailKeysSet()) return { sent: false, reason: "Email isn't connected yet, so nothing was emailed. Share the link yourself for now." };
   const [c, u] = await Promise.all([

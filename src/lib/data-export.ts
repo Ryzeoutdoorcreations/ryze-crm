@@ -1,4 +1,5 @@
 import "server-only";
+import type { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { profitRows, profitSelect } from "./reports";
 
@@ -8,7 +9,7 @@ import { profitRows, profitSelect } from "./reports";
  * Rules the CFO asked for, and that this file keeps:
  * - Column names are a contract. Never rename or reorder one; add new columns at the END of a table only.
  * - Permanent RyzeOS ids in the first column, the parent's id on each child row.
- * - Every record ever created, every time: Jobber-imported ones (from_jobber), test ones (is_test), cancelled, voided,
+ * - Every record ever created, every time: Jobber-imported ones (from_jobber), test ones (is_test; training practice customers are left out), cancelled, voided,
  *   archived and merged ones all stay in, with their status, so they can be filtered the same way everywhere.
  * - Dates as 2026-12-03, date-times as 2026-12-03 14:30, both Arizona time (UTC-7 all year). Plain numbers, true/false.
  * - Line 1 is the column names; no title line, blank lines or total rows.
@@ -64,6 +65,9 @@ export function toCsv(t: Table) {
 
 // ───────────── Tables ─────────────
 
+/** Training practice customers (More › Training) are made-up and removed when the run ends: never in the export. */
+const NOT_PRACTICE: Prisma.CustomerWhereInput = { NOT: { isTest: true, tags: { has: "training" } } };
+
 async function userNames() {
   const users = await db.user.findMany({ select: { id: true, name: true } });
   return new Map(users.map((u) => [u.id, u.name]));
@@ -71,6 +75,7 @@ async function userNames() {
 
 async function leads(): Promise<Cell[][]> {
   const opps = await db.opportunity.findMany({
+    where: { customer: NOT_PRACTICE },
     orderBy: { createdAt: "asc" },
     select: { id: true, customerId: true, createdAt: true, closedAt: true, lostReason: true, jobberRequestId: true, stageEnteredAt: true,
       stage: { select: { name: true, isWon: true, isLost: true } }, leadSource: { select: { name: true } }, setter: { select: { name: true } }, owner: { select: { name: true } },
@@ -90,6 +95,7 @@ async function quotes(): Promise<Cell[][]> {
   const [names, qs, sums] = await Promise.all([
     userNames(),
     db.quote.findMany({
+      where: { customer: NOT_PRACTICE },
       orderBy: { number: "asc" },
       select: { id: true, number: true, customerId: true, opportunityId: true, status: true, total: true, discount: true, createdAt: true, sentAt: true, approvedAt: true,
         approvedOptionId: true, createdById: true, jobberId: true, jobberSalesperson: true, customer: { select: { isTest: true } },
@@ -118,6 +124,7 @@ async function quotes(): Promise<Cell[][]> {
 
 async function jobs(): Promise<Cell[][]> {
   const js = await db.job.findMany({
+    where: { customer: NOT_PRACTICE },
     orderBy: { number: "asc" },
     select: { id: true, number: true, customerId: true, quoteId: true, contractValue: true, createdAt: true, startAt: true, endAt: true, completedAt: true,
       stageEnteredAt: true, jobberId: true, jobberStatus: true, stage: { select: { key: true, name: true } }, projectManager: { select: { name: true } }, customer: { select: { isTest: true } } },
@@ -136,6 +143,7 @@ async function jobs(): Promise<Cell[][]> {
 
 async function invoices(): Promise<Cell[][]> {
   const inv = await db.invoice.findMany({
+    where: { customer: NOT_PRACTICE },
     orderBy: { number: "asc" },
     select: { id: true, number: true, customerId: true, jobId: true, status: true, total: true, paid: true, balance: true, issuedAt: true, dueAt: true, voidedAt: true,
       updatedAt: true, jobberId: true, jobberAmounts: true, customer: { select: { displayName: true, isTest: true } },
@@ -156,6 +164,7 @@ async function invoices(): Promise<Cell[][]> {
 
 async function payments(): Promise<Cell[][]> {
   const ps = await db.payment.findMany({
+    where: { invoice: { customer: NOT_PRACTICE } },
     orderBy: [{ receivedAt: "asc" }, { createdAt: "asc" }],
     select: { id: true, invoiceId: true, receivedAt: true, amount: true, method: true, reference: true, jobberId: true, createdAt: true,
       invoice: { select: { customerId: true, kind: true, contractId: true, jobberId: true, customer: { select: { isTest: true } } } } },
@@ -173,6 +182,7 @@ async function payments(): Promise<Cell[][]> {
 
 async function customers(): Promise<Cell[][]> {
   const cs = await db.customer.findMany({
+    where: NOT_PRACTICE,
     orderBy: { createdAt: "asc" },
     select: { id: true, displayName: true, createdAt: true, billingCity: true, billingZip: true, archived: true, mergedIntoId: true, isTest: true, jobberId: true,
       leadSource: { select: { name: true } }, properties: { select: { city: true, zip: true, isBilling: true }, orderBy: [{ isBilling: "desc" }, { createdAt: "asc" }], take: 1 } },

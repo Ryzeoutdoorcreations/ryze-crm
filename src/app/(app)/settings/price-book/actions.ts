@@ -124,7 +124,7 @@ function drawFields(f: FormData) {
     pattern: s(f, "drawPattern") || null, fill: s(f, "drawPattern") === "none" ? s(f, "drawFill") : null, rule: s(f, "drawRule"),
     rollW: num("drawRollW"), rollMax: num("drawRollMax"), per: num("drawPer"), perUnit: s(f, "drawPerUnit"), perRound: s(f, "drawPerRound"),
     waste: num("drawWaste"), min: num("drawMin"), installPrice: num("drawInstallPrice"), installCost: num("drawInstallCost"), pallet: num("drawPallet"),
-    blockL: num("drawBlockL"), blockH: num("drawBlockH"), footPrice: num("drawFootPrice"), footCost: num("drawFootCost") });
+    blockL: num("drawBlockL"), blockH: num("drawBlockH"), footPrice: num("drawFootPrice"), footCost: num("drawFootCost"), plant: s(f, "drawPlant") || undefined });
   return { drawing: draw ?? P.DbNull };
 }
 

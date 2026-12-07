@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Bar, azDate } from "@/components/academy/ui";
-import { certificateName, type ProgramRow, type ProgramStatus } from "@/lib/academy-program";
+import { PROGRAM_CULTURE, certificateName, type ProgramRow, type ProgramStatus } from "@/lib/academy-program";
 import { addCoachingAction, coachReassignAction, signoffAction } from "@/app/(app)/academy/program-actions";
 import { assignSimAction } from "@/app/(app)/academy/sim/actions";
 
@@ -102,6 +102,7 @@ export function ProgramCoach({ program, user, row, st, guides, scenarios, notes,
             </div>
             <button className="w-full rounded-xl bg-amber-600 py-2.5 font-semibold text-white">Reassign {sims.length ? "course" : "step"} (due in the days above)</button>
           </form>
+          {(st.checks.some((c) => c.key === "managerSignoff") || !PROGRAM_CULTURE[program.key]?.situational) && (
           <form action={signoffAction} className="space-y-2 rounded-2xl border border-slate-200 bg-white p-4">
             <h3 className="font-semibold text-slate-900">✅ Roleplay competency sign-off</h3>
             <p className="text-xs text-slate-500">Approve once {user.name} has shown {sims.length ? "practical competency in live roleplay" : "they can run the 10 steps in roleplay"}. {st.signoff ? `Last approved ${azDate(st.signoff.at)}.` : "Not approved yet."}</p>
@@ -109,6 +110,7 @@ export function ProgramCoach({ program, user, row, st, guides, scenarios, notes,
             <input name="note" placeholder="Note (optional)" className={field} />
             <button className="w-full rounded-xl bg-emerald-600 py-2.5 font-semibold text-white">Approve roleplay competency</button>
           </form>
+          )}
           <form action={addCoachingAction} className="space-y-2 rounded-2xl border border-slate-200 bg-white p-4 lg:col-span-2">
             <h3 className="font-semibold text-slate-900">📝 Coaching feedback</h3>
             <input type="hidden" name="userId" value={user.id} /><input type="hidden" name="ret" value={ret} />

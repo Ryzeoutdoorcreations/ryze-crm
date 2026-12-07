@@ -175,7 +175,7 @@ export async function gradeDrawn(answers: { lessonId: string; choice: number }[]
 }
 
 /** Culture shown on a program's page (David 2026-12-06). */
-export const PROGRAM_CULTURE: Record<string, { values: string[]; tagline: string; certificate: string }> = {
+export const PROGRAM_CULTURE: Record<string, { values: string[]; tagline: string; certificate: string; situational?: boolean }> = {
   sales10: {
     values: ["Strive To Be The Best", "Bring Energy & Intention Everyday", "No Excuses, Show Up", "Have An Open Mind", "Team Over Self"],
     tagline: "More Than a Backyard — It's a Lifestyle.",
@@ -185,6 +185,13 @@ export const PROGRAM_CULTURE: Record<string, { values: string[]; tagline: string
     values: ["Strive To Be The Best", "Bring Energy & Intention Everyday", "No Excuses, Show Up", "Have An Open Mind", "Team Over Self"],
     tagline: "More Than a Backyard — It's a Lifestyle.",
     certificate: "Ryze Elite Closer Certification",
+  },
+  /** Company Culture & Onboarding (David 2026-12-07): no sales tools; Onyx situations instead of homeowners. */
+  culture: {
+    values: ["Strive To Be The Best", "Bring Energy & Intention Everyday", "No Excuses, Show Up", "Have An Open Mind", "Team Over Self"],
+    tagline: "More Than a Backyard — It's a Lifestyle.",
+    certificate: "Ryze Culture Certified",
+    situational: true,
   },
 };
 export const certificateName = (p: { key: string; title: string }) => PROGRAM_CULTURE[p.key]?.certificate ?? `${p.title} Certification`;

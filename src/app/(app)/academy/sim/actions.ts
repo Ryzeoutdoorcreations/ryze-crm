@@ -1,18 +1,21 @@
 "use server";
-/** Onyx AI Sales Simulator actions (Advanced Sales Mastery Course 12). Authorization is checked here on the server. */
+/**
+ * Onyx simulator actions (Advanced Sales Mastery Course 12, Course 13 and the Culture & Onboarding situations).
+ * Authorization is checked on the server: starting needs a scenario of a simulator course this person can open
+ * (startSim), and every other step works only on the person's own attempt.
+ */
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
-import { audiencesForSession, teamRolesFor } from "@/lib/academy-server";
+import { teamRolesFor } from "@/lib/academy-server";
 import { endSim, isScoring, levelLabel, simPassMark, simSay, startSim } from "@/lib/academy-simulator";
 import { afterSimScored } from "@/lib/academy-program";
 
 async function me() {
   const s = await getSession();
   if (!s) redirect("/login");
-  if (!audiencesForSession(s).includes("team")) redirect("/academy");
   return s;
 }
 const str = (f: FormData, k: string, max = 200) => String(f.get(k) ?? "").trim().slice(0, max);

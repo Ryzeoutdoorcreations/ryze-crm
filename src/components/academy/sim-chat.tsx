@@ -13,7 +13,9 @@ type Turn = { role: "rep" | "customer" | "mod"; to?: "customer" | "mod"; text: s
  * 🎙 Talk (David 2026-12-06): the same hands-free voice mode as Onyx. The rep talks out loud; the homeowner and the
  * MOD answer out loud, each in their own voice. Every spoken turn lands in the transcript, so scoring is the same.
  */
-export function SimChat({ id, initial, ended, mine, naturalVoice = false, scoringNow = false }: { id: string; initial: Turn[]; ended: boolean; mine: boolean; naturalVoice?: boolean; scoringNow?: boolean }) {
+export function SimChat({ id, initial, ended, mine, naturalVoice = false, scoringNow = false, situational = false }: { id: string; initial: Turn[]; ended: boolean; mine: boolean; naturalVoice?: boolean; scoringNow?: boolean; situational?: boolean }) {
+  // Culture & Onboarding situations: Onyx plays the other person, and there is no homeowner or MOD call.
+  const other = situational ? "🎭 Onyx (scenario)" : "🏠 Homeowner (fictional)";
   const [turns, setTurns] = useState<Turn[]>(initial);
   const [to, setTo] = useState<"customer" | "mod">(() => ([...initial].reverse().find((t) => t.role === "rep")?.to === "mod" ? "mod" : "customer"));
   const [text, setText] = useState("");
@@ -49,8 +51,8 @@ export function SimChat({ id, initial, ended, mine, naturalVoice = false, scorin
     }
     const mod = r.from === "mod";
     setTurns((x) => [...x, { role: mod ? "mod" : "customer", text: r.reply }]);
-    return { text: r.reply, persona: mod ? "mod" : "homeowner", speaker: mod ? "📞 MOD (simulated)" : "🏠 Homeowner (fictional)" };
-  }, [id]);
+    return { text: r.reply, persona: mod ? "mod" : "homeowner", speaker: mod ? "📞 MOD (simulated)" : other };
+  }, [id, other]);
   const noop = useCallback(() => {}, []);
   const openVoice = () => {
     // The app's native voice mode plays the voices itself; page audio here would interrupt its microphone.
@@ -59,7 +61,7 @@ export function SimChat({ id, initial, ended, mine, naturalVoice = false, scorin
   };
   const last = turns[turns.length - 1];
   const intro = last && last.role !== "rep"
-    ? { text: last.text, persona: last.role === "mod" ? "mod" as const : "homeowner" as const, speaker: last.role === "mod" ? "📞 MOD (simulated)" : "🏠 Homeowner (fictional)" }
+    ? { text: last.text, persona: last.role === "mod" ? "mod" as const : "homeowner" as const, speaker: last.role === "mod" ? "📞 MOD (simulated)" : other }
     : undefined;
 
   // Scoring runs in the background (it can take up to a minute); check back every few seconds.
@@ -93,7 +95,7 @@ export function SimChat({ id, initial, ended, mine, naturalVoice = false, scorin
           <div key={i} className={`flex ${t.role === "rep" ? "justify-end" : "justify-start"}`}>
             <p className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-3.5 py-2.5 text-[15px] ${t.role === "rep" ? (t.to === "mod" ? "rounded-br-md bg-amber-600 text-white" : "rounded-br-md bg-violet-700 text-white")
               : t.role === "mod" ? "rounded-bl-md border border-amber-300 bg-amber-50 text-amber-950" : "rounded-bl-md bg-white text-slate-800 shadow-sm"}`}>
-              {t.role !== "rep" && <span className={`mb-0.5 block text-[11px] font-semibold uppercase tracking-wide ${t.role === "mod" ? "text-amber-700" : "text-slate-400"}`}>{t.role === "mod" ? "📞 MOD (simulated)" : "Homeowner (fictional)"}</span>}
+              {t.role !== "rep" && <span className={`mb-0.5 block text-[11px] font-semibold uppercase tracking-wide ${t.role === "mod" ? "text-amber-700" : "text-slate-400"}`}>{t.role === "mod" ? "📞 MOD (simulated)" : situational ? "Onyx (scenario)" : "Homeowner (fictional)"}</span>}
               {t.role === "rep" && t.to === "mod" && <span className="mb-0.5 block text-[11px] font-semibold uppercase tracking-wide text-amber-100">You → MOD</span>}
               {t.text}
             </p>
@@ -111,12 +113,12 @@ export function SimChat({ id, initial, ended, mine, naturalVoice = false, scorin
       )}
       {!ended && mine && !scoring && (
         <div className="sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-10 space-y-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-lg">
-          <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 text-sm font-semibold" role="tablist" aria-label="Talking to">
+          {!situational && <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 text-sm font-semibold" role="tablist" aria-label="Talking to">
             <button type="button" role="tab" aria-selected={to === "customer"} onClick={() => setTo("customer")} className={`rounded-lg py-2 ${to === "customer" ? "bg-white text-violet-800 shadow-sm" : "text-slate-600"}`}>🏠 Homeowner</button>
             <button type="button" role="tab" aria-selected={to === "mod"} onClick={() => setTo("mod")} className={`rounded-lg py-2 ${to === "mod" ? "bg-white text-amber-800 shadow-sm" : "text-slate-600"}`}>📞 Call MOD (simulated)</button>
-          </div>
+          </div>}
           <div className="flex gap-2">
-            <textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} placeholder={to === "mod" ? "Brief the MOD: scope, price, objection, intent…" : "What do you say to the homeowner?"}
+            <textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} placeholder={situational ? "What would you say or do next, and why?" : to === "mod" ? "Brief the MOD: scope, price, objection, intent…" : "What do you say to the homeowner?"}
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
               className="min-w-0 flex-1 resize-none rounded-xl border border-slate-300 px-3 py-2 text-[15px]" aria-label="Your message" />
             <button onClick={send} disabled={busy || !text.trim()} className={`shrink-0 rounded-xl px-4 font-semibold text-white disabled:opacity-50 ${to === "mod" ? "bg-amber-600" : "bg-violet-700"}`}>Send</button>
@@ -129,10 +131,10 @@ export function SimChat({ id, initial, ended, mine, naturalVoice = false, scorin
       )}
       {voice && (
         <VoiceModeScreen ask={voiceAsk} stopAnswer={noop} naturalVoice={naturalVoice} badge="Onyx Simulator" intro={intro} onClose={() => setVoice(false)}>
-          <div className="mx-auto grid max-w-sm grid-cols-2 gap-1 rounded-xl bg-white/10 p-1 text-sm font-semibold" role="tablist" aria-label="Talking to">
+          {!situational && <div className="mx-auto grid max-w-sm grid-cols-2 gap-1 rounded-xl bg-white/10 p-1 text-sm font-semibold" role="tablist" aria-label="Talking to">
             <button type="button" role="tab" aria-selected={to === "customer"} onClick={() => setTo("customer")} className={`rounded-lg py-2 ${to === "customer" ? "bg-white text-violet-800" : "text-white/70"}`}>🏠 Homeowner</button>
             <button type="button" role="tab" aria-selected={to === "mod"} onClick={() => setTo("mod")} className={`rounded-lg py-2 ${to === "mod" ? "bg-amber-400 text-amber-950" : "text-white/70"}`}>📞 Call MOD</button>
-          </div>
+          </div>}
           <button type="button" onClick={() => { setVoice(false); finish(); }} disabled={ending} className="mt-3 text-sm font-semibold text-white/70 underline underline-offset-4">End &amp; get scored</button>
         </VoiceModeScreen>
       )}

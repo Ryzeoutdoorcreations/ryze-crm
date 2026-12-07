@@ -4,8 +4,8 @@ import { notFound, redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { ensureAcademy } from "@/lib/academy-seed";
-import { audiencesForSession } from "@/lib/academy-server";
-import { asSim, programFor, programSims } from "@/lib/academy-program";
+import { learnerCourseWhere } from "@/lib/academy-server";
+import { asReqs, asSim, programFor, programSims } from "@/lib/academy-program";
 import { azDate } from "@/components/academy/ui";
 import { startSimAction } from "../../../sim/actions";
 
@@ -18,11 +18,14 @@ const STALE = 2 * 3600_000;
 export default async function SimulatorPage({ params, searchParams }: { params: Promise<{ key: string }>; searchParams: Promise<{ err?: string }> }) {
   const s = await getSession();
   if (!s) redirect("/login");
-  if (!audiencesForSession(s).includes("team")) redirect("/academy");
   await ensureAcademy();
   const [{ key }, sp] = await Promise.all([params, searchParams]);
   const program = await programFor(s, key);
   if (!program) notFound();
+  // The simulator course decides who can practice: sales simulators are team-only, Culture & Onboarding is for everyone.
+  const canOpen = await db.academyCourse.findFirst({ where: { categoryId: program.categoryId, ...learnerCourseWhere(s), guide: { path: ["simulator"], equals: true } }, select: { id: true } });
+  if (!canOpen) redirect("/academy");
+  const culture = program.key === "culture";
   const [sims, cat] = await Promise.all([programSims(program.categoryId), db.academyCategory.findUnique({ where: { id: program.categoryId }, select: { slug: true } })]);
   if (!sims.length) notFound();
   const ids = sims.map((x) => x.id);
@@ -40,9 +43,15 @@ export default async function SimulatorPage({ params, searchParams }: { params: 
       <Link href={`/academy/c/${cat?.slug ?? ""}`} className="text-sm text-violet-700">‹ {program.title}</Link>
       <header className="rounded-3xl bg-gradient-to-br from-violet-800 to-slate-900 p-5 text-white sm:p-7">
         <span className="text-4xl" aria-hidden>🤖</span>
-        <h1 className="mt-1 text-2xl font-bold">Onyx AI Sales Simulator</h1>
-        <p className="mt-1 text-white/80">Demonstrate sales execution in realistic conversations, not memorized scripts. Every homeowner is fictional. When you need management, use <b>Call MOD (simulated)</b>. You&apos;re scored on what you actually do, and a respectful no-sale can still pass.</p>
-        <p className="mt-3 text-sm font-semibold">{passedKeys.size} of {sims.length} passed · Elite Closer needs {settings.simMin}{settings.simRequired.length ? `, including ${settings.simRequired.join(", ")}` : ""} (pass mark {settings.simPass})</p>
+        {culture ? <>
+          <h1 className="mt-1 text-2xl font-bold">Onyx Situational Simulator</h1>
+          <p className="mt-1 text-white/80">Real situations from the Culture &amp; Onboarding courses. Onyx plays the other person: a teammate, a homeowner, a manager or a new contractor. Say what you would say or do, and why. You&apos;re scored on accuracy, accountability, communication, judgment and teamwork, and you get tips on what to practice next.</p>
+          <p className="mt-3 text-sm font-semibold">{passedKeys.size} of {sims.length} passed · pass mark {settings.simPass}{asReqs(program.requirements).simulations ? ` · Ryze Culture Certified needs ${settings.simMin}` : " · practice (not required for the certificate)"}</p>
+        </> : <>
+          <h1 className="mt-1 text-2xl font-bold">Onyx AI Sales Simulator</h1>
+          <p className="mt-1 text-white/80">Demonstrate sales execution in realistic conversations, not memorized scripts. Every homeowner is fictional. When you need management, use <b>Call MOD (simulated)</b>. You&apos;re scored on what you actually do, and a respectful no-sale can still pass.</p>
+          <p className="mt-3 text-sm font-semibold">{passedKeys.size} of {sims.length} passed · Elite Closer needs {settings.simMin}{settings.simRequired.length ? `, including ${settings.simRequired.join(", ")}` : ""} (pass mark {settings.simPass})</p>
+        </>}
       </header>
       {sp.err && <p className="rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-800">{sp.err}</p>}
       {assigned.length > 0 && (
@@ -69,7 +78,7 @@ export default async function SimulatorPage({ params, searchParams }: { params: 
             <li id={`sim-${x.id}`} className="scroll-mt-20 rounded-2xl border border-slate-200 bg-white p-4">
               <div className="flex flex-wrap items-center gap-1.5 text-xs">
                 <span className="font-mono font-semibold text-slate-500">{x.key}</span>
-                <span className="rounded-full bg-violet-100 px-2 py-0.5 font-semibold text-violet-800">{x.level}</span>
+                {x.rubric !== "culture" && <span className="rounded-full bg-violet-100 px-2 py-0.5 font-semibold text-violet-800">{x.level}</span>}
                 <span className="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">{x.style}</span>
                 {x.investment != null && <span className="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">${x.investment.toLocaleString("en-US")}</span>}
                 {x.stage && <span className="rounded-full bg-sky-100 px-2 py-0.5 font-semibold text-sky-800">Stage exercise</span>}
@@ -79,7 +88,8 @@ export default async function SimulatorPage({ params, searchParams }: { params: 
               <p className="mt-1.5 text-lg font-semibold text-slate-900">{x.title}</p>
               {x.rubric === "assumptive" && x.objective && <p className="mt-1 text-sm text-slate-700">{x.objective}</p>}
               {x.rubric === "assumptive" && x.criteria && <p className="mt-1 text-xs font-medium text-violet-800">Focus: {x.criteria}</p>}
-              <p className="mt-1 rounded-xl bg-slate-50 px-3 py-2 text-[15px] italic text-slate-700">&ldquo;{x.opening}&rdquo;</p>
+              {x.rubric === "culture" ? <p className="mt-1 rounded-xl bg-slate-50 px-3 py-2 text-[15px] text-slate-700">{x.objective}</p>
+                : <p className="mt-1 rounded-xl bg-slate-50 px-3 py-2 text-[15px] italic text-slate-700">&ldquo;{x.opening}&rdquo;</p>}
               {maps.length > 0 && <p className="mt-1.5 text-xs text-slate-500">Practices: {maps.map(courseName).filter(Boolean).join(" · ")}</p>}
               <p className="mt-1 text-xs text-slate-500">{done.length ? `${done.length} scored attempt${done.length === 1 ? "" : "s"} · best ${best}` : "Not attempted yet"}{mine.some((r) => r.status === "incomplete") ? " · has incomplete tries" : ""}</p>
               <div className="mt-3 grid gap-2 sm:grid-cols-2">

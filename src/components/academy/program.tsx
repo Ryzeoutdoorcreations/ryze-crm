@@ -11,7 +11,10 @@ export function ProgramPanel({ program, st, manage, team }: { program: Program; 
   const tone = st.cert ? "bg-emerald-100 text-emerald-800" : st.done > 0 ? "bg-sky-100 text-sky-800" : "bg-slate-100 text-slate-700";
   const finalOpen = st.lessons > 0 && st.done >= st.lessons;
   const showFinal = asReqs(program.requirements).finalExam;
+
   const base = `/academy/p/${program.key}`;
+  const reqs = asReqs(program.requirements);
+  const situational = !!culture?.situational;
   return (
     <section className="space-y-3">
       <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
@@ -23,10 +26,10 @@ export function ProgramPanel({ program, st, manage, team }: { program: Program; 
         <Bar pct={st.pct} />
         <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
           {[
-            ["Steps completed", `${st.coursesDone} of ${st.courses.filter((c) => !c.optional).length}`],
-            ["Step assessments", `${st.examsPassed} of ${st.examsTotal} passed`],
-            st.sims ? ["Onyx simulations", `${st.sims.passed.length} of ${st.sims.settings.simMin} passed`] : ["Final assessment", st.finalPassed ? `Passed (${st.finalBest}%)` : st.finalBest != null ? `Best ${st.finalBest}%` : "Not taken"],
-            ["Roleplay sign-off", st.signoff ? azDate(st.signoff.at) : "Not yet"],
+            [situational ? "Courses completed" : "Steps completed", `${st.coursesDone} of ${st.courses.filter((c) => !c.optional).length}`],
+            [situational ? "Course assessments" : "Step assessments", `${st.examsPassed} of ${st.examsTotal} passed`],
+            st.sims ? ["Onyx simulations", situational && !reqs.simulations ? `${st.sims.passed.length} of ${st.sims.total} passed` : `${st.sims.passed.length} of ${st.sims.settings.simMin} passed`] : ["Final assessment", st.finalPassed ? `Passed (${st.finalBest}%)` : st.finalBest != null ? `Best ${st.finalBest}%` : "Not taken"],
+            situational && !reqs.managerSignoff ? ["Certificate", st.cert ? azDate(st.cert.issuedAt) : "Not yet"] : ["Roleplay sign-off", st.signoff ? azDate(st.signoff.at) : "Not yet"],
           ].map(([k, v]) => (
             <div key={k} className="rounded-xl bg-slate-50 px-3 py-2"><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{k}</p><p className="text-sm font-semibold text-slate-900">{v}</p></div>
           ))}
@@ -52,8 +55,8 @@ export function ProgramPanel({ program, st, manage, team }: { program: Program; 
         </div>
         {st.sims && (
           <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
-            <h2 className="font-semibold text-slate-900">🤖 Onyx AI Sales Simulator</h2>
-            <p className="mt-1 text-sm text-slate-600">{st.sims.total} fictional homeowners · {st.sims.passed.length} passed{st.sims.missing.length ? ` · still required: ${st.sims.missing.join(", ")}` : ""}</p>
+            <h2 className="font-semibold text-slate-900">🤖 {situational ? "Onyx Situational Simulator" : "Onyx AI Sales Simulator"}</h2>
+            <p className="mt-1 text-sm text-slate-600">{st.sims.total} {situational ? "real-world situations" : "fictional homeowners"} · {st.sims.passed.length} passed{st.sims.missing.length ? ` · still required: ${st.sims.missing.join(", ")}` : ""}{situational && !reqs.simulations ? " · practice, not required for the certificate" : ""}</p>
             <Link href={`${base}/simulator`} className="mt-3 block rounded-xl bg-violet-700 py-2.5 text-center font-semibold text-white">Open the simulator</Link>
           </div>
         )}
@@ -66,11 +69,11 @@ export function ProgramPanel({ program, st, manage, team }: { program: Program; 
         </div>}
       </div>
 
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className={`grid grid-cols-2 gap-2 ${situational ? "sm:grid-cols-3" : "sm:grid-cols-4"}`}>
         <Link href={`${base}/reference`} className="rounded-2xl border border-slate-200 bg-white p-3 text-center"><span className="block text-2xl" aria-hidden>📚</span><span className="text-sm font-semibold text-slate-900">Quick Reference</span></Link>
         {st.sims ? <Link href={`${base}/simulator`} className="rounded-2xl border border-slate-200 bg-white p-3 text-center"><span className="block text-2xl" aria-hidden>🤖</span><span className="text-sm font-semibold text-slate-900">Onyx Simulator</span></Link>
           : <Link href="/academy/roleplay" className="rounded-2xl border border-slate-200 bg-white p-3 text-center"><span className="block text-2xl" aria-hidden>🎭</span><span className="text-sm font-semibold text-slate-900">Roleplay Center</span></Link>}
-        <Link href={`${base}/reference/discount-calculator`} className="rounded-2xl border border-slate-200 bg-white p-3 text-center"><span className="block text-2xl" aria-hidden>🧮</span><span className="text-sm font-semibold text-slate-900">Discount Calculator</span></Link>
+        {!situational && <Link href={`${base}/reference/discount-calculator`} className="rounded-2xl border border-slate-200 bg-white p-3 text-center"><span className="block text-2xl" aria-hidden>🧮</span><span className="text-sm font-semibold text-slate-900">Discount Calculator</span></Link>}
         {team ? <Link href="/academy/team" className="rounded-2xl border border-slate-200 bg-white p-3 text-center"><span className="block text-2xl" aria-hidden>👥</span><span className="text-sm font-semibold text-slate-900">Team progress</span></Link>
           : <Link href="/academy/certificates" className="rounded-2xl border border-slate-200 bg-white p-3 text-center"><span className="block text-2xl" aria-hidden>🏅</span><span className="text-sm font-semibold text-slate-900">My certificates</span></Link>}
       </div>

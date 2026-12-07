@@ -41,6 +41,8 @@ import { NoteForm } from "@/components/offline/note-form";
 import { PROPERTY_ORDER, fullAddress as addressOf } from "@/lib/properties";
 import { leadSourceId } from "@/lib/leads";
 import { saveAddressAction, deleteAddressAction } from "./address-actions";
+import { archiveCustomerAction } from "./delete-actions";
+import { canArchiveCustomer, canDeleteCustomer } from "@/lib/customer-delete";
 import { canChangeRep } from "@/lib/reps";
 import { DesktopHeader, Menu, InfoRow, linkCls, PropertiesCard, WorkOverview, BillingCard, PlusMenu, MoneyCard, TagsCard, LastCommunicationCard, NotesCard,
   WORK_KINDS, type WorkKind, type WorkRow } from "@/components/customer-desktop";
@@ -167,7 +169,7 @@ const FEW = 3;
 const TABS = ["overview", "texts", "notes", "photos", "details"] as const;
 type Tab = (typeof TABS)[number];
 
-export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; voided?: string; qderror?: string; n?: string; tab?: string; edit?: string; new?: string; all?: string; work?: string; reviewSent?: string; reviewError?: string; portal?: string; drawing?: string; address?: string; addrError?: string; addrSaved?: string; qualified?: string }> }) {
+export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; voided?: string; qderror?: string; n?: string; tab?: string; edit?: string; new?: string; all?: string; work?: string; reviewSent?: string; reviewError?: string; portal?: string; drawing?: string; address?: string; addrError?: string; addrSaved?: string; qualified?: string; archived?: string }> }) {
   const session = await requireAccess("customers");
   const { perms } = session;
   const { id } = await params;
@@ -219,6 +221,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const badge = c.archived ? { label: "Archived", cls: "bg-slate-200 text-slate-600" } : openJob ? { label: "Active", cls: "bg-green-100 text-green-800" }
     : c.jobs.length ? { label: "Past customer", cls: "bg-violet-100 text-violet-800" } : { label: "Lead", cls: "bg-sky-100 text-sky-800" };
   const canEdit = can(perms, "customers", "edit");
+  const mayArchive = canArchiveCustomer(session.user.role.key, perms), mayDelete = canDeleteCustomer(session.user.role.key);
   const leadSources = canEdit && !c.leadSource ? await db.leadSource.findMany({ where: { active: true, NOT: { name: { startsWith: "Jobber" } } }, orderBy: { name: "asc" }, select: { name: true } }) : [];
   const sourcePicker = (
     <form action={setLeadSourceAction} className="flex items-center gap-1.5">
@@ -343,6 +346,15 @@ export default async function CustomerPage({ params, searchParams }: { params: P
     <div className="min-w-0 space-y-4 xl:space-y-6">
       {sp.deleted === "quote" && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">Quote{sp.n ? ` #${sp.n}` : ""} deleted.</p>}
       {sp.voided === "invoice" && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">Invoice{sp.n ? ` #${sp.n}` : ""} voided. It stays on record but no longer counts anywhere. You can undo it from the invoice.</p>}
+      {sp.archived === "1" && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">{c.displayName} is archived. They&apos;re hidden from the customer list, and everything is kept.</p>}
+      {sp.archived === "0" && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">{c.displayName} is back in the customer list.</p>}
+      {c.archived && sp.archived !== "1" && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-300 bg-slate-100 px-4 py-3 text-sm text-slate-700">
+          <span className="min-w-0 flex-1"><b>Archived.</b> Hidden from the customer list. Everything is kept.</span>
+          {mayArchive && <form action={archiveCustomerAction}><input type="hidden" name="customerId" value={c.id} /><input type="hidden" name="archive" value="0" />
+            <button className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-800">Unarchive</button></form>}
+        </div>
+      )}
       {sp.qderror && <p className="rounded-md bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-800">{sp.qderror}</p>}
       {sp.deleted === "job" && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">Job{sp.n ? ` #${sp.n}` : ""} deleted. A copy of it is kept in the history.</p>}
       {sp.deleted === "invoice" && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">Invoice{sp.n ? ` #${sp.n}` : ""} deleted. A copy of it is kept in the history.</p>}
@@ -433,6 +445,8 @@ export default async function CustomerPage({ params, searchParams }: { params: P
               { label: "Sales pipeline and more", href: tabHref("details") },
               canEdit && { label: "Customer portal", href: `${tabHref("details")}#portal` },
               photoAccess && { label: "Photos", href: tabHref("photos") },
+              mayArchive && { label: c.archived ? "Unarchive customer" : "Archive customer", href: `${tabHref("details")}#manage` },
+              mayDelete && { label: "Delete customer", href: `${base}/delete` },
             ]}
             create={createItems}
             left={<>
@@ -712,6 +726,31 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           <ul className="text-sm space-y-2">{c.activities.map((a) => <li key={a.id}><span className="text-slate-500">{date(a.occurredAt)} · {a.user?.name ?? "System"} · {a.type.replaceAll("_", " ")}</span><p className="whitespace-pre-wrap">{a.body}</p></li>)}</ul>
           {!c.activities.length && <p className="text-sm text-slate-500">No activity yet.</p>}
         </Collapsible>
+        {(mayArchive || mayDelete) && (
+          <div id="manage" className="scroll-mt-20 space-y-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
+            <div>
+              <p className="font-semibold text-slate-900">Archive or delete</p>
+              <p className="mt-0.5 text-sm text-slate-600">Archive hides {c.displayName} from the customer list and keeps everything. Delete removes them and their quotes, jobs and appointments for good.</p>
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              {mayArchive && (c.archived ? (
+                <form action={archiveCustomerAction}><input type="hidden" name="customerId" value={c.id} /><input type="hidden" name="archive" value="0" />
+                  <button className="w-full rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-medium text-slate-800 sm:w-auto">Unarchive customer</button></form>
+              ) : (
+                <details className="confirm-pop">
+                  <summary className="block cursor-pointer rounded-lg border border-slate-300 px-4 py-2.5 text-center text-sm font-medium text-slate-800">Archive customer</summary>
+                  <form action={archiveCustomerAction} className="confirm-pop-panel space-y-3 rounded-2xl bg-white p-5 shadow-xl">
+                    <input type="hidden" name="customerId" value={c.id} /><input type="hidden" name="archive" value="1" />
+                    <p className="font-semibold text-slate-900">Archive {c.displayName}?</p>
+                    <p className="text-sm text-slate-600">They come off the customer list. Their quotes, jobs, invoices and history are all kept, and anything already booked stays on the calendar. Find them again under the Archived filter or by searching their name.</p>
+                    <button className="w-full rounded-xl bg-slate-800 px-5 py-3 text-sm font-semibold text-white">Archive</button>
+                  </form>
+                </details>
+              ))}
+              {mayDelete && <Link href={`${base}/delete`} className="rounded-lg border border-red-300 px-4 py-2.5 text-center text-sm font-medium text-red-700 hover:bg-red-50">Delete customer…</Link>}
+            </div>
+          </div>
+        )}
       </>)}
     </div>
 

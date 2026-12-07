@@ -12,6 +12,7 @@
 import { Prisma, type PricingUnit } from "@prisma/client";
 import type { Spec } from "./api";
 import type { Ctx } from "./engine";
+import { deletedJobberClientIds } from "../customer-delete";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = Record<string, any>;
@@ -103,6 +104,9 @@ async function mapProduct(ctx: Ctx, p: Any) {
 }
 
 async function mapClient(ctx: Ctx, c: Any) {
+  // Deleted in RyzeOS on purpose (David, 2026-12-07): don't bring them back. Their quotes, jobs and invoices then fail with
+  // "Its client isn't in RyzeOS yet", which is what we want.
+  if ((await deletedJobberClientIds()).has(c.id)) return ctx.fail("clients", c.id, "Deleted in RyzeOS, so not imported again");
   const emails = nodes(c.emails), phones = nodes(c.phones);
   const email = clean((emails.find((e) => e.primary) ?? emails[0])?.address ?? c.email)?.toLowerCase() ?? null;
   const phone = clean((phones.find((p) => p.primary) ?? phones[0])?.number ?? c.phone);

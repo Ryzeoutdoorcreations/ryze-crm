@@ -197,6 +197,17 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
       return kept;
     });
   }, [msgs, chatId, storeKey]);
+  // Keep Onyx's own bar (chats, read aloud, new chat) pinned right under the app's top bar while the chat scrolls.
+  // The top bar's height changes with the iPhone notch and text size, so measure it instead of guessing.
+  const [barTop, setBarTop] = useState(0);
+  useEffect(() => {
+    const header = document.querySelector("body header");
+    if (!header) return;
+    const measure = () => setBarTop(Math.round(header.getBoundingClientRect().height));
+    measure();
+    const ro = new ResizeObserver(measure); ro.observe(header);
+    return () => ro.disconnect();
+  }, []);
   // Follow the answer as it streams in, unless you've scrolled up to read something.
   const [atBottom, setAtBottom] = useState(true);
   useEffect(() => {
@@ -528,7 +539,7 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
   return (
     <div className="mx-auto flex max-w-3xl flex-col">
       {/* Top: chat list, name, read aloud and new chat, like ChatGPT */}
-      <div className="flex items-center gap-1 pb-1">
+      <div style={{ top: barTop }} className="sticky z-20 -mx-4 -mt-4 flex items-center gap-1 bg-slate-50 px-4 pb-1 pt-4 md:-mx-8 md:-mt-6 md:px-8 md:pt-6">
         <button type="button" onClick={() => setShowHistory(true)} aria-label="Your chats" className={iconBtn}><Icon d={I.menu} className="h-5 w-5" /></button>
         <h1 className="flex-1 text-center text-[17px] font-semibold text-slate-900">Onyx</h1>
         <button type="button" onClick={toggleReadAloud} aria-pressed={readAloud} aria-label={readAloud ? "Stop reading answers aloud" : "Read answers aloud"}

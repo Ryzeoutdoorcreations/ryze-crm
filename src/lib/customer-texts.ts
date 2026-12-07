@@ -194,7 +194,7 @@ export async function syncRecentTexts() {
 /** Sends a text to a customer and saves it on their conversation. */
 export async function sendCustomerText(customerId: string, body: string, userId: string | null, media?: string[]) {
   const text = body.trim();
-  if (!text) throw new Error("Type a message.");
+  if (!text && !media?.length) throw new Error("Type a message or add a picture.");
   const c = await db.customer.findUnique({ where: { id: customerId }, select: { phone: true, displayName: true, ghlContactId: true, textOptOut: true, isTest: true } });
   if (c?.isTest) throw new Error("This is a practice customer, so no text was sent.");
   if (!c?.phone) throw new Error("This customer has no phone number.");

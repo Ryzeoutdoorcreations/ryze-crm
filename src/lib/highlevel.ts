@@ -42,7 +42,7 @@ export async function ghlSendText(to: string, text: string, name?: string, known
   if (!num) throw new Error("That phone number doesn't look right.");
   const contactId = knownContactId || await contactFor(num, name);
   const r = await call<{ messageId?: string; conversationId?: string }>("/conversations/messages", { method: "POST",
-    body: JSON.stringify({ type: "SMS", contactId, message: text.trim().slice(0, 1000), ...(attachments?.length ? { attachments } : {}) }) });
+    body: JSON.stringify({ type: "SMS", contactId, ...(text.trim() ? { message: text.trim().slice(0, 1000) } : {}), ...(attachments?.length ? { attachments } : {}) }) });
   return { id: r.messageId ?? "", contactId, conversationId: r.conversationId ?? null, phone: num };
 }
 
@@ -76,6 +76,20 @@ export async function ghlContactByPhone(phone: string) {
   if (!num) return null;
   try { return (await call<{ contact?: GhlContact | null }>(`/contacts/search/duplicate?locationId=${loc()}&number=${encodeURIComponent(num)}`)).contact ?? null; }
   catch { return null; }
+}
+
+/** Contacts added since `since`, newest first (full contact records: source, tags, attributionSource, address…). Needs "View Contacts". */
+export async function ghlSearchContacts(since: Date, max = 300) {
+  const out: Record<string, unknown>[] = [];
+  for (let page = 1; out.length < max && page <= 5; page++) {
+    const r = await call<{ contacts?: Record<string, unknown>[] }>("/contacts/search", { method: "POST", body: JSON.stringify({
+      locationId: process.env.GHL_LOCATION_ID!.trim(), page, pageLimit: 100,
+      filters: [{ field: "dateAdded", operator: "range", value: { gte: since.toISOString() } }], sort: [{ field: "dateAdded", direction: "desc" }] }) });
+    const list = r.contacts ?? [];
+    out.push(...list);
+    if (list.length < 100) break;
+  }
+  return out.slice(0, max);
 }
 
 /** For Settings → Integrations: are the keys set, and does HighLevel accept them? */

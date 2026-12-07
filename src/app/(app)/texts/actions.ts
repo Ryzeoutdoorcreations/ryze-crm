@@ -4,6 +4,7 @@ import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { createLead } from "@/lib/leads";
+import { readTextMediaToken, saveTextMedia, textMediaUrl, TEXT_MEDIA_PER_TEXT } from "@/lib/text-media";
 import { assertTextCustomer, canSendTexts, claimTexts, seesUnknownTexts, sendCustomerText, syncCustomerTexts, textCustomerScope, textsAllowed } from "@/lib/customer-texts";
 
 export type TextRow = { id: string; direction: "in" | "out"; body: string; media: string[]; status: string | null; error: string | null; at: string; by: string | null };
@@ -40,14 +41,30 @@ export async function numberTexts(phone: string): Promise<TextRow[]> {
   return list.reverse().map(toRow);
 }
 
-/** Sends a text to a customer from their conversation. */
-export async function sendTextAction(customerId: string, body: string): Promise<{ error?: string; row?: TextRow }> {
+/** Saves a picture picked or taken in the conversation, ready to go out with the next text. */
+export async function uploadTextPictureAction(customerId: string, form: FormData): Promise<{ error?: string; url?: string }> {
+  const s = await session();
+  if (!canSendTexts(s.perms)) return { error: "Your role can read texts but not send them." };
+  await assertTextCustomer(s, customerId);
+  const f = form.get("file");
+  if (!(f instanceof File) || !f.size) return { error: "Pick a picture." };
+  try { return { url: (await saveTextMedia(Buffer.from(await f.arrayBuffer()), f.type, customerId, s.user.id)).url }; }
+  catch (e) { return { error: (e as Error).message }; }
+}
+
+/** Sends a text to a customer from their conversation, with any pictures uploaded for it (MMS). */
+export async function sendTextAction(customerId: string, body: string, pictures: string[] = []): Promise<{ error?: string; row?: TextRow }> {
   const s = await session();
   if (!canSendTexts(s.perms)) return { error: "Your role can read texts but not send them." };
   await assertTextCustomer(s, customerId);
   try {
-    const m = await sendCustomerText(customerId, body, s.user.id);
-    await audit(s.user.id, "customer", customerId, "text", { textId: m.id });
+    // Only pictures uploaded for this customer, with links rebuilt here (never a link from the browser as is).
+    const ids = [...new Set(pictures.map(readTextMediaToken).filter((x): x is string => !!x))].slice(0, TEXT_MEDIA_PER_TEXT);
+    const found = ids.length ? await db.textMedia.findMany({ where: { id: { in: ids }, customerId }, select: { id: true, mime: true } }) : [];
+    const media = ids.map((id) => found.find((m) => m.id === id)).filter((m) => !!m).map(textMediaUrl);
+    if (pictures.length && !media.length) return { error: "That picture didn't upload. Add it again." };
+    const m = await sendCustomerText(customerId, body, s.user.id, media);
+    await audit(s.user.id, "customer", customerId, "text", { textId: m.id, ...(media.length ? { pictures: media.length } : {}) });
     await db.textMessage.updateMany({ where: { customerId, direction: "in", readAt: null }, data: { readAt: new Date() } });
     return { row: toRow({ ...m, user: { name: s.user.name } }) };
   } catch (e) { return { error: (e as Error).message }; }

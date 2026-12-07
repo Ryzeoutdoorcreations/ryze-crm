@@ -244,7 +244,7 @@ export const LESSONS: Lesson[] = [
       { title: "The deposit screen", shot: "deposit",
         body: "The deposit is **50%** for card or check, or **10%** when financing with GoodLeap. The screen shows the exact amount and the invoice it goes on. There's one invoice per job; the deposit is the first payment on it." },
       { title: "Card",
-        body: "Tap **Pay deposit online** and hand the iPad to the customer. They type their card on our secure Tricera card page (the card number never touches RyzeOS). Any card fee shows before they pay.\n\nCash/card customers also tick to keep the card on file for the final payment. Once it's approved, tap **Paid already? Refresh** and the screen moves on." },
+        body: "Tap **Pay deposit online** and hand the iPad to the customer. They type their card on our secure Tricera card page (the card number never touches RyzeOS). Any card fee shows before they pay.\n\nTheir card is saved on file automatically (a note by the Pay button tells them). Once it's approved, tap **Paid already? Refresh** and the screen moves on." },
       { title: "Check",
         body: "Set **Paid by** to **Check**, type the check number, check the amount, and tap **Record deposit and continue**. Checks are made out to **Ryze Outdoor Creations**." },
       { title: "GoodLeap financing",

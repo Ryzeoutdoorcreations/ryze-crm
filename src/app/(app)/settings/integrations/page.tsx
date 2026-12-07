@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { requireAccess } from "@/lib/auth";
 import { redirect } from "next/navigation";
-import { arcsiteOwnerAction, arcsitePullAction, goodleapCategoryAction, goodleapSubmitterAction, integrationSwitchAction, quickbooksConfigAction, quickbooksDisconnectAction, quickbooksSyncAction, siroPushUpcomingAction, testEmailAction, testTextAction } from "./actions";
+import { ghlAddLeadsAction, arcsiteOwnerAction, arcsitePullAction, goodleapCategoryAction, goodleapSubmitterAction, integrationSwitchAction, quickbooksConfigAction, quickbooksDisconnectAction, quickbooksSyncAction, siroPushUpcomingAction, testEmailAction, testTextAction } from "./actions";
 import { qboStatus } from "@/lib/quickbooks";
 import { gcalConnections, gcalKeysSet, gcalRedirectUri } from "@/lib/google-calendar";
 import { emailStatus } from "@/lib/email";
@@ -15,6 +15,7 @@ import { db } from "@/lib/db";
 import { arcsiteStatus } from "@/lib/arcsite";
 import { ghlStatus } from "@/lib/highlevel";
 import { highlevelKey } from "@/lib/customer-texts";
+import { LEAD_SOURCES, lastGhlLead, missedGhlLeads, type MissedLead } from "@/lib/highlevel-leads";
 import { CopyLink } from "@/components/copy-link";
 import { INTEGRATIONS, integrationStates, type IntegrationId, type IntegrationState } from "@/lib/integration-switch";
 
@@ -94,7 +95,7 @@ function IntegrationCard({ id, title, state, owner, status, children }: { id: In
     </section>);
 }
 
-export default async function IntegrationsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
+export default async function IntegrationsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string; ghlcheck?: string }> }) {
   const session = await requireAccess("settings");
   // Webhook links and keys are shown in full here: Owner only (CFO review, 2026-12-04).
   if (session.user.role.key !== "owner") redirect("/settings");
@@ -108,6 +109,11 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
     live("goodleap", goodleapStatus), getSetting("goodleap.categoryId"), getSetting("goodleap.submitterEmail"), getSetting("arcsite.projectOwner"),
     live("email", emailStatus), live("stripe", stripeStatus), live("patriot", patriotStatus), headers()]);
   const qb = await live("quickbooks", qboStatus);
+  // Leads from HighLevel: when the last one came in, and (on request) recent HighLevel contacts that never reached RyzeOS.
+  const lastLead = states.highlevel ? null : await lastGhlLead();
+  let missed: MissedLead[] | null = null, missedError: string | null = null;
+  if (sp.ghlcheck && ghl?.ok) { try { missed = await missedGhlLeads(30); } catch (e) { missedError = (e as Error).message; } }
+  const az = (d: Date | string) => new Date(d).toLocaleString("en-US", { timeZone: "America/Phoenix", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const gcal = await gcalConnections();
   const site = stripeSite(h);
   const removed = (Object.keys(INTEGRATIONS) as IntegrationId[]).filter((id) => states[id] === "removed");
@@ -232,6 +238,33 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
               </div>);
           })}
           <p className="text-xs text-slate-500">Keep these links private: anyone with one could send RyzeOS fake leads. Texts sent from the HighLevel app also show up here within about 2 minutes.</p>
+        </div>
+        <div id="ghl-leads" className="space-y-2 border-t border-slate-100 pt-3">
+          <p className="text-sm font-medium text-slate-900">Leads from HighLevel</p>
+          <p className="flex items-center gap-2 text-sm">{dot(lastLead ? true : null)}{lastLead
+            ? <span>Last lead came in {az(lastLead.createdAt)} ({(lastLead.changes as { source?: string } | null)?.source ?? "HighLevel"}{(lastLead.changes as { via?: string } | null)?.via === "check" ? ", added by hand" : ""}).</span>
+            : <span>No leads have come in from HighLevel yet. In HighLevel, make a workflow with the trigger <b>Contact Created</b> and a <b>Webhook</b> action (method POST) that uses the Lead link above.</span>}</p>
+          {g.ok && !missed && <a href="/settings/integrations?ghlcheck=1#ghl-leads" className="inline-block rounded-md border border-violet-300 px-3 py-1.5 text-sm font-medium text-violet-800">Check HighLevel for missed leads</a>}
+          {missedError && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-800">Couldn&apos;t read HighLevel contacts: {missedError}. In HighLevel, edit the Private Integration and tick View Contacts.</p>}
+          {missed && (missed.length === 0
+            ? <p className="rounded bg-green-50 px-3 py-2 text-sm text-green-900">Every HighLevel contact from the last 30 days is already in RyzeOS.</p>
+            : <form action={ghlAddLeadsAction} className="space-y-2">
+                <p className="text-sm text-slate-600">{missed.length} HighLevel contact{missed.length === 1 ? "" : "s"} from the last 30 days {missed.length === 1 ? "isn't" : "aren't"} in RyzeOS. Untick any that aren&apos;t real leads (a vendor, a friend), check the source, then add them.</p>
+                <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+                  {missed.map((m) => (
+                    <li key={m.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 p-3">
+                      <input type="checkbox" name="id" value={m.id} defaultChecked className="h-5 w-5" aria-label={`Add ${m.name}`} />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium text-slate-900">{m.name}</p>
+                        <p className="text-xs text-slate-500 break-all">{[m.phone, m.email, m.addedAt ? `added ${az(m.addedAt)}` : "", m.ghlSource ? `HighLevel source: ${m.ghlSource}` : "", m.tags.length ? `tags: ${m.tags.join(", ")}` : ""].filter(Boolean).join(" · ")}</p>
+                      </div>
+                      <select name={`source:${m.id}`} defaultValue={(LEAD_SOURCES as readonly string[]).includes(m.source) ? m.source : "GoHighLevel"} className="rounded-md border border-slate-300 px-2 py-1.5 text-sm" aria-label="Lead source">
+                        {LEAD_SOURCES.map((s) => <option key={s}>{s}</option>)}
+                      </select>
+                    </li>))}
+                </ul>
+                <button className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white">Add ticked contacts to New leads</button>
+              </form>)}
         </div>
         {g.ok && (
           <form action={testTextAction} className="flex flex-wrap items-end gap-2 border-t border-slate-100 pt-3">

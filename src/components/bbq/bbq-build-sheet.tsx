@@ -2,7 +2,7 @@
 import { useRef, type ReactNode } from "react";
 import { SaveDrawingButtons } from "@/components/save-drawing-buttons";
 import {
-  BAR_H, COUNTER_H, TOP_T, faceFinish, frontSpan, ft, islandOutline, islandRuns, runStart, runWords, legOuterKey, pitFoot, shortName,
+  BAR_H, BLACKSTONE_NOTCH, COUNTER_H, TOP_T, faceFinish, frontSpan, ft, islandOutline, islandRuns, runStart, runWords, legOuterKey, pitFoot, shortName,
   type Accessory, type BbqDesign, type Island, type Pt,
 } from "@/lib/bbq-design";
 
@@ -110,6 +110,10 @@ function runElevation(isl: Island, n: number, run: ReturnType<typeof islandRuns>
               return (
                 <g key={p.uid}>
                   <rect x={gx(x0)} y={gy(COUNTER_H + h)} width={a.w} height={h} fill="none" stroke={INK} strokeWidth={0.03} strokeDasharray="0.15 0.1" />
+                  {a.kind === "blackstone" && <>
+                    <rect x={gx(p.at - BLACKSTONE_NOTCH.w / 2)} y={gy(COUNTER_H)} width={BLACKSTONE_NOTCH.w} height={BLACKSTONE_NOTCH.drop} fill="#334155" stroke={INK} strokeWidth={0.03} />
+                    <text x={gx(p.at)} y={gy(COUNTER_H - BLACKSTONE_NOTCH.drop / 2)} fontSize={FS * 0.8} fill="#fff" textAnchor="middle" dominantBaseline="central">panel notch {inch(BLACKSTONE_NOTCH.w)} × {inch(BLACKSTONE_NOTCH.drop)}</text>
+                  </>}
                   <text x={gx(p.at)} y={gy(COUNTER_H + h / 2)} fontSize={fit(a.w - 0.1, `${num.get(p.uid)} · cutout ${inch(a.w)}`.length, FS)} fontWeight={700} fill={INK} textAnchor="middle" dominantBaseline="central">{num.get(p.uid)} · cutout {inch(a.w)}</text>
                 </g>);
             }
@@ -178,7 +182,7 @@ export function BbqBuildSheet({ design, accessories, title, className }: { desig
   const lines = placed.map((p) => {
     const a = acc.get(p.productId)!, isl = design.islands[p.island];
     const from = `${runWords(isl, p.run)}'s ${runStart(isl, p.run).replace(/^the |^its /, "")}`;
-    const size = a.mount === "front" ? (() => { const s = frontSpan(design, acc, p); return `${inch(a.w)} wide × ${inch(s.top - s.bottom)} tall, bottom ${inch(s.bottom)} off the ground`; })() : `${inch(a.w)} wide countertop cutout`;
+    const size = a.mount === "front" ? (() => { const s = frontSpan(design, acc, p); return `${inch(a.w)} wide × ${inch(s.top - s.bottom)} tall, bottom ${inch(s.bottom)} off the ground`; })() : `${inch(a.w)} wide countertop cutout${a.kind === "blackstone" ? `, plus a ${inch(BLACKSTONE_NOTCH.w)} wide notch dropped ${inch(BLACKSTONE_NOTCH.drop)} below the countertop for the front control panel (griddle supplied by the homeowner)` : ""}`;
     return `${num.get(p.uid)}. ${shortName(a.name)}${multi ? ` (island ${p.island + 1})` : ""}: ${size}. On the ${runWords(isl, p.run)}. Left edge ${fmtLen(p.at - a.w / 2)} from the ${from} (center ${fmtLen(p.at)}).`;
   });
   const extras = design.items.map((p) => acc.get(p.productId)).filter((a): a is Accessory => !!a && a.mount === "none").map((a) => shortName(a.name));

@@ -211,7 +211,7 @@ function ago(iso: string) {
   if (mins < 60) return `${mins}m ago`;
   if (mins < 24 * 60) return `${Math.round(mins / 60)}h ago`;
   if (mins < 48 * 60) return "Yesterday";
-  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return d.toLocaleDateString("en-US", { timeZone: "America/Phoenix", month: "short", day: "numeric" });
 }
 
 /**

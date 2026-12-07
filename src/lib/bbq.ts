@@ -11,7 +11,7 @@ import { db } from "./db";
 import { getSetting } from "./settings";
 import { applyDiscount, optionTotals } from "./quote-math";
 import {
-  DEFAULT_BBQ_COSTS, DEFAULT_BBQ_PRICES, itemShape, parseKindOverrides, bbqComplete, bbqLines, bbqMissing, cleanBbq, isFirepitKit, isIslandBase, isKitchenProduct, parseColors, parseList,
+  BLACKSTONE, DEFAULT_BBQ_COSTS, DEFAULT_BBQ_PRICES, itemShape, parseKindOverrides, bbqComplete, bbqLines, bbqMissing, cleanBbq, isFirepitKit, isIslandBase, isKitchenProduct, parseColors, parseList,
   type Accessory, type BbqChoices, type BbqCosts, type BbqDesign, type BbqPrices,
 } from "./bbq-design";
 
@@ -51,6 +51,8 @@ export async function kitchenProducts(withCost = true) {
   const accessories: Accessory[] = kitchen.filter((p) => !edits.removed.has(p.id) && (edits.added.has(p.id) || (!isIslandBase(p.name) && !isFirepitKit(p.name)))).map((p) => ({
     id: p.id, name: p.name, description: p.description, price: Number(p.price), cost: withCost ? Number(p.materialCost) + Number(p.laborCost) : 0, hasImage: !!p.imageMime, ...itemShape(p.name, edits.types[p.id]),
   }));
+  // The Blackstone griddle is built in (Ryze doesn't sell it): always there, never priced.
+  accessories.push(BLACKSTONE);
   const island = kitchen.find((p) => isIslandBase(p.name)) ?? null;
   return { accessories, islandProductId: island?.id ?? null };
 }

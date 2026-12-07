@@ -6,7 +6,7 @@ import { listOutbox, OUTBOX_EVENT, removeOutbox, setOutboxUser, type OutboxItem 
 import { flushOutbox, retryItem } from "@/lib/offline/sync";
 
 const WARM_EVERY = 20 * 60_000;
-const time = (ms: number) => new Date(ms).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit" });
+const time = (ms: number) => new Date(ms).toLocaleString("en-US", { timeZone: "America/Phoenix", weekday: "short", hour: "numeric", minute: "2-digit" });
 
 /** What's waiting in the outbox; updates whenever something is saved or sent. */
 export function useOutbox() {

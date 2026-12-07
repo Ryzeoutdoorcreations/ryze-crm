@@ -20,6 +20,7 @@ const TARGETS: Record<LeadColumnKey, LeadColumnKey[]> = {
   booked: ["confirmed"], confirmed: [], lost: [],
 };
 
+/** "5m ago" ticks over between the server drawing the board and the phone taking it over: shown with suppressHydrationWarning. */
 function age(iso: string) {
   const m = Math.floor((Date.now() - new Date(iso).getTime()) / 60_000);
   return m < 1 ? "just now" : m < 60 ? `${m}m ago` : m < 48 * 60 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`;
@@ -82,7 +83,7 @@ export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm }: {
                 className={`rounded-lg border bg-white p-3 text-sm shadow-sm ${movable(col.key) ? "cursor-grab" : ""} ${card.late ? "border-red-300" : "border-slate-200"}`}>
                 <div className="flex items-start gap-2">
                   <Link href={`/customers/${card.customerId}`} prefetch={false} className="min-w-0 flex-1 truncate font-medium text-slate-900 hover:text-violet-700">{card.name}</Link>
-                  <span className={`shrink-0 text-xs ${card.late ? "font-medium text-red-700" : "text-slate-500"}`}>{age(card.since)}</span>
+                  <span suppressHydrationWarning className={`shrink-0 text-xs ${card.late ? "font-medium text-red-700" : "text-slate-500"}`}>{age(card.since)}</span>
                 </div>
                 <p className="mt-0.5 truncate text-xs text-slate-500">{[card.source, card.city].filter(Boolean).join(" · ")}</p>
                 {(card.qualified || card.qual) && <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-600">

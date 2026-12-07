@@ -9,6 +9,8 @@ export type Card = { id: string; href: string; title: string; value: number; met
 export type Column = { id: string; name: string; color: string; closed: boolean; staleAfterDays: number | null; count: number; total: number; cards: Card[]; askReason?: string };
 
 const usd = (n: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(n);
+/** Counted from "now", which differs by a few seconds between the server drawing the board and the phone taking it over, so
+ * the label carries suppressHydrationWarning: a count that ticks over in between must not make React redraw the page. */
 const days = (iso: string) => Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000);
 
 /** `hideValue`: no dollar amounts anywhere (the pergola installer's board). */
@@ -62,7 +64,7 @@ export function Kanban({ columns, canEdit, onMove, hideValue }: { columns: Colum
                     <Link href={card.href} prefetch={false} className="font-medium text-slate-900 hover:text-violet-700">{card.title}</Link>
                     {card.badge && <span className="ml-auto shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">{card.badge}</span>}
                   </div>
-                  <div className="flex justify-between mt-1 text-slate-600"><span className="tabular-nums">{hideValue ? "" : usd(card.value)}</span><span className={stale ? "text-red-600" : ""}>{inStage}d in stage</span></div>
+                  <div className="flex justify-between mt-1 text-slate-600"><span className="tabular-nums">{hideValue ? "" : usd(card.value)}</span><span suppressHydrationWarning className={stale ? "text-red-600" : ""}>{inStage}d in stage</span></div>
                   <div className="text-xs text-slate-500 mt-1">{card.meta}</div>
                   {card.alert && <div className="text-xs text-red-600 mt-1">{card.alert}</div>}
                   {(canEdit || card.phone) && (

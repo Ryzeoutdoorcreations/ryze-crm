@@ -9,7 +9,7 @@ const STATUS: Record<string, [string, string]> = {
 };
 const fmt = (n?: number | null) => (n == null ? "–" : n.toLocaleString());
 const usd = (n?: number | null) => (n == null ? "–" : n.toLocaleString("en-US", { style: "currency", currency: "USD" }));
-const when = (s: string | null) => (s ? new Date(s).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "");
+const when = (s: string | null) => (s ? new Date(s).toLocaleString("en-US", { timeZone: "America/Phoenix", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "");
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = Record<string, any>;
 

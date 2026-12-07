@@ -78,7 +78,20 @@ function derived(data: ExportData) {
 type Ctx = { db: PrismaClient; L: Lookups; bump: (k: string, n?: number) => void };
 type Step = { name: string; items: (data: ExportData, dv: ReturnType<typeof derived>) => unknown[]; run: (ctx: Ctx, item: any) => Promise<void> }; // eslint-disable-line @typescript-eslint/no-explicit-any
 
+/** Jobber clients someone deleted in RyzeOS (audit log, entity customer, action delete): never brought back by an import. */
+const deletedClients = new WeakMap<Lookups, Promise<Set<string>>>();
+function deletedJobberIds(ctx: Ctx) {
+  let p = deletedClients.get(ctx.L);
+  if (!p) {
+    p = ctx.db.auditLog.findMany({ where: { entity: "customer", action: "delete" }, select: { changes: true } })
+      .then((rows) => new Set(rows.map((r) => (r.changes as { jobberId?: string | null } | null)?.jobberId).filter((x): x is string => !!x)));
+    deletedClients.set(ctx.L, p);
+  }
+  return p;
+}
+
 async function upsertCustomer(ctx: Ctx, jobberId: string, data: Prisma.CustomerCreateInput) {
+  if ((await deletedJobberIds(ctx)).has(jobberId)) { ctx.bump("customers.skipped_deleted"); return; }
   const c = await ctx.db.customer.upsert({ where: { jobberId }, update: data, create: { ...data, jobberId } });
   ctx.L.cust.set(jobberId, c.id);
 }
@@ -107,7 +120,8 @@ const STEPS: Step[] = [
     const sourceName = clean(c.leadSource);
     if (sourceName) {
       const leadSourceId = await sourceId(ctx, sourceName);
-      const customerId = ctx.L.cust.get(c.id)!;
+      const customerId = ctx.L.cust.get(c.id);
+      if (!customerId) return;
       await ctx.db.customer.update({ where: { id: customerId }, data: { leadSourceId } });
       ctx.L.custLead.set(c.id, leadSourceId);
       // Deals imported before the source was known pick it up now.

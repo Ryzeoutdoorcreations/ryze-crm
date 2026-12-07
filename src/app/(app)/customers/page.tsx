@@ -11,7 +11,7 @@ const OPEN_JOB: Prisma.JobWhereInput = { stage: { isWon: false, isLost: false },
 // (Service calls are left out: a past customer with an open service call is still a past customer.)
 const LABEL: Record<string, string> = { active: "Active customers", past: "Past customers", lead: "Leads", archived: "Archived customers", dup: "Possible duplicates" };
 
-export default async function Customers({ searchParams }: { searchParams: Promise<{ q?: string; page?: string; status?: string; dup?: string }> }) {
+export default async function Customers({ searchParams }: { searchParams: Promise<{ q?: string; page?: string; status?: string; dup?: string; deleted?: string }> }) {
   const session = await requireAccess("customers");
   const sp = await searchParams;
   const { q = "", page = "1" } = sp;
@@ -19,14 +19,14 @@ export default async function Customers({ searchParams }: { searchParams: Promis
   const p = Math.max(1, Number(page) || 1);
   const term = q.trim();
   // Active = a job in progress right now (its production stage isn't completed or cancelled); Past = only finished jobs;
-  // Lead = no job yet. Archived customers only show under their own chip.
+  // Lead = no job yet. Archived customers only show under their own chip, or when searched for by name (marked Archived).
   const byStatus: Prisma.CustomerWhereInput =
     status === "archived" ? { archived: true }
     : status === "active" ? { archived: false, jobs: { some: OPEN_JOB } }
     : status === "past" ? { archived: false, jobs: { some: {}, none: OPEN_JOB } }
     : status === "lead" ? { archived: false, jobs: { none: {} } }
     : status === "dup" ? { tags: { has: "possible-duplicate" } }
-    : { archived: false };
+    : term ? {} : { archived: false };
   const digits = term.replace(/\D/g, "");
   const where: Prisma.CustomerWhereInput = {
     isTest: false, mergedIntoId: null, AND: [customerScope(session), byStatus],
@@ -64,6 +64,7 @@ export default async function Customers({ searchParams }: { searchParams: Promis
       placeholder="Search name, phone, email or address" params={{ q: term, status }}
       chips={filterChips("status", status, [["active", "Active"], ["lead", "Lead"], ["past", "Past customers"], ["archived", "Archived"], ["dup", "Possible duplicates"]])}
       heading={term ? `Results (${total.toLocaleString()})` : LABEL[status] ?? "Recent customers"}
+      top={sp.deleted ? <p className="rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-900">{sp.deleted} was deleted. A copy is kept in the history.</p> : undefined}
       rows={rows} page={p} pageSize={PAGE} empty={term ? "No customers match that search." : "No customers here yet."} />
   );
 }

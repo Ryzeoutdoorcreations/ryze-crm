@@ -265,6 +265,8 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const coRows: ListRow[] = changeOrders.map((k) => { const [label, dot] = CO_STATUS[k.status] ?? [k.status, "gray"];
     return { id: k.id, href: `/change-orders/${k.id}`, name: `#${k.number} ${bare(k.title) ?? "Change order"}`, sub: [k.job ? `Job #${k.job.number}` : null, shortDate(k.approvedAt ?? k.sentAt ?? k.createdAt)],
       status: { label, dot }, right: usd(k.total), flag: !k.jobId && k.status !== "void" ? "No job linked" : k.status === "approved" && !k.doneAt ? "Work not done" : null }; });
+  // The exact ad/campaign each deal came from (newest first), shown next to the lead source (David 2026-12-07).
+  const campaigns = [...new Set(c.opportunities.map((o) => o.campaign?.trim()).filter((x): x is string => !!x))];
   const dealRows: ListRow[] = c.opportunities.map((o) => ({ id: o.id, name: o.title,
     sub: [shortDate(o.createdAt), o.owner?.name], status: { label: o.stage.name, dot: o.stage.color as `#${string}` }, right: Number(o.value) ? usd(o.value) : null }));
 
@@ -456,6 +458,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             </>}
             right={<>
               <InfoRow label="Lead source">{c.leadSource?.name ?? (canEdit ? sourcePicker : <span className="text-slate-400">Not set</span>)}</InfoRow>
+              {campaigns.length > 0 && <InfoRow label={campaigns.length > 1 ? "Campaigns / ads" : "Campaign / ad"}>{campaigns.join(", ")}</InfoRow>}
               {c.assignedTo && <InfoRow label="Sales rep">{c.assignedTo.name}</InfoRow>}
               {c.referredBy && <InfoRow label="Referred by"><Link href={`/customers/${c.referredBy.id}`} className={linkCls}>{c.referredBy.displayName}</Link></InfoRow>}
               {reviewLine && <InfoRow label="Google review"><Link href={`${base}#review`} className="hover:underline">{reviewLine}</Link></InfoRow>}
@@ -475,6 +478,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             <span className={`rounded-full px-2.5 py-0.5 font-semibold ${badge.cls}`}>{badge.label}</span>
             {c.reviewOptOut && <Link href={`${base}#review`} className="rounded-full bg-amber-100 px-2.5 py-0.5 font-medium text-amber-800">No review request</Link>}
             {c.leadSource && <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-600">{c.leadSource.name}</span>}
+            {campaigns.map((t) => <span key={`ad-${t}`} className="rounded-full bg-violet-100 px-2.5 py-0.5 text-violet-800">{t}</span>)}
             {c.tags.map((t) => <span key={t} className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-600">{t}</span>)}
           </div>
           {!c.leadSource && canEdit && <div className="mt-2 text-sm"><span className="mr-1.5 text-slate-500">Lead source:</span><span className="inline-block align-middle">{sourcePicker}</span></div>}
@@ -757,7 +761,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       {/* Wide screens: Jobber-style sidebar. */}
       <aside className="hidden space-y-6 xl:block">
         <MoneyCard lifetime={usd(lifetime, 2)} balance={usd(balance, 2)} owing={balance > 0} />
-        <TagsCard leadSource={c.leadSource?.name} tags={c.tags} />
+        <TagsCard leadSource={c.leadSource?.name} tags={c.tags} extra={campaigns.map((t) => <span key={`ad-${t}`} className="rounded-full bg-violet-50 px-3 py-1 text-violet-800 ring-1 ring-violet-200" title="Campaign / ad">{t}</span>)} />
         <LastCommunicationCard when={lastComm ? stamp(lastComm.at) : null} what={lastComm?.what ?? null} body={lastComm?.body ?? null}
           href={lastComm?.href ? tabHref(lastComm.href as Tab) : null} />
         <NotesCard total={notes.length} allHref={tabHref("notes")}

@@ -84,6 +84,7 @@ export async function createLead(input: LeadInput, userId: string | null, opts: 
   if (open) {
     // Newer answers from this inquiry update the open deal; questions left blank keep what it had.
     if (qual) await db.opportunity.update({ where: { id: open.id }, data: qual });
+    if (!open.campaign && clean(input.campaign)) await db.opportunity.update({ where: { id: open.id }, data: { campaign: clean(input.campaign) } });
     await db.activity.create({ data: { type: "lead_repeat", body: `New inquiry from an existing customer (${what})${input.notes ? `: ${clean(input.notes)}` : ""}`, customerId: customer.id, opportunityId: open.id, userId } });
     await audit(userId, "opportunity", open.id, "lead_repeat", { source: input.source ?? null });
     return { customer, opportunity: open, duplicate: true };

@@ -300,6 +300,7 @@ export async function LeadQualitySection({ p }: { p: ReportPeriod }) {
         <Stat label="Everyone else" value={pc(l.notQualified.closeRate)} sub={`${l.notQualified.sold} of ${l.notQualified.sat} sits`} />
       </Stats>
       {table("Qualified vs. not", "Group", [l.qualified, l.notQualified], "Qualified = 0–6 month timeline, gave a budget, and both decision makers can be at the appointment.")}
+      {table("By lead source and ad", "Source · campaign / ad", l.campaigns, "The exact campaign or ad each lead came from (from HighLevel or the lead form). Sat = had a sales appointment that ran.")}
       {table("By timeline", "Timeline", l.timeline)}
       {table("By estimated budget", "Budget", l.budget)}
       {table("Both decision makers", "Decision makers", l.decisionMakers)}

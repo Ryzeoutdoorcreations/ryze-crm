@@ -9,6 +9,8 @@ import { brickCss } from "@/components/site-drawing/brick-line";
 import { useEffect, useState } from "react";
 import { BLOCK_H_IN, BLOCK_L_IN, CATEGORIES, LINE_COLORS, PALLET_SIZES, PATTERNS, START_TOOLS, ROLL_MAX_FT, ROLL_WIDTH_FT, SQFT_PER_TON, categoryForProduct, dashArray, isReference, isTonItem, isTurfItem, type LineLook, type ProductDraw } from "@/lib/site-drawing";
 import { builtInFill, solidFill } from "@/components/site-drawing/textures";
+import { PlantModelPicker } from "@/components/site-drawing/plant-model-picker";
+import { guessPlantModel, plantModel, type PlantModelKey } from "@/lib/plant-models";
 
 const input = "rounded-md border border-slate-300 bg-white px-2 py-2 text-base sm:py-1.5 sm:text-sm";
 const KIND_LABEL = { area: "Areas (sq ft)", line: "Lines (ft)", count: "Symbols (each)" } as const;
@@ -27,6 +29,7 @@ export function DesignToolFields({ name, unit, section, draw, look, sections, sw
   const [color, setColor] = useState(look?.color ?? "");
   const [dash, setDash] = useState(look?.dash ?? "");
   const [preview, setPreview] = useState<string | null>(null);
+  const [plant, setPlant] = useState<PlantModelKey | null>(draw?.plant ?? null);
   const p = { name: name ?? "", unit: unit ?? "EACH", section: section ?? null };
   const guess = categoryForProduct({ ...p, draw: rule === "blocks" ? { rule: "blocks" } : null });
   const cat = as || guess, kind = CATEGORIES.find((c) => c.key === cat)?.kind ?? "area";
@@ -61,6 +64,13 @@ export function DesignToolFields({ name, unit, section, draw, look, sections, sw
           </select></label>}
         <label className="flex items-center gap-2 self-center text-sm text-slate-700"><input type="checkbox" name="drawShow" defaultChecked={!draw?.hide} className="h-5 w-5" /> Show in the design tool</label>
       </div>
+
+      <input type="hidden" name="drawPlant" value={cat === "tree" ? plant ?? "" : ""} />
+      {cat === "tree" && <div className="rounded-lg bg-white p-3" data-testid="plant-model">
+        <p className="text-xs font-semibold text-slate-700">Looks like (in View in 3D and on the drawing)</p>
+        <p className="mb-2 text-[11px] text-slate-500">Automatic guesses from the name: {plantModel(guessPlantModel(p.name, 5)).label}. A rep can still change a single plant on a drawing.</p>
+        <PlantModelPicker value={plant} auto={guessPlantModel(p.name, 5)} onPick={setPlant} />
+      </div>}
 
       <div className="flex flex-wrap items-start gap-4 rounded-lg bg-white p-3">
         <span className="h-20 w-20 shrink-0 rounded-lg border border-slate-200" data-testid="look-preview"

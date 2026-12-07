@@ -1,7 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
-import { endSimAction, simSayAction } from "@/app/(app)/academy/sim/actions";
+import { endSimAction, simSayAction, simStatusAction } from "@/app/(app)/academy/sim/actions";
 import { VoiceModeScreen, unlockVoiceModeAudio, type VoiceAsk } from "@/components/voice-mode";
 import { hasNativeVoiceMode } from "@/lib/native-app";
 
@@ -13,7 +13,7 @@ type Turn = { role: "rep" | "customer" | "mod"; to?: "customer" | "mod"; text: s
  * 🎙 Talk (David 2026-12-06): the same hands-free voice mode as Onyx. The rep talks out loud; the homeowner and the
  * MOD answer out loud, each in their own voice. Every spoken turn lands in the transcript, so scoring is the same.
  */
-export function SimChat({ id, initial, ended, mine, naturalVoice = false }: { id: string; initial: Turn[]; ended: boolean; mine: boolean; naturalVoice?: boolean }) {
+export function SimChat({ id, initial, ended, mine, naturalVoice = false, scoringNow = false }: { id: string; initial: Turn[]; ended: boolean; mine: boolean; naturalVoice?: boolean; scoringNow?: boolean }) {
   const [turns, setTurns] = useState<Turn[]>(initial);
   const [to, setTo] = useState<"customer" | "mod">(() => ([...initial].reverse().find((t) => t.role === "rep")?.to === "mod" ? "mod" : "customer"));
   const [text, setText] = useState("");
@@ -62,7 +62,29 @@ export function SimChat({ id, initial, ended, mine, naturalVoice = false }: { id
     ? { text: last.text, persona: last.role === "mod" ? "mod" as const : "homeowner" as const, speaker: last.role === "mod" ? "📞 MOD (simulated)" : "🏠 Homeowner (fictional)" }
     : undefined;
 
-  const finish = () => startEnd(async () => { const r = await endSimAction(id); if ("error" in r && r.error) setErr(r.error); else router.refresh(); });
+  // Scoring runs in the background (it can take up to a minute); check back every few seconds.
+  const [scoring, setScoring] = useState(scoringNow);
+  useEffect(() => {
+    if (!scoring) return;
+    let stop = false;
+    const tick = async () => {
+      if (stop) return;
+      const r = await simStatusAction(id).catch(() => ({ state: "scoring" as const, error: undefined }));
+      if (stop) return;
+      if (r.state === "done") { router.refresh(); return; }
+      if (r.state === "error") { setScoring(false); setErr(r.error ?? "Try again."); return; }
+      setTimeout(tick, 3000);
+    };
+    const t = setTimeout(tick, 3000);
+    return () => { stop = true; clearTimeout(t); };
+  }, [scoring, id, router]);
+  const finish = () => startEnd(async () => {
+    setErr("");
+    const r = await endSimAction(id);
+    if ("error" in r && r.error) setErr(r.error);
+    else if ("scoring" in r && r.scoring) setScoring(true);
+    else router.refresh();
+  });
 
   return (
     <div className="space-y-3">
@@ -81,7 +103,13 @@ export function SimChat({ id, initial, ended, mine, naturalVoice = false }: { id
         <div ref={end} />
       </div>
       {err && <p className="rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-800">{err}</p>}
-      {!ended && mine && (
+      {!ended && mine && scoring && (
+        <div className="rounded-2xl border border-violet-200 bg-violet-50 p-4 text-center text-violet-900" role="status">
+          <p className="font-semibold">Scoring your simulation…</p>
+          <p className="mt-1 text-sm">Onyx is checking every part of the conversation against the rubric. This usually takes under a minute; you can leave this page and come back.</p>
+        </div>
+      )}
+      {!ended && mine && !scoring && (
         <div className="sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-10 space-y-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-lg">
           <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 text-sm font-semibold" role="tablist" aria-label="Talking to">
             <button type="button" role="tab" aria-selected={to === "customer"} onClick={() => setTo("customer")} className={`rounded-lg py-2 ${to === "customer" ? "bg-white text-violet-800 shadow-sm" : "text-slate-600"}`}>🏠 Homeowner</button>
@@ -95,7 +123,7 @@ export function SimChat({ id, initial, ended, mine, naturalVoice = false }: { id
           </div>
           <div className="grid grid-cols-2 gap-2">
             <button type="button" onClick={openVoice} disabled={busy || ending} className="rounded-xl bg-slate-900 py-2.5 text-sm font-semibold text-white disabled:opacity-50">🎙 Talk out loud</button>
-            <button onClick={finish} disabled={ending || busy} className="rounded-xl border border-violet-300 py-2.5 text-sm font-semibold text-violet-800 disabled:opacity-50">{ending ? "Scoring…" : "End & get scored"}</button>
+            <button onClick={finish} disabled={ending || busy} className="rounded-xl border border-violet-300 py-2.5 text-sm font-semibold text-violet-800 disabled:opacity-50">{ending ? "Ending…" : "End & get scored"}</button>
           </div>
         </div>
       )}

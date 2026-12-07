@@ -55,6 +55,10 @@ export async function addGhlLead(b: GhlBody, opts: { source?: string; via: "webh
     notes: pick(custom, "notes", "message") || undefined,
   }, null);
   await linkContact(res.customer.id, contactId);
+  // HighLevel's tags (ad set, form, campaign…) show on the customer's profile too (David 2026-12-07).
+  const ghlTags = (Array.isArray(b.tags) ? b.tags.map(str) : str(b.tags).split(",")).map((t) => t.trim()).filter(Boolean);
+  const newTags = ghlTags.filter((t) => !res.customer.tags.some((x) => x.toLowerCase() === t.toLowerCase()));
+  if (newTags.length) await db.customer.update({ where: { id: res.customer.id }, data: { tags: [...res.customer.tags, ...newTags].slice(0, 40) } });
   await claimTexts(res.customer.id, res.customer.phone);
   if (!res.duplicate) await alertNewLead(res.customer.id, source).catch((e) => console.error("lead alert failed", e));
   // "Last lead from HighLevel" on Settings > Integrations reads this.

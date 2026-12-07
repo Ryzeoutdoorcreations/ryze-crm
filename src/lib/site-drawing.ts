@@ -11,6 +11,7 @@
  * Each shape carries price book items; "Make quote" turns every item into quote lines (quantity = the measurement × factor).
  */
 
+import polygonClipping from "polygon-clipping";
 import { isDoorType, type DoorType } from "./house-doors";
 import { isPlantModel, type PlantModelKey } from "./plant-models";
 export type Pt = [number, number]; // [lat, lng]
@@ -189,15 +190,67 @@ export function rawMeasure(s: Shape) {
   return s.kind === "area" ? areaSqFt(s.points) : s.kind === "line" ? lengthFt(s.points) : s.kind === "count" ? s.points.length : 0;
 }
 
-export type Measured = { measure: number; perimeter: number; mapped: number; cutouts: number };
-/** Every shape's numbers: an area loses the square feet of cutouts set to subtract from it; the rep's override wins over the map. */
+// ───────────── Areas drawn on top of other areas (David 2026-12-06) ─────────────
+/**
+ * Pavers drawn inside a turf area aren't turf: the turf is only installed around them. So a ground area (turf, pavers, rock…)
+ * only counts the part of it nothing else covers. "On top" is the same as on screen: a higher layer (Bring to Front), or on
+ * the same layer the smaller area. What covers: other ground areas and cutouts (pool). Pergolas, demo, outlines, the house
+ * and 3D builder footprints never take anything out (pavers still go under a pergola). A cutout set to "subtract from" an
+ * area keeps the old rule (its whole size comes off that area) and isn't counted twice.
+ */
+const GROUND = new Set(["turf", "putting_green", "pavers", "concrete", "gravel", "planter", "area_other"]);
+/** A ground area: loses the parts of it that other areas cover. */
+export const isGround = (s: Pick<Shape, "kind" | "category">) => s.kind === "area" && GROUND.has(s.category);
+const covers = (c: Shape) => c.kind === "area" && c.points.length >= 3 && (GROUND.has(c.category) || (c.category === "cutout" && !c.subtractFrom));
+const bbox = (pts: Pt[]) => { const la = pts.map((p) => p[0]), ln = pts.map((p) => p[1]); return [Math.min(...la), Math.max(...la), Math.min(...ln), Math.max(...ln)]; };
+/** The areas drawn on top of `s` that take part of it away (they overlap its box; the exact overlap is worked out after). */
+export function coversOf(s: Shape, shapes: Shape[]): Shape[] {
+  if (!isGround(s) || s.points.length < 3) return [];
+  const a = areaSqFt(s.points), z = s.z ?? 0, [la0, la1, ln0, ln1] = bbox(s.points);
+  return shapes.filter((c) => {
+    if (c.id === s.id || !covers(c) || c.subtractFrom === s.id) return false;
+    const cz = c.z ?? 0;
+    if (!(cz > z || (cz === z && areaSqFt(c.points) < a - 1e-6))) return false;
+    const [b0, b1, b2, b3] = bbox(c.points);
+    return b1 > la0 && b0 < la1 && b3 > ln0 && b2 < ln1;
+  });
+}
+type XYs = [number, number][];
+/** Flat feet, all in `s`'s own frame (the same one turfRolls uses), so shapes can be cut out of each other. */
+function feetIn(points: Pt[], ref: Pt[]): XYs {
+  const lat0 = refLat(ref), k = Math.cos((lat0 * Math.PI) / 180), [la, ln] = ref[0] ?? [0, 0];
+  return points.map(([lat, lng]) => [((lng - ln) * Math.PI / 180) * R * k * FT_PER_M, ((lat - la) * Math.PI / 180) * R * FT_PER_M] as [number, number]);
+}
+const ringArea = (r: XYs) => { let t = 0; for (let i = 0; i < r.length; i++) { const [x1, y1] = r[i], [x2, y2] = r[(i + 1) % r.length]; t += x1 * y2 - x2 * y1; } return Math.abs(t / 2); };
+/** Square feet of a polygon-clipping result (outer rings minus their holes). */
+export const multiAreaFt = (mp: polygonClipping.MultiPolygon) => mp.reduce((t, poly) => t + poly.reduce((u, r, i) => u + (i ? -1 : 1) * ringArea(r as XYs), 0), 0);
+/** `ring` with `holes` cut out of it (all in the same flat frame). Null when it can't be worked out (the caller keeps the whole area). */
+export function cutOut(ring: XYs, holes: XYs[]): polygonClipping.MultiPolygon | null {
+  if (!holes.length) return [[ring]];
+  try { return polygonClipping.difference([ring], ...holes.map((h) => [h] as polygonClipping.Polygon)); } catch { return null; }
+}
+/** Square feet of `s` that areas drawn on top of it cover. */
+export function coveredSqFt(s: Shape, shapes: Shape[]) {
+  const cs = coversOf(s, shapes);
+  if (!cs.length) return 0;
+  const ring = feetIn(s.points, s.points), net = cutOut(ring, cs.map((c) => feetIn(c.points, s.points)));
+  return net ? Math.max(0, ringArea(ring) - multiAreaFt(net)) : 0;
+}
+/** The areas on top of `s`, in the same flat feet frame turfRolls(s) works in (for cutting turf rolls around them). */
+export const coverHolesFt = (s: Shape, shapes: Shape[]): XYs[] => coversOf(s, shapes).map((c) => feetIn(c.points, s.points));
+
+export type Measured = { measure: number; perimeter: number; mapped: number; cutouts: number; covered: number };
+/** Every shape's numbers: an area loses the square feet of cutouts set to subtract from it and of the areas drawn on top of it;
+ *  the rep's override wins over the map. */
 export function measureAll(shapes: Shape[]): Map<string, Measured> {
   const out = new Map<string, Measured>();
   for (const s of shapes) {
     const mapped = rawMeasure(s);
     const cutouts = s.kind === "area" ? shapes.filter((c) => c.subtractFrom === s.id && c.id !== s.id && c.kind === "area").reduce((t, c) => t + (c.override ?? areaSqFt(c.points)), 0) : 0;
-    const base = s.override != null && s.override >= 0 ? s.override : Math.max(0, mapped - cutouts);
-    out.set(s.id, { measure: base, perimeter: s.kind === "area" ? lengthFt(s.points, true) : 0, mapped, cutouts });
+    const overridden = s.override != null && s.override >= 0;
+    const covered = overridden ? 0 : coveredSqFt(s, shapes);
+    const base = overridden ? s.override! : Math.max(0, mapped - cutouts - covered);
+    out.set(s.id, { measure: base, perimeter: s.kind === "area" ? lengthFt(s.points, true) : 0, mapped, cutouts, covered });
   }
   return out;
 }
@@ -388,7 +441,7 @@ export type TurfRolls = {
 };
 export type RollSpec = { w: number; max: number };
 /** Rolls for an area given in feet (any flat frame). `turn` 90 lays them across the longest side instead of along it. */
-export function turfRollsXY(xy: [number, number][], turn = 0, spec: RollSpec = { w: ROLL_WIDTH_FT, max: ROLL_MAX_FT }): TurfRolls | null {
+export function turfRollsXY(xy: [number, number][], turn = 0, spec: RollSpec = { w: ROLL_WIDTH_FT, max: ROLL_MAX_FT }, holes: [number, number][][] = []): TurfRolls | null {
   const W = spec.w > 0 ? spec.w : ROLL_WIDTH_FT, MAX = spec.max > 0 ? spec.max : ROLL_MAX_FT;
   if (xy.length < 3) return null;
   let best = 0, angle = 0;
@@ -402,6 +455,26 @@ export function turfRollsXY(xy: [number, number][], turn = 0, spec: RollSpec = {
   const ys = p.map((q) => q[1]), y0 = Math.min(...ys), span = Math.max(...ys) - y0;
   const n = Math.max(1, Math.ceil(span / W - 1e-3));
   const strips: TurfRolls["strips"] = [], rolls: number[] = [];
+  // Pavers (or anything else) drawn on top of the turf (David 2026-12-06): each strip only runs where there's turf left in it.
+  // A strip the pavers cut right across is two rolls, one each side; a strip that still has turf on both sides of them stays one.
+  const net = holes.length ? cutOut(p, holes.map((h) => h.map(([x, y]) => [x * c - y * s, x * s + y * c] as [number, number]))) : null;
+  if (net) {
+    for (let k = 0; k < n; k++) {
+      const a = y0 + k * W, b = Math.min(y0 + (k + 1) * W, y0 + span);
+      let pieces: polygonClipping.MultiPolygon = [];
+      try { pieces = polygonClipping.intersection(net, [[[-1e6, a], [1e6, a], [1e6, b], [-1e6, b]]]); } catch { pieces = []; }
+      const runs = pieces.filter((pc) => multiAreaFt([pc]) > 0.05).map((pc) => { const xs = pc[0].map((q) => q[0]); return [Math.min(...xs), Math.max(...xs)] as [number, number]; }).sort((u, v) => u[0] - v[0]);
+      const merged: [number, number][] = [];
+      for (const r of runs) { const last = merged[merged.length - 1]; if (last && r[0] <= last[1] + 1e-6) last[1] = Math.max(last[1], r[1]); else merged.push([...r]); }
+      for (const [x0, x1] of merged) {
+        const len = Math.ceil(x1 - x0 - 1e-3);
+        if (len <= 0) continue;
+        strips.push({ from: a, to: b, x0, x1: x0 + len });
+        for (let left = len; left > 0; left -= MAX) rolls.push(Math.min(MAX, left));
+      }
+    }
+    return { rolls, bought: rolls.reduce((t, l) => t + l * W, 0), angle, strips, width: W };
+  }
   for (let k = 0; k < n; k++) {
     const a = y0 + k * W, b = Math.min(y0 + (k + 1) * W, y0 + span);
     // the area's x extent inside this band: corners in the band, and where sides cross the band's two edges
@@ -419,11 +492,11 @@ export function turfRollsXY(xy: [number, number][], turn = 0, spec: RollSpec = {
   }
   return { rolls, bought: rolls.reduce((t, l) => t + l * W, 0), angle, strips, width: W };
 }
-/** Rolls for a drawn area (lat/lng points). */
-export function turfRolls(s: Pick<Shape, "points" | "rollTurn" | "kind">, spec?: RollSpec): TurfRolls | null {
+/** Rolls for a drawn area (lat/lng points). Pass the drawing's shapes to cut the rolls around pavers drawn on top of the turf. */
+export function turfRolls(s: Shape, spec?: RollSpec, shapes?: Shape[]): TurfRolls | null {
   if (s.kind !== "area" || s.points.length < 3) return null;
   const xy = project(s.points, refLat(s.points)).map(([x, y]) => [x * FT_PER_M, y * FT_PER_M] as [number, number]);
-  return turfRollsXY(xy, s.rollTurn ?? 0, spec);
+  return turfRollsXY(xy, s.rollTurn ?? 0, spec, shapes && s.override == null ? coverHolesFt(s, shapes) : []);
 }
 /** Price book items that are turf sold by the roll (not removal, infill, seaming or other turf supplies). */
 export function isTurfItem(p: DrawP) {

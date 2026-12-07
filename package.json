@@ -27,6 +27,7 @@
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "5.7.284",
     "pg": "^8.23.1",
+    "polygon-clipping": "^0.15.7",
     "react": "19.2.9",
     "react-dom": "19.2.9",
     "read-excel-file": "9.3.14",

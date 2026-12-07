@@ -80,6 +80,7 @@ model User {
   onboarding         OnboardingSubmission[]
   chatMemberships    ChatMember[]
   chatMessages       ChatMessage[]
+  chatReactions      ChatReaction[]
   pushSubscriptions  PushSubscription[]
   deviceTokens       DeviceToken[]
   notifications      Notification[]
@@ -1304,8 +1305,30 @@ model ChatMessage {
   /// Keeps an automatic post from going out twice, e.g. "sale:<contractId>".
   refKey      String?          @unique
   attachments ChatAttachment[]
+  /// Slack-style emoji reactions under the message.
+  reactions   ChatReaction[]
+  /// Last time someone added or removed a reaction, so open conversations pick it up on the live check.
+  reactedAt   DateTime?
+  /// Hard-press > Reply: the message this one answers (shown quoted above it).
+  replyToId   String?
+  replyTo     ChatMessage?     @relation("ChatReply", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies     ChatMessage[]    @relation("ChatReply")
 
   @@index([channelId, createdAt])
+}
+
+/// One person's emoji reaction on a message (David 2026-12-07: like Slack's 💯 1  😂 1 chips). Tap again to take it off.
+model ChatReaction {
+  id        String      @id @default(cuid())
+  messageId String
+  message   ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  emoji     String
+  createdAt DateTime    @default(now())
+
+  @@unique([messageId, userId, emoji])
+  @@index([messageId])
 }
 
 /// Someone hid another person's messages (Apple's user-generated content rule: report and block).

@@ -3,7 +3,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import {
-  DEPTH, LIMITS, PIT_HEIGHT, frontEdge, pitFoot, pitPerimeter, bbqChecklist, bbqLines, bbqPalette, faceFinish, fitAt, ft, islandLength, islandOutline, itemProblems, legLength, legOuterKey,
+  DEPTH, DROP_STEP, LIMITS, dropRoom, PIT_HEIGHT, frontEdge, pitFoot, pitPerimeter, bbqChecklist, bbqLines, bbqPalette, faceFinish, fitAt, ft, islandLength, islandOutline, itemProblems, legLength, legOuterKey,
   newFirepit, newIsland, pitCap, runOf, islandRuns, barRuns, runWords, runStart, shortName, unpricedParts, usesStone, usesStucco, islandLook, islandUses,
   STUCCO_TEXTURES, swatchBg, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices, type ColorChoice, type IslandLook, type FaceKey, type Finish, type Firepit, type FirepitStyle, type Island, type Placed, type Run,
 } from "@/lib/bbq-design";
@@ -65,7 +65,7 @@ function Toggle({ on, onClick, children }: { on: boolean; onClick: () => void; c
 
 const GROUPS: { label: string; kinds: Accessory["kind"][] }[] = [
   { label: "Grills", kinds: ["grill"] },
-  { label: "Burners, griddles, sinks", kinds: ["burner", "griddle", "sink", "ice"] },
+  { label: "Burners, griddles, sinks", kinds: ["burner", "griddle", "blackstone", "sink", "ice"] },
   { label: "Doors, drawers & storage", kinds: ["door", "double", "doorDrawer", "drawers", "trash", "fridge"] },
   { label: "Add-ons", kinds: ["extra"] },
 ];
@@ -241,6 +241,15 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
     if (at === null) { setNote("No room there. Try another spot."); setD((x) => ({ ...x })); return; }
     set((x) => ({ ...x, items: x.items.map((q) => (q.uid === u ? { ...q, island, run, at } : q)) }));
   };
+  /** Doors, drawers and other front items go up or down 1″ at a time (David 2026-12-06). */
+  const raiseItem = (u: string, by: number) => {
+    const p = d.items.find((x) => x.uid === u); if (!p) return;
+    const drop = Math.round(Math.max(0, Math.min((p.drop ?? 0) + dropRoom(d, acc, p), (p.drop ?? 0) - by)) * 12) / 12;
+    const next = { ...d, items: d.items.map((q) => (q.uid === u ? { ...q, drop } : q)) };
+    setSelItem(u);
+    if (itemProblems(next, acc).includes(u) && !itemProblems(d, acc).includes(u)) { setNote("Something's in the way there. Slide it over first."); return; }
+    set((x) => ({ ...x, items: x.items.map((q) => (q.uid === u ? { ...q, drop } : q)) }));
+  };
   const removeItem = (u: string) => { set((x) => ({ ...x, items: x.items.filter((q) => q.uid !== u) })); setSelItem(null); };
   const selPlaced = selItem ? d.items.find((p) => p.uid === selItem) : null;
   const selAcc = selPlaced ? acc.get(selPlaced.productId) : null;
@@ -294,6 +303,10 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
                 {!readOnly && selAcc.mount !== "none" && <>
                   <button type="button" onClick={() => moveItem(selPlaced.uid, selPlaced.island, selPlaced.run, selPlaced.at - 0.25)} aria-label="Move left 3 inches" className="min-h-10 rounded-lg border border-violet-200 bg-white px-3">◀</button>
                   <button type="button" onClick={() => moveItem(selPlaced.uid, selPlaced.island, selPlaced.run, selPlaced.at + 0.25)} aria-label="Move right 3 inches" className="min-h-10 rounded-lg border border-violet-200 bg-white px-3">▶</button>
+                  {selAcc.mount === "front" && <>
+                    <button type="button" onClick={() => raiseItem(selPlaced.uid, DROP_STEP)} disabled={!selPlaced.drop} aria-label="Move up 1 inch" className="min-h-10 rounded-lg border border-violet-200 bg-white px-3 disabled:opacity-40">▲</button>
+                    <button type="button" onClick={() => raiseItem(selPlaced.uid, -DROP_STEP)} disabled={dropRoom(d, acc, selPlaced) < 0.01} aria-label="Move down 1 inch" className="min-h-10 rounded-lg border border-violet-200 bg-white px-3 disabled:opacity-40">▼</button>
+                  </>}
                 </>}
                 {!readOnly && <button type="button" onClick={() => removeItem(selPlaced.uid)} className="min-h-10 rounded-lg border border-red-200 bg-white px-3 text-red-700">Remove</button>}
                 <button type="button" onClick={() => setSelItem(null)} aria-label="Close" className="min-h-10 rounded-lg px-2 text-slate-500">✕</button>
@@ -546,7 +559,7 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
                                   : <span className="grid h-12 w-12 shrink-0 place-items-center rounded-lg bg-slate-100 text-xl" aria-hidden>{a.kind === "grill" ? "🔥" : a.mount === "top" ? "🍳" : a.kind === "extra" ? "➕" : "🚪"}</span>}
                                 <span className="min-w-0 flex-1">
                                   <span className="block text-sm font-medium leading-tight text-slate-900">{shortName(a.name)}</span>
-                                  <span className="block text-xs text-slate-500">{usd(a.price)}{a.mount !== "none" ? ` · ${Math.round(a.w * 12)}″ wide` : ""}{count ? ` · ${count} placed` : ""}</span>
+                                  <span className="block text-xs text-slate-500">{a.builtIn ? "Homeowner supplies · not priced" : usd(a.price)}{a.mount !== "none" ? ` · ${Math.round(a.w * 12)}″ wide` : ""}{count ? ` · ${count} placed` : ""}</span>
                                 </span>
                                 <button type="button" onClick={() => addItem(a)} className="min-h-10 shrink-0 rounded-lg bg-violet-700 px-3 text-sm font-semibold text-white active:bg-violet-800">Add</button>
                                 </div>
@@ -566,7 +579,7 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
                             <li key={p.uid} className={`flex flex-wrap items-center gap-2 rounded-xl p-2 text-sm ${p.uid === selItem ? "bg-violet-50 ring-1 ring-violet-200" : bad.has(p.uid) ? "bg-red-50" : "bg-slate-50"}`}>
                               <button type="button" onClick={() => setSelItem(p.uid)} className="min-w-0 flex-1 text-left">
                                 <span className="block font-medium text-slate-900">{numbers.get(p.uid) ? `${numbers.get(p.uid)}. ` : ""}{shortName(a.name)}</span>
-                                <span className="block text-xs text-slate-500">{a.mount === "none" ? "Add-on" : `${d.islands.length > 1 ? `Island ${p.island + 1}, ` : ""}${runWords(i, p.run)}${a.mount === "top" ? " countertop" : ""}, ${ft(Math.round(p.at * 4) / 4)} from ${runStart(i, p.run)}`}{bad.has(p.uid) ? " · doesn't fit, move it" : ""}</span>
+                                <span className="block text-xs text-slate-500">{a.mount === "none" ? "Add-on" : `${d.islands.length > 1 ? `Island ${p.island + 1}, ` : ""}${runWords(i, p.run)}${a.mount === "top" ? " countertop" : ""}, ${ft(Math.round(p.at * 4) / 4)} from ${runStart(i, p.run)}${a.mount === "front" && p.drop ? `, ${Math.round(p.drop * 12)}″ lower` : ""}`}{bad.has(p.uid) ? " · doesn't fit, move it" : ""}</span>
                               </button>
                               {a.mount !== "none" && !readOnly && (
                                 <label className="flex items-center gap-1 text-xs text-slate-500"><span className="sr-only">Side</span>

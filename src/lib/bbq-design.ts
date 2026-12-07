@@ -38,7 +38,11 @@ export type FaceKey = "front" | "back" | "left" | "right" | "legInner" | "legEnd
 export type Run = "main" | "leg" | "back" | "left" | "right" | "legEnd";
 export const RUNS: Run[] = ["main", "leg", "back", "left", "right", "legEnd"];
 /** One price book item placed on an island: which run, and where its center is (feet from the start of the run). */
-export type Placed = { uid: string; productId: string; island: number; run: Run; at: number };
+export type Placed = { uid: string; productId: string; island: number; run: Run; at: number;
+  /** Doors, drawers and other front items: how far (feet) it sits below its usual spot just under the countertop (David 2026-12-06: move them up and down). */
+  drop?: number };
+/** Up/down step for front items (feet): 1″. */
+export const DROP_STEP = 1 / 12;
 export type Island = {
   /** Feet, whole feet only. null = not set yet (the preview shows 10 ft). */
   length: number | null;
@@ -230,9 +234,24 @@ export function fromYard(i: Pick<Island, "x" | "z" | "rot">, p: Pt): Pt {
 }
 
 // ───────────── Price book accessories ─────────────
-export type AccessoryKind = "grill" | "burner" | "griddle" | "sink" | "ice" | "fridge" | "door" | "double" | "doorDrawer" | "drawers" | "trash" | "extra";
+export type AccessoryKind = "grill" | "burner" | "griddle" | "blackstone" | "sink" | "ice" | "fridge" | "door" | "double" | "doorDrawer" | "drawers" | "trash" | "extra";
 /** A BBQ Kitchen price book item as the designer sees it (sizes in feet). */
-export type Accessory = { id: string; name: string; description: string | null; price: number; cost: number; kind: AccessoryKind; mount: "top" | "front" | "none"; w: number; h: number; hasImage: boolean };
+export type Accessory = { id: string; name: string; description: string | null; price: number; cost: number; kind: AccessoryKind; mount: "top" | "front" | "none"; w: number; h: number; hasImage: boolean;
+  /** Part of the builder itself, not a price book item: drawn and listed for the crew, never priced or put on the quote. */
+  builtIn?: boolean };
+
+/**
+ * Built-in Blackstone griddle (David 2026-12-06): Ryze doesn't sell it (the homeowner buys it), but reps need to show it
+ * and the crew needs the 36″ countertop cutout with the front panel notch. It's a shape only: no price, no quote line.
+ */
+export const BLACKSTONE_ID = "builtin-blackstone";
+export const BLACKSTONE: Accessory = {
+  id: BLACKSTONE_ID, name: "Blackstone griddle (36″ cutout)", price: 0, cost: 0, hasImage: false, builtIn: true,
+  description: "Built-in Blackstone griddle, supplied by the homeowner. 36″ wide countertop cutout with a notch dropped below the countertop for its front control panel.",
+  kind: "blackstone", mount: "top", w: 3, h: 0.75,
+};
+/** Blackstone front panel notch (feet): how far it drops below the countertop, and how wide it is. */
+export const BLACKSTONE_NOTCH = { drop: 0.75, w: 2.75 };
 
 /** Is this price book item an outdoor kitchen product? (BBQ Kitchen items, or anything in a BBQ / outdoor kitchen section.) */
 export const isKitchenProduct = (p: { name: string; section?: string | null }) => /\bbbq\b|outdoor kitchen|\bgrill\b/i.test(`${p.section ?? ""} ${p.name}`);
@@ -248,6 +267,7 @@ export function accessoryShape(name: string): Pick<Accessory, "kind" | "mount" |
   const W = (fallback: number) => (wh ? Number(wh[1]) : inch ? Number(inch[1]) : fallback) / 12;
   const H = (fallback: number) => (wh ? Number(wh[2]) : fallback) / 12;
   if (/side burner|power burner|double burner/i.test(n)) return { kind: "burner", mount: "top", w: W(14), h: 0.4 };
+  if (/blackstone/i.test(n)) return { kind: "blackstone", mount: "top", w: W(36), h: 0.75 };
   if (/griddle|flat ?top|teppan/i.test(n)) return { kind: "griddle", mount: "top", w: W(30), h: 0.6 };
   // Grills first (a "grill with cover" is still a grill); Lion model numbers like L75000 count too.
   if (/grill|smoker|kamado|\bL\d{5}\b/i.test(n) && !/^\s*(grill )?cover\b|\bcover only\b/i.test(n)) return { kind: "grill", mount: "top", w: W(32), h: 0.85 };
@@ -267,6 +287,7 @@ export const KIND_INFO: Record<AccessoryKind, { label: string; mount: Accessory[
   grill: { label: "Grill", mount: "top", w: 32, h: 10.2 },
   burner: { label: "Side burner", mount: "top", w: 14, h: 4.8 },
   griddle: { label: "Griddle", mount: "top", w: 30, h: 7.2 },
+  blackstone: { label: "Blackstone griddle (front panel notch)", mount: "top", w: 36, h: 9 },
   sink: { label: "Sink", mount: "top", w: 18, h: 7.2 },
   ice: { label: "Ice chest / cooler", mount: "top", w: 20, h: 7.2 },
   fridge: { label: "Fridge", mount: "front", w: 24, h: 32 },
@@ -302,10 +323,23 @@ export function itemShape(name: string, o?: KindOverride): Pick<Accessory, "kind
 export function frontSpan(d: BbqDesign, acc: Map<string, Accessory>, p: Placed): { bottom: number; top: number } {
   const a = acc.get(p.productId)!;
   const grillAbove = d.items.some((q) => { const b = acc.get(q.productId); return q.island === p.island && b?.mount === "top" && q.run === p.run && Math.abs(q.at - p.at) < (a.w + b.w) / 2; });
-  const top = COUNTER_H - TOP_T - (grillAbove ? 0.85 + 0.12 : 0.28);
-  const h = Math.max(0.6, Math.min(a.h, top - 0.25));
+  const highest = COUNTER_H - TOP_T - (grillAbove ? 0.85 + 0.12 : 0.28);
+  const h = Math.max(0.6, Math.min(a.h, highest - 0.25));
+  const top = highest - Math.min(Math.max(0, p.drop ?? 0), maxDrop(highest, h));
   return { bottom: top - h, top };
 }
+/** The lowest a front item can go: its bottom 1″ off the ground. */
+const maxDrop = (highest: number, h: number) => Math.max(0, highest - h - 1 / 12);
+/** How far a front item can still go down (feet), for the ▼ button. */
+export function dropRoom(d: BbqDesign, acc: Map<string, Accessory>, p: Placed) {
+  const s = frontSpan(d, acc, { ...p, drop: 0 });
+  return Math.max(0, maxDrop(s.top, s.top - s.bottom) - (p.drop ?? 0));
+}
+/** Two front items one above the other don't clash. */
+const stacked = (d: BbqDesign, acc: Map<string, Accessory>, p: Placed, q: Placed) => {
+  const a = frontSpan(d, acc, p), b = frontSpan(d, acc, q);
+  return a.top <= b.bottom + 0.01 || b.top <= a.bottom + 0.01;
+};
 export const shortName = (name: string) => name.replace(/^bbq kitchen-\s*/i, "").trim();
 
 // ───────────── Placing items ─────────────
@@ -315,6 +349,7 @@ const SNAP = 0.25; // 3″
  * the other items mounted the same way. null = no room.
  */
 export function fitAt(design: BbqDesign, acc: Map<string, Accessory>, island: number, run: Run, w: number, mount: Accessory["mount"], want: number, skip?: string): number | null {
+  const me = skip ? design.items.find((p) => p.uid === skip) : undefined;
   const isl = design.islands[island]; if (!isl) return null;
   const R = islandRuns(isl).find((r) => r.run === run); if (!R) return null;
   if (mount === "top" && barRuns(isl).includes(run)) return null;
@@ -323,8 +358,10 @@ export function fitAt(design: BbqDesign, acc: Map<string, Accessory>, island: nu
   // Same-kind items anywhere on this island (a grill on the back can't overlap one on the front).
   const others = design.items.filter((p) => p.uid !== skip && p.island === island).map((p) => ({ p, a: acc.get(p.productId), R: islandRuns(isl).find((r) => r.run === p.run) }))
     .filter((o): o is { p: Placed; a: Accessory; R: RunInfo } => !!o.a && !!o.R && o.a.mount === mount);
-  const boxes = others.map((o) => footprint(o.R, o.p.at, o.a.w, mount));
-  const ok = (x: number) => x >= lo - 1e-6 && x <= hi + 1e-6 && boxes.every((b) => !boxHit(footprint(R, x, w, mount), b));
+  const boxes = others.map((o) => ({ o, b: footprint(o.R, o.p.at, o.a.w, mount) }));
+  // A front item moved down can slide under another one (checked with it at the new spot).
+  const clear = (x: number, o: { p: Placed }) => mount === "front" && !!me && me.drop ? stacked(design, acc, { ...me, island, run, at: x }, o.p) : false;
+  const ok = (x: number) => x >= lo - 1e-6 && x <= hi + 1e-6 && boxes.every(({ o, b }) => !boxHit(footprint(R, x, w, mount), b) || clear(x, o));
   const snap = (x: number) => Math.round(x / SNAP) * SNAP;
   const steps = Array.from({ length: Math.floor((hi - lo) / SNAP) + 1 }, (_, k) => lo + k * SNAP);
   const cands = [snap(Math.min(hi, Math.max(lo, want))), lo, hi, ...steps, ...others.filter((o) => o.p.run === run).flatMap((o) => [o.p.at - (o.a.w + w) / 2, o.p.at + (o.a.w + w) / 2])];
@@ -343,7 +380,7 @@ export function itemProblems(design: BbqDesign, acc: Map<string, Accessory>) {
     const mine = footprint(R, p.at, a.w, a.mount);
     if (design.items.some((q) => {
       const b = acc.get(q.productId), QR = runs.find((r) => r.run === q.run);
-      return q.uid !== p.uid && q.island === p.island && !!b && !!QR && b.mount === a.mount && boxHit(mine, footprint(QR, q.at, b.w, b.mount));
+      return q.uid !== p.uid && q.island === p.island && !!b && !!QR && b.mount === a.mount && boxHit(mine, footprint(QR, q.at, b.w, b.mount)) && !(a.mount === "front" && stacked(design, acc, p, q));
     })) bad.push(p.uid);
   }
   return bad;
@@ -380,7 +417,8 @@ export function cleanBbq(raw: unknown): BbqDesign {
   const items: Placed[] = (Array.isArray(r.items) ? r.items : []).slice(0, LIMITS.maxItems).map((v) => (v ?? {}) as Record<string, unknown>)
     .filter((o) => typeof o.productId === "string" && Number.isInteger(Number(o.island)) && Number(o.island) >= 0 && Number(o.island) < islands.length)
     .map((o, k) => ({ uid: typeof o.uid === "string" && o.uid ? o.uid.slice(0, 40) : `i${k}`, productId: String(o.productId).slice(0, 60), island: Number(o.island),
-      run: (islandRuns(islands[Number(o.island)]).some((r) => r.run === o.run) ? o.run : "main") as Run, at: clamp(o.at, 0, LIMITS.maxLength, 1) }));
+      run: (islandRuns(islands[Number(o.island)]).some((r) => r.run === o.run) ? o.run : "main") as Run, at: clamp(o.at, 0, LIMITS.maxLength, 1),
+      ...(Number(o.drop) > 0 ? { drop: Math.round(clamp(o.drop, 0, COUNTER_H, 0) * 12) / 12 } : {}) }));
   return {
     islands, firepits, items,
     counterStyle: str(r.counterStyle), counterColor: str(r.counterColor), capColor: str(r.capColor), stuccoColor: str(r.stuccoColor), stuccoTexture: r.stuccoTexture === "smooth" || r.stuccoTexture === "textured" ? r.stuccoTexture : null, stoneColor: str(r.stoneColor),
@@ -594,7 +632,7 @@ export function bbqLines(d: BbqDesign, price: BbqPrices, cost: BbqCosts, acc: Ma
     })() });
   // Accessories: one line per price book item, with how many.
   const counts = new Map<string, number>();
-  for (const p of d.items) if (acc.has(p.productId) && d.islands[p.island]) counts.set(p.productId, (counts.get(p.productId) ?? 0) + 1);
+  for (const p of d.items) if (acc.has(p.productId) && !acc.get(p.productId)!.builtIn && d.islands[p.island]) counts.set(p.productId, (counts.get(p.productId) ?? 0) + 1);
   for (const [id, n] of counts) {
     const a = acc.get(id)!;
     const gas = a.kind === "grill" && d.gas ? ` (${d.gas === "natural" ? "natural gas" : "propane"})` : "";

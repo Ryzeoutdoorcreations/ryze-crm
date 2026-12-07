@@ -78,7 +78,7 @@ export default async function BbqSettingsPage({ searchParams }: { searchParams: 
           <p className="text-xs text-slate-500">What reps can add in the builder. Each item uses its own price book price, cost and photo. The size in the name (like 20x14 or 32&quot;) sets its size in 3D. Tap <b>Edit</b> to change an item&apos;s name, price or photo in the price book. If the builder reads an item wrong (say a grill shows as an add-on), set its <b>Type</b>, width and height (inches) by hand. For doors and drawers the height is the door&apos;s; for a grill it&apos;s the hood above the counter.</p>
         </div>
         <ul className="divide-y divide-slate-100">
-          {kp.accessories.map((a) => (
+          {kp.accessories.filter((a) => !a.builtIn).map((a) => (
             <li key={a.id} className="py-2"><div className="flex items-center gap-3">
               {a.hasImage
                 // eslint-disable-next-line @next/next/no-img-element
@@ -106,7 +106,8 @@ export default async function BbqSettingsPage({ searchParams }: { searchParams: 
                 <button className="min-h-9 rounded-lg border border-violet-300 px-3 font-semibold text-violet-800">Save</button>
               </form>
             </li>))}
-          {!kp.accessories.length && <li className="py-1.5 text-slate-500">None yet. Add one below.</li>}
+          {!kp.accessories.some((a) => !a.builtIn) && <li className="py-1.5 text-slate-500">None yet. Add one below.</li>}
+          <li className="py-2 text-xs text-slate-500">Always in the builder: <b className="text-slate-700">Blackstone griddle (36″ cutout)</b>. Ryze doesn&apos;t sell it, so it&apos;s a shape only: it shows in 3D and on the builder drawing with its cutout, and never adds a price to the quote.</li>
         </ul>
         {removed.length > 0 && (
           <details className="rounded-lg bg-slate-50 p-3">

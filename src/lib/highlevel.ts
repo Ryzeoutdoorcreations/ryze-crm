@@ -42,7 +42,7 @@ export async function ghlSendText(to: string, text: string, name?: string, known
   if (!num) throw new Error("That phone number doesn't look right.");
   const contactId = knownContactId || await contactFor(num, name);
   const r = await call<{ messageId?: string; conversationId?: string }>("/conversations/messages", { method: "POST",
-    body: JSON.stringify({ type: "SMS", contactId, message: text.trim().slice(0, 1000), ...(attachments?.length ? { attachments } : {}) }) });
+    body: JSON.stringify({ type: "SMS", contactId, ...(text.trim() ? { message: text.trim().slice(0, 1000) } : {}), ...(attachments?.length ? { attachments } : {}) }) });
   return { id: r.messageId ?? "", contactId, conversationId: r.conversationId ?? null, phone: num };
 }
 

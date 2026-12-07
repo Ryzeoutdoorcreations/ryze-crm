@@ -1882,6 +1882,21 @@ model SalesCarryover {
 
 // ───────────── Customer texts (GoHighLevel) ─────────────
 /// Every text with a customer, sent from RyzeOS or GoHighLevel, or received. customerId empty = a number RyzeOS doesn't know yet.
+/// A picture staff attached to a text (MMS). GoHighLevel and the phone carrier download it from a signed public link
+/// (/api/public/text-media/<id>.<sig>). Bytes in Netlify Blobs ("photos" store, key text/<id>) or, off Netlify, in data.
+model TextMedia {
+  id           String   @id @default(cuid())
+  customerId   String?
+  mime         String
+  sizeBytes    Int
+  data         Bytes?
+  blob         Boolean  @default(false)
+  uploadedById String?
+  createdAt    DateTime @default(now())
+
+  @@index([customerId])
+}
+
 model TextMessage {
   id                String    @id @default(cuid())
   customerId        String?

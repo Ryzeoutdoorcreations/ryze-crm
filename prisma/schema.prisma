@@ -2865,6 +2865,12 @@ model AcademyScenario {
   mapCourses Json?
   /// In-home appointment (mandatory MOD call applies when unsold); false for follow-up contacts
   inHome     Boolean  @default(true)
+  /// Simulation scorecard: onyx (8-criterion rubric, Courses 1-12) | assumptive (7-dimension, Course 13, David 2026-12-06)
+  rubric     String   @default("onyx")
+  /// Stage exercise (no sale or MOD call required, e.g. ASM-S01 to S04)
+  stage      Boolean  @default(false)
+  /// Most trainee turns allowed (null = the simulator's default)
+  turnLimit  Int?
   createdAt  DateTime @default(now())
 
   @@index([courseId])

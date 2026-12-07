@@ -16,6 +16,7 @@ import { CATEGORY, CURRICULUM_VERSION, PRODUCT_COURSES } from "@/lib/academy-pro
 import { SALES_COURSES, SALES_PROGRAM, SALES_REFERENCES, SALES_SCENARIOS, SALES_VERSION } from "@/lib/academy-curriculum/sales";
 import { DEFAULT_REQS } from "@/lib/academy-program";
 import { ASM_COURSES, ASM_PROGRAM, ASM_REFERENCES, ASM_SIMS, ASM_VERSION } from "@/lib/academy-curriculum/advanced";
+import { ASSUMPTIVE_COURSE, ASSUMPTIVE_REFERENCES, ASSUMPTIVE_SIMS, ASSUMPTIVE_VERSION } from "@/lib/academy-curriculum/assumptive";
 
 const FLAG = "academy.seeded";
 let ready = false;
@@ -40,7 +41,7 @@ function ryzeosCourses(): SeedCourse[] {
 
 export async function ensureAcademy() {
   if (ready) return;
-  if (await db.setting.findUnique({ where: { key: FLAG } })) { await ensureProductCurriculum(); await ensureSalesProgram(); await ensureAdvancedSales(); ready = true; return; }
+  if (await db.setting.findUnique({ where: { key: FLAG } })) { await ensureProductCurriculum(); await ensureSalesProgram(); await ensureAdvancedSales(); await ensureAssumptiveSelling(); ready = true; return; }
   await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('academy.seeded'))`;
     if (await tx.setting.findUnique({ where: { key: FLAG } })) return;
@@ -82,6 +83,7 @@ export async function ensureAcademy() {
   await ensureProductCurriculum();
   await ensureSalesProgram();
   await ensureAdvancedSales();
+  await ensureAssumptiveSelling();
   ready = true;
 }
 
@@ -240,7 +242,8 @@ async function ensureAdvancedSales() {
     if ((again?.value as { version?: string } | null)?.version === ASM_VERSION) return;
     const cat = await tx.academyCategory.upsert({ where: { slug: "advanced-sales" }, update: { name: ASM_PROGRAM.title, description: ASM_PROGRAM.summary, archived: false },
       create: { slug: "advanced-sales", name: ASM_PROGRAM.title, description: ASM_PROGRAM.summary, emoji: "🏆", color: "#7c3aed", order: 4 } });
-    const keep = ASM_COURSES.map((c) => c.key);
+    // Course 13 (Assumptive Selling Mastery) has its own loader below and is never archived here.
+    const keep = [...ASM_COURSES.map((c) => c.key), ASSUMPTIVE_COURSE.key];
     const archived = await tx.academyCourse.updateMany({ where: { categoryId: cat.id, status: { not: "archived" }, NOT: { key: { in: keep } } }, data: { status: "archived" } });
     const counts = { courses: 0, lessons: 0, checks: 0, simulations: 0, references: 0, archived: archived.count };
     const ids = new Map<string, string>();
@@ -286,5 +289,69 @@ async function ensureAdvancedSales() {
     }
     await tx.setting.upsert({ where: { key: ASM_FLAG }, update: { value: { version: ASM_VERSION, ...counts, at: new Date().toISOString() } },
       create: { key: ASM_FLAG, value: { version: ASM_VERSION, ...counts, at: new Date().toISOString() } } });
+  }, { timeout: 120_000 });
+}
+
+const AS_FLAG = "academy.assumptiveSelling";
+
+/**
+ * Adds Assumptive Selling Mastery (David 2026-12-06) to Advanced Sales Mastery as Course 13, once per ASSUMPTIVE_VERSION:
+ * the course (20 lessons + checks, drawn course quiz of all 20, pass 90), its 10 Onyx simulations (assumptive scorecard),
+ * its Quick Reference entries and its assignment (sales reps and sales managers, like the other courses). It only adds:
+ * no other course, progress, attempt or certificate is touched. It is optional for the Elite Closer certificate unless
+ * management turns it on (program requirements `optionalCourses`), so certificates already earned stay valid.
+ */
+async function ensureAssumptiveSelling() {
+  if (!ASSUMPTIVE_VERSION) return;
+  const cur = await db.setting.findUnique({ where: { key: AS_FLAG } });
+  if ((cur?.value as { version?: string } | null)?.version === ASSUMPTIVE_VERSION) return;
+  await db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('academy.assumptiveSelling'))`;
+    const again = await tx.setting.findUnique({ where: { key: AS_FLAG } });
+    if ((again?.value as { version?: string } | null)?.version === ASSUMPTIVE_VERSION) return;
+    const cat = await tx.academyCategory.findUnique({ where: { slug: "advanced-sales" } });
+    const program = await tx.academyProgram.findUnique({ where: { key: ASM_PROGRAM.key } });
+    if (!cat || !program) return;
+    const counts = { courses: 0, lessons: 0, checks: 0, simulations: 0, references: 0 };
+    const sc = ASSUMPTIVE_COURSE;
+    const lessons = sc.modules.reduce((n, m) => n + m.lessons.length, 0);
+    let course = await tx.academyCourse.findUnique({ where: { key: sc.key }, select: { id: true } });
+    if (!course) {
+      const last = await tx.academyCourse.aggregate({ where: { categoryId: cat.id }, _max: { order: true } });
+      course = await tx.academyCourse.create({ data: {
+        categoryId: cat.id, key: sc.key, title: sc.title, summary: sc.summary, emoji: sc.emoji, audience: sc.audience, status: sc.status,
+        order: (last._max.order ?? 11) + 1, certificate: true, passScore: 90, examDraw: lessons, guide: sc.guide as unknown as Prisma.InputJsonValue,
+      }, select: { id: true } });
+      counts.courses++;
+      for (const [mi, m] of sc.modules.entries()) {
+        const mod = await tx.academyModule.create({ data: { courseId: course.id, title: m.title, summary: m.summary ?? "", order: mi } });
+        await tx.academyLesson.createMany({ skipDuplicates: true, data: m.lessons.map((l, li) => ({
+          moduleId: mod.id, title: l.title, emoji: l.emoji, summary: l.summary, minutes: l.minutes ?? 4, order: li, approval: "approved",
+          approvedAt: new Date(), legacySlug: l.legacySlug ?? null,
+          steps: l.steps as unknown as Prisma.InputJsonValue, quiz: (l.quiz ?? undefined) as Prisma.InputJsonValue | undefined,
+        })) });
+        counts.lessons += m.lessons.length;
+        counts.checks += m.lessons.filter((l) => l.quiz?.questions.length).length;
+      }
+      if (sc.assign?.roles.length) await tx.academyAssignment.createMany({ data: sc.assign.roles.map((roleKey) => ({ courseId: course!.id, roleKey, dueDays: sc.assign!.dueDays })) });
+    }
+    // Optional for Elite Closer by default (management can make it required in Manage > program settings).
+    const reqs = (program.requirements ?? {}) as Record<string, unknown>;
+    const optional = Array.isArray(reqs.optionalCourses) ? (reqs.optionalCourses as string[]) : [];
+    if (!optional.includes(sc.key) && !reqs.optionalSet) await tx.academyProgram.update({ where: { id: program.id }, data: { requirements: { ...reqs, optionalCourses: [...optional, sc.key], optionalSet: true } as Prisma.InputJsonValue } });
+    const simCourse = await tx.academyCourse.findUnique({ where: { key: ASM_COURSES.find((c) => c.guide.simulator)!.key }, select: { id: true } });
+    for (const x of ASSUMPTIVE_SIMS) {
+      const data = { title: x.title, persona: `${x.level} · ${x.style}`, objective: x.brief, focus: x.focus, difficulty: x.difficulty, order: x.order, active: true, kind: "simulation",
+        courseId: simCourse?.id ?? null, level: x.level, style: x.style, investment: x.investment, opening: x.opening, hidden: x.hidden, expected: x.expected, outcome: x.outcome,
+        inHome: true, rubric: "assumptive", stage: x.stage, turnLimit: x.turnLimit, criteria: x.focusText, mapCourses: [course.id] };
+      await tx.academyScenario.upsert({ where: { key: x.key }, update: {}, create: { key: x.key, ...data } });
+      counts.simulations++;
+    }
+    for (const r of ASSUMPTIVE_REFERENCES) {
+      await tx.academyReference.upsert({ where: { key: r.key }, update: {}, create: { key: r.key, programId: program.id, title: r.title, emoji: r.emoji, body: r.body, kind: r.kind, order: r.order } });
+      counts.references++;
+    }
+    await tx.setting.upsert({ where: { key: AS_FLAG }, update: { value: { version: ASSUMPTIVE_VERSION, ...counts, at: new Date().toISOString() } },
+      create: { key: AS_FLAG, value: { version: ASSUMPTIVE_VERSION, ...counts, at: new Date().toISOString() } } });
   }, { timeout: 120_000 });
 }

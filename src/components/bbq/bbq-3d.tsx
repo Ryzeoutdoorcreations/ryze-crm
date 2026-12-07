@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import {
-  BAR_H, COUNTER_H, DEPTH, TOP_T, faceFinish, faceHeight, fromYard, islandOutline, islandRuns, itemProblems, legOuterKey, pitFoot, runOf, toYard,
+  BAR_H, BLACKSTONE_NOTCH, COUNTER_H, DEPTH, TOP_T, faceFinish, frontSpan, faceHeight, fromYard, islandOutline, islandRuns, itemProblems, legOuterKey, pitFoot, runOf, toYard,
   type Accessory, type BbqDesign, type BbqPalette, type FaceKey, type Finish, type Firepit, type Island, type Pt, type Run,
 } from "@/lib/bbq-design";
 
@@ -227,15 +227,94 @@ const handle = (len: number, m: THREE.Material, vertical = false) => {
   for (const s of [-1, 1]) { const p = mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.09, 8), m); p.rotation.x = Math.PI / 2; p.position.set(vertical ? 0 : (s * len) / 2.4, vertical ? (s * len) / 2.4 : 0, 0.045); h.add(p); }
   return h;
 };
+/** The Blackstone's black control panel face: orange heat marks round the knobs, the silver band with the orange logo. */
+const blackstonePanelTex = () => {
+  const hit = texCache.get("blackstonePanel"); if (hit) return hit;
+  const W = 1100, H = Math.round((W * BLACKSTONE_NOTCH.drop) / BLACKSTONE_NOTCH.w);
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#151517"; g.fillRect(0, 0, W, H);
+  g.strokeStyle = "#2c2c30"; g.lineWidth = 6; g.strokeRect(3, 3, W - 6, H - 6);
+  // Heat marks: a dashed orange-to-white arc round each burner knob.
+  for (const u of BS_KNOBS) {
+    const x = u * W, y = 0.34 * H, r = 0.15 * H;
+    for (let k = 0; k < 9; k++) {
+      const a = Math.PI * (0.75 + (k / 8) * 0.9);
+      g.strokeStyle = k < 4 ? "#f26a1b" : "#e8e8e8"; g.lineWidth = 5;
+      g.beginPath(); g.moveTo(x + Math.cos(a) * r, y + Math.sin(a) * r); g.lineTo(x + Math.cos(a) * (r + 12), y + Math.sin(a) * (r + 12)); g.stroke();
+    }
+  }
+  // Silver band with the orange BLACKSTONE logo.
+  const bx0 = 0.3 * W, bx1 = 0.86 * W, by0 = 0.64 * H, by1 = 0.94 * H;
+  const grad = g.createLinearGradient(0, by0, 0, by1); grad.addColorStop(0, "#9a9ca1"); grad.addColorStop(1, "#5d5f64");
+  g.fillStyle = grad; g.beginPath(); g.moveTo(bx0 + 40, by0); g.lineTo(bx1 - 40, by0); g.lineTo(bx1, by1); g.lineTo(bx0, by1); g.closePath(); g.fill();
+  g.fillStyle = "#f26a1b"; g.font = `900 ${Math.round((by1 - by0) * 0.72)}px Arial, Helvetica, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle";
+  g.fillText("BLACKSTONE", (bx0 + bx1) / 2, (by0 + by1) / 2 + 2, bx1 - bx0 - 90);
+  // Small white logo and instructions.
+  g.fillStyle = "#eeeeee"; g.font = `700 ${Math.round(H * 0.07)}px Arial, sans-serif`; g.textAlign = "left"; g.fillText("BLACKSTONE", 0.035 * W, 0.62 * H);
+  g.fillStyle = "#bdbdbd"; for (let k = 0; k < 5; k++) g.fillRect(0.035 * W, 0.7 * H + k * 0.045 * H, 0.16 * W - (k % 2) * 30, 0.018 * H);
+  for (let k = 0; k < 6; k++) g.fillRect(0.9 * W, 0.2 * H + k * 0.05 * H, 0.07 * W - (k % 3) * 10, 0.02 * H);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  texCache.set("blackstonePanel", t);
+  return t;
+};
+/** Where the Blackstone's 4 burner knobs sit across its panel (0 = left edge, 1 = right). */
+const BS_KNOBS = [0.33, 0.51, 0.69, 0.87];
+/**
+ * Built-in Blackstone griddle (David's photo, 2026-12-06): black body set into a 36″ countertop cutout, low domed black lid
+ * with a black handle and orange end caps, and the black front control panel (4 knobs, orange logo) set in a notch dropped
+ * below the countertop, the tile wrapping round the notch. The countertop notch itself is cut in buildIsland.
+ */
+function buildBlackstone(g: THREE.Group, m: Mats) {
+  const top = COUNTER_H, nw = BLACKSTONE_NOTCH.w, drop = BLACKSTONE_NOTCH.drop;
+  const black = new THREE.MeshStandardMaterial({ color: "#19191b", metalness: 0.35, roughness: 0.6 });
+  const lidMat = new THREE.MeshStandardMaterial({ color: "#1f1f22", metalness: 0.25, roughness: 0.5 });
+  const orange = new THREE.MeshStandardMaterial({ color: "#f26a1b", metalness: 0.1, roughness: 0.45 });
+  const w = 3.1; // body sits on the countertop just past the 36″ cutout
+  // Body and the griddle top's steel edge.
+  g.add(box(w, 0.2, 1.85, black, 0, top + 0.1, -0.95));
+  g.add(box(w - 0.08, 0.05, 1.7, m.darkSteel, 0, top + 0.225, -0.95));
+  // Lid: a low dome across the front-to-back depth, run the full width.
+  const zF = 0.1, zB = 1.8, lh = 0.24, dome = 0.52;
+  const sh = new THREE.Shape();
+  sh.moveTo(zF, 0); sh.lineTo(zF, lh); sh.quadraticCurveTo((zF + zB) / 2, dome, zB, lh); sh.lineTo(zB, 0); sh.closePath();
+  const lid = mesh(new THREE.ExtrudeGeometry(sh, { depth: w - 0.06, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.04, bevelSegments: 3, curveSegments: 24 }), lidMat);
+  lid.rotation.y = Math.PI / 2; lid.position.set(-(w - 0.06) / 2, top + 0.25, 0); g.add(lid);
+  // Embossed round logo on the lid top.
+  const badge = mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.012, 32), m.darkSteel, 0, top + 0.25 + 0.41, -0.85); badge.rotation.x = -0.08; g.add(badge);
+  // Handle: black bar with orange end caps, across the lid's front.
+  const hy = top + 0.25 + lh * 0.7, hz = -zF + 0.1;
+  const bar = mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.05, 16), black, 0.25, hy, hz); bar.rotation.z = Math.PI / 2; g.add(bar);
+  for (const s of [-1, 1]) {
+    const post = mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.16, 10), black, 0.25 + s * 0.5, hy, hz - 0.08); post.rotation.x = Math.PI / 2; g.add(post);
+    const cap = mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.07, 18), orange, 0.25 + s * 0.5, hy, hz); cap.rotation.z = Math.PI / 2; g.add(cap);
+  }
+  // Front control panel in the notch, standing just proud of the island's face.
+  const py = top - 0.03 - drop / 2;
+  const face = new THREE.MeshStandardMaterial({ map: blackstonePanelTex(), metalness: 0.3, roughness: 0.5 });
+  g.add(mesh(new THREE.BoxGeometry(nw, drop, 0.08), [black, black, black, black, face, black], 0, py, 0.06));
+  for (const u of BS_KNOBS) {
+    const x = -nw / 2 + u * nw, y = top - 0.03 - drop * 0.34;
+    const k = mesh(new THREE.CylinderGeometry(0.085, 0.095, 0.11, 20), black, x, y, 0.15); k.rotation.x = Math.PI / 2; g.add(k);
+    g.add(box(0.025, 0.06, 0.02, orange, x, y + 0.045, 0.21));
+  }
+  { const ig = mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.06, 12), black, -nw / 2 + 0.12 * nw, top - 0.03 - drop * 0.42, 0.12); ig.rotation.x = Math.PI / 2; g.add(ig); }
+  // The tile wraps round the notch: two sides and the bottom, flush with the countertop edge.
+  const fw = 0.11, fd = OVER, fz = fd / 2;
+  for (const s of [-1, 1]) g.add(box(fw, drop + fw, fd, m.counter, s * (nw / 2 + fw / 2), top - TOP_T - (drop + fw - TOP_T) / 2, fz));
+  g.add(box(nw + fw * 2, fw, fd, m.counter, 0, top - drop - fw / 2 - 0.03, fz));
+}
 /**
  * One price book item, in its own coordinates: origin on the cook-side face at ground level, +X along the run, +Z out
- * toward the cook. `under` = how much of the front is taken by a grill above (so doors go below it).
+ * toward the cook. `span` = where a front item's top and bottom are (from frontSpan: under the countertop or a grill, or moved down).
  */
-function buildItem(a: Accessory, m: Mats, under: number): THREE.Group {
+function buildItem(a: Accessory, m: Mats, span: { bottom: number; top: number } | null): THREE.Group {
   const g = new THREE.Group();
   const w = a.w, top = COUNTER_H;
   if (a.mount === "top") {
-    if (a.kind === "grill") {
+    if (a.kind === "blackstone") {
+      buildBlackstone(g, m);
+    } else if (a.kind === "grill") {
       g.add(box(w, 0.72, 0.06, m.steel, 0, top - TOP_T - 0.38, 0.03)); // control panel
       knobs(g, Math.max(3, Math.round(w * 1.5)), w * 0.8, top - TOP_T - 0.4, 0.08, m.black);
       g.add(box(w - 0.04, 0.22, 1.85, m.steel, 0, top + 0.11, -1.0)); // firebox lip
@@ -261,8 +340,8 @@ function buildItem(a: Accessory, m: Mats, under: number): THREE.Group {
       if (cook) { g.add(box(w, 0.45, 0.06, m.steel, 0, top - TOP_T - 0.25, 0.03)); knobs(g, a.kind === "griddle" ? 3 : 2, w * 0.7, top - TOP_T - 0.25, 0.08, m.black); }
     }
   } else if (a.mount === "front") {
-    const yTop = top - TOP_T - (under > 0 ? under + 0.12 : 0.28);
-    const h = Math.max(0.6, Math.min(a.h, yTop - 0.25));
+    const yTop = span?.top ?? top - TOP_T - 0.28;
+    const h = span ? span.top - span.bottom : Math.max(0.6, Math.min(a.h, yTop - 0.25));
     const y = yTop - h / 2;
     const panel = (pw: number, ph: number, px: number, py: number, mat = m.steel) => { const p = box(pw, ph, 0.05, mat, px, py, 0.025); g.add(p); return p; };
     const frame = () => panel(w, h, 0, y, m.darkSteel);
@@ -309,7 +388,8 @@ function buildIsland(i: Island, n: number, design: BbqDesign, acc: Map<string, A
     const toe = box(e.len, 0.06, 0.02, m.black, (e.a.x + e.b.x) / 2 + e.out.x * 0.01, 0.03, (e.a.z + e.b.z) / 2 + e.out.z * 0.01); toe.rotation.y = yaw(e.out); toe.castShadow = false; g.add(toe);
   }
   // Countertop: 1½″ overhang all round except where a bar wall rises.
-  const poly = offsetPoly(edges, edges.map((e) => (barOn(e.key) ? 0 : OVER)));
+  const offs = edges.map((e) => (barOn(e.key) ? 0 : OVER));
+  const poly = notchBlackstones(offsetPoly(edges, offs), edges, offs, i, design.items.filter((p) => p.island === n && acc.get(p.productId)?.kind === "blackstone"));
   g.add(slab(poly, TOP_T, COUNTER_H, m.counter));
   // Bar: a raised wall along the edge, faced like that side, with a bar top hanging out over the stools.
   for (const e of edges) {
@@ -339,8 +419,7 @@ function buildIsland(i: Island, n: number, design: BbqDesign, acc: Map<string, A
   for (const p of mine) {
     const a = acc.get(p.productId); if (!a || a.mount === "none") continue;
     const R = runOf(i, p.run);
-    const grillAbove = a.mount === "front" ? mine.some((q) => { const b = acc.get(q.productId); return b?.mount === "top" && q.run === p.run && Math.abs(q.at - p.at) < (a.w + b.w) / 2; }) : false;
-    const item = buildItem(a, m, grillAbove ? 0.85 : 0);
+    const item = buildItem(a, m, a.mount === "front" ? frontSpan(design, acc, p) : null);
     placeOnRun(item, R, p.at);
     item.userData.uid = p.uid;
     if (p.uid === selected || bad.has(p.uid)) {
@@ -353,6 +432,27 @@ function buildIsland(i: Island, n: number, design: BbqDesign, acc: Map<string, A
     g.add(item);
   }
   return g;
+}
+/**
+ * Cuts the Blackstone's front panel notch out of the countertop outline: the countertop stops at the island's face for the
+ * panel's width, so the panel sits in the notch (David's photo).
+ */
+function notchBlackstones(poly: Pt[], edges: ReturnType<typeof islandOutline>, offs: number[], i: Island, items: { run: Run; at: number }[]): Pt[] {
+  if (!items.length) return poly;
+  const extra = new Map<number, { t: number; pts: Pt[] }[]>();
+  const hw = BLACKSTONE_NOTCH.w / 2;
+  for (const p of items) {
+    const key: FaceKey = p.run === "main" ? "front" : p.run === "leg" ? "legInner" : (p.run as FaceKey);
+    const k = edges.findIndex((e) => e.key === key); if (k < 0 || !offs[k]) continue;
+    const R = runOf(i, p.run), o = offs[k];
+    const at = (s: number, d: number): Pt => ({ x: R.start.x + R.dir.x * (p.at + s) + R.normal.x * d, z: R.start.z + R.dir.z * (p.at + s) + R.normal.z * d });
+    const a = poly[k], b = poly[(k + 1) % poly.length], ex = b.x - a.x, ez = b.z - a.z;
+    const pts = [at(-hw, o), at(-hw, 0), at(hw, 0), at(hw, o)];
+    if (ex * R.dir.x + ez * R.dir.z < 0) pts.reverse();
+    const t = (pts[0].x - a.x) * ex + (pts[0].z - a.z) * ez;
+    extra.set(k, [...(extra.get(k) ?? []), { t, pts }]);
+  }
+  return poly.flatMap((p, k) => [p, ...(extra.get(k) ?? []).sort((x, y) => x.t - y.t).flatMap((x) => x.pts)]);
 }
 function placeOnRun(o: THREE.Object3D, R: ReturnType<typeof islandRuns>[number], at: number) {
   o.position.set(R.start.x + R.dir.x * at, 0, R.start.z + R.dir.z * at);

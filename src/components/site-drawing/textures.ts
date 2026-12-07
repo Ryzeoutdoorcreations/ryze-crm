@@ -7,7 +7,7 @@ import { PAVER_COLORS, type DrawFill, type ProductDraw, type Shape } from "@/lib
 
 /** A repeating fill: one copy of `url` covers `ft` feet across (and `h` feet down when the picture isn't square). */
 export type Fill = { key: string; url: string; ft: number; h?: number };
-export type SwatchProduct = { id: string; swatch?: boolean; swatchFt?: number | null; v?: number; draw?: ProductDraw | null };
+export type SwatchProduct = { id: string; name?: string; swatch?: boolean; swatchFt?: number | null; v?: number; draw?: ProductDraw | null };
 
 const cache = new Map<string, string>();
 /** Same numbers every time, so a pattern never shimmers between redraws. */
@@ -32,9 +32,12 @@ const PAINTERS: Record<string, Painter> = {
       c.beginPath(); c.moveTo(x, y); c.lineTo(x + (r() - 0.5) * 2, y - l); c.stroke();
     }
   } },
-  putting_green: { ft: 2, paint: (c, s, r) => {
-    c.fillStyle = "#3f9b3a"; c.fillRect(0, 0, s, s);
-    for (let i = 0; i < 3000; i++) { c.fillStyle = `rgba(${30 + r() * 40},${120 + r() * 60},${40 + r() * 30},.7)`; c.fillRect(r() * s, r() * s, 1.2, 1.2); }
+  // Putting green (David 2026-12-06): short, smooth, brighter than main turf, with mowing stripes so it reads as a green
+  putting_green: { ft: 8, paint: (c, s, r) => {
+    c.fillStyle = "#5fb043"; c.fillRect(0, 0, s, s);
+    const bands = 4, bw = s / bands;
+    for (let i = 0; i < bands; i++) { c.fillStyle = i % 2 ? "rgba(255,255,255,.07)" : "rgba(20,60,10,.08)"; c.fillRect(i * bw, 0, bw, s); }
+    for (let i = 0; i < 5200; i++) { const t = r(); c.fillStyle = t < 0.5 ? `rgba(${120 + r() * 50},${190 + r() * 40},${90 + r() * 30},.55)` : `rgba(${40 + r() * 25},${110 + r() * 30},${30 + r() * 20},.5)`; c.fillRect(r() * s, r() * s, 1, 1); }
   } },
   // pavers in every colour (Tan blend is "pavers"): see PAVER_COLORS
   ...Object.fromEntries(PAVER_COLORS.filter((pc) => !pc.photo && pc.lo && pc.hi && pc.mortar).map((pc): [string, Painter] => [pc.key, { ft: 4, paint: (c, s, r) => {
@@ -150,6 +153,8 @@ export function fillFor(s: Shape, products: Map<string, SwatchProduct>): Fill | 
     if (pat) return builtInFill(pat);
     if (p?.swatch) return { key: `p-${p.id}`, url: `/settings/price-book/swatch/${p.id}${p.v ? `?v=${p.v}` : ""}`, ft: p.swatchFt && p.swatchFt > 0 ? p.swatchFt : 4 };
   }
+  // older drawings saved a putting green item as turf: it still gets the putting green look (David 2026-12-06)
+  if (s.category === "turf" && s.items.some((it) => /putting/i.test(products.get(it.productId)?.name ?? ""))) return builtInFill("putting_green");
   return builtInFill(s.category);
 }
 

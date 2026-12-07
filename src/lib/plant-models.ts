@@ -147,3 +147,12 @@ export function plantGlyph(k: PlantModelKey, name = ""): GlyphPart[] {
         { d: Array.from({ length: 10 }, (_, i) => { const a = ((i + 0.5) / 10) * Math.PI * 2; return circle(Math.cos(a) * 0.62, Math.sin(a) * 0.62, 0.2); }).join(""), fill: "none", stroke: lg, w: 1 }];
   }
 }
+
+/** Top view of the putting green cup & flag (David 2026-12-06): the cup with a little black and white checkered flag. */
+export function flagGlyph(): GlyphPart[] {
+  let dark = "", light = "";
+  const x0 = 0.05, y0 = -0.9, sq = 0.2;
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) { const d = `M${f2(x0 + i * sq)},${f2(y0 + j * sq)}h${sq}v${sq}h${-sq}Z`; if ((i + j) % 2) light += d; else dark += d; }
+  return [{ d: circle(0, 0, 0.95), fill: "rgba(255,255,255,.9)", stroke: "#334155", w: 1.4 }, { d: circle(0, 0, 0.32), fill: "#111827" },
+    { d: `M0,0L${x0},${y0}`, stroke: "#111827", w: 1.4 }, { d: dark, fill: "#111827" }, { d: light, fill: "#ffffff", stroke: "#111827", w: 0.6 }];
+}

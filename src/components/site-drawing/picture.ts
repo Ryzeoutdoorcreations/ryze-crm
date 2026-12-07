@@ -5,8 +5,8 @@
  */
 import { strokeBrick } from "./brick-line";
 import { fillFor, type SwatchProduct } from "./textures";
-import { plantGlyph, plantModelOf } from "@/lib/plant-models";
-import { areaSqFt, categoryOf, dashArray, isTurfItem, turfRolls, perOf, rollSpec, edgeFt, fmtMeasure, measureAll, isReference, isOutline, symbolFt, type DrawingData, type DrawSymbol, type ProductDraw, type Pt, type Shape } from "@/lib/site-drawing";
+import { flagGlyph, plantGlyph, plantModelOf } from "@/lib/plant-models";
+import { areaSqFt, categoryOf, dashArray, isTurfItem, turfRolls, perOf, rollSpec, edgeFt, fmtMeasure, measureAll, isReference, isOutline, isPuttingFlag, symbolFt, type DrawingData, type DrawSymbol, type ProductDraw, type Pt, type Shape } from "@/lib/site-drawing";
 
 const TILE = 256;
 const worldPx = (p: Pt, z: number): [number, number] => {
@@ -116,11 +116,13 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   const order = [...shapes].sort((a, b) => (a.z ?? 0) - (b.z ?? 0) || (isReference(b.category) ? 1 : 0) - (isReference(a.category) ? 1 : 0) || ["area", "line", "count", "text"].indexOf(a.kind) - ["area", "line", "count", "text"].indexOf(b.kind)
     // same as the drawing screen: on the same layer, smaller areas sit on top of bigger ones (pavers inside turf)
     || (a.kind === "area" && b.kind === "area" ? areaSqFt(b.points) - areaSqFt(a.points) : 0));
+  const flagOf = (s: Shape) => s.kind === "count" && isPuttingFlag(`${(s.items[0] && products.get(s.items[0].productId)?.name) || ""} ${s.label}`);
   /** A tree / plant's top-view symbol for its picked look (David 2026-12-06), `r` px round (x, y). */
   const drawPlant = (ctx: CanvasRenderingContext2D, s: Shape, x: number, y: number, r: number, lw: number) => {
     const pr = s.items[0] ? products.get(s.items[0].productId) : undefined, k = plantModelOf(s, pr, s.label, symbolFt(s));
+    const parts = flagOf(s) ? flagGlyph() : plantGlyph(k, pr?.name ?? s.label);
     ctx.save(); ctx.translate(x, y); ctx.scale(r, r); ctx.setLineDash([]); ctx.lineJoin = "round"; ctx.lineCap = "round";
-    for (const gp of plantGlyph(k, pr?.name ?? s.label)) {
+    for (const gp of parts) {
       const path = new Path2D(gp.d);
       if (gp.fill && gp.fill !== "none") { ctx.fillStyle = gp.fill; ctx.fill(path); }
       if (gp.stroke) { ctx.strokeStyle = gp.stroke; ctx.lineWidth = ((gp.w ?? 1) * lw) / r; ctx.stroke(path); }
@@ -186,7 +188,7 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
     } else if (s.kind === "count") {
       const r = Math.max(10, symbolFt(s) / ftPx / 2);
       for (const [x, y] of xy) {
-        if (s.category === "tree") { drawPlant(ctx, s, x, y, r, 1.6); continue; }
+        if (s.category === "tree" || flagOf(s)) { drawPlant(ctx, s, x, y, r, 1.6); continue; }
         ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = c.color + "40"; ctx.fill();
         ctx.lineWidth = 2.5; ctx.strokeStyle = c.color; ctx.stroke();
         ctx.beginPath(); ctx.arc(x, y, r * 0.45, 0, Math.PI * 2); ctx.fillStyle = c.color; ctx.fill();
@@ -327,7 +329,7 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
         }
       } else {
         const r0 = 12, cx = sx + sw / 2, cy = sy + sh / 2;
-        if (s.category === "tree") drawPlant(ctx, s, cx, cy, r0 * 1.4, 1.6);
+        if (s.category === "tree" || flagOf(s)) drawPlant(ctx, s, cx, cy, r0 * 1.4, 1.6);
         else {
           ctx.beginPath(); ctx.arc(cx, cy, r0, 0, Math.PI * 2); ctx.fillStyle = c.color + "40"; ctx.fill();
           ctx.lineWidth = 2.5; ctx.strokeStyle = c.color; ctx.stroke();

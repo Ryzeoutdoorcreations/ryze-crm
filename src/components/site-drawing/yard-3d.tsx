@@ -16,12 +16,12 @@ import { buildPergola, dims as pergolaDims, type Palette } from "@/components/pe
 import { build as buildBbq, bounds as bbqBounds } from "@/components/bbq/bbq-3d";
 import type { PergolaDesign } from "@/lib/pergola-design";
 import type { Accessory, BbqDesign, BbqPalette } from "@/lib/bbq-design";
-import { BLOCK_H_IN, BLOCK_L_IN, blockOf, wallLayers, wallColor, categoryForProduct, categoryOf, paverOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
+import { isPuttingFlag, BLOCK_H_IN, BLOCK_L_IN, blockOf, wallLayers, wallColor, categoryForProduct, categoryOf, paverOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
 import { builtInFill, fillFor, type Fill, type SwatchProduct } from "./textures";
 import { centroid, makeFrame, polyArea, type XY } from "./geometry";
 import { bbqPieces, boxCenter, modelSpot, pergolaPieces, turnedCenter } from "@/lib/drawing-designs";
 import { plantModelOf } from "@/lib/plant-models";
-import { plantMesh } from "./plants-3d";
+import { plantMesh, puttingFlag } from "./plants-3d";
 import { doorDef, doorOnWall, nearestWall, type DoorDef } from "@/lib/house-doors";
 
 export type YardProduct = SwatchProduct & { name: string; unit: string; section?: string | null; symbol?: string | null; draw?: ProductDraw | null };
@@ -505,6 +505,8 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
               } else if (part.kind === "line") g.add(band(part.pts as XY[], false, 0.5, part.category === "structure" ? WALL_H : 0.6, 0, () => mat(part.color ?? "#cbc3b5")));
             }
             yard.add(g);
+          } else if (isPuttingFlag(name)) {
+            const f = puttingFlag(); f.position.set(x, 0, z); f.rotation.y = (-(s.rot ?? 0) * Math.PI) / 180 - 0.6; yard.add(f);
           } else if (k === "tree") {
             // the look picked on this plant, else on its price book item, else guessed from the name and size (David 2026-12-06)
             const pm = plantMesh(plantModelOf(s, s.items[0] ? products.get(s.items[0].productId) : null, name, d), d, Math.round(x * 7 + z * 13) & 255, name);

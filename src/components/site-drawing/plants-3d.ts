@@ -256,3 +256,29 @@ export function plantMesh(k: PlantModelKey, d: number, seed: number, name = ""):
   g.traverse((c) => { if ((c as THREE.Mesh).isMesh) { c.castShadow = true; c.receiveShadow = true; } });
   return g;
 }
+
+/** The putting green cup & flag kit (David 2026-12-06): a black and white checkered flag about 2 ft tall over the cup. */
+export function puttingFlag(): THREE.Group {
+  const g = new THREE.Group();
+  const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.02, 24), mat("#0b0b0b", { roughness: 0.9 })); cup.position.y = 0.075; g.add(cup);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.02, 6, 24), mat("#f8fafc")); rim.rotation.x = Math.PI / 2; rim.position.y = 0.08; g.add(rim);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 2, 8), mat("#f8fafc", { roughness: 0.4 })); pole.position.y = 1; g.add(pole);
+  const tip = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), mat("#f8fafc")); tip.position.y = 2.01; g.add(tip);
+  // checkered cloth from a small canvas (4 x 3 squares); plain black if the browser can't draw one
+  let flagMat: THREE.Material = mat("#111827", { side: THREE.DoubleSide });
+  if (typeof document !== "undefined") {
+    const cv = document.createElement("canvas"); cv.width = 64; cv.height = 48; const c = cv.getContext("2d");
+    if (c) {
+      for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) { c.fillStyle = (i + j) % 2 ? "#ffffff" : "#111111"; c.fillRect(i * 16, j * 16, 16, 16); }
+      const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.magFilter = THREE.NearestFilter;
+      flagMat = new THREE.MeshStandardMaterial({ map: tex, side: THREE.DoubleSide, roughness: 0.8 });
+    }
+  }
+  const cloth = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.42, 6, 1), flagMat);
+  const pos = cloth.geometry.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) { const x = pos.getX(i) + 0.3; pos.setZ(i, Math.sin(x * 7) * 0.04 * x); }
+  pos.needsUpdate = true; cloth.geometry.computeVertexNormals();
+  cloth.position.set(0.32, 1.78, 0); g.add(cloth);
+  g.traverse((o) => { if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  return g;
+}

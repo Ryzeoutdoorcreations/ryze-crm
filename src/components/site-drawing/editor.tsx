@@ -34,7 +34,8 @@ import { EMPTY_BBQ, EMPTY_FIREPIT, bbqLines, bbqPalette, frontEdge, newFirepit, 
 import { bbqPieces, boxCenter, pergolaPieces, placePieces, turnedCenter } from "@/lib/drawing-designs";
 import { saveDrawingDesign } from "@/app/(app)/drawings/actions";
 import { DOOR_TYPES, doorDef, doorOnWall, nearestWall, type DoorType } from "@/lib/house-doors";
-import { plantGlyph, plantModel, plantModelOf } from "@/lib/plant-models";
+import { flagGlyph, plantGlyph, plantModel, plantModelOf } from "@/lib/plant-models";
+import { isPuttingFlag } from "@/lib/site-drawing";
 import { PlantModelPicker } from "./plant-model-picker";
 
 // The pergola / BBQ builders (three.js) only load when one of the tools is opened
@@ -1704,6 +1705,9 @@ export function SiteDrawingEditor(p: Props) {
         sy ? symbolEl(sy, x, y, rot, i)
           : prod?.swatch
           ? <image key={i} href={`/settings/price-book/swatch/${prod.id}?v=${prod.v ?? 0}`} x={x - r} y={y - r} width={r * 2} height={r * 2} />
+          : isPuttingFlag(`${prod?.name ?? ""} ${s.label}`) ? <g key={i} transform={`translate(${x},${y}) scale(${r})`} data-flag="1">
+              {flagGlyph().map((gp, k) => <path key={k} d={gp.d} fill={gp.fill ?? "none"} stroke={gp.stroke ?? "none"} strokeWidth={gp.w ?? 1} vectorEffect="non-scaling-stroke" />)}
+            </g>
           : s.category === "tree" ? <g key={i} transform={`translate(${x},${y}) scale(${r})`} data-plant={plantModelOf(s, prod, s.label, r * 2)}>
               {plantGlyph(plantModelOf(s, prod, s.label, r * 2), prod?.name ?? s.label).map((gp, k) => <path key={k} d={gp.d} fill={gp.fill ?? "none"} stroke={gp.stroke ?? "none"} strokeWidth={gp.w ?? 1} vectorEffect="non-scaling-stroke" />)}
             </g>

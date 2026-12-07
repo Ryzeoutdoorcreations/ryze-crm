@@ -39,7 +39,7 @@ const isKind = (k: MKey): k is Kind => k === "pergola" || k === "bbq" || k === "
 export type PieceMove = { id: string; x: number; z: number; rot: number; gone?: boolean };
 type Placed = { x: number; z: number; rot: number };
 
-const WALL_H = 9, EAVE = 1.5, PITCH = 5 / 12;
+const WALL_H = 9, EAVE = 1.5, PITCH = 5 / 12, YARD_WALL_H = 6;
 const STUCCO = "#e4dccd", ROOF = "#7a6e66", GROUND = "#d9ccb0";
 
 // ───────────── small builders ─────────────
@@ -178,13 +178,19 @@ function buildHouse(raw: XY[], doors: YardDoor[] = [], taken = new Set<string>()
       const gl = new THREE.Mesh(new THREE.BoxGeometry(3.1, 4.1, 0.12), glass); gl.position.set(px + nx * 0.08, 4.6, pz + nz * 0.08); gl.rotation.y = yaw; g.add(gl);
     }
   }
-  // Roof: eaves 1.5 ft past the walls, sloping up to an inset ridge (a hip roof); flat cap on top when it can't close
-  const eave = offsetPoly(pts, -EAVE);
+  g.add(hipRoof(pts, EAVE, WALL_H));
+  return g;
+}
+
+/** A hip roof over an outline: eaves `eaveOut` ft past it, sloping up at the house pitch to an inset ridge; flat cap when it can't close. */
+function hipRoof(pts: XY[], eaveOut: number, y0: number) {
+  const g = new THREE.Group();
+  const eave = offsetPoly(pts, -eaveOut);
   let lo = 0, hi = 0;
   for (const p of eave) for (const q of eave) hi = Math.max(hi, Math.hypot(p[0] - q[0], p[1] - q[1]));
   hi /= 2;
   for (let k = 0; k < 28; k++) { const mid = (lo + hi) / 2; if (insetOk(eave, offsetPoly(eave, mid))) lo = mid; else hi = mid; }
-  const inset = lo * 0.995, top = offsetPoly(eave, inset), rise = inset * PITCH, y0 = WALL_H;
+  const inset = lo * 0.995, top = offsetPoly(eave, inset), rise = inset * PITCH;
   const pos: number[] = [];
   const tri = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) => pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
   for (let i = 0; i < eave.length; i++) {
@@ -200,6 +206,28 @@ function buildHouse(raw: XY[], doors: YardDoor[] = [], taken = new Set<string>()
   // fascia board round the eaves
   g.add(band(eave, true, 0.15, 0.6, y0 - 0.45, () => mat("#f1ece4")));
   return g;
+}
+
+/** Covered patio (David 2026-12-06): posts and a roof, no walls. Posts stand at the corners and every ~10 ft, but not along the house. */
+function buildPatio(raw: XY[], roof: "flat" | "pitch", houses: XY[][]) {
+  const g = new THREE.Group(), pts = dedupe(raw);
+  if (pts.length < 3) return g;
+  const nearHouse = ([x, z]: XY) => houses.some((h) => h.some((a, i) => { const b = h[(i + 1) % h.length]; const dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / L2)); return Math.hypot(a[0] + dx * t - x, a[1] + dz * t - z) < 1.5; }));
+  const inner = offsetPoly(pts, 0.4), postH = roof === "flat" ? WALL_H - 0.6 : WALL_H, postM = mat("#efe9df");
+  for (let i = 0; i < inner.length; i++) {
+    const a = inner[i], b = inner[(i + 1) % inner.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(L / 10));
+    for (let k = 0; k < n; k++) {
+      const p: XY = [a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n];
+      if (nearHouse(p) || nearHouse(pts[i]) && k === 0) continue;
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.5, postH, 0.5), postM); post.position.set(p[0], postH / 2, p[1]); g.add(post);
+    }
+  }
+  if (roof === "pitch") g.add(hipRoof(pts, 1, WALL_H));
+  else {
+    const out = offsetPoly(pts, -0.75);
+    g.add(slab(out, [], 0.6, WALL_H - 0.6, mat("#e9e4da"), mat("#f1ece4")));
+  }
+  return shadowed(g);
 }
 
 function pathLight(x: number, z: number) {
@@ -401,7 +429,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
     const yard = new THREE.Group(); scene.add(yard);
     const order = [...shapes].sort((a, b) => (a.z ?? 0) - (b.z ?? 0));
     const sideM = mat("#9a9184");
-    const houses: XY[][] = [];
+    const houses: XY[][] = [], patios: { pts: XY[]; roof: "flat" | "pitch" }[] = [];
     // doors on the house (David 2026-12-05): each house / wall line takes the doors drawn on it
     const doors: YardDoor[] = shapes.filter((s) => s.category === "door" && s.points.length >= 2).map((s) => {
       const [a, b] = ft.get(s.id)!;
@@ -438,6 +466,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
       if (s.kind === "area") {
         if (pts.length < 3) continue;
         if (k === "house") { houses.push(pts); yard.add(buildHouse(pts, doors, doorsTaken)); continue; }
+        if (k === "patio") { patios.push({ pts, roof: s.roof === "pitch" ? "pitch" : "flat" }); continue; }
         if (k === "cutout") { // a pool or anything that's already there
           // sits above every flat surface, so it shows whatever it was drawn on top of
           const water = slab(pts, [], 0.02, 0.17 + lift(), mat("#3fa7d6", { roughness: 0.15, metalness: 0.1 }), mat("#3fa7d6")); yard.add(water);
@@ -463,9 +492,11 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
         if (pts.length < 2) continue;
         if (k === "door") continue; // built into the house or wall it's on
         if (k === "structure") {
-          yard.add(band(pts, false, 0.5, WALL_H, 0, () => mat(STUCCO)));
+          // a wall drawn with the Wall tool is a 6 ft yard wall (David 2026-12-06); one with a door on it is a house wall (9 ft)
+          const on = doorsOn(pts, false, doors, doorsTaken);
+          yard.add(band(pts, false, 0.5, on.length ? WALL_H : YARD_WALL_H, 0, () => mat(STUCCO)));
           // a door on a hand-drawn wall shows on both faces
-          for (const d of doorsOn(pts, false, doors, doorsTaken)) {
+          for (const d of on) {
             const [a, b] = d.ab, L = Math.hypot(b[0] - a[0], b[1] - a[1]), nx = -(b[1] - a[1]) / L, nz = (b[0] - a[0]) / L;
             for (const sg of [1, -1]) { const m = doorMesh(a, b, nx * sg, nz * sg, d.door.def); m.position.x += nx * sg * 0.25; m.position.z += nz * sg * 0.25; yard.add(m); }
           }
@@ -523,6 +554,8 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
     }
 
     if (symFrom >= 0) symObjs = yard.children.slice(symFrom);
+    // covered patios last, so their posts skip the house walls whatever order they were drawn in
+    for (const pt of patios) yard.add(buildPatio(pt.pts, pt.roof, houses));
 
     // ── the client's pergola and BBQ designs: added by the rep, placed and movable ──
     const models = new Map<MKey, THREE.Group>();

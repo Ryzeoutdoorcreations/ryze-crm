@@ -104,6 +104,14 @@ function HouseChip({ on, onClick }: { on: boolean; onClick: () => void }) {
     <span className="grid h-9 w-9 place-items-center rounded-lg border border-slate-300 bg-slate-200 text-lg">🏠</span>
     <span className="w-full text-center">House</span></button>;
 }
+const PATIO_FILL = "patio";
+/** Covered patio (David 2026-12-06): a roof on posts with no walls in 3D. */
+function PatioChip({ on, onClick }: { on: boolean; onClick: () => void }) {
+  return <button type="button" onClick={onClick} aria-pressed={on} title="Covered patio" aria-label="Fill as a covered patio" data-testid="fill-patio"
+    className={`flex w-14 shrink-0 flex-col items-center gap-1 rounded-xl p-1 text-[10px] font-medium leading-tight text-slate-700 ${on ? "bg-orange-50 ring-2 ring-orange-500" : "hover:bg-slate-100"}`}>
+    <span className="grid h-9 w-9 place-items-center rounded-lg border border-slate-300 bg-stone-200 text-lg">⛱️</span>
+    <span className="w-full text-center">Covered patio</span></button>;
+}
 type Tool = "select" | "multi" | "lines" | "pen" | "rect" | "wall" | "symbol" | "fill" | "distance" | "text" | "callout" | "roll" | "calibrate" | "door";
 type Group = "draw" | "fill" | "measure" | "annotate" | "multi" | "product";
 type Panel = "none" | "shape" | "list" | "quote" | "import" | "products";
@@ -580,7 +588,7 @@ export function SiteDrawingEditor(p: Props) {
   }, []);
 
   // ───── finishing shapes ─────
-  const finishShape = useCallback((ptsFt: XY[], kind: ShapeKind, opts: { wall?: boolean; dimension?: boolean; lock?: Shape["lock"]; fill?: string | null; house?: boolean } = {}) => {
+  const finishShape = useCallback((ptsFt: XY[], kind: ShapeKind, opts: { wall?: boolean; dimension?: boolean; lock?: Shape["lock"]; fill?: string | null; house?: boolean; patio?: boolean } = {}) => {
     const product = drawAs.productId ? productById.get(drawAs.productId) : undefined;
     // A border or curbing product closed into a loop stays a line (its linear feet), not a pink-filled area
     if (kind === "area" && !drawAs.measure && ((product && categoryOf(drawCategory(product)).kind === "line") || (!product && drawAs.category && categoryOf(drawAs.category).kind === "line"))) {
@@ -591,6 +599,7 @@ export function SiteDrawingEditor(p: Props) {
     let category: string;
     if (opts.wall) category = "structure";
     else if (opts.house) category = "house";
+    else if (opts.patio) category = "patio";
     else if (opts.dimension) category = "dimension";
     else if (drawAs.measure) category = kind === "area" ? "reference" : "reference_line";
     else if (kind === "count") category = drawAs.category ?? symbolCat;
@@ -601,7 +610,7 @@ export function SiteDrawingEditor(p: Props) {
     const symFactor = sym && product ? (product.unit === "LINFT" ? Math.round(Math.max(sym.w, sym.h) * 10) / 10 : product.unit === "SQFT" ? Math.round(sym.w * sym.h) : 1) : 1;
     const items: ShapeItem[] = product ? [{ productId: product.id, basis: basisFor(kind, product), factor: symFactor }]
       : isReference(category) ? [] : (kits[category] ?? []).filter((i) => productById.has(i.productId));
-    const base = opts.wall ? "Wall" : opts.house ? "House" : opts.dimension ? "Dimension" : drawAs.measure ? "Measurement" : product ? product.name
+    const base = opts.wall ? "Wall" : opts.house ? "House" : opts.patio ? "Covered patio" : opts.dimension ? "Dimension" : drawAs.measure ? "Measurement" : product ? product.name
       : kind === "area" && isOutline(category) ? "Outline" : kind === "line" && isOutline(category) ? "Line" : baseName(category);
     const same = shapes.filter((s) => s.label.startsWith(base)).length;
     const look = product && (kind === "line" || kind === "area") && !opts.wall && !opts.dimension ? looks[product.id] : null;
@@ -655,6 +664,12 @@ export function SiteDrawingEditor(p: Props) {
     const same = shapes.find((s) => s.kind === "area" && (ftOf.get(s.id)?.length ?? 0) >= 3 && Math.abs(polyArea(ftOf.get(s.id)!) - ra) < Math.max(0.5, ra * 0.01) && dist(centroid(ftOf.get(s.id)!), rc) < 0.5);
     const product = drawAs.productId ? productById.get(drawAs.productId) : undefined;
     // House: the area inside the walls becomes the house (not priced)
+    if (!product && !drawAs.measure && fillWith === PATIO_FILL) {
+      if (same) commit(shapes.map((s) => (s.id === same.id ? { ...filled(s, "patio"), items: [], fill: null } : s)));
+      else if (!finishShape(region, "area", { patio: true })) return;
+      setFlash("Covered patio filled. Pick a flat roof or one that matches the house, then tap 3D.");
+      return;
+    }
     if (!product && !drawAs.measure && fillWith === HOUSE_FILL) {
       if (same) commit(shapes.map((s) => (s.id === same.id ? filled(s, "house") : s)));
       else if (!finishShape(region, "area", { house: true })) return;
@@ -1239,6 +1254,7 @@ export function SiteDrawingEditor(p: Props) {
     setFlash(`${pc.name} pavers`);
   };
   /** Makes the picked areas the house */
+  const patioSel = () => { commit(shapes.map((s) => (selIds.includes(s.id) && s.kind === "area" ? { ...filled(s, "patio"), items: [], fill: null } : s))); setPop(null); setFlash("Set as a covered patio. Pick its roof, then tap 3D."); };
   const houseSel = () => { commit(shapes.map((s) => (selIds.includes(s.id) && s.kind === "area" ? { ...filled(s, "house"), items: [], fill: null } : s))); setPop(null); setFlash("Set as the house. Tap 3D to see it built."); };
   /** Line look: dashes and colour on the picked lines and outlines */
   const styleSel = (patch: Pick<Shape, "color"> | Pick<Shape, "dash">) =>
@@ -1624,7 +1640,7 @@ export function SiteDrawingEditor(p: Props) {
   const drawing = (tool !== "select" && tool !== "multi") || !!placing;
   const areaOrder = useMemo(() => shapes.filter((s) => s.kind === "area").sort((a, b) => polyArea(ftOf.get(b.id) ?? []) - polyArea(ftOf.get(a.id) ?? [])), [shapes, ftOf]);
   const fills = new Map<string, Fill>();
-  for (const s of areaOrder) { const f = s.fill || !isReference(s.category) || s.category === "house" ? fillFor(s, productById) : null; if (f) fills.set(s.id, f); }
+  for (const s of areaOrder) { const f = s.fill || !isReference(s.category) || s.category === "house" || s.category === "patio" ? fillFor(s, productById) : null; if (f) fills.set(s.id, f); }
   // custom shapes' own pattern fills (a turf or paver area drawn inside the shape)
   const symbolFills = [...new Set(shapes.flatMap((s) => symOf(s)?.parts.filter((x) => x.kind === "area").map((x) => x.category) ?? []))].flatMap((c) => builtInFill(c) ?? []);
   const patternDefs = [...new Map([...fills.values(), ...symbolFills].map((f) => [f.key, f])).values()];
@@ -2075,6 +2091,15 @@ export function SiteDrawingEditor(p: Props) {
             <p className="mt-1 text-xs text-slate-500">Shows on the drawing, the quote picture and in 3D.</p>
           </div>)}
 
+        {sel.kind === "area" && sel.category === "patio" && (
+          <div className="rounded-xl border border-stone-200 bg-stone-50 p-3" data-testid="patio-roof">
+            <h3 className="mb-1 text-sm font-bold text-slate-900">Patio roof</h3>
+            <p className="mb-2 text-xs text-slate-500">Shows in View in 3D on posts, with no walls. Posts skip the side against the house.</p>
+            <div className="grid grid-cols-2 gap-2">{([["flat", "Flat roof"], ["pitch", "Match the house pitch"]] as const).map(([v, l]) => (
+              <button key={v} type="button" disabled={!p.canEdit} onClick={() => update(sel.id, { roof: v })} aria-pressed={(sel.roof ?? "flat") === v}
+                className={`rounded-xl px-3 py-3 text-sm font-semibold ${(sel.roof ?? "flat") === v ? "bg-stone-800 text-white" : "bg-white text-stone-700 ring-1 ring-stone-300"}`}>{l}</button>))}</div>
+          </div>)}
+
         {sel.kind === "count" && sel.category === "tree" && (() => {
           const pr = sel.items[0] ? productById.get(sel.items[0].productId) : undefined;
           return <details className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3" data-testid="plant-look">
@@ -2453,6 +2478,7 @@ export function SiteDrawingEditor(p: Props) {
               <div className="mb-1.5 flex gap-1 overflow-x-auto border-b border-slate-100 pb-1.5" data-testid="fill-choices">
                 <FillChip f={null} on={!fillWith} onClick={() => setFillWith(null)} />
                 <HouseChip on={fillWith === HOUSE_FILL} onClick={() => setFillWith(HOUSE_FILL)} />
+                <PatioChip on={fillWith === PATIO_FILL} onClick={() => setFillWith(PATIO_FILL)} />
                 {(p.fills ?? []).map((f) => <FillChip key={f.id} f={f} on={fillWith === fillKey(f)} onClick={() => setFillWith(fillKey(f))} />)}
                 {PAVER_COLORS.filter((pc) => !pc.borderOnly && !(p.fills ?? []).some((f) => f.pattern === pc.key)).map((pc) => (
                   <FillChip key={pc.key} f={{ id: pc.key, name: `${pc.name} pavers`, pattern: pc.key }} on={fillWith === `p:${pc.key}`} onClick={() => setFillWith(`p:${pc.key}`)} />))}
@@ -2522,6 +2548,7 @@ export function SiteDrawingEditor(p: Props) {
                   <div className="flex flex-wrap gap-1">
                     <FillChip f={null} on={now === null} onClick={() => fillSel(null)} />
                     <HouseChip on={areas.length > 0 && areas.every((s) => s.category === "house")} onClick={houseSel} />
+                    <PatioChip on={areas.length > 0 && areas.every((s) => s.category === "patio")} onClick={patioSel} />
                     {(p.fills ?? []).map((f) => <FillChip key={f.id} f={f} on={now === fillKey(f)} onClick={() => fillSel(fillKey(f))} />)}
                   </div>
                   <p className="px-1 pb-1 pt-2 text-xs text-slate-600">Paver colour</p>

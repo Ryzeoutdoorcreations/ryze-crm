@@ -72,6 +72,12 @@ const PAINTERS: Record<string, Painter> = {
     c.fillStyle = "rgba(124,58,237,.18)"; c.fillRect(0, 0, s, s);
     c.fillStyle = "#6b4f3a"; for (let x = 0; x < s; x += s / 4) c.fillRect(x, 0, s / 14, s);
   } },
+  // A covered patio from above (David 2026-12-06): light roof boards
+  patio: { ft: 4, paint: (c, s, r) => {
+    c.fillStyle = "#d6d0c4"; c.fillRect(0, 0, s, s);
+    const n = 8, w = s / n;
+    for (let i = 0; i < n; i++) { const t = 200 + Math.floor(r() * 25); c.fillStyle = `rgb(${t},${t - 6},${t - 16})`; c.fillRect(i * w + 1, 0, w - 2, s); }
+  } },
   // The house from above: grey roof shingles in staggered rows
   house: { ft: 4, paint: (c, s, r) => {
     c.fillStyle = "#9aa1a9"; c.fillRect(0, 0, s, s);

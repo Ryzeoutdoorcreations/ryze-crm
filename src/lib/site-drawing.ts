@@ -66,6 +66,8 @@ export type Shape = {
   doorType?: DoorType | null;
   /** Trees / plants (David 2026-12-06): this plant's own 3D look, over its price book item's. Unset = the item's. */
   plant?: PlantModelKey | null;
+  /** Covered patio (David 2026-12-06): a flat roof, or one that matches the house's pitch. Unset = flat. */
+  roof?: "flat" | "pitch" | null;
 };
 /** The satellite picture lined up under the drawing: turned `rot` degrees, scaled by `scale`, then moved dx/dy feet (calibration). */
 export type SatFit = { rot: number; scale: number; dx: number; dy: number };
@@ -128,6 +130,8 @@ export const CATEGORIES: Category[] = [
   { key: "reference", kind: "area", label: "Property outline (not priced)", color: "#e2e8f0", words: [] },
   // Outline the house and View in 3D builds its walls and roof (David 2026-12-03)
   { key: "house", kind: "area", label: "House (not priced)", color: "#9ca3af", words: [] },
+  // A covered patio (David 2026-12-06): a roof on posts, no walls. Flat or matching the house pitch (Shape.roof).
+  { key: "patio", kind: "area", label: "Covered patio (not priced)", color: "#a8a29e", words: [] },
   { key: "curbing", kind: "line", label: "Curbing / edging", color: "#f59e0b", words: ["curb", "edg", "bender", "border"] },
   { key: "wall", kind: "line", label: "Wall / seat wall", color: "#78716c", words: ["wall", "block"] },
   { key: "fence", kind: "line", label: "Fence", color: "#0f766e", words: ["fence"] },
@@ -148,7 +152,7 @@ export const CATEGORIES: Category[] = [
 ];
 export const categoryOf = (key: string) => CATEGORIES.find((c) => c.key === key) ?? CATEGORIES.find((c) => c.key === "area_other")!;
 /** Outlines that are only there to draw on top of (a Moasure property outline): never priced. */
-export const isReference = (category: string) => category === "reference" || category === "house" || category === "reference_line" || category === "cutout" || category === "text" || category === "structure" || category === "door" || category === "dimension" || category === "kitchen3d" || isOutline(category);
+export const isReference = (category: string) => category === "reference" || category === "house" || category === "patio" || category === "reference_line" || category === "cutout" || category === "text" || category === "structure" || category === "door" || category === "dimension" || category === "kitchen3d" || isOutline(category);
 /** How wide a symbol is drawn when the rep hasn't sized it (feet). */
 export const symbolFt = (s: Pick<Shape, "category" | "size">) => s.size && s.size > 0 ? s.size : s.category === "tree" ? 5 : s.category === "feature" ? 4 : s.category === "light" ? 1.5 : 2;
 /** Drawn but not filled with a type yet. */
@@ -392,6 +396,7 @@ export function cleanDrawing(raw: unknown): DrawingData {
       ...(typeof s.wallColor === "string" && WALL_COLORS.some((c) => c.key === s.wallColor) ? { wallColor: s.wallColor } : {}),
       ...(isDoorType(s.doorType) ? { doorType: s.doorType } : {}),
       ...(s.kind === "count" && isPlantModel(s.plant) ? { plant: s.plant } : {}),
+      ...(s.roof === "flat" || s.roof === "pitch" ? { roof: s.roof } : {}),
       ...(typeof s.wallH === "number" && Number.isFinite(s.wallH) && s.wallH > 0 && s.wallH <= 240 ? { wallH: Math.round(s.wallH * 100) / 100 } : {}),
       ...(typeof s.rollTurn === "number" && Number.isFinite(s.rollTurn) && ((s.rollTurn % 360) + 360) % 360 !== 0 ? { rollTurn: Math.round((((s.rollTurn % 360) + 540) % 360 - 180) * 10) / 10 } : {}) }];
   });

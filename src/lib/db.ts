@@ -43,6 +43,18 @@ function engineUrl(raw: string | undefined, limit = 8) {
   }
 }
 
+/**
+ * Connections each server copy may open (launch check, 2026-12-07). On Netlify every request that runs at the same time
+ * gets its own copy of the server (a function instance), and each copy keeps its connections open while it waits for the
+ * next request. Supabase's pooler takes 200 connections in all (Micro compute), so 8 per copy ran out at about 22 busy
+ * copies. 5 per copy fits about 40, and every screen measured about as fast as with 8 (1,320 loads: p95 186 ms vs 174 ms).
+ * DB_POOL_MAX in Netlify changes it.
+ */
+export function poolMax() {
+  const n = Number(process.env.DB_POOL_MAX);
+  return Number.isFinite(n) && n >= 1 && n <= 20 ? Math.floor(n) : 5;
+}
+
 function makeClient() {
   const raw = process.env.DATABASE_URL;
   const log: ("query")[] = process.env.LOG_QUERIES ? ["query"] : [];
@@ -51,7 +63,7 @@ function makeClient() {
     connectionString: cleanUrl(raw),
     // Same as Prisma's default "prefer": encrypted, without checking the certificate chain.
     ssl: isLocal(raw) ? undefined : { rejectUnauthorized: false },
-    max: 8,
+    max: poolMax(),
     idleTimeoutMillis: 20_000,
     connectionTimeoutMillis: 10_000,
     keepAlive: true,
@@ -97,7 +109,7 @@ export function returnsBytes(model: string, args: Args, depth = 0): boolean {
 
 function withBlobRouting(client: PrismaClient, raw: string, log: ("query")[]): PrismaClient {
   let engine: PrismaClient | undefined;
-  const blobs = () => (engine ??= new PrismaClient({ datasourceUrl: engineUrl(raw, 4), log }));
+  const blobs = () => (engine ??= new PrismaClient({ datasourceUrl: engineUrl(raw, 2), log }));
   return client.$extends({
     query: {
       $allModels: {

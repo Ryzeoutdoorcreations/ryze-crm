@@ -5,7 +5,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } f
 import type { ChatMsg } from "@/lib/chat";
 import { shrinkImage } from "@/components/image-shrinker";
 import { useShell } from "./messages-shell";
-import { Avatar, clock, dayLabel, getJson } from "./util";
+import { Avatar, clock, dayLabel, getJson, sameDay } from "./util";
 import { ChannelDetails, type Person } from "./channel-details";
 import { GifPicker, isGif } from "./gif";
 import { StarIcon } from "./icons";
@@ -251,7 +251,7 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
         )}
         {shown.map((m, i) => {
           const prev = shown[i - 1];
-          const newDay = !prev || new Date(prev.at).toDateString() !== new Date(m.at).toDateString();
+          const newDay = !prev || !sameDay(prev.at, m.at);
           const grouped = !newDay && prev && prev.userId === m.userId && new Date(m.at).getTime() - new Date(prev.at).getTime() < 5 * 60_000;
           const mine = m.userId === me.id;
           const canDelete = !m.state && (mine || isManager);

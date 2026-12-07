@@ -230,6 +230,8 @@ export type ChatReactionGroup = { emoji: string; users: { id: string; name: stri
 export type ChatReplyTo = { id: string; userId: string; userName: string; body: string; deleted: boolean };
 export type ChatMsg = { id: string; userId: string; userName: string; body: string; at: string; deleted: boolean; files: { id: string; mime: string; name: string }[];
   reactions?: ChatReactionGroup[]; replyTo?: ChatReplyTo | null;
+  /** The sender changed the text after sending (shows "(edited)"). */
+  edited?: boolean;
   /** A styled card RyzeOS posted (e.g. a sale celebration); see src/lib/sale-celebration.ts. */
   card?: ChatCard | null };
 export type ChatCard = SaleCard | ReviewCard;
@@ -248,6 +250,7 @@ const replyPreview = (r: MessageRow["replyTo"]): ChatReplyTo | null => !r ? null
   body: r.deletedAt ? "" : (GIF_BODY.test(r.body.trim()) ? "GIF" : r.body.trim() || (r._count.attachments ? "📷 Photo" : "")).slice(0, 200) };
 export const toMsg = (m: MessageRow): ChatMsg => ({ id: m.id, userId: m.userId, userName: m.user.name, body: m.deletedAt ? "" : m.body, at: m.createdAt.toISOString(),
   deleted: !!m.deletedAt, files: m.deletedAt ? [] : m.attachments, card: m.deletedAt || !m.card ? null : (m.card as unknown as ChatCard),
+  edited: !m.deletedAt && !m.card && !!m.editedAt,
   reactions: m.deletedAt ? [] : groupReactions(m.reactions), replyTo: m.deletedAt ? null : replyPreview(m.replyTo) });
 
 export const PAGE = 50;

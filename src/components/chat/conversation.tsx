@@ -82,6 +82,7 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
   const [notice, setNotice] = useState("");
   const [gifOpen, setGifOpen] = useState(false);
   const [replyTo, setReplyTo] = useState<Local | null>(null);
+  const [editing, setEditing] = useState<Local | null>(null);
   const [sheet, setSheet] = useState<{ id: string; grid?: boolean } | null>(null);
   const [who, setWho] = useState<{ id: string; emoji: string } | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
@@ -162,6 +163,7 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
   };
 
   const send = async (gifUrl?: string) => {
+    if (editing && !gifUrl) return void saveEdit();
     const body = gifUrl ?? text.trim();
     if ((!body && !files.length) || preparing) return;
     if (files.reduce((n, f) => n + f.file.size, 0) > MAX_UPLOAD) { setErr("Those photos are too big to send together. Send fewer at a time."); return; }
@@ -226,7 +228,27 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
       setMsgs((cur) => cur.map((m) => (m.id === id ? { ...m, reactions: before } : m)));
     }
   };
-  const startReply = (m: Local) => { setSheet(null); setReplyTo(m); requestAnimationFrame(() => box.current?.focus()); };
+  // Edit your own message: the text goes back in the box, Send becomes Save.
+  const startEdit = (m: Local) => { setSheet(null); setReplyTo(null); setGifOpen(false); setEditing(m); setText(m.body); requestAnimationFrame(() => { const el = box.current; if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }); };
+  const cancelEdit = () => { setEditing(null); setText(""); };
+  const saveEdit = async () => {
+    const m = editing;
+    if (!m) return;
+    const body = text.trim();
+    if (body === m.body.trim()) { cancelEdit(); return; }
+    setMsgs((cur) => cur.map((x) => (x.id === m.id ? { ...x, body, edited: true } : x)));
+    setEditing(null); setText(""); setErr("");
+    try {
+      const r = await getJson<{ message: ChatMsg }>("/api/messages/edit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: m.id, body }) });
+      // Replies quoting it show the new text too.
+      setMsgs((cur) => cur.map((x) => (x.id === m.id ? (r.message as Local) : x.replyTo?.id === m.id ? { ...x, replyTo: { ...x.replyTo, body: r.message.body.slice(0, 200) } } : x)));
+    } catch (e) {
+      setErr((e as Error).message);
+      setMsgs((cur) => cur.map((x) => (x.id === m.id ? m : x)));
+    }
+  };
+  const startReply = (m: Local) => { setSheet(null); cancelEditIfAny(); setReplyTo(m); requestAnimationFrame(() => box.current?.focus()); };
+  function cancelEditIfAny() { if (editing) { setEditing(null); setText(""); } }
   const copy = async (m: Local) => {
     setSheet(null);
     try { await navigator.clipboard.writeText(m.body); setNotice("Copied."); } catch { setErr("Couldn't copy on this device."); }
@@ -243,6 +265,7 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
   useLayoutEffect(() => { const el = box.current; if (el) { el.style.height = "auto"; if (text) el.style.height = `${Math.min(el.scrollHeight, 150)}px`; } }, [text]);
 
   const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape" && editing) { e.preventDefault(); cancelEdit(); return; }
     if ((e.key === "Enter" || e.key === "Tab") && mention.list.length) { e.preventDefault(); mention.pick(mention.list[0].name); return; }
     // Enter sends on a keyboard; on a phone Enter is a new line and the Send button sends.
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !matchMedia("(pointer: coarse)").matches) { e.preventDefault(); void send(); }
@@ -379,6 +402,7 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
                     </div>
                   )}
                   </Pressable>
+                  {m.edited && !m.state && <div className="px-1 text-[11px] text-slate-400">(edited)</div>}
                   {chips}
                   {m.state === "sending" && <div className="px-1 text-[11px] text-slate-400">Sending…</div>}
                   {m.state === "failed" && <button type="button" onClick={() => m.retry?.()} className="px-1 text-[11px] font-medium text-red-600">Not sent. Tap to try again</button>}
@@ -400,6 +424,15 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
       {gifOpen && <GifPicker onPick={(url) => void send(url)} onClose={() => setGifOpen(false)} />}
       <div className="border-t border-slate-200 bg-white px-2 pb-2 pt-2 md:px-4">
         {err && <div className="mb-1 px-2 text-xs text-red-600">{err}</div>}
+        {editing && (
+          <div className="mb-2 flex items-center gap-2 rounded-xl border-l-4 border-amber-400 bg-amber-50 py-1.5 pl-3 pr-1" role="status">
+            <div className="min-w-0 flex-1 text-[13px] leading-snug">
+              <div className="text-xs font-semibold text-amber-800">✏️ Editing message</div>
+              <div className="truncate text-slate-600">Change the text, then tap Save.</div>
+            </div>
+            <button type="button" onClick={cancelEdit} aria-label="Cancel editing" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-500 hover:bg-amber-100">✕</button>
+          </div>
+        )}
         {replyTo && (
           <div className="mb-2 flex items-center gap-2 rounded-xl border-l-4 border-violet-400 bg-slate-100 py-1.5 pl-3 pr-1" role="status">
             <div className="min-w-0 flex-1 text-[13px] leading-snug">
@@ -435,16 +468,16 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
           </div>
         )}
         <div className="flex items-end gap-2">
-          <button type="button" onClick={() => fileInput.current?.click()} aria-label="Add photos" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xl">📷</button>
-          <button type="button" onClick={() => setGifOpen((o) => !o)} aria-label="Send a GIF" aria-pressed={gifOpen}
-            className="flex h-10 shrink-0 items-center justify-center rounded-full bg-slate-100 px-2.5 text-xs font-bold text-slate-700 aria-pressed:bg-violet-100 aria-pressed:text-violet-800">GIF</button>
+          <button type="button" onClick={() => fileInput.current?.click()} disabled={!!editing} aria-label="Add photos" className="disabled:opacity-40 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xl">📷</button>
+          <button type="button" onClick={() => setGifOpen((o) => !o)} disabled={!!editing} aria-label="Send a GIF" aria-pressed={gifOpen}
+            className="disabled:opacity-40 flex h-10 shrink-0 items-center justify-center rounded-full bg-slate-100 px-2.5 text-xs font-bold text-slate-700 aria-pressed:bg-violet-100 aria-pressed:text-violet-800">GIF</button>
           <input ref={fileInput} type="file" accept="image/*" multiple data-shrunk="1" className="hidden" onChange={(e) => void pick(e.target.files)} />
           <textarea ref={box} rows={1} value={text} onChange={(e) => { setText(e.target.value); mention.track(); }} onKeyDown={onKey} onKeyUp={mention.track} onClick={mention.track} maxLength={4000}
             onPaste={(e) => { const imgs = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/")); if (imgs.length) { e.preventDefault(); const dt = new DataTransfer(); imgs.forEach((f) => dt.items.add(f)); void pick(dt.files); } }}
             placeholder="Message"
             className="max-h-[150px] min-h-10 flex-1 resize-none rounded-2xl border border-slate-300 px-3.5 py-2 text-base leading-snug focus:border-violet-500 focus:outline-none" />
-          <button type="button" onClick={() => void send()} disabled={(!text.trim() && !files.length) || preparing}
-            className="h-10 shrink-0 rounded-full bg-violet-700 px-4 font-medium text-white disabled:bg-slate-300">Send</button>
+          <button type="button" onClick={() => void send()} disabled={editing ? !text.trim() && !editing.files.length : (!text.trim() && !files.length) || preparing}
+            className="h-10 shrink-0 rounded-full bg-violet-700 px-4 font-medium text-white disabled:bg-slate-300">{editing ? "Save" : "Send"}</button>
         </div>
       </div>
 
@@ -468,6 +501,7 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
         const actions: MenuAction[] = [
           { label: "Reply", icon: <ReplyIcon />, onClick: () => startReply(m), tile: true },
           ...(text ? [{ label: "Copy", icon: <CopyIcon />, onClick: () => void copy(m), tile: true }] : []),
+          ...(text && mine ? [{ label: "Edit message", icon: "✏️", onClick: () => startEdit(m) }] : []),
           ...((m.reactions?.length ?? 0) > 0 ? [{ label: "See who reacted", icon: "👀", onClick: () => { setSheet(null); setWho({ id: m.id, emoji: m.reactions![0].emoji }); } }] : []),
           ...(!mine && !m.card ? [{ label: "Report message", icon: "🚩", onClick: () => void report(m) }, { label: `Block ${m.userName.split(" ")[0]}`, icon: "🚫", onClick: () => void block(m.userId, m.userName, true) }] : []),
           ...(mine || isManager ? [{ label: "Delete message", icon: "🗑", onClick: () => void remove(m.id), danger: true }] : []),

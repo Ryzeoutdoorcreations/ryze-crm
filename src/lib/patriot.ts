@@ -15,6 +15,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { db } from "./db";
 import { payableNow } from "./stripe";
 import { recordOnline, recordRefund } from "./online-record";
+import { SAVE_CARD_NOTICE } from "./save-card-notice";
 import { integrationOn, switchedOffMessage } from "./integration-switch";
 
 const env = (k: string) => process.env[k]?.trim() ?? "";
@@ -90,21 +91,7 @@ export class PayDeclined extends Error {}
 
 type Owed = Awaited<ReturnType<typeof payableNow>>;
 
-/**
- * Cash/card jobs (not financing): when the customer pays a deposit online and a balance will still be left, the pay page
- * asks to keep the card for the final payment (David, 2026-12-04). Returns the authorization text, or null when not offered.
- */
-export function saveCardOffer(o: Owed) {
-  const inv = o.inv;
-  if (!inv || inv.financed || !(o.amount > 0)) return null;
-  const left = r2(Math.max(Number(inv.balance) - o.amount, 0));
-  if (left < 1) return null;
-  return `I authorize Ryze Outdoor Creations to keep this card on file and charge it for the remaining balance on invoice #${inv.number} `
-    + `(currently $${left.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}, plus any approved change orders and any card fee shown at checkout) `
-    + `when my project is complete or nearly complete. I'll get a receipt by email. I can ask to remove the card at any time by calling (480) 431-6497.`;
-}
-
-/** The customer's card kept for their final payment, if any. */
+/** The customer's card on file (from their last online card payment), if any. */
 export const savedCardFor = (customerId: string) =>
   db.savedCard.findFirst({ where: { customerId, removedAt: null }, orderBy: { createdAt: "desc" } });
 
@@ -121,7 +108,7 @@ async function charge(invoiceId: string, source: Record<string, unknown>, opts: 
       ...source,
       transaction_details: { invoice_number: String(inv.number), description: `${label} · Invoice #${inv.number}${inv.subject ? `: ${inv.subject}` : ""}`.slice(0, 255) },
       customer: { email: c.email || undefined, send_receipt: false, identifier: c.displayName?.slice(0, 255) },
-      // A card on file charged by the office is merchant-initiated; the customer agreed to it when they saved it.
+      // A card on file charged by the office is merchant-initiated; the customer was told it would be saved when they paid.
       transaction_flags: { is_customer_initiated: opts.customer, cardholder_present: false, card_present: false },
       ...(opts.saveCard ? { save_card: true } : {}),
       ignore_duplicates: false,
@@ -148,11 +135,11 @@ async function charge(invoiceId: string, source: Record<string, unknown>, opts: 
 
 /**
  * Charges the card box's one-time nonce for what the customer owes right now on the invoice and records it. The amount
- * always comes from RyzeOS, never from the browser. With `save` (the customer ticked the authorization), the gateway also
- * keeps the card and we store its token for the final payment.
+ * always comes from RyzeOS, never from the browser. The gateway always keeps the card too, and we store its token as the
+ * customer's card on file (they were shown SAVE_CARD_NOTICE by the Pay button).
  */
 export async function chargePatriot(invoiceId: string, p: { nonce: string; expiryMonth: number; expiryYear: number; zip?: string; name: string;
-  save?: { consent: string; ip?: string } }) {
+  ip?: string }) {
   // The card box's one-time nonce (good for 15 minutes); the gateway wants it as "nonce-…", 26 characters at most.
   if (!/^[A-Za-z0-9]{4,20}$/.test(p.nonce) || !(p.expiryMonth >= 1 && p.expiryMonth <= 12) || !(p.expiryYear >= 2020))
     throw new PayDeclined("The card details didn't come through. Please enter them again.");
@@ -164,17 +151,16 @@ export async function chargePatriot(invoiceId: string, p: { nonce: string; expir
     avs_zip: p.zip?.slice(0, 50) || undefined,
     name: p.name.slice(0, 255) || undefined,
     billing_info: { first_name: first || undefined, last_name: rest.join(" ") || undefined, zip: p.zip || undefined },
-  }, { customer: true, saveCard: !!p.save, who: "customer online" }, async (inv, res) => {
-    if (!p.save) return;
+  }, { customer: true, saveCard: true, who: "customer online" }, async (inv, res) => {
     const ref = res.card_ref;
     if (!ref || !/^[A-Za-z0-9]{1,22}$/.test(ref)) {
-      await db.activity.create({ data: { type: "payment_problem", body: `The customer agreed to keep their card for the final payment on invoice #${inv.number}, but the card gateway didn't send back a saved card. Collect the final payment another way.`, customerId: inv.customerId, jobId: inv.jobId } });
+      await db.activity.create({ data: { type: "payment_problem", body: `The customer paid invoice #${inv.number} online, but the card gateway didn't send back a saved card, so there's no card on file from this payment.`, customerId: inv.customerId, jobId: inv.jobId } });
       return;
     }
     await db.savedCard.updateMany({ where: { customerId: inv.customerId, removedAt: null }, data: { removedAt: new Date() } }); // newest card wins
     await db.savedCard.create({ data: { customerId: inv.customerId, invoiceId: inv.id, cardRef: ref, brand: res.card_type || null, last4: res.last_4 || null,
-      expMonth: Math.trunc(p.expiryMonth), expYear: Math.trunc(p.expiryYear), consent: p.save.consent, consentName: p.name.slice(0, 255), consentIp: p.save.ip?.slice(0, 100) || null } });
-    await db.activity.create({ data: { type: "card_saved", body: `Customer saved ${res.card_type ?? "a card"} ending ${res.last_4 ?? "?"} for the final payment on invoice #${inv.number} and agreed: "${p.save.consent}"`, customerId: inv.customerId, jobId: inv.jobId } });
+      expMonth: Math.trunc(p.expiryMonth), expYear: Math.trunc(p.expiryYear), consent: SAVE_CARD_NOTICE, consentName: p.name.slice(0, 255), consentIp: p.ip?.slice(0, 100) || null } });
+    await db.activity.create({ data: { type: "card_saved", body: `Card on file saved: ${res.card_type ?? "card"} ending ${res.last_4 ?? "?"} from the online payment on invoice #${inv.number}. Customer was shown: "${SAVE_CARD_NOTICE}"`, customerId: inv.customerId, jobId: inv.jobId } });
   });
 }
 

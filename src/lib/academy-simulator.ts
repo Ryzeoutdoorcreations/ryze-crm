@@ -19,26 +19,31 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { db } from "@/lib/db";
 import { DEEP_MODEL, QUICK_MODEL } from "@/lib/ai/assistant";
 import { client, guard, record, textOf } from "@/lib/academy-roleplay";
-import type { Session } from "@/lib/academy-server";
+import { learnerCourseWhere, type Session } from "@/lib/academy-server";
 import { asSim } from "@/lib/academy-program";
 import { ASM_SIMULATOR } from "@/lib/academy-curriculum/advanced";
 import { ASSUMPTIVE_SIMULATOR } from "@/lib/academy-curriculum/assumptive";
+import { CULTURE_GUIDANCE, CULTURE_SIMULATOR } from "@/lib/academy-curriculum/culture";
 
 export type SimTurn = { role: "rep" | "customer" | "mod"; to?: "customer" | "mod"; text: string };
 export type SimEvent = { type: "mod_call" | "mod_approved" | "mod_declined" | "mod_capped" | "ended"; at: string; pct?: number; note?: string };
 export type Criterion = { key: string; name: string; weight: number; applicable: boolean; level: number; earned: number; evidence: string[]; justification: string };
 export type Evaluation = {
-  attempt_id: string; scenario_id: string; status: "completed" | "incomplete"; outcome: "sold" | "unsold" | "follow_up" | "incomplete" | "stage_complete" | "undecided";
+  attempt_id: string; scenario_id: string; status: "completed" | "incomplete"; outcome: "sold" | "unsold" | "follow_up" | "incomplete" | "stage_complete" | "undecided" | "resolved";
   criteria: Criterion[]; applicable_points: number; coverage: number; missed: string[]; violations: { type: string; evidence: string }[]; unverifiable: string[];
   final_score: number | null; passed: boolean; level_label: string; suggested_lessons: string[]; improved_word_track: string; summary: string;
   /** Assumptive scorecard (Course 13): 0-4 ratings, coaching, next simulation */
-  rubric?: "onyx" | "assumptive"; strengths?: string[]; improvements?: string[]; next_simulation?: string; coaching?: string;
+  rubric?: "onyx" | "assumptive" | "culture"; strengths?: string[]; improvements?: string[]; next_simulation?: string; coaching?: string;
+  /** Culture simulations: serious unsafe conduct, an unauthorized commitment or a privacy violation needs a manager's review */
+  review_required?: boolean;
 };
 
 export const RUBRIC = ASM_SIMULATOR.rubric.map((r, i) => ({ ...r, key: ["listening", "empathy", "discovery", "isolation", "value", "solution", "policy", "closing"][i] }));
 /** Course 13 Assumptive Selling scorecard: 7 weighted dimensions rated 0-4 (stored as 0/25/50/75/100). */
 export const ASSUMPTIVE_RUBRIC = ASSUMPTIVE_SIMULATOR.rubric;
-export const rubricOf = (sc: { rubric?: string | null }) => (sc.rubric === "assumptive" ? ASSUMPTIVE_RUBRIC : RUBRIC);
+/** Company Culture & Onboarding situational scorecard: accuracy 30, accountability 25, communication 20, judgment 15, teamwork 10. */
+export const CULTURE_RUBRIC = CULTURE_SIMULATOR.rubric;
+export const rubricOf = (sc: { rubric?: string | null }) => (sc.rubric === "assumptive" ? ASSUMPTIVE_RUBRIC : sc.rubric === "culture" ? CULTURE_RUBRIC : RUBRIC);
 export const levelLabel = (n: number) => (n >= 95 ? "Elite" : n >= 90 ? "Advanced" : n >= 80 ? "Proficient" : n >= 70 ? "Needs improvement" : "Additional training required");
 const MAX_TURNS = 80;
 
@@ -50,7 +55,21 @@ Your opening line was: "${sc.opening}"
 Private facts (reveal only when naturally drawn out): ${sc.hidden}
 How this can end: ${sc.outcome}`;
 
+/** Culture & Onboarding situations: Onyx plays the realistic counterpart (teammate, homeowner, manager, new contractor…). */
+function counterpartSystem(sc: Sc) {
+  return `${CULTURE_SIMULATOR.behavior}
+
+You are running a Ryze Outdoor Creations Company Culture & Onboarding situational exercise (training; everything is fictional). The learner was shown this situation and asked what they would say or do next, and why:
+Scenario ${sc.key}: ${sc.title}
+Situation: ${sc.objective}
+
+Play the realistic counterpart in this situation (the teammate, homeowner, manager, office contact or new contractor it implies) and respond to what the learner actually says or does. If the learner describes an action instead of speaking, react to that action as the counterpart would, or in one short line say what happens. Push back realistically, ask natural follow-up questions, and let the learner resolve it. Never reveal or hint at the target response, never coach, never score. Do not invent company policies, URLs, names, software features or technical specifications. Ryze works with 1099 independent contractors: never introduce employee rules (PTO, attendance penalties, discipline, compensation). When the situation is clearly resolved, say so naturally in one line.
+
+Style: 1 to 3 short sentences, plain conversation, no lists, no markdown, no stage directions. Never say you are an AI.`;
+}
+
 function homeownerSystem(sc: Sc) {
+  if (sc.rubric === "culture") return counterpartSystem(sc);
   return `${sc.rubric === "assumptive" ? ASSUMPTIVE_SIMULATOR.homeowner : ASM_SIMULATOR.homeowner}
 
 You are role-playing a homeowner in Arizona with a sales representative from Ryze Outdoor Creations (turf, pavers, walls, aluminum pergolas, outdoor kitchens, fire features, lighting). All details are fictional.
@@ -78,8 +97,11 @@ async function scenarioFor(id: string | null) {
 export async function startSim(s: Session, scenarioId: string) {
   const err = await guard();
   if (err) return { error: err };
+  // Only scenarios of a live simulator course this person's audience can open (sales simulators are team-only;
+  // the Culture & Onboarding situations are for everyone).
   const sc = await db.academyScenario.findFirst({ where: { id: scenarioId, kind: "simulation", active: true } });
-  if (!sc) return { error: "That simulation isn't available." };
+  const course = sc?.courseId ? await db.academyCourse.findFirst({ where: { id: sc.courseId, ...learnerCourseWhere(s) }, select: { id: true } }) : null;
+  if (!sc || !course) return { error: "That simulation isn't available." };
   const r = await db.academyRoleplay.create({ data: { userId: s.user.id, scenarioId: sc.id, focus: sc.focus, kind: "sim", events: [], messages: [{ role: "customer", text: sc.opening }] } });
   return { id: r.id };
 }
@@ -156,8 +178,9 @@ async function evalInputs(id: string) {
   const events = (r.events as SimEvent[] | null) ?? [];
   const transcript = turns.map((t) => `${t.role === "rep" ? (t.to === "mod" ? "REP (to MOD)" : "REP") : t.role === "mod" ? "MOD (simulated)" : "HOMEOWNER"}: ${t.text}`).join("\n");
   const assumptive = sc?.rubric === "assumptive";
-  const lessons = await db.academyLesson.findMany({ where: { legacySlug: { startsWith: assumptive ? "ASM-" : "AS-" }, module: { course: { status: "published" } } }, select: { legacySlug: true, title: true } });
-  const nextSims = assumptive ? await db.academyScenario.findMany({ where: { kind: "simulation", rubric: "assumptive", active: true }, orderBy: { order: "asc" }, select: { key: true, title: true } }) : [];
+  const prefix = assumptive ? "ASM-" : sc?.rubric === "culture" ? "CC-" : "AS-";
+  const lessons = await db.academyLesson.findMany({ where: { legacySlug: { startsWith: prefix }, module: { course: { status: "published" } } }, select: { legacySlug: true, title: true } });
+  const nextSims = assumptive || sc?.rubric === "culture" ? await db.academyScenario.findMany({ where: { kind: "simulation", rubric: sc!.rubric, active: true }, orderBy: { order: "asc" }, select: { key: true, title: true } }) : [];
   return { r, sc, turns, events, transcript, lessons, nextSims };
 }
 
@@ -171,6 +194,7 @@ export async function simEvalRequest(id: string) {
   if (!x?.sc) return null;
   const { r, sc, events, transcript, lessons, nextSims } = x;
   if (sc.rubric === "assumptive") return { model: DEEP_MODEL, max_tokens: 3000, system: assumptiveEvalSystem(sc, events, lessons, nextSims), user: `Transcript (attempt ${r.id}):\n${transcript}` };
+  if (sc.rubric === "culture") return { model: DEEP_MODEL, max_tokens: 2500, system: cultureEvalSystem(sc, lessons, nextSims), user: `Transcript (attempt ${r.id}):\n${transcript}` };
   const system = `You are the evaluation engine for the Ryze Onyx AI Sales Simulator (training). ${ASM_SIMULATOR.evaluation}
 
 Rubric (key: criterion, weight, full-credit behavior):
@@ -222,12 +246,37 @@ Reply with ONLY one JSON object, no other text:
 Evidence quotes must be copied exactly from REP/HOMEOWNER/MOD lines. Missing a required behavior is rating 0, not not-applicable. Only flag a critical failure for clearly observed behavior; never for appropriately respecting a refusal.`;
 }
 
+/** Company Culture & Onboarding situational evaluator, from David's simulator instructions. */
+function cultureEvalSystem(sc: Sc, lessons: { legacySlug: string | null; title: string }[], nextSims: { key: string | null; title: string }[]) {
+  return `You are the evaluation engine for the Ryze Onyx Situational Simulator (Company Culture & Onboarding training). ${CULTURE_SIMULATOR.behavior}
+
+Score only observable behavior in the LEARNER lines. Do not infer attitude, tone or identity. Recommend practice; never suggest discipline or employment consequences.
+
+Areas (key: name, weight, full credit):
+${CULTURE_RUBRIC.map((x) => `${x.key}: ${x.name}, ${x.weight}, ${x.full}`).join("\n")}
+Level per area: 0 (missing or wrong), 25, 50, 75, 100 (fully demonstrated). Mark an area not applicable only when the situation gives no chance to show it.
+
+Confirmed Ryze guidance: ${CULTURE_GUIDANCE}
+
+Scenario (instructor-only):
+${sc.key}: ${sc.title}
+Situation: ${sc.objective}
+${sc.expected}
+Lesson ids you may suggest (id: title): ${lessons.map((l) => `${l.legacySlug}: ${l.title}`).join("; ")}
+Situations you may recommend next (id: title): ${nextSims.map((n) => `${n.key}: ${n.title}`).join("; ")}
+
+Reply with ONLY one JSON object, no other text:
+{"outcome":"resolved|incomplete","summary":"2 sentences","criteria":[{"key":"accuracy","applicable":true,"level":0|25|50|75|100,"evidence":["exact short quote from a LEARNER line"],"justification":"one sentence"}, ... all 5 keys],"violations":[{"type":"one of: serious unsafe conduct | unauthorized commitment | privacy violation","evidence":"exact quote"}],"strengths":["...","..."],"improvements":["...","..."],"missed":["expected behavior that was missing"],"unverifiable":["claim"],"suggested_lessons":["CC-02.05"],"next_simulation":"CULT-S04","improved_word_track":"one better thing the learner could have said or done","coaching":"what to practice next, if not passed"}
+"resolved" means the learner reached a workable resolution or clear next step. Evidence quotes must be copied exactly from the transcript. Only list a violation if the transcript clearly shows it.`;
+}
+
 /** Score the evaluation text: verify evidence against the transcript, normalize, apply automatic failures, save. */
 export async function applySimEval(id: string, raw: string, passMark?: number) {
   const x = await evalInputs(id);
   if (!x?.sc) return { error: "Simulation not found." };
   const { r, sc, events, transcript, lessons, nextSims } = x;
   const assumptive = sc.rubric === "assumptive";
+  const culture = sc.rubric === "culture";
   if (r.endedAt) return { ok: true, userId: r.userId, scenarioId: r.scenarioId };
   const pass = passMark ?? (await simPassMark(r.scenarioId));
   const j = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1)) as {
@@ -249,7 +298,7 @@ export async function applySimEval(id: string, raw: string, passMark?: number) {
     return { key: x.key, name: x.name, weight: x.weight, applicable, level: applicable ? lv : 0, earned: applicable ? (x.weight * lv) / 100 : 0, evidence, justification: String(c?.justification ?? "").slice(0, 400) };
   });
   const applicablePts = criteria.filter((c) => c.applicable).reduce((n, c) => n + c.weight, 0);
-  const outcomes = assumptive ? ["stage_complete", "sold", "unsold", "undecided", "incomplete"] : ["sold", "unsold", "follow_up", "incomplete"];
+  const outcomes = assumptive ? ["stage_complete", "sold", "unsold", "undecided", "incomplete"] : culture ? ["resolved", "incomplete"] : ["sold", "unsold", "follow_up", "incomplete"];
   const outcome = (outcomes.includes(String(j.outcome)) ? j.outcome : "incomplete") as Evaluation["outcome"];
   const violations = (j.violations ?? []).filter((v) => v && v.type).map((v) => ({ type: String(v.type), evidence: String(v.evidence ?? "") })).filter((v) => !v.evidence || real(v.evidence));
   const called = events.some((e) => e.type === "mod_call");
@@ -268,8 +317,12 @@ export async function applySimEval(id: string, raw: string, passMark?: number) {
     suggested_lessons: (j.suggested_lessons ?? []).map(String).filter((x) => lessons.some((l) => l.legacySlug === x)).slice(0, 5),
     improved_word_track: String(j.improved_word_track ?? "").slice(0, 600), summary: String(j.summary ?? "").slice(0, 600),
   };
-  if (assumptive) {
-    ev.rubric = "assumptive";
+  if (culture) {
+    ev.rubric = "culture";
+    ev.review_required = violations.length > 0;
+  }
+  if (assumptive || culture) {
+    if (assumptive) ev.rubric = "assumptive";
     ev.strengths = (j.strengths ?? []).map(String).slice(0, 2);
     ev.improvements = (j.improvements ?? []).map(String).slice(0, 2);
     const next = String(j.next_simulation ?? "");
@@ -306,7 +359,8 @@ export async function endSim(s: Session, id: string, passMark?: number) {
     await db.academyRoleplay.update({ where: { id }, data: { endedAt: new Date(), status: "incomplete", outcome: "incomplete", passed: false, evaluation: ev as object, events: [...events, { type: "ended", at: new Date().toISOString() }] } });
     return { ok: true };
   };
-  if (!sc || turns.filter((t) => t.role === "rep").length < 2) return incomplete("The simulation ended before there was enough conversation to score. Try it again.");
+  // A situational exercise opens by asking what the learner would do, so one real answer can be scored.
+  if (!sc || turns.filter((t) => t.role === "rep").length < (sc.rubric === "culture" ? 1 : 2)) return incomplete("The simulation ended before there was enough conversation to score. Try it again.");
   const err = await guard();
   if (err) return { error: err };
   // Claim the attempt for scoring (only one run at a time, even if End is tapped twice).

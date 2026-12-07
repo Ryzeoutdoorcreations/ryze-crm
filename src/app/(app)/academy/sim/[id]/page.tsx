@@ -44,23 +44,26 @@ export default async function SimPage({ params, searchParams }: { params: Promis
   const nextSim = ev?.next_simulation ? await db.academyScenario.findUnique({ where: { key: ev.next_simulation }, select: { id: true, key: true, title: true } }) : null;
   const back = program ? `/academy/p/${program.key}/simulator` : "/academy";
   const ended = !!r.endedAt;
+  const culture = sc?.rubric === "culture";
   return (
     <div className="mx-auto max-w-3xl space-y-4 pb-6">
-      <Link href={back} className="text-sm text-violet-700">‹ Onyx AI Sales Simulator</Link>
+      <Link href={back} className="text-sm text-violet-700">‹ {culture ? "Onyx Situational Simulator" : "Onyx AI Sales Simulator"}</Link>
       {sp.ok && <p className="rounded-xl bg-emerald-50 px-3 py-2 text-sm text-emerald-800">✓ {sp.ok}</p>}
       {sp.err && <p className="rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-800">{sp.err}</p>}
       <header className="rounded-2xl border border-slate-200 bg-white p-4">
         <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">{sc?.key} · Fictional training scenario{who ? ` · ${who.name}` : ""}</p>
         <h1 className="text-xl font-bold text-slate-900">🤖 {sc?.title ?? "Simulation"}</h1>
         <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
-          <span className="rounded-full bg-violet-100 px-2 py-0.5 font-semibold text-violet-800">{sc?.level}</span>
+          {!culture && <span className="rounded-full bg-violet-100 px-2 py-0.5 font-semibold text-violet-800">{sc?.level}</span>}
           <span className="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">{sc?.style}</span>
           {sc?.investment != null && <span className="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">Simulated project ${sc.investment.toLocaleString("en-US")}</span>}
           {sc?.stage && <span className="rounded-full bg-sky-100 px-2 py-0.5 font-semibold text-sky-800">Stage exercise</span>}
           <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-600">Started {azDate(r.createdAt)}</span>
         </div>
-        {sc?.rubric === "assumptive" && sc.objective && <p className="mt-2 text-sm text-slate-700"><b>Brief:</b> {sc.objective}</p>}
-        {!ended && mine && <p className="mt-2 text-sm text-slate-600">Run it like a real appointment. Use <b>Call MOD (simulated)</b> when you need management. Nothing here touches a real customer, quote or price.</p>}
+        {(sc?.rubric === "assumptive" || culture) && sc?.objective && <p className="mt-2 text-sm text-slate-700"><b>{culture ? "Situation" : "Brief"}:</b> {sc.objective}</p>}
+        {!ended && mine && (culture
+          ? <p className="mt-2 text-sm text-slate-600">Onyx plays the other person in this situation. Say what you would say or do next, and why, then keep going until it&apos;s resolved. Tap <b>End &amp; get scored</b> when you&apos;re done. Nothing here touches a real customer or record.</p>
+          : <p className="mt-2 text-sm text-slate-600">Run it like a real appointment. Use <b>Call MOD (simulated)</b> when you need management. Nothing here touches a real customer, quote or price.</p>)}
       </header>
 
       {ended && ev && (
@@ -70,7 +73,7 @@ export default async function SimPage({ params, searchParams }: { params: Promis
               <span className={`grid h-20 w-20 shrink-0 place-items-center rounded-full text-2xl font-bold text-white ${r.passed ? "bg-emerald-600" : "bg-rose-600"}`}>{r.score}</span>
               <div>
                 <p className="font-semibold text-slate-900">{r.passed ? "Passed" : "Not passed"} · {r.score != null ? levelLabel(r.score) : ""}</p>
-                <p className="text-sm text-slate-600">Pass mark {pass} · outcome: {ev.outcome.replace("_", " ")} · {ev.applicable_points} of 100 {ev.rubric === "assumptive" ? "scorecard" : "rubric"} points applied</p>
+                <p className="text-sm text-slate-600">Pass mark {pass} · outcome: {ev.outcome.replace("_", " ")} · {ev.applicable_points} of 100 {ev.rubric === "assumptive" || ev.rubric === "culture" ? "scorecard" : "rubric"} points applied</p>
                 {reviews.length > 0 && <p className="text-xs font-semibold text-amber-700">Corrected by a manager</p>}
               </div>
             </div>
@@ -78,7 +81,7 @@ export default async function SimPage({ params, searchParams }: { params: Promis
           {ev.summary && <p className="text-slate-700">{ev.summary}</p>}
           {ev.violations.length > 0 && (
             <div className="rounded-xl border border-rose-300 bg-rose-50 p-3 text-sm text-rose-950">
-              <p className="font-semibold">Policy violation{ev.violations.length === 1 ? "" : "s"} (automatic fail)</p>
+              <p className="font-semibold">{ev.review_required ? "Needs a manager review (not passed, whatever the score)" : `Policy violation${ev.violations.length === 1 ? "" : "s"} (automatic fail)`}</p>
               <ul className="mt-1 space-y-1">{ev.violations.map((v, i) => <li key={i}><b className="capitalize">{v.type}</b>{v.evidence ? `: "${v.evidence}"` : ""}</li>)}</ul>
             </div>
           )}
@@ -123,7 +126,7 @@ export default async function SimPage({ params, searchParams }: { params: Promis
       {ended && manager && sc && notes && (
         <section className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50/60 p-4 text-sm">
           <h2 className="font-semibold text-slate-900">Instructor notes</h2>
-          <p><b>Hidden facts:</b> {notes.hidden}</p>
+          {notes.hidden && <p><b>Hidden facts:</b> {notes.hidden}</p>}
           <p><b>Expected execution:</b> {notes.expected}</p>
           <p><b>Possible outcome:</b> {notes.outcome}</p>
           <form action={reviewSimAction} className="space-y-2 rounded-xl bg-white p-3">
@@ -144,7 +147,7 @@ export default async function SimPage({ params, searchParams }: { params: Promis
           <ul className="mt-1 space-y-1">{reviews.map((x, i) => <li key={i} className="text-slate-700">{azDate(new Date(x.at))} · {x.byName}: {x.from.score ?? "–"} → {x.to.score ?? "–"}, {x.to.passed ? "passed" : "not passed"}. {x.note}</li>)}</ul>
         </section>
       )}
-      <SimChat id={r.id} initial={r.messages as SimTurn[]} ended={ended} mine={mine} naturalVoice={naturalVoiceReady()} scoringNow={isScoring(r)} />
+      <SimChat id={r.id} initial={r.messages as SimTurn[]} ended={ended} mine={mine} naturalVoice={naturalVoiceReady()} scoringNow={isScoring(r)} situational={culture} />
     </div>
   );
 }

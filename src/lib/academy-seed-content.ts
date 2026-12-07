@@ -6,7 +6,8 @@
  * deposit and commission rules, pergola/BBQ/wall rules), Ryze's own price book descriptions (from Jobber), the
  * vendor/purchase order rules, and how the app works. Content audit 2026-12-07 (David): every "TO CONFIRM"
  * placeholder was resolved from David's supplied curricula (company history, core values, tagline, warranties, sales
- * policies) or removed where no company policy was supplied. Nothing here is pending.
+ * policies) or removed where no company policy was supplied. Nothing here is pending. The old Welcome course was
+ * replaced by David's Company Culture & Onboarding curriculum (2026-12-07).
  */
 import type { AcademyStep, Audience, CourseStatus, Quiz } from "./academy";
 
@@ -18,61 +19,10 @@ export type SeedCourse = {
 };
 export type SeedCategory = { slug: string; name: string; emoji: string; description: string; color: string; courses: SeedCourse[] };
 
-/** From David's Ryze 10-Step Sales Process curriculum (Company Story), word for word. */
-export const RYZE_HISTORY = "Ryze originally started as a wholesale artificial turf company selling artificial turf directly to homeowners and contractors.\n\nDuring the first few years, particularly during COVID, homeowners increasingly returned with complaints about their installations. They experienced visible seams, edges lifting, turf wrinkling, and contractors failing to respond.\n\nThe installation division was created to provide the same quality of workmanship as the quality of products being sold and to stand behind the installation.\n\nThe company eventually expanded into complete outdoor living transformations and became Ryze Outdoor Creations.";
-export const RYZE_VALUES = ["Strive To Be The Best", "Bring Energy & Intention Everyday", "No Excuses, Show Up", "Have An Open Mind", "Team Over Self"];
-export const RYZE_TAGLINE = "More Than a Backyard — It's a Lifestyle.";
-/** Warranties from David's Product Knowledge & Installation Standards curriculum. */
-export const RYZE_WARRANTIES = "- **Artificial turf**: 20-year labor and material warranty (all seven Ryze turf products).\n- **Pavers and hardscapes**: lifetime workmanship and labor.\n- **Pergolas** (Duralum): 10-year Ryze warranty plus the manufacturer's limited lifetime warranty.\n- **Outdoor kitchens**: custom-built in-house on welded 1\" × 1\" square tubing, 10-year warranty.\n- **Landscape lighting**: 2-year manufacturer warranty and 5-year Ryze warranty.\n- **Irrigation**: 2-year warranty.\n\nRYZE STANDARD: Only quote the warranties above. Never invent warranty, financing or scheduling terms.";
-/** Confirmed sales policies (David 2026-12-06), as written in the sales curricula. */
-export const RYZE_SALES_POLICIES = "- Representatives may approve up to **7%** total discount. Above 7% needs **MOD** approval, with a maximum total discount of **15%**, calculated on the original investment and never stacked.\n- Every appointment the representative can't independently close requires a **MOD call before leaving**.\n- **Never leave physical product samples** with customers.\n- After discovery, the walkthrough and measurements, design for about **15–20 minutes** while the customers go back inside, then present inside at the table.\n- After a successful sale, complete the contract procedures and the **Post-Close Questions**.\n\nRYZE STANDARD: Tell the company story accurately: Ryze started as a wholesale artificial turf company.";
-const q = (question: string, choices: string[], answer: number, explain?: string) => ({ q: question, choices, answer, explain });
 
 
-// ───────────────────────── 1. Company Culture and Onboarding ─────────────────────────
-const culture: SeedCourse[] = [{
-  key: "welcome", title: "Welcome to Ryze Outdoor Creations", emoji: "👋", audience: "everyone", status: "published",
-  summary: "Who we are, who does what, and your first days on the team.",
-  assign: { roles: ["sales_rep", "sales_manager", "setter", "office", "production_manager", "events_manager", "event_staff", "marketing_manager"], dueDays: 7 },
-  modules: [{
-    title: "Who we are",
-    lessons: [
-      { title: "About Ryze", emoji: "🏜️", summary: "What we build, our history, our core values and how to reach the office.", approval: "approved", minutes: 4, steps: [
-        { title: "What we do", body: "Ryze Outdoor Creations designs and installs outdoor living projects in Arizona: **artificial turf and putting greens, pavers and travertine, block and seat walls, aluminum pergolas, BBQ islands and fire pits**, plus gravel, demo, irrigation, drainage and outdoor lighting." },
-        { title: "The office", body: "**190 E Corporate Pl, Suite 4, Chandler, AZ 85225**\n**(480) 431-6497**\nArizona ROC license **#343847**. This is printed on every quote and contract." },
-        { title: "Our story", body: RYZE_HISTORY },
-        { title: "Core values", body: `${RYZE_VALUES.map((v) => `- **${v}**`).join("\n")}\n\n**${RYZE_TAGLINE}**` },
-        { title: "What Ryze stands behind", body: RYZE_WARRANTIES },
-      ], quiz: { questions: [
-        q("How did Ryze get its start?", ["As a wholesale artificial turf company selling turf to homeowners and contractors", "As a landscaping maintenance company", "As a pool builder", "As a general contractor"], 0, "Ryze originally started as a wholesale artificial turf company. The installation division was created to stand behind the installation, and the company grew into Ryze Outdoor Creations."),
-        q("What is the Ryze tagline?", [RYZE_TAGLINE, "Built to last forever.", "The lowest price in Arizona.", "Turf done fast."], 0),
-      ] } },
-      { title: "Who does what", emoji: "🧑‍🤝‍🧑", summary: "Every role at Ryze and what it handles.", approval: "approved", minutes: 3, steps: [
-        { title: "Office and management", body: "- **Owner**: everything.\n- **Admin**: everything except deleting sensitive data.\n- **Office Staff**: everything except Settings; runs confirmations, payments and automations.\n- **Production Manager**: production, crews, purchase orders and job costs; finalizes commission and sub payouts.\n- **Marketing Manager**: marketing, leads and events reporting." },
-        { title: "Sales", body: "- **Appointment Setters** book leads onto the calendar (the rep is left blank).\n- The office confirms the appointment and **reps are assigned the night before**.\n- **Sales Reps** run the appointment, design and quote, and sign the contract. Reps see customer prices, not Ryze's costs.\n- **Sales Managers** lead the reps." },
-        { title: "Events and field", body: "- **Brand Ambassadors** work events and sign up customers with an appointment.\n- **Field Crew** (mostly subcontractors) see the customer's name, address and the work order only.\n- **Pergola Installers** see the pergola install board only, with no prices." },
-      ], quiz: { questions: [
-        q("Who books leads onto the calendar?", ["Sales Reps", "Appointment Setters", "Field Crew"], 1),
-        q("When are sales reps assigned to appointments?", ["When the lead comes in", "The night before", "The morning of"], 1),
-        q("What do Field Crew see?", ["Everything on the job, with prices", "Name, address and the work order", "Only photos"], 1),
-      ] } },
-    ],
-  }, {
-    title: "Getting started",
-    lessons: [
-      { title: "Your first days", emoji: "🗓️", summary: "Logins, paperwork, training and ride-alongs.", approval: "approved", minutes: 3, steps: [
-        { title: "Your login", body: "An Owner or Admin adds you in RyzeOS and you get a **temporary password**. On the first sign-in you add your photo and a short bio (customers see them in the \"Meet your rep\" message)." },
-        { title: "Paperwork", body: "New Sales Reps **e-sign their onboarding paperwork** in RyzeOS before the app opens (SSN or EIN)." },
-        { title: "Training", body: "RyzeOS opens a **hands-on walkthrough** for your role the first time. Then work through your assigned courses here in Ryze Academy: they show on the Academy home under **Assigned to you**, with due dates." },
-        { title: "Ride-alongs", body: "New reps can shadow another rep's appointment (the rep adds you as a shadow on the appointment)." },
-      ] },
-      { title: "Company policies", emoji: "📋", summary: "Time off, and the sales policies every rep follows.", approval: "approved", minutes: 2, steps: [
-        { title: "Time off", body: "Request time off on the **Calendar** (+ › Time off). It blocks your open slots so no appointments are booked." },
-        { title: "Sales policies", body: RYZE_SALES_POLICIES },
-      ] },
-    ],
-  }],
-}];
+// Company Culture and Onboarding is David's 9-course curriculum (src/lib/academy-curriculum/culture.ts, loaded by
+// ensureCultureProgram), which replaced the old Welcome course on 2026-12-07.
 
 // Product Knowledge, Installation, the old Sales Process and old Advanced Sales seed courses were removed in the
 // 2026-12-07 content audit: David's curricula replaced them (src/lib/academy-curriculum/*, loaded by their own loaders),
@@ -134,7 +84,7 @@ const safety: SeedCourse[] = [{
 }];
 
 export const SEED_CATEGORIES: SeedCategory[] = [
-  { slug: "culture", name: "Company Culture and Onboarding", emoji: "🌅", color: "#7c3aed", description: "Who we are, how we work, and your first days at Ryze.", courses: culture },
+  { slug: "culture", name: "Company Culture and Onboarding", emoji: "🌅", color: "#7c3aed", description: "Who we are, how we work, and your first days at Ryze.", courses: [] },
   { slug: "products", name: "Product Knowledge", emoji: "🧱", color: "#0891b2", description: "Everything Ryze sells: options, colors, specs and warranties.", courses: [] },
   { slug: "installs", name: "Installation and Service Standards", emoji: "🛠️", color: "#ea580c", description: "How every install is done the Ryze way, and how we handle service.", courses: [] },
   { slug: "sales", name: "The Ryze Sales Process", emoji: "🤝", color: "#16a34a", description: "From booked appointment to signed contract, deposit and install date.", courses: [] },

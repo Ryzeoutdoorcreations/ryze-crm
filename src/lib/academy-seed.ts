@@ -18,6 +18,7 @@ import { SALES_COURSES, SALES_PROGRAM, SALES_REFERENCES, SALES_SCENARIOS, SALES_
 import { DEFAULT_REQS } from "@/lib/academy-program";
 import { ASM_COURSES, ASM_PROGRAM, ASM_REFERENCES, ASM_SIMS, ASM_VERSION } from "@/lib/academy-curriculum/advanced";
 import { ASSUMPTIVE_COURSE, ASSUMPTIVE_REFERENCES, ASSUMPTIVE_SIMS, ASSUMPTIVE_VERSION } from "@/lib/academy-curriculum/assumptive";
+import { CULTURE_COURSES, CULTURE_PROGRAM, CULTURE_REFERENCES, CULTURE_SIMS, CULTURE_VERSION } from "@/lib/academy-curriculum/culture";
 
 const FLAG = "academy.seeded";
 let ready = false;
@@ -42,7 +43,7 @@ function ryzeosCourses(): SeedCourse[] {
 
 export async function ensureAcademy() {
   if (ready) return;
-  if (await db.setting.findUnique({ where: { key: FLAG } })) { await ensureProductCurriculum(); await ensureSalesProgram(); await ensureAdvancedSales(); await ensureAssumptiveSelling(); await ensureContentAudit(); ready = true; return; }
+  if (await db.setting.findUnique({ where: { key: FLAG } })) { await ensureProductCurriculum(); await ensureSalesProgram(); await ensureAdvancedSales(); await ensureAssumptiveSelling(); await ensureContentAudit(); await ensureCultureProgram(); ready = true; return; }
   await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('academy.seeded'))`;
     if (await tx.setting.findUnique({ where: { key: FLAG } })) return;
@@ -86,6 +87,7 @@ export async function ensureAcademy() {
   await ensureAdvancedSales();
   await ensureAssumptiveSelling();
   await ensureContentAudit();
+  await ensureCultureProgram();
   ready = true;
 }
 
@@ -442,4 +444,77 @@ async function ensureContentAudit() {
 
 function asStepsLoose(v: unknown): AcademyStep[] {
   return Array.isArray(v) ? v.filter((x): x is AcademyStep => !!x && typeof x === "object" && typeof (x as AcademyStep).body === "string") : [];
+}
+
+const CC_FLAG = "academy.cultureProgram";
+
+/**
+ * Loads David's Company Culture & Onboarding curriculum (2026-12-07) into the Company Culture and Onboarding category,
+ * once per CULTURE_VERSION: 9 courses / 90 lessons with checks (drawn course assessment of every lesson check, pass 90),
+ * the Onyx Situational Simulator (25 scenarios, culture scorecard), the "Ryze Culture Certified" program and its Quick
+ * Reference, assigned to every role except Owner/Admin (due in 30 days). It replaces, never merges: any other course in
+ * the category (the old Welcome course) is archived, so people's progress, attempts and certificates on it are kept.
+ * Nothing outside the category is touched.
+ */
+async function ensureCultureProgram() {
+  if (!CULTURE_VERSION) return;
+  const cur = await db.setting.findUnique({ where: { key: CC_FLAG } });
+  if ((cur?.value as { version?: string } | null)?.version === CULTURE_VERSION) return;
+  await db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('academy.cultureProgram'))`;
+    const again = await tx.setting.findUnique({ where: { key: CC_FLAG } });
+    if ((again?.value as { version?: string } | null)?.version === CULTURE_VERSION) return;
+    const cat = await tx.academyCategory.upsert({ where: { slug: "culture" }, update: { description: CULTURE_PROGRAM.summary, archived: false },
+      create: { slug: "culture", name: CULTURE_PROGRAM.title, description: CULTURE_PROGRAM.summary, emoji: "🌅", color: "#7c3aed", order: 0 } });
+    const keep = CULTURE_COURSES.map((c) => c.key);
+    const archived = await tx.academyCourse.updateMany({ where: { categoryId: cat.id, status: { not: "archived" }, NOT: { key: { in: keep } } }, data: { status: "archived" } });
+    const counts = { courses: 0, lessons: 0, checks: 0, simulations: 0, references: 0, assignments: 0, archived: archived.count };
+    const ids = new Map<string, string>();
+    for (const [oi, sc] of CULTURE_COURSES.entries()) {
+      const found = await tx.academyCourse.findUnique({ where: { key: sc.key }, select: { id: true } });
+      if (found) { ids.set(sc.key, found.id); continue; }
+      const lessons = sc.modules.reduce((n, m) => n + m.lessons.length, 0);
+      const course = await tx.academyCourse.create({ data: {
+        categoryId: cat.id, key: sc.key, title: sc.title, summary: sc.summary, emoji: sc.emoji, audience: sc.audience, status: sc.status, order: oi,
+        certificate: lessons > 0, passScore: 90, examDraw: lessons, guide: sc.guide as unknown as Prisma.InputJsonValue,
+      } });
+      ids.set(sc.key, course.id);
+      counts.courses++;
+      for (const [mi, m] of sc.modules.entries()) {
+        const mod = await tx.academyModule.create({ data: { courseId: course.id, title: m.title, summary: m.summary ?? "", order: mi } });
+        await tx.academyLesson.createMany({ skipDuplicates: true, data: m.lessons.map((l, li) => ({
+          moduleId: mod.id, title: l.title, emoji: l.emoji, summary: l.summary, minutes: l.minutes ?? 3, order: li, approval: "approved",
+          approvedAt: new Date(), legacySlug: l.legacySlug ?? null,
+          steps: l.steps as unknown as Prisma.InputJsonValue, quiz: (l.quiz ?? undefined) as Prisma.InputJsonValue | undefined,
+        })) });
+        counts.lessons += m.lessons.length;
+        counts.checks += m.lessons.filter((l) => l.quiz?.questions.length).length;
+      }
+      if (sc.assign?.roles.length) {
+        await tx.academyAssignment.createMany({ data: sc.assign.roles.map((roleKey) => ({ courseId: course.id, roleKey, dueDays: sc.assign!.dueDays })) });
+        counts.assignments += sc.assign.roles.length;
+      }
+    }
+    // Ryze Culture Certified: every lesson, every lesson check and every course assessment. Simulations are practice
+    // unless management turns them on (Program settings), like a final assessment or a manager sign-off.
+    const requirements = { lessons: true, lessonChecks: true, courseExams: true, finalExam: false, managerSignoff: false, simulations: false,
+      simPass: 90, simMin: CULTURE_SIMS.length, simRequired: [] as string[] };
+    const program = await tx.academyProgram.upsert({ where: { key: CULTURE_PROGRAM.key }, update: { categoryId: cat.id, title: CULTURE_PROGRAM.title, summary: CULTURE_PROGRAM.summary },
+      create: { key: CULTURE_PROGRAM.key, categoryId: cat.id, title: CULTURE_PROGRAM.title, summary: CULTURE_PROGRAM.summary, requirements, finalDraw: 40, finalPass: 90 } });
+    const simCourse = ids.get(CULTURE_COURSES.find((c) => c.guide.simulator)!.key) ?? null;
+    for (const x of CULTURE_SIMS) {
+      const data = { title: x.title, persona: `${x.level} · ${x.style}`, focus: "culture", difficulty: 1, order: x.order, active: true, kind: "simulation",
+        courseId: simCourse, level: x.level, style: x.style, investment: null, opening: x.opening, hidden: "", expected: x.expected,
+        outcome: "Concludes when the situation is resolved, the participant ends it, or the turn limit is reached.", inHome: false,
+        objective: x.situation, rubric: "culture", stage: false, turnLimit: 12, mapCourses: ids.get(x.course) ? [ids.get(x.course)!] : [] };
+      await tx.academyScenario.upsert({ where: { key: x.key }, update: {}, create: { key: x.key, ...data } });
+      counts.simulations++;
+    }
+    for (const r of CULTURE_REFERENCES) {
+      await tx.academyReference.upsert({ where: { key: r.key }, update: {}, create: { key: r.key, programId: program.id, title: r.title, emoji: r.emoji, body: r.body, kind: r.kind, order: r.order } });
+      counts.references++;
+    }
+    await tx.setting.upsert({ where: { key: CC_FLAG }, update: { value: { version: CULTURE_VERSION, ...counts, at: new Date().toISOString() } },
+      create: { key: CC_FLAG, value: { version: CULTURE_VERSION, ...counts, at: new Date().toISOString() } } });
+  }, { timeout: 120_000 });
 }

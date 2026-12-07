@@ -34,6 +34,8 @@ import { EMPTY_BBQ, EMPTY_FIREPIT, bbqLines, bbqPalette, frontEdge, newFirepit, 
 import { bbqPieces, boxCenter, pergolaPieces, placePieces, turnedCenter } from "@/lib/drawing-designs";
 import { saveDrawingDesign } from "@/app/(app)/drawings/actions";
 import { DOOR_TYPES, doorDef, doorOnWall, nearestWall, type DoorType } from "@/lib/house-doors";
+import { plantGlyph, plantModel, plantModelOf } from "@/lib/plant-models";
+import { PlantModelPicker } from "./plant-model-picker";
 
 // The pergola / BBQ builders (three.js) only load when one of the tools is opened
 const PergolaDesigner = dynamic(() => import("@/components/pergola/pergola-designer").then((m) => m.PergolaDesigner), { ssr: false,
@@ -1702,10 +1704,8 @@ export function SiteDrawingEditor(p: Props) {
         sy ? symbolEl(sy, x, y, rot, i)
           : prod?.swatch
           ? <image key={i} href={`/settings/price-book/swatch/${prod.id}?v=${prod.v ?? 0}`} x={x - r} y={y - r} width={r * 2} height={r * 2} />
-          : s.category === "tree" ? <g key={i}>
-              <circle cx={x} cy={y} r={r} fill="rgba(255,255,255,.92)" stroke="#15803d" strokeWidth={1.6} vectorEffect="non-scaling-stroke" />
-              {Array.from({ length: 10 }, (_, k) => { const a = (k / 10) * Math.PI * 2; return <path key={k} d={`M${x},${y}L${x + Math.cos(a) * r * 0.92},${y + Math.sin(a) * r * 0.92}`} stroke="#15803d" strokeWidth={1} vectorEffect="non-scaling-stroke" />; })}
-              {Array.from({ length: 10 }, (_, k) => { const a = ((k + 0.5) / 10) * Math.PI * 2; return <circle key={`l${k}`} cx={x + Math.cos(a) * r * 0.62} cy={y + Math.sin(a) * r * 0.62} r={r * 0.2} fill="none" stroke="#16a34a" strokeWidth={1} vectorEffect="non-scaling-stroke" />; })}
+          : s.category === "tree" ? <g key={i} transform={`translate(${x},${y}) scale(${r})`} data-plant={plantModelOf(s, prod, s.label, r * 2)}>
+              {plantGlyph(plantModelOf(s, prod, s.label, r * 2), prod?.name ?? s.label).map((gp, k) => <path key={k} d={gp.d} fill={gp.fill ?? "none"} stroke={gp.stroke ?? "none"} strokeWidth={gp.w ?? 1} vectorEffect="non-scaling-stroke" />)}
             </g>
           : s.category === "light" ? <g key={i}>
               <circle cx={x} cy={y} r={r} fill="#fef08a" stroke="#a16207" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
@@ -2061,6 +2061,15 @@ export function SiteDrawingEditor(p: Props) {
               <FillChip key={pc.key} f={{ id: pc.key, name: pc.name, pattern: pc.key }} on={(paverOf(sel)?.key ?? (sel.kind === "area" && !sel.fill ? "pavers" : null)) === pc.key} onClick={() => setPaver([sel.id], pc.key)} />))}</div>
             <p className="mt-1 text-xs text-slate-500">Shows on the drawing, the quote picture and in 3D.</p>
           </div>)}
+
+        {sel.kind === "count" && sel.category === "tree" && (() => {
+          const pr = sel.items[0] ? productById.get(sel.items[0].productId) : undefined;
+          return <details className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3" data-testid="plant-look">
+            <summary className="cursor-pointer text-sm font-bold text-slate-900">🌳 Looks like: {plantModel(plantModelOf(sel, pr, sel.label, symbolFt(sel))).label}</summary>
+            <p className="my-2 text-xs text-slate-500">How {sel.points.length > 1 ? "these plants show" : "this plant shows"} in View in 3D and on the drawing. Automatic uses the price book item&apos;s look.</p>
+            <PlantModelPicker value={sel.plant ?? null} auto={plantModelOf({}, pr, sel.label, symbolFt(sel))} disabled={!p.canEdit} autoLabel={pr?.draw?.plant ? "Same as the price book" : "Automatic"} onPick={(k) => update(sel.id, { plant: k })} />
+          </details>;
+        })()}
 
         {!ref && <div>
           <h3 className="mb-2 text-sm font-bold text-slate-900">On the quote</h3>

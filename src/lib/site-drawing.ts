@@ -13,6 +13,7 @@
 
 import polygonClipping from "polygon-clipping";
 import { isDoorType, type DoorType } from "./house-doors";
+import { isPlantModel, type PlantModelKey } from "./plant-models";
 export type Pt = [number, number]; // [lat, lng]
 export type ShapeKind = "area" | "line" | "count" | "text";
 /** What an item's quantity is based on: the shape's main measurement, an area's perimeter, or a fixed number. */
@@ -63,6 +64,8 @@ export type Shape = {
   wallH?: number | null;
   /** Doors on the house (David 2026-12-05): which door this is (a DOOR_TYPES key). Only on category "door" lines. */
   doorType?: DoorType | null;
+  /** Trees / plants (David 2026-12-06): this plant's own 3D look, over its price book item's. Unset = the item's. */
+  plant?: PlantModelKey | null;
 };
 /** The satellite picture lined up under the drawing: turned `rot` degrees, scaled by `scale`, then moved dx/dy feet (calibration). */
 export type SatFit = { rot: number; scale: number; dx: number; dy: number };
@@ -384,6 +387,7 @@ export function cleanDrawing(raw: unknown): DrawingData {
       ...(s.from && typeof s.from === "object" && typeof s.from.category === "string" && CATEGORIES.some((c) => c.key === s.from?.category) ? { from: { category: s.from.category, label: str(s.from.label, 80) } } : {}),
       ...(typeof s.wallColor === "string" && WALL_COLORS.some((c) => c.key === s.wallColor) ? { wallColor: s.wallColor } : {}),
       ...(isDoorType(s.doorType) ? { doorType: s.doorType } : {}),
+      ...(s.kind === "count" && isPlantModel(s.plant) ? { plant: s.plant } : {}),
       ...(typeof s.wallH === "number" && Number.isFinite(s.wallH) && s.wallH > 0 && s.wallH <= 240 ? { wallH: Math.round(s.wallH * 100) / 100 } : {}),
       ...(typeof s.rollTurn === "number" && Number.isFinite(s.rollTurn) && ((s.rollTurn % 360) + 360) % 360 !== 0 ? { rollTurn: Math.round((((s.rollTurn % 360) + 540) % 360 - 180) * 10) / 10 } : {}) }];
   });
@@ -621,6 +625,8 @@ export type ProductDraw = {
   blockL?: number; blockH?: number;
   /** Footing under a block wall, $ per linear ft of wall (price and Ryze cost) */
   footPrice?: number; footCost?: number;
+  /** Trees / plants (David 2026-12-06): the 3D model (and top-view symbol) it shows as. Unset = guessed from the name and size. */
+  plant?: PlantModelKey;
 };
 type DrawP = { name: string; unit: string; section?: string | null; draw?: ProductDraw | null; drawing?: unknown } | null | undefined;
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -631,6 +637,7 @@ export function cleanProductDraw(v: unknown): ProductDraw | null {
   if (typeof r.section === "string" && r.section.trim()) out.section = r.section.trim().slice(0, 60);
   if (r.hide === true) out.hide = true;
   if (START_TOOLS.some((t) => t.key === r.tool)) out.tool = r.tool as StartTool;
+  if (isPlantModel(r.plant)) out.plant = r.plant;
   if (typeof r.as === "string" && CATEGORIES.some((c) => c.key === r.as && !isReference(c.key) && c.kind !== "text")) out.as = r.as;
   if (r.pattern === "none" || PATTERNS.some((p) => p.key === r.pattern)) out.pattern = r.pattern as string;
   if (typeof r.fill === "string" && HEX.test(r.fill)) out.fill = r.fill;

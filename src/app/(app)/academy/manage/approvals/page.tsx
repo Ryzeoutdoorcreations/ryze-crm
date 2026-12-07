@@ -11,7 +11,7 @@ export default async function Approvals() {
   const s = await getSession();
   if (!s) redirect("/login");
   if (!canManageAcademy(s.user.role.key)) redirect("/academy");
-  const rows = await db.academyLesson.findMany({ where: { approval: "pending" }, orderBy: [{ module: { course: { category: { order: "asc" } } } }, { module: { course: { order: "asc" } } }, { module: { order: "asc" } }, { order: "asc" }],
+  const rows = await db.academyLesson.findMany({ where: { approval: "pending", module: { course: { status: { not: "archived" } } } }, orderBy: [{ module: { course: { category: { order: "asc" } } } }, { module: { course: { order: "asc" } } }, { module: { order: "asc" } }, { order: "asc" }],
     select: { id: true, title: true, emoji: true, steps: true, module: { select: { course: { select: { id: true, title: true, status: true, category: { select: { name: true } } } } } } } });
   const groups = new Map<string, { title: string; cat: string; status: string; lessons: typeof rows }>();
   for (const r of rows) {
@@ -23,7 +23,7 @@ export default async function Approvals() {
     <div className="mx-auto max-w-3xl space-y-4 pb-6">
       <Link href="/academy/manage" className="text-sm text-violet-700">‹ Manage courses</Link>
       <h1 className="text-2xl font-bold text-slate-900">Pending approval</h1>
-      <p className="text-slate-600">These lessons were drafted from what RyzeOS already knows. Amber notes mark Ryze-specific details (install methods, policies, scripts) that only you can fill in. Open a lesson, fill in the notes, and approve it. Onyx only treats approved lessons as company policy.</p>
+      <p className="text-slate-600">Lessons someone added or set back to pending in the app show here until they are approved. Lessons in archived (replaced) courses are not listed. Onyx only treats approved lessons as company policy.</p>
       {[...groups.entries()].map(([id, g]) => (
         <section key={id} className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
           <Link href={`/academy/manage/course/${id}`} className="block border-b border-slate-100 bg-slate-50 px-4 py-2.5">

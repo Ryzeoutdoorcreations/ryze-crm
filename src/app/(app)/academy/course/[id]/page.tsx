@@ -113,7 +113,7 @@ export default async function CoursePage({ params }: { params: Promise<{ id: str
                     <span className="min-w-0 flex-1">
                       <span className="block font-medium text-slate-900"><span aria-hidden>{l.emoji}</span> {l.title}</span>
                       <span className="flex flex-wrap items-center gap-1.5 text-sm text-slate-500">
-                        {l.approval !== "approved" && <PendingBadge />}{asQuiz(l.quiz) && <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-semibold text-violet-800">{asQuiz(l.quiz)!.questions.length === 1 ? "Check" : "Quiz"}</span>}
+                        {l.approval === "pending" && <PendingBadge />}{asQuiz(l.quiz) && <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-semibold text-violet-800">{asQuiz(l.quiz)!.questions.length === 1 ? "Check" : "Quiz"}</span>}
                         <span className="truncate">{l.summary}</span>
                       </span>
                     </span>

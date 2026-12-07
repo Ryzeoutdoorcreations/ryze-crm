@@ -18,7 +18,7 @@ export default async function ManagePage({ searchParams }: { searchParams: Promi
   const [cats, pending] = await Promise.all([
     db.academyCategory.findMany({ orderBy: [{ order: "asc" }, { name: "asc" }], include: { courses: { orderBy: [{ order: "asc" }, { title: "asc" }],
       select: { id: true, title: true, emoji: true, status: true, audience: true, _count: { select: { modules: true, assignments: true, certificates: true } } } } } }),
-    db.academyLesson.groupBy({ by: ["moduleId"], where: { approval: "pending" }, _count: true }),
+    db.academyLesson.groupBy({ by: ["moduleId"], where: { approval: "pending", module: { course: { status: { not: "archived" } } } }, _count: true }),
   ]);
   const modCourse = await db.academyModule.findMany({ where: { id: { in: pending.map((p) => p.moduleId) } }, select: { id: true, courseId: true } });
   const pendingBy = new Map<string, number>();

@@ -7,11 +7,12 @@
  * done carry over.
  */
 import "server-only";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { LESSONS, TRACKS, WIDE } from "@/lib/training-library";
 import type { AcademyStep } from "@/lib/academy";
 import { SEED_CATEGORIES, SEED_SCENARIOS, type SeedCourse } from "@/lib/academy-seed-content";
+import { CONFIRM } from "@/lib/academy";
 import { CATEGORY, CURRICULUM_VERSION, PRODUCT_COURSES } from "@/lib/academy-product-curriculum";
 import { SALES_COURSES, SALES_PROGRAM, SALES_REFERENCES, SALES_SCENARIOS, SALES_VERSION } from "@/lib/academy-curriculum/sales";
 import { DEFAULT_REQS } from "@/lib/academy-program";
@@ -41,7 +42,7 @@ function ryzeosCourses(): SeedCourse[] {
 
 export async function ensureAcademy() {
   if (ready) return;
-  if (await db.setting.findUnique({ where: { key: FLAG } })) { await ensureProductCurriculum(); await ensureSalesProgram(); await ensureAdvancedSales(); await ensureAssumptiveSelling(); ready = true; return; }
+  if (await db.setting.findUnique({ where: { key: FLAG } })) { await ensureProductCurriculum(); await ensureSalesProgram(); await ensureAdvancedSales(); await ensureAssumptiveSelling(); await ensureContentAudit(); ready = true; return; }
   await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('academy.seeded'))`;
     if (await tx.setting.findUnique({ where: { key: FLAG } })) return;
@@ -84,6 +85,7 @@ export async function ensureAcademy() {
   await ensureSalesProgram();
   await ensureAdvancedSales();
   await ensureAssumptiveSelling();
+  await ensureContentAudit();
   ready = true;
 }
 
@@ -356,4 +358,88 @@ async function ensureAssumptiveSelling() {
     await tx.setting.upsert({ where: { key: AS_FLAG }, update: { value: { version: ASSUMPTIVE_VERSION, ...counts, at: new Date().toISOString() } },
       create: { key: AS_FLAG, value: { version: ASSUMPTIVE_VERSION, ...counts, at: new Date().toISOString() } } });
   }, { timeout: 120_000 });
+}
+
+const AUDIT_FLAG = "academy.contentAudit";
+const AUDIT_VERSION = "2026-12-07";
+
+/**
+ * Content audit (David 2026-12-07): brings databases loaded from the old starting content in line with the cleaned-up
+ * seed (src/lib/academy-seed-content.ts), once per AUDIT_VERSION. Nothing a person edited in the app is overwritten
+ * (lessons with updatedById set are left alone), and no progress, attempt or certificate is deleted:
+ * - starting-content lessons that still had "TO CONFIRM" notes or were pending get the completed seed text and are approved;
+ * - starting-content lessons with no supplied company policy behind them are retired: deleted when nobody has a record
+ *   on them, otherwise moved to an archived "Retired lessons" course so the records stay;
+ * - pending lessons inside archived (replaced) courses are marked "retired" so they stop showing as waiting for approval;
+ * - any other untouched lesson in a live course loses its leftover "TO CONFIRM" paragraphs and is approved.
+ * The counts are kept in the setting for the audit report.
+ */
+async function ensureContentAudit() {
+  const cur = await db.setting.findUnique({ where: { key: AUDIT_FLAG } });
+  if ((cur?.value as { version?: string } | null)?.version === AUDIT_VERSION) return;
+  await db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('academy.contentAudit'))`;
+    const again = await tx.setting.findUnique({ where: { key: AUDIT_FLAG } });
+    if ((again?.value as { version?: string } | null)?.version === AUDIT_VERSION) return;
+    const counts = { inspected: 0, placeholdersResolved: 0, lessonsCompleted: 0, lessonsRetired: 0, lessonsDeleted: 0, lessonsMoved: 0, archivedRetired: 0, notesRemoved: 0, approved: 0, editedLeft: 0 };
+    const all = await tx.academyLesson.findMany({ select: { id: true, title: true, approval: true, steps: true, updatedById: true,
+      module: { select: { course: { select: { id: true, key: true, status: true, categoryId: true } } } } } });
+    counts.inspected = all.length;
+    const notes = (steps: unknown) => asStepsLoose(steps).reduce((n, st) => n + st.body.split(/\n\s*\n/).filter((p) => p.trim().startsWith(CONFIRM)).length, 0);
+    const seed = new Map<string, Map<string, SeedCourse["modules"][number]["lessons"][number]>>();
+    for (const cat of SEED_CATEGORIES) for (const c of cat.courses) seed.set(c.key, new Map(c.modules.flatMap((m) => m.lessons.map((l) => [l.title, l] as const))));
+    const now = new Date();
+    const holding = new Map<string, string>();
+    const holdingModule = async (categoryId: string) => {
+      if (holding.has(categoryId)) return holding.get(categoryId)!;
+      const cat = await tx.academyCategory.findUnique({ where: { id: categoryId }, select: { slug: true } });
+      const key = `retired-${cat?.slug ?? categoryId}`;
+      const course = await tx.academyCourse.upsert({ where: { key }, update: {}, create: { categoryId, key, title: "Retired lessons (content audit)", emoji: "🗄️",
+        summary: "Lessons removed in the 2026-12-07 content audit because no company policy was supplied for them. Kept only so people's records stay.", audience: "managers", status: "archived", order: 999 } });
+      const mod = (await tx.academyModule.findFirst({ where: { courseId: course.id }, select: { id: true } }))
+        ?? await tx.academyModule.create({ data: { courseId: course.id, title: "Retired", order: 0 }, select: { id: true } });
+      holding.set(categoryId, mod.id);
+      return mod.id;
+    };
+    for (const l of all) {
+      const c = l.module.course;
+      const n = notes(l.steps);
+      if (c.status === "archived") {
+        if (l.approval === "pending") { await tx.academyLesson.update({ where: { id: l.id }, data: { approval: "retired" } }); counts.archivedRetired++; counts.placeholdersResolved += n; }
+        continue;
+      }
+      if (l.updatedById) { if (n || l.approval === "pending") counts.editedLeft++; continue; }
+      const fromSeed = c.key ? seed.get(c.key) : undefined;
+      if (fromSeed) {
+        const sl = fromSeed.get(l.title);
+        if (sl) {
+          if (n || l.approval !== "approved") {
+            await tx.academyLesson.update({ where: { id: l.id }, data: { summary: sl.summary, emoji: sl.emoji, minutes: sl.minutes ?? 3, steps: sl.steps as unknown as Prisma.InputJsonValue,
+              quiz: (sl.quiz ?? Prisma.DbNull) as Prisma.InputJsonValue, approval: "approved", approvedAt: now } });
+            counts.lessonsCompleted++; counts.placeholdersResolved += n;
+          }
+          continue;
+        }
+        if (l.approval === "pending" || n) {
+          const used = await tx.academyProgress.count({ where: { lessonId: l.id } }) + await tx.academyAttempt.count({ where: { lessonId: l.id } });
+          if (used) { await tx.academyLesson.update({ where: { id: l.id }, data: { moduleId: await holdingModule(c.categoryId), approval: "retired" } }); counts.lessonsMoved++; }
+          else { await tx.academyLesson.delete({ where: { id: l.id } }); counts.lessonsDeleted++; }
+          counts.lessonsRetired++; counts.placeholdersResolved += n;
+          continue;
+        }
+      }
+      if (n) {
+        const steps = asStepsLoose(l.steps).map((st) => ({ ...st, body: st.body.split(/\n\s*\n/).filter((p) => !p.trim().startsWith(CONFIRM)).join("\n\n") }));
+        await tx.academyLesson.update({ where: { id: l.id }, data: { steps: steps as unknown as Prisma.InputJsonValue, approval: "approved", approvedAt: now } });
+        counts.notesRemoved += n; counts.placeholdersResolved += n;
+        if (l.approval === "pending") counts.approved++;
+      }
+    }
+    await tx.setting.upsert({ where: { key: AUDIT_FLAG }, update: { value: { version: AUDIT_VERSION, ...counts, at: now.toISOString() } },
+      create: { key: AUDIT_FLAG, value: { version: AUDIT_VERSION, ...counts, at: now.toISOString() } } });
+  }, { timeout: 120_000 });
+}
+
+function asStepsLoose(v: unknown): AcademyStep[] {
+  return Array.isArray(v) ? v.filter((x): x is AcademyStep => !!x && typeof x === "object" && typeof (x as AcademyStep).body === "string") : [];
 }

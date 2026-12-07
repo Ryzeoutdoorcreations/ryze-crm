@@ -1470,6 +1470,15 @@ export function SiteDrawingEditor(p: Props) {
   /** A pergola, island or fire pit moved, turned or deleted in View in 3D: its footprint on the drawing follows, so 2D and 3D
    *  always match (David 2026-12-05). x/z = where its middle now sits (drawing feet). */
   const onPiece3d = (m: PieceMove) => {
+    // a plant (or cup & flag) moved or deleted in 3D: "<shape id>:<spot number>" (David 2026-12-06)
+    if (m.id.includes(":")) {
+      const [sid, n] = m.id.split(":"), i = Number(n), sp = shapes.find((x) => x.id === sid);
+      if (!sp || !Number.isInteger(i) || i < 0 || i >= sp.points.length) return;
+      if (m.gone) { commit(sp.points.length > 1 ? shapes.map((x) => (x.id === sid ? { ...x, points: x.points.filter((_, j) => j !== i) } : x)) : shapes.filter((x) => x.id !== sid)); return; }
+      const ll = frame.toLL([m.x, m.z]);
+      commit(shapes.map((x) => (x.id === sid ? { ...x, points: x.points.map((pt, j) => (j === i ? ll : pt)) } : x)));
+      return;
+    }
     const s0 = shapes.find((x) => x.id === m.id), pts = s0 ? ftOf.get(s0.id) ?? [] : [];
     if (!s0 || !pts.length) return;
     if (m.gone) { commit(shapes.filter((x) => x.id !== m.id)); return; }

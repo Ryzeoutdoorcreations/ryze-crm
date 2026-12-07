@@ -67,9 +67,12 @@ export function MessagesShell({ initial, initialTotal, canCreate, children }: { 
         if ((e as Error).message === "Please sign in again.") { router.push("/login"); return; }
       } finally { busy.current = false; }
     }
-    // Check often while people are chatting, and ease off when it's quiet (saves phone battery and server time).
+    // Check often while people are chatting, and ease off when it's quiet (saves phone battery and server time). After
+    // 10 quiet minutes it checks every 15-20 s: Messages replaces Slack, so many people leave it open all day, and each
+    // check is a request the server pays for (launch check, 2026-12-07). Sending, focusing the app or a new message
+    // brings it straight back to every 2 s.
     const quiet = Date.now() - lastActivity.current;
-    const every = watcher.current ? (quiet < 120_000 ? 2000 : quiet < 600_000 ? 4000 : 8000) : (quiet < 120_000 ? 4000 : 10_000);
+    const every = watcher.current ? (quiet < 120_000 ? 2000 : quiet < 600_000 ? 4000 : 15_000) : (quiet < 120_000 ? 4000 : quiet < 600_000 ? 10_000 : 20_000);
     timer.current = setTimeout(poll, every);
   }, [router]);
 

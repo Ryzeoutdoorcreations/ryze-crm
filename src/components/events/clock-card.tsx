@@ -37,7 +37,7 @@ export function ClockCard({ entry, events, defaultEventId }: { entry: Entry; eve
       <section className="rounded-2xl border border-green-200 bg-green-50 p-4 sm:p-5">
         <div className="flex items-center gap-2 text-sm font-semibold text-green-800"><span className="h-2.5 w-2.5 animate-pulse rounded-full bg-green-600" />On the clock</div>
         <p className="mt-1 text-lg font-semibold text-slate-900">{entry.eventName}</p>
-        <p className="text-4xl font-bold tabular-nums text-slate-900">{elapsed(entry.since)}</p>
+        <p suppressHydrationWarning className="text-4xl font-bold tabular-nums text-slate-900">{elapsed(entry.since)}</p>
         <p className="text-sm text-slate-600">Since {entry.sinceLabel}</p>
         <p className="mt-2 text-xs text-slate-600">{entry.fenced
           ? "📍 If you leave the event, you'll be clocked out automatically. Your phone only checks while RyzeOS is open, so keep it open when you can. If you forget to clock out, you're clocked out at closing time."

@@ -26,7 +26,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
           {hits.map((h) => (
             <li key={h.id}><Link href={`/academy/lesson/${h.id}`} className="block rounded-2xl border border-slate-200 bg-white p-4">
               <span className="block font-semibold text-slate-900">{h.emoji} {h.title}</span>
-              <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">{h.category} · {h.course}{h.approval !== "approved" && <PendingBadge />}</span>
+              <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">{h.category} · {h.course}{h.approval === "pending" && <PendingBadge />}</span>
               <span className="mt-1.5 line-clamp-2 block text-sm text-slate-600">{h.snippet}</span>
             </Link></li>
           ))}

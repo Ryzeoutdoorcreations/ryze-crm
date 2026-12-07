@@ -8,7 +8,7 @@ import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { canManageAcademy, resetCourse, teamRolesFor } from "@/lib/academy-server";
-import { asSim, maybeCertifyProgram, REQ_KEYS } from "@/lib/academy-program";
+import { asSim, maybeCertifyProgram, optionalCourseKeys, REQ_KEYS } from "@/lib/academy-program";
 import { audit } from "@/lib/audit";
 
 async function me() {
@@ -112,7 +112,20 @@ export async function saveProgramAction(formData: FormData) {
     simPass: Math.min(100, Math.max(1, Math.round(Number(formData.get("simPass")) || old.simPass))),
     simMin: Math.min(100, Math.max(0, Math.round(Number(formData.get("simMin") ?? old.simMin)))),
     simRequired: formData.get("simForm") ? formData.getAll("simRequired").map((x) => String(x).slice(0, 20)) : old.simRequired,
+    // Courses that count toward the certificate: unchecked ones are optional (kept when the form doesn't send the list).
+    optionalCourses: formData.get("courseForm") ? formData.getAll("courseKey").map(String).filter((k) => !formData.getAll("courseRequired").includes(k)) : optionalCourseKeys(p.requirements),
+    optionalSet: true,
   };
+  // Course practical requirements (Course 13): simulations to complete and to pass for the course certificate.
+  for (const cid of formData.getAll("practicalCourse").map(String)) {
+    const c = await db.academyCourse.findUnique({ where: { id: cid }, select: { guide: true } });
+    const g = (c?.guide ?? {}) as Record<string, unknown>;
+    const pr = (g.practical ?? {}) as { sims?: string[] };
+    if (!pr.sims?.length) continue;
+    const complete = Math.min(pr.sims.length, Math.max(0, Math.round(Number(formData.get(`practicalComplete_${cid}`)) || 0)));
+    const pass = formData.getAll(`practicalPass_${cid}`).map(String).filter((k) => pr.sims!.includes(k));
+    await db.academyCourse.update({ where: { id: cid }, data: { guide: { ...g, practical: { ...pr, complete, pass } } } });
+  }
   await audit(s.user.id, "academy_program", id, "settings", { from: p.requirements, to: requirements, finalDraw: formData.get("finalDraw"), finalPass: formData.get("finalPass") });
   await db.academyProgram.update({ where: { id }, data: {
     requirements, finalDraw: Math.min(200, Math.max(5, Math.round(Number(formData.get("finalDraw")) || p.finalDraw))),

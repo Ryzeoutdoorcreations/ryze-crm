@@ -94,7 +94,7 @@ export default async function ManageCourse({ params, searchParams }: { params: P
                   <Link href={`/academy/manage/lesson/${l.id}`} className="flex min-w-0 flex-1 items-center gap-2">
                     <span aria-hidden>{l.emoji}</span>
                     <span className="min-w-0"><span className="block truncate text-sm font-medium text-slate-900">{l.title}</span>
-                      <span className="flex gap-1.5">{l.approval !== "approved" ? <PendingBadge /> : <span className="text-[11px] font-semibold text-emerald-700">✓ Approved</span>}{asQuiz(l.quiz) && <span className="text-[11px] font-semibold text-violet-700">Quiz</span>}</span></span>
+                      <span className="flex gap-1.5">{l.approval === "pending" ? <PendingBadge /> : l.approval === "retired" ? <span className="text-[11px] font-semibold text-slate-500">Retired</span> : <span className="text-[11px] font-semibold text-emerald-700">✓ Approved</span>}{asQuiz(l.quiz) && <span className="text-[11px] font-semibold text-violet-700">Quiz</span>}</span></span>
                   </Link>
                   <Move kind="lesson" id={l.id} ret={ret} first={li === 0} last={li === m.lessons.length - 1} />
                 </li>

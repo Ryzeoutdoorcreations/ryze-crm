@@ -6,8 +6,8 @@ import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { audiencesForSession, teamRolesFor } from "@/lib/academy-server";
-import { endSim, levelLabel, simPassMark, simSay, startSim } from "@/lib/academy-simulator";
-import { maybeCertifyProgram } from "@/lib/academy-program";
+import { endSim, isScoring, levelLabel, simPassMark, simSay, startSim } from "@/lib/academy-simulator";
+import { afterSimScored } from "@/lib/academy-program";
 
 async function me() {
   const s = await getSession();
@@ -39,11 +39,18 @@ export async function endSimAction(id: string) {
   return res;
 }
 
+/** While a simulation is being scored in the background, the page checks back here. */
+export async function simStatusAction(id: string): Promise<{ state: "scoring" | "done" | "error"; error?: string }> {
+  const s = await me();
+  const r = await db.academyRoleplay.findFirst({ where: { id, userId: s.user.id, kind: "sim" }, select: { status: true, endedAt: true, feedback: true } });
+  if (!r) return { state: "error", error: "Simulation not found." };
+  if (r.endedAt) { revalidatePath("/academy", "layout"); return { state: "done" }; }
+  if (isScoring(r)) return { state: "scoring" };
+  return { state: "error", error: (r.feedback as { scoreError?: string } | null)?.scoreError ?? "The evaluation didn't finish. Tap End & get scored again." };
+}
+
 async function certifyFor(userId: string, scenarioId: string | null) {
-  const sc = scenarioId ? await db.academyScenario.findUnique({ where: { id: scenarioId }, select: { courseId: true } }) : null;
-  const c = sc?.courseId ? await db.academyCourse.findUnique({ where: { id: sc.courseId }, select: { categoryId: true } }) : null;
-  const p = c ? await db.academyProgram.findUnique({ where: { categoryId: c.categoryId } }) : null;
-  if (p) await maybeCertifyProgram(userId, p.id);
+  await afterSimScored(userId, scenarioId);
 }
 
 /** Manager: correct an AI assessment (score and pass/fail) with a reason. Every correction is kept and audited. */

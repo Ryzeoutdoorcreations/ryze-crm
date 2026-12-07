@@ -353,6 +353,8 @@ export async function saveScenarioAction(formData: FormData) {
     ...(isSim && formData.has("opening") ? {
       level: str(formData, "level", 40), style: str(formData, "style", 60), investment: Math.round(Number(formData.get("investment"))) || null,
       opening: str(formData, "opening", 1000), hidden: str(formData, "hidden", 3000), outcome: str(formData, "outcome", 1000), inHome: formData.get("inHome") === "on",
+      stage: formData.get("stage") === "on", rubric: str(formData, "rubric", 20) === "assumptive" ? "assumptive" : "onyx",
+      turnLimit: Number(formData.get("turnLimit")) > 0 ? Math.min(60, Math.round(Number(formData.get("turnLimit")))) : null,
     } : {}) };
   if (!data.persona) redirect("/academy/manage/scenarios?err=Describe+the+customer");
   if (id) await db.academyScenario.update({ where: { id }, data });

@@ -31,7 +31,7 @@ export default async function LessonPage({ params }: { params: Promise<{ id: str
   const steps = asSteps(l.steps);
   const quiz = asQuiz(l.quiz);
   const resources = cleanResources(l.resources);
-  const pending = l.approval !== "approved";
+  const pending = l.approval === "pending";
 
   return (
     <article className="mx-auto max-w-3xl space-y-4 pb-6">

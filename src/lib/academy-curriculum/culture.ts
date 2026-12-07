@@ -13,7 +13,7 @@ import type { AsmCourse } from "./advanced";
 export const CULTURE_VERSION = "2026-12-07";
 export const CULTURE_PROGRAM = { key: "culture", title: "Company Culture and Onboarding", certificate: "Ryze Culture Certified", summary: "Who Ryze is, the five core values, the Ryze mentality, how the company is organized, professional standards for independent contractors, the customer experience, communication and teamwork, RyzeOS and onboarding, practiced in Onyx situational simulations." };
 /** Confirmed guidance from the curriculum (for the evaluator and Onyx). */
-export const CULTURE_GUIDANCE = "Ryze describes the relevant workers as 1099 independent contractors. This is not a legal classification determination or an employment handbook. Planned unavailability: request at least two weeks advance notice when possible for coordination, not PTO approval. Required Ryze-branded gear is purchased via the company-designated apparel website; use an existing verified link if available, otherwise refer to the authorized onboarding contact. No PTO program. Exclude compensation, HR policies, attendance penalties and disciplinary procedures. Do not infer contractors work without compensation. Do not add new agreement terms, fixed hours, mandatory work methods or payroll rules. Management should review contractor arrangements and applicable law separately.\n\nsales rep discount up to 7%, MOD maximum 15% total; mandatory MOD contact on independently unclosed appointments before leaving, respecting customer boundaries; no physical samples left with customers; independent design approximately 15–20 minutes; post-close questions on successful sales. Existing approved product and sales curriculum remains authoritative for technical specifics.";
+export const CULTURE_GUIDANCE = "Ryze describes the relevant workers as 1099 independent contractors. This is not a legal classification determination or an employment handbook. Planned unavailability: request at least two weeks advance notice when possible for coordination, not PTO approval. Required Ryze-branded gear is purchased via the company-designated apparel website; use an existing verified link if available, otherwise refer to the authorized onboarding contact. No PTO program. Exclude compensation, HR policies, attendance penalties and disciplinary procedures. Do not infer contractors work without compensation. Do not add new agreement terms, fixed hours, mandatory work methods or payroll rules. Management should review contractor arrangements and applicable law separately.\n\nsales rep discount up to 7%, MOD maximum 15% total; mandatory MOD contact on independently unclosed appointments before leaving, respecting customer boundaries; no physical samples left with customers; independent design approximately 15–20 minutes; post-close questions on successful sales. Existing approved product and sales curriculum remains authoritative for technical specifics.\n\nCompany-designated apparel website (provided by David, verified link): https://ryzeoutdoorcreations.myshopify.com/";
 export type CultureSim = { key: string; title: string; level: string; style: string; situation: string; opening: string; expected: string; course: string; order: number };
 
 export const CULTURE_COURSES: AsmCourse[] = [
@@ -1555,6 +1555,17 @@ export const CULTURE_COURSES: AsmCourse[] = [
        {
         "title": "",
         "body": "Ryze requires contractors to purchase Ryze-branded gear from its designated apparel website. Use the actual company-provided link; do not invent a URL."
+       },
+       {
+        "title": "Ryze apparel website",
+        "body": "Buy required Ryze-branded gear here: **https://ryzeoutdoorcreations.myshopify.com/**",
+        "media": [
+         {
+          "type": "link",
+          "url": "https://ryzeoutdoorcreations.myshopify.com/",
+          "caption": "Open the Ryze apparel website"
+         }
+        ]
        },
        {
         "title": "Practical application",
@@ -3153,6 +3164,17 @@ export const CULTURE_COURSES: AsmCourse[] = [
         "body": "Obtain the actual apparel website from the company and purchase required Ryze-branded gear."
        },
        {
+        "title": "Ryze apparel website",
+        "body": "Buy required Ryze-branded gear here: **https://ryzeoutdoorcreations.myshopify.com/**",
+        "media": [
+         {
+          "type": "link",
+          "url": "https://ryzeoutdoorcreations.myshopify.com/",
+          "caption": "Open the Ryze apparel website"
+         }
+        ]
+       },
+       {
         "title": "Practical application",
         "body": "Confirm the correct site before purchasing.\n\nRYZE STANDARD: Obtain the actual apparel website from the company and purchase required Ryze-branded gear."
        }
@@ -3671,7 +3693,7 @@ export const CULTURE_REFERENCES = [
   "emoji": "🤝",
   "kind": "text",
   "order": 3,
-  "body": "- **Independent contractor relationship**: The company describes these engagements as 1099 independent contractor arrangements. This course is not an employment handbook or a legal classification determination.\n- **Planned unavailability**: Ryze requests at least two weeks’ advance notice of planned unavailability when possible for coordination. This is not a PTO approval process.\n- **Unexpected changes**: Communicate unexpected changes affecting accepted commitments as soon as reasonably possible. Emergencies and safety take priority.\n- **Ryze branded gear**: Ryze requires contractors to purchase Ryze-branded gear from its designated apparel website. Use the actual company-provided link; do not invent a URL.\n- **Professional presentation**: Represent the brand respectfully during customer-facing work. Keep communication and appearance appropriate to the engagement.\n- **Respect for property**: Treat customer property carefully, seek permission where needed and communicate access requirements.\n- **Honest representations**: Only communicate verified products, warranties, scope, prices and schedules.\n- **Professional boundaries**: Respect customer decisions and avoid harassment, discrimination or unwanted pressure.\n- **Safety awareness**: Do not sacrifice safety to meet a commitment. Use qualified personnel and applicable safe procedures.\n- **Authority limits**: Do not commit Ryze to unapproved changes, prices, dates or remedies.\n- **Protecting information**: Use approved systems and limit customer information to legitimate work needs.\n- **Representing Ryze publicly**: Use accurate, respectful statements and approved materials. Do not fabricate reviews or publish customer photos without appropriate permission."
+  "body": "- **Independent contractor relationship**: The company describes these engagements as 1099 independent contractor arrangements. This course is not an employment handbook or a legal classification determination.\n- **Planned unavailability**: Ryze requests at least two weeks’ advance notice of planned unavailability when possible for coordination. This is not a PTO approval process.\n- **Unexpected changes**: Communicate unexpected changes affecting accepted commitments as soon as reasonably possible. Emergencies and safety take priority.\n- **Ryze branded gear**: Ryze requires contractors to purchase Ryze-branded gear from its designated apparel website. Use the actual company-provided link; do not invent a URL.\n- **Professional presentation**: Represent the brand respectfully during customer-facing work. Keep communication and appearance appropriate to the engagement.\n- **Respect for property**: Treat customer property carefully, seek permission where needed and communicate access requirements.\n- **Honest representations**: Only communicate verified products, warranties, scope, prices and schedules.\n- **Professional boundaries**: Respect customer decisions and avoid harassment, discrimination or unwanted pressure.\n- **Safety awareness**: Do not sacrifice safety to meet a commitment. Use qualified personnel and applicable safe procedures.\n- **Authority limits**: Do not commit Ryze to unapproved changes, prices, dates or remedies.\n- **Protecting information**: Use approved systems and limit customer information to legitimate work needs.\n- **Representing Ryze publicly**: Use accurate, respectful statements and approved materials. Do not fabricate reviews or publish customer photos without appropriate permission.\n\n**Ryze apparel website:** https://ryzeoutdoorcreations.myshopify.com/"
  },
  {
   "key": "culture-scorecard",

@@ -148,3 +148,23 @@ export async function quickbooksDisconnectAction() {
   await audit(user.id, "integration", "quickbooks", "disconnect");
   qboBack(`ok=${encodeURIComponent("QuickBooks disconnected. Nothing in QuickBooks was changed.")}`);
 }
+
+/** "Check HighLevel for missed leads": add the picked HighLevel contacts as New leads (each with the source picked on its row). */
+export async function ghlAddLeadsAction(f: FormData) {
+  const { user } = await requireOwner();
+  const { ghlContact } = await import("@/lib/highlevel");
+  const { addGhlLead, madeByRyzeos } = await import("@/lib/highlevel-leads");
+  const ids = f.getAll("id").map(String).filter(Boolean).slice(0, 300);
+  let added = 0, repeat = 0;
+  const failed: string[] = [];
+  for (const id of ids) {
+    try {
+      const c = await ghlContact(id);
+      if (!c || madeByRyzeos(c as Record<string, unknown>)) continue;
+      const res = await addGhlLead(c as Record<string, unknown>, { via: "check", userId: user.id, source: String(f.get(`source:${id}`) ?? "") || undefined });
+      if (res.duplicate) repeat++; else added++;
+    } catch (e) { failed.push((e as Error).message); }
+  }
+  const msg = [`${added} lead${added === 1 ? "" : "s"} added to New leads.`, repeat ? `${repeat} already had an open deal (noted on it).` : "", failed.length ? `${failed.length} couldn't be added: ${failed[0]}` : ""].filter(Boolean).join(" ");
+  redirect(`/settings/integrations?${failed.length && !added ? "error" : "ok"}=${encodeURIComponent(msg)}&ghlcheck=1#highlevel`);
+}

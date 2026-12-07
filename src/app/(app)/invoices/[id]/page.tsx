@@ -39,7 +39,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const paidSoFar = Number(inv.paid);
   // Card payment online (Patriot gateway, or Stripe): the customer pays on our card page or the processor's page (on this device or their own) and it's recorded by itself.
   const online = token && open && (await onlinePayReady()) ? await payableNow(inv.id) : null;
-  // Card the customer saved for the final payment (cash/card jobs), and what it would be charged right now.
+  // The customer's card on file (saved with their last online card payment), and what it would be charged right now.
   const card = open && (await patriotReady()) ? await savedCardFor(inv.customerId) : null;
   const cardOwed = card ? (online ?? await payableNow(inv.id)) : null;
   const mayCharge = can(perms, "financials", "create");
@@ -133,7 +133,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
         )}
         {card && (
           <div className="space-y-2 rounded-lg border border-green-200 bg-green-50 p-3">
-            <p className="text-sm text-slate-800"><span className="font-semibold">Card on file:</span> {card.brand ?? "Card"} ending {card.last4 ?? "????"}, expires {String(card.expMonth).padStart(2, "0")}/{String(card.expYear).slice(-2)}. Saved {date(card.createdAt)} by {card.consentName}, who authorized the final payment.</p>
+            <p className="text-sm text-slate-800"><span className="font-semibold">Card on file:</span> {card.brand ?? "Card"} ending {card.last4 ?? "????"}, expires {String(card.expMonth).padStart(2, "0")}/{String(card.expYear).slice(-2)}. Saved {date(card.createdAt)} when {card.consentName} paid online.</p>
             {mayCharge && (
               <div className="flex flex-wrap items-center gap-2">
                 {cardOwed && cardOwed.amount > 0 ? (

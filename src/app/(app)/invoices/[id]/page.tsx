@@ -15,7 +15,8 @@ import { billJobberRestAction, deleteInvoiceAction, deletePaymentAction, emailIn
 import { emailReady } from "@/lib/email";
 import { payableNow } from "@/lib/stripe";
 import { onlinePayReady } from "@/lib/online-pay";
-import { patriotReady, savedCardFor } from "@/lib/patriot";
+import { patriotReady, cardsOnFile } from "@/lib/patriot";
+import { explainDecline, rawDecline } from "@/lib/card-declines";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm block";
 const btn = "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700";
@@ -40,8 +41,14 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   // Card payment online (Patriot gateway, or Stripe): the customer pays on our card page or the processor's page (on this device or their own) and it's recorded by itself.
   const online = token && open && (await onlinePayReady()) ? await payableNow(inv.id) : null;
   // The customer's card on file (saved with their last online card payment), and what it would be charged right now.
-  const card = open && (await patriotReady()) ? await savedCardFor(inv.customerId) : null;
-  const cardOwed = card ? (online ?? await payableNow(inv.id)) : null;
+  // All of them: the customer's wallet in the card gateway plus any RyzeOS saved card not in it yet (Tricera rep, 2026-12-07).
+  const wallet = open && (await patriotReady()) ? await cardsOnFile(inv.customerId) : null;
+  const cards = wallet?.cards ?? [];
+  const cardOwed = cards.length ? (online ?? await payableNow(inv.id)) : null;
+  const exp = (c: { expMonth: number | null; expYear: number | null }) => c.expMonth && c.expYear ? `${String(c.expMonth).padStart(2, "0")}/${String(c.expYear).slice(-2)}` : "";
+  // Card charges that didn't go through, with the processor's own code and reason (newest first).
+  const declines = await db.cardDecline.findMany({ where: { invoiceId: inv.id }, orderBy: { createdAt: "desc" }, take: 10 });
+  const lineItems = await db.invoiceLineItem.findMany({ where: { invoiceId: inv.id, total: { gt: 0 } }, orderBy: { order: "asc" }, select: { id: true, name: true, total: true } });
   const mayCharge = can(perms, "financials", "create");
   // Card payments taken through RyzeOS that can still be refunded to the card from here: payment id -> amount left.
   const refundable = new Map<string, number>();
@@ -131,37 +138,49 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
             <p className="text-xs text-slate-600">Opens the secure card payment page for the {online.label.toLowerCase()} on this device. Hand it to the customer, or send them the invoice link (Copy link above): it has the same Pay button. The payment is recorded here by itself.</p>
           </form>
         )}
-        {card && (
+        {cards.length > 0 && (
           <div className="space-y-2 rounded-lg border border-green-200 bg-green-50 p-3">
-            <p className="text-sm text-slate-800"><span className="font-semibold">Card on file:</span> {card.brand ?? "Card"} ending {card.last4 ?? "????"}, expires {String(card.expMonth).padStart(2, "0")}/{String(card.expYear).slice(-2)}. Saved {date(card.createdAt)} when {card.consentName} paid online.</p>
-            {mayCharge && (
-              <div className="flex flex-wrap items-center gap-2">
-                {cardOwed && cardOwed.amount > 0 ? (
-                  <details className="confirm-pop">
-                    <summary className="cursor-pointer rounded-lg bg-green-700 px-4 py-2.5 text-sm font-semibold text-white">Charge card on file: {usd(cardOwed.amount, 2)}</summary>
-                    <div className="confirm-pop-panel space-y-3 rounded-2xl bg-white p-5 shadow-xl">
-                      <p className="font-semibold text-slate-900">Charge {usd(cardOwed.amount, 2)} to {card.brand ?? "the card"} ending {card.last4 ?? "????"}?</p>
-                      <p className="text-sm text-slate-600">This is the {cardOwed.label.toLowerCase()} on invoice #{inv.number}. The customer authorized it when they saved the card: &ldquo;{card.consent}&rdquo;</p>
-                      <form action={chargeSavedCardAction}>
-                        <input type="hidden" name="invoiceId" value={inv.id} /><input type="hidden" name="cardId" value={card.id} />
-                        <button className="w-full rounded-xl bg-green-700 px-5 py-3 text-sm font-semibold text-white">Charge {usd(cardOwed.amount, 2)}</button>
-                      </form>
-                    </div>
-                  </details>
-                ) : <p className="text-xs text-slate-600">Nothing to charge right now{inv.financed ? " (financed job)" : ""}.</p>}
-                <details className="confirm-pop">
-                  <summary className="cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700">Remove card</summary>
-                  <div className="confirm-pop-panel space-y-3 rounded-2xl bg-white p-5 shadow-xl">
-                    <p className="font-semibold text-slate-900">Remove the saved card?</p>
-                    <p className="text-sm text-slate-600">RyzeOS won&apos;t charge it again. Use this when the customer asks, or the card has expired.</p>
-                    <form action={removeSavedCardAction}>
-                      <input type="hidden" name="invoiceId" value={inv.id} /><input type="hidden" name="cardId" value={card.id} />
-                      <button className="w-full rounded-xl bg-red-600 px-5 py-3 text-sm font-semibold text-white">Remove card</button>
-                    </form>
+            <p className="text-sm font-semibold text-slate-800">Cards on file</p>
+            {wallet && !wallet.walletOk && <p className="text-xs text-amber-800">The card gateway didn&apos;t answer, so this shows RyzeOS&apos;s own list. Refresh in a minute to see the customer&apos;s full wallet.</p>}
+            <ul className="space-y-2">{cards.map((card) => (
+              <li key={card.key} className="space-y-2 rounded-lg bg-white/70 p-2.5">
+                <p className="text-sm text-slate-800">
+                  <span className="font-medium">{card.brand ?? "Card"} ending {card.last4 ?? "????"}</span>{exp(card) && `, expires ${exp(card)}`}
+                  {card.isDefault && <span className="ml-2 rounded bg-green-100 px-1.5 py-0.5 text-xs text-green-800">Default</span>}
+                  <span className="block text-xs text-slate-500">
+                    {card.savedBy ? `Saved${card.savedAt ? ` ${date(card.savedAt)}` : ""} when ${card.savedBy} paid online.` : `Added in the card gateway${card.savedAt ? ` ${date(card.savedAt)}` : ""}.`}
+                    {card.inWallet ? " In the customer's wallet in the card gateway." : " Not in the gateway wallet yet (it's added by itself within a few minutes)."}
+                  </span>
+                </p>
+                {mayCharge && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {cardOwed && cardOwed.amount > 0 ? (
+                      <details className="confirm-pop">
+                        <summary className="cursor-pointer rounded-lg bg-green-700 px-4 py-2.5 text-sm font-semibold text-white">Charge {usd(cardOwed.amount, 2)}</summary>
+                        <div className="confirm-pop-panel space-y-3 rounded-2xl bg-white p-5 shadow-xl">
+                          <p className="font-semibold text-slate-900">Charge {usd(cardOwed.amount, 2)} to {card.brand ?? "the card"} ending {card.last4 ?? "????"}?</p>
+                          <p className="text-sm text-slate-600">This is the {cardOwed.label.toLowerCase()} on invoice #{inv.number}.{card.notice ? <> When they saved the card the customer was told: &ldquo;{card.notice}&rdquo;</> : " Only charge it if the customer agreed to this payment."}</p>
+                          <form action={chargeSavedCardAction}>
+                            <input type="hidden" name="invoiceId" value={inv.id} /><input type="hidden" name="cardKey" value={card.key} />
+                            <button className="w-full rounded-xl bg-green-700 px-5 py-3 text-sm font-semibold text-white">Charge {usd(cardOwed.amount, 2)}</button>
+                          </form>
+                        </div>
+                      </details>
+                    ) : <p className="text-xs text-slate-600">Nothing to charge right now{inv.financed ? " (financed job)" : ""}.</p>}
+                    <details className="confirm-pop">
+                      <summary className="cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700">Remove card</summary>
+                      <div className="confirm-pop-panel space-y-3 rounded-2xl bg-white p-5 shadow-xl">
+                        <p className="font-semibold text-slate-900">Remove {card.brand ?? "the card"} ending {card.last4 ?? "????"}?</p>
+                        <p className="text-sm text-slate-600">It comes out of RyzeOS and the customer&apos;s wallet in the card gateway, and won&apos;t be charged again. Use this when the customer asks, or the card has expired or was declined as lost or stolen.</p>
+                        <form action={removeSavedCardAction}>
+                          <input type="hidden" name="invoiceId" value={inv.id} /><input type="hidden" name="cardKey" value={card.key} />
+                          <button className="w-full rounded-xl bg-red-600 px-5 py-3 text-sm font-semibold text-white">Remove card</button>
+                        </form>
+                      </div>
+                    </details>
                   </div>
-                </details>
-              </div>
-            )}
+                )}
+              </li>))}</ul>
           </div>
         )}
         {open && can(perms, "financials", "create") && (
@@ -175,6 +194,33 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
           </form>
         )}
       </section>}
+
+      {declines.length > 0 && (
+        <section className="space-y-2 rounded-xl border border-red-200 bg-white p-4 sm:p-5 print:hidden">
+          <h2 className="font-semibold text-slate-900">Card payments that didn&apos;t go through</h2>
+          <p className="text-sm text-slate-500">What the card processor said, word for word, and what to do about it. Tap one for details.</p>
+          <ul className="divide-y divide-slate-100">{declines.map((d) => {
+            const help = explainDecline(d);
+            return (
+              <li key={d.id} className="py-2">
+                <details>
+                  <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                    {d.serious && <span className="rounded bg-red-600 px-1.5 py-0.5 text-xs font-semibold text-white">Alert</span>}
+                    <span className="min-w-0 grow"><span className="font-medium text-slate-900">{help.title}</span> <span className="text-slate-500">· {date(d.createdAt)} · {d.who}</span></span>
+                    <span className="tabular-nums font-medium">{usd(d.amount, 2)}</span>
+                    <span className="rounded-md border border-slate-300 px-2 py-0.5 text-xs text-slate-600">What to do</span>
+                  </summary>
+                  <div className={`mt-2 space-y-1.5 rounded-lg p-3 text-sm ${d.serious ? "bg-red-50 text-red-950" : "bg-slate-50 text-slate-800"}`}>
+                    <p><span className="font-medium">Processor said:</span> <span className="font-mono text-xs">{rawDecline(d)}</span>{d.status ? <span className="text-xs text-slate-500"> ({d.status}{d.statusCode ? ` ${d.statusCode}` : ""})</span> : null}</p>
+                    {(d.avs || d.cvv) && <p className="text-xs text-slate-600">{d.avs ? `ZIP/address check: ${d.avs}` : ""}{d.avs && d.cvv ? " · " : ""}{d.cvv ? `CVV check: ${d.cvv}` : ""}</p>}
+                    <p><span className="font-medium">What it means:</span> {help.meaning}</p>
+                    <p><span className="font-medium">What to do:</span> {help.todo}</p>
+                  </div>
+                </details>
+              </li>);
+          })}</ul>
+        </section>
+      )}
 
       {mayDelete && inv.payments.length > 0 && (
         <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 print:hidden">
@@ -199,6 +245,15 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
                       <label className="flex items-center gap-2"><input type="radio" name="how" value="part" className="h-4 w-4 accent-violet-700" /> Part of it: $
                         <input name="amount" inputMode="decimal" placeholder="0.00" className="w-28 rounded-md border border-violet-300 bg-white px-2 py-1.5 text-base sm:text-sm" /></label>
                     </div>
+                    {lineItems.length > 0 && (
+                      <label className="block text-xs text-violet-900">Part of it for one item? (optional)
+                        <select name="itemId" defaultValue="" className="mt-1 block w-full rounded-md border border-violet-300 bg-white px-3 py-2 text-base sm:text-sm">
+                          <option value="">No, an open amount</option>
+                          {lineItems.map((li) => <option key={li.id} value={li.id}>{li.name} ({usd(li.total, 2)})</option>)}
+                        </select>
+                        <span className="mt-1 block text-violet-800">Pick &ldquo;Part of it&rdquo; above. Leave the amount empty to refund the item&apos;s full price, or type a smaller amount.</span>
+                      </label>
+                    )}
                     <label className="block text-xs text-violet-900">Reason (required)
                       <input name="reason" required maxLength={300} placeholder="Customer cancelled, overcharged…" className="mt-1 block w-full rounded-md border border-violet-300 bg-white px-3 py-2 text-base sm:text-sm" /></label>
                     <button className="w-full rounded-lg bg-violet-700 px-4 py-2.5 text-sm font-medium text-white sm:w-auto">Refund to card</button>

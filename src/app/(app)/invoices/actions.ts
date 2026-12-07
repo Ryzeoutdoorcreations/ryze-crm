@@ -155,7 +155,7 @@ export async function chargeSavedCardAction(f: FormData) {
   let msg = "";
   try {
     const { chargeSavedCard } = await import("@/lib/patriot");
-    const r = await chargeSavedCard(id, str(f, "cardId"), session.user.name);
+    const r = await chargeSavedCard(id, str(f, "cardKey"), session.user.name);
     msg = `Charged ${usd(r.amount, 2)} to the card on file.`;
   } catch (e) { fail(`/invoices/${id}`, e); }
   refresh(id);
@@ -171,12 +171,16 @@ export async function refundCardPaymentAction(f: FormData) {
   const pay = await db.payment.findUnique({ where: { id: paymentId }, select: { invoiceId: true } });
   if (!pay || pay.invoiceId !== id) fail(`/invoices/${id}`, new Error("That payment isn't on this invoice anymore."));
   const full = str(f, "how") !== "part";
-  const amount = full ? null : money(f, "amount");
-  if (!full && !(amount! > 0)) fail(`/invoices/${id}`, new Error("Enter the amount to refund."));
+  // A partial refund can be for one line on the invoice: its total is the amount unless a different amount is typed.
+  const itemId = full ? "" : str(f, "itemId");
+  const item = itemId ? await db.invoiceLineItem.findFirst({ where: { id: itemId, invoiceId: id }, select: { name: true, total: true } }) : null;
+  let amount = full ? null : money(f, "amount");
+  if (!full && !(amount! > 0) && item) amount = Number(item.total);
+  if (!full && !(amount! > 0)) fail(`/invoices/${id}`, new Error("Enter the amount to refund, or pick the item it's for."));
   let msg = "";
   try {
     const { refundCardPayment } = await import("@/lib/patriot");
-    const r = await refundCardPayment(paymentId, amount, str(f, "reason"), session.user.name);
+    const r = await refundCardPayment(paymentId, amount, str(f, "reason"), session.user.name, item?.name ?? null);
     msg = `${usd(r.amount, 2)} ${r.kind} back to the customer's card. The invoice balance was updated.`;
   } catch (e) { fail(`/invoices/${id}`, e); }
   refresh(id);
@@ -188,11 +192,12 @@ export async function removeSavedCardAction(f: FormData) {
   const session = await requireAccess("financials", "create");
   const id = str(f, "invoiceId");
   await ownInvoice(session, id);
-  const card = await db.savedCard.findUnique({ where: { id: str(f, "cardId") }, select: { id: true, customerId: true } });
   const inv = await db.invoice.findUnique({ where: { id }, select: { customerId: true } });
-  if (card && inv && card.customerId === inv.customerId) {
-    const { removeSavedCard } = await import("@/lib/patriot");
-    await removeSavedCard(card.id, session.user.id, session.user.name);
+  if (inv) {
+    try {
+      const { removeSavedCard } = await import("@/lib/patriot");
+      await removeSavedCard(inv.customerId, str(f, "cardKey"), session.user.id, session.user.name);
+    } catch (e) { fail(`/invoices/${id}`, e); }
   }
   refresh(id);
   redirect(`/invoices/${id}?ok=${encodeURIComponent("Saved card removed.")}`);

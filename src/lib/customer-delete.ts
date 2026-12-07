@@ -160,6 +160,7 @@ export async function deleteCustomer(customerId: string, reason: string, userId:
     await tx.onlinePayLink.deleteMany({ where: { invoiceId: { in: invoiceIds } } });
     await tx.stripeCheckout.deleteMany({ where: { invoiceId: { in: invoiceIds } } });
     await tx.savedCard.deleteMany({ where });
+    await tx.cardDecline.deleteMany({ where });
     await tx.changeOrder.updateMany({ where, data: { invoiceId: null } });
     await tx.invoice.deleteMany({ where: { id: { in: invoiceIds } } });
     await tx.visit.deleteMany({ where: { jobId: { in: jobIds } } });

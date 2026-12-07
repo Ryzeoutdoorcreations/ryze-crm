@@ -13,6 +13,7 @@ import { can } from "@/lib/permissions";
 import { db } from "@/lib/db";
 import { EventGeofence } from "@/components/events/geofence";
 import { NativeApp } from "@/components/native-app";
+import { BugReporter } from "@/components/bug-reporter";
 import { ThemeSync } from "@/components/theme-picker";
 import { asTheme } from "@/lib/theme";
 import { pendingPaperwork } from "@/lib/onboarding";
@@ -55,6 +56,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <TransitionNudge />
       <KeepScroll />
       <NativeApp />
+      {/* Report a bug (More menu): keeps recent errors on this phone and opens the reporter with a screenshot. */}
+      <BugReporter />
       <ThemeSync theme={asTheme(session.user.theme)} />
       {/* Stays mounted after an auto clock-out so its notice survives the refresh. */}
       {can(session.perms, "events") && <EventGeofence entryId={clock && fenced ? clock.id : null} />}

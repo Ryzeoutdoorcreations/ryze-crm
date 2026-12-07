@@ -83,6 +83,7 @@ model User {
   pushSubscriptions  PushSubscription[]
   deviceTokens       DeviceToken[]
   notifications      Notification[]
+  bugReports         BugReport[]
   aiUsage            AiUsage[]
   checklistTicks     JobChecklistItem[]
   jobPhotos          JobPhoto[]
@@ -2772,13 +2773,13 @@ model AcademyCertificate {
 /// An admin reset someone's training in a course (David 2026-12-06). Final-exam passes before this don't count;
 /// all quiz tries stay in AcademyAttempt as history.
 model AcademyReset {
-  id         String   @id @default(cuid())
-  userId     String
-  courseId   String
-  resetById  String?
+  id        String   @id @default(cuid())
+  userId    String
+  courseId  String
+  resetById String?
   /// What they had before the reset (lessons done with dates, certificate), kept for the record (David 2026-12-06)
-  snapshot   Json?
-  createdAt  DateTime @default(now())
+  snapshot  Json?
+  createdAt DateTime @default(now())
 
   @@index([userId, courseId])
 }
@@ -2890,7 +2891,7 @@ model AcademyPractice {
 
 /// A manager's coaching note on a rep: on a scenario, a course (sales step), or general. rating 1-5 optional.
 model AcademyCoaching {
-  id         String   @id @default(cuid())
+  id         String    @id @default(cuid())
   userId     String
   coachId    String
   scenarioId String?
@@ -2898,9 +2899,9 @@ model AcademyCoaching {
   rating     Int?
   note       String
   /// note | reassign | sim (simulation assigned to practice)
-  kind       String   @default("note")
+  kind       String    @default("note")
   dueAt      DateTime?
-  createdAt  DateTime @default(now())
+  createdAt  DateTime  @default(now())
 
   @@index([userId])
 }
@@ -3068,4 +3069,35 @@ model OnyxMiss {
   createdAt DateTime @default(now())
 
   @@index([resolved, createdAt])
+}
+
+/// In-app "Report a bug" (David 2026-12-07): note + screenshot + context. Each one opens a GitHub issue that the
+/// "Bug auto-fix" workflow (.github/workflows/bug-autofix.yml) tries to fix with a pull request. Nothing goes live until it's merged.
+model BugReport {
+  id          String    @id @default(cuid())
+  number      Int       @default(autoincrement())
+  userId      String?
+  user        User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  note        String
+  /// JPEG of the screen (captured and/or drawn on), small enough for the database
+  shot        Bytes?
+  /// Where it happened and on what: { url, title, userAgent, screen, appVersion, inApp, online, theme, role }
+  context     Json?
+  /// Recent console errors and failed requests on that phone: [{ at, kind, text }]
+  logs        Json?
+  /// new, fixing, fix_ready, fixed, needs_review, closed
+  status      String    @default("new")
+  issueNumber Int?
+  issueUrl    String?
+  prNumber    Int?
+  prUrl       String?
+  /// Last thing the auto-fix said (or why the issue couldn't be opened)
+  statusNote  String?
+  fixedAt     DateTime?
+  checkedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
 }

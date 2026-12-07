@@ -34,7 +34,8 @@ import { EMPTY_BBQ, EMPTY_FIREPIT, bbqLines, bbqPalette, frontEdge, newFirepit, 
 import { bbqPieces, boxCenter, pergolaPieces, placePieces, turnedCenter } from "@/lib/drawing-designs";
 import { saveDrawingDesign } from "@/app/(app)/drawings/actions";
 import { DOOR_TYPES, doorDef, doorOnWall, nearestWall, type DoorType } from "@/lib/house-doors";
-import { plantGlyph, plantModel, plantModelOf } from "@/lib/plant-models";
+import { flagGlyph, plantGlyph, plantModel, plantModelOf } from "@/lib/plant-models";
+import { isPuttingFlag } from "@/lib/site-drawing";
 import { PlantModelPicker } from "./plant-model-picker";
 
 // The pergola / BBQ builders (three.js) only load when one of the tools is opened
@@ -1469,6 +1470,15 @@ export function SiteDrawingEditor(p: Props) {
   /** A pergola, island or fire pit moved, turned or deleted in View in 3D: its footprint on the drawing follows, so 2D and 3D
    *  always match (David 2026-12-05). x/z = where its middle now sits (drawing feet). */
   const onPiece3d = (m: PieceMove) => {
+    // a plant (or cup & flag) moved or deleted in 3D: "<shape id>:<spot number>" (David 2026-12-06)
+    if (m.id.includes(":")) {
+      const [sid, n] = m.id.split(":"), i = Number(n), sp = shapes.find((x) => x.id === sid);
+      if (!sp || !Number.isInteger(i) || i < 0 || i >= sp.points.length) return;
+      if (m.gone) { commit(sp.points.length > 1 ? shapes.map((x) => (x.id === sid ? { ...x, points: x.points.filter((_, j) => j !== i) } : x)) : shapes.filter((x) => x.id !== sid)); return; }
+      const ll = frame.toLL([m.x, m.z]);
+      commit(shapes.map((x) => (x.id === sid ? { ...x, points: x.points.map((pt, j) => (j === i ? ll : pt)) } : x)));
+      return;
+    }
     const s0 = shapes.find((x) => x.id === m.id), pts = s0 ? ftOf.get(s0.id) ?? [] : [];
     if (!s0 || !pts.length) return;
     if (m.gone) { commit(shapes.filter((x) => x.id !== m.id)); return; }
@@ -1704,6 +1714,9 @@ export function SiteDrawingEditor(p: Props) {
         sy ? symbolEl(sy, x, y, rot, i)
           : prod?.swatch
           ? <image key={i} href={`/settings/price-book/swatch/${prod.id}?v=${prod.v ?? 0}`} x={x - r} y={y - r} width={r * 2} height={r * 2} />
+          : isPuttingFlag(`${prod?.name ?? ""} ${s.label}`) ? <g key={i} transform={`translate(${x},${y}) scale(${r})`} data-flag="1">
+              {flagGlyph().map((gp, k) => <path key={k} d={gp.d} fill={gp.fill ?? "none"} stroke={gp.stroke ?? "none"} strokeWidth={gp.w ?? 1} vectorEffect="non-scaling-stroke" />)}
+            </g>
           : s.category === "tree" ? <g key={i} transform={`translate(${x},${y}) scale(${r})`} data-plant={plantModelOf(s, prod, s.label, r * 2)}>
               {plantGlyph(plantModelOf(s, prod, s.label, r * 2), prod?.name ?? s.label).map((gp, k) => <path key={k} d={gp.d} fill={gp.fill ?? "none"} stroke={gp.stroke ?? "none"} strokeWidth={gp.w ?? 1} vectorEffect="non-scaling-stroke" />)}
             </g>

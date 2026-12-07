@@ -116,7 +116,7 @@ export const CATEGORIES: Category[] = [
   { key: "outline", kind: "area", label: "Outline (not filled yet)", color: "#f8fafc", words: [] },
   { key: "line_outline", kind: "line", label: "Line (not set yet)", color: "#f8fafc", words: [] },
   { key: "turf", kind: "area", label: "Turf", color: "#16a34a", words: ["turf", "grass", "synthetic"] },
-  { key: "putting_green", kind: "area", label: "Putting green", color: "#65a30d", words: ["putting", "green"] },
+  { key: "putting_green", kind: "area", label: "Putting green", color: "#65a30d", words: ["putting"] },
   { key: "pavers", kind: "area", label: "Pavers", color: "#ea580c", words: ["paver"] },
   { key: "concrete", kind: "area", label: "Concrete", color: "#64748b", words: ["concrete", "slab"] },
   { key: "gravel", kind: "area", label: "Rock / gravel", color: "#a16207", words: ["rock", "gravel", "granite", "decomposed"] },
@@ -351,6 +351,8 @@ export function offsetPoints(points: Pt[], eastFt: number, northFt: number): Pt[
 
 /** Which shape type a price book item draws as (ArcSite style: pick the product, then draw it): sq ft items are areas,
  *  lin ft items are lines, everything else is a count. The type comes from the item's name and section. */
+/** The putting green cup & flag kit (David 2026-12-06): a black and white checkered flag about 2 ft tall in 3D. */
+export const isPuttingFlag = (name: string) => /flag/i.test(name) || (/\bcups?\b|\bhole\b/i.test(name) && /putting|golf/i.test(name));
 export function categoryForProduct(p: DrawP): string {
   if (!p) return "area_other";
   // block wall items are priced per block but drawn as a wall line (David 2026-12-03)
@@ -358,6 +360,8 @@ export function categoryForProduct(p: DrawP): string {
   const as = drawOf(p)?.as;
   if (as && CATEGORIES.some((c) => c.key === as && c.kind === kind)) return as;
   const text = `${p.name} ${p.section ?? ""}`.toLowerCase();
+  // "Putting green turf" is a putting green, not main turf (David 2026-12-06)
+  if (kind === "area" && /putting/.test(p.name.toLowerCase())) return "putting_green";
   const hit = CATEGORIES.find((c) => c.kind === kind && c.words.some((w) => text.includes(w)));
   return hit?.key ?? `${kind === "area" ? "area" : kind}_other`;
 }

@@ -16,12 +16,12 @@ import { buildPergola, dims as pergolaDims, type Palette } from "@/components/pe
 import { build as buildBbq, bounds as bbqBounds } from "@/components/bbq/bbq-3d";
 import type { PergolaDesign } from "@/lib/pergola-design";
 import type { Accessory, BbqDesign, BbqPalette } from "@/lib/bbq-design";
-import { BLOCK_H_IN, BLOCK_L_IN, blockOf, wallLayers, wallColor, categoryForProduct, categoryOf, paverOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
+import { isPuttingFlag, BLOCK_H_IN, BLOCK_L_IN, blockOf, wallLayers, wallColor, categoryForProduct, categoryOf, paverOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
 import { builtInFill, fillFor, type Fill, type SwatchProduct } from "./textures";
 import { centroid, makeFrame, polyArea, type XY } from "./geometry";
 import { bbqPieces, boxCenter, modelSpot, pergolaPieces, turnedCenter } from "@/lib/drawing-designs";
 import { plantModelOf } from "@/lib/plant-models";
-import { plantMesh } from "./plants-3d";
+import { plantMesh, puttingFlag } from "./plants-3d";
 import { doorDef, doorOnWall, nearestWall, type DoorDef } from "@/lib/house-doors";
 
 export type YardProduct = SwatchProduct & { name: string; unit: string; section?: string | null; symbol?: string | null; draw?: ProductDraw | null };
@@ -357,6 +357,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
   const [removed, setRemoved] = useState<Kind[]>([]);
   const [selected, setSelected] = useState<MKey | null>(null);
   const [pieceLabel, setPieceLabel] = useState<Record<MKey, string>>({});
+  const [hasPlants, setHasPlants] = useState(false);
   const [failed, setFailed] = useState(false);
   const [notes, setNotes] = useState<string[]>([]);
   const latest = useRef({ onModels, onPiece, selected }); latest.current = { onModels, onPiece, selected };
@@ -427,6 +428,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
     // the BBQ design stands in for its symbol, unless it was moved somewhere else by hand
     // the BBQ symbol: hidden while the BBQ design stands on it (kept so it can come back when the design is taken out)
     const symId = designs.bbq ? bbqSpot(shapes, products)?.id : undefined;
+    const plantPieces: { key: MKey; inner: THREE.Group; x: number; z: number; name: string }[] = [];
     let symFrom = -1, symObjs: THREE.Object3D[] = [];
     for (const s of order) {
       if (symFrom >= 0) { symObjs = yard.children.slice(symFrom); symFrom = -1; }
@@ -493,7 +495,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
       if (s.kind === "count") {
         const symId = s.items[0] ? products.get(s.items[0].productId)?.symbol : null, sym = symId ? symbols.get(symId) : undefined;
         const d = symbolFt(s);
-        for (const [x, z] of pts) {
+        for (const [pi, [x, z]] of pts.entries()) {
           if (sym) {
             const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = (-(s.rot ?? 0) * Math.PI) / 180;
             for (const part of sym.parts) {
@@ -505,10 +507,13 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
               } else if (part.kind === "line") g.add(band(part.pts as XY[], false, 0.5, part.category === "structure" ? WALL_H : 0.6, 0, () => mat(part.color ?? "#cbc3b5")));
             }
             yard.add(g);
-          } else if (k === "tree") {
-            // the look picked on this plant, else on its price book item, else guessed from the name and size (David 2026-12-06)
-            const pm = plantMesh(plantModelOf(s, s.items[0] ? products.get(s.items[0].productId) : null, name, d), d, Math.round(x * 7 + z * 13) & 255, name);
-            pm.position.x += x; pm.position.z += z; yard.add(pm);
+          } else if (isPuttingFlag(name) || k === "tree") {
+            // the look picked on this plant, else on its price book item, else guessed from the name and size (David 2026-12-06).
+            // Each plant (and cup & flag) can be dragged around the yard; the spot goes back to the drawing (David 2026-12-06).
+            const inner = isPuttingFlag(name) ? puttingFlag() : plantMesh(plantModelOf(s, s.items[0] ? products.get(s.items[0].productId) : null, name, d), d, Math.round(x * 7 + z * 13) & 255, name);
+            if (isPuttingFlag(name)) inner.rotation.y = -0.6;
+            const pid = s.items[0] ? products.get(s.items[0].productId)?.name : null;
+            plantPieces.push({ key: `p:${s.id}:${pi}`, inner, x, z, name: (pid || s.label || "Plant").trim() });
           }
           else if (k === "light") yard.add(pathLight(x, z));
           else if (k === "feature") yard.add(feature(x, z, d, s.rot ?? 0, /fire/.test(name)));
@@ -559,6 +564,11 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
       bbqFeet.slice(0, d.islands.length).forEach((s, i) => addPiece(s, shadowed(kids[i]), boxCenter([isl[i].pts]), d.islands.length > 1 ? `BBQ island ${i + 1}` : "BBQ island"));
       pitFeet.slice(0, d.firepits.length).forEach((s, i) => addPiece(s, shadowed(kids[d.islands.length + i]), boxCenter([pit[i].pts]), d.firepits.length > 1 ? `Fire pit ${i + 1}` : "Fire pit"));
     }
+    for (const pp of plantPieces) {
+      const g = new THREE.Group(); g.add(pp.inner); addHitBox(g); g.userData.model = pp.key; models.set(pp.key, g); yard.add(g);
+      pieceName.set(pp.key, pp.name); pieceStart.set(pp.key, { x: pp.x, z: pp.z, rot: 0 }); place(pp.key, { x: pp.x, z: pp.z, rot: 0 });
+    }
+    setHasPlants(plantPieces.length > 0);
     setPieceLabel(Object.fromEntries(pieceName));
     const onDrawing = (k: Kind) => k === "pergola" ? pergolaFeet.some((s) => !s.designIdx) : bbqFeet.length > 0 || pitFeet.length > 0;
     if (designs.pergola && !onDrawing("pergola")) {
@@ -627,7 +637,18 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
     let sel: MKey | null = null;
     const select = (k: MKey | null) => { sel = k; setSelected(k); const g = k ? models.get(k) : null; boxHelper.visible = !!g; if (g) boxHelper.setFromObject(g); };
     /** A piece changed: its footprint on the drawing follows (feet back in the drawing's own grid). */
-    const savePiece = (k: MKey, gone = false) => { const p = spots.get(k)!; latest.current.onPiece?.({ id: k.slice(2), x: p.x + cx, z: p.z + cz, rot: p.rot, gone }); };
+    /** plants deleted here, per shape: the drawing drops that spot, so later spots of the same shape move up one */
+    const plantGone = new Map<string, number[]>();
+    const savePiece = (k: MKey, gone = false) => {
+      const p = spots.get(k)!;
+      let id = k.slice(2);
+      if (k.startsWith("p:")) {
+        const [sid, n] = id.split(":"), i = Number(n), was = plantGone.get(sid) ?? [];
+        id = `${sid}:${i - was.filter((j) => j < i).length}`;
+        if (gone) plantGone.set(sid, [...was, i]);
+      }
+      latest.current.onPiece?.({ id, x: p.x + cx, z: p.z + cz, rot: p.rot, gone });
+    };
     const save = () => {
       const out: ModelSpot[] = ([...spots].filter(([k]) => isKind(k)) as [Kind, Placed][]).map(([kind, p]) => ({ kind, at: fr.toLL([p.x + cx, p.z + cz]), rot: Math.round(p.rot * 10) / 10 }));
       // only the ones moved by hand are kept, so the rest keep following the pergola area / BBQ symbol
@@ -749,9 +770,11 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
             <div className="flex max-w-full flex-wrap items-center justify-center gap-2 rounded-2xl bg-white/95 p-2 shadow-lg">
               <span className="px-2 text-sm font-bold text-slate-900">{label}</span>
               {canEdit && <>
+                {!selected.startsWith("p:") && <>
                 <button onClick={() => api.current?.turn(-15)} className={`${btn} border border-slate-300 bg-white text-slate-800`} aria-label="Turn left">⟲ 15°</button>
                 <button onClick={() => api.current?.turn(15)} className={`${btn} border border-slate-300 bg-white text-slate-800`} aria-label="Turn right">⟳ 15°</button>
                 <button onClick={() => api.current?.turn(90)} className={`${btn} border border-slate-300 bg-white text-slate-800`}>90°</button>
+                </>}
                 <button onClick={() => api.current?.reset()} className={`${btn} border border-slate-300 bg-white text-slate-800`}>Put back</button>
                 <button onClick={() => api.current?.remove()} className={`${btn} border border-red-200 bg-red-50 text-red-700`} data-testid="model-remove">🗑 Delete</button>
               </>}
@@ -759,7 +782,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
             </div>
           ) : (
             <p className="pointer-events-none rounded-full bg-white/85 px-4 py-1.5 text-center text-xs font-medium text-slate-700 shadow">
-              Drag to turn · pinch to zoom{designs.pergola || designs.bbq ? " · tap one to move or delete it" : ""}</p>
+              Drag to turn · pinch to zoom{designs.pergola || designs.bbq || hasPlants ? " · tap one to move or delete it" : ""}</p>
           )}
         </div>
       </div>

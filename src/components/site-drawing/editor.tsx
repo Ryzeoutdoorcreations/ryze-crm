@@ -1487,6 +1487,12 @@ export function SiteDrawingEditor(p: Props) {
    *  always match (David 2026-12-05). x/z = where its middle now sits (drawing feet). */
   const onPiece3d = (m: PieceMove) => {
     // a plant (or cup & flag) moved or deleted in 3D: "<shape id>:<spot number>" (David 2026-12-06)
+    // a covered patio post deleted in 3D: "post:<patio id>:<post number>" (David 2026-12-06)
+    if (m.id.startsWith("post:")) {
+      const [, sid, n] = m.id.split(":"), i = Number(n);
+      if (m.gone && Number.isInteger(i)) commit(shapes.map((x) => (x.id === sid ? { ...x, noPosts: [...new Set([...(x.noPosts ?? []), i])] } : x)));
+      return;
+    }
     if (m.id.includes(":")) {
       const [sid, n] = m.id.split(":"), i = Number(n), sp = shapes.find((x) => x.id === sid);
       if (!sp || !Number.isInteger(i) || i < 0 || i >= sp.points.length) return;
@@ -2098,6 +2104,9 @@ export function SiteDrawingEditor(p: Props) {
             <div className="grid grid-cols-2 gap-2">{([["flat", "Flat roof"], ["pitch", "Match the house pitch"]] as const).map(([v, l]) => (
               <button key={v} type="button" disabled={!p.canEdit} onClick={() => update(sel.id, { roof: v })} aria-pressed={(sel.roof ?? "flat") === v}
                 className={`rounded-xl px-3 py-3 text-sm font-semibold ${(sel.roof ?? "flat") === v ? "bg-stone-800 text-white" : "bg-white text-stone-700 ring-1 ring-stone-300"}`}>{l}</button>))}</div>
+            {(sel.noPosts?.length ?? 0) > 0 && <button type="button" disabled={!p.canEdit} onClick={() => update(sel.id, { noPosts: null })} className="mt-2 w-full rounded-xl bg-white px-3 py-2.5 text-sm font-semibold text-stone-700 ring-1 ring-stone-300" data-testid="posts-back">
+              Put posts back ({sel.noPosts!.length} taken out)</button>}
+            <p className="mt-2 text-xs text-slate-500">To take a post out, open 3D, tap the post and tap Delete.</p>
           </div>)}
 
         {sel.kind === "count" && sel.category === "tree" && (() => {

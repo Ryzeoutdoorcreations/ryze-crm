@@ -68,6 +68,8 @@ export type Shape = {
   plant?: PlantModelKey | null;
   /** Covered patio (David 2026-12-06): a flat roof, or one that matches the house's pitch. Unset = flat. */
   roof?: "flat" | "pitch" | null;
+  /** Covered patio: posts the rep took out in View in 3D (their numbers, counted round the outline). */
+  noPosts?: number[] | null;
 };
 /** The satellite picture lined up under the drawing: turned `rot` degrees, scaled by `scale`, then moved dx/dy feet (calibration). */
 export type SatFit = { rot: number; scale: number; dx: number; dy: number };
@@ -397,6 +399,7 @@ export function cleanDrawing(raw: unknown): DrawingData {
       ...(isDoorType(s.doorType) ? { doorType: s.doorType } : {}),
       ...(s.kind === "count" && isPlantModel(s.plant) ? { plant: s.plant } : {}),
       ...(s.roof === "flat" || s.roof === "pitch" ? { roof: s.roof } : {}),
+      ...(Array.isArray(s.noPosts) && s.noPosts.length ? { noPosts: [...new Set((s.noPosts as unknown[]).filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n < 1000))].slice(0, 200) } : {}),
       ...(typeof s.wallH === "number" && Number.isFinite(s.wallH) && s.wallH > 0 && s.wallH <= 240 ? { wallH: Math.round(s.wallH * 100) / 100 } : {}),
       ...(typeof s.rollTurn === "number" && Number.isFinite(s.rollTurn) && ((s.rollTurn % 360) + 360) % 360 !== 0 ? { rollTurn: Math.round((((s.rollTurn % 360) + 540) % 360 - 180) * 10) / 10 } : {}) }];
   });

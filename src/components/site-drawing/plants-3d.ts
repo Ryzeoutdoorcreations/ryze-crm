@@ -113,6 +113,30 @@ function datePalm(d: number, rand: () => number) {
   return g;
 }
 
+function pygmyPalm(d: number, rand: () => number) {
+  const g = new THREE.Group(), w = clamp(Math.max(d, 5), 5, 12), bark = mat("#6e5a45", { flatShading: true }), leaf = mat("#3f7a34", { side: THREE.DoubleSide, flatShading: true });
+  // 3 or 4 thin trunks from one base, leaning out a little, each with its own small feather crown
+  const n = d >= 7 ? 4 : 3;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + rand() * 0.5, h = clamp(w * (0.7 + rand() * 0.35), 4, 10), lean = w * 0.3;
+    const top = new THREE.Vector3(Math.cos(a) * lean, h, Math.sin(a) * lean);
+    limb(g, new THREE.Vector3(Math.cos(a) * 0.5, 0, Math.sin(a) * 0.5), top, 0.26, 0.2, bark, 8);
+    crown(g, top, 15, w * 0.32, w * 0.08, leaf, rand, 0.45, 0.9);
+  }
+  return g;
+}
+function ficusColumn(d: number, rand: () => number) {
+  const g = new THREE.Group(), w = clamp(d, 2.5, 6), h = clamp(w * 3.2, 9, 18), leaf = flat("#3f6f2c"), bark = mat("#6b5a48");
+  add(g, new THREE.CylinderGeometry(w * 0.06, w * 0.08, 1.2, 8), bark, 0, 0.6, 0);
+  // stacked leafy balls, a little uneven, make one dense column
+  const n = Math.ceil((h - 1.2 - w * 0.4) / (w * 0.28));
+  for (let i = 0; i < n; i++) {
+    const t = i / Math.max(1, n - 1), r = (w / 2) * (0.92 + rand() * 0.14) * (t > 0.85 ? 0.85 : 1);
+    const b = add(g, new THREE.IcosahedronGeometry(r, 1), leaf, (rand() - 0.5) * w * 0.18, 1.2 + r * 0.8 + i * w * 0.28, (rand() - 0.5) * w * 0.18); b.scale.y = 0.85; b.rotation.y = rand() * 3;
+  }
+  return g;
+}
+
 // ───────────── cactus & succulents ─────────────
 function saguaro(d: number, rand: () => number) {
   const g = new THREE.Group(), h = clamp(d * 2, 6, 22), r = clamp(h * 0.06, 0.5, 1.1), skin = flat("#5f8a4a");
@@ -213,6 +237,8 @@ export function plantMesh(k: PlantModelKey, d: number, seed: number, name = ""):
       case "citrus": return citrus(d, rand);
       case "fan_palm": return fanPalm(d, rand);
       case "date_palm": return datePalm(d, rand);
+      case "pygmy_palm": return pygmyPalm(d, rand);
+      case "ficus_column": return ficusColumn(d, rand);
       case "saguaro": return saguaro(d, rand);
       case "barrel": return barrel(d, rand);
       case "prickly_pear": return pricklyPear(d, rand);

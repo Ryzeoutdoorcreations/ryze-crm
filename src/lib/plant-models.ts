@@ -5,7 +5,7 @@
  * Arizona desert landscaping first: palms, mesquite, palo verde, citrus, saguaro, agave, Texas sage, lantana…
  */
 export type PlantModelKey =
-  | "shade_tree" | "mesquite" | "palo_verde" | "citrus" | "fan_palm" | "date_palm"
+  | "shade_tree" | "mesquite" | "palo_verde" | "citrus" | "ficus_column" | "fan_palm" | "date_palm" | "pygmy_palm"
   | "saguaro" | "barrel" | "prickly_pear" | "ocotillo" | "agave" | "red_yucca"
   | "round_shrub" | "texas_sage" | "flowering" | "lantana" | "grass";
 
@@ -16,8 +16,10 @@ export const PLANT_MODELS: PlantModel[] = [
   { key: "mesquite", label: "Mesquite", group: "Trees", tree: true, hint: "Wide, low, spreading canopy on twisty trunks" },
   { key: "palo_verde", label: "Palo Verde", group: "Trees", tree: true, hint: "Green trunk, airy canopy, yellow blooms" },
   { key: "citrus", label: "Citrus tree", group: "Trees", tree: true, hint: "Dense round tree with fruit" },
+  { key: "ficus_column", label: "Ficus column", group: "Trees", tree: true, hint: "Tall, narrow, dense column (privacy screen)" },
   { key: "fan_palm", label: "Fan palm", group: "Palms", tree: true, hint: "Tall trunk, fan leaves (Mexican fan palm)" },
   { key: "date_palm", label: "Date / Queen palm", group: "Palms", tree: true, hint: "Thick trunk, long feather fronds" },
+  { key: "pygmy_palm", label: "Pygmy date palm (multi-trunk)", group: "Palms", tree: true, hint: "Several short trunks with feather crowns" },
   { key: "saguaro", label: "Saguaro", group: "Cactus & succulents", tree: false, hint: "Tall column cactus with arms" },
   { key: "barrel", label: "Barrel cactus", group: "Cactus & succulents", tree: false, hint: "Round ribbed cactus" },
   { key: "prickly_pear", label: "Prickly pear", group: "Cactus & succulents", tree: false, hint: "Flat paddle cactus" },
@@ -46,10 +48,12 @@ export function guessPlantModel(name: string, size: number): PlantModelKey {
   if (/prickly|opuntia|nopal/.test(n)) return "prickly_pear";
   if (/ocotillo/.test(n)) return "ocotillo";
   if (/barrel|golden ball|cactus|cacti/.test(n)) return "barrel";
-  if (/queen palm|date palm|pygmy|sago|canary/.test(n)) return "date_palm";
+  if (/pygmy|pigmy|roebelenii|multi.?trunk palm/.test(n)) return "pygmy_palm";
+  if (/queen palm|date palm|sago|canary/.test(n)) return "date_palm";
   if (/palm/.test(n)) return "fan_palm";
   if (/mesquite/.test(n)) return "mesquite";
   if (/palo verde|desert museum|palo brea/.test(n)) return "palo_verde";
+  if (/ficus|columnar|column/.test(n) && /column/.test(n)) return "ficus_column";
   if (/citrus|orange|lemon|\blime\b|grapefruit|tangerine|kumquat/.test(n)) return "citrus";
   if (/hesperaloe|red yucca/.test(n)) return "red_yucca";
   if (/agave|aloe|yucca|desert spoon|sotol|succulent|dasylirion/.test(n)) return "agave";
@@ -111,6 +115,16 @@ export function plantGlyph(k: PlantModelKey, name = ""): GlyphPart[] {
       parts.push({ d: fr, stroke: k === "fan_palm" ? "#3f7d2a" : g, w: 1.2 }, { d: circle(0, 0, 0.12), fill: "#7c5a3a" });
       return parts;
     }
+    case "pygmy_palm": {
+      const parts: GlyphPart[] = [];
+      for (const [cx, cy] of [[-0.42, -0.3], [0.45, -0.25], [0, 0.48]] as const) {
+        let fr = "";
+        for (let i = 0; i < 9; i++) { const a = (i / 9) * Math.PI * 2; fr += `M${f2(cx)},${f2(cy)}L${f2(cx + Math.cos(a) * 0.5)},${f2(cy + Math.sin(a) * 0.5)}`; }
+        parts.push({ d: circle(cx, cy, 0.5), fill: "rgba(255,255,255,.85)", stroke: "rgba(21,128,61,.35)", w: 1 }, { d: fr, stroke: g, w: 1.1 }, { d: circle(cx, cy, 0.08), fill: "#7c5a3a" });
+      }
+      return parts;
+    }
+    case "ficus_column": return [{ d: scallop(10, 0.85, 0.15), fill: "#4f7d36", stroke: "#2f5a22", w: 1.6 }, { d: scallop(7, 0.45, 0.12), fill: "none", stroke: "#86b86a", w: 1 }];
     case "saguaro": return [{ d: circle(0, 0, 0.55), fill: "#6b8f4e", stroke: "#3f5f2c", w: 1.4 }, { d: spokes(12, 0.2, 0.55), stroke: "#3f5f2c", w: 0.8 }, { d: circle(0.75, 0, 0.22) + circle(-0.7, 0.2, 0.2), fill: "#6b8f4e", stroke: "#3f5f2c", w: 1 }];
     case "barrel": return [{ d: circle(0, 0, 0.9), fill: "#5f8f4e", stroke: "#3f5f2c", w: 1.4 }, { d: spokes(14, 0.25, 0.9), stroke: "#3f5f2c", w: 0.8 }, { d: dots(8, 0.25, 0.07), fill: "#facc15" }];
     case "prickly_pear": return [

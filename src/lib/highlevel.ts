@@ -78,6 +78,20 @@ export async function ghlContactByPhone(phone: string) {
   catch { return null; }
 }
 
+/** Contacts added since `since`, newest first (full contact records: source, tags, attributionSource, address…). Needs "View Contacts". */
+export async function ghlSearchContacts(since: Date, max = 300) {
+  const out: Record<string, unknown>[] = [];
+  for (let page = 1; out.length < max && page <= 5; page++) {
+    const r = await call<{ contacts?: Record<string, unknown>[] }>("/contacts/search", { method: "POST", body: JSON.stringify({
+      locationId: process.env.GHL_LOCATION_ID!.trim(), page, pageLimit: 100,
+      filters: [{ field: "dateAdded", operator: "range", value: { gte: since.toISOString() } }], sort: [{ field: "dateAdded", direction: "desc" }] }) });
+    const list = r.contacts ?? [];
+    out.push(...list);
+    if (list.length < 100) break;
+  }
+  return out.slice(0, max);
+}
+
 /** For Settings → Integrations: are the keys set, and does HighLevel accept them? */
 export async function ghlStatus() {
   const keys = { GHL_TOKEN: !!process.env.GHL_TOKEN?.trim(), GHL_LOCATION_ID: !!process.env.GHL_LOCATION_ID?.trim() };

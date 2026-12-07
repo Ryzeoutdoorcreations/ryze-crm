@@ -10,7 +10,7 @@ export async function POST(req: Request) {
     const ch = await openChannel(r.s, r.a, String(f.get("channelId") ?? ""));
     if (!ch) return Response.json({ error: "That conversation is gone or you were removed from it." }, { status: 404 });
     const files = f.getAll("files").filter((x): x is File => typeof x === "object" && "arrayBuffer" in x);
-    const msg = await sendMessage(r.s, ch, String(f.get("body") ?? ""), files);
+    const msg = await sendMessage(r.s, ch, String(f.get("body") ?? ""), files, undefined, String(f.get("replyToId") ?? "") || null);
     return Response.json({ message: msg });
   } catch (e) {
     return Response.json({ error: (e as Error).message || "Couldn't send. Try again." }, { status: 400 });

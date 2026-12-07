@@ -3,7 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { canManageAcademy } from "@/lib/academy-server";
-import { REQ_LABELS, asReqs, asSim, programSims, type Requirements } from "@/lib/academy-program";
+import { REQ_LABELS, asGuide, asReqs, asSim, optionalCourseKeys, programSims, type Requirements } from "@/lib/academy-program";
 import { deleteReferenceAction, saveProgramAction, saveReferenceAction } from "../../../program-actions";
 
 const input = "mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-[15px] text-slate-900";
@@ -19,7 +19,7 @@ export default async function ProgramManagePage({ params, searchParams }: { para
   const [cat, refs, courses] = await Promise.all([
     db.academyCategory.findUnique({ where: { id: program.categoryId }, select: { slug: true } }),
     db.academyReference.findMany({ where: { programId: program.id }, orderBy: [{ order: "asc" }, { createdAt: "asc" }] }),
-    db.academyCourse.findMany({ where: { categoryId: program.categoryId, status: "published" }, orderBy: { order: "asc" }, select: { id: true, title: true, examDraw: true, passScore: true } }),
+    db.academyCourse.findMany({ where: { categoryId: program.categoryId, status: "published" }, orderBy: { order: "asc" }, select: { id: true, key: true, title: true, examDraw: true, passScore: true, guide: true } }),
   ]);
   const reqs = asReqs(program.requirements);
   const sim = asSim(program.requirements);
@@ -52,6 +52,26 @@ export default async function ProgramManagePage({ params, searchParams }: { para
             </div>
           </div>
         )}
+        {courses.some((c) => !asGuide(c.guide).simulator && c.key) && (
+          <div className="space-y-2 rounded-xl border border-slate-200 p-3 text-sm">
+            <input type="hidden" name="courseForm" value="1" />
+            <h3 className="font-semibold text-slate-900">Courses that count toward the certificate</h3>
+            <p className="text-slate-600">Unchecked courses are optional: people can still take them, but the program certificate doesn&apos;t wait for them. Certificates already issued are never taken back.</p>
+            {courses.filter((c) => !asGuide(c.guide).simulator && c.key).map((c) => (
+              <label key={c.id} className="flex items-center gap-2"><input type="hidden" name="courseKey" value={c.key!} />
+                <input type="checkbox" name="courseRequired" value={c.key!} defaultChecked={!optionalCourseKeys(program.requirements).includes(c.key!)} className="h-4 w-4" />{c.title}</label>
+            ))}
+          </div>
+        )}
+        {courses.filter((c) => asGuide(c.guide).practical?.sims.length).map((c) => { const pr = asGuide(c.guide).practical!; return (
+          <div key={c.id} className="space-y-2 rounded-xl border border-violet-200 bg-violet-50/50 p-3 text-sm">
+            <input type="hidden" name="practicalCourse" value={c.id} />
+            <h3 className="font-semibold text-slate-900">{c.title}: course certificate practical requirement</h3>
+            <label className="block">Simulations to complete (scored){" "}<input name={`practicalComplete_${c.id}`} type="number" min={0} max={pr.sims.length} defaultValue={pr.complete} className={input} /></label>
+            <p className="text-slate-600">Simulations that must be passed:</p>
+            <div className="grid grid-cols-2 gap-1 sm:grid-cols-5">{pr.sims.map((k) => <label key={k} className="flex items-center gap-1.5"><input type="checkbox" name={`practicalPass_${c.id}`} value={k} defaultChecked={pr.pass.includes(k)} className="h-4 w-4" />{k.replace("ASM-", "")}</label>)}</div>
+          </div>
+        ); })}
         <h2 className="pt-2 font-semibold text-slate-900">Comprehensive final assessment</h2>
         <div className="grid grid-cols-2 gap-3 text-sm">
           <label>Questions (drawn from every lesson check)<input name="finalDraw" type="number" min={5} max={200} defaultValue={program.finalDraw} className={input} /></label>

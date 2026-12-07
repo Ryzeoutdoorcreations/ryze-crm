@@ -91,12 +91,29 @@ export async function progressFor(userId: string, courseIds: string[]): Promise<
 
 /** Gives the certificate when every lesson is done (quizzes passed) and the final exam, if any, is passed. */
 export async function maybeCertify(userId: string, courseId: string) {
-  const c = await db.academyCourse.findUnique({ where: { id: courseId }, select: { certificate: true, exam: true } });
+  const c = await db.academyCourse.findUnique({ where: { id: courseId }, select: { certificate: true, exam: true, guide: true } });
   if (!c?.certificate) return null;
   const p = (await progressFor(userId, [courseId])).get(courseId)!;
   if (p.certified || !p.lessons || p.done < p.lessons || (p.hasExam && !p.examPassed)) return null;
+  // Course practical requirement (Course 13): Onyx simulations completed and passed, as management configured.
+  const pr = await practicalStatus(userId, c.guide);
+  if (pr && !pr.ok) return null;
   const best = p.hasExam ? await db.academyAttempt.findFirst({ where: { userId, courseId, passed: true }, orderBy: { score: "desc" }, select: { score: true } }) : null;
   return db.academyCertificate.upsert({ where: { userId_courseId: { userId, courseId } }, update: {}, create: { userId, courseId, score: best?.score ?? null } });
+}
+
+/** Where someone stands on a course's practical requirement (null when the course has none). */
+export async function practicalStatus(userId: string, guide: unknown) {
+  const pr = (guide && typeof guide === "object" ? (guide as { practical?: { sims?: string[]; complete?: number; pass?: string[] } }).practical : null) ?? null;
+  if (!pr?.sims?.length) return null;
+  const sims = await db.academyScenario.findMany({ where: { key: { in: pr.sims }, kind: "simulation" }, select: { id: true, key: true } });
+  const runs = sims.length ? await db.academyRoleplay.findMany({ where: { userId, kind: "sim", scenarioId: { in: sims.map((x) => x.id) }, endedAt: { not: null } }, select: { scenarioId: true, status: true, passed: true } }) : [];
+  const keyOf = new Map(sims.map((x) => [x.id, x.key!]));
+  const completed = [...new Set(runs.filter((r) => r.status === "completed").map((r) => keyOf.get(r.scenarioId!)!))];
+  const passed = [...new Set(runs.filter((r) => r.passed).map((r) => keyOf.get(r.scenarioId!)!))];
+  const need = Math.min(pr.complete ?? pr.sims.length, pr.sims.length);
+  const missingPass = (pr.pass ?? []).filter((k) => !passed.includes(k));
+  return { total: pr.sims.length, need, completed, passed, missingPass, ok: completed.length >= need && !missingPass.length };
 }
 
 /** A course's final exam: drawn from its own lesson checks (examDraw), else the written exam. */

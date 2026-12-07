@@ -9,7 +9,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { db } from "@/lib/db";
 import { applySimEval, failSimEval, simEvalRequest, simWorkerKey } from "@/lib/academy-simulator";
 import { record } from "@/lib/academy-roleplay";
-import { maybeCertifyProgram } from "@/lib/academy-program";
+import { afterSimScored } from "@/lib/academy-program";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 26;
@@ -38,11 +38,8 @@ export async function POST(req: Request) {
     try {
       const res = await applySimEval(id, String(body?.raw ?? ""));
       if ("error" in res) { await failSimEval(id, res.error ?? "apply failed"); return NextResponse.json(res, { status: 400 }); }
-      // Elite Closer: certify as soon as the last requirement is met.
-      const sc = res.scenarioId ? await db.academyScenario.findUnique({ where: { id: res.scenarioId }, select: { courseId: true } }) : null;
-      const c = sc?.courseId ? await db.academyCourse.findUnique({ where: { id: sc.courseId }, select: { categoryId: true } }) : null;
-      const p = c ? await db.academyProgram.findUnique({ where: { categoryId: c.categoryId } }) : null;
-      if (p) await maybeCertifyProgram(r.userId, p.id);
+      // Course 13 certificate (practical requirement) and Elite Closer: certify as soon as the last requirement is met.
+      await afterSimScored(r.userId, res.scenarioId);
       return NextResponse.json({ ok: true });
     } catch (e) {
       await failSimEval(id, `apply: ${String(e)}`);

@@ -320,7 +320,9 @@ async function ensureAssumptiveSelling() {
       const last = await tx.academyCourse.aggregate({ where: { categoryId: cat.id }, _max: { order: true } });
       course = await tx.academyCourse.create({ data: {
         categoryId: cat.id, key: sc.key, title: sc.title, summary: sc.summary, emoji: sc.emoji, audience: sc.audience, status: sc.status,
-        order: (last._max.order ?? 11) + 1, certificate: true, passScore: 90, examDraw: lessons, guide: sc.guide as unknown as Prisma.InputJsonValue,
+        order: (last._max.order ?? 11) + 1, certificate: true, passScore: 90, examDraw: lessons,
+        // Course completion designation: all ten roleplays completed and the full appointment (ASM-S10) passed; editable in Manage.
+        guide: { ...sc.guide, practical: { sims: ASSUMPTIVE_SIMS.map((x) => x.key), complete: ASSUMPTIVE_SIMS.length, pass: ["ASM-S10"] } } as unknown as Prisma.InputJsonValue,
       }, select: { id: true } });
       counts.courses++;
       for (const [mi, m] of sc.modules.entries()) {

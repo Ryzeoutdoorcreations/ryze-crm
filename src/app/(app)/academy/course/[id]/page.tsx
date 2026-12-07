@@ -3,7 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { ensureAcademy } from "@/lib/academy-seed";
-import { asQuiz, assignmentsFor, canManageAcademy, checkStatsFor, completedOn, courseOutline, learnerCourseWhere, progressFor } from "@/lib/academy-server";
+import { asQuiz, assignmentsFor, canManageAcademy, checkStatsFor, completedOn, courseOutline, learnerCourseWhere, maybeCertify, practicalStatus, progressFor } from "@/lib/academy-server";
 import { LEARN_STATES, learnState } from "@/lib/academy";
 import { Bar, DueChip, PendingBadge, azDate } from "@/components/academy/ui";
 import { GuideDetails, GuideIntro } from "@/components/academy/program";
@@ -33,6 +33,9 @@ export default async function CoursePage({ params }: { params: Promise<{ id: str
   const sims = simRows.map((x) => ({ id: x.id, key: x.key ?? "", title: x.title, opening: x.opening, passed: simPassed.has(x.id) }));
   const scenarios = await db.academyScenario.findMany({ where: { courseId: id, active: true }, orderBy: [{ order: "asc" }, { createdAt: "asc" }], select: { id: true, title: true, expected: true } });
   const practiced = new Set(scenarios.length ? (await db.academyPractice.findMany({ where: { userId: s.user.id, scenarioId: { in: scenarios.map((x) => x.id) } }, select: { scenarioId: true } })).map((x) => x.scenarioId) : []);
+  const practical = await practicalStatus(s.user.id, course.guide);
+  // A certificate that was waiting on the practical requirement is issued as soon as it's met.
+  const certNow = cert ?? (practical?.ok ? await maybeCertify(s.user.id, id) : null);
   const p = prog.get(id)!;
   const state = learnState(p);
   const finished = await completedOn(s.user.id, id, p);
@@ -81,9 +84,9 @@ export default async function CoursePage({ params }: { params: Promise<{ id: str
         ))}
       </div>
 
-      {cert ? (
-        <Link href={`/academy/certificate/${cert.id}`} className="flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-900">
-          <span className="text-3xl" aria-hidden>🏅</span><span><b>Certified</b> {azDate(cert.issuedAt)}{cert.score != null ? ` · ${cert.score}%` : ""}. View certificate ›</span>
+      {certNow ? (
+        <Link href={`/academy/certificate/${certNow.id}`} className="flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-900">
+          <span className="text-3xl" aria-hidden>🏅</span><span><b>Certified</b> {azDate(certNow.issuedAt)}{certNow.score != null ? ` · ${certNow.score}%` : ""}. View certificate ›</span>
         </Link>
       ) : next ? (
         <Link href={`/academy/lesson/${next.id}`} className="block rounded-2xl bg-violet-700 py-3.5 text-center text-lg font-semibold text-white">{p.done ? "Continue" : "Start"}: {next.title} ›</Link>
@@ -133,6 +136,13 @@ export default async function CoursePage({ params }: { params: Promise<{ id: str
           {lessonsDone || p.examPassed ? (
             <Link href={`/academy/course/${id}/exam`} className="mt-3 block rounded-xl bg-violet-700 py-3 text-center font-semibold text-white">{best ? "Take it again" : `Take the final ${course.examDraw > 0 ? "assessment" : "quiz"}`}</Link>
           ) : <p className="mt-3 rounded-xl bg-slate-50 px-3 py-2.5 text-sm text-slate-500">Finish every lesson to unlock it.</p>}
+        </section>
+      )}
+      {practical && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5">
+          <h2 className="font-semibold text-slate-900">🤖 Practical requirement for the course certificate</h2>
+          <p className="mt-1 text-sm text-slate-600">Complete {practical.need} of the {practical.total} Onyx simulations for this course{(asGuide(course.guide).practical?.pass ?? []).length ? ` and pass ${(asGuide(course.guide).practical?.pass ?? []).join(", ")}` : ""}.</p>
+          <p className="mt-2 text-sm font-semibold text-slate-800">{practical.completed.length} of {practical.need} completed{practical.missingPass.length ? ` · still to pass: ${practical.missingPass.join(", ")}` : practical.ok ? " · ✓ met" : ""}</p>
         </section>
       )}
     </div>

@@ -23,7 +23,7 @@ export function ProgramPanel({ program, st, manage, team }: { program: Program; 
         <Bar pct={st.pct} />
         <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
           {[
-            ["Steps completed", `${st.coursesDone} of ${st.courses.length}`],
+            ["Steps completed", `${st.coursesDone} of ${st.courses.filter((c) => !c.optional).length}`],
             ["Step assessments", `${st.examsPassed} of ${st.examsTotal} passed`],
             st.sims ? ["Onyx simulations", `${st.sims.passed.length} of ${st.sims.settings.simMin} passed`] : ["Final assessment", st.finalPassed ? `Passed (${st.finalBest}%)` : st.finalBest != null ? `Best ${st.finalBest}%` : "Not taken"],
             ["Roleplay sign-off", st.signoff ? azDate(st.signoff.at) : "Not yet"],

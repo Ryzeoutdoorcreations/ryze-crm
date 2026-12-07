@@ -38,7 +38,7 @@ export default async function Scenarios({ searchParams }: { searchParams: Promis
               <label>Difficulty<select name="difficulty" defaultValue={String(x?.difficulty ?? 2)} className={field}><option value="1">Easy</option><option value="2">Normal</option><option value="3">Tough</option></select></label>
             </div>
             {x?.kind !== "simulation" && <label className="block">Sales step (Roleplay Center group)<select name="courseId" defaultValue={x?.courseId ?? ""} className={field}><option value="">None (practice customer only)</option>{steps.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}</select></label>}
-            <textarea name="objective" defaultValue={x?.objective} rows={2} placeholder="Objective (what the rep is training)" className={field} />
+            <textarea name="objective" defaultValue={x?.objective} rows={2} placeholder={x?.kind === "simulation" ? "Public brief (shown to the trainee)" : "Objective (what the rep is training)"} className={field} />
             <textarea name="expected" defaultValue={x?.expected} rows={2} placeholder={x?.kind === "simulation" ? "Expected execution (instructor only)" : "Expected behavior (what good looks like)"} className={field} />
             <textarea name="wordTrack" defaultValue={x?.wordTrack} rows={2} placeholder="Recommended response (optional)" className={field} />
             <textarea name="criteria" defaultValue={x?.criteria} rows={4} placeholder={"Evaluation criteria, one per line"} className={field} />
@@ -55,6 +55,11 @@ export default async function Scenarios({ searchParams }: { searchParams: Promis
                 <textarea name="hidden" defaultValue={x.hidden} rows={3} placeholder="Hidden homeowner facts (never shown to the trainee)" className={field} />
                 <textarea name="outcome" defaultValue={x.outcome} rows={2} placeholder="Possible outcome (instructor only)" className={field} />
                 <label className="flex items-center gap-2"><input type="checkbox" name="inHome" defaultChecked={x.inHome} className="h-5 w-5" /> In-home appointment (mandatory MOD call applies when unsold)</label>
+                <label className="flex items-center gap-2"><input type="checkbox" name="stage" defaultChecked={x.stage} className="h-5 w-5" /> Stage exercise (no sale or MOD call required)</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <label>Scorecard<select name="rubric" defaultValue={x.rubric} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2"><option value="onyx">Onyx 8-criterion rubric</option><option value="assumptive">Assumptive selling scorecard</option></select></label>
+                  <label>Trainee turn limit<input name="turnLimit" type="number" min={0} max={60} defaultValue={x.turnLimit ?? ""} placeholder="none" className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
+                </div>
               </div>
             )}
             <label className="flex items-center gap-2"><input type="checkbox" name="aiEnabled" defaultChecked={x?.aiEnabled ?? true} className="h-5 w-5" /> Reps can practice it with the AI homeowner</label>

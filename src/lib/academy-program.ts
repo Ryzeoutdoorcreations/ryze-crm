@@ -8,7 +8,7 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { shuffled, type QuizQuestion } from "@/lib/academy";
-import { asQuiz, canManageAcademy, learnerCourseWhere, progressFor, type CourseProgress, type Session } from "@/lib/academy-server";
+import { asQuiz, canManageAcademy, learnerCourseWhere, maybeCertify, progressFor, type CourseProgress, type Session } from "@/lib/academy-server";
 
 export type Requirements = { lessons: boolean; lessonChecks: boolean; courseExams: boolean; finalExam: boolean; managerSignoff: boolean; simulations: boolean };
 /** Simulator settings for programs with Onyx AI simulations (Advanced Sales Mastery): pass mark, how many distinct passes, which ones. */
@@ -31,10 +31,17 @@ export const asSim = (v: unknown): SimSettings => {
   const o = (v && typeof v === "object" ? v : {}) as Partial<SimSettings>;
   return { simPass: Number(o.simPass) || 90, simMin: Number(o.simMin) || 10, simRequired: Array.isArray(o.simRequired) ? o.simRequired.map(String) : [] };
 };
+/** Courses that don't count toward the program certificate (keys). Course 13 starts optional (David 2026-12-06). */
+export const optionalCourseKeys = (v: unknown): string[] => {
+  const o = (v && typeof v === "object" ? v : {}) as { optionalCourses?: unknown };
+  return Array.isArray(o.optionalCourses) ? o.optionalCourses.map(String) : [];
+};
+/** A course's own practical requirement for its certificate: Onyx simulations completed / passed (Course 13). */
+export type CoursePractical = { sims: string[]; complete: number; pass: string[] };
 export const simLabel = (st: SimSettings) => `Pass at least ${st.simMin} different Onyx AI simulations (${st.simPass}%+)${st.simRequired.length ? `, including ${st.simRequired.join(", ")}` : ""}`;
 
 /** Course guide (objective, goal, Ryze standard, common mistakes, execution checklist, coaching label). */
-export type CourseGuide = { objective?: string; goal?: string; standard?: string; mistakes?: string[]; checklist?: string[]; coachFor?: string; closing?: string; review?: string; simulator?: boolean };
+export type CourseGuide = { objective?: string; goal?: string; standard?: string; mistakes?: string[]; checklist?: string[]; coachFor?: string; closing?: string; review?: string; simulator?: boolean; practical?: CoursePractical };
 export const asGuide = (v: unknown): CourseGuide => (v && typeof v === "object" ? (v as CourseGuide) : {});
 
 export async function programForCategory(categoryId: string) {
@@ -44,12 +51,12 @@ export async function programForCategory(categoryId: string) {
 /** Published courses of a program, in order. */
 export async function programCourses(categoryId: string, withSimulator = false) {
   const rows = await db.academyCourse.findMany({ where: { categoryId, status: "published" }, orderBy: [{ order: "asc" }, { title: "asc" }],
-    select: { id: true, title: true, emoji: true, summary: true, guide: true, examDraw: true, exam: true, passScore: true } });
+    select: { id: true, key: true, title: true, emoji: true, summary: true, guide: true, examDraw: true, exam: true, passScore: true } });
   return withSimulator ? rows : rows.filter((c) => !asGuide(c.guide).simulator);
 }
 
 export type ProgramStatus = {
-  courses: { id: string; title: string; emoji: string; p: CourseProgress }[];
+  courses: { id: string; title: string; emoji: string; p: CourseProgress; optional: boolean }[];
   lessons: number; done: number; pct: number; coursesDone: number; examsPassed: number; examsTotal: number;
   finalBest: number | null; finalPassed: boolean; signoff: { at: Date; managerId: string; note: string } | null;
   cert: { id: string; issuedAt: Date; finalScore: number | null } | null;
@@ -63,7 +70,7 @@ export async function programSims(categoryId: string) {
   const sim = (await programCourses(categoryId, true)).find((c) => asGuide(c.guide).simulator);
   // Public fields only: hidden facts, expected execution and outcomes never leave the server for trainee pages.
   return sim ? db.academyScenario.findMany({ where: { courseId: sim.id, kind: "simulation", active: true }, orderBy: { order: "asc" },
-    select: { id: true, key: true, title: true, level: true, style: true, investment: true, opening: true, mapCourses: true, focus: true } }) : [];
+    select: { id: true, key: true, title: true, level: true, style: true, investment: true, opening: true, mapCourses: true, focus: true, objective: true, criteria: true, rubric: true, stage: true } }) : [];
 }
 
 /** Which simulations each person passed (a manager's correction counts, since it updates `passed`). */
@@ -77,6 +84,8 @@ export async function simPasses(userIds: string[], scenarioIds: string[]) {
 export async function programStatus(userId: string, program: { id: string; categoryId: string; requirements: unknown; finalPass: number }): Promise<ProgramStatus> {
   const reqs = asReqs(program.requirements);
   const courses = await programCourses(program.categoryId);
+  const optional = new Set(optionalCourseKeys(program.requirements));
+  const optionalIds = new Set(courses.filter((c) => c.key && optional.has(c.key)).map((c) => c.id));
   const prog = await progressFor(userId, courses.map((c) => c.id));
   const [finals, signoff, cert, simList] = await Promise.all([
     db.academyAttempt.findMany({ where: { userId, programId: program.id }, select: { score: true, passed: true } }),
@@ -84,18 +93,22 @@ export async function programStatus(userId: string, program: { id: string; categ
     db.academyProgramCert.findUnique({ where: { userId_programId: { userId, programId: program.id } } }),
     programSims(program.categoryId),
   ]);
+  // Simulations that only practice optional courses don't count toward the program certificate.
+  const countedSims = simList.filter((x) => { const m = Array.isArray(x.mapCourses) ? (x.mapCourses as string[]) : []; return !m.length || m.some((id) => !optionalIds.has(id)); });
   let sims: ProgramStatus["sims"] = null;
-  if (simList.length) {
+  if (countedSims.length) {
     const settings = asSim(program.requirements);
-    const runs = await simPasses([userId], simList.map((x) => x.id));
-    const keyOf = new Map(simList.map((x) => [x.id, x.key ?? x.id]));
+    const runs = await simPasses([userId], countedSims.map((x) => x.id));
+    const keyOf = new Map(countedSims.map((x) => [x.id, x.key ?? x.id]));
     const passed = [...new Set(runs.filter((r) => r.passed).map((r) => keyOf.get(r.scenarioId!)!))];
     const missing = settings.simRequired.filter((k) => !passed.includes(k));
-    sims = { total: simList.length, passed, missing, settings, ok: passed.length >= Math.min(settings.simMin, simList.length) && !missing.length };
+    sims = { total: countedSims.length, passed, missing, settings, ok: passed.length >= Math.min(settings.simMin, countedSims.length) && !missing.length };
   }
-  const rows = courses.map((c) => ({ id: c.id, title: c.title, emoji: c.emoji, p: prog.get(c.id)! }));
-  const lessons = rows.reduce((n, r) => n + r.p.lessons, 0), done = rows.reduce((n, r) => n + r.p.done, 0);
-  const withExam = rows.filter((r) => r.p.hasExam);
+  const rows = courses.map((c) => ({ id: c.id, title: c.title, emoji: c.emoji, p: prog.get(c.id)!, optional: optionalIds.has(c.id) }));
+  // Only required courses count toward the certificate; optional ones (Course 13 unless made required) show separately.
+  const req = rows.filter((r) => !r.optional);
+  const lessons = req.reduce((n, r) => n + r.p.lessons, 0), done = req.reduce((n, r) => n + r.p.done, 0);
+  const withExam = req.filter((r) => r.p.hasExam);
   const examsPassed = withExam.filter((r) => r.p.examPassed).length;
   const finalBest = finals.length ? Math.max(...finals.map((f) => f.score)) : null;
   const finalPassed = finals.some((f) => f.passed);
@@ -108,12 +121,22 @@ export async function programStatus(userId: string, program: { id: string; categ
   }));
   return {
     courses: rows, lessons, done, pct: lessons ? Math.round((done / lessons) * 100) : 0,
-    coursesDone: rows.filter((r) => r.p.lessons > 0 && r.p.done >= r.p.lessons && (!r.p.hasExam || r.p.examPassed)).length,
+    coursesDone: req.filter((r) => r.p.lessons > 0 && r.p.done >= r.p.lessons && (!r.p.hasExam || r.p.examPassed)).length,
     examsPassed, examsTotal: withExam.length, finalBest, finalPassed,
     signoff: signoff ? { at: signoff.createdAt, managerId: signoff.managerId, note: signoff.note } : null,
     cert: cert ? { id: cert.id, issuedAt: cert.issuedAt, finalScore: cert.finalScore } : null,
     checks, eligible: checks.every((c) => c.ok), sims,
   };
+}
+
+/** After a simulation is scored: course certificates whose practical requirement it may complete, then the program certificate. */
+export async function afterSimScored(userId: string, scenarioId: string | null) {
+  const sc = scenarioId ? await db.academyScenario.findUnique({ where: { id: scenarioId }, select: { courseId: true, mapCourses: true } }) : null;
+  if (!sc) return;
+  for (const cid of Array.isArray(sc.mapCourses) ? (sc.mapCourses as string[]) : []) await maybeCertify(userId, cid);
+  const c = sc.courseId ? await db.academyCourse.findUnique({ where: { id: sc.courseId }, select: { categoryId: true } }) : null;
+  const p = c ? await db.academyProgram.findUnique({ where: { categoryId: c.categoryId } }) : null;
+  if (p) await maybeCertifyProgram(userId, p.id);
 }
 
 /** Issue the program certificate once every required step is met (never before). */

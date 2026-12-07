@@ -7,7 +7,7 @@ import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { audiencesForSession, teamRolesFor } from "@/lib/academy-server";
 import { endSim, isScoring, levelLabel, simPassMark, simSay, startSim } from "@/lib/academy-simulator";
-import { maybeCertifyProgram } from "@/lib/academy-program";
+import { afterSimScored } from "@/lib/academy-program";
 
 async function me() {
   const s = await getSession();
@@ -50,10 +50,7 @@ export async function simStatusAction(id: string): Promise<{ state: "scoring" | 
 }
 
 async function certifyFor(userId: string, scenarioId: string | null) {
-  const sc = scenarioId ? await db.academyScenario.findUnique({ where: { id: scenarioId }, select: { courseId: true } }) : null;
-  const c = sc?.courseId ? await db.academyCourse.findUnique({ where: { id: sc.courseId }, select: { categoryId: true } }) : null;
-  const p = c ? await db.academyProgram.findUnique({ where: { categoryId: c.categoryId } }) : null;
-  if (p) await maybeCertifyProgram(userId, p.id);
+  await afterSimScored(userId, scenarioId);
 }
 
 /** Manager: correct an AI assessment (score and pass/fail) with a reason. Every correction is kept and audited. */

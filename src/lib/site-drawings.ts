@@ -58,7 +58,7 @@ export async function drawingLines(raw: unknown, ops?: { id: string; name: strin
       continue;
     }
     const turfIt = s.items.find((it) => it.basis === "measure" && isTurfItem(products.find((x) => x.id === it.productId)));
-    const tr = turfIt ? turfRolls(s, rollSpec(products.find((x) => x.id === turfIt.productId))) : null;
+    const tr = turfIt ? turfRolls(s, rollSpec(products.find((x) => x.id === turfIt.productId)), data.shapes) : null;
     const ovIt = s.kind === "area" ? s.items.find((it) => it.basis === "measure" && overOf(products.find((x) => x.id === it.productId)) !== null) : undefined;
     const ovPr = ovIt ? products.find((x) => x.id === ovIt.productId) : undefined;
     for (const it of s.items) {

@@ -5,7 +5,7 @@
  */
 import { strokeBrick } from "./brick-line";
 import { fillFor, type SwatchProduct } from "./textures";
-import { categoryOf, dashArray, isTurfItem, turfRolls, perOf, rollSpec, edgeFt, fmtMeasure, measureAll, isReference, isOutline, symbolFt, type DrawingData, type DrawSymbol, type ProductDraw, type Pt, type Shape } from "@/lib/site-drawing";
+import { areaSqFt, categoryOf, dashArray, isTurfItem, turfRolls, perOf, rollSpec, edgeFt, fmtMeasure, measureAll, isReference, isOutline, symbolFt, type DrawingData, type DrawSymbol, type ProductDraw, type Pt, type Shape } from "@/lib/site-drawing";
 
 const TILE = 256;
 const worldPx = (p: Pt, z: number): [number, number] => {
@@ -55,7 +55,7 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
     const k = `${pid ?? s.category}|${s.kind}|${s.color ?? ""}|${s.dash ?? ""}|${pid ? "" : name}`, m = measured.get(s.id)!;
     const row = legend.get(k) ?? { s, name, qty: 0, rolls: [] as number[], rollW: 15 };
     const pp = pid ? products.get(pid) : undefined, pd = pp?.name && pp.unit ? { name: pp.name, unit: pp.unit, draw: pp.draw ?? null } : null;
-    if (pd && isTurfItem(pd)) { const tr = turfRolls(s, rollSpec(pd)); row.rolls.push(...(tr?.rolls ?? [])); row.rollW = tr?.width ?? 15; }
+    if (pd && isTurfItem(pd)) { const tr = turfRolls(s, rollSpec(pd), shapes); row.rolls.push(...(tr?.rolls ?? [])); row.rollW = tr?.width ?? 15; }
     row.qty += s.category === "structure" ? 0 : m.measure; legend.set(k, row);
   }
   const keyRows = [...legend.values()].sort((a, b) => ["area", "line", "count"].indexOf(a.s.kind) - ["area", "line", "count"].indexOf(b.s.kind) || a.name.localeCompare(b.name));
@@ -112,7 +112,9 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   }));
 
   // Shapes: by layer (Bring to Front / Send to Back), then references first (underneath), then areas, then lines, then counts.
-  const order = [...shapes].sort((a, b) => (a.z ?? 0) - (b.z ?? 0) || (isReference(b.category) ? 1 : 0) - (isReference(a.category) ? 1 : 0) || ["area", "line", "count", "text"].indexOf(a.kind) - ["area", "line", "count", "text"].indexOf(b.kind));
+  const order = [...shapes].sort((a, b) => (a.z ?? 0) - (b.z ?? 0) || (isReference(b.category) ? 1 : 0) - (isReference(a.category) ? 1 : 0) || ["area", "line", "count", "text"].indexOf(a.kind) - ["area", "line", "count", "text"].indexOf(b.kind)
+    // same as the drawing screen: on the same layer, smaller areas sit on top of bigger ones (pavers inside turf)
+    || (a.kind === "area" && b.kind === "area" ? areaSqFt(b.points) - areaSqFt(a.points) : 0));
   const symFor = (s: Shape) => { const id = s.kind === "count" && s.items[0] ? products.get(s.items[0].productId)?.symbol : null; return id ? symbols.get(id) : undefined; };
   for (const s of order) {
     const c = categoryOf(s.category), xy = s.points.map(at), ref = isReference(s.category) && s.category !== "cutout";

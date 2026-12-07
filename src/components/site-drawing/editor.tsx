@@ -21,7 +21,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, footprintFt, isOutline, isReference, itemQty, LINE_COLORS, measureAll, ROLL_FT, symbolFt,
-  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, turfRollsXY, rollsText, OPS_FALLBACK, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
+  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, turfRollsXY, rollsText, OPS_FALLBACK, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
 import { saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook } from "@/app/(app)/drawings/actions";
@@ -1334,14 +1334,14 @@ export function SiteDrawingEditor(p: Props) {
   const isTurfShape = (s: Shape) => s.kind === "area" && !isReference(s.category) && s.items.some((x) => x.basis === "measure" && isTurfItem(productById.get(x.productId)));
   const turfFor = useCallback((s: Shape) => {
     const it = s.kind === "area" ? s.items.find((x) => x.basis === "measure" && isTurfItem(productById.get(x.productId))) : undefined;
-    const tr = it ? turfRolls(s, rollSpec(productById.get(it.productId))) : null;
+    const tr = it ? turfRolls(s, rollSpec(productById.get(it.productId)), shapes) : null;
     if (!it || !tr) return null;
     // the item's own installed price (Price book › Design tool) wins over the turf installation item
     const own = ownInstall(productById.get(it.productId));
     const inst: DrawProduct | null = own ? { id: `inst-${it.productId}`, name: "installation", unit: "SQFT", price: own.price, section: null, sku: null }
       : s.items.map((x) => productById.get(x.productId)).find((x) => isTurfInstall(x)) ?? defaultInstall;
     return { it, tr, inst, installed: itemQty(it, measured.get(s.id)!) };
-  }, [productById, defaultInstall, measured]);
+  }, [productById, defaultInstall, measured, shapes]);
   /** Pavers and other "installed + overage" items on an area: the item, its labor item or own installed price, and the overage % */
   const overFor = useCallback((s: Shape) => {
     const it = s.kind === "area" ? s.items.find((x) => x.basis === "measure" && overOf(productById.get(x.productId)) !== null) : undefined;
@@ -1799,7 +1799,8 @@ export function SiteDrawingEditor(p: Props) {
     for (const sel of drawing ? [] : shapes.filter(isTurfShape)) {
       const on = selIds.includes(sel.id) && tool === "select";
       const tp = sel.items.map((x) => productById.get(x.productId)).find((x) => isTurfItem(x));
-      const pts = ptsOf(sel.id), tr = turfRollsXY(pts.map(([x, y]) => [x, -y]), sel.rollTurn ?? 0, rollSpec(tp));
+      const pts = ptsOf(sel.id), tr = turfRollsXY(pts.map(([x, y]) => [x, -y]), sel.rollTurn ?? 0, rollSpec(tp),
+        sel.override == null ? coversOf(sel, shapes).map((c) => ptsOf(c.id).map(([x, y]) => [x, -y] as [number, number])) : []);
       if (tr) {
         const ca = Math.cos(tr.angle), sa = Math.sin(tr.angle), back = (u: number, v: number): XY => toS([u * ca - v * sa, -(u * sa + v * ca)]);
         tr.strips.forEach((st, k) => {
@@ -1996,6 +1997,7 @@ export function SiteDrawingEditor(p: Props) {
           <p className="mt-0.5 text-sm text-slate-500">
             {sel.override != null ? `Your number. The drawing measures ${fmtMeasure(m.mapped, sel.kind)}.` : sel.kind === "count" ? "Drag a symbol's corner square to size it." : "Measured from the drawing. Tap a side's length on the drawing to type an exact one."}
             {m.cutouts > 0 && sel.override == null && ` ${Math.round(m.cutouts).toLocaleString()} sq ft of cutouts taken out.`}
+            {m.covered >= 0.5 && sel.override == null && ` The outline is ${fmtMeasure(m.mapped, sel.kind)}; ${Math.round(m.covered).toLocaleString()} sq ft under ${coversOf(sel, shapes).map((c) => baseName(c.category).toLowerCase()).filter((v, i, l) => l.indexOf(v) === i).join(" and ")} drawn on top is taken out.`}
             {sel.kind === "area" && ` ${Math.round(m.perimeter).toLocaleString()} ft around.`}</p>
           {p.canEdit && sel.kind !== "count" && !ref && (
             <label className="mt-2 block text-xs font-medium text-slate-500">Use my own number ({UNIT_OF[sel.kind]})

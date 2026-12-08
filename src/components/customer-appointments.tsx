@@ -29,8 +29,8 @@ const NEXT: Record<string, [keyof typeof APPOINTMENT_STATUS, string][]> = {
  * The customer's sales appointments at the top of their page: upcoming ones (and the one opened from the
  * calendar, `focusId`), with details and an edit form for day, time, length, rep and notes.
  */
-export async function CustomerAppointments({ customerId, focusId, canEdit: canEditAny, canPickRep, canChangeRep = false, userId, back, saved, error }:
-  { customerId: string; focusId?: string; canEdit: boolean; canPickRep: boolean; canChangeRep?: boolean; userId?: string; back: string; saved?: boolean; error?: string }) {
+export async function CustomerAppointments({ customerId, focusId, canEdit: canEditAny, canPickRep, canChangeRep = false, userId, back, saved, booked, error }:
+  { customerId: string; focusId?: string; canEdit: boolean; canPickRep: boolean; canChangeRep?: boolean; userId?: string; back: string; saved?: boolean; booked?: boolean; error?: string }) {
   const [appts, reps] = await Promise.all([
     db.appointment.findMany({
       where: { customerId, OR: [{ status: { in: ["scheduled", "confirmed"] } }, ...(focusId ? [{ id: focusId }] : [])] },
@@ -48,6 +48,7 @@ export async function CustomerAppointments({ customerId, focusId, canEdit: canEd
     : null;
   return (
     <section id="appointments" className="space-y-3">
+      {booked && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">Appointment booked. It&apos;s on the Calendar now.</p>}
       {saved && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">Appointment saved.</p>}
       {error && <p className="rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800">{error}</p>}
       {appts.map((a) => {

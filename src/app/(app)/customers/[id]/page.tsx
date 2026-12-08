@@ -148,6 +148,7 @@ const ICON = {
   text: <path d="M4 5h16v11H8l-4 4z" />,
   email: <><path d="M3 6h18v12H3z" /><path d="m3 7 9 6 9-6" /></>,
   map: <><path d="M12 21s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10Z" /><circle cx="12" cy="11" r="2.2" /></>,
+  calendar: <><rect x="3.5" y="5" width="17" height="15" rx="2.5" /><path d="M3.5 10h17M8 3v4M16 3v4" /></>,
 };
 const Svg = ({ d }: { d: React.ReactNode }) => (
   <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>{d}</svg>
@@ -169,7 +170,7 @@ const FEW = 3;
 const TABS = ["overview", "texts", "notes", "photos", "details"] as const;
 type Tab = (typeof TABS)[number];
 
-export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; voided?: string; qderror?: string; n?: string; tab?: string; edit?: string; new?: string; all?: string; work?: string; reviewSent?: string; reviewError?: string; portal?: string; drawing?: string; address?: string; addrError?: string; addrSaved?: string; qualified?: string; archived?: string }> }) {
+export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; booked?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; voided?: string; qderror?: string; n?: string; tab?: string; edit?: string; new?: string; all?: string; work?: string; reviewSent?: string; reviewError?: string; portal?: string; drawing?: string; address?: string; addrError?: string; addrSaved?: string; qualified?: string; archived?: string }> }) {
   const session = await requireAccess("customers");
   const { perms } = session;
   const { id } = await params;
@@ -305,6 +306,8 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   if (tab === "photos" && !photoAccess) redirect(`/customers/${c.id}`);
   const photoData = tab === "photos" ? await customerPhotos(session, c.id) : null;
   const base = `/customers/${c.id}`;
+  // Book a sales visit right from the customer (an old customer wanting more work, Ron 2026-12-08). Same form as the Calendar's +.
+  const bookHref = can(perms, "scheduling", "create") && !c.archived ? `/schedule/new?type=appointment&customer=${c.id}&from=customer` : null;
   const tabHref = (t: Tab) => (t === "overview" ? base : `${base}?tab=${t}`);
   const editing = canEdit && sp.edit === "1";
   // ?address=<id> fixes one address, ?address=new adds another (a second property, a rental, a parent's house…).
@@ -331,6 +334,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
 
   const reviewLine = c.reviewOptOut ? "Switched off" : reviews[0] ? reviewStatusLabel(reviews[0]).text : c.jobs.length ? "Not sent yet" : null;
   const createItems = [
+    !!bookHref && { label: "Sales appointment", href: bookHref },
     canQuote && { label: "Quote", href: `${base}${NEW_QUOTE_HASH}` },
     canQuote && { label: "Site drawing", href: `/drawings/new?customer=${c.id}` },
     // Opening these makes a new design draft for this client, so plain links (no prefetch).
@@ -338,7 +342,6 @@ export default async function CustomerPage({ params, searchParams }: { params: P
     canDesign && { label: "BBQ island or fire pit", href: `/design/start?kind=bbq&customer=${c.id}`, plain: true },
     canInvoice && can(perms, "financials") && { label: "Invoice", href: `${base}?new=invoice#work` },
     canCo && c.jobs.length > 0 && { label: "Change order", href: `/change-orders/new?customer=${c.id}` },
-    can(perms, "scheduling", "edit") && { label: "Appointment", href: `${base}#appointments` },
     canService && c.jobs.length > 0 && { label: "Service call", href: `/service/new?customer=${c.id}` },
     canEdit && { label: "Note", href: `${base}#notes` },
   ];
@@ -434,7 +437,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             </div>
           );
         })() : (<>
-          <DesktopHeader name={c.displayName} editHref={canEdit ? `${base}?edit=1` : undefined}
+          <DesktopHeader name={c.displayName} editHref={canEdit ? `${base}?edit=1` : undefined} bookHref={bookHref}
             badges={<>
               <span className={`rounded-full px-3 py-1 font-semibold ${badge.cls}`}>{badge.label}</span>
               {c.reviewOptOut && <Link href={`${base}#review`} className="rounded-full bg-amber-100 px-3 py-1 font-medium text-amber-800">No review request</Link>}
@@ -494,6 +497,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             {c.email ? <a href={`mailto:${c.email}`} className={tile}><Svg d={ICON.email} />Email</a> : <span className={off}><Svg d={ICON.email} />Email</span>}
             {fullAddress ? <Directions address={fullAddress} className={tile}><Svg d={ICON.map} />Directions</Directions> : <span className={off}><Svg d={ICON.map} />Directions</span>}
           </div>
+          {bookHref && <Link href={bookHref} className="mt-2 flex items-center justify-center gap-2 rounded-xl border border-violet-200 bg-violet-50 py-3 text-base font-semibold text-violet-800 hover:bg-violet-100 active:bg-violet-100"><Svg d={ICON.calendar} />Book appointment</Link>}
           {c.invoices.length > 0 && (
             <div className="mt-4 flex justify-between border-t border-slate-100 pt-3 text-sm">
               <span className="text-slate-500">Balance due <b className={`ml-1 tabular-nums ${balance > 0 ? "text-amber-700" : "text-slate-900"}`}>{usd(balance, 2)}</b></span>
@@ -538,7 +542,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           userId={session.user.id} repOnly={session.user.role.ownRecordsOnly} saved={!!sp.qualified} />}
         {can(perms, "scheduling") && (
           <CustomerAppointments customerId={c.id} focusId={sp.appt} canEdit={can(perms, "scheduling", "edit")} canPickRep={!session.user.role.ownRecordsOnly} canChangeRep={canChangeRep(session.user.role.key)} userId={session.user.id}
-            back={`/customers/${c.id}${sp.appt ? `?appt=${sp.appt}` : ""}`} saved={!!sp.apptSaved} error={sp.apptError} />
+            back={`/customers/${c.id}${sp.appt ? `?appt=${sp.appt}` : ""}`} saved={!!sp.apptSaved} booked={!!sp.booked} error={sp.apptError} />
         )}
         {can(perms, "quotes") && <SiteDrawingsCard customerId={c.id} canCreate={canQuote} canEdit={can(perms, "quotes", "edit")} deleted={sp.drawing === "deleted"} copied={sp.drawing === "copied"} />}
         <TasksPanel customer={{ id: c.id, name: c.displayName }} />

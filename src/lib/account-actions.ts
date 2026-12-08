@@ -7,6 +7,7 @@ import { audit } from "./audit";
 import { destroySession, getSession } from "./auth";
 import { removeUser } from "./remove-user";
 import { APP_REVIEW_EMAIL } from "./app-review";
+import { removeFaceIdKeys } from "./face-id";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 
@@ -22,6 +23,7 @@ export async function changeOwnPassword(f: FormData) {
   if (next !== again) fail("The two new passwords don't match.");
   if (next === current) fail("Pick a password different from the temporary one.");
   await db.user.update({ where: { id: session.user.id }, data: { passwordHash: await bcrypt.hash(next, 10), mustChangePassword: false } });
+  await removeFaceIdKeys(session.user.id); // Face ID sign-in turns back on with the new password
   await audit(session.user.id, "user", session.user.id, "password_changed");
   redirect(from === "/account" ? "/account?ok=Password%20changed." : "/");
 }

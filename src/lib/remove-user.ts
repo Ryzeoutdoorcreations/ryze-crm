@@ -19,6 +19,7 @@ export async function removeUser(id: string) {
     db.crewMember.updateMany({ where: { userId: id }, data: { userId: null } }),
     db.pushSubscription.deleteMany({ where: { userId: id } }),
     db.deviceToken.deleteMany({ where: { userId: id } }),
+    db.faceIdKey.deleteMany({ where: { userId: id } }),
     db.chatBlock.deleteMany({ where: { OR: [{ userId: id }, { blockedId: id }] } }),
     db.userPhoto.deleteMany({ where: { userId: id } }),
   ]);

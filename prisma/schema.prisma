@@ -83,6 +83,7 @@ model User {
   chatReactions      ChatReaction[]
   pushSubscriptions  PushSubscription[]
   deviceTokens       DeviceToken[]
+  faceIdKeys         FaceIdKey[]
   notifications      Notification[]
   aiUsage            AiUsage[]
   checklistTicks     JobChecklistItem[]
@@ -1378,6 +1379,20 @@ model DeviceToken {
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   token      String   @unique
   platform   String   @default("ios")
+  createdAt  DateTime @default(now())
+  lastUsedAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+/// Face ID / Touch ID sign-in in the iPhone/iPad app (src/lib/face-id.ts). The phone keeps the random key in its
+/// Keychain behind Face ID; we only keep a SHA-256 hash. Removed when the person's password changes.
+model FaceIdKey {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  keyHash    String   @unique
+  device     String?
   createdAt  DateTime @default(now())
   lastUsedAt DateTime @default(now())
 

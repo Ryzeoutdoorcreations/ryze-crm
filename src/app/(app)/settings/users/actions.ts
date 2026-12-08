@@ -11,6 +11,7 @@ import { sendWelcomeEmail, type WelcomeResult } from "@/lib/welcome-email";
 import { setSetting } from "@/lib/settings";
 import { removeUser } from "@/lib/remove-user";
 import { startPaperwork } from "@/lib/onboarding";
+import { removeFaceIdKeys } from "@/lib/face-id";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 /** The Users page, keeping whichever role tab the person was on (from the page they submitted from). */
@@ -67,12 +68,14 @@ export async function updateUser(f: FormData) {
   } else if (op === "deactivate" || op === "activate") {
     if (id === user.id) await back("You can't turn off your own login.");
     await db.user.update({ where: { id }, data: { active: op === "activate" } });
+    if (op === "deactivate") await removeFaceIdKeys(id);
   } else if (op === "password" || op === "welcome") {
     // "welcome" = Resend welcome email for someone who hasn't signed in yet. We only keep a hash of the old
     // temporary password, so both make a new one and email it; the old one stops working.
     if (!target.active) await back(`${target.name}'s login is turned off. Turn it back on first.`);
     const password = tempPassword();
     await db.user.update({ where: { id }, data: { passwordHash: await bcrypt.hash(password, 10), mustChangePassword: true } });
+    await removeFaceIdKeys(id); // Face ID sign-in on their phone stops working too
     const email = await sendWelcomeEmail(id, password, user.id);
     await audit(user.id, "user", id, op === "welcome" ? "welcome_resent" : "password_reset", { emailed: email.sent });
     await showOnce(id, password, email);

@@ -76,6 +76,8 @@
 	<string>RyzeOS saves drawings and photos you choose to your photo library.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>RyzeOS uses the microphone when you talk with Onyx (voice questions and hands-free voice mode) or record a video for a job or message.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>RyzeOS uses Face ID so you can sign in without typing your password.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>RyzeOS turns what you say into text when you ask Onyx a question by voice.</string>
 	<key>UIBackgroundModes</key>

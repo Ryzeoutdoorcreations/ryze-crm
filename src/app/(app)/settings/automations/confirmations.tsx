@@ -29,9 +29,12 @@ export async function ConfirmationsSection({ canEdit }: { canEdit: boolean }) {
     if (r.status === "confirmed") { counts.confirmed++; return { tone: "green", text: c?.response === "confirmed" ? `Confirmed by customer ${at(c.respondedAt!)}` : c?.response === "rescheduled" ? "Picked this time themselves" : "Confirmed" }; }
     if (c?.response) { counts.other++; return { tone: "amber", text: RESPONSE_LABEL[c.response] ?? c.response }; }
     if (c?.firstSentAt) { counts.waiting++; return { tone: "slate", text: `No answer yet · sent ${at(c.firstSentAt)}${c.resentAt ? ` and ${at(c.resentAt)}` : ""}` }; }
-    counts.notSent++; return { tone: "slate", text: `Not sent yet (goes at ${hhmmLabel(cfg.sendAt)})` };
+    counts.notSent++;
+    // Off (or no appointment types ticked): say so plainly instead of promising a send that won't happen.
+    if (!cfg.enabled || !cfg.types.includes(r.type)) return { tone: "red", text: "Won't be sent: confirmations are off" };
+    return { tone: "slate", text: `Not sent yet (goes at ${hhmmLabel(cfg.sendAt)})` };
   });
-  const toneCls: Record<string, string> = { green: "bg-green-100 text-green-800", amber: "bg-amber-100 text-amber-900", slate: "bg-slate-100 text-slate-700" };
+  const toneCls: Record<string, string> = { red: "bg-red-100 text-red-800", green: "bg-green-100 text-green-800", amber: "bg-amber-100 text-amber-900", slate: "bg-slate-100 text-slate-700" };
 
   return (
     <section id="confirmations" className="scroll-mt-20 space-y-3">
@@ -43,6 +46,11 @@ export async function ConfirmationsSection({ canEdit }: { canEdit: boolean }) {
         {" "}· Email: <b className={email ? "text-green-700" : "text-red-700"}>{email ? "connected" : "not connected"}</b> ·{" "}
         <Link href="/settings/customer-messages#appt_confirm" className="text-violet-700 hover:underline">Edit the wording</Link></p>
 
+      {(!cfg.enabled || !cfg.types.length) && (
+        <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-800">
+          Day-before confirmations are OFF{cfg.enabled ? " (no appointment types are ticked)" : ""}, so no confirmation texts or emails go out. Tick &quot;Send day-before confirmations&quot; and
+          &quot;Design (sales) appointments&quot;, then tap Save.</p>
+      )}
       <form action={saveConfirmations} className="bg-white rounded-xl border border-slate-200 p-4 space-y-4">
         <fieldset disabled={!canEdit} className="space-y-4 min-w-0">
           <label className="flex items-center gap-2 font-medium text-slate-900"><input type="checkbox" name="enabled" defaultChecked={cfg.enabled} className="h-5 w-5" /> Send day-before confirmations</label>

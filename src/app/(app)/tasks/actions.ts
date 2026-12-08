@@ -26,7 +26,7 @@ export async function searchTaskCustomersAction(q: string) {
   const term = q.trim();
   if (term.length < 2) return [];
   const rows = await db.customer.findMany({ where: { isTest: false, AND: [customerScope(s)], OR: [
-    { displayName: { contains: term, mode: "insensitive" } }, { phone: { contains: term.replace(/\D/g, "") || term } },
+    { displayName: { contains: term, mode: "insensitive" } }, { phone: { contains: term.replace(/\D/g, "") || term } }, { phone2: { contains: term.replace(/\D/g, "") || term } },
     { email: { contains: term, mode: "insensitive" } }, { properties: { some: { street1: { contains: term, mode: "insensitive" } } } }] },
     orderBy: { displayName: "asc" }, take: 10, select: { id: true, displayName: true, billingCity: true } });
   return rows.map((c) => ({ id: c.id, name: c.displayName, where: c.billingCity ?? "" }));

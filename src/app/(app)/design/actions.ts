@@ -38,7 +38,7 @@ export async function searchCustomers(q: string) {
       { displayName: { contains: text, mode: "insensitive" } },
       { email: { contains: text, mode: "insensitive" } },
       { billingStreet1: { contains: text, mode: "insensitive" } },
-      ...(digits.length >= 3 ? [{ phone: { contains: digits } }] : []),
+      ...(digits.length >= 3 ? [{ phone: { contains: digits } }, { phone2: { contains: digits } }] : []),
     ] }] },
     orderBy: { updatedAt: "desc" }, take: 8,
     select: { id: true, displayName: true, billingStreet1: true, billingCity: true, phone: true },

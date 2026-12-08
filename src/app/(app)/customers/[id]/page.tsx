@@ -37,6 +37,7 @@ import { CopyLink } from "@/components/copy-link";
 import { reviewStatusLabel, sendReviewNow, setReviewOptOut } from "@/lib/reviews";
 import { CO_STATUS } from "@/lib/change-orders";
 import { canEditChangeOrders, canSeeChangeOrders } from "@/lib/change-order-access";
+import { PhoneLabelList } from "@/components/phone-label-list";
 import { NoteForm } from "@/components/offline/note-form";
 import { PROPERTY_ORDER, fullAddress as addressOf } from "@/lib/properties";
 import { leadSourceId } from "@/lib/leads";
@@ -53,17 +54,21 @@ async function updateContact(formData: FormData) {
   const session = await requireAccess("customers", "edit");
   const id = String(formData.get("customerId"));
   await assertCustomer(session, id);
-  const before = await db.customer.findUnique({ where: { id }, select: { displayName: true, phone: true, email: true } });
+  const before = await db.customer.findUnique({ where: { id }, select: { displayName: true, phone: true, phone2: true, phone2Label: true, email: true } });
   if (!before) return;
   const t = (k: string) => String(formData.get(k) ?? "").trim();
   const displayName = t("displayName") || before.displayName;
   const digits = t("phone").replace(/\D/g, "");
   const newPhone = digits ? (digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits) : null;
   const email = t("email").toLowerCase() || null;
-  await db.customer.update({ where: { id }, data: { displayName, phone: newPhone, email } });
+  // Second number (spouse, work…): stored as 10 digits like the main one. Texts in the app stay on the main number.
+  const d2 = t("phone2").replace(/\D/g, "");
+  const phone2 = d2 ? (d2.length === 11 && d2.startsWith("1") ? d2.slice(1) : d2) : null;
+  const phone2Label = phone2 ? t("phone2Label").slice(0, 40) || null : null;
+  await db.customer.update({ where: { id }, data: { displayName, phone: newPhone, phone2, phone2Label, email } });
   const oldDigits = (before.phone ?? "").replace(/\D/g, "").slice(-10);
   if (oldDigits !== (newPhone ?? "").slice(-10)) await phoneChanged(id, newPhone);
-  await audit(session.user.id, "customer", id, "update_contact", { before, after: { displayName, phone: newPhone, email } });
+  await audit(session.user.id, "customer", id, "update_contact", { before, after: { displayName, phone: newPhone, phone2, phone2Label, email } });
   revalidatePath(`/customers/${id}`);
   redirect(`/customers/${id}`);
 }
@@ -368,8 +373,13 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             <h1 className="text-lg font-semibold text-slate-900">Edit contact</h1>
             <label className="block text-sm text-slate-600">Name<input name="displayName" defaultValue={c.displayName} className={`mt-1 ${input}`} /></label>
             <label className="block text-sm text-slate-600">Phone<input name="phone" type="tel" defaultValue={c.phone ?? ""} className={`mt-1 ${input}`} /></label>
+            <div id="phone2" className="grid scroll-mt-24 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
+              <label className="block min-w-0 text-sm text-slate-600">2nd phone <span className="text-slate-400">(optional)</span><input name="phone2" type="tel" defaultValue={c.phone2 ?? ""} className={`mt-1 ${input}`} /></label>
+              <label className="block min-w-0 text-sm text-slate-600">Whose number?<input name="phone2Label" list="phone2-labels" defaultValue={c.phone2Label ?? ""} placeholder="Spouse, Work…" className={`mt-1 ${input}`} /></label>
+              <PhoneLabelList />
+            </div>
             <label className="block text-sm text-slate-600">Email<input name="email" type="email" defaultValue={c.email ?? ""} className={`mt-1 ${input}`} /></label>
-            <p className="text-xs text-slate-500">Changing the phone moves texts from the old number off this customer (to Unknown numbers, or to whoever has that number).</p>
+            <p className="text-xs text-slate-500">Changing the main phone moves texts from the old number off this customer (to Unknown numbers, or to whoever has that number).</p>
             <div id="addresses" className="scroll-mt-24 pt-2">
               <div className="flex items-center justify-between">
                 <p className="text-sm text-slate-600">Addresses</p>
@@ -443,6 +453,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             more={[
               canEdit && { label: "Edit contact and addresses", href: `${base}?edit=1` },
               canEdit && { label: "Add an address", href: `${base}?address=new#address-form` },
+              canEdit && !c.phone2 && { label: "Add a 2nd phone", href: `${base}?edit=1#phone2` },
               !!fullAddress && { label: "Directions (Google Maps)", href: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(fullAddress)}`, external: true },
               { label: "Sales pipeline and more", href: tabHref("details") },
               canEdit && { label: "Customer portal", href: `${tabHref("details")}#portal` },
@@ -453,6 +464,9 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             create={createItems}
             left={<>
               <InfoRow label="Main phone">{c.phone ? <a href={`tel:${c.phone}`} className={linkCls}>{phone(c.phone)}</a> : <span className="text-slate-400">None</span>}</InfoRow>
+              {c.phone2 && <InfoRow label={c.phone2Label ? `2nd phone (${c.phone2Label})` : "2nd phone"}>
+                <a href={`tel:${c.phone2}`} className={linkCls}>{phone(c.phone2)}</a>
+                <a href={`sms:${c.phone2}`} className="ml-3 text-sm font-medium text-violet-700 hover:underline">Text</a></InfoRow>}
               <InfoRow label="Main email">{c.email ? <a href={`mailto:${c.email}`} className={linkCls}>{c.email}</a> : <span className="text-slate-400">None</span>}</InfoRow>
               {fullAddress && <InfoRow label={c.properties.length > 1 ? "Main address" : "Address"}><Directions address={fullAddress} className={`${linkCls} text-left`}>{fullAddress}</Directions></InfoRow>}
             </>}
@@ -486,6 +500,14 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             {fullAddress && <p>{fullAddress}{c.properties.length > 1 && <Link href={`${tabHref("details")}#properties`} className="ml-1.5 font-medium text-violet-700">+{c.properties.length - 1} more</Link>}</p>}
             {(c.phone || c.email) && <p className="truncate">{[phone(c.phone), c.email].filter(Boolean).join(" · ")}</p>}
           </div>
+          {c.phone2 ? (
+            <div className="mt-3 flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2">
+              <span className="min-w-0 flex-1"><span className="block text-xs text-slate-500">2nd phone{c.phone2Label ? ` · ${c.phone2Label}` : ""}</span>
+                <span className="block truncate text-sm font-medium text-slate-900">{phone(c.phone2)}</span></span>
+              <a href={`tel:${c.phone2}`} className="flex h-10 shrink-0 items-center gap-1 rounded-lg bg-slate-100 px-3 text-sm font-medium text-slate-700 active:bg-slate-200"><Svg d={ICON.call} />Call</a>
+              <a href={`sms:${c.phone2}`} className="flex h-10 shrink-0 items-center gap-1 rounded-lg bg-slate-100 px-3 text-sm font-medium text-slate-700 active:bg-slate-200"><Svg d={ICON.text} />Text</a>
+            </div>
+          ) : canEdit && <Link href={`${base}?edit=1#phone2`} className="mt-2 inline-block text-sm font-medium text-violet-700">＋ Add 2nd phone</Link>}
           <div className="mt-4 grid grid-cols-4 gap-2">
             {c.phone ? <a href={`tel:${c.phone}`} className={tile}><Svg d={ICON.call} />Call</a> : <span className={off}><Svg d={ICON.call} />Call</span>}
             {showTexts ? <Link href={tabHref("texts")} scroll={false} className={`${tile} relative`}><Svg d={ICON.text} />Text

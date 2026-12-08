@@ -15,7 +15,7 @@ const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const refresh = () => { revalidatePath("/leads"); revalidatePath("/new-leads"); revalidatePath("/pipeline"); revalidatePath("/calendar"); revalidatePath("/schedule"); revalidatePath("/customers", "layout"); };
 
 function leadFrom(f: FormData) {
-  return { firstName: str(f, "firstName"), lastName: str(f, "lastName"), phone: str(f, "phone"), email: str(f, "email"), street: str(f, "street"),
+  return { firstName: str(f, "firstName"), lastName: str(f, "lastName"), phone: str(f, "phone"), phone2: str(f, "phone2"), phone2Label: str(f, "phone2Label"), email: str(f, "email"), street: str(f, "street"),
     city: str(f, "city"), zip: str(f, "zip"), source: str(f, "source"), campaign: str(f, "campaign"), notes: str(f, "notes"),
     qualifying: qualifyingFromForm(f) };
 }

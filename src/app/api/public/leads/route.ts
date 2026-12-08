@@ -14,6 +14,8 @@ const ALIASES: Record<Exclude<keyof LeadInput, "qualifying">, string[]> = {
   firstName: ["firstname", "first_name", "first"],
   lastName: ["lastname", "last_name", "last"],
   phone: ["phone", "phone_number", "phonenumber", "mobile", "tel", "customer_phone"],
+  phone2: ["phone2", "phone_2", "second_phone", "alt_phone", "spouse_phone"],
+  phone2Label: ["phone2_label", "phone_2_label", "second_phone_label"],
   email: ["email", "email_address", "e-mail"],
   street: ["street", "address", "street_address", "address1", "address_line_1"],
   city: ["city"], state: ["state", "region"], zip: ["zip", "zip_code", "zipcode", "postal_code", "postcode"],

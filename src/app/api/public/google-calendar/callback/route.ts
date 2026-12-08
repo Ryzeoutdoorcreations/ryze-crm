@@ -8,6 +8,7 @@ import { getSession } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { db } from "@/lib/db";
 import { gcalFinishConnect, gcalReady, gcalUserFromState, syncGoogleCalendarFor } from "@/lib/google-calendar";
+import { eventsGcalFinishConnect, eventsGcalUserFromState, syncEventsCalendar } from "@/lib/events-google";
 
 export const maxDuration = 26;
 
@@ -33,6 +34,9 @@ export async function GET(req: Request) {
     : page(ok, title, body);
 
   if (!(await gcalReady())) return done(false, "Google Calendar isn't set up", "Ask the Owner to finish the Google Calendar setup in RyzeOS.");
+  // Events → Google calendar uses the same Google sign-in page and comes back here too.
+  const eventsUserId = await eventsGcalUserFromState(url.searchParams.get("state") ?? "");
+  if (eventsUserId) return eventsCalendar(req, eventsUserId, url.searchParams.get("code"), url.searchParams.get("error"), !!session);
   if (url.searchParams.get("error")) return done(false, "Not connected", url.searchParams.get("error") === "access_denied" ? "You pressed Cancel, so nothing was connected." : `Google said: ${url.searchParams.get("error")}.`);
   const userId = await gcalUserFromState(url.searchParams.get("state") ?? "");
   const code = url.searchParams.get("code");
@@ -48,6 +52,26 @@ export async function GET(req: Request) {
       : r.push ? "Your RyzeOS work is going onto a \"RyzeOS\" calendar in Google. (You didn't allow reading your busy times, so those won't block RyzeOS.)"
       : "Your Google busy times now block that time in RyzeOS. (You didn't allow making the RyzeOS calendar, so nothing is sent to Google.)";
     return done(true, "Google Calendar connected", `${r.googleEmail ? `Connected ${r.googleEmail}. ` : ""}${what}`);
+  } catch (e) {
+    return done(false, "Not connected", (e as Error).message);
+  }
+}
+
+/** Finishes connecting the events team's Google calendar, then pulls its events in right away. */
+async function eventsCalendar(req: Request, userId: string, code: string | null, error: string | null, signedIn: boolean) {
+  const done = (ok: boolean, title: string, body: string) => signedIn
+    ? NextResponse.redirect(new URL(`/events/google?${ok ? "ok" : "error"}=${encodeURIComponent(ok ? body : `${title}. ${body}`)}`, req.url))
+    : page(ok, title, body);
+  if (error) return done(false, "Not connected", error === "access_denied" ? "You pressed Cancel, so nothing was connected." : `Google said: ${error}.`);
+  if (!code) return done(false, "That link was too old", "Go back to Events → Google calendar in RyzeOS and tap Connect again.");
+  const user = await db.user.findUnique({ where: { id: userId }, select: { active: true, deletedAt: true } });
+  if (!user?.active || user.deletedAt) return done(false, "Not connected", "That RyzeOS login isn't active.");
+  try {
+    const r = await eventsGcalFinishConnect(userId, code);
+    await audit(userId, "integration", "events_google_calendar", "connect", { googleEmail: r.googleEmail });
+    const s = await syncEventsCalendar().catch(() => null);
+    const got = s && !s.error ? ` First pull: ${s.added} new, ${s.linked} matched to events already in RyzeOS.` : s?.error ? ` ${s.error}` : "";
+    return done(true, "Events calendar connected", `${r.googleEmail ? `Connected ${r.googleEmail}.` : "Connected."}${got}`);
   } catch (e) {
     return done(false, "Not connected", (e as Error).message);
   }

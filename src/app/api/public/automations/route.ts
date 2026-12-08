@@ -1,20 +1,22 @@
 /**
  * Called every hour by netlify/functions/run-automations.mts, and every 15 minutes with ?only=confirmations by
- * appointment-confirmations.mts (day-before confirmations + the reps' 6:30 AM appointment summary + task reminders).
+ * appointment-confirmations.mts (day-before confirmations + the reps' 6:30 AM appointment summary + task reminders + events team evening-before reminders).
  */
 import { NextResponse } from "next/server";
 import { automationKeyOk, runAutomations } from "@/lib/automations";
 import { sweepConfirmations } from "@/lib/appointment-confirm";
 import { sweepMorningAlerts } from "@/lib/rep-alerts";
 import { sweepTaskReminders } from "@/lib/task-alerts";
+import { sweepEventReminders } from "@/lib/event-alerts";
 import { endStaleRuns } from "@/lib/tutorial-runs";
 
 export async function POST(req: Request) {
   if (!automationKeyOk(req.headers.get("x-ryze-key"))) return NextResponse.json({ error: "Wrong or missing key" }, { status: 401 });
   if (new URL(req.url).searchParams.get("only") === "confirmations") {
-    const [sent, morning, tasks] = await Promise.all([sweepConfirmations(), sweepMorningAlerts().catch((e) => { console.error("morning alerts", e); return 0; }),
-      sweepTaskReminders().catch((e) => { console.error("task reminders", e); return 0; })]);
-    return NextResponse.json({ ok: true, sent, morning, tasks });
+    const [sent, morning, tasks, events] = await Promise.all([sweepConfirmations(), sweepMorningAlerts().catch((e) => { console.error("morning alerts", e); return 0; }),
+      sweepTaskReminders().catch((e) => { console.error("task reminders", e); return 0; }),
+      sweepEventReminders().catch((e) => { console.error("event reminders", e); return 0; })]);
+    return NextResponse.json({ ok: true, sent, morning, tasks, events });
   }
   // Training practice runs left open for a day: closed, and their practice customers removed.
   const staleTraining = await endStaleRuns().catch((e) => { console.error("training cleanup", e); return 0; });

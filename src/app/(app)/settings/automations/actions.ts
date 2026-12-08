@@ -120,3 +120,21 @@ export async function testRepAlert() {
   const n = await sendTestMorningAlert(user.id);
   redirect(`/settings/automations?ok=${encodeURIComponent(`Test sent to your phone and 🔔${n ? ` with your ${n} appointment${n === 1 ? "" : "s"} today` : ""}. If nothing shows on your phone, open Messages and tap Turn on notifications.`)}#rep-alerts`);
 }
+
+/** Team quote alerts (src/lib/alerts.ts): client viewed, approved, asked for changes. */
+export async function saveQuoteAlerts(f: FormData) {
+  const { user } = await requireAccess("automations", "edit");
+  const { saveQuoteAlertConfig } = await import("@/lib/alerts");
+  const on = (k: string) => f.get(k) === "on";
+  await saveQuoteAlertConfig({ onView: on("onView"), viewAgain: on("viewAgain"), viewManagers: on("viewManagers"), onApprove: on("onApprove"), approveEmail: on("approveEmail"), onChanges: on("onChanges") }, user.id);
+  revalidatePath("/settings/automations");
+  redirect(`/settings/automations?ok=${encodeURIComponent("Quote alerts saved.")}#quote-alerts`);
+}
+
+/** A sample "quote opened" alert to just the person tapping it. */
+export async function testQuoteAlert() {
+  const { user } = await requireAccess("automations", "edit");
+  const { sendTestQuoteAlert } = await import("@/lib/alerts");
+  await sendTestQuoteAlert(user.id);
+  redirect(`/settings/automations?ok=${encodeURIComponent("Test sent to your phone and 🔔. If nothing shows on your phone, open Messages and tap Turn on notifications.")}#quote-alerts`);
+}

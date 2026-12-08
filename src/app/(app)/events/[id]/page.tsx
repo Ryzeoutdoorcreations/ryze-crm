@@ -133,7 +133,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
         <h2 className="font-semibold text-slate-900">Auto clock-out</h2>
         {hasFence(ev)
           ? <p className="mt-1 text-sm text-slate-700">On. Brand ambassadors more than <b>{ev.radiusFeet.toLocaleString()} ft</b> from the booth are clocked out{ev.locationSource === "device" ? " (spot set at the venue)" : ""}. Anyone still clocked in {cfg.graceMinutes} minutes after closing is clocked out at {hhmmLabel(ev.closesAt)}.</p>
-          : <p className="mt-1 text-sm text-amber-800">The map couldn&apos;t find this address exactly, so leaving the area won&apos;t clock people out. They&apos;re still clocked out at closing time. {placesReady() ? "Tap Look up the address again, or at the venue tap Use my location here." : "At the venue, tap the button below to fix it."}</p>}
+          : <p className="mt-1 text-sm text-amber-800"><b>Clock-in is locked</b>: the map couldn&apos;t find this address exactly, and brand ambassadors can only clock in at the booth. {placesReady() ? "Tap Look up the address again, or at the venue tap Use my location here." : "At the venue, tap the button below to fix it."}</p>}
         {edit && <div className="mt-2 flex flex-wrap gap-2">
           {!hasFence(ev) && placesReady() && (ev.street || ev.venue) && (
             <form action={relocateEventAction}><input type="hidden" name="id" value={ev.id} />

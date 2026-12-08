@@ -28,24 +28,41 @@ const where = (e: Ev) => [e.venue, e.street, e.city].map((x) => x?.trim()).filte
 const hours = (e: Ev) => `${hhmmLabel(e.opensAt)}–${hhmmLabel(e.closesAt)}`;
 const url = (id: string) => `/events/${id}`;
 
-/** Bell + push, then a text and an email to each person. Each send is on its own, so one failing doesn't stop the rest. */
-export async function tellTeam(userIds: string[], payload: PushPayload & { subject?: string }) {
+export type SendReport = { name: string; text: string; email: string };
+
+/**
+ * Bell + push, then a text and an email to each person. Each send is on its own, so one failing doesn't stop the rest.
+ * Returns what happened per person ("sent" or why not), so the screen can say it.
+ */
+export async function tellTeam(userIds: string[], payload: PushPayload & { subject?: string }): Promise<SendReport[]> {
   const ids = [...new Set(userIds.filter(Boolean))];
-  if (!ids.length) return;
+  if (!ids.length) return [];
   await notify(ids, "event", payload);
   const [users, canText] = await Promise.all([
     db.user.findMany({ where: { id: { in: ids }, active: true, deletedAt: null }, select: { name: true, email: true, phone: true } }),
     textingReady().catch(() => false),
   ]);
   const link = payload.url ? `${siteUrl()}${payload.url}` : siteUrl();
-  await Promise.all(users.map(async (u) => {
+  const why = (e: unknown) => ((e as Error)?.message || "failed").slice(0, 160);
+  return Promise.all(users.map(async (u) => {
     const first = u.name.trim().split(/\s+/)[0] || "there";
-    if (canText && u.phone) await sendText(u.phone, `Ryze Outdoor Creations: ${payload.title}\n${payload.body}\n${link}`, u.name).catch((e) => console.error("event alert text failed", e));
-    if (u.email) {
+    const r: SendReport = { name: u.name, text: "sent", email: "sent" };
+    if (!u.phone) r.text = "no phone number on their login";
+    else if (!canText) r.text = "texting (HighLevel) isn't connected";
+    else await sendText(u.phone, `Ryze Outdoor Creations: ${payload.title}\n${payload.body}\n${link}`, u.name).catch((e) => { console.error("event alert text failed", e); r.text = why(e); });
+    if (!u.email) r.email = "no email on their login";
+    else {
       const { html, text } = renderEmail({ greeting: `Hi ${first},`, paragraphs: [payload.body], button: { label: "Open in RyzeOS", url: link } });
-      await sendEmail({ to: u.email, subject: (payload.subject ?? payload.title).replace(/^\p{Extended_Pictographic}\s*/u, ""), html, text }).catch((e) => console.error("event alert email failed", e));
+      await sendEmail({ to: u.email, subject: (payload.subject ?? payload.title).replace(/^\p{Extended_Pictographic}\s*/u, ""), html, text })
+        .catch((e) => { console.error("event alert email failed", e); r.email = why(e); });
     }
+    return r;
   }));
+}
+
+/** "Amy: text sent, email sent. Bo: no text (no phone number on their login), email sent." */
+export function reportLine(rs: SendReport[]) {
+  return rs.map((r) => `${r.name}: ${r.text === "sent" ? "text sent" : `no text (${r.text})`}, ${r.email === "sent" ? "email sent" : `no email (${r.email})`}`).join(". ");
 }
 
 async function people(eventId: string, skip: string | null) {
@@ -53,20 +70,26 @@ async function people(eventId: string, skip: string | null) {
   return shifts.map((s) => s.userId).filter((id) => id !== skip);
 }
 
-/** Someone was added to (or taken off) an event's team. */
-export async function alertEventTeam(eventId: string, added: string[], removed: string[], byUserId: string) {
+/** Someone was added to (or taken off) an event's team. Returns a line for the screen saying who was told and how. */
+export async function alertEventTeam(eventId: string, added: string[], removed: string[], byUserId: string): Promise<string> {
   try {
     const ev = await db.event.findUnique({ where: { id: eventId } });
-    if (!ev || ev.status === "cancelled" || ev.endDay < todayAz()) return;
+    if (!ev || (!added.length && !removed.length)) return "";
+    if (ev.status === "cancelled") return "No alerts sent: this event is cancelled.";
+    if (ev.endDay < todayAz()) return "No alerts sent: this event is already over.";
     const by = (await db.user.findUnique({ where: { id: byUserId }, select: { name: true } }))?.name ?? "Your events manager";
     const active = async (ids: string[]) => (ids.length ? (await db.user.findMany({ where: { id: { in: ids }, active: true, deletedAt: null }, select: { id: true } })).map((u) => u.id) : []);
     const add = await active(added.filter((id) => id !== byUserId)), off = await active(removed.filter((id) => id !== byUserId));
     const place = where(ev);
-    if (add.length) await tellTeam(add, { title: `🎪 You're working ${ev.name}`.slice(0, 120),
-      body: `${by} scheduled you: ${eventDays(ev)}, ${hours(ev)}${place ? ` at ${place}` : ""}.`, url: url(ev.id), tag: `event-${ev.id}` });
-    if (off.length) await tellTeam(off, { title: `🎪 Off ${ev.name}`.slice(0, 120),
-      body: `${by} took you off ${ev.name} (${eventDays(ev)}). You're no longer scheduled there.`, url: "/events", tag: `event-${ev.id}` });
-  } catch (e) { console.error("event team alert failed", e); }
+    const sent = [
+      ...(add.length ? await tellTeam(add, { title: `🎪 You're working ${ev.name}`.slice(0, 120),
+        body: `${by} scheduled you: ${eventDays(ev)}, ${hours(ev)}${place ? ` at ${place}` : ""}.`, url: url(ev.id), tag: `event-${ev.id}` }) : []),
+      ...(off.length ? await tellTeam(off, { title: `🎪 Off ${ev.name}`.slice(0, 120),
+        body: `${by} took you off ${ev.name} (${eventDays(ev)}). You're no longer scheduled there.`, url: "/events", tag: `event-${ev.id}` }) : []),
+    ];
+    const self = added.includes(byUserId) || removed.includes(byUserId) ? " You weren't sent one for adding yourself." : "";
+    return sent.length ? `Alerts: ${reportLine(sent)}.${self}` : self.trim();
+  } catch (e) { console.error("event team alert failed", e); return `Alerts couldn't be sent: ${(e as Error).message}`; }
 }
 
 /**

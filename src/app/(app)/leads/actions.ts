@@ -9,7 +9,7 @@ import { canChangeRep } from "@/lib/reps";
 import { onMyWayMessage } from "@/lib/customer-messages";
 import { activeRun, notePracticeCustomer } from "@/lib/tutorial-runs";
 import { qualifyingFromForm } from "@/lib/qualify";
-import { assignAppointmentRep, setAppointmentShadows, rescheduleAppointment, bookAppointment, createLead, logContact, markLeadLost, setAppointmentStatus, CONTACT_OUTCOMES, APPOINTMENT_STATUS, type ContactOutcome } from "@/lib/leads";
+import { assignAppointmentRep, setAppointmentShadows, rescheduleAppointment, bookAppointment, createLead, logContact, markLeadLost, moveLeadByHand, setAppointmentStatus, CONTACT_OUTCOMES, APPOINTMENT_STATUS, type ContactOutcome } from "@/lib/leads";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const refresh = () => { revalidatePath("/leads"); revalidatePath("/new-leads"); revalidatePath("/pipeline"); revalidatePath("/calendar"); revalidatePath("/schedule"); revalidatePath("/customers", "layout"); };
@@ -247,10 +247,18 @@ export async function updateAppointmentAction(formData: FormData) {
 /** Lead pipeline board: a card dragged to Attempting, Follow up or Not interested. Booked opens the booking form instead. */
 export async function moveLeadAction(opportunityId: string, to: string, reason?: string) {
   const session = await requireAccess("leads", "edit");
-  if (to === "attempting") await logContact(opportunityId, "no_answer", null, session.user.id);
-  else if (to === "follow_up") await logContact(opportunityId, "talked", null, session.user.id);
-  else if (to === "lost") await markLeadLost(opportunityId, reason ?? "", session.user.id);
-  else throw new Error("Leads can only be moved to Attempting, Follow up or Not interested.");
+  if (!["attempting", "follow_up", "booked", "lost"].includes(to)) throw new Error("Leads can only be moved to Attempting, Follow up, Booked or Not interested.");
+  const opp = await db.opportunity.findUniqueOrThrow({ where: { id: opportunityId }, select: { stage: { select: { key: true } } } });
+  const working = ["new_lead", "contact_attempted"].includes(opp.stage.key);
+  // A lead still being worked: the move logs the call, like the buttons in the list.
+  if (working && to === "attempting") await logContact(opportunityId, "no_answer", null, session.user.id);
+  else if (working && to === "follow_up") await logContact(opportunityId, "talked", null, session.user.id);
+  else if (working && to === "lost") await markLeadLost(opportunityId, reason ?? "", session.user.id);
+  else {
+    // Out of Booked or Confirmed (changes the appointment), or reopening a Not interested lead.
+    if (["appt_scheduled", "appt_confirmed"].includes(opp.stage.key) && !can(session.perms, "scheduling", "edit")) throw new Error("Your role can't change appointments.");
+    await moveLeadByHand(opportunityId, to as "attempting" | "follow_up" | "booked" | "lost", session.user.id, reason);
+  }
   refresh();
 }
 

@@ -1,12 +1,14 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useOptimistic, useTransition } from "react";
+import { useOptimistic, useState, useTransition } from "react";
 
 /**
  * Lead pipeline board (David, 2026-12-02): the leads from New leads laid out by where they stand.
  * Drag a card (computer, iPad) or use its "Move to" menu (phone). Dropping on Booked opens the booking form,
- * since a booking needs a time; dropping on Not interested asks why. Office staff move a Booked card to Confirmed (drag, Move to, or its
+ * since a booking needs a time; dropping on Not interested asks why. Booked, Confirmed and Not interested leads can be moved
+ * back too (David, 2026-12-08): moving a Booked or Confirmed lead back cancels its appointment, after a confirm sheet.
+ * A cancelled appointment moves its lead back to Follow up on its own (src/lib/leads.ts). Office staff move a Booked card to Confirmed (drag, Move to, or its
  * Confirm button) once they've confirmed with the customer: the deal goes to Appointment Confirmed in the Sales pipeline, ready for a rep.
  */
 export type LeadColumnKey = "new" | "attempting" | "follow_up" | "booked" | "confirmed" | "lost";
@@ -14,11 +16,14 @@ export type LeadCard = { id: string; customerId: string; name: string; phone: st
   /** Lead qualifying (src/lib/qualify.ts): the ⭐ badge, and a short line of the answers */ qualified?: boolean; qual?: string | null };
 export type LeadColumn = { key: LeadColumnKey; name: string; color: string; hint: string; count: number; cards: LeadCard[] };
 
-/** Where a card can be moved to by hand, from each column. New is where leads arrive; Confirmed and Not interested are the end. */
+/** Where a card can be moved to by hand, from each column. New is where leads arrive, so nothing moves back to it. */
 const TARGETS: Record<LeadColumnKey, LeadColumnKey[]> = {
   new: ["attempting", "follow_up", "booked", "lost"], attempting: ["attempting", "follow_up", "booked", "lost"], follow_up: ["attempting", "follow_up", "booked", "lost"],
-  booked: ["confirmed"], confirmed: [], lost: [],
+  booked: ["attempting", "follow_up", "confirmed", "lost"], confirmed: ["attempting", "follow_up", "booked", "lost"], lost: ["attempting", "follow_up"],
 };
+/** Columns whose leads have an appointment: moving them back (or out) changes it, which is the office's call. */
+const HAS_APPT: LeadColumnKey[] = ["booked", "confirmed"];
+type Ask = { id: string; name: string; from: LeadColumnKey; to: LeadColumnKey; note: string | null };
 
 /** "5m ago" ticks over between the server drawing the board and the phone taking it over: shown with suppressHydrationWarning. */
 function age(iso: string) {
@@ -40,21 +45,45 @@ export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm }: {
       return c;
     });
   });
-  /** Booked → Confirmed is the office's step (scheduling edit); the rest is working the lead (leads edit). */
-  const allowed = (from: LeadColumnKey, to: LeadColumnKey) => to !== from && TARGETS[from].includes(to) && (to === "confirmed" ? canConfirm : canEdit);
+  const [ask, setAsk] = useState<Ask | null>(null);
+  const [reason, setReason] = useState("");
+  /** Booked → Confirmed is the office's step (scheduling edit), and so is anything that changes an appointment; the rest is working the lead (leads edit). */
+  const allowed = (from: LeadColumnKey, to: LeadColumnKey) => to !== from && TARGETS[from].includes(to)
+    && (to === "confirmed" ? canConfirm : HAS_APPT.includes(from) ? canEdit && canConfirm : canEdit);
   const movable = (from: LeadColumnKey) => TARGETS[from].some((to) => allowed(from, to));
 
   function moveTo(id: string, from: LeadColumnKey, to: LeadColumnKey) {
     if (!id || !allowed(from, to)) return;
-    if (to === "confirmed") { const card = cols.find((c) => c.key === from)?.cards.find((c) => c.id === id); if (card) confirm(card); return; }
-    if (to === "booked") { router.push(`/new-leads?view=list&book=${id}#lead-${id}`); return; }
-    let reason: string | undefined;
-    if (to === "lost") {
-      reason = window.prompt("Why aren't they interested? (price, timing, went with someone else, no response...)") ?? undefined;
-      if (reason === undefined) return;
-    }
-    start(async () => { move({ id, to }); await onMove(id, to, reason); });
+    const card = cols.find((c) => c.key === from)?.cards.find((c) => c.id === id);
+    if (to === "confirmed") { if (card) confirm(card); return; }
+    if (to === "booked" && from !== "confirmed") { router.push(`/new-leads?view=list&book=${id}#lead-${id}`); return; }
+    // Anything that cancels or un-confirms an appointment, or closes a lead, gets a confirm sheet first.
+    if (to === "lost" || HAS_APPT.includes(from)) { setReason(""); setAsk({ id, name: card?.name ?? "this lead", from, to, note: card?.note ?? null }); return; }
+    start(async () => { move({ id, to }); await onMove(id, to); });
   }
+
+  function go() {
+    if (!ask) return;
+    const { id, to } = ask, why = reason.trim();
+    setAsk(null);
+    start(async () => { move({ id, to }); await onMove(id, to, to === "lost" ? why : undefined); });
+  }
+
+  const colName = (k: LeadColumnKey) => cols.find((c) => c.key === k)?.name ?? k;
+  const askText = (a: Ask) => a.from === "confirmed" && a.to === "booked"
+    ? "Their appointment goes back to not confirmed, and they leave the Sales pipeline until the office confirms again."
+    : HAS_APPT.includes(a.from) ? `This cancels their appointment${a.note?.startsWith("Appointment ") ? ` (${a.note.split(" · ")[0].slice(12)})` : ""}. The customer isn't messaged.`
+    : "They'll leave the board after two weeks.";
+
+  /** Move to menu on every card that can move: a native select, so it's a big easy list on a phone. */
+  const moveMenu = (card: LeadCard, from: LeadColumnKey) => (
+    <select value="" disabled={pending} aria-label="Move to" draggable={false} onMouseDown={(e) => e.stopPropagation()}
+      onChange={(e) => moveTo(card.id, from, e.target.value as LeadColumnKey)}
+      className="min-w-0 flex-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-2 text-xs text-slate-700">
+      <option value="">Move to…</option>
+      {cols.filter((c) => allowed(from, c.key) && c.key !== "confirmed").map((c) => <option key={c.key} value={c.key}>{c.name}</option>)}
+    </select>
+  );
 
   function confirm(card: LeadCard) {
     if (!card.appointmentId) return;
@@ -93,22 +122,17 @@ export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm }: {
                 {card.late && <p className="mt-1 text-xs text-red-700">Not contacted yet</p>}
                 {col.key === "booked" && (
                   <div className="mt-2 flex gap-2">
-                    {card.phone && <a href={`tel:${card.phone}`} draggable={false} className="rounded-md bg-violet-50 px-2.5 py-1.5 text-xs font-medium text-violet-700">📞 Call</a>}
+                    {card.phone && <a href={`tel:${card.phone}`} draggable={false} className="rounded-md bg-violet-50 px-2.5 py-2 text-xs font-medium text-violet-700">📞 Call</a>}
                     {canConfirm && card.appointmentId
-                      ? <button type="button" disabled={pending} onClick={() => confirm(card)} className="flex-1 rounded-md bg-teal-700 px-2.5 py-1.5 text-xs font-medium text-white">✓ Move to Confirmed</button>
+                      ? <button type="button" disabled={pending} onClick={() => confirm(card)} className="flex-1 rounded-md bg-teal-700 px-2.5 py-2 text-xs font-medium text-white">✓ Move to Confirmed</button>
                       : <span className="flex-1 self-center text-xs text-slate-500">{card.appointmentId ? "Office confirms it" : "No upcoming appointment"}</span>}
                   </div>
                 )}
-                {movable(col.key) && col.key !== "booked" && (
+                {movable(col.key) && (
                   <div className="mt-2 flex gap-2">
-                    {card.phone && <a href={`tel:${card.phone}`} draggable={false} className="rounded-md bg-violet-700 px-2.5 py-1.5 text-xs font-medium text-white">📞 Call</a>}
-                    {card.phone && <Link href={`/texts/${card.customerId}`} prefetch={false} draggable={false} className="rounded-md bg-violet-50 px-2.5 py-1.5 text-xs font-medium text-violet-700">💬 Text</Link>}
-                    <select value="" disabled={pending} aria-label="Move to" draggable={false} onMouseDown={(e) => e.stopPropagation()}
-                      onChange={(e) => moveTo(card.id, col.key, e.target.value as LeadColumnKey)}
-                      className="min-w-0 flex-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs text-slate-700">
-                      <option value="">Move to…</option>
-                      {cols.filter((c) => allowed(col.key, c.key)).map((c) => <option key={c.key} value={c.key}>{c.name}</option>)}
-                    </select>
+                    {col.key !== "booked" && card.phone && <a href={`tel:${card.phone}`} draggable={false} className="rounded-md bg-violet-700 px-2.5 py-2 text-xs font-medium text-white">📞 Call</a>}
+                    {col.key !== "booked" && card.phone && <Link href={`/texts/${card.customerId}`} prefetch={false} draggable={false} className="rounded-md bg-violet-50 px-2.5 py-2 text-xs font-medium text-violet-700">💬 Text</Link>}
+                    {moveMenu(card, col.key)}
                   </div>
                 )}
               </article>
@@ -117,6 +141,23 @@ export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm }: {
           </div>
         </section>
       ))}
+      {ask && (
+        <div role="dialog" aria-modal="true" aria-label={`Move ${ask.name} to ${colName(ask.to)}`}>
+          <div className="fixed inset-0 z-[60] bg-slate-900/55" onClick={() => setAsk(null)} />
+          <div className="confirm-pop-panel space-y-3 rounded-2xl bg-white p-5 shadow-xl">
+            <h3 className="text-base font-semibold text-slate-900">Move {ask.name} to {colName(ask.to)}?</h3>
+            <p className="text-sm text-slate-600">{askText(ask)}</p>
+            {ask.to === "lost" && (
+              <input autoFocus value={reason} onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") go(); }}
+                placeholder="Why? (price, timing, went with someone else…)" className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base" />
+            )}
+            <div className="flex gap-2 pt-1">
+              <button type="button" onClick={() => setAsk(null)} className="flex-1 rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-medium text-slate-700">Keep it</button>
+              <button type="button" onClick={go} className={`flex-1 rounded-lg px-3 py-2.5 text-sm font-medium text-white ${ask.to === "lost" ? "bg-red-700" : "bg-violet-700"}`}>Move to {colName(ask.to)}</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

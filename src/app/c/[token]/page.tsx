@@ -355,7 +355,10 @@ export default async function PublicContract({ params, searchParams }: { params:
                 <label className="text-sm font-medium text-slate-700">Loan program<select name="offerId" className={field}>
                   {offers.map((o) => <option key={o.offerId} value={o.offerId}>{o.name}{o.monthly ? ` ($${o.monthly.toFixed(2)}/mo)` : ""}</option>)}</select></label>
                 <label className="text-sm font-medium text-slate-700">{rep ? "Customer email" : "Your email"}<input name="email" type="email" required defaultValue={loan?.shareEmail ?? c.customer.email ?? ""} className={field} /></label>
-                {rep && <button name="here" value="1" className={`${btn} sm:col-span-2`}>Apply now on this iPad</button>}
+                {rep && <button name="here" value="1" className={`${btn} sm:col-span-2`}>
+                  <span className="block">Apply now on this iPad</span>
+                  <span className="block text-xs font-normal opacity-80">Pass device to homeowner</span>
+                </button>}
                 <button className={rep ? "rounded-xl border border-slate-300 px-5 py-3 font-medium sm:col-span-2" : `${btn} sm:col-span-2`}>{loan ? "Email it again" : rep ? "Email the application instead" : "Email application"}</button>
               </form>
             )}

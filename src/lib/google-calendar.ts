@@ -27,7 +27,7 @@ import { integrationOn } from "./integration-switch";
 const TZ = "America/Phoenix";
 // GOOGLE_CALENDAR_TEST_BASE points both at a local stand-in for testing; never set it on Netlify.
 const TEST_BASE = process.env.NODE_ENV !== "production" ? process.env.GOOGLE_CALENDAR_TEST_BASE?.trim() : "";
-const API = TEST_BASE ? `${TEST_BASE}/calendar/v3` : "https://www.googleapis.com/calendar/v3";
+export const API = TEST_BASE ? `${TEST_BASE}/calendar/v3` : "https://www.googleapis.com/calendar/v3";
 const TOKEN_URL = TEST_BASE ? `${TEST_BASE}/token` : "https://oauth2.googleapis.com/token";
 export const GCAL_SCOPES = {
   push: "https://www.googleapis.com/auth/calendar.app.created",
@@ -42,7 +42,7 @@ const WRITES_PER_RUN = 80;
 
 // ───────────── keys ─────────────
 
-const clientId = () => process.env.GOOGLE_CALENDAR_CLIENT_ID?.trim() ?? "";
+export const clientId = () => process.env.GOOGLE_CALENDAR_CLIENT_ID?.trim() ?? "";
 const clientSecret = () => process.env.GOOGLE_CALENDAR_CLIENT_SECRET?.trim() ?? "";
 export const gcalKeysSet = () => !!clientId() && !!clientSecret();
 const site = () => (process.env.URL || "https://ryzeos.net").replace(/\/$/, "");
@@ -53,12 +53,12 @@ export const gcalReady = async () => gcalKeysSet() && (await integrationOn("goog
 // ───────────── encryption of the saved sign-in ─────────────
 
 const cipherKey = () => createHash("sha256").update(`${process.env.AUTH_SECRET ?? ""}:google-calendar`).digest();
-function encrypt(s: string) {
+export function encrypt(s: string) {
   const iv = randomBytes(12), c = createCipheriv("aes-256-gcm", cipherKey(), iv);
   const body = Buffer.concat([c.update(s, "utf8"), c.final()]);
   return [iv, c.getAuthTag(), body].map((b) => b.toString("base64")).join(".");
 }
-function decrypt(s: string): string | null {
+export function decrypt(s: string): string | null {
   try {
     const [iv, tag, body] = s.split(".").map((p) => Buffer.from(p, "base64"));
     const d = createDecipheriv("aes-256-gcm", cipherKey(), iv);
@@ -92,7 +92,7 @@ export async function gcalUserFromState(state: string) {
 }
 
 type TokenReply = { access_token?: string; refresh_token?: string; expires_in?: number; scope?: string; id_token?: string; error?: string; error_description?: string };
-async function tokenCall(body: Record<string, string>): Promise<TokenReply & { ok: boolean }> {
+export async function tokenCall(body: Record<string, string>): Promise<TokenReply & { ok: boolean }> {
   const res = await fetch(TOKEN_URL, {
     method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, cache: "no-store",
     body: new URLSearchParams({ client_id: clientId(), client_secret: clientSecret(), ...body }),
@@ -153,7 +153,7 @@ export async function gcalSetOptions(userId: string, o: { push: boolean; pull: b
 // ───────────── Google API ─────────────
 
 type Conn = NonNullable<Awaited<ReturnType<typeof db.googleCalendarConnection.findUnique>>>;
-class GoogleError extends Error { constructor(msg: string, public status: number) { super(msg); } }
+export class GoogleError extends Error { constructor(msg: string, public status: number) { super(msg); } }
 class SignInGone extends Error {}
 
 async function accessToken(c: Conn) {
@@ -171,7 +171,7 @@ async function accessToken(c: Conn) {
   return t.access_token!;
 }
 
-async function gfetch<T = unknown>(token: string, path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+export async function gfetch<T = unknown>(token: string, path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
   const res = await fetch(`${API}${path}`, {
     method: init.method ?? "GET", cache: "no-store",
     headers: { Authorization: `Bearer ${token}`, ...(init.body ? { "Content-Type": "application/json" } : {}) },

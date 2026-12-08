@@ -10,6 +10,7 @@ import { BIO_MAX, DEFAULT_TITLE, TITLE_MAX, repPhotoUrl } from "@/lib/rep-profil
 import { gcalAuthorizeUrl, gcalConnection, gcalReady } from "@/lib/google-calendar";
 import { googleDisconnectAction, googleOptionsAction, googleSyncNowAction } from "./google-actions";
 import { AutoRefresh } from "@/components/slots/auto-refresh";
+import { FaceIdSetting } from "@/components/face-id";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
 
@@ -114,6 +115,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
         <p className="text-sm text-slate-500">Dark mode is easier on the eyes at night. &quot;Match device&quot; follows your phone or iPad setting. Customer proposals and contracts always stay light.</p>
         <ThemePicker theme={asTheme(user.theme)} />
       </section>
+      <FaceIdSetting />
       <form action={changeOwnPassword} className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
         <input type="hidden" name="from" value="account" />
         <p className="font-semibold text-slate-900">Change password</p>

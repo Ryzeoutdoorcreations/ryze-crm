@@ -20,6 +20,7 @@
 		A1C0DE012F00000000000007 /* Dictation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0DE012F00000000000006 /* Dictation.swift */; };
 		A1C0DE012F00000000000009 /* ShareImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0DE012F00000000000008 /* ShareImage.swift */; };
 		A1C0DE012F0000000000000B /* VoiceMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0DE012F0000000000000A /* VoiceMode.swift */; };
+		A1C0DE012F0000000000000D /* FaceId.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0DE012F0000000000000C /* FaceId.swift */; };
 		A1C0DE012F00000000000004 /* MainViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0DE012F00000000000003 /* MainViewController.swift */; };
 /* End PBXBuildFile section */
 
@@ -38,6 +39,7 @@
 		A1C0DE012F00000000000006 /* Dictation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Dictation.swift; sourceTree = "<group>"; };
 		A1C0DE012F00000000000008 /* ShareImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareImage.swift; sourceTree = "<group>"; };
 		A1C0DE012F0000000000000A /* VoiceMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceMode.swift; sourceTree = "<group>"; };
+		A1C0DE012F0000000000000C /* FaceId.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FaceId.swift; sourceTree = "<group>"; };
 		A1C0DE012F00000000000001 /* ClockTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClockTracker.swift; sourceTree = "<group>"; };
 		A1C0DE012F00000000000003 /* MainViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainViewController.swift; sourceTree = "<group>"; };
 		A1C0DE012F00000000000005 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
@@ -81,6 +83,7 @@
 				A1C0DE012F00000000000006 /* Dictation.swift */,
 				A1C0DE012F00000000000008 /* ShareImage.swift */,
 				A1C0DE012F0000000000000A /* VoiceMode.swift */,
+				A1C0DE012F0000000000000C /* FaceId.swift */,
 				A1C0DE012F00000000000005 /* App.entitlements */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
@@ -182,6 +185,7 @@
 				A1C0DE012F00000000000007 /* Dictation.swift in Sources */,
 				A1C0DE012F00000000000009 /* ShareImage.swift in Sources */,
 				A1C0DE012F0000000000000B /* VoiceMode.swift in Sources */,
+				A1C0DE012F0000000000000D /* FaceId.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -330,7 +334,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.4;
+				MARKETING_VERSION = 1.5;
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
 				PRODUCT_BUNDLE_IDENTIFIER = net.ryzeos.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -353,7 +357,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.4;
+				MARKETING_VERSION = 1.5;
 				PRODUCT_BUNDLE_IDENTIFIER = net.ryzeos.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";

@@ -84,6 +84,7 @@ export async function createLead(input: LeadInput, userId: string | null, opts: 
   if (open) {
     // Newer answers from this inquiry update the open deal; questions left blank keep what it had.
     if (qual) await db.opportunity.update({ where: { id: open.id }, data: qual });
+    if (!open.campaign && clean(input.campaign)) await db.opportunity.update({ where: { id: open.id }, data: { campaign: clean(input.campaign) } });
     await db.activity.create({ data: { type: "lead_repeat", body: `New inquiry from an existing customer (${what})${input.notes ? `: ${clean(input.notes)}` : ""}`, customerId: customer.id, opportunityId: open.id, userId } });
     await audit(userId, "opportunity", open.id, "lead_repeat", { source: input.source ?? null });
     return { customer, opportunity: open, duplicate: true };
@@ -212,8 +213,88 @@ export async function setAppointmentStatus(appointmentId: string, status: keyof 
   await audit(userId, "appointment", a.id, "status", { status });
   if (status === "confirmed") await advanceDeal(a.opportunityId, "appt_confirmed", "appointment confirmed", userId);
   if (status === "ran") await advanceDeal(a.opportunityId, "appt_ran", "appointment ran", userId);
+  if (status === "cancelled" && a.opportunityId) await backToFollowUpIfNoAppointment(a.opportunityId, "Appointment cancelled", userId);
   await pushAppointmentToSiroQuietly(a.id);
   return a;
+}
+
+/** Stages a deal is in while it has a sales appointment coming up: Booked and Confirmed on the Lead pipeline. */
+const BOOKED_STAGES = ["appt_scheduled", "appt_confirmed"];
+
+/**
+ * Puts a lead back in Follow up on the Lead pipeline (David, 2026-12-08). The deal goes back to Contact Attempted and a
+ * "follow_up" activity on its timeline is what files it under Follow up (src/app/(app)/new-leads/page.tsx).
+ */
+export async function moveLeadToFollowUp(opportunityId: string, why: string, userId: string | null) {
+  const stage = await salesStage("contact_attempted");
+  await moveDeal(opportunityId, stage.id, { userId, reason: why });
+  const opp = await db.opportunity.findUniqueOrThrow({ where: { id: opportunityId }, select: { customerId: true } });
+  await db.activity.create({ data: { type: "follow_up", body: `Follow up: ${why.charAt(0).toLowerCase()}${why.slice(1)}`, customerId: opp.customerId, opportunityId, userId } });
+}
+
+/**
+ * When an appointment is cancelled, a lead that was Booked or Confirmed goes back to Follow up so a setter calls them to
+ * rebook (David, 2026-12-08). Only when the deal has no other upcoming appointment.
+ */
+export async function backToFollowUpIfNoAppointment(opportunityId: string, why: string, userId: string | null) {
+  const opp = await db.opportunity.findUnique({ where: { id: opportunityId }, select: { stage: { select: { key: true } },
+    _count: { select: { appointments: { where: { status: { in: ["scheduled", "confirmed"] } } } } } } });
+  if (!opp || !BOOKED_STAGES.includes(opp.stage.key) || opp._count.appointments) return false;
+  await moveLeadToFollowUp(opportunityId, why, userId);
+  return true;
+}
+
+/**
+ * Leads whose appointment was cancelled before this was automatic (or outside RyzeOS) still sit in Booked or Confirmed:
+ * finds them and puts them back in Follow up. Only recent ones (appointment in the last 30 days or later), so old history stays put.
+ */
+export async function sweepCancelledLeads() {
+  const since = new Date(Date.now() - 30 * 86_400_000);
+  const stuck = await db.opportunity.findMany({ where: { stage: { key: { in: BOOKED_STAGES } }, customer: { isTest: false },
+    appointments: { some: { status: "cancelled", startAt: { gte: since } }, none: { status: { in: ["scheduled", "confirmed", "ran", "no_show"] } } } },
+    select: { id: true }, take: 50 });
+  for (const o of stuck) await backToFollowUpIfNoAppointment(o.id, "Appointment cancelled", null).catch((e) => console.error("lead sweep", e));
+  return stuck.length;
+}
+
+export type LeadColumnTarget = "attempting" | "follow_up" | "booked" | "lost";
+
+/**
+ * Moves a lead by hand on the Lead pipeline, from any column. Moving a Booked or Confirmed lead back (Attempting, Follow up,
+ * Not interested) cancels its upcoming appointment, so the calendar and the board agree. A Confirmed lead moved to Booked
+ * goes back to waiting for the office to confirm.
+ */
+export async function moveLeadByHand(opportunityId: string, to: LeadColumnTarget, userId: string, reason?: string) {
+  const opp = await db.opportunity.findUniqueOrThrow({ where: { id: opportunityId }, include: { stage: true,
+    appointments: { where: { status: { in: ["scheduled", "confirmed"] } }, select: { id: true, status: true } } } });
+  if (opp.stage.isWon) throw new Error("This deal is already sold.");
+  if (to === "booked") {
+    const appt = opp.appointments.find((a) => a.status === "confirmed") ?? opp.appointments[0];
+    if (!appt) throw new Error("Book an appointment first: a lead needs one to be Booked.");
+    if (appt.status === "confirmed") {
+      await db.appointment.update({ where: { id: appt.id }, data: { status: "scheduled" } });
+      await db.activity.create({ data: { type: "appointment", body: "Appointment back to not confirmed (moved to Booked on the Lead pipeline)", customerId: opp.customerId, opportunityId, userId } });
+    }
+    await moveDeal(opportunityId, (await salesStage("appt_scheduled")).id, { userId, reason: "moved by hand" });
+    return;
+  }
+  // Cancel first; with the flag set, setAppointmentStatus doesn't also file it under Follow up.
+  for (const a of opp.appointments) await setAppointmentStatusQuiet(a.id, userId, to === "lost" ? "Appointment cancelled (lead not interested)" : "Appointment cancelled (lead moved back on the Lead pipeline)");
+  if (to === "lost") return markLeadLost(opportunityId, reason ?? "", userId);
+  if (to === "follow_up") return moveLeadToFollowUp(opportunityId, opp.appointments.length ? "Appointment cancelled" : "Moved to Follow up", userId);
+  // Attempting
+  const stage = await salesStage("contact_attempted");
+  await moveDeal(opportunityId, stage.id, { userId, reason: "moved by hand" });
+  // Not a call, so not counted as a try; being the newest board activity files it under Attempting.
+  await db.activity.create({ data: { type: "lead_moved", body: `Moved to Attempting${opp.appointments.length ? " (appointment cancelled)" : ""}`, customerId: opp.customerId, opportunityId, userId } });
+}
+
+/** Cancels an appointment without the automatic move to Follow up (the caller decides where the lead goes). */
+async function setAppointmentStatusQuiet(appointmentId: string, userId: string, note: string) {
+  const a = await db.appointment.update({ where: { id: appointmentId }, data: { status: "cancelled" } });
+  await db.activity.create({ data: { type: "appointment", body: note, customerId: a.customerId, opportunityId: a.opportunityId, userId } });
+  await audit(userId, "appointment", a.id, "status", { status: "cancelled" });
+  await pushAppointmentToSiroQuietly(a.id);
 }
 
 /**

@@ -25,7 +25,7 @@ import { getSetting } from "./settings";
 import { invoiceToken } from "./invoice-view";
 import { portalFooterLink, portalLink } from "./portal";
 import { DEFAULT_TITLE, repPageUrl, repPhotoUrl } from "./rep-profile";
-import { PROPERTY_ORDER } from "@/lib/properties";
+import { PROPERTY_ORDER, fullAddress } from "@/lib/properties";
 
 const TZ = "America/Phoenix";
 const KEY = "customers.autoMessages";
@@ -37,14 +37,14 @@ export const CHANNELS: Record<Channel, string> = { both: "Text + email", text: "
 export type MessageTemplate = { channel: Channel; text: string; subject: string; email: string };
 
 export const MESSAGE_KINDS: Record<MessageKind, { label: string; when: string; vars: string[]; button?: string }> = {
-  appointment_booked: { label: "Appointment booked", when: "Goes out when a setter or rep books a design appointment.", vars: ["first", "day", "time", "address", "rep", "phone", "portal"] },
-  appointment_moved: { label: "Appointment moved", when: "Goes out when that appointment is moved to a new day or time.", vars: ["first", "day", "time", "address", "rep", "phone", "portal"] },
+  appointment_booked: { label: "Appointment booked (welcome)", when: "Goes out when a setter or rep books a design appointment.", vars: ["first", "date", "day", "time", "window", "windowlen", "address", "rep", "phone", "portal"] },
+  appointment_moved: { label: "Appointment moved", when: "Goes out when that appointment is moved to a new day or time.", vars: ["first", "date", "day", "time", "window", "windowlen", "address", "rep", "phone", "portal"] },
   rep_intro: { label: "Meet your rep", when: "Goes out when a sales rep is assigned to a design appointment (usually the night before), with the rep's photo, title and bio. Once per appointment; if the rep changes, the new rep's intro goes out.",
     vars: ["first", "rep", "repfull", "title", "day", "time", "page", "phone", "portal"] },
   appt_confirm: { label: "Please confirm (day before)", when: "Goes out the day before the appointment (9 AM unless changed in Settings › Automations) with a link where the customer taps Confirm or Reschedule.",
-    vars: ["first", "day", "time", "address", "link", "phone"], button: "Confirm or reschedule" },
-  appt_confirm_again: { label: "Please confirm (second try)", when: "Goes out at 12:30 PM the same day if the customer hasn't answered the first one by noon. Same link.",
-    vars: ["first", "day", "time", "address", "link", "phone"], button: "Confirm or reschedule" },
+    vars: ["first", "date", "day", "time", "window", "windowlen", "address", "link", "phone"], button: "Confirm or reschedule" },
+  appt_confirm_again: { label: "Please confirm (second try)", when: "Goes out at 12:30 PM the same day (unless changed in Settings › Automations) if the customer hasn't answered the first one by noon. Same link.",
+    vars: ["first", "date", "day", "time", "window", "windowlen", "address", "link", "phone"], button: "Confirm or reschedule" },
   quote_approved: { label: "Proposal approved", when: "Goes out when the customer approves and signs their proposal.", vars: ["first", "total", "link", "phone", "portal"], button: "View your agreement" },
   payment_received: { label: "Payment received", when: "Goes out when a payment (the deposit too) is recorded on their invoice. Payments from GoodLeap are skipped.", vars: ["first", "amount", "method", "invoice", "balance", "link", "phone", "portal"], button: "View your invoice" },
   portal_welcome: { label: "Customer portal welcome", when: "Goes out once per contract, right after the customer signs it. The link signs them into their portal.", vars: ["first", "link", "phone"], button: "Open my Ryze portal" },
@@ -55,30 +55,39 @@ export const VAR_HELP: Record<string, string> = {
   first: "first name", day: "e.g. Tuesday, December 8", time: "e.g. 3:00 PM", address: "the appointment address", rep: "the rep's first name, or \"your design consultant\"",
   total: "the approved total", link: "their private link", amount: "the payment amount", method: "card, check, cash…", invoice: "invoice number",
   balance: "what's still owed", phone: "Ryze's phone number", eta: "e.g. 30 minutes", arrival: "e.g. 3:45 PM", portal: "a link that opens their customer portal (signed in)",
+  date: "e.g. Dec 09, 2026", window: "the arrival window, e.g. 4pm-5pm", windowlen: "how long the arrival window is, e.g. 1 hour",
   repfull: "the rep's full name", title: "the rep's title (e.g. Design Consultant)", page: "a page with the rep's photo and bio",
 };
 
+/** Made-up values so each message shows how it will read. */
+export const MESSAGE_SAMPLE: Record<string, string> = { first: "Maria", day: "Wednesday, December 9", date: "Dec 09, 2026", time: "4:00 PM", window: "4pm-5pm", windowlen: "1 hour",
+  address: "3535 N Corona Dr, Eloy, AZ 85131", rep: "Jake", portal: "https://ryzeos.net/portal/in/…",
+  total: "$18,450.00", link: "https://ryzeos.net/c/…", amount: "$9,225.00", method: "card", invoice: "1042", balance: "$9,225.00", eta: "30 minutes", arrival: "3:45 PM",
+  repfull: "Jake Morales", title: "Design Consultant", page: "https://ryzeos.net/meet/…" };
+
 export const DEFAULT_MESSAGES: Record<MessageKind, MessageTemplate> = {
+  // Same look as the Jobber welcome text Ryze used before (David 2026-12-08).
   appointment_booked: { channel: "both",
-    text: "Hi {first}, this is Ryze Outdoor Creations. Your design appointment is booked for {day} at {time}. We'll meet you at {address}. Reply here if you need a different time!",
-    subject: "Your Ryze design appointment is booked",
-    email: "Thanks for choosing Ryze Outdoor Creations! Your design appointment is booked for {day} at {time} at {address}.\nWe'll walk your yard with you, talk through ideas and put together a design and price. Need a different time? Just reply to this email or call us at {phone}." },
+    text: "Welcome to Ryze Outdoor Creations. We look forward to exceeding your expectations! Please allow a {windowlen} arrival window for your appointment.\n\nDate: {date}\nWhere: {address}\nTime: {time}\n\nView details here: {portal}",
+    subject: "Welcome to Ryze! Your design appointment is booked",
+    email: "Welcome to Ryze Outdoor Creations. We look forward to exceeding your expectations! Please allow a {windowlen} arrival window for your appointment.\nDate: {date}\nWhere: {address}\nTime: {time} (arriving between {window})\nWe'll walk your yard with you, talk through ideas and put together a design and price. Need a different time? Just reply to this email or call us at {phone}." },
   appointment_moved: { channel: "both",
-    text: "Hi {first}, this is Ryze Outdoor Creations. Your design appointment has moved to {day} at {time}. Reply here if that time doesn't work for you.",
+    text: "Hi {first}, this is Ryze Outdoor Creations. Your appointment has moved.\n\nDate: {date}\nWhere: {address}\nTime: {time}\n\nPlease allow a {windowlen} arrival window. Reply here if that time doesn't work for you.",
     subject: "Your Ryze appointment has a new time",
-    email: "Your design appointment with Ryze Outdoor Creations has moved to {day} at {time} at {address}.\nIf that time doesn't work for you, just reply to this email or call us at {phone}." },
+    email: "Your design appointment with Ryze Outdoor Creations has moved.\nDate: {date}\nWhere: {address}\nTime: {time} (arriving between {window})\nIf that time doesn't work for you, just reply to this email or call us at {phone}." },
   rep_intro: { channel: "both",
     text: "Hi {first}, this is Ryze Outdoor Creations! {repfull} will be your design consultant for your appointment on {day} at {time}. Get to know {rep} here: {page}",
     subject: "Meet {rep}, your Ryze design consultant",
     email: "We're looking forward to your design appointment on {day} at {time}! {repfull} will be coming out to walk your yard with you and design your new outdoor space.\nHere's a little about {rep}:" },
+  // Same wording as the Jobber confirmation text Ryze used before, with the arrival window (David 2026-12-08).
   appt_confirm: { channel: "both",
-    text: "Hi {first}, this is Ryze Outdoor Creations. Just a reminder that your design appointment is tomorrow, {day} at {time}. Please tap to confirm or reschedule: {link}",
-    subject: "Please confirm your Ryze appointment tomorrow at {time}",
-    email: "Just a reminder that your design appointment with Ryze Outdoor Creations is tomorrow, {day} at {time}, at {address}.\nPlease tap the button below to confirm, or to pick a new time if tomorrow doesn't work anymore. Questions? Reply to this email or call us at {phone}." },
+    text: "Hi {first}, this is Ryze Outdoor Creations. We will be arriving to: {address} between {window} for your free yard project estimate tomorrow. Is this still a good time for you? Tap to confirm or reschedule: {link}",
+    subject: "Please confirm your Ryze appointment tomorrow ({window})",
+    email: "We will be arriving to {address} between {window} tomorrow, {day}, for your free yard project estimate. Is this still a good time for you?\nPlease tap the button below to confirm, or to pick a new time if tomorrow doesn't work anymore. Questions? Reply to this email or call us at {phone}." },
   appt_confirm_again: { channel: "both",
-    text: "Hi {first}, Ryze Outdoor Creations here again. We haven't heard back about your appointment tomorrow at {time}. Please tap to confirm or reschedule: {link}",
+    text: "Hi {first}, Ryze Outdoor Creations here again. We haven't heard back about your free yard project estimate tomorrow between {window} at {address}. Is this still a good time for you? Tap to confirm or reschedule: {link}",
     subject: "Reminder: please confirm your Ryze appointment tomorrow",
-    email: "We haven't heard back yet about your design appointment tomorrow, {day} at {time}, at {address}.\nPlease tap the button below to confirm it, or pick a new time that works better. Questions? Reply to this email or call us at {phone}." },
+    email: "We haven't heard back yet about your free yard project estimate tomorrow, {day}, between {window} at {address}.\nPlease tap the button below to confirm it, or pick a new time that works better. Questions? Reply to this email or call us at {phone}." },
   quote_approved: { channel: "both",
     text: "Hi {first}, thank you for choosing Ryze Outdoor Creations! Your signed agreement for {total} is here: {link} Reply here with any questions.",
     subject: "Thank you! Your Ryze proposal is approved",
@@ -97,19 +106,53 @@ export const DEFAULT_MESSAGES: Record<MessageKind, MessageTemplate> = {
     email: "{rep} from Ryze Outdoor Creations is on the way and should arrive in about {eta}, around {arrival}.\nNeed to reach us before then? Just reply to this email or call us at {phone}." },
 };
 
+/**
+ * Wording that used to be the default. Saving the Customer messages page stores every box, so a saved copy of an old
+ * default is treated as "not changed" and the current default is used instead (that's how the Jobber-style wording
+ * of 2026-12-08 reaches a setup that was saved before it).
+ */
+const OLD_DEFAULTS: Partial<Record<MessageKind, Partial<Record<keyof MessageTemplate, string[]>>>> = {
+  appointment_booked: { text: ["Hi {first}, this is Ryze Outdoor Creations. Your design appointment is booked for {day} at {time}. We'll meet you at {address}. Reply here if you need a different time!"],
+    subject: ["Your Ryze design appointment is booked"],
+    email: ["Thanks for choosing Ryze Outdoor Creations! Your design appointment is booked for {day} at {time} at {address}.\nWe'll walk your yard with you, talk through ideas and put together a design and price. Need a different time? Just reply to this email or call us at {phone}."] },
+  appointment_moved: { text: ["Hi {first}, this is Ryze Outdoor Creations. Your design appointment has moved to {day} at {time}. Reply here if that time doesn't work for you."],
+    email: ["Your design appointment with Ryze Outdoor Creations has moved to {day} at {time} at {address}.\nIf that time doesn't work for you, just reply to this email or call us at {phone}."] },
+  appt_confirm: { text: ["Hi {first}, this is Ryze Outdoor Creations. Just a reminder that your design appointment is tomorrow, {day} at {time}. Please tap to confirm or reschedule: {link}"],
+    subject: ["Please confirm your Ryze appointment tomorrow at {time}"],
+    email: ["Just a reminder that your design appointment with Ryze Outdoor Creations is tomorrow, {day} at {time}, at {address}.\nPlease tap the button below to confirm, or to pick a new time if tomorrow doesn't work anymore. Questions? Reply to this email or call us at {phone}."] },
+  appt_confirm_again: { text: ["Hi {first}, Ryze Outdoor Creations here again. We haven't heard back about your appointment tomorrow at {time}. Please tap to confirm or reschedule: {link}"],
+    email: ["We haven't heard back yet about your design appointment tomorrow, {day} at {time}, at {address}.\nPlease tap the button below to confirm it, or pick a new time that works better. Questions? Reply to this email or call us at {phone}."] },
+};
+const norm = (x: string) => x.replace(/\r\n/g, "\n").trim();
+const isOldDefault = (k: MessageKind, f: string, v: string) => (OLD_DEFAULTS[k]?.[f as keyof MessageTemplate] ?? []).some((o) => norm(o) === norm(v));
+
 export async function messageSettings(): Promise<Record<MessageKind, MessageTemplate>> {
   const v = ((await db.setting.findUnique({ where: { key: KEY } }))?.value ?? {}) as Partial<Record<MessageKind, Partial<MessageTemplate>>>;
   const out = {} as Record<MessageKind, MessageTemplate>;
   for (const k of Object.keys(DEFAULT_MESSAGES) as MessageKind[]) {
     const saved = v[k] ?? {};
-    out[k] = { ...DEFAULT_MESSAGES[k], ...Object.fromEntries(Object.entries(saved).filter(([, x]) => typeof x === "string" && x.trim())) } as MessageTemplate;
+    out[k] = { ...DEFAULT_MESSAGES[k], ...Object.fromEntries(Object.entries(saved).filter(([f, x]) => typeof x === "string" && x.trim() && !isOldDefault(k, f, x))) } as MessageTemplate;
     if (!(out[k].channel in CHANNELS)) out[k].channel = DEFAULT_MESSAGES[k].channel;
   }
   return out;
 }
 
-export async function saveMessageSettings(value: Record<MessageKind, MessageTemplate>, userId: string) {
+/** Keeps only what differs from the default, so a later change to the default wording still reaches boxes nobody edited. */
+export async function saveMessageSettings(all: Record<MessageKind, MessageTemplate>, userId: string) {
+  const value = {} as Record<string, Partial<MessageTemplate>>;
+  for (const k of Object.keys(all) as MessageKind[]) {
+    const d = DEFAULT_MESSAGES[k], t = all[k], keep: Partial<MessageTemplate> = { channel: t.channel };
+    for (const f of ["text", "subject", "email"] as const) if (t[f] && norm(t[f]) !== norm(d[f])) keep[f] = t[f];
+    value[k] = keep;
+  }
   await db.setting.upsert({ where: { key: KEY }, update: { value, updatedById: userId }, create: { key: KEY, value, updatedById: userId } });
+}
+
+/** Changes only the text wording of some messages (Settings › Automations edits the appointment texts next to their times). */
+export async function saveMessageTexts(texts: Partial<Record<MessageKind, string>>, userId: string) {
+  const all = await messageSettings();
+  for (const [k, v] of Object.entries(texts) as [MessageKind, string][]) if (k in all) all[k] = { ...all[k], text: v.trim() || DEFAULT_MESSAGES[k].text };
+  await saveMessageSettings(all, userId);
 }
 
 export const fillTemplate = (t: string, v: Record<string, string>) => t.replace(/\{(\w+)\}/g, (m, k) => v[k] ?? m);
@@ -117,6 +160,24 @@ const money = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigi
 const firstName = (c: { firstName: string | null; displayName: string }) => c.firstName?.trim() || c.displayName.split(/[\s/&]+/)[0];
 const day = (d: Date) => d.toLocaleDateString("en-US", { timeZone: TZ, weekday: "long", month: "long", day: "numeric" });
 const time = (d: Date) => d.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
+
+/** "4pm" / "4:30pm", like the Jobber texts. */
+const short = (d: Date) => d.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" }).replace(":00", "").replace(/\s?([AP])M/, (_, x: string) => `${x.toLowerCase()}m`);
+const windowLen = (m: number) => (m < 60 ? `${m} minute` : `${m / 60} hour`);
+
+/** Arrival window length in minutes (Settings › Automations, saved with the confirmation times). Default 1 hour. */
+export async function arrivalWindowMinutes() {
+  const v = (await db.setting.findUnique({ where: { key: "appointments.confirm" } }))?.value as { arrivalWindow?: unknown } | null;
+  const n = Number(v?.arrivalWindow);
+  return Number.isFinite(n) && n >= 0 && n <= 240 ? Math.round(n) : 60;
+}
+
+/** {date} {day} {time} {window} {windowlen} for an appointment start. A 0-minute window reads as just the time. */
+export function apptTimeVars(start: Date, minutes: number) {
+  const end = new Date(start.getTime() + minutes * 60_000);
+  return { day: day(start), time: time(start), date: start.toLocaleDateString("en-US", { timeZone: TZ, month: "short", day: "2-digit", year: "numeric" }),
+    window: minutes ? `${short(start)}-${short(end)}` : short(start), windowlen: minutes ? windowLen(minutes) : "short" };
+}
 
 type Customer = { id: string; displayName: string; firstName: string | null; phone: string | null; email: string | null; textOptOut: boolean; isTest: boolean };
 const CUSTOMER = { id: true, displayName: true, firstName: true, phone: true, email: true, textOptOut: true, isTest: true } as const;
@@ -137,7 +198,9 @@ async function deliver(p: { kind: MessageKind; ref: string; customer: Customer; 
     if (t.channel === "off" || p.customer.isTest) return { skipped: t.channel === "off" ? "off" : "test customer" };
     const vars = { phone: await getSetting("company.phone"), ...p.vars, first: firstName(p.customer), link: p.link ?? "" };
     if (`${t.text}${t.email}`.includes("{portal}")) Object.assign(vars, { portal: (await portalFooterLink(p.customer.id)) ?? "" });
-    const text = fillTemplate(t.text, vars).replace(/\s+([.!?])/g, "$1").trim();
+    // A line whose {thing} is empty (e.g. "View details here: {portal}" with no portal link) is left out.
+    const text = t.text.split("\n").filter((l) => !/\{(\w+)\}/.test(l) || [...l.matchAll(/\{(\w+)\}/g)].every(([, k]) => (vars as Record<string, string>)[k] !== ""))
+      .map((l) => fillTemplate(l, vars).replace(/[ \t]+([.!?])/g, "$1")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
     // Claim it first: the unique (kind, ref) makes a second attempt (a double tap, a retry) a no-op.
     let row;
     try { row = await db.customerMessage.create({ data: { customerId: p.customer.id, kind: p.kind, ref: p.ref, body: text, channels: "pending", sentById: p.userId } }); }
@@ -177,7 +240,12 @@ async function deliver(p: { kind: MessageKind; ref: string; customer: Customer; 
   }
 }
 
-const addressOf = (a: { street1: string | null; city: string | null } | null | undefined) => (a?.street1 ? [a.street1, a.city].filter(Boolean).join(", ") : "");
+const addressOf = (a: Parameters<typeof fullAddress>[0]) => (a?.street1 ? fullAddress(a) : "");
+const ADDR = { street1: true, street2: true, city: true, state: true, zip: true } as const;
+const ADDRESS = { billingStreet1: true, billingStreet2: true, billingCity: true, billingState: true, billingZip: true, properties: { take: 1, orderBy: PROPERTY_ORDER, select: ADDR } } as const;
+/** Full address like Jobber's ("3535 North Corona Drive, Eloy, AZ 85131"): the main property, else the billing address. */
+const apptAddress = (c: { billingStreet1: string | null; billingStreet2: string | null; billingCity: string | null; billingState: string | null; billingZip: string | null; properties: { street1: string | null; street2: string | null; city: string | null; state: string | null; zip: string | null }[] }) =>
+  addressOf(c.properties[0]) || addressOf({ street1: c.billingStreet1, street2: c.billingStreet2, city: c.billingCity, state: c.billingState, zip: c.billingZip }) || "your home";
 
 /** After a design appointment is booked. */
 export async function appointmentBookedMessage(appointmentId: string, userId: string | null) {
@@ -192,11 +260,11 @@ export async function appointmentMovedMessage(appointmentId: string, userId: str
 async function appointmentMessage(appointmentId: string, userId: string | null, kind: "appointment_booked" | "appointment_moved") {
   try {
     const a = await db.appointment.findUniqueOrThrow({ where: { id: appointmentId }, select: { id: true, type: true, status: true, startAt: true, opportunityId: true,
-      assignedTo: { select: { name: true } }, customer: { select: { ...CUSTOMER, billingStreet1: true, billingCity: true, properties: { take: 1, orderBy: PROPERTY_ORDER, select: { street1: true, city: true } } } } } });
+      assignedTo: { select: { name: true } }, customer: { select: { ...CUSTOMER, ...ADDRESS } } } });
     if (!a.customer || !["scheduled", "confirmed"].includes(a.status) || a.startAt <= new Date()) return { skipped: "not upcoming" };
     const c = a.customer;
     return deliver({ kind, ref: `appt:${a.id}:${a.startAt.toISOString()}`, customer: c, userId, opportunityId: a.opportunityId,
-      vars: { day: day(a.startAt), time: time(a.startAt), address: addressOf(c.properties[0]) || addressOf({ street1: c.billingStreet1, city: c.billingCity }) || "your home",
+      vars: { ...apptTimeVars(a.startAt, await arrivalWindowMinutes()), address: apptAddress(c),
         rep: a.assignedTo?.name.split(" ")[0] ?? "your design consultant" } });
   } catch (e) { console.error("appointment message", e); return { error: (e as Error).message }; }
 }
@@ -241,10 +309,10 @@ export async function repIntroMessage(appointmentId: string, userId: string | nu
 export async function confirmRequestMessage(appointmentId: string, round: 1 | 2, link: string) {
   try {
     const a = await db.appointment.findUniqueOrThrow({ where: { id: appointmentId }, select: { id: true, startAt: true, opportunityId: true,
-      customer: { select: { ...CUSTOMER, billingStreet1: true, billingCity: true, properties: { take: 1, select: { street1: true, city: true } } } } } });
+      customer: { select: { ...CUSTOMER, ...ADDRESS } } } });
     const c = a.customer;
     return deliver({ kind: round === 1 ? "appt_confirm" : "appt_confirm_again", ref: `confirm:${a.id}:${a.startAt.toISOString()}`, customer: c, userId: null, opportunityId: a.opportunityId, link,
-      vars: { day: day(a.startAt), time: time(a.startAt), address: addressOf(c.properties[0]) || addressOf({ street1: c.billingStreet1, city: c.billingCity }) || "your home" } });
+      vars: { ...apptTimeVars(a.startAt, await arrivalWindowMinutes()), address: apptAddress(c) } });
   } catch (e) { console.error("confirm request message", e); return { error: (e as Error).message }; }
 }
 

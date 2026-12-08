@@ -9,7 +9,22 @@ import { RowList, type ListRow } from "@/components/simple-list";
 import { ClockCard } from "@/components/events/clock-card";
 import { EventsTabs } from "@/components/events/events-tabs";
 import { EVENT_STATUS, clockCardFor, closeOverdueClocks, eventDays, eventStats, hhmmLabel, hoursLabel, hoursOf, timeLabel, todayAz, type EventStatus } from "@/lib/events";
+import { eventsGcal, isConnected } from "@/lib/events-google";
 import { managerClockOutAction } from "./actions";
+
+/** Managers: is the events Google calendar feeding this list? */
+async function GoogleLine() {
+  const c = await eventsGcal();
+  const on = isConnected(c), bad = on && (c.needsReconnect || !!c.lastError);
+  const ago = on && c.lastSyncAt ? Math.max(0, Math.round((Date.now() - new Date(c.lastSyncAt).getTime()) / 60_000)) : null;
+  return (
+    <Link href="/events/google" data-testid="egcal-line" className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-sm ${bad ? "border-amber-200 bg-amber-50 text-amber-900" : "border-slate-200 bg-white text-slate-700"}`}>
+      <span aria-hidden>📅</span>
+      <span className="min-w-0 flex-1 truncate">{!on ? "Pull events from the Google calendar automatically" : bad ? "Google calendar needs attention" : `Following the Google calendar${ago != null ? ` · synced ${ago < 1 ? "just now" : ago < 60 ? `${ago} min ago` : `${Math.round(ago / 60)} h ago`}` : ""}`}</span>
+      <span className="font-medium text-violet-700">{on ? "Settings" : "Set up"} ›</span>
+    </Link>
+  );
+}
 
 const PAGE = 60;
 const CHIPS = [["today", "Today"], ["upcoming", "Upcoming"], ["past", "Past"], ["cancelled", "Cancelled"], ["all", "All"]] as const;
@@ -63,6 +78,7 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
         {can(perms, "leads", "create") && <Link href="/leads/event" data-tour="event-signup" className="text-sm font-medium text-violet-700 hover:underline">Sign up a customer ›</Link>}
       </div>
       <EventsTabs perms={perms} on="events" onTeam={!!clock} />
+      {manage && <GoogleLine />}
       {sp.ok && <p className="rounded-md border border-green-200 bg-green-50 px-4 py-2 text-sm text-green-900">{sp.ok}</p>}
       {sp.error && <p className="rounded-md border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
 

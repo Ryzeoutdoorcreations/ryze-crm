@@ -84,7 +84,13 @@ export async function saveConfirmations(f: FormData) {
   const types = f.getAll("types").map(String);
   if (f.get("enabled") === "on" && !types.length) back("Tick at least one kind of appointment, or turn confirmations off.");
   const c = await saveConfirmConfig({ enabled: f.get("enabled") === "on", sendAt: str(f, "sendAt"), answerBy: str(f, "answerBy"), resendAt: str(f, "resendAt"),
-    types, onPick: str(f, "onPick") === "office" ? "office" : "move" }, user.id);
+    arrivalWindow: Number(str(f, "arrivalWindow") || 60), types, onPick: str(f, "onPick") === "office" ? "office" : "move" }, user.id);
+  // The texts are edited right here too, next to their times (David 2026-12-08).
+  if (f.has("text.appt_confirm")) {
+    const { saveMessageTexts } = await import("@/lib/customer-messages");
+    const t = (k: string) => String(f.get(`text.${k}`) ?? "").replace(/\r\n/g, "\n").slice(0, 2000);
+    await saveMessageTexts({ appointment_booked: t("appointment_booked"), appt_confirm: t("appt_confirm"), appt_confirm_again: t("appt_confirm_again") }, user.id);
+  }
   revalidatePath("/settings/automations");
   redirect(`/settings/automations?ok=${encodeURIComponent(c.enabled ? "Appointment confirmations saved." : "Appointment confirmations turned off.")}#confirmations`);
 }

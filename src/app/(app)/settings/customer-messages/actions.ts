@@ -14,7 +14,7 @@ export async function requireMessagesAdmin() {
   return s;
 }
 
-const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim().slice(0, 2000);
+const str = (f: FormData, k: string) => String(f.get(k) ?? "").replace(/\r\n/g, "\n").trim().slice(0, 2000);
 
 export async function saveCustomerMessagesAction(f: FormData) {
   const s = await requireMessagesAdmin();

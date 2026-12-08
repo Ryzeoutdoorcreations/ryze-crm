@@ -19,7 +19,7 @@ export type CheckinRepRow = { id: string; name: string; ran: number; sold: numbe
 export async function leadQualityReport(p: ReportPeriod) {
   const now = new Date();
   const opps = await db.opportunity.findMany({ where: { ...realOpp, createdAt: p.span },
-    select: { id: true, qualTimeline: true, qualBudget: true, qualDecisionMakers: true, qualProjects: true, qualHomeowner: true, qualFinancing: true,
+    select: { id: true, campaign: true, leadSource: { select: { name: true } }, qualTimeline: true, qualBudget: true, qualDecisionMakers: true, qualProjects: true, qualHomeowner: true, qualFinancing: true,
       appointments: { where: { type: "sales", status: { notIn: ["cancelled", "no_show"] }, startAt: { lt: now } }, select: { id: true }, take: 1 } } });
   const sales = await db.contract.findMany({ where: { ...counted({ lt: now }), opportunityId: { in: opps.map((o) => o.id) } }, select: { opportunityId: true, total: true } });
   const soldBy = new Map<string, number>();
@@ -46,6 +46,10 @@ export async function leadQualityReport(p: ReportPeriod) {
     homeowner: by<"yes" | "no">([["yes", "Homeowner"], ["no", "Not the homeowner"], [null, "Not asked"]], (o) => yn(o.qualHomeowner)),
     financing: by<Financing>([...(Object.entries(FINANCING) as [Financing, string][]), [null, "Not asked"]], (o) => (o.qualFinancing as Financing) ?? null),
     // A lead can want more than one thing, so it counts once in each project it picked.
+    // Which ads bring leads that buy (David 2026-12-07): lead source + the exact campaign/ad HighLevel or the form sent.
+    campaigns: [...new Set(opps.map((o) => [o.leadSource?.name ?? "No source", o.campaign].filter(Boolean).join(" · ")))]
+      .map((label) => row(label, opps.filter((o) => [o.leadSource?.name ?? "No source", o.campaign].filter(Boolean).join(" · ") === label)))
+      .sort((a, b) => b.leads - a.leads || a.label.localeCompare(b.label)),
     projects: PROJECT_TYPES.map((t) => row(t, opps.filter((o) => o.qualProjects.includes(t)))).filter((r) => r.leads),
   };
 

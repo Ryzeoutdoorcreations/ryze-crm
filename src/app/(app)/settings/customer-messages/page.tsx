@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { CHANNELS, MESSAGE_KINDS, VAR_HELP, fillTemplate, messageSettings, type MessageKind } from "@/lib/customer-messages";
+import { CHANNELS, MESSAGE_KINDS, MESSAGE_SAMPLE as SAMPLE, VAR_HELP, fillTemplate, messageSettings, type MessageKind } from "@/lib/customer-messages";
 import { UPDATE_KINDS, UPDATE_MODES, updateSettings } from "@/lib/customer-updates";
 import { textingReady } from "@/lib/texting";
 import { emailReady } from "@/lib/email";
@@ -8,10 +8,6 @@ import { requireMessagesAdmin, resetCustomerMessageAction, saveCustomerMessagesA
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-base sm:text-sm bg-white";
 
-/** Made-up values so each message shows how it will read. */
-const SAMPLE: Record<string, string> = { first: "Maria", day: "Tuesday, December 8", time: "3:00 PM", address: "1234 E Main St, Chandler", rep: "Jake",
-  total: "$18,450.00", link: "https://ryzeos.net/c/…", amount: "$9,225.00", method: "card", invoice: "1042", balance: "$9,225.00", eta: "30 minutes", arrival: "3:45 PM",
-  repfull: "Jake Morales", title: "Design Consultant", page: "https://ryzeos.net/meet/…" };
 
 export default async function CustomerMessagesPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   await requireMessagesAdmin();
@@ -48,14 +44,14 @@ export default async function CustomerMessagesPage({ searchParams }: { searchPar
               </div>
               <label className="block text-xs text-slate-600">Text message
                 <textarea name={`${k}.text`} rows={4} defaultValue={t.text} className={`${input} mt-1 block w-full`} /></label>
-              <div className="rounded-2xl rounded-bl-sm bg-slate-100 px-3 py-2 text-sm text-slate-800 max-w-md"><span className="block text-[11px] font-medium uppercase tracking-wide text-slate-400">Preview</span>{fillTemplate(t.text, k === "portal_welcome" ? { ...sample, link: "https://ryzeos.net/portal/in/…" } : k.startsWith("appt_confirm") ? { ...sample, link: "https://ryzeos.net/a/…" } : sample)}</div>
+              <div className="whitespace-pre-line rounded-2xl rounded-bl-sm bg-slate-100 px-3 py-2 text-sm text-slate-800 max-w-md"><span className="block text-[11px] font-medium uppercase tracking-wide text-slate-400">Preview</span>{fillTemplate(t.text, k === "portal_welcome" ? { ...sample, link: "https://ryzeos.net/portal/in/…" } : k.startsWith("appt_confirm") ? { ...sample, link: "https://ryzeos.net/a/…" } : sample)}</div>
               {k === "rep_intro" && (
                 <p className="rounded-lg bg-violet-50 px-3 py-2 text-xs text-violet-900">The text includes the rep&apos;s photo (as a picture message) when they have one, and the email shows a card with their
                   photo, title and bio under your wording. Each rep sets theirs in <Link href="/account#profile" className="font-medium underline">My account</Link>; Owners and Admins can set anyone&apos;s in{" "}
                   <Link href="/settings/users" className="font-medium underline">Settings › Users</Link> (Photo &amp; bio for customers).</p>
               )}
               {k === "appt_confirm" && (
-                <p className="rounded-lg bg-violet-50 px-3 py-2 text-xs text-violet-900">Turn these on or off, change the times (9 AM, answer by noon, second try 12:30 PM) and pick which
+                <p className="rounded-lg bg-violet-50 px-3 py-2 text-xs text-violet-900">Turn these on or off, change the times (9 AM, answer by noon, second try 12:30 PM), the arrival window and pick which
                   appointments get them in <Link href="/settings/automations#confirmations" className="font-medium underline">Settings › Automations</Link>.</p>
               )}
               <details className="rounded-lg border border-slate-200">

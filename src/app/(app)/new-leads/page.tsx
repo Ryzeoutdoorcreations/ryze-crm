@@ -6,7 +6,7 @@ import { requireAccess } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { phone } from "@/lib/format";
 import { listReps } from "@/lib/reps";
-import { CONTACT_OUTCOMES } from "@/lib/leads";
+import { CONTACT_OUTCOMES, sweepCancelledLeads } from "@/lib/leads";
 import { regionOf } from "@/lib/geo";
 import { isQualified, qualifyingLine, type QualRead } from "@/lib/qualify";
 import { BookForm } from "@/components/book-form";
@@ -37,7 +37,9 @@ const ago = (d: Date) => { const a = age(d); return a === "just now" ? a : `${a}
 const SHOW = { all: "All", new: "Not contacted", tried: "Tried" } as const;
 /** Not interested shows the recent ones only, so the board stays about leads in motion. */
 const RECENT_DAYS = 14, DONE_LIMIT = 30;
-const isFollowUp = (body?: string | null) => !!body?.startsWith(CONTACT_OUTCOMES.talked);
+/** The latest call was "Talked, follow up later", or the lead was put back in Follow up (appointment cancelled, or moved by hand). */
+const isFollowUp = (a?: { type: string; body: string | null }) => !!a && (a.type === "follow_up" || !!a.body?.startsWith(CONTACT_OUTCOMES.talked));
+const tries = (acts: { type: string }[]) => acts.filter((a) => a.type === "contact_attempt");
 type Show = keyof typeof SHOW;
 
 export default async function NewLeadsPage({ searchParams }: { searchParams: Promise<{ source?: string; show?: string; error?: string; view?: string; book?: string }> }) {
@@ -48,12 +50,14 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
   // Board (the lead pipeline) is what people see first (David, 2026-12-02); ?view=list for the list.
   const board = sp.view !== "list";
   const book = can(perms, "scheduling", "create");
+  // Leads whose appointment was cancelled go back to Follow up (David, 2026-12-08); this catches any still sitting in Booked.
+  await sweepCancelledLeads().catch((e) => console.error("lead sweep", e));
   const [all, sources, reps] = await Promise.all([
     db.opportunity.findMany({
       where: { stage: { key: { in: ["new_lead", "contact_attempted"] } }, customer: { isTest: false } },
       orderBy: { createdAt: "desc" }, take: 300,
       include: { stage: true, leadSource: true, setter: { select: { name: true } }, customer: { select: { displayName: true, phone: true, email: true, billingCity: true } },
-        activities: { where: { type: "contact_attempt" }, orderBy: { occurredAt: "desc" }, select: { body: true, occurredAt: true } } } }),
+        activities: { where: { type: { in: ["contact_attempt", "follow_up", "lead_moved"] } }, orderBy: { occurredAt: "desc" }, select: { type: true, body: true, occurredAt: true } } } }),
     db.leadSource.findMany({ where: { active: true, NOT: { name: { startsWith: "Jobber" } } }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     book ? listReps() : [],
   ]);
@@ -61,7 +65,7 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
   const doneWhere = { customer: { isTest: false }, ...(sp.source ? { leadSourceId: sp.source } : {}) };
   const doneInclude = { leadSource: { select: { name: true } }, customer: { select: { displayName: true, phone: true, billingCity: true } },
     appointments: { where: { status: "scheduled" }, orderBy: { startAt: "asc" as const }, take: 1, select: { id: true, startAt: true } } };
-  // Booked: every lead with an appointment not confirmed yet. Not interested: closed as lost before ever being booked (last two weeks).
+  // Booked: every lead with an appointment not confirmed yet. Not interested: closed as lost without a sales visit (no appointment, or only cancelled ones; last two weeks).
   // Confirmed: confirmed in the last two weeks (they're in the Sales pipeline now, waiting for or with a rep).
   const confirmedWhere = { ...doneWhere, stage: { key: "appt_confirmed" }, stageEnteredAt: { gte: since } };
   const confirmedInclude = { ...doneInclude, owner: { select: { name: true } }, appointments: { where: { status: "confirmed" }, orderBy: { startAt: "asc" as const }, take: 1, select: { id: true, startAt: true } } };
@@ -71,9 +75,9 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
   ]) : [[], 0];
   const [booked, lost, bookedCount, lostCount] = board ? await Promise.all([
     db.opportunity.findMany({ where: { ...doneWhere, stage: { key: "appt_scheduled" } }, orderBy: { stageEnteredAt: "asc" }, take: 100, include: doneInclude }),
-    db.opportunity.findMany({ where: { ...doneWhere, stage: { key: "closed_lost" }, appointments: { none: {} }, stageEnteredAt: { gte: since } }, orderBy: { stageEnteredAt: "desc" }, take: DONE_LIMIT, include: doneInclude }),
+    db.opportunity.findMany({ where: { ...doneWhere, stage: { key: "closed_lost" }, appointments: { every: { status: "cancelled" } }, stageEnteredAt: { gte: since } }, orderBy: { stageEnteredAt: "desc" }, take: DONE_LIMIT, include: doneInclude }),
     db.opportunity.count({ where: { ...doneWhere, stage: { key: "appt_scheduled" } } }),
-    db.opportunity.count({ where: { ...doneWhere, stage: { key: "closed_lost" }, appointments: { none: {} }, stageEnteredAt: { gte: since } } }),
+    db.opportunity.count({ where: { ...doneWhere, stage: { key: "closed_lost" }, appointments: { every: { status: "cancelled" } }, stageEnteredAt: { gte: since } } }),
   ]) : [[], [], 0, 0];
   const edit = can(perms, "leads", "edit");
   const fresh = (o: (typeof all)[number]) => o.stage.key === "new_lead";
@@ -102,9 +106,9 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
   const open = all.filter((o) => !sp.source || o.leadSourceId === sp.source);
   const fmt = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const newCards = open.filter(fresh).map((o) => card(o, { since: o.createdAt.toISOString(), late: Date.now() - o.createdAt.getTime() > FLAG_MINUTES * 60_000 }));
-  const tried = open.filter((o) => !fresh(o)), follow = tried.filter((o) => isFollowUp(o.activities[0]?.body)), attempting = tried.filter((o) => !isFollowUp(o.activities[0]?.body));
+  const tried = open.filter((o) => !fresh(o)), follow = tried.filter((o) => isFollowUp(o.activities[0])), attempting = tried.filter((o) => !isFollowUp(o.activities[0]));
   const lastTry = (o: (typeof all)[number]) => card(o, { since: (o.activities[0]?.occurredAt ?? o.stageEnteredAt).toISOString(),
-    note: o.activities[0] ? `${o.activities.length} ${o.activities.length === 1 ? "try" : "tries"} · last: ${o.activities[0].body}` : null });
+    note: o.activities[0] ? [tries(o.activities).length ? `${tries(o.activities).length} ${tries(o.activities).length === 1 ? "try" : "tries"}` : null, `last: ${o.activities[0].body}`].filter(Boolean).join(" · ") : null });
   const columns: LeadColumn[] = [
     { key: "new", name: "New", color: "#0ea5e9", hint: "Not contacted yet", count: newCards.length, cards: newCards },
     { key: "attempting", name: "Attempting", color: "#06b6d4", hint: "Called or texted, no answer", count: attempting.length, cards: attempting.map(lastTry) },
@@ -125,7 +129,7 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
         {can(perms, "leads", "create") && <Link href="/leads" className="rounded-lg bg-violet-700 px-3 py-2 text-sm font-medium text-white">➕ Book New Lead</Link>}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-slate-500">{board ? "Drag a lead, or use Move to. Cards move on their own when you log a call or book. Moving a booked lead to Confirmed sends it to the Sales pipeline for a rep." : "Leads from the website, ads and events wait here until they're booked or closed. Call the newest first."}</p>
+        <p className="text-sm text-slate-500">{board ? "Drag a lead, or use Move to. Cards move on their own when you log a call or book, and a canceled appointment sends the lead back to Follow up. Moving a booked lead to Confirmed sends it to the Sales pipeline for a rep." : "Leads from the website, ads and events wait here until they're booked or closed. Call the newest first."}</p>
         <div className="flex rounded-lg border border-slate-300 bg-white p-0.5 text-sm" role="tablist">
           <Link href={viewHref(false)} className={`rounded-md px-3 py-1 ${!board ? "bg-slate-900 text-white" : "text-slate-700"}`}>☰ List</Link>
           <Link href={viewHref(true)} className={`rounded-md px-3 py-1 ${board ? "bg-slate-900 text-white" : "text-slate-700"}`}>▦ Board</Link>
@@ -160,7 +164,7 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
                     {qualifyingLine(o)}</p>}
                 </div>
                 <span className={`shrink-0 rounded px-2 py-0.5 text-xs ${isNew ? (late ? "bg-red-100 text-red-800" : "bg-sky-100 text-sky-800") : "bg-slate-100 text-slate-700"}`}>
-                  {isNew ? `New · ${ago(o.createdAt)}` : `${o.activities.length} ${o.activities.length === 1 ? "try" : "tries"}`}</span>
+                  {isNew ? `New · ${ago(o.createdAt)}` : `${tries(o.activities).length} ${tries(o.activities).length === 1 ? "try" : "tries"}`}</span>
               </div>
               {late && <p className="text-xs font-medium text-red-700">Not contacted yet. Came in {ago(o.createdAt)}.</p>}
               {!isNew && o.activities[0] && <p className="text-xs text-slate-500">Last: {o.activities[0].body} {ago(o.activities[0].occurredAt)}{o.setter ? ` (${o.setter.name})` : ""}</p>}

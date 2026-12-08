@@ -12,6 +12,8 @@ import { setSetting } from "@/lib/settings";
 import { tempPassword } from "@/lib/temp-password";
 import { sendWelcomeEmail } from "@/lib/welcome-email";
 import { startPaperwork } from "@/lib/onboarding";
+import { hideGoogleEvent } from "@/lib/events-google";
+import { alertEventChange, alertEventTeam } from "@/lib/event-alerts";
 import { eventToRepeat, EVENT_STATUS, azAt, clockIn, clockOut, eventConfig, geocodeEvent, hasFence, ping } from "@/lib/events";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -125,6 +127,7 @@ export async function saveEventAction(f: FormData) {
       if (name) await db.eventContact.create({ data: { eventId: saved.id, name, role: str(f, "contactRole") || null, phone: str(f, "contactPhone").replace(/[^\d+]/g, "") || null, email: str(f, "contactEmail") || null } });
     }
     await audit(session.user.id, "event", saved.id, before ? "update" : "create", { name: data.name });
+    if (before) await alertEventChange(before, saved as typeof before, session.user.id);
   } catch (e) {
     return go(id ? `/events/${id}` : "/events/new", { error: (e as Error).message, ...(id ? { edit: "1" } : {}) });
   }
@@ -136,8 +139,10 @@ export async function setEventStatusAction(f: FormData) {
   const { user } = await requireAccess("events", "edit");
   const id = str(f, "id"), status = str(f, "status");
   if (!(status in EVENT_STATUS)) throw new Error("Unknown status");
-  await db.event.update({ where: { id }, data: { status } });
+  const before = await db.event.findUniqueOrThrow({ where: { id } });
+  const after = await db.event.update({ where: { id }, data: { status } });
   await audit(user.id, "event", id, "status", { status });
+  await alertEventChange(before, after, user.id);
   refresh();
 }
 
@@ -145,8 +150,13 @@ export async function deleteEventAction(f: FormData) {
   const { user } = await requireAccess("events", "delete");
   const id = str(f, "id");
   if (await db.timeEntry.count({ where: { eventId: id } })) go(`/events/${id}`, { error: "People clocked in at this event, so it can't be deleted (their hours would lose it). Mark it Cancelled instead." });
+  const team = (await db.eventShift.findMany({ where: { eventId: id }, select: { userId: true } })).map((s) => s.userId);
+  const was = await db.event.findUniqueOrThrow({ where: { id } });
   await db.opportunity.updateMany({ where: { eventId: id }, data: { eventId: null } });
-  await db.event.delete({ where: { id } });
+  const gone = await db.event.delete({ where: { id } });
+  // Came from the events Google calendar: don't let the next sync bring it back.
+  if (gone.googleEventId) await hideGoogleEvent(gone.googleEventId);
+  await alertEventChange(was, null, user.id, team);
   await audit(user.id, "event", id, "delete");
   refresh();
   go("/events", { ok: "Event deleted." });
@@ -188,9 +198,11 @@ export async function saveShiftsAction(f: FormData) {
   const { user } = await requireAccess("events", "edit");
   const eventId = str(f, "eventId");
   const picked = f.getAll("userId").map(String);
+  const had = (await db.eventShift.findMany({ where: { eventId }, select: { userId: true } })).map((s) => s.userId);
   await db.eventShift.deleteMany({ where: { eventId, userId: { notIn: picked } } });
   for (const userId of picked) await db.eventShift.upsert({ where: { eventId_userId: { eventId, userId } }, update: {}, create: { eventId, userId } });
   await audit(user.id, "event", eventId, "shifts", { count: picked.length });
+  await alertEventTeam(eventId, picked.filter((id) => !had.includes(id)), had.filter((id) => !picked.includes(id)), user.id);
   refresh();
   go(`/events/${eventId}`, { ok: "Team for this event saved." });
 }

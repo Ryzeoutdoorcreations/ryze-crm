@@ -7,7 +7,7 @@ import "server-only";
 import { db } from "./db";
 import { pushTo, type PushPayload } from "./push";
 
-export type NotificationKind = "lead" | "text_reminder" | "quote" | "job_complete" | "approval" | "approval_decision" | "service_request" | "message_report" | "change_order" | "social" | "pergola" | "onboarding" | "appointment" | "task" | "payment" | "bug";
+export type NotificationKind = "lead" | "text_reminder" | "quote" | "job_complete" | "approval" | "approval_decision" | "service_request" | "message_report" | "change_order" | "social" | "pergola" | "onboarding" | "appointment" | "task" | "payment" | "event" | "bug";
 
 const KEEP_DAYS = 90;
 

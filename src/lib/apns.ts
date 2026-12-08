@@ -14,11 +14,33 @@ import { SignJWT, importPKCS8 } from "jose";
 
 export const apnsReady = () => !!(process.env.APNS_KEY_ID && process.env.APNS_TEAM_ID && process.env.APNS_KEY);
 
+/**
+ * The .p8 key however it was pasted into Netlify: with or without the BEGIN/END lines, with real line breaks, "\n",
+ * or spaces where the line breaks were. Rebuilt into the exact shape the signer needs.
+ */
+export function cleanKey(raw: string) {
+  const body = raw.replace(/\\n/g, "\n").replace(/-----(BEGIN|END)[^-]*-----/g, "").replace(/[^A-Za-z0-9+/=]/g, "");
+  return `-----BEGIN PRIVATE KEY-----\n${body.match(/.{1,64}/g)?.join("\n") ?? ""}\n-----END PRIVATE KEY-----`;
+}
+
+/** Apple's answers, in plain words (https://developer.apple.com/documentation/usernotifications/handling-notification-responses-from-apns). */
+export function apnsReasonText(reason?: string) {
+  const r = reason ?? "";
+  if (r === "MissingKeys") return "RyzeOS doesn't have an Apple push key yet (APNS_KEY_ID, APNS_TEAM_ID and APNS_KEY in Netlify).";
+  if (r.startsWith("KeyError")) return "The Apple push key in Netlify (APNS_KEY) couldn't be read. Paste the whole AuthKey .p8 file again.";
+  if (r === "InvalidProviderToken" || r === "ExpiredProviderToken") return "Apple didn't accept the push key: check APNS_KEY_ID and APNS_TEAM_ID match the key in Apple Developer.";
+  if (r === "TopicDisallowed" || r === "DeviceTokenNotForTopic" || r === "BadTopic") return "The push key isn't allowed for the RyzeOS app (net.ryzeos.app). Make the key in the same Apple account as the app, with Apple Push Notifications service ticked.";
+  if (r === "BadDeviceToken" || r === "Unregistered") return "This phone's notification address is old (the app was reinstalled). Open the app again and it saves a new one.";
+  if (r === "Forbidden") return "Apple refused the push key. Make a new key with Apple Push Notifications service ticked.";
+  if (r === "TooManyProviderTokenUpdates" || r === "TooManyRequests") return "Apple is busy. Try again in a few minutes.";
+  return r ? `Apple said: ${r}` : "Apple didn't answer.";
+}
+
 let jwt: { token: string; at: number } | null = null;
 async function authToken() {
   // Apple wants a fresh token at most every 20 minutes and at least every hour.
   if (jwt && Date.now() - jwt.at < 40 * 60_000) return jwt.token;
-  const pem = process.env.APNS_KEY!.replace(/\\n/g, "\n").trim();
+  const pem = cleanKey(process.env.APNS_KEY!);
   const key = await importPKCS8(pem, "ES256");
   const token = await new SignJWT({}).setProtectedHeader({ alg: "ES256", kid: process.env.APNS_KEY_ID! })
     .setIssuer(process.env.APNS_TEAM_ID!).setIssuedAt().sign(key);

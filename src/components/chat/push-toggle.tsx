@@ -37,6 +37,7 @@ export async function refreshPush() {
 export function PushToggle() {
   const [state, setState] = useState<State>("loading");
   const [err, setErr] = useState("");
+  const [test, setTest] = useState<{ ok: boolean; message: string } | "sending" | null>(null);
   useEffect(() => {
     (async () => {
       if (inApp()) {
@@ -69,6 +70,17 @@ export function PushToggle() {
     setState("off");
   };
 
+  // Saves this device again first (in case its address changed), then asks the server to send one notification here.
+  const sendTest = async () => {
+    setTest("sending");
+    try {
+      await refreshPush();
+      const r = await fetch("/api/push/test", { method: "POST" });
+      const j = (await r.json().catch(() => ({}))) as { ok?: boolean; message?: string; error?: string };
+      setTest({ ok: !!j.ok, message: j.message ?? j.error ?? "Couldn't send a test." });
+    } catch { setTest({ ok: false, message: "Couldn't reach RyzeOS. Check your signal and try again." }); }
+  };
+
   if (state === "loading") return null;
   const card = "rounded-2xl border border-slate-200 bg-white p-4 text-left text-sm";
   if (state === "install") return (
@@ -94,6 +106,9 @@ export function PushToggle() {
         <div className="font-medium text-slate-900">{state === "on" ? "Notifications are on" : "Get notified about new messages"}</div>
         <div className="text-xs text-slate-500">{state === "on" ? "For this device. Mute a busy conversation from its ⓘ button." : "On this device, even when RyzeOS is closed."}</div>
         {err && <div className="mt-1 text-xs text-red-600">{err}</div>}
+        {state === "on" && (test === null || test === "sending"
+          ? <button type="button" onClick={sendTest} disabled={test === "sending"} className="mt-1 text-xs font-medium text-violet-700 underline disabled:opacity-50" data-testid="push-test">{test === "sending" ? "Sending…" : "Send me a test"}</button>
+          : <div className={`mt-1 text-xs ${test.ok ? "text-green-700" : "text-red-600"}`} data-testid="push-test-result">{test.message}</div>)}
       </div>
       {state === "on"
         ? <button type="button" onClick={turnOff} className="rounded-full border border-slate-300 px-3 py-1.5 text-xs text-slate-600">Turn off</button>

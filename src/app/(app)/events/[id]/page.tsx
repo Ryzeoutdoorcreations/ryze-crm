@@ -77,6 +77,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
         <h1 className="text-2xl font-bold text-slate-900">{ev.name}</h1>
         <p className="text-slate-700">{eventDays(ev)} · {hhmmLabel(ev.opensAt)}–{hhmmLabel(ev.closesAt)}</p>
         {(ev.venue || addr) && <p className="text-sm text-slate-600">{ev.venue}{ev.venue && addr ? " · " : ""}{addr && <Directions address={addr} className="text-left hover:underline">{addr}</Directions>}</p>}
+        {ev.googleEventId && <p className="mt-1 text-xs text-slate-500" data-testid="from-google">📅 From the events Google calendar. Date, hours and address follow it{edit ? <> (<Link href="/events/google" className="text-violet-700 hover:underline">settings</Link>)</> : null}.</p>}
       </div>
       {sp.ok && <p className="rounded-md border border-green-200 bg-green-50 px-4 py-2 text-sm text-green-900">{sp.ok}</p>}
       {sp.error && <p className="rounded-md border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-800">{sp.error}</p>}

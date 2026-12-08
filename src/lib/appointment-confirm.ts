@@ -226,7 +226,7 @@ export async function tomorrowConfirmations(now = new Date()) {
   const tomorrow = addDay(todayAz(now), 1);
   const rows = await db.appointment.findMany({
     where: { type: { in: cfg.types.length ? cfg.types : ["sales"] }, status: { in: ["scheduled", "confirmed"] }, startAt: { gte: azAt(tomorrow, "00:00"), lt: azAt(addDay(tomorrow, 1), "00:00") }, customer: { isTest: false } },
-    orderBy: { startAt: "asc" }, select: { id: true, status: true, startAt: true, customer: { select: { id: true, displayName: true } },
+    orderBy: { startAt: "asc" }, select: { id: true, type: true, status: true, startAt: true, customer: { select: { id: true, displayName: true } },
       confirmation: { select: { startAt: true, firstSentAt: true, resentAt: true, response: true, respondedAt: true } } } });
   // Also the ones that moved away from tomorrow from the link, so the office sees them.
   const movedAway = await db.appointmentConfirmation.findMany({ where: { startAt: { gte: azAt(tomorrow, "00:00"), lt: azAt(addDay(tomorrow, 1), "00:00") }, response: { in: ["rescheduled", "requested", "call_me"] },

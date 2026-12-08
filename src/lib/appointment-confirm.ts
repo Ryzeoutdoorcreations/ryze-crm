@@ -33,13 +33,15 @@ export type ConfirmConfig = {
   answerBy: string;
   /** ...send it again at this time */
   resendAt: string;
+  /** Arrival window in minutes, shown in the booked/confirm texts as "between 4pm-5pm" (David 2026-12-08, like Jobber). */
+  arrivalWindow: number;
   /** Appointment types that get it (sales = design appointment) */
   types: string[];
   /** When the customer picks a new open time: move the appointment there, or send the office the request */
   onPick: "move" | "office";
 };
 
-export const DEFAULT_CONFIRM: ConfirmConfig = { enabled: true, sendAt: "09:00", answerBy: "12:00", resendAt: "12:30", types: ["sales"], onPick: "move" };
+export const DEFAULT_CONFIRM: ConfirmConfig = { enabled: true, sendAt: "09:00", answerBy: "12:00", resendAt: "12:30", arrivalWindow: 60, types: ["sales"], onPick: "move" };
 export const CONFIRM_TYPES: Record<string, string> = { sales: "Design (sales) appointments", measure: "Measure visits", service: "Service visits" };
 /** No first message after this time: someone booked late in the evening for tomorrow is left to the office. */
 export const LAST_FIRST_SEND = "20:00";
@@ -54,7 +56,8 @@ export function normalizeConfirm(v: Partial<ConfirmConfig> | null | undefined): 
   let answerBy = t(c.answerBy, DEFAULT_CONFIRM.answerBy), resendAt = t(c.resendAt, DEFAULT_CONFIRM.resendAt);
   if (answerBy <= sendAt) answerBy = sendAt;
   if (resendAt < answerBy) resendAt = answerBy;
-  return { enabled: c.enabled !== false, sendAt, answerBy, resendAt, types, onPick: c.onPick === "office" ? "office" : "move" };
+  const w = Number(c.arrivalWindow), arrivalWindow = Number.isFinite(w) && w >= 0 && w <= 240 ? Math.round(w) : DEFAULT_CONFIRM.arrivalWindow;
+  return { enabled: c.enabled !== false, sendAt, answerBy, resendAt, arrivalWindow, types, onPick: c.onPick === "office" ? "office" : "move" };
 }
 
 export async function confirmConfig() {

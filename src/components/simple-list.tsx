@@ -72,6 +72,8 @@ export function SimpleList(p: {
   chips: Chip[]; params: Record<string, string>;
   heading: string; rows: ListRow[]; page: number; pageSize: number; empty: string;
   top?: React.ReactNode; note?: React.ReactNode;
+  /** Shown on the right of the list heading (e.g. a Sort picker). */
+  sort?: React.ReactNode;
 }) {
   const href = (o: Record<string, string>) => {
     const q = new URLSearchParams(Object.entries({ ...p.params, ...o }).filter(([, v]) => v));
@@ -91,7 +93,10 @@ export function SimpleList(p: {
       </div>
       {p.top}
       <section>
-        <h2 className="mb-1 px-1 text-sm font-semibold text-slate-500">{p.heading}</h2>
+        <div className="mb-1 flex items-center justify-between gap-3 px-1">
+          <h2 className="min-w-0 truncate text-sm font-semibold text-slate-500">{p.heading}</h2>
+          {p.sort}
+        </div>
         <RowList rows={p.rows} icon={p.icon} empty={p.empty} />
       </section>
       {(p.page > 1 || p.page * p.pageSize < p.total) && (

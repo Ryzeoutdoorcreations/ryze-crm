@@ -17,6 +17,8 @@ import { ghlStatus } from "@/lib/highlevel";
 import { highlevelKey } from "@/lib/customer-texts";
 import { LEAD_SOURCES, lastGhlLead, missedGhlLeads, type MissedLead } from "@/lib/highlevel-leads";
 import { CopyLink } from "@/components/copy-link";
+import { apnsReady, apnsReasonText } from "@/lib/apns";
+import { LAST_APP_PUSH, type LastAppPush } from "@/lib/push";
 import { INTEGRATIONS, integrationStates, type IntegrationId, type IntegrationState } from "@/lib/integration-switch";
 
 export const dynamic = "force-dynamic";
@@ -115,6 +117,11 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   if (sp.ghlcheck && ghl?.ok) { try { missed = await missedGhlLeads(30); } catch (e) { missedError = (e as Error).message; } }
   const az = (d: Date | string) => new Date(d).toLocaleString("en-US", { timeZone: "America/Phoenix", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const gcal = await gcalConnections();
+  // Phone notifications: how many people have the app / a browser saved, and Apple's last answer.
+  const [appPeople, webPeople, lastApp] = await Promise.all([
+    db.deviceToken.findMany({ distinct: ["userId"], select: { userId: true } }).then((r) => r.length),
+    db.pushSubscription.findMany({ distinct: ["userId"], select: { userId: true } }).then((r) => r.length),
+    db.setting.findUnique({ where: { key: LAST_APP_PUSH } }).then((r) => (r?.value ?? null) as LastAppPush | null)]);
   const site = stripeSite(h);
   const removed = (Object.keys(INTEGRATIONS) as IntegrationId[]).filter((id) => states[id] === "removed");
   const keyList = (keys: Record<string, boolean>, optional: string[] = []) => (
@@ -351,6 +358,23 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
               {(c.needsReconnect || c.lastError) && <span className="basis-full text-xs text-red-700">{c.lastError}</span>}
             </li>))}</ul>)}
       </>}</IntegrationCard>
+
+
+      <section id="push" className="scroll-mt-20 rounded-xl border border-slate-200 bg-white p-5 space-y-3" data-testid="push-card">
+        <h2 className="font-semibold text-slate-900">Phone notifications (RyzeOS iPhone/iPad app)</h2>
+        <p className="flex items-center gap-1.5 text-sm">{dot(apnsReady() ? (lastApp && !lastApp.ok ? false : true) : false)}{apnsReady() ? (lastApp && !lastApp.ok ? "Keys set, but Apple refused the last one" : "Ready") : "Apple push key missing: the app gets no notifications"}</p>
+        {keyList({ APNS_KEY_ID: !!process.env.APNS_KEY_ID?.trim(), APNS_TEAM_ID: !!process.env.APNS_TEAM_ID?.trim(), APNS_KEY: !!process.env.APNS_KEY?.trim() })}
+        <p className="text-sm text-slate-600">{appPeople} {appPeople === 1 ? "person has" : "people have"} the app with notifications on · {webPeople} with browser / Home Screen notifications on.</p>
+        {lastApp && <p className={`text-sm ${lastApp.ok ? "text-slate-600" : "rounded bg-red-50 px-3 py-2 text-red-800"}`}>Last app notification {az(lastApp.at)}: {lastApp.ok ? "delivered to Apple ✓" : apnsReasonText(lastApp.reason)}</p>}
+        <p className="text-sm text-slate-600">Messages, task, appointment and approval alerts reach the App Store app through Apple. Anyone can check their own phone in Messages with <b>Send me a test</b>.</p>
+        {!apnsReady() && (
+          <ol className="list-decimal space-y-1 border-t border-slate-100 pt-3 pl-5 text-sm text-slate-600">
+            <li>Go to developer.apple.com, sign in, then <b>Certificates, IDs &amp; Profiles</b> → <b>Keys</b> → <b>+</b>.</li>
+            <li>Name it &quot;RyzeOS push&quot;, tick <b>Apple Push Notifications service (APNs)</b>, Continue, Register, then <b>Download</b> (you can only download it once).</li>
+            <li>In Netlify → Site configuration → Environment variables, add <code className="text-xs">APNS_KEY_ID</code> (the Key ID on that page), <code className="text-xs">APNS_TEAM_ID</code> (Team ID, top right of the Apple Developer site) and <code className="text-xs">APNS_KEY</code> (open the downloaded .p8 file in TextEdit and paste all of it).</li>
+            <li>Deploys → Trigger deploy → Deploy site. Then open Messages in the app and tap <b>Send me a test</b>.</li>
+          </ol>)}
+      </section>
 
       {removed.length > 0 && (
         <section className="rounded-xl border border-dashed border-slate-300 p-5 space-y-3" data-testid="removed-integrations">

@@ -28,28 +28,65 @@ export async function vapidKeys() {
 
 export type PushPayload = { title: string; body: string; url: string; tag?: string; badge?: number };
 
+/** What happened on one send, so "Send me a test" can say why nothing showed up. */
+export type PushReport = {
+  appKeys: boolean; appDevices: number; appSent: number; appFailed: string[];
+  webDevices: number; webSent: number; webFailed: string[];
+};
+
+/** Apple's last answer for the iPhone app, shown on Settings > Integrations (Setting row, no table needed). */
+export const LAST_APP_PUSH = "push.lastApp";
+export type LastAppPush = { at: string; ok: boolean; reason?: string };
+async function remember(ok: boolean, reason?: string) {
+  const value = { at: new Date().toISOString(), ok, ...(reason ? { reason } : {}) };
+  await db.setting.upsert({ where: { key: LAST_APP_PUSH }, update: { value }, create: { key: LAST_APP_PUSH, value } }).catch(() => {});
+}
+
 /** Sends to every device each person turned notifications on for. Dead devices are removed. */
-export async function pushTo(userIds: string[], payload: (userId: string) => PushPayload) {
-  if (!userIds.length) return;
-  await Promise.allSettled([pushToWeb(userIds, payload), pushToApp(userIds, payload)]);
+export async function pushTo(userIds: string[], payload: (userId: string) => PushPayload): Promise<PushReport> {
+  const report: PushReport = { appKeys: apnsReady(), appDevices: 0, appSent: 0, appFailed: [], webDevices: 0, webSent: 0, webFailed: [] };
+  if (!userIds.length) return report;
+  await Promise.allSettled([pushToWeb(userIds, payload, report), pushToApp(userIds, payload, report)]);
+  return report;
 }
 
 /** The RyzeOS iPhone/iPad app (Apple's own push service, see apns.ts). */
-async function pushToApp(userIds: string[], payload: (userId: string) => PushPayload) {
-  if (!apnsReady()) return;
+async function pushToApp(userIds: string[], payload: (userId: string) => PushPayload, report: PushReport) {
   const devices = await db.deviceToken.findMany({ where: { userId: { in: userIds } } });
+  report.appDevices = devices.length;
   if (!devices.length) return;
+  if (!apnsReady()) {
+    // The phones are saved, but RyzeOS has no Apple push key, so nothing can reach the app. Say so loudly.
+    console.error("app push skipped: APNS_KEY_ID / APNS_TEAM_ID / APNS_KEY are not set in Netlify");
+    report.appFailed.push("missing Apple push key");
+    await remember(false, "MissingKeys");
+    return;
+  }
   const owner = new Map(devices.map((d) => [d.token, d.userId]));
-  const results = await sendApns(devices.map((d) => d.token), (t) => payload(owner.get(t)!));
+  let results;
+  try { results = await sendApns(devices.map((d) => d.token), (t) => payload(owner.get(t)!)); }
+  catch (e) {
+    // Usually a bad APNS_KEY (not the whole .p8 file).
+    const reason = (e as Error).message || "error";
+    console.error("app push failed", reason);
+    report.appFailed.push(reason);
+    await remember(false, `KeyError: ${reason}`.slice(0, 200));
+    return;
+  }
   for (const r of results) {
+    if (r.ok) { report.appSent++; await db.deviceToken.update({ where: { token: r.token }, data: { lastUsedAt: new Date() } }).catch(() => {}); continue; }
+    report.appFailed.push(r.reason ?? "error");
     if (r.gone) await db.deviceToken.delete({ where: { token: r.token } }).catch(() => {});
-    else if (r.ok) await db.deviceToken.update({ where: { token: r.token }, data: { lastUsedAt: new Date() } }).catch(() => {});
     else console.error("app push failed", r.reason);
   }
+  const bad = results.find((r) => !r.ok && !r.gone);
+  if (bad) await remember(false, bad.reason);
+  else if (report.appSent) await remember(true);
 }
 
-async function pushToWeb(userIds: string[], payload: (userId: string) => PushPayload) {
+async function pushToWeb(userIds: string[], payload: (userId: string) => PushPayload, report: PushReport) {
   const subs = await db.pushSubscription.findMany({ where: { userId: { in: userIds } } });
+  report.webDevices = subs.length;
   if (!subs.length) return;
   const keys = await vapidKeys();
   const subject = process.env.URL?.startsWith("https://") ? process.env.URL : "https://ryzecrm.netlify.app";
@@ -57,9 +94,11 @@ async function pushToWeb(userIds: string[], payload: (userId: string) => PushPay
     try {
       await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify(payload(s.userId)),
         { vapidDetails: { subject, publicKey: keys.publicKey, privateKey: keys.privateKey }, TTL: 60 * 60 * 24, urgency: "high", timeout: 5000 });
+      report.webSent++;
       await db.pushSubscription.update({ where: { id: s.id }, data: { lastUsedAt: new Date() } }).catch(() => {});
     } catch (e) {
       const code = (e as { statusCode?: number }).statusCode;
+      report.webFailed.push(String(code ?? (e as Error).message));
       if (code === 404 || code === 410) await db.pushSubscription.delete({ where: { id: s.id } }).catch(() => {});
       else console.error("push failed", code, (e as Error).message);
     }

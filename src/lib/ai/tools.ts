@@ -38,7 +38,7 @@ function customerSearch(q: string): Prisma.CustomerWhereInput {
   const digits = q.replace(/\D/g, "");
   return { OR: [
     { displayName: contains(q) }, { email: contains(q) }, { companyName: contains(q) },
-    ...(digits.length >= 4 ? [{ phone: { contains: digits.slice(-10) } }] : []),
+    ...(digits.length >= 4 ? [{ phone: { contains: digits.slice(-10) } }, { phone2: { contains: digits.slice(-10) } }] : []),
     { properties: { some: { street1: contains(q) } } },
   ] };
 }

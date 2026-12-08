@@ -150,7 +150,7 @@ export async function searchCalendarCustomersAction(q: string) {
   const term = q.trim();
   if (term.length < 2) return [];
   const rows = await db.customer.findMany({ where: { isTest: false, mergedIntoId: null, AND: [customerScope(s)], OR: [
-    { displayName: { contains: term, mode: "insensitive" } }, { phone: { contains: term.replace(/\D/g, "") || term } },
+    { displayName: { contains: term, mode: "insensitive" } }, { phone: { contains: term.replace(/\D/g, "") || term } }, { phone2: { contains: term.replace(/\D/g, "") || term } },
     { email: { contains: term, mode: "insensitive" } }, { billingStreet1: { contains: term, mode: "insensitive" } },
     { properties: { some: { street1: { contains: term, mode: "insensitive" } } } }] },
     orderBy: { updatedAt: "desc" }, take: 10,

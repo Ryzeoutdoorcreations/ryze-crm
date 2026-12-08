@@ -137,6 +137,10 @@ model Customer {
   companyName       String?
   email             String?
   phone             String?
+  /// A second number, e.g. a spouse's or a work cell (David 2026-12-08). Calls/texts from the app use the rep's own phone.
+  phone2            String?
+  /// Whose the second number is: Spouse, Work, Partner… (free text)
+  phone2Label       String?
   billingStreet1    String?
   billingStreet2    String?
   billingCity       String?
@@ -199,6 +203,7 @@ model Customer {
   @@index([displayName])
   @@index([email])
   @@index([phone])
+  @@index([phone2])
   @@index([mergedIntoId, isTest, updatedAt])
   @@index([assignedToId])
 }

@@ -1,3 +1,4 @@
+import { PhoneLabelList } from "@/components/phone-label-list";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
@@ -79,6 +80,9 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
             <input name="lastName" placeholder="Last name" autoComplete="off" defaultValue={practice ? "Lead" : undefined} className={input} />
             <input name="phone" placeholder="Phone" inputMode="tel" autoComplete="off" defaultValue={practice ? "(480) 555-0100" : undefined} className={input} />
             <input name="email" placeholder="Email" type="email" autoComplete="off" className={input} />
+            <input name="phone2" placeholder="2nd phone (optional)" inputMode="tel" autoComplete="off" className={input} />
+            <input name="phone2Label" placeholder="Whose? (Spouse, Work…)" list="phone2-labels" autoComplete="off" className={input} />
+            <PhoneLabelList />
             <AddressFields lookup={placesReady()} />
             <LeadSourceFields sources={sources.map((s) => ({ id: s.id, name: s.name }))} events={events.map((e) => ({ id: e.id, name: e.name }))} defaultEventId={eventToday}
               ambassadors={ambassadors} defaultSource={eventSource} defaultWorkerId={onTeam ? user.id : undefined} className={input} />

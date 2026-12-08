@@ -16,6 +16,8 @@ import type { Qualifying } from "./qualify";
 
 export type LeadInput = {
   firstName?: string; lastName?: string; name?: string; phone?: string; email?: string;
+  /** Optional second number (spouse, work…) and whose it is */
+  phone2?: string; phone2Label?: string;
   street?: string; city?: string; state?: string; zip?: string;
   source?: string; campaign?: string; notes?: string;
   /** Timeline, budget, decision makers… from the lead form (src/lib/qualify.ts) */
@@ -45,6 +47,9 @@ export async function createLead(input: LeadInput, userId: string | null, opts: 
   const displayName = clean(input.name) ?? (clean([first, last].filter(Boolean).join(" ")) || null);
   const phone = digits(input.phone) || null;
   const email = clean(input.email)?.toLowerCase() ?? null;
+  const phone2Raw = digits(input.phone2) || null;
+  const phone2 = phone2Raw && phone2Raw !== phone ? phone2Raw : null;
+  const phone2Label = phone2 ? clean(input.phone2Label)?.slice(0, 40) ?? null : null;
   if (!displayName && !phone && !email) throw new Error("A lead needs at least a name, phone or email.");
 
   // A person entering a lead must say where it came from (CFO review, 2026-12-04: blank sources break cost per lead).
@@ -53,7 +58,9 @@ export async function createLead(input: LeadInput, userId: string | null, opts: 
   const sourceId = await leadSourceId(input.source);
   // Training practice leads are always their own test customer: never matched to a real one, never sent anything.
   const sameContact = !opts.practice && (phone || email) ? await db.customer.findMany({
-    where: { mergedIntoId: null, isTest: false, OR: [...(phone ? [{ phone: { endsWith: phone } }] : []), ...(email ? [{ email }] : [])] },
+    // Either number on the lead matches either number on file (2nd phone, David 2026-12-08).
+    where: { mergedIntoId: null, isTest: false, OR: [...[phone, phone2].filter((n): n is string => !!n).flatMap((n) => [{ phone: { endsWith: n } }, { phone2: { endsWith: n } }]),
+      ...(email ? [{ email }] : [])] },
     orderBy: { updatedAt: "desc" }, take: 20 }) : [];
   const same = sameContact[0] ?? null;
   // Same phone or email is only the same person when the name agrees too (or no name was given). A different name
@@ -63,12 +70,15 @@ export async function createLead(input: LeadInput, userId: string | null, opts: 
     || (!!first && norm(c.firstName) === norm(first) && (!last || !c.lastName || norm(c.lastName) === norm(last)));
   const match = sameContact.find(nameAgrees) ?? null;
   const customer = match ?? await db.customer.create({ data: {
-    displayName: displayName ?? phone ?? email!, firstName: first, lastName: last, phone, email, leadSourceId: sourceId,
+    displayName: displayName ?? phone ?? phone2 ?? email!, firstName: first, lastName: last, phone: phone ?? phone2, phone2: phone ? phone2 : null, phone2Label: phone ? phone2Label : null, email, leadSourceId: sourceId,
     billingStreet1: clean(input.street), billingCity: clean(input.city), billingState: clean(input.state) ?? "AZ", billingZip: clean(input.zip),
     ...(opts.practice ? { isTest: true, tags: ["training"] } : {}) } });
-  if (!match && phone && !opts.practice) await claimTexts(customer.id, phone);
+  if (!match && (phone ?? phone2) && !opts.practice) await claimTexts(customer.id, (phone ?? phone2)!);
+  // A matched customer with no second number on file picks up the new one (unless it's already their main number).
+  if (match && phone2 && !match.phone2 && digits(match.phone) !== phone2)
+    await db.customer.update({ where: { id: match.id }, data: { phone2, phone2Label } });
   if (match && !match.leadSourceId && sourceId) await db.customer.update({ where: { id: match.id }, data: { leadSourceId: sourceId } });
-  if (same && !match) await db.activity.create({ data: { type: "note", body: `Same ${same.phone && phone && same.phone.endsWith(phone) ? "phone number" : "email"} as existing customer ${same.displayName}. Added as a separate customer because the name is different.`,
+  if (same && !match) await db.activity.create({ data: { type: "note", body: `Same ${[same.phone, same.phone2].some((n) => n && [phone, phone2].some((m) => m && n.endsWith(m))) ? "phone number" : "email"} as existing customer ${same.displayName}. Added as a separate customer because the name is different.`,
     customerId: customer.id, userId } });
 
   let propertyId: string | null = null;

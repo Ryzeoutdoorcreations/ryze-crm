@@ -33,7 +33,7 @@ export async function searchServiceCustomersAction(q: string) {
   if (term.length < 2) return [];
   const digits = term.replace(/\D/g, "");
   const rows = await db.customer.findMany({ where: { isTest: false, AND: [customerScope(session)], OR: [
-    { displayName: { contains: term, mode: "insensitive" } }, ...(digits.length >= 3 ? [{ phone: { contains: digits } }] : []),
+    { displayName: { contains: term, mode: "insensitive" } }, ...(digits.length >= 3 ? [{ phone: { contains: digits } }, { phone2: { contains: digits } }] : []),
     { email: { contains: term, mode: "insensitive" } }, { properties: { some: { street1: { contains: term, mode: "insensitive" } } } }] },
     orderBy: { displayName: "asc" }, take: 10, select: { id: true, displayName: true, billingCity: true, properties: { select: { street1: true, city: true }, take: 1 },
       _count: { select: { jobs: true } } } });

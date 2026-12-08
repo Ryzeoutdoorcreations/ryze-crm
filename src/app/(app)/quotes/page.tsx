@@ -7,15 +7,29 @@ import { usd } from "@/lib/format";
 import { SimpleList, filterChips, shortDate, addressLine, type ListRow } from "@/components/simple-list";
 import { QUOTE_STATUS } from "@/lib/status-labels";
 import { PROPERTY_ORDER } from "@/lib/properties";
+import { cookies } from "next/headers";
+import { ListSort } from "@/components/list-sort";
 
 const HEADING: Record<string, string> = { draft: "Drafts", awaiting: "Awaiting response", won: "Approved", archived: "Archived", discount: "Waiting for discount approval",
   approved_month: "Approved this month", sent_month: "Sent this month" };
 const PAGE = 50;
+const SORT_COOKIE = "quotes_sort";
+/** Sort choices: created date (newest/oldest) or sent date (newest/oldest; unsent quotes go last). */
+const SORTS: Record<string, { label: string; orderBy: Prisma.QuoteOrderByWithRelationInput[] }> = {
+  newest: { label: "Newest first", orderBy: [{ createdAt: "desc" }, { number: "desc" }] },
+  oldest: { label: "Oldest first", orderBy: [{ createdAt: "asc" }, { number: "asc" }] },
+  sent_new: { label: "Sent date, newest", orderBy: [{ sentAt: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }] },
+  sent_old: { label: "Sent date, oldest", orderBy: [{ sentAt: { sort: "asc", nulls: "last" } }, { createdAt: "asc" }] },
+};
 
-export default async function Quotes({ searchParams }: { searchParams: Promise<{ q?: string; status?: string; page?: string }> }) {
+export default async function Quotes({ searchParams }: { searchParams: Promise<{ q?: string; status?: string; page?: string; sort?: string }> }) {
   const session = await requireAccess("quotes");
   const { q = "", status = "", page = "1" } = await searchParams;
   const p = Math.max(1, Number(page) || 1);
+  // The address wins; otherwise use the last choice saved on this device; otherwise newest first.
+  const asked = (await searchParams).sort ?? (await cookies()).get(SORT_COOKIE)?.value ?? "";
+  const sort = SORTS[asked] ? asked : "newest";
+  const bySent = sort.startsWith("sent");
   const term = q.trim();
   const scope: Prisma.QuoteWhereInput = { customer: { isTest: false }, AND: [quoteScope(session)] };
   // This month in Arizona (always UTC-7).
@@ -55,14 +69,14 @@ export default async function Quotes({ searchParams }: { searchParams: Promise<{
   const trend = (d: number | null, unit = "%") => d === null ? <span className="text-slate-400">no {prevName} data to compare</span>
     : <span className={d > 0 ? "text-green-700" : d < 0 ? "text-red-700" : "text-slate-500"}>{d > 0 ? "▲" : d < 0 ? "▼" : "■"} {Math.abs(d)}{unit} vs {prevName} 1–{prevEnd.toLocaleDateString("en-US", { timeZone: "America/Phoenix", day: "numeric" })}</span>;
   const [rows, total, pending] = await Promise.all([
-    db.quote.findMany({ where, orderBy: { number: "desc" }, skip: (p - 1) * PAGE, take: PAGE, include: { customer: { select: { displayName: true, properties: { take: 1, orderBy: PROPERTY_ORDER, select: { street1: true, city: true } } } }, property: { select: { street1: true, city: true } } } }),
+    db.quote.findMany({ where, orderBy: SORTS[sort].orderBy, skip: (p - 1) * PAGE, take: PAGE, include: { customer: { select: { displayName: true, properties: { take: 1, orderBy: PROPERTY_ORDER, select: { street1: true, city: true } } } }, property: { select: { street1: true, city: true } } } }),
     db.quote.count({ where }),
     db.quote.count({ where: { discountStatus: "pending", ...quoteScope(session) } }),
   ]);
   const list: ListRow[] = rows.map((r) => {
     const [label, dot] = QUOTE_STATUS[r.status] ?? [r.status, "gray"];
     return { id: r.id, href: `/quotes/${r.id}`, name: r.customer.displayName,
-      sub: [shortDate(r.sentAt ?? r.createdAt), addressLine(r.property ?? r.customer.properties[0]) ?? r.title],
+      sub: [bySent ? (r.sentAt ? `Sent ${shortDate(r.sentAt)}` : "Not sent") : shortDate(r.createdAt), addressLine(r.property ?? r.customer.properties[0]) ?? r.title],
       status: { label, dot }, right: usd(r.total), flag: r.discountStatus === "pending" ? "Discount approval" : null };
   });
   const tiles = [
@@ -92,7 +106,8 @@ export default async function Quotes({ searchParams }: { searchParams: Promise<{
   if (pending) chipOpts.unshift(["discount", "Discount approval", pending]);
   return (
     <SimpleList title="Quotes" total={total} base="/quotes" icon="quote" term={term} placeholder="Search customer, address, title or #"
-      params={{ q: term, status }} chips={filterChips("status", status, chipOpts)} top={numbers}
+      params={{ q: term, status, sort: sort === "newest" ? "" : sort }}
+      sort={<ListSort value={sort} cookie={SORT_COOKIE} options={Object.entries(SORTS).map(([k, v]) => [k, v.label])} />} chips={filterChips("status", status, chipOpts)} top={numbers}
       heading={term ? `Results (${total.toLocaleString()})` : HEADING[status] ?? "Recent quotes"}
       rows={list} page={p} pageSize={PAGE} empty={term ? "No quotes match that search." : "No quotes here."}
       note={<>To start a new quote, open the customer and tap <b>New quote</b>.</>} />

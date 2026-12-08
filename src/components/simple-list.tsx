@@ -72,7 +72,7 @@ export function SimpleList(p: {
   chips: Chip[]; params: Record<string, string>;
   heading: string; rows: ListRow[]; page: number; pageSize: number; empty: string;
   top?: React.ReactNode; note?: React.ReactNode;
-  /** Shown on the right of the list heading (e.g. a Sort picker). */
+  /** Shown on the right of the list heading (e.g. Sort and date pickers); wraps under it on narrow phones. */
   sort?: React.ReactNode;
 }) {
   const href = (o: Record<string, string>) => {
@@ -93,9 +93,9 @@ export function SimpleList(p: {
       </div>
       {p.top}
       <section>
-        <div className="mb-1 flex items-center justify-between gap-3 px-1">
+        <div className="mb-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-1">
           <h2 className="min-w-0 truncate text-sm font-semibold text-slate-500">{p.heading}</h2>
-          {p.sort}
+          {p.sort && <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">{p.sort}</div>}
         </div>
         <RowList rows={p.rows} icon={p.icon} empty={p.empty} />
       </section>

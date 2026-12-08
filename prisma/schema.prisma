@@ -83,6 +83,7 @@ model User {
   chatReactions      ChatReaction[]
   pushSubscriptions  PushSubscription[]
   deviceTokens       DeviceToken[]
+  faceIdKeys         FaceIdKey[]
   notifications      Notification[]
   bugReports         BugReport[]
   aiUsage            AiUsage[]
@@ -138,6 +139,10 @@ model Customer {
   companyName       String?
   email             String?
   phone             String?
+  /// A second number, e.g. a spouse's or a work cell (David 2026-12-08). Calls/texts from the app use the rep's own phone.
+  phone2            String?
+  /// Whose the second number is: Spouse, Work, Partner… (free text)
+  phone2Label       String?
   billingStreet1    String?
   billingStreet2    String?
   billingCity       String?
@@ -200,6 +205,7 @@ model Customer {
   @@index([displayName])
   @@index([email])
   @@index([phone])
+  @@index([phone2])
   @@index([mergedIntoId, isTest, updatedAt])
   @@index([assignedToId])
 }
@@ -537,6 +543,8 @@ model Quote {
   discount             Decimal      @default(0) @db.Decimal(12, 2)
   sentAt               DateTime?
   viewedAt             DateTime?
+  /// Last "customer opened the quote" team alert (at most one a day, src/lib/alerts.ts)
+  viewAlertedAt        DateTime?
   approvedAt           DateTime?
   expiresAt            DateTime?
   jobberUrl            String?
@@ -1379,6 +1387,20 @@ model DeviceToken {
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   token      String   @unique
   platform   String   @default("ios")
+  createdAt  DateTime @default(now())
+  lastUsedAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+/// Face ID / Touch ID sign-in in the iPhone/iPad app (src/lib/face-id.ts). The phone keeps the random key in its
+/// Keychain behind Face ID; we only keep a SHA-256 hash. Removed when the person's password changes.
+model FaceIdKey {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  keyHash    String   @unique
+  device     String?
   createdAt  DateTime @default(now())
   lastUsedAt DateTime @default(now())
 

@@ -14,6 +14,7 @@ import { db } from "@/lib/db";
 import { EventGeofence } from "@/components/events/geofence";
 import { NativeApp } from "@/components/native-app";
 import { BugReporter } from "@/components/bug-reporter";
+import { FaceIdOffer } from "@/components/face-id";
 import { ThemeSync } from "@/components/theme-picker";
 import { asTheme } from "@/lib/theme";
 import { pendingPaperwork } from "@/lib/onboarding";
@@ -28,7 +29,7 @@ import { canManageTraining, currentRun } from "@/lib/tutorial-runs";
 async function logout() {
   "use server";
   await destroySession();
-  redirect("/login");
+  redirect("/login?out=1"); // signed out on purpose: the app doesn't pop up Face ID straight away
 }
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
@@ -58,6 +59,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <NativeApp />
       {/* Report a bug (More menu): keeps recent errors on this phone and opens the reporter with a screenshot. */}
       <BugReporter />
+      <FaceIdOffer />
       <ThemeSync theme={asTheme(session.user.theme)} />
       {/* Stays mounted after an auto clock-out so its notice survives the refresh. */}
       {can(session.perms, "events") && <EventGeofence entryId={clock && fenced ? clock.id : null} />}

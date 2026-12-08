@@ -33,7 +33,7 @@ export default async function Customers({ searchParams }: { searchParams: Promis
     ...(term ? { OR: [
       { displayName: { contains: term, mode: "insensitive" } },
       { email: { contains: term, mode: "insensitive" } },
-      ...(digits.length >= 3 ? [{ phone: { contains: digits } }] : []),
+      ...(digits.length >= 3 ? [{ phone: { contains: digits } }, { phone2: { contains: digits } }] : []),
       { billingStreet1: { contains: term, mode: "insensitive" } },
       { properties: { some: { OR: [{ street1: { contains: term, mode: "insensitive" } }, { city: { contains: term, mode: "insensitive" } }] } } },
     ] } : {}),

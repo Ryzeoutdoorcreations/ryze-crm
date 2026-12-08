@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import { db } from "@/lib/db";
 import { createSession, getSession } from "@/lib/auth";
 import { audit } from "@/lib/audit";
+import { FaceIdSignIn } from "@/components/face-id";
 
 async function login(formData: FormData) {
   "use server";
@@ -15,9 +16,9 @@ async function login(formData: FormData) {
   redirect("/");
 }
 
-export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string; deleted?: string }> }) {
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string; deleted?: string; out?: string }> }) {
   if (await getSession()) redirect("/");
-  const { error, deleted } = await searchParams;
+  const { error, deleted, out } = await searchParams;
   return (
     <main className="min-h-screen grid place-items-center bg-slate-100 px-4">
       <form action={login} className="w-full max-w-sm bg-white rounded-xl shadow-sm border border-slate-200 p-8 space-y-4">
@@ -28,6 +29,8 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           <p className="text-sm text-slate-500">Sign in to continue</p>
         </div>
         {deleted && <p className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-900">Your account was deleted and you&apos;ve been signed out.</p>}
+        {/* iPhone/iPad app 1.5+ only: Face ID / Touch ID. Pops up by itself unless they just signed out or typed a wrong password. */}
+        {!deleted && <FaceIdSignIn auto={!out && !error} />}
         {error && <p className="text-sm text-red-600">That email and password didn&apos;t match.</p>}
         <label className="block text-sm font-medium text-slate-700">Email
           <input name="email" type="email" required autoComplete="email" className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" />

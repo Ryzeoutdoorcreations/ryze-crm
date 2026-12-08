@@ -1,5 +1,6 @@
 import { notFound, redirect } from "next/navigation";
-import { alertChangesRequested, alertQuoteApproved } from "@/lib/alerts";
+import { alertChangesRequested, alertQuoteApproved, alertQuoteViewed, isBotAgent } from "@/lib/alerts";
+import { after } from "next/server";
 import { headers } from "next/headers";
 import type { Metadata } from "next";
 import { db } from "@/lib/db";
@@ -122,9 +123,16 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
     opportunity: { select: { owner: { select: { name: true, email: true, phone: true } } } },
     options: { orderBy: { order: "asc" }, include: { lineItems: { orderBy: { order: "asc" } } } } } });
   if (!q) notFound();
-  if (!q.viewedAt && !present) {
-    await db.quote.update({ where: { id: q.id }, data: { viewedAt: new Date(), status: q.status === "sent" ? "viewed" : q.status } });
-    await db.activity.create({ data: { type: "quote_viewed", body: `Customer opened quote #${q.number}`, customerId: q.customerId, opportunityId: q.opportunityId } });
+  // Only the customer counts as a view: not Present mode, not someone on the team signed in, and not a link preview / email scanner.
+  const customerView = !present && !isBotAgent((await headers()).get("user-agent")) && !(await getSession());
+  if (customerView) {
+    const firstView = !q.viewedAt;
+    if (firstView) {
+      await db.quote.update({ where: { id: q.id }, data: { viewedAt: new Date(), status: q.status === "sent" ? "viewed" : q.status } });
+      await db.activity.create({ data: { type: "quote_viewed", body: `Customer opened quote #${q.number}`, customerId: q.customerId, opportunityId: q.opportunityId } });
+    }
+    // 👀 alert to the rep (Settings › Automations › Quote alerts), after the page is sent so the customer never waits on it.
+    after(() => alertQuoteViewed(q.id, firstView));
   }
   const done = ["approved", "converted"].includes(q.status);
   const expired = !done && !!q.expiresAt && q.expiresAt < new Date();

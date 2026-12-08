@@ -93,3 +93,17 @@ export const crashGuard = {
     try { const v = localStorage.getItem(crashKey(name)); return v !== null && (v === "?" || !appBuild || v === appBuild); } catch { return false; }
   },
 };
+
+/**
+ * Face ID / Touch ID sign-in (ios/App/App/FaceId.swift, app 1.5+). The app keeps a sign-in key in the Keychain behind
+ * Face ID; src/components/face-id.tsx asks for it on the sign-in screen.
+ */
+export interface FaceIdPlugin {
+  status(): Promise<{ available: boolean; kind: "faceId" | "touchId" | "none"; saved: boolean; email: string }>;
+  save(o: { token: string; email: string; reason: string }): Promise<{ saved: boolean }>;
+  unlock(o: { reason: string }): Promise<{ token: string }>;
+  remove(): Promise<void>;
+}
+export const FaceId = registerPlugin<FaceIdPlugin>("FaceId");
+export const hasFaceId = () => Capacitor.isNativePlatform() && Capacitor.isPluginAvailable("FaceId");
+export const faceIdName = (kind: string) => (kind === "touchId" ? "Touch ID" : "Face ID");

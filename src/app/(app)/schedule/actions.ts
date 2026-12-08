@@ -26,16 +26,22 @@ const isNext = (e: unknown) => typeof e === "object" && e !== null && "digest" i
 export async function bookCustomerAppointmentAction(f: FormData) {
   const session = await requireAccess("scheduling", "create");
   const customerId = str(f, "customerId"), day = dayOf(f), time = str(f, "time");
+  const fromCustomer = str(f, "from") === "customer";
+  let apptId = "";
   try {
     if (!customerId) throw new Error("Pick the customer.");
     if (!day || !time) throw new Error("Pick a date and time.");
-    const { customer: c } = await bookForCustomer(session, { customerId, startAt: new Date(`${day}T${time}:00-07:00`), minutes: Number(str(f, "minutes")) || 90,
-      repId: str(f, "repId") || null, notes: str(f, "notes") || null, source: str(f, "source") || null });
-    revalidatePath(`/customers/${c.id}`);
+    const { customer: c, appointment } = await bookForCustomer(session, { customerId, startAt: new Date(`${day}T${time}:00-07:00`), minutes: Number(str(f, "minutes")) || 90,
+      repId: str(f, "repId") || null, notes: str(f, "notes") || null, source: str(f, "source") || null,
+      propertyId: str(f, "propertyId") || null, newDeal: str(f, "deal") === "new", from: fromCustomer ? "the customer page" : undefined });
+    apptId = appointment.id;
+    revalidatePath(`/customers/${c.id}`); revalidatePath("/new-leads"); revalidatePath("/pipeline");
   } catch (e) {
     if (isNext(e)) throw e;
     back(f, (e as Error).message);
   }
+  // Booked from the customer's page: go back there, with the new appointment open at the top.
+  if (fromCustomer) { revalidatePath("/schedule"); revalidatePath("/slots"); redirect(`/customers/${customerId}?appt=${apptId}&booked=1#appointments`); }
   done(day);
 }
 
@@ -144,7 +150,7 @@ export async function searchCalendarCustomersAction(q: string) {
   const term = q.trim();
   if (term.length < 2) return [];
   const rows = await db.customer.findMany({ where: { isTest: false, mergedIntoId: null, AND: [customerScope(s)], OR: [
-    { displayName: { contains: term, mode: "insensitive" } }, { phone: { contains: term.replace(/\D/g, "") || term } },
+    { displayName: { contains: term, mode: "insensitive" } }, { phone: { contains: term.replace(/\D/g, "") || term } }, { phone2: { contains: term.replace(/\D/g, "") || term } },
     { email: { contains: term, mode: "insensitive" } }, { billingStreet1: { contains: term, mode: "insensitive" } },
     { properties: { some: { street1: { contains: term, mode: "insensitive" } } } }] },
     orderBy: { updatedAt: "desc" }, take: 10,

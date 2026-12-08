@@ -11,6 +11,10 @@ import { formWhen, canEditEvent, canBookTimeOffFor } from "@/lib/calendar-items"
 import { TimeSelect } from "@/components/time-select";
 import { LiveBookingMap } from "@/components/live-booking-map";
 import { CustomerField, type CustomerHit } from "@/components/schedule/customer-field";
+import { AddressPick, type AddressOption } from "@/components/schedule/address-pick";
+import { OpenSlotsPicker } from "@/components/slots/open-slots-picker";
+import { canSeeSlots } from "@/lib/slot-access";
+import { PROPERTY_ORDER } from "@/lib/properties";
 import { bookCustomerAppointmentAction, saveTaskAction, saveEventAction, saveTimeOffAction } from "../actions";
 
 const TYPES = { appointment: "Sales appointment", task: "Task", event: "Event", timeoff: "Time off" } as const;
@@ -19,7 +23,7 @@ const field = "w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 te
 const lab = "block space-y-1 text-sm font-medium text-slate-700";
 
 /** The forms behind the Calendar's + button: sales appointment (existing customer), task, event, time off. Also edits. */
-export default async function NewCalendarItem({ searchParams }: { searchParams: Promise<{ type?: string; day?: string; id?: string; customer?: string; error?: string }> }) {
+export default async function NewCalendarItem({ searchParams }: { searchParams: Promise<{ type?: string; day?: string; id?: string; customer?: string; from?: string; error?: string }> }) {
   const session = await requireAccess("scheduling");
   const { user, perms } = session;
   const sp = await searchParams;
@@ -29,7 +33,7 @@ export default async function NewCalendarItem({ searchParams }: { searchParams: 
   const canBook = can(perms, "scheduling", "create");
   const manager = !user.role.ownRecordsOnly && can(perms, "scheduling", "edit");
   const id = sp.id ?? "";
-  const self = `/schedule/new?${new URLSearchParams(Object.entries({ type, day, id, customer: sp.customer }).filter(([, v]) => v) as [string, string][])}`;
+  const self = `/schedule/new?${new URLSearchParams(Object.entries({ type, day, id, customer: sp.customer, from: sp.from }).filter(([, v]) => v) as [string, string][])}`;
 
   const team = await db.user.findMany({ where: { deletedAt: null, active: true, role: { key: { notIn: ["installer", "pergola_installer"] } } }, orderBy: { name: "asc" }, select: { id: true, name: true } });
 
@@ -46,7 +50,16 @@ export default async function NewCalendarItem({ searchParams }: { searchParams: 
 
   const asHit = (c: { id: string; displayName: string; billingStreet1: string | null; billingCity: string | null; billingZip: string | null } | null | undefined): CustomerHit | null =>
     c ? { id: c.id, name: c.displayName, street: c.billingStreet1 ?? "", city: c.billingCity ?? "", zip: c.billingZip ?? "" } : null;
-  const preCustomer = sp.customer ? await db.customer.findFirst({ where: { id: sp.customer, AND: [customerScope(session)] }, select: { id: true, displayName: true, billingStreet1: true, billingCity: true, billingZip: true } }) : null;
+  const preCustomer = sp.customer ? await db.customer.findFirst({ where: { id: sp.customer, AND: [customerScope(session)] }, select: { id: true, displayName: true, billingStreet1: true, billingCity: true, billingZip: true,
+    properties: { orderBy: PROPERTY_ORDER, select: { id: true, name: true, street1: true, city: true, zip: true } },
+    opportunities: { where: { stage: { isWon: false, isLost: false } }, orderBy: { updatedAt: "desc" }, take: 1, select: { id: true, title: true, stage: { select: { key: true, name: true } } } } } }) : null;
+  // Booked from the customer's page (Ron, 2026-12-08): back goes to the customer, and booking returns there.
+  const fromCustomer = sp.from === "customer" && !!preCustomer;
+  const addresses: AddressOption[] = (preCustomer?.properties ?? []).map((p) => ({ id: p.id, street: p.street1 ?? "", city: p.city ?? "", zip: p.zip ?? "",
+    label: [p.name, [p.street1, p.city].filter(Boolean).join(", ")].filter(Boolean).join(" · ") || "Address" }));
+  // An open deal still at the lead stage is this booking's deal. Further along (quoted, rehash…), new work usually means a new deal.
+  const openDeal = type === "appointment" ? preCustomer?.opportunities[0] ?? null : null;
+  const freshDeal = !!openDeal && ["new_lead", "contact_attempted"].includes(openDeal.stage.key);
 
   const tabs = (Object.keys(TYPES) as Type[]).filter((t) => (t === "appointment" || t === "event" ? canBook : true));
   if (!tabs.includes(type)) notFound();
@@ -83,9 +96,10 @@ export default async function NewCalendarItem({ searchParams }: { searchParams: 
 
   return (
     <div className="mx-auto max-w-2xl space-y-4 pb-24">
-      <Link href={`/schedule${day === today ? "" : `?day=${day}`}`} className="text-sm text-violet-700 hover:underline">← Calendar</Link>
+      {fromCustomer ? <Link href={`/customers/${preCustomer!.id}`} className="text-sm text-violet-700 hover:underline">← {preCustomer!.displayName}</Link>
+        : <Link href={`/schedule${day === today ? "" : `?day=${day}`}`} className="text-sm text-violet-700 hover:underline">← Calendar</Link>}
       <h1 className="text-2xl font-bold text-slate-900">{title}</h1>
-      {!editing && (
+      {!editing && !fromCustomer && (
         <nav className="flex gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1">
           {tabs.map((t) => (
             <Link key={t} href={`/schedule/new?type=${t}&day=${day}`} className={`flex-1 whitespace-nowrap rounded-lg px-3 py-2 text-center text-sm ${t === type ? "bg-white font-semibold text-slate-900 shadow-sm" : "text-slate-600"}`}>{TYPES[t]}</Link>
@@ -97,8 +111,22 @@ export default async function NewCalendarItem({ searchParams }: { searchParams: 
       {type === "appointment" && (
         <form action={bookCustomerAppointmentAction} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4">
           <input type="hidden" name="back" value={self} />
+          {fromCustomer && <input type="hidden" name="from" value="customer" />}
           <div className="space-y-1"><p className="text-sm font-medium text-slate-700">Customer</p><CustomerField initial={asHit(preCustomer)} required /></div>
-          <p className="text-sm text-slate-500">Someone new? <Link href={`/leads?add=1&apptDate=${day}`} className="font-medium text-violet-700 hover:underline">Book a new lead</Link> instead.</p>
+          {!fromCustomer && <p className="text-sm text-slate-500">Someone new? <Link href={`/leads?add=1&apptDate=${day}`} className="font-medium text-violet-700 hover:underline">Book a new lead</Link> instead.</p>}
+          {addresses.length > 1 && <label className={lab}><span>Which address?</span><AddressPick options={addresses} className={field} /></label>}
+          {openDeal && (
+            <fieldset className="space-y-1.5">
+              <legend className="text-sm font-medium text-slate-700">Deal</legend>
+              <label className="flex items-start gap-2 rounded-xl border border-slate-200 px-3 py-2.5 has-[:checked]:border-violet-500 has-[:checked]:bg-violet-50">
+                <input type="radio" name="deal" value="new" defaultChecked={!freshDeal} className="mt-1 h-4 w-4 accent-violet-700" />
+                <span><span className="block text-base font-medium text-slate-900">New project</span><span className="block text-sm text-slate-500">Starts a new deal, Booked in the Lead pipeline</span></span></label>
+              <label className="flex items-start gap-2 rounded-xl border border-slate-200 px-3 py-2.5 has-[:checked]:border-violet-500 has-[:checked]:bg-violet-50">
+                <input type="radio" name="deal" value="open" defaultChecked={freshDeal} className="mt-1 h-4 w-4 accent-violet-700" />
+                <span><span className="block text-base font-medium text-slate-900">Their open deal</span><span className="block text-sm text-slate-500">{openDeal.title} · {openDeal.stage.name}</span></span></label>
+            </fieldset>
+          )}
+          {canSeeSlots(perms, user.role.ownRecordsOnly) && <OpenSlotsPicker dateField="day" timeField="time" />}
           <div className="grid grid-cols-2 gap-3">
             <label className={lab}><span>Date</span><input type="date" name="day" defaultValue={day} min={today} required className={field} /></label>
             <label className={lab}><span>Time</span><TimeSelect name="time" defaultValue="10:00" required className={field} /></label>

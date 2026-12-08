@@ -541,6 +541,8 @@ model Quote {
   discount             Decimal      @default(0) @db.Decimal(12, 2)
   sentAt               DateTime?
   viewedAt             DateTime?
+  /// Last "customer opened the quote" team alert (at most one a day, src/lib/alerts.ts)
+  viewAlertedAt        DateTime?
   approvedAt           DateTime?
   expiresAt            DateTime?
   jobberUrl            String?

@@ -193,6 +193,10 @@ export async function photoAccess(s: Session, p: { customerId: string; jobId: st
   if (c) return c;
   if (p.jobId && can(s.perms, "production")) return "view";
   if (p.jobId && can(s.perms, "projects") && (await crewOnJob(s, p.jobId))) return "add";
+  // The customer's own photos (no job) show on their jobs, so production and the job's crew can look at them.
+  if (!p.jobId && can(s.perms, "production")) return "view";
+  if (!p.jobId && can(s.perms, "projects") && s.user.crewMember
+    && (await db.visit.findFirst({ where: { job: { customerId: p.customerId }, assignments: { some: { crewMemberId: s.user.crewMember.id } } }, select: { id: true } }))) return "view";
   return null;
 }
 
@@ -244,15 +248,24 @@ export async function customerPhotos(s: Session, customerId: string) {
   };
 }
 
-/** One job's photos (job page, My jobs, service calls). */
+/**
+ * One job's photos (job page, My jobs, service calls): the job's own photos plus the customer's photos that aren't filed
+ * under any job (site survey photos, and photos added on the customer or at "Pick install date" before or after signing).
+ * David (2026-12-09): photos added after the quote was signed didn't show on the job, and the job still said photos were missing.
+ */
 export async function jobPhotos(s: Session, jobId: string) {
-  const [rows, reqs] = await Promise.all([
-    db.jobPhoto.findMany({ where: { jobId, punchItemId: null, ...READY }, orderBy: [{ takenAt: "desc" }, { createdAt: "desc" }], select: PHOTO_SELECT }),
+  const job = await db.job.findUniqueOrThrow({ where: { id: jobId }, select: { customerId: true, quoteId: true } });
+  const [rows, reqs, designs] = await Promise.all([
+    db.jobPhoto.findMany({ where: { punchItemId: null, ...READY, OR: [{ jobId }, { customerId: job.customerId, jobId: null }] },
+      orderBy: [{ takenAt: "desc" }, { createdAt: "desc" }], select: PHOTO_SELECT }),
     activeRequirements(),
+    quoteDesigns(job.quoteId),
   ]);
   return {
     photos: rows.map((r) => photoView(r, s.user.id)),
-    requirements: reqs.filter((r) => (JOB_TAGS as string[]).includes(r.phase)).map((r) => ({ id: r.id, name: r.name, phase: r.phase, help: r.help })),
+    // Site survey photos count too; a design on the signed quote stands in for the design screenshot (like installPhotoGate).
+    requirements: reqs.filter((r) => ([...JOB_TAGS, "site_survey"] as string[]).includes(r.phase) && !(designs.length && r.phase === "site_survey" && isDesignRequirement(r.name)))
+      .map((r) => ({ id: r.id, name: r.name, phase: r.phase, help: r.help, requiredToBook: r.requiredToBook })),
   };
 }
 

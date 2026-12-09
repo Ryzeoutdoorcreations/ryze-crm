@@ -24,9 +24,11 @@ const mins = (s: number | null) => (s ? `${Math.floor(s / 60)}:${String(Math.rou
  * Photos and videos, CompanyCam style: required photo checklist, quick camera, filter by tag, a timeline by day,
  * a full-screen viewer with markup, and (on the customer) the customer photo page link.
  */
-export function PhotoBoard({ photos, requirements, customerId, jobs = [], jobId, access, tags, share, defaultTag }: {
+export function PhotoBoard({ photos, requirements, customerId, jobs = [], jobId, access, tags, share, defaultTag, later = [] }: {
   photos: BoardPhoto[]; requirements: ReqOption[]; customerId: string; jobs?: Job[]; jobId?: string;
   access: "manage" | "add" | "view"; tags: string[]; share?: { token: string; viewedAt: string | null } | null; defaultTag?: string;
+  /** Tags whose required photos aren't due yet (After photos before the install is done): listed, but not counted as missing. */
+  later?: string[];
 }) {
   const router = useRouter();
   const [filter, setFilter] = useState("all");
@@ -48,7 +50,8 @@ export function PhotoBoard({ photos, requirements, customerId, jobs = [], jobId,
     for (const p of photos) if (p.requirementId && (!JOB_TAGS.includes(p.tag) || !fileJob || p.jobId === fileJob)) m.set(p.requirementId, (m.get(p.requirementId) ?? 0) + 1);
     return m;
   }, [photos, fileJob]);
-  const missing = reqs.filter((r) => !have.get(r.id)).length;
+  const missing = reqs.filter((r) => !have.get(r.id) && !later.includes(r.phase)).length;
+  const dueLater = reqs.filter((r) => !have.get(r.id) && later.includes(r.phase)).length;
 
   const shown = filter === "all" ? photos : filter === "shared" ? photos.filter((p) => p.shared) : filter === "video" ? photos.filter((p) => p.video) : photos.filter((p) => p.tag === filter);
   const days = useMemo(() => {
@@ -91,7 +94,7 @@ export function PhotoBoard({ photos, requirements, customerId, jobs = [], jobId,
         <details open={missing > 0 && photos.length < 6} className="group rounded-xl border border-slate-200 bg-white">
           <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3">
             <span className="font-semibold text-slate-900">Required photos</span>
-            <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${missing ? "bg-amber-100 text-amber-800" : "bg-green-100 text-green-800"}`}>{missing ? `${missing} missing` : "All done ✓"}</span>
+            <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${missing ? "bg-amber-100 text-amber-800" : dueLater ? "bg-slate-100 text-slate-600" : "bg-green-100 text-green-800"}`}>{missing ? `${missing} missing` : dueLater ? `${dueLater} due after install` : "All done ✓"}</span>
             <span className="ml-auto text-slate-400 transition-transform group-open:rotate-90" aria-hidden>›</span>
           </summary>
           <div className="space-y-3 border-t border-slate-100 px-4 py-3">

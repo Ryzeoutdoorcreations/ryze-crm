@@ -12,7 +12,7 @@ import { audit } from "./audit";
 import { advanceDeal, moveDeal, salesStage } from "./sales-flow";
 import { claimTexts } from "./customer-texts";
 import { alertRepAboutAppointment } from "./rep-alerts";
-import type { Qualifying } from "./qualify";
+import { withQualifyingNote, type Qualifying } from "./qualify";
 
 export type LeadInput = {
   firstName?: string; lastName?: string; name?: string; phone?: string; email?: string;
@@ -93,7 +93,7 @@ export async function createLead(input: LeadInput, userId: string | null, opts: 
   const qual = input.qualifying && Object.keys(input.qualifying).length ? input.qualifying : null;
   if (open) {
     // Newer answers from this inquiry update the open deal; questions left blank keep what it had.
-    if (qual) await db.opportunity.update({ where: { id: open.id }, data: qual });
+    if (qual) { await db.opportunity.update({ where: { id: open.id }, data: qual }); await syncQualifyingNotes(open.id); }
     if (!open.campaign && clean(input.campaign)) await db.opportunity.update({ where: { id: open.id }, data: { campaign: clean(input.campaign) } });
     await db.activity.create({ data: { type: "lead_repeat", body: `New inquiry from an existing customer (${what})${input.notes ? `: ${clean(input.notes)}` : ""}`, customerId: customer.id, opportunityId: open.id, userId } });
     await audit(userId, "opportunity", open.id, "lead_repeat", { source: input.source ?? null });
@@ -181,7 +181,7 @@ export async function bookAppointment(p: { opportunityId: string; repId?: string
   const repId = p.repId || null;
   if (repId) await checkClash(repId, p.startAt, endAt);
   const appt = await db.appointment.create({ data: { type: "sales", startAt: p.startAt, endAt, customerId: opp.customerId, opportunityId: opp.id,
-    assignedToId: repId, notes: p.notes || null } });
+    assignedToId: repId, notes: withQualifyingNote(p.notes, opp) } });
   await db.opportunity.update({ where: { id: opp.id }, data: { ownerId: opp.ownerId ?? repId, setterId: opp.setterId ?? userId, firstContactAt: opp.firstContactAt ?? new Date() } });
   const rep = repId ? await db.user.findUnique({ where: { id: repId }, select: { name: true } }) : null;
   await db.activity.create({ data: { type: "appointment", body: `Appointment booked for ${azTime(p.startAt)}${rep ? ` with ${rep.name}` : ", rep to be assigned"}`,
@@ -194,6 +194,27 @@ export async function bookAppointment(p: { opportunityId: string; repId?: string
   if (repId) await repIntroMessage(appt.id, userId);
   if (repId) await alertRepAboutAppointment(appt.id, repId, userId);
   return appt;
+}
+
+const QUAL_SELECT = { qualTimeline: true, qualBudget: true, qualDecisionMakers: true, qualProjects: true, qualHomeowner: true, qualFinancing: true } as const;
+
+/**
+ * Rewrites the "Qualifying:" line in the notes of a deal's upcoming sales appointments after its qualifying answers change
+ * (src/lib/qualify.ts withQualifyingNote). Ran, no-show and cancelled ones keep what they had then.
+ */
+export async function syncQualifyingNotes(opportunityId: string) {
+  const opp = await db.opportunity.findUnique({ where: { id: opportunityId }, select: QUAL_SELECT });
+  if (!opp) return 0;
+  const appts = await db.appointment.findMany({ where: { opportunityId, type: "sales", status: { in: ["scheduled", "confirmed"] } }, select: { id: true, notes: true } });
+  let n = 0;
+  for (const a of appts) {
+    const notes = withQualifyingNote(a.notes, opp);
+    if (notes === (a.notes ?? null)) continue;
+    await db.appointment.update({ where: { id: a.id }, data: { notes } });
+    await pushAppointmentToSiroQuietly(a.id);
+    n++;
+  }
+  return n;
 }
 
 /** Assigns (or changes, or clears) the rep on an appointment. The deal's owner follows the rep. */
@@ -342,6 +363,11 @@ async function setAppointmentStatusQuiet(appointmentId: string, userId: string, 
 export async function rescheduleAppointment(appointmentId: string, startAt: Date, repId: string | null | undefined, userId: string | null, opts: { minutes?: number; notes?: string | null; note?: string } = {}) {
   const a = await db.appointment.findUniqueOrThrow({ where: { id: appointmentId } });
   if (!["scheduled", "confirmed"].includes(a.status)) throw new Error("Only upcoming appointments can be moved.");
+  // New notes keep the "Qualifying:" line on top (the edit box leaves it out; it follows the deal's answers).
+  if (opts.notes !== undefined && a.type === "sales" && a.opportunityId) {
+    const q = await db.opportunity.findUnique({ where: { id: a.opportunityId }, select: QUAL_SELECT });
+    if (q) opts = { ...opts, notes: withQualifyingNote(opts.notes, q) };
+  }
   const endAt = new Date(startAt.getTime() + (opts.minutes ? opts.minutes * 60_000 : a.endAt.getTime() - a.startAt.getTime()));
   const rep = repId === undefined ? a.assignedToId : repId;
   if (rep) await checkClash(rep, startAt, endAt, a.id);

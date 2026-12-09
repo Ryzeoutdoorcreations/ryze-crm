@@ -8,6 +8,7 @@ import { ownAppointment, ownOpportunity } from "@/lib/scope";
 import { qualifyingFromForm, qualifyingLine } from "@/lib/qualify";
 import { saveCheckin, type NoSaleInput } from "@/lib/no-sale";
 import { audit } from "@/lib/audit";
+import { syncQualifyingNotes } from "@/lib/leads";
 
 /** Customer page "Qualifying" card: edits the deal's timeline, budget, decision makers… (setters, office, the deal's rep). */
 export async function saveQualifyingAction(formData: FormData) {
@@ -21,7 +22,8 @@ export async function saveQualifyingAction(formData: FormData) {
   const line = qualifyingLine(data);
   await db.activity.create({ data: { type: "note", body: `Qualifying updated${line ? `: ${line}` : " (cleared)"}`, customerId: o.customerId, opportunityId: id, userId: session.user.id } });
   await audit(session.user.id, "opportunity", id, "qualifying", data);
-  revalidatePath(`/customers/${o.customerId}`); revalidatePath("/new-leads"); revalidatePath("/pipeline");
+  await syncQualifyingNotes(id);
+  revalidatePath(`/customers/${o.customerId}`); revalidatePath("/new-leads"); revalidatePath("/pipeline"); revalidatePath("/calendar");
   redirect(`/customers/${o.customerId}?qualified=1#qualifying`);
 }
 

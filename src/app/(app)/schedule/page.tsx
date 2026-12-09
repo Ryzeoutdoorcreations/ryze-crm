@@ -23,6 +23,7 @@ import { MonthPill } from "@/components/schedule/month-pill";
 import { WeekStrip } from "@/components/schedule/week-strip";
 import { FilterSheet } from "@/components/schedule/filter-sheet";
 import { FitHeight } from "@/components/schedule/fit-height";
+import { splitQualifyingNote } from "@/lib/qualify";
 
 const TZ = "America/Phoenix";
 const START_HOUR = 7, END_HOUR = 21, HOUR_PX = 56;
@@ -157,6 +158,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
             <span className="block text-sm leading-snug text-slate-600">{TYPE_LABEL[a.type] ?? a.type}{a.status !== "scheduled" ? ` · ${a.status === "confirmed" && a.unconfirmedIssued ? "⚠ Unconfirmed issued" : STATUS_LABEL[a.status] ?? a.status}` : ""}</span>
             <span className="block text-sm leading-snug text-slate-700">{clock(a.startAt)} – {clock(a.endAt)}</span>
             {address(a) && <span className="block text-sm leading-snug text-slate-600 line-clamp-2">{address(a)}{a.customer.billingCity ? ` · ${regionOf(a.customer.billingCity)}` : ""}</span>}
+            {splitQualifyingNote(a.notes).qualifying && <span className="block text-xs leading-snug text-violet-800 line-clamp-2">{splitQualifyingNote(a.notes).qualifying}</span>}
             {withRep && (
               <span className={`flex items-center gap-1.5 text-sm ${a.assignedTo ? "text-slate-700" : "font-medium text-amber-700"}`}>
                 <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: color(a.assignedToId) }} />{a.assignedTo?.name ?? "No rep yet"}{shadowNote(a)}

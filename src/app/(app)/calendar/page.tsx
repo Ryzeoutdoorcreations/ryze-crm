@@ -13,6 +13,7 @@ import { dayMap } from "@/lib/day-map";
 import { appointmentScope, myAppointments } from "@/lib/scope";
 import { ShadowPicker } from "@/components/shadow-picker";
 import { DayMapPanel } from "@/components/day-map-panel";
+import { splitQualifyingNote } from "@/lib/qualify";
 
 const TZ = "America/Phoenix";
 const ymd = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: TZ });
@@ -128,7 +129,8 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                     ? <ShadowPicker key={`sh-${a.id}-${a.assignedToId ?? ""}-${a.shadows.map((x) => x.id).join()}`} appointmentId={a.id} primaryId={a.assignedToId} shadows={a.shadows} reps={reps} />
                     : a.shadows.length > 0 && <span className="text-sm text-indigo-700">{a.shadows.some((x) => x.id === user.id) ? "You're shadowing" : `+ ${a.shadows.map((x) => x.name).join(", ")} shadowing`}</span>}
                   <span className={`ml-auto text-xs rounded px-2 py-0.5 ${a.status === "confirmed" && a.unconfirmedIssued ? UNCONFIRMED_PILL : STATUS_STYLE[a.status] ?? ""}`}>{a.status === "confirmed" && a.unconfirmedIssued ? "⚠ " : ""}{statusWords(a)}</span>
-                  {a.notes && <p className="basis-full text-sm text-slate-600">{a.notes}</p>}
+                  {splitQualifyingNote(a.notes).qualifying && <p className="basis-full rounded-md bg-violet-50 px-2 py-1 text-sm text-violet-950"><span className="font-medium text-violet-800">Qualifying: </span>{splitQualifyingNote(a.notes).qualifying}</p>}
+                  {splitQualifyingNote(a.notes).rest && <p className="basis-full whitespace-pre-wrap text-sm text-slate-600">{splitQualifyingNote(a.notes).rest}</p>}
                   <div className="basis-full flex flex-wrap gap-2 items-center">
                     {edit && (!own || a.assignedToId === user.id) && (
                       <AppointmentStatusButtons appointmentId={a.id} customer={a.customer.displayName} done={STATUS_WORDS}

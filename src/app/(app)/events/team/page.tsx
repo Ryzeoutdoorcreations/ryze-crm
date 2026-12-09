@@ -64,7 +64,7 @@ export default async function EventsTeamPage({ searchParams }: { searchParams: P
           </Link></li>))}
         {!active.length && <li className="px-4 py-6 text-center text-sm text-slate-500">No brand ambassadors yet. Add your first one below.</li>}
       </ul>
-      {pay && <p className="text-xs text-slate-500">Pay for {periodLabel(period)}: hours × each person&apos;s hourly rate, plus mileage (round trip − {cfg.deductMiles} mi a day, × ${cfg.mileageRate}/mi), plus {usd(cfg.ranBonus)} per ran appointment or {usd(cfg.soldBonus)} per sold one. Change the amounts in <Link href="/settings/events" className="text-violet-700 hover:underline">Settings › Events</Link>.</p>}
+      {pay && <p className="text-xs text-slate-500">Pay for {periodLabel(period)}: hours × each person&apos;s hourly rate, plus mileage (round trip − {cfg.deductMiles} mi a day, × ${cfg.mileageRate}/mi), plus {usd(cfg.ranBonus)} per ran appointment or {usd(cfg.soldBonus)} per sold one (split 50/50 when two brand ambassadors set the lead together). Change the amounts in <Link href="/settings/events" className="text-violet-700 hover:underline">Settings › Events</Link>.</p>}
 
       <details className="rounded-xl border border-slate-200 bg-white p-4" open={!active.length}>
         <summary className="cursor-pointer font-semibold text-slate-900">+ Add a brand ambassador</summary>

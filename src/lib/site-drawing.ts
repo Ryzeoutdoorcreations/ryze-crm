@@ -82,7 +82,25 @@ export type SatFit = { rot: number; scale: number; dx: number; dy: number };
 export type DesignTag = "pergola" | "bbq" | "firepit";
 export const isDesignTag = (v: unknown): v is DesignTag => v === "pergola" || v === "bbq" || v === "firepit";
 export type ModelSpot = { kind: "pergola" | "bbq" | "firepit"; at: Pt; rot: number; hidden?: boolean; auto?: boolean };
-export type DrawingData = { center: Pt; zoom: number; shapes: Shape[]; satellite?: boolean; origin?: Pt; sat?: SatFit; models?: ModelSpot[] };
+/**
+ * A picture put under the drawing to trace over (David 2026-12-09): a Moasure layout exported as a picture, a screenshot, a
+ * plot plan. The picture itself is stored on the drawing row (SiteDrawing.traceData); this is where it sits.
+ * `v` changes whenever a new picture is uploaded. `w`/`h` are its size in pixels; `x`/`y` its middle in grid feet;
+ * `ftPerPx` its scale (set by "Scale image": drag along a known length and type it); `rot` degrees clockwise.
+ */
+export type TraceFit = { v: string; w: number; h: number; x: number; y: number; ftPerPx: number; rot: number; opacity: number; locked?: boolean; hidden?: boolean };
+export type DrawingData = { center: Pt; zoom: number; shapes: Shape[]; satellite?: boolean; origin?: Pt; sat?: SatFit; models?: ModelSpot[]; trace?: TraceFit };
+
+/** Cleans a saved TraceFit (null when it isn't one). */
+export function cleanTrace(raw: unknown): TraceFit | null {
+  const t = raw as Partial<TraceFit> | null;
+  const n = (v: unknown, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : null);
+  if (!t || typeof t !== "object" || typeof t.v !== "string" || !/^[a-z0-9]{1,20}$/i.test(t.v)) return null;
+  const w = n(t.w, 1, 20000), h = n(t.h, 1, 20000), x = n(t.x, -1e5, 1e5), y = n(t.y, -1e5, 1e5), f = n(t.ftPerPx, 1e-5, 100);
+  if (w === null || h === null || x === null || y === null || f === null) return null;
+  return { v: t.v, w, h, x, y, ftPerPx: f, rot: ((n(t.rot, -1e4, 1e4) ?? 0) % 360 + 540) % 360 - 180, opacity: n(t.opacity, 0.1, 1) ?? 0.6,
+    ...(t.locked === true ? { locked: true } : {}), ...(t.hidden === true ? { hidden: true } : {}) };
+}
 
 /** Colours for lines (bottom bar › Line). */
 export const LINE_COLORS: { key: string; label: string; color: string }[] = [
@@ -409,7 +427,8 @@ export function cleanDrawing(raw: unknown): DrawingData {
   }).filter((m, i, a) => a.findIndex((x) => x.kind === m.kind) === i);
   const sat = r.sat && typeof r.sat === "object" ? { rot: num(r.sat.rot, 0) % 360, scale: Math.min(5, Math.max(0.2, num(r.sat.scale, 1))), dx: Math.max(-1e5, Math.min(1e5, num(r.sat.dx, 0))), dy: Math.max(-1e5, Math.min(1e5, num(r.sat.dy, 0))) } : null;
   return { center: pt(r.center) ?? [33.3, -111.84], zoom: Math.min(23, Math.max(3, num(r.zoom, 20))), shapes, satellite: r.satellite !== false, ...(pt(r.origin) ? { origin: pt(r.origin)! } : {}),
-    ...(sat && (sat.rot || sat.scale !== 1 || sat.dx || sat.dy) ? { sat } : {}), ...(models.length ? { models } : {}) };
+    ...(sat && (sat.rot || sat.scale !== 1 || sat.dx || sat.dy) ? { sat } : {}), ...(models.length ? { models } : {}),
+    ...(cleanTrace(r.trace) ? { trace: cleanTrace(r.trace)! } : {}) };
 }
 
 /**

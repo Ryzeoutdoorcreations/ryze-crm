@@ -2476,6 +2476,9 @@ model SiteDrawing {
   /// Latest picture of the drawing (PNG), made when the quote is filled in
   imageMime     String?
   imageData     Bytes?
+  /// Picture to trace over (Add image: a Moasure layout, screenshot or plot plan); where it sits is data.trace
+  traceMime     String?
+  traceData     Bytes?
   createdById   String?
   updatedById   String?
   createdAt     DateTime @default(now())

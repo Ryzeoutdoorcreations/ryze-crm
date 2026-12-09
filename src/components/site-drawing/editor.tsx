@@ -21,10 +21,11 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, footprintFt, isOutline, isReference, itemQty, LINE_COLORS, measureAll, ROLL_FT, symbolFt,
-  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, turfRollsXY, rollsText, OPS_FALLBACK, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
+  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, turfRollsXY, rollsText, OPS_FALLBACK, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type TraceFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
-import { saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook } from "@/app/(app)/drawings/actions";
+import { saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook, saveDrawingTrace, removeDrawingTrace } from "@/app/(app)/drawings/actions";
+import { readTraceFile } from "./trace-image";
 import { drawingPicture } from "./picture";
 import dynamic from "next/dynamic";
 import type { PieceMove, YardDesigns } from "./yard-3d";
@@ -112,7 +113,7 @@ function PatioChip({ on, onClick }: { on: boolean; onClick: () => void }) {
     <span className="grid h-9 w-9 place-items-center rounded-lg border border-slate-300 bg-stone-200 text-lg">⛱️</span>
     <span className="w-full text-center">Covered patio</span></button>;
 }
-type Tool = "select" | "multi" | "lines" | "pen" | "rect" | "wall" | "symbol" | "fill" | "distance" | "text" | "callout" | "roll" | "calibrate" | "door";
+type Tool = "select" | "multi" | "lines" | "pen" | "rect" | "wall" | "symbol" | "fill" | "distance" | "text" | "callout" | "roll" | "calibrate" | "door" | "imgcal" | "imgmove";
 type Group = "draw" | "fill" | "measure" | "annotate" | "multi" | "product";
 type Panel = "none" | "shape" | "list" | "quote" | "import" | "products";
 /** What the next drawn shape becomes: a price book product's type (ArcSite: pick the product, then draw it), or a measurement. */
@@ -129,6 +130,7 @@ type Gesture =
   | { k: "cline"; down: XY; moved: boolean; cur: XY[]; raw: XY[]; fresh: boolean; sid: string | null; hadDraft: boolean }
   | { k: "roll"; a: XY; down: XY; moved: boolean }
   | { k: "cal"; a: XY }
+  | { k: "img"; start: XY; x0: number; y0: number }
   | { k: "pen"; pts: XY[]; sid: string | null }
   | { k: "rect"; a: XY; sid: string | null }
   | { k: "box"; a: XY; sid: string | null; down: XY }
@@ -178,12 +180,13 @@ const ICON = {
   undo: "M9 14L4 9l5-5M4 9h11a5 5 0 010 10h-3",
   redo: "M15 14l5-5-5-5M20 9H9a5 5 0 000 10h3",
   layers: "M12 3l9 5-9 5-9-5zM3 13l9 5 9-5",
+  image: "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9.5a1 1 0 100-.01",
   roll: "M3 7h14v10H3zM17 7a3 5 0 010 10M7 7v10M11 7v10",
   lineStyle: "M3 6h18M3 12h4M10 12h4M17 12h4M3 18h.01M7 18h.01M11 18h.01M15 18h.01M19 18h.01",
   front: "M8 8h12v12H8zM4 4h10v3M4 4v10h3",
   calibrate: "M3 17L17 3l4 4L7 21zM7 13l2 2M10 10l2 2M13 7l2 2",
 };
-type ToolDef = { key: Tool | "moasure"; label: string; icon: string; measure?: boolean };
+type ToolDef = { key: Tool | "moasure" | "image"; label: string; icon: string; measure?: boolean };
 const MENUS: Record<Exclude<Group, "product">, ToolDef[]> = {
   draw: [
     { key: "lines", label: "Continuous Lines", icon: ICON.lines },
@@ -191,6 +194,7 @@ const MENUS: Record<Exclude<Group, "product">, ToolDef[]> = {
     { key: "rect", label: "Rectangle", icon: ICON.rect },
     { key: "symbol", label: "Symbols", icon: ICON.symbol },
     { key: "moasure", label: "Measure with Moasure app", icon: ICON.moasure },
+    { key: "image", label: "Add image (Moasure layout, plan)", icon: ICON.image },
   ],
   fill: [{ key: "fill", label: "Pick Internal Point", icon: ICON.pick }],
   measure: [
@@ -257,6 +261,8 @@ const HINT: Record<Exclude<Tool, "select">, string> = {
   roll: `Drag along the yard to roll out the turf. It's ${ROLL_FT} ft wide; drag a short end later to change the length.`,
   door: "Tap the house wall where the door goes. It snaps onto the wall; drag it along the wall after.",
   calibrate: "Drag along something in the satellite picture you know the length of (a garage door, a house wall). Then type its real length.",
+  imgcal: "Scale the image: drag from one end of a side you know the length of (a Moasure measurement, a house wall) to the other. Then type its real length.",
+  imgmove: "Drag the image to line it up. Two fingers still zoom.",
 };
 const rid = () => Math.random().toString(36).slice(2, 10);
 const usd = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
@@ -391,7 +397,10 @@ export function SiteDrawingEditor(p: Props) {
   /** Which pop-up sits above the bottom bar: Rotate's angles, Line's styles and colours, or Layer's front/back */
   const [pop, setPop] = useState<"turn" | "style" | "layer" | "rolls" | "fillpick" | null>(null);
   const [sat, setSat] = useState<SatFit>(p.data.sat ?? { rot: 0, scale: 1, dx: 0, dy: 0 });
-  const [bgMenu, setBgMenu] = useState<"menu" | "rotate" | null>(null);
+  const [bgMenu, setBgMenu] = useState<"menu" | "rotate" | "image" | null>(null);
+  /** Add image (David 2026-12-09): a Moasure layout / screenshot / plan under the drawing to trace over */
+  const [trace, setTrace] = useState<TraceFit | null>(p.data.trace ?? null);
+  const traceInput = useRef<HTMLInputElement>(null);
   const symbolMode = p.mode === "symbol";
   /** Line looks per product (saved by managers); starts from the price book's, changes here show straight away */
   const [looks, setLooks] = useState<Record<string, LineLook | null>>(() => Object.fromEntries(p.products.map((x) => [x.id, x.look ?? null])));
@@ -439,7 +448,7 @@ export function SiteDrawingEditor(p: Props) {
     return { cx, cy, s: Math.min(200, Math.max(0.3, s)) };
   });
   const viewRef = useRef(view); viewRef.current = view;
-  const latest = useRef({ name, shapes, satellite, sat, models }); latest.current = { name, shapes, satellite, sat, models };
+  const latest = useRef({ name, shapes, satellite, sat, models, trace }); latest.current = { name, shapes, satellite, sat, models, trace };
   const fileInput = useRef<HTMLInputElement>(null);
 
   const measured = useMemo(() => measureAll(shapes), [shapes]);
@@ -479,10 +488,10 @@ export function SiteDrawingEditor(p: Props) {
     if (!p.canEdit) return;
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
     setSave("saving");
-    const { name: n, shapes: s, satellite: on, sat: fit, models: ms } = latest.current, v = viewRef.current;
+    const { name: n, shapes: s, satellite: on, sat: fit, models: ms, trace: tr } = latest.current, v = viewRef.current;
     const center = frame.toLL([v.cx, v.cy]);
     const zoom = Math.log2((156543.03392 * Math.cos((center[0] * Math.PI) / 180) * 3.280839895) * v.s);
-    const data: DrawingData = { center, zoom, shapes: s, satellite: on, origin, sat: fit, ...(ms.length ? { models: ms } : {}) };
+    const data: DrawingData = { center, zoom, shapes: s, satellite: on, origin, sat: fit, ...(ms.length ? { models: ms } : {}), ...(tr && !symbolMode ? { trace: tr } : {}) };
     try {
       await (symbolMode ? saveSymbol(p.id, n, data) : saveDrawing(p.id, n, data));
       setSave("saved");
@@ -508,6 +517,7 @@ export function SiteDrawingEditor(p: Props) {
       if (!live || !q || !d || !Array.isArray(d.shapes)) return;
       setShapes(d.shapes); setName(String(q.payload.name ?? p.name)); setSatellite(d.satellite !== false);
       if (d.sat) setSat(d.sat);
+      if (d.trace) setTrace(d.trace);
       setSave("phone");
     }).catch(() => {});
     // and once the phone has uploaded it, say Saved
@@ -771,7 +781,7 @@ export function SiteDrawingEditor(p: Props) {
     const h = el.closest("[data-h]")?.getAttribute("data-h") ?? null;
     const sid = el.closest("[data-sid]")?.getAttribute("data-sid") ?? null;
     const fingerPans = (penSeen.current && e.pointerType === "touch") || (e.pointerType === "mouse" && (e.button === 1 || e.button === 2 || spaceDown.current));
-    if (fingerPans || !p.canEdit) { g.current = { k: "pan", sx: sp[0], sy: sp[1], cx: view.cx, cy: view.cy, moved: false, sid: null }; return; }
+    if ((fingerPans && tool !== "imgmove") || !p.canEdit) { g.current = { k: "pan", sx: sp[0], sy: sp[1], cx: view.cx, cy: view.cy, moved: false, sid: null }; return; }
     if (h && (tool === "select" || tool === "multi" || ((tool === "lines" || tool === "wall") && h === "dd"))) {
       if (h.startsWith("v:") && sel) { g.current = { k: "vertex", id: sel.id, i: Number(h.slice(2)) }; return; }
       if (h.startsWith("e:") && sel) { g.current = { k: "edge", id: sel.id, e: Number(h.slice(2)), start: w }; return; }
@@ -812,7 +822,8 @@ export function SiteDrawingEditor(p: Props) {
         return;
       }
       case "roll": { const a = snapPoint(w, { pts: cornersExcept(), segs: segsExcept(), tolFt, step }).p; g.current = { k: "roll", a, down: sp, moved: false }; setLive({ loupe: loupeFor(e, sp) }); return; }
-      case "calibrate": g.current = { k: "cal", a: w }; setLive({ cal: [w, w], loupe: loupeFor(e, sp) }); return;
+      case "calibrate": case "imgcal": g.current = { k: "cal", a: w }; setLive({ cal: [w, w], loupe: loupeFor(e, sp) }); return;
+      case "imgmove": if (trace && !trace.locked) g.current = { k: "img", start: w, x0: trace.x, y0: trace.y }; return;
       case "distance": {
         const last = draft[draft.length - 1] ?? null;
         if (!last) { const s0 = snapDraw(w, null); setDraft([s0.p]); setLive({ hover: s0.p, loupe: loupeFor(e, sp), guides: s0.guides }); g.current = { k: "seg", down: sp, moved: false, started: true }; return; }
@@ -897,6 +908,7 @@ export function SiteDrawingEditor(p: Props) {
         return;
       }
       case "cal": setLive({ cal: [G.a, w], loupe: loupeFor(e, sp), dims: [{ a: G.a, b: w, text: fmtFt(dist(G.a, w)), color: "#dc2626", off: 22 }] }); return;
+      case "img": setTrace((t) => (t ? { ...t, x: G.x0 + w[0] - G.start[0], y: G.y0 + w[1] - G.start[1] } : t)); return;
       case "pen": {
         const last = G.pts[G.pts.length - 1];
         if (dist(last, w) * view.s < 2) return;
@@ -1035,9 +1047,11 @@ export function SiteDrawingEditor(p: Props) {
         setLive({});
         const L = dist(G.a, w);
         if (L * view.s < 20) { setFlash("Drag along something you know the length of."); return; }
+        if (tool === "imgcal") { setPad({ title: "Real length of that line", value: L, apply: (v) => { scaleTrace(G.a, w, v); cancelDraw(); setBgMenu("image"); } }); return; }
         setPad({ title: "Real length of that line", value: L, apply: (v) => { calibrate(G.a, w, v); cancelDraw(); } });
         return;
       }
+      case "img": later(); return;
       case "seg": {
         const hover = live.hover;
         setLive({});
@@ -1206,6 +1220,7 @@ export function SiteDrawingEditor(p: Props) {
   const startTool = (def: ToolDef) => {
     setMenu(null); setDraft([]); setLive({});
     if (def.key === "moasure") { fileInput.current?.click(); return; }
+    if (def.key === "image") { cancelDraw(); pick([]); if (trace) setBgMenu("image"); else traceInput.current?.click(); return; }
     pick([], panel === "products" ? "products" : "none");
     symbolShape.current = null;
     const keep = drawAs.productId && !def.measure;
@@ -1284,6 +1299,36 @@ export function SiteDrawingEditor(p: Props) {
     const f = real / L, c: XY = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     satFit({ ...sat, scale: Math.min(5, Math.max(0.2, sat.scale * f)), dx: f * sat.dx + (1 - f) * c[0], dy: f * sat.dy + (1 - f) * c[1] });
     setFlash(`Satellite scaled ${f >= 1 ? "up" : "down"} ${Math.abs(Math.round((f - 1) * 1000) / 10)}% so that line is ${fmtFt(real)}.`);
+  };
+  // ───── Add image: a picture under the drawing to trace over (David 2026-12-09) ─────
+  const traceFit = (next: TraceFit | null) => { setTrace(next); later(); };
+  /** Scale image: the line a→b on the picture is really `real` feet, so it's scaled around the line's middle. */
+  const scaleTrace = (a: XY, b: XY, real: number) => {
+    const L = dist(a, b);
+    if (!trace || L < 1e-6 || real <= 0) return;
+    const f = real / L, c: XY = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    traceFit({ ...trace, ftPerPx: Math.min(100, Math.max(1e-5, trace.ftPerPx * f)), x: c[0] + f * (trace.x - c[0]), y: c[1] + f * (trace.y - c[1]) });
+    setFlash(`Image scaled so that line is ${fmtFt(real)}. Check another side to be sure.`);
+  };
+  const turnTrace = (deg: number) => { if (trace) traceFit({ ...trace, rot: Math.round((((trace.rot + deg) % 360) + 540) % 360 * 10) / 10 - 180 }); };
+  const onTraceFile = async (f: File | undefined) => {
+    if (!f) return;
+    setBgMenu(null); setBusy("Adding image…"); setFlash("Adding image…");
+    try {
+      const img = await readTraceFile(f);
+      const r = await saveDrawingTrace(p.id, img.dataUrl);
+      if (!r.ok) { setProblem(r.error); return; }
+      // Fit it on screen, half see-through, then straight into Scale so the rep sets its real size
+      const wFt = size.w / view.s, hFt = size.h / view.s, fpp = Math.min((0.8 * wFt) / img.w, (0.7 * hFt) / img.h);
+      traceFit({ v: r.v, w: img.w, h: img.h, x: view.cx, y: view.cy, ftPerPx: fpp, rot: 0, opacity: trace?.opacity ?? 0.6 });
+      setTool("imgcal"); setFlash(null);
+    } catch (e) {
+      setProblem(isNetworkError(e) ? "No signal. Add the image again once you're back online." : (e as Error).message || "Couldn't read that file. Try a PNG or JPG screenshot.");
+    } finally { setBusy(null); }
+  };
+  const removeTrace = async () => {
+    setBgMenu(null); traceFit(null);
+    try { await removeDrawingTrace(p.id); } catch { /* the picture stays stored but isn't shown; harmless */ }
   };
   const toggleDims = () => {
     const on = !selected.every((s) => s.dims);
@@ -2408,6 +2453,13 @@ export function SiteDrawingEditor(p: Props) {
                 </g>
               </g>
               {!satellite || view.s > 2 ? <><rect width={W} height={H} fill="url(#sd-g1)" style={{ pointerEvents: "none" }} /><rect width={W} height={H} fill="url(#sd-g4)" style={{ pointerEvents: "none" }} /></> : null}
+              {trace && !trace.hidden && !symbolMode && (
+                <g transform={T} style={{ pointerEvents: "none" }}>
+                  <g transform={`translate(${trace.x} ${trace.y}) rotate(${trace.rot}) scale(${trace.ftPerPx})`}>
+                    <image href={`/drawings/${p.id}/trace?v=${trace.v}`} x={-trace.w / 2} y={-trace.h / 2} width={trace.w} height={trace.h} opacity={trace.opacity} preserveAspectRatio="none" style={satellite ? undefined : { mixBlendMode: "multiply" }} data-testid="trace-image" />
+                    {(bgMenu === "image" || tool === "imgmove") && <rect x={-trace.w / 2} y={-trace.h / 2} width={trace.w} height={trace.h} fill="none" stroke="#ea580c" strokeWidth={2 / (trace.ftPerPx * view.s)} strokeDasharray={`${8 / (trace.ftPerPx * view.s)} ${5 / (trace.ftPerPx * view.s)}`} />}
+                  </g>
+                </g>)}
               <g transform={T}>{shapeEls}</g>
               <g>{overlay}</g>
             </g>
@@ -2416,6 +2468,8 @@ export function SiteDrawingEditor(p: Props) {
           </svg>}
         </div>
         <input ref={fileInput} type="file" accept=".dxf,.csv,.kml,.txt,text/csv,application/dxf,application/vnd.google-earth.kml+xml" className="hidden" onChange={(e) => { void onFile(e.target.files?.[0]); e.target.value = ""; }} data-testid="moasure-file" />
+
+        <input ref={traceInput} type="file" accept="image/*,application/pdf,.pdf,.heic" className="hidden" onChange={(e) => { void onTraceFile(e.target.files?.[0]); e.target.value = ""; }} data-testid="trace-file" />
 
         {rail}
         {flyout}
@@ -2438,7 +2492,7 @@ export function SiteDrawingEditor(p: Props) {
 
         {/* Grid or satellite, show everything, zoom (top left, like ArcSite's Layer button) */}
         {!placing && !live.loupe && <div className="absolute left-7 top-7 z-[999] flex flex-col items-start gap-2">
-          {!symbolMode && <button onClick={() => setBgMenu(bgMenu ? null : "menu")} className="flex items-center gap-1.5 rounded-xl bg-white/95 px-3 py-2 text-xs font-semibold text-slate-800 shadow-lg" aria-label="Background" aria-expanded={bgMenu === "menu"}>{svg(ICON.layers, "h-4 w-4")}{satellite ? "Satellite" : "Grid"} ⌄</button>}
+          {!symbolMode && <button onClick={() => setBgMenu(bgMenu ? null : "menu")} className="flex items-center gap-1.5 rounded-xl bg-white/95 px-3 py-2 text-xs font-semibold text-slate-800 shadow-lg" aria-label="Background" aria-expanded={bgMenu === "menu"}>{svg(ICON.layers, "h-4 w-4")}{satellite ? "Satellite" : "Grid"}{trace ? " + image" : ""} ⌄</button>}
           {bgMenu === "menu" && (
             <div className="w-64 rounded-2xl bg-white p-2 text-sm shadow-2xl" role="menu" data-testid="bg-menu">
               {([[false, "Grid"], [true, "Satellite"]] as const).map(([on, l]) => (
@@ -2449,6 +2503,12 @@ export function SiteDrawingEditor(p: Props) {
                 <button role="menuitem" onClick={() => { cancelDraw(); pick([]); setTool("calibrate"); setBgMenu(null); }} className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left font-medium text-slate-700 hover:bg-slate-50">{svg(ICON.calibrate, "h-4 w-4")}Calibrate scale</button>
                 <button role="menuitem" onClick={() => { cancelDraw(); pick([]); setBgMenu("rotate"); }} className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left font-medium text-slate-700 hover:bg-slate-50">{svg(ICON.rotate, "h-4 w-4")}Rotate satellite{sat.rot ? ` (${Math.round(sat.rot)}°)` : ""}</button>
                 {(sat.rot !== 0 || sat.scale !== 1 || sat.dx !== 0 || sat.dy !== 0) && <button role="menuitem" onClick={() => { satFit({ rot: 0, scale: 1, dx: 0, dy: 0 }); setBgMenu(null); }} className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left font-medium text-slate-500 hover:bg-slate-50">↺ Reset satellite{sat.scale !== 1 ? ` (scaled ${Math.round(sat.scale * 1000) / 10}%)` : ""}</button>}
+              </>}
+              {p.canEdit && <>
+                <div className="my-1 border-t border-slate-100" />
+                {trace
+                  ? <button role="menuitem" onClick={() => { cancelDraw(); pick([]); setBgMenu("image"); }} className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left font-medium text-slate-700 hover:bg-slate-50" data-testid="image-settings">{svg(ICON.image, "h-4 w-4")}Image: scale, move, turn…</button>
+                  : <button role="menuitem" onClick={() => { cancelDraw(); pick([]); setBgMenu(null); traceInput.current?.click(); }} className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left font-medium text-slate-700 hover:bg-slate-50" data-testid="add-image">{svg(ICON.image, "h-4 w-4")}Add image (Moasure layout)</button>}
               </>}
             </div>)}
           {tool === "select" && shapes.length > 0 && <button onClick={fitAll} className="rounded-xl bg-white/95 px-3 py-2 text-xs font-semibold text-slate-800 shadow-lg">⤢ Fit all</button>}
@@ -2502,7 +2562,7 @@ export function SiteDrawingEditor(p: Props) {
               {(tool === "lines" || tool === "wall" || tool === "distance") && draft.length > 0 && <button onClick={() => setDraft(draft.slice(0, -1))} className={`${btn} shrink-0 border border-slate-200 text-slate-700`} aria-label="Undo point">↶</button>}
               {tool === "multi"
                 ? <button onClick={() => cancelDraw()} className={`${btn} shrink-0 bg-orange-600 text-white`} data-testid="multi-done">Done{selIds.length ? ` (${selIds.length})` : ""}</button>
-                : <button onClick={() => { if (draft.length >= 2 && (tool === "lines" || tool === "wall")) finishLines(); cancelDraw(); }} className={`${btn} shrink-0 border border-slate-200 text-slate-700`} aria-label="Put the tool down">✕</button>}
+                : <button onClick={() => { if (draft.length >= 2 && (tool === "lines" || tool === "wall")) finishLines(); if (tool === "imgmove" || tool === "imgcal") setBgMenu("image"); cancelDraw(); }} className={`${btn} shrink-0 border border-slate-200 text-slate-700`} aria-label="Put the tool down">✕</button>}
             </div>
           </div>)}
 
@@ -2516,6 +2576,37 @@ export function SiteDrawingEditor(p: Props) {
               <span className="flex-1 text-center text-sm font-semibold tabular-nums text-slate-900">{Math.round(sat.rot * 10) / 10}°</span>
               {[0.5, 1, 15].map((d) => <button key={d} onClick={() => rotateSat(d)} className="rounded-lg px-2 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-100">↻ {d}°</button>)}
               <button onClick={() => setBgMenu(null)} className={`${btn} ml-1 bg-orange-600 text-white`}>✓</button>
+            </div>
+          </div>)}
+
+        {/* Add image: scale, move, turn, see-through, lock (David 2026-12-09) */}
+        {bgMenu === "image" && trace && tool === "select" && (
+          <div className={`${bottomSpot} w-[min(30rem,calc(100%-1.5rem))] rounded-2xl bg-white p-3 shadow-2xl`} data-testid="image-panel">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm font-semibold text-slate-900">Image <span className="font-normal text-slate-500">· {Math.round(trace.w * trace.ftPerPx)} × {Math.round(trace.h * trace.ftPerPx)} ft</span></p>
+              <button onClick={() => traceFit({ ...trace, locked: !trace.locked || undefined })} aria-pressed={!!trace.locked} className={`rounded-lg px-2.5 py-1.5 text-xs font-bold ${trace.locked ? "bg-orange-600 text-white" : "bg-slate-100 text-slate-700"}`} data-testid="image-lock">{trace.locked ? "🔒 Locked" : "🔓 Lock"}</button>
+            </div>
+            {trace.locked
+              ? <p className="mt-1 text-xs text-slate-600">Locked, so it can&apos;t be moved by accident. Unlock to scale, move or turn it.</p>
+              : <>
+                <div className="mt-2 grid grid-cols-2 gap-1.5">
+                  <button onClick={() => { setBgMenu(null); setTool("imgcal"); }} className={`${btn} bg-orange-600 text-white`} data-testid="image-scale">📏 Scale</button>
+                  <button onClick={() => { setBgMenu(null); setTool("imgmove"); }} className={`${btn} border border-slate-300 text-slate-800`} data-testid="image-move">✋ Move</button>
+                </div>
+                <label className="mt-2 block text-xs font-medium text-slate-600">Turn <span className="tabular-nums">{Math.round(trace.rot * 10) / 10}°</span>
+                  <input type="range" min={-180} max={180} step={0.5} value={trace.rot} onChange={(e) => turnTrace(Number(e.target.value) - trace.rot)} className="mt-1 w-full accent-orange-600" aria-label="Image turn" /></label>
+                <div className="flex items-center justify-between gap-1">
+                  {[-90, -1, -0.5].map((d) => <button key={d} onClick={() => turnTrace(d)} className="rounded-lg px-2 py-1.5 text-sm font-semibold text-slate-800 hover:bg-slate-100">↺ {Math.abs(d)}°</button>)}
+                  {[0.5, 1, 90].map((d) => <button key={d} onClick={() => turnTrace(d)} className="rounded-lg px-2 py-1.5 text-sm font-semibold text-slate-800 hover:bg-slate-100">↻ {d}°</button>)}
+                </div>
+              </>}
+            <label className="mt-1 block text-xs font-medium text-slate-600">See-through <span className="tabular-nums">{Math.round(trace.opacity * 100)}%</span>
+              <input type="range" min={10} max={100} step={5} value={Math.round(trace.opacity * 100)} onChange={(e) => traceFit({ ...trace, opacity: Number(e.target.value) / 100 })} className="mt-1 w-full accent-orange-600" aria-label="Image see-through" data-testid="image-opacity" /></label>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              <button onClick={() => traceFit({ ...trace, hidden: !trace.hidden || undefined })} className={`${btn} border border-slate-300 text-slate-800`}>{trace.hidden ? "Show" : "Hide"}</button>
+              <button onClick={() => traceInput.current?.click()} className={`${btn} border border-slate-300 text-slate-800`}>Replace</button>
+              <button onClick={() => void removeTrace()} className={`${btn} border border-red-200 text-red-700`} data-testid="image-remove">Remove</button>
+              <button onClick={() => setBgMenu(null)} className={`${btn} ml-auto bg-orange-600 text-white`}>✓ Done</button>
             </div>
           </div>)}
 

@@ -54,6 +54,29 @@ export async function saveDrawing(drawingId: string, name: string, raw: unknown)
   return { ok: true as const, savedAt: Date.now() };
 }
 
+/**
+ * Add image (David 2026-12-09): the picture reps trace over, e.g. a Moasure layout. Stored on the drawing row, not in its
+ * data, so autosave stays small. `image` is a data URL (PNG / JPEG / WebP, at most ~4 MB). Returns the new version key
+ * the editor puts in data.trace.v.
+ */
+export async function saveDrawingTrace(drawingId: string, image: string) {
+  const { session, d } = await ownDrawing(drawingId, "create");
+  const m = image.match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/);
+  if (!m) return { ok: false as const, error: "That file isn't a picture RyzeOS can use. Try a PNG or JPG." };
+  const data = Buffer.from(m[2], "base64");
+  if (data.length > 4_500_000) return { ok: false as const, error: "That picture is too big. Try a smaller screenshot." };
+  await db.siteDrawing.update({ where: { id: d.id }, data: { traceMime: m[1], traceData: data, updatedById: session.user.id } });
+  await audit(session.user.id, "site_drawing", d.id, "update", { traceImage: data.length });
+  return { ok: true as const, v: Date.now().toString(36) };
+}
+
+/** Remove image: takes the trace picture off the drawing (the editor drops data.trace and saves). */
+export async function removeDrawingTrace(drawingId: string) {
+  const { session, d } = await ownDrawing(drawingId, "create");
+  await db.siteDrawing.update({ where: { id: d.id }, data: { traceMime: null, traceData: null, updatedById: session.user.id } });
+  return { ok: true as const };
+}
+
 /** "Make quote": saves, then fills in the quote. `image` is the drawing picture as a data URL (JPEG or PNG). */
 export async function makeQuoteFromDrawing(drawingId: string, name: string, raw: unknown, target: string, image: string | null) {
   const { session } = await ownDrawing(drawingId, "create");
@@ -81,7 +104,7 @@ export async function copyDrawing(formData: FormData) {
   const { session, d } = await ownDrawing(str(formData, "drawingId"), "create");
   const full = await db.siteDrawing.findUniqueOrThrow({ where: { id: d.id } });
   const copy = await db.siteDrawing.create({ data: { customerId: full.customerId, propertyId: full.propertyId, opportunityId: full.opportunityId,
-    name: `${full.name} (copy)`.slice(0, 80), data: full.data ?? {}, createdById: session.user.id, updatedById: session.user.id } });
+    name: `${full.name} (copy)`.slice(0, 80), data: full.data ?? {}, traceMime: full.traceMime, traceData: full.traceData, createdById: session.user.id, updatedById: session.user.id } });
   await audit(session.user.id, "site_drawing", copy.id, "create", { name: copy.name, copiedFrom: d.id });
   // from the customer page: stay there, with the copy at the top of the list (David 2026-12-03)
   if (str(formData, "back") === "customer") { revalidatePath(`/customers/${full.customerId}`); redirect(`/customers/${full.customerId}?drawing=copied#drawings`); }

@@ -202,9 +202,9 @@ export async function saveShiftsAction(f: FormData) {
   await db.eventShift.deleteMany({ where: { eventId, userId: { notIn: picked } } });
   for (const userId of picked) await db.eventShift.upsert({ where: { eventId_userId: { eventId, userId } }, update: {}, create: { eventId, userId } });
   await audit(user.id, "event", eventId, "shifts", { count: picked.length });
-  await alertEventTeam(eventId, picked.filter((id) => !had.includes(id)), had.filter((id) => !picked.includes(id)), user.id);
+  const alerts = await alertEventTeam(eventId, picked.filter((id) => !had.includes(id)), had.filter((id) => !picked.includes(id)), user.id);
   refresh();
-  go(`/events/${eventId}`, { ok: "Team for this event saved." });
+  go(`/events/${eventId}`, { ok: `Team for this event saved.${alerts ? ` ${alerts}` : ""}` });
 }
 
 /** Which event worker gets the bonus for a lead. */

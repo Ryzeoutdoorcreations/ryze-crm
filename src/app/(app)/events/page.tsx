@@ -12,6 +12,21 @@ import { EVENT_STATUS, clockCardFor, closeOverdueClocks, eventDays, eventStats, 
 import { eventsGcal, isConnected } from "@/lib/events-google";
 import { managerClockOutAction } from "./actions";
 
+/** Managers: events this week where clock-in is locked because the map spot isn't known (David, 2026-12-08). */
+async function NoSpotWarning() {
+  const day = todayAz(), week = new Date(Date.now() + 7 * 86_400_000).toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
+  const evs = await db.event.findMany({ where: { status: { not: "cancelled" }, endDay: { gte: day }, startDay: { lte: week },
+    OR: [{ latitude: null }, { longitude: null }, { locationSource: "approx" }] }, orderBy: { startDay: "asc" }, take: 6, select: { id: true, name: true, startDay: true, endDay: true } });
+  if (!evs.length) return null;
+  return (
+    <section className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900" data-testid="no-spot">
+      <p className="font-medium">⚠︎ Clock-in is locked at {evs.length === 6 ? "6+" : evs.length} event{evs.length === 1 ? "" : "s"} this week: the map can&apos;t find the booth.</p>
+      <ul className="mt-1 space-y-0.5">{evs.map((e) => <li key={e.id}><Link href={`/events/${e.id}`} className="underline">{e.name}</Link> · {eventDays(e)}</li>)}</ul>
+      <p className="mt-1 text-xs">Open one to fix the address, or tap Use my location here at the booth.</p>
+    </section>
+  );
+}
+
 /** Managers: is the events Google calendar feeding this list? */
 async function GoogleLine() {
   const c = await eventsGcal();
@@ -79,6 +94,7 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
       </div>
       <EventsTabs perms={perms} on="events" onTeam={!!clock} />
       {manage && <GoogleLine />}
+      {manage && <NoSpotWarning />}
       {sp.ok && <p className="rounded-md border border-green-200 bg-green-50 px-4 py-2 text-sm text-green-900">{sp.ok}</p>}
       {sp.error && <p className="rounded-md border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
 

@@ -60,7 +60,11 @@ export const hoursLabel = (h: number) => `${Math.floor(h)}h ${String(Math.round(
  * addresses, so then Google (needs GOOGLE_MAPS_API_KEY with Places API (New)), with the venue name to help it.
  */
 export async function geocodeEvent(e: { venue?: string | null; street?: string | null; city?: string | null; state?: string | null; zip?: string | null }) {
-  if (!e.street && !e.city && !e.zip) return { latitude: null, longitude: null, locationSource: null };
+  if (!e.street && !e.city && !e.zip) {
+    // Only a venue name ("Mark Coronado Park", common on the events Google calendar): ask Google where it is.
+    const g = e.venue ? await findPlace(`${e.venue}, Arizona`) : null;
+    return g ? { latitude: g.lat, longitude: g.lng, locationSource: "google" } : { latitude: null, longitude: null, locationSource: null };
+  }
   const spots = await locate([e], 1);
   const spot = [...spots.values()][0];
   if (spot && !spot.approx) return { latitude: spot.lat, longitude: spot.lng, locationSource: "census" };
@@ -80,7 +84,7 @@ export const hasFence = (e: { latitude: number | null; longitude: number | null;
  */
 export async function locateNewEvents(limit = 25) {
   const events = await db.event.findMany({ where: { latitude: null, locationSource: null, endDay: { gte: todayAz() },
-    OR: [{ street: { not: null } }, { city: { not: null } }, { zip: { not: null } }] }, orderBy: { startDay: "asc" }, take: limit });
+    OR: [{ street: { not: null } }, { city: { not: null } }, { zip: { not: null } }, { venue: { not: null } }] }, orderBy: { startDay: "asc" }, take: limit });
   let n = 0;
   for (const ev of events) {
     const geo = await geocodeEvent(ev).catch(() => null);
@@ -100,24 +104,25 @@ export const openEntry = (userId: string) => db.timeEntry.findFirst({ where: { u
 
 type Pos = { lat: number; lng: number; accuracy: number } | null;
 
-/** Clock in at an event. Refuses when the phone says they're clearly somewhere else; no location at all is allowed but flagged. */
+/**
+ * Clock in at an event. Only at the booth (David, 2026-12-08: "block them from clocking in if they aren't at the event"):
+ * the phone must share its location, the event must have an exact map spot, and they must be within its radius.
+ */
 export async function clockIn(userId: string, eventId: string, pos: Pos) {
   if (await db.timeEntry.findFirst({ where: { userId, clockOutAt: null } })) throw new Error("You're already clocked in.");
   const event = (await eventsToday()).find((e) => e.id === eventId);
   if (!event) throw new Error("That event isn't running today.");
   const now = new Date(), day = todayAz(now);
   if (now >= new Date(azAt(day, event.closesAt).getTime())) throw new Error(`${event.name} closed at ${hhmmLabel(event.closesAt)} today.`);
-  let distance: number | null = null;
-  if (pos && hasFence(event)) {
-    distance = feetBetween(pos, { lat: event.latitude!, lng: event.longitude! });
-    if (distance - Math.min(pos.accuracy * 3.28, 1500) > event.radiusFeet) {
-      throw new Error(`You're about ${distance >= 5280 ? `${(distance / 5280).toFixed(1)} miles` : `${distance.toLocaleString()} ft`} from ${event.venue || event.name}. Clock in when you get there.`);
-    }
+  if (!hasFence(event)) throw new Error(`${event.name} doesn't have its exact spot on the map yet, so clock-in is locked. Ask your events manager to fix the address, or to tap "Use my location here" on the event at the booth.`);
+  if (!pos) throw new Error("RyzeOS needs your location to clock you in. Turn on Location for RyzeOS (iPhone: Settings → RyzeOS → Location → While Using; Android: tap the lock icon by ryzeos.net → Location → Allow), then try again at the booth.");
+  const distance = feetBetween(pos, { lat: event.latitude!, lng: event.longitude! });
+  if (distance - Math.min(pos.accuracy * 3.28, 1500) > event.radiusFeet) {
+    throw new Error(`You're about ${distance >= 5280 ? `${(distance / 5280).toFixed(1)} miles` : `${distance.toLocaleString()} ft`} from ${event.venue || event.name}. Clock in when you get there.`);
   }
   const staff = await db.eventStaff.findUnique({ where: { userId } });
-  const flag = pos ? null : "No location at clock-in (location was off or blocked)";
   const entry = await db.timeEntry.create({ data: { userId, eventId, clockInAt: now, hourlyRate: staff?.hourlyRate ?? 0,
-    inLat: pos?.lat ?? null, inLng: pos?.lng ?? null, inDistanceFt: distance, lastSeenAt: pos ? now : null, lastSeenInsideAt: pos ? now : null, flag } });
+    inLat: pos.lat, inLng: pos.lng, inDistanceFt: distance, lastSeenAt: now, lastSeenInsideAt: now } });
   await db.eventShift.upsert({ where: { eventId_userId: { eventId, userId } }, update: {}, create: { eventId, userId } });
   await audit(userId, "time_entry", entry.id, "clock_in", { eventId, distance });
   return entry;

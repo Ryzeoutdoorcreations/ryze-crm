@@ -828,6 +828,13 @@ model Payout {
   details       Json?
   note          String?
   finalizedById String?
+  /// Rep commissions (David 2026-12-09): the payday it goes out on (next payday after finalizing; the PM can move it)
+  payDate       DateTime?
+  /// When the money actually went out, how (check, ACH, payroll...) and who marked it paid
+  paidAt        DateTime?
+  paidMethod    String?
+  paidRef       String?
+  paidById      String?
   createdAt     DateTime @default(now())
 
   @@index([jobId])

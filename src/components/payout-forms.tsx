@@ -8,8 +8,8 @@ const r2 = (v: number) => Math.round(v * 100) / 100;
 const n = (v: string) => { const x = Number(v.replace(/[$,%\s]/g, "")); return isFinite(x) ? x : 0; };
 
 /** Rep commission: confirm GoodLeap's fee, choose whether the over-15% part comes off, then finalize. */
-export function RepFinalizeForm({ jobId, commission, dedTotal, discountPct, maxPct, subtotal, financed, feePct, plans = [], defaultPlan = null }: {
-  jobId: string; commission: number; dedTotal: number; discountPct: number; maxPct: number; subtotal: number; financed: boolean; feePct: number | null;
+export function RepFinalizeForm({ payDate, jobId, commission, dedTotal, discountPct, maxPct, subtotal, financed, feePct, plans = [], defaultPlan = null }: {
+  payDate: string; jobId: string; commission: number; dedTotal: number; discountPct: number; maxPct: number; subtotal: number; financed: boolean; feePct: number | null;
   plans?: { name: string; fee: number }[]; defaultPlan?: string | null;
 }) {
   const [fee, setFee] = useState(feePct === null ? "" : String(feePct));
@@ -42,7 +42,10 @@ export function RepFinalizeForm({ jobId, commission, dedTotal, discountPct, maxP
           <input type="checkbox" name="takeOverage" value="1" checked={take} onChange={(e) => setTake(e.target.checked)} className="h-5 w-5 accent-rose-700" />
           Take the {usd(overAmount)} over the limit off the commission</label>
       )}
-      <label className="block text-xs text-slate-600">Note (optional)<input name="note" className={input} /></label>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <label className="block text-xs text-slate-600">Note (optional)<input name="note" className={input} /></label>
+        <label className="block text-xs text-slate-600">Payday (next payday; change if needed)<input type="date" name="payDate" required defaultValue={payDate} className={input} /></label>
+      </div>
       <div className="flex flex-wrap items-center gap-3">
         <button className="rounded-md bg-violet-700 px-4 py-2.5 font-medium text-white">Finalize {usd(pay)}</button>
         <span className="text-xs text-slate-500">{usd(commission)} commission − {usd(dedTotal)} deductions{take && overPct > 0 ? ` − ${usd(overAmount)} over limit` : ""}{n(other) ? ` − ${usd(n(other))} other` : ""}</span>

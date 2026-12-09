@@ -186,6 +186,35 @@ function matchPlan(plans: Plan[], o: { name: string; termMonths: number | null; 
   return null;
 }
 
+/**
+ * Which of Ryze's plans a GoodLeap loan is on, from the loan data GoodLeap sends back (David 2026-12-09: the PM
+ * shouldn't have to pick it at commission time). Field names vary, so it looks for the program name, term and APR.
+ */
+export function planFromLoan(plans: Plan[], raw: unknown): Plan | null {
+  if (!plans.length || !isObj(raw)) return null;
+  const name = pickStr(raw, ["offerName", "productName", "productDescription", "programName", "planName", "offerDescription"]) ?? "";
+  const apr = pickNum(raw, ["apr", "interestRate", "aprPercent", "rate"]);
+  if (!name && apr == null) return null;
+  return matchPlan(plans, { name, termMonths: termMonths(pickNum(raw, ["term", "termMonths", "termInMonths", "loanTerm"])), apr });
+}
+
+/** Saves the plan on the quote (it's what the commission uses) unless the rep already picked one. */
+async function rememberPlan(quoteId: string | null, plan: Plan | null, overwrite = false) {
+  if (!quoteId || !plan) return;
+  await db.quote.updateMany({ where: { id: quoteId, ...(overwrite ? {} : { goodleapPlan: null }) }, data: { goodleapPlan: plan.name, dealerFeePercent: plan.fee } }).catch(() => {});
+}
+
+/** The plan a GoodLeap offer id is, from the cached offer list. */
+async function planForOffer(offerId: string): Promise<Plan | null> {
+  const cat = await categoryId();
+  if (!cat) return null;
+  const offers = await categoryOffers(cat);
+  const o = offers.find((x) => String(x.id) === offerId);
+  if (!o) return null;
+  return matchPlan(await goodleapPlans(), { name: pickStr(o, ["name", "productName", "productDescription"]) ?? "",
+    termMonths: termMonths(pickNum(o, ["term", "termMonths", "termInMonths", "loanTerm"])), apr: pickNum(o, ["apr", "rate", "interestRate", "aprPercent"]) });
+}
+
 /** Every program for the category (all pages), kept 6 hours so the proposal and quote pages don't wait on GoodLeap each time. */
 async function categoryOffers(cat: string): Promise<Obj[]> {
   return cached("offers", `${acct()}|${cat}`, 6 * 3_600_000, () => fetchOffers(cat), (l) => l.length > 0);
@@ -309,6 +338,8 @@ export async function refreshLoan(id: string) {
       await db.activity.create({ data: { type: "financing", body: "Customer submitted the GoodLeap application", customerId: l.customerId, opportunityId: l.opportunityId } });
     }
     const info = await fetchLoan(loanId);
+    // Fill in the quote's plan from the loan if nobody picked one yet.
+    if (l.quoteId) await rememberPlan(l.quoteId, planFromLoan(await goodleapPlans().catch(() => []), info.raw));
     await db.financingLoan.update({ where: { id }, data: { status: info.status, amount: info.amount ?? l.amount, applicantName: info.applicantName ?? l.applicantName,
       raw: toJson(info.raw), rawStatus: toJson(info.rawStatus), lastCheckedAt: new Date(), lastError: null } });
     if (info.status && info.status !== l.status)
@@ -379,6 +410,8 @@ export async function sendApplication(p: { quoteId: string; offerId: string; ema
   await db.activity.create({ data: { type: "financing", body: `GoodLeap application ${p.here ? "started on the rep's iPad" : `sent to ${email}`} for $${amount.toLocaleString("en-US", { minimumFractionDigits: 2 })} (quote #${q.number})`,
     customerId: q.customerId, opportunityId: q.opportunityId, userId } });
   await audit(userId, "financing_loan", loan.id, p.here ? "apply_here" : "share_app", { quoteId: q.id, offerId: p.offerId, amount });
+  // The program the application went out on is the customer's plan: save it on the quote for the commission.
+  await rememberPlan(q.id, await planForOffer(p.offerId).catch(() => null), true);
   if (p.here && !link) throw new Error("GoodLeap didn't return an application link. Try Email application instead.");
   return { link };
 }

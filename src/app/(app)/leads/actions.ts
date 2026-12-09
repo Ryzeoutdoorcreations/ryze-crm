@@ -10,7 +10,7 @@ import { canChangeRep } from "@/lib/reps";
 import { onMyWayMessage } from "@/lib/customer-messages";
 import { activeRun, notePracticeCustomer } from "@/lib/tutorial-runs";
 import { qualifyingFromForm } from "@/lib/qualify";
-import { assignAppointmentRep, setAppointmentShadows, rescheduleAppointment, bookAppointment, createLead, logContact, markLeadLost, moveLeadByHand, setAppointmentStatus, CONTACT_OUTCOMES, APPOINTMENT_STATUS, type ContactOutcome } from "@/lib/leads";
+import { assignAppointmentRep, setAppointmentShadows, rescheduleAppointment, bookAppointment, createLead, logContact, markLeadLost, moveLeadByHand, setAppointmentStatus, setAppointmentStatusOrIssue, issueUnconfirmed, CONTACT_OUTCOMES, type ContactOutcome } from "@/lib/leads";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const refresh = () => { revalidatePath("/leads"); revalidatePath("/new-leads"); revalidatePath("/pipeline"); revalidatePath("/calendar"); revalidatePath("/schedule"); revalidatePath("/customers", "layout"); };
@@ -185,9 +185,7 @@ export async function appointmentStatusAction(formData: FormData) {
   const session = await requireAccess("scheduling", "edit");
   const { user } = session;
   await ownAppointment(session, str(formData, "appointmentId"), { running: true });
-  const status = str(formData, "status") as keyof typeof APPOINTMENT_STATUS;
-  if (!(status in APPOINTMENT_STATUS)) throw new Error("Unknown status");
-  await setAppointmentStatus(str(formData, "appointmentId"), status, user.id);
+  await setAppointmentStatusOrIssue(str(formData, "appointmentId"), str(formData, "status"), user.id);
   refresh();
 }
 
@@ -278,6 +276,14 @@ export async function confirmLeadAction(appointmentId: string) {
   const session = await requireAccess("scheduling", "edit");
   await ownAppointment(session, appointmentId, { running: true });
   await setAppointmentStatus(appointmentId, "confirmed", session.user.id);
+  refresh();
+}
+
+/** Lead pipeline: the customer never confirmed, but the rep is still going ("Unconfirmed issued"). Goes to the Sales pipeline like Confirmed, tagged. */
+export async function issueUnconfirmedLeadAction(appointmentId: string) {
+  const session = await requireAccess("scheduling", "edit");
+  await ownAppointment(session, appointmentId, { running: true });
+  await issueUnconfirmed(appointmentId, session.user.id);
   refresh();
 }
 

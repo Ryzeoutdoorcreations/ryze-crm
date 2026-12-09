@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { date, usd } from "@/lib/format";
 import {
-  leadSourceReport, monthLabel, moneyReport, productionReport, profitReport, reviewsReport, salesReport, setterReport, type ReportPeriod,
+  leadSourceReport, monthLabel, moneyReport, productionReport, profitReport, reviewsReport, salesReport, setterReport, unconfirmedReport, type ReportPeriod,
 } from "@/lib/reports";
 import { Bars, Card, Empty, Note, Row, Stat, Stats, Table } from "./ui";
 import { leadQualityReport, type QualRow } from "@/lib/qualify-report";
@@ -47,7 +47,7 @@ export async function SalesSection({ p, meId, repId }: { p: ReportPeriod; meId: 
 }
 
 export async function SettersSection({ p, setterId }: { p: ReportPeriod; setterId?: string }) {
-  const r = await setterReport(p, setterId);
+  const [r, u] = await Promise.all([setterReport(p, setterId), setterId ? null : unconfirmedReport(p)]);
   const t = r.total;
   return (
     <div className="space-y-6">
@@ -63,6 +63,14 @@ export async function SettersSection({ p, setterId }: { p: ReportPeriod; setterI
             foot={r.rows.length > 1 ? <Row foot cells={["Everyone", t.set, t.sat, pc(t.sitRate), t.noShow, t.cancelled, t.upcoming, t.sold, pc(t.closeRate), usd(t.revenue)]} /> : undefined}>
             {r.rows.map((x) => <Row key={x.id} cells={[x.name, x.set, x.sat, pc(x.sitRate), x.noShow, x.cancelled, x.upcoming, x.sold, pc(x.closeRate), usd(x.revenue)]} />)}
             {!r.rows.length && <Empty cols={10} text="No appointments were booked in this period." />}
+          </Table>
+        </Card>
+      )}
+      {u && (
+        <Card title="⚠ Unconfirmed issued" note="Sales appointments in this period, by appointment day: the ones sent without the customer confirming, next to the confirmed ones. Sit rate leaves out ones still coming up or cancelled.">
+          <Table head={["", "Appointments", "Sat", "Sit rate", "No-show", "Cancelled", "Upcoming", "Sold", "Close rate"]}>
+            <Row cells={["Unconfirmed issued", u.unconfirmed.issued, u.unconfirmed.sat, pc(u.unconfirmed.sitRate), u.unconfirmed.noShow, u.unconfirmed.cancelled, u.unconfirmed.upcoming, u.unconfirmed.sold, pc(u.unconfirmed.closeRate)]} />
+            <Row cells={["Confirmed", u.confirmed.issued, u.confirmed.sat, pc(u.confirmed.sitRate), u.confirmed.noShow, u.confirmed.cancelled, u.confirmed.upcoming, u.confirmed.sold, pc(u.confirmed.closeRate)]} />
           </Table>
         </Card>
       )}

@@ -11,7 +11,7 @@ import { siroReady } from "@/lib/siro";
 import { listReps } from "@/lib/reps";
 import { pickableReps } from "@/lib/rep-pick";
 import { regionOf } from "@/lib/geo";
-import { APPOINTMENT_STATUS } from "@/lib/leads";
+import { STATUS_WORDS, UNCONFIRMED_PILL, statusWords } from "@/lib/leads";
 import { updateAppointmentAction } from "@/app/(app)/leads/actions";
 import { AppointmentStatusButtons } from "@/components/offline/appointment-status-buttons";
 
@@ -19,11 +19,13 @@ const TZ = "America/Phoenix";
 const azDate = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: TZ });
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm block";
 const STATUS_STYLE: Record<string, string> = { scheduled: "bg-sky-100 text-sky-800", confirmed: "bg-teal-100 text-teal-800", ran: "bg-green-100 text-green-800", no_show: "bg-amber-100 text-amber-800", cancelled: "bg-slate-200 text-slate-600" };
-const NEXT: Record<string, [keyof typeof APPOINTMENT_STATUS, string][]> = {
-  scheduled: [["confirmed", "Confirm"], ["ran", "Ran"], ["no_show", "No-show"], ["cancelled", "Cancel"]],
+const NEXT: Record<string, [keyof typeof STATUS_WORDS, string][]> = {
+  scheduled: [["confirmed", "Confirm"], ["unconfirmed", "Unconfirmed issued"], ["ran", "Ran"], ["no_show", "No-show"], ["cancelled", "Cancel"]],
   confirmed: [["ran", "Ran"], ["no_show", "No-show"], ["cancelled", "Cancel"]],
   no_show: [["scheduled", "Reopen"]], cancelled: [["scheduled", "Reopen"]], ran: [],
 };
+/** An "Unconfirmed issued" appointment can still be confirmed if the customer answers later. */
+const nextFor = (a: { status: string; unconfirmedIssued: boolean }) => a.status === "confirmed" && a.unconfirmedIssued ? [["confirmed", "Confirm"] as [keyof typeof STATUS_WORDS, string], ...NEXT.confirmed] : NEXT[a.status] ?? [];
 
 /**
  * The customer's sales appointments at the top of their page: upcoming ones (and the one opened from the
@@ -69,7 +71,7 @@ export async function CustomerAppointments({ customerId, focusId, canEdit: canEd
                 {a.startAt.toLocaleString("en-US", { timeZone: TZ, weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })}
                 <span className="text-slate-500 font-normal"> – {a.endAt.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" })}</span>
               </span>
-              <span className={`text-xs rounded px-2 py-0.5 ${STATUS_STYLE[a.status] ?? ""}`}>{APPOINTMENT_STATUS[a.status as keyof typeof APPOINTMENT_STATUS] ?? a.status}</span>
+              <span className={`text-xs rounded px-2 py-0.5 ${a.status === "confirmed" && a.unconfirmedIssued ? UNCONFIRMED_PILL : STATUS_STYLE[a.status] ?? ""}`}>{a.status === "confirmed" && a.unconfirmedIssued ? "⚠ " : ""}{statusWords(a)}</span>
             </div>
             <dl className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
               <div><dt className="inline text-slate-500">Rep: </dt><dd className={`inline ${a.assignedTo ? "" : "text-amber-700"}`}>{a.assignedTo?.name ?? "No rep yet"}</dd>
@@ -98,9 +100,9 @@ export async function CustomerAppointments({ customerId, focusId, canEdit: canEd
             )}
             {canEdit && (
               <div className="flex flex-wrap gap-2">
-                <AppointmentStatusButtons appointmentId={a.id} customer={a.customer.displayName} done={APPOINTMENT_STATUS}
-                  buttons={(NEXT[a.status] ?? []).map(([s, label]) => ({ status: s, label,
-                    className: `rounded-md border px-2.5 py-1 text-xs ${s === "cancelled" || s === "no_show" ? "border-slate-300 text-slate-600" : "border-teal-300 text-teal-800 hover:bg-teal-50"}` }))} />
+                <AppointmentStatusButtons appointmentId={a.id} customer={a.customer.displayName} done={STATUS_WORDS}
+                  buttons={nextFor(a).map(([s, label]) => ({ status: s, label,
+                    className: `rounded-md border px-2.5 py-1 text-xs ${s === "cancelled" || s === "no_show" ? "border-slate-300 text-slate-600" : s === "unconfirmed" ? "border-amber-400 bg-amber-50 text-amber-900" : "border-teal-300 text-teal-800 hover:bg-teal-50"}` }))} />
               </div>
             )}
             {editable && (

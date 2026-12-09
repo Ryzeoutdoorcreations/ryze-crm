@@ -374,6 +374,10 @@ model Appointment {
   id            String                   @id @default(cuid())
   type          String // sales, measure, install, service
   status        String                   @default("scheduled") // scheduled, confirmed, ran, no_show, cancelled
+  /// "Unconfirmed Issued" (David + Ron, 2026-12-09): the customer never confirmed, but the office sends the rep anyway. Status is
+  /// "confirmed" so it goes to the rep and the Sales pipeline like any confirmed appointment; this flag tags it. Cleared when the
+  /// customer or office really confirms (or it goes back to Booked); kept after ran / no-show / cancel so reports can count it.
+  unconfirmedIssued Boolean                @default(false)
   startAt       DateTime
   endAt         DateTime
   customerId    String

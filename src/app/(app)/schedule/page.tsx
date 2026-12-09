@@ -151,10 +151,10 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
       <div draggable={drag} data-appt={drag ? a.id : undefined} data-start={a.startAt.toISOString()} data-rep={a.assignedToId ?? "none"}
         className={`rounded-xl bg-white shadow-sm ${riding ? "border-2 border-dashed border-slate-300" : "border border-slate-200"} ${drag ? "cursor-grab active:cursor-grabbing" : ""}`}>
         <Link href={apptHref(a)} draggable={false} className="flex gap-3 p-3">
-          <span className={`w-1.5 shrink-0 self-stretch rounded-full ${STATUS_BAR[a.status] ?? "bg-violet-600"}`} />
+          <span className={`w-1.5 shrink-0 self-stretch rounded-full ${a.status === "confirmed" && a.unconfirmedIssued ? "bg-amber-500" : STATUS_BAR[a.status] ?? "bg-violet-600"}`} />
           <span className={`min-w-0 flex-1 space-y-1 ${done ? "opacity-70" : ""}`}>
             <span className={`block font-bold leading-snug text-slate-900 ${a.status === "no_show" ? "line-through" : ""}`}>{a.customer.displayName}</span>
-            <span className="block text-sm leading-snug text-slate-600">{TYPE_LABEL[a.type] ?? a.type}{a.status !== "scheduled" ? ` · ${STATUS_LABEL[a.status] ?? a.status}` : ""}</span>
+            <span className="block text-sm leading-snug text-slate-600">{TYPE_LABEL[a.type] ?? a.type}{a.status !== "scheduled" ? ` · ${a.status === "confirmed" && a.unconfirmedIssued ? "⚠ Unconfirmed issued" : STATUS_LABEL[a.status] ?? a.status}` : ""}</span>
             <span className="block text-sm leading-snug text-slate-700">{clock(a.startAt)} – {clock(a.endAt)}</span>
             {address(a) && <span className="block text-sm leading-snug text-slate-600 line-clamp-2">{address(a)}{a.customer.billingCity ? ` · ${regionOf(a.customer.billingCity)}` : ""}</span>}
             {withRep && (
@@ -385,7 +385,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                           className={`absolute rounded-md px-1.5 py-1 text-[11px] leading-tight overflow-hidden shadow-sm hover:z-20 hover:shadow-md text-white ${movable(a) ? "cursor-grab active:cursor-grabbing" : ""} ${faded ? "opacity-50 line-through" : ""} ${a.assignedToId ? "" : "ring-2 ring-amber-400"}`}
                           style={{ top: ((s - START_HOUR * 60) / 60) * HOUR_PX + 1, height: (mins / 60) * HOUR_PX - 2, left: `calc(${lane.get(a.id)! * width}% + 2px)`, width: `calc(${width}% - 4px)`, background: color(a.assignedToId) }}>
                           <p className="font-semibold truncate">{time(a.startAt)} {a.customer.displayName}</p>
-                          <p className="truncate opacity-90">{a.assignedTo?.name ?? "No rep yet"}{shadowNote(a)}{a.status === "confirmed" ? " · ✓" : a.status === "ran" ? " · ran" : ""}</p>
+                          <p className="truncate opacity-90">{a.assignedTo?.name ?? "No rep yet"}{shadowNote(a)}{a.status === "confirmed" ? (a.unconfirmedIssued ? " · ⚠ unconf." : " · ✓") : a.status === "ran" ? " · ran" : ""}</p>
                           {a.customer.billingCity && <p className="truncate opacity-80">{a.customer.billingCity} · {regionOf(a.customer.billingCity)}</p>}
                         </Link>
                       );
@@ -422,7 +422,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
 
       {view === "list" && legend}
       {(view === "week" || view === "month") && (
-        <p className="text-xs text-slate-500">Colours are reps; an amber outline means no rep yet. ✓ = confirmed. Click an appointment to open the customer{canMove ? "; drag it to move it" : ""}.</p>
+        <p className="text-xs text-slate-500">Colours are reps; an amber outline means no rep yet. ✓ = confirmed, ⚠ = unconfirmed issued (rep still goes). Click an appointment to open the customer{canMove ? "; drag it to move it" : ""}.</p>
       )}
 
       <PlusMenu options={plusOptions} footer={book ? { key: "lead", label: "New lead", hint: "Someone new: add them and book", href: `/leads?add=1&apptDate=${day}`, icon: "lead", tone: "bg-teal-100 text-teal-800" } : undefined} />

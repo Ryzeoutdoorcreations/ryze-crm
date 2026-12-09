@@ -154,6 +154,29 @@ export async function setterReport(p: ReportPeriod, setterId?: string) {
   return { rows, total: { ...t, sitRate: pct(t.sat, t.set - t.upcoming), closeRate: pct(t.sold, t.sat) } };
 }
 
+/**
+ * "Unconfirmed issued" sales appointments (David + Ron, 2026-12-09): the customer never confirmed but the rep went anyway.
+ * By appointment day in the period, how they turned out, next to the ones that were confirmed, so the office can see if it's worth it.
+ */
+export async function unconfirmedReport(p: ReportPeriod) {
+  const appts = await db.appointment.findMany({
+    where: { type: "sales", startAt: p.span, customer: { isTest: false }, opportunity: realOpp, OR: [{ unconfirmedIssued: true }, { status: { in: ["confirmed", "ran", "no_show"] } }] },
+    select: { status: true, startAt: true, unconfirmedIssued: true, opportunityId: true } });
+  const sold = new Set((await db.contract.findMany({ where: { ...counted({ lt: new Date() }), opportunityId: { in: [...new Set(appts.map((a) => a.opportunityId!))] } }, select: { opportunityId: true } })).map((c) => c.opportunityId));
+  const now = Date.now();
+  const tally = (list: typeof appts) => {
+    const r = { issued: list.length, sat: 0, noShow: 0, cancelled: 0, upcoming: 0, sold: 0, sitRate: 0, closeRate: 0 };
+    for (const a of list) {
+      if (a.status === "cancelled") r.cancelled++;
+      else if (a.status === "no_show") r.noShow++;
+      else if (a.startAt.getTime() > now) r.upcoming++;
+      else { r.sat++; if (sold.has(a.opportunityId)) r.sold++; }
+    }
+    return { ...r, sitRate: pct(r.sat, r.issued - r.upcoming - r.cancelled), closeRate: pct(r.sold, r.sat) };
+  };
+  return { unconfirmed: tally(appts.filter((a) => a.unconfirmedIssued)), confirmed: tally(appts.filter((a) => !a.unconfirmedIssued && a.status !== "cancelled")) };
+}
+
 // ───────────── Lead sources ─────────────
 
 export type SourceRow = { id: string | null; name: string; leads: number; sat: number; sold: number; revenue: number; spend: number; typedSpend: number; boothFees: number; costPerLead: number | null; costPerSale: number | null; roi: number | null; closeRate: number };

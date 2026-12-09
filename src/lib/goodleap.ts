@@ -75,9 +75,21 @@ export async function goodleapStatus() {
   catch (e) { return { ...where, keys, ok: false, error: (e as Error).message, categories: [] }; }
 }
 
+let catCache: { at: number; key: string; list: { id: string; name: string }[] } | null = null;
+/**
+ * The install category from Settings, checked against GoodLeap's current list. Sandbox and production use different
+ * category IDs, so after switching keys the saved one can be stale: then fall back to Home Improvement.
+ */
 async function categoryId() {
   const row = await db.setting.findUnique({ where: { key: "goodleap.categoryId" } });
-  return row?.value ? String(row.value) : null;
+  const saved = row?.value ? String(row.value) : null;
+  const key = `${base()}|${orgId()}`;
+  if (!catCache || catCache.key !== key || Date.now() - catCache.at > 3_600_000) {
+    try { catCache = { at: Date.now(), key, list: await goodleapCategories() }; } catch { return saved; }
+  }
+  const cats = catCache.list;
+  if (saved && cats.some((c) => c.id === saved)) return saved;
+  return cats.find((c) => /home\s*improvement/i.test(c.name))?.id ?? (cats.length === 1 ? cats[0].id : null);
 }
 
 // ── Payment options for a quote ──
@@ -137,7 +149,7 @@ export async function paymentOptions(amount: number): Promise<{ options: Payment
     let offers = list(await gl("GET", `/offers?${qs}`));
     // Offers list the states they're good in; keep the ones for Ryze's state, in case GoodLeap ignored the filter.
     offers = offers.filter((o) => !Array.isArray(o.states) || !o.states.length || o.states.includes(state)).slice(0, 8);
-    if (!offers.length) return { options: [], error: "GoodLeap returned no offers for this category." };
+    if (!offers.length) return { options: [], error: "GoodLeap has no loan programs for this install category. Check the category in Settings → Integrations → GoodLeap, or ask GoodLeap which programs are turned on for your account." };
     const pays = await offerPayments(offers.map((o) => String(o.id)), amount, promo);
     const options = offers.map((o, i) => {
       const id = String(o.id);

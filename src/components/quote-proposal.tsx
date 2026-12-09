@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { LineSelectionView } from "@/lib/selections";
+import { PrintButton } from "@/components/print-button";
 
 /**
  * The customer's interactive proposal: sections of item cards with photos, material choices that change the price,
@@ -242,7 +243,7 @@ export function QuoteProposal({ token, options: baseOptions, discount, showLineP
       <section>
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-3xl font-semibold text-slate-900">Project summary</h2>
-          <button type="button" onClick={() => window.print()} className="text-sm font-medium text-[var(--brand)] print:hidden">Download PDF</button>
+          <span className="print:hidden"><PrintButton label="Download PDF" className="text-sm font-medium text-[var(--brand)]" /></span>
         </div>
         <div className="rounded-3xl bg-white p-5 sm:p-7">
           <div className="flex justify-between border-b border-slate-100 pb-3 text-lg font-semibold"><span>{opt.name}</span>{showLinePrices && <span className="tabular-nums">{money(work)}</span>}</div>

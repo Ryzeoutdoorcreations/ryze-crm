@@ -80,7 +80,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
           {inv.jobberUrl && <> · <a href={inv.jobberUrl} target="_blank" rel="noreferrer" className="hover:underline">Imported from Jobber</a></>}</p>
         {token && <a href={`/i/${token}`} target="_blank" className={btn}>Customer view</a>}
         {token && <CopyLink text={`${site}/i/${token}`} className={btn} />}
-        <PrintButton className={btn} />
+        <PrintButton className={btn} appUrl={token ? `/i/${token}?print=1` : undefined} />
       </div>
       {sp.ok && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900 print:hidden">{sp.ok}</p>}
       {sp.error && <p className="rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800 print:hidden">{sp.error}</p>}

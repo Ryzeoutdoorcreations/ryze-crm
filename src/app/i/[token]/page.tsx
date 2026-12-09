@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { loadInvoice } from "@/lib/invoice-view";
 import { InvoiceDocument } from "@/components/invoice-document";
 import { PrintButton } from "@/components/print-button";
+import { AutoPrint } from "@/components/auto-print";
 import { usd } from "@/lib/format";
 import { confirmReturn, payableNow } from "@/lib/stripe";
 import { justPaidOnline } from "@/lib/patriot";
@@ -15,7 +16,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Your Ryze invoice", robots: { index: false, follow: false } };
 
 /** The customer's invoice: what they're getting, what they owe and when, and how to pay. Printable / save as PDF. */
-export default async function PublicInvoice({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ stripe_session?: string; stripe?: string; payerror?: string; paid?: string }> }) {
+export default async function PublicInvoice({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ stripe_session?: string; stripe?: string; payerror?: string; paid?: string; print?: string }> }) {
   const { token } = await params;
   const sp = await searchParams;
   // Back from Stripe: record the payment now (the webhook does too; whichever is first wins, it's only counted once).
@@ -30,6 +31,7 @@ export default async function PublicInvoice({ params, searchParams }: { params: 
   const dueNow = inv.rows.find((r) => !r.done && !/GoodLeap/.test(r.label));
   return (
     <main className="min-h-screen bg-[#ecebe7] px-4 py-6 print:bg-white print:p-0">
+      {sp.print && <AutoPrint />}
       <div className="mx-auto max-w-3xl space-y-4">
         {inv.status === "void" && <div className="rounded-2xl bg-slate-200 p-4 text-slate-700">This invoice was cancelled. Please contact us with any questions.</div>}
         {owing && dueNow && (

@@ -22,7 +22,7 @@ export function InvoiceDocument({ inv, internal = false }: { inv: InvoiceView; i
           <img src="/ryze-logo.png" alt="" className="h-12 w-12 rounded-lg bg-black object-contain" />
           <div><p className="text-lg font-bold">Ryze Outdoor Creations</p><p className="text-sm text-white/70 print:text-slate-500">Arizona</p></div>
         </div>
-        <div className="text-right">
+        <div className="sm:text-right">
           <p className="text-2xl font-bold">Invoice #{inv.number}</p>
           <p className={`mt-1 inline-block rounded-full px-3 py-0.5 text-xs font-semibold ${paidUp ? "bg-green-500 text-white" : inv.status === "void" ? "bg-slate-500 text-white" : "bg-white/15 print:bg-slate-100"}`}>{paidUp ? "Paid in full" : status}</p>
         </div>
@@ -54,10 +54,13 @@ export function InvoiceDocument({ inv, internal = false }: { inv: InvoiceView; i
               const qty = adj ? (internal ? "" : `${l.total < 0 ? "−" : ""}${usd(Math.abs(l.total), 2)}`)
                 : l.qtyNote ?? (UNIT[l.unit] ? `${l.quantity.toLocaleString("en-US")} ${UNIT[l.unit]}` : `Qty ${l.quantity.toLocaleString("en-US")}`);
               return (
-                <li key={i} className="flex gap-4 py-2.5">
-                  <div className="min-w-0 flex-1"><p className="font-medium text-slate-900">{l.name}</p>
-                    {l.description && <p className={`whitespace-pre-line text-slate-500`}>{l.description}</p>}</div>
-                  <span className="shrink-0 text-slate-600">{qty}</span>
+                // Phones: the quantity goes under the item name. As its own column, a long note like
+                // "148 sq ft installed · 240 sq ft of turf" squeezed the name to one word per line (David 2026-12-09).
+                <li key={i} className="flex gap-3 py-2.5 sm:gap-4">
+                  <div className="min-w-0 flex-1"><p className="break-words font-medium text-slate-900">{l.name}</p>
+                    {qty && <p className="text-slate-600 sm:hidden">{qty}</p>}
+                    {l.description && <p className="whitespace-pre-line break-words text-slate-500">{l.description}</p>}</div>
+                  {qty && <span className="hidden max-w-[40%] shrink-0 text-right text-slate-600 sm:block">{qty}</span>}
                   {internal && <span className="w-24 shrink-0 text-right tabular-nums text-slate-900">{usd(l.total, 2)}</span>}
                 </li>);
             })}

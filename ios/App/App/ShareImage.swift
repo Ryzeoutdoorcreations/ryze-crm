@@ -36,3 +36,41 @@ public class ShareImagePlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 }
+
+/// "Print" on invoices, purchase orders, proposals and certificates (src/components/print-button.tsx).
+/// window.print() does nothing inside the app's web view, so the app prints the screen itself with Apple's
+/// print sheet (AirPrint, or pinch out on the preview › Share › Save to Files for a PDF). The page's
+/// print styles apply, so the top bar, bottom tabs and buttons are left out.
+@objc(PrintPagePlugin)
+public class PrintPagePlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "PrintPagePlugin"
+    public let jsName = "PrintPage"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "printPage", returnType: CAPPluginReturnPromise),
+    ]
+
+    /// { name } → resolves { done } once the print sheet closes (done = it printed or saved).
+    @objc func printPage(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let web = self.bridge?.webView, let vc = self.bridge?.viewController, let view = vc.view else {
+                call.reject("The app isn't ready."); return
+            }
+            let info = UIPrintInfo(dictionary: nil)
+            info.outputType = .general
+            info.jobName = call.getString("name") ?? "RyzeOS"
+            let printer = UIPrintInteractionController.shared
+            printer.printInfo = info
+            printer.printFormatter = web.viewPrintFormatter()
+            let finished: UIPrintInteractionController.CompletionHandler = { _, done, error in
+                if let error = error { call.reject(error.localizedDescription) } else { call.resolve(["done": done]) }
+            }
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                // On iPad the print sheet is a popover and must point at something.
+                let spot = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+                printer.present(from: spot, in: view, animated: true, completionHandler: finished)
+            } else {
+                printer.present(animated: true, completionHandler: finished)
+            }
+        }
+    }
+}

@@ -1,4 +1,6 @@
 "use client";
+import { PrintButton as Print } from "@/components/print-button";
+
 export function PrintButton() {
-  return <button onClick={() => window.print()} className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800">🖨️ Print or save PDF</button>;
+  return <Print label="🖨️ Print or save PDF" className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800" />;
 }

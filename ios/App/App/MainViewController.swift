@@ -7,6 +7,7 @@ class MainViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(ClockTrackerPlugin())
         bridge?.registerPluginInstance(DictationPlugin())
         bridge?.registerPluginInstance(ShareImagePlugin())
+        bridge?.registerPluginInstance(PrintPagePlugin())
         bridge?.registerPluginInstance(VoiceModePlugin())
         bridge?.registerPluginInstance(FaceIdPlugin())
         // Feel like an app, not a web page: no rubber-band stretching or sideways sliding of the whole screen.

@@ -144,16 +144,36 @@ export async function paymentOptions(amount: number): Promise<{ options: Payment
   if (!cat) return { options: [], error: "Pick your install category in Settings → Integrations → GoodLeap." };
   try {
     const promo = await autopayPromotionId();
-    const qs = new URLSearchParams({ categoryId: cat, pageSize: "50" });
-    if (promo) qs.append("promotionIds[]", promo);
-    let offers = list(await gl("GET", `/offers?${qs}`));
+    // Every program for the category (all pages), not only the autopay promotion's: longer terms may not be in it.
+    let offers: Obj[] = [];
+    let after: string | null = null;
+    for (let page = 0; page < 6; page++) {
+      const qs = new URLSearchParams({ categoryId: cat, pageSize: "100" });
+      if (after) qs.set("pageAfter", after);
+      const res = await gl<Obj>("GET", `/offers?${qs}`);
+      const rows = list(res);
+      offers.push(...rows);
+      const last = rows.at(-1);
+      const cursor = last && isObj(last.meta) ? String(last.meta.cursor ?? "") : "";
+      const next = isObj(res) && isObj(res.links) ? String(res.links.next ?? "") : "";
+      if (!rows.length || !cursor || !next) break;
+      after = cursor;
+    }
     // Offers list the states they're good in; keep the ones for Ryze's state, in case GoodLeap ignored the filter.
-    offers = offers.filter((o) => !Array.isArray(o.states) || !o.states.length || o.states.includes(state)).slice(0, 8);
+    offers = offers.filter((o) => !Array.isArray(o.states) || !o.states.length || o.states.includes(state));
+    offers = [...new Map(offers.map((o) => [String(o.id), o])).values()]
+      .sort((x, y) => (Number(x.term) || 0) - (Number(y.term) || 0) || (Number(x.rate) || 0) - (Number(y.rate) || 0)).slice(0, 40);
     if (!offers.length) return { options: [], error: "GoodLeap has no loan programs for this install category. Check the category in Settings → Integrations → GoodLeap, or ask GoodLeap which programs are turned on for your account." };
-    const pays = await offerPayments(offers.map((o) => String(o.id)), amount, promo);
+    // Autopay rate where the program has the autopay promotion; the plain rate for the rest.
+    const withPromo = promo ? offers.filter((o) => Array.isArray(o.promotionIds) && o.promotionIds.map(String).includes(promo)) : [];
+    const plain = offers.filter((o) => !withPromo.includes(o));
+    const pays = [
+      ...(withPromo.length ? await offerPayments(withPromo.map((o) => String(o.id)), amount, promo) : []),
+      ...(plain.length ? await offerPayments(plain.map((o) => String(o.id)), amount, null) : []),
+    ];
     const options = offers.map((o, i) => {
       const id = String(o.id);
-      const p = pays.find((x) => String(x.offerId ?? "") === id) ?? (pays.length === offers.length ? pays[i] : undefined);
+      const p = pays.find((x) => String(x.offerId ?? "") === id);
       return { offerId: id, name: pickStr(o, ["name", "productName", "productDescription"]) ?? `Offer ${i + 1}`,
         monthly: monthlyFrom(p),
         termMonths: termMonths(pickNum(o, ["term", "termMonths", "termInMonths", "loanTerm"]) ?? pickNum(p, ["term", "termMonths", "termInMonths"])),

@@ -12,6 +12,7 @@ import { addEventLead } from "../actions";
 import { activeRun } from "@/lib/tutorial-runs";
 import { PracticeBanner } from "@/components/tutorial/practice-banner";
 import { QualifyFields } from "@/components/qualify-fields";
+import { FocusFirst } from "@/components/focus-first";
 
 const big = "w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-lg";
 
@@ -45,12 +46,12 @@ export default async function EventLeadPage({ searchParams }: { searchParams: Pr
       <form action={addEventLead} data-tour="lead-form" className="space-y-3">
         {practice ? <input type="hidden" name="practice" value="1" /> : events.length ? (
           <label className="block text-sm font-medium text-slate-700">Event
-            <select name="eventId" defaultValue={eventId} required className={big}>
+            <select name="eventId" defaultValue={eventId} required data-autofocus className={big}>
               <option value="" disabled>Pick the event…</option>
               {events.map((e) => <option key={e.id} value={e.id}>{e.name} · {e.startDay <= today && e.endDay >= today ? "today" : eventDays(e)}</option>)}
             </select></label>
         ) : (
-          <label className="block text-sm font-medium text-slate-700">Event<input name="campaign" defaultValue={sp.event ?? ""} required placeholder="e.g. Tucson Home Show 2026" className={big} />
+          <label className="block text-sm font-medium text-slate-700">Event<input name="campaign" defaultValue={sp.event ?? ""} required data-autofocus placeholder="e.g. Tucson Home Show 2026" className={big} />
             <span className="mt-1 block text-xs font-normal text-slate-500">Add the event on the Events page so its leads are counted there.</span></label>
         )}
         {!practice && <label className="block text-sm font-medium text-slate-700">Brand ambassador who booked it (gets the bonus)
@@ -65,7 +66,7 @@ export default async function EventLeadPage({ searchParams }: { searchParams: Pr
             {team.map((t) => <option key={t.userId} value={t.userId}>{t.user.name}</option>)}
           </select></label>}
         <div className="grid grid-cols-2 gap-3">
-          <input name="firstName" placeholder="First name" required autoComplete="off" defaultValue={practice ? "Practice" : undefined} className={big} />
+          <input name="firstName" placeholder="First name" required autoComplete="off" data-autofocus defaultValue={practice ? "Practice" : undefined} className={big} />
           <input name="lastName" placeholder="Last name" autoComplete="off" defaultValue={practice ? "Lead" : undefined} className={big} />
         </div>
         <input name="phone" placeholder="Phone" inputMode="tel" required autoComplete="off" defaultValue={practice ? "(480) 555-0100" : undefined} className={big} />
@@ -76,6 +77,7 @@ export default async function EventLeadPage({ searchParams }: { searchParams: Pr
         <BookNowFields reps={reps} large open date={sp.apptDate} time={sp.apptTime} slots={canSeeSlots(perms, user.role.ownRecordsOnly)} selfOnly={user.role.ownRecordsOnly} />
         <button data-tour="add-lead" className="w-full rounded-lg bg-violet-700 py-4 text-lg font-semibold text-white">Save and next</button>
       </form>
+      <FocusFirst />
     </div>
   );
 }

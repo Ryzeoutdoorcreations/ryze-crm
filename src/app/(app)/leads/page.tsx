@@ -12,6 +12,7 @@ import { BookNowFields } from "@/components/book-now-fields";
 import { canSeeSlots } from "@/lib/slot-access";
 import { LeadSourceFields } from "@/components/lead-source-fields";
 import { QualifyFields } from "@/components/qualify-fields";
+import { FocusFirst } from "@/components/focus-first";
 import { addDay, eventTeam, todayAz } from "@/lib/events";
 import { addLead } from "./actions";
 import { activeRun } from "@/lib/tutorial-runs";
@@ -78,7 +79,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
           <h2 className="font-semibold text-slate-900">Customer</h2>
           <form action={addLead} data-tour="lead-form" className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3 [&>*]:min-w-0">
             {practice && <input type="hidden" name="practice" value="1" />}
-            <input name="firstName" placeholder="First name" autoComplete="off" defaultValue={practice ? "Practice" : undefined} className={input} />
+            <input name="firstName" placeholder="First name" autoComplete="off" data-autofocus defaultValue={practice ? "Practice" : undefined} className={input} />
             <input name="lastName" placeholder="Last name" autoComplete="off" defaultValue={practice ? "Lead" : undefined} className={input} />
             <input name="phone" placeholder="Phone" inputMode="tel" autoComplete="off" defaultValue={practice ? "(480) 555-0100" : undefined} className={input} />
             <input name="email" placeholder="Email" type="email" autoComplete="off" className={input} />
@@ -93,6 +94,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
             {book && <BookNowFields reps={reps} date={sp.apptDate} time={sp.apptTime} open slots={canSeeSlots(perms, user.role.ownRecordsOnly)} selfOnly={user.role.ownRecordsOnly} />}
             <button data-tour="add-lead" className="sm:col-span-3 rounded-lg bg-violet-700 px-4 py-2.5 text-sm font-medium text-white sm:justify-self-start">Add lead</button>
           </form>
+          <FocusFirst />
         </section>
     </div>
   );

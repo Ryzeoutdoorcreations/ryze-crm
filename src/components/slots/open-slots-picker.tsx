@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { loadOpenSlots, type PickerData } from "@/app/(app)/slots/picker-actions";
 
 /**
@@ -50,7 +50,23 @@ export function OpenSlotsPicker({ dateField = "apptDate", timeField = "apptTime"
     setPicked(`${date} ${time}`);
   };
 
+  // Keyboard on a computer (David, 2026-12-09): the row of days is one Tab stop and the times are one more, like a
+  // radio group. Arrow keys move along the row, Enter or Space picks. Without this, Tab walked through every day and time.
+  const arrows = (e: KeyboardEvent<HTMLElement>, onMove?: (el: HTMLButtonElement) => void) => {
+    const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : e.key === "Home" ? -999 : e.key === "End" ? 999 : 0;
+    if (!step) return;
+    const btns = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+    if (!btns.length) return;
+    e.preventDefault();
+    const at = btns.indexOf(document.activeElement as HTMLButtonElement);
+    const next = btns[Math.max(0, Math.min(btns.length - 1, at < 0 ? 0 : at + step))];
+    next.focus(); next.scrollIntoView({ block: "nearest", inline: "nearest" });
+    onMove?.(next);
+  };
+
   const shown = data?.days.find((d) => d.date === day);
+  // Which time gets the Tab stop: the one picked, else the first open one.
+  const tabTime = shown?.slots.find((s) => picked === `${shown.date} ${s.time}` && s.open > 0)?.time ?? shown?.slots.find((s) => s.open > 0)?.time;
   const total = data?.days.reduce((n, d) => n + d.open, 0) ?? 0;
   return (
     <div ref={ref} className="min-w-0 rounded-xl border border-slate-200 bg-white p-3">
@@ -61,10 +77,12 @@ export function OpenSlotsPicker({ dateField = "apptDate", timeField = "apptTime"
       {data && !total && <p className="mt-2 text-sm text-slate-500">Every time is full right now. You can still pick a time below.</p>}
       {data && (
         <>
-          <div className="-mx-3 mt-2 flex gap-1.5 overflow-x-auto px-3 pb-1 [scrollbar-width:none]">
+          <div role="radiogroup" aria-label="Day" className="-mx-3 mt-2 flex gap-1.5 overflow-x-auto px-3 py-1 [scrollbar-width:none]"
+            onKeyDown={(e) => arrows(e, (b) => b.dataset.day && setDay(b.dataset.day))}>
             {data.days.map((d) => (
-              <button key={d.date} type="button" onClick={() => setDay(d.date)} disabled={d.closed}
-                className={`flex min-w-[4.5rem] shrink-0 flex-col items-center rounded-lg border px-2 py-1.5 ${day === d.date ? "border-violet-700 bg-violet-700 text-white"
+              <button key={d.date} type="button" onClick={() => setDay(d.date)} disabled={d.closed} data-day={d.date}
+                role="radio" aria-checked={day === d.date} tabIndex={day === d.date ? 0 : -1}
+                className={`flex outline-none focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:ring-offset-1 min-w-[4.5rem] shrink-0 flex-col items-center rounded-lg border px-2 py-1.5 ${day === d.date ? "border-violet-700 bg-violet-700 text-white"
                   : d.closed ? "border-slate-200 bg-slate-50 text-slate-400" : "border-slate-300 bg-white text-slate-800"}`}>
                 <span className="text-xs font-medium">{d.label}</span>
                 <span className="text-[11px] opacity-80">{d.sub}</span>
@@ -73,13 +91,14 @@ export function OpenSlotsPicker({ dateField = "apptDate", timeField = "apptTime"
             ))}
           </div>
           {shown && !shown.closed && (
-            <div className={`mt-2 grid gap-2 ${"grid-cols-3 sm:grid-cols-5"}`}>
+            <div role="radiogroup" aria-label="Time" className={`mt-2 grid gap-2 ${"grid-cols-3 sm:grid-cols-5"}`} onKeyDown={(e) => arrows(e)}>
               {shown.slots.map((s) => {
                 const on = picked === `${shown.date} ${s.time}`;
                 const can = s.open > 0;
                 return (
                   <button key={s.time} type="button" disabled={!can} onClick={() => pick(shown.date, s.time)}
-                    className={`rounded-xl border px-2 py-2 text-center ${on ? "border-violet-700 bg-violet-700 text-white ring-2 ring-violet-300"
+                    role="radio" aria-checked={on} tabIndex={s.time === tabTime ? 0 : -1}
+                    className={`rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:ring-offset-1 border px-2 py-2 text-center ${on ? "border-violet-700 bg-violet-700 text-white ring-2 ring-violet-300"
                       : can ? "border-green-300 bg-green-50 text-slate-900 active:bg-green-100" : "border-slate-200 bg-slate-50 text-slate-400"}`}>
                     <span className={`block font-semibold ${large ? "text-lg" : "text-base"}`}>{s.label}</span>
                     <span className={`block text-sm ${on ? "text-white" : can ? "text-green-700" : ""}`}>{s.past ? "Past" : can ? `${s.open} open` : "Full"}</span>

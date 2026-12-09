@@ -6,7 +6,7 @@
 import { strokeBrick } from "./brick-line";
 import { fillFor, type SwatchProduct } from "./textures";
 import { flagGlyph, plantGlyph, plantModelOf } from "@/lib/plant-models";
-import { areaSqFt, categoryOf, dashArray, isTurfItem, turfRolls, perOf, rollSpec, edgeFt, fmtMeasure, measureAll, isReference, isOutline, isPuttingFlag, symbolFt, type DrawingData, type DrawSymbol, type ProductDraw, type Pt, type Shape } from "@/lib/site-drawing";
+import { areaSqFt, categoryOf, coversOf, cutOut, dashArray, isTurfItem, turfRolls, perOf, rollSpec, edgeFt, fmtMeasure, measureAll, isReference, isOutline, isPuttingFlag, symbolFt, type DrawingData, type DrawSymbol, type ProductDraw, type Pt, type Shape } from "@/lib/site-drawing";
 
 const TILE = 256;
 const worldPx = (p: Pt, z: number): [number, number] => {
@@ -138,8 +138,13 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
     if (s.kind === "area" && xy.length >= 3) {
       ctx.beginPath(); xy.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath();
       const f = s.fill || (!ref && s.category !== "cutout") ? fillFor(s, products) : null, pat = f ? patterns.get(f.key) : undefined;
-      if (pat) { ctx.globalAlpha = 0.95; ctx.fillStyle = pat; ctx.fill(); ctx.globalAlpha = 1; }
-      else if (!ref) { ctx.fillStyle = c.color + (s.category === "cutout" ? "88" : "59"); ctx.fill(); }
+      // the fill goes around shapes drawn inside it (they're their own sections, David 2026-12-09); the outline stays whole
+      const hs = s.override == null ? coversOf(s, shapes).map((h) => h.points.map(at) as [number, number][]) : [];
+      const net = hs.length ? cutOut(xy as [number, number][], hs) : null;
+      const fillPath = net ? new Path2D(net.flatMap((poly) => poly.map((r) => `M${r.map(([x, y]) => `${x},${y}`).join("L")}Z`)).join("")) : null;
+      const paint = () => (fillPath ? ctx.fill(fillPath, "evenodd") : ctx.fill());
+      if (pat) { ctx.globalAlpha = 0.95; ctx.fillStyle = pat; paint(); ctx.globalAlpha = 1; }
+      else if (!ref) { ctx.fillStyle = c.color + (s.category === "cutout" ? "88" : "59"); paint(); }
       ctx.strokeStyle = s.color ?? (pat ? (light ? "#1f2937" : "#ffffff") : ref ? ink : c.color); ctx.lineWidth = s.color || s.dash ? 5 : pat ? 2 : ref ? 3 : 4;
       if (s.dash === "brick") strokeBrick(ctx, s.color ?? "#7c2d12", 5); else ctx.stroke();
     } else if (s.category === "door" && xy.length >= 2) {

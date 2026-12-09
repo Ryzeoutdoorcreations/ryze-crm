@@ -23,6 +23,19 @@ function Pressable({ onLong, className, children }: { onLong: () => void; classN
 const snippet = (m: { body: string; files?: { mime: string }[]; card?: unknown }) =>
   isGif(m.body) ? "GIF" : m.body.trim() || (m.files?.length ? "📷 Photo" : m.card ? "RyzeOS post" : "");
 
+
+/**
+ * "Looking at it" also needs a touch, click, key or scroll in the last 2 minutes. Without this, a computer left on a
+ * conversation (screen asleep, Chrome still in front) kept marking it read, so the phone never buzzed for it (2026-12-08).
+ */
+const IDLE_MS = 120_000;
+let lastInput = Date.now();
+if (typeof window !== "undefined") {
+  const seen = () => { lastInput = Date.now(); };
+  for (const ev of ["pointerdown", "keydown", "wheel", "touchstart", "scroll"]) window.addEventListener(ev, seen, { passive: true, capture: true });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) seen(); });
+}
+
 export type ConvChannel = {
   id: string; kind: string; title: string; name: string; visibility: string; description: string; muted: boolean; team: boolean;
   members: Person[]; memberCount: number | null;
@@ -108,7 +121,7 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
   useEffect(() => shell.watch({
     channelId: channel.id,
     after: () => after.current,
-    looking: () => !document.hidden && document.hasFocus(),
+    looking: () => !document.hidden && document.hasFocus() && Date.now() - lastInput < IDLE_MS,
     onMessages: (m, now) => { merge(m); after.current = new Date(new Date(now).getTime() - 10_000).toISOString(); },
     onGone: () => router.push("/messages"),
   }), [shell, channel.id, merge, router]);

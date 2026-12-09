@@ -118,10 +118,12 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   const az = (d: Date | string) => new Date(d).toLocaleString("en-US", { timeZone: "America/Phoenix", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const gcal = await gcalConnections();
   // Phone notifications: how many people have the app / a browser saved, and Apple's last answer.
-  const [appPeople, webPeople, lastApp] = await Promise.all([
+  const [appPeople, webPeople, lastApp, pushLog] = await Promise.all([
     db.deviceToken.findMany({ distinct: ["userId"], select: { userId: true } }).then((r) => r.length),
     db.pushSubscription.findMany({ distinct: ["userId"], select: { userId: true } }).then((r) => r.length),
-    db.setting.findUnique({ where: { key: LAST_APP_PUSH } }).then((r) => (r?.value ?? null) as LastAppPush | null)]);
+    db.setting.findUnique({ where: { key: LAST_APP_PUSH } }).then((r) => (r?.value ?? null) as LastAppPush | null),
+    db.pushLog.findMany({ orderBy: { createdAt: "desc" }, take: 25, select: { id: true, userId: true, title: true, result: true, ok: true, createdAt: true } })]);
+  const logNames = new Map((await db.user.findMany({ where: { id: { in: [...new Set(pushLog.map((r) => r.userId))] } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
   const site = stripeSite(h);
   const removed = (Object.keys(INTEGRATIONS) as IntegrationId[]).filter((id) => states[id] === "removed");
   const keyList = (keys: Record<string, boolean>, optional: string[] = []) => (
@@ -366,6 +368,13 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
         {keyList({ APNS_KEY_ID: !!process.env.APNS_KEY_ID?.trim(), APNS_TEAM_ID: !!process.env.APNS_TEAM_ID?.trim(), APNS_KEY: !!process.env.APNS_KEY?.trim() })}
         <p className="text-sm text-slate-600">{appPeople} {appPeople === 1 ? "person has" : "people have"} the app with notifications on · {webPeople} with browser / Home Screen notifications on.</p>
         {lastApp && <p className={`text-sm ${lastApp.ok ? "text-slate-600" : "rounded bg-red-50 px-3 py-2 text-red-800"}`}>Last app notification {az(lastApp.at)}: {lastApp.ok ? "delivered to Apple ✓" : apnsReasonText(lastApp.reason)}</p>}
+        {pushLog.length > 0 && (
+          <details className="border-t border-slate-100 pt-3 text-sm" data-testid="push-log">
+            <summary className="cursor-pointer font-medium text-slate-800">Last {pushLog.length} alerts (who, and whether it reached their phone)</summary>
+            <ul className="mt-2 divide-y divide-slate-100">{pushLog.map((r) => (
+              <li key={r.id} className="py-1.5"><span aria-hidden>{r.ok ? "✅" : "⚠️"}</span> <b className="text-slate-800">{logNames.get(r.userId) ?? "Someone"}</b> · {r.title} <span className="text-xs text-slate-400">{az(r.createdAt)}</span>
+                <div className="pl-6 text-xs text-slate-500">{r.result}</div></li>))}</ul>
+          </details>)}
         <p className="text-sm text-slate-600">Messages, task, appointment and approval alerts reach the App Store app through Apple. Anyone can check their own phone in Messages with <b>Send me a test</b>.</p>
         {!apnsReady() && (
           <ol className="list-decimal space-y-1 border-t border-slate-100 pt-3 pl-5 text-sm text-slate-600">

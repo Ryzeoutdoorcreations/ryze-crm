@@ -66,10 +66,11 @@ export async function sendApns(tokens: string[], msg: (token: string) => ApnsMes
         aps: { alert: { title: m.title, body: m.body }, sound: "default", ...(typeof m.badge === "number" ? { badge: m.badge } : {}), ...(m.tag ? { "thread-id": m.tag } : {}) },
         url: m.url ?? "/",
       });
+      // No apns-collapse-id: with it, a second message in the same conversation silently replaced the first one still
+      // on the lock screen instead of buzzing again (DM alerts "not coming", 2026-12-08). thread-id still groups them.
       const req = client.request({
         ":method": "POST", ":path": `/3/device/${token}`, authorization: `bearer ${auth}`,
         "apns-topic": topic, "apns-push-type": "alert", "apns-priority": "10", "apns-expiration": String(Math.floor(Date.now() / 1000) + 86_400),
-        ...(m.tag ? { "apns-collapse-id": m.tag.slice(0, 64) } : {}),
       });
       let status = 0, data = "";
       const timer = setTimeout(() => { req.close(); resolve({ token, ok: false, gone: false, reason: "timeout" }); }, 8000);

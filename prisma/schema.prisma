@@ -1380,6 +1380,20 @@ model PushSubscription {
 }
 
 /// The RyzeOS iPhone/iPad app's notification address (Apple Push Notification service device token).
+/// What happened to each message alert: sent to which devices, or skipped and why. Kept 7 days (push.ts).
+model PushLog {
+  id        String   @id @default(cuid())
+  userId    String
+  kind      String
+  title     String
+  result    String
+  ok        Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([createdAt])
+}
+
 model DeviceToken {
   id         String   @id @default(cuid())
   userId     String

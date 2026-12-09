@@ -12,6 +12,7 @@ import { db } from "./db";
 import { advanceIfReady, depositFor } from "./contracts";
 import { audit } from "./audit";
 import { integrationOn, switchedOffMessage } from "./integration-switch";
+import { goodleapPlans, type Plan } from "./goodleap-plans";
 
 export const GOODLEAP_PRODUCTION_URL = "https://api.goodleap.com/posfinancing/rest/v2";
 const base = () => ((process.env.GOODLEAP_BASE_URL ?? "").trim() || GOODLEAP_PRODUCTION_URL).replace(/\/$/, "");
@@ -135,10 +136,41 @@ async function offerPayments(offerIds: string[], amount: number, promo: string |
 /** GoodLeap's offer "term" is in years (2, 3, 5, …); show months. */
 const termMonths = (t: number | null) => (t == null ? null : t <= 30 ? t * 12 : t);
 
-export type PaymentOption = { offerId: string; name: string; monthly: number | null; termMonths: number | null; apr: number | null };
+export type PaymentOption = { offerId: string; name: string; monthly: number | null; termMonths: number | null; apr: number | null;
+  /** Dealer fee % from Ryze's plan list (reps only, never show customers). */ fee?: number | null; goodleapName?: string };
+
+/** "10 yr 8.99%", "No interest, no payment 12 mo", "Any term 13.49%" → what to match on. */
+export function planKey(name: string) {
+  const n = name.toLowerCase();
+  const yr = n.match(/(\d+)\s*-?\s*(?:yr|year)/), mo = n.match(/(\d+)\s*-?\s*(?:mo|month)/);
+  const rate = n.match(/(\d+(?:\.\d+)?)\s*%/);
+  const noInterest = /no\s*interest|same\s*as\s*cash|deferred/.test(n);
+  return { months: yr ? Number(yr[1]) * 12 : mo ? Number(mo[1]) : null, rate: rate ? Number(rate[1]) : noInterest ? 0 : null,
+    noInterest, noPayment: /no\s*payment|deferred/.test(n), anyTerm: /any\s*(term|year)/.test(n) };
+}
+
+/** The plan from Ryze's list (Payouts → GoodLeap dealer fees) that a GoodLeap program is, or null. */
+function matchPlan(plans: Plan[], o: { name: string; termMonths: number | null; apr: number | null }) {
+  const g = planKey(o.name);
+  const months = o.termMonths ?? g.months;
+  const apr = o.apr ?? g.rate;
+  const near = (a: number | null, b: number | null) => a != null && b != null && Math.abs(a - b) < 0.02;
+  for (const p of plans) {
+    const k = planKey(p.name);
+    if (k.noInterest) {
+      // Promo plans: match on the "no interest" / "no payment" wording and the promo length.
+      if (!g.noInterest || k.noPayment !== g.noPayment) continue;
+      if (k.months && g.months && k.months !== g.months) continue;
+      return p;
+    }
+    if (g.noInterest || k.rate == null || !(near(apr, k.rate) || near(g.rate, k.rate))) continue;
+    if (k.anyTerm || near(months, k.months)) return p;
+  }
+  return null;
+}
 
 /** GoodLeap's offers for Ryze's install category with the estimated monthly payment for `amount` (autopay rate). */
-export async function paymentOptions(amount: number): Promise<{ options: PaymentOption[]; error?: string } | null> {
+export async function paymentOptions(amount: number): Promise<{ options: PaymentOption[]; error?: string; missing?: string[]; unfiltered?: boolean } | null> {
   if (amount <= 0 || !(await goodleapReady())) return null;
   const cat = await categoryId();
   if (!cat) return { options: [], error: "Pick your install category in Settings → Integrations → GoodLeap." };
@@ -179,7 +211,16 @@ export async function paymentOptions(amount: number): Promise<{ options: Payment
         termMonths: termMonths(pickNum(o, ["term", "termMonths", "termInMonths", "loanTerm"]) ?? pickNum(p, ["term", "termMonths", "termInMonths"])),
         apr: pickNum(o, ["apr", "rate", "interestRate", "aprPercent"]) ?? pickNum(p, ["apr", "rate", "interestRate"]) };
     });
-    return { options };
+    // Only the plans Ryze carries (Payouts → GoodLeap dealer fees), named as Ryze names them, with the dealer fee.
+    const plans = await goodleapPlans().catch(() => [] as Plan[]);
+    if (!plans.length) return { options };
+    const matched = options.map((o) => ({ o, p: matchPlan(plans, o) })).filter((x) => x.p);
+    if (!matched.length) return { options, unfiltered: true, missing: plans.map((p) => p.name) };
+    const seen = new Set<string>();
+    const mine = matched.filter(({ p }) => !seen.has(p!.name) && !!seen.add(p!.name))
+      .sort((a, b) => plans.indexOf(a.p!) - plans.indexOf(b.p!))
+      .map(({ o, p }) => ({ ...o, name: p!.name, goodleapName: o.name, fee: p!.fee }));
+    return { options: mine, missing: plans.filter((p) => !seen.has(p.name)).map((p) => p.name) };
   } catch (e) { return { options: [], error: (e as Error).message }; }
 }
 

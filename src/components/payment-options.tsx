@@ -24,9 +24,14 @@ export async function PaymentOptions({ quoteId, amount, email, canSend }: { quot
       {res.error && <p className="text-xs text-amber-800">{res.error}</p>}
       {rows.length > 0 ? (
         <ul className="space-y-1">{rows.map((o) => (
-          <li key={o.offerId} className="flex justify-between gap-2"><span className="text-slate-700">{o.name}{o.termMonths ? ` · ${o.termMonths} mo` : ""}{o.apr != null ? ` · ${o.apr}%` : ""}</span>
-            <span className="tabular-nums font-medium">{o.monthly ? `${money(o.monthly)}/mo` : ""}</span></li>))}</ul>
+          <li key={o.offerId} className="flex justify-between gap-2"><span className="text-slate-700">{o.name}{o.fee == null ? `${o.termMonths ? ` · ${o.termMonths} mo` : ""}${o.apr != null ? ` · ${o.apr}%` : ""}` : ""}</span>
+            <span className="flex gap-3 tabular-nums"><span className="font-medium">{o.monthly ? `${money(o.monthly)}/mo` : ""}</span>
+              {o.fee != null && <span className="w-16 text-right text-xs text-slate-500" title="Dealer fee">{o.fee}% fee</span>}</span></li>))}</ul>
       ) : !res.error && <p className="text-xs text-slate-500">GoodLeap didn&apos;t return payment amounts for this total.</p>}
+      {res.unfiltered && <p className="text-xs text-amber-800">None of GoodLeap&apos;s programs matched your plan list (Payouts → GoodLeap dealer fees), so all of them are shown.</p>}
+      {!res.unfiltered && res.missing && res.missing.length > 0 && (
+        <details className="text-xs text-slate-500"><summary className="cursor-pointer">{res.missing.length} of your plans aren&apos;t turned on in GoodLeap</summary>
+          <p className="mt-1">GoodLeap didn&apos;t send these for your account: {res.missing.join(", ")}. Ask your GoodLeap rep to turn them on.</p></details>)}
       <p className="text-xs text-slate-400">Estimates with autopay. Final terms depend on approval.</p>
       {sent.length > 0 && (
         <div className="space-y-1.5 rounded-lg border border-violet-200 bg-violet-50 p-3 text-xs text-slate-700">

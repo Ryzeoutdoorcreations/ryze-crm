@@ -61,6 +61,28 @@ const pickNum = (v: unknown, keys: string[]) => { const x = Number(pick(v, keys)
 const list = (v: unknown): Obj[] => (Array.isArray(v) ? v : isObj(v) && Array.isArray(v.data) ? v.data : isObj(v) && Array.isArray(v.items) ? v.items : []).filter(isObj);
 const toJson = (v: unknown) => (v === undefined || v === null ? Prisma.DbNull : (v as Prisma.InputJsonValue));
 
+/**
+ * GoodLeap replies kept in memory and in the Setting table (key "cache.goodleap.<name>"), so a cold Netlify function
+ * doesn't wait on GoodLeap either. `key` ties the entry to the keys/account it came from.
+ */
+const memo = new Map<string, { at: number; key: string; v: unknown }>();
+async function cached<T>(name: string, key: string, ttlMs: number, fetcher: () => Promise<T>, keep: (v: T) => boolean = () => true): Promise<T> {
+  const fresh = (e?: { at: number; key: string } | null) => !!e && e.key === key && Date.now() - e.at < ttlMs;
+  const m = memo.get(name);
+  if (m && fresh(m)) return m.v as T;
+  const row = await db.setting.findUnique({ where: { key: `cache.goodleap.${name}` } }).catch(() => null);
+  const saved = row && isObj(row.value) ? (row.value as { at: number; key: string; v: T }) : null;
+  if (saved && fresh(saved)) { memo.set(name, saved); return saved.v; }
+  const v = await fetcher();
+  if (keep(v)) {
+    const e = { at: Date.now(), key, v };
+    memo.set(name, e);
+    await db.setting.upsert({ where: { key: `cache.goodleap.${name}` }, update: { value: e as unknown as Prisma.InputJsonValue }, create: { key: `cache.goodleap.${name}`, value: e as unknown as Prisma.InputJsonValue } }).catch(() => null);
+  }
+  return v;
+}
+const acct = () => `${base()}|${orgId()}`;
+
 export const pretty = (s?: string | null) => (s ? s.toLowerCase().replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()) : "Unknown");
 
 // ── Status / setup ──
@@ -76,7 +98,6 @@ export async function goodleapStatus() {
   catch (e) { return { ...where, keys, ok: false, error: (e as Error).message, categories: [] }; }
 }
 
-let catCache: { at: number; key: string; list: { id: string; name: string }[] } | null = null;
 /**
  * The install category from Settings, checked against GoodLeap's current list. Sandbox and production use different
  * category IDs, so after switching keys the saved one can be stale: then fall back to Home Improvement.
@@ -84,23 +105,19 @@ let catCache: { at: number; key: string; list: { id: string; name: string }[] } 
 async function categoryId() {
   const row = await db.setting.findUnique({ where: { key: "goodleap.categoryId" } });
   const saved = row?.value ? String(row.value) : null;
-  const key = `${base()}|${orgId()}`;
-  if (!catCache || catCache.key !== key || Date.now() - catCache.at > 3_600_000) {
-    try { catCache = { at: Date.now(), key, list: await goodleapCategories() }; } catch { return saved; }
-  }
-  const cats = catCache.list;
+  let cats: { id: string; name: string }[];
+  try { cats = await cached("categories", acct(), 6 * 3_600_000, goodleapCategories, (l) => l.length > 0); } catch { return saved; }
   if (saved && cats.some((c) => c.id === saved)) return saved;
   return cats.find((c) => /home\s*improvement/i.test(c.name))?.id ?? (cats.length === 1 ? cats[0].id : null);
 }
 
 // ── Payment options for a quote ──
-let promoCache: { at: number; id: string | null } | null = null;
 async function autopayPromotionId() {
-  if (promoCache && Date.now() - promoCache.at < 3_600_000) return promoCache.id;
-  const promos = list(await gl("GET", "/promotions").catch(() => []));
-  const ach = promos.find((p) => /ach|autopay/i.test(String(p.name ?? "")));
-  promoCache = { at: Date.now(), id: ach ? String(ach.id) : null };
-  return promoCache.id;
+  return cached("autopayPromo", acct(), 6 * 3_600_000, async () => {
+    const promos = list(await gl("GET", "/promotions").catch(() => []));
+    const ach = promos.find((p) => /ach|autopay/i.test(String(p.name ?? "")));
+    return ach ? String(ach.id) : null;
+  });
 }
 
 const state = "AZ"; // Ryze installs in Arizona
@@ -169,11 +186,11 @@ function matchPlan(plans: Plan[], o: { name: string; termMonths: number | null; 
   return null;
 }
 
-let offerCache: { at: number; key: string; offers: Obj[] } | null = null;
-/** Every program for the category (all pages), kept 15 minutes so the proposal and quote pages don't wait on GoodLeap each time. */
+/** Every program for the category (all pages), kept 6 hours so the proposal and quote pages don't wait on GoodLeap each time. */
 async function categoryOffers(cat: string): Promise<Obj[]> {
-  const key = `${base()}|${orgId()}|${cat}`;
-  if (offerCache && offerCache.key === key && Date.now() - offerCache.at < 900_000) return offerCache.offers;
+  return cached("offers", `${acct()}|${cat}`, 6 * 3_600_000, () => fetchOffers(cat), (l) => l.length > 0);
+}
+async function fetchOffers(cat: string): Promise<Obj[]> {
   let offers: Obj[] = [];
   let after: string | null = null;
   for (let page = 0; page < 6; page++) {
@@ -192,7 +209,6 @@ async function categoryOffers(cat: string): Promise<Obj[]> {
   offers = offers.filter((o) => !Array.isArray(o.states) || !o.states.length || o.states.includes(state));
   offers = [...new Map(offers.map((o) => [String(o.id), o])).values()]
     .sort((x, y) => (Number(x.term) || 0) - (Number(y.term) || 0) || (Number(x.rate) || 0) - (Number(y.rate) || 0));
-  if (offers.length) offerCache = { at: Date.now(), key, offers };
   return offers;
 }
 
@@ -231,6 +247,24 @@ export async function paymentOptions(amount: number): Promise<{ options: Payment
     if (!plans.length) return { options };
     return { options, unfiltered, missing: plans.filter((p) => !seen.has(p.name)).map((p) => p.name) };
   } catch (e) { return { options: [], error: (e as Error).message }; }
+}
+
+/**
+ * "As low as $X/mo" on the proposal: the lowest monthly per financed dollar, saved in the Setting table.
+ * The proposal reads the saved number and refreshes it after the page is sent, so it never waits on GoodLeap.
+ */
+export async function savedMonthlyFactor(): Promise<{ factor: number | null; stale: boolean }> {
+  const row = await db.setting.findUnique({ where: { key: "cache.goodleap.monthlyFactor" } }).catch(() => null);
+  const v = row && isObj(row.value) ? (row.value as { at?: number; key?: string; factor?: number }) : null;
+  if (!v || v.key !== acct() || !v.factor) return { factor: null, stale: true };
+  return { factor: v.factor, stale: Date.now() - (v.at ?? 0) > 6 * 3_600_000 };
+}
+export async function refreshMonthlyFactor(amount: number) {
+  const po = await paymentOptions(amount).catch(() => null);
+  const best = po?.options.map((o) => o.monthly).filter((m): m is number => !!m).sort((a, b) => a - b)[0];
+  if (!best) return;
+  const value = { at: Date.now(), key: acct(), factor: best / amount } as unknown as Prisma.InputJsonValue;
+  await db.setting.upsert({ where: { key: "cache.goodleap.monthlyFactor" }, update: { value }, create: { key: "cache.goodleap.monthlyFactor", value } }).catch(() => null);
 }
 
 // ── Loans ──

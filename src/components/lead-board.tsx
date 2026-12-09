@@ -10,9 +10,12 @@ import { useOptimistic, useState, useTransition } from "react";
  * back too (David, 2026-12-08): moving a Booked or Confirmed lead back cancels its appointment, after a confirm sheet.
  * A cancelled appointment moves its lead back to Follow up on its own (src/lib/leads.ts). Office staff move a Booked card to Confirmed (drag, Move to, or its
  * Confirm button) once they've confirmed with the customer: the deal goes to Appointment Confirmed in the Sales pipeline, ready for a rep.
+ * "Unconfirmed issued" (David + Ron, 2026-12-09): the customer never confirmed but the rep is still going. It lands in Confirmed
+ * (and the Sales pipeline) the same way, with an amber ⚠ Unconfirmed issued tag on the card.
  */
 export type LeadColumnKey = "new" | "attempting" | "follow_up" | "booked" | "confirmed" | "lost";
 export type LeadCard = { id: string; customerId: string; name: string; phone: string | null; source: string; city: string | null; since: string; late: boolean; note: string | null; appointmentId?: string | null;
+  /** Sent to the rep without the customer confirming ("Unconfirmed issued"): shown as an amber tag */ unconfirmed?: boolean;
   /** Lead qualifying (src/lib/qualify.ts): the ⭐ badge, and a short line of the answers */ qualified?: boolean; qual?: string | null };
 export type LeadColumn = { key: LeadColumnKey; name: string; color: string; hint: string; count: number; cards: LeadCard[] };
 
@@ -31,17 +34,18 @@ function age(iso: string) {
   return m < 1 ? "just now" : m < 60 ? `${m}m ago` : m < 48 * 60 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`;
 }
 
-export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm }: { columns: LeadColumn[]; canEdit: boolean; canConfirm: boolean;
-  onMove: (opportunityId: string, to: LeadColumnKey, reason?: string) => Promise<void>; onConfirm: (appointmentId: string) => Promise<void> }) {
+export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm, onUnconfirmed }: { columns: LeadColumn[]; canEdit: boolean; canConfirm: boolean;
+  onMove: (opportunityId: string, to: LeadColumnKey, reason?: string) => Promise<void>; onConfirm: (appointmentId: string) => Promise<void>;
+  onUnconfirmed: (appointmentId: string) => Promise<void> }) {
   const router = useRouter();
   const [pending, start] = useTransition();
-  const [cols, move] = useOptimistic(columns, (state, { id, to }: { id: string; to: LeadColumnKey }) => {
+  const [cols, move] = useOptimistic(columns, (state, { id, to, unconfirmed }: { id: string; to: LeadColumnKey; unconfirmed?: boolean }) => {
     const card = state.flatMap((c) => c.cards).find((c) => c.id === id);
     if (!card) return state;
     return state.map((c) => {
       const has = c.cards.some((x) => x.id === id);
       if (has && c.key !== to) return { ...c, count: c.count - 1, cards: c.cards.filter((x) => x.id !== id) };
-      if (c.key === to && !has) return { ...c, count: c.count + 1, cards: [{ ...card, since: new Date().toISOString(), late: false }, ...c.cards] };
+      if (c.key === to && !has) return { ...c, count: c.count + 1, cards: [{ ...card, since: new Date().toISOString(), late: false, unconfirmed: !!unconfirmed }, ...c.cards] };
       return c;
     });
   });
@@ -91,6 +95,16 @@ export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm }: {
     start(async () => { move({ id: card.id, to: "confirmed" }); await onConfirm(apptId); });
   }
 
+  /** The customer didn't confirm, but the rep is still going: off to Confirmed / Sales pipeline, tagged. Asks first. */
+  const [unconf, setUnconf] = useState<LeadCard | null>(null);
+  function issue() {
+    const card = unconf;
+    setUnconf(null);
+    if (!card?.appointmentId) return;
+    const apptId = card.appointmentId;
+    start(async () => { move({ id: card.id, to: "confirmed", unconfirmed: true }); await onUnconfirmed(apptId); });
+  }
+
   return (
     <div className={`-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-4 sm:mx-0 sm:px-0 ${pending ? "opacity-90" : ""}`}>
       {cols.map((col) => (
@@ -119,6 +133,7 @@ export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm }: {
                   {card.qualified && <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900 ring-1 ring-amber-300">⭐ Qualified</span>}
                   {!card.qualified && card.qual && <span className="truncate">{card.qual}</span>}</p>}
                 {card.note && <p className="mt-1 line-clamp-2 text-xs text-slate-600">{card.note}</p>}
+                {card.unconfirmed && <p className="mt-1"><span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900 ring-1 ring-amber-300">⚠ Unconfirmed issued</span></p>}
                 {card.late && <p className="mt-1 text-xs text-red-700">Not contacted yet</p>}
                 {col.key === "booked" && (
                   <div className="mt-2 flex gap-2">
@@ -127,6 +142,10 @@ export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm }: {
                       ? <button type="button" disabled={pending} onClick={() => confirm(card)} className="flex-1 rounded-md bg-teal-700 px-2.5 py-2 text-xs font-medium text-white">✓ Move to Confirmed</button>
                       : <span className="flex-1 self-center text-xs text-slate-500">{card.appointmentId ? "Office confirms it" : "No upcoming appointment"}</span>}
                   </div>
+                )}
+                {col.key === "booked" && canConfirm && card.appointmentId && (
+                  <button type="button" disabled={pending} onClick={() => setUnconf(card)}
+                    className="mt-2 w-full rounded-md border border-amber-400 bg-amber-50 px-2.5 py-2 text-xs font-medium text-amber-900">⚠ Unconfirmed issued (send rep anyway)</button>
                 )}
                 {movable(col.key) && (
                   <div className="mt-2 flex gap-2">
@@ -141,6 +160,19 @@ export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm }: {
           </div>
         </section>
       ))}
+      {unconf && (
+        <div role="dialog" aria-modal="true" aria-label={`Mark ${unconf.name} Unconfirmed issued`}>
+          <div className="fixed inset-0 z-[60] bg-slate-900/55" onClick={() => setUnconf(null)} />
+          <div className="confirm-pop-panel space-y-3 rounded-2xl bg-white p-5 shadow-xl">
+            <h3 className="text-base font-semibold text-slate-900">Send a rep to {unconf.name} without a confirmation?</h3>
+            <p className="text-sm text-slate-600">The customer didn&apos;t confirm, but the appointment still runs. It goes to the Sales pipeline for a rep like a confirmed one, tagged <b>⚠ Unconfirmed issued</b> so the rep knows. If the customer confirms later, the tag comes off.</p>
+            <div className="flex gap-2 pt-1">
+              <button type="button" onClick={() => setUnconf(null)} className="flex-1 rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-medium text-slate-700">Keep it</button>
+              <button type="button" onClick={issue} className="flex-1 rounded-lg bg-amber-600 px-3 py-2.5 text-sm font-medium text-white">Unconfirmed issued</button>
+            </div>
+          </div>
+        </div>
+      )}
       {ask && (
         <div role="dialog" aria-modal="true" aria-label={`Move ${ask.name} to ${colName(ask.to)}`}>
           <div className="fixed inset-0 z-[60] bg-slate-900/55" onClick={() => setAsk(null)} />

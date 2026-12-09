@@ -96,7 +96,8 @@ export async function sweepConfirmations(now = new Date()) {
   if (hhmm < cfg.sendAt) return 0;
   const tomorrow = addDay(today, 1);
   const appts = await db.appointment.findMany({
-    where: { type: { in: cfg.types }, status: "scheduled", startAt: { gte: azAt(tomorrow, "00:00"), lt: azAt(addDay(tomorrow, 1), "00:00") }, customer: { isTest: false } },
+    // Unconfirmed issued ones still get the texts: if the customer confirms, the ⚠ tag comes off.
+    where: { type: { in: cfg.types }, OR: [{ status: "scheduled" }, { status: "confirmed", unconfirmedIssued: true }], startAt: { gte: azAt(tomorrow, "00:00"), lt: azAt(addDay(tomorrow, 1), "00:00") }, customer: { isTest: false } },
     select: { id: true, startAt: true, confirmation: { select: { id: true, startAt: true } } }, orderBy: { startAt: "asc" } });
   let sent = 0;
   for (const a of appts) {
@@ -122,7 +123,7 @@ export async function sweepConfirmations(now = new Date()) {
 export async function confirmationByToken(token: string) {
   if (!/^[\w-]{6,40}$/.test(token)) return null;
   return db.appointmentConfirmation.findUnique({ where: { token }, include: { appointment: { select: {
-    id: true, type: true, status: true, startAt: true, endAt: true, assignedToId: true, opportunityId: true,
+    id: true, type: true, status: true, unconfirmedIssued: true, startAt: true, endAt: true, assignedToId: true, opportunityId: true,
     assignedTo: { select: { id: true, name: true, jobTitle: true, photoAt: true, active: true } },
     customer: { select: { id: true, displayName: true, firstName: true, billingStreet1: true, billingCity: true, properties: { take: 1, select: { street1: true, city: true } } } } } } } });
 }
@@ -154,7 +155,7 @@ export async function customerConfirm(token: string): Promise<ConfirmResult> {
   if (!c) return { ok: false, error: "This link isn't working anymore. Please call us." };
   const a = c.appointment;
   if (!stillOpen(a)) return { ok: false, error: "This appointment isn't on the schedule anymore. Please call us if you'd like to book again." };
-  if (a.status === "scheduled") {
+  if (a.status === "scheduled" || a.unconfirmedIssued) {
     await setAppointmentStatus(a.id, "confirmed", null, { note: `✅ ${who(a.customer)} confirmed the ${whenWords(a.startAt)} appointment from the confirmation link` });
   }
   await db.appointmentConfirmation.update({ where: { id: c.id }, data: { response: "confirmed", respondedAt: new Date(), startAt: a.startAt } });
@@ -226,7 +227,7 @@ export async function tomorrowConfirmations(now = new Date()) {
   const tomorrow = addDay(todayAz(now), 1);
   const rows = await db.appointment.findMany({
     where: { type: { in: cfg.types.length ? cfg.types : ["sales"] }, status: { in: ["scheduled", "confirmed"] }, startAt: { gte: azAt(tomorrow, "00:00"), lt: azAt(addDay(tomorrow, 1), "00:00") }, customer: { isTest: false } },
-    orderBy: { startAt: "asc" }, select: { id: true, type: true, status: true, startAt: true, customer: { select: { id: true, displayName: true } },
+    orderBy: { startAt: "asc" }, select: { id: true, type: true, status: true, unconfirmedIssued: true, startAt: true, customer: { select: { id: true, displayName: true } },
       confirmation: { select: { startAt: true, firstSentAt: true, resentAt: true, response: true, respondedAt: true } } } });
   // Also the ones that moved away from tomorrow from the link, so the office sees them.
   const movedAway = await db.appointmentConfirmation.findMany({ where: { startAt: { gte: azAt(tomorrow, "00:00"), lt: azAt(addDay(tomorrow, 1), "00:00") }, response: { in: ["rescheduled", "requested", "call_me"] },

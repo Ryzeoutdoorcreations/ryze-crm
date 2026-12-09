@@ -52,7 +52,7 @@ export default async function ConfirmPage({ params }: { params: Promise<{ token:
               <div className="min-w-0"><p className="font-semibold text-slate-900">{rep.name}</p><p className="text-sm text-slate-500">{rep.jobTitle || DEFAULT_TITLE}</p></div>
             </div>
           )}
-          <ConfirmPanel token={c.token} open={open} status={a.status} answer={sameTime ? c.response : null} newWhen={c.newStartAt ? whenWords(c.newStartAt) : null}
+          <ConfirmPanel token={c.token} open={open} status={a.unconfirmedIssued ? "scheduled" : a.status} answer={sameTime ? c.response : null} newWhen={c.newStartAt ? whenWords(c.newStartAt) : null}
             when={whenWords(a.startAt)} days={days} canPick={a.type === "sales"} phone={phone} tel={tel} />
         </div>
       </div>

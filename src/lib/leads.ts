@@ -218,7 +218,8 @@ export const APPOINTMENT_STATUS = { scheduled: "Scheduled", confirmed: "Confirme
 
 /** Confirm, ran, no-show or cancel. Confirmed and ran move the deal along. */
 export async function setAppointmentStatus(appointmentId: string, status: keyof typeof APPOINTMENT_STATUS, userId: string | null, opts: { note?: string } = {}) {
-  const a = await db.appointment.update({ where: { id: appointmentId }, data: { status } });
+  // A real confirmation (customer or office) takes off the "Unconfirmed issued" tag; ran / no-show / cancel keep it for reports.
+  const a = await db.appointment.update({ where: { id: appointmentId }, data: { status, ...(status === "confirmed" || status === "scheduled" ? { unconfirmedIssued: false } : {}) } });
   await db.activity.create({ data: { type: "appointment", body: opts.note ?? `Appointment ${APPOINTMENT_STATUS[status].toLowerCase()}`, customerId: a.customerId, opportunityId: a.opportunityId, userId } });
   await audit(userId, "appointment", a.id, "status", { status });
   if (status === "confirmed") await advanceDeal(a.opportunityId, "appt_confirmed", "appointment confirmed", userId);
@@ -226,6 +227,33 @@ export async function setAppointmentStatus(appointmentId: string, status: keyof 
   if (status === "cancelled" && a.opportunityId) await backToFollowUpIfNoAppointment(a.opportunityId, "Appointment cancelled", userId);
   await pushAppointmentToSiroQuietly(a.id);
   return a;
+}
+
+/**
+ * "Unconfirmed Issued" (David + Ron, 2026-12-09): the customer never confirmed, but the office is still sending the rep.
+ * It goes to the rep and the Sales pipeline like a confirmed appointment (status "confirmed", deal to Appointment Confirmed),
+ * tagged so everyone can see it wasn't confirmed and reports can count how those turn out.
+ */
+export async function issueUnconfirmed(appointmentId: string, userId: string | null) {
+  const a = await db.appointment.update({ where: { id: appointmentId }, data: { status: "confirmed", unconfirmedIssued: true } });
+  await db.activity.create({ data: { type: "appointment", body: "Unconfirmed issued: the customer didn't confirm, but the rep is still going", customerId: a.customerId, opportunityId: a.opportunityId, userId } });
+  await audit(userId, "appointment", a.id, "status", { status: "confirmed", unconfirmedIssued: true });
+  await advanceDeal(a.opportunityId, "appt_confirmed", "unconfirmed issued", userId);
+  await pushAppointmentToSiroQuietly(a.id);
+  return a;
+}
+
+/** The words and pill colour for an appointment's status, with "Unconfirmed issued" shown instead of Confirmed when it's tagged. */
+export const statusWords = (a: { status: string; unconfirmedIssued?: boolean }) =>
+  a.status === "confirmed" && a.unconfirmedIssued ? "Unconfirmed issued" : APPOINTMENT_STATUS[a.status as keyof typeof APPOINTMENT_STATUS] ?? a.status;
+export const UNCONFIRMED_PILL = "bg-amber-100 text-amber-900 ring-1 ring-amber-300";
+
+/** Status buttons (customer page, calendar, offline queue) can also send "unconfirmed" for Unconfirmed issued. */
+export const STATUS_WORDS = { ...APPOINTMENT_STATUS, unconfirmed: "Unconfirmed issued" } as const;
+export async function setAppointmentStatusOrIssue(appointmentId: string, status: string, userId: string | null) {
+  if (status === "unconfirmed") return issueUnconfirmed(appointmentId, userId);
+  if (!(status in APPOINTMENT_STATUS)) throw new Error("Unknown status");
+  return setAppointmentStatus(appointmentId, status as keyof typeof APPOINTMENT_STATUS, userId);
 }
 
 /** Stages a deal is in while it has a sales appointment coming up: Booked and Confirmed on the Lead pipeline. */
@@ -282,7 +310,7 @@ export async function moveLeadByHand(opportunityId: string, to: LeadColumnTarget
     const appt = opp.appointments.find((a) => a.status === "confirmed") ?? opp.appointments[0];
     if (!appt) throw new Error("Book an appointment first: a lead needs one to be Booked.");
     if (appt.status === "confirmed") {
-      await db.appointment.update({ where: { id: appt.id }, data: { status: "scheduled" } });
+      await db.appointment.update({ where: { id: appt.id }, data: { status: "scheduled", unconfirmedIssued: false } });
       await db.activity.create({ data: { type: "appointment", body: "Appointment back to not confirmed (moved to Booked on the Lead pipeline)", customerId: opp.customerId, opportunityId, userId } });
     }
     await moveDeal(opportunityId, (await salesStage("appt_scheduled")).id, { userId, reason: "moved by hand" });

@@ -23,9 +23,10 @@ export async function ConfirmationsSection({ canEdit }: { canEdit: boolean }) {
     { kind: "appt_confirm_again" as const, label: `Second try (${hhmmLabel(cfg.resendAt)}, if no answer by ${hhmmLabel(cfg.answerBy)})` },
   ];
   const dayName = new Date(`${date}T12:00:00-07:00`).toLocaleDateString("en-US", { timeZone: TZ, weekday: "long", month: "long", day: "numeric" });
-  const counts = { confirmed: 0, waiting: 0, notSent: 0, other: 0 };
+  const counts = { confirmed: 0, waiting: 0, notSent: 0, other: 0, unconfirmed: 0 };
   const status = rows.map((r) => {
     const c = r.confirmation && r.confirmation.startAt.getTime() === r.startAt.getTime() ? r.confirmation : null;
+    if (r.status === "confirmed" && r.unconfirmedIssued) { counts.unconfirmed++; return { tone: "amber", text: c?.firstSentAt ? `⚠ Unconfirmed issued · no answer, rep still going` : "⚠ Unconfirmed issued · rep still going" }; }
     if (r.status === "confirmed") { counts.confirmed++; return { tone: "green", text: c?.response === "confirmed" ? `Confirmed by customer ${at(c.respondedAt!)}` : c?.response === "rescheduled" ? "Picked this time themselves" : "Confirmed" }; }
     if (c?.response) { counts.other++; return { tone: "amber", text: RESPONSE_LABEL[c.response] ?? c.response }; }
     if (c?.firstSentAt) { counts.waiting++; return { tone: "slate", text: `No answer yet · sent ${at(c.firstSentAt)}${c.resentAt ? ` and ${at(c.resentAt)}` : ""}` }; }
@@ -99,7 +100,7 @@ export async function ConfirmationsSection({ canEdit }: { canEdit: boolean }) {
       <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <p className="font-semibold text-slate-900">Tomorrow, {dayName}</p>
-          <p className="text-xs text-slate-500">{counts.confirmed} confirmed · {counts.waiting} waiting · {counts.other} need the office · {counts.notSent} not sent yet</p>
+          <p className="text-xs text-slate-500">{counts.confirmed} confirmed · {counts.waiting} waiting · {counts.other} need the office{counts.unconfirmed ? ` · ${counts.unconfirmed} unconfirmed issued` : ""} · {counts.notSent} not sent yet</p>
         </div>
         <ul className="divide-y divide-slate-100">
           {rows.map((r, i) => (

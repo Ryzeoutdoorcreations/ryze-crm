@@ -1158,6 +1158,8 @@ model CalendarEvent {
   people      User[]   @relation("CalendarEventPeople")
   createdById String
   createdBy   User     @relation("CalendarEventCreator", fields: [createdById], references: [id])
+  /// When the evening-before reminder went out; cleared when the event moves to a new day or time.
+  remindedAt  DateTime?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 

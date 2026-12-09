@@ -9,6 +9,7 @@ import { db } from "./db";
 import { audit } from "./audit";
 import { addDays, azMidnight, ymd } from "./day-map";
 import { can, type PermissionMap } from "./permissions";
+import { alertEventDeleted, alertEventSaved } from "./calendar-event-alerts";
 
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -57,15 +58,21 @@ export async function saveCalendarEvent(p: EventInput, userId: string, id?: stri
   const when = whenFrom(p);
   const people = [...new Set(p.peopleIds.filter(Boolean))].map((x) => ({ id: x }));
   const data = { title, ...when, allDay: p.allDay, location: p.location?.trim() || null, notes: p.notes?.trim() || null };
+  const prev = id ? await db.calendarEvent.findUnique({ where: { id }, include: { people: { select: { id: true } } } }) : null;
+  // Moving it to a new day or time sets up the evening-before reminder again.
+  const moved = !!prev && (prev.startAt.getTime() !== when.startAt.getTime() || prev.endAt.getTime() !== when.endAt.getTime());
   const ev = id
-    ? await db.calendarEvent.update({ where: { id }, data: { ...data, people: { set: people } } })
+    ? await db.calendarEvent.update({ where: { id }, data: { ...data, people: { set: people }, ...(moved ? { remindedAt: null } : {}) } })
     : await db.calendarEvent.create({ data: { ...data, createdById: userId, people: { connect: people } } });
   await audit(userId, "calendar_event", ev.id, id ? "update" : "create", { people: p.peopleIds, startAt: when.startAt.toISOString() });
+  await alertEventSaved(ev, people.map((x) => x.id), userId, prev ? { ...prev, peopleIds: prev.people.map((x) => x.id) } : null);
   return ev;
 }
 
 export async function deleteCalendarEvent(id: string, userId: string) {
+  const ev = await db.calendarEvent.findUnique({ where: { id }, include: { people: { select: { id: true } } } });
   await db.calendarEvent.delete({ where: { id } });
+  if (ev) await alertEventDeleted(ev, ev.people.map((x) => x.id), userId);
   await audit(userId, "calendar_event", id, "delete");
 }
 

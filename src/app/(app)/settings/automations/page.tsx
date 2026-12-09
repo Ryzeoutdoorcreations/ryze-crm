@@ -8,6 +8,7 @@ import { can } from "@/lib/permissions";
 import { ConfirmationsSection } from "./confirmations";
 import { RepAlertsSection } from "./rep-alerts";
 import { QuoteAlertsSection } from "./quote-alerts";
+import { BookingAlertsSection } from "./booking-alerts";
 
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
 const wait = (h: number) => (h % 24 === 0 ? `${h / 24} day${h === 24 ? "" : "s"}` : `${h} hour${h === 1 ? "" : "s"}`);
@@ -75,6 +76,8 @@ export default async function AutomationsPage({ searchParams }: { searchParams: 
       </form>
 
       <RepAlertsSection canEdit={can(session.perms, "automations", "edit")} />
+
+      <BookingAlertsSection canEdit={can(session.perms, "automations", "edit")} />
 
       <QuoteAlertsSection canEdit={can(session.perms, "automations", "edit")} />
 

@@ -44,7 +44,9 @@ import { leadSourceId } from "@/lib/leads";
 import { saveAddressAction, deleteAddressAction } from "./address-actions";
 import { archiveCustomerAction } from "./delete-actions";
 import { canArchiveCustomer, canDeleteCustomer } from "@/lib/customer-delete";
-import { canChangeRep } from "@/lib/reps";
+import { canChangeRep, listReps } from "@/lib/reps";
+import { pickableReps } from "@/lib/rep-pick";
+import { CustomerRepPicker } from "@/components/customer-rep-picker";
 import { DesktopHeader, Menu, InfoRow, linkCls, PropertiesCard, WorkOverview, BillingCard, PlusMenu, MoneyCard, TagsCard, LastCommunicationCard, NotesCard,
   WORK_KINDS, type WorkKind, type WorkRow } from "@/components/customer-desktop";
 
@@ -184,7 +186,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const c = await db.customer.findUnique({
     where: { id },
     include: {
-      properties: { orderBy: PROPERTY_ORDER, include: { _count: { select: { quotes: true, jobs: true, opportunities: true } } } }, leadSource: true, assignedTo: { select: { name: true } }, referredBy: { select: { id: true, displayName: true } },
+      properties: { orderBy: PROPERTY_ORDER, include: { _count: { select: { quotes: true, jobs: true, opportunities: true } } } }, leadSource: true, assignedTo: { select: { id: true, name: true } }, referredBy: { select: { id: true, displayName: true } },
       opportunities: { include: { stage: true, owner: true, event: { select: { id: true, name: true } }, eventWorker: { select: { name: true } }, eventWorker2: { select: { name: true } } }, orderBy: { createdAt: "desc" } },
       quotes: { orderBy: { number: "desc" } },
       jobs: { where: { serviceCall: { is: null } }, include: { stage: true, property: { select: { street1: true, city: true } } }, orderBy: { number: "desc" } },
@@ -229,6 +231,11 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const canEdit = can(perms, "customers", "edit");
   const mayArchive = canArchiveCustomer(session.user.role.key, perms), mayDelete = canDeleteCustomer(session.user.role.key);
   const leadSources = canEdit && !c.leadSource ? await db.leadSource.findMany({ where: { active: true, NOT: { name: { startsWith: "Jobber" } } }, orderBy: { name: "asc" }, select: { name: true } }) : [];
+  // Sales rep for the whole client (David 2026-12-09): assign one without booking an appointment.
+  const mayAssignRep = canEdit && canChangeRep(session.user.role.key);
+  const repOptions = mayAssignRep ? pickableReps(await listReps(), c.assignedToId).map((r) => ({ id: r.id, name: r.name })) : [];
+  const repPicker = (compact?: boolean) => mayAssignRep
+    ? <CustomerRepPicker customerId={c.id} current={c.assignedTo ? { id: c.assignedTo.id, name: c.assignedTo.name } : null} reps={repOptions} compact={compact} /> : null;
   const sourcePicker = (
     <form action={setLeadSourceAction} className="flex items-center gap-1.5">
                   <input type="hidden" name="customerId" value={c.id} />
@@ -480,7 +487,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
               <InfoRow label="Lead source">{c.leadSource?.name ?? (canEdit ? sourcePicker : <span className="text-slate-400">Not set</span>)}</InfoRow>
               {campaigns.length > 0 && <InfoRow label={campaigns.length > 1 ? "Campaigns / ads" : "Campaign / ad"}>{campaigns.join(", ")}</InfoRow>}
               {ambassadorLine && <InfoRow label={setAt?.eventWorker && setAt?.eventWorker2 ? "Brand ambassadors" : "Brand ambassador"}>{ambassadorLine}{setAt?.event && <span className="text-slate-500"> · {setAt.event.name}</span>}</InfoRow>}
-              {c.assignedTo && <InfoRow label="Sales rep">{c.assignedTo.name}</InfoRow>}
+              {(c.assignedTo || mayAssignRep) && <InfoRow label="Sales rep"><span className="flex flex-wrap items-center gap-2">{c.assignedTo ? c.assignedTo.name : <span className="text-slate-400">None</span>}{repPicker(true)}</span></InfoRow>}
               {c.referredBy && <InfoRow label="Referred by"><Link href={`/customers/${c.referredBy.id}`} className={linkCls}>{c.referredBy.displayName}</Link></InfoRow>}
               {reviewLine && <InfoRow label="Google review"><Link href={`${base}#review`} className="hover:underline">{reviewLine}</Link></InfoRow>}
               {canEdit && <InfoRow label="Customer portal"><Link href={`${tabHref("details")}#portal`} className="hover:underline">{c.portalSeenAt ? `Last opened ${date(c.portalSeenAt)}` : "Not opened yet"}</Link></InfoRow>}
@@ -508,6 +515,13 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             {fullAddress && <p>{fullAddress}{c.properties.length > 1 && <Link href={`${tabHref("details")}#properties`} className="ml-1.5 font-medium text-violet-700">+{c.properties.length - 1} more</Link>}</p>}
             {(c.phone || c.email) && <p className="truncate">{[phone(c.phone), c.email].filter(Boolean).join(" · ")}</p>}
           </div>
+          {(c.assignedTo || mayAssignRep) && (
+            <div className="mt-3 flex items-center gap-2 text-sm">
+              <span className="text-slate-500">Sales rep:</span>
+              <span className={`min-w-0 truncate font-medium ${c.assignedTo ? "text-slate-900" : "text-slate-400"}`}>{c.assignedTo?.name ?? "None"}</span>
+              {repPicker()}
+            </div>
+          )}
           {c.phone2 ? (
             <div className="mt-3 flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2">
               <span className="min-w-0 flex-1"><span className="block text-xs text-slate-500">2nd phone{c.phone2Label ? ` · ${c.phone2Label}` : ""}</span>

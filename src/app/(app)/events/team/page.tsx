@@ -6,7 +6,7 @@ import { can } from "@/lib/permissions";
 import { usd } from "@/lib/format";
 import { EventsTabs } from "@/components/events/events-tabs";
 import { PeriodPicker } from "@/components/events/worker-period";
-import { hoursLabel, payPeriod, payReport, eventConfig, periodLabel } from "@/lib/events";
+import { addNewAmbassadors, hoursLabel, payPeriod, payReport, eventConfig, periodLabel } from "@/lib/events";
 import { addTeamMemberAction } from "../actions";
 
 const input = "mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-base sm:text-sm";
@@ -18,6 +18,7 @@ export default async function EventsTeamPage({ searchParams }: { searchParams: P
   const pay = can(perms, "events", "approve");
   const cfg = await eventConfig();
   const period = payPeriod(cfg.payPeriod, Math.min(0, Math.round(Number(sp.p) || 0)));
+  await addNewAmbassadors().catch(() => {});
   const [{ rows }, others, me] = await Promise.all([
     payReport(period),
     db.user.findMany({ where: { active: true, deletedAt: null, eventStaff: { is: null } }, orderBy: { name: "asc" }, select: { id: true, name: true, role: { select: { name: true } } } }),

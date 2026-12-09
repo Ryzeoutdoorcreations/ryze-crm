@@ -1,5 +1,6 @@
 "use server";
-import { todayAz } from "@/lib/events";
+import { addDay, eventKey, todayAz } from "@/lib/events";
+import { audit } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
@@ -78,7 +79,11 @@ export async function addLead(formData: FormData) {
     redirect(`/leads?${q}`);
   }
   // Events leads: which event, and the brand ambassador who booked it (gets the ran / sold bonus).
-  const ev = str(formData, "eventId") ? await db.event.findUnique({ where: { id: str(formData, "eventId") }, select: { id: true, name: true, startDay: true } }) : null;
+  let ev: { id: string; name: string; startDay: string } | null = null;
+  if (str(formData, "eventId") === NEW_EVENT) {
+    try { ev = await eventFromLeadForm(formData, session); }
+    catch (e) { redirect(`/leads?error=${encodeURIComponent((e as Error).message)}`); }
+  } else if (str(formData, "eventId")) ev = await db.event.findUnique({ where: { id: str(formData, "eventId") }, select: { id: true, name: true, startDay: true } });
   if (ev && ev.startDay > todayAz()) redirect(`/leads?error=${encodeURIComponent(`${ev.name} hasn't happened yet, so a lead can't come from it. Pick the event they signed up at.`)}`);
   const credit = await eventCredit(formData);
   const lead = leadFrom(formData);
@@ -97,6 +102,31 @@ export async function addLead(formData: FormData) {
   if (appt.booked) q.set("booked", appt.booked);
   if (appt.error) q.set("error", appt.error);
   redirect(`/leads?${q}`);
+}
+
+/** The "+ Add an event" choice in the Which event? list on Book New Lead. */
+const NEW_EVENT = "__new";
+
+/**
+ * "+ Add an event" on Book New Lead (Ron, 2026-12-09: the office needs to add an event that isn't listed yet, right on the form).
+ * Makes a one-day event with just a name, the day and where it is; the rest can be filled in on the Events page.
+ * Leads only come from events that have happened, so the day is today or up to 60 days back, never ahead.
+ * Picking a name that's already on the list for that day uses that event instead of making a second one.
+ */
+async function eventFromLeadForm(f: FormData, session: Awaited<ReturnType<typeof requireAccess>>) {
+  if (!can(session.perms, "events", "create") && !can(session.perms, "leads")) throw new Error("Your role can't add events. Pick one from the list, or ask the office to add it.");
+  const name = str(f, "newEventName"), today = todayAz(), day = str(f, "newEventDay") || today, where = str(f, "newEventWhere");
+  if (!name) throw new Error("Type the new event's name.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error("Pick the day of the new event.");
+  if (day > today) throw new Error("A lead can only come from an event that has happened, so the new event's day can't be in the future.");
+  if (day < addDay(today, -60)) throw new Error("That day is more than 60 days ago. Add older events on the Events page.");
+  const same = (await db.event.findMany({ where: { startDay: { lte: day }, endDay: { gte: day }, status: { not: "cancelled" } }, select: { id: true, name: true, startDay: true } }))
+    .find((e) => eventKey(e.name) === eventKey(name));
+  if (same) return same;
+  const ev = await db.event.create({ data: { name, startDay: day, endDay: day, status: "confirmed", venue: where || null, notes: "Added from Book New Lead.", createdById: session.user.id }, select: { id: true, name: true, startDay: true } });
+  await audit(session.user.id, "event", ev.id, "create", { name, by: "Book New Lead" });
+  revalidatePath("/events", "layout");
+  return ev;
 }
 
 /** The brand ambassador(s) credited on an events lead: "workerId", plus "workerId2" when two teamed up (David 2026-12-09, bonus split 50/50). */

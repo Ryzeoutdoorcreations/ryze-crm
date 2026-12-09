@@ -87,7 +87,8 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
             <PhoneLabelList />
             <AddressFields lookup={placesReady()} />
             <LeadSourceFields sources={sources.map((s) => ({ id: s.id, name: s.name }))} events={events.map((e) => ({ id: e.id, name: `${e.name} · ${e.startDay <= today && e.endDay >= today ? "today" : eventDays(e)}` }))} defaultEventId={eventToday}
-              ambassadors={ambassadors} partners={team.map((t) => ({ id: t.userId, name: t.user.name }))} defaultSource={eventSource} defaultWorkerId={onTeam ? user.id : undefined} className={input} />
+              ambassadors={ambassadors} partners={team.map((t) => ({ id: t.userId, name: t.user.name }))} defaultSource={eventSource} defaultWorkerId={onTeam ? user.id : undefined} className={input}
+              addEventDay={!practice && (seesLeads || can(perms, "events", "create")) ? today : undefined} />
             <input name="notes" placeholder="What are they interested in?" className={input} />
             <QualifyFields className="sm:col-span-3" />
             {book && <BookNowFields reps={reps} date={sp.apptDate} time={sp.apptTime} open slots={canSeeSlots(perms, user.role.ownRecordsOnly)} selfOnly={user.role.ownRecordsOnly} />}

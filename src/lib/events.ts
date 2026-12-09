@@ -217,18 +217,33 @@ const countedContract: Prisma.ContractWhereInput = { status: "signed", opportuni
 
 export async function eventDeals(where: Prisma.OpportunityWhereInput, now = new Date()) {
   const opps = await db.opportunity.findMany({ where: { ...where, customer: { isTest: false } }, orderBy: { createdAt: "desc" },
-    select: { id: true, createdAt: true, eventId: true, eventWorkerId: true, customerId: true, stage: { select: { name: true, color: true, isLost: true } },
-      customer: { select: { displayName: true, billingCity: true } }, event: { select: { id: true, name: true } }, eventWorker: { select: { id: true, name: true } },
+    select: { id: true, createdAt: true, eventId: true, eventWorkerId: true, eventWorker2Id: true, customerId: true, stage: { select: { name: true, color: true, isLost: true } },
+      customer: { select: { displayName: true, billingCity: true } }, event: { select: { id: true, name: true } }, eventWorker: { select: { id: true, name: true } }, eventWorker2: { select: { id: true, name: true } },
       appointments: { where: ranAppt(now), orderBy: { startAt: "asc" }, take: 1, select: { startAt: true } },
       contracts: { where: countedContract, orderBy: { signedAt: "asc" }, take: 1, select: { signedAt: true, total: true } } } });
   return opps.map((o) => ({ ...o, ranAt: o.appointments[0]?.startAt ?? null, soldAt: o.contracts[0]?.signedAt ?? null, soldTotal: o.contracts[0] ? Number(o.contracts[0].total) : 0 }));
 }
 export type EventDeal = Awaited<ReturnType<typeof eventDeals>>[number];
 
+/** Brand ambassadors who get credit for a deal: the one who booked it, plus a teammate when two set it together (David 2026-12-09). */
+export function creditedIds(d: { eventWorkerId: string | null; eventWorker2Id: string | null }) {
+  return [...new Set([d.eventWorkerId, d.eventWorker2Id].filter((x): x is string => !!x))];
+}
+/** Share of the bonus this person gets: all of it, or half when two ambassadors teamed up. 0 when they aren't credited. */
+export function creditShare(d: { eventWorkerId: string | null; eventWorker2Id: string | null }, userId: string) {
+  const ids = creditedIds(d);
+  return ids.includes(userId) ? 1 / ids.length : 0;
+}
+/** The other ambassador on a shared lead, for "split with …". */
+export function creditPartner(d: { eventWorker: { id: string; name: string } | null; eventWorker2: { id: string; name: string } | null }, userId: string) {
+  const other = [d.eventWorker, d.eventWorker2].find((w) => w && w.id !== userId);
+  return other && [d.eventWorker, d.eventWorker2].some((w) => w?.id === userId) ? other : null;
+}
+
 export type PayRow = {
   userId: string; name: string; active: boolean; hourlyRate: number; ranBonus: number; soldBonus: number;
   hours: number; hourlyPay: number; miles: number; paidMiles: number; mileagePay: number; missingMiles: number;
-  leads: number; ran: number; sold: number; bonus: number; total: number; flags: number; onClock: boolean;
+  leads: number; ran: number; sold: number; shared: number; bonus: number; total: number; flags: number; onClock: boolean;
 };
 
 /**
@@ -236,12 +251,14 @@ export type PayRow = {
  * A demo is paid in the period it ran; if it sells in a later period, that period pays the rest of the sold bonus
  * ($100 − $40 = $60), so each lead never pays more than the sold bonus in total.
  */
-export function dealBonus(d: { ranAt: Date | null; soldAt: Date | null }, inP: (x: Date | null) => boolean, before: (x: Date | null) => boolean, b: { ranBonus: number; soldBonus: number }) {
+export function dealBonus(d: { ranAt: Date | null; soldAt: Date | null }, inP: (x: Date | null) => boolean, before: (x: Date | null) => boolean, b: { ranBonus: number; soldBonus: number }, share = 1) {
+  // Two ambassadors who teamed up on a lead split it 50/50 (share 0.5), rounded to the cent.
+  const part = (n: number) => Math.round(n * share * 100) / 100;
   if (inP(d.soldAt)) {
     const ranEarlier = before(d.ranAt);
-    return { kind: "sold" as const, amount: Math.max(0, b.soldBonus - (ranEarlier ? b.ranBonus : 0)), topUp: ranEarlier };
+    return { kind: "sold" as const, amount: part(Math.max(0, b.soldBonus - (ranEarlier ? b.ranBonus : 0))), topUp: ranEarlier, shared: share < 1 };
   }
-  if (inP(d.ranAt) && !before(d.soldAt)) return { kind: "ran" as const, amount: b.ranBonus, topUp: false };
+  if (inP(d.ranAt) && !before(d.soldAt)) return { kind: "ran" as const, amount: part(b.ranBonus), topUp: false, shared: share < 1 };
   return null;
 }
 
@@ -264,7 +281,7 @@ export async function payReport(period: { from: string; to: string }, opts: { us
   const ids = staff.map((s) => s.userId);
   const [entries, deals] = await Promise.all([
     db.timeEntry.findMany({ where: { userId: { in: ids }, clockInAt: { gte: start, lt: end } }, orderBy: { clockInAt: "asc" }, include: { event: { select: { id: true, name: true } } } }),
-    eventDeals({ eventWorkerId: { in: ids } }, now),
+    eventDeals({ OR: [{ eventWorkerId: { in: ids } }, { eventWorker2Id: { in: ids } }] }, now),
   ]);
   const inP = (d: Date | null) => !!d && d >= start && d < end;
   const before = (d: Date | null) => !!d && d < start;
@@ -272,16 +289,16 @@ export async function payReport(period: { from: string; to: string }, opts: { us
     const mine = entries.filter((e) => e.userId === s.userId);
     const hours = mine.reduce((a, e) => a + hoursOf(e, now), 0);
     const hourlyPay = mine.reduce((a, e) => a + hoursOf(e, now) * Number(e.hourlyRate), 0);
-    const myDeals = deals.filter((d) => d.eventWorkerId === s.userId);
+    const myDeals = deals.filter((d) => creditShare(d, s.userId) > 0);
     const ranBonus = s.ranBonus != null ? Number(s.ranBonus) : cfg.ranBonus, soldBonus = s.soldBonus != null ? Number(s.soldBonus) : cfg.soldBonus;
-    const paid = myDeals.map((d) => dealBonus(d, inP, before, { ranBonus, soldBonus })).filter((x) => !!x);
+    const paid = myDeals.map((d) => dealBonus(d, inP, before, { ranBonus, soldBonus }, creditShare(d, s.userId))).filter((x) => !!x);
     const ran = paid.filter((x) => x.kind === "ran").length, sold = paid.filter((x) => x.kind === "sold").length;
     const bonus = paid.reduce((a, x) => a + x.amount, 0);
     const miles = mileage(mine, cfg);
     const r2 = (n: number) => Math.round(n * 100) / 100;
     return { userId: s.userId, name: s.user.name, active: s.active && s.user.active, hourlyRate: Number(s.hourlyRate), ranBonus, soldBonus,
       hours: r2(hours), hourlyPay: r2(hourlyPay), miles: r2(miles.miles), paidMiles: r2(miles.paidMiles), mileagePay: miles.pay, missingMiles: miles.missingDays,
-      leads: myDeals.filter((d) => inP(d.createdAt)).length, ran, sold, bonus: r2(bonus), total: r2(hourlyPay + bonus + miles.pay),
+      leads: myDeals.filter((d) => inP(d.createdAt)).length, ran, sold, shared: paid.filter((x) => x.shared).length, bonus: r2(bonus), total: r2(hourlyPay + bonus + miles.pay),
       flags: mine.filter((e) => e.flag).length, onClock: mine.some((e) => !e.clockOutAt) };
   }).sort((a, b) => Number(b.active) - Number(a.active) || b.total - a.total || a.name.localeCompare(b.name));
   return { rows, entries, deals: deals.filter((d) => inP(d.createdAt) || inP(d.ranAt) || inP(d.soldAt)), inPeriod: inP, before, cfg };

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { usd } from "@/lib/format";
 import { shortDate } from "@/components/simple-list";
-import { OUT_REASON, dealBonus, hoursLabel, hoursOf, payReport, timeLabel, todayAz, type PayPeriod } from "@/lib/events";
+import { OUT_REASON, creditPartner, creditShare, dealBonus, hoursLabel, hoursOf, payReport, timeLabel, todayAz, type PayPeriod } from "@/lib/events";
 import { clearFlagAction, deleteEntryAction, saveEntryAction, saveMilesAction } from "@/app/(app)/events/actions";
 
 const card = "rounded-xl border border-slate-200 bg-white p-4 sm:p-5";
@@ -34,7 +34,7 @@ export async function WorkerPeriod({ userId, period, manage, showPay, back, even
   const { rows, entries, deals, inPeriod, before, cfg } = await payReport(period, { userId });
   const r = rows[0];
   if (!r) return <p className="text-sm text-slate-500">Not on the events team.</p>;
-  const myDeals = deals.filter((d) => d.eventWorkerId === userId);
+  const myDeals = deals.filter((d) => creditShare(d, userId) > 0);
   const today = todayAz();
   return (
     <div className="space-y-4">
@@ -47,7 +47,7 @@ export async function WorkerPeriod({ userId, period, manage, showPay, back, even
           <table className="mt-3 w-full text-sm"><tbody className="divide-y divide-slate-100">
             <tr><td className="py-1.5 text-slate-600">Hours · {hoursLabel(r.hours)} at {usd(r.hourlyRate, 2)}/hr</td><td className="py-1.5 text-right tabular-nums">{usd(r.hourlyPay, 2)}</td></tr>
             <tr><td className="py-1.5 text-slate-600">Mileage · {r.miles.toLocaleString()} mi − {cfg.deductMiles} mi a day = {r.paidMiles.toLocaleString()} mi × ${cfg.mileageRate}</td><td className="py-1.5 text-right tabular-nums">{usd(r.mileagePay, 2)}</td></tr>
-            <tr><td className="py-1.5 text-slate-600">Bonuses · {r.ran} ran × {usd(r.ranBonus)}, {r.sold} sold × {usd(r.soldBonus)}</td><td className="py-1.5 text-right tabular-nums">{usd(r.bonus, 2)}</td></tr>
+            <tr><td className="py-1.5 text-slate-600">Bonuses · {r.ran} ran × {usd(r.ranBonus)}, {r.sold} sold × {usd(r.soldBonus)}{r.shared ? ` (${r.shared} split 50/50 with a teammate)` : ""}</td><td className="py-1.5 text-right tabular-nums">{usd(r.bonus, 2)}</td></tr>
             <tr className="font-semibold"><td className="py-1.5">Total</td><td className="py-1.5 text-right tabular-nums">{usd(r.total, 2)}</td></tr>
           </tbody></table>
         )}
@@ -111,15 +111,17 @@ export async function WorkerPeriod({ userId, period, manage, showPay, back, even
 
       <section className={card}>
         <h2 className="font-semibold text-slate-900">Bonuses</h2>
-        <p className="text-xs text-slate-500">One or the other per lead: {usd(r.ranBonus)} when the appointment runs, or {usd(r.soldBonus)} when it sells. If a lead that already paid the ran bonus sells later, the rest ({usd(Math.max(0, r.soldBonus - r.ranBonus))}) is paid then.</p>
+        <p className="text-xs text-slate-500">One or the other per lead: {usd(r.ranBonus)} when the appointment runs, or {usd(r.soldBonus)} when it sells. If a lead that already paid the ran bonus sells later, the rest ({usd(Math.max(0, r.soldBonus - r.ranBonus))}) is paid then. When two brand ambassadors set a lead together, they split it 50/50.</p>
         {!myDeals.length && <p className="mt-1 text-sm text-slate-500">No leads, ran or sold appointments this pay period.</p>}
         <ul className="mt-1 divide-y divide-slate-100">{myDeals.map((d) => {
-          const b = dealBonus(d, inPeriod, before, r);
+          const b = dealBonus(d, inPeriod, before, r, creditShare(d, userId));
+          const partner = creditPartner(d, userId);
           return (
             <li key={d.id} className="flex items-baseline gap-2 py-2.5 text-sm">
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-medium text-slate-900">{d.customer.displayName}</span>
                 <span className="block truncate text-slate-500">{d.event?.name ?? "Event"} · {b?.kind === "sold" ? `sold ${shortDate(d.soldAt)}${b.topUp ? " (ran bonus paid earlier)" : ""}` : b?.kind === "ran" ? `ran ${shortDate(d.ranAt)}` : `booked ${shortDate(d.createdAt)} · ${d.stage.name}`}</span>
+                {partner && <span className="block truncate text-xs font-medium text-violet-700">🤝 Split 50/50 with {partner.name}</span>}
               </span>
               <span className="shrink-0 font-semibold tabular-nums text-slate-900">{b ? usd(b.amount) : "—"}</span>
             </li>);

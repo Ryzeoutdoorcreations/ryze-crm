@@ -16,7 +16,7 @@ import { QualifyFields } from "@/components/qualify-fields";
 const big = "w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-lg";
 
 /** Tablet form for the events team: big fields, saves, and clears for the next person. */
-export default async function EventLeadPage({ searchParams }: { searchParams: Promise<{ event?: string; eventId?: string; workerId?: string; saved?: string; error?: string; booked?: string; dup?: string; apptDate?: string; apptTime?: string; practice?: string }> }) {
+export default async function EventLeadPage({ searchParams }: { searchParams: Promise<{ event?: string; eventId?: string; workerId?: string; workerId2?: string; saved?: string; error?: string; booked?: string; dup?: string; apptDate?: string; apptTime?: string; practice?: string }> }) {
   const { perms, user } = await requireAccess("leads", "create");
   const sp = await searchParams;
   const today = todayAz();
@@ -59,6 +59,11 @@ export default async function EventLeadPage({ searchParams }: { searchParams: Pr
             {team.map((t) => <option key={t.userId} value={t.userId}>{t.user.name}</option>)}
           </select>
           {!team.length && <span className="mt-1 block text-xs font-normal text-slate-500">Add brand ambassadors on Events › Team and they&apos;ll show up here.</span>}</label>}
+        {!practice && team.length > 1 && <label className="block text-sm font-medium text-slate-700">Teamed up with another brand ambassador? <span className="font-normal text-slate-500">(optional, you split the bonus 50/50)</span>
+          <select name="workerId2" defaultValue={sp.workerId2 ?? ""} className={big}>
+            <option value="">No, just one</option>
+            {team.map((t) => <option key={t.userId} value={t.userId}>{t.user.name}</option>)}
+          </select></label>}
         <div className="grid grid-cols-2 gap-3">
           <input name="firstName" placeholder="First name" required autoComplete="off" defaultValue={practice ? "Practice" : undefined} className={big} />
           <input name="lastName" placeholder="Last name" autoComplete="off" defaultValue={practice ? "Lead" : undefined} className={big} />

@@ -78,15 +78,15 @@ export async function addLead(formData: FormData) {
   }
   // Events leads: which event, and the brand ambassador who booked it (gets the ran / sold bonus).
   const ev = str(formData, "eventId") ? await db.event.findUnique({ where: { id: str(formData, "eventId") }, select: { id: true, name: true } }) : null;
-  const worker = str(formData, "workerId") ? await db.eventStaff.findUnique({ where: { userId: str(formData, "workerId") }, select: { userId: true } }) : null;
+  const credit = await eventCredit(formData);
   const lead = leadFrom(formData);
   let res;
   try { res = await createLead(ev ? { ...lead, campaign: ev.name } : lead, session.user.id); }
   catch (e) { redirect(`/leads?error=${encodeURIComponent((e as Error).message)}`); }
   const taken = await claimForRep(session, res);
   if (taken) redirect(`/leads?error=${encodeURIComponent(taken)}`);
-  if (!res.duplicate && (ev || worker)) {
-    await db.opportunity.update({ where: { id: res.opportunity.id }, data: { eventId: ev?.id ?? null, eventWorkerId: worker?.userId ?? null, setterId: worker?.userId ?? undefined } });
+  if (!res.duplicate && (ev || credit.workerId)) {
+    await db.opportunity.update({ where: { id: res.opportunity.id }, data: { eventId: ev?.id ?? null, eventWorkerId: credit.workerId, eventWorker2Id: credit.workerId2, setterId: credit.workerId ?? undefined } });
     revalidatePath("/events", "layout");
   }
   const appt = await bookFromLeadForm(formData, res.opportunity.id, session);
@@ -95,6 +95,14 @@ export async function addLead(formData: FormData) {
   if (appt.booked) q.set("booked", appt.booked);
   if (appt.error) q.set("error", appt.error);
   redirect(`/leads?${q}`);
+}
+
+/** The brand ambassador(s) credited on an events lead: "workerId", plus "workerId2" when two teamed up (David 2026-12-09, bonus split 50/50). */
+async function eventCredit(formData: FormData) {
+  const ids = [...new Set([str(formData, "workerId"), str(formData, "workerId2")].filter(Boolean))];
+  const staff = ids.length ? await db.eventStaff.findMany({ where: { userId: { in: ids } }, select: { userId: true } }) : [];
+  const [first, second] = ids.filter((id) => staff.some((s) => s.userId === id));
+  return { workerId: first ?? null, workerId2: second ?? null };
 }
 
 /**
@@ -118,16 +126,16 @@ export async function addEventLead(formData: FormData) {
   const eventId = str(formData, "eventId");
   const ev = eventId ? await db.event.findUnique({ where: { id: eventId }, select: { id: true, name: true } }) : null;
   const event = ev?.name ?? str(formData, "campaign");
-  const workerId = str(formData, "workerId");
-  const worker = workerId ? await db.eventStaff.findUnique({ where: { userId: workerId }, select: { userId: true } }) : null;
-  const keep = { ...(ev ? { eventId: ev.id } : { event }), ...(worker ? { workerId: worker.userId } : {}) };
+  const credit = await eventCredit(formData);
+  // Keep the event and both ambassadors picked for the next sign-up at the booth.
+  const keep = { ...(ev ? { eventId: ev.id } : { event }), ...(credit.workerId ? { workerId: credit.workerId } : {}), ...(credit.workerId2 ? { workerId2: credit.workerId2 } : {}) };
   let res;
   try { res = await createLead({ ...leadFrom(formData), campaign: event, source: "Events" }, session.user.id); }
   catch (e) { redirect(`/leads/event?${new URLSearchParams({ ...keep, error: (e as Error).message })}`); }
   const taken = await claimForRep(session, res);
   if (taken) redirect(`/leads/event?${new URLSearchParams({ ...keep, error: taken })}`);
   // A brand-new deal gets the event and the credit. An existing customer's open deal keeps whoever it already had.
-  if (!res.duplicate) await db.opportunity.update({ where: { id: res.opportunity.id }, data: { eventId: ev?.id ?? null, eventWorkerId: worker?.userId ?? null, setterId: worker?.userId ?? undefined } });
+  if (!res.duplicate) await db.opportunity.update({ where: { id: res.opportunity.id }, data: { eventId: ev?.id ?? null, eventWorkerId: credit.workerId, eventWorker2Id: credit.workerId2, setterId: credit.workerId ?? undefined } });
   const appt = await bookFromLeadForm(formData, res.opportunity.id, session);
   refresh();
   revalidatePath("/events", "layout");

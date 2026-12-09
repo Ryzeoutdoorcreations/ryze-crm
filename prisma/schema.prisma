@@ -96,6 +96,7 @@ model User {
   eventShifts        EventShift[]
   timeEntries        TimeEntry[]               @relation("TimeEntryWorker")
   eventLeads         Opportunity[]             @relation("OpportunityEventWorker")
+  eventLeads2        Opportunity[]             @relation("OpportunityEventWorker2")
   noSaleReports      NoSaleReport[]            @relation("NoSaleRep")
   textsSent          TextMessage[]
   photo              UserPhoto?
@@ -314,6 +315,9 @@ model Opportunity {
   event              Event?        @relation(fields: [eventId], references: [id], onDelete: SetNull)
   eventWorkerId      String?
   eventWorker        User?         @relation("OpportunityEventWorker", fields: [eventWorkerId], references: [id], onDelete: SetNull)
+  /// A second brand ambassador who teamed up on the lead (David 2026-12-09). Both get credit and split the ran / sold bonus 50/50.
+  eventWorker2Id     String?
+  eventWorker2       User?         @relation("OpportunityEventWorker2", fields: [eventWorker2Id], references: [id], onDelete: SetNull)
   jobberRequestId    String?       @unique
   /// Lead qualifying, asked on the lead forms (David, 2026-12-05; src/lib/qualify.ts). Timeline: 0_3, 3_6 or later
   qualTimeline       String?
@@ -340,6 +344,7 @@ model Opportunity {
   @@index([customerId])
   @@index([eventId])
   @@index([eventWorkerId])
+  @@index([eventWorker2Id])
   @@index([ownerId])
   @@index([setterId])
 }

@@ -179,7 +179,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
       {stats && (
         <section className={card}>
           <h2 className="font-semibold text-slate-900">Leads from this event <span className="font-normal text-slate-400">{stats.deals.length}</span></h2>
-          <p className="text-xs text-slate-500">The bonus goes to the brand ambassador who booked the lead. Change it here if it&apos;s wrong.</p>
+          <p className="text-xs text-slate-500">The bonus goes to the brand ambassador who booked the lead. If two teamed up, add the second one and they split it 50/50. Change it here if it&apos;s wrong.</p>
           {!stats.deals.length && <p className="mt-1 text-sm text-slate-500">No leads yet. Leads signed up with <Link href={`/leads/event?eventId=${ev.id}`} className="text-violet-700 hover:underline">event sign-up</Link> show here.</p>}
           <ul className="mt-1 divide-y divide-slate-100">{stats.deals.map((d) => (
             <li key={d.id} className="py-3">
@@ -187,12 +187,21 @@ export default async function EventPage({ params, searchParams }: { params: Prom
                 <Link href={`/customers/${d.customerId}`} className="min-w-0 flex-1 truncate font-medium text-slate-900 hover:text-violet-700">{d.customer.displayName}</Link>
                 <span className="shrink-0 text-sm text-slate-600">{d.soldAt ? `Sold ${usd(d.soldTotal)}` : d.ranAt ? "Ran" : d.stage.name}</span>
               </div>
-              <form action={setCreditAction} className="mt-1 flex items-center gap-2">
+              <form action={setCreditAction} className="mt-1 flex flex-wrap items-center gap-2">
                 <input type="hidden" name="opportunityId" value={d.id} /><input type="hidden" name="back" value={`/events/${ev.id}`} />
-                <select name="workerId" defaultValue={d.eventWorkerId ?? ""} className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm">
-                  <option value="">No credit</option>
-                  {[...team.map((t) => ({ id: t.userId, name: t.user.name })), ...(d.eventWorker && !team.some((t) => t.userId === d.eventWorker!.id) ? [d.eventWorker] : [])].map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-                </select>
+                {(() => {
+                  const opts = [...team.map((t) => ({ id: t.userId, name: t.user.name })), ...[d.eventWorker, d.eventWorker2].filter((w): w is { id: string; name: string } => !!w && !team.some((t) => t.userId === w.id))];
+                  return <>
+                    <select name="workerId" defaultValue={d.eventWorkerId ?? ""} aria-label="Brand ambassador" className="min-w-0 flex-1 basis-36 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm">
+                      <option value="">No credit</option>
+                      {opts.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                    </select>
+                    <select name="workerId2" defaultValue={d.eventWorker2Id ?? ""} aria-label="Second brand ambassador" className="min-w-0 flex-1 basis-36 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm">
+                      <option value="">+ Teammate (split)</option>
+                      {opts.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                    </select>
+                  </>;
+                })()}
                 <button className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm">Save</button>
               </form>
             </li>))}</ul>

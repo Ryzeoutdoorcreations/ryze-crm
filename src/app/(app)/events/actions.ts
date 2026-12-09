@@ -210,9 +210,13 @@ export async function saveShiftsAction(f: FormData) {
 /** Which event worker gets the bonus for a lead. */
 export async function setCreditAction(f: FormData) {
   const { user } = await requireAccess("events", "edit");
-  const id = str(f, "opportunityId"), workerId = str(f, "workerId") || null, back = str(f, "back") || "/events";
-  await db.opportunity.update({ where: { id }, data: { eventWorkerId: workerId } });
-  await audit(user.id, "opportunity", id, "event_credit", { workerId });
+  let workerId = str(f, "workerId") || null, workerId2 = str(f, "workerId2") || null;
+  const id = str(f, "opportunityId"), back = str(f, "back") || "/events";
+  // Only a teammate picked: they're the main one. Same person twice: just once.
+  if (!workerId && workerId2) [workerId, workerId2] = [workerId2, null];
+  if (workerId2 === workerId) workerId2 = null;
+  await db.opportunity.update({ where: { id }, data: { eventWorkerId: workerId, eventWorker2Id: workerId2 } });
+  await audit(user.id, "opportunity", id, "event_credit", { workerId, workerId2 });
   refresh();
   go(back, { ok: "Credit saved." });
 }

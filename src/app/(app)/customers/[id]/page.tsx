@@ -185,7 +185,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
     where: { id },
     include: {
       properties: { orderBy: PROPERTY_ORDER, include: { _count: { select: { quotes: true, jobs: true, opportunities: true } } } }, leadSource: true, assignedTo: { select: { name: true } }, referredBy: { select: { id: true, displayName: true } },
-      opportunities: { include: { stage: true, owner: true }, orderBy: { createdAt: "desc" } },
+      opportunities: { include: { stage: true, owner: true, event: { select: { id: true, name: true } }, eventWorker: { select: { name: true } }, eventWorker2: { select: { name: true } } }, orderBy: { createdAt: "desc" } },
       quotes: { orderBy: { number: "desc" } },
       jobs: { where: { serviceCall: { is: null } }, include: { stage: true, property: { select: { street1: true, city: true } } }, orderBy: { number: "desc" } },
       serviceCalls: { orderBy: { createdAt: "desc" }, include: { job: { select: { visits: { select: { startAt: true, completedAt: true } } } } } },
@@ -273,6 +273,9 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       status: { label, dot }, right: usd(k.total), flag: !k.jobId && k.status !== "void" ? "No job linked" : k.status === "approved" && !k.doneAt ? "Work not done" : null }; });
   // The exact ad/campaign each deal came from (newest first), shown next to the lead source (David 2026-12-07).
   const campaigns = [...new Set(c.opportunities.map((o) => o.campaign?.trim()).filter((x): x is string => !!x))];
+  // Brand ambassador(s) who set the lead at an event; two who teamed up split the bonus (David 2026-12-09).
+  const setAt = c.opportunities.find((o) => o.eventWorker || o.eventWorker2);
+  const ambassadorLine = setAt ? [setAt.eventWorker?.name, setAt.eventWorker2?.name].filter(Boolean).join(" & ") : "";
   const dealRows: ListRow[] = c.opportunities.map((o) => ({ id: o.id, name: o.title,
     sub: [shortDate(o.createdAt), o.owner?.name], status: { label: o.stage.name, dot: o.stage.color as `#${string}` }, right: Number(o.value) ? usd(o.value) : null }));
 
@@ -476,6 +479,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             right={<>
               <InfoRow label="Lead source">{c.leadSource?.name ?? (canEdit ? sourcePicker : <span className="text-slate-400">Not set</span>)}</InfoRow>
               {campaigns.length > 0 && <InfoRow label={campaigns.length > 1 ? "Campaigns / ads" : "Campaign / ad"}>{campaigns.join(", ")}</InfoRow>}
+              {ambassadorLine && <InfoRow label={setAt?.eventWorker && setAt?.eventWorker2 ? "Brand ambassadors" : "Brand ambassador"}>{ambassadorLine}{setAt?.event && <span className="text-slate-500"> · {setAt.event.name}</span>}</InfoRow>}
               {c.assignedTo && <InfoRow label="Sales rep">{c.assignedTo.name}</InfoRow>}
               {c.referredBy && <InfoRow label="Referred by"><Link href={`/customers/${c.referredBy.id}`} className={linkCls}>{c.referredBy.displayName}</Link></InfoRow>}
               {reviewLine && <InfoRow label="Google review"><Link href={`${base}#review`} className="hover:underline">{reviewLine}</Link></InfoRow>}
@@ -496,6 +500,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             {c.reviewOptOut && <Link href={`${base}#review`} className="rounded-full bg-amber-100 px-2.5 py-0.5 font-medium text-amber-800">No review request</Link>}
             {c.leadSource && <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-600">{c.leadSource.name}</span>}
             {campaigns.map((t) => <span key={`ad-${t}`} className="rounded-full bg-violet-100 px-2.5 py-0.5 text-violet-800">{t}</span>)}
+            {ambassadorLine && <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-amber-900" title="Brand ambassador who set it">Set by {ambassadorLine}</span>}
             {c.tags.map((t) => <span key={t} className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-600">{t}</span>)}
           </div>
           {!c.leadSource && canEdit && <div className="mt-2 text-sm"><span className="mr-1.5 text-slate-500">Lead source:</span><span className="inline-block align-middle">{sourcePicker}</span></div>}

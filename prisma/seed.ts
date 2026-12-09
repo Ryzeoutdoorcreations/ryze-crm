@@ -4,6 +4,7 @@ import { DEFAULT_ROLES } from "../src/lib/permissions";
 import { RATE_SHEETS, TIER1_ID, TIER1_NAME, TIER1_ROWS, TIER2_ID, TIER2_NAME, TIER2_ROWS, serviceOf } from "../src/lib/rate-sheet-data";
 import { BASE_MATCH, DEFAULT_MATERIALS, DEFAULT_VENDORS } from "../src/lib/purchasing-defaults";
 import { APP_REVIEW_EMAIL } from "../src/lib/app-review";
+import { withQualifyingNote } from "../src/lib/qualify";
 import { readFileSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -454,6 +455,18 @@ async function main() {
       await db.event.updateMany({ where: { name, startDay: { gte: "2026-12-01", lte: "2026-12-31" }, cost: was }, data: { cost: now } });
     }
     await db.setting.create({ data: { key: "events.december2026GoogleDates", value: true } });
+  }
+  // Qualifying in the appointment notes (Ron + David, 2026-12-09): upcoming sales appointments booked before this get the
+  // "Qualifying:" line too. Once, in production.
+  if (process.env.CONTEXT === "production" && !(await db.setting.findUnique({ where: { key: "appointments.qualifyingNotesBackfill" } }))) {
+    const appts = await db.appointment.findMany({ where: { type: "sales", status: { in: ["scheduled", "confirmed"] }, startAt: { gte: new Date(Date.now() - 86_400_000) }, opportunityId: { not: null } },
+      select: { id: true, notes: true, opportunity: { select: { qualTimeline: true, qualBudget: true, qualDecisionMakers: true, qualProjects: true, qualHomeowner: true, qualFinancing: true } } } });
+    for (const a of appts) {
+      if (!a.opportunity) continue;
+      const notes = withQualifyingNote(a.notes, a.opportunity);
+      if (notes !== (a.notes ?? null)) await db.appointment.update({ where: { id: a.id }, data: { notes } });
+    }
+    await db.setting.create({ data: { key: "appointments.qualifyingNotesBackfill", value: true } });
   }
   console.log("Seeded roles, stages, lead sources and owner login", ownerEmail);
 }

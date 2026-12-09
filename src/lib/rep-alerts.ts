@@ -15,6 +15,7 @@ import { db } from "./db";
 import { audit } from "./audit";
 import { notify } from "./notifications";
 import { addDay, azAt, todayAz, TZ } from "./events";
+import { splitQualifyingNote } from "./qualify";
 
 const KEY = "appointments.repAlerts";
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -68,7 +69,7 @@ export async function alertRepAboutAppointment(appointmentId: string, repId: str
     const cfg = await repAlertConfig();
     if (why === "assigned" ? !cfg.onAssign : !cfg.onMove) return;
     const a = await db.appointment.findUnique({ where: { id: appointmentId },
-      select: { id: true, type: true, status: true, unconfirmedIssued: true, startAt: true, customer: { select: { displayName: true, billingCity: true, isTest: true } } } });
+      select: { id: true, type: true, status: true, unconfirmedIssued: true, startAt: true, notes: true, customer: { select: { displayName: true, billingCity: true, isTest: true } } } });
     if (!a || a.customer.isTest || !["scheduled", "confirmed"].includes(a.status) || a.startAt.getTime() < Date.now()) return;
     const rep = await db.user.findUnique({ where: { id: repId }, select: { active: true, deletedAt: true } });
     if (!rep?.active || rep.deletedAt) return;
@@ -77,7 +78,8 @@ export async function alertRepAboutAppointment(appointmentId: string, repId: str
     await notify([repId], "appointment", {
       title: why === "assigned" ? `📅 New ${kind.toLowerCase()}: ${dayWords(a.startAt)}, ${time(a.startAt)}` : `🔁 Appointment moved: ${dayWords(a.startAt)}, ${time(a.startAt)}`,
       body: (why === "assigned" ? `You're assigned to ${where}.` : `${where} is now ${dayWords(a.startAt)} at ${time(a.startAt)}.`)
-        + (a.status === "confirmed" && a.unconfirmedIssued ? " ⚠ The customer didn't confirm, so call ahead." : ""),
+        + (a.status === "confirmed" && a.unconfirmedIssued ? " ⚠ The customer didn't confirm, so call ahead." : "")
+        + (splitQualifyingNote(a.notes).qualifying ? `\nQualifying: ${splitQualifyingNote(a.notes).qualifying}` : ""),
       url: dayUrl(a.startAt), tag: `appt-${a.id}`,
     });
   } catch (e) { console.error("rep appointment alert failed", e); }

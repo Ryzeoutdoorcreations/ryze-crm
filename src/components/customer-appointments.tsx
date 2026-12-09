@@ -14,6 +14,7 @@ import { regionOf } from "@/lib/geo";
 import { STATUS_WORDS, UNCONFIRMED_PILL, statusWords } from "@/lib/leads";
 import { updateAppointmentAction } from "@/app/(app)/leads/actions";
 import { AppointmentStatusButtons } from "@/components/offline/appointment-status-buttons";
+import { splitQualifyingNote, withoutQualifyingNote } from "@/lib/qualify";
 
 const TZ = "America/Phoenix";
 const azDate = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: TZ });
@@ -82,7 +83,8 @@ export async function CustomerAppointments({ customerId, focusId, canEdit: canEd
               {a.shadows.length > 0 && !(editable && canPickRep) && <div><dt className="inline text-slate-500">Shadowing: </dt><dd className="inline">{a.shadows.map((s) => s.name).join(", ")}</dd></div>}
               <div><dt className="inline text-slate-500">Where: </dt><dd className="inline">{[addr.street1, addr.city].filter(Boolean).join(", ") || "No address"}{addr.city ? ` · ${regionOf(addr.city)}` : ""}</dd></div>
               {a.opportunity && <div><dt className="inline text-slate-500">Deal: </dt><dd className="inline">{a.opportunity.stage.name}</dd></div>}
-              {a.notes && <div className="sm:col-span-2"><dt className="inline text-slate-500">Notes: </dt><dd className="inline whitespace-pre-wrap">{a.notes}</dd></div>}
+              {splitQualifyingNote(a.notes).qualifying && <div className="sm:col-span-2 rounded-md bg-violet-50 px-2 py-1"><dt className="inline font-medium text-violet-800">Qualifying: </dt><dd className="inline text-violet-950">{splitQualifyingNote(a.notes).qualifying}</dd></div>}
+              {splitQualifyingNote(a.notes).rest && <div className="sm:col-span-2"><dt className="inline text-slate-500">Notes: </dt><dd className="inline whitespace-pre-wrap">{splitQualifyingNote(a.notes).rest}</dd></div>}
             </dl>
             {editable && a.opportunity && (
               <AddressPicker kind="opportunity" id={a.opportunity.id} value={a.opportunity.propertyId} label="Which address is this appointment at?" className="max-w-md"
@@ -118,7 +120,8 @@ export async function CustomerAppointments({ customerId, focusId, canEdit: canEd
                     <label className="text-xs text-slate-600">Rep<select name="repId" defaultValue={a.assignedToId ?? ""} className={input}>
                       <option value="">No rep yet</option>{pickableReps(reps, a.assignedToId).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
                   )}
-                  <label className="text-xs text-slate-600 grow">Notes<input name="notes" defaultValue={a.notes ?? ""} className={`${input} w-full`} /></label>
+                  <label className="text-xs text-slate-600 basis-full">Notes<textarea name="notes" rows={2} defaultValue={withoutQualifyingNote(a.notes) ?? ""} className={`${input} w-full`} />
+                    {splitQualifyingNote(a.notes).qualifying && <span className="block text-slate-500">The qualifying answers stay on top by themselves. Change them in the Qualifying card.</span>}</label>
                   <button className="rounded-md bg-violet-700 px-3 py-1.5 text-sm font-medium text-white">Save</button>
                 </form>
               </details>

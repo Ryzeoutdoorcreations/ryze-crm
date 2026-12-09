@@ -2,6 +2,7 @@ import { PhoneLabelList } from "@/components/phone-label-list";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
+import { eventDays } from "@/lib/events";
 import { requireAccess } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { listReps } from "@/lib/reps";
@@ -35,7 +36,8 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
     !seesLeads ? 0 : db.opportunity.count({ where: { stage: { key: { in: ["new_lead", "contact_attempted"] } }, customer: { isTest: false } } }),
     db.leadSource.findMany({ where: { active: true, NOT: { name: { startsWith: "Jobber" } } }, orderBy: { name: "asc" } }),
     book ? listReps() : [],
-    db.event.findMany({ where: { status: { not: "cancelled" }, endDay: { gte: addDay(today, -14) }, startDay: { lte: addDay(today, 7) } }, orderBy: [{ startDay: "desc" }], select: { id: true, name: true, startDay: true, endDay: true } }),
+    // Only events that have started (a lead can't come from one that hasn't happened yet), newest first.
+    db.event.findMany({ where: { status: { not: "cancelled" }, endDay: { gte: addDay(today, -14) }, startDay: { lte: today } }, orderBy: [{ startDay: "desc" }], select: { id: true, name: true, startDay: true, endDay: true } }),
     eventTeam({ activeOnly: true }),
   ]);
   // Someone on the events team who can't see the Lead pipeline (a brand ambassador) books leads for themselves:
@@ -84,7 +86,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
             <input name="phone2Label" placeholder="Whose? (Spouse, Work…)" list="phone2-labels" autoComplete="off" className={input} />
             <PhoneLabelList />
             <AddressFields lookup={placesReady()} />
-            <LeadSourceFields sources={sources.map((s) => ({ id: s.id, name: s.name }))} events={events.map((e) => ({ id: e.id, name: e.name }))} defaultEventId={eventToday}
+            <LeadSourceFields sources={sources.map((s) => ({ id: s.id, name: s.name }))} events={events.map((e) => ({ id: e.id, name: `${e.name} · ${e.startDay <= today && e.endDay >= today ? "today" : eventDays(e)}` }))} defaultEventId={eventToday}
               ambassadors={ambassadors} partners={team.map((t) => ({ id: t.userId, name: t.user.name }))} defaultSource={eventSource} defaultWorkerId={onTeam ? user.id : undefined} className={input} />
             <input name="notes" placeholder="What are they interested in?" className={input} />
             <QualifyFields className="sm:col-span-3" />

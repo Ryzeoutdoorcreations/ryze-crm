@@ -9,7 +9,7 @@ import { Directions } from "@/components/directions";
 import { shortDate } from "@/components/simple-list";
 import { EventForm } from "@/components/events/event-form";
 import { SpotButton } from "@/components/events/spot-button";
-import { EVENT_STATUS, OUT_REASON, eventConfig, eventDays, eventStats, eventTeam, hasFence, hhmmLabel, hoursLabel, hoursOf, timeLabel, todayAz, type EventStatus } from "@/lib/events";
+import { EVENT_STATUS, OUT_REASON, addDay, eventConfig, eventDays, eventStats, eventTeam, hasFence, hhmmLabel, hoursLabel, hoursOf, timeLabel, todayAz, type EventStatus } from "@/lib/events";
 import { deleteContactAction, deleteEventAction, saveContactAction, saveShiftsAction, setCreditAction, setEventStatusAction, relocateEventAction } from "../actions";
 
 const card = "rounded-xl border border-slate-200 bg-white p-4 sm:p-5";
@@ -57,6 +57,9 @@ export default async function EventPage({ params, searchParams }: { params: Prom
     edit ? eventStats([id]) : null,
   ]);
   const s = stats?.by.get(id);
+  // A lead on the wrong event (e.g. picked next week's market by mistake) can be moved to the one it came from.
+  const moveTo = edit && stats?.deals.length ? [ev, ...(await db.event.findMany({ where: { id: { not: ev.id }, status: { not: "cancelled" }, startDay: { lte: todayAz(), gte: addDay(ev.startDay, -45) } },
+    orderBy: [{ startDay: "desc" }], take: 80, select: { id: true, name: true, startDay: true, endDay: true } }))] : [ev];
   const st = EVENT_STATUS[ev.status as EventStatus] ?? EVENT_STATUS.planned;
   const addr = [ev.street, ev.city, ev.state, ev.zip].filter(Boolean).join(", ");
   const working = new Set(ev.shifts.map((x) => x.userId));
@@ -202,6 +205,9 @@ export default async function EventPage({ params, searchParams }: { params: Prom
                     </select>
                   </>;
                 })()}
+                <select name="eventId" defaultValue={ev.id} aria-label="Event" className="min-w-0 flex-1 basis-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm">
+                  {moveTo.map((o) => <option key={o.id} value={o.id}>{o.id === ev.id ? `This event (${eventDays(o)})` : `Move to: ${o.name} · ${eventDays(o)}`}</option>)}
+                </select>
                 <button className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm">Save</button>
               </form>
             </li>))}</ul>

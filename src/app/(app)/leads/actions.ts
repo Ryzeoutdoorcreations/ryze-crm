@@ -1,4 +1,5 @@
 "use server";
+import { todayAz } from "@/lib/events";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
@@ -77,7 +78,8 @@ export async function addLead(formData: FormData) {
     redirect(`/leads?${q}`);
   }
   // Events leads: which event, and the brand ambassador who booked it (gets the ran / sold bonus).
-  const ev = str(formData, "eventId") ? await db.event.findUnique({ where: { id: str(formData, "eventId") }, select: { id: true, name: true } }) : null;
+  const ev = str(formData, "eventId") ? await db.event.findUnique({ where: { id: str(formData, "eventId") }, select: { id: true, name: true, startDay: true } }) : null;
+  if (ev && ev.startDay > todayAz()) redirect(`/leads?error=${encodeURIComponent(`${ev.name} hasn't happened yet, so a lead can't come from it. Pick the event they signed up at.`)}`);
   const credit = await eventCredit(formData);
   const lead = leadFrom(formData);
   let res;
@@ -124,7 +126,8 @@ export async function addEventLead(formData: FormData) {
     redirect(`/leads/event?${q}`);
   }
   const eventId = str(formData, "eventId");
-  const ev = eventId ? await db.event.findUnique({ where: { id: eventId }, select: { id: true, name: true } }) : null;
+  const ev = eventId ? await db.event.findUnique({ where: { id: eventId }, select: { id: true, name: true, startDay: true } }) : null;
+  if (ev && ev.startDay > todayAz()) redirect(`/leads/event?error=${encodeURIComponent(`${ev.name} hasn't happened yet, so a lead can't come from it. Pick the event they signed up at.`)}`);
   const event = ev?.name ?? str(formData, "campaign");
   const credit = await eventCredit(formData);
   // Keep the event and both ambassadors picked for the next sign-up at the booth.

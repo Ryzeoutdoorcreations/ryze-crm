@@ -24,8 +24,8 @@ export default async function EventLeadPage({ searchParams }: { searchParams: Pr
   const practice = sp.practice === "1" && !!(await activeRun(user.id));
   const [reps, events, team, clock] = await Promise.all([
     can(perms, "scheduling", "create") ? listReps() : [],
-    // Today's events first, then the rest of the week, and a few days back for late entries.
-    db.event.findMany({ where: { status: { not: "cancelled" }, endDay: { gte: addDay(today, -3) }, startDay: { lte: addDay(today, 7) } }, orderBy: [{ startDay: "asc" }, { opensAt: "asc" }] }),
+    // Today's events and a few days back for late entries. Never future ones: a lead can't come from an event that hasn't happened.
+    db.event.findMany({ where: { status: { not: "cancelled" }, endDay: { gte: addDay(today, -3) }, startDay: { lte: today } }, orderBy: [{ startDay: "desc" }, { opensAt: "asc" }] }),
     eventTeam({ activeOnly: true }),
     db.timeEntry.findFirst({ where: { userId: user.id, clockOutAt: null }, select: { eventId: true } }),
   ]);

@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
 import { can, seesAllEvents } from "@/lib/permissions";
 import { EventsTabs } from "@/components/events/events-tabs";
-import { addDay, azAt, eventDays, hhmmLabel, todayAz, TZ } from "@/lib/events";
+import { addDay, azAt, eventDays, hhmmLabel, hhmmShort, todayAz, TZ } from "@/lib/events";
 
 const COLORS: Record<string, string> = { planned: "bg-sky-100 text-sky-900 border-sky-300", confirmed: "bg-green-100 text-green-900 border-green-300",
   done: "bg-slate-100 text-slate-600 border-slate-300", cancelled: "bg-red-50 text-red-700 border-red-200 line-through" };
@@ -79,8 +79,9 @@ export default async function EventsCalendarPage({ searchParams }: { searchParam
                 {d === today ? <span className="rounded-full bg-violet-700 px-1.5 py-0.5 text-white">{Number(d.slice(8))}</span> : Number(d.slice(8))}</p>
               <div className="space-y-1">{on(d).map((e) => (
                 <Link key={e.id} href={`/events/${e.id}`} title={`${e.name} · ${hhmmLabel(e.opensAt)}–${hhmmLabel(e.closesAt)}`}
-                  className={`block truncate rounded border px-1.5 py-0.5 text-xs font-medium ${COLORS[e.status] ?? COLORS.planned}`}>
-                  {e.startDay === d || d === gridStart || DOW[(azAt(d, "12:00").getUTCDay() + 6) % 7] === "Mon" ? e.name : `↳ ${e.name}`}</Link>))}</div>
+                  className={`block rounded border px-1.5 py-0.5 text-xs font-medium ${COLORS[e.status] ?? COLORS.planned}`}>
+                  <span className="block truncate">{e.startDay === d || d === gridStart || DOW[(azAt(d, "12:00").getUTCDay() + 6) % 7] === "Mon" ? e.name : `↳ ${e.name}`}</span>
+                  <span className="block truncate text-[11px] font-normal tabular-nums opacity-75">{hhmmShort(e.opensAt)}–{hhmmShort(e.closesAt)}</span></Link>))}</div>
             </div>))}
         </div>
       </div>

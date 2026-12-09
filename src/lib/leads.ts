@@ -12,6 +12,7 @@ import { audit } from "./audit";
 import { advanceDeal, moveDeal, salesStage } from "./sales-flow";
 import { claimTexts } from "./customer-texts";
 import { alertRepAboutAppointment } from "./rep-alerts";
+import { alertAppointmentBooked } from "./booking-alerts";
 import { withQualifyingNote, type Qualifying } from "./qualify";
 
 export type LeadInput = {
@@ -193,6 +194,7 @@ export async function bookAppointment(p: { opportunityId: string; repId?: string
   await appointmentBookedMessage(appt.id, userId);
   if (repId) await repIntroMessage(appt.id, userId);
   if (repId) await alertRepAboutAppointment(appt.id, repId, userId);
+  await alertAppointmentBooked(appt.id, userId);
   return appt;
 }
 

@@ -21,7 +21,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, footprintFt, isOutline, isReference, itemQty, LINE_COLORS, measureAll, ROLL_FT, symbolFt,
-  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, turfRollsXY, rollsText, OPS_FALLBACK, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type TraceFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
+  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, cutOut, turfRollsXY, rollsText, OPS_FALLBACK, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type TraceFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
 import { saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook, saveDrawingTrace, removeDrawingTrace } from "@/app/(app)/drawings/actions";
@@ -1690,6 +1690,15 @@ export function SiteDrawingEditor(p: Props) {
 
   const drawing = (tool !== "select" && tool !== "multi") || !!placing;
   const areaOrder = useMemo(() => shapes.filter((s) => s.kind === "area").sort((a, b) => polyArea(ftOf.get(b.id) ?? []) - polyArea(ftOf.get(a.id) ?? [])), [shapes, ftOf]);
+  /** The areas each area goes around (shapes drawn inside or on top of it): its fill leaves them empty. */
+  const coverIds = useMemo(() => new Map(shapes.filter((s) => s.kind === "area" && s.override == null).map((s) => [s.id, coversOf(s, shapes).map((c) => c.id)] as const).filter(([, l]) => l.length)), [shapes]);
+  /** An area's fill: its outline minus what's drawn inside it (evenodd rings), or the plain outline. */
+  const fillD = (id: string, pts: XY[]) => {
+    const hs = coverIds.get(id);
+    if (!hs) return pathD(pts, true);
+    const net = cutOut(pts as [number, number][], hs.map((h) => ptsOf(h) as [number, number][]).filter((h) => h.length >= 3));
+    return net ? net.flatMap((poly) => poly.map((r) => pathD(r as XY[], true))).join("") : pathD(pts, true);
+  };
   const fills = new Map<string, Fill>();
   for (const s of areaOrder) { const f = s.fill || !isReference(s.category) || s.category === "house" || s.category === "patio" ? fillFor(s, productById) : null; if (f) fills.set(s.id, f); }
   // custom shapes' own pattern fills (a turf or paver area drawn inside the shape)
@@ -1729,7 +1738,7 @@ export function SiteDrawingEditor(p: Props) {
       const col = s.color ?? (f ? (satellite ? "#ffffff" : "#1f2937") : s.category === "cutout" ? "#0284c7" : ink);
       const wpx = s.color || s.dash ? 3 : f ? 1.6 : 2.4, da = s.dash ? dashArray(s.dash, wpx) : s.category === "reference" ? [8, 6] : null;
       return <g key={s.id}>
-        <path data-sid={s.id} d={pathD(pts, true)} fill={fillAttr} stroke="none" style={{ pointerEvents: drawing ? "none" : "visiblePainted" }} />
+        <path data-sid={s.id} d={fillD(s.id, pts)} fillRule="evenodd" fill={fillAttr} stroke="none" style={{ pointerEvents: drawing ? "none" : "visiblePainted" }} />
         {s.dash === "brick" ? <BrickPath d={pathD(pts, true) + "Z"} color={s.color ?? "#7c2d12"} w={wpx} />
           : <path d={pathD(pts, true)} fill="none" stroke={col} strokeWidth={wpx} strokeDasharray={da?.join(" ")} strokeLinecap={s.dash === "dotted" ? "round" : "butt"} strokeLinejoin="round" vectorEffect="non-scaling-stroke" style={{ pointerEvents: "none" }} />}
         <path {...hit(s.id)} d={pathD(pts, true)} fill="none" stroke="transparent" strokeWidth={14} vectorEffect="non-scaling-stroke" />
@@ -2077,7 +2086,7 @@ export function SiteDrawingEditor(p: Props) {
           <p className="mt-0.5 text-sm text-slate-500">
             {sel.override != null ? `Your number. The drawing measures ${fmtMeasure(m.mapped, sel.kind)}.` : sel.kind === "count" ? "Drag a symbol's corner square to size it." : "Measured from the drawing. Tap a side's length on the drawing to type an exact one."}
             {m.cutouts > 0 && sel.override == null && ` ${Math.round(m.cutouts).toLocaleString()} sq ft of cutouts taken out.`}
-            {m.covered >= 0.5 && sel.override == null && ` The outline is ${fmtMeasure(m.mapped, sel.kind)}; ${Math.round(m.covered).toLocaleString()} sq ft under ${coversOf(sel, shapes).map((c) => baseName(c.category).toLowerCase()).filter((v, i, l) => l.indexOf(v) === i).join(" and ")} drawn on top is taken out.`}
+            {m.covered >= 0.5 && sel.override == null && ` The outline is ${fmtMeasure(m.mapped, sel.kind)}; ${Math.round(m.covered).toLocaleString()} sq ft under ${coversOf(sel, shapes).map((c) => isOutline(c.category) ? "other shapes" : baseName(c.category).toLowerCase()).filter((v, i, l) => l.indexOf(v) === i).join(" and ")} drawn inside it is taken out.`}
             {sel.kind === "area" && ` ${Math.round(m.perimeter).toLocaleString()} ft around.`}</p>
           {p.canEdit && sel.kind !== "count" && !ref && (
             <label className="mt-2 block text-xs font-medium text-slate-500">Use my own number ({UNIT_OF[sel.kind]})

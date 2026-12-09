@@ -225,11 +225,19 @@ export function rawMeasure(s: Shape) {
 const GROUND = new Set(["turf", "putting_green", "pavers", "concrete", "gravel", "planter", "area_other"]);
 /** A ground area: loses the parts of it that other areas cover. */
 export const isGround = (s: Pick<Shape, "kind" | "category">) => s.kind === "area" && GROUND.has(s.category);
-const covers = (c: Shape) => c.kind === "area" && c.points.length >= 3 && (GROUND.has(c.category) || (c.category === "cutout" && !c.subtractFrom));
+/** Areas that lose what's drawn inside / on top of them: ground areas, and outlines given just a fill colour or texture. */
+const isHost = (s: Shape) => isGround(s) || (s.kind === "area" && isOutline(s.category) && !!s.fill);
+/**
+ * What takes a piece out of the area under it: other ground areas, cutouts (pool), the house, and closed outlines drawn
+ * inside it that haven't been filled yet (David 2026-12-09): a rectangle drawn inside a turf rectangle is its own section,
+ * so the turf goes around it, on screen and in the quote, whether or not it gets a product later.
+ */
+const covers = (c: Shape) => c.kind === "area" && c.points.length >= 3
+  && (GROUND.has(c.category) || isOutline(c.category) || c.category === "house" || (c.category === "cutout" && !c.subtractFrom));
 const bbox = (pts: Pt[]) => { const la = pts.map((p) => p[0]), ln = pts.map((p) => p[1]); return [Math.min(...la), Math.max(...la), Math.min(...ln), Math.max(...ln)]; };
 /** The areas drawn on top of `s` that take part of it away (they overlap its box; the exact overlap is worked out after). */
 export function coversOf(s: Shape, shapes: Shape[]): Shape[] {
-  if (!isGround(s) || s.points.length < 3) return [];
+  if (!isHost(s) || s.points.length < 3) return [];
   const a = areaSqFt(s.points), z = s.z ?? 0, [la0, la1, ln0, ln1] = bbox(s.points);
   return shapes.filter((c) => {
     if (c.id === s.id || !covers(c) || c.subtractFrom === s.id) return false;

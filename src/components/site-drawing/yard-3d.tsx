@@ -16,7 +16,7 @@ import { buildPergola, dims as pergolaDims, type Palette } from "@/components/pe
 import { build as buildBbq, bounds as bbqBounds } from "@/components/bbq/bbq-3d";
 import type { PergolaDesign } from "@/lib/pergola-design";
 import type { Accessory, BbqDesign, BbqPalette } from "@/lib/bbq-design";
-import { isPuttingFlag, BLOCK_H_IN, BLOCK_L_IN, blockOf, wallLayers, wallColor, categoryForProduct, categoryOf, paverOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
+import { isPuttingFlag, coversOf, cutOut, BLOCK_H_IN, BLOCK_L_IN, blockOf, wallLayers, wallColor, categoryForProduct, categoryOf, paverOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
 import { builtInFill, fillFor, type Fill, type SwatchProduct } from "./textures";
 import { centroid, makeFrame, polyArea, type XY } from "./geometry";
 import { bbqPieces, boxCenter, modelSpot, pergolaPieces, turnedCenter } from "@/lib/drawing-designs";
@@ -457,6 +457,14 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
       const m = slab(pts, holes, h, lift(), top, s && /pavers|concrete/.test(k) ? mat("#b5aa98") : sideM);
       return m;
     };
+    /** An area's surface in pieces [outer, ...holes]: cutouts set to subtract from it and the shapes drawn inside / on top of it taken out. */
+    const netOf = (s: Shape, pts: XY[]): XY[][][] => {
+      const hs = [...shapes.filter((c) => c.subtractFrom === s.id && c.kind === "area"), ...(s.override == null ? coversOf(s, shapes) : [])]
+        .map((c) => ft.get(c.id)).filter((h): h is XY[] => !!h && h.length >= 3);
+      if (!hs.length) return [[pts]];
+      const net = cutOut(pts as [number, number][], hs as [number, number][][]);
+      return net ? net.map((poly) => poly.map((r) => (r.length > 1 && r[0][0] === r[r.length - 1][0] && r[0][1] === r[r.length - 1][1] ? r.slice(0, -1) : r) as XY[])) : [[pts, ...hs]];
+    };
 
     // the BBQ design stands in for its symbol, unless it was moved somewhere else by hand
     // the BBQ symbol: hidden while the BBQ design stands on it (kept so it can come back when the design is taken out)
@@ -482,14 +490,14 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
         // an outline given a fill colour or texture (Fill tool) shows as that surface
         if ((k === "outline" || k === "reference") && s.fill) {
           const fk = s.fill.startsWith("p:") ? s.fill.slice(2).replace(/^pavers.*/, "pavers") : "area_other";
-          yard.add(areaMesh(pts, [], fk, s, fillFor(s, products), "#cbd5e1")); continue;
+          for (const [o, ...hs] of netOf(s, pts)) yard.add(areaMesh(o, hs, fk, s, fillFor(s, products), "#cbd5e1"));
+          continue;
         }
         if (k === "outline" || k === "reference") {
           const line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts.map(([x, z]) => new THREE.Vector3(x, 0.02 + lift(), z))), new THREE.LineBasicMaterial({ color: k === "reference" ? "#8b7d66" : "#475569" }));
           yard.add(line); continue;
         }
-        const holes = shapes.filter((c) => c.subtractFrom === s.id && c.kind === "area").map((c) => ft.get(c.id)!);
-        yard.add(areaMesh(pts, holes, k, s, fillFor(s, products), categoryOf(k).color));
+        for (const [o, ...hs] of netOf(s, pts)) yard.add(areaMesh(o, hs, k, s, fillFor(s, products), categoryOf(k).color));
         if (s.dash === "brick") yard.add(band(pts, true, 0.5, 0.22, 0, curbM(s)));
         continue;
       }

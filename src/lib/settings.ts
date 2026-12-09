@@ -122,6 +122,11 @@ export const SETTING_DEFAULTS = {
   "events.mileageDeductMiles": 12,
   "events.closeGraceMinutes": 30, // anyone still on the clock this long after an event closes is clocked out at closing time
   "events.radiusFeet": 1000, // default geofence for new events: farther than this from the booth clocks a worker out
+  // Commission payday (David 2026-12-09): a finalized commission is paid on the next payday after it's finalized.
+  // payWeekday 0 = Sunday ... 5 = Friday. payFrequency "weekly" or "biweekly"; biweekly paydays line up with payAnchor (any past payday, YYYY-MM-DD).
+  "commissions.payWeekday": 5,
+  "commissions.payFrequency": "weekly",
+  "commissions.payAnchor": "2026-12-11",
   "commissions.maxConcessionPercent": 15, // David 2026-11-29: discount + GoodLeap dealer fee together can't pass this % of the project
   // Placeholder until Ryze supplies its own contract language (Settings > Contracts).
   "contracts.terms": "RYZE OUTDOOR CREATIONS STANDARD TERMS (placeholder: replace in Settings > Contracts before sending contracts)\n\n1. Scope. Ryze will perform the work listed above at the property shown.\n2. Price and payment. The customer agrees to the contract price. The deposit is due at signing; the balance is due as set out above.\n3. Changes. Changes to the scope must be agreed in writing and may change the price and schedule.\n4. Schedule. Start dates are estimates and may move for weather, permits, HOA approval or material availability.\n5. Warranty. Workmanship and product warranties are as provided separately by Ryze and the manufacturers.",

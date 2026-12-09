@@ -10,6 +10,8 @@ import { db } from "./db";
 import { getSetting } from "./settings";
 import { changeOrderAdjustLines, scopeLines, type AdjustLine } from "./adjustments";
 import type { Scope } from "./contracts";
+import { goodleapPlans } from "./goodleap-plans";
+import { planFromLoan } from "./goodleap";
 import { isOutOfTown, loadLinks, rateFor, toRateRow, type Links, type RateRow } from "./install-rates";
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -64,7 +66,9 @@ export type RepRow = Awaited<ReturnType<typeof repRows>>[number];
 /** ownerId: only that rep's jobs (the rep's own "My commissions" page). */
 export async function repRows(jobIds?: string[], ownerId?: string) {
   const [jobs, ratePct, maxPct] = await Promise.all([loadJobs(jobIds, ownerId), getSetting("commissions.ratePercent"), getSetting("commissions.maxConcessionPercent")]);
-  const loans = await db.financingLoan.findMany({ where: { jobId: { in: jobs.map((j) => j.id) } }, select: { jobId: true, raw: true, rawStatus: true } });
+  const [loans, plans] = await Promise.all([
+    db.financingLoan.findMany({ where: { OR: [{ jobId: { in: jobs.map((j) => j.id) } }, { quoteId: { in: jobs.map((j) => j.quoteId).filter(Boolean) as string[] } }] }, select: { jobId: true, quoteId: true, raw: true, rawStatus: true } }),
+    goodleapPlans().catch(() => [])]);
   return jobs.filter((j) => j.opportunity?.owner).map((j) => {
     const c = j.quote!.contract!;
     const rep = j.opportunity!.owner!;
@@ -72,8 +76,10 @@ export async function repRows(jobIds?: string[], ownerId?: string) {
     const coTotal = r2(j.changeOrders.reduce((s, co) => s + Number(co.total), 0));
     const total = r2(Number(c.total) + coTotal), subtotal = Number(scope?.subtotal ?? total), discount = Number(scope?.discount ?? 0);
     const discountPct = subtotal > 0 ? r2((discount / subtotal) * 100) : 0;
-    const loan = loans.find((l) => l.jobId === j.id);
-    const quoteFee = j.quote!.dealerFeePercent !== null ? Number(j.quote!.dealerFeePercent) : null;
+    const loan = loans.find((l) => l.jobId === j.id) ?? loans.find((l) => j.quoteId && l.quoteId === j.quoteId);
+    // The plan saved on the quote (rep picked it, or the GoodLeap application sent it), else read off GoodLeap's loan data.
+    const loanPlan = !j.quote!.goodleapPlan && loan ? planFromLoan(plans, loan.raw) : null;
+    const quoteFee = j.quote!.dealerFeePercent !== null ? Number(j.quote!.dealerFeePercent) : loanPlan ? loanPlan.fee : null;
     const feePct = c.paymentMethod === "financing" ? c.financingLender ? null : (quoteFee ?? (loan ? dealerFeePercent(loan.raw) ?? dealerFeePercent(loan.rawStatus) : null)) : 0;
     const overPct = feePct === null ? null : r2(Math.max(0, discountPct + feePct - maxPct));
     const commission = r2((ratePct / 100) * total);
@@ -86,9 +92,10 @@ export async function repRows(jobIds?: string[], ownerId?: string) {
       : !j.invoices.length || invoiced < total - 0.01 ? "Not fully invoiced yet"
       : balance > 0.01 ? `$${balance.toLocaleString("en-US", { minimumFractionDigits: 2 })} still to collect` : null;
     return {
-      job: jobInfo(j), rep, plan: j.quote!.goodleapPlan, total, contractTotal: Number(c.total), coTotal, coCount: j.changeOrders.length, subtotal, discount, discountPct, paymentMethod: c.paymentMethod, lender: c.financingLender ?? "GoodLeap", feePct, maxPct, overPct,
+      job: jobInfo(j), rep, plan: j.quote!.goodleapPlan ?? loanPlan?.name ?? null, total, contractTotal: Number(c.total), coTotal, coCount: j.changeOrders.length, subtotal, discount, discountPct, paymentMethod: c.paymentMethod, lender: c.financingLender ?? "GoodLeap", feePct, maxPct, overPct,
       ratePct, commission, deductions: deductions.map(dedInfo), dedTotal,
-      status: payout ? ("paid" as const) : waiting ? ("waiting" as const) : ("ready" as const), waiting, payout,
+      // Waiting → Ready to pay → Finalized (PM checked it; scheduled for a payday) → Paid (the money went out).
+      status: payout ? (payout.paidAt ? ("paid" as const) : ("finalized" as const)) : waiting ? ("waiting" as const) : ("ready" as const), waiting, payout,
     };
   });
 }
@@ -137,7 +144,7 @@ export async function subRows(jobIds?: string[]) {
         job: jobInfo(j), crew: { id: crew.id, name: crew.name, sheet: crew.rateSheetId ? sheetName.get(crew.rateSheetId) ?? null : null },
         lines: priced, unpriced: lines.filter((l) => l.rate === null).map((l) => l.name), expected,
         deductions: deductions.map(dedInfo), dedTotal,
-        status: payout ? ("paid" as const) : j.completedAt ? ("ready" as const) : ("waiting" as const), payout,
+        status: payout ? (payout.paidAt ? ("paid" as const) : ("finalized" as const)) : j.completedAt ? ("ready" as const) : ("waiting" as const), payout,
       };
     });
   });

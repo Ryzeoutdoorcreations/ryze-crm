@@ -5,7 +5,7 @@ import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { createLead } from "@/lib/leads";
 import { readTextMediaToken, saveTextMedia, textMediaUrl, TEXT_MEDIA_PER_TEXT } from "@/lib/text-media";
-import { assertTextCustomer, canSendTexts, claimTexts, seesUnknownTexts, sendCustomerText, syncCustomerTexts, textCustomerScope, textsAllowed } from "@/lib/customer-texts";
+import { assertTextCustomer, canSendTexts, claimTexts, seesUnknownTexts, sendCustomerText, syncCustomerTexts, syncTextsSoon, textCustomerScope, textsAllowed } from "@/lib/customer-texts";
 
 export type TextRow = { id: string; direction: "in" | "out"; body: string; media: string[]; status: string | null; error: string | null; at: string; by: string | null };
 
@@ -97,4 +97,10 @@ export async function attachNumberAction(formData: FormData) {
   await db.textMessage.updateMany({ where: { customerId: null, phone }, data: { customerId: found[0].id } });
   await db.activity.create({ data: { type: "note", body: `Texts from ${phone} were attached to this customer.`, customerId: found[0].id, userId: s.user.id } });
   redirect(`/texts/${found[0].id}`);
+}
+
+/** The Texts inbox asks GoHighLevel for anything new (unless someone just did). Returns how many texts came in. */
+export async function checkTextsNowAction(): Promise<number> {
+  await session();
+  return (await syncTextsSoon("inbox", 15_000)).added ?? 0;
 }

@@ -317,10 +317,20 @@ export async function eventStats(eventIds: string[]) {
   return { by, deals };
 }
 
+/**
+ * Anyone given the Brand Ambassador role (e.g. Arash onboarding them in Settings › Users) joins the events team on their own,
+ * so they show in every "Brand ambassador" dropdown right away (Ron, 2026-12-09). Pay starts at $0/hr until set on Events › Team.
+ * Someone taken off the team stays off: this only adds people who were never on it.
+ */
+export async function addNewAmbassadors() {
+  const fresh = await db.user.findMany({ where: { active: true, deletedAt: null, role: { key: "event_staff" }, eventStaff: { is: null } }, select: { id: true } });
+  if (fresh.length) await db.eventStaff.createMany({ data: fresh.map((u) => ({ userId: u.id })), skipDuplicates: true });
+}
+
 /** The events team: everyone with pay set up, active first. */
-export const eventTeam = (opts: { activeOnly?: boolean } = {}) => db.eventStaff.findMany({
+export const eventTeam = async (opts: { activeOnly?: boolean } = {}) => { await addNewAmbassadors().catch((e) => console.error("addNewAmbassadors", e)); return db.eventStaff.findMany({
   where: { user: { deletedAt: null, ...(opts.activeOnly ? { active: true } : {}) }, ...(opts.activeOnly ? { active: true } : {}) },
-  include: { user: { select: { id: true, name: true, phone: true, email: true, active: true, role: { select: { name: true } } } } }, orderBy: { user: { name: "asc" } } });
+  include: { user: { select: { id: true, name: true, phone: true, email: true, active: true, role: { select: { name: true } } } } }, orderBy: { user: { name: "asc" } } }); };
 
 /** Everything the clock in / clock out card needs, or null for people who aren't on the events team. */
 export async function clockCardFor(userId: string) {

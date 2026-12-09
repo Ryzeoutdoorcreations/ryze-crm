@@ -14,7 +14,7 @@ import { sendWelcomeEmail } from "@/lib/welcome-email";
 import { startPaperwork } from "@/lib/onboarding";
 import { hideGoogleEvent } from "@/lib/events-google";
 import { alertEventChange, alertEventTeam } from "@/lib/event-alerts";
-import { eventToRepeat, EVENT_STATUS, azAt, clockIn, clockOut, eventConfig, geocodeEvent, hasFence, ping } from "@/lib/events";
+import { eventToRepeat, EVENT_STATUS, todayAz, azAt, clockIn, clockOut, eventConfig, geocodeEvent, hasFence, ping } from "@/lib/events";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const money = (v: string) => { const n = Number(v.replace(/[$,\s]/g, "")); return v === "" || !Number.isFinite(n) || n < 0 ? null : Math.round(n * 100) / 100; };
@@ -215,10 +215,14 @@ export async function setCreditAction(f: FormData) {
   // Only a teammate picked: they're the main one. Same person twice: just once.
   if (!workerId && workerId2) [workerId, workerId2] = [workerId2, null];
   if (workerId2 === workerId) workerId2 = null;
-  await db.opportunity.update({ where: { id }, data: { eventWorkerId: workerId, eventWorker2Id: workerId2 } });
-  await audit(user.id, "opportunity", id, "event_credit", { workerId, workerId2 });
+  const eventId = str(f, "eventId");
+  const was = await db.opportunity.findUnique({ where: { id }, select: { eventId: true } });
+  const to = eventId && eventId !== was?.eventId ? await db.event.findUnique({ where: { id: eventId }, select: { id: true, name: true, startDay: true } }) : null;
+  if (to && to.startDay > todayAz()) go(back, { error: `${to.name} hasn't happened yet, so a lead can't come from it.` });
+  await db.opportunity.update({ where: { id }, data: { eventWorkerId: workerId, eventWorker2Id: workerId2, ...(to ? { eventId: to.id, campaign: to.name } : {}) } });
+  await audit(user.id, "opportunity", id, "event_credit", { workerId, workerId2, ...(to ? { movedTo: to.id } : {}) });
   refresh();
-  go(back, { ok: "Credit saved." });
+  go(back, { ok: to ? `Lead moved to ${to.name}.` : "Credit saved." });
 }
 
 // ───────────── Team ─────────────

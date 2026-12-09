@@ -82,6 +82,7 @@ export function PushToggle() {
   };
 
   if (state === "loading") return null;
+  const log = state === "on" ? <AlertLog key={test && test !== "sending" ? test.message : "log"} /> : null;
   const card = "rounded-2xl border border-slate-200 bg-white p-4 text-left text-sm";
   if (state === "install") return (
     <div className={card}>
@@ -100,6 +101,7 @@ export function PushToggle() {
       <p className="mt-1 text-slate-600">Turn them on for RyzeOS in this device&apos;s Settings (Notifications), then come back here.</p></div>
   );
   return (
+    <div className="space-y-2">
     <div className={`${card} flex items-center gap-3`}>
       <span className="text-2xl" aria-hidden>{state === "on" ? "🔔" : "🔕"}</span>
       <div className="flex-1">
@@ -114,5 +116,28 @@ export function PushToggle() {
         ? <button type="button" onClick={turnOff} className="rounded-full border border-slate-300 px-3 py-1.5 text-xs text-slate-600">Turn off</button>
         : <button type="button" onClick={turnOn} className="rounded-full bg-violet-700 px-4 py-1.5 text-white">Turn on notifications</button>}
     </div>
+    {log}
+    </div>
   );
 }
+
+type LogRow = { id: string; title: string; result: string; ok: boolean; createdAt: string };
+
+/** "Your last alerts": each DM, @mention or alert meant for you, and whether it reached your devices or why not. */
+function AlertLog() {
+  const [rows, setRows] = useState<LogRow[] | null>(null);
+  useEffect(() => { fetch("/api/push/log", { cache: "no-store" }).then((r) => r.json()).then((j) => setRows(j.rows ?? [])).catch(() => setRows([])); }, []);
+  if (!rows?.length) return null;
+  const when = (d: string) => new Date(d).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return (
+    <details className="rounded-2xl border border-slate-200 bg-white p-4 text-left text-sm" data-testid="alert-log">
+      <summary className="cursor-pointer font-medium text-slate-900">Your last alerts</summary>
+      <ul className="mt-2 divide-y divide-slate-100">{rows.map((r) => (
+        <li key={r.id} className="py-2">
+          <div className="flex gap-2"><span aria-hidden>{r.ok ? "✅" : "⚠️"}</span><span className="flex-1 font-medium text-slate-800">{r.title}</span><span className="shrink-0 text-xs text-slate-400">{when(r.createdAt)}</span></div>
+          <div className="pl-6 text-xs text-slate-500">{r.result}</div>
+        </li>))}</ul>
+    </details>
+  );
+}
+

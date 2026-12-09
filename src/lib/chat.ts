@@ -319,26 +319,33 @@ export async function sendMessage(s: ChatSession, ch: OpenChannel, body: string,
 }
 
 async function notify(s: ChatSession, ch: OpenChannel, text: string, photos: number) {
-  const { pushTo } = await import("./push");
+  const { pushTo, logPush, logReport } = await import("./push");
   const watching = new Date(Date.now() - 20_000); // looking at it right now (the screen marks it read every few seconds)
   const crewSees = ch.kind !== "channel" || ch.visibility !== "team" || (await getSetting("messages.fieldCrew")) === "all";
-  // A muted conversation still alerts someone who is @mentioned in it (like Slack).
-  const to = ch.members.filter((m) => m.userId !== s.user.id && (!m.muted || mentions(text, m.user.name)) && m.lastReadAt < watching && m.user.active && !m.user.deletedAt
-    && (crewSees || !CREW_ROLES.includes(m.user.role.key))).map((m) => m.userId);
+  const first = s.user.name;
+  const title = ch.kind === "dm" ? (ch.members.length > 2 ? `${first} (group)` : first) : `#${ch.name}`;
+  const logTitle = ch.kind === "dm" ? `DM from ${first}` : `${first} in #${ch.name}`;
+  // Why each person is skipped, for the alert log (so "my phone didn't buzz" has an answer).
+  const skipped: { userId: string; why: string }[] = [];
+  const to: string[] = [];
+  for (const m of ch.members) {
+    if (m.userId === s.user.id || !m.user.active || m.user.deletedAt) continue;
+    // A muted conversation still alerts someone who is @mentioned in it (like Slack).
+    if (m.muted && !mentions(text, m.user.name)) skipped.push({ userId: m.userId, why: "Skipped: conversation is muted" });
+    else if (m.lastReadAt >= watching) skipped.push({ userId: m.userId, why: "Skipped: had this conversation open on a screen in the last 20 seconds" });
+    else if (!crewSees && CREW_ROLES.includes(m.user.role.key)) continue;
+    else to.push(m.userId);
+  }
   // People who blocked the sender don't get alerts from them.
   const blockers = new Set((await db.chatBlock.findMany({ where: { blockedId: s.user.id, userId: { in: to } }, select: { userId: true } })).map((b) => b.userId));
   if (blockers.size) to.splice(0, to.length, ...to.filter((id) => !blockers.has(id)));
+  // Only DMs and @mentions are logged one by one: a busy team channel would fill the log for everyone.
+  const logged = (id: string) => ch.kind === "dm" || mentions(text, ch.members.find((m) => m.userId === id)?.user.name ?? "");
+  await logPush(skipped.filter((x) => logged(x.userId)).map((x) => ({ userId: x.userId, kind: "chat", title: logTitle, result: x.why, ok: false })));
   if (!to.length) return;
-  // Only people with notifications turned on need their badge number.
-  const [web, app] = await Promise.all([
-    db.pushSubscription.findMany({ where: { userId: { in: to } }, select: { userId: true }, distinct: ["userId"] }),
-    db.deviceToken.findMany({ where: { userId: { in: to } }, select: { userId: true }, distinct: ["userId"] }),
-  ]);
-  const withDevices = [...new Set([...web, ...app].map((d) => d.userId))];
-  if (!withDevices.length) return;
-  const badge = await badgeCounts(withDevices, true);
+  const badge = await badgeCounts(to, true);
   const what = (GIF_BODY.test(text) ? "sent a GIF" : text) || (photos > 1 ? `📷 ${photos} photos` : "📷 Photo");
-  const first = s.user.name;
-  const title = ch.kind === "dm" ? (ch.members.length > 2 ? `${first} (group)` : first) : `#${ch.name}`;
-  await pushTo(withDevices, (userId) => ({ title, body: ch.kind === "dm" && ch.members.length <= 2 ? what : `${first}: ${what}`, url: `/messages/${ch.id}`, tag: ch.id, badge: badge.get(userId) ?? 1 }));
+  const report = await pushTo(to, (userId) => ({ title, body: ch.kind === "dm" && ch.members.length <= 2 ? what : `${first}: ${what}`, url: `/messages/${ch.id}`, tag: ch.id, badge: badge.get(userId) ?? 1 }));
+  await logReport(to.filter(logged), "chat", logTitle, report);
 }
+

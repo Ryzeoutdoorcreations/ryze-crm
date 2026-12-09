@@ -50,6 +50,12 @@ export function eventDays(e: { startDay: string; endDay: string }) {
   return `${f(e.startDay, { month: "short", day: "numeric" })} – ${f(e.endDay, sameMonth ? { day: "numeric" } : { month: "short", day: "numeric" })}`;
 }
 export const hhmmLabel = (hhmm: string) => azAt("2026-01-01", hhmm).toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
+/** Short time for tight spots like calendar tiles: "09:30" → "9:30a", "14:00" → "2p". */
+export const hhmmShort = (hhmm: string) => {
+  const [h, m] = hhmm.split(":").map(Number);
+  if (!Number.isFinite(h)) return hhmm;
+  return `${h % 12 || 12}${m ? `:${String(m).padStart(2, "0")}` : ""}${h < 12 ? "a" : "p"}`;
+};
 export const timeLabel = (d: Date) => d.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
 export const hoursOf = (e: { clockInAt: Date; clockOutAt: Date | null }, now = new Date()) => Math.max(0, ((e.clockOutAt ?? now).getTime() - e.clockInAt.getTime()) / 3_600_000);
 export const hoursLabel = (h: number) => `${Math.floor(h)}h ${String(Math.round((h % 1) * 60)).padStart(2, "0")}m`;

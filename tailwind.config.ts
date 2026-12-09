@@ -78,7 +78,9 @@ const DARK = [".theme-dark", "@media (prefers-color-scheme: dark)"] as const;
 const themes = plugin(({ addBase }) => {
   const light = lightVars();
   const dark = darkVars();
-  const keepLight = { ...light, colorScheme: "light" };
+  // color: body's text-slate-800 is worked out on <body> (pale in dark mode) and inherited as a fixed colour,
+  // so customer pages must set their own default text colour or unstyled text comes out near-invisible.
+  const keepLight = { ...light, colorScheme: "light", color: "rgb(var(--slate-800))" };
   const islands = islandSelectors.map((s) => `.theme-dark ${s}`).join(",\n");
   const islandsSys = islandSelectors.map((s) => `.theme-system ${s}`).join(",\n");
   const inputs = {

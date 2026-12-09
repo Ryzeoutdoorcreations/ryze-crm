@@ -169,6 +169,33 @@ function matchPlan(plans: Plan[], o: { name: string; termMonths: number | null; 
   return null;
 }
 
+let offerCache: { at: number; key: string; offers: Obj[] } | null = null;
+/** Every program for the category (all pages), kept 15 minutes so the proposal and quote pages don't wait on GoodLeap each time. */
+async function categoryOffers(cat: string): Promise<Obj[]> {
+  const key = `${base()}|${orgId()}|${cat}`;
+  if (offerCache && offerCache.key === key && Date.now() - offerCache.at < 900_000) return offerCache.offers;
+  let offers: Obj[] = [];
+  let after: string | null = null;
+  for (let page = 0; page < 6; page++) {
+    const qs = new URLSearchParams({ categoryId: cat, pageSize: "100" });
+    if (after) qs.set("pageAfter", after);
+    const res = await gl<Obj>("GET", `/offers?${qs}`);
+    const rows = list(res);
+    offers.push(...rows);
+    const last = rows.at(-1);
+    const cursor = last && isObj(last.meta) ? String(last.meta.cursor ?? "") : "";
+    const next = isObj(res) && isObj(res.links) ? String(res.links.next ?? "") : "";
+    if (!rows.length || !cursor || !next) break;
+    after = cursor;
+  }
+  // Offers list the states they're good in; keep the ones for Ryze's state, in case GoodLeap ignored the filter.
+  offers = offers.filter((o) => !Array.isArray(o.states) || !o.states.length || o.states.includes(state));
+  offers = [...new Map(offers.map((o) => [String(o.id), o])).values()]
+    .sort((x, y) => (Number(x.term) || 0) - (Number(y.term) || 0) || (Number(x.rate) || 0) - (Number(y.rate) || 0));
+  if (offers.length) offerCache = { at: Date.now(), key, offers };
+  return offers;
+}
+
 /** GoodLeap's offers for Ryze's install category with the estimated monthly payment for `amount` (autopay rate). */
 export async function paymentOptions(amount: number): Promise<{ options: PaymentOption[]; error?: string; missing?: string[]; unfiltered?: boolean } | null> {
   if (amount <= 0 || !(await goodleapReady())) return null;
@@ -176,51 +203,33 @@ export async function paymentOptions(amount: number): Promise<{ options: Payment
   if (!cat) return { options: [], error: "Pick your install category in Settings → Integrations → GoodLeap." };
   try {
     const promo = await autopayPromotionId();
-    // Every program for the category (all pages), not only the autopay promotion's: longer terms may not be in it.
-    let offers: Obj[] = [];
-    let after: string | null = null;
-    for (let page = 0; page < 6; page++) {
-      const qs = new URLSearchParams({ categoryId: cat, pageSize: "100" });
-      if (after) qs.set("pageAfter", after);
-      const res = await gl<Obj>("GET", `/offers?${qs}`);
-      const rows = list(res);
-      offers.push(...rows);
-      const last = rows.at(-1);
-      const cursor = last && isObj(last.meta) ? String(last.meta.cursor ?? "") : "";
-      const next = isObj(res) && isObj(res.links) ? String(res.links.next ?? "") : "";
-      if (!rows.length || !cursor || !next) break;
-      after = cursor;
-    }
-    // Offers list the states they're good in; keep the ones for Ryze's state, in case GoodLeap ignored the filter.
-    offers = offers.filter((o) => !Array.isArray(o.states) || !o.states.length || o.states.includes(state));
-    offers = [...new Map(offers.map((o) => [String(o.id), o])).values()]
-      .sort((x, y) => (Number(x.term) || 0) - (Number(y.term) || 0) || (Number(x.rate) || 0) - (Number(y.rate) || 0)).slice(0, 40);
+    let offers = await categoryOffers(cat);
     if (!offers.length) return { options: [], error: "GoodLeap has no loan programs for this install category. Check the category in Settings → Integrations → GoodLeap, or ask GoodLeap which programs are turned on for your account." };
-    // Autopay rate where the program has the autopay promotion; the plain rate for the rest.
+    const info = (o: Obj, i: number) => ({ offerId: String(o.id), name: pickStr(o, ["name", "productName", "productDescription"]) ?? `Offer ${i + 1}`,
+      termMonths: termMonths(pickNum(o, ["term", "termMonths", "termInMonths", "loanTerm"])), apr: pickNum(o, ["apr", "rate", "interestRate", "aprPercent"]) });
+    // Only the plans Ryze carries (Payouts → GoodLeap dealer fees), named as Ryze names them, with the dealer fee.
+    // Matched before asking for payments so GoodLeap only prices those.
+    const plans = await goodleapPlans().catch(() => [] as Plan[]);
+    const all = offers.map((o, i) => ({ o, i: info(o, i) }));
+    const seen = new Set<string>();
+    const matched = plans.length ? all.map((x) => ({ ...x, p: matchPlan(plans, x.i) })).filter((x) => x.p && !seen.has(x.p.name) && !!seen.add(x.p.name))
+      .sort((a, b) => plans.indexOf(a.p!) - plans.indexOf(b.p!)) : [];
+    const unfiltered = !matched.length;
+    const chosen = unfiltered ? all.slice(0, 40).map((x) => ({ ...x, p: null as Plan | null })) : matched;
+    offers = chosen.map((x) => x.o);
+    // Autopay rate where the program has the autopay promotion; the plain rate for the rest. Asked in parallel, 20 at a time.
     const withPromo = promo ? offers.filter((o) => Array.isArray(o.promotionIds) && o.promotionIds.map(String).includes(promo)) : [];
     const plain = offers.filter((o) => !withPromo.includes(o));
-    const pays = [
-      ...(withPromo.length ? await offerPayments(withPromo.map((o) => String(o.id)), amount, promo) : []),
-      ...(plain.length ? await offerPayments(plain.map((o) => String(o.id)), amount, null) : []),
-    ];
-    const options = offers.map((o, i) => {
-      const id = String(o.id);
-      const p = pays.find((x) => String(x.offerId ?? "") === id);
-      return { offerId: id, name: pickStr(o, ["name", "productName", "productDescription"]) ?? `Offer ${i + 1}`,
-        monthly: monthlyFrom(p),
-        termMonths: termMonths(pickNum(o, ["term", "termMonths", "termInMonths", "loanTerm"]) ?? pickNum(p, ["term", "termMonths", "termInMonths"])),
-        apr: pickNum(o, ["apr", "rate", "interestRate", "aprPercent"]) ?? pickNum(p, ["apr", "rate", "interestRate"]) };
+    const chunks = (a: Obj[]) => Array.from({ length: Math.ceil(a.length / 20) }, (_, k) => a.slice(k * 20, k * 20 + 20).map((o) => String(o.id)));
+    const pays = (await Promise.all([...chunks(withPromo).map((ids) => offerPayments(ids, amount, promo)), ...chunks(plain).map((ids) => offerPayments(ids, amount, null))])).flat();
+    const options: PaymentOption[] = chosen.map(({ i, p: plan }) => {
+      const p = pays.find((x) => String(x.offerId ?? "") === i.offerId);
+      return { ...i, monthly: monthlyFrom(p),
+        termMonths: i.termMonths ?? termMonths(pickNum(p, ["term", "termMonths", "termInMonths"])), apr: i.apr ?? pickNum(p, ["apr", "rate", "interestRate"]),
+        ...(plan ? { name: plan.name, goodleapName: i.name, fee: plan.fee } : {}) };
     });
-    // Only the plans Ryze carries (Payouts → GoodLeap dealer fees), named as Ryze names them, with the dealer fee.
-    const plans = await goodleapPlans().catch(() => [] as Plan[]);
     if (!plans.length) return { options };
-    const matched = options.map((o) => ({ o, p: matchPlan(plans, o) })).filter((x) => x.p);
-    if (!matched.length) return { options, unfiltered: true, missing: plans.map((p) => p.name) };
-    const seen = new Set<string>();
-    const mine = matched.filter(({ p }) => !seen.has(p!.name) && !!seen.add(p!.name))
-      .sort((a, b) => plans.indexOf(a.p!) - plans.indexOf(b.p!))
-      .map(({ o, p }) => ({ ...o, name: p!.name, goodleapName: o.name, fee: p!.fee }));
-    return { options: mine, missing: plans.filter((p) => !seen.has(p.name)).map((p) => p.name) };
+    return { options, unfiltered, missing: plans.filter((p) => !seen.has(p.name)).map((p) => p.name) };
   } catch (e) { return { options: [], error: (e as Error).message }; }
 }
 

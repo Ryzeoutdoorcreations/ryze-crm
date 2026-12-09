@@ -157,7 +157,8 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
   let monthlyFactor: number | null = null;
   const ref = Math.max(...q.options.map((o) => optionTotals(o.lineItems).price), 0);
   if (ref > 0 && !done) {
-    const po = await paymentOptions(ref).catch(() => null);
+    // Never hold the proposal up on GoodLeap: give it 4 seconds, then show the page without the monthly line.
+    const po = await Promise.race([paymentOptions(ref).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 4000))]);
     const best = po?.options.map((o) => o.monthly).filter((m): m is number => !!m).sort((a, b) => a - b)[0];
     if (best) monthlyFactor = best / ref;
   }

@@ -180,6 +180,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
                 <option value="" disabled>Pick one…</option>
                 {g.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
             <button className="rounded-md bg-violet-700 px-4 py-1.5 text-sm font-medium text-white">Save</button>
+            {glCategory && !g.categories.some((c) => c.id === glCategory) && <span className="text-xs text-amber-800">The saved category isn&apos;t in GoodLeap&apos;s list anymore (test and live keys use different ones). Pick it again and save.</span>}
             {!glCategory && <span className="text-xs text-amber-800">Pick one so quotes can show payment options (usually Home Improvement).</span>}
           </form>
         )}

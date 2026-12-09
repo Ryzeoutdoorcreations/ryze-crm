@@ -10,7 +10,7 @@ import { optionTotals, applyDiscount } from "@/lib/quote-math";
 import { date, phone as fmtPhone } from "@/lib/format";
 import { advanceDeal } from "@/lib/sales-flow";
 import { getSetting } from "@/lib/settings";
-import { paymentOptions } from "@/lib/goodleap";
+import { goodleapReady, refreshMonthlyFactor, savedMonthlyFactor } from "@/lib/goodleap";
 import { applyPick, selectionsForLines } from "@/lib/selections";
 import { recalc } from "@/app/(app)/quotes/actions";
 import { getSession } from "@/lib/auth";
@@ -157,10 +157,10 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
   let monthlyFactor: number | null = null;
   const ref = Math.max(...q.options.map((o) => optionTotals(o.lineItems).price), 0);
   if (ref > 0 && !done) {
-    // Never hold the proposal up on GoodLeap: give it 4 seconds, then show the page without the monthly line.
-    const po = await Promise.race([paymentOptions(ref).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 4000))]);
-    const best = po?.options.map((o) => o.monthly).filter((m): m is number => !!m).sort((a, b) => a - b)[0];
-    if (best) monthlyFactor = best / ref;
+    // Never hold the proposal up on GoodLeap: use the saved rate, and refresh it after the page is sent.
+    const saved = await savedMonthlyFactor();
+    monthlyFactor = saved.factor;
+    if (saved.stale && (await goodleapReady())) after(() => refreshMonthlyFactor(ref));
   }
   // Financing always starts with the deposit (10% down by default); the monthly is on the rest.
   const downPercent = Number(await getSetting("contracts.depositPercent"));

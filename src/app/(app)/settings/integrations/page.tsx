@@ -14,7 +14,7 @@ import { siroStatus } from "@/lib/siro";
 import { db } from "@/lib/db";
 import { arcsiteStatus } from "@/lib/arcsite";
 import { ghlStatus } from "@/lib/highlevel";
-import { highlevelKey } from "@/lib/customer-texts";
+import { highlevelKey, textSyncStatus } from "@/lib/customer-texts";
 import { LEAD_SOURCES, lastGhlLead, missedGhlLeads, type MissedLead } from "@/lib/highlevel-leads";
 import { CopyLink } from "@/components/copy-link";
 import { apnsReady, apnsReasonText } from "@/lib/apns";
@@ -113,6 +113,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   const qb = await live("quickbooks", qboStatus);
   // Leads from HighLevel: when the last one came in, and (on request) recent HighLevel contacts that never reached RyzeOS.
   const lastLead = states.highlevel ? null : await lastGhlLead();
+  const texts = states.highlevel ? null : await textSyncStatus();
   let missed: MissedLead[] | null = null, missedError: string | null = null;
   if (sp.ghlcheck && ghl?.ok) { try { missed = await missedGhlLeads(30); } catch (e) { missedError = (e as Error).message; } }
   const az = (d: Date | string) => new Date(d).toLocaleString("en-US", { timeZone: "America/Phoenix", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -249,6 +250,25 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
           })}
           <p className="text-xs text-slate-500">Keep these links private: anyone with one could send RyzeOS fake leads. Texts sent from the HighLevel app also show up here within about 2 minutes.</p>
         </div>
+        {texts && (
+          <div id="ghl-texts" className="space-y-2 border-t border-slate-100 pt-3">
+            <p className="text-sm font-medium text-slate-900">Customer texts (📱 inbox)</p>
+            <p className="flex items-center gap-2 text-sm">{dot(texts.sync ? texts.sync.ok && Date.now() - texts.sync.at < 10 * 60_000 : null)}{texts.sync
+              ? texts.sync.ok
+                ? <span>Last checked HighLevel for new texts {az(new Date(texts.sync.at))}{texts.sync.added ? ` (${texts.sync.added} new)` : ""}. RyzeOS checks every 2 minutes, and every 45 seconds while anyone has it open.</span>
+                : <span>Couldn&apos;t read texts from HighLevel {az(new Date(texts.sync.at))}: {texts.sync.error}</span>
+              : <span>RyzeOS hasn&apos;t checked HighLevel for texts yet.</span>}</p>
+            <p className="flex items-center gap-2 text-sm">{dot(texts.lastWebhook ? true : null)}{texts.lastWebhook
+              ? <span>Instant replies are on: HighLevel last sent a reply {az(new Date(texts.lastWebhook))}.</span>
+              : <span>Instant replies aren&apos;t set up yet (texts still arrive within about a minute). To make them show the second they arrive:</span>}</p>
+            {!texts.lastWebhook && (
+              <ol className="list-decimal space-y-1 pl-6 text-sm text-slate-600">
+                <li>In HighLevel, open <b>Automation → Workflows</b> and click <b>+ Create Workflow → Start from scratch</b>.</li>
+                <li>Click <b>Add New Trigger</b>, pick <b>Customer Replied</b>, add the filter <b>Reply channel is SMS</b>, and save the trigger.</li>
+                <li>Click <b>+</b> under the trigger, pick <b>Webhook</b>, set Method to <b>POST</b>, and paste the <b>Replies link</b> above into URL. Save the action.</li>
+                <li>Name the workflow &quot;RyzeOS replies&quot;, turn on <b>Allow re-entry</b> in its Settings tab, then switch it from Draft to <b>Publish</b> and click <b>Save</b>.</li>
+              </ol>)}
+          </div>)}
         <div id="ghl-leads" className="space-y-2 border-t border-slate-100 pt-3">
           <p className="text-sm font-medium text-slate-900">Leads from HighLevel</p>
           <p className="flex items-center gap-2 text-sm">{dot(lastLead ? true : null)}{lastLead

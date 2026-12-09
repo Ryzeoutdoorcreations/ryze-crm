@@ -6,7 +6,8 @@
 import { getSession } from "@/lib/auth";
 import { markReadForPath, unreadCount } from "@/lib/notifications";
 import { chatAccess, unreadTotal } from "@/lib/chat";
-import { unreadTexts } from "@/lib/customer-texts";
+import { after } from "next/server";
+import { syncTextsSoon, unreadTexts } from "@/lib/customer-texts";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +17,8 @@ export async function GET(req: Request) {
   const q = new URL(req.url).searchParams;
   const path = q.get("path");
   const want = new Set((q.get("want") ?? "").split(","));
+  // Anyone with RyzeOS open keeps customer texts flowing in from GoHighLevel (at most one check every 45 s for everybody).
+  if (want.has("texts")) after(() => syncTextsSoon("app").then(() => {}));
   const [notifications, messages, texts] = await Promise.all([
     (async () => { if (path) await markReadForPath(s.user.id, path.slice(0, 300)); return unreadCount(s.user.id); })(),
     want.has("messages") ? chatAccess(s).then((a) => (a.allowed ? unreadTotal(s, a) : 0)) : 0,

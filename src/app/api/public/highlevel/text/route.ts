@@ -5,7 +5,7 @@
  * line up), and only fall back to the text in the webhook if GoHighLevel can't be read.
  */
 import { NextResponse } from "next/server";
-import { highlevelKeyOk, recordText, syncContactTexts } from "@/lib/customer-texts";
+import { highlevelKeyOk, noteTextWebhook, recordText, syncContactTexts } from "@/lib/customer-texts";
 import { ghlContact } from "@/lib/highlevel";
 import { integrationOn } from "@/lib/integration-switch";
 
@@ -24,6 +24,7 @@ export async function POST(req: Request) {
   const contactId = str(b.contact_id) || str(b.contactId) || str(obj(b.contact)?.id);
   let phone = str(b.phone) || str(obj(b.contact)?.phone);
   const body = str(msg?.body) || str(b.body) || str(obj(b.customData)?.message) || (typeof b.message === "string" ? b.message : "");
+  await noteTextWebhook();
   if (!contactId && !phone) return NextResponse.json({ error: "No contact in the webhook" }, { status: 422 });
   try {
     if (contactId && !phone) phone = (await ghlContact(contactId))?.phone ?? "";

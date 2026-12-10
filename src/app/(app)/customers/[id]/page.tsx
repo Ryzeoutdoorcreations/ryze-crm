@@ -285,7 +285,8 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const campaigns = [...new Set(c.opportunities.map((o) => o.campaign?.trim()).filter((x): x is string => !!x))];
   // Brand ambassador(s) who set the lead at an event; two who teamed up split the bonus (David 2026-12-09).
   const setAt = c.opportunities.find((o) => o.eventWorker || o.eventWorker2);
-  const ambassadorLine = setAt ? [setAt.eventWorker?.name, setAt.eventWorker2?.name].filter(Boolean).join(" & ") : "";
+  const ambassadorNames = setAt ? [setAt.eventWorker?.name, setAt.eventWorker2?.name].filter((n): n is string => !!n) : [];
+  const ambassadorLine = ambassadorNames.join(" & ");
   const dealRows: ListRow[] = c.opportunities.map((o) => ({ id: o.id, name: o.title,
     sub: [shortDate(o.createdAt), o.owner?.name], status: { label: o.stage.name, dot: o.stage.color as `#${string}` }, right: Number(o.value) ? usd(o.value) : null }));
 
@@ -833,7 +834,11 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       {/* Wide screens: Jobber-style sidebar. */}
       <aside className="hidden space-y-6 xl:block">
         <MoneyCard lifetime={usd(lifetime, 2)} balance={usd(balance, 2)} owing={balance > 0} />
-        <TagsCard leadSource={c.leadSource?.name} tags={c.tags} extra={campaigns.map((t) => <span key={`ad-${t}`} className="rounded-full bg-violet-50 px-3 py-1 text-violet-800 ring-1 ring-violet-200" title="Campaign / ad">{t}</span>)} />
+        <TagsCard leadSource={c.leadSource?.name} tags={c.tags} extra={campaigns.length + ambassadorNames.length > 0 && <>
+          {campaigns.map((t) => <span key={`ad-${t}`} className="rounded-full bg-violet-50 px-3 py-1 text-violet-800 ring-1 ring-violet-200" title="Campaign / ad">{t}</span>)}
+          {/* Brand ambassador name(s) show as tags too (Ron, 2026-12-10). Read from the deal, so every event lead, old and new, gets them. */}
+          {ambassadorNames.map((n) => <span key={`ba-${n}`} className="rounded-full bg-amber-100 px-3 py-1 text-amber-900" title="Brand ambassador who set it">{n}</span>)}
+        </>} />
         <LastCommunicationCard when={lastComm ? stamp(lastComm.at) : null} what={lastComm?.what ?? null} body={lastComm?.body ?? null}
           href={lastComm?.href ? tabHref(lastComm.href as Tab) : null} />
         <NotesCard total={notes.length} allHref={tabHref("notes")}

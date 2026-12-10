@@ -175,6 +175,27 @@ export async function setSymbolProducts(id: string, productIds: string[]) {
   return { ok: true as const };
 }
 
+/** Shapes library settings for one of Ryze's own shapes (David 2026-12-10): its group, in or out, one piece or outlines. */
+export async function setSymbolLibrary(id: string, opts: { group?: string | null; hideInLibrary?: boolean; asOutlines?: boolean }) {
+  const session = await requireAccess("quotes", "approve");
+  const list = await drawingSymbols(), s = list.find((x) => x.id === id);
+  if (!s) throw new Error("That shape was deleted.");
+  if (opts.group !== undefined) s.group = typeof opts.group === "string" && opts.group.trim() ? opts.group.trim().slice(0, 40) : null;
+  if (opts.hideInLibrary !== undefined) s.hideInLibrary = opts.hideInLibrary === true || undefined;
+  if (opts.asOutlines !== undefined) s.asOutlines = opts.asOutlines === true || undefined;
+  await writeSymbols(list, session.user.id);
+  return { ok: true as const };
+}
+
+/** Built-in library shapes taken out of (or put back in) the Shapes library. */
+export async function setLibraryHidden(keys: string[]) {
+  const session = await requireAccess("quotes", "approve");
+  const clean = [...new Set((Array.isArray(keys) ? keys : []).filter((k) => typeof k === "string" && /^[\w:-]{1,60}$/.test(k)))].slice(0, 500);
+  await setSetting("drawings.libraryHidden", JSON.stringify(clean), session.user.id);
+  revalidatePath("/settings/drawing-shapes");
+  return { ok: true as const };
+}
+
 export async function deleteSymbol(formData: FormData) {
   const session = await requireAccess("quotes", "approve");
   const id = str(formData, "id");

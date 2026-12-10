@@ -129,7 +129,7 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
     }
     ctx.restore();
   };
-  const symFor = (s: Shape) => { const id = s.kind === "count" && s.items[0] ? products.get(s.items[0].productId)?.symbol : null; return id ? symbols.get(id) : undefined; };
+  const symFor = (s: Shape) => { const id = s.kind !== "count" ? null : s.sym ?? (s.items[0] ? products.get(s.items[0].productId)?.symbol : null); return id ? symbols.get(id) : undefined; };
   for (const s of order) {
     const c = categoryOf(s.category), xy = s.points.map(at), ref = isReference(s.category) && s.category !== "cutout";
     ctx.setLineDash(ref && !isOutline(s.category) ? [14, 10] : []);
@@ -182,7 +182,7 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
           ctx.beginPath(); part.pts.forEach(([px, py], k) => (k ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
           if (part.kind === "area") {
             ctx.closePath();
-            ctx.fillStyle = isOutline(part.category) || isReference(part.category) ? "#ffffff" : pc.color + "66"; ctx.fill();
+            ctx.fillStyle = part.category === "cutout" ? "#bae6fd" : isOutline(part.category) || isReference(part.category) ? "#ffffff" : pc.color + "66"; ctx.fill();
           }
           ctx.setLineDash(part.dash && part.dash !== "brick" ? dashArray(part.dash, 2.5 * ftPx)! : []);
           ctx.strokeStyle = part.color ?? (part.category === "structure" ? "#4b5563" : part.kind === "area" || isReference(part.category) || isOutline(part.category) ? "#111827" : pc.color);

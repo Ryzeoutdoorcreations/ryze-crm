@@ -54,6 +54,9 @@ export type Shape = {
   lock?: { w: number; e: 0 | 1 } | null;
   /** Custom-shape symbols (a product with a drawing shape): how far it's turned, in degrees clockwise */
   rot?: number;
+  /** Placed from the Shapes library (David 2026-12-10): the shape it's drawn as, "lib:<key>" (built in) or a Settings ›
+   *  Drawing shapes id. Only on counts; wins over its product's shape. */
+  sym?: string | null;
   /** Turf: degrees the rolls are turned from the area's longest side (0 = along it). Blades are directional, so every roll runs the same way. */
   rollTurn?: number;
   /** A filled outline: what it was before the product went on, so deleting the product leaves the lines (David 2026-12-03) */
@@ -131,7 +134,10 @@ export const ROLL_FT = 15;
 
 /** A custom shape from Settings › Drawing shapes (an outdoor kitchen, a fire pit…), drawn in feet around its middle. */
 export type SymbolPart = { kind: ShapeKind; pts: [number, number][]; category: string; label?: string; color?: string | null; dash?: Shape["dash"] };
-export type DrawSymbol = { id: string; name: string; w: number; h: number; parts: SymbolPart[] };
+export type DrawSymbol = { id: string; name: string; w: number; h: number; parts: SymbolPart[];
+  /** Shapes library (Settings › Drawing shapes): the group it's listed under, whether it's left out, and whether it goes
+   *  down as loose outlines the rep can fill (else one piece) */
+  group?: string | null; hideInLibrary?: boolean; asOutlines?: boolean };
 
 export type Category = { key: string; kind: ShapeKind; label: string; color: string; words: string[] };
 /** The shape types reps pick from. `words` find matching price book items when no default items are saved. */
@@ -170,11 +176,13 @@ export const CATEGORIES: Category[] = [
   { key: "kitchen3d", kind: "area", label: "Outdoor kitchen / fire pit (3D builder)", color: "#c2410c", words: [] },
   { key: "feature", kind: "count", label: "Fire pit / BBQ / feature", color: "#f97316", words: ["fire", "bbq", "island", "kitchen", "fountain"] },
   { key: "count_other", kind: "count", label: "Other item", color: "#a855f7", words: [] },
+  // Objects from the Shapes library (patio set, car, shed…, David 2026-12-10): on the drawing to show the yard, never priced
+  { key: "object", kind: "count", label: "Object (not priced)", color: "#64748b", words: [] },
   { key: "text", kind: "text", label: "Text", color: "#0f172a", words: [] },
 ];
 export const categoryOf = (key: string) => CATEGORIES.find((c) => c.key === key) ?? CATEGORIES.find((c) => c.key === "area_other")!;
 /** Outlines that are only there to draw on top of (a Moasure property outline): never priced. */
-export const isReference = (category: string) => category === "reference" || category === "house" || category === "patio" || category === "reference_line" || category === "cutout" || category === "text" || category === "structure" || category === "door" || category === "dimension" || category === "kitchen3d" || isOutline(category);
+export const isReference = (category: string) => category === "reference" || category === "house" || category === "patio" || category === "reference_line" || category === "cutout" || category === "text" || category === "structure" || category === "door" || category === "dimension" || category === "kitchen3d" || category === "object" || isOutline(category);
 /** How wide a symbol is drawn when the rep hasn't sized it (feet). */
 export const symbolFt = (s: Pick<Shape, "category" | "size">) => s.size && s.size > 0 ? s.size : s.category === "tree" ? 5 : s.category === "feature" ? 4 : s.category === "light" ? 1.5 : 2;
 /** Drawn but not filled with a type yet. */
@@ -428,6 +436,7 @@ export function cleanDrawing(raw: unknown): DrawingData {
       ...(s.kind === "count" && isPlantModel(s.plant) ? { plant: s.plant } : {}),
       ...(s.roof === "flat" || s.roof === "pitch" ? { roof: s.roof } : {}),
       ...(s.circle === true && s.kind === "area" ? { circle: true } : {}),
+      ...(s.kind === "count" && typeof s.sym === "string" && /^[\w:-]{1,60}$/.test(s.sym) ? { sym: s.sym } : {}),
       ...(Array.isArray(s.noPosts) && s.noPosts.length ? { noPosts: [...new Set((s.noPosts as unknown[]).filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n < 1000))].slice(0, 200) } : {}),
       ...(typeof s.wallH === "number" && Number.isFinite(s.wallH) && s.wallH > 0 && s.wallH <= 240 ? { wallH: Math.round(s.wallH * 100) / 100 } : {}),
       ...(typeof s.rollTurn === "number" && Number.isFinite(s.rollTurn) && ((s.rollTurn % 360) + 360) % 360 !== 0 ? { rollTurn: Math.round((((s.rollTurn % 360) + 540) % 360 - 180) * 10) / 10 } : {}) }];

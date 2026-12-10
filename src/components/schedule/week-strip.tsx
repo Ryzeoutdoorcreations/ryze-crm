@@ -9,7 +9,7 @@ export type StripDay = { day: string; letter: string; n: number; href: string; c
 export function WeekStrip({ days, selected, today, prevHref, nextHref }: { days: StripDay[]; selected: string; today: string; prevHref: string; nextHref: string }) {
   const router = useRouter();
   const touch = useRef<{ x: number; y: number } | null>(null);
-  const arrow = "hidden md:flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xl text-slate-500 hover:bg-slate-100";
+  const arrow = "hidden md:flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xl text-slate-500 hover:bg-slate-100";
   return (
     <div className="flex items-center gap-1 select-none"
       onTouchStart={(e) => { touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY }; }}
@@ -24,10 +24,11 @@ export function WeekStrip({ days, selected, today, prevHref, nextHref }: { days:
         {days.map((d) => {
           const on = d.day === selected, isToday = d.day === today;
           return (
-            <Link key={d.day} href={d.href} className="flex flex-col items-center gap-1 py-1" aria-current={on ? "date" : undefined}>
-              <span className={`text-sm ${isToday && !on ? "font-semibold text-violet-700" : "text-slate-500"}`}>{d.letter}</span>
-              <span className={`flex h-10 w-10 items-center justify-center rounded-full text-lg font-semibold ${on ? "bg-violet-700 text-white" : isToday ? "text-violet-700" : "text-slate-800"}`}>{d.n}</span>
-              <span className={`h-1.5 w-1.5 rounded-full ${d.count ? (on ? "bg-violet-700" : "bg-slate-400") : "bg-transparent"}`} />
+            <Link key={d.day} href={d.href} className="flex flex-col items-center py-0.5" aria-current={on ? "date" : undefined}>
+              <span className={`text-[11px] leading-4 ${isToday && !on ? "font-semibold text-violet-700" : "text-slate-500"}`}>{d.letter}</span>
+              <span className={`relative flex h-8 w-8 items-center justify-center rounded-full text-base font-semibold ${on ? "bg-violet-700 text-white" : isToday ? "text-violet-700" : "text-slate-800"}`}>{d.n}</span>
+              {/* booked-day dot tucked under the number so the strip stays one slim row */}
+              <span className={`-mt-0.5 h-1 w-1 rounded-full ${d.count ? (on ? "bg-violet-700" : "bg-slate-400") : "bg-transparent"}`} />
             </Link>
           );
         })}

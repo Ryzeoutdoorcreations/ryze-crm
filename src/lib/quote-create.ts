@@ -3,6 +3,7 @@ import { db } from "./db";
 import { audit } from "./audit";
 import { getSetting } from "./settings";
 import { PROPERTY_ORDER } from "./properties";
+import { markRanFromQuote } from "./leads";
 
 /**
  * Makes a new draft quote for a customer (Option A, no lines), on their open deal; a customer with no open deal gets one
@@ -27,5 +28,7 @@ export async function createDraftQuote(userId: string, customerId: string, title
     customerId, propertyId: customer.properties[0]?.id, opportunityId, createdById: userId,
     expiresAt: new Date(Date.now() + expiryDays * 86_400_000), options: { create: { name: "Option A", order: 0 } } } });
   await audit(userId, "quote", q.id, "create", { number: q.number });
+  // A quote made for the customer means their appointment ran (David, 2026-12-09).
+  await markRanFromQuote(q, userId);
   return q;
 }

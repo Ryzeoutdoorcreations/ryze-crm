@@ -18,6 +18,6 @@ export async function POST(req: Request) {
   await audit(r.s.user.id, "chat_message", m.id, "report", { channelId: m.channelId, author: m.userId, reason: why });
   const to = (await approvers(r.s.user.id)).filter((uid) => uid !== m.userId);
   const quote = m.body ? `"${m.body.slice(0, 120)}"` : "a photo";
-  await notify(to, "message_report", { title: `🚩 ${r.s.user.name} reported a message`, body: `From ${m.user.name}: ${quote}${why ? ` · ${why}` : ""}`, url: `/messages/${m.channelId}` });
+  await notify(to, "message_report", { title: `🚩 ${r.s.user.name} reported a message`, body: `From ${m.user.name}: ${quote}${why ? ` · ${why}` : ""}`, url: `/messages/${m.channelId}` }, { alert: "message_report", actorId: r.s.user.id, except: [m.userId] });
   return Response.json({ ok: true });
 }

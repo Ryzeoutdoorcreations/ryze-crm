@@ -79,7 +79,7 @@ export async function markPaidAction(f: FormData) {
   await audit(session.user.id, "payout", p.id, "paid", { kind: p.kind, jobId: p.jobId, amount: Number(p.amount), method });
   if (p.kind === "rep" && p.repId) await notify([p.repId], "payment", {
     title: `💵 Commission paid: ${usd(p.amount, 2)}`, body: `Job #${p.job.number} · ${p.job.customer.displayName}. Paid by ${method.toLowerCase()}${str(f, "ref") ? ` (${str(f, "ref")})` : ""}.`,
-    url: "/my-commissions", tag: `payout-${p.id}` }).catch((e) => console.error("paid alert failed", e));
+    url: "/my-commissions", tag: `payout-${p.id}` }, { alert: "commission_paid" }).catch((e) => console.error("paid alert failed", e));
   revalidatePath("/payouts"); revalidatePath("/my-commissions");
   back(p.kind, `Marked paid: ${usd(p.amount, 2)} on job #${p.job.number}.`);
 }

@@ -327,7 +327,7 @@ async function allReady(c: IgConnection, ids: string[], waitMs: number): Promise
 /** Tells whoever made the post (and whoever last changed it) that it didn't go out. */
 async function tellFailed(p: PostRow, reason: string) {
   await notify([p.createdById, p.updatedById].filter((x): x is string => !!x), "social",
-    { title: "Instagram post didn't go out", body: reason.slice(0, 300), url: `/social/${p.id}` }).catch(() => {});
+    { title: "Instagram post didn't go out", body: reason.slice(0, 300), url: `/social/${p.id}` }, { alert: "social_failed" }).catch(() => {});
 }
 
 async function fail(p: PostRow, reason: string) {

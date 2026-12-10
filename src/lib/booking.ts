@@ -189,6 +189,6 @@ async function alertOffice(name: string, at: Date, source: string, existing: boo
   const people = await db.user.findMany({ where: { active: true, deletedAt: null, role: { key: { in: ["setter", "office", "owner", "general_manager", "sales_manager"] } } }, select: { id: true } });
   await notify(people.map((u) => u.id), "lead", existing
     ? { title: `📅 ${name} tried to book online again`, body: `They already have an appointment ${whenText(at)}. Give them a call.`, url: `/calendar?day=${azDate(at)}`, tag: `book-${name}` }
-    : { title: `📅 New online booking (${source})`, body: `${name}, ${whenText(at)}. Needs a rep.`, url: `/calendar?day=${azDate(at)}`, tag: `book-${name}` })
+    : { title: `📅 New online booking (${source})`, body: `${name}, ${whenText(at)}. Needs a rep.`, url: `/calendar?day=${azDate(at)}`, tag: `book-${name}` }, { alert: "booking_online" })
     .catch((e) => console.error("booking alert failed", e));
 }

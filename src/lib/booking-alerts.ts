@@ -72,10 +72,9 @@ export async function alertAppointmentBooked(appointmentId: string, byUserId: st
     const roles = [...(cfg.on ? cfg.roles : []), ...(fromEvents && cfg.onEvent ? cfg.eventRoles : [])];
     const people = await db.user.findMany({ where: { active: true, deletedAt: null, id: { not: byUserId },
       OR: [...(roles.length ? [{ role: { key: { in: roles } } }] : []), ...(fromEvents && cfg.onEvent && cfg.eventPeople.length ? [{ id: { in: cfg.eventPeople } }] : [])] }, select: { id: true } });
-    if (!people.length) return;
     await notify(people.map((p) => p.id), "lead", bookingMessage({ customer: a.customer.displayName, city: a.customer.billingCity, startAt: a.startAt,
       source: a.opportunity?.leadSource?.name ?? a.customer.leadSource?.name ?? null, by: by?.name ?? "Someone", rep: a.assignedTo?.name ?? null,
-      event: a.opportunity?.event?.name ?? null, ambassador: a.opportunity?.eventWorker?.name ?? null }, a.customer.id));
+      event: a.opportunity?.event?.name ?? null, ambassador: a.opportunity?.eventWorker?.name ?? null }, a.customer.id), { alert: "booking_staff", actorId: byUserId });
   } catch (e) { console.error("booking alert failed", e); }
 }
 

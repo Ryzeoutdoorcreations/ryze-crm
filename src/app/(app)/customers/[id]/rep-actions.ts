@@ -28,7 +28,7 @@ export async function assignCustomerRepAction(customerId: string, repId: string 
 
   if (rep && rep.id !== session.user.id && !c.isTest) {
     const where = [c.displayName, c.billingCity].filter(Boolean).join(" · ");
-    await notify([rep.id], "appointment", { title: `👤 New client for you: ${c.displayName}`, body: `You're now the sales rep for ${where}.`, url: `/customers/${customerId}`, tag: `client-${customerId}` })
+    await notify([rep.id], "appointment", { title: `👤 New client for you: ${c.displayName}`, body: `You're now the sales rep for ${where}.`, url: `/customers/${customerId}`, tag: `client-${customerId}` }, { alert: "client_assigned" })
       .catch((e) => console.error("client assign alert failed", e));
   }
   revalidatePath(`/customers/${customerId}`);

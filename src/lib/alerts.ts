@@ -6,7 +6,8 @@
  */
 import "server-only";
 import { db } from "./db";
-import { notify } from "./notifications";
+import { notify, routeAlert } from "./notifications";
+import type { AlertKey } from "./alert-types";
 import { emailReady, renderEmail, sendEmail, siteUrl } from "./email";
 import { audit } from "./audit";
 import { TZ, todayAz, azAt } from "./events";
@@ -65,10 +66,15 @@ async function quoteAudience(quoteId: string) {
   const repId = q.opportunity?.ownerId ?? q.createdById ?? null;
   const people = await db.user.findMany({ where: { active: true, deletedAt: null, OR: [{ role: { key: { in: MANAGER_ROLES } } }, ...(repId ? [{ id: repId }] : [])] },
     select: { id: true, email: true, name: true } });
-  return { q, people, rep: q.opportunity?.owner?.name ?? null };
+  return { q, people, repId, rep: q.opportunity?.owner?.name ?? null };
 }
 
-async function send(people: { id: string; email: string; name: string }[], a: { title: string; body: string; url: string; tag: string; subject: string; paragraphs: string[]; button: string }, email = true) {
+/** Bell + push (and email) to the people Settings › Notifications leaves after applying each role's choice. */
+async function send(audience: { id: string; email: string; name: string }[], alert: AlertKey, repId: string | null, a: { title: string; body: string; url: string; tag: string; subject: string; paragraphs: string[]; button: string }, email = true) {
+  const ids = await routeAlert(alert, audience.map((u) => u.id), { own: [repId] }).catch((e) => { console.error("alert routing failed", e); return audience.map((u) => u.id); });
+  const extra = ids.filter((id) => !audience.some((u) => u.id === id));
+  const people = [...audience.filter((u) => ids.includes(u.id)), ...(extra.length ? await db.user.findMany({ where: { id: { in: extra } }, select: { id: true, email: true, name: true } }) : [])];
+  if (!people.length) return;
   await Promise.allSettled([
     notify(people.map((u) => u.id), "quote", { title: a.title, body: a.body, url: a.url, tag: a.tag }),
     ...(email && (await emailReady()) ? people.map((u) => {
@@ -82,10 +88,10 @@ export async function alertQuoteApproved(quoteId: string, p: { total: number; si
   const cfg = await quoteAlertConfig();
   if (!cfg.onApprove) return;
   const r = await quoteAudience(quoteId);
-  if (!r?.people.length) return;
-  const { q, people, rep } = r;
+  if (!r) return;
+  const { q, people, rep, repId } = r;
   const money = usd(p.total);
-  await send(people, {
+  await send(people, "quote_approved", repId, {
     title: `🎉 Quote approved: ${q.customer.displayName}`,
     body: `${p.signer} approved quote #${q.number} for ${money}${p.inPerson ? " in person" : ""}${rep ? ` · ${rep}` : ""}`,
     url: `/quotes/${quoteId}`, tag: `quote-approved-${quoteId}`,
@@ -98,11 +104,11 @@ export async function alertQuoteApproved(quoteId: string, p: { total: number; si
 export async function alertChangesRequested(quoteId: string, p: { name: string; message: string }) {
   if (!(await quoteAlertConfig()).onChanges) return;
   const r = await quoteAudience(quoteId);
-  if (!r?.people.length) return;
-  const { q, people, rep } = r;
+  if (!r) return;
+  const { q, people, rep, repId } = r;
   const who = p.name || q.customer.displayName;
   const short = p.message.length > 140 ? `${p.message.slice(0, 137)}…` : p.message;
-  await send(people, {
+  await send(people, "quote_changes", repId, {
     title: `✏️ Changes requested: ${q.customer.displayName}`,
     body: `${who} on quote #${q.number}: "${short}"${rep ? ` · ${rep}` : ""}`,
     url: `/quotes/${quoteId}`, tag: `quote-changes-${quoteId}`,
@@ -137,7 +143,6 @@ export async function alertQuoteViewed(quoteId: string, firstView: boolean, now 
     const sendManagers = cfg.viewManagers || !repId;
     const people = await db.user.findMany({ where: { active: true, deletedAt: null,
       OR: [...(repId ? [{ id: repId }] : []), ...(sendManagers ? [{ role: { key: { in: MANAGER_ROLES } } }] : [])] }, select: { id: true } });
-    if (!people.length) return false;
     const rep = cfg.viewManagers && q.opportunity?.owner?.name ? ` · ${q.opportunity.owner.name}` : "";
     const total = Number(q.total) > 0 ? ` (${usd(Number(q.total))})` : "";
     await notify(people.map((u) => u.id), "quote", {
@@ -145,7 +150,7 @@ export async function alertQuoteViewed(quoteId: string, firstView: boolean, now 
       body: firstView ? `${q.customer.displayName} just opened quote #${q.number}${total} at ${clock(now)}.${rep} Good time to follow up.`
         : `${q.customer.displayName} opened quote #${q.number}${total} again at ${clock(now)}.${rep} They're thinking about it, give them a call.`,
       url: `/quotes/${quoteId}`, tag: `quote-viewed-${quoteId}`,
-    });
+    }, { alert: "quote_viewed", own: [repId] });
     return true;
   } catch (e) { console.error("quote viewed alert failed", e); return false; }
 }

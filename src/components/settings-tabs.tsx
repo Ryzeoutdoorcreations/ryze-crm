@@ -35,6 +35,7 @@ export const SETTINGS_GROUPS: { title: string; items: { href: string; label: str
     { href: "/settings/events", label: "Events", icon: "🎪", blurb: "Ambassador bonuses and pay" },
   ] },
   { title: "System", items: [
+    { href: "/settings/notifications", label: "Notifications", icon: "🔔", blurb: "Which notifications each role gets" },
     { href: "/settings/automations", label: "Automations", icon: "⚡", blurb: "Rules that run on their own" },
     { href: "/settings/customer-messages", label: "Customer messages", icon: "📨", blurb: "Automatic texts and emails to customers" },
     { href: "/settings/reviews", label: "Google reviews", icon: "⭐", blurb: "NiceJob review requests after a job" },

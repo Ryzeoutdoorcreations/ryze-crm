@@ -24,7 +24,8 @@ import { advanceDeal, moveDeal, salesStage, productionStage } from "./sales-flow
 
 export type ScopeItem = { name: string; description: string | null; quantity: number; unit: string; unitPrice: number; total: number; qtyNote?: string | null };
 /** raise = how much of the subtotal is the rep's price raise (src/lib/price-raise.ts); the discount limit counts from subtotal − raise */
-export type Scope = { option: string; items: ScopeItem[]; subtotal: number; discount: number; total: number; raise?: number };
+/** notes = the quote's Description of work (David 2026-12-09), copied in so the signed contract keeps the words the customer read */
+export type Scope = { option: string; items: ScopeItem[]; subtotal: number; discount: number; total: number; raise?: number; notes?: string };
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
@@ -55,7 +56,7 @@ export async function createContractFromQuote(quoteId: string, opts: { paymentMe
   const subtotal = r2(items.reduce((s, i) => s + i.total, 0));
   const { total } = applyDiscount(subtotal, Number(q.discount));
   const raise = raiseTotal(option.lineItems);
-  const scope: Scope = { option: option.name, items, subtotal, discount: r2(subtotal - total), total, ...(raise > 0 ? { raise } : {}) };
+  const scope: Scope = { option: option.name, items, subtotal, discount: r2(subtotal - total), total, ...(raise > 0 ? { raise } : {}), ...(q.workDescription ? { notes: q.workDescription } : {}) };
   const [terms, depositPercent] = await Promise.all([getSetting("contracts.terms"), depositPercentFor(opts.paymentMethod)]);
   const deposit = opts.depositAmount ?? r2((total * depositPercent) / 100);
   const contract = await withNumber("contract", (number) => db.contract.create({ data: {

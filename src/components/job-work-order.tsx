@@ -13,7 +13,7 @@ export async function JobWorkOrder({ jobId, quoteId, visitNotes, changeOrders = 
   /** Signed change orders added to the job: listed after the original items, marked so nobody misses them. */
   changeOrders?: { id: string; number: number; title: string; doneAt: Date | null; lines: { id: string; name: string; description: string | null; quantity: unknown; unit: string; product: { id: string; imageMime: string | null } | null }[] }[] }) {
   const q = quoteId ? await db.quote.findUnique({ where: { id: quoteId }, select: {
-    approvedOptionId: true,
+    approvedOptionId: true, workDescription: true,
     options: { select: { id: true, name: true, selected: true, lineItems: { where: { isOptional: false }, orderBy: { order: "asc" }, select: {
       id: true, name: true, description: true, quantity: true, unit: true, qtyNote: true, section: true, productId: true, turfRolls: true,
       product: { select: { id: true, imageMime: true, drawing: true } },
@@ -40,6 +40,12 @@ export async function JobWorkOrder({ jobId, quoteId, visitNotes, changeOrders = 
         {option && <span className="text-sm text-slate-500">{option.name} · {option.lineItems.length} item{option.lineItems.length === 1 ? "" : "s"}</span>}
         {changeOrders.length > 0 && <a href="#work-order-changes" className="text-sm font-semibold text-orange-700">+ {changeOrders.length} change order{changeOrders.length === 1 ? "" : "s"}</a>}
       </div>
+      {q?.workDescription && (
+        <div className="rounded-lg border border-violet-200 bg-violet-50 p-3" data-testid="work-description">
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-violet-800">📝 Description of work (from the rep)</h3>
+          <p className="mt-1 whitespace-pre-wrap text-sm text-slate-800">{q.workDescription}</p>
+        </div>
+      )}
       {visitNotes.length > 0 && (
         <div className="space-y-1">{visitNotes.map((v) => (
           <p key={v.id} className="text-sm whitespace-pre-wrap rounded-md bg-amber-50 border border-amber-200 p-2 text-amber-900"><b className="font-medium">{v.when}:</b> {v.text}</p>))}</div>

@@ -15,6 +15,7 @@ import { OPS_ITEM } from "@/lib/site-drawing";
 import { ensureBbqDelivery } from "@/lib/bbq-delivery";
 import { applyRaise, RAISE_LOCKED, skipsRaise } from "@/lib/price-raise";
 import { pergolaSendBlock } from "@/lib/pergola";
+import { WORK_DESC_LOCKED } from "@/lib/work-description";
 import { bbqSendBlock } from "@/lib/bbq";
 import { createDraftQuote } from "@/lib/quote-create";
 import { optionTotals, applyDiscount, bestOption, offOriginal, raiseFor } from "@/lib/quote-math";
@@ -157,6 +158,22 @@ export async function setRaise(formData: FormData) {
   const lines = await applyRaise(quoteId, pct);
   await audit(session.user.id, "quote", quoteId, "price_raise", { from: Number(q.raisePercent ?? 0), to: pct, lines });
   await recalc(quoteId);
+}
+
+/**
+ * Description of work (David 2026-12-09): the rep writes the job in plain words. The customer sees it on the
+ * proposal and contract, the crew on the work order. Locked once the customer approves.
+ */
+export async function setWorkDescription(formData: FormData) {
+  const session = await requireAccess("quotes", "edit");
+  const quoteId = str(formData, "quoteId");
+  await ownQuote(session, quoteId);
+  const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, select: { status: true } });
+  if (WORK_DESC_LOCKED.includes(q.status)) return;
+  const text = String(formData.get("workDescription") ?? "").replace(/\r\n/g, "\n").trim().slice(0, 5000);
+  await db.quote.update({ where: { id: quoteId }, data: { workDescription: text || null } });
+  await audit(session.user.id, "quote", quoteId, "work_description", { length: text.length });
+  revalidatePath(`/quotes/${quoteId}`);
 }
 
 export async function deleteLine(formData: FormData) {
@@ -366,7 +383,7 @@ export async function copyQuote(formData: FormData) {
   const last = await db.quote.aggregate({ _max: { number: true } });
   const q = await db.quote.create({ data: { number: (last._max.number ?? 0) + 1, title: src.title, status: "draft", customerId: src.customerId, propertyId: src.propertyId,
     opportunityId: opp && !opp.stage.isWon && !opp.stage.isLost ? opp.id : null, createdById: user.id, notes: `Copied from quote #${src.number}`,
-    expiresAt: new Date(Date.now() + expiryDays * 86_400_000), outOfTown: src.outOfTown, raisePercent: src.raisePercent, ...(src.pergolaDesign ? { pergolaDesign: src.pergolaDesign } : {}), ...(src.bbqDesign ? { bbqDesign: src.bbqDesign } : {}),
+    expiresAt: new Date(Date.now() + expiryDays * 86_400_000), outOfTown: src.outOfTown, raisePercent: src.raisePercent, workDescription: src.workDescription, ...(src.pergolaDesign ? { pergolaDesign: src.pergolaDesign } : {}), ...(src.bbqDesign ? { bbqDesign: src.bbqDesign } : {}),
     options: { create: src.options.map((o) => ({ name: o.name, order: o.order, lineItems: { create: o.lineItems.map((l) => ({ productId: l.productId, name: l.name, description: l.description,
       quantity: l.quantity, unit: l.unit, unitPrice: l.unitPrice, unitCost: l.unitCost, isOptional: l.isOptional, choiceGroup: l.choiceGroup, section: l.section, qtyNote: l.qtyNote, designKey: l.designKey, turfRolls: l.turfRolls, townUp: l.townUp, raiseUp: l.raiseUp, order: l.order,
       selections: { create: l.selections.map((x) => ({ groupId: x.groupId, optionId: x.optionId, appliedDiff: x.appliedDiff, pickedBy: x.pickedBy })) } })) } })) } } });

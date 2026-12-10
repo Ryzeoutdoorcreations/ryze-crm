@@ -12,7 +12,7 @@ import { optionTotals, applyDiscount, bestOption, offOriginal, raiseTotal } from
 import { usd, date } from "@/lib/format";
 import { createContract } from "../../contracts/actions";
 import { goodleapPlans, concession } from "@/lib/goodleap-plans";
-import { addLine, addOption, approveDiscount, copyQuote, deleteLine, deleteQuote, deleteOption, approveIncentive, presentQuote, renameOption, sendQuote, setDiscount, setGoodleapPlan, setIncentive, setLineSelection, setOutOfTown, setRaise, updateLine, uploadYardPhoto } from "../actions";
+import { addLine, addOption, approveDiscount, copyQuote, deleteLine, deleteQuote, deleteOption, approveIncentive, presentQuote, renameOption, sendQuote, setDiscount, setGoodleapPlan, setIncentive, setLineSelection, setOutOfTown, setRaise, setWorkDescription, updateLine, uploadYardPhoto } from "../actions";
 import { townRates } from "@/lib/out-of-town";
 import { selectionsForLines, type LineSelectionView } from "@/lib/selections";
 import { quoteHasPergola } from "@/lib/pergola";
@@ -22,6 +22,7 @@ import { accessoryMap, kitchenProducts } from "@/lib/bbq";
 import { bbqChecklist, cleanBbq } from "@/lib/bbq-design";
 import { AddressPicker } from "@/components/address-picker";
 import { PROPERTY_ORDER, addressOption } from "@/lib/properties";
+import { WORK_DESC_LOCKED } from "@/lib/work-description";
 
 const PERGOLA_PREFIX: Record<string, string> = { postColor: "Posts", rafterColor: "Rafters", ceilingColor: "Ceiling", fanSpots: "Fans", lightSpots: "Lights" };
 const UNIT: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hour" };
@@ -193,6 +194,29 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
             <button name="decision" value="reject" className={`${btn} border border-amber-400`}>Reject</button></form>}
         </div>
       )}
+
+      {/* Description of work (David 2026-12-09): one box the homeowner (proposal + contract) and the crew (work order) both read */}
+      {(() => {
+        const open = edit && !WORK_DESC_LOCKED.includes(q.status);
+        if (!open && !q.workDescription) return null;
+        return (
+          <section className="bg-white rounded-xl border border-slate-200 p-4 space-y-2" data-testid="work-description">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+              <h2 className="font-semibold text-slate-900">📝 Description of work</h2>
+              <p className="text-xs text-slate-500">The homeowner sees this on the proposal and contract. The crew sees it on the work order.</p>
+            </div>
+            {open ? (
+              <form action={setWorkDescription} key={q.workDescription ?? ""} className="space-y-2">
+                <input type="hidden" name="quoteId" value={q.id} />
+                <textarea name="workDescription" defaultValue={q.workDescription ?? ""} rows={5} maxLength={5000}
+                  placeholder={"Describe the job in plain words, for example:\n• Remove existing grass in the backyard and haul it away\n• Install pavers on the back patio, extend 4 ft toward the pool\n• Keep the existing sprinkler line along the fence"}
+                  className="block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-base sm:text-sm outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-200" />
+                <div className="flex justify-end"><button className={`${btn} bg-violet-700 text-white`}>Save description</button></div>
+              </form>
+            ) : <p className="whitespace-pre-wrap text-sm text-slate-700">{q.workDescription}</p>}
+          </section>
+        );
+      })()}
 
       <nav className="flex flex-wrap gap-2 items-center border-b border-slate-200">
         {q.options.map((o) => {

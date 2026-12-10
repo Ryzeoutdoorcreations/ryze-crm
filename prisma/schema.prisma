@@ -564,7 +564,10 @@ model Quote {
   discountStatus       String       @default("none")
   discountApprovedById String?
   createdById          String?
+  /// Internal note (e.g. "Copied from quote #12"); never shown to customers
   notes                String?
+  /// Description of work (David 2026-12-09): the rep's plain-words scope. Customers see it on the proposal and contract; the crew on the work order.
+  workDescription      String?
   approvedOptionId     String?
   approvedByName       String?
   /// Set when the quote was pushed from an ArcSite project (one quote per project)

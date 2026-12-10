@@ -1187,6 +1187,9 @@ model TimeOff {
   /// null = booked in RyzeOS. "google" = a busy time read from the person's own Google Calendar (src/lib/google-calendar.ts):
   /// no details are kept, it can't be edited in RyzeOS, and it's replaced on every sync.
   source      String?
+  /// Days booked together (picked several dates, or "repeat every week") share one seriesId so they can be edited or
+  /// deleted together. null = a one-off.
+  seriesId    String?
   createdById String
   createdBy   User     @relation("TimeOffBooker", fields: [createdById], references: [id])
   createdAt   DateTime @default(now())
@@ -1194,6 +1197,7 @@ model TimeOff {
 
   @@index([userId, startAt])
   @@index([startAt])
+  @@index([seriesId])
 }
 
 /// A sales appointment recording from Siro (summary and link; the audio stays in Siro)

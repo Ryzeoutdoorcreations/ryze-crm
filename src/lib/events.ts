@@ -10,7 +10,7 @@ import type { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { audit } from "./audit";
 import { getSetting } from "./settings";
-import { findPlace } from "./places";
+import { findPlace, placesReady } from "./places";
 import { locate, miles } from "./geo";
 
 export const TZ = "America/Phoenix";
@@ -60,10 +60,11 @@ export const timeLabel = (d: Date) => d.toLocaleTimeString("en-US", { timeZone: 
 export const hoursOf = (e: { clockInAt: Date; clockOutAt: Date | null }, now = new Date()) => Math.max(0, ((e.clockOutAt ?? now).getTime() - e.clockInAt.getTime()) / 3_600_000);
 export const hoursLabel = (h: number) => `${Math.floor(h)}h ${String(Math.round((h % 1) * 60)).padStart(2, "0")}m`;
 
-/** Where the event is, from its address. Approximate (city centre) spots are kept for the map but don't get a geofence. */
 /**
- * Where the booth is, for the auto clock-out fence. The free Census lookup first; it misses many venue and business
- * addresses, so then Google (needs GOOGLE_MAPS_API_KEY with Places API (New)), with the venue name to help it.
+ * Where the booth is, for clock-in and the auto clock-out fence.
+ * Google first when there's a key (Places API (New)): it knows where venues and buildings really are. The free Census
+ * lookup only places an address somewhere along its street's block range, which for a ballpark, park or mall can be
+ * far from the booth (David 2026-12-09: reps at the event were told they were over a mile away). Census is the backup.
  */
 export async function geocodeEvent(e: { venue?: string | null; street?: string | null; city?: string | null; state?: string | null; zip?: string | null }) {
   if (!e.street && !e.city && !e.zip) {
@@ -71,12 +72,15 @@ export async function geocodeEvent(e: { venue?: string | null; street?: string |
     const g = e.venue ? await findPlace(`${e.venue}, Arizona`) : null;
     return g ? { latitude: g.lat, longitude: g.lng, locationSource: "google" } : { latitude: null, longitude: null, locationSource: null };
   }
+  const address = [e.street, e.city, [e.state || "AZ", e.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+  const google = async () => (e.street ? await findPlace(address) : null) ?? (e.venue ? await findPlace(`${e.venue}, ${address}`) : null);
+  if (placesReady()) {
+    const g = await google();
+    if (g) return { latitude: g.lat, longitude: g.lng, locationSource: "google" };
+  }
   const spots = await locate([e], 1);
   const spot = [...spots.values()][0];
   if (spot && !spot.approx) return { latitude: spot.lat, longitude: spot.lng, locationSource: "census" };
-  const address = [e.street, e.city, [e.state || "AZ", e.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
-  const g = (e.street ? await findPlace(address) : null) ?? (e.venue ? await findPlace(`${e.venue}, ${address}`) : null);
-  if (g) return { latitude: g.lat, longitude: g.lng, locationSource: "google" };
   if (!spot) return { latitude: null, longitude: null, locationSource: null };
   return { latitude: spot.lat, longitude: spot.lng, locationSource: "approx" };
 }
@@ -97,6 +101,17 @@ export async function locateNewEvents(limit = 25) {
     await db.event.update({ where: { id: ev.id }, data: geo?.latitude != null ? geo : { locationSource: "missed" } });
     if (geo?.latitude != null) n++;
   }
+  // Upcoming events placed by the Census lookup before Google came first: look them up on Google once.
+  // "census_checked" = Google had nothing better, so the Census spot stays (still a fence) and isn't retried.
+  if (placesReady()) {
+    const old = await db.event.findMany({ where: { locationSource: "census", endDay: { gte: todayAz() } }, orderBy: { startDay: "asc" }, take: limit });
+    for (const ev of old) {
+      const geo = await geocodeEvent(ev).catch(() => null);
+      if (!geo) continue;
+      await db.event.update({ where: { id: ev.id }, data: geo.locationSource === "google" ? geo : { locationSource: "census_checked" } });
+      if (geo.locationSource === "google") n++;
+    }
+  }
   return n;
 }
 
@@ -109,6 +124,22 @@ export function eventsToday(now = new Date()) {
 export const openEntry = (userId: string) => db.timeEntry.findFirst({ where: { userId, clockOutAt: null }, orderBy: { clockInAt: "desc" }, include: { event: true } });
 
 type Pos = { lat: number; lng: number; accuracy: number } | null;
+
+const feetOrMiles = (ft: number) => ft >= 5280 ? `${(ft / 5280).toFixed(1)} miles` : `${ft.toLocaleString()} ft`;
+/** Phones with Precise Location off (iPhone) only share a spot to within a few miles, fuzzed on purpose. */
+export const ROUGH_FIX_FT = 1500;
+
+/** Why a clock-in was refused, worded so the rep knows what to fix: their phone's location, or the event's map pin. */
+export function clockInTooFar(distance: number, accuracyFt: number, event: { name: string; venue: string | null }) {
+  const where = event.venue || event.name;
+  if (accuracyFt > ROUGH_FIX_FT) {
+    return `Your phone is only sharing a rough location (within about ${feetOrMiles(accuracyFt)}), so RyzeOS can't tell you're at ${where}. ` +
+      "Turn on Precise Location: iPhone Settings → Privacy & Security → Location Services → RyzeOS (or Safari Websites) → Precise Location on. " +
+      "Then step outside or away from the building for a moment and try again.";
+  }
+  return `RyzeOS has you about ${feetOrMiles(distance)} from ${where}'s map pin. If you're not there yet, clock in when you arrive. ` +
+    "If you're already at the booth, the pin is in the wrong place: ask your events manager to open the event and tap \"Move the spot to where I am\".";
+}
 
 /**
  * Clock in at an event. Only at the booth (David, 2026-12-08: "block them from clocking in if they aren't at the event"):
@@ -123,8 +154,10 @@ export async function clockIn(userId: string, eventId: string, pos: Pos) {
   if (!hasFence(event)) throw new Error(`${event.name} doesn't have its exact spot on the map yet, so clock-in is locked. Ask your events manager to fix the address, or to tap "Use my location here" on the event at the booth.`);
   if (!pos) throw new Error("RyzeOS needs your location to clock you in. Turn on Location for RyzeOS (iPhone: Settings → RyzeOS → Location → While Using; Android: tap the lock icon by ryzeos.net → Location → Allow), then try again at the booth.");
   const distance = feetBetween(pos, { lat: event.latitude!, lng: event.longitude! });
-  if (distance - Math.min(pos.accuracy * 3.28, 1500) > event.radiusFeet) {
-    throw new Error(`You're about ${distance >= 5280 ? `${(distance / 5280).toFixed(1)} miles` : `${distance.toLocaleString()} ft`} from ${event.venue || event.name}. Clock in when you get there.`);
+  const accuracyFt = Math.round(pos.accuracy * 3.28);
+  if (distance - Math.min(accuracyFt, 1500) > event.radiusFeet) {
+    await audit(userId, "event", eventId, "clock_in_blocked", { distance, accuracyFt, lat: pos.lat, lng: pos.lng, spot: event.locationSource });
+    throw new Error(clockInTooFar(distance, accuracyFt, event));
   }
   const staff = await db.eventStaff.findUnique({ where: { userId } });
   const entry = await db.timeEntry.create({ data: { userId, eventId, clockInAt: now, hourlyRate: staff?.hourlyRate ?? 0,

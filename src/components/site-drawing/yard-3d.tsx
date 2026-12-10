@@ -23,6 +23,7 @@ import { centroid, makeFrame, polyArea, type XY } from "./geometry";
 import { bbqPieces, boxCenter, modelSpot, pergolaPieces, turnedCenter } from "@/lib/drawing-designs";
 import { plantModelOf } from "@/lib/plant-models";
 import { plantMesh, puttingFlag } from "./plants-3d";
+import { libObjectModel } from "./library-3d";
 import { doorDef, doorOnWall, nearestWall, type DoorDef } from "@/lib/house-doors";
 
 export type YardProduct = SwatchProduct & { name: string; unit: string; section?: string | null; symbol?: string | null; draw?: ProductDraw | null };
@@ -546,6 +547,9 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
         for (const [pi, [x, z]] of pts.entries()) {
           if (sym) {
             const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = (-(s.rot ?? 0) * Math.PI) / 180;
+            // a Shapes library object (patio set, car, hot tub…) has its own model (David 2026-12-10); other shapes are raised from their parts
+            const model = symId ? libObjectModel(symId) : null;
+            if (model) { g.add(model); yard.add(g); continue; }
             for (const part of sym.parts) {
               if (part.pts.length < 2 || part.kind === "text" || part.kind === "count") continue;
               if (part.kind === "area" && part.pts.length > 2) {

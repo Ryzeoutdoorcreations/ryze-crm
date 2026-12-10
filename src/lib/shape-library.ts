@@ -105,18 +105,19 @@ const line = (pts: [number, number][], color?: string): SymbolPart => ({ kind: "
 const label = (x: number, y: number, t: string): SymbolPart => ({ kind: "text", category: "text", pts: [[x, y]], label: t });
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 /** Centres the parts on (0, 0) and works out the size. */
-function obj(key: string, name: string, group: string, parts: SymbolPart[], rotate = false): DrawSymbol & { group: string } {
+function obj(key: string, name: string, group: string, parts: SymbolPart[], rotate = false): DrawSymbol & { group: string; off: [number, number] } {
   const all = parts.filter((p) => p.kind !== "text").flatMap((p) => p.pts);
   const xs = all.map((p) => p[0]), ys = all.map((p) => p[1]);
   const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
   const moved = parts.map((p) => ({ ...p, pts: p.pts.map(([x, y]) => (rotate ? [r3(y - cy), r3(x - cx)] : [r3(x - cx), r3(y - cy)]) as [number, number]) }));
   const w = r3(Math.max(...xs) - Math.min(...xs)), h = r3(Math.max(...ys) - Math.min(...ys));
-  return { id: `lib:${key}`, name, group, w: rotate ? h : w, h: rotate ? w : h, parts: moved };
+  // `off`: where the drawn middle sits in the coordinates the parts were written in (the 3D models use the same ones)
+  return { id: `lib:${key}`, name, group, w: rotate ? h : w, h: rotate ? w : h, parts: moved, off: [cx, cy] };
 }
 const chairsAround = (cx: number, cy: number, d: number, n: number, s = 1.6): SymbolPart[] =>
   Array.from({ length: n }, (_, i) => { const t = (i / n) * TAU, x = cx + d * Math.sin(t), y = cy - d * Math.cos(t); return box(x - s / 2, y - s / 2, s, s); });
 
-export const LIB_OBJECTS: (DrawSymbol & { group: string })[] = [
+export const LIB_OBJECTS: (DrawSymbol & { group: string; off: [number, number] })[] = [
   // Furniture
   obj("table4", "Round table, 4 chairs", "Patio furniture", [ring(0, 0, 1.8), ...chairsAround(0, 0, 2.9, 4)]),
   obj("table6", "Dining table, 6 chairs", "Patio furniture", [box(-3.5, -1.6, 7, 3.2), ...[-2.3, 0, 2.3].flatMap((x) => [box(x - 0.8, -3.6, 1.6, 1.6), box(x - 0.8, 2, 1.6, 1.6)])]),
@@ -155,6 +156,8 @@ export const LIB_OBJECTS: (DrawSymbol & { group: string })[] = [
 
 /** The built-in objects by id ("lib:<key>"), for drawing them. */
 export const LIB_OBJECT_BY_ID = new Map(LIB_OBJECTS.map((o) => [o.id, o as DrawSymbol]));
+/** Where an object's drawn middle sits in the feet its parts (and its 3D model) were written in. */
+export const LIB_OBJECT_OFF = new Map(LIB_OBJECTS.map((o) => [o.id, o.off]));
 export const isLibSymbol = (id: string | null | undefined) => !!id && id.startsWith("lib:");
 
 /** How the library's groups are ordered. Ryze's own shapes from Settings come first. */

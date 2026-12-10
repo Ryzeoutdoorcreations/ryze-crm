@@ -152,13 +152,14 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     return (
       <div draggable={drag} data-appt={drag ? a.id : undefined} data-start={a.startAt.toISOString()} data-rep={a.assignedToId ?? "none"}
         className={`rounded-xl bg-white shadow-sm ${riding ? "border-2 border-dashed border-slate-300" : "border border-slate-200"} ${drag ? "cursor-grab active:cursor-grabbing" : ""}`}>
-        <Link href={apptHref(a)} draggable={false} className="flex gap-3 p-3">
+        <Link href={apptHref(a)} draggable={false} className="flex gap-2.5 p-2.5">
           <span className={`w-1.5 shrink-0 self-stretch rounded-full ${a.status === "confirmed" && a.unconfirmedIssued ? "bg-amber-500" : STATUS_BAR[a.status] ?? "bg-violet-600"}`} />
-          <span className={`min-w-0 flex-1 space-y-1 ${done ? "opacity-70" : ""}`}>
-            <span className={`block font-bold leading-snug text-slate-900 ${a.status === "no_show" ? "line-through" : ""}`}>{a.customer.displayName}</span>
-            <span className="block text-sm leading-snug text-slate-600">{TYPE_LABEL[a.type] ?? a.type}{a.status !== "scheduled" ? ` · ${a.status === "confirmed" && a.unconfirmedIssued ? "⚠ Unconfirmed issued" : STATUS_LABEL[a.status] ?? a.status}` : ""}</span>
-            <span className="block text-sm leading-snug text-slate-700">{clock(a.startAt)} – {clock(a.endAt)}</span>
-            {address(a) && <span className="block text-sm leading-snug text-slate-600 line-clamp-2">{address(a)}{a.customer.billingCity ? ` · ${regionOf(a.customer.billingCity)}` : ""}</span>}
+          <span className={`min-w-0 flex-1 space-y-0.5 ${done ? "opacity-70" : ""}`}>
+            <span className={`block font-bold leading-tight text-slate-900 ${a.status === "no_show" ? "line-through" : ""}`}>{a.customer.displayName}</span>
+            {/* Compact (David 2026-12-10, more appointments on screen): time first on one line; "Sales appointment" is implied. */}
+            <span className="block text-sm font-medium leading-snug text-slate-800">{time(a.startAt)} – {time(a.endAt)}</span>
+            {(a.type !== "sales" || a.status !== "scheduled") && <span className="block text-xs leading-snug text-slate-600">{[a.type !== "sales" ? TYPE_LABEL[a.type] ?? a.type : "", a.status !== "scheduled" ? (a.status === "confirmed" && a.unconfirmedIssued ? "⚠ Unconfirmed issued" : STATUS_LABEL[a.status] ?? a.status) : ""].filter(Boolean).join(" · ")}</span>}
+            {address(a) && <span className="block text-xs leading-snug text-slate-600 line-clamp-2">{address(a)}{a.customer.billingCity ? ` · ${regionOf(a.customer.billingCity)}` : ""}</span>}
             {splitQualifyingNote(a.notes).qualifying && <span className="block text-xs leading-snug text-violet-800 line-clamp-2">{splitQualifyingNote(a.notes).qualifying}</span>}
             {withRep && (
               <span className={`flex items-center gap-1.5 text-sm ${a.assignedTo ? "text-slate-700" : "font-medium text-amber-700"}`}>
@@ -199,8 +200,9 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
       ...items.filter((i) => !i.allDay).map((i) => ({ at: i.startMin, node: <ItemCard key={i.key} i={i} /> }))].sort((x, y) => x.at - y.at),
   ].map((x) => x.node);
 
+  const twoTabs = can(perms, "production");
   const segment = (v: View, text: string, wide = false) => (
-    <Link key={v} href={q({ view: v === "day" ? undefined : v })} className={`${wide ? "hidden md:block" : ""} flex-1 rounded-lg px-4 py-2 text-center text-base md:flex-none md:px-6 ${view === v ? "bg-white font-semibold text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}>{text}</Link>
+    <Link key={v} href={q({ view: v === "day" ? undefined : v })} className={`${wide ? "hidden md:block" : ""} flex-1 rounded-md px-3 py-1.5 text-center text-sm md:flex-none md:px-4 ${view === v ? "bg-white font-semibold text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}>{text}</Link>
   );
   const strip = days.slice(0, 7).map((d) => ({ day: d, letter: label(d, { weekday: "narrow" }), n: Number(d.slice(8)), href: q({ day: d === today ? undefined : d }), count: (byDay.get(d) ?? []).length }));
   const book = can(perms, "leads", "create");
@@ -227,14 +229,14 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   );
 
   return (
-    <div className="space-y-4">
-      <CalendarTabs active="sales" sales production={can(perms, "production")} />
-      {/* Month pill + icon buttons */}
-      <div className="flex items-center justify-between gap-3">
-        <MonthPill day={day} today={today} base={q({ day: undefined })} />
-        <div className="flex items-center gap-1 rounded-full border border-slate-200 bg-white px-1.5 py-1 shadow-sm">
-          <Link href={q({ day: undefined })} aria-label="Today" title="Today" className="relative flex h-11 w-11 items-center justify-center rounded-full text-slate-800 hover:bg-slate-100">
-            <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3.5" y="5" width="17" height="15" rx="2.5" /><path d="M3.5 10h17M8 3v4M16 3v4" /><rect x="12.5" y="13" width="4" height="4" rx="0.5" fill="currentColor" stroke="none" /></svg>
+    <div className="space-y-2">
+      {/* Compact header (David 2026-12-10: the date picker took half the phone screen). Phone: two short rows + a slim week strip;
+          iPad/computer: one row. The month grid only opens when the month pill is tapped. */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
+        <div className="order-1"><MonthPill day={day} today={today} base={q({ day: undefined })} /></div>
+        <div className="order-2 ml-auto flex items-center gap-0.5 rounded-full border border-slate-200 bg-white px-1 py-0.5 shadow-sm md:order-4 md:ml-0">
+          <Link href={q({ day: undefined })} aria-label="Today" title="Today" className="relative flex h-9 w-9 items-center justify-center rounded-full text-slate-800 hover:bg-slate-100">
+            <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3.5" y="5" width="17" height="15" rx="2.5" /><path d="M3.5 10h17M8 3v4M16 3v4" /><rect x="12.5" y="13" width="4" height="4" rx="0.5" fill="currentColor" stroke="none" /></svg>
           </Link>
           <FilterSheet active={filtersOn}>
             {!own && <RepPicker reps={reps.map((r) => ({ ...r, color: color(r.id) }))} selected={picked} />}
@@ -245,11 +247,11 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
             {!own && <Link href={`/calendar?day=${day}&days=1`} className="block border-t border-slate-100 pt-3 text-sm text-violet-700 hover:underline">Assign Sales Appointment (list with status buttons) →</Link>}
           </FilterSheet>
         </div>
-      </div>
-
-      {/* Day / List / Map (Week and Month on bigger screens) */}
-      <div className="flex rounded-xl bg-slate-100 p-1 md:inline-flex">
-        {segment("day", "Day")}{segment("list", "List")}{segment("map", "Map")}{segment("week", "Week", true)}{segment("month", "Month", true)}
+        {/* Day / List / Map (Week and Month on bigger screens) */}
+        <div className={`order-3 flex rounded-lg bg-slate-100 p-0.5 md:order-2 ${twoTabs ? "" : "flex-1 md:flex-none"}`}>
+          {segment("day", "Day")}{segment("list", "List")}{segment("map", "Map")}{segment("week", "Week", true)}{segment("month", "Month", true)}
+        </div>
+        {twoTabs && <div className="order-4 ml-auto md:order-3"><CalendarTabs active="sales" sales production compact /></div>}
       </div>
 
       {view !== "month" && (
@@ -268,13 +270,13 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                   return (
                     <section key={c.id} data-drop-day={canAssign && c.id !== "team" ? day : undefined} data-drop-rep={canAssign && c.id !== "team" ? c.id : undefined} data-keep-time=""
                       className={`flex h-full min-h-0 flex-none snap-start flex-col border-r border-slate-200 last:border-r-0 ${columns.length === 1 ? "w-full md:max-w-md" : "w-[44vw] min-w-[10.5rem] max-w-[17rem] sm:w-64 sm:max-w-none"}`}>
-                      <header className="z-10 flex shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-3 py-3">
+                      <header className="z-10 flex shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-3 py-2">
                         <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: c.id === "none" ? "#f59e0b" : c.id === "team" ? "#94a3b8" : color(c.id) }} />
                         <span className={`min-w-0 flex-1 truncate font-semibold ${c.id === "none" ? "text-amber-800" : "text-slate-900"}`}>{c.name}</span>
                         {c.id !== "team" && <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 text-sm font-medium text-slate-700">{c.id === "none" ? mine.length : `${done}/${mine.length}`}</span>}
                       </header>
                       {/* Each column scrolls up and down on its own; the board only swipes sideways. pb-28 keeps the last card above the + and AXIS buttons. */}
-                      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-y-contain p-2.5 pb-28 [-webkit-overflow-scrolling:touch]">
+                      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-y-contain p-2.5 pb-28 [-webkit-overflow-scrolling:touch]">
                         {merged(c.list, items, c.id)}
                         {!c.list.length && !items.length && <p className="pt-6 text-center text-sm text-slate-400">Nothing booked</p>}
                       </div>

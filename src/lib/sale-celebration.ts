@@ -9,6 +9,8 @@
  *   Field Crew and event staff), so subcontractors never see revenue. Managers can add anyone else in channel details.
  * - Test customers are skipped. Settings > Sale celebrations turns it off (setting celebrations.enabled).
  * - Shows only revenue and discount, never cost or margin (sales reps can't see those).
+ * - Since 2026-12-10 it also shows money collected, the funding source (GoodLeap/other lender, or card/check) and links to the
+ *   quote. It updates in place on every payment step (payment picked, deposit/payment recorded, refund, void), with no new alert.
  */
 import "server-only";
 import { db } from "./db";
@@ -54,6 +56,8 @@ function azMonth(d: Date) {
 async function buildCard(contractId: string): Promise<{ card: SaleCard; posterId: string | null; isTest: boolean } | null> {
   const c = await db.contract.findUnique({ where: { id: contractId }, select: {
     id: true, number: true, status: true, total: true, scope: true, title: true, paymentMethod: true, installAt: true, signedAt: true, createdById: true,
+    quoteId: true, paymentChosenAt: true, financingLender: true, financingApprovedAt: true, depositAmount: true, depositWaiver: true,
+    invoices: { where: { status: { not: "void" } }, select: { payments: { select: { amount: true, method: true } } } },
     customer: { select: { displayName: true, isTest: true, properties: { select: { city: true }, take: 1, orderBy: PROPERTY_ORDER } } },
     quote: { select: { property: { select: { city: true } } } },
     opportunity: { select: { owner: { select: { id: true, name: true, active: true, photoAt: true } } } } } });
@@ -64,6 +68,12 @@ async function buildCard(contractId: string): Promise<{ card: SaleCard; posterId
   const scope = (c.scope ?? {}) as { option?: string; subtotal?: number; discount?: number };
   const discount = r2(Number(scope.discount ?? 0));
   const subtotal = Number(scope.subtotal ?? 0);
+  const payments = c.invoices.flatMap((i) => i.payments);
+  const collected = r2(payments.reduce((sum, p) => sum + Number(p.amount), 0));
+  // How the money came in, by net amount per method (a refunded card payment drops out).
+  const byMethod = new Map<string, number>();
+  for (const p of payments) byMethod.set(p.method, (byMethod.get(p.method) ?? 0) + Number(p.amount));
+  const paidWith = [...byMethod].filter(([, v]) => v > 0.004).sort((a, b) => b[1] - a[1]).map(([m]) => m);
   let repMonthSales = 1, repMonthRevenue = Number(c.total);
   if (rep) {
     const { start, end } = azMonth(c.signedAt ?? new Date());
@@ -78,6 +88,8 @@ async function buildCard(contractId: string): Promise<{ card: SaleCard; posterId
     what: c.title && !/^Quote #/.test(c.title) ? c.title : scope.option || null, revenue: Number(c.total), discount,
     discountPercent: subtotal > 0 ? Math.round((discount / subtotal) * 1000) / 10 : 0,
     paymentMethod: c.paymentMethod === "financing" ? "financing" : "cash", installAt: c.installAt?.toISOString() ?? null,
+    quoteId: c.quoteId, paymentChosen: !!c.paymentChosenAt, lender: c.paymentMethod === "financing" ? c.financingLender ?? "GoodLeap" : null,
+    financingApproved: !!c.financingApprovedAt, collected, deposit: Number(c.depositAmount), depositWaived: c.depositWaiver === "approved", paidWith,
     repMonthSales, repMonthRevenue, cancelled: c.status === "void" };
   // The post comes from the rep (their avatar on the card). With no rep on the deal, whoever made the contract, else the first owner.
   const posterId = seller?.id ?? (await db.user.findFirst({ where: { role: { key: "owner" }, active: true, deletedAt: null }, orderBy: { createdAt: "asc" }, select: { id: true } }))?.id ?? null;
@@ -106,7 +118,13 @@ export async function celebrateSignedContract(contractId: string) {
   }
 }
 
-/** The install date was picked or moved, or the contract was voided: refresh the card everyone already saw (no new alert). */
+/** A payment on an invoice was recorded, refunded or removed, or the invoice voided: refresh the sale card of its contract, if any. */
+export async function refreshSaleCardForInvoice(invoiceId: string) {
+  const inv = await db.invoice.findUnique({ where: { id: invoiceId }, select: { contractId: true } }).catch(() => null);
+  if (inv?.contractId) await refreshSaleCard(inv.contractId);
+}
+
+/** The install date was picked or moved, payment was picked or collected, or the contract was voided: refresh the card everyone already saw (no new alert). */
 export async function refreshSaleCard(contractId: string) {
   try {
     const msg = await db.chatMessage.findUnique({ where: { refKey: refKey(contractId) }, select: { id: true, card: true, deletedAt: true } });
@@ -116,6 +134,8 @@ export async function refreshSaleCard(contractId: string) {
     const old = msg.card as unknown as SaleCard | null;
     // Keep the month count from when it was posted, so an old card doesn't change its "3rd sale this month".
     const card: SaleCard = { ...built.card, repMonthSales: old?.repMonthSales ?? built.card.repMonthSales, repMonthRevenue: old?.repMonthRevenue ?? built.card.repMonthRevenue };
+    // Nothing changed (the database keeps keys in its own order, so compare field by field).
+    if (old && (Object.keys(card) as (keyof SaleCard)[]).every((k) => JSON.stringify(card[k] ?? null) === JSON.stringify(old[k] ?? null))) return;
     await db.chatMessage.update({ where: { id: msg.id }, data: { card: card as unknown as object, body: saleText(card), editedAt: new Date() } });
   } catch (e) {
     console.error("sale card refresh failed", e);
@@ -126,5 +146,6 @@ export async function refreshSaleCard(contractId: string) {
 export function sampleCard(repName: string, repId: string, repPhoto: string | null = null): SaleCard {
   return { type: "sale", contractId: "sample", contractNumber: 1042, repId, repName, repPhoto, customerName: "Jordan Rivera", city: "Gilbert",
     what: "Turf + paver patio", revenue: 24850, discount: 1250, discountPercent: 4.8, paymentMethod: "financing",
+    paymentChosen: true, lender: "GoodLeap", financingApproved: true, collected: 2485, deposit: 2485, paidWith: ["card"],
     installAt: new Date(Date.now() + 12 * 86_400_000).toISOString(), repMonthSales: 3, repMonthRevenue: 61200, sample: true };
 }

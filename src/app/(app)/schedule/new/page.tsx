@@ -7,7 +7,8 @@ import { listReps } from "@/lib/reps";
 import { pickableReps } from "@/lib/rep-pick";
 import { ymd } from "@/lib/day-map";
 import { customerScope } from "@/lib/scope";
-import { formWhen, canEditEvent, canBookTimeOffFor } from "@/lib/calendar-items";
+import { formWhen, canEditEvent, canBookTimeOffFor, seriesInfo } from "@/lib/calendar-items";
+import { TimeOffWhen } from "@/components/schedule/time-off-when";
 import { TimeSelect } from "@/components/time-select";
 import { LiveBookingMap } from "@/components/live-booking-map";
 import { CustomerField, type CustomerHit } from "@/components/schedule/customer-field";
@@ -49,6 +50,7 @@ export default async function NewCalendarItem({ searchParams }: { searchParams: 
   if (id && !task && !event && !off) notFound();
   if (event && !canEditEvent(session, event.createdById)) notFound();
   if (off && (off.source === "google" || !canBookTimeOffFor(session, off.userId))) notFound();
+  const offSeries = off ? await seriesInfo(off.seriesId, off.userId, off.startAt) : null;
   if (task && user.role.ownRecordsOnly && task.createdById !== user.id && !task.assignees.some((a) => a.userId === user.id)) notFound();
 
   const asHit = (c: { id: string; displayName: string; billingStreet1: string | null; billingCity: string | null; billingZip: string | null } | null | undefined): CustomerHit | null =>
@@ -223,7 +225,7 @@ export default async function NewCalendarItem({ searchParams }: { searchParams: 
       })()}
 
       {type === "timeoff" && (() => {
-        const w = off ? formWhen(off) : { day, endDay: day, start: "", end: "" };
+        const w = off ? formWhen(off) : { day, endDay: day, start: "09:00", end: "12:00" };
         return (
           <form action={saveTimeOffAction} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4">
             <input type="hidden" name="back" value={self} /><input type="hidden" name="id" value={id} />
@@ -231,7 +233,7 @@ export default async function NewCalendarItem({ searchParams }: { searchParams: 
               <label className={lab}><span>Who&apos;s off</span>
                 <select name="userId" defaultValue={off?.userId ?? user.id} className={field}>{team.map((u) => <option key={u.id} value={u.id}>{u.name}{u.id === user.id ? " (me)" : ""}</option>)}</select></label>
             ) : <input type="hidden" name="userId" value={user.id} />}
-            {whenFields(w, off?.allDay ?? true)}
+            <TimeOffWhen {...w} allDay={off?.allDay ?? true} today={today} series={editing ? offSeries : undefined} />
             <label className={lab}><span>Reason <span className="font-normal text-slate-500">(optional)</span></span><input name="reason" defaultValue={off?.reason ?? ""} placeholder="Vacation, doctor, family…" className={field} /></label>
             <p className="rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-600">A sales rep&apos;s time off takes their spot out of Open slots and online booking, and they can&apos;t be given appointments while they&apos;re off.</p>
             <button className="w-full rounded-xl bg-violet-700 px-4 py-3 text-base font-semibold text-white sm:w-auto">{editing ? "Save time off" : "Book time off"}</button>

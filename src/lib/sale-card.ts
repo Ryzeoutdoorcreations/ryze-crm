@@ -22,6 +22,20 @@ export type SaleCard = {
   discount: number;
   discountPercent: number;
   paymentMethod: "cash" | "financing";
+  /** The quote this contract came from, so tapping the card opens it (cards posted before 2026-12-10 lack it) */
+  quoteId?: string;
+  /** Whether the customer has picked how they pay yet (they pick right after signing) */
+  paymentChosen?: boolean;
+  /** Financing company when financed ("GoodLeap" unless another lender took it) */
+  lender?: string | null;
+  financingApproved?: boolean;
+  /** Money collected so far on the contract's invoice (deposit and any later payments, refunds taken off) */
+  collected?: number;
+  /** Deposit due on the contract, and whether a manager approved skipping it */
+  deposit?: number;
+  depositWaived?: boolean;
+  /** How the money collected came in, e.g. ["card", "check"] */
+  paidWith?: string[];
   /** Install day the rep picked (ISO, Arizona 7 AM), or null until it's picked */
   installAt: string | null;
   /** The rep's signed contracts this month (Arizona time), including this one */
@@ -47,9 +61,35 @@ const ordinal = (n: number) => {
 export const monthLine = (c: Pick<SaleCard, "repMonthSales" | "repMonthRevenue">) =>
   c.repMonthSales <= 1 ? "First sale of the month!" : `${ordinal(c.repMonthSales)} sale this month · ${money(c.repMonthRevenue)} sold`;
 
+const METHOD: Record<string, string> = { card: "Card", check: "Check", ach: "Bank transfer", cash: "Cash", goodleap: "GoodLeap", financing: "Financing" };
+
+/** Funding source for the card, e.g. { value: "GoodLeap", sub: "Approved ✓" } or { value: "Card", sub: "Paying direct" }. */
+export function fundingLabel(c: SaleCard) {
+  if (c.paymentChosen === false) return { value: "Picking now", sub: "Card, check or loan" };
+  if (c.paymentMethod === "financing") {
+    const lender = c.lender || "GoodLeap";
+    return { value: lender, sub: c.financingApproved ? "Approved ✓" : "Waiting on approval" };
+  }
+  const used = (c.paidWith ?? []).filter((m) => m !== "goodleap" && m !== "financing").map((m) => METHOD[m] ?? m);
+  return { value: used.length ? [...new Set(used)].join(" + ") : "Card / check", sub: "Paying direct" };
+}
+
+/** Money collected line, e.g. { value: "$12,425", sub: "Deposit paid ✓" }. Null on cards posted before this was tracked. */
+export function collectedLabel(c: SaleCard) {
+  if (c.collected === undefined) return null;
+  const deposit = c.deposit ?? 0;
+  const sub = c.depositWaived && c.collected <= 0 ? "No deposit (approved)"
+    : deposit > 0 && c.collected >= deposit - 0.005 ? (c.collected >= c.revenue - 0.005 ? "Paid in full ✓" : "Deposit paid ✓")
+    : deposit > 0 ? `of ${money(deposit)} deposit` : c.collected > 0 ? "Collected" : "Nothing yet";
+  return { value: money(c.collected), sub };
+}
+
 /** Plain-text version: the conversation preview, search, and the phone notification ("Mike Smith: 🎉 just sold …"). */
 export function saleText(c: SaleCard) {
   if (c.cancelled) return `❌ Contract #${c.contractNumber} with ${c.customerName} was cancelled.`;
   const install = installLabel(c.installAt);
-  return `🎉 just sold ${money(c.revenue)} to ${c.customerName}!${c.discount > 0 ? ` (${money(c.discount)} discount)` : ""}${install ? ` Install ${install}.` : ""}`;
+  const funding = c.paymentChosen === false ? null : fundingLabel(c).value;
+  const parts = [c.discount > 0 ? `${money(c.discount)} discount` : "full price",
+    funding, c.collected ? `${money(c.collected)} collected` : null, install ? `install ${install}` : null].filter(Boolean);
+  return `🎉 just sold ${money(c.revenue)} to ${c.customerName}! ${parts.join(" · ")}`;
 }

@@ -5,23 +5,40 @@
  * Arizona phone in the launch check, 2026-12-07).
  */
 const TZ = "America/Phoenix";
-const dayKey = (d: Date) => d.toLocaleDateString("en-US", { timeZone: TZ });
-const yearOf = (d: Date) => d.toLocaleDateString("en-US", { timeZone: TZ, year: "numeric" });
+/**
+ * Date formatters are made once and reused: building one is slow on iPhones, and these run for every message on every
+ * redraw (smooth Messages pass, 2026-12-10). Day keys are also remembered per timestamp.
+ */
+const fmt = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-US", { timeZone: TZ, ...o });
+const F = {
+  day: fmt({}), year: fmt({ year: "numeric" }), time: fmt({ hour: "numeric", minute: "2-digit" }), weekday: fmt({ weekday: "short" }),
+  monthDay: fmt({ month: "short", day: "numeric" }), monthDayYear: fmt({ month: "short", day: "numeric", year: "2-digit" }),
+  long: fmt({ weekday: "long", month: "long", day: "numeric" }), longYear: fmt({ weekday: "long", month: "long", day: "numeric", year: "numeric" }),
+};
+const keys = new Map<string, string>();
+const dayKey = (d: Date) => F.day.format(d);
+const dayKeyOf = (v: string | Date) => {
+  if (typeof v !== "string") return dayKey(v);
+  let k = keys.get(v);
+  if (k === undefined) { if (keys.size > 5000) keys.clear(); k = dayKey(new Date(v)); keys.set(v, k); }
+  return k;
+};
+const yearOf = (d: Date) => F.year.format(d);
 /** Same calendar day in Arizona. */
-export const sameDay = (a: string | Date, b: string | Date) => dayKey(new Date(a)) === dayKey(new Date(b));
+export const sameDay = (a: string | Date, b: string | Date) => dayKeyOf(a) === dayKeyOf(b);
 export const shortTime = (iso: string) => {
   const d = new Date(iso), now = new Date();
-  if (dayKey(d) === dayKey(now)) return d.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
+  if (dayKeyOf(iso) === dayKey(now)) return F.time.format(d);
   const days = (now.getTime() - d.getTime()) / 86_400_000;
-  if (days < 6) return d.toLocaleDateString("en-US", { timeZone: TZ, weekday: "short" });
-  return d.toLocaleDateString("en-US", { timeZone: TZ, month: "short", day: "numeric", ...(yearOf(d) !== yearOf(now) ? { year: "2-digit" } : {}) });
+  if (days < 6) return F.weekday.format(d);
+  return (yearOf(d) !== yearOf(now) ? F.monthDayYear : F.monthDay).format(d);
 };
-export const clock = (iso: string) => new Date(iso).toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
+export const clock = (iso: string) => F.time.format(new Date(iso));
 export const dayLabel = (iso: string) => {
   const d = new Date(iso), now = new Date();
-  if (dayKey(d) === dayKey(now)) return "Today";
-  if (dayKey(d) === dayKey(new Date(now.getTime() - 86_400_000))) return "Yesterday";
-  return d.toLocaleDateString("en-US", { timeZone: TZ, weekday: "long", month: "long", day: "numeric", ...(yearOf(d) !== yearOf(now) ? { year: "numeric" } : {}) });
+  if (dayKeyOf(iso) === dayKey(now)) return "Today";
+  if (dayKeyOf(iso) === dayKey(new Date(now.getTime() - 86_400_000))) return "Yesterday";
+  return (yearOf(d) !== yearOf(now) ? F.longYear : F.long).format(d);
 };
 export const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("") || "?";
 const COLORS = ["#7c3aed", "#0891b2", "#059669", "#d97706", "#db2777", "#2563eb", "#65a30d", "#dc2626", "#9333ea", "#0d9488"];

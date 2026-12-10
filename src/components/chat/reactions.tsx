@@ -8,22 +8,23 @@ import { useEffect, useRef, useState } from "react";
 import type { ChatReactionGroup } from "@/lib/chat";
 import { Avatar } from "./util";
 
-export const QUICK = ["👍", "❤️", "😂", "💯", "🔥", "🎉", "🙏", "👀"];
+/** The team's go-to reactions (from #show-me-the-money in Slack, David 2026-12-09). Always on the hard-press row. */
+export const QUICK = ["💥", "💣", "🔥", "😎", "✅", "👀", "🤘"];
 const RECENT_KEY = "ryze.chat.recentEmoji";
-/** The emojis this person used last (on this device), topped up with the defaults, like Slack's row. */
-export function recentEmojis(n = 5): string[] {
+/** The emojis this person used last on this device (newest first). */
+export function recentEmojis(n = 16): string[] {
   let saved: string[] = [];
   try { saved = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]"); } catch { /* private mode */ }
-  return [...new Set([...(Array.isArray(saved) ? saved : []), ...QUICK])].slice(0, n);
+  return (Array.isArray(saved) ? saved.filter((x) => typeof x === "string") : []).slice(0, n);
 }
 export function rememberEmoji(e: string) {
-  try { localStorage.setItem(RECENT_KEY, JSON.stringify([e, ...recentEmojis(12).filter((x) => x !== e)].slice(0, 12))); } catch { /* private mode */ }
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify([e, ...recentEmojis(16).filter((x) => x !== e)].slice(0, 16))); } catch { /* private mode */ }
 }
 
 const GROUPS: { name: string; list: string[] }[] = [
   { name: "Smileys", list: ["😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂", "🙂", "😉", "😊", "😇", "🥰", "😍", "🤩", "😘", "😋", "😛", "😜", "🤪", "🤑", "🤗", "🤭", "🤫", "🤔", "🤐", "😐", "😑", "😶", "😏", "😒", "🙄", "😬", "😮‍💨", "😌", "😔", "😪", "😴", "😷", "🤒", "🤕", "🤢", "🥵", "🥶", "😵", "🤯", "🤠", "🥳", "😎", "🤓", "🧐", "😕", "😟", "🙁", "😮", "😲", "😳", "🥺", "😢", "😭", "😱", "😤", "😡", "🤬", "💀", "💩", "🤡", "👻"] },
   { name: "Hands", list: ["👍", "👎", "👊", "✊", "🤛", "🤜", "👏", "🙌", "👐", "🤝", "🙏", "✌️", "🤞", "🤟", "🤘", "👌", "🤌", "👈", "👉", "👆", "👇", "☝️", "✋", "🖐️", "🖖", "👋", "🤙", "💪", "🫡", "🫶", "✍️", "👀"] },
-  { name: "Hearts & symbols", list: ["❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍", "💔", "❤️‍🔥", "💯", "💥", "💫", "⭐", "🌟", "✨", "⚡", "🔥", "💦", "✅", "☑️", "✔️", "❌", "❗", "❓", "‼️", "⚠️", "🚫", "🆗", "🆒", "🆕", "🔝", "💤", "💬", "👑", "🏆", "🥇", "🎯"] },
+  { name: "Hearts & symbols", list: ["❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍", "💔", "❤️‍🔥", "💯", "💥", "💣", "💫", "⭐", "🌟", "✨", "⚡", "🔥", "💦", "✅", "☑️", "✔️", "❌", "❗", "❓", "‼️", "⚠️", "🚫", "🆗", "🆒", "🆕", "🔝", "💤", "💬", "👑", "🏆", "🥇", "🎯"] },
   { name: "Work & fun", list: ["🎉", "🎊", "🥂", "🍾", "🍻", "☕", "🍕", "🌮", "🍔", "🎂", "💰", "💵", "💸", "🤑", "📈", "📉", "📅", "⏰", "⏳", "📞", "📸", "📍", "🏠", "🏡", "🌳", "🌴", "🌵", "🌱", "🌞", "🌧️", "🔨", "🛠️", "🧱", "🚚", "🚗", "🚀", "🏁", "🧠"] },
 ];
 
@@ -114,9 +115,12 @@ export function Sheet({ label, onClose, children }: { label: string; onClose: ()
 
 /** All the emojis, in groups. */
 export function EmojiGrid({ onPick }: { onPick: (emoji: string) => void }) {
+  const [recent, setRecent] = useState<string[]>([]);
+  useEffect(() => setRecent(recentEmojis(16)), []);
+  const groups = [...(recent.length ? [{ name: "Recently used", list: recent }] : []), { name: "Team favorites", list: QUICK }, ...GROUPS];
   return (
     <div className="max-h-[50vh] overflow-y-auto overscroll-contain">
-      {GROUPS.map((g) => (
+      {groups.map((g) => (
         <div key={g.name} className="mb-2">
           <div className="sticky top-0 bg-white py-1 text-xs font-semibold uppercase tracking-wide text-slate-400">{g.name}</div>
           <div className="grid grid-cols-8 gap-0.5">
@@ -137,8 +141,6 @@ export function MessageMenu({ preview, mineEmojis, startWithGrid, onReact, actio
   preview: string; mineEmojis: string[]; startWithGrid?: boolean; onReact: (emoji: string) => void; actions: MenuAction[]; onClose: () => void;
 }) {
   const [grid, setGrid] = useState(!!startWithGrid);
-  const [quick, setQuick] = useState(QUICK.slice(0, 5));
-  useEffect(() => setQuick(recentEmojis(5)), []);
   const tiles = actions.filter((a) => a.tile), rows = actions.filter((a) => !a.tile);
   return (
     <Sheet label={grid ? "Add a reaction" : "Message options"} onClose={onClose}>
@@ -153,12 +155,12 @@ export function MessageMenu({ preview, mineEmojis, startWithGrid, onReact, actio
         </>
       ) : (
         <>
-          <div className="mb-3 flex items-center justify-between gap-1">
-            {quick.map((e) => (
+          <div className="mb-3 grid grid-cols-8 gap-1">
+            {QUICK.map((e) => (
               <button key={e} type="button" onClick={() => onReact(e)} aria-label={`React with ${e}`} aria-pressed={mineEmojis.includes(e)}
-                className="flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-2xl active:scale-95 aria-pressed:bg-violet-100 aria-pressed:ring-2 aria-pressed:ring-violet-400">{e}</button>
+                className="flex aspect-square max-h-11 w-full items-center justify-center justify-self-center rounded-full bg-slate-100 text-[22px] active:scale-95 aria-pressed:bg-violet-100 aria-pressed:ring-2 aria-pressed:ring-violet-400">{e}</button>
             ))}
-            <button type="button" onClick={() => setGrid(true)} aria-label="More emojis" className="flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-600">
+            <button type="button" onClick={() => setGrid(true)} aria-label="More emojis" className="flex aspect-square max-h-11 w-full items-center justify-center justify-self-center rounded-full bg-slate-100 text-slate-600">
               <AddReactionIcon className="h-6 w-6" />
             </button>
           </div>

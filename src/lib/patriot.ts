@@ -200,7 +200,7 @@ async function recordDecline(inv: { id: string; number: number; customerId: stri
       title: `⚠️ ${help.title}: ${cust?.displayName ?? "customer"}`,
       body: `Invoice #${inv.number}, $${amount.toFixed(2)}. Processor said: ${said}. ${help.todo}`,
       url: `/invoices/${inv.id}`,
-    }).catch((e) => console.error("Decline alert failed", e));
+    }, { alert: "card_declined", own: [cust?.assignedToId] }).catch((e) => console.error("Decline alert failed", e));
   }
   return help;
 }

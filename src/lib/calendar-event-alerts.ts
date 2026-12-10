@@ -58,11 +58,11 @@ export async function alertEventSaved(ev: Ev, peopleIds: string[], byUserId: str
     const tag = `cal-event-${ev.id}`;
     await Promise.allSettled([
       added.length && notify(added, "event", { title: `📅 New event: ${ev.title}`.slice(0, 120),
-        body: `${by} added you to ${ev.title}: ${eventWhen(ev)}${at(ev)}.`, url: url(ev.id), tag }),
+        body: `${by} added you to ${ev.title}: ${eventWhen(ev)}${at(ev)}.`, url: url(ev.id), tag }, { alert: "calendar_event" }),
       stayed.length && notify(stayed, "event", { title: `🔁 Event changed: ${ev.title}`.slice(0, 120),
-        body: `${by} changed ${ev.title}. Now ${eventWhen(ev)}${at(ev)}.`, url: url(ev.id), tag }),
+        body: `${by} changed ${ev.title}. Now ${eventWhen(ev)}${at(ev)}.`, url: url(ev.id), tag }, { alert: "calendar_event" }),
       removed.length && notify(removed, "event", { title: `➖ Taken off: ${ev.title}`.slice(0, 120),
-        body: `${by} took you off ${ev.title} (${eventWhen(ev)}). You don't need to go.`, url: "/schedule", tag }),
+        body: `${by} took you off ${ev.title} (${eventWhen(ev)}). You don't need to go.`, url: "/schedule", tag }, { alert: "calendar_event" }),
     ]);
   } catch (e) { console.error("calendar event alert failed", e); }
 }
@@ -74,7 +74,7 @@ export async function alertEventDeleted(ev: Ev, peopleIds: string[], byUserId: s
     const ids = await activeOnly(peopleIds, byUserId);
     if (!ids.length) return;
     await notify(ids, "event", { title: `❌ Cancelled: ${ev.title}`.slice(0, 120),
-      body: `${await byName(byUserId)} cancelled ${ev.title} (${eventWhen(ev)}).`, url: "/schedule", tag: `cal-event-${ev.id}` });
+      body: `${await byName(byUserId)} cancelled ${ev.title} (${eventWhen(ev)}).`, url: "/schedule", tag: `cal-event-${ev.id}` }, { alert: "calendar_event" });
   } catch (e) { console.error("calendar event alert failed", e); }
 }
 
@@ -93,7 +93,7 @@ export async function sweepCalendarEventReminders(now = new Date()) {
     const ids = await activeOnly(ev.people.map((p) => p.id));
     if (!ids.length) continue;
     await notify(ids, "event", { title: `📅 Tomorrow: ${ev.title}`.slice(0, 120),
-      body: `${eventWhen(ev)}${at(ev)}.`, url: url(ev.id), tag: `cal-event-${ev.id}-${tomorrow}` })
+      body: `${eventWhen(ev)}${at(ev)}.`, url: url(ev.id), tag: `cal-event-${ev.id}-${tomorrow}` }, { alert: "calendar_event" })
       .catch((e) => console.error("calendar event reminder failed", e));
     sent++;
   }

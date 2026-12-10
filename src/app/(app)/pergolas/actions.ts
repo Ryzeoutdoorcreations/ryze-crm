@@ -76,7 +76,7 @@ export async function assignInstallerAction(f: FormData) {
   await audit(session.user.id, "pergola_install", id, "assign", { installerId });
   if (installerId && installerId !== session.user.id) {
     const { notify } = await import("@/lib/notifications");
-    await notify([installerId], "pergola", { title: "Pergola install assigned to you", body: `${i.customer.displayName}: ${i.items.join(", ")}`, url: `/pergolas/${id}` }).catch(() => {});
+    await notify([installerId], "pergola", { title: "Pergola install assigned to you", body: `${i.customer.displayName}: ${i.items.join(", ")}`, url: `/pergolas/${id}` }, { alert: "pergola_assigned" }).catch(() => {});
   }
   refresh(id);
   redirect(msg(`/pergolas/${id}`, "ok", installerId ? "Installer assigned." : "Installer removed."));

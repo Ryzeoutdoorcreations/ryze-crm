@@ -81,7 +81,7 @@ export async function alertRepAboutAppointment(appointmentId: string, repId: str
         + (a.status === "confirmed" && a.unconfirmedIssued ? " ⚠ The customer didn't confirm, so call ahead." : "")
         + (splitQualifyingNote(a.notes).qualifying ? `\nQualifying: ${splitQualifyingNote(a.notes).qualifying}` : ""),
       url: dayUrl(a.startAt), tag: `appt-${a.id}`,
-    });
+    }, { alert: "appt_assigned" });
   } catch (e) { console.error("rep appointment alert failed", e); }
 }
 
@@ -125,7 +125,7 @@ export async function sweepMorningAlerts(now = new Date(), opts: { force?: boole
   const agendas = await dayAgendas(day);
   if (!agendas.size) return 0;
   const people = await db.user.findMany({ where: { id: { in: [...agendas.keys()] }, active: true, deletedAt: null }, select: { id: true } });
-  for (const p of people) await notify([p.id], "appointment", morningMessage(day, agendas.get(p.id)!)).catch((e) => console.error("morning alert failed", e));
+  for (const p of people) await notify([p.id], "appointment", morningMessage(day, agendas.get(p.id)!), { alert: "appt_morning" }).catch((e) => console.error("morning alert failed", e));
   return people.length;
 }
 

@@ -13,7 +13,7 @@
  */
 import "server-only";
 import { db } from "./db";
-import { notify } from "./notifications";
+import { notify, routeAlert } from "./notifications";
 import type { PushPayload } from "./push";
 import { renderEmail, sendEmail, siteUrl } from "./email";
 import { sendText, textingReady } from "./texting";
@@ -35,7 +35,8 @@ export type SendReport = { name: string; text: string; email: string };
  * Returns what happened per person ("sent" or why not), so the screen can say it.
  */
 export async function tellTeam(userIds: string[], payload: PushPayload & { subject?: string }): Promise<SendReport[]> {
-  const ids = [...new Set(userIds.filter(Boolean))];
+  // Settings › Notifications: a role turned off for event alerts gets no bell, push, text or email.
+  const ids = await routeAlert("events_team", [...new Set(userIds.filter(Boolean))]).catch(() => [...new Set(userIds.filter(Boolean))]);
   if (!ids.length) return [];
   await notify(ids, "event", payload);
   const [users, canText] = await Promise.all([

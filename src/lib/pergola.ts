@@ -106,7 +106,7 @@ export async function startPergolaInstall(contractId: string, userId: string | n
   await audit(userId, "pergola_install", install.id, "create", { contractId: c.id, items, purchaseOrders: pos });
   const { notify } = await import("./notifications");
   await notify(await installers(), "pergola", { title: "New pergola install", body: `${c.customer.displayName}: ${items.join(", ")}. Contact the client to set up the site visit.`,
-    url: `/pergolas/${install.id}` }).catch((e) => console.error("pergola notify", e));
+    url: `/pergolas/${install.id}` }, { alert: "pergola_new", actorId: userId }).catch((e) => console.error("pergola notify", e));
   return install;
 }
 

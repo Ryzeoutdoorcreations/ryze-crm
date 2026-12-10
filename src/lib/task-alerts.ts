@@ -52,7 +52,7 @@ export async function alertTaskPeople(taskId: string, userIds: string[], byUserI
     const forWho = t.customer ? ` for ${t.customer.displayName}` : "";
     await notify(ids, "task", why === "assigned"
       ? { title: `✅ New task: ${t.title}`.slice(0, 120), body: `${by} added you to a task${forWho}. Due ${due(t)}.`, url: url(t.id), tag: `task-${t.id}` }
-      : { title: `🔁 Task moved: ${t.title}`.slice(0, 120), body: `${by} moved this task${forWho} to ${due(t)}.`, url: url(t.id), tag: `task-${t.id}` });
+      : { title: `🔁 Task moved: ${t.title}`.slice(0, 120), body: `${by} moved this task${forWho} to ${due(t)}.`, url: url(t.id), tag: `task-${t.id}` }, { alert: "task_assigned" });
   } catch (e) { console.error("task alert failed", e); }
 }
 
@@ -81,7 +81,7 @@ export async function sweepTaskReminders(now = new Date()) {
       title: (t.followUp && t.hasTime ? `⏰ Follow-up at ${time(t.dueAt)}: ${t.title}` : t.hasTime ? `⏰ Task due at ${time(t.dueAt)}: ${t.title}` : `⏰ Task due today: ${t.title}`).slice(0, 120),
       body: `${t.hasTime ? `Due ${time(t.dueAt)} today` : "Due any time today"}${forWho}. Tap to open it or mark it done.`,
       url: url(t.id), tag: `task-${t.id}`,
-    }).catch((e) => console.error("task reminder failed", e));
+    }, { alert: "task_due" }).catch((e) => console.error("task reminder failed", e));
     sent++;
   }
   return sent;

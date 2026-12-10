@@ -195,7 +195,7 @@ export async function customerReschedule(token: string, iso: string, note: strin
   await audit(null, "appointment", a.id, moved ? "customer_rescheduled" : "customer_reschedule_request", { from: a.startAt.toISOString(), to: pick.iso });
   await notify(await office(a.assignedToId), "appointment", moved
     ? { title: `📅 ${name} rescheduled`, body: `Moved from ${from} to ${to}.${a.assignedToId && !keptRep ? " Their rep was busy then, so it needs a rep." : !a.assignedToId ? " Needs a rep." : ""}${text ? ` "${text}"` : ""}`, url: calUrl(at), tag: `resched-${a.id}` }
-    : { title: `📅 ${name} wants a new time`, body: `Asked to move ${from} to ${to}. Move it on the calendar and let them know.${text ? ` "${text}"` : ""}`, url: calUrl(a.startAt), tag: `resched-${a.id}` })
+    : { title: `📅 ${name} wants a new time`, body: `Asked to move ${from} to ${to}. Move it on the calendar and let them know.${text ? ` "${text}"` : ""}`, url: calUrl(a.startAt), tag: `resched-${a.id}` }, { alert: "appt_customer", own: [a.assignedToId] })
     .catch((e) => console.error("reschedule alert", e));
   return { ok: true, message: moved ? to : `requested:${to}` };
 }
@@ -212,7 +212,7 @@ export async function customerCallMe(token: string, note: string): Promise<Confi
     body: `📞 ${name} needs a different time for their ${when} appointment and asked us to call (from the confirmation link).${text ? `\nThey wrote: ${text}` : ""}` } });
   await audit(null, "appointment", a.id, "customer_call_me", { note: text });
   await notify(await office(a.assignedToId), "appointment",
-    { title: `📞 ${name} needs a new time`, body: `Can't make ${when} and asked for a call.${text ? ` "${text}"` : ""}`, url: `/customers/${a.customer.id}`, tag: `resched-${a.id}` })
+    { title: `📞 ${name} needs a new time`, body: `Can't make ${when} and asked for a call.${text ? ` "${text}"` : ""}`, url: `/customers/${a.customer.id}`, tag: `resched-${a.id}` }, { alert: "appt_customer", own: [a.assignedToId] })
     .catch((e) => console.error("call me alert", e));
   return { ok: true, message: "call_me" };
 }

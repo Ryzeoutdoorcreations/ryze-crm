@@ -118,7 +118,7 @@ export async function sweepCheckinAlerts(now = new Date()) {
       title: `📝 How did it go with ${a.customer.displayName}?`.slice(0, 120),
       body: a.status === "ran" ? "Tap to do the quick check-in: sold or no sale." : "Your appointment is over. Tap to mark it Ran or No-show and do the quick check-in.",
       url: `/customers/${a.customerId}#checkins`, tag: `checkin-${a.id}`,
-    }).catch((e) => console.error("check-in alert failed", e));
+    }, { alert: "appt_checkin" }).catch((e) => console.error("check-in alert failed", e));
     sent++;
   }
   return sent;

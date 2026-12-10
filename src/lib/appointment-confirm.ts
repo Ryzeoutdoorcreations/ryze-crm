@@ -148,6 +148,12 @@ async function office(repId: string | null) {
 const calUrl = (d: Date) => `/calendar?day=${d.toLocaleDateString("en-CA", { timeZone: TZ })}`;
 const who = (c: { firstName: string | null; displayName: string }) => c.displayName;
 
+/** Every answer from the confirmation link also goes on the client's Notes tab (dated, from "System"), so the office sees it there (Ron 2026-12-10). */
+async function profileNote(a: { customer: { id: string }; opportunityId: string | null }, body: string, text?: string | null) {
+  await db.activity.create({ data: { type: "note", customerId: a.customer.id, opportunityId: a.opportunityId, body: `Confirmation reply: ${body}${text ? `\nThey wrote: "${text}"` : ""}` } })
+    .catch((e) => console.error("confirmation note", e));
+}
+
 export type ConfirmResult = { ok: true; message: string } | { ok: false; error: string };
 
 export async function customerConfirm(token: string): Promise<ConfirmResult> {
@@ -159,6 +165,7 @@ export async function customerConfirm(token: string): Promise<ConfirmResult> {
     await setAppointmentStatus(a.id, "confirmed", null, { note: `✅ ${who(a.customer)} confirmed the ${whenWords(a.startAt)} appointment from the confirmation link` });
   }
   await db.appointmentConfirmation.update({ where: { id: c.id }, data: { response: "confirmed", respondedAt: new Date(), startAt: a.startAt } });
+  await profileNote(a, `✅ Confirmed their ${whenWords(a.startAt)} appointment.`);
   await audit(null, "appointment", a.id, "customer_confirmed", { token: c.id });
   return { ok: true, message: "confirmed" };
 }
@@ -191,7 +198,8 @@ export async function customerReschedule(token: string, iso: string, note: strin
   if (soon) await setAppointmentStatus(a.id, "confirmed", null, { note: `✅ ${name} picked ${to} themselves, so it's confirmed` }).catch((e) => console.error("confirm after move", e));
   if (!moved) await db.activity.create({ data: { type: "appointment", customerId: a.customer.id, opportunityId: a.opportunityId,
     body: `📅 ${name} asked to move their ${from} appointment to ${to} (from the confirmation link). Move it on the calendar and let them know.${text ? `\nThey wrote: ${text}` : ""}` } });
-  else if (text) await db.activity.create({ data: { type: "note", customerId: a.customer.id, opportunityId: a.opportunityId, body: `${name} wrote when rescheduling: ${text}` } });
+  await profileNote(a, moved ? `📅 Moved their appointment from ${from} to ${to}.${a.assignedToId && !keptRep ? " Their rep was busy then, so it needs a rep." : !a.assignedToId ? " Needs a rep." : ""}`
+    : `📅 Can't make ${from} and asked to move to ${to}. Move it on the calendar and let them know.`, text);
   await audit(null, "appointment", a.id, moved ? "customer_rescheduled" : "customer_reschedule_request", { from: a.startAt.toISOString(), to: pick.iso });
   await notify(await office(a.assignedToId), "appointment", moved
     ? { title: `📅 ${name} rescheduled`, body: `Moved from ${from} to ${to}.${a.assignedToId && !keptRep ? " Their rep was busy then, so it needs a rep." : !a.assignedToId ? " Needs a rep." : ""}${text ? ` "${text}"` : ""}`, url: calUrl(at), tag: `resched-${a.id}` }
@@ -210,6 +218,7 @@ export async function customerCallMe(token: string, note: string): Promise<Confi
   await db.appointmentConfirmation.update({ where: { id: c.id }, data: { response: "call_me", respondedAt: new Date(), note: text } });
   await db.activity.create({ data: { type: "appointment", customerId: a.customer.id, opportunityId: a.opportunityId,
     body: `📞 ${name} needs a different time for their ${when} appointment and asked us to call (from the confirmation link).${text ? `\nThey wrote: ${text}` : ""}` } });
+  await profileNote(a, `📞 Can't make ${when} and asked us to call about a new time.`, text);
   await audit(null, "appointment", a.id, "customer_call_me", { note: text });
   await notify(await office(a.assignedToId), "appointment",
     { title: `📞 ${name} needs a new time`, body: `Can't make ${when} and asked for a call.${text ? ` "${text}"` : ""}`, url: `/customers/${a.customer.id}`, tag: `resched-${a.id}` }, { alert: "appt_customer", own: [a.assignedToId] })

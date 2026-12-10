@@ -4,6 +4,7 @@
  *  - appointment_moved:  that appointment moves to a new time
  *  - quote_approved:     the customer approves (signs) their proposal
  *  - payment_received:   a payment is recorded on their invoice (the deposit too; GoodLeap's funding is skipped)
+ *  - refund_issued:      money goes back to their card, from RyzeOS or from the card gateway (David 2026-12-09)
  *  - on_my_way:          the rep taps "On my way" on the appointment and picks an ETA (David 2026-12-02)
  *  - rep_intro:          "Meet your rep" (David 2026-12-02): a rep is assigned to their design appointment, with the rep's photo and bio
  *  - appt_confirm / appt_confirm_again: the day before (9 AM, again 12:30 PM if no answer), "Confirm or reschedule" (David 2026-12-03;
@@ -30,7 +31,7 @@ import { PROPERTY_ORDER, fullAddress } from "@/lib/properties";
 const TZ = "America/Phoenix";
 const KEY = "customers.autoMessages";
 
-export type MessageKind = "appointment_booked" | "appointment_moved" | "rep_intro" | "appt_confirm" | "appt_confirm_again" | "quote_approved" | "payment_received" | "portal_welcome" | "on_my_way";
+export type MessageKind = "appointment_booked" | "appointment_moved" | "rep_intro" | "appt_confirm" | "appt_confirm_again" | "quote_approved" | "payment_received" | "refund_issued" | "portal_welcome" | "on_my_way";
 export type Channel = "both" | "text" | "email" | "off";
 export const CHANNELS: Record<Channel, string> = { both: "Text + email", text: "Text only", email: "Email only", off: "Off" };
 
@@ -47,6 +48,7 @@ export const MESSAGE_KINDS: Record<MessageKind, { label: string; when: string; v
     vars: ["first", "date", "day", "time", "window", "windowlen", "address", "link", "phone"], button: "Confirm or reschedule" },
   quote_approved: { label: "Proposal approved", when: "Goes out when the customer approves and signs their proposal.", vars: ["first", "total", "link", "phone", "portal"], button: "View your agreement" },
   payment_received: { label: "Payment received", when: "Goes out when a payment (the deposit too) is recorded on their invoice. Payments from GoodLeap are skipped.", vars: ["first", "amount", "method", "invoice", "balance", "link", "phone", "portal"], button: "View your invoice" },
+  refund_issued: { label: "Refund receipt", when: "Goes out when money is refunded or voided back to their card, from RyzeOS or from the card gateway. A partial refund sends one for each refund.", vars: ["first", "amount", "method", "invoice", "balance", "link", "phone", "portal"], button: "View your invoice" },
   portal_welcome: { label: "Customer portal welcome", when: "Goes out once per contract, right after the customer signs it. The link signs them into their portal.", vars: ["first", "link", "phone"], button: "Open my Ryze portal" },
   on_my_way: { label: "On my way", when: "Goes out when the rep taps \"On my way\" on the appointment and picks how far away they are (15 min, 30 min, 45 min or 1 hour).", vars: ["first", "rep", "eta", "arrival", "phone"] },
 };
@@ -96,6 +98,10 @@ export const DEFAULT_MESSAGES: Record<MessageKind, MessageTemplate> = {
     text: "Hi {first}, thank you! Ryze Outdoor Creations received your {method} payment of {amount}. Balance remaining: {balance}. Your invoice: {link}",
     subject: "Payment received, thank you!",
     email: "We received your {method} payment of {amount} on invoice #{invoice}. Thank you!\nBalance remaining: {balance}. You can view your invoice anytime with the button below." },
+  refund_issued: { channel: "both",
+    text: "Hi {first}, Ryze Outdoor Creations refunded {amount} to your {method} on invoice #{invoice}. Depending on your bank it can take 5 to 10 business days to show. Balance on your invoice: {balance}. Your invoice: {link}",
+    subject: "Your refund receipt",
+    email: "This is your receipt: we refunded {amount} to your {method} on invoice #{invoice}.\nDepending on your bank, it can take 5 to 10 business days to show on your statement.\nBalance on your invoice now: {balance}. You can view your invoice anytime with the button below. Questions? Reply to this email or call us at {phone}." },
   portal_welcome: { channel: "both",
     text: "Hi {first}, welcome to the Ryze family! Your customer portal has your project status, schedule, documents, photos and payments in one place: {link}",
     subject: "Welcome to Ryze! Your customer portal is ready",
@@ -340,6 +346,18 @@ export async function paymentReceivedMessage(paymentId: string, userId: string |
     return deliver({ kind: "payment_received", ref: `payment:${p.id}`, customer: p.invoice.customer, userId, jobId: p.invoice.jobId, link,
       vars: { amount: money(Number(p.amount)), method: METHOD_WORDS[p.method] ?? p.method, invoice: String(p.invoice.number), balance: money(Number(p.invoice.balance)) } });
   } catch (e) { console.error("payment message", e); return { error: (e as Error).message }; }
+}
+
+/** After a refund (a negative payment) is recorded on an invoice: the customer's refund receipt (David 2026-12-09). */
+export async function refundIssuedMessage(refundPaymentId: string, userId: string | null) {
+  try {
+    const p = await db.payment.findUniqueOrThrow({ where: { id: refundPaymentId }, select: { id: true, amount: true, method: true,
+      invoice: { select: { id: true, number: true, balance: true, jobId: true, customer: { select: CUSTOMER } } } } });
+    if (!(Number(p.amount) < 0) || p.method === "goodleap" || p.method === "financing") return { skipped: "not a card refund" };
+    const link = `${siteUrl()}/i/${await invoiceToken(p.invoice.id)}`;
+    return deliver({ kind: "refund_issued", ref: `refund:${p.id}`, customer: p.invoice.customer, userId, jobId: p.invoice.jobId, link,
+      vars: { amount: money(Math.abs(Number(p.amount))), method: METHOD_WORDS[p.method] ?? p.method, invoice: String(p.invoice.number), balance: money(Number(p.invoice.balance)) } });
+  } catch (e) { console.error("refund message", e); return { error: (e as Error).message }; }
 }
 
 /** Once per contract, right after the customer signs it (David, 2026-12-01): a link that signs them into their portal. */

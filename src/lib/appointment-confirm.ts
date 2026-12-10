@@ -5,7 +5,8 @@
  *
  *  - Confirm marks the appointment Confirmed (same as the office tapping Confirm), which moves the lead to Confirmed.
  *  - Reschedule shows open times from the Open slots board. Picking one moves the appointment there (or, if the setting says
- *    so, sends the office the request instead), and the office gets a 🔔. "None of these work" asks the office to call.
+ *    so, sends the office the request instead), and the office gets a 🔔. A moved appointment loses its rep and goes back
+ *    to Booked (not confirmed), so the office confirms it and assigns a rep again. "None of these work" asks the office to call.
  *
  * Settings › Automations has the on/off switch, the three times and which appointment types get it. The wording is in
  * Settings › Customer messages ("Please confirm"). Runs every 15 minutes (netlify/functions/appointment-confirmations.mts)
@@ -19,6 +20,8 @@ import { siteUrl } from "./email";
 import { notify } from "./notifications";
 import { confirmRequestMessage } from "./customer-messages";
 import { rescheduleAppointment, setAppointmentStatus } from "./leads";
+import { moveDeal, salesStage } from "./sales-flow";
+import { pushAppointmentToSiroQuietly } from "./siro";
 import { slotBoard, slotConfig, timeLabel } from "./open-slots";
 import { addDay, azAt, todayAz, TZ } from "./events";
 
@@ -175,29 +178,38 @@ export async function customerReschedule(token: string, iso: string, note: strin
   const at = new Date(pick.iso), cfg = await confirmConfig(), name = who(a.customer), text = note.trim().slice(0, 500) || null;
   const from = whenWords(a.startAt), to = whenWords(at);
 
-  let moved = false, keptRep = false;
+  // Ron + David (2026-12-10): a customer who moves their own appointment goes back to Booked with no rep, so the office
+  // confirms the new time and assigns a rep again (reps are assigned the night before).
+  let moved = false;
   if (cfg.onPick === "move") {
-    const note1 = `📅 ${name} moved their appointment from ${from} to ${to} using the confirmation link`;
-    try { await rescheduleAppointment(a.id, at, undefined, null, { note: note1 }); moved = true; keptRep = !!a.assignedToId; }
-    catch {
-      // Their rep is busy then: move it with no rep, and the office assigns one.
-      try { await rescheduleAppointment(a.id, at, null, null, { note: note1 }); moved = true; } catch (e) { console.error("customer reschedule", e); }
-    }
+    const note1 = `📅 ${name} moved their appointment from ${from} to ${to} using the confirmation link. Back to Booked so the office can confirm it`;
+    try { await rescheduleAppointment(a.id, at, null, null, { note: note1 }); moved = true; } catch (e) { console.error("customer reschedule", e); }
   }
-  // Moved to today or tomorrow: they just picked it, so it counts as confirmed (and no "please confirm" goes out again for it).
+  if (moved) await backToBooked(a).catch((e) => console.error("unconfirm after move", e));
+  // Moved to today or tomorrow: the day-before message already went out, so it isn't sent again (the office calls instead).
   // Moved further out: the day-before message goes out again before the new date.
   const soon = moved && at.toLocaleDateString("en-CA", { timeZone: TZ }) <= addDay(todayAz(), 1);
   await db.appointmentConfirmation.update({ where: { id: c.id }, data: { response: moved ? "rescheduled" : "requested", respondedAt: new Date(), newStartAt: at, note: text, ...(soon ? { startAt: at } : {}) } });
-  if (soon) await setAppointmentStatus(a.id, "confirmed", null, { note: `✅ ${name} picked ${to} themselves, so it's confirmed` }).catch((e) => console.error("confirm after move", e));
   if (!moved) await db.activity.create({ data: { type: "appointment", customerId: a.customer.id, opportunityId: a.opportunityId,
     body: `📅 ${name} asked to move their ${from} appointment to ${to} (from the confirmation link). Move it on the calendar and let them know.${text ? `\nThey wrote: ${text}` : ""}` } });
   else if (text) await db.activity.create({ data: { type: "note", customerId: a.customer.id, opportunityId: a.opportunityId, body: `${name} wrote when rescheduling: ${text}` } });
   await audit(null, "appointment", a.id, moved ? "customer_rescheduled" : "customer_reschedule_request", { from: a.startAt.toISOString(), to: pick.iso });
   await notify(await office(a.assignedToId), "appointment", moved
-    ? { title: `📅 ${name} rescheduled`, body: `Moved from ${from} to ${to}.${a.assignedToId && !keptRep ? " Their rep was busy then, so it needs a rep." : !a.assignedToId ? " Needs a rep." : ""}${text ? ` "${text}"` : ""}`, url: calUrl(at), tag: `resched-${a.id}` }
+    ? { title: `📅 ${name} rescheduled`, body: `Moved from ${from} to ${to}. Back to Booked with no rep: confirm it and assign a rep.${text ? ` "${text}"` : ""}`, url: calUrl(at), tag: `resched-${a.id}` }
     : { title: `📅 ${name} wants a new time`, body: `Asked to move ${from} to ${to}. Move it on the calendar and let them know.${text ? ` "${text}"` : ""}`, url: calUrl(a.startAt), tag: `resched-${a.id}` }, { alert: "appt_customer", own: [a.assignedToId] })
     .catch((e) => console.error("reschedule alert", e));
   return { ok: true, message: moved ? to : `requested:${to}` };
+}
+
+/** After a customer moves their appointment: not confirmed anymore (Unconfirmed issued tag off too), and a Confirmed lead goes back to Booked. */
+async function backToBooked(a: { id: string; status: string; unconfirmedIssued: boolean; opportunityId: string | null }) {
+  if (a.status === "confirmed" || a.unconfirmedIssued) {
+    await db.appointment.update({ where: { id: a.id }, data: { status: "scheduled", unconfirmedIssued: false } });
+    await pushAppointmentToSiroQuietly(a.id);
+  }
+  if (!a.opportunityId) return;
+  const opp = await db.opportunity.findUnique({ where: { id: a.opportunityId }, select: { stage: { select: { key: true } } } });
+  if (opp?.stage.key === "appt_confirmed") await moveDeal(a.opportunityId, (await salesStage("appt_scheduled")).id, { userId: null, reason: "customer moved their appointment" });
 }
 
 /** None of the open times work: ask the office to call. */

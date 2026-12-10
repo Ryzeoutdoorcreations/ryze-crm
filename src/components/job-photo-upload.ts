@@ -6,6 +6,8 @@ import { enqueue, looksOffline, outboxUser, packFiles } from "@/lib/offline/outb
 export type PhotoTarget = {
   customerId?: string | null; jobId?: string | null; tag: string; requirementId?: string | null; caption?: string | null;
   checkInId?: string; punchItemId?: string;
+  /** Added from the Gallery by a gallery manager (may not have customer access). */
+  gallery?: boolean;
 };
 export type Spot = { lat: number; lng: number; accuracy: number } | null;
 
@@ -32,6 +34,7 @@ function fields(fd: FormData, t: PhotoTarget, spot: Spot, takenAt: number) {
   if (t.caption) fd.set("caption", t.caption);
   if (t.checkInId) fd.set("checkInId", t.checkInId);
   if (t.punchItemId) fd.set("punchItemId", t.punchItemId);
+  if (t.gallery) fd.set("gallery", "1");
   if (spot) { fd.set("lat", String(spot.lat)); fd.set("lng", String(spot.lng)); fd.set("accuracy", String(Math.round(spot.accuracy))); }
   fd.set("takenAt", String(takenAt));
 }

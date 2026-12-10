@@ -12,6 +12,7 @@ import { salesStage } from "./sales-flow";
 import { optionTotals, applyDiscount } from "./quote-math";
 import { withAlternatives } from "./arcsite";
 import { opsFor } from "./ops-logistics";
+import { applyTownPricing } from "./out-of-town";
 import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, categoryForProduct, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, blockOf, wallBlocks, blocksBought, blockLinePrice, blockNote, isWallInstall, wallColor, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
 import { symbolOf } from "@/components/site-drawing/geometry";
 import { PROPERTY_ORDER } from "@/lib/properties";
@@ -215,6 +216,9 @@ export async function quoteFromDrawing(drawingId: string, userId: string, target
   ]);
   // designs built with the drawing's Pergola / Outdoor kitchen / Fire pit tools before it had a quote
   await pushDrawingDesigns(d.id, quoteId, optionId);
+  // out-of-town jobs: every price book line goes up (David 2026-12-09). The quote's own choice wins once a rep set it.
+  const saved = (await db.quote.findUniqueOrThrow({ where: { id: quoteId }, select: { outOfTown: true } })).outOfTown;
+  await applyTownPricing(quoteId, saved ?? ops.far);
   const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });
   const best = Math.max(0, ...q.options.map((o) => optionTotals(o.lineItems).price));
   const { total } = applyDiscount(best, Number(q.discount));

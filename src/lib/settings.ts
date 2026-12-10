@@ -87,6 +87,11 @@ export const SETTING_DEFAULTS = {
   "ops.farId": "",
   // the standard (in town) area drawn on the map, JSON [[lat, lng], ...]; outside it is out of town. Empty = use ops.farMiles
   "ops.zone": "",
+  // Out-of-town prices (David 2026-12-09): on out-of-town jobs (same test as above) price book lines go up by this much
+  // per sq ft / per linear ft (block walls per ft of wall). Each item can set its own amount. town.on 0 = off. src/lib/out-of-town.ts
+  "town.on": 1,
+  "town.sqft": 1,
+  "town.linft": 1,
   "drawings.lineLooks": "", // ArcSite user (email) who owns projects the CRM makes when the rep isn't an ArcSite user or no rep is assigned yet
   "goodleap.categoryId": "",
   "goodleap.submitterEmail": "", // GoodLeap user who sends applications when the rep has no GoodLeap login (Settings > Integrations) // GoodLeap install category used for payment options on quotes (Settings > Integrations)

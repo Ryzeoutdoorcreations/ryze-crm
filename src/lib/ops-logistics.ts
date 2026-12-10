@@ -2,6 +2,7 @@
  * Operations & Logistics by distance (David 2026-12-03). Ryze has two Operations & Logistics items: the standard one
  * and a higher one for clients on the outskirts. A drawing quote picks one by how far the client is from the office,
  * as the crow flies: farther than "ops.farMiles" gets the far item. Settings live in Price book › Operations & Logistics.
+ * The same in-town / out-of-town test raises customer prices on out-of-town jobs (src/lib/out-of-town.ts, David 2026-12-09).
  */
 import { db } from "./db";
 import { getSetting } from "./settings";
@@ -73,12 +74,18 @@ export async function clientSpot(addr: Addr | null, center: Pt | null): Promise<
   return at ? { at, miles: miles(o, at) } : null;
 }
 
+/** Is the client out of town? The areas drawn on the map win; with none drawn, past ops.farMiles from the office. Unknown spot = in town. */
+export async function outOfTownAt(addr: Addr | null, center: Pt | null) {
+  const [farMiles, zone] = await Promise.all([getSetting("ops.farMiles"), getSetting("ops.zone")]);
+  const zones = parseZones(zone), c = await clientSpot(addr, center);
+  const far = c ? (zones ? isFarAt(c.at, zones) : c.miles > (Number(farMiles) || 30)) : false;
+  return { far, miles: c?.miles ?? null, byZone: !!zones, found: !!c };
+}
+
 /** The Operations & Logistics item for a client, and why */
 export async function opsFor(addr: Addr | null, center: Pt | null) {
-  const { farMiles, zones, near, far } = await opsItems();
-  if (!far) return { product: near, miles: null as number | null, far: false, byZone: false };
-  const c = await clientSpot(addr, center);
-  // the drawn in-town area wins; without one, the miles cutoff
-  const isFar = c ? (zones ? isFarAt(c.at, zones) : c.miles > farMiles) : false;
-  return { product: isFar ? far : near, miles: c?.miles ?? null, far: isFar, byZone: !!zones };
+  const { near, far } = await opsItems();
+  const t = await outOfTownAt(addr, center);
+  // out-of-town prices (src/lib/out-of-town.ts) use the same test, even when there's only one Operations & Logistics item
+  return { product: t.far && far ? far : near, miles: t.miles, far: t.far, byZone: t.byZone };
 }

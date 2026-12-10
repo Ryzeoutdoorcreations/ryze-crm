@@ -6,6 +6,7 @@ import { getSession, requireAccess } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { assertCustomer, ownJob, ownOpportunity, ownQuote } from "@/lib/scope";
 import { audit } from "@/lib/audit";
+import { retownQuote } from "@/lib/out-of-town";
 
 const t = (f: FormData, k: string) => String(f.get(k) ?? "").trim() || null;
 
@@ -91,7 +92,11 @@ export async function setWorkAddressAction(kind: "opportunity" | "quote" | "job"
   const prop = await db.property.findFirst({ where: { id: propertyId, customerId: row.customerId }, select: { id: true } });
   if (!prop) return { error: "That address isn't on this customer." };
   if (kind === "opportunity") await db.opportunity.update({ where: { id }, data: { propertyId } });
-  else if (kind === "quote") await db.quote.update({ where: { id }, data: { propertyId } });
+  else if (kind === "quote") {
+    await db.quote.update({ where: { id }, data: { propertyId } });
+    // out-of-town prices follow the job address (David 2026-12-09)
+    if (propertyId !== row.propertyId) await retownQuote(id).catch((e) => console.error("out-of-town re-price", e));
+  }
   else await db.job.update({ where: { id }, data: { propertyId } });
   await audit(session.user.id, kind, id, "set_address", { from: row.propertyId, to: propertyId });
   revalidatePath(`/customers/${row.customerId}`);

@@ -8,6 +8,7 @@
  */
 import "server-only";
 import { db } from "./db";
+import { ensureOps } from "./out-of-town";
 import { getSetting } from "./settings";
 import { applyDiscount, optionTotals } from "./quote-math";
 import {
@@ -87,6 +88,8 @@ export async function syncBbqLines(quoteId: string, design: BbqDesign, prefer?: 
     db.quoteLineItem.deleteMany({ where: { option: { quoteId }, designKey: BBQ_KEY } }),
     db.quoteLineItem.createMany({ data: lines.map((l) => ({ ...l, order: start + l.order, optionId: optionId!, designKey: BBQ_KEY })) }),
   ]);
+  // Operations & Logistics once per quote, in-town or out-of-town (David 2026-12-09: designer-only quotes had none)
+  await ensureOps(quoteId).catch((e) => console.error("ops line", e));
   // Same as recalc() in quotes/actions: stored total = the largest option minus the discount, and the deal's value follows.
   const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });
   const { total } = applyDiscount(Math.max(0, ...q.options.map((o) => optionTotals(o.lineItems).price)), Number(q.discount));

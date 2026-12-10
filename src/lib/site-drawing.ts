@@ -670,6 +670,8 @@ export type ProductDraw = {
   footPrice?: number; footCost?: number;
   /** Trees / plants (David 2026-12-06): the 3D model (and top-view symbol) it shows as. Unset = guessed from the name and size. */
   plant?: PlantModelKey;
+  /** Out-of-town extra per unit (David 2026-12-09; per ft of wall for block walls). Unset = Settings' per sq ft / per ft amount; 0 = never goes up. src/lib/out-of-town.ts */
+  townUp?: number;
 };
 type DrawP = { name: string; unit: string; section?: string | null; draw?: ProductDraw | null; drawing?: unknown } | null | undefined;
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -705,6 +707,8 @@ export function cleanProductDraw(v: unknown): ProductDraw | null {
   if (ic !== undefined) out.installCost = ic;
   if (waste) out.waste = waste;
   if (min) out.min = min;
+  const tu = num(r.townUp, 0, 100000);
+  if (tu !== undefined) out.townUp = tu;
   return Object.keys(out).length ? out : null;
 }
 /** A product's design tool settings, whether it came from the browser (`draw`) or the database (`drawing`). */

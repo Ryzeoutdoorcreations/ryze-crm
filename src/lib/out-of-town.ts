@@ -18,6 +18,7 @@ import { PROPERTY_ORDER } from "./properties";
 import { getSetting } from "./settings";
 import { opsItems, outOfTownAt } from "./ops-logistics";
 import { applyDiscount, optionTotals } from "./quote-math";
+import { applyRaise } from "./price-raise";
 import { blockOf, cleanProductDraw, OPS_FALLBACK, OPS_ITEM } from "./site-drawing";
 
 export type TownRates = { on: boolean; sqft: number; linft: number };
@@ -106,6 +107,7 @@ export async function retownQuote(quoteId: string) {
   if (q.arcsiteProjectId || ["approved", "converted", "archived"].includes(q.status)) return;
   const n = await applyTownPricing(quoteId, await quoteOutOfTown(quoteId).catch(() => false));
   if (!n) return;
+  await applyRaise(quoteId);
   const full = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });
   const { total } = applyDiscount(Math.max(0, ...full.options.map((o) => optionTotals(o.lineItems).price)), Number(full.discount));
   await db.quote.update({ where: { id: quoteId }, data: { total } });
@@ -118,7 +120,7 @@ export async function retownQuote(quoteId: string) {
  * that's the wrong one for the address is swapped. Signed, ArcSite and Jobber quotes are left alone.
  */
 export async function ensureOps(quoteId: string, far?: boolean) {
-  const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, select: { status: true, arcsiteProjectId: true, jobberId: true, options: { select: { id: true, lineItems: { select: { id: true, name: true, productId: true, unitPrice: true, order: true } } } } } });
+  const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, select: { status: true, arcsiteProjectId: true, jobberId: true, options: { select: { id: true, lineItems: { select: { id: true, name: true, productId: true, unitPrice: true, raiseUp: true, order: true } } } } } });
   if (q.arcsiteProjectId || q.jobberId || ["approved", "converted", "archived"].includes(q.status)) return 0;
   const used = q.options.filter((o) => o.lineItems.some((l) => !OPS_ITEM.test(l.name)));
   if (!used.length) return 0;
@@ -133,8 +135,8 @@ export async function ensureOps(quoteId: string, far?: boolean) {
     if (!have) ops.push(db.quoteLineItem.create({ data: { ...line, optionId: o.id, quantity: 1, order: Math.max(-1, ...o.lineItems.map((l) => l.order)) + 1 } }));
     // swap only the auto-picked items at their price book price, never a price the rep typed
     else if (want && farItem && near && have.productId !== want.id && [near.id, farItem.id].includes(have.productId ?? "")
-      && Number(have.unitPrice) === Number((have.productId === near.id ? near : farItem).price))
-      ops.push(db.quoteLineItem.update({ where: { id: have.id }, data: line }));
+      && Math.round((Number(have.unitPrice) - Number(have.raiseUp ?? 0)) * 100) / 100 === Number((have.productId === near.id ? near : farItem).price))
+      ops.push(db.quoteLineItem.update({ where: { id: have.id }, data: { ...line, raiseUp: null } })); // the price raise goes back on at the next recalculation
   }
   if (ops.length) await db.$transaction(ops);
   return ops.length;

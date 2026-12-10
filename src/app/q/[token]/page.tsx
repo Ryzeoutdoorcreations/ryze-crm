@@ -145,6 +145,9 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
   const [cashPct, finPct, contractTerms, coAddress, coPhone, coRoc] = await Promise.all([depositPercentFor("cash"), depositPercentFor("financing"), getSetting("contracts.terms"),
     getSetting("company.address"), getSetting("company.phone"), getSetting("company.roc")]);
   const sels = await selectionsForLines(q.options.flatMap((o) => o.lineItems));
+  // Price raise (src/lib/price-raise.ts): upgrade prices go up by the same % the line does once picked
+  const raiseM = 1 + Number(q.raisePercent ?? 0) / 100;
+  if (raiseM !== 1) for (const v of sels.values()) for (const g of v) { g.applied = Math.round(g.applied * raiseM * 100) / 100; for (const o of g.options) o.unitDiff = Math.round(o.unitDiff * raiseM * 100) / 100; }
   // Once approved, show only what they picked.
   const shown = done && q.approvedOptionId ? q.options.filter((o) => o.id === q.approvedOptionId) : q.options;
   const options: ProposalOption[] = shown.filter((o) => o.lineItems.length).map((o) => ({

@@ -140,6 +140,7 @@ export async function markFinancingDeclined(contractId: string, next: { cash: tr
   }
   await db.contract.update({ where: { id: contractId }, data: { financingLender: next.lender === "GoodLeap" ? null : next.lender, financingApprovedAt: null } });
   await db.activity.create({ data: { type: "note", body: `${declined} didn't approve the financing on contract #${c.number}. Trying ${next.lender} next.`, customerId: c.customerId, opportunityId: c.opportunityId, userId } });
+  await refreshSaleCard(contractId);
   if (c.opportunityId && !c.installAt) {
     const opp = await db.opportunity.findUnique({ where: { id: c.opportunityId }, include: { stage: true } });
     if (opp && !opp.stage.isWon && !opp.stage.isLost)
@@ -208,6 +209,8 @@ export async function advanceIfReady(contractId: string, userId: string | null) 
   if (r.financingOk && c.paymentMethod === "financing" && !c.financingApprovedAt)
     await db.contract.update({ where: { id: contractId }, data: { financingApprovedAt: new Date() } });
   if (r.ready && !c.installAt) await advanceDeal(c.opportunityId, "schedule_install", `contract #${c.number}: deposit in${c.paymentMethod === "financing" ? " and financing approved" : ""}`, userId);
+  // The 🎉 card in #show-me-the-money shows the funding source and money collected, so it follows every payment step.
+  await refreshSaleCard(contractId);
   return r;
 }
 
@@ -313,6 +316,7 @@ export async function withdrawDepositWaiver(contractId: string, userId: string) 
   await db.contract.update({ where: { id: contractId }, data: { depositWaiver: null, depositWaiverReason: null, depositWaiverById: null } });
   await db.activity.create({ data: { type: "note", body: `No-deposit request on contract #${c.number} cancelled: the customer will pay the deposit ($${Number(c.depositAmount).toFixed(2)})`, customerId: c.customerId, opportunityId: c.opportunityId, userId } });
   await audit(userId, "contract", contractId, "deposit_waiver_withdrawn", { was: c.depositWaiver, reason: c.depositWaiverReason });
+  await refreshSaleCard(contractId);
   if (c.depositWaiver === "approved" && c.opportunityId && !c.installAt) {
     const r = await contractReadiness(contractId);
     const opp = await db.opportunity.findUnique({ where: { id: c.opportunityId }, include: { stage: true } });

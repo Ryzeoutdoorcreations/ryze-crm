@@ -58,5 +58,6 @@ export async function recordRefund(reference: string, refundedTotal: number, via
   const { amount, inv } = added;
   const whole = refunded >= Number(original.amount);
   await db.activity.create({ data: { type: "payment_refunded", body: `Refund of $${amount.toFixed(2)} issued in ${via} on invoice #${inv.number} (${whole ? "the whole" : `$${refunded.toFixed(2)} of the`} $${Number(original.amount).toFixed(2)} payment refunded so far). The invoice balance was updated${inv.contractId ? ". If the job is cancelled, void the invoice (and contract) too" : ""}.`, customerId: inv.customerId, jobId: inv.jobId } });
+  await import("./sale-celebration").then((m) => m.refreshSaleCardForInvoice(inv.id)).catch(() => {});
   return { refunded: amount };
 }

@@ -29,9 +29,9 @@ export function MonthPill({ day, today, base }: { day: string; today: string; ba
   return (
     <div ref={box} className="relative">
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open}
-        className="flex items-center gap-2 rounded-full border border-slate-200 bg-white px-5 py-2.5 shadow-sm">
-        <span className="text-2xl font-bold tracking-tight text-slate-900">{label(y0, m0 - 1, { month: "long" })}{y0 !== thisYear ? ` ${y0}` : ""}</span>
-        <svg viewBox="0 0 20 20" className={`h-5 w-5 text-slate-700 transition-transform ${open ? "rotate-180" : ""}`} fill="none" stroke="currentColor" strokeWidth="2"><path d="m5 8 5 5 5-5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        className="flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 py-1.5 shadow-sm">
+        <span className="text-xl font-bold tracking-tight text-slate-900">{label(y0, m0 - 1, { month: "long" })}{y0 !== thisYear ? ` ${y0}` : ""}</span>
+        <svg viewBox="0 0 20 20" className={`h-4 w-4 text-slate-700 transition-transform ${open ? "rotate-180" : ""}`} fill="none" stroke="currentColor" strokeWidth="2"><path d="m5 8 5 5 5-5" strokeLinecap="round" strokeLinejoin="round" /></svg>
       </button>
       {open && (
         <div className="absolute left-0 z-40 mt-2 w-[19rem] rounded-2xl border border-slate-200 bg-white p-3 shadow-xl">

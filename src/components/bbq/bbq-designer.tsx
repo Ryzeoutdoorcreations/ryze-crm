@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import {
   DEPTH, DROP_STEP, LIMITS, dropRoom, PIT_HEIGHT, frontEdge, pitFoot, pitPerimeter, bbqChecklist, bbqLines, bbqPalette, faceFinish, fitAt, ft, islandLength, islandOutline, itemProblems, legLength, legOuterKey,
   newFirepit, newIsland, pitCap, runOf, islandRuns, barRuns, runWords, runStart, shortName, unpricedParts, usesStone, usesStucco, islandLook, islandUses,
-  STUCCO_TEXTURES, swatchBg, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices, type ColorChoice, type IslandLook, type FaceKey, type Finish, type Firepit, type FirepitStyle, type Island, type Placed, type Run,
+  STUCCO_TEXTURES, swatchBg, bbqDeliveryFor, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices, type ColorChoice, type IslandLook, type FaceKey, type Finish, type Firepit, type FirepitStyle, type Island, type Placed, type Run,
 } from "@/lib/bbq-design";
 import type { Bbq3DHandle, BbqViewName } from "./bbq-3d";
 import { BbqPlan, type PlanPick } from "./bbq-plan";
@@ -97,8 +97,9 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
   const checks = bbqChecklist(d, acc);
   const done = checks.filter((c) => c.done).length;
   const bad = new Set(itemProblems(d, acc));
-  const lines = bbqLines(d, prices, { islandPerFt: 0, stonePerSqft: 0, barPerFt: 0, pitGas: 0, gasLine: 0 }, acc);
-  const total = lines.filter((l) => !l.isOptional).reduce((s, l) => s + l.quantity * l.unitPrice, 0);
+  const lines = bbqLines(d, prices, { islandPerFt: 0, stonePerSqft: 0, barPerFt: 0, pitGas: 0, gasLine: 0, delivery: 0 }, acc);
+  const delivery = bbqDeliveryFor(d, prices);
+  const total = lines.filter((l) => !l.isOptional).reduce((s, l) => s + l.quantity * l.unitPrice, 0) + delivery;
   const unpriced = unpricedParts(d, prices);
 
   const set = (patch: Partial<BbqDesign> | ((x: BbqDesign) => BbqDesign)) => {
@@ -335,7 +336,7 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
                   </li>))}
               </ul>
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 text-sm">
-                <span className="text-slate-600">Design total on the quote</span><b className="tabular-nums text-slate-900">{usd(total)}</b>
+                <span className="text-slate-600">Design total on the quote{delivery > 0 && <span className="block text-xs text-slate-500">Includes {usd(delivery)} BBQ island delivery</span>}</span><b className="tabular-nums text-slate-900">{usd(total)}</b>
               </div>
               {unpriced.length > 0 && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">No price set yet for: <b>{unpriced.join(", ")}</b>. Those lines go on the quote at $0 until a manager sets them in Settings, BBQ island designer.</p>}
               {done === checks.length

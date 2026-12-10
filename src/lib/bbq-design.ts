@@ -571,10 +571,10 @@ export const DEFAULT_BBQ_CHOICES = {
  * Island" item, Ryze cost $350); stacked stone +$65 per sq ft of facing; bar seating backsplash +$20 per linear foot; fire
  * pits priced like the island along their outside perimeter. Accessories always use their own price book price and cost.
  */
-export type BbqPrices = { islandPerFt: number; stonePerSqft: number; barPerFt: number; pitGas: number; gasLine: number; permit: number };
-export const DEFAULT_BBQ_PRICES: BbqPrices = { islandPerFt: 675, stonePerSqft: 65, barPerFt: 20, pitGas: 0, gasLine: 2900, permit: 0 };
+export type BbqPrices = { islandPerFt: number; stonePerSqft: number; barPerFt: number; pitGas: number; gasLine: number; permit: number; delivery: number };
+export const DEFAULT_BBQ_PRICES: BbqPrices = { islandPerFt: 675, stonePerSqft: 65, barPerFt: 20, pitGas: 0, gasLine: 2900, permit: 0, delivery: 600 };
 export type BbqCosts = Omit<BbqPrices, "permit">;
-export const DEFAULT_BBQ_COSTS: BbqCosts = { islandPerFt: 350, stonePerSqft: 0, barPerFt: 0, pitGas: 0, gasLine: 0 };
+export const DEFAULT_BBQ_COSTS: BbqCosts = { islandPerFt: 350, stonePerSqft: 0, barPerFt: 0, pitGas: 0, gasLine: 0, delivery: 0 };
 export const BBQ_PRICE_LABELS: Record<keyof BbqPrices, [string, string]> = {
   islandPerFt: ["Island and fire pit, per linear foot", "Islands: 3 ft deep, stucco, countertop; L shapes count both legs (corner once). Fire pits: their outside perimeter."],
   stonePerSqft: ["Stacked stone facing, per sq ft (extra)", "Over the stucco price, for the sides picked as stacked stone"],
@@ -582,7 +582,10 @@ export const BBQ_PRICE_LABELS: Record<keyof BbqPrices, [string, string]> = {
   pitGas: ["Gas burner for a fire pit (each)", "Burner, fire glass and key valve"],
   gasLine: ["Gas line", "Price book \"Gas line\""],
   permit: ["Gas line permit (when the customer accepts)", "Billed at cost once known"],
+  delivery: ["BBQ island delivery (once per quote option)", "Added by itself to every quote with a BBQ island, however it was made (builder, drawing, price book or ArcSite). Fire pits alone don't get it."],
 };
+/** The BBQ island delivery fee the quote gets for this design (added by src/lib/bbq-delivery.ts, not by bbqLines), for the builder's preview totals. */
+export const bbqDeliveryFor = (d: BbqDesign, p: BbqPrices) => (d.islands.some((i) => i.length !== null) ? p.delivery : 0);
 /** Prices David hasn't given yet: the designer warns while any used one is still $0. */
 export function unpricedParts(d: BbqDesign, p: BbqPrices): string[] {
   const out: string[] = [];

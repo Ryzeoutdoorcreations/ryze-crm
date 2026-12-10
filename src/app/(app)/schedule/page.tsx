@@ -11,6 +11,9 @@ import { AssignRep } from "@/components/assign-rep";
 import { CalendarDnd } from "@/components/calendar-dnd";
 import { can } from "@/lib/permissions";
 import { redirect } from "next/navigation";
+import { cookies } from "next/headers";
+import { CAL_KEYS, calCookieName, readCalMemory } from "@/lib/calendar-memory";
+import { RememberFilters } from "@/components/schedule/remember-filters";
 import { CalendarTabs } from "@/components/calendar-tabs";
 import { TaskToolbar } from "@/components/task-toolbar";
 import { tasksByDay, taskWhen } from "@/lib/tasks";
@@ -43,13 +46,25 @@ const STATUS_LABEL: Record<string, string> = { scheduled: "Scheduled", confirmed
 /** Left bar on each card: what state the appointment is in. */
 const STATUS_BAR: Record<string, string> = { scheduled: "bg-violet-600", confirmed: "bg-green-600", ran: "bg-slate-400", no_show: "bg-amber-500" };
 
-export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ day?: string; view?: string; rep?: string; reps?: string; show?: string; sales?: string; tasks?: string }> }) {
+export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ day?: string; view?: string; rep?: string; reps?: string; show?: string; sales?: string; tasks?: string; f?: string }> }) {
   const session = await requireAccess("scheduling");
   const { user, perms } = session;
   const own = session.user.role.ownRecordsOnly;
   const sp = await searchParams;
   // Production people (no sales pipeline) land on the production side of the calendar.
   if (!sp.sales && !can(perms, "pipeline") && !can(perms, "leads") && can(perms, "production")) redirect("/production/calendar");
+  // Coming back to the calendar (home tab, app restart): open it with the reps / view / filters picked last time.
+  // Links inside the calendar carry f=1, so whatever is in the URL then wins (including "All reps").
+  if (!sp.f && !sp.rep) {
+    const saved = readCalMemory((await cookies()).get(calCookieName(user.id))?.value);
+    const fill = CAL_KEYS.filter((k) => saved[k] && !sp[k]);
+    if (fill.length) {
+      const q = new URLSearchParams(Object.entries(sp).filter(([, v]) => typeof v === "string" && v) as [string, string][]);
+      for (const k of fill) q.set(k, saved[k]!);
+      q.set("f", "1");
+      redirect(`/schedule?${q}`);
+    }
+  }
   const today = ymd(new Date());
   const day = /^\d{4}-\d{2}-\d{2}$/.test(sp.day ?? "") ? sp.day! : today;
   const view: View = (VIEWS as readonly string[]).includes(sp.view ?? "") ? (sp.view as View) : "day";
@@ -130,7 +145,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   for (const a of appts) { const k = ymd(a.startAt); byDay.set(k, [...(byDay.get(k) ?? []), a]); }
   const color = (id: string | null) => colorForRep(reps, id);
 
-  const q = (o: Record<string, string | undefined>) => `/schedule?${new URLSearchParams(Object.entries({ view: view === "day" ? undefined : view, day: day === today ? undefined : day, reps: picked.join(",") || undefined, show: show || undefined, sales: sp.sales || undefined, tasks: sp.tasks || undefined, ...o }).filter(([, v]) => v) as [string, string][])}`;
+  const q = (o: Record<string, string | undefined>) => `/schedule?${new URLSearchParams(Object.entries({ view: view === "day" ? undefined : view, day: day === today ? undefined : day, reps: picked.join(",") || undefined, show: show || undefined, sales: sp.sales || undefined, tasks: sp.tasks || undefined, f: "1", ...o }).filter(([, v]) => v) as [string, string][])}`;
   const canMove = can(perms, "scheduling", "edit");
   const canAssign = canMove && !own;
   const apptHref = (a: { id: string; startAt: Date; customer: { id: string } }) =>
@@ -230,6 +245,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
 
   return (
     <div className="space-y-2">
+      <RememberFilters userId={user.id} value={{ view: view === "day" ? undefined : view, reps: picked.join(",") || undefined, show: show || undefined, tasks: sp.tasks === "all" ? "all" : undefined }} />
       {/* Compact header (David 2026-12-10: the date picker took half the phone screen). Phone: two short rows + a slim week strip;
           iPad/computer: one row. The month grid only opens when the month pill is tapped. */}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-2">

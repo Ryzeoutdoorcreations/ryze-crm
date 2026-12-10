@@ -180,6 +180,8 @@ export async function clockOut(entryId: string, by: string | null, reason: keyof
 
 /** After this long without hearing from the phone, we can't say when they left. */
 const LOST_TRACK_MINUTES = 15;
+/** How long the phone must keep reporting them away from the booth before the geofence clocks them out. */
+const LEAVE_MINUTES = 5;
 
 /**
  * The phone reports where it is while the app is open. Inside the geofence: remember it. Outside: clock them out.
@@ -192,17 +194,30 @@ export async function ping(userId: string, entryId: string, pos: { lat: number; 
   const now = new Date();
   const ev = entry.event;
   if (!ev || !hasFence(ev)) { await db.timeEntry.update({ where: { id: entryId }, data: { lastSeenAt: now } }); return { clockedOut: false as const, distance: null }; }
-  const distance = feetBetween(pos, { lat: ev.latitude!, lng: ev.longitude! });
+  // "Inside" = near the event's map pin, or near where they clocked in. Clock-in already checked they were at the booth,
+  // so if the pin is a little off (a big park or ballpark), standing still where they clocked in never counts as leaving.
+  const pin = feetBetween(pos, { lat: ev.latitude!, lng: ev.longitude! });
+  const fromClockIn = entry.inLat != null && entry.inLng != null ? feetBetween(pos, { lat: entry.inLat, lng: entry.inLng }) : Infinity;
+  const distance = Math.min(pin, fromClockIn);
   // Phone locations wobble, so a reading only counts as "gone" when even its error margin is outside the fence.
   const slack = Math.min(Math.max(pos.accuracy * 3.28, 150), 1500);
-  if (distance <= ev.radiusFeet + slack || pos.accuracy > 2000) {
-    await db.timeEntry.update({ where: { id: entryId }, data: { lastSeenAt: now, ...(distance <= ev.radiusFeet + slack && pos.accuracy <= 2000 ? { lastSeenInsideAt: now } : {}) } });
+  const inside = distance <= ev.radiusFeet + slack;
+  if (inside || pos.accuracy > 2000) {
+    await db.timeEntry.update({ where: { id: entryId }, data: { lastSeenAt: now, ...(inside && pos.accuracy <= 2000 ? { lastSeenInsideAt: now } : {}) } });
+    return { clockedOut: false as const, distance };
+  }
+  // One stray reading never clocks anyone out (David 2026-12-09: a brand ambassador was clocked out right after clocking
+  // in without moving). They must have been away for LEAVE_MINUTES, i.e. several readings in a row, first.
+  if (now.getTime() - (entry.lastSeenInsideAt ?? entry.clockInAt).getTime() < LEAVE_MINUTES * 60_000) {
+    await db.timeEntry.update({ where: { id: entryId }, data: { lastSeenAt: now } });
     return { clockedOut: false as const, distance };
   }
   const lastInside = entry.lastSeenInsideAt ?? entry.clockInAt;
   const close = azAt(todayAz(entry.clockInAt), ev.closesAt);
   const gapMin = (now.getTime() - lastInside.getTime()) / 60_000;
-  const at = now < close ? now : close;
+  // Paid until the last time they were seen at the booth (the wait above shouldn't add minutes), unless the app lost track.
+  const left = gapMin <= LOST_TRACK_MINUTES ? lastInside : now;
+  const at = left < close ? left : close;
   const flag = gapMin > LOST_TRACK_MINUTES
     ? `The app last saw them at the event at ${timeLabel(lastInside)} and next saw them away at ${timeLabel(now)}. Check when they really left.` : null;
   await clockOut(entryId, null, "left_area", { at, pos, flag });

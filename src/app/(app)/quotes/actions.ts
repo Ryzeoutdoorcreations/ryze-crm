@@ -10,6 +10,8 @@ import { assertCustomer, ownLine, ownOption, ownQuote } from "@/lib/scope";
 import { audit } from "@/lib/audit";
 import { can, canDeleteQuote } from "@/lib/permissions";
 import { getSetting } from "@/lib/settings";
+import { applyTownPricing, ensureOps, lineTownUp, quoteIsFar, townRates } from "@/lib/out-of-town";
+import { OPS_ITEM } from "@/lib/site-drawing";
 import { pergolaSendBlock } from "@/lib/pergola";
 import { bbqSendBlock } from "@/lib/bbq";
 import { createDraftQuote } from "@/lib/quote-create";
@@ -51,7 +53,7 @@ export async function addOption(formData: FormData) {
   const count = await db.quoteOption.count({ where: { quoteId } });
   const source = copyFrom ? await db.quoteOption.findUnique({ where: { id: copyFrom }, include: { lineItems: true } }) : null;
   const o = await db.quoteOption.create({ data: { quoteId, name: OPTION_NAMES[count] ?? `Option ${count + 1}`, order: count,
-    lineItems: source ? { create: source.lineItems.map((l) => ({ productId: l.productId, name: l.name, description: l.description, quantity: l.quantity, unit: l.unit, unitPrice: l.unitPrice, unitCost: l.unitCost, isOptional: l.isOptional, order: l.order })) } : undefined } });
+    lineItems: source ? { create: source.lineItems.map((l) => ({ productId: l.productId, name: l.name, description: l.description, quantity: l.quantity, unit: l.unit, unitPrice: l.unitPrice, unitCost: l.unitCost, isOptional: l.isOptional, order: l.order, townUp: l.townUp })) } : undefined } });
   await audit(user.id, "quote", quoteId, "add_option", { optionId: o.id, copiedFrom: copyFrom || null });
   await recalc(quoteId);
   redirect(`/quotes/${quoteId}?option=${o.id}`);
@@ -84,8 +86,13 @@ export async function addLine(formData: FormData) {
   const qty = num(formData, "quantity") || 1;
   if (productId) {
     const p = await db.product.findUniqueOrThrow({ where: { id: productId } });
+    // out-of-town jobs: the price book price + the out-of-town extra (David 2026-12-09, src/lib/out-of-town.ts)
+    const q = await db.quote.findUniqueOrThrow({ where: { id: option.quoteId }, select: { arcsiteProjectId: true } });
+    const up = !q.arcsiteProjectId && (await quoteIsFar(option.quoteId)) ? lineTownUp(p, { quantity: qty }, await townRates()) : 0;
     await db.quoteLineItem.create({ data: { optionId, productId, name: p.name, description: p.description, unit: p.unit, quantity: qty,
-      unitPrice: p.price, unitCost: p.materialCost.add(p.laborCost), order, isOptional: formData.get("isOptional") === "on", section: p.section, choiceGroup: p.choiceGroup } });
+      unitPrice: p.price.add(up), townUp: up || null, unitCost: p.materialCost.add(p.laborCost), order, isOptional: formData.get("isOptional") === "on", section: p.section, choiceGroup: p.choiceGroup } });
+    // every quote carries Operations & Logistics once (in-town or out-of-town item)
+    if (!OPS_ITEM.test(p.name)) await ensureOps(option.quoteId).catch((e) => console.error("ops line", e));
   } else {
     await db.quoteLineItem.create({ data: { optionId, name: str(formData, "name") || "Custom item", unit: (str(formData, "unit") || "EACH") as PricingUnit,
       quantity: qty, unitPrice: num(formData, "unitPrice"), unitCost: num(formData, "unitCost"), order, isOptional: formData.get("isOptional") === "on" } });
@@ -105,10 +112,24 @@ export async function updateLine(formData: FormData) {
   if (line.qtyNote && num(formData, "quantity") !== Number(line.quantity)) data.qtyNote = null;
   // ...and a turf line's roll list from the drawing no longer matches a hand-typed quantity
   if (line.turfRolls.length && num(formData, "quantity") !== Number(line.quantity)) data.turfRolls = [];
+  // a hand-typed price replaces the out-of-town extra that was in it
+  if (num(formData, "unitPrice") !== Number(line.unitPrice)) data.townUp = 0;
   if (formData.has("choiceGroup")) data.choiceGroup = str(formData, "choiceGroup").slice(0, 60) || null;
   if (can(perms, "quotes", "approve") && formData.has("unitCost")) data.unitCost = num(formData, "unitCost");
   await db.quoteLineItem.update({ where: { id }, data });
   await recalc(line.option.quoteId);
+}
+
+/** Out-of-town prices on or off for the whole quote (the rep's call when the map got it wrong) */
+export async function setOutOfTown(formData: FormData) {
+  const session = await requireAccess("quotes", "edit");
+  const quoteId = str(formData, "quoteId"), far = str(formData, "far") === "1";
+  await ownQuote(session, quoteId);
+  const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, select: { status: true } });
+  if (["approved", "converted", "archived"].includes(q.status)) return;
+  const n = await applyTownPricing(quoteId, far);
+  await audit(session.user.id, "quote", quoteId, "out_of_town", { far, lines: n });
+  await recalc(quoteId);
 }
 
 export async function deleteLine(formData: FormData) {
@@ -317,9 +338,9 @@ export async function copyQuote(formData: FormData) {
   const last = await db.quote.aggregate({ _max: { number: true } });
   const q = await db.quote.create({ data: { number: (last._max.number ?? 0) + 1, title: src.title, status: "draft", customerId: src.customerId, propertyId: src.propertyId,
     opportunityId: opp && !opp.stage.isWon && !opp.stage.isLost ? opp.id : null, createdById: user.id, notes: `Copied from quote #${src.number}`,
-    expiresAt: new Date(Date.now() + expiryDays * 86_400_000), ...(src.pergolaDesign ? { pergolaDesign: src.pergolaDesign } : {}), ...(src.bbqDesign ? { bbqDesign: src.bbqDesign } : {}),
+    expiresAt: new Date(Date.now() + expiryDays * 86_400_000), outOfTown: src.outOfTown, ...(src.pergolaDesign ? { pergolaDesign: src.pergolaDesign } : {}), ...(src.bbqDesign ? { bbqDesign: src.bbqDesign } : {}),
     options: { create: src.options.map((o) => ({ name: o.name, order: o.order, lineItems: { create: o.lineItems.map((l) => ({ productId: l.productId, name: l.name, description: l.description,
-      quantity: l.quantity, unit: l.unit, unitPrice: l.unitPrice, unitCost: l.unitCost, isOptional: l.isOptional, choiceGroup: l.choiceGroup, section: l.section, qtyNote: l.qtyNote, designKey: l.designKey, turfRolls: l.turfRolls, order: l.order,
+      quantity: l.quantity, unit: l.unit, unitPrice: l.unitPrice, unitCost: l.unitCost, isOptional: l.isOptional, choiceGroup: l.choiceGroup, section: l.section, qtyNote: l.qtyNote, designKey: l.designKey, turfRolls: l.turfRolls, townUp: l.townUp, order: l.order,
       selections: { create: l.selections.map((x) => ({ groupId: x.groupId, optionId: x.optionId, appliedDiff: x.appliedDiff, pickedBy: x.pickedBy })) } })) } })) } } });
   // The 3D pergola design's picture comes along too, so the copy's proposal shows it right away.
   for (const source of ["pergola3d", "pergola3d:2", "pergola3d:3", "pergola3d:4", "bbq3d"]) {

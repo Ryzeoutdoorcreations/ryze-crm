@@ -585,6 +585,8 @@ model Quote {
   jobberSalesperson    String?
   customFields         Json?
   /// 3D pergola designer (src/lib/pergola-design.ts): size, colors, fans/lights and where they go, top style. Its picture is QuoteImage source "pergola3d".
+  /// Out-of-town prices on (true) or off (false); null = not worked out yet (src/lib/out-of-town.ts)
+  outOfTown            Boolean?
   pergolaDesign        Json?
   /// 3D BBQ island & fire pit design (src/lib/bbq-design.ts), picture in QuoteImage source "bbq3d"
   bbqDesign            Json?
@@ -639,6 +641,8 @@ model QuoteLineItem {
   designKey   String?
   /// Turf from a site drawing: the 15 ft wide roll lengths to cut, in feet (the quantity is 15 × their total)
   turfRolls   Int[]           @default([])
+  /// Out-of-town extra folded into unitPrice, per unit (src/lib/out-of-town.ts). Reps see an "Out of town" note; customers just see the price.
+  townUp      Decimal?        @db.Decimal(12, 2)
   order       Int             @default(0)
   jobberId    String?         @unique
   selections  LineSelection[]

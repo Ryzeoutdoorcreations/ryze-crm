@@ -12,7 +12,8 @@ import { optionTotals, applyDiscount } from "@/lib/quote-math";
 import { usd, date } from "@/lib/format";
 import { createContract } from "../../contracts/actions";
 import { goodleapPlans, concession } from "@/lib/goodleap-plans";
-import { addLine, addOption, approveDiscount, copyQuote, deleteLine, deleteQuote, deleteOption, approveIncentive, presentQuote, renameOption, sendQuote, setDiscount, setGoodleapPlan, setIncentive, setLineSelection, updateLine, uploadYardPhoto } from "../actions";
+import { addLine, addOption, approveDiscount, copyQuote, deleteLine, deleteQuote, deleteOption, approveIncentive, presentQuote, renameOption, sendQuote, setDiscount, setGoodleapPlan, setIncentive, setLineSelection, setOutOfTown, updateLine, uploadYardPhoto } from "../actions";
+import { townRates } from "@/lib/out-of-town";
 import { selectionsForLines, type LineSelectionView } from "@/lib/selections";
 import { quoteHasPergola } from "@/lib/pergola";
 import { designChecklist, MAX_PERGOLAS, pergolaImageSource, pergolasOf } from "@/lib/pergola-design";
@@ -59,6 +60,9 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
     getSetting("quotes.minMarginPercent"), getSetting("quotes.discountApprovalPercent"), getSetting("contracts.depositPercent"),
   ]);
   const edit = can(perms, "quotes", "edit");
+  const rates = await townRates();
+  const townLines = q.options.flatMap((o) => o.lineItems).filter((l) => l.townUp && Number(l.townUp) > 0).length;
+  const townLocked = ["approved", "converted", "archived"].includes(q.status);
   const costs = canSeeCosts(perms);
   const approver = can(perms, "quotes", "approve");
   const opt = q.options.find((o) => o.id === optionParam) ?? q.options[0];
@@ -114,6 +118,14 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
             <AddressPicker kind="quote" id={q.id} value={q.propertyId} label="Job address" className="mt-2 max-w-md"
               options={q.customer.properties.map((p) => ({ id: p.id, label: addressOption(p) }))} />)}
           <p className="text-sm text-slate-500 mt-1">Status: <b>{q.status.replace("_", " ")}</b> · Created {date(q.createdAt)}{q.sentAt && ` · Sent ${date(q.sentAt)}`}{q.viewedAt && ` · Viewed ${date(q.viewedAt)}`}{q.expiresAt && ` · Expires ${date(q.expiresAt)}`}</p>
+          {/* Out-of-town prices (David 2026-12-09): the extra is inside each line's price, so customers only see the price */}
+          {!q.arcsiteProjectId && (q.outOfTown || townLines > 0 || (edit && !townLocked)) && (
+            <form action={setOutOfTown} className={`mt-2 flex flex-wrap items-center gap-2 rounded-lg px-3 py-2 text-sm ${q.outOfTown ? "border border-orange-200 bg-orange-50 text-orange-900" : "text-slate-500"}`} data-testid="out-of-town">
+              <input type="hidden" name="quoteId" value={q.id} /><input type="hidden" name="far" value={q.outOfTown ? "0" : "1"} />
+              {q.outOfTown ? <span>🚚 <b>Out-of-town job.</b> {townLines ? `${townLines} item${townLines === 1 ? "" : "s"} include the out-of-town extra (+${usd(rates.sqft, 2)}/sq ft, +${usd(rates.linft, 2)}/ft unless the item sets its own).` : "No price book items on it go up yet."}</span>
+                : <span>{q.outOfTown === false ? "In-town prices." : ""}</span>}
+              {edit && !townLocked && <button className="rounded-md border border-current/30 bg-white px-2.5 py-1 text-xs font-medium text-slate-700">{q.outOfTown ? "Use in-town prices" : "Use out-of-town prices"}</button>}
+            </form>)}
           {q.jobberUrl && <a href={q.jobberUrl} className="text-xs text-slate-500 underline" target="_blank">Open original in Jobber</a>}
         </div>
         <div className="flex flex-wrap gap-2 items-center">
@@ -274,6 +286,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
                           {cost === 0 ? "no cost entered" : `${margin}% margin`}</div>}
                       </div>
                     </div>
+                    {l.townUp && Number(l.townUp) > 0 && <p className="text-xs font-medium text-orange-800" data-testid="town-note">🚚 Out of town: +{usd(Number(l.townUp), 2)} {l.unit === "EACH" ? "each" : `per ${UNIT[l.unit]}`} is in this price. The customer just sees the price.</p>}
                     {l.qtyNote && <p className="text-xs text-slate-500">Customer sees the quantity as <b>{l.qtyNote}</b> (billed as 1 × the ArcSite line total). Changing the quantity replaces it.</p>}
                     <div className={`grid grid-cols-2 gap-3 ${costs ? "md:grid-cols-4" : "md:grid-cols-3"}`}>
                       <Num label="Quantity" name="quantity" value={qty} suffix={UNIT[l.unit]} disabled={!edit} />

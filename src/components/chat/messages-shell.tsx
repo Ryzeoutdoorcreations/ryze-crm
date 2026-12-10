@@ -1,6 +1,6 @@
 "use client";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ChatMsg, ChatSummary } from "@/lib/chat";
 import { getJson } from "./util";
 import { MessagesSidebar, useView } from "./messages-home";
@@ -42,9 +42,19 @@ export function MessagesShell({ initial, initialTotal, canCreate, children }: { 
   const inConv = !!activeId;
   const inConvRef = useRef(inConv);
   const fitRef = useRef<() => void>(() => {});
+  const lastBox = useRef("");
   useEffect(() => { inConvRef.current = inConv; fitRef.current(); }, [inConv]);
 
-  useEffect(() => { setChannels(initial); }, [initial]);
+  // The list is only replaced when something in it changed: the live check runs every 2 s, and redrawing the whole
+  // Messages screen each time made scrolling and typing stutter on phones (smooth Messages pass, 2026-12-10).
+  const lastList = useRef("");
+  const putChannels = useCallback((list: ChatSummary[]) => {
+    const key = JSON.stringify(list);
+    if (key === lastList.current) return;
+    lastList.current = key;
+    setChannels(list);
+  }, []);
+  useEffect(() => { putChannels(initial); }, [initial, putChannels]);
   useEffect(() => { announceUnread(initialTotal); }, [initialTotal]);
 
   const poll = useCallback(async () => {
@@ -59,7 +69,7 @@ export function MessagesShell({ initial, initialTotal, canCreate, children }: { 
         const r = await getJson<Poll>(`/api/messages/poll?${q}`);
         const top = r.channels.reduce((m, c) => (c.lastAt > m ? c.lastAt : m), "");
         if (top !== lastTop.current) { if (lastTop.current) { lastActivity.current = Date.now(); setActivityTick((n) => n + 1); } lastTop.current = top; }
-        setChannels(r.channels);
+        putChannels(r.channels);
         announceUnread(r.total);
         if (w && w === watcher.current && r.messages) w.onMessages(r.messages, r.now);
       } catch (e) {
@@ -74,7 +84,7 @@ export function MessagesShell({ initial, initialTotal, canCreate, children }: { 
     const quiet = Date.now() - lastActivity.current;
     const every = watcher.current ? (quiet < 120_000 ? 2000 : quiet < 600_000 ? 4000 : 15_000) : (quiet < 120_000 ? 4000 : quiet < 600_000 ? 10_000 : 20_000);
     timer.current = setTimeout(poll, every);
-  }, [router]);
+  }, [router, putChannels]);
 
   useEffect(() => {
     timer.current = setTimeout(poll, 3000);
@@ -99,9 +109,14 @@ export function MessagesShell({ initial, initialTotal, canCreate, children }: { 
       const safeTop = "env(safe-area-inset-top)", safeBottom = "env(safe-area-inset-bottom)";
       // On a phone, an open conversation uses the whole screen like a texting app (‹ goes back to the list).
       const phoneChat = inConvRef.current && window.innerWidth < 768;
-      if (vv && (keyboard || typing)) { setFull(true); setBox({ top: vv.offsetTop, height: vv.height, paddingTop: vv.offsetTop ? 0 : safeTop }); }
-      else if (phoneChat) { setFull(true); setBox({ top: 0, bottom: 0, paddingTop: safeTop, paddingBottom: safeBottom }); }
-      else { setFull(false); setBox({ top, bottom }); }
+      const next: [boolean, React.CSSProperties] = vv && (keyboard || typing) ? [true, { top: vv.offsetTop, height: vv.height, paddingTop: vv.offsetTop ? 0 : safeTop }]
+        : phoneChat ? [true, { top: 0, bottom: 0, paddingTop: safeTop, paddingBottom: safeBottom }]
+        : [false, { top, bottom }];
+      // iOS sends these on every frame while the keyboard slides or the page scrolls: only redraw when the size really changed.
+      const key = JSON.stringify(next);
+      if (key === lastBox.current) return;
+      lastBox.current = key;
+      setFull(next[0]); setBox(next[1]);
     };
     fitRef.current = fit;
     fit();
@@ -114,20 +129,25 @@ export function MessagesShell({ initial, initialTotal, canCreate, children }: { 
 
   const setStarred = useCallback(async (id: string, starred: boolean) => {
     setChannels((cur) => cur.map((c) => (c.id === id ? { ...c, starred } : c)));
+    lastList.current = "";
     try { await getJson("/api/messages/star", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ channelId: id, starred }) }); }
     catch { setChannels((cur) => cur.map((c) => (c.id === id ? { ...c, starred: !starred } : c))); }
   }, []);
   const readAll = useCallback(async () => {
     await getJson("/api/messages/read-all", { method: "POST" });
     setChannels((cur) => cur.map((c) => ({ ...c, unread: 0, mentions: 0 })));
+    lastList.current = "";
     announceUnread(0);
   }, []);
 
   // Keep this device's notifications working (re-registers quietly if they were turned on before).
   useEffect(() => { void import("./push-toggle").then((m) => m.refreshPush()); }, []);
 
+  const pollNow = useCallback(() => { lastActivity.current = Date.now(); void poll(); }, [poll]);
+  const ctx = useMemo(() => ({ watch, pollNow, channels, setStarred }), [watch, pollNow, channels, setStarred]);
+
   return (
-    <ShellCtx.Provider value={{ watch, pollNow: () => { lastActivity.current = Date.now(); void poll(); }, channels, setStarred }}>
+    <ShellCtx.Provider value={ctx}>
       <div className={`fixed inset-x-0 flex bg-white ${full ? "z-50" : "z-20"}`} style={box}>
         <aside className={`${inConv ? "hidden md:flex" : "flex"} w-full flex-col border-r border-slate-200 bg-white md:w-80 lg:w-96`}>
           <MessagesSidebar channels={channels} activeId={activeId} canCreate={canCreate} view={view} setView={setView} onReadAll={readAll} onActivity={activityTick}>

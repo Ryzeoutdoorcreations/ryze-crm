@@ -1,6 +1,8 @@
 import Foundation
 import UIKit
 import Capacitor
+import QuickLook
+import ARKit
 
 /// "Save picture" / "Print" on the builder drawings (src/components/save-drawing-buttons.tsx). Downloads and
 /// window.print() do nothing inside the app's web view, so the page hands the PNG here and the app opens
@@ -72,5 +74,58 @@ public class PrintPagePlugin: CAPPlugin, CAPBridgedPlugin {
                 printer.present(animated: true, completionHandler: finished)
             }
         }
+    }
+}
+
+/// "View in your yard" on the pergola, BBQ island and site drawing 3D (src/lib/ar-view.ts). The page builds a .usdz model
+/// of the design and hands it here; the app opens Apple's AR Quick Look so the rep can place it in the yard with the
+/// camera. The web view can't open AR itself (Safari can). Real size is locked: no pinching it bigger or smaller.
+@objc(ARViewPlugin)
+public class ARViewPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDataSource, QLPreviewControllerDelegate {
+    public let identifier = "ARViewPlugin"
+    public let jsName = "ARView"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "show", returnType: CAPPluginReturnPromise),
+    ]
+    private var fileURL: URL?
+    private var pending: CAPPluginCall?
+
+    /// { data: base64 .usdz, name } → resolves { done } once the AR view is closed.
+    @objc func show(_ call: CAPPluginCall) {
+        guard let b64 = call.getString("data"), let data = Data(base64Encoded: b64) else {
+            call.reject("No model to show."); return
+        }
+        var name = (call.getString("name") ?? "Design.usdz").replacingOccurrences(of: "/", with: "-")
+        if !name.lowercased().hasSuffix(".usdz") { name += ".usdz" }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ar", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent(name)
+        do { try data.write(to: url, options: .atomic) } catch { call.reject("Couldn't make the model."); return }
+        DispatchQueue.main.async {
+            guard let vc = self.bridge?.viewController else { call.reject("The app isn't ready."); return }
+            self.pending?.resolve(["done": false])
+            self.fileURL = url
+            self.pending = call
+            let preview = QLPreviewController()
+            preview.dataSource = self
+            preview.delegate = self
+            preview.modalPresentationStyle = .fullScreen
+            vc.present(preview, animated: true)
+        }
+    }
+
+    public func numberOfPreviewItems(in controller: QLPreviewController) -> Int { fileURL == nil ? 0 : 1 }
+
+    public func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
+        let item = ARQuickLookPreviewItem(fileAt: fileURL!)
+        item.allowsContentScaling = false // real size
+        return item
+    }
+
+    public func previewControllerDidDismiss(_ controller: QLPreviewController) {
+        pending?.resolve(["done": true])
+        pending = nil
+        if let url = fileURL { try? FileManager.default.removeItem(at: url) }
+        fileURL = nil
     }
 }

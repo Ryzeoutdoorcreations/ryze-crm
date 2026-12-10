@@ -1,5 +1,6 @@
 "use client";
 import dynamic from "next/dynamic";
+import { ArButton } from "@/components/ar-button";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import {
@@ -290,7 +291,12 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
               <div className="pointer-events-auto flex gap-1 rounded-full bg-white/85 p-1 shadow backdrop-blur">
                 {views.map((v) => <button key={v.key} type="button" onClick={() => view.current?.setView(v.key)} className="rounded-full px-2.5 py-1.5 text-xs font-semibold text-slate-700 active:bg-violet-100 sm:px-3">{v.label}</button>)}
               </div>
-              {show && <button type="button" onClick={() => setShow(false)} className="pointer-events-auto rounded-full bg-slate-900/85 px-4 py-2 text-sm font-semibold text-white shadow">✕ Close</button>}
+              <div className="pointer-events-auto flex items-center gap-2">
+                <ArButton name={d.islands.length ? "BBQ island" : "Fire pit"} disabledReason={!d.islands.length && !d.firepits.length ? "Add an island or fire pit first." : null}
+                  getModel={async () => { const m = await import("./bbq-3d"); const g = m.build(d, pal, acc, null, false); await m.texturesReady(); return g; }}
+                  className="rounded-full bg-violet-700 px-3 py-2 text-xs font-semibold text-white shadow disabled:opacity-60 sm:text-sm" />
+                {show && <button type="button" onClick={() => setShow(false)} className="rounded-full bg-slate-900/85 px-4 py-2 text-sm font-semibold text-white shadow">✕ Close</button>}
+              </div>
             </div>
             {!show && brush && (
               <div className="absolute inset-x-2 bottom-2 flex items-center gap-2 rounded-2xl bg-slate-900/85 p-2 pl-3 text-sm text-white shadow-lg">

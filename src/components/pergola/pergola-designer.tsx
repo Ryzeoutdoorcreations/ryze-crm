@@ -1,5 +1,6 @@
 "use client";
 import dynamic from "next/dynamic";
+import { ArButton } from "@/components/ar-button";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { LIMITS, NONE, POST_EDGE, SIDE_LABEL, WALL_LABEL, PREVIEW_SIZE, designChecklist, dropWords, privacySides, designPalette, ft, lightKind, postLayout, type ColorChoice, type PergolaChoices, type PergolaDesign, type Post, type Side, type Spot } from "@/lib/pergola-design";
@@ -191,7 +192,12 @@ export function PergolaDesigner({ initial, choices, save, readOnly, backHref, ti
               <div className="pointer-events-auto flex gap-1 rounded-full bg-white/85 p-1 shadow backdrop-blur">
                 {views.map((v) => <button key={v.key} type="button" onClick={() => view.current?.setView(v.key)} className="rounded-full px-3 py-1.5 text-xs font-semibold text-slate-700 active:bg-violet-100">{v.label}</button>)}
               </div>
-              {show && <button type="button" onClick={() => setShow(false)} className="pointer-events-auto rounded-full bg-slate-900/85 px-4 py-2 text-sm font-semibold text-white shadow">✕ Close</button>}
+              <div className="pointer-events-auto flex items-center gap-2">
+                <ArButton name={heading ?? "Pergola"} disabledReason={!d.width || !d.depth ? "Set the size first." : null}
+                  getModel={async () => (await import("./pergola-3d")).buildPergola(d, pal)}
+                  className="rounded-full bg-violet-700 px-3 py-2 text-xs font-semibold text-white shadow disabled:opacity-60 sm:text-sm" />
+                {show && <button type="button" onClick={() => setShow(false)} className="rounded-full bg-slate-900/85 px-4 py-2 text-sm font-semibold text-white shadow">✕ Close</button>}
+              </div>
             </div>
             <p className="pointer-events-none absolute bottom-2 left-3 rounded-full bg-white/80 px-3 py-1 text-xs font-medium text-slate-700 shadow-sm">
               {d.width && d.depth ? `${ft(d.width)} × ${ft(d.depth)}` : "Size not set"}{d.top ? ` · ${d.top === "solid" ? "Solid" : "Lattice"} top` : ""} · drag to turn, pinch to zoom</p>

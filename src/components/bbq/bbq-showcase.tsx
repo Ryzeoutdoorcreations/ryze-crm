@@ -1,6 +1,7 @@
 "use client";
 import dynamic from "next/dynamic";
 import { useState } from "react";
+import { ArButton } from "@/components/ar-button";
 import { bbqRows, itemWords, swatchBg, type Accessory, type BbqDesign, type BbqPalette } from "@/lib/bbq-design";
 import { BbqPlan } from "./bbq-plan";
 
@@ -30,6 +31,12 @@ export function BbqShowcase({ design, palette, accessories, imageUrl, forCrew = 
             <span className="absolute bottom-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-5 py-2.5 text-sm font-semibold text-white shadow-lg print:hidden" style={{ background: brand }}>↻ Turn it around in 3D</span>
           </button>}
         {live && <p className="pointer-events-none absolute bottom-2 left-3 rounded-full bg-white/80 px-3 py-1 text-xs font-medium text-slate-700 shadow-sm print:hidden">Drag to turn · pinch to zoom</p>}
+        {!forCrew && (design.islands.length > 0 || design.firepits.length > 0) && (
+          <div className="absolute right-2 top-2 print:hidden">
+            <ArButton name={design.islands.length ? "BBQ island" : "Fire pit"} label="📱 See it in your yard"
+              getModel={async () => { const m = await import("./bbq-3d"); const g = m.build(design, palette, acc, null, false); await m.texturesReady(); return g; }}
+              className="rounded-full bg-white/95 px-3.5 py-2 text-sm font-semibold text-slate-900 shadow-lg disabled:opacity-60" />
+          </div>)}
       </div>
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {rows.map((r) => (

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { TimeSelect } from "./time-select";
 import { AddressPicker } from "@/components/address-picker";
 import { PROPERTY_ORDER, addressOption } from "@/lib/properties";
@@ -32,8 +33,8 @@ const nextFor = (a: { status: string; unconfirmedIssued: boolean }) => a.status 
  * The customer's sales appointments at the top of their page: upcoming ones (and the one opened from the
  * calendar, `focusId`), with details and an edit form for day, time, length, rep and notes.
  */
-export async function CustomerAppointments({ customerId, focusId, canEdit: canEditAny, canPickRep, canChangeRep = false, userId, back, saved, booked, error }:
-  { customerId: string; focusId?: string; canEdit: boolean; canPickRep: boolean; canChangeRep?: boolean; userId?: string; back: string; saved?: boolean; booked?: boolean; error?: string }) {
+export async function CustomerAppointments({ followHref, customerId, focusId, canEdit: canEditAny, canPickRep, canChangeRep = false, userId, back, saved, booked, error }:
+  { followHref?: string | null; customerId: string; focusId?: string; canEdit: boolean; canPickRep: boolean; canChangeRep?: boolean; userId?: string; back: string; saved?: boolean; booked?: boolean; error?: string }) {
   const [appts, reps] = await Promise.all([
     db.appointment.findMany({
       where: { customerId, OR: [{ status: { in: ["scheduled", "confirmed"] } }, ...(focusId ? [{ id: focusId }] : [])] },
@@ -99,6 +100,9 @@ export async function CustomerAppointments({ customerId, focusId, canEdit: canEd
               <a href={`siro://record?${new URLSearchParams({ appointmentId: a.id, ...(a.opportunityId ? { opportunityId: a.opportunityId } : {}) })}`}
                 className="flex w-full items-center justify-center gap-2 rounded-lg bg-red-600 px-4 py-3 text-base font-semibold text-white shadow-sm hover:bg-red-700 sm:w-auto sm:inline-flex">
                 <span className="inline-block h-3 w-3 rounded-full bg-white" />Start recording in Siro</a>
+            )}
+            {followHref && (canEditAny || a.assignedToId === userId) && (
+              <Link href={`${followHref}&appt=${a.id}`} className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-800 hover:bg-rose-100">⏰ Schedule follow-up</Link>
             )}
             {canEdit && (
               <div className="flex flex-wrap gap-2">

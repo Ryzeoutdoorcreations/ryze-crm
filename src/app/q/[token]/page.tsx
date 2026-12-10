@@ -244,6 +244,13 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
         {q.status === "changes_requested" && <div className="rounded-3xl bg-amber-50 p-5 text-amber-900">Thanks, we got your change request and will send an updated proposal.</div>}
         {expired && <div className="rounded-3xl bg-white p-5">This proposal has expired. Please contact us for updated pricing.</div>}
         {error && <div className="rounded-3xl bg-red-50 p-5 text-red-800">{error === "colors" ? "Please choose every color and material before signing." : "Please type your name, sign, and tick the box to approve."}</div>}
+        {/* Description of work the rep wrote (David 2026-12-09); the crew sees the same words on the work order */}
+        {q.workDescription && (
+          <section className="rounded-3xl bg-white p-5 sm:p-8" data-testid="work-description">
+            <h2 className="text-xl font-semibold text-slate-900">Scope of work</h2>
+            <p className="mt-2 whitespace-pre-wrap leading-relaxed text-slate-700">{q.workDescription}</p>
+          </section>
+        )}
         {options.length ? (
           <QuoteProposal token={token} options={options} discount={Number(q.discount)} showLinePrices={showLinePrices} monthlyFactor={monthlyFactor} downPercent={downPercent} incentive={incentive} yardUrl={yardImg ? `/q/${token}/image/${yardImg.id}` : null} pergola={pergola} bbq={bbq}
             nextSteps={<NextSteps text={timeline} done={done ? 1 : 0} />}

@@ -36,7 +36,7 @@ export default async function MyJobsPage() {
           lines: { orderBy: { order: "asc" }, select: { id: true, name: true, description: true, quantity: true, unit: true } } } },
         property: { select: { street1: true, street2: true, city: true, state: true, zip: true } },
         // The design (site drawing, 3D designs) comes over from the signed quote by itself (David, 2026-12-05). Pictures only, no prices.
-        quote: { select: { approvedOptionId: true, images: { where: { lineItemId: null, OR: [{ source: { startsWith: "sitemap:" } }, { source: { in: ["pergola3d", "bbq3d"] } }, { source: { startsWith: "arcsite:" } }] },
+        quote: { select: { approvedOptionId: true, workDescription: true, images: { where: { lineItemId: null, OR: [{ source: { startsWith: "sitemap:" } }, { source: { in: ["pergola3d", "bbq3d"] } }, { source: { startsWith: "arcsite:" } }] },
           select: { id: true, optionId: true, source: true }, orderBy: { createdAt: "asc" } }, options: { select: { id: true, selected: true, lineItems: { where: { isOptional: false }, orderBy: { order: "asc" },
           select: { id: true, name: true, description: true, quantity: true, unit: true, selections: { select: { id: true, group: { select: { name: true } }, option: { select: { name: true } } } } } } } } } } } } },
   }) : [];
@@ -93,9 +93,14 @@ export default async function MyJobsPage() {
             </div>
           );
         })()}
-        {option && (option.lineItems.length > 0 || designs.length > 0) && (
+        {option && (option.lineItems.length > 0 || designs.length > 0 || !!q?.workDescription) && (
           <details open={!v.completedAt}>
             <summary className="cursor-pointer text-sm font-medium text-slate-800">Work order ({option.lineItems.length} item{option.lineItems.length === 1 ? "" : "s"}){v.job?.changeOrders.length ? <span className="font-semibold text-orange-700"> + change order{v.job.changeOrders.length === 1 ? "" : "s"} above</span> : null}</summary>
+            {q?.workDescription && (
+              <div className="mt-2 rounded-md border border-violet-200 bg-violet-50 p-2 text-sm" data-testid="work-description">
+                <p className="text-xs font-semibold uppercase tracking-wide text-violet-800">📝 Description of work</p>
+                <p className="mt-0.5 whitespace-pre-wrap text-slate-800">{q.workDescription}</p>
+              </div>)}
             {designs.length > 0 && v.job && (
               <div className="mt-2 flex gap-2 overflow-x-auto pb-1">{designs.map((d) => (
                 <a key={d.id} href={`/jobs/${v.job!.id}/image/${d.id}`} target="_blank" rel="noreferrer" className="shrink-0">

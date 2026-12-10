@@ -52,16 +52,25 @@ export async function jobBalanceToBill(jobId: string) {
   return r2(Number(job.contractValue) - job.invoices.reduce((s, i) => s + Number(i.total), 0));
 }
 
-export async function createInvoice(p: { customerId: string; jobId?: string | null; kind: string; subject: string; amount: number; dueAt?: Date | null }, userId: string) {
-  if (!(p.amount > 0)) throw new Error("Enter the invoice amount.");
+/** One line of a standalone invoice (customer page "New invoice"): what it's for, how many, price each. */
+export type NewInvoiceLine = { name: string; description?: string | null; quantity: number; unitPrice: number };
+
+export async function createInvoice(p: { customerId: string; jobId?: string | null; kind: string; subject: string; amount: number; dueAt?: Date | null; items?: NewInvoiceLine[]; send?: boolean }, userId: string) {
+  const items = (p.items ?? []).filter((l) => l.name.trim() && l.quantity > 0 && l.unitPrice !== 0)
+    .map((l, i) => ({ name: l.name.trim(), description: l.description?.trim() || null, quantity: r2(l.quantity), unitPrice: r2(l.unitPrice), total: r2(l.quantity * l.unitPrice), order: i }));
+  if (p.items?.length && !items.length) throw new Error("Add at least one item with a price.");
+  if (items.length) p = { ...p, amount: r2(items.reduce((t, l) => t + l.total, 0)), subject: p.subject || (items.length === 1 ? items[0].name : "") };
+  if (!(p.amount > 0)) throw new Error(items.length ? "The invoice total has to be more than $0." : "Enter the invoice amount.");
   const job = p.jobId ? await db.job.findUniqueOrThrow({ where: { id: p.jobId }, select: { id: true, customerId: true, number: true } }) : null;
   const customerId = job?.customerId ?? p.customerId;
   const inv = await withNumber("invoice", (number) => db.invoice.create({ data: {
     number, subject: p.subject || (job ? `Job #${job.number}` : "Invoice"), status: "draft", kind: INVOICE_KINDS[p.kind] ? p.kind : "standard",
-    customerId, jobId: job?.id ?? null, total: r2(p.amount), paid: 0, balance: r2(p.amount), issuedAt: new Date(), dueAt: p.dueAt ?? null } }));
+    customerId, jobId: job?.id ?? null, total: r2(p.amount), paid: 0, balance: r2(p.amount), issuedAt: new Date(), dueAt: p.dueAt ?? null,
+    ...(items.length ? { lineItems: { create: items } } : {}) } }));
   await db.activity.create({ data: { type: "invoice_created", body: `Invoice #${inv.number} created for $${p.amount.toFixed(2)}`, customerId, jobId: job?.id ?? null, userId } });
-  await audit(userId, "invoice", inv.id, "create", { amount: p.amount, jobId: job?.id ?? null });
-  return inv;
+  await audit(userId, "invoice", inv.id, "create", { amount: p.amount, jobId: job?.id ?? null, items: items.length || undefined });
+  // "Create and collect payment": ready to pay right away (a draft can't be paid by card).
+  return p.send ? markInvoiceSent(inv.id, userId) : inv;
 }
 
 export async function markInvoiceSent(invoiceId: string, userId: string) {

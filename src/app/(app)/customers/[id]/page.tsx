@@ -20,7 +20,7 @@ import { canSendTexts, phoneChanged, textsAllowed } from "@/lib/customer-texts";
 import { textTemplates as templatesFor } from "@/lib/text-templates";
 import { customerTexts } from "../../texts/actions";
 import { textingReady } from "@/lib/texting";
-import { NewInvoiceForm } from "@/components/new-invoice-form";
+import { StandaloneInvoiceForm } from "@/components/standalone-invoice-form";
 import { fromJobber, listStatus, owedHere } from "@/lib/invoices";
 import { Directions } from "@/components/directions";
 import { serviceState } from "@/lib/warranty";
@@ -180,7 +180,7 @@ const FEW = 3;
 const TABS = ["overview", "texts", "notes", "photos", "details"] as const;
 type Tab = (typeof TABS)[number];
 
-export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; booked?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; voided?: string; qderror?: string; n?: string; tab?: string; edit?: string; new?: string; all?: string; work?: string; reviewSent?: string; reviewError?: string; portal?: string; drawing?: string; address?: string; addrError?: string; addrSaved?: string; qualified?: string; archived?: string; followup?: string }> }) {
+export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; booked?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; voided?: string; qderror?: string; error?: string; n?: string; tab?: string; edit?: string; new?: string; all?: string; work?: string; reviewSent?: string; reviewError?: string; portal?: string; drawing?: string; address?: string; addrError?: string; addrSaved?: string; qualified?: string; archived?: string; followup?: string }> }) {
   const session = await requireAccess("customers");
   const { perms } = session;
   const { id } = await params;
@@ -584,7 +584,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             top={<>
               {canQuote && <NewQuoteForm customerId={c.id} inputClass={input} initialOpen={sp.new === "quote" || (c.isTest && !c.quotes.length)} cancelable
                 className="flex gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3" />}
-              {canInvoice && sp.new === "invoice" && can(perms, "financials") ? <NewInvoiceForm customerId={c.id} back={`${base}?new=invoice`} defaultKind="standard" open /> : null}
+              {canInvoice && sp.new === "invoice" && can(perms, "financials") ? <StandaloneInvoiceForm customerId={c.id} back={`${base}?new=invoice`} cancelHref={`${base}#work`} hasJobs={c.jobs.length > 0} error={sp.error} /> : null}
             </>} />
           {can(perms, "financials") && c.invoices.length > 0 && (
             <BillingCard rows={payments.map((pm) => ({ id: pm.id, item: `${Number(pm.amount) < 0 ? "Refund" : "Payment"} · ${pm.method === "goodleap" ? "GoodLeap" : pm.method.toUpperCase() === "ACH" ? "ACH" : pm.method[0].toUpperCase() + pm.method.slice(1)}`,
@@ -683,8 +683,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           <Group id="invoices" title="Invoices" count={c.invoices.length} action={canInvoice && newLink("invoice")}>
             {canInvoice && sp.new === "invoice" && (
               <div className="mb-2">
-                <NewInvoiceForm customerId={c.id} back={`${base}?new=invoice`} defaultKind="standard" open />
-                {c.jobs.length > 0 && <p className="mt-1 px-1 text-xs text-slate-500">To bill against a job (and see what is left to bill), open the job first.</p>}
+                <StandaloneInvoiceForm customerId={c.id} back={`${base}?new=invoice`} cancelHref={`${base}#invoices`} hasJobs={c.jobs.length > 0} error={sp.error} />
               </div>
             )}
             {c.invoices.length > 0 ? few("invoices", invoiceRows, "invoice") : sp.new !== "invoice" && <p className="px-1 text-sm text-slate-500">No invoices yet.</p>}

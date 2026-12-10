@@ -10,6 +10,7 @@ export function ParamSelect({ name, label, value, options }: { name: string; lab
       <select value={value} onChange={(e) => {
         const q = new URLSearchParams(params.toString());
         if (e.target.value) q.set(name, e.target.value); else q.delete(name); q.delete("page");
+        if (path === "/schedule") q.set("f", "1"); // calendar: the URL now wins over the remembered filters
         router.push(`${path}?${q}`);
       }} className="bg-transparent font-medium text-slate-900 focus:outline-none">
         {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}

@@ -395,6 +395,8 @@ model Appointment {
   confirmation  AppointmentConfirmation?
   /// The rep's quick check-in after a sales appointment that didn't close (src/lib/qualify.ts)
   noSale        NoSaleReport?
+  /// When the rep got the "How did it go?" phone alert after this sales appointment ended (src/lib/no-sale.ts), so it goes once.
+  checkinAlertAt DateTime?
 
   @@index([startAt])
   @@index([customerId])

@@ -11,7 +11,8 @@ const q = "text-sm font-medium text-slate-800";
  * "How did it go?" after a sales appointment ran (David, 2026-12-05). Sold just closes the card;
  * No sale asks: both decision makers there, the objection, follow-up scheduled (with date), price quoted, how likely.
  */
-export function NoSaleCheckin({ appointmentId, title, when, price, tomorrow }: { appointmentId: string; title: string; when: string; price?: number | null; tomorrow: string }) {
+export function NoSaleCheckin({ appointmentId, title, when, price, tomorrow, onDone, plain }: { appointmentId: string; title: string; when: string; price?: number | null; tomorrow: string;
+  /** The pop-up shows its own "saved" screen instead of the card's. */ onDone?: (message: string) => void; /** No card border (inside the pop-up). */ plain?: boolean }) {
   const router = useRouter();
   const [mode, setMode] = useState<"ask" | "no_sale">("ask");
   const [dm, setDm] = useState<boolean | null>(null);
@@ -34,13 +35,14 @@ export function NoSaleCheckin({ appointmentId, title, when, price, tomorrow }: {
       followUpDay: follow === null ? undefined : follow ? day : null, followUpTime: follow ? time || null : null,
       priceQuoted: amount > 0 ? amount : null, likelihood: likely });
     if (r.error) { setError(r.error); return; }
-    setDone(outcome === "sold" ? "🎉 Nice work! Marked as sold." : follow ? "Saved. The follow-up is on your to-dos." : "Saved. Thanks!");
+    const message = outcome === "sold" ? "🎉 Nice work! Marked as sold." : follow ? "Saved. The follow-up is on your to-dos." : "Saved. Thanks!";
+    if (onDone) onDone(message); else setDone(message);
     router.refresh();
   });
 
   if (done) return <div className="rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-900">{done}</div>;
   return (
-    <div data-tour="no-sale-checkin" className="space-y-4 rounded-xl border-2 border-amber-300 bg-amber-50 p-4">
+    <div data-tour="no-sale-checkin" className={plain ? "space-y-4" : "space-y-4 rounded-xl border-2 border-amber-300 bg-amber-50 p-4"}>
       <div>
         <p className="text-xs font-semibold uppercase tracking-wide text-amber-800">Appointment check-in</p>
         <p className="font-semibold text-slate-900">{title}: how did it go?</p>

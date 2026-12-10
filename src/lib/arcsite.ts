@@ -242,6 +242,8 @@ async function quoteForProject(p: ArcProject) {
         expiresAt: new Date(Date.now() + expiryDays * 86_400_000) } });
       await db.activity.create({ data: { type: "note", body: `Quote #${quote.number} created from the ArcSite design "${title}"${revisionOf ? ` (a new version of quote #${revisionOf}, which was already sent)` : ""}`, customerId: customer.id, opportunityId: opp.id, userId: rep?.id ?? null } });
       await audit(rep?.id ?? null, "quote", quote.id, "create_from_arcsite", { arcsiteProjectId: p.id });
+      // Loaded here, not at the top: leads.ts imports this file. A quote made for the customer means their appointment ran.
+      await import("./leads").then((m) => m.markRanFromQuote(quote, rep?.id ?? null));
       return { quote, created: true };
     } catch (e) {
       if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") || attempt > 4) throw e;

@@ -15,6 +15,7 @@ import { bbqSendBlock } from "@/lib/bbq";
 import { createDraftQuote } from "@/lib/quote-create";
 import { optionTotals, applyDiscount } from "@/lib/quote-math";
 import { advanceDeal } from "@/lib/sales-flow";
+import { markRanFromQuote } from "@/lib/leads";
 import { emailCustomer, siteUrl as site } from "@/lib/email";
 import { applyPick, offerGroup, removeGroup } from "@/lib/selections";
 
@@ -326,6 +327,7 @@ export async function copyQuote(formData: FormData) {
     if (pic) await db.quoteImage.create({ data: { quoteId: q.id, source, mime: pic.mime, data: pic.data } });
   }
   await audit(user.id, "quote", q.id, "copy", { from: src.id });
+  await markRanFromQuote(q, user.id);
   await recalc(q.id);
   redirect(`/quotes/${q.id}`);
 }

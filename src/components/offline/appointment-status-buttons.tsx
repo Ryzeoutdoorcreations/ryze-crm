@@ -19,6 +19,8 @@ export function AppointmentStatusButtons({ appointmentId, customer, buttons, don
 
   const set = async (status: string) => {
     setBusy(status); setError("");
+    // Marking Ran means the rep is done: the "How did it go?" pop-up comes up right away, even before the booked end time.
+    if (status === "ran") try { sessionStorage.setItem(`ran-now:${appointmentId}`, "1"); } catch {}
     const r = await saveOrQueue("appt_status", { appointmentId, status }, `${customer}: marked ${done[status] ?? status}`, `appt:${appointmentId}`);
     setBusy(null);
     if (r.status === "error") setError(r.error);

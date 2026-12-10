@@ -21,7 +21,7 @@ import { explainDecline, rawDecline } from "@/lib/card-declines";
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm block";
 const btn = "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700";
 
-export default async function InvoicePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ ok?: string; error?: string }> }) {
+export default async function InvoicePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ ok?: string; error?: string; collect?: string }> }) {
   const session = await requireAccess("financials");
   const { perms } = session;
   const { id } = await params;
@@ -128,8 +128,9 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
         </div>
       )}
 
-      {!jobber && <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-3 print:hidden">
+      {!jobber && <section id="pay" className="scroll-mt-20 bg-white rounded-xl border border-slate-200 p-5 space-y-3 print:hidden">
         <h2 className="font-semibold text-slate-900">Record a payment</h2>
+        {sp.collect && open && <p className="rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-900">Invoice #{inv.number} is ready. {online && online.amount > 0 ? "Take the card below" : "Record the payment below"}{cards.length ? ", charge a card on file" : ""}{online && online.amount > 0 ? ", or record a check or cash" : ""}.{emailOn && inv.customer.email ? " To have them pay later, email it from the button above: the email has a Pay button." : ""}</p>}
         {!open && <p className="text-sm text-slate-500">Nothing is owed on this invoice.</p>}
         {online && online.amount > 0 && (
           <form action="/api/public/pay" method="post" className="space-y-1 rounded-lg border border-violet-200 bg-violet-50 p-3">
@@ -187,7 +188,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
           <form action={recordPaymentAction} className="flex flex-wrap items-end gap-2">
             <input type="hidden" name="invoiceId" value={inv.id} />
             <label className="text-xs text-slate-600">Amount<input name="amount" inputMode="decimal" defaultValue={Number(inv.balance).toFixed(2)} required className={`${input} w-28`} /></label>
-            <label className="text-xs text-slate-600">Method<select name="method" defaultValue="goodleap" className={input}>{PAYMENT_METHODS.map((m) => <option key={m} value={m}>{m === "goodleap" ? "GoodLeap" : m === "ach" ? "ACH" : m[0].toUpperCase() + m.slice(1)}</option>)}</select></label>
+            <label className="text-xs text-slate-600">Method<select name="method" defaultValue={inv.financed ? "goodleap" : "check"} className={input}>{PAYMENT_METHODS.map((m) => <option key={m} value={m}>{m === "goodleap" ? "GoodLeap" : m === "ach" ? "ACH" : m[0].toUpperCase() + m.slice(1)}</option>)}</select></label>
             <label className="text-xs text-slate-600">Received<input type="date" name="receivedAt" defaultValue={today} className={input} /></label>
             <label className="text-xs text-slate-600 grow">Reference<input name="reference" placeholder="Check #, transaction ID…" className={`${input} w-full`} /></label>
             <button className="rounded-md bg-green-700 px-3 py-1.5 text-sm font-medium text-white">Record payment</button>

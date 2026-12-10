@@ -21,7 +21,16 @@ export async function loadInvoice(where: Prisma.InvoiceWhereUniqueInput) {
   const ct = inv.contract;
   // Only the one job invoice made at signing ("project") carries the contract's whole scope and payment plan.
   const whole = inv.kind === "project";
-  const scope = whole ? ((ct?.scope ?? null) as Scope | null) : null;
+  let scope = whole ? ((ct?.scope ?? null) as Scope | null) : null;
+  // A standalone invoice made with items (customer page "New invoice") shows its own items as the work.
+  if (!whole && !inv.jobberId) {
+    const lines = await db.invoiceLineItem.findMany({ where: { invoiceId: inv.id }, orderBy: { order: "asc" } });
+    if (lines.length) {
+      const items = lines.map((l) => ({ name: l.name, description: l.description, quantity: Number(l.quantity), unit: "EACH", unitPrice: Number(l.unitPrice), total: Number(l.total) }));
+      const sum = Math.round(items.reduce((t, l) => t + l.total, 0) * 100) / 100;
+      scope = { option: "", items, subtotal: sum, discount: 0, total: sum };
+    }
+  }
   const p = ct?.quote.property ?? inv.job?.property ?? null;
   const site = p ? [p.street1, [p.city, [p.state, p.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ")].filter(Boolean).join(", ") : null;
   const c = inv.customer;

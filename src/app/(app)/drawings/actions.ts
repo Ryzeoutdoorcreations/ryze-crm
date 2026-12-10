@@ -8,7 +8,8 @@ import { audit } from "@/lib/audit";
 import { setSetting } from "@/lib/settings";
 import { cleanDrawing, cleanFills, cleanLook, CATEGORIES, type ShapeItem } from "@/lib/site-drawing";
 import { drawingKits, drawingLineLooks, drawingSymbols, quoteFromDrawing, type StoredSymbol } from "@/lib/site-drawings";
-import { locate } from "@/lib/geo";
+import { censusSearch, locate } from "@/lib/geo";
+import { searchPlaces } from "@/lib/places";
 import { storeDrawingDesign } from "@/lib/drawing-design-store";
 import { PROPERTY_ORDER } from "@/lib/properties";
 
@@ -68,6 +69,21 @@ export async function saveDrawingTrace(drawingId: string, image: string) {
   await db.siteDrawing.update({ where: { id: d.id }, data: { traceMime: m[1], traceData: data, updatedById: session.user.id } });
   await audit(session.user.id, "site_drawing", d.id, "update", { traceImage: data.length });
   return { ok: true as const, v: Date.now().toString(36) };
+}
+
+/**
+ * Satellite address search (David 2026-12-09): when the satellite opens on the wrong house, the rep types the right address
+ * (or pastes "lat, lng") and picks it. Google first (best for new builds), then the free Census lookup.
+ */
+export async function findDrawingSpot(drawingId: string, query: string) {
+  await ownDrawing(drawingId, "view");
+  const q = query.trim().slice(0, 200);
+  const ll = q.match(/^(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)$/);
+  if (ll) return { ok: true as const, spots: [{ label: q, lat: Number(ll[1]), lng: Number(ll[2]) }] };
+  if (q.length < 4) return { ok: false as const, error: "Type the street address." };
+  const google = await searchPlaces(q, 5);
+  const spots = google.length ? google : await censusSearch(q);
+  return spots.length ? { ok: true as const, spots } : { ok: false as const, error: "No address found. Check the spelling, or add the city." };
 }
 
 /** Remove image: takes the trace picture off the drawing (the editor drops data.trace and saves). */

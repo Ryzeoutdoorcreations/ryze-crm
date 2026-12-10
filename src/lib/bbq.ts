@@ -9,6 +9,7 @@
 import "server-only";
 import { db } from "./db";
 import { ensureOps } from "./out-of-town";
+import { ensureBbqDelivery } from "./bbq-delivery";
 import { applyRaise } from "./price-raise";
 import { getSetting } from "./settings";
 import { applyDiscount, optionTotals } from "./quote-math";
@@ -91,6 +92,8 @@ export async function syncBbqLines(quoteId: string, design: BbqDesign, prefer?: 
   ]);
   // Operations & Logistics once per quote, in-town or out-of-town (David 2026-12-09: designer-only quotes had none)
   await ensureOps(quoteId).catch((e) => console.error("ops line", e));
+  // BBQ island delivery fee once per option with an island (David 2026-12-09)
+  await ensureBbqDelivery(quoteId).catch((e) => console.error("bbq delivery line", e));
   // the rep's price raise covers the rebuilt lines too (src/lib/price-raise.ts)
   await applyRaise(quoteId);
   // Same as recalc() in quotes/actions: stored total = the largest option minus the discount, and the deal's value follows.

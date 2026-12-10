@@ -12,6 +12,7 @@ import { can, canDeleteQuote } from "@/lib/permissions";
 import { getSetting } from "@/lib/settings";
 import { applyTownPricing, ensureOps, lineTownUp, quoteIsFar, townRates } from "@/lib/out-of-town";
 import { OPS_ITEM } from "@/lib/site-drawing";
+import { ensureBbqDelivery } from "@/lib/bbq-delivery";
 import { applyRaise, RAISE_LOCKED, skipsRaise } from "@/lib/price-raise";
 import { pergolaSendBlock } from "@/lib/pergola";
 import { bbqSendBlock } from "@/lib/bbq";
@@ -28,6 +29,8 @@ const OPTION_NAMES = ["Option A", "Option B", "Option C", "Option D", "Option E"
 
 /** Recompute the stored quote total: the largest option (required items) minus the discount. */
 export async function recalc(quoteId: string) {
+  // a BBQ island on the quote brings its delivery fee; no island, no fee (src/lib/bbq-delivery.ts)
+  await ensureBbqDelivery(quoteId).catch((e) => console.error("bbq delivery line", e));
   // the rep's price raise covers every line, including ones just added or changed (src/lib/price-raise.ts)
   await applyRaise(quoteId);
   const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });

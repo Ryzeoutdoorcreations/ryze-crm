@@ -9,6 +9,7 @@ import { unitFrom } from "./product-import";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Prisma, type PricingUnit } from "@prisma/client";
 import { db } from "./db";
+import { ensureBbqDelivery } from "./bbq-delivery";
 import { audit } from "./audit";
 import { integrationOn, switchedOffMessage } from "./integration-switch";
 import { getSetting } from "./settings";
@@ -277,6 +278,8 @@ export async function syncDrawing(drawingId: string) {
     db.quoteOption.update({ where: { id: option.id }, data: { name } }),
     db.quoteLineItem.createMany({ data: lines.map((l) => ({ ...l, optionId: option.id })) }),
   ]);
+  // BBQ island delivery fee once per option with an island (David 2026-12-09)
+  await ensureBbqDelivery(quote.id).catch((e) => console.error("bbq delivery line", e));
   const opts = await db.quoteOption.findMany({ where: { quoteId: quote.id }, include: { lineItems: true } });
   const best = Math.max(0, ...opts.map((o) => optionTotals(o.lineItems).price));
   const { total } = applyDiscount(best, Number(quote.discount));

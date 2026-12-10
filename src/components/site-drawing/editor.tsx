@@ -31,7 +31,7 @@ import dynamic from "next/dynamic";
 import type { PieceMove, YardDesigns } from "./yard-3d";
 import { PAVER_COLORS, paverOf, type ModelSpot, type DesignTag } from "@/lib/site-drawing";
 import { EMPTY_DESIGN, MAX_PERGOLAS, allPergolaLines, designComplete, designPalette, type PergolaChoices, type PergolaDesign, type PergolaPrices } from "@/lib/pergola-design";
-import { EMPTY_BBQ, EMPTY_FIREPIT, bbqLines, bbqPalette, frontEdge, newFirepit, newIsland, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices } from "@/lib/bbq-design";
+import { EMPTY_BBQ, EMPTY_FIREPIT, bbqDeliveryFor, bbqLines, bbqPalette, frontEdge, newFirepit, newIsland, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices } from "@/lib/bbq-design";
 import { bbqPieces, boxCenter, pergolaPieces, placePieces, turnedCenter } from "@/lib/drawing-designs";
 import { saveDrawingDesign } from "@/app/(app)/drawings/actions";
 import { DOOR_TYPES, doorDef, doorOnWall, nearestWall, type DoorType } from "@/lib/house-doors";
@@ -1716,7 +1716,7 @@ export function SiteDrawingEditor(p: Props) {
       total: allPergolaLines(built.pergolas, pb.pergolaPrices).filter((l) => !l.isOptional).reduce((s2, l) => s2 + l.quantity * l.unitPrice, 0) });
     if (pb && b && (b.islands.length || b.firepits.length)) {
       const acc = new Map(pb.accessories.map((a) => [a.id, a]));
-      const t = bbqLines(b, pb.prices, { islandPerFt: 0, stonePerSqft: 0, barPerFt: 0, pitGas: 0, gasLine: 0 }, acc).filter((l) => !l.isOptional).reduce((s2, l) => s2 + l.quantity * l.unitPrice, 0);
+      const t = bbqLines(b, pb.prices, { islandPerFt: 0, stonePerSqft: 0, barPerFt: 0, pitGas: 0, gasLine: 0, delivery: 0 }, acc).filter((l) => !l.isOptional).reduce((s2, l) => s2 + l.quantity * l.unitPrice, 0) + bbqDeliveryFor(b, pb.prices);
       out.push({ key: "bbq3d", name: b.islands.length && b.firepits.length ? "Outdoor kitchen & fire pit (3D builder)" : b.islands.length ? "Outdoor kitchen (3D builder)" : "Fire pit (3D builder)", total: t });
     }
     return out;

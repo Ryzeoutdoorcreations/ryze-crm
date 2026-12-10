@@ -271,13 +271,18 @@ export async function drawingLineLooks(): Promise<Record<string, LineLook>> {
 
 // ───────────── Custom drawing shapes (Settings › Drawing shapes) ─────────────
 /** A custom shape: drawn on the grid like a site drawing, then attached to price book items so they show as that shape. */
-export type StoredSymbol = { id: string; name: string; data: DrawingData; productIds: string[]; updatedAt: number };
+export type StoredSymbol = { id: string; name: string; data: DrawingData; productIds: string[]; updatedAt: number;
+  /** Shapes library (David 2026-12-10): the group it's listed under (blank = "Ryze shapes"), left out of the library, or placed as
+   *  loose outlines the rep fills (a standard patio layout) instead of one piece */
+  group?: string | null; hideInLibrary?: boolean; asOutlines?: boolean };
 
 export async function drawingSymbols(): Promise<StoredSymbol[]> {
   try {
     const v = JSON.parse(String(await getSetting("drawings.symbols")) || "[]");
     return Array.isArray(v) ? v.filter((x) => x && typeof x.id === "string").map((x) => ({ id: x.id, name: String(x.name ?? "Shape").slice(0, 80), data: cleanDrawing(x.data),
-      productIds: Array.isArray(x.productIds) ? x.productIds.filter((p: unknown) => typeof p === "string") : [], updatedAt: Number(x.updatedAt) || 0 })) : [];
+      productIds: Array.isArray(x.productIds) ? x.productIds.filter((p: unknown) => typeof p === "string") : [], updatedAt: Number(x.updatedAt) || 0,
+      ...(typeof x.group === "string" && x.group.trim() ? { group: x.group.trim().slice(0, 40) } : {}), ...(x.hideInLibrary === true ? { hideInLibrary: true } : {}),
+      ...(x.asOutlines === true ? { asOutlines: true } : {}) })) : [];
   } catch { return []; }
 }
 
@@ -288,9 +293,15 @@ export async function symbolsForDrawing(): Promise<{ symbols: DrawSymbol[]; byPr
     const r = symbolOf(s.data);
     if (!r.parts.length) return [];
     for (const p of s.productIds) byProduct.set(p, s.id);
-    return [{ id: s.id, name: s.name, ...r }];
+    return [{ id: s.id, name: s.name, ...r, group: s.group ?? null, ...(s.hideInLibrary ? { hideInLibrary: true } : {}), ...(s.asOutlines ? { asOutlines: true } : {}) }];
   });
   return { symbols, byProduct };
+}
+
+/** Built-in library shapes a manager took out of the Shapes library (their keys). */
+export async function libraryHidden(): Promise<string[]> {
+  try { const v = JSON.parse(String(await getSetting("drawings.libraryHidden")) || "[]"); return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 500) : []; }
+  catch { return []; }
 }
 
 // ───────────── Satellite tiles ─────────────

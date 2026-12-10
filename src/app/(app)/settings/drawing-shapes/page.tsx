@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
-import { drawingFills, drawingLineLooks, drawingSymbols } from "@/lib/site-drawings";
+import { drawingFills, drawingLineLooks, drawingSymbols, libraryHidden } from "@/lib/site-drawings";
 import { getSetting } from "@/lib/settings";
 import { FillsEditor } from "./fills";
 import { LineLooks } from "./line-looks";
@@ -9,6 +9,7 @@ import { categoryOf, isOutline, isReference, type DrawSymbol } from "@/lib/site-
 import { symbolOf } from "@/components/site-drawing/geometry";
 import { createSymbol, deleteSymbol } from "@/app/(app)/drawings/actions";
 import { SymbolProducts } from "./symbol-products";
+import { BuiltInLibrary, SymbolLibrary } from "./library-options";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Drawing shapes" };
@@ -26,28 +27,30 @@ function Preview({ s }: { s: Omit<DrawSymbol, "id" | "name"> }) {
         if (p.kind === "count") return <g key={i}>{p.pts.map(([x, y], j) => <circle key={j} cx={x} cy={y} r={0.6} fill={categoryOf(p.category).color} />)}</g>;
         const c = categoryOf(p.category), closed = p.kind === "area";
         return <path key={i} d={`M${p.pts.map((q) => q.join(",")).join("L")}${closed ? "Z" : ""}`} vectorEffect="non-scaling-stroke"
-          fill={closed ? (isOutline(p.category) || isReference(p.category) ? "#fff" : `${c.color}55`) : "none"} stroke={p.color ?? (closed || isReference(p.category) || isOutline(p.category) ? "#111827" : c.color)} strokeWidth={1.5} />;
+          fill={closed ? (p.category === "cutout" ? "#bae6fd" : isOutline(p.category) || isReference(p.category) ? "#fff" : `${c.color}55`) : "none"} stroke={p.color ?? (closed || isReference(p.category) || isOutline(p.category) ? "#111827" : c.color)} strokeWidth={1.5} />;
       })}
     </svg>);
 }
 
 export default async function DrawingShapesPage() {
   await requireAccess("quotes", "approve");
-  const [list, products, looks, fills, fillsSet] = await Promise.all([
+  const [list, products, looks, fills, fillsSet, libHidden] = await Promise.all([
     drawingSymbols(),
     db.product.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true, section: true, unit: true } }),
     drawingLineLooks(),
     drawingFills(),
     getSetting("drawings.fills"),
+    libraryHidden(),
   ]);
+  const groups = [...new Set(list.map((x) => x.group).filter((g): g is string => !!g))];
   // items drawn as lines (by the foot), plus any other item that already has a look
   const lineItems = products.filter((x) => x.unit === "LINFT" || looks[x.id]);
   return (
     <div className="mx-auto max-w-4xl space-y-5">
       <header>
         <h1 className="text-2xl font-bold text-slate-900">Drawing shapes</h1>
-        <p className="mt-1 text-sm text-slate-500">Draw a shape once (a 12 ft outdoor kitchen, a fire pit, a BBQ island), then attach it to its price book items. When a rep picks that item on a site drawing, it&apos;s placed as this shape at its real size, and they can turn it.</p>
-        <nav className="mt-2 flex flex-wrap gap-2 text-sm font-semibold"><a href="#fills" className="rounded-full bg-violet-50 px-3 py-1.5 text-violet-700">Fill colours &amp; textures ↓</a><a href="#line-looks" className="rounded-full bg-violet-50 px-3 py-1.5 text-violet-700">Line looks ↓</a></nav>
+        <p className="mt-1 text-sm text-slate-500">Draw a shape once (a 12 ft outdoor kitchen, a fire pit, a standard patio layout). It shows in the <b>Shapes library</b> on every site drawing (the Library button), next to the built-in shapes. Attach it to price book items and it comes in priced; when a rep picks that item, it&apos;s placed as this shape at its real size, and they can turn it.</p>
+        <nav className="mt-2 flex flex-wrap gap-2 text-sm font-semibold"><a href="#library" className="rounded-full bg-violet-50 px-3 py-1.5 text-violet-700">Built-in shapes library ↓</a><a href="#fills" className="rounded-full bg-violet-50 px-3 py-1.5 text-violet-700">Fill colours &amp; textures ↓</a><a href="#line-looks" className="rounded-full bg-violet-50 px-3 py-1.5 text-violet-700">Line looks ↓</a></nav>
       </header>
       <form action={createSymbol} className="flex flex-wrap items-end gap-2 rounded-2xl border border-slate-200 bg-white p-4">
         <label className="min-w-0 flex-1 text-xs font-medium text-slate-600">New shape
@@ -77,10 +80,17 @@ export default async function DrawingShapesPage() {
                   </details>
                 </div>
                 <SymbolProducts symbolId={s.id} products={products} chosen={s.productIds} />
+                <SymbolLibrary id={s.id} group={s.group ?? null} hidden={!!s.hideInLibrary} asOutlines={!!s.asOutlines} groups={groups} />
               </div>
             </div>
           </li>);
       })}</ul>
+
+      <section className="space-y-2 pt-4" id="library">
+        <h2 className="text-xl font-bold text-slate-900">Built-in shapes library</h2>
+        <p className="text-sm text-slate-500">Ready-made outlines (rectangle, L-shape, kidney pool, curved beds…) and objects (patio sets, cars, sheds, hot tubs) reps can drop on a drawing. Outlines are filled with products like anything drawn; pools and spas go down as water; objects are never priced.</p>
+        <BuiltInLibrary hidden={libHidden} />
+      </section>
 
       <section className="space-y-2 pt-4" id="fills">
         <h2 className="text-xl font-bold text-slate-900">Fill colours &amp; textures</h2>

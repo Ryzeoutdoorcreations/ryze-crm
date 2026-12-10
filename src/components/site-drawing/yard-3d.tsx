@@ -537,7 +537,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
         continue;
       }
       if (s.kind === "count") {
-        const symId = s.items[0] ? products.get(s.items[0].productId)?.symbol : null, sym = symId ? symbols.get(symId) : undefined;
+        const symId = s.sym ?? (s.items[0] ? products.get(s.items[0].productId)?.symbol : null), sym = symId ? symbols.get(symId) : undefined;
         const d = symbolFt(s);
         for (const [pi, [x, z]] of pts.entries()) {
           if (sym) {

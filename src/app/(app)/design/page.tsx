@@ -6,6 +6,7 @@ import { can } from "@/lib/permissions";
 import { cleanDesign, designChecklist, ft } from "@/lib/pergola-design";
 import { bbqChecklist } from "@/lib/bbq-design";
 import { DrawingStart } from "@/components/design/drawing-start";
+import { LIB_OBJECTS, LIB_OUTLINES } from "@/lib/shape-library";
 import { cleanBbq, ft as bbqFt, islandLength, legLength } from "@/lib/bbq-design";
 import { deletePergolaDraft, newBbqDraft, newPergolaDraft, searchCustomers } from "./actions";
 
@@ -74,6 +75,16 @@ export default async function DesignToolPage() {
           </div>
           {drawingsReady ? <DrawingStart search={searchCustomers} />
             : <p className="rounded-xl bg-slate-50 px-3 py-3 text-sm text-slate-600">Coming soon. It&apos;s being built now and will show up here.</p>}
+        </section>
+
+        <section className={card} data-testid="shapes-library-card">
+          <div className="flex items-start gap-3">
+            <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-emerald-100 text-2xl" aria-hidden>🔷</span>
+            <div><h2 className="text-lg font-semibold text-slate-900">Shapes library</h2>
+              <p className="text-sm text-slate-600">{LIB_OUTLINES.length + LIB_OBJECTS.length} ready-made shapes for site drawings: rectangles, L and U shapes, circles, kidney and freeform pools, spas, curved beds, paths, patio sets, cars, sheds and more.</p></div>
+          </div>
+          <p className="text-sm text-slate-600">Open a site drawing and tap <b>Library</b> in the tools. Pick a shape, type its size, and it lands at real size, ready to fill with turf, pavers or rock.</p>
+          {manager && <Link href="/settings/drawing-shapes" className="flex min-h-12 w-full items-center justify-center rounded-xl border border-violet-300 bg-white px-3 text-base font-semibold text-violet-800 active:bg-violet-50">Add Ryze&apos;s own shapes</Link>}
         </section>
       </div>
 

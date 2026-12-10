@@ -80,6 +80,8 @@ export const SETTING_DEFAULTS = {
   "drawings.kits": "",
   // Custom drawing shapes (Settings > Drawing shapes, David 2026-12-03): JSON [{ id, name, data: DrawingData, productIds, updatedAt }]
   "drawings.symbols": "",
+  // Shapes library (David 2026-12-10): built-in library shapes a manager took out, JSON ["lib:car", "rect", ...] (src/lib/shape-library.ts)
+  "drawings.libraryHidden": "",
   // Line look per price book item (David 2026-12-03): JSON {"productId": {"color": "#dc2626", "dash": "dashed"}}; new lines drawn with that item start with it
   // Fill colours & textures the Fill tool offers (Settings > Drawing shapes, David 2026-12-03): JSON DrawFill[]; empty = the built-in set
   "drawings.fills": "",

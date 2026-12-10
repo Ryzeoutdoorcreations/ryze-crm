@@ -51,6 +51,8 @@ const Yard3DView = dynamic(() => import("./yard-3d").then((m) => m.Yard3DView), 
 import { builtInFill, fillFor, fillOfChoice, registerFills, type Fill } from "./textures";
 import { add, alignNudge, bbox, centroid, dist, edgeNormal, fmtFt, makeFrame, nearestOnSeg, polyArea, pushEdge, raysToLines, regionAt,
   rotateAround, setEdgeLength, simplifyLoop, closeStroke, circlePoints, simplifyPath, snapPoint, sub, type Seg, type XY } from "./geometry";
+import { LIB_GROUPS, LIB_OBJECTS, LIB_OUTLINES, libOutlinePts, type LibOutline } from "@/lib/shape-library";
+import { ShapeThumb } from "./shape-thumb";
 
 export type DrawProduct = { id: string; name: string; unit: string; price: number; section: string | null; sku: string | null; photo?: boolean;
   /** Has a drawing swatch (the pattern it fills shapes with), how many feet one copy covers, and a cache-buster */
@@ -71,6 +73,8 @@ type Props = {
   /** "symbol": drawing a custom shape in Settings › Drawing shapes (no customer, quote, products or satellite) */
   mode?: "site" | "symbol";
   symbols?: DrawSymbol[];
+  /** Built-in Shapes library shapes a manager took out (Settings › Drawing shapes) */
+  libraryHidden?: string[];
   backHref?: string;
   /** What the Fill tool offers (Settings › Drawing shapes › Fill colours & textures) */
   fills?: DrawFill[];
@@ -115,7 +119,7 @@ function PatioChip({ on, onClick }: { on: boolean; onClick: () => void }) {
 }
 type Tool = "select" | "multi" | "lines" | "pen" | "rect" | "circle" | "wall" | "symbol" | "fill" | "distance" | "text" | "callout" | "roll" | "calibrate" | "door" | "imgcal" | "imgmove";
 type Group = "draw" | "fill" | "measure" | "annotate" | "multi" | "product";
-type Panel = "none" | "shape" | "list" | "quote" | "import" | "products";
+type Panel = "none" | "shape" | "list" | "quote" | "import" | "products" | "library";
 /** What the next drawn shape becomes: a price book product's type (ArcSite: pick the product, then draw it), or a measurement. */
 type DrawAs = { category?: string; productId?: string; measure?: boolean };
 type ImportRow = { name: string; closed: boolean; include: boolean; category: string; flat?: [number, number][]; geo?: Pt[] };
@@ -148,6 +152,7 @@ const UNIT_LABEL: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT:
 const svg = (d: string, cls = "h-6 w-6") => <svg viewBox="0 0 24 24" className={cls} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>;
 const ICON = {
   products: "M20.6 13.4l-7.2 7.2a2 2 0 01-2.8 0L3 13V3h10l7.6 7.6a2 2 0 010 2.8zM7.5 7.5h.01",
+  library: "M3 3h7v7H3zM17.5 3.5a3.5 3.5 0 110 7 3.5 3.5 0 010-7zM6.5 14l4 7h-8zM14 14h7v7h-7z",
   multi: "M4 4h3M10 4h4M17 4h3v3M20 10v4M4 10v4M4 17v3h3M10 20h4M13 13l7 3-3 1-1 3z",
   draw: "M12 2l3 7v11H9V9zM9 9h6M12 2v4",
   wall: "M3 5h18v14H3zM3 9.7h18M3 14.3h18M8 5v4.7M15 5v4.7M11.5 9.7v4.6M6 14.3V19M17 14.3V19",
@@ -417,7 +422,12 @@ export function SiteDrawingEditor(p: Props) {
   const symbolMode = p.mode === "symbol";
   /** Line looks per product (saved by managers); starts from the price book's, changes here show straight away */
   const [looks, setLooks] = useState<Record<string, LineLook | null>>(() => Object.fromEntries(p.products.map((x) => [x.id, x.look ?? null])));
-  const symbolById = useMemo(() => new Map((p.symbols ?? []).map((x) => [x.id, x])), [p.symbols]);
+  // Ryze's own shapes (Settings › Drawing shapes) and the Shapes library's built-in objects
+  const symbolById = useMemo(() => new Map([...LIB_OBJECTS, ...(p.symbols ?? [])].map((x) => [x.id, x as DrawSymbol])), [p.symbols]);
+  const libThumbs = useMemo(() => LIB_OUTLINES.map((o) => ({ o, pts: libOutlinePts(o, o.w, o.h) })), []);
+  /** Shapes library (David 2026-12-10): what's searched, and the outline being sized before it's placed */
+  const [lsearch, setLsearch] = useState("");
+  const [libSize, setLibSize] = useState<{ o: LibOutline; w: string; h: string } | null>(null);
   const [panel, setPanel] = useState<Panel>("none");
   /** "phone": no signal, so the latest version is saved on this phone and uploads later (src/lib/offline) */
   const [save, setSave] = useState<"saved" | "saving" | "dirty" | "error" | "phone">("saved");
@@ -472,8 +482,9 @@ export function SiteDrawingEditor(p: Props) {
   const ptsOf = useCallback((id: string) => live.preview?.[id] ?? ftOf.get(id) ?? [], [live.preview, ftOf]);
   /** The custom shape a symbol is drawn as (its product has one in Settings › Drawing shapes) */
   const symOf = useCallback((s: Shape) => {
-    if (s.kind !== "count" || !s.items[0]) return undefined;
-    const id = productById.get(s.items[0].productId)?.symbol;
+    if (s.kind !== "count") return undefined;
+    // placed from the Shapes library, else its product's shape
+    const id = s.sym ?? (s.items[0] ? productById.get(s.items[0].productId)?.symbol : null);
     return id ? symbolById.get(id) : undefined;
   }, [productById, symbolById]);
 
@@ -675,6 +686,44 @@ export function SiteDrawingEditor(p: Props) {
       setFlash(s.category === "dimension" ? `Measured ${fmtFt(m.measure)}` : `Measured ${fmtMeasure(m.measure, s.kind)}${s.kind === "area" ? ` · ${Math.round(m.perimeter)} ft around` : ""}`);
     }
   };
+  // ───── Shapes library (David 2026-12-10): ready-made shapes dropped in the middle of the screen at real size ─────
+  const nextLabel = (base: string, taken: Shape[] = shapes) => { const n = taken.filter((s) => s.label.startsWith(base)).length; return `${base}${n ? ` ${n + 1}` : ""}`; };
+  const libPlaced = (added: Shape[], note: string) => {
+    if (!added.length) return;
+    commit([...shapes, ...added]); cancelDraw(); setLibSize(null); pick(added.map((x) => x.id));
+    setFlash(note);
+  };
+  /** An outline (rectangle, kidney pool…) at the size typed: a plain closed outline to fill, or water for pools and spas. */
+  const placeOutline = (o: LibOutline, w: number, h: number) => {
+    const v = viewRef.current, pts = libOutlinePts(o, w, h).map(([x, y]) => frame.toLL([x + v.cx, y + v.cy]));
+    const s: Shape = { id: rid(), kind: "area", category: o.category, label: nextLabel(o.name), points: pts, items: [], ...(o.circle ? { circle: true } : {}) };
+    libPlaced([s], `${o.name} placed, ${o.circle ? `${fmtFt(w)} across` : `${fmtFt(w)} × ${fmtFt(o.square ? w : h)}`}. Drag it into place${o.category === "cutout" ? "" : ", then fill it with a product"}.`);
+  };
+  /** An object (patio set, car…) or one of Ryze's own shapes: one piece you can move and turn. Ryze's own shapes attached to a
+   *  price book item come in priced, like picking that item; ones set to "outlines" come in as loose outlines to fill. */
+  const placeLibSymbol = (sy: DrawSymbol) => {
+    const v = viewRef.current, at = (x: number, y: number) => frame.toLL([x + v.cx, y + v.cy]);
+    if (sy.asOutlines) {
+      const added: Shape[] = [];
+      for (const pt of sy.parts) {
+        const pts = pt.pts.map(([x, y]) => at(x, y)), cat = pt.kind === "text" ? "text" : pt.category;
+        if (pt.kind === "text") { if (pt.label && pts[0]) added.push({ id: rid(), kind: "text", category: "text", label: pt.label, points: [pts[0]], items: [] }); continue; }
+        if (pts.length < (pt.kind === "area" ? 3 : pt.kind === "line" ? 2 : 1)) continue;
+        const base = isOutline(cat) ? (pt.kind === "area" ? "Outline" : "Line") : baseName(cat);
+        added.push({ id: rid(), kind: pt.kind, category: cat, label: nextLabel(base, [...shapes, ...added]), points: pts,
+          items: isReference(cat) ? [] : (kits[cat] ?? []).filter((i) => productById.has(i.productId)), ...(pt.color ? { color: pt.color } : {}), ...(pt.dash ? { dash: pt.dash } : {}) });
+      }
+      libPlaced(added, `${sy.name} placed. Drag it into place, then fill its outlines with products.`);
+      return;
+    }
+    const prod = sy.id.startsWith("lib:") ? undefined : p.products.find((x) => x.symbol === sy.id);
+    const factor = prod ? (prod.unit === "LINFT" ? Math.round(Math.max(sy.w, sy.h) * 10) / 10 : prod.unit === "SQFT" ? Math.round(sy.w * sy.h) : 1) : 1;
+    const pc = prod ? drawCategory(prod) : "object";
+    const s: Shape = { id: rid(), kind: "count", category: categoryOf(pc).kind === "count" ? pc : "feature", label: nextLabel(prod?.name ?? sy.name), points: [at(0, 0)],
+      items: prod ? [{ productId: prod.id, basis: basisFor("count", prod), factor }] : [], sym: sy.id };
+    libPlaced([s], `${sy.name} placed${prod ? `, priced as ${prod.name}` : ""}. Drag it into place and Turn it to fit.`);
+  };
+
   const addText = (pts: XY[]) => {
     const s: Shape = { id: rid(), kind: "text", category: "text", label: pts.length > 1 ? "Note" : "Text", points: pts.map(frame.toLL), items: [], ...(textSize !== 1 ? { size: textSize } : {}) };
     commit([...shapes, s]); setDraft([]); setTool("select"); pick([s.id], "shape");
@@ -1815,7 +1864,7 @@ export function SiteDrawingEditor(p: Props) {
         if (pt.pts.length < 2) return null;
         const closed = pt.kind === "area", stroke = pt.color ?? (pt.category === "structure" ? "#4b5563" : closed || isReference(pt.category) || isOutline(pt.category) ? "#111827" : c.color);
         const wpx = pt.category === "structure" ? Math.max(3, 0.5 * view.s) : 1.8, da = dashArray(pt.dash, wpx);
-        return <path key={i} d={pathD(pt.pts, closed)} fill={closed ? (tex ? `url(#${patId(tex.key)})` : isOutline(pt.category) || isReference(pt.category) ? "#ffffff" : `${c.color}55`) : "none"}
+        return <path key={i} d={pathD(pt.pts, closed)} fill={closed ? (tex ? `url(#${patId(tex.key)})` : pt.category === "cutout" ? "#bae6fd" : isOutline(pt.category) || isReference(pt.category) ? "#ffffff" : `${c.color}55`) : "none"}
           stroke={stroke} strokeWidth={wpx} strokeDasharray={da?.join(" ")} strokeLinecap={pt.dash === "dotted" ? "round" : "butt"} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />;
       })}
     </g>);
@@ -2376,6 +2425,66 @@ export function SiteDrawingEditor(p: Props) {
       </SidePanel>);
   })();
 
+  const libraryPanel = (() => {
+    if (libSize) {
+      // pick the size before it goes down (typed sizes are the real outside size)
+      const o = libSize.o, w = Number(libSize.w), h = o.square ? w : Number(libSize.h);
+      const ok = w >= 0.5 && w <= 500 && h >= 0.5 && h <= 500;
+      const sizeField = (k: "w" | "h", lbl: string) => (
+        <label className="block flex-1 text-xs font-medium text-slate-500">{lbl}
+          <span className="mt-1 flex items-center gap-1.5"><input value={libSize[k]} onChange={(e) => setLibSize({ ...libSize, [k]: e.target.value })} type="number" inputMode="decimal" min={0.5} max={500} step={0.5}
+            className={field} aria-label={`${lbl} in feet`} data-testid={`lib-${k}`} /><span className="text-sm text-slate-600">ft</span></span></label>);
+      return (
+        <SidePanel title={o.name} sub="Type its size, then place it. You can still drag its sides or tap a length to change it later." onClose={() => setLibSize(null)}>
+          <div className="flex justify-center"><ShapeThumb outline={ok ? libOutlinePts(o, w, h) : libOutlinePts(o, o.w, o.h)} water={o.category === "cutout"} className="h-36 w-36" /></div>
+          <div className="flex gap-3">{o.circle ? sizeField("w", "Across (diameter)") : o.square ? sizeField("w", "Each side") : <>{sizeField("w", "Width")}{sizeField("h", "Length")}</>}</div>
+          {ok && !o.circle && <p className="text-center text-sm text-slate-600">{Math.round(polyArea(libOutlinePts(o, w, h))).toLocaleString()} sq ft</p>}
+          {ok && o.circle && <p className="text-center text-sm text-slate-600">{Math.round(Math.PI * (w / 2) ** 2).toLocaleString()} sq ft</p>}
+          <div className="grid grid-cols-2 gap-2">
+            <button onClick={() => setLibSize(null)} className={`${btn} border border-slate-300 text-slate-800`}>‹ Back</button>
+            <button onClick={() => placeOutline(o, w, h)} disabled={!ok || !p.canEdit} className={`${btn} bg-violet-700 text-white`} data-testid="lib-place">Place it</button>
+          </div>
+        </SidePanel>);
+    }
+    const q = lsearch.trim().toLowerCase(), hidden = new Set(p.libraryHidden ?? []);
+    type Item = { key: string; name: string; group: string; size: string; thumb: React.ReactNode; onPick: () => void };
+    const size = (w: number, h: number) => `${fmtFt(w)} × ${fmtFt(h)}`;
+    const own: Item[] = (p.symbols ?? []).filter((x) => !x.hideInLibrary).map((sy) => ({ key: sy.id, name: sy.name, group: sy.group?.trim() || "Ryze shapes", size: size(sy.w, sy.h),
+      thumb: <ShapeThumb sym={sy} />, onPick: () => placeLibSymbol(sy) }));
+    const builtIn: Item[] = [
+      ...libThumbs.filter(({ o }) => !hidden.has(o.key)).map(({ o, pts }) => ({ key: o.key, name: o.name, group: o.group, size: o.circle ? `${fmtFt(o.w)} across` : size(o.w, o.h),
+        thumb: <ShapeThumb outline={pts} water={o.category === "cutout"} />, onPick: () => setLibSize({ o, w: String(o.w), h: String(o.h) }) })),
+      ...LIB_OBJECTS.filter((o) => !hidden.has(o.id)).map((o) => ({ key: o.id, name: o.name, group: o.group, size: size(o.w, o.h), thumb: <ShapeThumb sym={o} />, onPick: () => placeLibSymbol(o) })),
+    ];
+    const list = [...own, ...builtIn].filter((x) => !q || `${x.name} ${x.group}`.toLowerCase().includes(q));
+    const groups = new Map<string, Item[]>();
+    for (const x of list) groups.set(x.group, [...(groups.get(x.group) ?? []), x]);
+    const rank = (g: string) => { const i = LIB_GROUPS.indexOf(g); return i < 0 ? -1 : i; };
+    const ordered = [...groups].sort((a, b) => rank(a[0]) - rank(b[0]));
+    return (
+      <SidePanel title="Shapes library" sub="Tap a shape to put it in the middle of the screen at real size. Then drag it, turn it, or fill it with a product." onClose={() => setPanel("none")}>
+        <input value={lsearch} onChange={(e) => setLsearch(e.target.value)} placeholder="Search shapes (pool, L-shape, table…)" type="search" className={field} aria-label="Search shapes" />
+        {!list.length && <p className="text-sm text-slate-500">No shape matches. Managers can add Ryze&apos;s own in Settings › Drawing shapes.</p>}
+        {ordered.map(([g, xs]) => {
+          const shut = closedSections.includes(`lib:${g}`) && !q;
+          return (
+            <section key={g} className="-mx-4" data-testid="lib-group">
+              <button onClick={() => setClosedSections(shut ? closedSections.filter((x) => x !== `lib:${g}`) : [...closedSections, `lib:${g}`])}
+                className="flex w-full items-center bg-slate-100 px-4 py-2 text-left text-xs font-semibold text-slate-600">
+                <span className="flex-1">{g} ({xs.length})</span><span className={`transition ${shut ? "-rotate-90" : ""}`}>⌄</span></button>
+              {!shut && <div className="grid grid-cols-3 gap-x-1 gap-y-3 px-2 py-3">{xs.map((x) => (
+                <button key={x.key} onClick={x.onPick} disabled={!p.canEdit} title={`${x.name} · ${x.size}`} data-testid="lib-shape"
+                  className="flex flex-col items-center gap-1 rounded-xl px-1 py-2 text-center hover:bg-slate-50 active:bg-violet-50">
+                  {x.thumb}
+                  <span className="line-clamp-2 text-xs leading-tight text-slate-800">{x.name}</span>
+                  <span className="text-[10.5px] leading-tight text-slate-400">{x.size}</span>
+                </button>))}</div>}
+            </section>);
+        })}
+        {p.canKits && <p className="text-xs text-slate-500">Managers: add Ryze&apos;s own shapes or take built-in ones out in <Link href="/settings/drawing-shapes" className="font-semibold text-violet-700">Settings › Drawing shapes</Link>.</p>}
+      </SidePanel>);
+  })();
+
   const listPanel = (
     <SidePanel title={`Shapes (${shapes.length})`} onClose={() => setPanel("none")}>
       {shapes.length ? <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200">{shapes.map((s) => {
@@ -2494,6 +2603,7 @@ export function SiteDrawingEditor(p: Props) {
     <nav className="absolute inset-x-0 bottom-0 z-[1002] flex gap-0.5 overflow-x-auto border-t border-slate-200 bg-white px-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))] pt-1 md:inset-x-auto md:bottom-0 md:right-0 md:top-0 md:w-[5.75rem] md:flex-col md:items-center md:overflow-y-auto md:border-l md:border-t-0 md:px-0 md:py-2"
       aria-label="Drawing tools">
       {!symbolMode && railBtn("products", "Products", ICON.products, panel === "products" || !!drawAs.productId, () => { setMenu(null); setPanel(panel === "products" ? "none" : "products"); })}
+      {railBtn("library", "Library", ICON.library, panel === "library", () => { setMenu(null); setPergolaMenu(false); setDoorMenu(false); setLibSize(null); setPanel(panel === "library" ? "none" : "library"); })}
       {/* the 3D builders, right here in the drawing (David 2026-12-05) */}
       {!symbolMode && p.builder && railBtn("b-pergola", "Pergola", ICON.pergola, building?.kind === "pergola" || pergolaMenu, () => {
         if (!built.pergolas.some((x) => x.width)) openBuilder("pergola", null, 0); else { setMenu(null); setDoorMenu(false); setPergolaMenu(!pergolaMenu); } })}
@@ -2855,6 +2965,7 @@ export function SiteDrawingEditor(p: Props) {
 
         {panel === "shape" && shapePanel}
         {panel === "products" && productsPanel}
+        {panel === "library" && libraryPanel}
         {panel === "list" && listPanel}
         {panel === "quote" && quotePanel}
         {panel === "import" && importPanel}

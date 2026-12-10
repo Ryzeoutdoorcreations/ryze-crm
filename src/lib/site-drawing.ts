@@ -70,6 +70,8 @@ export type Shape = {
   roof?: "flat" | "pitch" | null;
   /** Covered patio: posts the rep took out in View in 3D (their numbers, counted round the outline). */
   noPosts?: number[] | null;
+  /** Drawn with the Circle tool (David 2026-12-09): stays round when resized, and its diameter can be typed */
+  circle?: boolean;
 };
 /** The satellite picture lined up under the drawing: turned `rot` degrees, scaled by `scale`, then moved dx/dy feet (calibration). */
 export type SatFit = { rot: number; scale: number; dx: number; dy: number };
@@ -425,6 +427,7 @@ export function cleanDrawing(raw: unknown): DrawingData {
       ...(isDoorType(s.doorType) ? { doorType: s.doorType } : {}),
       ...(s.kind === "count" && isPlantModel(s.plant) ? { plant: s.plant } : {}),
       ...(s.roof === "flat" || s.roof === "pitch" ? { roof: s.roof } : {}),
+      ...(s.circle === true && s.kind === "area" ? { circle: true } : {}),
       ...(Array.isArray(s.noPosts) && s.noPosts.length ? { noPosts: [...new Set((s.noPosts as unknown[]).filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n < 1000))].slice(0, 200) } : {}),
       ...(typeof s.wallH === "number" && Number.isFinite(s.wallH) && s.wallH > 0 && s.wallH <= 240 ? { wallH: Math.round(s.wallH * 100) / 100 } : {}),
       ...(typeof s.rollTurn === "number" && Number.isFinite(s.rollTurn) && ((s.rollTurn % 360) + 360) % 360 !== 0 ? { rollTurn: Math.round((((s.rollTurn % 360) + 540) % 360 - 180) * 10) / 10 } : {}) }];
@@ -628,6 +631,7 @@ export type QtyRule = "auto" | "measure" | "rolls" | "per" | "overage" | "blocks
 export const START_TOOLS = [
   { key: "fill", label: "Fill Area - Pick Internal Point", kinds: ["area"] },
   { key: "rect", label: "Draw Area - Rectangle", kinds: ["area"] },
+  { key: "circle", label: "Draw Area - Circle", kinds: ["area"] },
   { key: "lines", label: "Draw Polygon / Continuous Lines", kinds: ["area", "line"] },
   { key: "pen", label: "Draw Freehand", kinds: ["area", "line"] },
   { key: "roll", label: "Turf - one 15 ft roll", kinds: ["area"] },

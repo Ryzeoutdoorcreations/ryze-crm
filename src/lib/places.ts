@@ -57,3 +57,20 @@ export async function findPlace(text: string): Promise<{ lat: number; lng: numbe
     return loc && Number.isFinite(loc.latitude) ? { lat: loc.latitude, lng: loc.longitude } : null;
   } catch { return null; }
 }
+
+/** Up to `n` map spots with their full addresses for a search (the drawing's satellite address search). [] without a key. */
+export async function searchPlaces(text: string, n = 5): Promise<{ label: string; lat: number; lng: number }[]> {
+  if (!key() || text.trim().length < 3) return [];
+  try {
+    const r = await fetch(`${BASE}/places:searchText`, {
+      method: "POST", signal: AbortSignal.timeout(6000),
+      headers: { "Content-Type": "application/json", "X-Goog-Api-Key": key(), "X-Goog-FieldMask": "places.location,places.formattedAddress,places.displayName" },
+      body: JSON.stringify({ textQuery: text, pageSize: n, regionCode: "us",
+        locationBias: { rectangle: { low: { latitude: 31.3, longitude: -114.9 }, high: { latitude: 37.0, longitude: -109.0 } } } }),
+    });
+    if (!r.ok) { console.error("Google place search", r.status, (await r.text()).slice(0, 200)); return []; }
+    const j = (await r.json()) as { places?: { location?: { latitude: number; longitude: number }; formattedAddress?: string; displayName?: { text?: string } }[] };
+    return (j.places ?? []).flatMap((x) => x.location && Number.isFinite(x.location.latitude)
+      ? [{ label: (x.formattedAddress ?? x.displayName?.text ?? text).replace(/, USA$/, ""), lat: x.location.latitude, lng: x.location.longitude }] : []);
+  } catch { return []; }
+}

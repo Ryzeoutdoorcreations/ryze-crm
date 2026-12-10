@@ -303,3 +303,40 @@ export function symbolOf(data: DrawingData): { w: number; h: number; parts: Symb
       ...(s.kind === "text" ? { label: s.label.slice(0, 60) } : {}), ...(s.color ? { color: s.color } : {}), ...(s.dash ? { dash: s.dash } : {}) })),
   };
 }
+
+/**
+ * Freehand Forms (David 2026-12-09: "closing shapes with free form not working"): does this stroke make a closed shape?
+ * Returns the loop's points, or null for an open line. It closes when the stroke
+ *  - ends near where it started (within `tol` feet),
+ *  - crosses over itself near the start (drawn a little past the start), or
+ *  - ends near an early part of the stroke / starts near a late part (a short tail at either end is trimmed off).
+ * The loop has to hold most of the stroke, so a line with a small curl at one end stays a line.
+ */
+export function closeStroke(pts: XY[], tol: number): XY[] | null {
+  const n = pts.length;
+  if (n < 4) return null;
+  const cum = [0];
+  for (let i = 1; i < n; i++) cum.push(cum[i - 1] + dist(pts[i - 1], pts[i]));
+  const L = cum[n - 1];
+  if (L < tol * 2.5) return null;
+  const a = pts[0], b = pts[n - 1];
+  const big = (from: number, to: number) => cum[to] - cum[from] >= L * 0.6;
+  // 1. drew past the start: the end of the stroke crosses its beginning (the bit past the crossing is dropped)
+  for (let i = n - 2; i >= 1 && cum[i] >= L * 0.4; i--) {
+    for (let j = 0; j < i - 1 && cum[j] <= L * 0.6; j++) {
+      const x = segIntersect(pts[j], pts[j + 1], pts[i], pts[i + 1]);
+      if (x && big(j + 1, i)) return [x, ...pts.slice(j + 1, i + 1)];
+    }
+  }
+  // 2. ended near the start, or near an early part (started with a tail), or started near a late part (finished with a
+  //    tail): whichever join is shortest, so a stroke drawn a little past the start doesn't get a straight line across
+  let best: XY[] | null = dist(a, b) <= tol ? pts : null, bd = best ? dist(a, b) : Infinity;
+  for (let j = 1; j < n - 1 && cum[j] <= L * 0.4; j++) { const d = dist(pts[j], b); if (d <= tol && d < bd - 1e-9 && big(j, n - 1)) { best = pts.slice(j); bd = d; } }
+  for (let i = n - 2; i > 0 && cum[i] >= L * 0.6; i--) { const d = dist(pts[i], a); if (d <= tol && d < bd - 1e-9 && big(0, i)) { best = pts.slice(0, i + 1); bd = d; } }
+  return best;
+}
+
+/** Points round a circle (centre, radius in feet), starting at the top and going clockwise on screen. */
+export function circlePoints(c: XY, r: number, n = 48): XY[] {
+  return Array.from({ length: n }, (_, i) => { const t = (i / n) * Math.PI * 2; return [c[0] + r * Math.sin(t), c[1] - r * Math.cos(t)] as XY; });
+}

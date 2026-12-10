@@ -24,7 +24,7 @@ import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, foot
   UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, cutOut, turfRollsXY, rollsText, OPS_FALLBACK, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type TraceFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
-import { saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook, saveDrawingTrace, removeDrawingTrace } from "@/app/(app)/drawings/actions";
+import { findDrawingSpot, saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook, saveDrawingTrace, removeDrawingTrace } from "@/app/(app)/drawings/actions";
 import { readTraceFile } from "./trace-image";
 import { drawingPicture } from "./picture";
 import dynamic from "next/dynamic";
@@ -50,7 +50,7 @@ const Yard3DView = dynamic(() => import("./yard-3d").then((m) => m.Yard3DView), 
   loading: () => <div className="fixed inset-0 z-[1200] grid place-items-center bg-[#dfe9f3] text-sm text-slate-500">Building 3D…</div> });
 import { builtInFill, fillFor, fillOfChoice, registerFills, type Fill } from "./textures";
 import { add, alignNudge, bbox, centroid, dist, edgeNormal, fmtFt, makeFrame, nearestOnSeg, polyArea, pushEdge, raysToLines, regionAt,
-  rotateAround, setEdgeLength, simplifyLoop, simplifyPath, snapPoint, sub, type Seg, type XY } from "./geometry";
+  rotateAround, setEdgeLength, simplifyLoop, closeStroke, circlePoints, simplifyPath, snapPoint, sub, type Seg, type XY } from "./geometry";
 
 export type DrawProduct = { id: string; name: string; unit: string; price: number; section: string | null; sku: string | null; photo?: boolean;
   /** Has a drawing swatch (the pattern it fills shapes with), how many feet one copy covers, and a cache-buster */
@@ -113,7 +113,7 @@ function PatioChip({ on, onClick }: { on: boolean; onClick: () => void }) {
     <span className="grid h-9 w-9 place-items-center rounded-lg border border-slate-300 bg-stone-200 text-lg">⛱️</span>
     <span className="w-full text-center">Covered patio</span></button>;
 }
-type Tool = "select" | "multi" | "lines" | "pen" | "rect" | "wall" | "symbol" | "fill" | "distance" | "text" | "callout" | "roll" | "calibrate" | "door" | "imgcal" | "imgmove";
+type Tool = "select" | "multi" | "lines" | "pen" | "rect" | "circle" | "wall" | "symbol" | "fill" | "distance" | "text" | "callout" | "roll" | "calibrate" | "door" | "imgcal" | "imgmove";
 type Group = "draw" | "fill" | "measure" | "annotate" | "multi" | "product";
 type Panel = "none" | "shape" | "list" | "quote" | "import" | "products";
 /** What the next drawn shape becomes: a price book product's type (ArcSite: pick the product, then draw it), or a measurement. */
@@ -121,7 +121,7 @@ type DrawAs = { category?: string; productId?: string; measure?: boolean };
 type ImportRow = { name: string; closed: boolean; include: boolean; category: string; flat?: [number, number][]; geo?: Pt[] };
 type Dim = { a: XY; b: XY; text: string; color: string; off: number; h?: string };
 type Live = { preview?: Record<string, XY[]>; size?: Record<string, number>; guides?: Seg[]; dims?: Dim[]; loupe?: XY | null; hover?: XY | null;
-  box?: [XY, XY]; pen?: XY[]; rect?: [XY, XY]; moveLine?: [XY, XY]; note?: string; rot?: Record<string, number>; lock?: 0 | 1; cal?: [XY, XY] };
+  box?: [XY, XY]; pen?: XY[]; rect?: [XY, XY]; circle?: [XY, number]; closeAt?: XY | null; willClose?: boolean; moveLine?: [XY, XY]; note?: string; rot?: Record<string, number>; lock?: 0 | 1; cal?: [XY, XY] };
 type Gesture =
   | { k: "pan"; sx: number; sy: number; cx: number; cy: number; moved: boolean; sid: string | null }
   | { k: "pinch"; d0: number; m0: XY; s0: number; w0: XY }
@@ -133,6 +133,7 @@ type Gesture =
   | { k: "img"; start: XY; x0: number; y0: number }
   | { k: "pen"; pts: XY[]; sid: string | null }
   | { k: "rect"; a: XY; sid: string | null }
+  | { k: "circle"; c: XY; sid: string | null }
   | { k: "box"; a: XY; sid: string | null; down: XY }
   | { k: "move"; start: XY; ids: string[]; down: XY; moved: boolean; sid: string | null }
   | { k: "vertex"; id: string; i: number }
@@ -140,7 +141,8 @@ type Gesture =
   | { k: "rot"; c: XY; a0: number; ids: string[] }
   | { k: "scale"; ids: string[]; anchor: XY; corner: XY }
   | { k: "tap"; h: string; down: XY; moved: boolean };
-type Keypad = { title: string; value: number; apply: (ft: number) => void };
+/** `next`: Tab from the inches saves this length and moves on to the next side's (ArcSite; David 2026-12-09) */
+type Keypad = { title: string; value: number; apply: (ft: number) => void; next?: (ft: number) => void };
 
 const UNIT_LABEL: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hr" };
 const svg = (d: string, cls = "h-6 w-6") => <svg viewBox="0 0 24 24" className={cls} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>;
@@ -155,6 +157,7 @@ const ICON = {
   lines: "M4 6h6v8h10M4 6h.01M20 14h.01",
   pen: "M2 14c2-6 4-6 6 0s4 6 6 0 4-6 6 0",
   rect: "M4 6h16v12H4z",
+  circle: "M12 4a8 8 0 100 16 8 8 0 000-16zM12 12h8",
   symbol: "M12 3a9 9 0 100 18 9 9 0 000-18zM12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4",
   moasure: "M5 4h11a3 3 0 013 3v9l-3 4H5zM9 9v3M12 9v5M15 9v3",
   distance: "M3 12h18M3 8v8M21 8v8M7 10l-4 2 4 2M17 10l4 2-4 2",
@@ -185,6 +188,7 @@ const ICON = {
   lineStyle: "M3 6h18M3 12h4M10 12h4M17 12h4M3 18h.01M7 18h.01M11 18h.01M15 18h.01M19 18h.01",
   front: "M8 8h12v12H8zM4 4h10v3M4 4v10h3",
   calibrate: "M3 17L17 3l4 4L7 21zM7 13l2 2M10 10l2 2M13 7l2 2",
+  search: "M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l5 5",
 };
 type ToolDef = { key: Tool | "moasure" | "image"; label: string; icon: string; measure?: boolean };
 const MENUS: Record<Exclude<Group, "product">, ToolDef[]> = {
@@ -192,6 +196,7 @@ const MENUS: Record<Exclude<Group, "product">, ToolDef[]> = {
     { key: "lines", label: "Continuous Lines", icon: ICON.lines },
     { key: "pen", label: "Freehand Forms", icon: ICON.pen },
     { key: "rect", label: "Rectangle", icon: ICON.rect },
+    { key: "circle", label: "Circle", icon: ICON.circle },
     { key: "symbol", label: "Symbols", icon: ICON.symbol },
     { key: "moasure", label: "Measure with Moasure app", icon: ICON.moasure },
     { key: "image", label: "Add image (Moasure layout, plan)", icon: ICON.image },
@@ -201,6 +206,7 @@ const MENUS: Record<Exclude<Group, "product">, ToolDef[]> = {
     { key: "distance", label: "Distance", icon: ICON.distance },
     { key: "lines", label: "Area - Polygon", icon: ICON.areaPoly, measure: true },
     { key: "rect", label: "Area - Rectangle", icon: ICON.areaBox, measure: true },
+    { key: "circle", label: "Area - Circle", icon: ICON.circle, measure: true },
     { key: "fill", label: "Area - Pick Internal Point", icon: ICON.pick, measure: true },
   ],
   annotate: [
@@ -215,6 +221,7 @@ const PRODUCT_TOOLS: Record<ShapeKind, ToolDef[]> = {
   area: [
     { key: "fill", label: "Fill Area - Pick Internal Point", icon: ICON.pick },
     { key: "rect", label: "Draw Area - Rectangle", icon: ICON.areaBox },
+    { key: "circle", label: "Draw Area - Circle", icon: ICON.circle },
     { key: "lines", label: "Draw Area - Polygon", icon: ICON.areaPoly },
     { key: "pen", label: "Draw Area - Freehand", icon: ICON.pen },
   ],
@@ -251,8 +258,9 @@ const HINT: Record<Exclude<Tool, "select">, string> = {
   multi: "Tap shapes to add or take them out, or drag a box. Drag any picked shape to move them all.",
   lines: "Draw without lifting: a corner goes in wherever you turn. Lines snap to whole feet and straight angles. End on the first corner to close it. Tap off the line to stop.",
   wall: "Draw walls without lifting: a corner goes in wherever you turn. Tap off the wall to stop.",
-  pen: "Draw with your finger or Pencil. End where you started to close the shape.",
+  pen: "Draw with your finger or Pencil. Come back to the green dot to close the shape.",
   rect: "Drag from one corner to the opposite corner.",
+  circle: "Put your finger or Pencil on the middle and drag out to the edge. Tap the size after to type it exactly.",
   symbol: "Tap to place each one.",
   fill: "Tap inside any closed area to fill it.",
   distance: "Drag (or tap twice) from where the measurement starts to where it ends.",
@@ -339,7 +347,10 @@ function LengthPad({ pad, onClose }: { pad: Keypad; onClose: () => void }) {
   const val = on === "ft" ? ft : inch, set = on === "ft" ? setFt : setInch;
   const press = (k: string) => {
     if (k === "del") { set(fresh ? "" : val.slice(0, -1)); setFresh(false); return; }
-    if (k === "tab") { setOn(on === "ft" ? "in" : "ft"); setFresh(true); return; }
+    if (k === "tab") {
+      if (on === "in" && pad.next) { const v = (Number(ft) || 0) + (Number(inch) || 0) / 12; if (v > 0) { pad.next(v); return; } }
+      setOn(on === "ft" ? "in" : "ft"); setFresh(true); return;
+    }
     if (k === "." && (on === "in" || val.includes("."))) return;
     const next = (fresh ? "" : val) + k;
     if (next.replace(".", "").length > 5) return;
@@ -366,7 +377,7 @@ function LengthPad({ pad, onClose }: { pad: Keypad; onClose: () => void }) {
         {["7", "8", "9"].map((d) => <button key={d} onClick={() => press(d)} className={k}>{d}</button>)}
         <button onClick={() => press("del")} className={`${k} text-red-500`} aria-label="Delete">⌫</button>
         {["4", "5", "6"].map((d) => <button key={d} onClick={() => press(d)} className={k}>{d}</button>)}
-        <button onClick={() => press("tab")} className={`${k} text-xl`} aria-label="Feet / inches">{on === "ft" ? "in →" : "← ft"}</button>
+        <button onClick={() => press("tab")} className={`${k} text-xl`} aria-label={on === "in" && pad.next ? "Next side" : "Feet / inches"}>{on === "ft" ? "in →" : pad.next ? "next ⇥" : "← ft"}</button>
         {["1", "2", "3"].map((d) => <button key={d} onClick={() => press(d)} className={k}>{d}</button>)}
         <button onClick={done} className="row-span-2 flex items-center justify-center bg-green-500 text-3xl text-white active:bg-green-600" aria-label="Done">✓</button>
         <button onClick={() => press("0")} className={`${k} col-span-2`}>0</button>
@@ -397,7 +408,9 @@ export function SiteDrawingEditor(p: Props) {
   /** Which pop-up sits above the bottom bar: Rotate's angles, Line's styles and colours, or Layer's front/back */
   const [pop, setPop] = useState<"turn" | "style" | "layer" | "rolls" | "fillpick" | null>(null);
   const [sat, setSat] = useState<SatFit>(p.data.sat ?? { rot: 0, scale: 1, dx: 0, dy: 0 });
-  const [bgMenu, setBgMenu] = useState<"menu" | "rotate" | "image" | null>(null);
+  const [bgMenu, setBgMenu] = useState<"menu" | "rotate" | "image" | "find" | null>(null);
+  /** Find address on the satellite (David 2026-12-09): what was typed, the matches, and whether the drawing moves along */
+  const [find, setFind] = useState<{ q: string; busy: boolean; spots: { label: string; lat: number; lng: number }[]; error?: string; bring: boolean }>({ q: "", busy: false, spots: [], bring: true });
   /** Add image (David 2026-12-09): a Moasure layout / screenshot / plan under the drawing to trace over */
   const [trace, setTrace] = useState<TraceFit | null>(p.data.trace ?? null);
   const traceInput = useRef<HTMLInputElement>(null);
@@ -598,7 +611,7 @@ export function SiteDrawingEditor(p: Props) {
   }, []);
 
   // ───── finishing shapes ─────
-  const finishShape = useCallback((ptsFt: XY[], kind: ShapeKind, opts: { wall?: boolean; dimension?: boolean; lock?: Shape["lock"]; fill?: string | null; house?: boolean; patio?: boolean } = {}) => {
+  const finishShape = useCallback((ptsFt: XY[], kind: ShapeKind, opts: { wall?: boolean; dimension?: boolean; lock?: Shape["lock"]; fill?: string | null; house?: boolean; patio?: boolean; circle?: boolean } = {}) => {
     const product = drawAs.productId ? productById.get(drawAs.productId) : undefined;
     // A border or curbing product closed into a loop stays a line (its linear feet), not a pink-filled area
     if (kind === "area" && !drawAs.measure && ((product && categoryOf(drawCategory(product)).kind === "line") || (!product && drawAs.category && categoryOf(drawAs.category).kind === "line"))) {
@@ -625,7 +638,7 @@ export function SiteDrawingEditor(p: Props) {
     const same = shapes.filter((s) => s.label.startsWith(base)).length;
     const look = product && (kind === "line" || kind === "area") && !opts.wall && !opts.dimension ? looks[product.id] : null;
     const s: Shape = { id: rid(), kind, category, label: `${base}${same ? ` ${same + 1}` : ""}`, points: pts, items, ...(opts.lock ? { lock: opts.lock } : {}), ...(opts.fill && kind === "area" ? { fill: opts.fill } : {}),
-      ...(look?.color ? { color: look.color } : {}), ...(look?.dash ? { dash: look.dash } : {}) };
+      ...(look?.color ? { color: look.color } : {}), ...(look?.dash ? { dash: look.dash } : {}), ...(opts.circle && kind === "area" ? { circle: true } : {}) };
     commit([...shapes, s]);
     return s;
   }, [drawAs, kits, symbolCat, productById, shapes, commit, frame, symbolById, looks]);
@@ -746,6 +759,17 @@ export function SiteDrawingEditor(p: Props) {
   const spaceDown = useRef(false);
   const localXY = (e: { clientX: number; clientY: number }): XY => { const r = box.current!.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   const tolFt = 14 / view.s;
+  /** Freehand Forms: the closed loop this stroke makes, if any (ending near the start, crossing over it, or a short tail). Pipe,
+   *  wire and border products only close when the stroke really ends back on its start. */
+  const penLoop = (pts: XY[]): XY[] | null => {
+    let path = 0;
+    for (let i = 1; i < pts.length; i++) path += dist(pts[i - 1], pts[i]);
+    const px = path * view.s;
+    if (px < 80 || pts.length < 4) return null;
+    const lineOnly = !drawAs.measure && !!drawAs.category && categoryOf(drawAs.category).kind === "line";
+    if (lineOnly) return dist(pts[0], pts[pts.length - 1]) * view.s < 30 ? pts : null;
+    return closeStroke(pts, Math.max(48, Math.min(px * 0.15, 120)) / view.s);
+  };
   const loupeFor = (e: { pointerType: string }, sp: XY) => (e.pointerType === "mouse" ? null : sp);
 
   const snapDraw = (raw: XY, last: XY | null, cur: XY[] = draft) => {
@@ -768,7 +792,7 @@ export function SiteDrawingEditor(p: Props) {
     setMenu(null); setPergolaMenu(false); setDoorMenu(false);
     if (pointers.current.size === 2) {
       // second finger: whatever the first finger started becomes a pinch (an unfinished drag is dropped)
-      if (g.current?.k === "pen" || g.current?.k === "rect" || g.current?.k === "box") setLive({});
+      if (g.current?.k === "pen" || g.current?.k === "rect" || g.current?.k === "circle" || g.current?.k === "box") setLive({});
       if (g.current && ["move", "vertex", "edge", "rot", "scale"].includes(g.current.k)) setLive({});
       const [a, b] = [...pointers.current.values()];
       const m0: XY = [(a.x + b.x) / 2, (a.y + b.y) / 2];
@@ -833,6 +857,7 @@ export function SiteDrawingEditor(p: Props) {
       }
       case "pen": g.current = { k: "pen", pts: [w], sid }; setLive({ pen: [w], loupe: loupeFor(e, sp) }); return;
       case "rect": { const a = snapPoint(w, { pts: cornersExcept(), segs: segsExcept(), tolFt, step }).p; g.current = { k: "rect", a, sid }; setLive({ rect: [a, a], loupe: loupeFor(e, sp) }); return; }
+      case "circle": { const c = snapPoint(w, { pts: cornersExcept(), segs: segsExcept(), tolFt, step }).p; g.current = { k: "circle", c, sid }; setLive({ circle: [c, 0], loupe: loupeFor(e, sp) }); return; }
       default: g.current = { k: "tap", h: `tool:${tool}`, down: sp, moved: false };
     }
   };
@@ -912,7 +937,8 @@ export function SiteDrawingEditor(p: Props) {
       case "pen": {
         const last = G.pts[G.pts.length - 1];
         if (dist(last, w) * view.s < 2) return;
-        G.pts.push(w); setLive({ pen: [...G.pts], loupe: loupeFor(e, sp) });
+        G.pts.push(w);
+        setLive({ pen: [...G.pts], loupe: loupeFor(e, sp), closeAt: G.pts[0], willClose: !!penLoop(G.pts) });
         return;
       }
       case "rect": {
@@ -922,6 +948,13 @@ export function SiteDrawingEditor(p: Props) {
         const dims: Dim[] = x1 - x0 > 0 && y1 - y0 > 0 ? [{ a: [x0, y0], b: [x1, y0], text: fmtFt(x1 - x0), color: "#2563eb", off: -22 }, { a: [x0, y1], b: [x0, y0], text: fmtFt(y1 - y0), color: "#2563eb", off: -22 }] : [];
         setLive({ rect: [G.a, b], dims: [...dims, ...greenGuides([[x0, (y0 + y1) / 2], [(x0 + x1) / 2, y0]], segsExcept())], loupe: loupeFor(e, sp),
           note: x1 - x0 > 0 && y1 - y0 > 0 ? `${Math.round((x1 - x0) * (y1 - y0)).toLocaleString()} sq ft` : undefined });
+        return;
+      }
+      case "circle": {
+        const r = Math.round(dist(G.c, w) / (step / 2)) * (step / 2);
+        const area = Math.PI * r * r;
+        setLive({ circle: [G.c, r], loupe: loupeFor(e, sp), dims: r > 0 ? [{ a: G.c, b: [G.c[0] + r, G.c[1]], text: fmtFt(r), color: "#2563eb", off: 0 }] : [],
+          note: r > 0 ? `${fmtFt(r * 2)} across · ${Math.round(area).toLocaleString()} sq ft` : undefined });
         return;
       }
       case "box": setLive({ box: [G.a, w] }); return;
@@ -986,8 +1019,10 @@ export function SiteDrawingEditor(p: Props) {
         const nwRaw = w[0] - an[0], nhRaw = w[1] - an[1];
         const nw = Math.abs(ow) < 1e-6 ? ow : Math.sign(nwRaw || ow) * Math.max(step, Math.round(Math.abs(nwRaw) / step) * step);
         const nh = Math.abs(oh) < 1e-6 ? oh : Math.sign(nhRaw || oh) * Math.max(step, Math.round(Math.abs(nhRaw) / step) * step);
-        const sx = Math.abs(ow) < 1e-6 ? 1 : nw / ow, sy = Math.abs(oh) < 1e-6 ? 1 : nh / oh;
+        let sx = Math.abs(ow) < 1e-6 ? 1 : nw / ow, sy = Math.abs(oh) < 1e-6 ? 1 : nh / oh;
         const single = G.ids.length === 1 ? shapes.find((s) => s.id === G.ids[0]) : null;
+        // a circle stays round: both ways grow by the bigger stretch
+        if (single?.circle) { const k = Math.abs(sx) > Math.abs(sy) ? Math.abs(sx) : Math.abs(sy); sx = Math.sign(sx || 1) * k; sy = Math.sign(sy || 1) * k; }
         if (single?.kind === "count" && single.points.length === 1) {
           const sz = Math.max(0.5, Math.abs(nw));
           setLive({ size: { [single.id]: sz }, note: `${fmtFt(sz)} wide` });
@@ -995,7 +1030,8 @@ export function SiteDrawingEditor(p: Props) {
         }
         const preview: Record<string, XY[]> = {};
         for (const id of G.ids) preview[id] = (ftOf.get(id) ?? []).map(([x, y]) => [an[0] + (x - an[0]) * sx, an[1] + (y - an[1]) * sy]);
-        const x0 = Math.min(an[0], an[0] + nw), x1 = Math.max(an[0], an[0] + nw), y0 = Math.min(an[1], an[1] + nh), y1 = Math.max(an[1], an[1] + nh);
+        const fw = ow * sx, fh = oh * sy;
+        const x0 = Math.min(an[0], an[0] + fw), x1 = Math.max(an[0], an[0] + fw), y0 = Math.min(an[1], an[1] + fh), y1 = Math.max(an[1], an[1] + fh);
         setLive({ preview, loupe: loupeFor(e, sp), dims: [{ a: [x0, y0], b: [x1, y0], text: fmtFt(x1 - x0), color: "#2563eb", off: -26 }, { a: [x0, y1], b: [x0, y0], text: fmtFt(y1 - y0), color: "#2563eb", off: -26 }] });
         return;
       }
@@ -1070,11 +1106,27 @@ export function SiteDrawingEditor(p: Props) {
         if (pts.length < 3 || Math.hypot(sp[0] - toS(pts[0])[0], sp[1] - toS(pts[0])[1]) < 6 && pts.length < 6) { cancelDraw(); if (G.sid) pick([G.sid]); return; }
         let path = 0;
         for (let i = 1; i < pts.length; i++) path += dist(pts[i - 1], pts[i]);
-        const a = pts[0], b = pts[pts.length - 1], pathPx = path * view.s;
-        const closed = pathPx > 80 && dist(a, b) * view.s < Math.max(36, pathPx * 0.08);
-        const eps = 1.5 / view.s;
-        const simple = closed ? simplifyLoop(pts, eps) : simplifyPath(pts, eps);
-        const s = closed && simple.length >= 3 ? finishShape(simple, "area") : simple.length >= 2 && pathPx > 20 ? finishShape(simple, "line") : null;
+        const pathPx = path * view.s, eps = 1.5 / view.s;
+        const loop = penLoop(pts);
+        if (loop) {
+          const simple = simplifyLoop(loop, eps);
+          if (simple.length >= 3) { afterDraw(finishShape(simple, "area")); return; }
+        }
+        if (pathPx <= 20) { afterDraw(null); return; }
+        // an open stroke: its ends join any line or corner they finish on, so Fill can find the closed area
+        const open = simplifyPath(pts, eps);
+        const near = (q: XY) => snapPoint(q, { pts: cornersExcept(), segs: segsExcept(), tolFt: 22 / view.s, step, free: false });
+        const stick = (q: XY) => { const sn = near(q); return sn.on === "point" || sn.on === "line" ? sn.p : q; };
+        if (open.length >= 2) { open[0] = stick(open[0]); open[open.length - 1] = stick(open[open.length - 1]); }
+        afterDraw(open.length >= 2 ? finishShape(open, "line") : null);
+        return;
+      }
+      case "circle": {
+        const c = live.circle;
+        setLive({});
+        if (!c || c[1] < 0.25) { cancelDraw(); if (G.sid) pick([G.sid]); return; }
+        const s = finishShape(circlePoints(c[0], c[1]), "area", { circle: true });
+        if (s) setFlash(`${s.label}: ${fmtFt(c[1] * 2)} across = ${Math.round(Math.PI * c[1] * c[1]).toLocaleString()} sq ft`);
         afterDraw(s);
         return;
       }
@@ -1160,15 +1212,34 @@ export function SiteDrawingEditor(p: Props) {
       setPad({ title: "Length of this side", value: L, apply: (v) => { const u: XY = [(b[0] - a[0]) / L, (b[1] - a[1]) / L]; setDraft([...draft.slice(0, -1), [a[0] + u[0] * v, a[1] + u[1] * v]]); } });
       return;
     }
+    if (h.startsWith("dia:")) {
+      const id = h.slice(4), s = shapes.find((x) => x.id === id), pts = ftOf.get(id);
+      if (!s || !pts?.length) return;
+      const b = bbox(pts), c: XY = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2], d0 = b.x1 - b.x0;
+      setPad({ title: `Circle size across (${s.label || "Circle"})`, value: d0, apply: (v) => { if (v > 0 && d0 > 0) setPts({ [id]: pts.map((q) => [c[0] + (q[0] - c[0]) * (v / d0), c[1] + (q[1] - c[1]) * (v / d0)] as XY) }); } });
+      return;
+    }
     if (h.startsWith("dim:")) {
-      const [, id, ks] = h.split(":"), k = Number(ks), s = shapes.find((x) => x.id === id), pts = ftOf.get(id);
-      if (!s || !pts) return;
-      const closed = s.kind === "area", a = pts[k], b = pts[(k + 1) % pts.length];
-      if (s.category === "dimension") { setFlash("A measurement shows the distance. Drag its ends to change it."); return; }
-      if (s.lock && k % 2 === s.lock.e) { setFlash(`Turf rolls are ${fmtFt(s.lock.w)} wide, so this side stays. Tap a long side to change the length.`); return; }
-      setPad({ title: `Side length (${s.label || categoryOf(s.category).label})`, value: dist(a, b), apply: (v) => setPts({ [id]: setEdgeLength(pts, k, closed, v) }) });
+      const [, id, ks] = h.split(":"), s = shapes.find((x) => x.id === id);
+      if (s?.category === "dimension") { setFlash("A measurement shows the distance. Drag its ends to change it."); return; }
+      if (s?.lock && Number(ks) % 2 === s.lock.e) { setFlash(`Turf rolls are ${fmtFt(s.lock.w)} wide, so this side stays. Tap a long side to change the length.`); return; }
+      openSide(id, Number(ks));
     }
   };
+  /** The number pad for one side's length. Tab after the inches saves it and opens the next side (round the shape). */
+  const openSide = (id: string, k: number) => {
+    const s = shapes.find((x) => x.id === id), pts = ftOf.get(id);
+    if (!s || !pts || pts.length < 2) return;
+    const closed = s.kind === "area", n = closed ? pts.length : pts.length - 1, a = pts[k], b = pts[(k + 1) % pts.length];
+    if (!a || !b) return;
+    // the next side that can change: not a turf roll's fixed width
+    let nk = -1;
+    for (let j = 1; j < n; j++) { const c = (k + j) % n; if (!closed && c <= k) break; if (!(s.lock && c % 2 === s.lock.e)) { nk = c; break; } }
+    const apply = (v: number) => setPts({ [id]: setEdgeLength(pts, k, closed, v) });
+    setPad({ title: `Side ${k + 1} of ${n} (${s.label || categoryOf(s.category).label})`, value: dist(a, b), apply,
+      ...(nk >= 0 ? { next: (v: number) => { apply(v); setTimeout(() => openSideRef.current(id, nk), 0); } } : {}) });
+  };
+  const openSideRef = useRef(openSide); openSideRef.current = openSide;
 
   const onWheel = (e: React.WheelEvent) => {
     if (!box.current) return;
@@ -1287,6 +1358,28 @@ export function SiteDrawingEditor(p: Props) {
   };
   // ───── the satellite picture: turned and scaled to line up (calibration) ─────
   const satFit = (next: SatFit) => { setSat(next); later(); };
+  /** Find address: look the typed address up */
+  const runFind = async (q: string) => {
+    if (!q.trim()) return;
+    setFind((f) => ({ ...f, q, busy: true, error: undefined, spots: [] }));
+    const r = await findDrawingSpot(p.id, q).catch(() => ({ ok: false as const, error: "Couldn't look that up. Check the signal and try again." }));
+    setFind((f) => ({ ...f, busy: false, spots: r.ok ? r.spots : [], error: r.ok ? undefined : r.error }));
+  };
+  /** Find address: the satellite jumps to the picked spot; the drawing (and image) can come along so it sits on the right house */
+  const goToSpot = (lat: number, lng: number, bring: boolean) => {
+    const q = frame.toFt([lat, lng]);
+    if (bring && shapes.length) {
+      const all = shapes.flatMap((s) => ftOf.get(s.id) ?? []), b = bbox(all), d = sub(q, [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2]);
+      setPts(Object.fromEntries(shapes.map((s) => [s.id, (ftOf.get(s.id) ?? []).map((x) => add(x, d))])));
+      if (trace) setTrace({ ...trace, x: trace.x + d[0], y: trace.y + d[1] });
+    }
+    setSat({ rot: 0, scale: 1, dx: 0, dy: 0 });
+    setSatellite(true);
+    setView({ cx: q[0], cy: q[1], s: Math.min(200, Math.max(0.3, 1 / ftPerPxAt(lat, 20))) });
+    setBgMenu(null); setFind((f) => ({ ...f, spots: [] }));
+    setFlash(bring && shapes.length ? "Moved to that address. Your drawing came along." : "Moved to that address.");
+    later();
+  };
   /** Turns the satellite picture around the middle of the screen. */
   const rotateSat = (deg: number) => {
     const c: XY = [view.cx, view.cy], a = (deg * Math.PI) / 180, [tx, ty] = [sat.dx - c[0], sat.dy - c[1]];
@@ -1832,6 +1925,11 @@ export function SiteDrawingEditor(p: Props) {
   /** Dimensions on every side of a shape, outside it. */
   const sideDims = (s: Shape, pts: XY[], color: string, tappable: boolean): Dim[] => {
     if (s.kind !== "area" && s.kind !== "line") return [];
+    if (s.circle && pts.length > 2) {
+      // a circle: its size across, shown just above it (tap it to type the size)
+      const b = bbox(pts), c: XY = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2], r = (b.x1 - b.x0) / 2;
+      return [{ a: [c[0] - r, b.y0], b: [c[0] + r, b.y0], text: `⌀ ${fmtFt(r * 2)}`, color, off: -22, h: tappable ? `dia:${s.id}` : undefined }];
+    }
     if (pts.length > 12) return []; // freehand curves: no side lengths (ArcSite doesn't either)
     const closed = s.kind === "area", n = pts.length, c = closed ? centroid(pts) : null, out: Dim[] = [];
     for (let k = 0; k < (closed ? n : n - 1); k++) {
@@ -1989,7 +2087,18 @@ export function SiteDrawingEditor(p: Props) {
         els.push(dimEl({ a, b, text: fmtFt(dist(a, b)), color: "#2563eb", off: 22, h: "dd" }, "ddim"));
       }
     }
-    if (live.pen && live.pen.length > 1) els.push(<path key="pen" d={pathD(live.pen.map(toS), false)} fill="none" stroke={satellite ? "#fff" : "#111827"} strokeWidth={2.4} strokeLinejoin="round" style={{ pointerEvents: "none" }} />);
+    if (live.pen && live.pen.length > 1) {
+      // the start shows as a dot; it turns green with a light fill once letting go would close the shape
+      if (live.willClose) els.push(<path key="penfill" d={pathD(live.pen.map(toS), true)} fill="rgba(22,163,74,.12)" stroke="none" style={{ pointerEvents: "none" }} />);
+      els.push(<path key="pen" d={pathD(live.pen.map(toS), false)} fill="none" stroke={satellite ? "#fff" : "#111827"} strokeWidth={2.4} strokeLinejoin="round" style={{ pointerEvents: "none" }} />);
+      if (live.closeAt) { const P = toS(live.closeAt); els.push(<circle key="pen0" cx={P[0]} cy={P[1]} r={live.willClose ? 11 : 7} fill={live.willClose ? "#16a34a" : "#fff"} stroke={live.willClose ? "#fff" : "#16a34a"} strokeWidth={2.5} style={{ pointerEvents: "none" }} data-testid={live.willClose ? "pen-will-close" : undefined} />); }
+    }
+    if (live.circle && live.circle[1] > 0) {
+      const C = toS(live.circle[0]), r = live.circle[1] * view.s;
+      els.push(<circle key="lc" cx={C[0]} cy={C[1]} r={r} fill={drawAs.productId ? "rgba(34,197,94,.18)" : "rgba(37,99,235,.06)"} stroke={satellite ? "#fff" : "#111827"} strokeWidth={2.4} style={{ pointerEvents: "none" }} />);
+      els.push(<circle key="lcc" cx={C[0]} cy={C[1]} r={3.5} fill="#2563eb" style={{ pointerEvents: "none" }} />);
+      if (live.note) els.push(<text key="lcn" x={C[0]} y={C[1] + Math.max(24, r + 22)} textAnchor="middle" fontSize={14} fontWeight={600} fill="#0f172a" stroke="#fff" strokeWidth={3} paintOrder="stroke" style={{ pointerEvents: "none" }}>{live.note}</text>);
+    }
     if (live.rect) {
       const [a, b] = live.rect, A = toS(a), B = toS(b);
       els.push(<rect key="lr" x={Math.min(A[0], B[0])} y={Math.min(A[1], B[1])} width={Math.abs(B[0] - A[0])} height={Math.abs(B[1] - A[1])} fill={drawAs.productId ? "rgba(34,197,94,.18)" : "rgba(37,99,235,.06)"} stroke={satellite ? "#fff" : "#111827"} strokeWidth={2.4} style={{ pointerEvents: "none" }} />);
@@ -2006,7 +2115,7 @@ export function SiteDrawingEditor(p: Props) {
     if (live.hover && (tool === "lines" || tool === "wall" || tool === "distance")) { const P = toS(live.hover); els.push(<circle key="hv" cx={P[0]} cy={P[1]} r={5} fill="#2563eb" stroke="#fff" strokeWidth={2} style={{ pointerEvents: "none" }} />); }
     // Moasure outline being lined up
     if (placed) placed.rows.forEach((r, k) => { const S = placed.pts[k].map((q) => toS(frame.toFt(q))); els.push(<path key={`pl${k}`} d={pathD(S, r.closed)} fill={r.closed ? "rgba(124,58,237,.12)" : "none"} stroke="#7c3aed" strokeWidth={2.5} strokeDasharray="8 6" style={{ pointerEvents: "none" }} />); });
-    if (live.note && !live.rect) els.push(<text key="note" x={W / 2} y={70} textAnchor="middle" fontSize={15} fontWeight={700} fill="#0f172a" stroke="#fff" strokeWidth={4} paintOrder="stroke">{live.note}</text>);
+    if (live.note && !live.rect && !live.circle) els.push(<text key="note" x={W / 2} y={70} textAnchor="middle" fontSize={15} fontWeight={700} fill="#0f172a" stroke="#fff" strokeWidth={4} paintOrder="stroke">{live.note}</text>);
     return els;
   })();
 
@@ -2509,6 +2618,7 @@ export function SiteDrawingEditor(p: Props) {
                   <span className="w-4">{satellite === on ? "✓" : ""}</span>{l}</button>))}
               {satellite && <>
                 <div className="my-1 border-t border-slate-100" />
+                <button role="menuitem" onClick={() => { cancelDraw(); pick([]); setFind((f) => ({ ...f, q: f.q || p.customer.address, spots: [], error: undefined })); setBgMenu("find"); }} className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left font-medium text-slate-700 hover:bg-slate-50" data-testid="find-address">{svg(ICON.search, "h-4 w-4")}Find address</button>
                 <button role="menuitem" onClick={() => { cancelDraw(); pick([]); setTool("calibrate"); setBgMenu(null); }} className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left font-medium text-slate-700 hover:bg-slate-50">{svg(ICON.calibrate, "h-4 w-4")}Calibrate scale</button>
                 <button role="menuitem" onClick={() => { cancelDraw(); pick([]); setBgMenu("rotate"); }} className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left font-medium text-slate-700 hover:bg-slate-50">{svg(ICON.rotate, "h-4 w-4")}Rotate satellite{sat.rot ? ` (${Math.round(sat.rot)}°)` : ""}</button>
                 {(sat.rot !== 0 || sat.scale !== 1 || sat.dx !== 0 || sat.dy !== 0) && <button role="menuitem" onClick={() => { satFit({ rot: 0, scale: 1, dx: 0, dy: 0 }); setBgMenu(null); }} className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left font-medium text-slate-500 hover:bg-slate-50">↺ Reset satellite{sat.scale !== 1 ? ` (scaled ${Math.round(sat.scale * 1000) / 10}%)` : ""}</button>}
@@ -2576,6 +2686,23 @@ export function SiteDrawingEditor(p: Props) {
           </div>)}
 
         {/* Turning the satellite picture so the house sits square on the grid */}
+        {bgMenu === "find" && (
+          <div className="absolute inset-x-2 top-3 z-[1004] rounded-2xl bg-white p-3 shadow-2xl md:left-7 md:right-auto md:w-[26rem]" data-testid="find-panel">
+            <div className="flex items-center gap-2">
+              <p className="flex-1 text-sm font-bold text-slate-900">Find address</p>
+              <button onClick={() => setBgMenu(null)} className="-mr-1 rounded-full p-2 text-slate-500 hover:bg-slate-100" aria-label="Close">✕</button>
+            </div>
+            <p className="text-xs text-slate-500">Satellite on the wrong house? Type the right address and pick it.</p>
+            <form className="mt-2 flex gap-2" onSubmit={(e) => { e.preventDefault(); void runFind(find.q); }}>
+              <input value={find.q} onChange={(e) => setFind({ ...find, q: e.target.value })} placeholder="123 E Main St, Mesa" autoFocus enterKeyHint="search" className={field} aria-label="Address" data-testid="find-input" />
+              <button type="submit" disabled={find.busy || !find.q.trim()} className={`${btn} shrink-0 bg-orange-600 text-white`}>{find.busy ? "…" : "Search"}</button>
+            </form>
+            {shapes.length > 0 && <label className="mt-2 flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={find.bring} onChange={(e) => setFind({ ...find, bring: e.target.checked })} className="h-5 w-5 accent-orange-600" />Move my drawing there too</label>}
+            {find.error && <p className="mt-2 text-sm text-red-600">{find.error}</p>}
+            {find.spots.length > 0 && <ul className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-200" data-testid="find-results">
+              {find.spots.map((x, i) => <li key={i}><button onClick={() => goToSpot(x.lat, x.lng, find.bring)} className="flex w-full items-center gap-2 px-3 py-3 text-left text-sm text-slate-800 hover:bg-slate-50">📍 <span className="min-w-0 flex-1">{x.label}</span></button></li>)}
+            </ul>}
+          </div>)}
         {bgMenu === "rotate" && (
           <div className={`${bottomSpot} w-[min(30rem,calc(100%-1.5rem))] rounded-2xl bg-white p-3 shadow-2xl`} data-testid="sat-rotate">
             <p className="text-xs text-slate-600">Turn the satellite picture until the house lines up with the grid. Your lines stay where they are.</p>
@@ -2731,7 +2858,7 @@ export function SiteDrawingEditor(p: Props) {
         {panel === "list" && listPanel}
         {panel === "quote" && quotePanel}
         {panel === "import" && importPanel}
-        {pad && <LengthPad pad={pad} onClose={() => setPad(null)} />}
+        {pad && <LengthPad key={pad.title} pad={pad} onClose={() => setPad(null)} />}
 
         {problem && (
           <div className="absolute inset-x-3 top-16 z-[1004] mx-auto max-w-md rounded-xl bg-red-600 px-4 py-3 text-sm text-white shadow-xl">

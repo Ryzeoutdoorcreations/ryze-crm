@@ -64,6 +64,18 @@ async function census(a: Addr): Promise<[number, number] | "nomatch" | null> {
   } catch { return null; }
 }
 
+/** Census matches for a typed one-line address (the drawing's satellite address search). [] when none or the lookup fails. */
+export async function censusSearch(text: string): Promise<{ label: string; lat: number; lng: number }[]> {
+  const one = /\b(az|arizona)\b/i.test(text) ? text : `${text}, AZ`;
+  const url = `https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?benchmark=Public_AR_Current&format=json&address=${encodeURIComponent(one)}`;
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(5000), cache: "no-store" });
+    if (!res.ok) return [];
+    const ms = ((await res.json())?.result?.addressMatches ?? []) as { matchedAddress?: string; coordinates?: { x: number; y: number } }[];
+    return ms.slice(0, 5).flatMap((m) => m.coordinates && typeof m.coordinates.y === "number" ? [{ label: m.matchedAddress ?? text, lat: m.coordinates.y, lng: m.coordinates.x }] : []);
+  } catch { return []; }
+}
+
 /**
  * Locates many addresses at once. Cached ones are instant; up to `lookups` new street addresses are looked up
  * (5 at a time) and the rest fall back to the city centre for now and are looked up on a later visit.

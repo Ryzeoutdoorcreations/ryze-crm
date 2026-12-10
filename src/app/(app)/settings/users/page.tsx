@@ -6,7 +6,8 @@ import { can } from "@/lib/permissions";
 import { getSetting } from "@/lib/settings";
 import { emailReady } from "@/lib/email";
 import type { WelcomeResult } from "@/lib/welcome-email";
-import { addUser, deleteUser, saveAppLink, updateUser } from "./actions";
+import { addUser, deleteUser, saveAppLink, saveMinAppVersion, updateUser } from "./actions";
+import { appStoreVersion } from "@/lib/app-store";
 import { RepProfileForm } from "@/components/rep-profile-form";
 import { BIO_MAX, DEFAULT_TITLE, TITLE_MAX, repPhotoUrl } from "@/lib/rep-profile";
 import { canManagePaperwork } from "@/lib/onboarding";
@@ -24,11 +25,13 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
   const canEditUsers = can(perms, "settings", "edit");
   const canDelete = can(perms, "settings", "delete");
   const sp = await searchParams;
-  const [users, roles, crew, appLink] = await Promise.all([
+  const [users, roles, crew, appLink, minAppVersion, storeVersion] = await Promise.all([
     db.user.findMany({ where: { deletedAt: null }, orderBy: [{ active: "desc" }, { name: "asc" }], include: { role: true, crewMember: { select: { id: true } } } }),
     db.role.findMany({ orderBy: { name: "asc" } }),
     db.crewMember.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true, userId: true } }),
     getSetting("users.appLink"),
+    getSetting("app.minVersion"),
+    appStoreVersion(),
   ]);
   const canEmail = (await emailReady());
   // Role tabs: All, then one per role that has people in it (with a count).
@@ -192,6 +195,21 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
         <p className="text-xs text-slate-500">Paste the App Store link (or the TestFlight invite link) once the RyzeOS app is out. Until then, login emails tell people to add RyzeOS to their Home Screen.</p>
         <div className="flex flex-wrap gap-2">
           <input name="appLink" type="url" defaultValue={appLink} placeholder="https://apps.apple.com/…" className={`${input} min-w-0 flex-1`} aria-label="App link" />
+          <button className="rounded-md border border-slate-300 px-3 py-1.5 text-sm">Save</button>
+        </div>
+      </form>
+
+      <form action={saveMinAppVersion} className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
+        <p className="font-semibold text-slate-900">App update popup</p>
+        <p className="text-sm text-slate-700">
+          Version on the App Store now: <b>{storeVersion ?? "couldn't reach Apple right now"}</b>
+        </p>
+        <p className="text-xs text-slate-500">When someone opens the iPhone/iPad app on an older version than the App Store has, the home screen shows
+          an &ldquo;Update now&rdquo; popup (with a Later button). It only appears once Apple releases the new version, and never in a browser.
+          To make everyone update, type the oldest version still allowed: anyone older gets the popup with no Later button.</p>
+        <div className="flex flex-wrap gap-2">
+          <input name="minVersion" defaultValue={minAppVersion} placeholder="e.g. 1.7 (blank = just suggest)" inputMode="decimal"
+            className={`${input} min-w-0 flex-1`} aria-label="Oldest app version allowed" />
           <button className="rounded-md border border-slate-300 px-3 py-1.5 text-sm">Save</button>
         </div>
       </form>

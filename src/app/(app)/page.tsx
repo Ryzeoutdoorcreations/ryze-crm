@@ -8,6 +8,7 @@ import { myAppointments } from "@/lib/scope";
 import { quoteOfTheDay } from "@/lib/daily-quote";
 import { azMidnight, addDays } from "@/lib/day-map";
 import { checkinsDueWhere } from "@/lib/no-sale";
+import { AppUpdatePrompt } from "@/components/app-update-prompt";
 
 const AZ = "America/Phoenix";
 const time = (d: Date) => d.toLocaleTimeString("en-US", { timeZone: AZ, hour: "numeric", minute: "2-digit" });
@@ -44,6 +45,7 @@ export default async function Home() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">
+      <AppUpdatePrompt />
       <header>
         <p className="text-sm text-slate-500">{now.toLocaleDateString("en-US", { timeZone: AZ, weekday: "long", month: "long", day: "numeric" })}</p>
         <h1 className="text-3xl font-bold text-slate-900">{hello}, {first}</h1>

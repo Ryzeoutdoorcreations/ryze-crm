@@ -108,6 +108,7 @@ export const SETTING_DEFAULTS = {
   "celebrations.enabled": 1,
   // Link to the RyzeOS iPhone/iPad app (App Store or TestFlight invite) put in new users' login emails. Empty = tell them to add ryzeos.net to their Home Screen. Edit in Settings > Users.
   "users.appLink": "",
+  "app.minVersion": "", // iPhone/iPad app versions older than this must update (no "Later" on the popup); "" = just suggest the newest App Store version
   "texts.reminderMinutes": 30, // a customer's text nobody has answered for this long (business hours) reminds office staff once; 0 = off
   "ai.enabled": 1, // 1 = the team's AI assistant is on; 0 = off for everyone (Settings > AI assistant)
   "ai.voice": "Algenib", // David 2026-11-29 picked Algenib: Google Cloud voice for reading answers aloud; one of VOICES in src/lib/ai/voice.ts

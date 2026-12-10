@@ -16,6 +16,7 @@ import "server-only";
 import type { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { ensureOps } from "./out-of-town";
+import { applyRaise } from "./price-raise";
 import { audit } from "./audit";
 import { can, type PermissionMap } from "./permissions";
 import { galleryStyles, stylesIn, type GalleryStyle } from "./gallery";
@@ -292,6 +293,8 @@ export async function syncPergolaLines(quoteId: string, design: PergolaDesign | 
   ]);
   // Operations & Logistics once per quote, in-town or out-of-town (David 2026-12-09: designer-only quotes had none)
   await ensureOps(quoteId).catch((e) => console.error("ops line", e));
+  // the rep's price raise covers the rebuilt lines too (src/lib/price-raise.ts)
+  await applyRaise(quoteId);
   // Same as recalc() in quotes/actions: stored total = the largest option minus the discount, and the deal's value follows.
   const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });
   const { total } = applyDiscount(Math.max(0, ...q.options.map((o) => optionTotals(o.lineItems).price)), Number(q.discount));

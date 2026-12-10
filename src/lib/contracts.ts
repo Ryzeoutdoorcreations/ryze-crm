@@ -18,12 +18,13 @@ import { audit } from "./audit";
 import { selectionsForLines, selectionText } from "./selections";
 import { getSetting } from "./settings";
 import { gateMessage, installPhotoGate } from "./photos";
-import { applyDiscount } from "./quote-math";
+import { applyDiscount, raiseTotal } from "./quote-math";
 import { celebrateSignedContract, refreshSaleCard } from "./sale-celebration";
 import { advanceDeal, moveDeal, salesStage, productionStage } from "./sales-flow";
 
 export type ScopeItem = { name: string; description: string | null; quantity: number; unit: string; unitPrice: number; total: number; qtyNote?: string | null };
-export type Scope = { option: string; items: ScopeItem[]; subtotal: number; discount: number; total: number };
+/** raise = how much of the subtotal is the rep's price raise (src/lib/price-raise.ts); the discount limit counts from subtotal − raise */
+export type Scope = { option: string; items: ScopeItem[]; subtotal: number; discount: number; total: number; raise?: number };
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
@@ -53,7 +54,8 @@ export async function createContractFromQuote(quoteId: string, opts: { paymentMe
     name: l.name, description: [l.description, selectionText(sels.get(l.id))].filter(Boolean).join("\n") || null, quantity: Number(l.quantity), unit: l.unit, unitPrice: Number(l.unitPrice), total: r2(Number(l.quantity) * Number(l.unitPrice)), qtyNote: l.qtyNote }));
   const subtotal = r2(items.reduce((s, i) => s + i.total, 0));
   const { total } = applyDiscount(subtotal, Number(q.discount));
-  const scope: Scope = { option: option.name, items, subtotal, discount: r2(subtotal - total), total };
+  const raise = raiseTotal(option.lineItems);
+  const scope: Scope = { option: option.name, items, subtotal, discount: r2(subtotal - total), total, ...(raise > 0 ? { raise } : {}) };
   const [terms, depositPercent] = await Promise.all([getSetting("contracts.terms"), depositPercentFor(opts.paymentMethod)]);
   const deposit = opts.depositAmount ?? r2((total * depositPercent) / 100);
   const contract = await withNumber("contract", (number) => db.contract.create({ data: {

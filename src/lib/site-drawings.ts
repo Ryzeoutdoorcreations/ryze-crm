@@ -14,6 +14,7 @@ import { withAlternatives } from "./arcsite";
 import { opsFor } from "./ops-logistics";
 import { applyTownPricing } from "./out-of-town";
 import { ensureBbqDelivery } from "./bbq-delivery";
+import { applyRaise } from "./price-raise";
 import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, categoryForProduct, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, blockOf, wallBlocks, blocksBought, blockLinePrice, blockNote, isWallInstall, wallColor, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
 import { symbolOf } from "@/components/site-drawing/geometry";
 import { PROPERTY_ORDER } from "@/lib/properties";
@@ -222,6 +223,8 @@ export async function quoteFromDrawing(drawingId: string, userId: string, target
   await applyTownPricing(quoteId, saved ?? ops.far);
   // BBQ island delivery fee once per option with an island (David 2026-12-09)
   await ensureBbqDelivery(quoteId).catch((e) => console.error("bbq delivery line", e));
+  // the rep's price raise covers the drawing's lines too (src/lib/price-raise.ts)
+  await applyRaise(quoteId);
   const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });
   const best = Math.max(0, ...q.options.map((o) => optionTotals(o.lineItems).price));
   const { total } = applyDiscount(best, Number(q.discount));

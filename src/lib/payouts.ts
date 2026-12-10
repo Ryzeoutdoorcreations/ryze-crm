@@ -10,6 +10,7 @@ import { db } from "./db";
 import { getSetting } from "./settings";
 import { changeOrderAdjustLines, scopeLines, type AdjustLine } from "./adjustments";
 import type { Scope } from "./contracts";
+import { offOriginal } from "./quote-math";
 import { goodleapPlans } from "./goodleap-plans";
 import { planFromLoan } from "./goodleap";
 import { isOutOfTown, loadLinks, rateFor, toRateRow, type Links, type RateRow } from "./install-rates";
@@ -75,7 +76,9 @@ export async function repRows(jobIds?: string[], ownerId?: string) {
     const scope = c.scope as unknown as Scope | null;
     const coTotal = r2(j.changeOrders.reduce((s, co) => s + Number(co.total), 0));
     const total = r2(Number(c.total) + coTotal), subtotal = Number(scope?.subtotal ?? total), discount = Number(scope?.discount ?? 0);
-    const discountPct = subtotal > 0 ? r2((discount / subtotal) * 100) : 0;
+    // Price raise (David 2026-12-09): commission is on the raised total, but the discount counts from the price before the raise
+    const raise = Number(scope?.raise ?? 0);
+    const { original, percent: discountPct } = offOriginal(subtotal, discount, raise);
     const loan = loans.find((l) => l.jobId === j.id) ?? loans.find((l) => j.quoteId && l.quoteId === j.quoteId);
     // The plan saved on the quote (rep picked it, or the GoodLeap application sent it), else read off GoodLeap's loan data.
     const loanPlan = !j.quote!.goodleapPlan && loan ? planFromLoan(plans, loan.raw) : null;
@@ -92,7 +95,7 @@ export async function repRows(jobIds?: string[], ownerId?: string) {
       : !j.invoices.length || invoiced < total - 0.01 ? "Not fully invoiced yet"
       : balance > 0.01 ? `$${balance.toLocaleString("en-US", { minimumFractionDigits: 2 })} still to collect` : null;
     return {
-      job: jobInfo(j), rep, plan: j.quote!.goodleapPlan ?? loanPlan?.name ?? null, total, contractTotal: Number(c.total), coTotal, coCount: j.changeOrders.length, subtotal, discount, discountPct, paymentMethod: c.paymentMethod, lender: c.financingLender ?? "GoodLeap", feePct, maxPct, overPct,
+      job: jobInfo(j), rep, plan: j.quote!.goodleapPlan ?? loanPlan?.name ?? null, total, contractTotal: Number(c.total), coTotal, coCount: j.changeOrders.length, subtotal, original, raise, discount, discountPct, paymentMethod: c.paymentMethod, lender: c.financingLender ?? "GoodLeap", feePct, maxPct, overPct,
       ratePct, commission, deductions: deductions.map(dedInfo), dedTotal,
       // Waiting → Ready to pay → Finalized (PM checked it; scheduled for a payday) → Paid (the money went out).
       status: payout ? (payout.paidAt ? ("paid" as const) : ("finalized" as const)) : waiting ? ("waiting" as const) : ("ready" as const), waiting, payout,
@@ -101,9 +104,10 @@ export async function repRows(jobIds?: string[], ownerId?: string) {
 }
 
 /** Commission math, shared by the page preview and the finalize action so they always agree. */
-export function repPay(row: Pick<RepRow, "commission" | "dedTotal" | "discountPct" | "maxPct" | "subtotal">, feePct: number, takeOverage: boolean, other: number) {
+export function repPay(row: Pick<RepRow, "commission" | "dedTotal" | "discountPct" | "maxPct" | "original">, feePct: number, takeOverage: boolean, other: number) {
   const overPct = r2(Math.max(0, row.discountPct + feePct - row.maxPct));
-  const overAmount = r2((overPct / 100) * row.subtotal);
+  // the over-the-limit part is a % of the price before any price raise
+  const overAmount = r2((overPct / 100) * row.original);
   const amount = r2(Math.max(0, row.commission - row.dedTotal - (takeOverage ? overAmount : 0) - other));
   return { overPct, overAmount, amount };
 }

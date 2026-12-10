@@ -12,6 +12,10 @@
 import "server-only";
 import { db } from "@/lib/db";
 import { READY } from "@/lib/photos";
+import { stylesInText } from "@/lib/gallery-words";
+import { jobDetails, type GalleryDetail } from "@/lib/gallery-details";
+
+export type { GalleryDetail };
 
 export type GalleryStyle = { key: string; label: string; keywords: string };
 
@@ -34,12 +38,8 @@ export async function saveGalleryStyles(styles: GalleryStyle[], userId: string) 
   await db.setting.upsert({ where: { key: KEY }, update: { value: styles, updatedById: userId }, create: { key: KEY, value: styles, updatedById: userId } });
 }
 
-const words = (s: GalleryStyle) => s.keywords.split(",").map((w) => w.trim().toLowerCase()).filter(Boolean);
 /** Every style whose words appear in the text (unlike warranty, a job can be several styles). */
-export function stylesIn(text: string, styles: GalleryStyle[]) {
-  const t = text.toLowerCase();
-  return styles.filter((s) => words(s).some((w) => t.includes(w))).map((s) => s.key);
-}
+export const stylesIn = (text: string, styles: GalleryStyle[]) => stylesInText(text, styles);
 
 export { canSeeGallery, canManageGallery, canEditGalleryStyles } from "@/lib/gallery-access";
 
@@ -50,6 +50,8 @@ export type GalleryJob = {
   id: string; number: number; city: string | null; title: string | null; when: string;
   styles: string[]; autoStyles: string[]; manual: boolean; hidden: boolean; coverId: string | null;
   after: GalleryPhoto[]; before: GalleryPhoto[];
+  /** Paver color, turf type, pergola and kitchen colors… found on the signed quote (see gallery-details.ts). */
+  details: GalleryDetail[];
 };
 
 const AFTER_PHASES = ["after", "during"];
@@ -67,11 +69,14 @@ export async function galleryJobs(opts: { manage: boolean }): Promise<GalleryJob
     select: { id: true, number: true, title: true, customerId: true, quoteId: true, completedAt: true, createdAt: true,
       galleryStyles: true, galleryStylesManual: true, galleryHidden: true, galleryCoverId: true,
       property: { select: { city: true } }, customer: { select: { billingCity: true } },
-      quote: { select: { approvedOptionId: true, options: { select: { id: true, selected: true, lineItems: { where: { isOptional: false }, select: { name: true, section: true } } } } } } },
+      quote: { select: { approvedOptionId: true, pergolaDesign: true, bbqDesign: true,
+        options: { select: { id: true, selected: true, lineItems: { where: { isOptional: false }, orderBy: { order: "asc" },
+          select: { name: true, section: true, designKey: true, selections: { select: { group: { select: { name: true } }, option: { select: { name: true } } } } } } } } } } },
   });
   if (!jobs.length) return [];
   const ids = jobs.map((j) => j.id), customers = [...new Set(jobs.map((j) => j.customerId))];
-  const [jobPhotos, surveys] = await Promise.all([
+  const quoteIds = jobs.map((j) => j.quoteId).filter((x): x is string => !!x);
+  const [jobPhotos, surveys, drawings] = await Promise.all([
     db.jobPhoto.findMany({ where: { jobId: { in: ids }, punchItemId: null, ...READY, ...(opts.manage ? {} : { galleryHidden: false }),
       OR: [{ phase: "after" }, { phase: "before" }, { phase: "during", shared: true }] },
       orderBy: [{ takenAt: "asc" }, { createdAt: "asc" }],
@@ -81,6 +86,8 @@ export async function galleryJobs(opts: { manage: boolean }): Promise<GalleryJob
       ...(opts.manage ? {} : { galleryHidden: false }), NOT: { requirement: { requiredToBook: true } } },
       orderBy: [{ takenAt: "asc" }, { createdAt: "asc" }],
       select: { id: true, customerId: true, caption: true, markedUp: true, galleryHidden: true, requirement: { select: { name: true, order: true } } } }),
+    // Site drawings that filled in these quotes (their paver colours).
+    quoteIds.length ? db.siteDrawing.findMany({ where: { quoteId: { in: quoteIds } }, select: { quoteId: true, data: true } }) : [],
   ]);
   const view = (p: { id: string; kind?: string; caption: string | null; markedUp: boolean; galleryHidden: boolean; requirement: { name: string } | null }): GalleryPhoto =>
     ({ id: p.id, video: p.kind === "video", caption: p.caption ?? null, v: p.markedUp ? 2 : 1, ...(p.galleryHidden ? { hidden: true } : {}) });
@@ -96,6 +103,12 @@ export async function galleryJobs(opts: { manage: boolean }): Promise<GalleryJob
     const q = j.quote, opt = q?.options.find((o) => o.id === q.approvedOptionId) ?? q?.options.find((o) => o.selected) ?? q?.options[0];
     const text = [j.title, ...(opt?.lineItems.map((l) => [l.section, l.name].filter(Boolean).join(" ")) ?? [])].filter(Boolean).join(" | ");
     const autoStyles = stylesIn(text, styles);
+    const details = jobDetails({
+      lines: (opt?.lineItems ?? []).map((l) => ({ name: l.name, section: l.section, designKey: l.designKey,
+        picks: l.selections.map((x) => ({ group: x.group.name, option: x.option?.name ?? null })) })),
+      drawings: j.quoteId ? drawings.filter((d) => d.quoteId === j.quoteId).map((d) => d.data) : [],
+      pergola: q?.pergolaDesign ?? null, bbq: q?.bbqDesign ?? null,
+    }, styles);
     const known = new Set(styles.map((s) => s.key));
     const last = after.at(-1);
     const done = j.completedAt ?? last?.takenAt ?? last?.createdAt ?? j.createdAt;
@@ -104,7 +117,7 @@ export async function galleryJobs(opts: { manage: boolean }): Promise<GalleryJob
       hidden: j.galleryHidden, coverId: j.galleryCoverId && after.some((p) => p.id === j.galleryCoverId) ? j.galleryCoverId : null,
       // The finished After photos first (newest last, so the wide finished shot the crew takes last is usually the cover), then shared progress shots.
       after: [...after.filter((p) => p.phase === "after"), ...after.filter((p) => p.phase !== "after")].map((p) => view({ ...p, caption: p.caption ?? (p.requirement?.name && !/every work area/i.test(p.requirement.name) ? p.requirement.name : null) })),
-      before: before.map((p) => view({ ...p, caption: p.caption ?? null })), sort: done.getTime() });
+      before: before.map((p) => view({ ...p, caption: p.caption ?? null })), details, sort: done.getTime() });
   }
   return out.sort((a, b) => b.sort - a.sort).map(({ sort, ...j }) => (void sort, j));
 }

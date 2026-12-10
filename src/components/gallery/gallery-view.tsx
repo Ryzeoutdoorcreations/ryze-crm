@@ -1,6 +1,8 @@
 "use client";
 import Link from "next/link";
 import { createPortal } from "react-dom";
+import { useRouter } from "next/navigation";
+import { uploadMedia } from "@/components/job-photo-upload";
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { setCoverAction, setJobHiddenAction, setJobStylesAction, setPhotoHiddenAction } from "@/app/(app)/gallery/actions";
 
@@ -8,7 +10,14 @@ type Photo = { id: string; video: boolean; caption: string | null; v: number; hi
 type Job = {
   id: string; number: number; city: string | null; title: string | null; when: string;
   styles: string[]; autoStyles: string[]; manual: boolean; hidden: boolean; coverId: string | null; after: Photo[]; before: Photo[];
+  details: Detail[];
 };
+type Detail = { style: string; group: string; value: string };
+/** The detail picked under a style: its group ("Paver color") and value (lower case, so "Slate" and "slate" are one chip). */
+type DetailPick = { group: string; value: string };
+const hasDetail = (j: Job, style: string, d: DetailPick) => j.details.some((x) => x.style === style && x.group === d.group && x.value.toLowerCase() === d.value);
+/** Group order in the second row: the product type first, then colors. */
+const GROUP_ORDER = ["Type", "Top", "Color", "Countertop", "Stucco", "Stone"];
 type Style = { key: string; label: string };
 
 const src = (p: Photo, thumb = false) => `/api/gallery/${p.id}?v=${p.v}${thumb ? "&thumb=1" : ""}`;
@@ -25,6 +34,7 @@ export function GalleryView({ jobs: initial, styles, initialStyle, manage, editS
   const [jobs, setJobs] = useState(initial);
   useEffect(() => setJobs(initial), [initial]);
   const [style, setStyle] = useState(styles.some((s) => s.key === initialStyle) || ["none", "hidden"].includes(initialStyle) ? initialStyle : "");
+  const [detail, setDetail] = useState<DetailPick | null>(null);
   const [open, setOpen] = useState<{ job: number; photo: number } | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -33,6 +43,7 @@ export function GalleryView({ jobs: initial, styles, initialStyle, manage, editS
   const pick = (k: string) => {
     const next = style === k ? "" : k;
     setStyle(next);
+    setDetail(null);
     const u = new URL(window.location.href);
     if (next) u.searchParams.set("style", next); else u.searchParams.delete("style");
     window.history.replaceState(null, "", u);
@@ -42,7 +53,26 @@ export function GalleryView({ jobs: initial, styles, initialStyle, manage, editS
     if (style === "hidden") return jobs.filter((j) => j.hidden);
     const base = jobs.filter((j) => !j.hidden && shown(j.after, manage).length);
     if (style === "none") return base.filter((j) => !j.styles.length);
-    return style ? base.filter((j) => j.styles.includes(style)) : base;
+    const inStyle = style ? base.filter((j) => j.styles.includes(style)) : base;
+    return style && detail ? inStyle.filter((j) => hasDetail(j, style, detail)) : inStyle;
+  }, [jobs, style, manage, detail]);
+  /** The second row under a style: each detail group with its values and how many projects have each. */
+  const groups = useMemo(() => {
+    if (!style || style === "none" || style === "hidden") return [];
+    const m = new Map<string, Map<string, { label: string; n: number }>>();
+    for (const j of jobs) {
+      if (j.hidden || !shown(j.after, manage).length || !j.styles.includes(style)) continue;
+      for (const d of j.details) {
+        if (d.style !== style) continue;
+        const g = m.get(d.group) ?? new Map<string, { label: string; n: number }>();
+        const k = d.value.toLowerCase(), cur = g.get(k);
+        g.set(k, { label: cur?.label ?? d.value, n: (cur?.n ?? 0) + 1 });
+        m.set(d.group, g);
+      }
+    }
+    const rank = (g: string) => (GROUP_ORDER.indexOf(g) + 1 || 50);
+    return [...m.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]))
+      .map(([group, vals]) => ({ group, values: [...vals.entries()].map(([value, v]) => ({ value, ...v })).sort((a, b) => b.n - a.n || a.label.localeCompare(b.label)) }));
   }, [jobs, style, manage]);
   const count = (k: string) => visible.filter((j) => j.styles.includes(k)).length;
   const label = (k: string) => styles.find((s) => s.key === k)?.label ?? k;
@@ -79,6 +109,23 @@ export function GalleryView({ jobs: initial, styles, initialStyle, manage, editS
         {manage && jobs.some((j) => j.hidden) && <button type="button" onClick={() => pick("hidden")} className={chip(style === "hidden")}>Hidden <span className="opacity-70">{jobs.filter((j) => j.hidden).length}</span></button>}
       </div>
 
+      {groups.length > 0 && (
+        <div className="space-y-2 rounded-2xl border border-slate-200 bg-white p-3">
+          {groups.map((g) => (
+            <div key={g.group} className="flex items-center gap-2">
+              <span className="w-24 shrink-0 text-xs font-semibold uppercase tracking-wide text-slate-500">{g.group}</span>
+              <div className="-mr-3 flex min-w-0 flex-1 gap-2 overflow-x-auto pr-3 pb-0.5 [scrollbar-width:none] md:flex-wrap">
+                {g.values.map((v) => {
+                  const on = detail?.group === g.group && detail.value === v.value;
+                  return <button key={v.value} type="button" onClick={() => setDetail(on ? null : { group: g.group, value: v.value })}
+                    className={`shrink-0 rounded-full border px-3 py-1.5 text-sm transition active:scale-[0.97] ${on ? "border-violet-700 bg-violet-100 font-semibold text-violet-800" : "border-slate-200 bg-slate-50 text-slate-700 hover:border-violet-300"}`}>
+                    {v.label} <span className="opacity-60">{v.n}</span></button>;
+                })}
+              </div>
+            </div>))}
+        </div>
+      )}
+
       {error && <p className="rounded-md border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-800">{error}</p>}
 
       {list.length ? (
@@ -99,6 +146,7 @@ export function GalleryView({ jobs: initial, styles, initialStyle, manage, editS
                     <div className="absolute inset-x-0 bottom-0 p-4 text-white">
                       <p className="text-lg font-semibold leading-tight">{j.city ?? "Arizona"}</p>
                       <p className="text-sm text-white/80">{j.when} · {photos} {photos === 1 ? "photo" : "photos"}</p>
+                      {style && j.details.some((d) => d.style === style) && <p className="mt-0.5 truncate text-sm text-white/90">{[...new Set(j.details.filter((d) => d.style === style).map((d) => d.value))].join(" · ")}</p>}
                       {j.styles.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{j.styles.map((k) => <span key={k} className="rounded-full bg-white/20 px-2.5 py-0.5 text-xs font-medium backdrop-blur">{label(k)}</span>)}</div>}
                     </div>
                   </div>
@@ -111,7 +159,7 @@ export function GalleryView({ jobs: initial, styles, initialStyle, manage, editS
       ) : (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
           <p className="text-3xl" aria-hidden>🖼️</p>
-          <p className="mt-2 font-medium text-slate-900">{style === "hidden" ? "No hidden projects" : style ? `No ${style === "none" ? "untagged" : label(style)} projects yet` : "No finished projects yet"}</p>
+          <p className="mt-2 font-medium text-slate-900">{style === "hidden" ? "No hidden projects" : detail ? "No projects with that pick" : style ? `No ${style === "none" ? "untagged" : label(style)} projects yet` : "No finished projects yet"}</p>
           <p className="mx-auto mt-1 max-w-md text-sm text-slate-500">A project shows here once the crew adds its After photos. Photos are added on the job or the customer&apos;s Photos tab.</p>
         </div>
       )}
@@ -189,7 +237,7 @@ function Viewer({ list, at, onMove, onClose, label, manage, onCover, onHide }: {
       <div className="flex items-center gap-3 px-4 pb-2 pt-[max(0.75rem,env(safe-area-inset-top))]">
         <div className="min-w-0 flex-1">
           <p className="truncate text-lg font-semibold leading-tight">{job.city ?? "Arizona"}{job.styles.length ? <span className="font-normal text-white/70"> · {job.styles.map(label).join(", ")}</span> : null}</p>
-          <p className="truncate text-xs text-white/60">{job.when} · Project {at.job + 1} of {list.length}</p>
+          <p className="truncate text-xs text-white/60">{job.when} · Project {at.job + 1} of {list.length}{job.details.length ? ` · ${[...new Set(job.details.map((d) => d.value))].join(", ")}` : ""}</p>
         </div>
         {befores.length > 0 && photos.length > 0 && (
           <button type="button" onClick={() => setCompare((c) => !c)} className={pill(compare)}>{compare ? "Photos" : "Before & after"}</button>
@@ -246,6 +294,7 @@ function Viewer({ list, at, onMove, onClose, label, manage, onCover, onHide }: {
               <button type="button" onClick={() => onCover(job, cur)} disabled={cur.id === cover(job)?.id && !!job.coverId} className={`${pill(cur.id === job.coverId)} disabled:opacity-100`}>{cur.id === job.coverId ? "★ Cover" : "☆ Make cover"}</button>
               <button type="button" onClick={() => onHide(job, cur, !cur.hidden)} className={pill()}>{cur.hidden ? "Unhide" : "Hide"}<span className="hidden sm:inline"> photo</span></button>
             </>}
+            {manage && !compare && <AddPhotos jobId={job.id} dark />}
             {manage && compare && befores[beforeAt] && (
               <button type="button" onClick={() => onHide(job, befores[beforeAt], !befores[beforeAt].hidden)} className={pill()}>{befores[beforeAt].hidden ? "Unhide" : "Hide"}<span className="hidden sm:inline"> this before photo</span></button>
             )}
@@ -317,6 +366,18 @@ function EditSheet({ job, styles, openJobs, onClose, onStyles, onHidden }: {
           </div>
           {job.manual && <button type="button" onClick={() => onStyles(null)} className="mt-2 text-sm font-medium text-violet-700 hover:underline">Go back to the styles on the quote{job.autoStyles.length ? ` (${job.autoStyles.map((k) => styles.find((s) => s.key === k)?.label ?? k).join(", ")})` : ""}</button>}
         </div>
+        {job.details.length > 0 && (
+          <div>
+            <p className="text-sm font-medium text-slate-900">Details</p>
+            <p className="text-xs text-slate-500">Found on the signed quote. Used for the second row of filters.</p>
+            <p className="mt-1 text-sm text-slate-700">{[...new Set(job.details.map((d) => `${d.group === "Type" ? "" : `${d.group}: `}${d.value}`))].join(" · ")}</p>
+          </div>
+        )}
+        <div className="border-t border-slate-100 pt-4">
+          <p className="text-sm font-medium text-slate-900">Photos</p>
+          <p className="mb-2 text-xs text-slate-500">{job.after.length} finished {job.after.length === 1 ? "photo" : "photos"}. Added photos are saved on the job as After photos.</p>
+          <AddPhotos jobId={job.id} />
+        </div>
         <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-4">
           <button type="button" onClick={() => onHidden(!job.hidden)} className={`rounded-lg px-4 py-2 text-sm font-medium ${job.hidden ? "bg-violet-700 text-white" : "border border-slate-300 text-slate-700"}`}>
             {job.hidden ? "Show in the gallery" : "Hide from the gallery"}</button>
@@ -324,5 +385,39 @@ function EditSheet({ job, styles, openJobs, onClose, onStyles, onHidden }: {
         </div>
       </div>
     </div>
+  );
+}
+
+// ───────────── Manager: add photos to a project ─────────────
+
+/**
+ * Managers add photos or videos to a project right from the Gallery (David 2026-12-09), e.g. good shots from a phone
+ * that never made it onto the job. They're saved on the job as After photos, so they show here and on the job.
+ */
+function AddPhotos({ jobId, dark = false }: { jobId: string; dark?: boolean }) {
+  const router = useRouter();
+  const input = useRef<HTMLInputElement>(null);
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
+  const send = async (files: File[]) => {
+    if (!files.length) return;
+    setError("");
+    setStatus(`Uploading 0 of ${files.length}…`);
+    const err = await uploadMedia(files, { jobId, tag: "after", gallery: true }, { onProgress: (n, f) => f === undefined && setStatus(`Uploading ${n} of ${files.length}…`) });
+    setStatus("");
+    if (input.current) input.current.value = "";
+    if (err) setError(err);
+    router.refresh();
+  };
+  const cls = dark
+    ? "shrink-0 rounded-full bg-white/15 px-4 py-2 text-sm font-medium text-white backdrop-blur transition hover:bg-white/25 active:scale-[0.97] disabled:opacity-50"
+    : "rounded-lg bg-violet-700 px-4 py-2.5 text-sm font-semibold text-white active:scale-[0.98] disabled:opacity-50";
+  return (
+    <>
+      <input ref={input} type="file" accept="image/*,video/*" multiple hidden onChange={(e) => send([...(e.target.files ?? [])])} />
+      <button type="button" disabled={!!status} onClick={() => input.current?.click()} className={cls}>
+        {status || (dark ? <>＋<span className="hidden sm:inline"> Add photos</span></> : "＋ Add photos")}</button>
+      {error && <p className={`text-sm ${dark ? "text-red-300" : "mt-2 text-red-700"}`}>{error}</p>}
+    </>
   );
 }

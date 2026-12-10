@@ -1,14 +1,35 @@
 "use client";
 export type Pos = { lat: number; lng: number; accuracy: number };
 
-/** One location reading from the phone, or null if location is off, blocked or too slow. */
-export function getPos(timeoutMs = 15_000): Promise<Pos | null> {
+/**
+ * The phone's best location reading, or null if location is off, blocked or too slow.
+ * A phone's first fix is often a rough Wi-Fi/cell guess that can be a mile or more off, so this keeps listening for a
+ * few seconds and returns the most accurate reading, stopping early once one is good enough (David 2026-12-09: clock-in
+ * said reps standing at the booth were over a mile away).
+ */
+export function getPos(timeoutMs = 15_000, goodEnoughM = 35): Promise<Pos | null> {
   return new Promise((resolve) => {
     if (typeof navigator === "undefined" || !navigator.geolocation) return resolve(null);
-    navigator.geolocation.getCurrentPosition(
-      (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy }),
-      () => resolve(null),
-      { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 30_000 },
+    let best: Pos | null = null, done = false, id: number | null = null;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      if (id != null) navigator.geolocation.clearWatch(id);
+      clearTimeout(timer);
+      resolve(best);
+    };
+    // After the first reading, wait at most this long for a better one.
+    let settle: ReturnType<typeof setTimeout> | null = null;
+    const timer = setTimeout(finish, timeoutMs);
+    id = navigator.geolocation.watchPosition(
+      (p) => {
+        const pos = { lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy };
+        if (!best || pos.accuracy < best.accuracy) best = pos;
+        if (best.accuracy <= goodEnoughM) return finish();
+        if (!settle) settle = setTimeout(finish, 8000);
+      },
+      () => { if (!best) finish(); },
+      { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 0 },
     );
   });
 }

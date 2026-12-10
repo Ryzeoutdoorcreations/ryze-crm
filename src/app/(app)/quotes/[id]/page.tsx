@@ -8,11 +8,11 @@ import { requireAccess } from "@/lib/auth";
 import { assertCustomer } from "@/lib/scope";
 import { can, canDeleteQuote, canSeeCosts } from "@/lib/permissions";
 import { getSetting } from "@/lib/settings";
-import { optionTotals, applyDiscount } from "@/lib/quote-math";
+import { optionTotals, applyDiscount, bestOption, offOriginal, raiseTotal } from "@/lib/quote-math";
 import { usd, date } from "@/lib/format";
 import { createContract } from "../../contracts/actions";
 import { goodleapPlans, concession } from "@/lib/goodleap-plans";
-import { addLine, addOption, approveDiscount, copyQuote, deleteLine, deleteQuote, deleteOption, approveIncentive, presentQuote, renameOption, sendQuote, setDiscount, setGoodleapPlan, setIncentive, setLineSelection, setOutOfTown, updateLine, uploadYardPhoto } from "../actions";
+import { addLine, addOption, approveDiscount, copyQuote, deleteLine, deleteQuote, deleteOption, approveIncentive, presentQuote, renameOption, sendQuote, setDiscount, setGoodleapPlan, setIncentive, setLineSelection, setOutOfTown, setRaise, updateLine, uploadYardPhoto } from "../actions";
 import { townRates } from "@/lib/out-of-town";
 import { selectionsForLines, type LineSelectionView } from "@/lib/selections";
 import { quoteHasPergola } from "@/lib/pergola";
@@ -55,9 +55,9 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
     options: { orderBy: { order: "asc" }, include: { lineItems: { orderBy: { order: "asc" } } } } } });
   if (!q) notFound();
   await assertCustomer(session, q.customerId);
-  const [products, minMargin, discountLimit, depositPercent] = await Promise.all([
+  const [products, minMargin, discountLimit, depositPercent, maxRaise] = await Promise.all([
     db.product.findMany({ where: { active: true }, orderBy: { name: "asc" }, omit: { imageData: true } }),
-    getSetting("quotes.minMarginPercent"), getSetting("quotes.discountApprovalPercent"), getSetting("contracts.depositPercent"),
+    getSetting("quotes.minMarginPercent"), getSetting("quotes.discountApprovalPercent"), getSetting("contracts.depositPercent"), getSetting("quotes.maxRaisePercent"),
   ]);
   const edit = can(perms, "quotes", "edit");
   const rates = await townRates();
@@ -82,10 +82,14 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
   const tAll = optionTotals(opt.lineItems, true);
   const best = Math.max(0, ...q.options.map((o) => optionTotals(o.lineItems).price));
   const disc = applyDiscount(best, Number(q.discount));
+  // Price raise (David 2026-12-09): the rep's % on every line. Discounts are measured from the price before it.
+  const raisePct = Number(q.raisePercent ?? 0), raise = bestOption(q.options).raise, optRaise = raiseTotal(opt.lineItems);
+  const raiseSteps = [5, 10, 15].filter((p) => p <= Number(maxRaise));
+  const discOrig = offOriginal(best, best - disc.total, raise);
   // Discount + sign-today offer + GoodLeap dealer fee against the cap (David 2026-11-29: over it only warns the rep).
   const [plans, capPct] = await Promise.all([goodleapPlans(), getSetting("commissions.maxConcessionPercent")]);
   const offOff = Number(q.discount) + (q.incentiveAmount && q.incentiveStatus !== null ? Number(q.incentiveAmount) : 0);
-  const offPct = best > 0 ? Math.round((offOff / best) * 10000) / 100 : 0;
+  const offPct = offOriginal(best, Math.min(best, offOff), raise).percent;
   const conc = q.dealerFeePercent !== null ? concession(offPct, Number(q.dealerFeePercent), capPct) : null;
   const publicUrl = q.publicToken ? `/q/${q.publicToken}` : null;
   // 3D pergola designer (2026-12-03): a quote with a pergola can't go out until its design checklist is done.
@@ -126,6 +130,9 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
                 : <span>{q.outOfTown === false ? "In-town prices." : ""}</span>}
               {edit && !townLocked && <button className="rounded-md border border-current/30 bg-white px-2.5 py-1 text-xs font-medium text-slate-700">{q.outOfTown ? "Use in-town prices" : "Use out-of-town prices"}</button>}
             </form>)}
+          {/* Price raise (David 2026-12-09): team-only note so managers see a quote was raised; customers just see the prices */}
+          {raisePct > 0 && <p className="mt-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900" data-testid="raise-banner">
+            ⬆ <b>Prices raised {raisePct}%</b>{raise > 0 ? ` (+${usd(raise, 2)} on the quote total)` : ""}. Customers only see the higher prices. Discounts count from the price before the raise.</p>}
           {q.jobberUrl && <a href={q.jobberUrl} className="text-xs text-slate-500 underline" target="_blank">Open original in Jobber</a>}
         </div>
         <div className="flex flex-wrap gap-2 items-center">
@@ -180,7 +187,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
 
       {q.discountStatus === "pending" && (
         <div className="rounded-md bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900 flex flex-wrap gap-3 items-center justify-between">
-          <span>Discount of {usd(q.discount, 2)} ({disc.percent.toFixed(1)}%) is over the {discountLimit}% limit and needs manager approval before sending.</span>
+          <span>Discount of {usd(q.discount, 2)} ({(raise ? discOrig.percent : disc.percent).toFixed(1)}%{raise ? " below the price before the raise" : ""}) is over the {discountLimit}% limit and needs manager approval before sending.</span>
           {approver && <form action={approveDiscount} className="flex gap-2"><input type="hidden" name="quoteId" value={q.id} />
             <button name="decision" value="approve" className={`${btn} bg-green-700 text-white`}>Approve</button>
             <button name="decision" value="reject" className={`${btn} border border-amber-400`}>Reject</button></form>}
@@ -287,10 +294,11 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
                       </div>
                     </div>
                     {l.townUp && Number(l.townUp) > 0 && <p className="text-xs font-medium text-orange-800" data-testid="town-note">🚚 Out of town: +{usd(Number(l.townUp), 2)} {l.unit === "EACH" ? "each" : `per ${UNIT[l.unit]}`} is in this price. The customer just sees the price.</p>}
+                    {l.raiseUp && Number(l.raiseUp) > 0 && <p className="text-xs font-medium text-sky-800" data-testid="raise-note">⬆ Price raise: +{usd(Number(l.raiseUp), 2)} {l.unit === "EACH" ? "each" : `per ${UNIT[l.unit]}`} is in this price (customer pays {usd(Number(l.unitPrice), 2)}). The box shows the price before the raise.</p>}
                     {l.qtyNote && <p className="text-xs text-slate-500">Customer sees the quantity as <b>{l.qtyNote}</b> (billed as 1 × the ArcSite line total). Changing the quantity replaces it.</p>}
                     <div className={`grid grid-cols-2 gap-3 ${costs ? "md:grid-cols-4" : "md:grid-cols-3"}`}>
                       <Num label="Quantity" name="quantity" value={qty} suffix={UNIT[l.unit]} disabled={!edit} />
-                      <Num label={`Price per ${UNIT[l.unit]}`} name="unitPrice" value={Number(l.unitPrice)} prefix="$" disabled={!edit} />
+                      <Num label={l.raiseUp && Number(l.raiseUp) > 0 ? `Price per ${UNIT[l.unit]} before raise` : `Price per ${UNIT[l.unit]}`} name="unitPrice" value={Math.round((Number(l.unitPrice) - Number(l.raiseUp ?? 0)) * 100) / 100} prefix="$" disabled={!edit} />
                       {costs && <Num label={`Cost per ${UNIT[l.unit]}`} name="unitCost" value={Number(l.unitCost)} prefix="$" disabled={!edit || !approver} />}
                       <label className="block min-w-0">
                         <span className="mb-1 block text-xs font-medium text-slate-500">Choice group</span>
@@ -382,6 +390,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
           <div className="bg-white rounded-xl border border-slate-200 p-4 text-sm space-y-1.5">
             <h2 className="font-semibold text-slate-900 mb-2">{opt.name}</h2>
             <div className="flex justify-between"><span>Price</span><span className="tabular-nums">{usd(t.price, 2)}</span></div>
+            {optRaise > 0 && <div className="flex justify-between text-sky-800"><span>Includes price raise ({raisePct}%)</span><span className="tabular-nums">+{usd(optRaise, 2)}</span></div>}
             {tAll.price !== t.price && <div className="flex justify-between text-slate-500"><span>With all add-ons</span><span className="tabular-nums">{usd(tAll.price, 2)}</span></div>}
             {costs && <>
               <div className="flex justify-between text-slate-600"><span>Cost</span><span className="tabular-nums">{usd(t.cost, 2)}</span></div>
@@ -391,6 +400,25 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
               {t.price > 0 && t.cost === 0 && <p className="text-xs text-amber-700">No costs entered, so margin isn&apos;t real yet.</p>}
             </>}
           </div>
+          {(raisePct > 0 || (Number(maxRaise) > 0 && edit && !townLocked)) && (
+            <div id="price-raise" className="scroll-mt-20 bg-white rounded-xl border border-slate-200 p-4 text-sm space-y-2" data-testid="price-raise">
+              <h2 className="font-semibold text-slate-900">Price raise</h2>
+              <p className="text-xs text-slate-500">Raise every price on this quote. Customers only see the higher prices. You earn commission on the raised price, and discounting it back down doesn&apos;t count toward the {capPct}% limit.</p>
+              {edit && !townLocked ? (<>
+                <div className="flex flex-wrap gap-2">
+                  {[0, ...raiseSteps].map((p) => (
+                    <form key={p} action={setRaise}><input type="hidden" name="quoteId" value={q.id} /><input type="hidden" name="percent" value={p} />
+                      <button className={`min-h-11 min-w-14 rounded-lg border px-3 text-sm font-semibold ${raisePct === p ? "border-sky-600 bg-sky-600 text-white" : "border-slate-300 bg-white text-slate-700"}`}>{p ? `+${p}%` : "None"}</button></form>))}
+                </div>
+                <form action={setRaise} className="flex items-center gap-2">
+                  <input type="hidden" name="quoteId" value={q.id} />
+                  <input name="percent" type="number" inputMode="decimal" min={0} max={Number(maxRaise)} step="0.5" defaultValue={raiseSteps.includes(raisePct) || !raisePct ? "" : raisePct} placeholder="Other %" className={`${input} w-28`} />
+                  <button className={`${btn} border border-slate-300`}>Apply</button>
+                  <span className="text-xs text-slate-500">Up to {Number(maxRaise)}%</span>
+                </form>
+              </>) : <p>{raisePct ? `+${raisePct}%` : "None"}</p>}
+              {raise > 0 && <p className="text-xs text-sky-800">Before the raise: {usd(best - raise, 2)}. Raised: {usd(best, 2)} (+{usd(raise, 2)}).</p>}
+            </div>)}
           <div className="bg-white rounded-xl border border-slate-200 p-4 text-sm space-y-2">
             <h2 className="font-semibold text-slate-900">Discount</h2>
             {edit ? (
@@ -401,7 +429,8 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
                 <button className={`${btn} border border-slate-300`}>Apply</button>
               </form>
             ) : <p>{usd(q.discount, 2)}</p>}
-            <p className="text-xs text-slate-500">Over {discountLimit}% needs manager approval.</p>
+            <p className="text-xs text-slate-500">Over {discountLimit}%{raise > 0 ? " below the price before the raise" : ""} needs manager approval.</p>
+            {raise > 0 && Number(q.discount) > 0 && <p className="text-xs text-sky-800">{discOrig.off > 0 ? `${usd(discOrig.off, 2)} (${discOrig.percent}%) below the price before the raise.` : "Still at or above the price before the raise, so this discount doesn't count toward your limit."}</p>}
             <div className="flex justify-between font-semibold pt-2 border-t border-slate-100"><span>Quote total</span><span className="tabular-nums">{usd(q.total, 2)}</span></div>
           </div>
           <div id="goodleap-plan" className="scroll-mt-20 bg-white rounded-xl border border-slate-200 p-4 text-sm space-y-2">
@@ -421,7 +450,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
             {conc && (
               <p className={`rounded px-2 py-1.5 text-xs ${conc.overPct > 0 ? "bg-red-50 text-red-800" : "bg-green-50 text-green-900"}`}>
                 Discount {offPct}% + GoodLeap fee {Number(q.dealerFeePercent)}% = {conc.totalPct}%.{" "}
-                {conc.overPct > 0 ? `That's ${conc.overPct}% over the ${capPct}% limit, about ${usd((conc.overPct / 100) * best, 2)}, which can come off your commission. Lower the discount or pick a lower-fee plan.` : `Within the ${capPct}% limit.`}
+                {conc.overPct > 0 ? `That's ${conc.overPct}% over the ${capPct}% limit, about ${usd((conc.overPct / 100) * (best - raise), 2)}, which can come off your commission. Lower the discount or pick a lower-fee plan.` : `Within the ${capPct}% limit.`}
               </p>
             )}
           </div>

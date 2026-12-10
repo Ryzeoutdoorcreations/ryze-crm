@@ -13,6 +13,7 @@ async function save(formData: FormData) {
   if (terms) await setSetting("contracts.terms", terms, user.id);
   await setSetting("contracts.depositPercent", percent, user.id);
   await setSetting("financing.otherLenders", String(formData.get("otherLenders") ?? "").split("\n").map((s) => s.trim()).filter((s) => s && s.toLowerCase() !== "goodleap").join("\n"), user.id);
+  if (formData.has("maxRaisePercent")) await setSetting("quotes.maxRaisePercent", Math.min(Math.max(Number(formData.get("maxRaisePercent")) || 0, 0), 100), user.id);
   for (const k of ["address", "phone", "roc"] as const) await setSetting(`company.${k}`, String(formData.get(k) ?? "").trim(), user.id);
   await audit(user.id, "setting", "contracts", "update", { depositPercent: percent, termsLength: terms.length });
   revalidatePath("/settings/contracts");
@@ -22,6 +23,7 @@ export default async function ContractSettings() {
   await requireAccess("settings", "edit");
   const [terms, percent, cashPercent, address, phone, roc, lenders] = await Promise.all([getSetting("contracts.terms"), getSetting("contracts.depositPercent"), getSetting("contracts.cashDepositPercent"),
     getSetting("company.address"), getSetting("company.phone"), getSetting("company.roc"), getSetting("financing.otherLenders")]);
+  const maxRaise = await getSetting("quotes.maxRaisePercent");
   return (
     <form action={save} className="max-w-3xl space-y-4">
       <h1 className="text-2xl font-bold text-slate-900">Contract terms</h1>
@@ -35,6 +37,12 @@ export default async function ContractSettings() {
           <label className="block text-sm font-medium">Office phone<input name="phone" defaultValue={phone} className="mt-1 block w-48 rounded-md border border-slate-300 px-2 py-1.5" /></label>
           <label className="block text-sm font-medium">ROC license #<input name="roc" defaultValue={roc} className="mt-1 block w-40 rounded-md border border-slate-300 px-2 py-1.5" /></label>
         </div>
+      </fieldset>
+      <fieldset className="space-y-2 rounded-xl border border-slate-200 bg-white p-4" data-testid="raise-setting">
+        <legend className="px-1 text-sm font-semibold text-slate-900">Price raise on quotes</legend>
+        <p className="text-xs text-slate-500">Reps can raise every price on a quote by a percent (the Price raise card on the quote). Customers only see the higher prices. The rep earns commission on the raised price, and the 15% discount limit is measured from the price before the raise. 0 hides the card.</p>
+        <label className="block text-sm font-medium">Most a rep can raise a quote by (%)
+          <input name="maxRaisePercent" type="number" min={0} max={100} step="1" inputMode="decimal" defaultValue={maxRaise} className="mt-1 block w-28 rounded-md border border-slate-300 px-2 py-1.5" /></label>
       </fieldset>
       <div className="flex flex-wrap gap-6">
         <label className="block text-sm font-medium">Deposit when paying by card or check (% of contract price)

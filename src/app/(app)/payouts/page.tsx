@@ -123,14 +123,14 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
                 <div><p className="text-xs text-slate-500">Contract total</p><p className="tabular-nums">{usd(r.total, 2)}</p>
                   {r.coCount > 0 && <p className="text-xs text-slate-500">incl. {r.coCount} change order{r.coCount === 1 ? "" : "s"} {usd(r.coTotal, 2)}</p>}</div>
                 <div><p className="text-xs text-slate-500">Commission {r.ratePct}%</p><p className="tabular-nums">{usd(r.commission, 2)}</p></div>
-                <div><p className="text-xs text-slate-500">Discount</p><p className="tabular-nums">{usd(r.discount, 2)} ({r.discountPct}%)</p></div>
+                <div><p className="text-xs text-slate-500">Discount</p><p className="tabular-nums">{usd(r.discount, 2)} ({r.discountPct}%)</p>{r.raise > 0 && <p className="text-xs text-sky-800">Rep raised prices +{usd(r.raise, 2)}; discount counts from {usd(r.original, 2)}</p>}</div>
                 <div><p className="text-xs text-slate-500">Paid with</p><p>{r.paymentMethod === "financing" ? `${r.lender}${r.plan && r.lender === "GoodLeap" ? ` · ${r.plan}` : ""}${r.feePct !== null ? ` · fee ${r.feePct}%` : ""}` : "Card / check"}</p></div>
               </div>
               <Deds list={r.deductions} />
               {r.waiting && !r.payout && <p className="rounded-md bg-slate-50 px-3 py-2 text-sm text-slate-600">Waiting: {r.waiting}.</p>}
               {r.payout ? <Paid p={r.payout} /> : r.status === "ready" && canEdit && (
                 <RepFinalizeForm payDate={azDay(payday)} jobId={r.job.id} commission={r.commission} dedTotal={r.dedTotal} discountPct={r.discountPct} maxPct={r.maxPct}
-                  subtotal={r.subtotal} financed={r.paymentMethod === "financing"} feePct={r.feePct} plans={plans} defaultPlan={r.plan} />)}
+                  subtotal={r.original} financed={r.paymentMethod === "financing"} feePct={r.feePct} plans={plans} defaultPlan={r.plan} />)}
               <Link href={`/jobs/${r.job.id}#deductions`} className="inline-block text-sm text-violet-700 hover:underline">Open job #{r.job.number}</Link>
             </div>
           </details>

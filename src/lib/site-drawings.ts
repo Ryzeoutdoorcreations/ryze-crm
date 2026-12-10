@@ -193,6 +193,7 @@ export async function quoteFromDrawing(drawingId: string, userId: string, target
           opportunityId: opp.id, createdById: userId, expiresAt: new Date(Date.now() + expiryDays * 86_400_000) } });
         quoteId = q.id;
         await audit(userId, "quote", q.id, "create_from_drawing", { drawingId });
+        await import("./leads").then((m) => m.markRanFromQuote(q, userId));
         await db.activity.create({ data: { type: "note", body: `Quote #${q.number} created from the site drawing "${d.name}"`, customerId: d.customerId, opportunityId: opp.id, userId } });
       } catch (e) { if (attempt > 4) throw e; }
     }

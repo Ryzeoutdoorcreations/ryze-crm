@@ -30,6 +30,9 @@ function ContactForm({ eventId, c }: { eventId: string; c?: { id: string; name: 
   );
 }
 
+const PIN_FROM: Record<string, string> = { google: "found by Google Maps", census: "from the street address", census_checked: "from the street address",
+  device: "set at the venue", approx: "city centre only" };
+
 export default async function EventPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ ok?: string; error?: string; edit?: string }> }) {
   const { perms, user } = await requireAccess("events");
   const { id } = await params;
@@ -137,8 +140,11 @@ export default async function EventPage({ params, searchParams }: { params: Prom
         {hasFence(ev)
           ? <p className="mt-1 text-sm text-slate-700">On. Brand ambassadors more than <b>{ev.radiusFeet.toLocaleString()} ft</b> from the booth are clocked out{ev.locationSource === "device" ? " (spot set at the venue)" : ""}. Anyone still clocked in {cfg.graceMinutes} minutes after closing is clocked out at {hhmmLabel(ev.closesAt)}.</p>
           : <p className="mt-1 text-sm text-amber-800"><b>Clock-in is locked</b>: the map couldn&apos;t find this address exactly, and brand ambassadors can only clock in at the booth. {placesReady() ? "Tap Look up the address again, or at the venue tap Use my location here." : "At the venue, tap the button below to fix it."}</p>}
+        {ev.latitude != null && ev.longitude != null && (
+          <p className="mt-1 text-sm text-slate-600">Clock-in pin: <a href={`https://www.google.com/maps/search/?api=1&query=${ev.latitude},${ev.longitude}`} target="_blank" rel="noreferrer" className="font-medium text-violet-700 hover:underline">see it on the map</a>
+            {" "}<span className="text-slate-500">({PIN_FROM[ev.locationSource ?? ""] ?? "from the address"}). If it isn&apos;t where the booth is, brand ambassadors there can&apos;t clock in.</span></p>)}
         {edit && <div className="mt-2 flex flex-wrap gap-2">
-          {!hasFence(ev) && placesReady() && (ev.street || ev.venue) && (
+          {ev.locationSource !== "device" && placesReady() && (ev.street || ev.venue) && (
             <form action={relocateEventAction}><input type="hidden" name="id" value={ev.id} />
               <button className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-violet-700">🔎 Look up the address again</button></form>)}
           <SpotButton eventId={ev.id} label={hasFence(ev) ? "Move the spot to where I am" : "Use my location here"} />

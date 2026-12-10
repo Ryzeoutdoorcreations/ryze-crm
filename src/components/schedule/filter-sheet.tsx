@@ -17,11 +17,11 @@ export function FilterSheet({ active, children }: { active: boolean; children: R
   return (
     <div ref={box} className="relative">
       <button type="button" onClick={() => setOpen((o) => !o)} aria-label="Filters" aria-expanded={open}
-        className="relative flex h-11 w-11 items-center justify-center rounded-full text-slate-800 hover:bg-slate-100">
-        <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+        className="relative flex h-9 w-9 items-center justify-center rounded-full text-slate-800 hover:bg-slate-100">
+        <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
           <path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" />
         </svg>
-        {active && <span className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-violet-600 ring-2 ring-white" />}
+        {active && <span className="absolute right-1.5 top-1.5 h-2.5 w-2.5 rounded-full bg-violet-600 ring-2 ring-white" />}
       </button>
       {open && (
         <>

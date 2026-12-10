@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
-import { money, monthLine, type SaleCard } from "@/lib/sale-card";
+import Link from "next/link";
+import { collectedLabel, fundingLabel, money, monthLine, type SaleCard } from "@/lib/sale-card";
 import { initials } from "./util";
 
 /**
@@ -42,8 +43,12 @@ export function SaleCardView({ card, id, at, burst }: { card: SaleCard; id: stri
   const day = card.installAt ? new Date(card.installAt) : null;
   const install = day ? day.toLocaleDateString("en-US", { timeZone: "America/Phoenix", month: "short", day: "numeric" }) : null;
   const weekday = day ? day.toLocaleDateString("en-US", { timeZone: "America/Phoenix", weekday: "long" }) : null;
-  return (
-    <div className="relative w-full max-w-md overflow-hidden rounded-3xl bg-violet-700 p-4 text-white shadow-lg sm:p-5"
+  const funding = fundingLabel(card);
+  const collected = collectedLabel(card);
+  // Tapping the card opens the quote it came from (older cards without the quote open the contract).
+  const href = card.sample ? null : card.quoteId ? `/quotes/${card.quoteId}` : `/contracts/${card.contractId}`;
+  const body = (
+    <div className="relative w-full max-w-md overflow-hidden rounded-3xl bg-violet-700 p-4 text-left text-white shadow-lg sm:p-5"
       style={{ background: card.cancelled ? "linear-gradient(135deg,#475569,#334155)" : "linear-gradient(135deg,#4c1d95 0%,#7c3aed 55%,#c026d3 100%)" }}>
       <style>{`@keyframes ryzeConfetti{0%{transform:translate3d(0,-20px,0) rotate(0);opacity:1}100%{transform:translate3d(var(--dx),340px,0) rotate(var(--spin));opacity:0}}`}</style>
       {/* glow */}
@@ -90,13 +95,17 @@ export function SaleCardView({ card, id, at, burst }: { card: SaleCard; id: stri
       </div>
       {card.what && <div className="relative mt-0.5 truncate text-sm" style={{ color: "rgba(255,255,255,.8)" }}>{card.what}</div>}
 
-      <div className="relative mt-4 grid grid-cols-3 gap-2 text-center">
-        <Stat label="Discount" value={card.discount > 0 ? money(card.discount) : "None"} sub={card.discount > 0 ? `${card.discountPercent}%` : "Full price 💪"} />
+      <div className="relative mt-4 grid grid-cols-2 gap-2 text-center">
+        <Stat label="Collected" value={collected?.value ?? "—"} sub={collected?.sub ?? "Updating soon"} />
         <Stat label="Install" value={install ?? "TBD"} sub={weekday ? `📅 ${weekday}` : "Picking soon"} />
-        <Stat label="Paying" value={card.paymentMethod === "financing" ? "Financing" : "Cash"} sub={card.paymentMethod === "financing" ? "Monthly plan" : "Card / check"} />
+        <Stat label="Discount" value={card.discount > 0 ? money(card.discount) : "None"} sub={card.discount > 0 ? `${card.discountPercent}% off` : "Full price 💪"} />
+        <Stat label="Funding" value={funding.value} sub={funding.sub} />
       </div>
+      {href && <div className="relative mt-3 text-center text-xs font-semibold" style={{ color: "rgba(255,255,255,.8)" }}>Tap to open the quote ›</div>}
     </div>
   );
+  if (!href) return body;
+  return <Link href={href} aria-label={`Open the quote for ${card.customerName}`} className="block w-full max-w-md rounded-3xl focus:outline-none focus-visible:ring-4 focus-visible:ring-amber-300 active:scale-[.99] transition-transform">{body}</Link>;
 }
 
 function Stat({ label, value, sub }: { label: string; value: string; sub: string }) {

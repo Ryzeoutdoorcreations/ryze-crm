@@ -347,5 +347,5 @@ export async function relocateEventAction(f: FormData) {
   await db.event.update({ where: { id }, data: geo });
   await audit(session.user.id, "event", id, "relocated", { source: geo.locationSource });
   refresh();
-  go(`/events/${id}`, { ok: "Found it. Auto clock-out is on for this event." });
+  go(`/events/${id}`, { ok: "Looked it up again. Check the clock-in pin on the map." });
 }

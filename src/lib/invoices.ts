@@ -125,6 +125,7 @@ export async function voidInvoice(invoiceId: string, reason: string, userId: str
   const paid = Number(inv.paid);
   await db.activity.create({ data: { type: "invoice_void", body: `Invoice #${inv.number} voided: ${why}${paid > 0 ? ` ($${paid.toFixed(2)} in payments on it no longer counts)` : ""}`, customerId: inv.customerId, jobId: inv.jobId, userId } });
   await audit(userId, "invoice", inv.id, "void", { reason: why, wasStatus: inv.status, total: Number(inv.total), paid });
+  await import("./sale-celebration").then((m) => m.refreshSaleCardForInvoice(inv.id)).catch(() => {});
 }
 
 /** Undoes a void: the invoice and its payments count again. */
@@ -140,6 +141,7 @@ export async function restoreInvoice(invoiceId: string, userId: string) {
   const status = statusFor({ status: inv.issuedAt ? "sent" : "draft", total, paid, dueAt: inv.dueAt });
   await db.invoice.update({ where: { id: inv.id }, data: { status, balance: r2(total - paid), voidedAt: null, voidedById: null, voidReason: null } });
   await db.activity.create({ data: { type: "invoice_restored", body: `Invoice #${inv.number} is no longer void`, customerId: inv.customerId, jobId: inv.jobId, userId } });
+  await import("./sale-celebration").then((m) => m.refreshSaleCardForInvoice(inv.id)).catch(() => {});
   await audit(userId, "invoice", inv.id, "restore", { voidReason: inv.voidReason });
 }
 
@@ -179,5 +181,6 @@ export async function deletePayment(paymentId: string, reason: string, userId: s
       status: statusFor({ status: inv.status, total, paid, dueAt: inv.dueAt }) } }),
   ]);
   await db.activity.create({ data: { type: "payment_deleted", body: `Payment of $${amount.toFixed(2)} (${p.method}) removed from invoice #${inv.number}: ${why}`, customerId: inv.customerId, jobId: inv.jobId, userId } });
+  await import("./sale-celebration").then((m) => m.refreshSaleCardForInvoice(inv.id)).catch(() => {});
   return inv.id;
 }

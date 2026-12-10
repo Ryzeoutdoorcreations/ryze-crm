@@ -17,5 +17,5 @@ export function FitHeight({ min = 380, className, children }: { min?: number; cl
     window.addEventListener("resize", fit);
     return () => window.removeEventListener("resize", fit);
   }, [min]);
-  return <div ref={el} className={className} style={{ height: "calc(100dvh - 26rem)", minHeight: min }}>{children}</div>;
+  return <div ref={el} className={className} style={{ height: "calc(100dvh - 18rem)", minHeight: min }}>{children}</div>;
 }

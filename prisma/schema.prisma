@@ -395,6 +395,8 @@ model Appointment {
   confirmation  AppointmentConfirmation?
   /// The rep's quick check-in after a sales appointment that didn't close (src/lib/qualify.ts)
   noSale        NoSaleReport?
+  /// When the rep got the "How did it go?" phone alert after this sales appointment ended (src/lib/no-sale.ts), so it goes once.
+  checkinAlertAt DateTime?
 
   @@index([startAt])
   @@index([customerId])
@@ -1187,6 +1189,9 @@ model TimeOff {
   /// null = booked in RyzeOS. "google" = a busy time read from the person's own Google Calendar (src/lib/google-calendar.ts):
   /// no details are kept, it can't be edited in RyzeOS, and it's replaced on every sync.
   source      String?
+  /// Days booked together (picked several dates, or "repeat every week") share one seriesId so they can be edited or
+  /// deleted together. null = a one-off.
+  seriesId    String?
   createdById String
   createdBy   User     @relation("TimeOffBooker", fields: [createdById], references: [id])
   createdAt   DateTime @default(now())
@@ -1194,6 +1199,7 @@ model TimeOff {
 
   @@index([userId, startAt])
   @@index([startAt])
+  @@index([seriesId])
 }
 
 /// A sales appointment recording from Siro (summary and link; the audio stays in Siro)
@@ -1845,7 +1851,7 @@ model Event {
   /// Where the booth is, for the clock-out geofence. Set from the address or with "Use my location here" at the venue.
   latitude       Float?
   longitude      Float?
-  /// census (from the address), device (set at the venue) or approx (city centre only, so no geofence)
+  /// google (Google Maps), census / census_checked (street address via the Census), device (set at the venue) or approx (city centre only, so no geofence)
   locationSource String?
   /// Leaving farther than this from the booth clocks a worker out
   radiusFeet     Int            @default(1000)

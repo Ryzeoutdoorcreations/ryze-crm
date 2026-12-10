@@ -10,6 +10,8 @@ import { audit } from "./audit";
 import { addDays, azMidnight, ymd } from "./day-map";
 import { can, type PermissionMap } from "./permissions";
 import { alertEventDeleted, alertEventSaved } from "./calendar-event-alerts";
+import { seriesDays, type Repeat } from "./time-off-repeat";
+import { randomUUID } from "node:crypto";
 
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -83,6 +85,33 @@ export const eventScope = (s: Session): Prisma.CalendarEventWhereInput =>
 // ───────── Time off ─────────
 
 export type TimeOffInput = { userId: string; day: string; endDay?: string; allDay: boolean; start?: string; end?: string; reason?: string };
+/** Which days an edit or delete of a repeating/multi-day booking touches. */
+export type SeriesScope = "one" | "following" | "all";
+
+/**
+ * Book time off: one day (or an all-day range), several picked days, or a weekly repeat. Several days are saved as one
+ * row per day sharing a seriesId, so Open slots, assigning and Google sync keep working day by day. Returns the first day.
+ */
+export async function bookTimeOff(p: TimeOffInput, repeat: Repeat, byId: string) {
+  if (!p.userId) throw new Error("Pick who is off.");
+  const reason = p.reason?.trim() || null;
+  if (repeat.mode === "once") {
+    const t = await saveTimeOff(p, byId);
+    return ymd(t.startAt);
+  }
+  const days = seriesDays(p.day, repeat);
+  // Each day gets the same window: all day, or the same start and end time.
+  const rows = days.map((day) => ({ userId: p.userId, ...whenFrom({ ...p, day, endDay: day }), allDay: p.allDay, reason }));
+  if (days.length === 1) {
+    const t = await db.timeOff.create({ data: { ...rows[0], createdById: byId } });
+    await audit(byId, "time_off", t.id, "create", { userId: p.userId, startAt: t.startAt.toISOString(), endAt: t.endAt.toISOString() });
+    return days[0];
+  }
+  const seriesId = `series_${randomUUID()}`;
+  await db.timeOff.createMany({ data: rows.map((r) => ({ ...r, seriesId, createdById: byId })) });
+  await audit(byId, "time_off", seriesId, "create", { userId: p.userId, days: days.length, first: days[0], last: days[days.length - 1], repeat: repeat.mode });
+  return days[0];
+}
 
 export async function saveTimeOff(p: TimeOffInput, byId: string, id?: string) {
   if (!p.userId) throw new Error("Pick who is off.");
@@ -93,9 +122,50 @@ export async function saveTimeOff(p: TimeOffInput, byId: string, id?: string) {
   return t;
 }
 
-export async function deleteTimeOff(id: string, userId: string) {
-  await db.timeOff.delete({ where: { id } });
-  await audit(userId, "time_off", id, "delete");
+/** The days of a series this scope covers, starting from one of its days. A one-off (or scope "one") is just that day. */
+async function seriesRows(cur: { id: string; seriesId: string | null; startAt: Date; userId: string }, scope: SeriesScope) {
+  if (!cur.seriesId || scope === "one") return [{ id: cur.id, startAt: cur.startAt }];
+  // Same person only: a day moved to someone else with "just this day" isn't touched by the rest of the series.
+  return db.timeOff.findMany({ where: { seriesId: cur.seriesId, userId: cur.userId, ...(scope === "following" ? { startAt: { gte: cur.startAt } } : {}) },
+    orderBy: { startAt: "asc" }, select: { id: true, startAt: true } });
+}
+
+/**
+ * Edit time off. "Just this day" can move it to any date (it stays in its series); "this and later" / "all" keep each
+ * day's own date and change the person, the time window and the reason on every one of them.
+ */
+export async function updateTimeOff(id: string, p: TimeOffInput, scope: SeriesScope, byId: string) {
+  const cur = await db.timeOff.findUnique({ where: { id } });
+  if (!cur) throw new Error("That time off is gone.");
+  if (!cur.seriesId || scope === "one") return saveTimeOff(p, byId, id);
+  if (!p.userId) throw new Error("Pick who is off.");
+  const rows = await seriesRows(cur, scope);
+  const reason = p.reason?.trim() || null;
+  await db.$transaction(rows.map((r) => {
+    const day = ymd(r.startAt);
+    return db.timeOff.update({ where: { id: r.id }, data: { userId: p.userId, ...whenFrom({ ...p, day, endDay: day }), allDay: p.allDay, reason } });
+  }));
+  await audit(byId, "time_off", cur.seriesId, "update", { scope, days: rows.length, userId: p.userId });
+  return cur;
+}
+
+export async function deleteTimeOff(id: string, userId: string, scope: SeriesScope = "one") {
+  const cur = await db.timeOff.findUnique({ where: { id }, select: { id: true, seriesId: true, startAt: true, userId: true } });
+  if (!cur) return 0;
+  const rows = await seriesRows(cur, scope);
+  await db.timeOff.deleteMany({ where: { id: { in: rows.map((r) => r.id) } } });
+  await audit(userId, "time_off", rows.length > 1 && cur.seriesId ? cur.seriesId : id, "delete", rows.length > 1 ? { scope, days: rows.length } : undefined);
+  return rows.length;
+}
+
+/** Where a day sits in its series, for the details page and the edit form: "day 3 of 8, Dec 9 – Jan 27". */
+export async function seriesInfo(seriesId: string | null, userId: string, startAt: Date) {
+  if (!seriesId) return null;
+  const all = await db.timeOff.findMany({ where: { seriesId, userId }, orderBy: { startAt: "asc" }, select: { startAt: true } });
+  if (all.length < 2) return null;
+  const index = all.findIndex((x) => x.startAt.getTime() >= startAt.getTime());
+  return { count: all.length, index: index < 0 ? all.length - 1 : index, first: ymd(all[0].startAt), last: ymd(all[all.length - 1].startAt),
+    later: all.filter((x) => x.startAt.getTime() >= startAt.getTime()).length };
 }
 
 export const timeOffScope = (s: Session): Prisma.TimeOffWhereInput => (s.user.role.ownRecordsOnly ? { userId: s.user.id } : {});

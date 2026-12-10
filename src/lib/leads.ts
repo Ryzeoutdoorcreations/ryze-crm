@@ -389,3 +389,21 @@ export async function rescheduleAppointment(appointmentId: string, startAt: Date
   else if (rep && moved) await alertRepAboutAppointment(a.id, rep, userId, "moved");
   return updated;
 }
+
+/**
+ * A quote made for a customer means their sales appointment ran (David, 2026-12-09): the appointment that has started (or
+ * starts within the hour, for a rep who opens the quote as they walk in) and isn't marked yet goes to Ran on its own.
+ * Only sales appointments from the last 3 days, on the quote's deal (or the customer's, if the quote has no deal).
+ * Never throws: the quote is already saved.
+ */
+export async function markRanFromQuote(q: { customerId: string; opportunityId?: string | null; number?: number | null }, userId: string | null) {
+  try {
+    const now = Date.now();
+    const a = await db.appointment.findFirst({
+      where: { type: "sales", status: { in: ["scheduled", "confirmed"] }, startAt: { gte: new Date(now - 3 * 86_400_000), lte: new Date(now + 60 * 60_000) },
+        ...(q.opportunityId ? { OR: [{ opportunityId: q.opportunityId }, { customerId: q.customerId, opportunityId: null }] } : { customerId: q.customerId }) },
+      orderBy: { startAt: "desc" }, select: { id: true } });
+    if (!a) return null;
+    return await setAppointmentStatus(a.id, "ran", userId, { note: `Appointment ran (quote${q.number ? ` #${q.number}` : ""} created)` });
+  } catch (e) { console.error("mark ran from quote", e); return null; }
+}

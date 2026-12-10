@@ -2,10 +2,11 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
-export type PlusOption = { key: string; label: string; hint: string; href: string; icon: "appt" | "task" | "event" | "off" | "lead"; tone: string };
+export type PlusOption = { key: string; label: string; hint: string; href: string; icon: "appt" | "follow" | "task" | "event" | "off" | "lead"; tone: string };
 
 const ICONS: Record<PlusOption["icon"], React.ReactNode> = {
   appt: <><rect x="3.5" y="5" width="17" height="15" rx="2.5" /><path d="M3.5 10h17M8 3v4M16 3v4" /><circle cx="12" cy="15" r="2" /></>,
+  follow: <><path d="M5 4.5h3.2l1.6 4-2 1.3a11 11 0 0 0 5.4 5.4l1.3-2 4 1.6v3.2a2 2 0 0 1-2.2 2A16.5 16.5 0 0 1 3 6.7a2 2 0 0 1 2-2.2Z" /><path d="M15 3.5a5.5 5.5 0 0 1 5.5 5.5" /></>,
   task: <><rect x="4" y="4" width="16" height="16" rx="3" /><path d="m8.5 12 2.5 2.5 4.5-5" /></>,
   event: <><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.9z" /></>,
   off: <><path d="M4 20c2-5 5.5-7.5 8-7.5S18 15 20 20" /><path d="M12 12.5V6" /><path d="M12 6c-3 0-5.5 1.6-6.5 4 2-.8 4.2-.8 6.5 0 2.3-.8 4.5-.8 6.5 0-1-2.4-3.5-4-6.5-4Z" /></>,

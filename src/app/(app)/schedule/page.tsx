@@ -18,6 +18,7 @@ import { calendarItems, daysCovered } from "@/lib/calendar-items";
 import { visitDays } from "@/lib/visits";
 import { ItemCard, ItemChip, ItemBlock, type CalItem } from "@/components/schedule/calendar-item";
 import { PlusMenu, type PlusOption } from "@/components/schedule/plus-menu";
+import { followUpLabel } from "@/lib/follow-ups";
 import { DayMapPanel } from "@/components/day-map-panel";
 import { MonthPill } from "@/components/schedule/month-pill";
 import { WeekStrip } from "@/components/schedule/week-strip";
@@ -97,7 +98,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     const overdue = !t.completedAt && ymd(t.dueAt) < nowDay;
     put(d, { key: `t${t.id}`, kind: "task", id: t.id, title: t.title, allDay: !t.hasTime, startMin: t.hasTime ? azMinutes(t.dueAt) : 0, mins: 30,
       when: overdue ? `Was due ${taskWhen(t.dueAt, t.hasTime)}` : t.hasTime ? `Due ${clock(t.dueAt)}` : "Any time today",
-      people: [t.createdById, ...t.assignees.map((a) => a.userId)], sub: t.customer?.displayName, done: !!t.completedAt, overdue });
+      people: [t.createdById, ...t.assignees.map((a) => a.userId)], sub: t.followUp ? t.notes ?? undefined : t.customer?.displayName, label: t.followUp ? followUpLabel(t.followUp) : undefined, done: !!t.completedAt, overdue });
   }
   for (const e of extra.events) for (const d of daysCovered(e, from, count))
     put(d, { key: `e${e.id}`, kind: "event", id: e.id, title: e.title, allDay: e.allDay, startMin: e.allDay ? 0 : azMinutes(e.startAt), mins: (e.endAt.getTime() - e.startAt.getTime()) / 60_000,
@@ -208,6 +209,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const canCreate = can(perms, "scheduling", "create");
   const plusOptions: PlusOption[] = [
     ...(canCreate ? [{ key: "appointment", label: "Sales appointment", hint: "For a customer already in RyzeOS", href: `/schedule/new?type=appointment&day=${day}`, icon: "appt", tone: "bg-violet-100 text-violet-800" } as PlusOption] : []),
+    { key: "followup", label: "Follow-up", hint: "Call, text or visit a client at a set time", href: `/schedule/new?type=followup&day=${day}`, icon: "follow", tone: "bg-rose-100 text-rose-800" },
     { key: "task", label: "Task", hint: "A to-do with a due date", href: `/schedule/new?type=task&day=${day}`, icon: "task", tone: "bg-amber-100 text-amber-800" },
     ...(canCreate ? [{ key: "event", label: "Event", hint: "Meeting, training, ride-along", href: `/schedule/new?type=event&day=${day}`, icon: "event", tone: "bg-sky-100 text-sky-800" } as PlusOption] : []),
     { key: "timeoff", label: "Book time off", hint: "Blocks the calendar and open slots", href: `/schedule/new?type=timeoff&day=${day}`, icon: "off", tone: "bg-slate-200 text-slate-700" },

@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { customerScope } from "@/lib/scope";
 import { bookForCustomer } from "@/lib/book-customer";
 import { createTask, updateTask, setTaskDone, deleteTask } from "@/lib/tasks";
+import { scheduleFollowUp } from "@/lib/follow-ups";
 import { PROPERTY_ORDER } from "@/lib/properties";
 import { saveCalendarEvent, deleteCalendarEvent, bookTimeOff, updateTimeOff, deleteTimeOff, canEditEvent, canBookTimeOffFor, type SeriesScope } from "@/lib/calendar-items";
 import type { Repeat } from "@/lib/time-off-repeat";
@@ -44,6 +45,21 @@ export async function bookCustomerAppointmentAction(f: FormData) {
   }
   // Booked from the customer's page: go back there, with the new appointment open at the top.
   if (fromCustomer) { revalidatePath("/schedule"); revalidatePath("/slots"); redirect(`/customers/${customerId}?appt=${apptId}&booked=1#appointments`); }
+  done(day);
+}
+
+/** A client follow-up (call, text or visit) at a date + time, for the rep (David 2026-12-09). Saved as a task. */
+export async function scheduleFollowUpAction(f: FormData) {
+  const s = await requireAccess("scheduling");
+  const customerId = str(f, "customerId"), day = dayOf(f);
+  try {
+    await scheduleFollowUp(s, { customerId, how: str(f, "how"), day, time: str(f, "time"), repId: str(f, "repId") || null, note: str(f, "note"), appointmentId: str(f, "appointmentId") || null });
+    revalidatePath(`/customers/${customerId}`); revalidatePath("/pipeline"); revalidatePath("/");
+  } catch (e) {
+    if (isNext(e)) throw e;
+    back(f, (e as Error).message);
+  }
+  if (str(f, "from") === "customer") { revalidatePath("/schedule"); redirect(`/customers/${customerId}?followup=1#follow-up`); }
   done(day);
 }
 

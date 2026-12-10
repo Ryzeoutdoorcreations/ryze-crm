@@ -5,6 +5,8 @@ import { requireAccess } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { ymd } from "@/lib/day-map";
 import { taskWhen } from "@/lib/tasks";
+import { followUpLabel } from "@/lib/follow-ups";
+import { Directions } from "@/components/directions";
 import { whenLabel, canEditEvent, canBookTimeOffFor, seriesInfo } from "@/lib/calendar-items";
 import { shortDay } from "@/lib/time-off-repeat";
 import { taskDoneAction, deleteTaskItemAction, deleteEventAction, deleteTimeOffAction } from "../../../actions";
@@ -21,11 +23,12 @@ export default async function CalendarItemPage({ params }: { params: Promise<{ k
   const k = kind as keyof typeof KINDS;
 
   let title = "", when = "", day = ymd(new Date()), rows: [string, React.ReactNode][] = [], canEdit = false, canDelete = false;
+  let kindLabel = "";
   let series: Awaited<ReturnType<typeof seriesInfo>> = null;
   let doneForm: React.ReactNode = null, deleteAction: (f: FormData) => Promise<void> = deleteTaskItemAction;
 
   if (k === "task") {
-    const t = await db.task.findUnique({ where: { id }, include: { customer: { select: { id: true, displayName: true } }, createdBy: { select: { id: true, name: true } }, assignees: { include: { user: { select: { id: true, name: true } } } } } });
+    const t = await db.task.findUnique({ where: { id }, include: { customer: { select: { id: true, displayName: true, phone: true, billingStreet1: true, billingCity: true, billingZip: true } }, createdBy: { select: { id: true, name: true } }, assignees: { include: { user: { select: { id: true, name: true } } } } } });
     if (!t) notFound();
     const onIt = t.createdById === user.id || t.assignees.some((a) => a.userId === user.id);
     if (user.role.ownRecordsOnly && !onIt) notFound();
@@ -39,11 +42,24 @@ export default async function CalendarItemPage({ params }: { params: Promise<{ k
       ...(t.notes ? [["Notes", <span key="n" className="whitespace-pre-wrap">{t.notes}</span>] as [string, React.ReactNode]] : []),
     ];
     canEdit = true; canDelete = !user.role.ownRecordsOnly || t.createdById === user.id;
+    if (t.followUp) kindLabel = followUpLabel(t.followUp);
+    // A follow-up: call / text / directions right here, so the rep can do it from the reminder.
+    const c = t.customer, addr = c ? [c.billingStreet1, c.billingCity, c.billingZip].filter(Boolean).join(", ") : "";
+    const btn = "flex flex-1 items-center justify-center gap-2 rounded-xl border border-violet-200 bg-violet-50 px-3 py-3 text-base font-semibold text-violet-800 active:bg-violet-100";
     doneForm = (
+      <>
+      {t.followUp && c && !t.completedAt && (c.phone || addr) && (
+        <div className="mb-2 flex gap-2">
+          {c.phone && <a href={`tel:${c.phone}`} className={btn}>📞 Call</a>}
+          {c.phone && <a href={`sms:${c.phone}`} className={btn}>💬 Text</a>}
+          {t.followUp === "visit" && addr && <Directions address={addr} className={btn}>🏠 Directions</Directions>}
+        </div>
+      )}
       <form action={taskDoneAction}>
         <input type="hidden" name="id" value={t.id} /><input type="hidden" name="done" value={t.completedAt ? "0" : "1"} />
         <button className={`w-full rounded-xl px-4 py-3 text-base font-semibold ${t.completedAt ? "border border-slate-300 bg-white text-slate-700" : "bg-green-600 text-white"}`}>{t.completedAt ? "Mark not done" : "✓ Mark done"}</button>
       </form>
+      </>
     );
   } else if (k === "event") {
     const e = await db.calendarEvent.findUnique({ where: { id }, include: { people: { select: { id: true, name: true } }, createdBy: { select: { name: true } } } });
@@ -85,7 +101,7 @@ export default async function CalendarItemPage({ params }: { params: Promise<{ k
         <div className="flex gap-3 p-4">
           <span className={`w-1.5 shrink-0 self-stretch rounded-full ${TONE[k]}`} />
           <div className="min-w-0 space-y-1">
-            <p className="text-sm font-medium uppercase tracking-wide text-slate-500">{title.endsWith(" is busy") ? "Busy" : KINDS[k]}</p>
+            <p className="text-sm font-medium uppercase tracking-wide text-slate-500">{kindLabel || (title.endsWith(" is busy") ? "Busy" : KINDS[k])}</p>
             <h1 className="text-2xl font-bold leading-tight text-slate-900">{title}</h1>
             <p className="text-base text-slate-700">{when}</p>
           </div>

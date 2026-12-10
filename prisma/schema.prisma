@@ -1136,6 +1136,8 @@ model Task {
   completedById String?
   /// When the "task is due" reminder went out (src/lib/task-alerts.ts). Cleared when the due date/time changes.
   remindedAt    DateTime?
+  /// A client follow-up a rep scheduled (David 2026-12-09): "call", "text" or "visit". Null = a plain task. See src/lib/follow-ups.ts.
+  followUp      String?
   createdAt     DateTime       @default(now())
   assignees     TaskAssignee[]
 

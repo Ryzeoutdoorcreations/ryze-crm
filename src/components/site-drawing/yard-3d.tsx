@@ -10,6 +10,7 @@
  * Clean model look like the pergola designer, not photo-real. Units are feet: x east, z south (down the drawing), y up.
  */
 import { useEffect, useRef, useState } from "react";
+import { ArButton } from "@/components/ar-button";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { buildPergola, dims as pergolaDims, type Palette } from "@/components/pergola/pergola-3d";
@@ -155,6 +156,7 @@ function doorsOn(pts: XY[], closed: boolean, doors: YardDoor[], taken: Set<strin
 /** A house from its outline: stucco walls with windows and doors, and a hip roof (sloped all round, eaves past the walls). */
 function buildHouse(raw: XY[], doors: YardDoor[] = [], taken = new Set<string>()) {
   const g = new THREE.Group(), pts = dedupe(raw);
+  g.name = "house"; // the real yard already has the house: left out of "View in your yard" (src/lib/ar-view.ts)
   if (pts.length < 3) return g;
   const mine = doorsOn(pts, true, doors, taken);
   g.add(shadowed(slab(pts, [], WALL_H, 0, mat(STUCCO), mat(STUCCO))));
@@ -386,7 +388,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
   onModels: (m: ModelSpot[]) => void; onPiece?: (m: PieceMove) => void; onClose: () => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const api = useRef<{ view: (v: ViewName) => void; turn: (deg: number) => void; reset: () => void; remove: () => void; restore: (k: Kind) => void; picture: () => string | null } | null>(null);
+  const api = useRef<{ view: (v: ViewName) => void; turn: (deg: number) => void; reset: () => void; remove: () => void; restore: (k: Kind) => void; picture: () => string | null; yard: () => THREE.Object3D } | null>(null);
   const [removed, setRemoved] = useState<Kind[]>([]);
   const [selected, setSelected] = useState<MKey | null>(null);
   const [pieceLabel, setPieceLabel] = useState<Record<MKey, string>>({});
@@ -507,11 +509,13 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
         if (k === "structure") {
           // a wall drawn with the Wall tool is a 6 ft yard wall (David 2026-12-06); one with a door on it is a house wall (9 ft)
           const on = doorsOn(pts, false, doors, doorsTaken);
-          yard.add(band(pts, false, 0.5, on.length ? WALL_H : YARD_WALL_H, 0, () => mat(STUCCO)));
+          const wall = band(pts, false, 0.5, on.length ? WALL_H : YARD_WALL_H, 0, () => mat(STUCCO));
+          if (on.length) wall.name = "house"; // a house wall: already there, so not in "View in your yard"
+          yard.add(wall);
           // a door on a hand-drawn wall shows on both faces
           for (const d of on) {
             const [a, b] = d.ab, L = Math.hypot(b[0] - a[0], b[1] - a[1]), nx = -(b[1] - a[1]) / L, nz = (b[0] - a[0]) / L;
-            for (const sg of [1, -1]) { const m = doorMesh(a, b, nx * sg, nz * sg, d.door.def); m.position.x += nx * sg * 0.25; m.position.z += nz * sg * 0.25; yard.add(m); }
+            for (const sg of [1, -1]) { const m = doorMesh(a, b, nx * sg, nz * sg, d.door.def); m.position.x += nx * sg * 0.25; m.position.z += nz * sg * 0.25; m.name = "house"; yard.add(m); }
           }
         }
         else if (k === "wall") {
@@ -769,6 +773,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
         gone.add(k); setRemoved(([...gone].filter(isKind)) as Kind[]); save();
       },
       restore: (k) => { if (!models.has(k)) return; models.get(k)!.visible = true; gone.delete(k); setRemoved(([...gone].filter(isKind)) as Kind[]); select(k); save(); boxHelper.setFromObject(models.get(k)!); },
+      yard: () => yard,
       picture: () => {
         boxHelper.visible = false; renderer.render(scene, camera);
         const url = cv.toDataURL("image/jpeg", 0.9); boxHelper.visible = !!sel; return url;
@@ -805,6 +810,8 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
       <header className="flex items-center gap-2 bg-white px-2 pb-2 pt-[calc(0.5rem+env(safe-area-inset-top))] shadow-sm sm:px-3">
         <button onClick={onClose} className="rounded-xl px-3 py-2 text-sm font-semibold text-violet-700 hover:bg-violet-50">‹ Drawing</button>
         <h2 className="min-w-0 flex-1 truncate text-center text-base font-bold text-slate-900">3D view</h2>
+        <ArButton name="Yard design" label="📱 In your yard" getModel={() => api.current?.yard() ?? null}
+          className={`${btn} bg-violet-700 text-white disabled:opacity-60`} />
         <button onClick={savePicture} className={`${btn} border border-slate-300 bg-white text-slate-800`} aria-label="Save picture">⤓<span className="hidden sm:inline"> Picture</span></button>
       </header>
       <div className="relative min-h-0 flex-1">

@@ -112,11 +112,14 @@ async function categoryId() {
 }
 
 // ── Payment options for a quote ──
+/** GoodLeap's production AutoPay promotion (Jordan at GoodLeap, 2026-12-10). Used when /promotions lists it or names none. */
+const AUTOPAY_PROMO = "26d09475-32ec-448c-bb43-9f70aea55644";
 async function autopayPromotionId() {
-  return cached("autopayPromo", acct(), 6 * 3_600_000, async () => {
+  return cached("autopayPromo2", acct(), 6 * 3_600_000, async () => {
     const promos = list(await gl("GET", "/promotions").catch(() => []));
+    if (promos.some((p) => String(p.id) === AUTOPAY_PROMO)) return AUTOPAY_PROMO;
     const ach = promos.find((p) => /ach|autopay/i.test(String(p.name ?? "")));
-    return ach ? String(ach.id) : null;
+    return ach ? String(ach.id) : /sandbox/i.test(base()) ? null : AUTOPAY_PROMO;
   });
 }
 
@@ -217,13 +220,28 @@ async function planForOffer(offerId: string): Promise<Plan | null> {
 
 /** Every program for the category (all pages), kept 6 hours so the proposal and quote pages don't wait on GoodLeap each time. */
 async function categoryOffers(cat: string): Promise<Obj[]> {
-  return cached("offers", `${acct()}|${cat}`, 6 * 3_600_000, () => fetchOffers(cat), (l) => l.length > 0);
+  return cached("offers2", `${acct()}|${cat}`, 6 * 3_600_000, () => fetchOffers(cat), (l) => l.length > 0);
 }
+/**
+ * GoodLeap only returns the AutoPay APR (0.5% lower) when the AutoPay promotion is in the /offers request (Jordan at
+ * GoodLeap, 2026-12-10); without it every rate is 0.5% higher and Ryze's plans don't match. Ask with the promotion,
+ * then without it for programs that don't take AutoPay; the AutoPay version wins.
+ */
 async function fetchOffers(cat: string): Promise<Obj[]> {
-  let offers: Obj[] = [];
+  const promo = await autopayPromotionId();
+  const [withPromo, plain] = await Promise.all([promo ? offerPages(cat, promo).catch(() => [] as Obj[]) : Promise.resolve([] as Obj[]), offerPages(cat, null)]);
+  const ids = new Set(withPromo.map((o) => String(o.id)));
+  let offers: Obj[] = [...withPromo.map((o): Obj => ({ ...o, autopay: true })), ...plain.filter((o) => !ids.has(String(o.id)))];
+  // Offers list the states they're good in; keep the ones for Ryze's state, in case GoodLeap ignored the filter.
+  offers = offers.filter((o) => !Array.isArray(o.states) || !o.states.length || o.states.includes(state));
+  return offers.sort((x, y) => (Number(x.term) || 0) - (Number(y.term) || 0) || (Number(x.rate) || 0) - (Number(y.rate) || 0));
+}
+async function offerPages(cat: string, promo: string | null): Promise<Obj[]> {
+  const offers: Obj[] = [];
   let after: string | null = null;
   for (let page = 0; page < 6; page++) {
     const qs = new URLSearchParams({ categoryId: cat, pageSize: "100" });
+    if (promo) qs.append("promotionIds[]", promo);
     if (after) qs.set("pageAfter", after);
     const res = await gl<Obj>("GET", `/offers?${qs}`);
     const rows = list(res);
@@ -234,11 +252,7 @@ async function fetchOffers(cat: string): Promise<Obj[]> {
     if (!rows.length || !cursor || !next) break;
     after = cursor;
   }
-  // Offers list the states they're good in; keep the ones for Ryze's state, in case GoodLeap ignored the filter.
-  offers = offers.filter((o) => !Array.isArray(o.states) || !o.states.length || o.states.includes(state));
-  offers = [...new Map(offers.map((o) => [String(o.id), o])).values()]
-    .sort((x, y) => (Number(x.term) || 0) - (Number(y.term) || 0) || (Number(x.rate) || 0) - (Number(y.rate) || 0));
-  return offers;
+  return [...new Map(offers.map((o) => [String(o.id), o])).values()];
 }
 
 /** GoodLeap's offers for Ryze's install category with the estimated monthly payment for `amount` (autopay rate). */
@@ -255,7 +269,8 @@ export async function paymentOptions(amount: number): Promise<{ options: Payment
     // Only the plans Ryze carries (Payouts → GoodLeap dealer fees), named as Ryze names them, with the dealer fee.
     // Matched before asking for payments so GoodLeap only prices those.
     const plans = await goodleapPlans().catch(() => [] as Plan[]);
-    const all = offers.map((o, i) => ({ o, i: info(o, i) }));
+    // AutoPay versions first, so a plan matches its AutoPay program before a plain one with the same rate.
+    const all = offers.map((o, i) => ({ o, i: info(o, i) })).sort((a, b) => Number(b.o.autopay === true) - Number(a.o.autopay === true));
     const seen = new Set<string>();
     const matched = plans.length ? all.map((x) => ({ ...x, p: matchPlan(plans, x.i) })).filter((x) => x.p && !seen.has(x.p.name) && !!seen.add(x.p.name))
       .sort((a, b) => plans.indexOf(a.p!) - plans.indexOf(b.p!)) : [];
@@ -263,7 +278,7 @@ export async function paymentOptions(amount: number): Promise<{ options: Payment
     const chosen = unfiltered ? all.slice(0, 40).map((x) => ({ ...x, p: null as Plan | null })) : matched;
     offers = chosen.map((x) => x.o);
     // Autopay rate where the program has the autopay promotion; the plain rate for the rest. Asked in parallel, 20 at a time.
-    const withPromo = promo ? offers.filter((o) => Array.isArray(o.promotionIds) && o.promotionIds.map(String).includes(promo)) : [];
+    const withPromo = promo ? offers.filter((o) => o.autopay === true || (Array.isArray(o.promotionIds) && o.promotionIds.map(String).includes(promo))) : [];
     const plain = offers.filter((o) => !withPromo.includes(o));
     const chunks = (a: Obj[]) => Array.from({ length: Math.ceil(a.length / 20) }, (_, k) => a.slice(k * 20, k * 20 + 20).map((o) => String(o.id)));
     const pays = (await Promise.all([...chunks(withPromo).map((ids) => offerPayments(ids, amount, promo)), ...chunks(plain).map((ids) => offerPayments(ids, amount, null))])).flat();
@@ -283,7 +298,7 @@ export async function paymentOptions(amount: number): Promise<{ options: Payment
  * The proposal reads the saved number and refreshes it after the page is sent, so it never waits on GoodLeap.
  */
 export async function savedMonthlyFactor(): Promise<{ factor: number | null; stale: boolean }> {
-  const row = await db.setting.findUnique({ where: { key: "cache.goodleap.monthlyFactor" } }).catch(() => null);
+  const row = await db.setting.findUnique({ where: { key: "cache.goodleap.monthlyFactor2" } }).catch(() => null);
   const v = row && isObj(row.value) ? (row.value as { at?: number; key?: string; factor?: number }) : null;
   if (!v || v.key !== acct() || !v.factor) return { factor: null, stale: true };
   return { factor: v.factor, stale: Date.now() - (v.at ?? 0) > 6 * 3_600_000 };
@@ -293,7 +308,7 @@ export async function refreshMonthlyFactor(amount: number) {
   const best = po?.options.map((o) => o.monthly).filter((m): m is number => !!m).sort((a, b) => a - b)[0];
   if (!best) return;
   const value = { at: Date.now(), key: acct(), factor: best / amount } as unknown as Prisma.InputJsonValue;
-  await db.setting.upsert({ where: { key: "cache.goodleap.monthlyFactor" }, update: { value }, create: { key: "cache.goodleap.monthlyFactor", value } }).catch(() => null);
+  await db.setting.upsert({ where: { key: "cache.goodleap.monthlyFactor2" }, update: { value }, create: { key: "cache.goodleap.monthlyFactor2", value } }).catch(() => null);
 }
 
 // ── Loans ──

@@ -6,12 +6,13 @@ import { requireAccess } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { phone } from "@/lib/format";
 import { listReps } from "@/lib/reps";
-import { CONTACT_OUTCOMES, salesStagesForLeads, sweepCancelledLeads } from "@/lib/leads";
+import { CALL_TAPPED, CONTACT_OUTCOMES, salesStagesForLeads, sweepCancelledLeads } from "@/lib/leads";
 import { regionOf } from "@/lib/geo";
 import { isQualified, qualifyingLine, type QualRead } from "@/lib/qualify";
 import { BookForm } from "@/components/book-form";
 import { LeadBoard, type LeadCard, type LeadColumn } from "@/components/lead-board";
-import { confirmLeadAction, issueUnconfirmedLeadAction, logContactAction, lostAction, moveLeadAction, sendLeadToSalesAction } from "../leads/actions";
+import { CallButton } from "@/components/call-button";
+import { callOutcomeAction, confirmLeadAction, issueUnconfirmedLeadAction, logContactAction, logTryAction, lostAction, moveLeadAction, sendLeadToSalesAction } from "../leads/actions";
 
 /**
  * New leads (David, 2026-12-02): every lead that comes in on its own (website and Google forms, Meta and Google LSA
@@ -39,6 +40,8 @@ const SHOW = { all: "All", new: "Not contacted", tried: "Tried" } as const;
 const RECENT_DAYS = 14, DONE_LIMIT = 30;
 /** The latest call was "Talked, follow up later", or the lead was put back in Follow up (appointment cancelled, or moved by hand). */
 const isFollowUp = (a?: { type: string; body: string | null }) => !!a && (a.type === "follow_up" || !!a.body?.startsWith(CONTACT_OUTCOMES.talked));
+/** A plain "Called" (outcome skipped) or a text doesn't say whether they talked, so the column follows the latest try that does. */
+const decides = (acts: { type: string; body: string | null }[]) => acts.find((a) => !(a.type === "contact_attempt" && (a.body === CALL_TAPPED || a.body?.startsWith(CONTACT_OUTCOMES.texted))));
 const tries = (acts: { type: string }[]) => acts.filter((a) => a.type === "contact_attempt");
 type Show = keyof typeof SHOW;
 
@@ -112,7 +115,7 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
   const open = all.filter((o) => !sp.source || o.leadSourceId === sp.source);
   const fmt = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const newCards = open.filter(fresh).map((o) => card(o, { since: o.createdAt.toISOString(), late: Date.now() - o.createdAt.getTime() > FLAG_MINUTES * 60_000 }));
-  const tried = open.filter((o) => !fresh(o)), follow = tried.filter((o) => isFollowUp(o.activities[0])), attempting = tried.filter((o) => !isFollowUp(o.activities[0]));
+  const tried = open.filter((o) => !fresh(o)), follow = tried.filter((o) => isFollowUp(decides(o.activities))), attempting = tried.filter((o) => !isFollowUp(decides(o.activities)));
   const lastTry = (o: (typeof all)[number]) => card(o, { since: (o.activities[0]?.occurredAt ?? o.stageEnteredAt).toISOString(),
     note: o.activities[0] ? [tries(o.activities).length ? `${tries(o.activities).length} ${tries(o.activities).length === 1 ? "try" : "tries"}` : null, `last: ${o.activities[0].body}`].filter(Boolean).join(" · ") : null });
   const columns: LeadColumn[] = [
@@ -135,7 +138,7 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
         {can(perms, "leads", "create") && <Link href="/leads" className="rounded-lg bg-violet-700 px-3 py-2 text-sm font-medium text-white">➕ Book New Lead</Link>}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-slate-500">{board ? "Drag a lead, or use Move to. Cards move on their own when you log a call or book, and a canceled appointment sends the lead back to Follow up. Moving a booked lead to Confirmed sends it to the Sales pipeline for a rep. If the customer never confirmed but the rep is still going, tap ⚠ Unconfirmed issued." + (toSales ? " A lead a rep is already working can go straight to the Sales pipeline: Move to › 💼 Sales pipeline…" : "") : "Leads from the website, ads and events wait here until they're booked or closed. Call the newest first."}</p>
+        <p className="text-sm text-slate-500">{board ? "Drag a lead, or use Move to. Every 📞 Call tap and every text you send counts as a try (use ＋ Log a call or text for ones made from your own phone). Cards move on their own when you log a call or book, and a canceled appointment sends the lead back to Follow up. Moving a booked lead to Confirmed sends it to the Sales pipeline for a rep. If the customer never confirmed but the rep is still going, tap ⚠ Unconfirmed issued." + (toSales ? " A lead a rep is already working can go straight to the Sales pipeline: Move to › 💼 Sales pipeline…" : "") : "Leads from the website, ads and events wait here until they're booked or closed. Call the newest first."}</p>
         <div className="flex rounded-lg border border-slate-300 bg-white p-0.5 text-sm" role="tablist">
           <Link href={viewHref(false)} className={`rounded-md px-3 py-1 ${!board ? "bg-slate-900 text-white" : "text-slate-700"}`}>☰ List</Link>
           <Link href={viewHref(true)} className={`rounded-md px-3 py-1 ${board ? "bg-slate-900 text-white" : "text-slate-700"}`}>▦ Board</Link>
@@ -154,7 +157,7 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
         ))}
       </div>
 
-      {board ? <LeadBoard columns={columns} canEdit={edit} canConfirm={can(perms, "scheduling", "edit")} onMove={moveLeadAction} onConfirm={confirmLeadAction} onUnconfirmed={issueUnconfirmedLeadAction} sales={sales} /> : <ul className="space-y-3">
+      {board ? <LeadBoard columns={columns} canEdit={edit} canConfirm={can(perms, "scheduling", "edit")} onMove={moveLeadAction} onConfirm={confirmLeadAction} onUnconfirmed={issueUnconfirmedLeadAction} onCallOutcome={callOutcomeAction} onLogTry={logTryAction} sales={sales} /> : <ul className="space-y-3">
         {leads.map((o) => {
           const isNew = fresh(o);
           const late = isNew && Date.now() - o.createdAt.getTime() > FLAG_MINUTES * 60_000;
@@ -177,7 +180,7 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
 
               <div className="grid grid-cols-3 gap-2">
                 {o.customer.phone
-                  ? <a href={`tel:${o.customer.phone}`} className="rounded-lg bg-violet-700 px-2 py-2.5 text-center text-sm font-medium text-white">📞 Call</a>
+                  ? <CallButton phone={o.customer.phone} opportunityId={o.id} name={o.customer.displayName} onOutcome={edit ? callOutcomeAction : undefined} className="rounded-lg bg-violet-700 px-2 py-2.5 text-center text-sm font-medium text-white">📞 Call</CallButton>
                   : <span className="rounded-lg bg-slate-100 px-2 py-2.5 text-center text-sm text-slate-400">No phone</span>}
                 {o.customer.phone
                   ? <Link href={`/texts/${o.customerId}`} className="rounded-lg bg-violet-50 px-2 py-2.5 text-center text-sm font-medium text-violet-700">💬 Text</Link>

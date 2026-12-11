@@ -49,6 +49,7 @@ import { nextFollowUp, followUpLabel, FOLLOW_UP_ICON } from "@/lib/follow-ups";
 import { taskWhen } from "@/lib/tasks";
 import { pickableReps } from "@/lib/rep-pick";
 import { CustomerRepPicker } from "@/components/customer-rep-picker";
+import { CallButton } from "@/components/call-button";
 import { DesktopHeader, Menu, InfoRow, linkCls, PropertiesCard, WorkOverview, BillingCard, PlusMenu, MoneyCard, TagsCard, LastCommunicationCard, NotesCard,
   WORK_KINDS, type WorkKind, type WorkRow } from "@/components/customer-desktop";
 
@@ -285,7 +286,8 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const campaigns = [...new Set(c.opportunities.map((o) => o.campaign?.trim()).filter((x): x is string => !!x))];
   // Brand ambassador(s) who set the lead at an event; two who teamed up split the bonus (David 2026-12-09).
   const setAt = c.opportunities.find((o) => o.eventWorker || o.eventWorker2);
-  const ambassadorLine = setAt ? [setAt.eventWorker?.name, setAt.eventWorker2?.name].filter(Boolean).join(" & ") : "";
+  const ambassadorNames = setAt ? [setAt.eventWorker?.name, setAt.eventWorker2?.name].filter((n): n is string => !!n) : [];
+  const ambassadorLine = ambassadorNames.join(" & ");
   const dealRows: ListRow[] = c.opportunities.map((o) => ({ id: o.id, name: o.title,
     sub: [shortDate(o.createdAt), o.owner?.name], status: { label: o.stage.name, dot: o.stage.color as `#${string}` }, right: Number(o.value) ? usd(o.value) : null }));
 
@@ -469,7 +471,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
               <span className={`rounded-full px-3 py-1 font-semibold ${badge.cls}`}>{badge.label}</span>
               {c.reviewOptOut && <Link href={`${base}#review`} className="rounded-full bg-amber-100 px-3 py-1 font-medium text-amber-800">No review request</Link>}
             </>}
-            actions={{ email: c.email, textHref: showTexts ? tabHref("texts") : null, unread: unreadTexts, phone: c.phone }}
+            actions={{ email: c.email, textHref: showTexts ? tabHref("texts") : null, unread: unreadTexts, phone: c.phone, customerId: c.id }}
             more={[
               canEdit && { label: "Edit contact and addresses", href: `${base}?edit=1` },
               canEdit && { label: "Add an address", href: `${base}?address=new#address-form` },
@@ -533,12 +535,12 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             <div className="mt-3 flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2">
               <span className="min-w-0 flex-1"><span className="block text-xs text-slate-500">2nd phone{c.phone2Label ? ` · ${c.phone2Label}` : ""}</span>
                 <span className="block truncate text-sm font-medium text-slate-900">{phone(c.phone2)}</span></span>
-              <a href={`tel:${c.phone2}`} className="flex h-10 shrink-0 items-center gap-1 rounded-lg bg-slate-100 px-3 text-sm font-medium text-slate-700 active:bg-slate-200"><Svg d={ICON.call} />Call</a>
+              <CallButton phone={c.phone2} customerId={c.id} className="flex h-10 shrink-0 items-center gap-1 rounded-lg bg-slate-100 px-3 text-sm font-medium text-slate-700 active:bg-slate-200"><Svg d={ICON.call} />Call</CallButton>
               <a href={`sms:${c.phone2}`} className="flex h-10 shrink-0 items-center gap-1 rounded-lg bg-slate-100 px-3 text-sm font-medium text-slate-700 active:bg-slate-200"><Svg d={ICON.text} />Text</a>
             </div>
           ) : canEdit && <Link href={`${base}?edit=1#phone2`} className="mt-2 inline-block text-sm font-medium text-violet-700">＋ Add 2nd phone</Link>}
           <div className="mt-4 grid grid-cols-4 gap-2">
-            {c.phone ? <a href={`tel:${c.phone}`} className={tile}><Svg d={ICON.call} />Call</a> : <span className={off}><Svg d={ICON.call} />Call</span>}
+            {c.phone ? <CallButton phone={c.phone} customerId={c.id} className={tile}><Svg d={ICON.call} />Call</CallButton> : <span className={off}><Svg d={ICON.call} />Call</span>}
             {showTexts ? <Link href={tabHref("texts")} scroll={false} className={`${tile} relative`}><Svg d={ICON.text} />Text
               {unreadTexts > 0 && <span className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-violet-600" aria-label="New texts" />}</Link>
               : <span className={off}><Svg d={ICON.text} />Text</span>}
@@ -833,7 +835,11 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       {/* Wide screens: Jobber-style sidebar. */}
       <aside className="hidden space-y-6 xl:block">
         <MoneyCard lifetime={usd(lifetime, 2)} balance={usd(balance, 2)} owing={balance > 0} />
-        <TagsCard leadSource={c.leadSource?.name} tags={c.tags} extra={campaigns.map((t) => <span key={`ad-${t}`} className="rounded-full bg-violet-50 px-3 py-1 text-violet-800 ring-1 ring-violet-200" title="Campaign / ad">{t}</span>)} />
+        <TagsCard leadSource={c.leadSource?.name} tags={c.tags} extra={campaigns.length + ambassadorNames.length > 0 && <>
+          {campaigns.map((t) => <span key={`ad-${t}`} className="rounded-full bg-violet-50 px-3 py-1 text-violet-800 ring-1 ring-violet-200" title="Campaign / ad">{t}</span>)}
+          {/* Brand ambassador name(s) show as tags too (Ron, 2026-12-10). Read from the deal, so every event lead, old and new, gets them. */}
+          {ambassadorNames.map((n) => <span key={`ba-${n}`} className="rounded-full bg-amber-100 px-3 py-1 text-amber-900" title="Brand ambassador who set it">{n}</span>)}
+        </>} />
         <LastCommunicationCard when={lastComm ? stamp(lastComm.at) : null} what={lastComm?.what ?? null} body={lastComm?.body ?? null}
           href={lastComm?.href ? tabHref(lastComm.href as Tab) : null} />
         <NotesCard total={notes.length} allHref={tabHref("notes")}

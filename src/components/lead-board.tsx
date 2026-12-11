@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useOptimistic, useState, useTransition } from "react";
+import { CallButton } from "./call-button";
 
 /**
  * Lead pipeline board (David, 2026-12-02): the leads from New leads laid out by where they stand.
@@ -38,10 +39,15 @@ function age(iso: string) {
 
 /** Move to option that opens the Send to Sales pipeline sheet (it isn't a board column). */
 const SALES = "__sales";
+/** Columns of leads still being worked: their cards count tries (every 📞 Call tap, texts sent, and tries logged by hand). */
+const WORKING: LeadColumnKey[] = ["new", "attempting", "follow_up"];
+/** Calls and texts made outside RyzeOS (own phone, cell's texting app) can be logged by hand: each one is a try. */
+const LOG_TRY: [string, string][] = [["no_answer", "Called, no answer"], ["voicemail", "Called, left voicemail"], ["texted", "Sent a text"], ["emailed", "Sent an email"], ["talked", "Talked, follow up later"]];
 
-export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm, onUnconfirmed, sales }: { columns: LeadColumn[]; canEdit: boolean; canConfirm: boolean;
+export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm, onUnconfirmed, onCallOutcome, onLogTry, sales }: { columns: LeadColumn[]; canEdit: boolean; canConfirm: boolean;
   onMove: (opportunityId: string, to: LeadColumnKey, reason?: string) => Promise<void>; onConfirm: (appointmentId: string) => Promise<void>;
-  onUnconfirmed: (appointmentId: string) => Promise<void>;
+  onUnconfirmed: (appointmentId: string) => Promise<void>; onCallOutcome: (opportunityId: string, outcome: string) => Promise<void>;
+  onLogTry: (opportunityId: string, outcome: string) => Promise<void>;
   /** Send to Sales pipeline: only for people who can move deals there (pipeline edit) */
   sales?: { stages: { key: string; name: string }[]; reps: { id: string; name: string; sales: boolean }[]; defaultStage: string;
     onSend: (opportunityId: string, stageKey: string, repId: string | null) => Promise<void> } | null }) {
@@ -177,10 +183,19 @@ export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm, onU
                 )}
                 {movable(col.key) && (
                   <div className="mt-2 flex gap-2">
-                    {col.key !== "booked" && card.phone && <a href={`tel:${card.phone}`} draggable={false} className="rounded-md bg-violet-700 px-2.5 py-2 text-xs font-medium text-white">📞 Call</a>}
+                    {col.key !== "booked" && card.phone && <CallButton phone={card.phone} opportunityId={card.id} name={card.name} onOutcome={canEdit && WORKING.includes(col.key) ? onCallOutcome : undefined}
+                      className="rounded-md bg-violet-700 px-2.5 py-2 text-xs font-medium text-white">📞 Call</CallButton>}
                     {col.key !== "booked" && card.phone && <Link href={`/texts/${card.customerId}`} prefetch={false} draggable={false} className="rounded-md bg-violet-50 px-2.5 py-2 text-xs font-medium text-violet-700">💬 Text</Link>}
                     {moveMenu(card, col.key)}
                   </div>
+                )}
+                {canEdit && WORKING.includes(col.key) && (
+                  <select value="" disabled={pending} aria-label="Log a try" draggable={false} onMouseDown={(e) => e.stopPropagation()}
+                    onChange={(e) => { const outcome = e.target.value; if (outcome) start(async () => { await onLogTry(card.id, outcome); }); }}
+                    className="mt-2 w-full rounded-md border border-dashed border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-600">
+                    <option value="">＋ Log a call or text from your own phone…</option>
+                    {LOG_TRY.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+                  </select>
                 )}
               </article>
             ))}

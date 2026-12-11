@@ -22,7 +22,7 @@ import { confirmRequestMessage } from "./customer-messages";
 import { rescheduleAppointment, setAppointmentStatus } from "./leads";
 import { moveDeal, salesStage } from "./sales-flow";
 import { pushAppointmentToSiroQuietly } from "./siro";
-import { slotBoard, slotConfig, timeLabel } from "./open-slots";
+import { areaFor, outOfTownAreas, slotBoard, slotConfig, timeLabel } from "./open-slots";
 import { addDay, azAt, todayAz, TZ } from "./events";
 
 const KEY = "appointments.confirm";
@@ -135,9 +135,11 @@ export type ConfirmationView = NonNullable<Awaited<ReturnType<typeof confirmatio
 /** Upcoming and still on (not ran, no-show or cancelled). */
 export const stillOpen = (a: { status: string; startAt: Date }, now = new Date()) => ["scheduled", "confirmed"].includes(a.status) && a.startAt > now;
 
-/** Open times the customer can move to: the Open slots board for the next 10 days, at least 3 hours out, not their own time. */
-export async function pickableSlots(current: Date, now = new Date()) {
-  const board = await slotBoard({ ...(await slotConfig()), daysAhead: PICK_DAYS }, now);
+/** Open times the customer can move to: the Open slots board for the next 10 days, at least 3 hours out, not their own time.
+ *  A Tucson (out-of-town) customer gets the Tucson board's times. */
+export async function pickableSlots(current: Date, now = new Date(), city?: string | null) {
+  const area = areaFor(await outOfTownAreas(), city);
+  const board = await slotBoard({ ...(await slotConfig(area)), daysAhead: PICK_DAYS }, now, area);
   const earliest = now.getTime() + PICK_NOTICE_HOURS * 3_600_000;
   return board.map((d) => ({ date: d.date, slots: d.slots.filter((s) => s.open > 0).map((s) => ({ time: s.time, label: timeLabel(s.time), iso: azAt(d.date, s.time).toISOString() }))
     .filter((s) => new Date(s.iso).getTime() >= earliest && new Date(s.iso).getTime() !== current.getTime()) })).filter((d) => d.slots.length);
@@ -179,7 +181,7 @@ export async function customerReschedule(token: string, iso: string, note: strin
   if (!c) return { ok: false, error: "This link isn't working anymore. Please call us." };
   const a = c.appointment;
   if (!stillOpen(a)) return { ok: false, error: "This appointment isn't on the schedule anymore. Please call us." };
-  const open = (await pickableSlots(a.startAt)).flatMap((d) => d.slots);
+  const open = (await pickableSlots(a.startAt, undefined, a.customer.properties[0]?.city || a.customer.billingCity)).flatMap((d) => d.slots);
   const pick = open.find((s) => s.iso === iso);
   if (!pick) return { ok: false, error: "Sorry, that time was just taken. Please pick another one." };
   const at = new Date(pick.iso), cfg = await confirmConfig(), name = who(a.customer), text = note.trim().slice(0, 500) || null;

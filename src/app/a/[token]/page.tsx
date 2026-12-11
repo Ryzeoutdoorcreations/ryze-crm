@@ -25,7 +25,7 @@ export default async function ConfirmPage({ params }: { params: Promise<{ token:
   const rep = a.assignedTo?.active ? a.assignedTo : null;
   // The answer only counts for the time it was about; after a move by the office, they can answer again.
   const sameTime = c.startAt.getTime() === a.startAt.getTime() || (c.newStartAt?.getTime() === a.startAt.getTime());
-  const days = open && a.type === "sales" ? await pickableSlots(a.startAt) : [];
+  const days = open && a.type === "sales" ? await pickableSlots(a.startAt, undefined, prop?.city || cust.billingCity) : [];
   const dateLine = a.startAt.toLocaleDateString("en-US", { timeZone: TZ, weekday: "long", month: "long", day: "numeric" });
   const timeLine = a.startAt.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
 

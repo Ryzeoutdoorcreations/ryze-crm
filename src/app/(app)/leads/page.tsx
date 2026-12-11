@@ -24,7 +24,7 @@ const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
  * Book New Lead: the form a setter fills in while on the phone with someone, booking the appointment right away.
  * Leads that come in on their own (website, ads, events) have their own list, New leads (/new-leads) (David, 2026-12-02).
  */
-export default async function LeadsPage({ searchParams }: { searchParams: Promise<{ full?: string; added?: string; name?: string; error?: string; booked?: string; apptDate?: string; apptTime?: string; practice?: string }> }) {
+export default async function LeadsPage({ searchParams }: { searchParams: Promise<{ full?: string; added?: string; name?: string; error?: string; booked?: string; apptDate?: string; apptTime?: string; slotArea?: string; practice?: string }> }) {
   // Leads "Add" opens this screen; "See" (the Lead pipeline with every lead) is extra. Brand ambassadors only have Add.
   const { perms, user } = await requireAccess("leads", "create");
   const seesLeads = can(perms, "leads");
@@ -48,7 +48,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
   // Brand ambassadors sign people up at a booth every time, so Book New Lead opens straight in event sign-up mode
   // (David, 2026-12-03). "Regular form" on that screen comes back here with ?full=1.
   if (selfOnly && !sp.full && !sp.added && !sp.error && !practice) {
-    const q = new URLSearchParams(Object.entries({ apptDate: sp.apptDate, apptTime: sp.apptTime }).filter((e): e is [string, string] => !!e[1]));
+    const q = new URLSearchParams(Object.entries({ apptDate: sp.apptDate, apptTime: sp.apptTime, slotArea: sp.slotArea }).filter((e): e is [string, string] => !!e[1]));
     redirect(`/leads/event${q.size ? `?${q}` : ""}`);
   }
   const ambassadors = (selfOnly ? team.filter((t) => t.userId === user.id) : team).map((t) => ({ id: t.userId, name: t.user.name }));
@@ -92,7 +92,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
               addEventDay={!practice && (seesLeads || can(perms, "events", "create")) ? today : undefined} />
             <input name="notes" placeholder="What are they interested in?" className={input} />
             <QualifyFields className="sm:col-span-3" />
-            {book && <BookNowFields reps={reps} date={sp.apptDate} time={sp.apptTime} open slots={canSeeSlots(perms, user.role.ownRecordsOnly)} selfOnly={user.role.ownRecordsOnly} />}
+            {book && <BookNowFields reps={reps} date={sp.apptDate} time={sp.apptTime} area={sp.slotArea} open slots={canSeeSlots(perms, user.role.ownRecordsOnly)} selfOnly={user.role.ownRecordsOnly} />}
             <button data-tour="add-lead" className="sm:col-span-3 rounded-lg bg-violet-700 px-4 py-2.5 text-sm font-medium text-white sm:justify-self-start">Add lead</button>
           </form>
           <FocusFirst />

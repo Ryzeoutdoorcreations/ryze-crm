@@ -20,7 +20,9 @@ import { deleteParts, putParts } from "../photos";
 type Any = Record<string, any>;
 
 export type Mode = "full" | "incremental" | "dry_run";
-export type EntityStats = { fetched: number; created: number; updated: number; unchanged: number; failed: number; skipped: number; total?: number | null };
+export type EntityStats = { fetched: number; created: number; updated: number; unchanged: number; failed: number; skipped: number; total?: number | null;
+  /** The owner skipped the rest of this step (Skip button); a later full run fills it in */
+  skippedPhase?: boolean };
 export type Cursor = { phase: number; after: string | null; pageSize: number; failures: number; lastCost?: number; rawAfter?: string | null; rollback?: boolean; notes?: string[];
   /** Why the last step stopped early without an error (e.g. waiting for Jobber's rate limit), and when */
   wait?: { why: string; at: string } };
@@ -259,6 +261,17 @@ export async function step(budgetMs = 7000): Promise<{ active: boolean; runId?: 
   try {
     if (cursor.rollback) { if (await rollbackStep(run, deadline)) status = "rolled_back"; }
     else {
+      // Skip button: kept outside the run row, because a step in progress saves its own copy of the cursor.
+      const skip = await db.setting.findUnique({ where: { key: skipKey(run.id) } });
+      if (skip) {
+        await db.setting.delete({ where: { key: skipKey(run.id) } }).catch(() => {});
+        const p = PHASES[cursor.phase];
+        if (p && (skip.value as { phase?: number })?.phase === cursor.phase) {
+          stats[p.key] = { ...(stats[p.key] ?? emptyStats()), skippedPhase: true };
+          cursor.phase++; cursor.after = null; cursor.rawAfter = null; cursor.failures = 0; cursor.pageSize = PHASES[cursor.phase]?.pageSize ?? 0; cursor.lastCost = undefined; cursor.wait = undefined;
+          await save();
+        }
+      }
       const schema = await loadSchema(deadline);
       while (Date.now() < deadline - 1500 && cursor.phase < PHASES.length) {
         const phase = PHASES[cursor.phase];
@@ -515,6 +528,14 @@ export async function resumeRun(id: string) {
   if (await activeRun()) throw new Error("Another run is active.");
   const run = await db.jobberRun.findUniqueOrThrow({ where: { id } });
   await db.jobberRun.update({ where: { id }, data: { status: (run.cursor as Cursor).rollback ? "rolling_back" : "running", error: null, lockedUntil: null, lastStepAt: new Date(), cursor: { ...(run.cursor as Cursor), failures: 0 } } });
+}
+const skipKey = (runId: string) => `jobber.skip.${runId}`;
+/** Skip the rest of the step the run is on (Clients, Properties…). Takes effect at the start of the next short step. */
+export async function requestSkip(id: string, phase: number) {
+  const run = await db.jobberRun.findUniqueOrThrow({ where: { id } });
+  const p = PHASES[phase];
+  if (!ACTIVE.includes(run.status) || (run.cursor as Cursor).phase !== phase || !p || p.kind === "files" || p.kind === "reconcile") throw new Error("That step can't be skipped now.");
+  await db.setting.upsert({ where: { key: skipKey(id) }, update: { value: { phase } }, create: { key: skipKey(id), value: { phase } } });
 }
 export async function cancelRun(id: string) { await db.jobberRun.updateMany({ where: { id, status: { in: ["running", "paused"] } }, data: { status: "cancelled", finishedAt: new Date() } }); }
 

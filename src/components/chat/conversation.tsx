@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChatMsg, ChatReactionGroup, ChatReplyTo } from "@/lib/chat";
 import { shrinkImage } from "@/components/image-shrinker";
+import { ZoomPhoto } from "@/components/zoom-photo";
 import { useShell } from "./messages-shell";
 import { Avatar, clock, dayLabel, getJson, sameDay } from "./util";
 import { ChannelDetails, type Person } from "./channel-details";
@@ -264,6 +265,7 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
   const [newBelow, setNewBelow] = useState(0);
   const [details, setDetails] = useState(false);
   const [viewer, setViewer] = useState<string | null>(null);
+  const closeViewer = useCallback(() => setViewer(null), []);
   const [blocked, setBlocked] = useState<string[]>(initialBlocked);
   const [notice, setNotice] = useState("");
   const [gifOpen, setGifOpen] = useState(false);
@@ -620,18 +622,7 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
         </div>
       </div>
 
-      {viewer && (
-        <div className="fixed inset-0 z-[60] flex flex-col bg-black/95" role="dialog" aria-modal="true" aria-label="Photo">
-          <div className="flex justify-between p-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
-            <a href={`${viewer}?download`} className="rounded-full bg-white/15 px-4 py-1.5 text-sm text-white">Save</a>
-            <button type="button" onClick={() => setViewer(null)} className="rounded-full bg-white/15 px-4 py-1.5 text-sm text-white">Close</button>
-          </div>
-          <button type="button" onClick={() => setViewer(null)} className="flex min-h-0 flex-1 items-center justify-center p-2" aria-label="Close photo">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={viewer} alt="Photo" className="max-h-full max-w-full object-contain" />
-          </button>
-        </div>
-      )}
+      {viewer && <ZoomPhoto src={viewer} saveHref={`${viewer}?download`} onClose={closeViewer} />}
       {sheet && (() => {
         const m = msgs.find((x) => x.id === sheet.id);
         if (!m) return null;

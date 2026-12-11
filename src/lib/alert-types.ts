@@ -30,9 +30,9 @@ export const ALERTS = [
   { key: "quote_approved", group: "Quotes", label: "🎉 Customer approved a quote", who: "The rep on the quote, plus Owner, Admins and Sales Managers", mode: "both", roles: ["owner", "general_manager", "sales_manager"] },
   { key: "quote_changes", group: "Quotes", label: "✏️ Customer asked for changes on a quote", who: "The rep on the quote, plus Owner, Admins and Sales Managers", mode: "both", roles: ["owner", "general_manager", "sales_manager"] },
   // Leads & appointments
-  { key: "lead_new", group: "Leads & appointments", label: "➕ New lead from HighLevel / Meta", who: "Appointment Setters (Office Staff if there are no setters, then the Owner)", mode: "team", roles: ["setter"] },
+  { key: "lead_new", group: "Leads & appointments", label: "➕ New lead from HighLevel / Meta", who: "Appointment Setters. If there are none, Office Staff. If there are none of those either, the Owner", mode: "team", roles: ["setter", "office", "owner"] },
   { key: "booking_online", group: "Leads & appointments", label: "📅 Customer booked online", who: "Setters, Office Staff, Owner, Admins and Sales Managers", mode: "team", roles: ["setter", "office", "owner", "general_manager", "sales_manager"] },
-  { key: "booking_staff", group: "Leads & appointments", label: "📅 Someone on the team booked a sales appointment", who: "Owner and Admins (Events Manager too for events leads). Set in Automations › New booking alerts", mode: "team", roles: ["owner", "general_manager"] },
+  { key: "booking_staff", group: "Leads & appointments", label: "📅 Someone on the team booked a sales appointment", who: "Owner and Admins (Events Manager too for events leads). Set in Automations › New booking alerts", mode: "team", roles: ["owner", "general_manager", "events_manager"] },
   { key: "appt_assigned", group: "Leads & appointments", label: "📅 Appointment assigned to you, or moved", who: "The rep assigned", mode: "personal", roles: [] },
   { key: "appt_morning", group: "Leads & appointments", label: "☀️ Morning summary of your appointments", who: "Everyone with appointments that day", mode: "personal", roles: [] },
   { key: "appt_customer", group: "Leads & appointments", label: "📞 Customer rescheduled or asked for a new time", who: "The rep, plus Setters, Office Staff, Owner, Admins and Sales Managers", mode: "both", roles: ["setter", "office", "owner", "general_manager", "sales_manager"] },
@@ -55,7 +55,7 @@ export const ALERTS = [
   // Team
   { key: "paperwork_signed", group: "Team", label: "📝 New hire signed their paperwork", who: "Owner and Admins", mode: "team", roles: ["owner", "general_manager"] },
   { key: "message_report", group: "Team", label: "🚩 Someone reported a chat message", who: "Owner, Admins and Sales Managers", mode: "team", roles: ["owner", "general_manager", "sales_manager"] },
-  { key: "text_unanswered", group: "Team", label: "⏰ Customer text not answered yet", who: "Office Staff (the Owner if there's no office staff)", mode: "team", roles: ["office"] },
+  { key: "text_unanswered", group: "Team", label: "⏰ Customer text not answered yet", who: "Office Staff. If there are none, the Owner", mode: "team", roles: ["office", "owner"] },
   { key: "social_failed", group: "Team", label: "📸 Instagram post didn't go out", who: "Whoever made the post", mode: "personal", roles: [] },
 ] as const satisfies readonly { key: string; group: (typeof ALERT_GROUPS)[number]; label: string; who: string; mode: AlertMode; roles: readonly string[] }[];
 

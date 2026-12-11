@@ -3,7 +3,7 @@ import Link from "next/link";
 import { runAutomationsIfDue } from "@/lib/automations";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
-import { can } from "@/lib/permissions";
+import { can, canConfirmAppointments } from "@/lib/permissions";
 import { phone } from "@/lib/format";
 import { listReps } from "@/lib/reps";
 import { CALL_TAPPED, CONTACT_OUTCOMES, salesStagesForLeads, sweepCancelledLeads } from "@/lib/leads";
@@ -46,7 +46,8 @@ const tries = (acts: { type: string }[]) => acts.filter((a) => a.type === "conta
 type Show = keyof typeof SHOW;
 
 export default async function NewLeadsPage({ searchParams }: { searchParams: Promise<{ source?: string; show?: string; error?: string; view?: string; book?: string }> }) {
-  const { perms } = await requireAccess("leads");
+  const session = await requireAccess("leads");
+  const { perms } = session;
   after(runAutomationsIfDue);
   const sp = await searchParams;
   const show: Show = sp.show === "new" || sp.show === "tried" ? sp.show : "all";
@@ -157,7 +158,7 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
         ))}
       </div>
 
-      {board ? <LeadBoard columns={columns} canEdit={edit} canConfirm={can(perms, "scheduling", "edit")} onMove={moveLeadAction} onConfirm={confirmLeadAction} onUnconfirmed={issueUnconfirmedLeadAction} onCallOutcome={callOutcomeAction} onLogTry={logTryAction} sales={sales} /> : <ul className="space-y-3">
+      {board ? <LeadBoard columns={columns} canEdit={edit} canConfirm={canConfirmAppointments(perms, session.user.role.key)} onMove={moveLeadAction} onConfirm={confirmLeadAction} onUnconfirmed={issueUnconfirmedLeadAction} onCallOutcome={callOutcomeAction} onLogTry={logTryAction} sales={sales} /> : <ul className="space-y-3">
         {leads.map((o) => {
           const isNew = fresh(o);
           const late = isNew && Date.now() - o.createdAt.getTime() > FLAG_MINUTES * 60_000;

@@ -55,6 +55,16 @@ export const DEFAULT_ROLES: { key: string; name: string; description: string; pe
     permissions: { pergola: RW } },
 ];
 
+/**
+ * The events team (Brand Ambassador, Events Manager) books appointments at the booth but never confirms them (Arash + Ron,
+ * 2026-12-11): the office confirms with the customer. Holds even if Calendar "Edit" gets ticked for them on the roles screen.
+ */
+export const EVENTS_TEAM_ROLES = ["event_staff", "events_manager"];
+export const canConfirmAppointments = (p: PermissionMap, roleKey: string | null | undefined) =>
+  can(p, "scheduling", "edit") && !EVENTS_TEAM_ROLES.includes(roleKey ?? "");
+/** Status buttons that confirm: Confirm and Unconfirmed issued. */
+export const CONFIRM_STATUSES = ["confirmed", "unconfirmed"];
+
 /** Every event, not just the ones this person is scheduled to work. */
 export const seesAllEvents = (p: PermissionMap) => can(p, "events_all") || can(p, "events", "edit");
 

@@ -2,6 +2,7 @@
 import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
+import { after } from "next/server";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
@@ -14,7 +15,8 @@ import { sendWelcomeEmail } from "@/lib/welcome-email";
 import { startPaperwork } from "@/lib/onboarding";
 import { hideGoogleEvent } from "@/lib/events-google";
 import { alertEventChange, alertEventTeam } from "@/lib/event-alerts";
-import { eventToRepeat, EVENT_STATUS, todayAz, azAt, clockIn, clockOut, eventConfig, geocodeEvent, hasFence, ping } from "@/lib/events";
+import { fillMiles, geocodeHome } from "@/lib/event-miles";
+import { eventToRepeat, EVENT_STATUS, todayAz, azAt, clockIn, clockOut, eventConfig, geocodeEvent, hasFence, HOME_OMIT, ping } from "@/lib/events";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const money = (v: string) => { const n = Number(v.replace(/[$,\s]/g, "")); return v === "" || !Number.isFinite(n) || n < 0 ? null : Math.round(n * 100) / 100; };
@@ -29,20 +31,23 @@ const cleanPos = (p: Pos): Pos => p && Number.isFinite(p.lat) && Number.isFinite
 
 export async function clockInAction(eventId: string, pos: Pos): Promise<{ error?: string }> {
   const { user } = await requireAccess("events");
-  const staff = await db.eventStaff.findUnique({ where: { userId: user.id } });
+  const staff = await db.eventStaff.findUnique({ where: { userId: user.id }, omit: HOME_OMIT });
   if (!staff?.active) return { error: "You're not on the events team yet. Ask your events manager to add you." };
   try { await clockIn(user.id, eventId, cleanPos(pos)); } catch (e) { return { error: (e as Error).message }; }
+  // Today's miles from their home address (on the manager's file), after the phone has its answer.
+  after(() => fillMiles({ userId: user.id, days: 1 }).catch((e) => console.error("event miles", e)));
   refresh();
   return {};
 }
 
 const milesOf = (v: unknown) => { const n = Number(String(v ?? "").replace(/[^\d.]/g, "")); return String(v ?? "").trim() === "" || !Number.isFinite(n) ? null : Math.min(1000, Math.round(n * 10) / 10); };
 
-export async function clockOutAction(entryId: string, pos: Pos, miles?: string): Promise<{ error?: string }> {
+/** Brand ambassadors no longer type miles (David 2026-12-10): they're worked out from the home address a manager saves. */
+export async function clockOutAction(entryId: string, pos: Pos): Promise<{ error?: string }> {
   const { user } = await requireAccess("events");
   const entry = await db.timeEntry.findFirst({ where: { id: entryId, userId: user.id, clockOutAt: null } });
   if (!entry) return { error: "You're not clocked in." };
-  await clockOut(entry.id, user.id, "manual", { pos: cleanPos(pos), miles: milesOf(miles) });
+  await clockOut(entry.id, user.id, "manual", { pos: cleanPos(pos) });
   refresh();
   return {};
 }
@@ -66,21 +71,6 @@ export async function clockPingPassAction(entryId: string) {
   const entry = await db.timeEntry.findFirst({ where: { id: entryId, userId: user.id, clockOutAt: null }, select: { id: true } });
   if (!entry) return null;
   return clockPingPass(user.id, entry.id);
-}
-
-/** Miles for a day, round trip home → event → home. Brand ambassadors fix their own in the current or last pay period; managers any. */
-export async function saveMilesAction(f: FormData) {
-  const { user, perms } = await requireAccess("events");
-  const id = str(f, "id"), back = str(f, "back") || "/events/me";
-  const entry = await db.timeEntry.findUniqueOrThrow({ where: { id } });
-  const manager = can(perms, "events", "edit");
-  if (!manager && entry.userId !== user.id) throw new Error("Not yours");
-  if (!manager && Date.now() - entry.clockInAt.getTime() > 31 * 86_400_000) go(back, { error: "That day is too long ago to change. Ask your events manager." });
-  const miles = milesOf(str(f, "miles"));
-  await db.timeEntry.update({ where: { id }, data: { miles, ...(manager && entry.userId !== user.id ? { editedById: user.id, editedAt: new Date() } : {}) } });
-  await audit(user.id, "time_entry", id, "miles", { miles });
-  refresh();
-  go(back, { ok: "Miles saved." });
 }
 
 // ───────────── Events ─────────────
@@ -263,6 +253,22 @@ export async function updateStaffAction(f: FormData) {
   go(`/events/team/${userId}`, { ok: "Pay saved. New rates apply from their next clock-in." });
 }
 
+/** A brand ambassador's home address (managers only), for working out event mileage. Recalculates their recent days. */
+export async function saveHomeAction(f: FormData) {
+  const { user } = await requireAccess("events", "edit");
+  const userId = str(f, "userId"), back = `/events/team/${userId}`;
+  const addr = { street: str(f, "street") || null, city: str(f, "city") || null, state: str(f, "state") || "AZ", zip: str(f, "zip") || null };
+  const empty = !addr.street && !addr.city && !addr.zip;
+  const spot = empty ? null : await geocodeHome(addr);
+  if (!empty && !spot) go(back, { error: "Couldn't find that address on the map. Check the street, city and zip." });
+  await db.eventStaff.update({ where: { userId }, data: { homeStreet: addr.street, homeCity: addr.city, homeState: empty ? null : addr.state, homeZip: addr.zip,
+    homeLat: spot?.lat ?? null, homeLng: spot?.lng ?? null } });
+  await audit(user.id, "event_staff", userId, "home_address", { set: !empty }); // the address itself stays out of the audit log
+  const n = empty ? 0 : await fillMiles({ userId, redo: true }).catch((e) => { console.error("event miles", e); return 0; });
+  refresh();
+  go(back, { ok: empty ? "Home address removed." : `Home address saved.${n ? ` Miles worked out for ${n} day${n === 1 ? "" : "s"}.` : ""}` });
+}
+
 export async function removeStaffAction(f: FormData) {
   const { user } = await requireAccess("events", "edit");
   const userId = str(f, "userId");
@@ -284,14 +290,21 @@ export async function saveEntryAction(f: FormData) {
     let outAt = outT ? at(day, outT) : null;
     if (outAt && outAt <= inAt) outAt = new Date(outAt.getTime() + 86_400_000); // past midnight
     const eventId = str(f, "eventId") || null, note = str(f, "note") || null, miles = milesOf(str(f, "miles"));
+    // Miles left empty are worked out from their home address; typed miles are the manager's and are never recalculated.
+    // An unchanged auto number stays auto, unless the event changed (then it's worked out again for the new event).
+    const prev = id ? await db.timeEntry.findUniqueOrThrow({ where: { id } }) : null;
+    const keepAuto = !!prev && miles != null && miles === prev.miles && (prev.milesSource === "auto" || prev.milesSource === "estimate");
+    const milesSource = miles == null ? null : keepAuto ? (prev!.eventId === eventId ? prev!.milesSource : null) : "manager";
+    const milesSet = keepAuto && prev!.eventId !== eventId ? null : miles;
     if (id) {
-      await db.timeEntry.update({ where: { id }, data: { clockInAt: inAt, clockOutAt: outAt, eventId, note, miles, flag: null, outReason: outAt ? "manager" : null, editedById: user.id, editedAt: new Date() } });
+      await db.timeEntry.update({ where: { id }, data: { clockInAt: inAt, clockOutAt: outAt, eventId, note, miles: milesSet, milesSource, flag: null, outReason: outAt ? "manager" : null, editedById: user.id, editedAt: new Date() } });
     } else {
       const staff = await db.eventStaff.findUniqueOrThrow({ where: { userId } });
-      await db.timeEntry.create({ data: { userId, eventId, clockInAt: inAt, clockOutAt: outAt, miles, outReason: outAt ? "manager" : null, hourlyRate: staff.hourlyRate, note: note ?? "Added by a manager", editedById: user.id, editedAt: new Date() } });
+      await db.timeEntry.create({ data: { userId, eventId, clockInAt: inAt, clockOutAt: outAt, miles, milesSource, outReason: outAt ? "manager" : null, hourlyRate: staff.hourlyRate, note: note ?? "Added by a manager", editedById: user.id, editedAt: new Date() } });
     }
-    await audit(user.id, "time_entry", id || userId, id ? "edit" : "add", { in: inAt.toISOString(), out: outAt?.toISOString() ?? null });
+    await audit(user.id, "time_entry", id || userId, id ? "edit" : "add", { in: inAt.toISOString(), out: outAt?.toISOString() ?? null, miles: milesSet, milesSource });
   } catch (e) { go(back, { error: (e as Error).message }); }
+  await fillMiles({ userId, days: 60 }).catch((e) => console.error("event miles", e));
   refresh();
   go(back, { ok: "Hours saved." });
 }

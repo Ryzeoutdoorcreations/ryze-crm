@@ -33,15 +33,15 @@ export default async function EventSettingsPage({ searchParams }: { searchParams
             <label className="text-sm text-slate-700">Per mile ($)<input name="mileageRate" inputMode="decimal" defaultValue={c.mileageRate} className={input} /></label>
             <label className="text-sm text-slate-700">Miles not paid, each day<input name="deductMiles" inputMode="decimal" defaultValue={c.deductMiles} className={input} /></label>
           </div>
-          <p className="text-xs text-slate-500">Brand ambassadors enter their round trip (home → event → home). Example: 40 miles − {c.deductMiles} = {Math.max(0, 40 - c.deductMiles)} miles × ${c.mileageRate} = {usd(Math.max(0, 40 - c.deductMiles) * c.mileageRate, 2)}.</p>
+          <p className="text-xs text-slate-500">Miles are worked out for each brand ambassador: driving distance from the home address on Events › Team › person to the event and back. Brand ambassadors can&apos;t enter or change their own. Example: 40 miles − {c.deductMiles} = {Math.max(0, 40 - c.deductMiles)} miles × ${c.mileageRate} = {usd(Math.max(0, 40 - c.deductMiles) * c.mileageRate, 2)}.</p>
         </section>
         <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
           <h2 className="font-semibold text-slate-900">Pay period and clocking out</h2>
           <label className="block text-sm text-slate-700">Pay period<select name="payPeriod" defaultValue={c.payPeriod} className={input}>
             <option value="biweekly">Every two weeks (Monday to Sunday)</option><option value="weekly">Every week (Monday to Sunday)</option></select></label>
-          <label className="block text-sm text-slate-700">Clock people out this many minutes after an event closes<input name="graceMinutes" type="number" min={0} max={240} defaultValue={c.graceMinutes} className={input} /></label>
+          <label className="block text-sm text-slate-700">Minutes after an event closes to break down the booth (then they&apos;re clocked out)<input name="graceMinutes" type="number" min={0} max={240} defaultValue={c.graceMinutes} className={input} /></label>
           <label className="block text-sm text-slate-700">Auto clock-out distance for new events (feet)<input name="radiusFeet" type="number" min={200} max={10000} step={100} defaultValue={c.radiusFeet} className={input} /></label>
-          <p className="text-xs text-slate-500">They&apos;re clocked out at closing time, not when the grace ends.</p>
+          <p className="text-xs text-slate-500">Anyone who hasn&apos;t clocked out is clocked out this many minutes after closing, and paid through then.</p>
         </section>
         <button className="rounded-lg bg-violet-700 px-5 py-2.5 font-medium text-white">Save</button>
       </form>

@@ -132,7 +132,7 @@ export const SETTING_DEFAULTS = {
   // David 2026-11-29: mileage is home → event → home, minus 12 miles, at $0.655 a mile (so the 12 miles take off $7.86). Per day worked.
   "events.mileageRate": 0.655,
   "events.mileageDeductMiles": 12,
-  "events.closeGraceMinutes": 30, // anyone still on the clock this long after an event closes is clocked out at closing time
+  "events.closeGraceMinutes": 15, // breakdown time (David 2026-12-10): anyone still on the clock is clocked out this long after the event closes, and paid to then
   "events.radiusFeet": 1000, // default geofence for new events: farther than this from the booth clocks a worker out
   // Commission payday (David 2026-12-09): a finalized commission is paid on the next payday after it's finalized.
   // payWeekday 0 = Sunday ... 5 = Friday. payFrequency "weekly" or "biweekly"; biweekly paydays line up with payAnchor (any past payday, YYYY-MM-DD).

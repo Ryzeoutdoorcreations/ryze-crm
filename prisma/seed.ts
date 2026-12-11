@@ -404,6 +404,11 @@ async function main() {
   }
   // David's December 2026 events list (2026-12-03, the corrected one), with costs for cost per lead. Production deploys only, so a deploy
   // preview doesn't add them before David merges. Skips any event already on that day with the same name.
+  // Booth breakdown (David 2026-12-10): 15 minutes after closing, then auto clock-out. Applied once; Settings › Events after that.
+  if (process.env.CONTEXT === "production" && !(await db.setting.findUnique({ where: { key: "events.breakdown15" } }))) {
+    await db.setting.upsert({ where: { key: "events.closeGraceMinutes" }, update: { value: 15 }, create: { key: "events.closeGraceMinutes", value: 15 } });
+    await db.setting.create({ data: { key: "events.breakdown15", value: true } });
+  }
   if (process.env.CONTEXT === "production" && !(await db.setting.findUnique({ where: { key: "events.december2026" } }))) {
     for (const row of decemberEventRows()) {
       if (await db.event.findFirst({ where: { name: { equals: row.name, mode: "insensitive" }, startDay: row.startDay } })) continue;

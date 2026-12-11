@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { usd } from "@/lib/format";
+import { db } from "@/lib/db";
 import { shortDate } from "@/components/simple-list";
 import { OUT_REASON, creditPartner, creditShare, dealBonus, hoursLabel, hoursOf, payReport, timeLabel, todayAz, type PayPeriod } from "@/lib/events";
-import { clearFlagAction, deleteEntryAction, saveEntryAction, saveMilesAction } from "@/app/(app)/events/actions";
+import { clearFlagAction, deleteEntryAction, saveEntryAction } from "@/app/(app)/events/actions";
 
 const card = "rounded-xl border border-slate-200 bg-white p-4 sm:p-5";
 const input = "mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-base sm:text-sm";
@@ -28,7 +29,8 @@ type Ev = { id: string; name: string };
 
 /**
  * One brand ambassador's pay period: totals, every clock-in (with mileage), and the bonuses.
- * `manage` lets a manager fix times; the ambassador can always add their own miles.
+ * `manage` lets a manager fix times and miles. Brand ambassadors can't change miles (David 2026-12-10): they're worked out
+ * from the home address on file (lib/event-miles.ts).
  */
 export async function WorkerPeriod({ userId, period, manage, showPay, back, events }: { userId: string; period: PayPeriod; manage: boolean; showPay: boolean; back: string; events: Ev[] }) {
   const { rows, entries, deals, inPeriod, before, cfg } = await payReport(period, { userId });
@@ -36,6 +38,8 @@ export async function WorkerPeriod({ userId, period, manage, showPay, back, even
   if (!r) return <p className="text-sm text-slate-500">Not on the events team.</p>;
   const myDeals = deals.filter((d) => creditShare(d, userId) > 0);
   const today = todayAz();
+  const home = manage ? await db.eventStaff.findUnique({ where: { userId }, select: { homeLat: true } }) : null;
+  const MILES_NOTE: Record<string, string> = { auto: " (auto)", estimate: " (estimate)", manager: " (set by manager)" };
   return (
     <div className="space-y-4">
       <section className={card}>
@@ -51,7 +55,9 @@ export async function WorkerPeriod({ userId, period, manage, showPay, back, even
             <tr className="font-semibold"><td className="py-1.5">Total</td><td className="py-1.5 text-right tabular-nums">{usd(r.total, 2)}</td></tr>
           </tbody></table>
         )}
-        {r.missingMiles > 0 && <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{r.missingMiles} day{r.missingMiles === 1 ? " has" : "s have"} no miles yet. Add them below.</p>}
+        {r.missingMiles > 0 && <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{r.missingMiles} day{r.missingMiles === 1 ? " has" : "s have"} no miles yet.{" "}
+          {!manage ? "They're added from your home address. If one stays empty, ask your events manager."
+            : home?.homeLat == null ? "Add their home address above and miles fill in for them." : "The event may not have a map spot yet. Type the miles under Fix this entry."}</p>}
       </section>
 
       <section className={card}>
@@ -62,20 +68,13 @@ export async function WorkerPeriod({ userId, period, manage, showPay, back, even
             <div className="flex items-baseline gap-2">
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-medium text-slate-900">{shortDate(e.clockInAt)} · {e.event?.name ?? "No event"}</span>
-                <span className="block text-sm text-slate-500">{timeLabel(e.clockInAt)} – {e.clockOutAt ? timeLabel(e.clockOutAt) : "on the clock"}{e.outReason ? ` · ${OUT_REASON[e.outReason] ?? e.outReason}` : ""}{e.miles != null ? ` · ${e.miles} mi` : ""}</span>
+                <span className="block text-sm text-slate-500">{timeLabel(e.clockInAt)} – {e.clockOutAt ? timeLabel(e.clockOutAt) : "on the clock"}{e.outReason ? ` · ${OUT_REASON[e.outReason] ?? e.outReason}` : ""}{e.miles != null ? ` · ${e.miles} mi round trip${MILES_NOTE[e.milesSource ?? ""] ?? ""}` : ""}</span>
               </span>
               <span className="shrink-0 font-semibold tabular-nums text-slate-900">{hoursLabel(hoursOf(e))}</span>
             </div>
             {e.flag && <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-amber-800">⚠︎ {e.flag}
               {manage && <form action={clearFlagAction}><input type="hidden" name="id" value={e.id} /><button className="rounded border border-amber-300 px-1.5 py-0.5 font-medium">Looks right</button></form>}</p>}
             {e.note && <p className="mt-1 text-xs text-slate-500">{e.note}</p>}
-            {!manage && (
-              <form action={saveMilesAction} className="mt-2 flex items-center gap-2">
-                <input type="hidden" name="id" value={e.id} /><input type="hidden" name="back" value={back} />
-                <input name="miles" defaultValue={e.miles ?? ""} inputMode="decimal" placeholder="Round-trip miles" className="w-40 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-base sm:text-sm" />
-                <button className="rounded-lg border border-slate-300 px-3 py-2 text-sm">Save miles</button>
-              </form>
-            )}
             {manage && (
               <details className="mt-1 text-sm"><summary className="cursor-pointer text-violet-700">Fix this entry</summary>
                 <form action={saveEntryAction} className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -83,7 +82,7 @@ export async function WorkerPeriod({ userId, period, manage, showPay, back, even
                   <label className="text-xs text-slate-600">Day<input type="date" name="day" defaultValue={todayAz(e.clockInAt)} className={input} /></label>
                   <label className="text-xs text-slate-600">Clock in<input type="time" name="in" defaultValue={hhmm(e.clockInAt)} className={input} /></label>
                   <label className="text-xs text-slate-600">Clock out<input type="time" name="out" defaultValue={e.clockOutAt ? hhmm(e.clockOutAt) : ""} className={input} /></label>
-                  <label className="text-xs text-slate-600">Miles<input name="miles" inputMode="decimal" defaultValue={e.miles ?? ""} className={input} /></label>
+                  <label className="text-xs text-slate-600">Miles (empty = auto)<input name="miles" inputMode="decimal" defaultValue={e.miles ?? ""} className={input} /></label>
                   <label className="col-span-2 text-xs text-slate-600">Event<select name="eventId" defaultValue={e.eventId ?? ""} className={input}><option value="">No event</option>
                     {[...events, ...(e.event && !events.some((x) => x.id === e.event!.id) ? [e.event] : [])].map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
                   <label className="col-span-2 text-xs text-slate-600">Note<input name="note" defaultValue={e.note ?? ""} placeholder="Why it changed" className={input} /></label>
@@ -100,7 +99,7 @@ export async function WorkerPeriod({ userId, period, manage, showPay, back, even
               <label className="text-xs text-slate-600">Day<input type="date" name="day" required defaultValue={today} className={input} /></label>
               <label className="text-xs text-slate-600">Clock in<input type="time" name="in" required className={input} /></label>
               <label className="text-xs text-slate-600">Clock out<input type="time" name="out" required className={input} /></label>
-              <label className="text-xs text-slate-600">Miles<input name="miles" inputMode="decimal" className={input} /></label>
+              <label className="text-xs text-slate-600">Miles (empty = auto)<input name="miles" inputMode="decimal" className={input} /></label>
               <label className="col-span-2 text-xs text-slate-600">Event<select name="eventId" className={input}><option value="">No event</option>{events.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
               <label className="col-span-2 text-xs text-slate-600">Note<input name="note" placeholder="e.g. phone died" className={input} /></label>
               <button className="col-span-2 justify-self-start rounded-lg bg-violet-700 px-4 py-2 text-sm font-medium text-white sm:col-span-4">Add hours</button>

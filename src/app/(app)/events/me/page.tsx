@@ -4,13 +4,13 @@ import { requireAccess } from "@/lib/auth";
 import { EventsTabs } from "@/components/events/events-tabs";
 import { PeriodPicker, WorkerPeriod } from "@/components/events/worker-period";
 import { ClockCard } from "@/components/events/clock-card";
-import { clockCardFor, eventConfig, payPeriod } from "@/lib/events";
+import { clockCardFor, eventConfig, payPeriod, HOME_OMIT } from "@/lib/events";
 
 /** A brand ambassador's own hours, miles, bonuses and pay. */
 export default async function MyHoursPage({ searchParams }: { searchParams: Promise<{ p?: string; ok?: string; error?: string }> }) {
   const { perms, user } = await requireAccess("events");
   const sp = await searchParams;
-  const [staff, cfg, clock] = await Promise.all([db.eventStaff.findUnique({ where: { userId: user.id } }), eventConfig(), clockCardFor(user.id)]);
+  const [staff, cfg, clock] = await Promise.all([db.eventStaff.findUnique({ where: { userId: user.id }, omit: HOME_OMIT }), eventConfig(), clockCardFor(user.id)]);
   const period = payPeriod(cfg.payPeriod, Math.min(0, Math.round(Number(sp.p) || 0)));
   return (
     <div className="mx-auto max-w-3xl space-y-4">

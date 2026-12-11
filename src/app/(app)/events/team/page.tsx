@@ -6,7 +6,7 @@ import { can } from "@/lib/permissions";
 import { usd } from "@/lib/format";
 import { EventsTabs } from "@/components/events/events-tabs";
 import { PeriodPicker } from "@/components/events/worker-period";
-import { addNewAmbassadors, hoursLabel, payPeriod, payReport, eventConfig, periodLabel } from "@/lib/events";
+import { addNewAmbassadors, hoursLabel, payPeriod, payReport, eventConfig, periodLabel, HOME_OMIT } from "@/lib/events";
 import { addTeamMemberAction } from "../actions";
 
 const input = "mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-base sm:text-sm";
@@ -22,7 +22,7 @@ export default async function EventsTeamPage({ searchParams }: { searchParams: P
   const [{ rows }, others, me] = await Promise.all([
     payReport(period),
     db.user.findMany({ where: { active: true, deletedAt: null, eventStaff: { is: null } }, orderBy: { name: "asc" }, select: { id: true, name: true, role: { select: { name: true } } } }),
-    db.eventStaff.findUnique({ where: { userId: user.id } }),
+    db.eventStaff.findUnique({ where: { userId: user.id }, omit: HOME_OMIT }),
   ]);
   let fresh: { name: string; email: string; password: string; sent?: boolean; reason?: string | null } | null = null;
   try { const raw = (await cookies()).get("ryze_event_newpw")?.value; fresh = raw ? JSON.parse(raw) : null; } catch { /* ignore */ }

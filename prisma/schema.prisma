@@ -694,6 +694,8 @@ model Job {
   /// Jobber migration: salesperson name and custom fields
   jobberSalesperson   String?
   customFields        Json?
+  /// Jobber migration: the job's own instructions (Jobber's work order notes for the crew)
+  jobberInstructions  String?
   lineItems           JobLineItem[]
   expenses            JobExpense[]
   timesheets          JobTimesheet[]

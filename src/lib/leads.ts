@@ -126,6 +126,62 @@ export async function logContact(opportunityId: string, outcome: ContactOutcome,
   await advanceDeal(opportunityId, "contact_attempted", CONTACT_OUTCOMES[outcome].toLowerCase(), userId);
 }
 
+/**
+ * Every call and text counts as a try (Ron + David, 2026-12-10). Before this only a logged outcome (the list's buttons, or a
+ * card moved to Attempting) counted, so tapping 📞 Call or texting a lead added nothing.
+ *   - Tapping 📞 Call on a lead logs "Called" right away; the "How did it go?" sheet then fills in the outcome on that same try.
+ *   - A text a person sends to a lead (RyzeOS Texts, or typed in GoHighLevel) logs "Sent a text". Several texts within
+ *     TEXT_BURST_MINUTES are one try, so a back-and-forth isn't counted as ten. Automatic texts (confirmations etc.) don't count.
+ * Only leads still being worked (New lead / Contact attempted) get tries.
+ */
+export const CALL_TAPPED = "Called";
+const TEXT_BURST_MINUTES = 30;
+const WORKING = ["new_lead", "contact_attempted"];
+
+/** The open lead being worked for a customer, if any. */
+export async function workingLead(customerId: string) {
+  return db.opportunity.findFirst({ where: { customerId, stage: { key: { in: WORKING } } }, orderBy: { createdAt: "desc" }, select: { id: true } });
+}
+
+/** 📞 Call tapped on a lead: logs a try now (the outcome is filled in afterwards, if they say). */
+export async function logCallTap(p: { opportunityId?: string | null; customerId?: string | null }, userId: string) {
+  const opp = p.opportunityId
+    ? await db.opportunity.findFirst({ where: { id: p.opportunityId, stage: { key: { in: WORKING } } }, select: { id: true } })
+    : p.customerId ? await workingLead(p.customerId) : null;
+  if (!opp) return false;
+  // A double tap (or the phone retrying) within a minute is one call.
+  const just = await db.activity.findFirst({ where: { opportunityId: opp.id, type: "contact_attempt", userId, body: CALL_TAPPED, occurredAt: { gte: new Date(Date.now() - 60_000) } } });
+  if (just) return true;
+  await logContactBody(opp.id, CALL_TAPPED, CALL_TAPPED.toLowerCase(), userId);
+  return true;
+}
+
+/** After a tapped call: what happened. Fills in the "Called" try from the last couple of hours, or logs a new one. */
+export async function setCallOutcome(opportunityId: string, outcome: ContactOutcome, userId: string) {
+  const tap = await db.activity.findFirst({ where: { opportunityId, type: "contact_attempt", userId, body: CALL_TAPPED, occurredAt: { gte: new Date(Date.now() - 2 * 3600_000) } }, orderBy: { occurredAt: "desc" } });
+  if (!tap) return logContact(opportunityId, outcome, null, userId);
+  await db.activity.update({ where: { id: tap.id }, data: { body: CONTACT_OUTCOMES[outcome] } });
+}
+
+/** A person texted this customer: counts as a try on their open lead (one per burst of texts). */
+export async function countTextAsTry(customerId: string | null | undefined, userId: string | null, at = new Date()) {
+  if (!customerId) return false;
+  const opp = await workingLead(customerId);
+  if (!opp) return false;
+  const recent = await db.activity.findFirst({ where: { opportunityId: opp.id, type: "contact_attempt", body: { startsWith: CONTACT_OUTCOMES.texted },
+    occurredAt: { gte: new Date(at.getTime() - TEXT_BURST_MINUTES * 60_000), lte: new Date(at.getTime() + TEXT_BURST_MINUTES * 60_000) } } });
+  if (recent) return false;
+  await logContactBody(opp.id, CONTACT_OUTCOMES.texted, "sent a text", userId, at);
+  return true;
+}
+
+async function logContactBody(opportunityId: string, body: string, note: string, userId: string | null, at = new Date()) {
+  const opp = await db.opportunity.findUniqueOrThrow({ where: { id: opportunityId } });
+  await db.activity.create({ data: { type: "contact_attempt", body, customerId: opp.customerId, opportunityId, userId, occurredAt: at } });
+  await db.opportunity.update({ where: { id: opportunityId }, data: { firstContactAt: opp.firstContactAt ?? at, setterId: opp.setterId ?? userId } });
+  await advanceDeal(opportunityId, "contact_attempted", note, userId);
+}
+
 export async function markLeadLost(opportunityId: string, reason: string, userId: string) {
   const stage = await salesStage("closed_lost");
   await moveDeal(opportunityId, stage.id, { userId, reason: reason || "Not interested" });

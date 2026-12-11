@@ -1,9 +1,10 @@
 "use server";
 import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
-import { createLead } from "@/lib/leads";
+import { countTextAsTry, createLead } from "@/lib/leads";
 import { readTextMediaToken, saveTextMedia, textMediaUrl, TEXT_MEDIA_PER_TEXT } from "@/lib/text-media";
 import { assertTextCustomer, canSendTexts, claimTexts, seesUnknownTexts, sendCustomerText, syncCustomerTexts, syncTextsSoon, textCustomerScope, textsAllowed } from "@/lib/customer-texts";
 
@@ -65,6 +66,8 @@ export async function sendTextAction(customerId: string, body: string, pictures:
     if (pictures.length && !media.length) return { error: "That picture didn't upload. Add it again." };
     const m = await sendCustomerText(customerId, body, s.user.id, media);
     await audit(s.user.id, "customer", customerId, "text", { textId: m.id, ...(media.length ? { pictures: media.length } : {}) });
+    // Texting a lead counts as a try on the Lead pipeline (one per burst of texts).
+    if (await countTextAsTry(customerId, s.user.id).catch((e) => { console.error("text try failed", e); return false; })) { revalidatePath("/new-leads"); revalidatePath("/leads"); }
     await db.textMessage.updateMany({ where: { customerId, direction: "in", readAt: null }, data: { readAt: new Date() } });
     return { row: toRow({ ...m, user: { name: s.user.name } }) };
   } catch (e) { return { error: (e as Error).message }; }

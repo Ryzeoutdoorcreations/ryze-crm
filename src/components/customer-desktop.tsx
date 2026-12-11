@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Directions } from "@/components/directions";
+import { CallButton } from "@/components/call-button";
 import { DOT, ListIcon, type Dot, type Icon } from "@/components/simple-list";
 
 /*
@@ -58,7 +59,7 @@ export const linkCls = "font-medium text-violet-700 underline decoration-violet-
 
 export function DesktopHeader(p: {
   badges: React.ReactNode; name: string; editHref?: string; /** Book a sales appointment for this customer */ bookHref?: string | null; /** Schedule a call/text/visit follow-up */ followHref?: string | null;
-  actions: { email?: string | null; textHref?: string | null; unread?: number; phone?: string | null };
+  actions: { email?: string | null; textHref?: string | null; unread?: number; phone?: string | null; /** 📞 Call counts as a try on their open lead */ customerId?: string };
   more: Parameters<typeof Menu>[0]["items"]; create: Parameters<typeof Menu>[0]["items"];
   left: React.ReactNode; right: React.ReactNode;
 }) {
@@ -71,7 +72,7 @@ export function DesktopHeader(p: {
           {p.actions.email && <a href={`mailto:${p.actions.email}`} className={iconBtn} title="Email"><Svg>{D_ICON.email}</Svg></a>}
           {p.actions.textHref && <Link href={p.actions.textHref} scroll={false} className={`${iconBtn} relative`} title="Text">
             <Svg>{D_ICON.text}</Svg>{!!p.actions.unread && <span className="absolute -right-1 -top-1 h-3 w-3 rounded-full bg-violet-600" aria-label="New texts" />}</Link>}
-          {p.actions.phone && <a href={`tel:${p.actions.phone}`} className={iconBtn} title="Call"><Svg>{D_ICON.call}</Svg></a>}
+          {p.actions.phone && <CallButton phone={p.actions.phone} customerId={p.actions.customerId} className={iconBtn}><Svg>{D_ICON.call}</Svg></CallButton>}
           <Menu label="More actions" button={<span className={iconBtn}><Svg>{D_ICON.more}</Svg></span>} items={p.more} />
           {p.followHref && <Link href={p.followHref} className="flex h-10 items-center gap-1.5 rounded-lg border border-violet-300 bg-white px-4 text-sm font-semibold text-violet-700 hover:bg-violet-50"><Svg className="h-4 w-4">{D_ICON.clock}</Svg>Follow-up</Link>}
           {p.bookHref && <Link href={p.bookHref} className="flex h-10 items-center gap-1.5 rounded-lg border border-violet-300 bg-white px-4 text-sm font-semibold text-violet-700 hover:bg-violet-50"><Svg className="h-4 w-4">{D_ICON.calendar}</Svg>Book appointment</Link>}

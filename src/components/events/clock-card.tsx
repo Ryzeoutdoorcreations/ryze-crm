@@ -20,7 +20,6 @@ export function ClockCard({ entry, events, defaultEventId }: { entry: Entry; eve
   const [step, setStep] = useState<string | null>(null);
   const [eventId, setEventId] = useState(defaultEventId && events.some((e) => e.id === defaultEventId) ? defaultEventId : events[0]?.id ?? "");
   const [sure, setSure] = useState(false);
-  const [miles, setMiles] = useState("");
   const [, tick] = useState(0);
   useEffect(() => { if (!entry) return; const t = setInterval(() => tick((n) => n + 1), 30_000); return () => clearInterval(t); }, [entry]);
   useEffect(() => { if (!sure) return; const t = setTimeout(() => setSure(false), 4000); return () => clearTimeout(t); }, [sure]);
@@ -40,14 +39,12 @@ export function ClockCard({ entry, events, defaultEventId }: { entry: Entry; eve
         <p suppressHydrationWarning className="text-4xl font-bold tabular-nums text-slate-900">{elapsed(entry.since)}</p>
         <p className="text-sm text-slate-600">Since {entry.sinceLabel}</p>
         <p className="mt-2 text-xs text-slate-600">{entry.fenced
-          ? "📍 If you leave the event, you'll be clocked out automatically. Your phone only checks while RyzeOS is open, so keep it open when you can. If you forget to clock out, you're clocked out at closing time."
-          : "If you forget to clock out, you're clocked out at closing time."}</p>
-        <label className="mt-3 block text-sm font-medium text-slate-700">Miles today, round trip (home → event → home)
-          <input value={miles} onChange={(e) => setMiles(e.target.value)} inputMode="decimal" placeholder="e.g. 38" className="mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-3 text-base" /></label>
-        <p className="mt-1 text-xs text-slate-500">You can also add it later on My hours.</p>
+          ? "📍 If you leave the event, you'll be clocked out automatically. Your phone only checks while RyzeOS is open, so keep it open when you can. After closing you get 15 minutes to break down the booth, then you're clocked out automatically."
+          : "After closing you get 15 minutes to break down the booth, then you're clocked out automatically."}</p>
+        <p className="mt-2 text-xs text-slate-600">🚗 Your miles are added for you, from your home address to the event and back.</p>
         {error && <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
         <button type="button" disabled={pending}
-          onClick={() => { if (!sure) return setSure(true); setSure(false); setStep("Clocking out…"); run(async () => clockOutAction(entry.id, await getPos(6000), miles)); }}
+          onClick={() => { if (!sure) return setSure(true); setSure(false); setStep("Clocking out…"); run(async () => clockOutAction(entry.id, await getPos(6000))); }}
           className={`mt-3 w-full rounded-xl py-4 text-lg font-semibold text-white disabled:opacity-60 ${sure ? "bg-red-700" : "bg-slate-800 active:bg-slate-900"}`}>
           {step ?? (sure ? "Tap again to clock out" : "Clock out")}</button>
       </section>

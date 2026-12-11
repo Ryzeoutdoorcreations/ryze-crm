@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
 import { can, seesAllEvents } from "@/lib/permissions";
 import { EventsTabs } from "@/components/events/events-tabs";
-import { addDay, azAt, eventDays, hhmmLabel, hhmmShort, todayAz, TZ } from "@/lib/events";
+import { addDay, azAt, eventDays, hhmmLabel, hhmmShort, todayAz, TZ, HOME_OMIT } from "@/lib/events";
 
 const COLORS: Record<string, string> = { planned: "bg-sky-100 text-sky-900 border-sky-300", confirmed: "bg-green-100 text-green-900 border-green-300",
   done: "bg-slate-100 text-slate-600 border-slate-300", cancelled: "bg-red-50 text-red-700 border-red-200 line-through" };
@@ -25,7 +25,7 @@ export default async function EventsCalendarPage({ searchParams }: { searchParam
   const [events, onTeam] = await Promise.all([
     db.event.findMany({ where: { startDay: { lte: last }, endDay: { gte: first }, ...(mine ? { shifts: { some: { userId: user.id } } } : {}) },
       orderBy: [{ startDay: "asc" }, { opensAt: "asc" }], include: { shifts: { select: { userId: true, user: { select: { name: true } } } } } }),
-    db.eventStaff.findUnique({ where: { userId: user.id } }),
+    db.eventStaff.findUnique({ where: { userId: user.id }, omit: HOME_OMIT }),
   ]);
   const gridStart = addDay(first, -((azAt(first, "12:00").getUTCDay() + 6) % 7));
   const days: string[] = [];

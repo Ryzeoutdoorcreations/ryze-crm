@@ -6,7 +6,7 @@ import { phone } from "@/lib/format";
 import { ListSearch } from "@/components/list-search";
 import { shortDate } from "@/components/simple-list";
 import { EventsTabs } from "@/components/events/events-tabs";
-import { azAt, eventKey, eventStats, todayAz } from "@/lib/events";
+import { azAt, eventKey, eventStats, todayAz, HOME_OMIT } from "@/lib/events";
 
 const key = eventKey;
 
@@ -21,7 +21,7 @@ export default async function EventDirectoryPage({ searchParams }: { searchParam
   const [events, staff] = await Promise.all([
     db.event.findMany({ where: term ? { OR: [{ name: t }, { venue: t }, { city: t }, { contacts: { some: { OR: [{ name: t }, { role: t }, { email: t }, { phone: { contains: term.replace(/\D/g, "") || term } }] } } }] } : {},
       orderBy: { startDay: "desc" }, include: { contacts: { orderBy: { order: "asc" } } }, take: 500 }),
-    db.eventStaff.findUnique({ where: { userId: user.id } }),
+    db.eventStaff.findUnique({ where: { userId: user.id }, omit: HOME_OMIT }),
   ]);
   const manage = can(perms, "events", "edit");
   const stats = manage ? (await eventStats(events.map((e) => e.id))).by : null;

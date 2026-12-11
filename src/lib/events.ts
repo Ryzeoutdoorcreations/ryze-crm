@@ -159,7 +159,7 @@ export async function clockIn(userId: string, eventId: string, pos: Pos) {
     await audit(userId, "event", eventId, "clock_in_blocked", { distance, accuracyFt, lat: pos.lat, lng: pos.lng, spot: event.locationSource });
     throw new Error(clockInTooFar(distance, accuracyFt, event));
   }
-  const staff = await db.eventStaff.findUnique({ where: { userId } });
+  const staff = await db.eventStaff.findUnique({ where: { userId }, omit: HOME_OMIT });
   const entry = await db.timeEntry.create({ data: { userId, eventId, clockInAt: now, hourlyRate: staff?.hourlyRate ?? 0,
     inLat: pos.lat, inLng: pos.lng, inDistanceFt: distance, lastSeenAt: now, lastSeenInsideAt: now } });
   await db.eventShift.upsert({ where: { eventId_userId: { eventId, userId } }, update: {}, create: { eventId, userId } });
@@ -193,6 +193,15 @@ export async function ping(userId: string, entryId: string, pos: { lat: number; 
   if (!entry || entry.clockOutAt) return { clockedOut: true as const, why: null };
   const now = new Date();
   const ev = entry.event;
+  // Past closing + breakdown time (David 2026-12-10: 15 minutes): clocked out at that time, whether they're at the booth or not.
+  if (ev) {
+    const { graceMinutes } = await eventConfig();
+    const done = new Date(azAt(todayAz(entry.clockInAt), ev.closesAt).getTime() + graceMinutes * 60_000);
+    if (now >= done) {
+      await clockOut(entryId, null, "event_closed", { at: done < entry.clockInAt ? entry.clockInAt : done, pos });
+      return { clockedOut: true as const, why: `${ev.name} closed, and the ${graceMinutes} minutes to break down the booth are up, so you were clocked out at ${timeLabel(done)}.` };
+    }
+  }
   if (!ev || !hasFence(ev)) { await db.timeEntry.update({ where: { id: entryId }, data: { lastSeenAt: now } }); return { clockedOut: false as const, distance: null }; }
   // "Inside" = near the event's map pin, or near where they clocked in. Clock-in already checked they were at the booth,
   // so if the pin is a little off (a big park or ballpark), standing still where they clocked in never counts as leaving.
@@ -213,7 +222,8 @@ export async function ping(userId: string, entryId: string, pos: { lat: number; 
     return { clockedOut: false as const, distance };
   }
   const lastInside = entry.lastSeenInsideAt ?? entry.clockInAt;
-  const close = azAt(todayAz(entry.clockInAt), ev.closesAt);
+  // Paid no later than the end of breakdown time (closing + Settings › Events minutes).
+  const close = new Date(azAt(todayAz(entry.clockInAt), ev.closesAt).getTime() + (await eventConfig()).graceMinutes * 60_000);
   const gapMin = (now.getTime() - lastInside.getTime()) / 60_000;
   // Paid until the last time they were seen at the booth (the wait above shouldn't add minutes), unless the app lost track.
   const left = gapMin <= LOST_TRACK_MINUTES ? lastInside : now;
@@ -224,7 +234,7 @@ export async function ping(userId: string, entryId: string, pos: { lat: number; 
   return { clockedOut: true as const, why: `You left ${ev.venue || ev.name}, so you were clocked out at ${timeLabel(at)}.` };
 }
 
-/** The backstop for locked phones: anyone still on the clock after closing time (plus the grace) is clocked out at closing time. */
+/** Anyone still on the clock 15 minutes (Settings › Events) after closing is clocked out then; that time is paid for breaking down the booth. */
 export async function closeOverdueClocks(now = new Date()) {
   const { graceMinutes } = await eventConfig();
   const open = await db.timeEntry.findMany({ where: { clockOutAt: null }, include: { event: true } });
@@ -232,7 +242,9 @@ export async function closeOverdueClocks(now = new Date()) {
   for (const e of open) {
     const close = e.event ? azAt(todayAz(e.clockInAt), e.event.closesAt) : new Date(e.clockInAt.getTime() + 12 * 3_600_000);
     if (now.getTime() < close.getTime() + graceMinutes * 60_000) continue;
-    await clockOut(e.id, null, "event_closed", { at: close < e.clockInAt ? e.clockInAt : close, flag: "Didn't clock out; clocked out at closing time" });
+    // David 2026-12-10: they get the grace minutes after closing to break down the booth, paid, then they're clocked out.
+    const out = new Date(close.getTime() + graceMinutes * 60_000);
+    await clockOut(e.id, null, "event_closed", { at: out < e.clockInAt ? e.clockInAt : out });
     n++;
   }
   return n;
@@ -382,13 +394,18 @@ export async function addNewAmbassadors() {
 }
 
 /** The events team: everyone with pay set up, active first. */
+/** Home addresses are private to managers (mileage only): left out of every events-team read that isn't the manager's. */
+export const HOME_OMIT = { homeStreet: true, homeCity: true, homeState: true, homeZip: true, homeLat: true, homeLng: true } as const;
+
 export const eventTeam = async (opts: { activeOnly?: boolean } = {}) => { await addNewAmbassadors().catch((e) => console.error("addNewAmbassadors", e)); return db.eventStaff.findMany({
   where: { user: { deletedAt: null, ...(opts.activeOnly ? { active: true } : {}) }, ...(opts.activeOnly ? { active: true } : {}) },
+  // Home addresses are private to managers (mileage only), so they never ride along to lead forms or event pages.
+  omit: HOME_OMIT,
   include: { user: { select: { id: true, name: true, phone: true, email: true, active: true, role: { select: { name: true } } } } }, orderBy: { user: { name: "asc" } } }); };
 
 /** Everything the clock in / clock out card needs, or null for people who aren't on the events team. */
 export async function clockCardFor(userId: string) {
-  const [staff, entry, events] = await Promise.all([db.eventStaff.findUnique({ where: { userId } }), openEntry(userId), eventsToday()]);
+  const [staff, entry, events] = await Promise.all([db.eventStaff.findUnique({ where: { userId }, omit: HOME_OMIT }), openEntry(userId), eventsToday()]);
   if (!entry && !staff?.active) return null;
   const now = new Date(), day = todayAz(now);
   const open = events.filter((e) => now < azAt(day, e.closesAt));

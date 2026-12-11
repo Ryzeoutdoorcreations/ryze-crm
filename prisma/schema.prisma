@@ -1913,6 +1913,13 @@ model EventStaff {
   ranBonus   Decimal? @db.Decimal(8, 2)
   soldBonus  Decimal? @db.Decimal(8, 2)
   active     Boolean  @default(true)
+  /// Home address, private to managers (David 2026-12-10): mileage is worked out from here to each event, round trip
+  homeStreet String?
+  homeCity   String?
+  homeState  String?
+  homeZip    String?
+  homeLat    Float?
+  homeLng    Float?
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 }
@@ -1952,6 +1959,9 @@ model TimeEntry {
   outLng           Float?
   /// Miles driven that day, home → event → home (mileage pay takes off the first miles set in Settings > Events)
   miles            Float?
+  /// Where the miles came from: auto (driving distance from their home address), estimate (straight line × 1.3 when no
+  /// driving route could be found), manager (typed by a manager, never recalculated), or null (typed before 2026-12-10)
+  milesSource      String?
   /// The last time the app saw them, and the last time it saw them at the booth
   lastSeenAt       DateTime?
   lastSeenInsideAt DateTime?

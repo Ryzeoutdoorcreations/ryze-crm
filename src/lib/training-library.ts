@@ -373,7 +373,7 @@ export const LESSONS: Lesson[] = [
       { title: "Clock in", shot: "ev-list",
         body: "When you get to the booth, open **Events** and tap the green **Clock in**. Your phone asks for your location: tap **Allow**, it checks that you're at the event." },
       { title: "Clocking out",
-        body: "Clock out when you leave. If you walk more than about 1,000 ft from the booth with RyzeOS open, you're clocked out automatically, and anyone still clocked in 30 minutes after closing is clocked out at closing time. Your manager checks any flagged times." },
+        body: "Clock out when you leave. If you walk more than about 1,000 ft from the booth with RyzeOS open, you're clocked out automatically, and after closing you get 15 minutes to break down the booth, then you're clocked out automatically. Your manager checks any flagged times." },
     ],
   },
   {
@@ -408,7 +408,7 @@ export const LESSONS: Lesson[] = [
       { title: "Bonuses",
         body: "For each lead you book: **$40** when the appointment runs, or **$100** when it sells. One or the other, never both: if a lead that already paid $40 sells later, you get the difference then." },
       { title: "Mileage",
-        body: "Round trip from home to the event and back, minus 12 miles a day, at $0.655 a mile." },
+        body: "Added for you: the drive from your home address (your events manager keeps it on file) to the event and back, minus 12 miles a day, at $0.655 a mile. Something look wrong? Ask your events manager." },
     ],
   },
   {

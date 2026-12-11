@@ -5,7 +5,7 @@ import { audit } from "@/lib/audit";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { can } from "@/lib/permissions";
-import { ALERTS, alertOptions, normalizeAlertRoles, type AlertRoleConfig } from "@/lib/alert-types";
+import { ALERTS, alertOptions, choiceFor, normalizeAlertRoles, type AlertRoleConfig } from "@/lib/alert-types";
 import { ALERT_ROLES_KEY, alertRoleConfig } from "@/lib/notifications";
 
 /** Owners/Admins (Settings) and Office Staff (who can manage automations) pick which notifications each role gets. */
@@ -31,6 +31,8 @@ export async function saveRoleNotifications(f: FormData) {
   for (const a of ALERTS) {
     const v = String(f.get(a.key) ?? "");
     if (!alertOptions(a.mode).some((o) => o.value === v)) continue;
+    // Only rows that were changed on screen, so saving one row never changes how the others behave.
+    if (v === choiceFor(before, a.key, role!.key)) continue;
     next[a.key] = { ...(next[a.key] ?? {}), [role!.key]: v as "off" | "own" | "all" };
   }
   const value = normalizeAlertRoles(next);

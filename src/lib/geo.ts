@@ -25,6 +25,10 @@ const CITY: Record<string, [number, number]> = {
   "pinetop-lakeside": [34.1425, -109.9604], lakeside: [34.1548, -109.9715], springerville: [34.1334, -109.2856], heber: [34.4314, -110.5926],
   prescott: [34.54, -112.4685], "prescott valley": [34.61, -112.3157], "chino valley": [34.7575, -112.4538], flagstaff: [35.1983, -111.6513],
   cottonwood: [34.7392, -112.0099], sedona: [34.8697, -111.7609], wickenburg: [33.9686, -112.7296], payson: [34.2309, -111.3251],
+  "green valley": [31.8543, -110.9937], "catalina foothills": [32.2979, -110.9187], catalina: [32.5056, -110.9212], oracle: [32.6109, -110.7709],
+  saddlebrooke: [32.5323, -110.8807], "picture rocks": [32.3459, -111.2462], "corona de tucson": [31.9634, -110.7737], "drexel heights": [32.1412, -111.028],
+  "tanque verde": [32.2515, -110.7376], "casas adobes": [32.3234, -110.9951], "flowing wells": [32.2937, -111.0098], "south tucson": [32.1995, -110.9684],
+  "three points": [32.0773, -111.2868], "avra valley": [32.4146, -111.3176], rillito: [32.4148, -111.1559], "red rock": [32.5626, -111.3592], amado: [31.7087, -111.0582],
 };
 
 export const REGIONS: Record<string, string[]> = {
@@ -33,7 +37,9 @@ export const REGIONS: Record<string, string[]> = {
   "Phoenix / North": ["phoenix", "scottsdale", "paradise valley", "cave creek", "anthem", "new river"],
   "East Valley": ["mesa", "gilbert", "chandler", "tempe", "queen creek", "san tan valley", "apache junction", "gold canyon", "fountain hills"],
   "Pinal / South": ["maricopa", "casa grande", "coolidge", "arizona city", "florence", "eloy"],
-  Tucson: ["tucson", "marana", "oro valley", "sahuarita", "vail"],
+  Tucson: ["tucson", "marana", "oro valley", "sahuarita", "vail", "green valley", "catalina foothills", "catalina", "oracle", "saddlebrooke",
+    "picture rocks", "corona de tucson", "drexel heights", "tanque verde", "casas adobes", "flowing wells", "south tucson", "three points", "avra valley",
+    "rillito", "red rock", "amado"],
   "White Mountains": ["show low", "snowflake", "taylor", "pinetop", "pinetop country club", "pinetop-lakeside", "lakeside", "springerville", "heber"],
   "Northern AZ": ["prescott", "prescott valley", "chino valley", "flagstaff", "cottonwood", "sedona", "payson"],
 };
@@ -41,7 +47,13 @@ const REGION_OF = Object.fromEntries(Object.entries(REGIONS).flatMap(([r, cities
 export const REGION_NAMES = Object.keys(REGIONS);
 
 const norm = (s?: string | null) => (s ?? "").toLowerCase().replace(/\s+/g, " ").trim();
-export const regionOf = (city?: string | null) => REGION_OF[norm(city)] ?? (city ? "Other" : null);
+/** "Tucson, AZ" / "Oro Valley AZ 85737" → "tucson" / "oro valley". */
+const cityKey = (s?: string | null) => norm(s).replace(/[.,]/g, " ").replace(/\s+(az|arizona)(\s+\d{5}(-\d{4})?)?$/, "").replace(/\s+/g, " ").trim();
+// Zip codes that are the Tucson area even when the city is typed some other way (857xx is all Tucson metro; these 856xx are its edges).
+const TUCSON_ZIP = /^(857\d\d|85614|85619|85622|85623|85629|85641|85645|85653|85654|85658)/;
+/** The region a city (and, as a fallback, a zip) is in: "Other" for an unknown city, null when there's no city or zip. */
+export const regionOf = (city?: string | null, zip?: string | null) =>
+  REGION_OF[cityKey(city)] ?? (TUCSON_ZIP.test(norm(zip)) ? "Tucson" : city || zip ? "Other" : null);
 
 const keyOf = (a: Addr) => [norm(a.street), norm(a.city), norm(a.state) || "az", norm(a.zip).slice(0, 5)].join("|");
 

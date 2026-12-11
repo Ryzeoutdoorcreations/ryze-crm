@@ -13,6 +13,7 @@ import type { getSession } from "../auth";
 import { can, canSeeCosts } from "../permissions";
 import { appointmentScope, customerScope, invoiceScope, jobScope, opportunityScope, quoteScope } from "../scope";
 import { addDays, azMidnight, ymd } from "../day-map";
+import { regionOf, REGION_NAMES } from "../geo";
 import { companyTotals, leaderboard, PERIODS, type Period } from "../leaderboard";
 import { PROPERTY_ORDER } from "@/lib/properties";
 import { logMiss, searchKnowledge } from "@/lib/onyx-knowledge";
@@ -138,25 +139,47 @@ const TOOLS: Tool[] = [
 
   tool({
     name: "list_appointments",
-    description: "Appointments on the calendar between two dates (Arizona time), optionally for one sales rep or only the ones with no rep assigned yet.",
+    description: "Appointments on the calendar between two dates (Arizona time), optionally for one sales rep, only the ones with no rep assigned yet, or only one area. " +
+      "For a city or area question (\"Tucson appointments\", \"how many in the East Valley\") use area, never the address text: area covers every nearby town in it " +
+      "(Tucson includes Marana, Oro Valley, Sahuarita, Vail, Green Valley, Catalina Foothills and more). count is the true total even when the list is cut short.",
     schema: { properties: {
       from: { type: "string", description: "First day, YYYY-MM-DD" }, to: { type: "string", description: "Last day, YYYY-MM-DD (inclusive)" },
       repName: { type: "string", description: "Only this rep's appointments (part of their name is fine)" },
       unassignedOnly: { type: "boolean", description: "Only appointments with no rep yet" },
+      area: { type: "string", enum: [...REGION_NAMES, "Phoenix area"], description: "Only appointments in this area, by the job address (\"Phoenix area\" = West Valley + Phoenix / North + East Valley)" },
+      salesOnly: { type: "boolean", description: "Only sales appointments (leave out installs, service and other kinds)" },
+      includeCancelled: { type: "boolean", description: "Also list cancelled appointments (left out unless asked)" },
     }, required: ["from", "to"] },
-    input: z.object({ from: dateStr, to: dateStr, repName: z.string().max(60).optional(), unassignedOnly: z.boolean().optional() }),
+    input: z.object({ from: dateStr, to: dateStr, repName: z.string().max(60).optional(), unassignedOnly: z.boolean().optional(),
+      area: z.enum(["Phoenix area", ...REGION_NAMES]).optional(), salesOnly: z.boolean().optional(), includeCancelled: z.boolean().optional() }),
     allowed: (s) => can(s.perms, "scheduling"),
-    run: async (s, { from, to, repName, unassignedOnly }) => {
+    run: async (s, { from, to, repName, unassignedOnly, area, salesOnly, includeCancelled }) => {
+      const LIST = 60;
       const rows = await db.appointment.findMany({
         where: { AND: [appointmentScope(s), { startAt: { gte: azMidnight(from), lt: azMidnight(addDays(to, 1)) } },
-          unassignedOnly ? { assignedToId: null } : {}, repName ? { OR: [{ assignedTo: { name: contains(repName) } }, { shadows: { some: { name: contains(repName) } } }] } : {}, { customer: { isTest: false } }] },
-        orderBy: { startAt: "asc" }, take: 60,
+          unassignedOnly ? { assignedToId: null } : {}, repName ? { OR: [{ assignedTo: { name: contains(repName) } }, { shadows: { some: { name: contains(repName) } } }] } : {},
+          salesOnly ? { type: "sales" } : {}, includeCancelled ? {} : { status: { not: "cancelled" } }, { customer: { isTest: false } }] },
+        orderBy: { startAt: "asc" }, take: 2000,
         select: { id: true, type: true, status: true, startAt: true, notes: true, assignedTo: { select: { name: true } }, shadows: { select: { name: true } },
-          customer: { select: { id: true, displayName: true, phone: true, billingCity: true, properties: { take: 1, orderBy: PROPERTY_ORDER, select: { street1: true, city: true, state: true, zip: true } } } } },
+          opportunity: { select: { property: { select: { street1: true, city: true, state: true, zip: true } } } },
+          customer: { select: { id: true, displayName: true, phone: true, billingStreet1: true, billingCity: true, billingState: true, billingZip: true,
+            properties: { take: 1, orderBy: PROPERTY_ORDER, select: { street1: true, city: true, state: true, zip: true } } } } },
       });
-      return { count: rows.length, appointments: rows.map((a) => ({ appointmentId: a.id, customerId: a.customer.id, when: when(a.startAt), type: a.type, status: a.status, rep: a.assignedTo?.name ?? "not assigned yet", shadowing: a.shadows.map((x) => x.name),
-        customer: a.customer.displayName, phone: a.customer.phone, address: addr(a.customer.properties[0]) ?? a.customer.billingCity, notes: a.notes?.slice(0, 200),
-        ...(can(s.perms, "customers") ? { link: `/customers/${a.customer.id}` } : {}) })) };
+      // The job's address: the deal's property, else the customer's main address, else their billing address.
+      const placed = rows.map((a) => {
+        const c = a.customer, p = a.opportunity?.property ?? c.properties[0]
+          ?? (c.billingStreet1 || c.billingCity || c.billingZip ? { street1: c.billingStreet1, city: c.billingCity, state: c.billingState, zip: c.billingZip } : null);
+        return { a, p, region: p ? regionOf(p.city, p.zip) : null };
+      });
+      const PHX = ["West Valley", "Phoenix / North", "East Valley"];
+      const hits = area ? placed.filter((x) => (area === "Phoenix area" ? PHX.includes(x.region ?? "") : x.region === area)) : placed;
+      const byArea: Record<string, number> = {};
+      for (const x of placed) byArea[x.region ?? "No address"] = (byArea[x.region ?? "No address"] ?? 0) + 1;
+      return { count: hits.length, ...(hits.length > LIST ? { note: `Only the first ${LIST} are listed; count is the full total.` } : {}),
+        ...(area ? {} : { countByArea: byArea }),
+        appointments: hits.slice(0, LIST).map(({ a, p, region }) => ({ appointmentId: a.id, customerId: a.customer.id, when: when(a.startAt), type: a.type, status: a.status, rep: a.assignedTo?.name ?? "not assigned yet", shadowing: a.shadows.map((x) => x.name),
+          customer: a.customer.displayName, phone: a.customer.phone, address: addr(p), area: region ?? "No address", notes: a.notes?.slice(0, 200),
+          ...(can(s.perms, "customers") ? { link: `/customers/${a.customer.id}` } : {}) })) };
     },
   }),
 

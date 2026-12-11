@@ -6,12 +6,12 @@ import { requireAccess } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { phone } from "@/lib/format";
 import { listReps } from "@/lib/reps";
-import { CONTACT_OUTCOMES, sweepCancelledLeads } from "@/lib/leads";
+import { CONTACT_OUTCOMES, salesStagesForLeads, sweepCancelledLeads } from "@/lib/leads";
 import { regionOf } from "@/lib/geo";
 import { isQualified, qualifyingLine, type QualRead } from "@/lib/qualify";
 import { BookForm } from "@/components/book-form";
 import { LeadBoard, type LeadCard, type LeadColumn } from "@/components/lead-board";
-import { confirmLeadAction, issueUnconfirmedLeadAction, logContactAction, lostAction, moveLeadAction } from "../leads/actions";
+import { confirmLeadAction, issueUnconfirmedLeadAction, logContactAction, lostAction, moveLeadAction, sendLeadToSalesAction } from "../leads/actions";
 
 /**
  * New leads (David, 2026-12-02): every lead that comes in on its own (website and Google forms, Meta and Google LSA
@@ -50,17 +50,23 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
   // Board (the lead pipeline) is what people see first (David, 2026-12-02); ?view=list for the list.
   const board = sp.view !== "list";
   const book = can(perms, "scheduling", "create");
+  // Send to Sales pipeline (2026-12-10): needs both moving leads and moving deals.
+  const toSales = board && can(perms, "leads", "edit") && can(perms, "pipeline", "edit");
   // Leads whose appointment was cancelled go back to Follow up (David, 2026-12-08); this catches any still sitting in Booked.
   await sweepCancelledLeads().catch((e) => console.error("lead sweep", e));
-  const [all, sources, reps] = await Promise.all([
+  const [all, sources, reps, salesStages] = await Promise.all([
     db.opportunity.findMany({
       where: { stage: { key: { in: ["new_lead", "contact_attempted"] } }, customer: { isTest: false } },
       orderBy: { createdAt: "desc" }, take: 300,
       include: { stage: true, leadSource: true, setter: { select: { name: true } }, customer: { select: { displayName: true, phone: true, email: true, billingCity: true } },
         activities: { where: { type: { in: ["contact_attempt", "follow_up", "lead_moved"] } }, orderBy: { occurredAt: "desc" }, select: { type: true, body: true, occurredAt: true } } } }),
     db.leadSource.findMany({ where: { active: true, NOT: { name: { startsWith: "Jobber" } } }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
-    book ? listReps() : [],
+    book || toSales ? listReps() : [],
+    toSales ? salesStagesForLeads() : [],
   ]);
+  const sales = toSales && salesStages.length ? { stages: salesStages, reps, onSend: sendLeadToSalesAction,
+    // A rep is already working it, so most have met the customer: Appointment Ran, if that stage is there.
+    defaultStage: salesStages.find((s) => s.key === "appt_ran")?.key ?? salesStages[0].key } : null;
   const since = new Date(Date.now() - RECENT_DAYS * 86_400_000);
   const doneWhere = { customer: { isTest: false }, ...(sp.source ? { leadSourceId: sp.source } : {}) };
   const doneInclude = { leadSource: { select: { name: true } }, customer: { select: { displayName: true, phone: true, billingCity: true } },
@@ -129,7 +135,7 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
         {can(perms, "leads", "create") && <Link href="/leads" className="rounded-lg bg-violet-700 px-3 py-2 text-sm font-medium text-white">➕ Book New Lead</Link>}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-slate-500">{board ? "Drag a lead, or use Move to. Cards move on their own when you log a call or book, and a canceled appointment sends the lead back to Follow up. Moving a booked lead to Confirmed sends it to the Sales pipeline for a rep. If the customer never confirmed but the rep is still going, tap ⚠ Unconfirmed issued." : "Leads from the website, ads and events wait here until they're booked or closed. Call the newest first."}</p>
+        <p className="text-sm text-slate-500">{board ? "Drag a lead, or use Move to. Cards move on their own when you log a call or book, and a canceled appointment sends the lead back to Follow up. Moving a booked lead to Confirmed sends it to the Sales pipeline for a rep. If the customer never confirmed but the rep is still going, tap ⚠ Unconfirmed issued." + (toSales ? " A lead a rep is already working can go straight to the Sales pipeline: Move to › 💼 Sales pipeline…" : "") : "Leads from the website, ads and events wait here until they're booked or closed. Call the newest first."}</p>
         <div className="flex rounded-lg border border-slate-300 bg-white p-0.5 text-sm" role="tablist">
           <Link href={viewHref(false)} className={`rounded-md px-3 py-1 ${!board ? "bg-slate-900 text-white" : "text-slate-700"}`}>☰ List</Link>
           <Link href={viewHref(true)} className={`rounded-md px-3 py-1 ${board ? "bg-slate-900 text-white" : "text-slate-700"}`}>▦ Board</Link>
@@ -148,7 +154,7 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
         ))}
       </div>
 
-      {board ? <LeadBoard columns={columns} canEdit={edit} canConfirm={can(perms, "scheduling", "edit")} onMove={moveLeadAction} onConfirm={confirmLeadAction} onUnconfirmed={issueUnconfirmedLeadAction} /> : <ul className="space-y-3">
+      {board ? <LeadBoard columns={columns} canEdit={edit} canConfirm={can(perms, "scheduling", "edit")} onMove={moveLeadAction} onConfirm={confirmLeadAction} onUnconfirmed={issueUnconfirmedLeadAction} sales={sales} /> : <ul className="space-y-3">
         {leads.map((o) => {
           const isNew = fresh(o);
           const late = isNew && Date.now() - o.createdAt.getTime() > FLAG_MINUTES * 60_000;

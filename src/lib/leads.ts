@@ -12,6 +12,7 @@ import { audit } from "./audit";
 import { advanceDeal, moveDeal, salesStage } from "./sales-flow";
 import { claimTexts } from "./customer-texts";
 import { alertRepAboutAppointment } from "./rep-alerts";
+import { notify } from "./notifications";
 import { alertAppointmentBooked } from "./booking-alerts";
 import { withQualifyingNote, type Qualifying } from "./qualify";
 
@@ -348,6 +349,41 @@ export async function moveLeadByHand(opportunityId: string, to: LeadColumnTarget
   await moveDeal(opportunityId, stage.id, { userId, reason: "moved by hand" });
   // Not a call, so not counted as a try; being the newest board activity files it under Attempting.
   await db.activity.create({ data: { type: "lead_moved", body: `Moved to Attempting${opp.appointments.length ? " (appointment cancelled)" : ""}`, customerId: opp.customerId, opportunityId, userId } });
+}
+
+/** Lead stages: the deal is still on the Lead pipeline, not the Sales pipeline (src/app/(app)/pipeline/page.tsx). */
+export const LEAD_PIPELINE_STAGES = ["new_lead", "contact_attempted", "appt_scheduled"];
+
+/** Sales stages a lead can be sent straight to from the Lead pipeline: every open Sales pipeline stage. */
+export const salesStagesForLeads = () => db.pipelineStage.findMany({ where: { pipeline: "SALES", key: { notIn: LEAD_PIPELINE_STAGES }, isWon: false, isLost: false },
+  orderBy: { order: "asc" }, select: { key: true, name: true } });
+
+/**
+ * Sends a lead straight to the Sales pipeline (Ron + David, 2026-12-10): a rep is already working it, so it skips Booked and
+ * Confirmed. Picks the sales stage and, optionally, the rep, who then owns the deal (and the client, if it had no rep yet)
+ * and gets a phone alert. An upcoming appointment, if any, is left as it is.
+ */
+export async function sendLeadToSales(opportunityId: string, stageKey: string, repId: string | null, userId: string) {
+  const [opp, stage] = await Promise.all([
+    db.opportunity.findUniqueOrThrow({ where: { id: opportunityId }, include: { stage: true, customer: { select: { id: true, displayName: true, assignedToId: true, isTest: true } } } }),
+    db.pipelineStage.findUnique({ where: { pipeline_key: { pipeline: "SALES", key: stageKey } } }),
+  ]);
+  if (!stage || stage.isWon || stage.isLost || LEAD_PIPELINE_STAGES.includes(stage.key)) throw new Error("Pick a Sales pipeline stage.");
+  if (opp.stage.isWon) throw new Error("This deal is already sold.");
+  let rep: { id: string; name: string } | null = null;
+  if (repId) {
+    rep = await db.user.findFirst({ where: { id: repId, active: true, deletedAt: null }, select: { id: true, name: true } });
+    if (!rep) throw new Error("That rep isn't active.");
+    await db.opportunity.update({ where: { id: opportunityId }, data: { ownerId: rep.id } });
+    if (!opp.customer.assignedToId) await db.customer.update({ where: { id: opp.customer.id }, data: { assignedToId: rep.id } });
+  }
+  await moveDeal(opportunityId, stage.id, { userId, reason: `sent from the Lead pipeline${rep ? `, rep ${rep.name}` : ""}` });
+  await audit(userId, "opportunity", opportunityId, "send_to_sales", { stage: stage.key, from: opp.stage.key, repId: rep?.id ?? null, prevOwner: opp.ownerId });
+  if (rep && rep.id !== userId && !opp.customer.isTest) {
+    await notify([rep.id], "lead", { title: `💼 New deal for you: ${opp.customer.displayName}`, body: `${opp.customer.displayName} is in your Sales pipeline (${stage.name}).`,
+      url: `/customers/${opp.customer.id}`, tag: `deal-${opportunityId}` }).catch((e) => console.error("send to sales alert", e));
+  }
+  return stage;
 }
 
 /** Cancels an appointment without the automatic move to Follow up (the caller decides where the lead goes). */

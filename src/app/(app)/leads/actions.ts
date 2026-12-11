@@ -11,7 +11,7 @@ import { canChangeRep } from "@/lib/reps";
 import { onMyWayMessage } from "@/lib/customer-messages";
 import { activeRun, notePracticeCustomer } from "@/lib/tutorial-runs";
 import { qualifyingFromForm } from "@/lib/qualify";
-import { assignAppointmentRep, setAppointmentShadows, rescheduleAppointment, bookAppointment, createLead, logContact, markLeadLost, moveLeadByHand, setAppointmentStatus, setAppointmentStatusOrIssue, issueUnconfirmed, CONTACT_OUTCOMES, type ContactOutcome } from "@/lib/leads";
+import { assignAppointmentRep, setAppointmentShadows, rescheduleAppointment, bookAppointment, createLead, logContact, markLeadLost, moveLeadByHand, setAppointmentStatus, setAppointmentStatusOrIssue, issueUnconfirmed, sendLeadToSales, CONTACT_OUTCOMES, type ContactOutcome } from "@/lib/leads";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const refresh = () => { revalidatePath("/leads"); revalidatePath("/new-leads"); revalidatePath("/pipeline"); revalidatePath("/calendar"); revalidatePath("/schedule"); revalidatePath("/customers", "layout"); };
@@ -298,6 +298,15 @@ export async function moveLeadAction(opportunityId: string, to: string, reason?:
     if (["appt_scheduled", "appt_confirmed"].includes(opp.stage.key) && !can(session.perms, "scheduling", "edit")) throw new Error("Your role can't change appointments.");
     await moveLeadByHand(opportunityId, to as "attempting" | "follow_up" | "booked" | "lost", session.user.id, reason);
   }
+  refresh();
+}
+
+/** Lead pipeline: send a lead a rep is already working straight to the Sales pipeline, at the stage picked, optionally with a rep. */
+export async function sendLeadToSalesAction(opportunityId: string, stageKey: string, repId: string | null) {
+  const session = await requireAccess("pipeline", "edit");
+  if (!can(session.perms, "leads", "edit")) throw new Error("Your role can't move leads.");
+  await ownOpportunity(session, opportunityId);
+  await sendLeadToSales(opportunityId, stageKey, repId || null, session.user.id);
   refresh();
 }
 

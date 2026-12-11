@@ -408,6 +408,19 @@ export function categoryForProduct(p: DrawP): string {
   return hit?.key ?? `${kind === "area" ? "area" : kind}_other`;
 }
 
+/**
+ * Fills stacked on one area (David 2026-12-11): ground prep filled first, then pavers or turf filled over it. Both stay priced,
+ * and the one you'd see from above shows: finished surfaces (turf, putting green, pavers, concrete) over planters over rock,
+ * and everything over prep / demo / other. A tie goes to the one filled last (it's put first on the shape).
+ */
+const SURFACE_RANK: Record<string, number> = { turf: 3, putting_green: 3, pavers: 3, concrete: 3, planter: 2, gravel: 1 };
+export const surfaceRank = (category: string) => SURFACE_RANK[category] ?? 0;
+/** An area's items, the ones that show on top first (keeps the order inside each rank). `catOf` = the item's category, or null when unknown. */
+export function topFirst<T extends { productId: string }>(items: T[], catOf: (productId: string) => string | null): T[] {
+  const r = (it: T) => { const c = catOf(it.productId); return c ? surfaceRank(c) : 0; };
+  return items.map((it, i) => ({ it, i, r: r(it) })).sort((a, b) => b.r - a.r || a.i - b.i).map((x) => x.it);
+}
+
 /** Cleans what the browser sends: keeps the shape of the data, drops anything else. */
 export function cleanDrawing(raw: unknown): DrawingData {
   const r = (raw ?? {}) as Partial<DrawingData>;

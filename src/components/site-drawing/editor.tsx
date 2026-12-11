@@ -21,7 +21,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, footprintFt, isOutline, isReference, itemQty, LINE_COLORS, measureAll, ROLL_FT, symbolFt,
-  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, cutOut, turfRollsXY, rollsText, OPS_FALLBACK, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type TraceFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
+  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, cutOut, turfRollsXY, rollsText, OPS_FALLBACK, surfaceRank, topFirst, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type TraceFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
 import { findDrawingSpot, saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook, saveDrawingTrace, removeDrawingTrace } from "@/app/(app)/drawings/actions";
@@ -675,7 +675,37 @@ export function SiteDrawingEditor(p: Props) {
       const f = filled(s, kind === s.kind ? cat : `${s.kind === "area" ? "area" : s.kind}_other`, item);
       return look && !s.color && !s.dash ? { ...f, ...(look.color ? { color: look.color } : {}), ...(look.dash ? { dash: look.dash } : {}) } : f;
     }
+    // Filled over (David 2026-12-11): pavers or turf filled on top of ground prep both stay priced, and the one you'd see from
+    // above becomes what the area is (its look, type, name and legend row). Prep / demo filled over pavers just goes underneath.
+    if (s.kind === "area" && kind === "area" && surfaceRank(cat) > 0) {
+      const tops = topFirst(s.items, itemCat), was = tops[0] ? productById.get(tops[0].productId) : undefined;
+      const wasRank = Math.max(surfaceRank(s.category), tops[0] ? surfaceRank(itemCat(tops[0].productId) ?? "") : 0);
+      if (surfaceRank(cat) >= wasRank) return showOnTop(s, x, item, was);
+    }
     return s.items.some((i) => i.productId === x.id) ? s : { ...s, items: [...s.items, item] };
+  };
+  const itemCat = (id: string) => { const pr = productById.get(id); return pr ? drawCategory(pr) : null; };
+  /** `x` goes on top of an area that's already filled: first item, its type, its name (if the name was the old product's) and its look. */
+  const showOnTop = (s: Shape, x: DrawProduct, item: ShapeItem, was: DrawProduct | undefined): Shape => {
+    const cat = drawCategory(x), old = s.items.find((i) => i.productId === x.id);
+    const rest = s.items.filter((i) => i.productId !== x.id), wasLook = was ? looks[was.id] : undefined, look = looks[x.id];
+    const named = !s.label.trim() || (was && s.label.startsWith(was.name)) || s.label.startsWith(baseName(s.category));
+    const ownLook = (s.color || s.dash) && !(wasLook && (s.color ?? null) === (wasLook.color ?? null) && (s.dash ?? null) === (wasLook.dash ?? null));
+    const { color: _c, dash: _d, ...bare } = s; void _c; void _d;
+    return { ...(ownLook ? s : bare), category: cat, items: [old ?? item, ...rest], label: named ? x.name : s.label,
+      ...(ownLook ? {} : { ...(look?.color ? { color: look.color } : {}), ...(look?.dash ? { dash: look.dash } : {}) }) };
+  };
+  /** An item came off an area: if it was the one showing, the next one down shows (pavers removed → ground prep shows again). */
+  const withoutItem = (s: Shape, k: number): Shape => {
+    const items = s.items.filter((_, j) => j !== k), gone = s.items[k];
+    if (s.kind !== "area" || !gone || itemCat(gone.productId) !== s.category || !items.length) return { ...s, items };
+    const next = topFirst(items, itemCat)[0], np = productById.get(next.productId);
+    if (!np) return { ...s, items };
+    const nc = drawCategory(np), gp = productById.get(gone.productId);
+    if (categoryOf(nc).kind !== "area") return { ...s, items };
+    const { color: _c, dash: _d, ...bare } = s, look = looks[np.id]; void _c; void _d;
+    return { ...bare, category: nc, items: [next, ...items.filter((i) => i !== next)], label: gp && s.label.startsWith(gp.name) ? np.name : s.label,
+      ...(look?.color ? { color: look.color } : {}), ...(look?.dash ? { dash: look.dash } : {}) };
   };
   /** A shape was drawn. Like ArcSite, the tool stays on for the next one and nothing pops up: products are picked later. */
   const afterDraw = (s: Shape | null) => {
@@ -2342,7 +2372,7 @@ export function SiteDrawingEditor(p: Props) {
                 <li key={`${it.productId}-${k}`} className="rounded-xl border border-slate-200 p-3">
                   <div className="flex items-start gap-2">
                     <p className="min-w-0 flex-1 text-sm font-semibold text-slate-900">{pr?.name ?? "Item no longer in the price book"}</p>
-                    {p.canEdit && <button onClick={() => update(sel.id, { items: sel.items.filter((_, j) => j !== k) })} className="-m-1 rounded-full p-1.5 text-slate-400 hover:bg-slate-100" aria-label="Remove item">✕</button>}
+                    {p.canEdit && <button onClick={() => commit(shapes.map((x) => (x.id === sel.id ? withoutItem(sel, k) : x)))} className="-m-1 rounded-full p-1.5 text-slate-400 hover:bg-slate-100" aria-label="Remove item">✕</button>}
                   </div>
                   {bw && <BlockWallBox bw={bw} wallH={sel.wallH ?? null} color={sel.wallColor ?? null} canEdit={p.canEdit} onHeight={(h) => update(sel.id, { wallH: h })} onColor={(c) => update(sel.id, { wallColor: c })} />}
                   {!bw && <><div className="mt-2 grid grid-cols-2 gap-2">

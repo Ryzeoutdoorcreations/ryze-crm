@@ -468,6 +468,32 @@ async function main() {
     }
     await db.setting.create({ data: { key: "appointments.qualifyingNotesBackfill", value: true } });
   }
+  // Every call and text counts as a try (Ron + David, 2026-12-10). Texts the team already sent to leads still being worked
+  // become tries once (one per 30-minute burst, automatic messages left out). Calls tapped before this weren't recorded, so
+  // they can't be added back. Once, in production.
+  if (process.env.CONTEXT === "production" && !(await db.setting.findUnique({ where: { key: "leads.textTriesBackfill" } }))) {
+    const BURST = 30 * 60_000;
+    const attempted = await db.pipelineStage.findUnique({ where: { pipeline_key: { pipeline: "SALES", key: "contact_attempted" } } });
+    const opps = await db.opportunity.findMany({ where: { stage: { key: { in: ["new_lead", "contact_attempted"] } }, customer: { isTest: false } },
+      select: { id: true, customerId: true, createdAt: true, firstContactAt: true, setterId: true, stage: { select: { key: true } } } });
+    for (const o of opps) {
+      const texts = await db.textMessage.findMany({ where: { customerId: o.customerId, direction: "out", userId: { not: null }, sentAt: { gte: o.createdAt } }, orderBy: { sentAt: "asc" }, select: { body: true, sentAt: true, userId: true } });
+      if (!texts.length) continue;
+      const auto = new Set((await db.customerMessage.findMany({ where: { customerId: o.customerId }, select: { body: true } })).map((m) => m.body.trim()));
+      const logged = (await db.activity.findMany({ where: { opportunityId: o.id, type: "contact_attempt", body: { startsWith: "Sent a text" } }, select: { occurredAt: true } })).map((a) => a.occurredAt.getTime());
+      let last = -Infinity, added = 0, first: Date | null = null;
+      for (const t of texts) {
+        if (auto.has(t.body.trim())) continue;
+        const at = t.sentAt.getTime();
+        if (at - last < BURST || logged.some((l) => Math.abs(l - at) < BURST)) { last = Math.max(last, at); continue; }
+        await db.activity.create({ data: { type: "contact_attempt", body: "Sent a text", customerId: o.customerId, opportunityId: o.id, userId: t.userId, occurredAt: t.sentAt } });
+        last = at; added++; first ??= t.sentAt;
+      }
+      if (added && first) await db.opportunity.update({ where: { id: o.id }, data: { firstContactAt: o.firstContactAt ?? first, setterId: o.setterId ?? texts[0].userId,
+        ...(o.stage.key === "new_lead" && attempted ? { stageId: attempted.id, stageEnteredAt: new Date() } : {}) } });
+    }
+    await db.setting.create({ data: { key: "leads.textTriesBackfill", value: true } });
+  }
   console.log("Seeded roles, stages, lead sources and owner login", ownerEmail);
 }
 

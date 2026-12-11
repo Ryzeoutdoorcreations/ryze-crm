@@ -99,7 +99,8 @@ export async function claimTexts(customerId: string, phone: string | null | unde
 // ── Saving texts ───────────────────────────────────────────────────────────────
 
 type Incoming = { ghlMessageId?: string | null; conversationId?: string | null; contactId?: string | null; phone: string; direction: "in" | "out";
-  body: string; media?: string[]; status?: string | null; error?: string | null; sentAt: Date; userId?: string | null };
+  body: string; media?: string[]; status?: string | null; error?: string | null; sentAt: Date; userId?: string | null;
+  /** Typed by someone on the team in GoHighLevel (not a workflow, campaign or API send): counts as a try on an open lead */ byPerson?: boolean };
 
 const STOP = /^\s*(stop|stopall|unsubscribe|cancel|end|quit)\s*[.!]?\s*$/i;
 const START = /^\s*(start|unstop|yes start)\s*[.!]?\s*$/i;
@@ -132,6 +133,11 @@ export async function recordText(m: Incoming, opts: { alert?: boolean } = {}) {
     if (STOP.test(m.body)) await db.customer.update({ where: { id: customerId }, data: { textOptOut: true } });
     else if (START.test(m.body)) await db.customer.update({ where: { id: customerId }, data: { textOptOut: false } });
   }
+  // Someone texted a lead from GoHighLevel itself: that's a try too (src/lib/leads.ts). History copied in is left alone.
+  if (m.direction === "out" && m.byPerson && customerId && !old) {
+    const { countTextAsTry } = await import("./leads");
+    await countTextAsTry(customerId, null, m.sentAt).catch((e) => console.error("text try failed", e));
+  }
   if (opts.alert && m.direction === "in" && Date.now() - m.sentAt.getTime() < 30 * 60_000) await alertTextReceived(saved.id).catch((e) => console.error("text alert failed", e));
   return true;
 }
@@ -141,6 +147,7 @@ const fromGhl = (g: GhlMessage, phone: string, contactId?: string | null): Incom
   direction: g.direction === "inbound" ? "in" : "out", body: g.body ?? "", media: g.attachments ?? [],
   status: g.direction === "inbound" ? "received" : g.status ?? "sent", error: g.meta?.error ?? null,
   sentAt: g.dateAdded ? new Date(g.dateAdded) : new Date(),
+  byPerson: g.direction !== "inbound" && !!g.userId && !/workflow|bulk|campaign|api|automation|trigger/i.test(g.source ?? ""),
 });
 
 /** Reads one GoHighLevel contact's texts into RyzeOS. Returns how many were new. */

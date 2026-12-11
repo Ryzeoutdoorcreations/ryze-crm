@@ -8,6 +8,7 @@ import { canSendTexts } from "@/lib/customer-texts";
 import { textingReady } from "@/lib/texting";
 import { textTemplates } from "@/lib/text-templates";
 import { TextConversation } from "@/components/text-conversation";
+import { CallButton } from "@/components/call-button";
 import { customerTexts } from "../actions";
 
 export const dynamic = "force-dynamic";
@@ -28,7 +29,7 @@ export default async function CustomerTextsPage({ params }: { params: Promise<{ 
           <h1 className="truncate text-xl font-bold leading-tight">{can(s.perms, "customers") ? <Link href={`/customers/${id}`} className="hover:text-violet-700">{c.displayName}</Link> : c.displayName}</h1>
           <p className="text-sm text-slate-500">{fmtPhone(c.phone)}</p>
         </div>
-        {c.phone && <a href={`tel:${c.phone}`} className="rounded-full bg-slate-100 px-4 py-2 text-sm font-medium text-slate-700">Call</a>}
+        {c.phone && <CallButton phone={c.phone} customerId={id} className="rounded-full bg-slate-100 px-4 py-2 text-sm font-medium text-slate-700">Call</CallButton>}
       </div>
       <TextConversation customerId={id} initial={rows} optOut={optOut} canSend={canSendTexts(s.perms) && !!c.phone} ready={(await textingReady())}
         templates={await textTemplates(id, c.displayName)} tall />

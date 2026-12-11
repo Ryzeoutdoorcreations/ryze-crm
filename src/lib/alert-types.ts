@@ -30,7 +30,7 @@ export const ALERTS = [
   { key: "quote_approved", group: "Quotes", label: "🎉 Customer approved a quote", who: "The rep on the quote, plus Owner, Admins and Sales Managers", mode: "both", roles: ["owner", "general_manager", "sales_manager"] },
   { key: "quote_changes", group: "Quotes", label: "✏️ Customer asked for changes on a quote", who: "The rep on the quote, plus Owner, Admins and Sales Managers", mode: "both", roles: ["owner", "general_manager", "sales_manager"] },
   // Leads & appointments
-  { key: "lead_new", group: "Leads & appointments", label: "➕ New lead from HighLevel / Meta", who: "Appointment Setters. If there are none, Office Staff. If there are none of those either, the Owner", mode: "team", roles: ["setter", "office", "owner"] },
+  { key: "lead_new", group: "Leads & appointments", label: "➕ New lead (HighLevel, Meta, Google, website form)", who: "Appointment Setters. If there are none, Office Staff. If there are none of those either, the Owner", mode: "team", roles: ["setter", "office", "owner"] },
   { key: "booking_online", group: "Leads & appointments", label: "📅 Customer booked online", who: "Setters, Office Staff, Owner, Admins and Sales Managers", mode: "team", roles: ["setter", "office", "owner", "general_manager", "sales_manager"] },
   { key: "booking_staff", group: "Leads & appointments", label: "📅 Someone on the team booked a sales appointment", who: "Owner and Admins (Events Manager too for events leads). Set in Automations › New booking alerts", mode: "team", roles: ["owner", "general_manager", "events_manager"] },
   { key: "appt_assigned", group: "Leads & appointments", label: "📅 Appointment assigned to you, or moved", who: "The rep assigned", mode: "personal", roles: [] },

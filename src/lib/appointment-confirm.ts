@@ -199,7 +199,7 @@ export async function customerReschedule(token: string, iso: string, note: strin
   await db.appointmentConfirmation.update({ where: { id: c.id }, data: { response: moved ? "rescheduled" : "requested", respondedAt: new Date(), newStartAt: at, note: text, ...(soon ? { startAt: at } : {}) } });
   if (!moved) await db.activity.create({ data: { type: "appointment", customerId: a.customer.id, opportunityId: a.opportunityId,
     body: `📅 ${name} asked to move their ${from} appointment to ${to} (from the confirmation link). Move it on the calendar and let them know.${text ? `\nThey wrote: ${text}` : ""}` } });
-  await profileNote(a, moved ? `📅 Moved their appointment from ${from} to ${to}.${a.assignedToId && !keptRep ? " Their rep was busy then, so it needs a rep." : !a.assignedToId ? " Needs a rep." : ""}`
+  await profileNote(a, moved ? `📅 Moved their appointment from ${from} to ${to}. Back to Booked with no rep, so it needs a rep again.`
     : `📅 Can't make ${from} and asked to move to ${to}. Move it on the calendar and let them know.`, text);
   await audit(null, "appointment", a.id, moved ? "customer_rescheduled" : "customer_reschedule_request", { from: a.startAt.toISOString(), to: pick.iso });
   await notify(await office(a.assignedToId), "appointment", moved

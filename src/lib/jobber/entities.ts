@@ -200,6 +200,8 @@ async function mapJob(ctx: Ctx, j: Any) {
     stageId: await ctx.stage(JOB_STAGE[raw] ?? (j.completedAt ? "closed_out" : "newly_sold")), stageEnteredAt: d(j.updatedAt) ?? new Date(),
     jobberStatus: raw || null, contractValue: money(j.total, j.amounts?.total), startAt: d(j.startAt), endAt: d(j.endAt), completedAt: d(j.completedAt),
     jobberUrl: clean(j.jobberWebUri), jobberSalesperson: personName(j.salesperson), customFields: customFields(j.customFields), createdAt: d(j.createdAt) ?? undefined,
+    // Kept with its line breaks: crews read it like a list.
+    jobberInstructions: typeof j.instructions === "string" && j.instructions.trim() ? j.instructions.trim() : null,
   }, { createOnly: ["stageId", "stageEnteredAt", "createdAt", "customerId"] });
   if (!id) return;
   await ctx.salesperson(customerId, j.salesperson);

@@ -133,16 +133,30 @@ export class OutOfTime extends Error { constructor(why = "Out of time for this s
 export type Cost = { requestedQueryCost?: number; actualQueryCost?: number; throttleStatus?: { maximumAvailable: number; currentlyAvailable: number; restoreRate: number } };
 type GqlError = { message: string; extensions?: { code?: string; cost?: Cost } };
 
-let lastThrottle: Cost["throttleStatus"] | null = null;
+/** Jobber's points bucket as last seen, and when: it refills at restoreRate points a second, so the guess grows with time. */
+let lastThrottle: (NonNullable<Cost["throttleStatus"]> & { at: number }) | null = null;
+/** After a 429, don't ask Jobber again before this time (kept between steps on the same server copy). */
+let slowDownUntil = 0;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Points Jobber has now, counting what refilled since we last heard from it. */
+function availableNow() {
+  if (!lastThrottle) return Infinity;
+  const refilled = ((Date.now() - lastThrottle.at) / 1000) * (lastThrottle.restoreRate || 500);
+  return Math.min(lastThrottle.maximumAvailable || Infinity, lastThrottle.currentlyAvailable + refilled);
+}
 
 /** Waits (if the step has time) until the bucket holds `cost` points. */
 async function waitForPoints(cost: number, deadline: number) {
-  if (!lastThrottle || lastThrottle.currentlyAvailable >= cost) return;
-  const ms = Math.ceil(((cost - lastThrottle.currentlyAvailable) / (lastThrottle.restoreRate || 500)) * 1000) + 250;
+  if (!lastThrottle) return;
+  // A page that costs more than the whole bucket can never be sent: the caller asks for fewer records.
+  if (lastThrottle.maximumAvailable && cost > lastThrottle.maximumAvailable) throw new QueryTooCostly(`Query costs ${cost} points; Jobber allows ${lastThrottle.maximumAvailable}`);
+  const have = availableNow();
+  if (have >= cost) return;
+  const ms = Math.ceil(((cost - have) / (lastThrottle.restoreRate || 500)) * 1000) + 250;
+  // Not enough time left in this step: stop here. The refill keeps counting, so a later step can send it.
   if (Date.now() + ms > deadline - 1000) throw new OutOfTime("Waiting for Jobber's rate limit to refill");
   await sleep(ms);
-  lastThrottle = { ...lastThrottle, currentlyAvailable: cost };
 }
 
 export class QueryTooCostly extends Error {}
@@ -156,6 +170,10 @@ export async function gql<T>(query: string, variables: Record<string, unknown> =
   const deadline = opts.deadline ?? Date.now() + 60_000;
   let tokens = await loadTokens();
   if (!tokens) throw new Error("Jobber isn't connected. Tap Connect Jobber first.");
+  if (Date.now() < slowDownUntil) {
+    if (slowDownUntil > deadline - 1500) throw new OutOfTime("Jobber asked us to slow down (too many requests)");
+    await sleep(slowDownUntil - Date.now());
+  }
   if (opts.expectCost) await waitForPoints(opts.expectCost, deadline);
   let attempt = 0, refreshed = false;
   for (;;) {
@@ -178,8 +196,10 @@ export async function gql<T>(query: string, variables: Record<string, unknown> =
     if (res.status === 401 && !refreshed) { tokens = await refresh(tokens); refreshed = true; continue; }
     if (res.status === 429) {
       // 2,500 requests per 5 minutes: back off; if this step can't wait, the next one picks it up.
-      if (Date.now() + 15_000 > deadline) throw new OutOfTime("Jobber asked us to slow down (too many requests)");
-      await sleep(15_000);
+      const wait = (Number(res.headers.get("retry-after")) || 15) * 1000;
+      slowDownUntil = Date.now() + wait;
+      if (slowDownUntil > deadline - 1500) throw new OutOfTime("Jobber asked us to slow down (too many requests)");
+      await sleep(wait);
       continue;
     }
     if (res.status >= 500) {
@@ -191,7 +211,7 @@ export async function gql<T>(query: string, variables: Record<string, unknown> =
     let json: { data?: T; errors?: GqlError[]; extensions?: { cost?: Cost; versioning?: { version?: string } } };
     try { json = JSON.parse(text); } catch { throw new Error(`Jobber sent something unexpected (${res.status}): ${text.slice(0, 160)}`); }
     const cost = json.extensions?.cost ?? json.errors?.[0]?.extensions?.cost;
-    if (cost?.throttleStatus) lastThrottle = cost.throttleStatus;
+    if (cost?.throttleStatus) lastThrottle = { ...cost.throttleStatus, at: Date.now() };
     const errs = json.errors ?? [];
     if (errs.some((e) => e.extensions?.code === "THROTTLED" || /throttled/i.test(e.message))) {
       const need = cost?.requestedQueryCost ?? 1000;

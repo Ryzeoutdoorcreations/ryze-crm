@@ -21,7 +21,9 @@ type Any = Record<string, any>;
 
 export type Mode = "full" | "incremental" | "dry_run";
 export type EntityStats = { fetched: number; created: number; updated: number; unchanged: number; failed: number; skipped: number; total?: number | null };
-export type Cursor = { phase: number; after: string | null; pageSize: number; failures: number; lastCost?: number; rawAfter?: string | null; rollback?: boolean; notes?: string[] };
+export type Cursor = { phase: number; after: string | null; pageSize: number; failures: number; lastCost?: number; rawAfter?: string | null; rollback?: boolean; notes?: string[];
+  /** Why the last step stopped early without an error (e.g. waiting for Jobber's rate limit), and when */
+  wait?: { why: string; at: string } };
 
 const ACTIVE = ["running", "rolling_back"];
 const SAMPLE = 15; // dry-run previews kept per entity
@@ -159,14 +161,17 @@ export class Ctx {
   async raw(entity: string, node: Any) {
     if (!node?.id) return null;
     const hash = hashOf(node);
-    const prev = await db.jobberRaw.findUnique({ where: { entity_jobberId: { entity, jobberId: node.id } }, select: { hash: true, mappedHash: true } });
+    const prev = await db.jobberRaw.findUnique({ where: { entity_jobberId: { entity, jobberId: node.id } }, select: { hash: true, mappedHash: true, lastRunId: true } });
+    // Already read in this run: the page was cut short and fetched again. The caller doesn't count it twice.
+    const seen = prev?.lastRunId === this.run.id;
+    if (prev && prev.hash === hash && !seen) await db.jobberRaw.update({ where: { entity_jobberId: { entity, jobberId: node.id } }, data: { lastRunId: this.run.id } });
     if (prev?.hash !== hash) {
       const jobberUpdatedAt = node.updatedAt ? new Date(node.updatedAt) : null;
       await db.jobberRaw.upsert({ where: { entity_jobberId: { entity, jobberId: node.id } },
         update: { data: node, hash, lastRunId: this.run.id, fetchedAt: new Date(), jobberUpdatedAt },
         create: { entity, jobberId: node.id, data: node, hash, firstRunId: this.run.id, lastRunId: this.run.id, jobberUpdatedAt } });
     }
-    return { hash, mappedHash: prev?.mappedHash ?? null };
+    return { hash, mappedHash: prev?.mappedHash ?? null, seen };
   }
 
   async stage(key: string) {
@@ -268,7 +273,8 @@ export async function step(budgetMs = 7000): Promise<{ active: boolean; runId?: 
     }
   } catch (e) {
     if (e instanceof SchemaChanged) clearSchemaCache();
-    else if (!(e instanceof OutOfTime)) {
+    else if (e instanceof OutOfTime) cursor.wait = { why: e.message, at: new Date().toISOString() };
+    else {
       cursor.failures = (cursor.failures ?? 0) + 1;
       error = errText(e);
       console.error("Jobber migration step failed", run.id, e);
@@ -310,9 +316,11 @@ async function pageStep(ctx: Ctx, run: RunRow, phase: Phase, cursor: Cursor, dea
   const page = res.data[root] as { nodes: Any[]; pageInfo: { hasNextPage: boolean; endCursor: string | null }; totalCount?: number };
   if (!cursor.after && page.totalCount != null && phase.kind !== "notes") st.total = page.totalCount;
   for (const node of page.nodes ?? []) {
-    if (Date.now() > deadline + 15_000) throw new OutOfTime(); // far over: give up on this page, it is re-fetched next step
+    // Over time: stop mid-page (Netlify cuts a request off at about 10 s). Records already mapped are skipped quickly when the page is re-fetched.
+    if (Date.now() > deadline + 1000) throw new OutOfTime();
     await drain(phase, node, spec, schema, nodeT, deadline);
     const r = await ctx.raw(phase.key, node);
+    if (r?.seen && !ctx.dry && r.mappedHash === r.hash) continue; // counted when the page was first read
     st.fetched++;
     if (r && !ctx.dry && r.mappedHash === r.hash) { if (phase.kind !== "notes") st.unchanged++; continue; }
     const failedBefore = Object.values(ctx.stats).reduce((a, x) => a + x.failed, 0);
@@ -323,6 +331,7 @@ async function pageStep(ctx: Ctx, run: RunRow, phase: Phase, cursor: Cursor, dea
     } catch (e) { await ctx.fail(phase.key, node.id, errText(e)); }
   }
   cursor.failures = 0;
+  cursor.wait = undefined;
   cursor.after = page.pageInfo?.endCursor ?? null;
   return !page.pageInfo?.hasNextPage;
 }

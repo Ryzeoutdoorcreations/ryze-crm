@@ -235,7 +235,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
 
       <JobBbqDesign jobId={job.id} quoteId={job.quoteId} />
 
-      <JobWorkOrder jobId={job.id} quoteId={job.quoteId} changeOrders={job.changeOrders} visitNotes={job.visits.filter((v) => v.instructions).map((v) => ({ id: v.id, when: v.startAt ? date(v.startAt) : (v.title ?? "Visit"), text: v.instructions! }))} />
+      <JobWorkOrder jobId={job.id} quoteId={job.quoteId} changeOrders={job.changeOrders} jobberInstructions={job.jobberInstructions} fromJobber={!!job.jobberId} visitNotes={job.visits.filter((v) => v.instructions).map((v) => ({ id: v.id, when: v.startAt ? date(v.startAt) : (v.title ?? "Visit"), text: v.instructions! }))} />
 
       {can(perms, "purchasing") && <JobPurchaseOrders jobId={job.id} canEdit={can(perms, "purchasing", "edit")} showCost={canSeeCosts(perms)} stageKey={job.stage?.key ?? null} />}
 

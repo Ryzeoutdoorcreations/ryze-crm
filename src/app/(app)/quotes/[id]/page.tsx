@@ -362,7 +362,9 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
                 </li>
               );
             })}
-            {!opt.lineItems.length && <li className="rounded-xl border border-dashed border-slate-300 py-8 text-center text-slate-500">No items yet. Add one from the price book below.</li>}
+            {!opt.lineItems.length && <li className="rounded-xl border border-dashed border-slate-300 py-8 text-center text-slate-500">{q.jobberId
+              ? <>This quote came from Jobber&apos;s export file, which only has the total. Run <a href="/settings/jobber" className="font-medium text-violet-700 underline">Settings › Jobber migration</a> to bring in its line items.</>
+              : "No items yet. Add one from the price book below."}</li>}
           </ul>
           <p className="text-xs text-slate-500">Tip: give two or more lines the same <b>choice group</b> (e.g. &quot;Turf type&quot;) and the customer picks one on their proposal. Tick &quot;Not the default pick&quot; on the ones that shouldn&apos;t be pre-selected.</p>
           {edit && (

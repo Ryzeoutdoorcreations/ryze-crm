@@ -21,6 +21,7 @@ export type RunView = {
   phase: number; phaseLabel: string; progress: number; since: string | null;
   rows: { key: string; label: string; s: EntityStats | null; state: "done" | "now" | "todo" }[];
   notes: string[]; reconciliation: Record<string, unknown> | null;
+  wait: { why: string; at: string } | null; lastStepAt: string | null;
 };
 
 export type JobberView = {
@@ -42,7 +43,7 @@ function runView(r: NonNullable<Awaited<ReturnType<typeof db.jobberRun.findFirst
     phase: cur, phaseLabel: r.status === "rolled_back" ? "Undone: changes from this run were removed" : c.rollback ? "Undoing changes" : r.status === "cancelled" ? "Cancelled" : curPhase?.label ?? "Finished", since: r.since?.toISOString() ?? null,
     progress: r.status === "done" ? 1 : Math.min(0.99, (cur + within) / PHASES.length),
     rows: PHASES.filter((p) => p.kind !== "reconcile").map((p, i) => ({ key: p.key, label: p.label, s: stats[p.key] ?? null, state: i < cur || r.status === "done" ? "done" : i === cur ? "now" : "todo" })),
-    notes: c.notes ?? [], reconciliation: (r.reconciliation as Record<string, unknown> | null) ?? null,
+    notes: c.notes ?? [], wait: c.wait ?? null, lastStepAt: r.lastStepAt?.toISOString() ?? null, reconciliation: (r.reconciliation as Record<string, unknown> | null) ?? null,
   };
 }
 

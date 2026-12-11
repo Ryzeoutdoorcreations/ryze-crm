@@ -112,6 +112,8 @@ export default function JobberDashboard({ initial, callback }: { initial: Jobber
               <div className="mt-1 h-2.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-violet-600 transition-all" style={{ width: `${Math.round(run.progress * 100)}%` }} /></div>
               {run.since && <p className="mt-1 text-xs text-slate-500">Changes since {when(run.since)}</p>}
             </div>
+            {run.status === "running" && (run.wait || run.lastStepAt) && (
+              <p className="text-xs text-slate-500" data-testid="jobber-wait">{run.wait ? `${run.wait.why}. ` : ""}{run.lastStepAt ? `Last worked on ${when(run.lastStepAt)}.` : ""}</p>)}
             {run.error && <p className="rounded-lg bg-amber-50 p-2 text-sm text-amber-900">Last problem: {run.error}{run.status === "paused" ? " · Tap Resume to try again." : " · Retrying."}</p>}
             <div className="flex flex-wrap gap-2">
               {run.status === "running" && <button disabled={busy} onClick={() => act(() => controlJobberRun(run.id, "pause"))} className={`${btn} border border-slate-300 text-slate-700`}>Pause</button>}

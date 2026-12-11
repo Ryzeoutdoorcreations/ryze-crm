@@ -80,8 +80,8 @@ export async function saveOutOfTownAreas(regions: string[], userId: string) {
 }
 
 /** Which board an address belongs to: an out-of-town area's key, or "" for the usual Phoenix-area board. */
-export const areaFor = (areas: SlotArea[], city?: string | null) => {
-  const region = regionOf(city?.trim() || null);
+export const areaFor = (areas: SlotArea[], city?: string | null, zip?: string | null) => {
+  const region = regionOf(city?.trim() || null, zip);
   return (region && areas.find((a) => a.regions.includes(region))?.key) || "";
 };
 /** The area for a ?area= value; unknown keys fall back to the usual board. */
@@ -139,8 +139,11 @@ export async function slotBoard(c?: SlotConfig, now = new Date(), area = ""): Pr
   const areas = await outOfTownAreas();
   const all = cfg.times.length ? await db.appointment.findMany({
     where: { type: "sales", status: { not: "cancelled" }, customer: { isTest: false }, startAt: { gte: azAt(today, "00:00"), lt: azAt(addDay(last, 1), "00:00") } },
-    select: { startAt: true, customer: { select: { billingCity: true } }, opportunity: { select: { property: { select: { city: true } } } } } }) : [];
-  const appts = all.filter((a) => areaFor(areas, a.opportunity?.property?.city || a.customer.billingCity) === area);
+    select: { startAt: true, customer: { select: { billingCity: true, billingZip: true } }, opportunity: { select: { property: { select: { city: true, zip: true } } } } } }) : [];
+  const appts = all.filter((a) => {
+    const p = a.opportunity?.property;
+    return (p?.city || p?.zip ? areaFor(areas, p.city, p.zip) : areaFor(areas, a.customer.billingCity, a.customer.billingZip)) === area;
+  });
   // Sales reps with time off: each one off during a start time takes one appointment out of it (David, 2026-12-02).
   // Busy times from a rep's own Google Calendar (source "google") count the same way. Out-of-town boards are set by hand
   // (whoever drives down that day), so time off only comes off the usual board.
@@ -159,7 +162,8 @@ export async function slotBoard(c?: SlotConfig, now = new Date(), area = ""): Pr
     const d = a.startAt.toLocaleDateString("en-CA", { timeZone: TZ }), dayTimes = Object.keys(capacityFor(cfg, d));
     const k = `${d} ${slotFor(dayTimes.length ? dayTimes : cfg.times, azHHMM(a.startAt))}`;
     booked.set(k, (booked.get(k) ?? 0) + 1);
-    const region = regionOf(a.opportunity?.property?.city || a.customer.billingCity);
+    const p = a.opportunity?.property;
+    const region = p?.city || p?.zip ? regionOf(p.city, p.zip) : regionOf(a.customer.billingCity, a.customer.billingZip);
     if (region) { const r = regions.get(k) ?? {}; r[region] = (r[region] ?? 0) + 1; regions.set(k, r); }
   }
   const days: SlotDay[] = [];

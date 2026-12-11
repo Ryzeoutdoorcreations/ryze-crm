@@ -11,7 +11,7 @@ import { canChangeRep } from "@/lib/reps";
 import { onMyWayMessage } from "@/lib/customer-messages";
 import { activeRun, notePracticeCustomer } from "@/lib/tutorial-runs";
 import { qualifyingFromForm } from "@/lib/qualify";
-import { assignAppointmentRep, setAppointmentShadows, rescheduleAppointment, bookAppointment, createLead, logContact, markLeadLost, moveLeadByHand, setAppointmentStatus, setAppointmentStatusOrIssue, issueUnconfirmed, setCallOutcome, sendLeadToSales, CONTACT_OUTCOMES, type ContactOutcome } from "@/lib/leads";
+import { assignAppointmentRep, setAppointmentShadows, rescheduleAppointment, bookAppointment, createLead, logContact, markLeadLost, moveLeadByHand, setAppointmentStatus, setAppointmentStatusOrIssue, issueUnconfirmed, setCallOutcome, markBadData, sendLeadToSales, CONTACT_OUTCOMES, type ContactOutcome } from "@/lib/leads";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const refresh = () => { revalidatePath("/leads"); revalidatePath("/new-leads"); revalidatePath("/pipeline"); revalidatePath("/calendar"); revalidatePath("/schedule"); revalidatePath("/customers", "layout"); };
@@ -197,6 +197,7 @@ export async function logTryAction(opportunityId: string, outcome: string) {
 /** After tapping 📞 Call: how it went. Fills in the try the tap logged (src/lib/leads.ts). */
 export async function callOutcomeAction(opportunityId: string, outcome: string) {
   const { user } = await requireAccess("leads", "edit");
+  if (outcome === "bad_data") { await markBadData(opportunityId, user.id); refresh(); return; }
   if (!(outcome in CONTACT_OUTCOMES)) throw new Error("Unknown outcome");
   await setCallOutcome(opportunityId, outcome as ContactOutcome, user.id);
   refresh();

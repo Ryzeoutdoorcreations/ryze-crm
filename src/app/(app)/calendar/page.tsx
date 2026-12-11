@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
-import { can } from "@/lib/permissions";
+import { can, canConfirmAppointments, CONFIRM_STATUSES } from "@/lib/permissions";
 import { phone } from "@/lib/format";
 import { listReps } from "@/lib/reps";
 import { STATUS_WORDS, UNCONFIRMED_PILL, statusWords } from "@/lib/leads";
@@ -58,6 +58,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     db.appointment.count({ where: { ...appointmentScope(session), customer: { isTest: false }, status: "scheduled", startAt: { gte: azMidnight(tomorrow), lt: azMidnight(addDays(tomorrow, 1)) } } }),
   ]);
   const edit = can(perms, "scheduling", "edit");
+  const confirmOk = canConfirmAppointments(perms, user.role.key);
   const days = Array.from({ length: span }, (_, i) => addDays(day, i));
   const q = (o: Record<string, string | undefined>) => {
     const p = new URLSearchParams(Object.entries({ day, rep: sp.rep, days: sp.days, ...o }).filter(([, v]) => v) as [string, string][]);
@@ -134,7 +135,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                   <div className="basis-full flex flex-wrap gap-2 items-center">
                     {edit && (!own || a.assignedToId === user.id) && (
                       <AppointmentStatusButtons appointmentId={a.id} customer={a.customer.displayName} done={STATUS_WORDS}
-                        buttons={nextFor(a).map((s) => ({ status: s, label: BUTTON_LABEL[s],
+                        buttons={nextFor(a).filter((s) => confirmOk || !CONFIRM_STATUSES.includes(s)).map((s) => ({ status: s, label: BUTTON_LABEL[s],
                           className: `rounded-md border px-2.5 py-1 text-xs ${s === "cancelled" || s === "no_show" ? "border-slate-300 text-slate-600" : s === "confirmed" ? "border-teal-700 bg-teal-700 font-medium text-white" : s === "unconfirmed" ? "border-amber-400 bg-amber-50 font-medium text-amber-900" : "border-teal-300 text-teal-800 hover:bg-teal-50"}` }))} />
                     )}
                     {a.opportunity && <span className="text-xs text-slate-500">Deal: {a.opportunity.stage.name}</span>}

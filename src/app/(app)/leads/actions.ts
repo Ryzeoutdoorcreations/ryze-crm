@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { can } from "@/lib/permissions";
+import { can, canConfirmAppointments, CONFIRM_STATUSES } from "@/lib/permissions";
 import { customerScope, ownAppointment, ownOpportunity } from "@/lib/scope";
 import { canChangeRep } from "@/lib/reps";
 import { onMyWayMessage } from "@/lib/customer-messages";
@@ -231,6 +231,7 @@ export async function bookAction(formData: FormData) {
 export async function appointmentStatusAction(formData: FormData) {
   const session = await requireAccess("scheduling", "edit");
   const { user } = session;
+  if (CONFIRM_STATUSES.includes(str(formData, "status")) && !canConfirmAppointments(session.perms, user.role.key)) throw new Error(NO_CONFIRM);
   await ownAppointment(session, str(formData, "appointmentId"), { running: true });
   await setAppointmentStatusOrIssue(str(formData, "appointmentId"), str(formData, "status"), user.id);
   refresh();
@@ -327,9 +328,12 @@ export async function sendLeadToSalesAction(opportunityId: string, stageKey: str
   refresh();
 }
 
+const NO_CONFIRM = "Only the office confirms appointments with the customer. The events team books them; they stay Booked until the office confirms.";
+
 /** Lead pipeline: office staff confirmed the appointment with the customer. The deal moves to Appointment Confirmed (Sales pipeline, ready for a rep). */
 export async function confirmLeadAction(appointmentId: string) {
   const session = await requireAccess("scheduling", "edit");
+  if (!canConfirmAppointments(session.perms, session.user.role.key)) throw new Error(NO_CONFIRM);
   await ownAppointment(session, appointmentId, { running: true });
   await setAppointmentStatus(appointmentId, "confirmed", session.user.id);
   refresh();
@@ -338,6 +342,7 @@ export async function confirmLeadAction(appointmentId: string) {
 /** Lead pipeline: the customer never confirmed, but the rep is still going ("Unconfirmed issued"). Goes to the Sales pipeline like Confirmed, tagged. */
 export async function issueUnconfirmedLeadAction(appointmentId: string) {
   const session = await requireAccess("scheduling", "edit");
+  if (!canConfirmAppointments(session.perms, session.user.role.key)) throw new Error(NO_CONFIRM);
   await ownAppointment(session, appointmentId, { running: true });
   await issueUnconfirmed(appointmentId, session.user.id);
   refresh();

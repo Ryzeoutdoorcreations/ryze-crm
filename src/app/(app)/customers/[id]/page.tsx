@@ -6,7 +6,7 @@ import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
 import { assertCustomer } from "@/lib/scope";
 import { audit } from "@/lib/audit";
-import { can, canDeleteJob, canDeleteInvoice, canDeleteQuote, canVoidInvoice } from "@/lib/permissions";
+import { can, canConfirmAppointments, canDeleteJob, canDeleteInvoice, canDeleteQuote, canVoidInvoice } from "@/lib/permissions";
 import { InvoiceQuickDelete, QuoteQuickDelete } from "@/components/quick-delete";
 import { usd, date, phone } from "@/lib/format";
 import { FinancingCard } from "@/components/financing-card";
@@ -612,7 +612,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           </section>
         )}
         {can(perms, "scheduling") && (
-          <CustomerAppointments followHref={followHref} customerId={c.id} focusId={sp.appt} canEdit={can(perms, "scheduling", "edit")} canPickRep={!session.user.role.ownRecordsOnly} canChangeRep={canChangeRep(session.user.role.key)} userId={session.user.id}
+          <CustomerAppointments followHref={followHref} customerId={c.id} focusId={sp.appt} canEdit={can(perms, "scheduling", "edit")} canConfirm={canConfirmAppointments(perms, session.user.role.key)} canPickRep={!session.user.role.ownRecordsOnly} canChangeRep={canChangeRep(session.user.role.key)} userId={session.user.id}
             back={`/customers/${c.id}${sp.appt ? `?appt=${sp.appt}` : ""}`} saved={!!sp.apptSaved} booked={!!sp.booked} error={sp.apptError} />
         )}
         {can(perms, "quotes") && <SiteDrawingsCard customerId={c.id} canCreate={canQuote} canEdit={can(perms, "quotes", "edit")} deleted={sp.drawing === "deleted"} copied={sp.drawing === "copied"} />}

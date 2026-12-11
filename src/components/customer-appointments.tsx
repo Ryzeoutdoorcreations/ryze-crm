@@ -16,6 +16,7 @@ import { STATUS_WORDS, UNCONFIRMED_PILL, statusWords } from "@/lib/leads";
 import { updateAppointmentAction } from "@/app/(app)/leads/actions";
 import { AppointmentStatusButtons } from "@/components/offline/appointment-status-buttons";
 import { splitQualifyingNote, withoutQualifyingNote } from "@/lib/qualify";
+import { CONFIRM_STATUSES } from "@/lib/permissions";
 
 const TZ = "America/Phoenix";
 const azDate = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: TZ });
@@ -33,8 +34,8 @@ const nextFor = (a: { status: string; unconfirmedIssued: boolean }) => a.status 
  * The customer's sales appointments at the top of their page: upcoming ones (and the one opened from the
  * calendar, `focusId`), with details and an edit form for day, time, length, rep and notes.
  */
-export async function CustomerAppointments({ followHref, customerId, focusId, canEdit: canEditAny, canPickRep, canChangeRep = false, userId, back, saved, booked, error }:
-  { followHref?: string | null; customerId: string; focusId?: string; canEdit: boolean; canPickRep: boolean; canChangeRep?: boolean; userId?: string; back: string; saved?: boolean; booked?: boolean; error?: string }) {
+export async function CustomerAppointments({ followHref, customerId, focusId, canEdit: canEditAny, canConfirm = false, canPickRep, canChangeRep = false, userId, back, saved, booked, error }:
+  { followHref?: string | null; customerId: string; focusId?: string; canEdit: boolean; canConfirm?: boolean; canPickRep: boolean; canChangeRep?: boolean; userId?: string; back: string; saved?: boolean; booked?: boolean; error?: string }) {
   const [appts, reps] = await Promise.all([
     db.appointment.findMany({
       where: { customerId, OR: [{ status: { in: ["scheduled", "confirmed"] } }, ...(focusId ? [{ id: focusId }] : [])] },
@@ -45,6 +46,7 @@ export async function CustomerAppointments({ followHref, customerId, focusId, ca
     canEditAny ? listReps() : Promise.resolve([]),
   ]);
   if (!appts.length) return null;
+  const confirmedBy = await whoConfirmed(appts.filter((a) => a.status === "confirmed").map((a) => a.id));
   const busy = canChangeRep ? await busyReps(appts.filter((a) => a.status === "scheduled" || a.status === "confirmed")) : {};
   const [omwSent, omwChannel, siroOn] = await Promise.all([onMyWaySent(appts.map((a) => a.id)), messageSettings().then((m) => m.on_my_way.channel), siroReady()]);
   const omwNote = omwChannel === "email" ? "The customer gets an email." : !(await textingReady()) && omwChannel !== "off"
@@ -83,6 +85,7 @@ export async function CustomerAppointments({ followHref, customerId, focusId, ca
                     reps={pickableReps(reps, a.assignedToId).map((r) => ({ id: r.id, name: r.name, busy: busy[a.id]?.[r.id] ?? null }))} />)}</div>
               {a.shadows.length > 0 && !(editable && canPickRep) && <div><dt className="inline text-slate-500">Shadowing: </dt><dd className="inline">{a.shadows.map((s) => s.name).join(", ")}</dd></div>}
               <div><dt className="inline text-slate-500">Where: </dt><dd className="inline">{[addr.street1, addr.city].filter(Boolean).join(", ") || "No address"}{addr.city ? ` · ${regionOf(addr.city)}` : ""}</dd></div>
+              {confirmedBy[a.id] && <div className="sm:col-span-2 text-xs text-slate-500">{a.unconfirmedIssued ? "Issued unconfirmed" : "Confirmed"} by {confirmedBy[a.id]}</div>}
               {a.opportunity && <div><dt className="inline text-slate-500">Deal: </dt><dd className="inline">{a.opportunity.stage.name}</dd></div>}
               {splitQualifyingNote(a.notes).qualifying && <div className="sm:col-span-2 rounded-md bg-violet-50 px-2 py-1"><dt className="inline font-medium text-violet-800">Qualifying: </dt><dd className="inline text-violet-950">{splitQualifyingNote(a.notes).qualifying}</dd></div>}
               {splitQualifyingNote(a.notes).rest && <div className="sm:col-span-2"><dt className="inline text-slate-500">Notes: </dt><dd className="inline whitespace-pre-wrap">{splitQualifyingNote(a.notes).rest}</dd></div>}
@@ -107,7 +110,7 @@ export async function CustomerAppointments({ followHref, customerId, focusId, ca
             {canEdit && (
               <div className="flex flex-wrap gap-2">
                 <AppointmentStatusButtons appointmentId={a.id} customer={a.customer.displayName} done={STATUS_WORDS}
-                  buttons={nextFor(a).map(([s, label]) => ({ status: s, label,
+                  buttons={nextFor(a).filter(([s]) => canConfirm || !CONFIRM_STATUSES.includes(s)).map(([s, label]) => ({ status: s, label,
                     className: `rounded-md border px-2.5 py-1 text-xs ${s === "cancelled" || s === "no_show" ? "border-slate-300 text-slate-600" : s === "unconfirmed" ? "border-amber-400 bg-amber-50 text-amber-900" : "border-teal-300 text-teal-800 hover:bg-teal-50"}` }))} />
               </div>
             )}
@@ -135,6 +138,23 @@ export async function CustomerAppointments({ followHref, customerId, focusId, ca
       })}
     </section>
   );
+}
+
+/**
+ * Who confirmed each confirmed appointment (Ron + Arash, 2026-12-11: "how does this have a confirm tag?"), from the audit log:
+ * a person's name and when, or the customer themselves when they tapped Confirm on the confirmation text (no user).
+ */
+async function whoConfirmed(ids: string[]): Promise<Record<string, string>> {
+  if (!ids.length) return {};
+  const logs = await db.auditLog.findMany({ where: { entity: "appointment", entityId: { in: ids }, action: "status" }, orderBy: { createdAt: "desc" },
+    select: { entityId: true, userId: true, changes: true, createdAt: true, user: { select: { name: true } } } });
+  const out: Record<string, string> = {};
+  for (const l of logs) {
+    if (out[l.entityId] || (l.changes as { status?: string } | null)?.status !== "confirmed") continue;
+    const when = l.createdAt.toLocaleString("en-US", { timeZone: TZ, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    out[l.entityId] = `${l.userId ? l.user?.name ?? "a team member" : "the customer (confirmation text)"} · ${when}`;
+  }
+  return out;
 }
 
 /** For each appointment, the reps who are already booked (or off) at that time, with a short reason. */

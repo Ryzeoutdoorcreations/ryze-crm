@@ -183,6 +183,20 @@ async function logContactBody(opportunityId: string, body: string, note: string,
   await advanceDeal(opportunityId, "contact_attempted", note, userId);
 }
 
+/**
+ * "Bad data" on the after-call sheet (Ron, 2026-12-11): wrong or disconnected number, fake name or info. The call still counts
+ * as a try (marked "Called, bad data") and the lead closes to Not interested with the reason "Bad data", which the
+ * Reports › Lead quality tab counts by lead source and ad.
+ */
+export const BAD_DATA = "Bad data";
+export async function markBadData(opportunityId: string, userId: string) {
+  const body = `Called, ${BAD_DATA.toLowerCase()}`;
+  const tap = await db.activity.findFirst({ where: { opportunityId, type: "contact_attempt", userId, body: CALL_TAPPED, occurredAt: { gte: new Date(Date.now() - 2 * 3600_000) } }, orderBy: { occurredAt: "desc" } });
+  if (tap) await db.activity.update({ where: { id: tap.id }, data: { body } });
+  else await logContactBody(opportunityId, body, body.toLowerCase(), userId);
+  await markLeadLost(opportunityId, BAD_DATA, userId);
+}
+
 export async function markLeadLost(opportunityId: string, reason: string, userId: string) {
   const stage = await salesStage("closed_lost");
   await moveDeal(opportunityId, stage.id, { userId, reason: reason || "Not interested" });

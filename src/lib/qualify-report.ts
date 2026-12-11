@@ -13,13 +13,14 @@ const r2 = (v: number) => Math.round(v * 100) / 100;
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : 0);
 const realOpp: Prisma.OpportunityWhereInput = { jobberRequestId: null, customer: { isTest: false } };
 
-export type QualRow = { label: string; leads: number; sat: number; sold: number; closeRate: number; revenue: number; avgSale: number };
+/** badData = leads closed as "Bad data" (wrong/disconnected number, fake info) from the after-call sheet (Ron, 2026-12-11) */
+export type QualRow = { label: string; leads: number; badData: number; sat: number; sold: number; closeRate: number; revenue: number; avgSale: number };
 export type CheckinRepRow = { id: string; name: string; ran: number; sold: number; noSale: number; missing: number; bothThere: number; followUps: number };
 
 export async function leadQualityReport(p: ReportPeriod) {
   const now = new Date();
   const opps = await db.opportunity.findMany({ where: { ...realOpp, createdAt: p.span },
-    select: { id: true, campaign: true, leadSource: { select: { name: true } }, qualTimeline: true, qualBudget: true, qualDecisionMakers: true, qualProjects: true, qualHomeowner: true, qualFinancing: true,
+    select: { id: true, campaign: true, lostReason: true, leadSource: { select: { name: true } }, qualTimeline: true, qualBudget: true, qualDecisionMakers: true, qualProjects: true, qualHomeowner: true, qualFinancing: true,
       appointments: { where: { type: "sales", status: { notIn: ["cancelled", "no_show"] }, startAt: { lt: now } }, select: { id: true }, take: 1 } } });
   const sales = await db.contract.findMany({ where: { ...counted({ lt: now }), opportunityId: { in: opps.map((o) => o.id) } }, select: { opportunityId: true, total: true } });
   const soldBy = new Map<string, number>();
@@ -28,7 +29,7 @@ export async function leadQualityReport(p: ReportPeriod) {
   const row = (label: string, xs: typeof opps): QualRow => {
     const sat = xs.filter((o) => o.appointments.length).length, sold = xs.filter((o) => soldBy.has(o.id));
     const revenue = r2(sold.reduce((a, o) => a + (soldBy.get(o.id) ?? 0), 0));
-    return { label, leads: xs.length, sat, sold: sold.length, closeRate: pct(sold.length, sat), revenue, avgSale: sold.length ? revenue / sold.length : 0 };
+    return { label, leads: xs.length, badData: xs.filter((o) => o.lostReason?.startsWith("Bad data")).length, sat, sold: sold.length, closeRate: pct(sold.length, sat), revenue, avgSale: sold.length ? revenue / sold.length : 0 };
   };
   const by = <K extends string>(labels: [K | null, string][], key: (o: (typeof opps)[number]) => K | null) =>
     labels.map(([k, label]) => row(label, opps.filter((o) => key(o) === k))).filter((r, i) => r.leads || labels[i][0] !== null);

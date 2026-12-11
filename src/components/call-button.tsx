@@ -8,6 +8,8 @@ import { useState, useTransition, type ReactNode } from "react";
  * a small sheet then asks how the call went (no answer, voicemail, talked); the answer fills in that same try. Skip keeps it as "Called".
  */
 const OUTCOMES: [string, string][] = [["no_answer", "No answer"], ["voicemail", "Left a voicemail"], ["talked", "Talked, follow up later"]];
+/** Bad data (Ron, 2026-12-11): wrong or disconnected number, fake info. Closes the lead to Not interested, reason "Bad data". */
+const BAD_DATA: [string, string, string] = ["bad_data", "Bad data", "Wrong or disconnected number, fake info. Moves to Not interested."];
 
 export function CallButton({ phone, customerId, opportunityId, name, className, children, onOutcome }: {
   phone: string; customerId?: string; opportunityId?: string; name?: string; className?: string; children?: ReactNode;
@@ -43,6 +45,8 @@ export function CallButton({ phone, customerId, opportunityId, name, className, 
               {OUTCOMES.map(([k, label]) => (
                 <button key={k} type="button" onClick={() => pick(k)} className="rounded-lg border border-slate-300 px-3 py-2.5 text-left text-sm font-medium text-slate-800 hover:bg-slate-50">{label}</button>
               ))}
+              <button type="button" onClick={() => pick(BAD_DATA[0])} className="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-left text-sm font-medium text-red-800 hover:bg-red-100">
+                🚫 {BAD_DATA[1]}<span className="block text-xs font-normal text-red-700">{BAD_DATA[2]}</span></button>
             </div>
             <button type="button" onClick={() => pick(null)} className="w-full rounded-lg px-3 py-2 text-sm text-slate-500">Skip (just count the call)</button>
           </div>

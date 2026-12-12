@@ -8,9 +8,11 @@ import { phone } from "@/lib/format";
 import { listReps } from "@/lib/reps";
 import { CALL_TAPPED, CONTACT_OUTCOMES, salesStagesForLeads, sweepCancelledLeads } from "@/lib/leads";
 import { regionOf } from "@/lib/geo";
+import { taskWhen } from "@/lib/tasks";
+import { FOLLOW_UP_HOW, isFollowUpHow } from "@/lib/follow-ups";
 import { isQualified, qualifyingLine, type QualRead } from "@/lib/qualify";
 import { BookForm } from "@/components/book-form";
-import { LeadBoard, type LeadCard, type LeadColumn } from "@/components/lead-board";
+import { LeadBoard, type LeadCard, type LeadColumn, type LeadFollowUp } from "@/components/lead-board";
 import { CallButton } from "@/components/call-button";
 import { callOutcomeAction, confirmLeadAction, issueUnconfirmedLeadAction, logContactAction, logTryAction, lostAction, moveLeadAction, sendLeadToSalesAction } from "../leads/actions";
 
@@ -44,6 +46,30 @@ const isFollowUp = (a?: { type: string; body: string | null }) => !!a && (a.type
 const decides = (acts: { type: string; body: string | null }[]) => acts.find((a) => !(a.type === "contact_attempt" && (a.body === CALL_TAPPED || a.body?.startsWith(CONTACT_OUTCOMES.texted))));
 const tries = (acts: { type: string }[]) => acts.filter((a) => a.type === "contact_attempt");
 type Show = keyof typeof SHOW;
+
+/** The lead's next follow-up: the client's earliest open follow-up task (⏰ Schedule follow-up, or the no-sale check-in's). */
+async function nextFollowUps(opps: { id: string; customerId: string }[]) {
+  const out = new Map<string, LeadFollowUp>();
+  if (!opps.length) return out;
+  const tasks = await db.task.findMany({ where: { customerId: { in: [...new Set(opps.map((o) => o.customerId))] }, followUp: { not: null }, completedAt: null },
+    orderBy: { dueAt: "asc" }, select: { customerId: true, dueAt: true, hasTime: true, followUp: true } });
+  const first = new Map<string, (typeof tasks)[number]>();
+  for (const t of tasks) if (t.customerId && !first.has(t.customerId)) first.set(t.customerId, t);
+  const now = Date.now();
+  for (const o of opps) {
+    const t = first.get(o.customerId);
+    if (!t) continue;
+    const at = t.dueAt, hasTime = t.hasTime;
+    const how = isFollowUpHow(t.followUp) ? FOLLOW_UP_HOW[t.followUp].toLowerCase() : "call";
+    // "Any time that day" ones are only late once the day is over.
+    const overdue = hasTime ? at.getTime() < now : at.getTime() + 12 * 3_600_000 < now;
+    out.set(o.id, { at: at.toISOString(), label: `${how === "visit" ? "Visit" : `${how[0].toUpperCase()}${how.slice(1)} back`} ${taskWhen(at, hasTime)}`, overdue });
+  }
+  return out;
+}
+const soonest = (a: LeadCard, b: LeadCard) => (a.followUp ? Date.parse(a.followUp.at) : Infinity) - (b.followUp ? Date.parse(b.followUp.at) : Infinity);
+const FollowUpTag = ({ f }: { f: LeadFollowUp }) => (
+  <p className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ${f.overdue ? "bg-red-50 text-red-800 ring-red-300" : "bg-amber-50 text-amber-900 ring-amber-300"}`}>⏰ {f.label}{f.overdue ? " · overdue" : ""}</p>);
 
 export default async function NewLeadsPage({ searchParams }: { searchParams: Promise<{ source?: string; show?: string; error?: string; view?: string; book?: string }> }) {
   const session = await requireAccess("leads");
@@ -90,6 +116,8 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
     db.opportunity.count({ where: { ...doneWhere, stage: { key: "closed_lost" }, appointments: { every: { status: "cancelled" } }, stageEnteredAt: { gte: since } } }),
   ]) : [[], [], 0, 0];
   const edit = can(perms, "leads", "edit");
+  // Ron (2026-12-11): the follow-up date + time right on the card, so nobody has to open each lead to see when to call back.
+  const followUps = await nextFollowUps([...all, ...booked, ...confirmed]);
   const fresh = (o: (typeof all)[number]) => o.stage.key === "new_lead";
   const counts = { all: all.length, new: all.filter(fresh).length, tried: all.filter((o) => !fresh(o)).length };
   const leads = all.filter((o) => (show === "all" || (show === "new") === fresh(o)) && (!sp.source || o.leadSourceId === sp.source));
@@ -112,7 +140,7 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
   const card = (o: QualRead & { id: string; customerId: string; createdAt: Date; stageEnteredAt: Date; campaign: string | null; leadSource: { name: string } | null;
     customer: { displayName: string; phone: string | null; billingCity: string | null } }, extra: Partial<LeadCard> = {}): LeadCard => ({
     id: o.id, customerId: o.customerId, name: o.customer.displayName, phone: o.customer.phone, source: [o.leadSource?.name ?? "No source", o.campaign].filter(Boolean).join(" · "),
-    city: o.customer.billingCity, since: o.stageEnteredAt.toISOString(), late: false, note: null, qualified: isQualified(o), qual: qualifyingLine(o) || null, ...extra });
+    city: o.customer.billingCity, since: o.stageEnteredAt.toISOString(), late: false, note: null, qualified: isQualified(o), qual: qualifyingLine(o) || null, followUp: followUps.get(o.id) ?? null, ...extra });
   const open = all.filter((o) => !sp.source || o.leadSourceId === sp.source);
   const fmt = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const newCards = open.filter(fresh).map((o) => card(o, { since: o.createdAt.toISOString(), late: Date.now() - o.createdAt.getTime() > FLAG_MINUTES * 60_000 }));
@@ -122,7 +150,7 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
   const columns: LeadColumn[] = [
     { key: "new", name: "New", color: "#0ea5e9", hint: "Not contacted yet", count: newCards.length, cards: newCards },
     { key: "attempting", name: "Attempting", color: "#06b6d4", hint: "Called or texted, no answer", count: attempting.length, cards: attempting.map(lastTry) },
-    { key: "follow_up", name: "Follow up", color: "#eab308", hint: "Talked, call back later", count: follow.length, cards: follow.map(lastTry) },
+    { key: "follow_up", name: "Follow up", color: "#eab308", hint: "Talked, call back later · soonest call-back first", count: follow.length, cards: follow.map(lastTry).sort(soonest) },
     { key: "booked", name: "Booked", color: "#14b8a6", hint: "Waiting for office to confirm", count: bookedCount,
       cards: booked.sort((a, b) => (a.appointments[0]?.startAt.getTime() ?? Infinity) - (b.appointments[0]?.startAt.getTime() ?? Infinity))
         .map((o) => card(o, { note: o.appointments[0] ? `Appointment ${fmt(o.appointments[0].startAt)}` : null, appointmentId: o.appointments[0]?.id ?? null })) },
@@ -158,7 +186,7 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
         ))}
       </div>
 
-      {board ? <LeadBoard columns={columns} canEdit={edit} canConfirm={canConfirmAppointments(perms, session.user.role.key)} onMove={moveLeadAction} onConfirm={confirmLeadAction} onUnconfirmed={issueUnconfirmedLeadAction} onCallOutcome={callOutcomeAction} onLogTry={logTryAction} sales={sales} /> : <ul className="space-y-3">
+      {board ? <LeadBoard columns={columns} canEdit={edit} canFollowUp={can(perms, "scheduling")} canConfirm={canConfirmAppointments(perms, session.user.role.key)} onMove={moveLeadAction} onConfirm={confirmLeadAction} onUnconfirmed={issueUnconfirmedLeadAction} onCallOutcome={callOutcomeAction} onLogTry={logTryAction} sales={sales} /> : <ul className="space-y-3">
         {leads.map((o) => {
           const isNew = fresh(o);
           const late = isNew && Date.now() - o.createdAt.getTime() > FLAG_MINUTES * 60_000;
@@ -177,6 +205,7 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
                   {isNew ? `New · ${ago(o.createdAt)}` : `${tries(o.activities).length} ${tries(o.activities).length === 1 ? "try" : "tries"}`}</span>
               </div>
               {late && <p className="text-xs font-medium text-red-700">Not contacted yet. Came in {ago(o.createdAt)}.</p>}
+              {followUps.get(o.id) && <FollowUpTag f={followUps.get(o.id)!} />}
               {!isNew && o.activities[0] && <p className="text-xs text-slate-500">Last: {o.activities[0].body} {ago(o.activities[0].occurredAt)}{o.setter ? ` (${o.setter.name})` : ""}</p>}
 
               <div className="grid grid-cols-3 gap-2">

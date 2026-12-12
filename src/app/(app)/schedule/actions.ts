@@ -60,6 +60,8 @@ export async function scheduleFollowUpAction(f: FormData) {
     back(f, (e as Error).message);
   }
   if (str(f, "from") === "customer") { revalidatePath("/schedule"); redirect(`/customers/${customerId}?followup=1#follow-up`); }
+  // Set from a Lead pipeline card: back to the board, where the card now shows the call-back time.
+  if (str(f, "from") === "leads") { revalidatePath("/schedule"); revalidatePath("/new-leads"); redirect("/new-leads"); }
   done(day);
 }
 

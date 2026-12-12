@@ -6,7 +6,7 @@ import { requireAccess } from "@/lib/auth";
 import { can, canConfirmAppointments } from "@/lib/permissions";
 import { phone } from "@/lib/format";
 import { listReps } from "@/lib/reps";
-import { CALL_TAPPED, CONTACT_OUTCOMES, salesStagesForLeads, sweepCancelledLeads } from "@/lib/leads";
+import { CONTACT_OUTCOMES, decides, isFollowUp, salesStagesForLeads, sweepCancelledLeads } from "@/lib/leads";
 import { regionOf } from "@/lib/geo";
 import { isQualified, qualifyingLine, type QualRead } from "@/lib/qualify";
 import { BookForm } from "@/components/book-form";
@@ -38,10 +38,6 @@ const ago = (d: Date) => { const a = age(d); return a === "just now" ? a : `${a}
 const SHOW = { all: "All", new: "Not contacted", tried: "Tried" } as const;
 /** Not interested shows the recent ones only, so the board stays about leads in motion. */
 const RECENT_DAYS = 14, DONE_LIMIT = 30;
-/** The latest call was "Talked, follow up later", or the lead was put back in Follow up (appointment cancelled, or moved by hand). */
-const isFollowUp = (a?: { type: string; body: string | null }) => !!a && (a.type === "follow_up" || !!a.body?.startsWith(CONTACT_OUTCOMES.talked));
-/** A plain "Called" (outcome skipped) or a text doesn't say whether they talked, so the column follows the latest try that does. */
-const decides = (acts: { type: string; body: string | null }[]) => acts.find((a) => !(a.type === "contact_attempt" && (a.body === CALL_TAPPED || a.body?.startsWith(CONTACT_OUTCOMES.texted))));
 const tries = (acts: { type: string }[]) => acts.filter((a) => a.type === "contact_attempt");
 type Show = keyof typeof SHOW;
 

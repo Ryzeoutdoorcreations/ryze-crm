@@ -24,7 +24,7 @@ export async function guard(): Promise<string | null> {
   return null;
 }
 
-export async function record(userId: string, msg: Anthropic.Message) {
+export async function record(userId: string | null, msg: Anthropic.Message) {
   await db.aiUsage.create({ data: { userId, model: msg.model, inputTokens: msg.usage.input_tokens, outputTokens: msg.usage.output_tokens,
     cacheReadTokens: msg.usage.cache_read_input_tokens ?? 0, cacheWriteTokens: msg.usage.cache_creation_input_tokens ?? 0, toolCalls: 0,
     costMicros: costMicros(msg.model, msg.usage as unknown as Anthropic.Beta.BetaUsage) } }).catch((e) => console.error("roleplay usage", e));

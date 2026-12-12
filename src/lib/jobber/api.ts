@@ -154,8 +154,10 @@ async function waitForPoints(cost: number, deadline: number) {
   const have = availableNow();
   if (have >= cost) return;
   const ms = Math.ceil(((cost - have) / (lastThrottle.restoreRate || 500)) * 1000) + 250;
-  // Not enough time left in this step: stop here. The refill keeps counting, so a later step can send it.
-  if (Date.now() + ms > deadline - 1000) throw new OutOfTime("Waiting for Jobber's rate limit to refill");
+  // Only short waits. A long one would leave the step too little time to read the page and save what it read, so the
+  // same page would be fetched over and over without progress. Stop instead: the refill keeps counting, and a later
+  // step (they come about every second) sends it at its start.
+  if (ms > 1500 || Date.now() + ms > deadline - 5000) throw new OutOfTime("Waiting for Jobber's rate limit to refill");
   await sleep(ms);
 }
 

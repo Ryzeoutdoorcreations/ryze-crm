@@ -28,7 +28,7 @@ export default async function FollowUpsPage({ searchParams }: { searchParams: Pr
   const total = q.due.length + q.leads.length + q.deals.length + q.revive.length;
 
   const row = (r: QueueRow) => (
-    <li key={r.key} className={`rounded-xl border bg-white p-3 ${r.late ? "border-amber-300" : "border-slate-200"}`}>
+    <li key={r.key} className={`min-w-0 rounded-xl border bg-white p-3 ${r.late ? "border-amber-300" : "border-slate-200"}`}>
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <Link href={`/customers/${r.customerId}`} className="block truncate font-semibold text-slate-900 hover:text-violet-700">{r.name}</Link>
@@ -52,7 +52,7 @@ export default async function FollowUpsPage({ searchParams }: { searchParams: Pr
     <section className="space-y-2">
       <div><h2 className="text-lg font-semibold text-slate-900">{title} <span className="font-normal text-slate-400">{rows.length}</span></h2>
         <p className="text-sm text-slate-500">{hint}</p></div>
-      {rows.length ? <ul className="grid gap-2 md:grid-cols-2">{rows.map(row)}</ul> : <p className="rounded-xl border border-dashed border-slate-200 px-3 py-4 text-center text-sm text-slate-500">{empty}</p>}
+      {rows.length ? <ul className="grid grid-cols-1 gap-2 md:grid-cols-2">{rows.map(row)}</ul> : <p className="rounded-xl border border-dashed border-slate-200 px-3 py-4 text-center text-sm text-slate-500">{empty}</p>}
     </section>
   );
   const chip = (on: boolean) => `rounded-md px-3 py-1 ${on ? "bg-slate-900 text-white" : "text-slate-700"}`;

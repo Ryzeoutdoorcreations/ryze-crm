@@ -35,6 +35,7 @@ export const NAV: { href: string; label: string; module: Module | null; icon: st
   { href: "/bills", label: "Vendor bills", module: "production", icon: "📨" },
   { href: "/gallery", label: "Gallery", module: null, icon: "🖼️" },
   { href: "/social", label: "Social", module: "marketing", icon: "📸" },
+  { href: "/mailers", label: "Mailers", module: "marketing", icon: "📬" },
   { href: "/customers", label: "Customers", module: "customers", icon: "👥" },
   { href: "/quotes", label: "Quotes", module: "quotes", icon: "📝" },
   { href: "/contracts", label: "Contracts", module: "contracts", icon: "✍️" },

@@ -3234,3 +3234,70 @@ model OnyxMiss {
 
   @@index([resolved, createdAt])
 }
+
+/// Mailer lists (David 2026-12-12): new-build homes pulled free from the Maricopa County Assessor's public parcel map
+/// (built this/last year, single family), or a CSV from any list seller (Tucson/Pima, new-homeowner lists). Each home is
+/// scored, matched against existing customers, exported for the printer, and later matched to customers who call in.
+model MailerList {
+  id          String          @id @default(cuid())
+  name        String
+  /// maricopa (assessor parcel map) or csv (uploaded file)
+  source      String
+  /// The filters used for a Maricopa pull, kept so the list can be explained and pulled again
+  filters     Json?
+  /// Short code printed on the mailer ("Mention code NB1212") so calls can be tied back to this list
+  code        String?
+  notes       String?
+  /// When it went out, how many pieces and what each cost (typed by the office), for cost per lead
+  mailedAt    DateTime?
+  pieces      Int?
+  costPerPiece Float?
+  createdById String?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  homes       MailerHome[]
+}
+
+model MailerHome {
+  id            String     @id @default(cuid())
+  listId        String
+  list          MailerList @relation(fields: [listId], references: [id], onDelete: Cascade)
+  /// Assessor parcel number (Maricopa APN), when known
+  apn           String?
+  ownerName     String?
+  street        String
+  city          String?
+  state         String?
+  zip           String?
+  /// Owner's mailing address when it isn't the house (landlords, builders)
+  mailStreet    String?
+  mailCity      String?
+  mailState     String?
+  mailZip       String?
+  yearBuilt     Int?
+  /// Assessor full cash value
+  homeValue     Int?
+  lotSqft       Int?
+  livingSqft    Int?
+  /// When the current owner's deed was recorded (≈ move-in)
+  boughtAt      DateTime?
+  salePrice     Int?
+  /// Assessor legal class 3.1 = owner lives there
+  ownerOccupied Boolean?
+  /// Owner looks like a home builder/company (house not sold yet)
+  builderOwned  Boolean    @default(false)
+  subdivision   String?
+  latitude      Float?
+  longitude     Float?
+  /// 0–100: home value, yard size, how recently they moved in, owner lives there
+  score         Int        @default(0)
+  /// Normalised street + zip, for matching customers and other lists
+  addressKey    String
+  /// Already a RyzeOS customer at this address
+  customerId    String?
+  /// Left off the print file (by hand, or because it's a customer/builder-owned)
+  excluded      Boolean    @default(false)
+
+  @@index([listId])
+  @@index([addressKey])
+}

@@ -6,7 +6,8 @@ import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { siteUrl } from "@/lib/email";
 import { chatAccess, fillTeamChannel, openChannel, sendMessage } from "@/lib/chat";
-import { AREA_CHOICES, canManageSlots, outOfTownAreas, pickArea, saveOutOfTownAreas, saveSlotConfig, slotBoard, slotConfig, slotsText } from "@/lib/open-slots";
+import { addDay, todayAz } from "@/lib/events";
+import { AREA_CHOICES, MAX_DATE_AHEAD, canManageSlots, outOfTownAreas, pickArea, saveOutOfTownAreas, saveSlotConfig, slotBoard, slotConfig, slotsText } from "@/lib/open-slots";
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
@@ -61,14 +62,17 @@ export async function saveDayAction(f: FormData) {
   const s = await manager();
   const area = await formArea(f);
   const date = String(f.get("date") ?? "");
-  if (!YMD.test(date)) back({ ...area.q, error: "Pick a day." });
+  const today = todayAz();
+  if (!YMD.test(date) || date < today || date > addDay(today, MAX_DATE_AHEAD)) back({ ...area.q, error: "Pick a day from today up to a year out." });
+  // Saved from "Set any date": come back to that date so it's easy to do the next one.
+  const q = f.get("pick") ? { ...area.q, day: date } : area.q;
   const cfg = await slotConfig(area.key);
   const dates = { ...cfg.dates };
   if (f.get("reset")) delete dates[date];
   else dates[date] = dayRows(f, "");
   await saveSlotConfig({ dates }, s.user.id, area.key);
   revalidatePath("/slots");
-  back({ ...area.q, ok: f.get("reset") ? "That day is back to its usual times." : Object.keys(dates[date] ?? {}).length ? "Saved for that day." : "That day is closed." });
+  back({ ...q, ok: f.get("reset") ? "That day is back to its usual times." : Object.keys(dates[date] ?? {}).length ? "Saved for that day." : "That day is closed." });
 }
 
 /** Edit page: put one date's own times back to that weekday's usual times. */

@@ -1,6 +1,6 @@
 "use server";
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
+import { redirect, unstable_rethrow } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
 import { assertCustomer } from "@/lib/scope";
@@ -93,18 +93,39 @@ export async function removeDrawingTrace(drawingId: string) {
   return { ok: true as const };
 }
 
-/** "Make quote": saves, then fills in the quote. `image` is the drawing picture as a data URL (JPEG or PNG). */
+/**
+ * "Make quote": saves, then fills in the quote. `image` is the drawing picture as a data URL (JPEG or PNG).
+ * Never throws (David 2026-12-12): anything that goes wrong comes back as { ok: false, error } so the rep sees a real
+ * message instead of Next's "error occurred in the Server Components render", and the cause is in the Netlify log.
+ */
 export async function makeQuoteFromDrawing(drawingId: string, name: string, raw: unknown, target: string, image: string | null) {
-  const { session } = await ownDrawing(drawingId, "create");
-  await saveDrawing(drawingId, name, raw);
-  let pic: { mime: string; data: Buffer } | null = null;
-  const m = image?.match(/^data:(image\/(?:png|jpeg));base64,(.+)$/);
-  if (m) { const data = Buffer.from(m[2], "base64"); if (data.length < 5_000_000) pic = { mime: m[1], data }; }
+  let step = "checking the drawing";
   try {
+    const { session } = await ownDrawing(drawingId, "create");
+    step = "saving the drawing";
+    await saveDrawing(drawingId, name, raw);
+    let pic: { mime: string; data: Buffer } | null = null;
+    const m = image?.match(/^data:(image\/(?:png|jpeg));base64,(.+)$/);
+    if (m) { const data = Buffer.from(m[2], "base64"); if (data.length < 5_000_000) pic = { mime: m[1], data }; }
+    step = "filling in the quote";
     const r = await quoteFromDrawing(drawingId, session.user.id, target, pic);
-    revalidatePath(`/quotes/${r.quoteId}`);
     return { ok: true as const, ...r };
-  } catch (e) { return { ok: false as const, error: (e as Error).message }; }
+  } catch (e) {
+    // redirect() / notFound() (signed out, no access) must still do their thing
+    unstable_rethrow(e);
+    console.error(`[make quote from drawing ${drawingId}] failed while ${step}:`, e);
+    return { ok: false as const, error: quoteError(e, step) };
+  }
+}
+
+/** Our own messages ("Nothing to quote yet…") as they are; database / code errors as a plain sentence plus a short detail. */
+function quoteError(e: unknown, step: string) {
+  const err = e as { name?: string; message?: string; code?: string };
+  const msg = String(err?.message ?? e ?? "").trim();
+  const technical = !msg || /^Prisma/.test(err?.name ?? "") || /^P\d{4}$/.test(err?.code ?? "") || msg.length > 180 || /\n|invocation|undefined|null|is not a function|Cannot read/i.test(msg);
+  if (!technical) return msg;
+  const detail = (err?.code ? `${err.code}: ` : "") + msg.split("\n").map((l) => l.trim()).filter(Boolean).slice(-1)[0]?.slice(0, 140);
+  return `Couldn't make the quote (stuck ${step}). Your drawing is saved. Try again in a minute; if it keeps happening, send this to support: ${detail || "no details"}`;
 }
 
 export async function deleteDrawing(formData: FormData) {

@@ -15,7 +15,7 @@ import { getSetting } from "@/lib/settings";
 import { lessonText, type Audience } from "@/lib/academy";
 import { asSteps, audiencesForSession, type Session } from "@/lib/academy-server";
 import { costMicros, DEEP_MODEL, monthSpend } from "@/lib/ai/assistant";
-import { SEED_FACTS } from "@/lib/onyx-knowledge-seed";
+import { LATER_FACT_KEYS, SEED_FACTS } from "@/lib/onyx-knowledge-seed";
 
 export const TOPICS: { key: string; label: string; emoji: string }[] = [
   { key: "turf", label: "Artificial turf", emoji: "🌱" },
@@ -30,6 +30,7 @@ export const TOPICS: { key: string; label: string; emoji: string }[] = [
   { key: "plants", label: "Plants", emoji: "🌵" },
   { key: "arizona", label: "Arizona, soil & site prep", emoji: "☀️" },
   { key: "business", label: "Selling & the business", emoji: "💼" },
+  { key: "ryzeos", label: "Using RyzeOS", emoji: "📱" },
 ];
 export const isTopic = (k: string) => TOPICS.some((t) => t.key === k);
 export const topicLabel = (k: string) => TOPICS.find((t) => t.key === k)?.label ?? k;
@@ -37,6 +38,7 @@ export const topicLabel = (k: string) => TOPICS.find((t) => t.key === k)?.label 
 /* ───────── Starting facts ───────── */
 
 const SEED_FLAG = "onyx.knowledge.seeded";
+const LATER_FLAG = "onyx.knowledge.added";
 let seeded = false;
 /** Adds the starting facts once. After that the database is the truth (deleted facts don't come back). */
 export async function ensureOnyxKnowledge() {
@@ -51,6 +53,19 @@ export async function ensureOnyxKnowledge() {
       })) });
       await tx.setting.create({ data: { key: SEED_FLAG, value: { facts: SEED_FACTS.length, at: new Date().toISOString() } } });
     });
+    invalidateKnowledge();
+  }
+  // Facts written after the first load (e.g. how to set open slots further out, 2026-12-11): each one added once.
+  const done = (await db.setting.findUnique({ where: { key: LATER_FLAG } }))?.value as { keys?: string[] } | undefined;
+  const todo = LATER_FACT_KEYS.filter((k) => !done?.keys?.includes(k));
+  if (todo.length) {
+    const facts = SEED_FACTS.filter((f) => todo.includes(f.key));
+    await db.onyxFact.createMany({ skipDuplicates: true, data: facts.map((f) => ({
+      key: f.key, topic: f.topic, question: f.question, answer: f.answer, keywords: f.keywords ?? "", source: f.source,
+      audience: f.audience ?? "everyone", status: "live", reviewed: f.source === "ryze",
+    })) });
+    const value = { keys: [...(done?.keys ?? []), ...todo] };
+    await db.setting.upsert({ where: { key: LATER_FLAG }, update: { value }, create: { key: LATER_FLAG, value } });
     invalidateKnowledge();
   }
   seeded = true;

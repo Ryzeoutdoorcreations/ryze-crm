@@ -80,7 +80,14 @@ export default async function SlotsEditPage({ searchParams }: { searchParams: Pr
               <option value="6">One week (today + 6 days)</option>
               <option value="13">Two weeks</option>
               <option value="20">Three weeks</option>
+              <option value="27">Four weeks</option>
+              <option value="41">Six weeks</option>
+              <option value="59">Two months</option>
+              <option value="89">Three months</option>
+              {![6, 13, 20, 27, 41, 59, 89].includes(cfg.daysAhead) && <option value={String(cfg.daysAhead)}>Today + {cfg.daysAhead} days</option>}
             </select></label>
+          <p className="mt-1 text-xs text-slate-500">This is also how far ahead setters and ambassadors can book into this board. You can set any single date further out with &ldquo;Set any date&rdquo; on the board.{area.key ? ` Each area has its own setting.` : ""}
+            {" "}It doesn&apos;t change how far customers can book themselves online (Settings › Online booking).</p>
         </section>
         <button className={`w-full rounded-xl px-4 py-3 font-semibold text-white sm:w-auto ${area.key ? "bg-orange-600 active:bg-orange-700" : "bg-violet-700 active:bg-violet-800"}`}>Save{area.key ? ` ${area.name} times` : ""}</button>
       </form>

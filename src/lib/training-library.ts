@@ -497,7 +497,9 @@ export const LESSONS: Lesson[] = [
     open: { href: "/slots", label: "Open slots" },
     steps: [
       { title: "Open slots", shot: "of-slots",
-        body: "**Open slots** shows how many appointments we still need this week and which times have room. Every time takes one appointment per sales rep; reps' time off takes them out. Managers set the real numbers with **Edit times & numbers**." },
+        body: "**Open slots** shows how many appointments we still need this week and which times have room. Every time takes one appointment per sales rep; reps' time off takes them out. Managers set the real numbers with **Edit times & numbers**, where **How far ahead the board shows** goes up to three months." },
+      { title: "A date further out",
+        body: "Managers: use **📅 Set any date** on the board (on the **🚗 Tucson** tab for Tucson) to open any day up to a year out and set its own times and numbers. **Change this day only** does the same for a day already on the board." },
     ],
   },
   {

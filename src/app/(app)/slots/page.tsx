@@ -7,9 +7,9 @@ import { chatAccess, visibleWhere } from "@/lib/chat";
 import { EventsTabs } from "@/components/events/events-tabs";
 import { CopyLink } from "@/components/copy-link";
 import { AutoRefresh } from "@/components/slots/auto-refresh";
-import { azAt, todayAz, TZ } from "@/lib/events";
+import { addDay, azAt, todayAz, TZ } from "@/lib/events";
 import { DayTimesFields } from "@/components/slots/day-times-fields";
-import { canManageSlots, canSeeSlots, capacityFor, dayName, MAIN_AREA, outOfTownAreas, pickArea, slotBoard, slotConfig, slotsText, timeLabel } from "@/lib/open-slots";
+import { canManageSlots, canSeeSlots, capacityFor, dayName, MAX_DATE_AHEAD, MAIN_AREA, outOfTownAreas, pickArea, slotBoard, slotConfig, slotsText, timeLabel } from "@/lib/open-slots";
 import { saveDayAction, postSlotsAction } from "./actions";
 
 const short = (date: string) => azAt(date, "12:00").toLocaleDateString("en-US", { timeZone: TZ, month: "short", day: "numeric" });
@@ -18,7 +18,7 @@ const short = (date: string) => azAt(date, "12:00").toLocaleDateString("en-US", 
  * Open slots: how many sales appointments each start time still needs, live. Replaces the manager's Slack post.
  * Brand ambassadors and setters tap a time to book a lead into it; managers set the numbers.
  */
-export default async function SlotsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string; area?: string }> }) {
+export default async function SlotsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string; area?: string; day?: string }> }) {
   const session = await getSession();
   if (!session) redirect("/login");
   const { perms, user } = session;
@@ -33,6 +33,11 @@ export default async function SlotsPage({ searchParams }: { searchParams: Promis
   const days = await slotBoard(cfg, undefined, area.key);
   const withArea = (path: string) => (far ? `${path}${path.includes("?") ? "&" : "?"}area=${area.key}` : path);
   const today = todayAz();
+  // "Set any date" (Ron, 2026-12-11): managers set one date's own times however far out, not only the days the board shows.
+  const lastDay = addDay(today, MAX_DATE_AHEAD);
+  const pickDay = manage && sp.day && /^\d{4}-\d{2}-\d{2}$/.test(sp.day) && sp.day >= today && sp.day <= lastDay ? sp.day : null;
+  const boardEnd = days[days.length - 1].date;
+  const setAhead = Object.keys(cfg.dates).filter((d) => d > boardEnd).sort();
   const total = days.reduce((n, d) => n + d.open, 0);
   const booked = days.reduce((n, d) => n + d.booked, 0);
   const onTeam = can(perms, "events") ? !!(await db.eventStaff.findUnique({ where: { userId: user.id }, select: { active: true } }))?.active : false;
@@ -96,6 +101,49 @@ export default async function SlotsPage({ searchParams }: { searchParams: Promis
           {far ? `These are starting numbers for ${area.name}: one appointment at each usual time, Monday to Saturday.` : "These are starting numbers: every time takes one appointment per sales rep, Monday to Saturday."}{" "}
           {manage ? <Link href={withArea("/slots/edit")} className="font-semibold underline">Set the real numbers</Link> : "A manager will set the real numbers."}
         </p>
+      )}
+      {manage && (
+        <section id="any-date" className={`scroll-mt-20 space-y-3 rounded-2xl border bg-white p-4 ${far ? "border-orange-200" : "border-slate-200"}`} data-testid="any-date">
+          <div>
+            <h2 className="font-semibold text-slate-900">📅 Set any date{far ? ` for ${area.name}` : ""}</h2>
+            <p className="text-sm text-slate-500">Open a day further out than the board shows (up to a year) and set its own times and numbers.{far ? ` Handy for planning ${area.name} trips.` : ""}</p>
+          </div>
+          <form action="/slots#any-date" className="flex flex-wrap items-end gap-2">
+            {far && <input type="hidden" name="area" value={area.key} />}
+            <label className="text-xs text-slate-600">Date
+              <input type="date" name="day" required min={today} max={lastDay} defaultValue={pickDay ?? ""}
+                className="mt-0.5 block rounded-md border border-slate-300 bg-white px-2 py-2 text-base" /></label>
+            <button className={`rounded-md px-4 py-2 text-sm font-semibold text-white ${far ? "bg-orange-600 active:bg-orange-700" : "bg-violet-700 active:bg-violet-800"}`}>Open day</button>
+          </form>
+          {setAhead.length > 0 && (
+            <div className="text-sm">
+              <p className="text-xs text-slate-500">Already set past the board:</p>
+              <div className="mt-1 flex flex-wrap gap-1.5">
+                {setAhead.map((d) => (
+                  <Link key={d} href={withArea(`/slots?day=${d}`) + "#any-date"} className={`rounded-full border px-3 py-1 ${d === pickDay ? "border-violet-700 bg-violet-700 text-white" : "border-slate-300 text-slate-700"}`}>
+                    {short(d)}{Object.keys(cfg.dates[d]).length ? ` · ${Object.values(cfg.dates[d]).reduce((a, b) => a + b, 0)}` : " · closed"}</Link>
+                ))}
+              </div>
+            </div>
+          )}
+          {pickDay && (
+            <form key={pickDay} action={saveDayAction} className="space-y-2 rounded-xl bg-slate-50 p-3">
+              <input type="hidden" name="date" value={pickDay} />
+              <input type="hidden" name="area" value={area.key} />
+              <input type="hidden" name="pick" value="1" />
+              <p className="font-semibold text-slate-900">{azAt(pickDay, "12:00").toLocaleDateString("en-US", { timeZone: TZ, weekday: "long", month: "long", day: "numeric", year: "numeric" })}
+                {cfg.dates[pickDay] ? <span className="ml-2 inline-block whitespace-nowrap rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">Set for this day</span>
+                  : <span className="ml-2 text-xs font-normal text-slate-500">(usual {azAt(pickDay, "12:00").toLocaleDateString("en-US", { timeZone: TZ, weekday: "long" })} times)</span>}</p>
+              <div className="max-w-sm"><DayTimesFields prefix="" day={capacityFor(cfg, pickDay)} /></div>
+              <p className="text-xs text-slate-500">Start times and how many appointments each takes. No times = closed that day.
+                {pickDay > boardEnd ? " Setters can book it once it's inside the board's range, or set the board further out in Edit times & numbers." : ""}</p>
+              <div className="flex gap-2">
+                <button className={`rounded-md px-3 py-2 text-sm font-medium text-white ${far ? "bg-orange-600" : "bg-violet-700"}`}>Save this day</button>
+                {cfg.dates[pickDay] && <button name="reset" value="1" className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700">Back to usual</button>}
+              </div>
+            </form>
+          )}
+        </section>
       )}
       {canBook && total > 0 && <p className="px-1 text-sm text-slate-500">Tap a time to book a lead into it.</p>}
 

@@ -27,6 +27,11 @@ export type SlotConfig = {
   daysAhead: number; // today plus this many days are shown
 };
 
+/** How far ahead a board can show: three months (Ron, 2026-12-11: Tucson trips are planned well ahead; it was three weeks). */
+export const MAX_DAYS_AHEAD = 90;
+/** How far ahead a manager can set one date's own times, even past what the board shows. */
+export const MAX_DATE_AHEAD = 365;
+
 /** The start times in the manager's Slack posts: 8, 11, 1, 3 and 5. */
 export const DEFAULT_TIMES = ["08:00", "11:00", "13:00", "15:00", "17:00"];
 export const DOW_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -46,7 +51,7 @@ export function normalizeSlots(v: Partial<SlotConfig> | null | undefined, fallba
   const today = todayAz();
   const dates = Object.fromEntries(Object.entries(v?.dates ?? {}).filter(([d]) => YMD.test(d) && d >= addDay(today, -7)).map(([d, m]) => [d, cleanDay(m)]));
   const times = [...new Set([...Object.values(week), ...Object.values(dates)].flatMap((m) => Object.keys(m)))].sort();
-  const daysAhead = Math.min(21, Math.max(1, Math.round(Number(v?.daysAhead ?? 6)) || 6));
+  const daysAhead = Math.min(MAX_DAYS_AHEAD, Math.max(1, Math.round(Number(v?.daysAhead ?? 6)) || 6));
   return { times, week, dates, daysAhead };
 }
 

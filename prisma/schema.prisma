@@ -85,6 +85,7 @@ model User {
   deviceTokens       DeviceToken[]
   faceIdKeys         FaceIdKey[]
   notifications      Notification[]
+  bugReports         BugReport[]
   aiUsage            AiUsage[]
   checklistTicks     JobChecklistItem[]
   jobPhotos          JobPhoto[]
@@ -3233,4 +3234,35 @@ model OnyxMiss {
   createdAt DateTime @default(now())
 
   @@index([resolved, createdAt])
+}
+
+/// In-app "Report a bug" (David 2026-12-07): note + screenshot + context. Each one opens a GitHub issue that the
+/// "Bug auto-fix" workflow (.github/workflows/bug-autofix.yml) tries to fix with a pull request. Nothing goes live until it's merged.
+model BugReport {
+  id          String    @id @default(cuid())
+  number      Int       @default(autoincrement())
+  userId      String?
+  user        User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  note        String
+  /// JPEG of the screen (captured and/or drawn on), small enough for the database
+  shot        Bytes?
+  /// Where it happened and on what: { url, title, userAgent, screen, appVersion, inApp, online, theme, role }
+  context     Json?
+  /// Recent console errors and failed requests on that phone: [{ at, kind, text }]
+  logs        Json?
+  /// new, fixing, fix_ready, fixed, needs_review, closed
+  status      String    @default("new")
+  issueNumber Int?
+  issueUrl    String?
+  prNumber    Int?
+  prUrl       String?
+  /// Last thing the auto-fix said (or why the issue couldn't be opened)
+  statusNote  String?
+  fixedAt     DateTime?
+  checkedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
 }

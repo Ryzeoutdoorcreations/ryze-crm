@@ -13,6 +13,7 @@ import { can } from "@/lib/permissions";
 import { db } from "@/lib/db";
 import { EventGeofence } from "@/components/events/geofence";
 import { NativeApp } from "@/components/native-app";
+import { BugReporter } from "@/components/bug-reporter";
 import { FaceIdOffer } from "@/components/face-id";
 import { ThemeSync } from "@/components/theme-picker";
 import { asTheme } from "@/lib/theme";
@@ -59,6 +60,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <TransitionNudge />
       <KeepScroll />
       <NativeApp />
+      {/* Report a bug (More menu): keeps recent errors on this phone and opens the reporter with a screenshot. */}
+      <BugReporter />
       <FaceIdOffer />
       <ThemeSync theme={asTheme(session.user.theme)} />
       {/* Stays mounted after an auto clock-out so its notice survives the refresh. */}

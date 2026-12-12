@@ -57,6 +57,10 @@ export const ALERTS = [
   { key: "paperwork_signed", group: "Team", label: "📝 New hire signed their paperwork", who: "Owner and Admins", mode: "team", roles: ["owner", "general_manager"] },
   { key: "message_report", group: "Team", label: "🚩 Someone reported a chat message", who: "Owner, Admins and Sales Managers", mode: "team", roles: ["owner", "general_manager", "sales_manager"] },
   { key: "text_unanswered", group: "Team", label: "⏰ Customer text not answered yet", who: "Office Staff. If there are none, the Owner", mode: "team", roles: ["office", "owner"] },
+  // Report a bug (David 2026-12-07, src/lib/bug-reports.ts)
+  { key: "bug_report", group: "Team", label: "🐞 Someone reported a bug", who: "Owner and Admins", mode: "team", roles: ["owner", "general_manager"] },
+  { key: "bug_update", group: "Team", label: "🐞 Bug fix ready to approve, or a bug needs a person", who: "Owner and Admins", mode: "team", roles: ["owner", "general_manager"] },
+  { key: "bug_fixed", group: "Team", label: "🐞 Your bug report was fixed", who: "Whoever reported it", mode: "personal", roles: [] },
   { key: "social_failed", group: "Team", label: "📸 Instagram post didn't go out", who: "Whoever made the post", mode: "personal", roles: [] },
 ] as const satisfies readonly { key: string; group: (typeof ALERT_GROUPS)[number]; label: string; who: string; mode: AlertMode; roles: readonly string[] }[];
 

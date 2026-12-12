@@ -192,9 +192,10 @@ export async function briefSummary(b: Brief, userId: string | null, opts: { refr
   const blocked = await guard();
   if (blocked) return { error: blocked };
   try {
-    const msg = await client().messages.create({ model: QUICK_MODEL, max_tokens: 600, system: SUMMARY_SYSTEM, messages: [{ role: "user", content: briefForAi(b) }] });
+    const msg = await client().messages.create({ model: QUICK_MODEL, max_tokens: 1200, thinking: { type: "disabled" }, system: SUMMARY_SYSTEM, messages: [{ role: "user", content: briefForAi(b) }] });
     await record(userId, msg);
     const text = textOf(msg).trim();
+    // Haiku 5.5 thinks by default and could spend the whole allowance thinking (empty answer, stop "max_tokens"), so thinking is off here.
     if (!text) { console.error("brief summary empty", msg.stop_reason, JSON.stringify(msg.content).slice(0, 300)); return { error: `Onyx sent back an empty answer (${msg.stop_reason}). Tap Try again.` }; }
     await db.setting.upsert({ where: { key }, update: { value: { text, at: new Date().toISOString() } }, create: { key, value: { text, at: new Date().toISOString() } } });
     return { text };

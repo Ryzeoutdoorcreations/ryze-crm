@@ -117,7 +117,7 @@ export async function draftFollowUpText(customerId: string, who: Who, style: Dra
     `The rep sending it is ${rep}.`,
   ].filter(Boolean).join("\n");
   try {
-    const msg = await client().messages.create({ model: QUICK_MODEL, max_tokens: 300, system: SYSTEM.replace("{rep}", rep), messages: [{ role: "user", content: ask }] });
+    const msg = await client().messages.create({ model: QUICK_MODEL, max_tokens: 1000, thinking: { type: "disabled" }, system: SYSTEM.replace("{rep}", rep), messages: [{ role: "user", content: ask }] });
     await record(who.user.id, msg);
     const text = textOf(msg).replace(/^["“]|["”]$/g, "").trim();
     if (!text) return { error: "Onyx couldn't write one this time. Try again." };

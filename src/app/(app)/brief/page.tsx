@@ -42,12 +42,12 @@ export default async function BriefPage({ searchParams }: { searchParams: Promis
     </ul>
   );
   const card = (title: string, n: number, tone: "red" | "amber" | "slate", hint: string, body: React.ReactNode, link?: { href: string; label: string }) => (
-    <section className={`rounded-2xl border bg-white p-4 ${n ? (tone === "red" ? "border-red-200" : tone === "amber" ? "border-amber-200" : "border-slate-200") : "border-slate-200"}`}>
-      <div className="flex items-baseline justify-between gap-2">
-        <h2 className="font-semibold text-slate-900">{title} <span className={`ml-1 rounded-full px-2 py-0.5 text-sm ${n ? (tone === "red" ? "bg-red-100 text-red-800" : tone === "amber" ? "bg-amber-100 text-amber-900" : "bg-slate-100 text-slate-700") : "bg-emerald-50 text-emerald-700"}`}>{n || "✓"}</span></h2>
+    <section className={`min-w-0 overflow-hidden rounded-2xl border bg-white p-4 ${n ? (tone === "red" ? "border-red-200" : tone === "amber" ? "border-amber-200" : "border-slate-200") : "border-slate-200"}`}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+        <h2 className="min-w-0 font-semibold text-slate-900">{title} <span className={`ml-1 rounded-full px-2 py-0.5 text-sm ${n ? (tone === "red" ? "bg-red-100 text-red-800" : tone === "amber" ? "bg-amber-100 text-amber-900" : "bg-slate-100 text-slate-700") : "bg-emerald-50 text-emerald-700"}`}>{n || "✓"}</span></h2>
         {link && <Link href={link.href} className="shrink-0 text-sm text-violet-700">{link.label} ›</Link>}
       </div>
-      <p className="text-xs text-slate-500">{hint}</p>
+      <p className="break-words text-xs text-slate-500">{hint}</p>
       {n ? <div className="mt-1">{body}</div> : <p className="mt-2 text-sm text-emerald-700">All caught up.</p>}
     </section>
   );
@@ -55,7 +55,7 @@ export default async function BriefPage({ searchParams }: { searchParams: Promis
     <div className="rounded-xl bg-slate-50 px-3 py-2"><p className="text-xl font-bold tabular-nums text-slate-900">{v}</p><p className="text-xs text-slate-500">{label}</p></div>);
 
   return (
-    <div className="mx-auto max-w-5xl space-y-4">
+    <div className="mx-auto min-w-0 max-w-5xl space-y-4">
       <header>
         <p className="text-sm text-slate-500">{dayWords}</p>
         <h1 className="text-2xl font-bold text-slate-900">🌅 Daily brief</h1>
@@ -74,7 +74,7 @@ export default async function BriefPage({ searchParams }: { searchParams: Promis
         </div>
       </section>
 
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {card("Leads nobody has touched", b.untouched.length, "red", "New leads with no call or text yet. Speed to lead: call these first.",
           list(b.untouched, () => "/new-leads"), { href: "/new-leads", label: "Lead pipeline" })}
         {card("Tries yesterday", b.triesByPerson.filter((p) => p.tries === 0).length, "amber", "Every 📞 Call tap and every text sent counts. Setters and office staff with none are flagged.",

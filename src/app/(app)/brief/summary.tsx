@@ -24,7 +24,8 @@ export function BriefSummary({ initial, canAsk }: { initial: string | null; canA
       </div>
       {busy ? <p className="mt-2 text-white/80">Onyx is reading today&apos;s numbers…</p>
         : text ? <p className="mt-2 whitespace-pre-line text-[15px] leading-relaxed">{text}</p>
-        : <p className="mt-2 text-sm text-white/80">{err}</p>}
+        : <div className="mt-2 space-y-2"><p className="break-words text-sm text-white/80">{err}</p>
+            {canAsk && <button type="button" onClick={() => run(true)} className="rounded-full bg-white/15 px-3 py-1 text-xs font-medium">↻ Try again</button>}</div>}
     </section>
   );
 }

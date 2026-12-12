@@ -178,22 +178,31 @@ const SUMMARY_SYSTEM = `You are Onyx, the assistant in RyzeOS, the CRM of Ryze O
 - Most money or most urgent first: untouched leads (speed to lead), deals at risk with the biggest value, missing check-ins, people behind on tries.
 - Plain words, no headings, no emoji, under 450 characters total. Only use facts in the data. If everything is caught up, say so in one line.`;
 
-/** Onyx's "focus today", made once per day and kept. null when AI is off, over budget or failed (the brief works without it). */
-export async function briefSummary(b: Brief, userId: string | null, opts: { refresh?: boolean } = {}): Promise<string | null> {
+/**
+ * Onyx's "focus today", made once per day and kept. Returns the text, or why it couldn't be written (AI switched off, over the
+ * monthly budget, or the exact error from Anthropic), so the brief page can say what's wrong instead of guessing. The brief
+ * works without it.
+ */
+export async function briefSummary(b: Brief, userId: string | null, opts: { refresh?: boolean } = {}): Promise<{ text?: string; error?: string }> {
   const key = `brief.summary:${b.day}`;
   if (!opts.refresh) {
     const kept = (await db.setting.findUnique({ where: { key } }))?.value as { text?: string } | undefined;
-    if (kept?.text) return kept.text;
+    if (kept?.text) return { text: kept.text };
   }
-  if (await guard()) return null;
+  const blocked = await guard();
+  if (blocked) return { error: blocked };
   try {
-    const msg = await client().messages.create({ model: QUICK_MODEL, max_tokens: 300, system: SUMMARY_SYSTEM, messages: [{ role: "user", content: briefForAi(b) }] });
+    const msg = await client().messages.create({ model: QUICK_MODEL, max_tokens: 600, system: SUMMARY_SYSTEM, messages: [{ role: "user", content: briefForAi(b) }] });
     await record(userId, msg);
     const text = textOf(msg).trim();
-    if (!text) return null;
+    if (!text) { console.error("brief summary empty", msg.stop_reason, JSON.stringify(msg.content).slice(0, 300)); return { error: `Onyx sent back an empty answer (${msg.stop_reason}). Tap Try again.` }; }
     await db.setting.upsert({ where: { key }, update: { value: { text, at: new Date().toISOString() } }, create: { key, value: { text, at: new Date().toISOString() } } });
-    return text;
-  } catch (e) { console.error("brief summary failed", e); return null; }
+    return { text };
+  } catch (e) {
+    console.error("brief summary failed", e);
+    const err = e as { status?: number; message?: string; name?: string };
+    return { error: `Onyx couldn't write the summary: ${err.status ? `${err.status} ` : ""}${(err.message ?? err.name ?? "unknown error").slice(0, 200)}` };
+  }
 }
 
 /** Who gets the brief by default: Owner, Admins, Sales Managers, plus anyone whose role opens Settings, as long as they can open /brief. */
@@ -208,7 +217,7 @@ export async function briefAudience() {
 /** Sends the brief alert to `ids` (or the normal audience). */
 export async function sendBrief(now = new Date(), opts: { only?: string[] } = {}) {
   const b = await buildBrief(now);
-  const summary = await briefSummary(b, null);
+  const summary = (await briefSummary(b, null)).text ?? null;
   const head = briefHeadline(b);
   const y = b.yesterday;
   const ids = opts.only ?? (await briefAudience());

@@ -132,7 +132,7 @@ export async function recordResult(issueNumber: number, result: { outcome: strin
     await db.bugReport.update({ where: { id: r.id }, data: { status: "fixed", fixedAt: new Date(), checkedAt: new Date(),
       statusNote: `The fix was approved and merged${result.prNumber ? ` (pull request #${result.prNumber})` : ""}. It's live on ryzeos.net within a few minutes.`,
       ...(result.prNumber ? { prNumber: result.prNumber, prUrl: result.prUrl ?? null } : {}) } });
-    if (r.userId) await notify([r.userId], "bug", { title: `🐞 Bug #${r.number} is fixed`, body: "The fix is going live on RyzeOS now. Thanks for reporting it!", url: `/bugs/${r.id}` });
+    if (r.userId) await notify([r.userId], "bug", { title: `🐞 Bug #${r.number} is fixed`, body: "The fix is going live on RyzeOS now. Thanks for reporting it!", url: `/bugs/${r.id}` }, { alert: "bug_fixed" });
     return true;
   }
   const pr = result.outcome === "fixed" && result.prNumber ? result.prNumber : null;
@@ -141,7 +141,7 @@ export async function recordResult(issueNumber: number, result: { outcome: strin
   if (r.status !== next) {
     await notify(await managerIds(), "bug", next === "fix_ready"
       ? { title: `🐞 Fix ready for bug #${r.number}`, body: "Claude made a fix. Approve it to put it live.", url: `/bugs/${r.id}` }
-      : { title: `🐞 Bug #${r.number} needs a person`, body: result.summary.slice(0, 200), url: `/bugs/${r.id}` });
+      : { title: `🐞 Bug #${r.number} needs a person`, body: result.summary.slice(0, 200), url: `/bugs/${r.id}` }, { alert: "bug_update" });
   }
   return true;
 }
@@ -190,7 +190,7 @@ export async function closeReport(id: string, byName: string) {
 export async function markFixed(id: string, byName: string) {
   const r = await db.bugReport.update({ where: { id }, data: { status: "fixed", fixedAt: new Date(), statusNote: `Marked fixed by ${byName}.` }, select: { id: true, number: true, userId: true, issueNumber: true } });
   if (r.issueNumber && githubReady()) await gh(`/issues/${r.issueNumber}`, { method: "PATCH", body: JSON.stringify({ state: "closed", state_reason: "completed" }) }).catch(() => {});
-  if (r.userId) await notify([r.userId], "bug", { title: `🐞 Bug #${r.number} is fixed`, body: "Thanks for reporting it!", url: `/bugs/${r.id}` });
+  if (r.userId) await notify([r.userId], "bug", { title: `🐞 Bug #${r.number} is fixed`, body: "Thanks for reporting it!", url: `/bugs/${r.id}` }, { alert: "bug_fixed" });
 }
 
 // ───────────── New report ─────────────
@@ -208,7 +208,7 @@ export async function createBugReport(user: { id: string; name: string; role: { 
   const logs = (Array.isArray(input.logs) ? input.logs : []).slice(-40).map((l) => ({ at: clip(l?.at, 40), kind: clip(l?.kind, 20), text: clip(l?.text, 600) }));
   const r = await db.bugReport.create({ data: { userId: user.id, note: input.note.slice(0, 5000), shot: input.shot ?? null, context, logs }, select: { id: true, number: true } });
   await openIssue(r.id);
-  await notify(await managerIds(user.id), "bug", { title: `🐞 Bug report #${r.number} from ${user.name.split(/\s+/)[0]}`, body: input.note.slice(0, 200), url: `/bugs/${r.id}` });
+  await notify(await managerIds(user.id), "bug", { title: `🐞 Bug report #${r.number} from ${user.name.split(/\s+/)[0]}`, body: input.note.slice(0, 200), url: `/bugs/${r.id}` }, { alert: "bug_report", actorId: user.id });
   return r;
 }
 
@@ -247,9 +247,9 @@ export async function syncBugReports(opts: { minAgeMs?: number } = {}) {
       if (!moved) continue;
       changed++;
       const url = `/bugs/${r.id}`;
-      if (next === "fixed" && r.userId) await notify([r.userId], "bug", { title: `🐞 Bug #${r.number} is fixed`, body: "The fix is going live on RyzeOS now. Thanks for reporting it!", url });
-      if (next === "fix_ready") await notify(await managerIds(), "bug", { title: `🐞 Fix ready for bug #${r.number}`, body: "Claude made a fix. Approve it to put it live.", url });
-      if (next === "needs_review") await notify(await managerIds(), "bug", { title: `🐞 Bug #${r.number} needs a person`, body: note ?? "", url });
+      if (next === "fixed" && r.userId) await notify([r.userId], "bug", { title: `🐞 Bug #${r.number} is fixed`, body: "The fix is going live on RyzeOS now. Thanks for reporting it!", url }, { alert: "bug_fixed" });
+      if (next === "fix_ready") await notify(await managerIds(), "bug", { title: `🐞 Fix ready for bug #${r.number}`, body: "Claude made a fix. Approve it to put it live.", url }, { alert: "bug_update" });
+      if (next === "needs_review") await notify(await managerIds(), "bug", { title: `🐞 Bug #${r.number} needs a person`, body: note ?? "", url }, { alert: "bug_update" });
     } catch (e) { console.error("bug sync", r.id, e); }
   }
   return { checked: open.length, changed };

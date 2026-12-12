@@ -138,3 +138,20 @@ export async function testQuoteAlert() {
   await sendTestQuoteAlert(user.id);
   redirect(`/settings/automations?ok=${encodeURIComponent("Test sent to your phone and 🔔. If nothing shows on your phone, open Messages and tap Turn on notifications.")}#quote-alerts`);
 }
+
+export async function saveBookingAlerts(f: FormData) {
+  const { user } = await requireAccess("automations", "edit");
+  const { saveBookingAlertConfig } = await import("@/lib/booking-alerts");
+  const list = (k: string) => f.getAll(k).map(String).filter(Boolean);
+  await saveBookingAlertConfig({ on: f.get("on") === "on", roles: list("roles"), onEvent: f.get("onEvent") === "on", eventRoles: list("eventRoles"), eventPeople: list("eventPeople") }, user.id);
+  revalidatePath("/settings/automations");
+  redirect(`/settings/automations?ok=${encodeURIComponent("Booking alerts saved.")}#booking-alerts`);
+}
+
+/** A sample "new appointment booked" alert to just the person tapping it. */
+export async function testBookingAlert() {
+  const { user } = await requireAccess("automations", "edit");
+  const { sendTestBookingAlert } = await import("@/lib/booking-alerts");
+  await sendTestBookingAlert(user.id);
+  redirect(`/settings/automations?ok=${encodeURIComponent("Test sent to your phone and 🔔. If nothing shows on your phone, open Messages and tap Turn on notifications.")}#booking-alerts`);
+}

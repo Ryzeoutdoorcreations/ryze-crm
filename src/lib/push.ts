@@ -32,7 +32,30 @@ export type PushPayload = { title: string; body: string; url: string; tag?: stri
 export type PushReport = {
   appKeys: boolean; appDevices: number; appSent: number; appFailed: string[];
   webDevices: number; webSent: number; webFailed: string[];
+  /** Per person: what happened on each of their devices, e.g. "iPhone app ✓", "browser ✗ 410". */
+  byUser: Map<string, string[]>;
 };
+
+const note = (r: PushReport, userId: string, line: string) => { const l = r.byUser.get(userId) ?? []; l.push(line); r.byUser.set(userId, l); };
+
+/**
+ * Alert log (David 2026-12-08, "still not getting message notifications"): one row per person per alert saying what
+ * happened, so "why didn't my phone buzz?" has an answer. Shown on the Messages notifications card and Settings >
+ * Integrations. Kept 7 days.
+ */
+export async function logPush(rows: { userId: string; kind: string; title: string; result: string; ok: boolean }[]) {
+  if (!rows.length) return;
+  await db.pushLog.createMany({ data: rows.map((r) => ({ ...r, title: r.title.slice(0, 120), result: r.result.slice(0, 300) })) }).catch((e) => console.error("push log failed", e));
+  if (Math.random() < 0.05) await db.pushLog.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - 7 * 86_400_000) } } }).catch(() => {});
+}
+
+/** Writes the log rows for a send that went out (or found no devices). */
+export async function logReport(userIds: string[], kind: string, title: string, r: PushReport) {
+  await logPush(userIds.map((userId) => {
+    const lines = r.byUser.get(userId) ?? [];
+    return { userId, kind, title, ok: lines.some((l) => l.includes("✓")), result: lines.length ? lines.join(" · ") : "No device saved (notifications never turned on)" };
+  }));
+}
 
 /** Apple's last answer for the iPhone app, shown on Settings > Integrations (Setting row, no table needed). */
 export const LAST_APP_PUSH = "push.lastApp";
@@ -44,7 +67,7 @@ async function remember(ok: boolean, reason?: string) {
 
 /** Sends to every device each person turned notifications on for. Dead devices are removed. */
 export async function pushTo(userIds: string[], payload: (userId: string) => PushPayload): Promise<PushReport> {
-  const report: PushReport = { appKeys: apnsReady(), appDevices: 0, appSent: 0, appFailed: [], webDevices: 0, webSent: 0, webFailed: [] };
+  const report: PushReport = { appKeys: apnsReady(), appDevices: 0, appSent: 0, appFailed: [], webDevices: 0, webSent: 0, webFailed: [], byUser: new Map() };
   if (!userIds.length) return report;
   await Promise.allSettled([pushToWeb(userIds, payload, report), pushToApp(userIds, payload, report)]);
   return report;
@@ -59,6 +82,7 @@ async function pushToApp(userIds: string[], payload: (userId: string) => PushPay
     // The phones are saved, but RyzeOS has no Apple push key, so nothing can reach the app. Say so loudly.
     console.error("app push skipped: APNS_KEY_ID / APNS_TEAM_ID / APNS_KEY are not set in Netlify");
     report.appFailed.push("missing Apple push key");
+    for (const d of devices) note(report, d.userId, "iPhone app ✗ no Apple push key");
     await remember(false, "MissingKeys");
     return;
   }
@@ -70,10 +94,12 @@ async function pushToApp(userIds: string[], payload: (userId: string) => PushPay
     const reason = (e as Error).message || "error";
     console.error("app push failed", reason);
     report.appFailed.push(reason);
+    for (const d of devices) note(report, d.userId, `iPhone app ✗ ${reason}`);
     await remember(false, `KeyError: ${reason}`.slice(0, 200));
     return;
   }
   for (const r of results) {
+    note(report, owner.get(r.token)!, r.ok ? "iPhone app ✓ Apple accepted" : `iPhone app ✗ ${r.reason ?? "error"}${r.gone ? " (old phone address removed)" : ""}`);
     if (r.ok) { report.appSent++; await db.deviceToken.update({ where: { token: r.token }, data: { lastUsedAt: new Date() } }).catch(() => {}); continue; }
     report.appFailed.push(r.reason ?? "error");
     if (r.gone) await db.deviceToken.delete({ where: { token: r.token } }).catch(() => {});
@@ -95,10 +121,12 @@ async function pushToWeb(userIds: string[], payload: (userId: string) => PushPay
       await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify(payload(s.userId)),
         { vapidDetails: { subject, publicKey: keys.publicKey, privateKey: keys.privateKey }, TTL: 60 * 60 * 24, urgency: "high", timeout: 5000 });
       report.webSent++;
+      note(report, s.userId, "browser ✓");
       await db.pushSubscription.update({ where: { id: s.id }, data: { lastUsedAt: new Date() } }).catch(() => {});
     } catch (e) {
       const code = (e as { statusCode?: number }).statusCode;
       report.webFailed.push(String(code ?? (e as Error).message));
+      note(report, s.userId, `browser ✗ ${code ?? (e as Error).message}`);
       if (code === 404 || code === 410) await db.pushSubscription.delete({ where: { id: s.id } }).catch(() => {});
       else console.error("push failed", code, (e as Error).message);
     }

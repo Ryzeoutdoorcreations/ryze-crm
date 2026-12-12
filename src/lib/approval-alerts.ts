@@ -26,7 +26,7 @@ export async function alertDiscountNeedsApproval(quoteId: string, requesterId: s
     title: `🙋 Approval needed: discount for ${q.customer.displayName}`,
     body: `${await who(requesterId)} wants ${usd(p.amount)} off (${p.percent.toFixed(1)}%, over the ${p.limit}% limit) on quote #${q.number}.`,
     url: `/quotes/${quoteId}`, tag: `approve-discount-${quoteId}`,
-  });
+  }, { alert: "approval_discount", actorId: requesterId });
 }
 
 /** A "sign today and save" offer over the limit is waiting for a manager. */
@@ -37,7 +37,7 @@ export async function alertIncentiveNeedsApproval(quoteId: string, requesterId: 
     title: `🙋 Approval needed: savings offer for ${q.customer.displayName}`,
     body: `${await who(requesterId)} wants to offer "${p.label}" (${usd(p.amount)} off) on quote #${q.number}. That's over the discount limit.`,
     url: `/quotes/${quoteId}`, tag: `approve-incentive-${quoteId}`,
-  });
+  }, { alert: "approval_incentive", actorId: requesterId });
 }
 
 /** The rep asked to go ahead without the deposit. */
@@ -48,7 +48,7 @@ export async function alertDepositWaiverNeedsApproval(contractId: string, reques
     title: `🙋 Approval needed: no deposit for ${c.customer.displayName}`,
     body: `${await who(requesterId)} asked to skip the deposit on contract #${c.number}: "${reason.trim().slice(0, 140)}"`,
     url: `/contracts/${contractId}`, tag: `approve-deposit-${contractId}`,
-  });
+  }, { alert: "approval_deposit", actorId: requesterId });
 }
 
 /** A manager decided: tell the rep on the quote (not the manager who decided). */
@@ -60,7 +60,7 @@ export async function alertQuoteDecision(quoteId: string, deciderId: string, wha
     title: approved ? `✅ ${what === "discount" ? "Discount" : "Savings offer"} approved` : `❌ ${what === "discount" ? "Discount" : "Savings offer"} declined`,
     body: `${await who(deciderId)} ${approved ? "approved" : "declined"} the ${what} on quote #${q.number} for ${q.customer.displayName}.${approved ? " You can send it now." : ""}`,
     url: `/quotes/${quoteId}`, tag: `decided-${what}-${quoteId}`,
-  });
+  }, { alert: "approval_decision" });
 }
 
 export async function alertDepositWaiverDecision(contractId: string, deciderId: string, approved: boolean) {
@@ -72,5 +72,5 @@ export async function alertDepositWaiverDecision(contractId: string, deciderId: 
     title: approved ? "✅ No-deposit approved" : "❌ No-deposit declined",
     body: `${await who(deciderId)} ${approved ? "approved going ahead without the deposit" : "declined skipping the deposit (it's still due)"} on contract #${c.number} for ${c.customer.displayName}.`,
     url: `/contracts/${contractId}`, tag: `decided-deposit-${contractId}`,
-  });
+  }, { alert: "approval_decision" });
 }

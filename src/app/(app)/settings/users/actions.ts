@@ -114,3 +114,14 @@ export async function saveAppLink(f: FormData) {
   revalidatePath("/settings/users");
   await back(link ? "App link saved. It goes in every login email." : "App link removed. Login emails will say to add RyzeOS to the Home Screen.", true);
 }
+
+/** Oldest iPhone/iPad app version allowed: anyone older gets the update popup with no "Later" button. Blank = only suggest updates. */
+export async function saveMinAppVersion(f: FormData) {
+  const { user } = await requireAccess("settings", "edit");
+  const v = str(f, "minVersion");
+  if (v && !/^\d+(\.\d+){0,2}$/.test(v)) await back("Type a version number like 1.7");
+  await setSetting("app.minVersion", v, user.id);
+  await audit(user.id, "setting", "app.minVersion", "update", { version: v });
+  revalidatePath("/settings/users");
+  await back(v ? `Saved. Anyone on an app older than ${v} must update before using RyzeOS.` : "Saved. The app will only suggest updates (with a Later button).", true);
+}

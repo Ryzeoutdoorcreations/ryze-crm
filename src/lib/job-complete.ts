@@ -48,6 +48,6 @@ export async function completeJob(s: Session, jobId: string) {
     : (await db.user.findMany({ where: { active: true, deletedAt: null, role: { key: "production_manager" } }, select: { id: true } })).map((u) => u.id);
   await notify(pms.filter((id) => id !== s.user.id), "job_complete", { title: "Job complete 🏁",
     body: `${s.user.name} finished ${job.customer.displayName} (#${job.number}). ${signed ? "Customer signed off. " : ""}Ready for final payment.`,
-    url: `/jobs/${jobId}`, tag: `job-complete-${jobId}` }).catch((e) => console.error("job complete push", e));
+    url: `/jobs/${jobId}`, tag: `job-complete-${jobId}` }, { alert: "job_complete", actorId: s.user.id }).catch((e) => console.error("job complete push", e));
   return { moved, signed };
 }

@@ -10,11 +10,17 @@ import { assertCustomer, ownLine, ownOption, ownQuote } from "@/lib/scope";
 import { audit } from "@/lib/audit";
 import { can, canDeleteQuote } from "@/lib/permissions";
 import { getSetting } from "@/lib/settings";
+import { applyTownPricing, ensureOps, lineTownUp, quoteIsFar, townRates } from "@/lib/out-of-town";
+import { OPS_ITEM } from "@/lib/site-drawing";
+import { ensureBbqDelivery } from "@/lib/bbq-delivery";
+import { applyRaise, RAISE_LOCKED, skipsRaise } from "@/lib/price-raise";
 import { pergolaSendBlock } from "@/lib/pergola";
+import { WORK_DESC_LOCKED } from "@/lib/work-description";
 import { bbqSendBlock } from "@/lib/bbq";
 import { createDraftQuote } from "@/lib/quote-create";
-import { optionTotals, applyDiscount } from "@/lib/quote-math";
+import { optionTotals, applyDiscount, bestOption, offOriginal, raiseFor } from "@/lib/quote-math";
 import { advanceDeal } from "@/lib/sales-flow";
+import { markRanFromQuote } from "@/lib/leads";
 import { emailCustomer, siteUrl as site } from "@/lib/email";
 import { applyPick, offerGroup, removeGroup } from "@/lib/selections";
 
@@ -24,6 +30,10 @@ const OPTION_NAMES = ["Option A", "Option B", "Option C", "Option D", "Option E"
 
 /** Recompute the stored quote total: the largest option (required items) minus the discount. */
 export async function recalc(quoteId: string) {
+  // a BBQ island on the quote brings its delivery fee; no island, no fee (src/lib/bbq-delivery.ts)
+  await ensureBbqDelivery(quoteId).catch((e) => console.error("bbq delivery line", e));
+  // the rep's price raise covers every line, including ones just added or changed (src/lib/price-raise.ts)
+  await applyRaise(quoteId);
   const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });
   const best = Math.max(0, ...q.options.map((o) => optionTotals(o.lineItems).price));
   const { total } = applyDiscount(best, Number(q.discount));
@@ -50,7 +60,7 @@ export async function addOption(formData: FormData) {
   const count = await db.quoteOption.count({ where: { quoteId } });
   const source = copyFrom ? await db.quoteOption.findUnique({ where: { id: copyFrom }, include: { lineItems: true } }) : null;
   const o = await db.quoteOption.create({ data: { quoteId, name: OPTION_NAMES[count] ?? `Option ${count + 1}`, order: count,
-    lineItems: source ? { create: source.lineItems.map((l) => ({ productId: l.productId, name: l.name, description: l.description, quantity: l.quantity, unit: l.unit, unitPrice: l.unitPrice, unitCost: l.unitCost, isOptional: l.isOptional, order: l.order })) } : undefined } });
+    lineItems: source ? { create: source.lineItems.map((l) => ({ productId: l.productId, name: l.name, description: l.description, quantity: l.quantity, unit: l.unit, unitPrice: l.unitPrice, unitCost: l.unitCost, isOptional: l.isOptional, order: l.order, townUp: l.townUp, raiseUp: l.raiseUp })) } : undefined } });
   await audit(user.id, "quote", quoteId, "add_option", { optionId: o.id, copiedFrom: copyFrom || null });
   await recalc(quoteId);
   redirect(`/quotes/${quoteId}?option=${o.id}`);
@@ -83,8 +93,13 @@ export async function addLine(formData: FormData) {
   const qty = num(formData, "quantity") || 1;
   if (productId) {
     const p = await db.product.findUniqueOrThrow({ where: { id: productId } });
+    // out-of-town jobs: the price book price + the out-of-town extra (David 2026-12-09, src/lib/out-of-town.ts)
+    const q = await db.quote.findUniqueOrThrow({ where: { id: option.quoteId }, select: { arcsiteProjectId: true } });
+    const up = !q.arcsiteProjectId && (await quoteIsFar(option.quoteId)) ? lineTownUp(p, { quantity: qty }, await townRates()) : 0;
     await db.quoteLineItem.create({ data: { optionId, productId, name: p.name, description: p.description, unit: p.unit, quantity: qty,
-      unitPrice: p.price, unitCost: p.materialCost.add(p.laborCost), order, isOptional: formData.get("isOptional") === "on", section: p.section, choiceGroup: p.choiceGroup } });
+      unitPrice: p.price.add(up), townUp: up || null, unitCost: p.materialCost.add(p.laborCost), order, isOptional: formData.get("isOptional") === "on", section: p.section, choiceGroup: p.choiceGroup } });
+    // every quote carries Operations & Logistics once (in-town or out-of-town item)
+    if (!OPS_ITEM.test(p.name)) await ensureOps(option.quoteId).catch((e) => console.error("ops line", e));
   } else {
     await db.quoteLineItem.create({ data: { optionId, name: str(formData, "name") || "Custom item", unit: (str(formData, "unit") || "EACH") as PricingUnit,
       quantity: qty, unitPrice: num(formData, "unitPrice"), unitCost: num(formData, "unitCost"), order, isOptional: formData.get("isOptional") === "on" } });
@@ -97,17 +112,68 @@ export async function updateLine(formData: FormData) {
   const { perms } = session;
   const id = str(formData, "lineId");
   await ownLine(session, id);
-  const line = await db.quoteLineItem.findUniqueOrThrow({ where: { id }, include: { option: true } });
+  const line = await db.quoteLineItem.findUniqueOrThrow({ where: { id }, include: { option: { include: { quote: { select: { status: true, raisePercent: true } } } } } });
+  // The price box shows the price before the quote's price raise; the raise goes back on top of what was typed.
+  const typed = num(formData, "unitPrice"), wasUp = Number(line.raiseUp ?? 0);
+  const up = RAISE_LOCKED.includes(line.option.quote.status) ? wasUp : skipsRaise({ name: str(formData, "name") || line.name, designKey: line.designKey }) ? 0 : raiseFor(typed, Number(line.option.quote.raisePercent ?? 0));
   const data: Prisma.QuoteLineItemUpdateInput = { name: str(formData, "name") || line.name, quantity: num(formData, "quantity"),
-    unitPrice: num(formData, "unitPrice"), isOptional: formData.get("isOptional") === "on" };
+    unitPrice: Math.round((typed + up) * 100) / 100, raiseUp: up || null, isOptional: formData.get("isOptional") === "on" };
   // A changed quantity replaces the customer-facing quantity note (e.g. "82.37 lin ft" from ArcSite).
   if (line.qtyNote && num(formData, "quantity") !== Number(line.quantity)) data.qtyNote = null;
   // ...and a turf line's roll list from the drawing no longer matches a hand-typed quantity
   if (line.turfRolls.length && num(formData, "quantity") !== Number(line.quantity)) data.turfRolls = [];
+  // a hand-typed price replaces the out-of-town extra that was in it
+  if (typed !== Math.round((Number(line.unitPrice) - wasUp) * 100) / 100) data.townUp = 0;
   if (formData.has("choiceGroup")) data.choiceGroup = str(formData, "choiceGroup").slice(0, 60) || null;
   if (can(perms, "quotes", "approve") && formData.has("unitCost")) data.unitCost = num(formData, "unitCost");
   await db.quoteLineItem.update({ where: { id }, data });
   await recalc(line.option.quoteId);
+}
+
+/** Out-of-town prices on or off for the whole quote (the rep's call when the map got it wrong) */
+export async function setOutOfTown(formData: FormData) {
+  const session = await requireAccess("quotes", "edit");
+  const quoteId = str(formData, "quoteId"), far = str(formData, "far") === "1";
+  await ownQuote(session, quoteId);
+  const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, select: { status: true } });
+  if (["approved", "converted", "archived"].includes(q.status)) return;
+  const n = await applyTownPricing(quoteId, far);
+  await audit(session.user.id, "quote", quoteId, "out_of_town", { far, lines: n });
+  await recalc(quoteId);
+}
+
+/**
+ * Price raise (David 2026-12-09): the rep raises every line by a percent, up to Settings quotes.maxRaisePercent.
+ * 0 takes it off. Not once the quote is signed.
+ */
+export async function setRaise(formData: FormData) {
+  const session = await requireAccess("quotes", "edit");
+  const quoteId = str(formData, "quoteId");
+  await ownQuote(session, quoteId);
+  const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, select: { status: true, raisePercent: true } });
+  if (RAISE_LOCKED.includes(q.status)) return;
+  const max = Math.max(0, Number(await getSetting("quotes.maxRaisePercent")) || 0);
+  const pct = Math.round(Math.min(Math.max(num(formData, "percent"), 0), max) * 100) / 100;
+  await db.quote.update({ where: { id: quoteId }, data: { raisePercent: pct || null } });
+  const lines = await applyRaise(quoteId, pct);
+  await audit(session.user.id, "quote", quoteId, "price_raise", { from: Number(q.raisePercent ?? 0), to: pct, lines });
+  await recalc(quoteId);
+}
+
+/**
+ * Description of work (David 2026-12-09): the rep writes the job in plain words. The customer sees it on the
+ * proposal and contract, the crew on the work order. Locked once the customer approves.
+ */
+export async function setWorkDescription(formData: FormData) {
+  const session = await requireAccess("quotes", "edit");
+  const quoteId = str(formData, "quoteId");
+  await ownQuote(session, quoteId);
+  const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, select: { status: true } });
+  if (WORK_DESC_LOCKED.includes(q.status)) return;
+  const text = String(formData.get("workDescription") ?? "").replace(/\r\n/g, "\n").trim().slice(0, 5000);
+  await db.quote.update({ where: { id: quoteId }, data: { workDescription: text || null } });
+  await audit(session.user.id, "quote", quoteId, "work_description", { length: text.length });
+  revalidatePath(`/quotes/${quoteId}`);
 }
 
 export async function deleteLine(formData: FormData) {
@@ -127,9 +193,10 @@ export async function setDiscount(formData: FormData) {
   const quoteId = str(formData, "quoteId");
   await ownQuote(session, quoteId);
   const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });
-  const best = Math.max(0, ...q.options.map((o) => optionTotals(o.lineItems).price));
+  const { price: best, raise } = bestOption(q.options);
   const amount = str(formData, "mode") === "percent" ? (best * num(formData, "discount")) / 100 : num(formData, "discount");
-  const { percent } = applyDiscount(best, amount);
+  // measured from the price before the rep's price raise (David 2026-12-09): taking the raise back off needs no manager
+  const { percent } = offOriginal(best, Math.min(Math.max(amount, 0), best), raise);
   const limit = await getSetting("quotes.discountApprovalPercent");
   const needsApproval = percent > limit && !can(perms, "quotes", "approve") && !(await practiceQuote(quoteId));
   await db.quote.update({ where: { id: quoteId }, data: { discount: amount, discountStatus: amount <= 0 ? "none" : needsApproval ? "pending" : "approved",
@@ -219,13 +286,13 @@ export async function setIncentive(formData: FormData) {
     return revalidatePath(`/quotes/${quoteId}`);
   }
   const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });
-  const best = Math.max(0, ...q.options.map((o) => optionTotals(o.lineItems).price));
+  const { price: best, raise } = bestOption(q.options);
   const amount = num(formData, "amount");
   if (amount <= 0) return;
   const ends = str(formData, "ends");
   // "today" = 11:59 PM Arizona time tonight; otherwise a number of hours from now.
   const expires = ends === "today" ? new Date(`${new Date().toLocaleDateString("en-CA", { timeZone: "America/Phoenix" })}T23:59:00-07:00`) : new Date(Date.now() + (Number(ends) || 48) * 3_600_000);
-  const { percent } = applyDiscount(best, Number(q.discount) + amount);
+  const { percent } = offOriginal(best, Math.min(best, Number(q.discount) + amount), raise);
   const limit = await getSetting("quotes.discountApprovalPercent");
   const status = percent > limit && !can(perms, "quotes", "approve") && !(await practiceQuote(quoteId)) ? "pending" : "approved";
   await db.quote.update({ where: { id: quoteId }, data: { incentiveAmount: amount, incentiveLabel: str(formData, "label").slice(0, 80) || "Sign today and save", incentiveExpiresAt: expires, incentiveStatus: status } });
@@ -316,9 +383,9 @@ export async function copyQuote(formData: FormData) {
   const last = await db.quote.aggregate({ _max: { number: true } });
   const q = await db.quote.create({ data: { number: (last._max.number ?? 0) + 1, title: src.title, status: "draft", customerId: src.customerId, propertyId: src.propertyId,
     opportunityId: opp && !opp.stage.isWon && !opp.stage.isLost ? opp.id : null, createdById: user.id, notes: `Copied from quote #${src.number}`,
-    expiresAt: new Date(Date.now() + expiryDays * 86_400_000), ...(src.pergolaDesign ? { pergolaDesign: src.pergolaDesign } : {}), ...(src.bbqDesign ? { bbqDesign: src.bbqDesign } : {}),
+    expiresAt: new Date(Date.now() + expiryDays * 86_400_000), outOfTown: src.outOfTown, raisePercent: src.raisePercent, workDescription: src.workDescription, ...(src.pergolaDesign ? { pergolaDesign: src.pergolaDesign } : {}), ...(src.bbqDesign ? { bbqDesign: src.bbqDesign } : {}),
     options: { create: src.options.map((o) => ({ name: o.name, order: o.order, lineItems: { create: o.lineItems.map((l) => ({ productId: l.productId, name: l.name, description: l.description,
-      quantity: l.quantity, unit: l.unit, unitPrice: l.unitPrice, unitCost: l.unitCost, isOptional: l.isOptional, choiceGroup: l.choiceGroup, section: l.section, qtyNote: l.qtyNote, designKey: l.designKey, turfRolls: l.turfRolls, order: l.order,
+      quantity: l.quantity, unit: l.unit, unitPrice: l.unitPrice, unitCost: l.unitCost, isOptional: l.isOptional, choiceGroup: l.choiceGroup, section: l.section, qtyNote: l.qtyNote, designKey: l.designKey, turfRolls: l.turfRolls, townUp: l.townUp, raiseUp: l.raiseUp, order: l.order,
       selections: { create: l.selections.map((x) => ({ groupId: x.groupId, optionId: x.optionId, appliedDiff: x.appliedDiff, pickedBy: x.pickedBy })) } })) } })) } } });
   // The 3D pergola design's picture comes along too, so the copy's proposal shows it right away.
   for (const source of ["pergola3d", "pergola3d:2", "pergola3d:3", "pergola3d:4", "bbq3d"]) {
@@ -326,6 +393,7 @@ export async function copyQuote(formData: FormData) {
     if (pic) await db.quoteImage.create({ data: { quoteId: q.id, source, mime: pic.mime, data: pic.data } });
   }
   await audit(user.id, "quote", q.id, "copy", { from: src.id });
+  await markRanFromQuote(q, user.id);
   await recalc(q.id);
   redirect(`/quotes/${q.id}`);
 }

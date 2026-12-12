@@ -9,6 +9,7 @@ import { QUOTE_STATUS } from "@/lib/status-labels";
 import { PROPERTY_ORDER } from "@/lib/properties";
 import { cookies } from "next/headers";
 import { ListSort } from "@/components/list-sort";
+import { ListDate } from "@/components/list-date";
 
 const HEADING: Record<string, string> = { draft: "Drafts", awaiting: "Awaiting response", won: "Approved", archived: "Archived", discount: "Waiting for discount approval",
   approved_month: "Approved this month", sent_month: "Sent this month" };
@@ -22,7 +23,7 @@ const SORTS: Record<string, { label: string; orderBy: Prisma.QuoteOrderByWithRel
   sent_old: { label: "Sent date, oldest", orderBy: [{ sentAt: { sort: "asc", nulls: "last" } }, { createdAt: "asc" }] },
 };
 
-export default async function Quotes({ searchParams }: { searchParams: Promise<{ q?: string; status?: string; page?: string; sort?: string }> }) {
+export default async function Quotes({ searchParams }: { searchParams: Promise<{ q?: string; status?: string; page?: string; sort?: string; date?: string }> }) {
   const session = await requireAccess("quotes");
   const { q = "", status = "", page = "1" } = await searchParams;
   const p = Math.max(1, Number(page) || 1);
@@ -30,6 +31,12 @@ export default async function Quotes({ searchParams }: { searchParams: Promise<{
   const asked = (await searchParams).sort ?? (await cookies()).get(SORT_COOKIE)?.value ?? "";
   const sort = SORTS[asked] ? asked : "newest";
   const bySent = sort.startsWith("sent");
+  // One Arizona day (always UTC-7), on the created date, or the sent date when sorting by sent date.
+  const rawDate = (await searchParams).date ?? "";
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) && !isNaN(Date.parse(`${rawDate}T00:00:00-07:00`)) ? rawDate : "";
+  const dayStart = date ? new Date(`${date}T00:00:00-07:00`) : null;
+  const onDay = dayStart ? { gte: dayStart, lt: new Date(dayStart.getTime() + 86400000) } : null;
+  const dayLabel = dayStart ? dayStart.toLocaleDateString("en-US", { timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric", year: "numeric" }) : "";
   const term = q.trim();
   const scope: Prisma.QuoteWhereInput = { customer: { isTest: false }, AND: [quoteScope(session)] };
   // This month in Arizona (always UTC-7).
@@ -45,7 +52,7 @@ export default async function Quotes({ searchParams }: { searchParams: Promise<{
   const prevEnd = new Date(Math.min(prevStart.getTime() + (Date.now() - monthStart.getTime()), monthStart.getTime()));
   const prevName = prevStart.toLocaleDateString("en-US", { timeZone: "America/Phoenix", month: "short" });
   const lastMonth = { gte: prevStart, lt: prevEnd };
-  const where: Prisma.QuoteWhereInput = { ...scope,
+  const where: Prisma.QuoteWhereInput = { ...scope, AND: [quoteScope(session), ...(onDay ? [bySent ? { sentAt: onDay } : { createdAt: onDay }] : [])],
     ...(status === "awaiting" ? { status: { in: AWAITING } } : status === "won" ? { status: { in: ["approved", "converted"] } } : status === "archived" ? { status: { in: ["archived", "lost"] } }
       : status === "discount" ? { discountStatus: "pending" } : status === "approved_month" ? { approvedAt: thisMonth } : status === "sent_month" ? { sentAt: thisMonth } : status ? { status } : {}),
     ...(term ? { OR: [{ title: { contains: term, mode: "insensitive" } }, { customer: { displayName: { contains: term, mode: "insensitive" } } },
@@ -106,10 +113,10 @@ export default async function Quotes({ searchParams }: { searchParams: Promise<{
   if (pending) chipOpts.unshift(["discount", "Discount approval", pending]);
   return (
     <SimpleList title="Quotes" total={total} base="/quotes" icon="quote" term={term} placeholder="Search customer, address, title or #"
-      params={{ q: term, status, sort: sort === "newest" ? "" : sort }}
-      sort={<ListSort value={sort} cookie={SORT_COOKIE} options={Object.entries(SORTS).map(([k, v]) => [k, v.label])} />} chips={filterChips("status", status, chipOpts)} top={numbers}
-      heading={term ? `Results (${total.toLocaleString()})` : HEADING[status] ?? "Recent quotes"}
-      rows={list} page={p} pageSize={PAGE} empty={term ? "No quotes match that search." : "No quotes here."}
+      params={{ q: term, status, sort: sort === "newest" ? "" : sort, date }}
+      sort={<><ListDate value={date} label={bySent ? "Sent on" : "Date"} /><ListSort value={sort} cookie={SORT_COOKIE} options={Object.entries(SORTS).map(([k, v]) => [k, v.label])} /></>} chips={filterChips("status", status, chipOpts)} top={numbers}
+      heading={term ? `Results (${total.toLocaleString()})` : date ? `${bySent ? "Sent" : "Created"} ${dayLabel} (${total.toLocaleString()})` : HEADING[status] ?? "Recent quotes"}
+      rows={list} page={p} pageSize={PAGE} empty={term ? "No quotes match that search." : date ? `No quotes ${bySent ? "sent" : "created"} on ${dayLabel}.` : "No quotes here."}
       note={<>To start a new quote, open the customer and tap <b>New quote</b>.</>} />
   );
 }

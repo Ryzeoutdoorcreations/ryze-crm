@@ -11,6 +11,9 @@ import { AssignRep } from "@/components/assign-rep";
 import { CalendarDnd } from "@/components/calendar-dnd";
 import { can } from "@/lib/permissions";
 import { redirect } from "next/navigation";
+import { cookies } from "next/headers";
+import { CAL_KEYS, calCookieName, readCalMemory } from "@/lib/calendar-memory";
+import { RememberFilters } from "@/components/schedule/remember-filters";
 import { CalendarTabs } from "@/components/calendar-tabs";
 import { TaskToolbar } from "@/components/task-toolbar";
 import { tasksByDay, taskWhen } from "@/lib/tasks";
@@ -18,11 +21,13 @@ import { calendarItems, daysCovered } from "@/lib/calendar-items";
 import { visitDays } from "@/lib/visits";
 import { ItemCard, ItemChip, ItemBlock, type CalItem } from "@/components/schedule/calendar-item";
 import { PlusMenu, type PlusOption } from "@/components/schedule/plus-menu";
+import { followUpLabel } from "@/lib/follow-ups";
 import { DayMapPanel } from "@/components/day-map-panel";
 import { MonthPill } from "@/components/schedule/month-pill";
 import { WeekStrip } from "@/components/schedule/week-strip";
 import { FilterSheet } from "@/components/schedule/filter-sheet";
 import { FitHeight } from "@/components/schedule/fit-height";
+import { splitQualifyingNote } from "@/lib/qualify";
 
 const TZ = "America/Phoenix";
 const START_HOUR = 7, END_HOUR = 21, HOUR_PX = 56;
@@ -41,13 +46,25 @@ const STATUS_LABEL: Record<string, string> = { scheduled: "Scheduled", confirmed
 /** Left bar on each card: what state the appointment is in. */
 const STATUS_BAR: Record<string, string> = { scheduled: "bg-violet-600", confirmed: "bg-green-600", ran: "bg-slate-400", no_show: "bg-amber-500" };
 
-export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ day?: string; view?: string; rep?: string; reps?: string; show?: string; sales?: string; tasks?: string }> }) {
+export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ day?: string; view?: string; rep?: string; reps?: string; show?: string; sales?: string; tasks?: string; f?: string }> }) {
   const session = await requireAccess("scheduling");
   const { user, perms } = session;
   const own = session.user.role.ownRecordsOnly;
   const sp = await searchParams;
   // Production people (no sales pipeline) land on the production side of the calendar.
   if (!sp.sales && !can(perms, "pipeline") && !can(perms, "leads") && can(perms, "production")) redirect("/production/calendar");
+  // Coming back to the calendar (home tab, app restart): open it with the reps / view / filters picked last time.
+  // Links inside the calendar carry f=1, so whatever is in the URL then wins (including "All reps").
+  if (!sp.f && !sp.rep) {
+    const saved = readCalMemory((await cookies()).get(calCookieName(user.id))?.value);
+    const fill = CAL_KEYS.filter((k) => saved[k] && !sp[k]);
+    if (fill.length) {
+      const q = new URLSearchParams(Object.entries(sp).filter(([, v]) => typeof v === "string" && v) as [string, string][]);
+      for (const k of fill) q.set(k, saved[k]!);
+      q.set("f", "1");
+      redirect(`/schedule?${q}`);
+    }
+  }
   const today = ymd(new Date());
   const day = /^\d{4}-\d{2}-\d{2}$/.test(sp.day ?? "") ? sp.day! : today;
   const view: View = (VIEWS as readonly string[]).includes(sp.view ?? "") ? (sp.view as View) : "day";
@@ -96,7 +113,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     const overdue = !t.completedAt && ymd(t.dueAt) < nowDay;
     put(d, { key: `t${t.id}`, kind: "task", id: t.id, title: t.title, allDay: !t.hasTime, startMin: t.hasTime ? azMinutes(t.dueAt) : 0, mins: 30,
       when: overdue ? `Was due ${taskWhen(t.dueAt, t.hasTime)}` : t.hasTime ? `Due ${clock(t.dueAt)}` : "Any time today",
-      people: [t.createdById, ...t.assignees.map((a) => a.userId)], sub: t.customer?.displayName, done: !!t.completedAt, overdue });
+      people: [t.createdById, ...t.assignees.map((a) => a.userId)], sub: t.followUp ? t.notes ?? undefined : t.customer?.displayName, label: t.followUp ? followUpLabel(t.followUp) : undefined, done: !!t.completedAt, overdue });
   }
   for (const e of extra.events) for (const d of daysCovered(e, from, count))
     put(d, { key: `e${e.id}`, kind: "event", id: e.id, title: e.title, allDay: e.allDay, startMin: e.allDay ? 0 : azMinutes(e.startAt), mins: (e.endAt.getTime() - e.startAt.getTime()) / 60_000,
@@ -128,7 +145,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   for (const a of appts) { const k = ymd(a.startAt); byDay.set(k, [...(byDay.get(k) ?? []), a]); }
   const color = (id: string | null) => colorForRep(reps, id);
 
-  const q = (o: Record<string, string | undefined>) => `/schedule?${new URLSearchParams(Object.entries({ view: view === "day" ? undefined : view, day: day === today ? undefined : day, reps: picked.join(",") || undefined, show: show || undefined, sales: sp.sales || undefined, tasks: sp.tasks || undefined, ...o }).filter(([, v]) => v) as [string, string][])}`;
+  const q = (o: Record<string, string | undefined>) => `/schedule?${new URLSearchParams(Object.entries({ view: view === "day" ? undefined : view, day: day === today ? undefined : day, reps: picked.join(",") || undefined, show: show || undefined, sales: sp.sales || undefined, tasks: sp.tasks || undefined, f: "1", ...o }).filter(([, v]) => v) as [string, string][])}`;
   const canMove = can(perms, "scheduling", "edit");
   const canAssign = canMove && !own;
   const apptHref = (a: { id: string; startAt: Date; customer: { id: string } }) =>
@@ -150,13 +167,15 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     return (
       <div draggable={drag} data-appt={drag ? a.id : undefined} data-start={a.startAt.toISOString()} data-rep={a.assignedToId ?? "none"}
         className={`rounded-xl bg-white shadow-sm ${riding ? "border-2 border-dashed border-slate-300" : "border border-slate-200"} ${drag ? "cursor-grab active:cursor-grabbing" : ""}`}>
-        <Link href={apptHref(a)} draggable={false} className="flex gap-3 p-3">
-          <span className={`w-1.5 shrink-0 self-stretch rounded-full ${STATUS_BAR[a.status] ?? "bg-violet-600"}`} />
-          <span className={`min-w-0 flex-1 space-y-1 ${done ? "opacity-70" : ""}`}>
-            <span className={`block font-bold leading-snug text-slate-900 ${a.status === "no_show" ? "line-through" : ""}`}>{a.customer.displayName}</span>
-            <span className="block text-sm leading-snug text-slate-600">{TYPE_LABEL[a.type] ?? a.type}{a.status !== "scheduled" ? ` · ${STATUS_LABEL[a.status] ?? a.status}` : ""}</span>
-            <span className="block text-sm leading-snug text-slate-700">{clock(a.startAt)} – {clock(a.endAt)}</span>
-            {address(a) && <span className="block text-sm leading-snug text-slate-600 line-clamp-2">{address(a)}{a.customer.billingCity ? ` · ${regionOf(a.customer.billingCity)}` : ""}</span>}
+        <Link href={apptHref(a)} draggable={false} className="flex gap-2.5 p-2.5">
+          <span className={`w-1.5 shrink-0 self-stretch rounded-full ${a.status === "confirmed" && a.unconfirmedIssued ? "bg-amber-500" : STATUS_BAR[a.status] ?? "bg-violet-600"}`} />
+          <span className={`min-w-0 flex-1 space-y-0.5 ${done ? "opacity-70" : ""}`}>
+            <span className={`block font-bold leading-tight text-slate-900 ${a.status === "no_show" ? "line-through" : ""}`}>{a.customer.displayName}</span>
+            {/* Compact (David 2026-12-10, more appointments on screen): time first on one line; "Sales appointment" is implied. */}
+            <span className="block text-sm font-medium leading-snug text-slate-800">{time(a.startAt)} – {time(a.endAt)}</span>
+            {(a.type !== "sales" || a.status !== "scheduled") && <span className="block text-xs leading-snug text-slate-600">{[a.type !== "sales" ? TYPE_LABEL[a.type] ?? a.type : "", a.status !== "scheduled" ? (a.status === "confirmed" && a.unconfirmedIssued ? "⚠ Unconfirmed issued" : STATUS_LABEL[a.status] ?? a.status) : ""].filter(Boolean).join(" · ")}</span>}
+            {address(a) && <span className="block text-xs leading-snug text-slate-600 line-clamp-2">{address(a)}{a.customer.billingCity ? ` · ${regionOf(a.customer.billingCity)}` : ""}</span>}
+            {splitQualifyingNote(a.notes).qualifying && <span className="block text-xs leading-snug text-violet-800 line-clamp-2">{splitQualifyingNote(a.notes).qualifying}</span>}
             {withRep && (
               <span className={`flex items-center gap-1.5 text-sm ${a.assignedTo ? "text-slate-700" : "font-medium text-amber-700"}`}>
                 <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: color(a.assignedToId) }} />{a.assignedTo?.name ?? "No rep yet"}{shadowNote(a)}
@@ -196,14 +215,16 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
       ...items.filter((i) => !i.allDay).map((i) => ({ at: i.startMin, node: <ItemCard key={i.key} i={i} /> }))].sort((x, y) => x.at - y.at),
   ].map((x) => x.node);
 
+  const twoTabs = can(perms, "production");
   const segment = (v: View, text: string, wide = false) => (
-    <Link key={v} href={q({ view: v === "day" ? undefined : v })} className={`${wide ? "hidden md:block" : ""} flex-1 rounded-lg px-4 py-2 text-center text-base md:flex-none md:px-6 ${view === v ? "bg-white font-semibold text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}>{text}</Link>
+    <Link key={v} href={q({ view: v === "day" ? undefined : v })} className={`${wide ? "hidden md:block" : ""} flex-1 rounded-md px-3 py-1.5 text-center text-sm md:flex-none md:px-4 ${view === v ? "bg-white font-semibold text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}>{text}</Link>
   );
   const strip = days.slice(0, 7).map((d) => ({ day: d, letter: label(d, { weekday: "narrow" }), n: Number(d.slice(8)), href: q({ day: d === today ? undefined : d }), count: (byDay.get(d) ?? []).length }));
   const book = can(perms, "leads", "create");
   const canCreate = can(perms, "scheduling", "create");
   const plusOptions: PlusOption[] = [
     ...(canCreate ? [{ key: "appointment", label: "Sales appointment", hint: "For a customer already in RyzeOS", href: `/schedule/new?type=appointment&day=${day}`, icon: "appt", tone: "bg-violet-100 text-violet-800" } as PlusOption] : []),
+    { key: "followup", label: "Follow-up", hint: "Call, text or visit a client at a set time", href: `/schedule/new?type=followup&day=${day}`, icon: "follow", tone: "bg-rose-100 text-rose-800" },
     { key: "task", label: "Task", hint: "A to-do with a due date", href: `/schedule/new?type=task&day=${day}`, icon: "task", tone: "bg-amber-100 text-amber-800" },
     ...(canCreate ? [{ key: "event", label: "Event", hint: "Meeting, training, ride-along", href: `/schedule/new?type=event&day=${day}`, icon: "event", tone: "bg-sky-100 text-sky-800" } as PlusOption] : []),
     { key: "timeoff", label: "Book time off", hint: "Blocks the calendar and open slots", href: `/schedule/new?type=timeoff&day=${day}`, icon: "off", tone: "bg-slate-200 text-slate-700" },
@@ -223,14 +244,15 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   );
 
   return (
-    <div className="space-y-4">
-      <CalendarTabs active="sales" sales production={can(perms, "production")} />
-      {/* Month pill + icon buttons */}
-      <div className="flex items-center justify-between gap-3">
-        <MonthPill day={day} today={today} base={q({ day: undefined })} />
-        <div className="flex items-center gap-1 rounded-full border border-slate-200 bg-white px-1.5 py-1 shadow-sm">
-          <Link href={q({ day: undefined })} aria-label="Today" title="Today" className="relative flex h-11 w-11 items-center justify-center rounded-full text-slate-800 hover:bg-slate-100">
-            <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3.5" y="5" width="17" height="15" rx="2.5" /><path d="M3.5 10h17M8 3v4M16 3v4" /><rect x="12.5" y="13" width="4" height="4" rx="0.5" fill="currentColor" stroke="none" /></svg>
+    <div className="space-y-2">
+      <RememberFilters userId={user.id} value={{ view: view === "day" ? undefined : view, reps: picked.join(",") || undefined, show: show || undefined, tasks: sp.tasks === "all" ? "all" : undefined }} />
+      {/* Compact header (David 2026-12-10: the date picker took half the phone screen). Phone: two short rows + a slim week strip;
+          iPad/computer: one row. The month grid only opens when the month pill is tapped. */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
+        <div className="order-1"><MonthPill day={day} today={today} base={q({ day: undefined })} /></div>
+        <div className="order-2 ml-auto flex items-center gap-0.5 rounded-full border border-slate-200 bg-white px-1 py-0.5 shadow-sm md:order-4 md:ml-0">
+          <Link href={q({ day: undefined })} aria-label="Today" title="Today" className="relative flex h-9 w-9 items-center justify-center rounded-full text-slate-800 hover:bg-slate-100">
+            <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3.5" y="5" width="17" height="15" rx="2.5" /><path d="M3.5 10h17M8 3v4M16 3v4" /><rect x="12.5" y="13" width="4" height="4" rx="0.5" fill="currentColor" stroke="none" /></svg>
           </Link>
           <FilterSheet active={filtersOn}>
             {!own && <RepPicker reps={reps.map((r) => ({ ...r, color: color(r.id) }))} selected={picked} />}
@@ -241,11 +263,11 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
             {!own && <Link href={`/calendar?day=${day}&days=1`} className="block border-t border-slate-100 pt-3 text-sm text-violet-700 hover:underline">Assign Sales Appointment (list with status buttons) →</Link>}
           </FilterSheet>
         </div>
-      </div>
-
-      {/* Day / List / Map (Week and Month on bigger screens) */}
-      <div className="flex rounded-xl bg-slate-100 p-1 md:inline-flex">
-        {segment("day", "Day")}{segment("list", "List")}{segment("map", "Map")}{segment("week", "Week", true)}{segment("month", "Month", true)}
+        {/* Day / List / Map (Week and Month on bigger screens) */}
+        <div className={`order-3 flex rounded-lg bg-slate-100 p-0.5 md:order-2 ${twoTabs ? "" : "flex-1 md:flex-none"}`}>
+          {segment("day", "Day")}{segment("list", "List")}{segment("map", "Map")}{segment("week", "Week", true)}{segment("month", "Month", true)}
+        </div>
+        {twoTabs && <div className="order-4 ml-auto md:order-3"><CalendarTabs active="sales" sales production compact /></div>}
       </div>
 
       {view !== "month" && (
@@ -264,13 +286,13 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                   return (
                     <section key={c.id} data-drop-day={canAssign && c.id !== "team" ? day : undefined} data-drop-rep={canAssign && c.id !== "team" ? c.id : undefined} data-keep-time=""
                       className={`flex h-full min-h-0 flex-none snap-start flex-col border-r border-slate-200 last:border-r-0 ${columns.length === 1 ? "w-full md:max-w-md" : "w-[44vw] min-w-[10.5rem] max-w-[17rem] sm:w-64 sm:max-w-none"}`}>
-                      <header className="z-10 flex shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-3 py-3">
+                      <header className="z-10 flex shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-3 py-2">
                         <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: c.id === "none" ? "#f59e0b" : c.id === "team" ? "#94a3b8" : color(c.id) }} />
                         <span className={`min-w-0 flex-1 truncate font-semibold ${c.id === "none" ? "text-amber-800" : "text-slate-900"}`}>{c.name}</span>
                         {c.id !== "team" && <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 text-sm font-medium text-slate-700">{c.id === "none" ? mine.length : `${done}/${mine.length}`}</span>}
                       </header>
                       {/* Each column scrolls up and down on its own; the board only swipes sideways. pb-28 keeps the last card above the + and AXIS buttons. */}
-                      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-y-contain p-2.5 pb-28 [-webkit-overflow-scrolling:touch]">
+                      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-y-contain p-2.5 pb-28 [-webkit-overflow-scrolling:touch]">
                         {merged(c.list, items, c.id)}
                         {!c.list.length && !items.length && <p className="pt-6 text-center text-sm text-slate-400">Nothing booked</p>}
                       </div>
@@ -385,7 +407,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                           className={`absolute rounded-md px-1.5 py-1 text-[11px] leading-tight overflow-hidden shadow-sm hover:z-20 hover:shadow-md text-white ${movable(a) ? "cursor-grab active:cursor-grabbing" : ""} ${faded ? "opacity-50 line-through" : ""} ${a.assignedToId ? "" : "ring-2 ring-amber-400"}`}
                           style={{ top: ((s - START_HOUR * 60) / 60) * HOUR_PX + 1, height: (mins / 60) * HOUR_PX - 2, left: `calc(${lane.get(a.id)! * width}% + 2px)`, width: `calc(${width}% - 4px)`, background: color(a.assignedToId) }}>
                           <p className="font-semibold truncate">{time(a.startAt)} {a.customer.displayName}</p>
-                          <p className="truncate opacity-90">{a.assignedTo?.name ?? "No rep yet"}{shadowNote(a)}{a.status === "confirmed" ? " · ✓" : a.status === "ran" ? " · ran" : ""}</p>
+                          <p className="truncate opacity-90">{a.assignedTo?.name ?? "No rep yet"}{shadowNote(a)}{a.status === "confirmed" ? (a.unconfirmedIssued ? " · ⚠ unconf." : " · ✓") : a.status === "ran" ? " · ran" : ""}</p>
                           {a.customer.billingCity && <p className="truncate opacity-80">{a.customer.billingCity} · {regionOf(a.customer.billingCity)}</p>}
                         </Link>
                       );
@@ -422,7 +444,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
 
       {view === "list" && legend}
       {(view === "week" || view === "month") && (
-        <p className="text-xs text-slate-500">Colours are reps; an amber outline means no rep yet. ✓ = confirmed. Click an appointment to open the customer{canMove ? "; drag it to move it" : ""}.</p>
+        <p className="text-xs text-slate-500">Colours are reps; an amber outline means no rep yet. ✓ = confirmed, ⚠ = unconfirmed issued (rep still goes). Click an appointment to open the customer{canMove ? "; drag it to move it" : ""}.</p>
       )}
 
       <PlusMenu options={plusOptions} footer={book ? { key: "lead", label: "New lead", hint: "Someone new: add them and book", href: `/leads?add=1&apptDate=${day}`, icon: "lead", tone: "bg-teal-100 text-teal-800" } : undefined} />

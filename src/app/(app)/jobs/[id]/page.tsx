@@ -81,6 +81,9 @@ export default async function JobPage({ params, searchParams }: { params: Promis
     db.jobCustomerUpdate.findMany({ where: { jobId: job.id }, orderBy: { sentAt: "desc" } }),
     updateSettings(),
   ]);
+  // After photos are only "missing" once the crew reaches the photos step (or the job is done); before that they're due after install.
+  const photoStep = pm.checklist.steps.findIndex((st) => st.kind === "photos");
+  const afterPhotosDue = !!job.completedAt || (photoStep >= 0 && pm.checklist.steps.slice(0, photoStep).every((st) => st.done));
   const coEditor = canEditChangeOrders(perms);
   const pendingCos = coEditor ? await db.changeOrder.findMany({ where: { jobId: job.id, status: { in: ["draft", "sent", "viewed"] } }, orderBy: { number: "asc" }, select: { id: true, number: true, status: true } }) : [];
   const toOrder = job.stage?.key === TO_ORDER ? await orderAheadFor(job.quoteId) : null;
@@ -214,7 +217,8 @@ export default async function JobPage({ params, searchParams }: { params: Promis
 
       <section id="photos" className="bg-white rounded-xl border border-slate-200 p-5 space-y-2 scroll-mt-20">
         <h2 className="font-semibold text-slate-900">Photos <span className="text-sm font-normal text-slate-400">{pm.board.photos.length}</span></h2>
-        <PhotoBoard photos={pm.board.photos} requirements={pm.board.requirements} customerId={pm.board.customerId} jobId={job.id} access={editable ? "manage" : "view"} tags={["before", "during", "after", "issue"]} defaultTag="during" />
+        <PhotoBoard photos={pm.board.photos} requirements={pm.board.requirements} customerId={pm.board.customerId} jobId={job.id} access={editable ? "manage" : "view"} tags={["site_survey", "before", "during", "after", "issue"]} defaultTag="during"
+          later={afterPhotosDue ? [] : ["after"]} />
       </section>
 
       {pm.checkIns.length > 0 && (
@@ -231,7 +235,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
 
       <JobBbqDesign jobId={job.id} quoteId={job.quoteId} />
 
-      <JobWorkOrder jobId={job.id} quoteId={job.quoteId} changeOrders={job.changeOrders} visitNotes={job.visits.filter((v) => v.instructions).map((v) => ({ id: v.id, when: v.startAt ? date(v.startAt) : (v.title ?? "Visit"), text: v.instructions! }))} />
+      <JobWorkOrder jobId={job.id} quoteId={job.quoteId} changeOrders={job.changeOrders} jobberInstructions={job.jobberInstructions} fromJobber={!!job.jobberId} visitNotes={job.visits.filter((v) => v.instructions).map((v) => ({ id: v.id, when: v.startAt ? date(v.startAt) : (v.title ?? "Visit"), text: v.instructions! }))} />
 
       {can(perms, "purchasing") && <JobPurchaseOrders jobId={job.id} canEdit={can(perms, "purchasing", "edit")} showCost={canSeeCosts(perms)} stageKey={job.stage?.key ?? null} />}
 

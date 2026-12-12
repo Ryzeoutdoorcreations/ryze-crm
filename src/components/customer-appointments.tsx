@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { TimeSelect } from "./time-select";
 import { AddressPicker } from "@/components/address-picker";
 import { PROPERTY_ORDER, addressOption } from "@/lib/properties";
@@ -11,26 +12,30 @@ import { siroReady } from "@/lib/siro";
 import { listReps } from "@/lib/reps";
 import { pickableReps } from "@/lib/rep-pick";
 import { regionOf } from "@/lib/geo";
-import { APPOINTMENT_STATUS } from "@/lib/leads";
+import { STATUS_WORDS, UNCONFIRMED_PILL, statusWords } from "@/lib/leads";
 import { updateAppointmentAction } from "@/app/(app)/leads/actions";
 import { AppointmentStatusButtons } from "@/components/offline/appointment-status-buttons";
+import { splitQualifyingNote, withoutQualifyingNote } from "@/lib/qualify";
+import { CONFIRM_STATUSES } from "@/lib/permissions";
 
 const TZ = "America/Phoenix";
 const azDate = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: TZ });
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm block";
 const STATUS_STYLE: Record<string, string> = { scheduled: "bg-sky-100 text-sky-800", confirmed: "bg-teal-100 text-teal-800", ran: "bg-green-100 text-green-800", no_show: "bg-amber-100 text-amber-800", cancelled: "bg-slate-200 text-slate-600" };
-const NEXT: Record<string, [keyof typeof APPOINTMENT_STATUS, string][]> = {
-  scheduled: [["confirmed", "Confirm"], ["ran", "Ran"], ["no_show", "No-show"], ["cancelled", "Cancel"]],
+const NEXT: Record<string, [keyof typeof STATUS_WORDS, string][]> = {
+  scheduled: [["confirmed", "Confirm"], ["unconfirmed", "Unconfirmed issued"], ["ran", "Ran"], ["no_show", "No-show"], ["cancelled", "Cancel"]],
   confirmed: [["ran", "Ran"], ["no_show", "No-show"], ["cancelled", "Cancel"]],
   no_show: [["scheduled", "Reopen"]], cancelled: [["scheduled", "Reopen"]], ran: [],
 };
+/** An "Unconfirmed issued" appointment can still be confirmed if the customer answers later. */
+const nextFor = (a: { status: string; unconfirmedIssued: boolean }) => a.status === "confirmed" && a.unconfirmedIssued ? [["confirmed", "Confirm"] as [keyof typeof STATUS_WORDS, string], ...NEXT.confirmed] : NEXT[a.status] ?? [];
 
 /**
  * The customer's sales appointments at the top of their page: upcoming ones (and the one opened from the
  * calendar, `focusId`), with details and an edit form for day, time, length, rep and notes.
  */
-export async function CustomerAppointments({ customerId, focusId, canEdit: canEditAny, canPickRep, canChangeRep = false, userId, back, saved, booked, error }:
-  { customerId: string; focusId?: string; canEdit: boolean; canPickRep: boolean; canChangeRep?: boolean; userId?: string; back: string; saved?: boolean; booked?: boolean; error?: string }) {
+export async function CustomerAppointments({ followHref, customerId, focusId, canEdit: canEditAny, canConfirm = false, canPickRep, canChangeRep = false, userId, back, saved, booked, error }:
+  { followHref?: string | null; customerId: string; focusId?: string; canEdit: boolean; canConfirm?: boolean; canPickRep: boolean; canChangeRep?: boolean; userId?: string; back: string; saved?: boolean; booked?: boolean; error?: string }) {
   const [appts, reps] = await Promise.all([
     db.appointment.findMany({
       where: { customerId, OR: [{ status: { in: ["scheduled", "confirmed"] } }, ...(focusId ? [{ id: focusId }] : [])] },
@@ -41,6 +46,7 @@ export async function CustomerAppointments({ customerId, focusId, canEdit: canEd
     canEditAny ? listReps() : Promise.resolve([]),
   ]);
   if (!appts.length) return null;
+  const confirmedBy = await whoConfirmed(appts.filter((a) => a.status === "confirmed").map((a) => a.id));
   const busy = canChangeRep ? await busyReps(appts.filter((a) => a.status === "scheduled" || a.status === "confirmed")) : {};
   const [omwSent, omwChannel, siroOn] = await Promise.all([onMyWaySent(appts.map((a) => a.id)), messageSettings().then((m) => m.on_my_way.channel), siroReady()]);
   const omwNote = omwChannel === "email" ? "The customer gets an email." : !(await textingReady()) && omwChannel !== "off"
@@ -69,7 +75,7 @@ export async function CustomerAppointments({ customerId, focusId, canEdit: canEd
                 {a.startAt.toLocaleString("en-US", { timeZone: TZ, weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })}
                 <span className="text-slate-500 font-normal"> – {a.endAt.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" })}</span>
               </span>
-              <span className={`text-xs rounded px-2 py-0.5 ${STATUS_STYLE[a.status] ?? ""}`}>{APPOINTMENT_STATUS[a.status as keyof typeof APPOINTMENT_STATUS] ?? a.status}</span>
+              <span className={`text-xs rounded px-2 py-0.5 ${a.status === "confirmed" && a.unconfirmedIssued ? UNCONFIRMED_PILL : STATUS_STYLE[a.status] ?? ""}`}>{a.status === "confirmed" && a.unconfirmedIssued ? "⚠ " : ""}{statusWords(a)}</span>
             </div>
             <dl className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
               <div><dt className="inline text-slate-500">Rep: </dt><dd className={`inline ${a.assignedTo ? "" : "text-amber-700"}`}>{a.assignedTo?.name ?? "No rep yet"}</dd>
@@ -79,8 +85,10 @@ export async function CustomerAppointments({ customerId, focusId, canEdit: canEd
                     reps={pickableReps(reps, a.assignedToId).map((r) => ({ id: r.id, name: r.name, busy: busy[a.id]?.[r.id] ?? null }))} />)}</div>
               {a.shadows.length > 0 && !(editable && canPickRep) && <div><dt className="inline text-slate-500">Shadowing: </dt><dd className="inline">{a.shadows.map((s) => s.name).join(", ")}</dd></div>}
               <div><dt className="inline text-slate-500">Where: </dt><dd className="inline">{[addr.street1, addr.city].filter(Boolean).join(", ") || "No address"}{addr.city ? ` · ${regionOf(addr.city)}` : ""}</dd></div>
+              {confirmedBy[a.id] && <div className="sm:col-span-2 text-xs text-slate-500">{a.unconfirmedIssued ? "Issued unconfirmed" : "Confirmed"} by {confirmedBy[a.id]}</div>}
               {a.opportunity && <div><dt className="inline text-slate-500">Deal: </dt><dd className="inline">{a.opportunity.stage.name}</dd></div>}
-              {a.notes && <div className="sm:col-span-2"><dt className="inline text-slate-500">Notes: </dt><dd className="inline whitespace-pre-wrap">{a.notes}</dd></div>}
+              {splitQualifyingNote(a.notes).qualifying && <div className="sm:col-span-2 rounded-md bg-violet-50 px-2 py-1"><dt className="inline font-medium text-violet-800">Qualifying: </dt><dd className="inline text-violet-950">{splitQualifyingNote(a.notes).qualifying}</dd></div>}
+              {splitQualifyingNote(a.notes).rest && <div className="sm:col-span-2"><dt className="inline text-slate-500">Notes: </dt><dd className="inline whitespace-pre-wrap">{splitQualifyingNote(a.notes).rest}</dd></div>}
             </dl>
             {editable && a.opportunity && (
               <AddressPicker kind="opportunity" id={a.opportunity.id} value={a.opportunity.propertyId} label="Which address is this appointment at?" className="max-w-md"
@@ -96,11 +104,14 @@ export async function CustomerAppointments({ customerId, focusId, canEdit: canEd
                 className="flex w-full items-center justify-center gap-2 rounded-lg bg-red-600 px-4 py-3 text-base font-semibold text-white shadow-sm hover:bg-red-700 sm:w-auto sm:inline-flex">
                 <span className="inline-block h-3 w-3 rounded-full bg-white" />Start recording in Siro</a>
             )}
+            {followHref && (canEditAny || a.assignedToId === userId) && (
+              <Link href={`${followHref}&appt=${a.id}`} className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-800 hover:bg-rose-100">⏰ Schedule follow-up</Link>
+            )}
             {canEdit && (
               <div className="flex flex-wrap gap-2">
-                <AppointmentStatusButtons appointmentId={a.id} customer={a.customer.displayName} done={APPOINTMENT_STATUS}
-                  buttons={(NEXT[a.status] ?? []).map(([s, label]) => ({ status: s, label,
-                    className: `rounded-md border px-2.5 py-1 text-xs ${s === "cancelled" || s === "no_show" ? "border-slate-300 text-slate-600" : "border-teal-300 text-teal-800 hover:bg-teal-50"}` }))} />
+                <AppointmentStatusButtons appointmentId={a.id} customer={a.customer.displayName} done={STATUS_WORDS}
+                  buttons={nextFor(a).filter(([s]) => canConfirm || !CONFIRM_STATUSES.includes(s)).map(([s, label]) => ({ status: s, label,
+                    className: `rounded-md border px-2.5 py-1 text-xs ${s === "cancelled" || s === "no_show" ? "border-slate-300 text-slate-600" : s === "unconfirmed" ? "border-amber-400 bg-amber-50 text-amber-900" : "border-teal-300 text-teal-800 hover:bg-teal-50"}` }))} />
               </div>
             )}
             {editable && (
@@ -116,7 +127,8 @@ export async function CustomerAppointments({ customerId, focusId, canEdit: canEd
                     <label className="text-xs text-slate-600">Rep<select name="repId" defaultValue={a.assignedToId ?? ""} className={input}>
                       <option value="">No rep yet</option>{pickableReps(reps, a.assignedToId).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
                   )}
-                  <label className="text-xs text-slate-600 grow">Notes<input name="notes" defaultValue={a.notes ?? ""} className={`${input} w-full`} /></label>
+                  <label className="text-xs text-slate-600 basis-full">Notes<textarea name="notes" rows={2} defaultValue={withoutQualifyingNote(a.notes) ?? ""} className={`${input} w-full`} />
+                    {splitQualifyingNote(a.notes).qualifying && <span className="block text-slate-500">The qualifying answers stay on top by themselves. Change them in the Qualifying card.</span>}</label>
                   <button className="rounded-md bg-violet-700 px-3 py-1.5 text-sm font-medium text-white">Save</button>
                 </form>
               </details>
@@ -126,6 +138,23 @@ export async function CustomerAppointments({ customerId, focusId, canEdit: canEd
       })}
     </section>
   );
+}
+
+/**
+ * Who confirmed each confirmed appointment (Ron + Arash, 2026-12-11: "how does this have a confirm tag?"), from the audit log:
+ * a person's name and when, or the customer themselves when they tapped Confirm on the confirmation text (no user).
+ */
+async function whoConfirmed(ids: string[]): Promise<Record<string, string>> {
+  if (!ids.length) return {};
+  const logs = await db.auditLog.findMany({ where: { entity: "appointment", entityId: { in: ids }, action: "status" }, orderBy: { createdAt: "desc" },
+    select: { entityId: true, userId: true, changes: true, createdAt: true, user: { select: { name: true } } } });
+  const out: Record<string, string> = {};
+  for (const l of logs) {
+    if (out[l.entityId] || (l.changes as { status?: string } | null)?.status !== "confirmed") continue;
+    const when = l.createdAt.toLocaleString("en-US", { timeZone: TZ, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    out[l.entityId] = `${l.userId ? l.user?.name ?? "a team member" : "the customer (confirmation text)"} · ${when}`;
+  }
+  return out;
 }
 
 /** For each appointment, the reps who are already booked (or off) at that time, with a short reason. */

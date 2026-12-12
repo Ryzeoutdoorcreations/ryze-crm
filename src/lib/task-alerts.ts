@@ -52,7 +52,7 @@ export async function alertTaskPeople(taskId: string, userIds: string[], byUserI
     const forWho = t.customer ? ` for ${t.customer.displayName}` : "";
     await notify(ids, "task", why === "assigned"
       ? { title: `✅ New task: ${t.title}`.slice(0, 120), body: `${by} added you to a task${forWho}. Due ${due(t)}.`, url: url(t.id), tag: `task-${t.id}` }
-      : { title: `🔁 Task moved: ${t.title}`.slice(0, 120), body: `${by} moved this task${forWho} to ${due(t)}.`, url: url(t.id), tag: `task-${t.id}` });
+      : { title: `🔁 Task moved: ${t.title}`.slice(0, 120), body: `${by} moved this task${forWho} to ${due(t)}.`, url: url(t.id), tag: `task-${t.id}` }, { alert: "task_assigned" });
   } catch (e) { console.error("task alert failed", e); }
 }
 
@@ -65,7 +65,7 @@ export async function sweepTaskReminders(now = new Date()) {
   // Any task whose reminder could be due: timed ones due within the next 15 minutes, all-day ones (stored at noon) from 8 AM.
   const tasks = await db.task.findMany({
     where: { remindedAt: null, completedAt: null, dueAt: { gt: new Date(n - STALE_MS), lte: new Date(n + 5 * 60 * 60_000) } },
-    select: { id: true, title: true, dueAt: true, hasTime: true, createdById: true, assignees: { select: { userId: true } }, customer: { select: { displayName: true, isTest: true } } },
+    select: { id: true, title: true, dueAt: true, hasTime: true, createdById: true, followUp: true, assignees: { select: { userId: true } }, customer: { select: { displayName: true, isTest: true } } },
     take: 500 });
   let sent = 0;
   for (const t of tasks) {
@@ -73,14 +73,15 @@ export async function sweepTaskReminders(now = new Date()) {
     if (at > n || n - at > STALE_MS || t.customer?.isTest) continue;
     const claimed = await db.task.updateMany({ where: { id: t.id, remindedAt: null }, data: { remindedAt: now } });
     if (!claimed.count) continue;
-    const ids = await activeOnly([t.createdById, ...t.assignees.map((a) => a.userId)]);
+    // A follow-up made for a rep by someone else (office, manager) reminds only the rep (src/lib/follow-ups.ts).
+    const ids = await activeOnly(t.followUp && t.assignees.length ? t.assignees.map((a) => a.userId) : [t.createdById, ...t.assignees.map((a) => a.userId)]);
     if (!ids.length) continue;
     const forWho = t.customer ? ` · ${t.customer.displayName}` : "";
     await notify(ids, "task", {
-      title: (t.hasTime ? `⏰ Task due at ${time(t.dueAt)}: ${t.title}` : `⏰ Task due today: ${t.title}`).slice(0, 120),
+      title: (t.followUp && t.hasTime ? `⏰ Follow-up at ${time(t.dueAt)}: ${t.title}` : t.hasTime ? `⏰ Task due at ${time(t.dueAt)}: ${t.title}` : `⏰ Task due today: ${t.title}`).slice(0, 120),
       body: `${t.hasTime ? `Due ${time(t.dueAt)} today` : "Due any time today"}${forWho}. Tap to open it or mark it done.`,
       url: url(t.id), tag: `task-${t.id}`,
-    }).catch((e) => console.error("task reminder failed", e));
+    }, { alert: "task_due" }).catch((e) => console.error("task reminder failed", e));
     sent++;
   }
   return sent;

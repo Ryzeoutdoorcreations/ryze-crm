@@ -14,7 +14,7 @@ import { siroStatus } from "@/lib/siro";
 import { db } from "@/lib/db";
 import { arcsiteStatus } from "@/lib/arcsite";
 import { ghlStatus } from "@/lib/highlevel";
-import { highlevelKey } from "@/lib/customer-texts";
+import { highlevelKey, textSyncStatus } from "@/lib/customer-texts";
 import { LEAD_SOURCES, lastGhlLead, missedGhlLeads, type MissedLead } from "@/lib/highlevel-leads";
 import { CopyLink } from "@/components/copy-link";
 import { apnsReady, apnsReasonText } from "@/lib/apns";
@@ -113,15 +113,18 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   const qb = await live("quickbooks", qboStatus);
   // Leads from HighLevel: when the last one came in, and (on request) recent HighLevel contacts that never reached RyzeOS.
   const lastLead = states.highlevel ? null : await lastGhlLead();
+  const texts = states.highlevel ? null : await textSyncStatus();
   let missed: MissedLead[] | null = null, missedError: string | null = null;
   if (sp.ghlcheck && ghl?.ok) { try { missed = await missedGhlLeads(30); } catch (e) { missedError = (e as Error).message; } }
   const az = (d: Date | string) => new Date(d).toLocaleString("en-US", { timeZone: "America/Phoenix", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const gcal = await gcalConnections();
   // Phone notifications: how many people have the app / a browser saved, and Apple's last answer.
-  const [appPeople, webPeople, lastApp] = await Promise.all([
+  const [appPeople, webPeople, lastApp, pushLog] = await Promise.all([
     db.deviceToken.findMany({ distinct: ["userId"], select: { userId: true } }).then((r) => r.length),
     db.pushSubscription.findMany({ distinct: ["userId"], select: { userId: true } }).then((r) => r.length),
-    db.setting.findUnique({ where: { key: LAST_APP_PUSH } }).then((r) => (r?.value ?? null) as LastAppPush | null)]);
+    db.setting.findUnique({ where: { key: LAST_APP_PUSH } }).then((r) => (r?.value ?? null) as LastAppPush | null),
+    db.pushLog.findMany({ orderBy: { createdAt: "desc" }, take: 25, select: { id: true, userId: true, title: true, result: true, ok: true, createdAt: true } })]);
+  const logNames = new Map((await db.user.findMany({ where: { id: { in: [...new Set(pushLog.map((r) => r.userId))] } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
   const site = stripeSite(h);
   const removed = (Object.keys(INTEGRATIONS) as IntegrationId[]).filter((id) => states[id] === "removed");
   const keyList = (keys: Record<string, boolean>, optional: string[] = []) => (
@@ -178,6 +181,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
                 <option value="" disabled>Pick one…</option>
                 {g.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
             <button className="rounded-md bg-violet-700 px-4 py-1.5 text-sm font-medium text-white">Save</button>
+            {glCategory && !g.categories.some((c) => c.id === glCategory) && <span className="text-xs text-amber-800">The saved category isn&apos;t in GoodLeap&apos;s list anymore (test and live keys use different ones). Pick it again and save.</span>}
             {!glCategory && <span className="text-xs text-amber-800">Pick one so quotes can show payment options (usually Home Improvement).</span>}
           </form>
         )}
@@ -246,6 +250,25 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
           })}
           <p className="text-xs text-slate-500">Keep these links private: anyone with one could send RyzeOS fake leads. Texts sent from the HighLevel app also show up here within about 2 minutes.</p>
         </div>
+        {texts && (
+          <div id="ghl-texts" className="space-y-2 border-t border-slate-100 pt-3">
+            <p className="text-sm font-medium text-slate-900">Customer texts (📱 inbox)</p>
+            <p className="flex items-center gap-2 text-sm">{dot(texts.sync ? texts.sync.ok && Date.now() - texts.sync.at < 10 * 60_000 : null)}{texts.sync
+              ? texts.sync.ok
+                ? <span>Last checked HighLevel for new texts {az(new Date(texts.sync.at))}{texts.sync.added ? ` (${texts.sync.added} new)` : ""}. RyzeOS checks every 2 minutes, and every 45 seconds while anyone has it open.</span>
+                : <span>Couldn&apos;t read texts from HighLevel {az(new Date(texts.sync.at))}: {texts.sync.error}</span>
+              : <span>RyzeOS hasn&apos;t checked HighLevel for texts yet.</span>}</p>
+            <p className="flex items-center gap-2 text-sm">{dot(texts.lastWebhook ? true : null)}{texts.lastWebhook
+              ? <span>Instant replies are on: HighLevel last sent a reply {az(new Date(texts.lastWebhook))}.</span>
+              : <span>Instant replies aren&apos;t set up yet (texts still arrive within about a minute). To make them show the second they arrive:</span>}</p>
+            {!texts.lastWebhook && (
+              <ol className="list-decimal space-y-1 pl-6 text-sm text-slate-600">
+                <li>In HighLevel, open <b>Automation → Workflows</b> and click <b>+ Create Workflow → Start from scratch</b>.</li>
+                <li>Click <b>Add New Trigger</b>, pick <b>Customer Replied</b>, add the filter <b>Reply channel is SMS</b>, and save the trigger.</li>
+                <li>Click <b>+</b> under the trigger, pick <b>Webhook</b>, set Method to <b>POST</b>, and paste the <b>Replies link</b> above into URL. Save the action.</li>
+                <li>Name the workflow &quot;RyzeOS replies&quot;, turn on <b>Allow re-entry</b> in its Settings tab, then switch it from Draft to <b>Publish</b> and click <b>Save</b>.</li>
+              </ol>)}
+          </div>)}
         <div id="ghl-leads" className="space-y-2 border-t border-slate-100 pt-3">
           <p className="text-sm font-medium text-slate-900">Leads from HighLevel</p>
           <p className="flex items-center gap-2 text-sm">{dot(lastLead ? true : null)}{lastLead
@@ -366,6 +389,13 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
         {keyList({ APNS_KEY_ID: !!process.env.APNS_KEY_ID?.trim(), APNS_TEAM_ID: !!process.env.APNS_TEAM_ID?.trim(), APNS_KEY: !!process.env.APNS_KEY?.trim() })}
         <p className="text-sm text-slate-600">{appPeople} {appPeople === 1 ? "person has" : "people have"} the app with notifications on · {webPeople} with browser / Home Screen notifications on.</p>
         {lastApp && <p className={`text-sm ${lastApp.ok ? "text-slate-600" : "rounded bg-red-50 px-3 py-2 text-red-800"}`}>Last app notification {az(lastApp.at)}: {lastApp.ok ? "delivered to Apple ✓" : apnsReasonText(lastApp.reason)}</p>}
+        {pushLog.length > 0 && (
+          <details className="border-t border-slate-100 pt-3 text-sm" data-testid="push-log">
+            <summary className="cursor-pointer font-medium text-slate-800">Last {pushLog.length} alerts (who, and whether it reached their phone)</summary>
+            <ul className="mt-2 divide-y divide-slate-100">{pushLog.map((r) => (
+              <li key={r.id} className="py-1.5"><span aria-hidden>{r.ok ? "✅" : "⚠️"}</span> <b className="text-slate-800">{logNames.get(r.userId) ?? "Someone"}</b> · {r.title} <span className="text-xs text-slate-400">{az(r.createdAt)}</span>
+                <div className="pl-6 text-xs text-slate-500">{r.result}</div></li>))}</ul>
+          </details>)}
         <p className="text-sm text-slate-600">Messages, task, appointment and approval alerts reach the App Store app through Apple. Anyone can check their own phone in Messages with <b>Send me a test</b>.</p>
         {!apnsReady() && (
           <ol className="list-decimal space-y-1 border-t border-slate-100 pt-3 pl-5 text-sm text-slate-600">

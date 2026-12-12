@@ -21,13 +21,23 @@ export async function createInvoiceAction(f: FormData) {
   const back = str(f, "back") || "/invoices";
   if (jobId) await ownJob(session, jobId); else await assertCustomer(session, customerId);
   const due = str(f, "dueAt");
+  // Line items (customer page "New invoice"): itemName/itemQty/itemPrice/itemDesc, one of each per row.
+  const all = (k: string) => f.getAll(k).map((v) => String(v).trim());
+  const names = all("itemName"), qtys = all("itemQty"), prices = all("itemPrice"), descs = all("itemDesc");
+  const items = names.map((name, i) => ({ name, description: descs[i] || null, price: prices[i] ?? "",
+    quantity: Number((qtys[i] || "1").replace(/[,\s]/g, "")), unitPrice: Number((prices[i] || "0").replace(/[$,\s]/g, "")) }))
+    .filter((l) => l.name || l.price); // skip blank rows
+  const send = str(f, "then") === "collect";
   let id: string;
   try {
-    id = (await createInvoice({ customerId, jobId, kind: str(f, "kind"), subject: str(f, "subject"), amount: money(f, "amount"),
-      dueAt: due ? new Date(`${due}T23:59:00-07:00`) : null }, session.user.id)).id;
+    if (items.some((l) => l.name && !Number.isFinite(l.unitPrice))) throw new Error("Check the prices: one isn't a number.");
+    if (names.length && !items.length) throw new Error("Add at least one item with a price.");
+    if (items.some((l) => !l.name)) throw new Error("Every item with a price needs a name.");
+    id = (await createInvoice({ customerId, jobId, kind: str(f, "kind") || "standard", subject: str(f, "subject"), amount: money(f, "amount"),
+      dueAt: due ? new Date(`${due}T23:59:00-07:00`) : null, items: names.length ? items : undefined, send }, session.user.id)).id;
   } catch (e) { fail(back, e); }
   refresh();
-  redirect(`/invoices/${id!}`);
+  redirect(`/invoices/${id!}${send ? "?collect=1#pay" : ""}`);
 }
 
 export async function sendInvoiceAction(f: FormData) {

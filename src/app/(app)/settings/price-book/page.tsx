@@ -57,6 +57,7 @@ function ProductForm({ p, defSection, sections, groups, ret, looks, vendors, ser
         <Row label="Price" hint="What the customer pays per unit"><input name="price" type="number" step="0.01" defaultValue={p ? Number(p.price) : ""} className={field} /></Row>
         <Row label="Material cost"><input name="materialCost" type="number" step="0.01" defaultValue={p ? Number(p.materialCost) : ""} className={field} /></Row>
         <Row label="Labor cost"><input name="laborCost" type="number" step="0.01" defaultValue={p ? Number(p.laborCost) : ""} className={field} /></Row>
+        <Row label="Out-of-town extra" hint="Added per unit on out-of-town jobs (block walls: per ft of wall). Blank = the default in Operations & Logistics (sq ft and lin ft items). 0 = never."><input name="drawTownUp" type="number" step="0.01" min={0} defaultValue={cleanProductDraw(p?.drawing)?.townUp ?? ""} placeholder="default" className={field} data-testid="town-up" /></Row>
       </Group>
       <Group title="Design tool: drawing, look & quantity" id="group-design" open={view === "design" || !p}>
         <div className="p-3"><DesignToolFields price={p ? Number(p.price) : null} installItem={installItem} wallInstall={wallInstall} name={p?.name} unit={p?.unit ?? "SQFT"} section={p?.section} draw={cleanProductDraw(p?.drawing)} look={lineLook} sections={drawSections}

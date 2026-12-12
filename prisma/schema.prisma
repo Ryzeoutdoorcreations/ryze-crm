@@ -97,6 +97,7 @@ model User {
   eventShifts        EventShift[]
   timeEntries        TimeEntry[]               @relation("TimeEntryWorker")
   eventLeads         Opportunity[]             @relation("OpportunityEventWorker")
+  eventLeads2        Opportunity[]             @relation("OpportunityEventWorker2")
   noSaleReports      NoSaleReport[]            @relation("NoSaleRep")
   textsSent          TextMessage[]
   photo              UserPhoto?
@@ -315,6 +316,9 @@ model Opportunity {
   event              Event?        @relation(fields: [eventId], references: [id], onDelete: SetNull)
   eventWorkerId      String?
   eventWorker        User?         @relation("OpportunityEventWorker", fields: [eventWorkerId], references: [id], onDelete: SetNull)
+  /// A second brand ambassador who teamed up on the lead (David 2026-12-09). Both get credit and split the ran / sold bonus 50/50.
+  eventWorker2Id     String?
+  eventWorker2       User?         @relation("OpportunityEventWorker2", fields: [eventWorker2Id], references: [id], onDelete: SetNull)
   jobberRequestId    String?       @unique
   /// Lead qualifying, asked on the lead forms (David, 2026-12-05; src/lib/qualify.ts). Timeline: 0_3, 3_6 or later
   qualTimeline       String?
@@ -341,6 +345,7 @@ model Opportunity {
   @@index([customerId])
   @@index([eventId])
   @@index([eventWorkerId])
+  @@index([eventWorker2Id])
   @@index([ownerId])
   @@index([setterId])
 }
@@ -370,6 +375,10 @@ model Appointment {
   id            String                   @id @default(cuid())
   type          String // sales, measure, install, service
   status        String                   @default("scheduled") // scheduled, confirmed, ran, no_show, cancelled
+  /// "Unconfirmed Issued" (David + Ron, 2026-12-09): the customer never confirmed, but the office sends the rep anyway. Status is
+  /// "confirmed" so it goes to the rep and the Sales pipeline like any confirmed appointment; this flag tags it. Cleared when the
+  /// customer or office really confirms (or it goes back to Booked); kept after ran / no-show / cancel so reports can count it.
+  unconfirmedIssued Boolean                @default(false)
   startAt       DateTime
   endAt         DateTime
   customerId    String
@@ -387,6 +396,8 @@ model Appointment {
   confirmation  AppointmentConfirmation?
   /// The rep's quick check-in after a sales appointment that didn't close (src/lib/qualify.ts)
   noSale        NoSaleReport?
+  /// When the rep got the "How did it go?" phone alert after this sales appointment ended (src/lib/no-sale.ts), so it goes once.
+  checkinAlertAt DateTime?
 
   @@index([startAt])
   @@index([customerId])
@@ -554,7 +565,10 @@ model Quote {
   discountStatus       String       @default("none")
   discountApprovedById String?
   createdById          String?
+  /// Internal note (e.g. "Copied from quote #12"); never shown to customers
   notes                String?
+  /// Description of work (David 2026-12-09): the rep's plain-words scope. Customers see it on the proposal and contract; the crew on the work order.
+  workDescription      String?
   approvedOptionId     String?
   approvedByName       String?
   /// Set when the quote was pushed from an ArcSite project (one quote per project)
@@ -575,6 +589,10 @@ model Quote {
   jobberSalesperson    String?
   customFields         Json?
   /// 3D pergola designer (src/lib/pergola-design.ts): size, colors, fans/lights and where they go, top style. Its picture is QuoteImage source "pergola3d".
+  /// Out-of-town prices on (true) or off (false); null = not worked out yet (src/lib/out-of-town.ts)
+  outOfTown            Boolean?
+  /// Price raise (David 2026-12-09): the rep's % markup on every line, folded into each line's price (QuoteLineItem.raiseUp). null/0 = none. src/lib/price-raise.ts
+  raisePercent         Decimal?     @db.Decimal(5, 2)
   pergolaDesign        Json?
   /// 3D BBQ island & fire pit design (src/lib/bbq-design.ts), picture in QuoteImage source "bbq3d"
   bbqDesign            Json?
@@ -629,6 +647,10 @@ model QuoteLineItem {
   designKey   String?
   /// Turf from a site drawing: the 15 ft wide roll lengths to cut, in feet (the quantity is 15 × their total)
   turfRolls   Int[]           @default([])
+  /// Out-of-town extra folded into unitPrice, per unit (src/lib/out-of-town.ts). Reps see an "Out of town" note; customers just see the price.
+  townUp      Decimal?        @db.Decimal(12, 2)
+  /// Price raise folded into unitPrice, per unit (Quote.raisePercent of the price before raising). Customers just see the price.
+  raiseUp     Decimal?        @db.Decimal(12, 2)
   order       Int             @default(0)
   jobberId    String?         @unique
   selections  LineSelection[]
@@ -673,6 +695,8 @@ model Job {
   /// Jobber migration: salesperson name and custom fields
   jobberSalesperson   String?
   customFields        Json?
+  /// Jobber migration: the job's own instructions (Jobber's work order notes for the crew)
+  jobberInstructions  String?
   lineItems           JobLineItem[]
   expenses            JobExpense[]
   timesheets          JobTimesheet[]
@@ -820,6 +844,13 @@ model Payout {
   details       Json?
   note          String?
   finalizedById String?
+  /// Rep commissions (David 2026-12-09): the payday it goes out on (next payday after finalizing; the PM can move it)
+  payDate       DateTime?
+  /// When the money actually went out, how (check, ACH, payroll...) and who marked it paid
+  paidAt        DateTime?
+  paidMethod    String?
+  paidRef       String?
+  paidById      String?
   createdAt     DateTime @default(now())
 
   @@index([jobId])
@@ -1119,6 +1150,8 @@ model Task {
   completedById String?
   /// When the "task is due" reminder went out (src/lib/task-alerts.ts). Cleared when the due date/time changes.
   remindedAt    DateTime?
+  /// A client follow-up a rep scheduled (David 2026-12-09): "call", "text" or "visit". Null = a plain task. See src/lib/follow-ups.ts.
+  followUp      String?
   createdAt     DateTime       @default(now())
   assignees     TaskAssignee[]
 
@@ -1150,6 +1183,8 @@ model CalendarEvent {
   people      User[]   @relation("CalendarEventPeople")
   createdById String
   createdBy   User     @relation("CalendarEventCreator", fields: [createdById], references: [id])
+  /// When the evening-before reminder went out; cleared when the event moves to a new day or time.
+  remindedAt  DateTime?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -1170,6 +1205,9 @@ model TimeOff {
   /// null = booked in RyzeOS. "google" = a busy time read from the person's own Google Calendar (src/lib/google-calendar.ts):
   /// no details are kept, it can't be edited in RyzeOS, and it's replaced on every sync.
   source      String?
+  /// Days booked together (picked several dates, or "repeat every week") share one seriesId so they can be edited or
+  /// deleted together. null = a one-off.
+  seriesId    String?
   createdById String
   createdBy   User     @relation("TimeOffBooker", fields: [createdById], references: [id])
   createdAt   DateTime @default(now())
@@ -1177,6 +1215,7 @@ model TimeOff {
 
   @@index([userId, startAt])
   @@index([startAt])
+  @@index([seriesId])
 }
 
 /// A sales appointment recording from Siro (summary and link; the audio stays in Siro)
@@ -1381,6 +1420,20 @@ model PushSubscription {
 }
 
 /// The RyzeOS iPhone/iPad app's notification address (Apple Push Notification service device token).
+/// What happened to each message alert: sent to which devices, or skipped and why. Kept 7 days (push.ts).
+model PushLog {
+  id        String   @id @default(cuid())
+  userId    String
+  kind      String
+  title     String
+  result    String
+  ok        Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([createdAt])
+}
+
 model DeviceToken {
   id         String   @id @default(cuid())
   userId     String
@@ -1814,7 +1867,7 @@ model Event {
   /// Where the booth is, for the clock-out geofence. Set from the address or with "Use my location here" at the venue.
   latitude       Float?
   longitude      Float?
-  /// census (from the address), device (set at the venue) or approx (city centre only, so no geofence)
+  /// google (Google Maps), census / census_checked (street address via the Census), device (set at the venue) or approx (city centre only, so no geofence)
   locationSource String?
   /// Leaving farther than this from the booth clocks a worker out
   radiusFeet     Int            @default(1000)
@@ -1863,6 +1916,13 @@ model EventStaff {
   ranBonus   Decimal? @db.Decimal(8, 2)
   soldBonus  Decimal? @db.Decimal(8, 2)
   active     Boolean  @default(true)
+  /// Home address, private to managers (David 2026-12-10): mileage is worked out from here to each event, round trip
+  homeStreet String?
+  homeCity   String?
+  homeState  String?
+  homeZip    String?
+  homeLat    Float?
+  homeLng    Float?
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 }
@@ -1902,6 +1962,9 @@ model TimeEntry {
   outLng           Float?
   /// Miles driven that day, home → event → home (mileage pay takes off the first miles set in Settings > Events)
   miles            Float?
+  /// Where the miles came from: auto (driving distance from their home address), estimate (straight line × 1.3 when no
+  /// driving route could be found), manager (typed by a manager, never recalculated), or null (typed before 2026-12-10)
+  milesSource      String?
   /// The last time the app saw them, and the last time it saw them at the booth
   lastSeenAt       DateTime?
   lastSeenInsideAt DateTime?
@@ -2445,6 +2508,9 @@ model SiteDrawing {
   /// Latest picture of the drawing (PNG), made when the quote is filled in
   imageMime     String?
   imageData     Bytes?
+  /// Picture to trace over (Add image: a Moasure layout, screenshot or plot plan); where it sits is data.trace
+  traceMime     String?
+  traceData     Bytes?
   createdById   String?
   updatedById   String?
   createdAt     DateTime @default(now())

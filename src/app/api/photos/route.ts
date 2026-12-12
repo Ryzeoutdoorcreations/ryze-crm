@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { getSession } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { CHUNK, MAX_VIDEO, blobsReady, isTag, savePhoto, uploadTarget } from "@/lib/photos";
+import { canManageGallery } from "@/lib/gallery-access";
 
 const MAX_PHOTO = 4_000_000;
 const num = (v: FormDataEntryValue | null) => { const n = Number(v); return v !== null && v !== "" && Number.isFinite(n) ? n : null; };
@@ -17,7 +18,7 @@ export async function POST(req: Request) {
   const f = await req.formData();
   const str = (k: string) => String(f.get(k) ?? "").trim() || null;
   try {
-    const where = await uploadTarget(s, { customerId: str("customerId"), jobId: str("jobId") });
+    const where = await galleryTarget(s, str("gallery") === "1" ? str("jobId") : null) ?? await uploadTarget(s, { customerId: str("customerId"), jobId: str("jobId") });
     const punchItemId = str("punchItemId"), checkInId = str("checkInId");
     const tag = punchItemId ? "punch" : str("tag") ?? (where.jobId ? "during" : "site_survey");
     if (!punchItemId && !isTag(tag)) throw new Error("Pick a tag for the photo.");
@@ -52,4 +53,15 @@ export async function POST(req: Request) {
   } catch (e) {
     return Response.json({ error: (e as Error).message }, { status: 400 });
   }
+}
+
+/**
+ * Gallery managers (incl. the Marketing Manager, who may not have customer access) adding photos to a finished project
+ * from the Gallery (David 2026-12-09). Only to a job that's in the gallery's reach, and only as After photos.
+ */
+async function galleryTarget(s: NonNullable<Awaited<ReturnType<typeof getSession>>>, jobId: string | null) {
+  if (!jobId || !canManageGallery(s.perms)) return null;
+  const job = await db.job.findUnique({ where: { id: jobId }, select: { customerId: true } });
+  if (!job) throw new Error("Job not found.");
+  return { customerId: job.customerId, jobId };
 }

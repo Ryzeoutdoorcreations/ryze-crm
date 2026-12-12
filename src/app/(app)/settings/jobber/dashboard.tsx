@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { controlJobberRun, disconnectJobber, driveJobber, jobberView, startJobberRun, type JobberView } from "./actions";
+import { controlJobberRun, disconnectJobber, skipJobberStep, driveJobber, jobberView, startJobberRun, type JobberView } from "./actions";
 
 const MODE: Record<string, string> = { full: "Full migration", incremental: "Sync changes", dry_run: "Dry run (check only)" };
 const STATUS: Record<string, [string, string]> = {
@@ -112,10 +112,15 @@ export default function JobberDashboard({ initial, callback }: { initial: Jobber
               <div className="mt-1 h-2.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-violet-600 transition-all" style={{ width: `${Math.round(run.progress * 100)}%` }} /></div>
               {run.since && <p className="mt-1 text-xs text-slate-500">Changes since {when(run.since)}</p>}
             </div>
+            {run.status === "running" && (run.wait || run.lastStepAt) && (
+              <p className="text-xs text-slate-500" data-testid="jobber-wait">{run.wait ? `${run.wait.why}. ` : ""}{run.lastStepAt ? `Last worked on ${when(run.lastStepAt)}.` : ""}</p>)}
             {run.error && <p className="rounded-lg bg-amber-50 p-2 text-sm text-amber-900">Last problem: {run.error}{run.status === "paused" ? " · Tap Resume to try again." : " · Retrying."}</p>}
             <div className="flex flex-wrap gap-2">
               {run.status === "running" && <button disabled={busy} onClick={() => act(() => controlJobberRun(run.id, "pause"))} className={`${btn} border border-slate-300 text-slate-700`}>Pause</button>}
               {run.status === "paused" && <button disabled={busy} onClick={() => act(() => controlJobberRun(run.id, "resume"))} className={`${btn} bg-violet-600 text-white`}>Resume</button>}
+              {run.status === "running" && run.skippable && (
+                <button disabled={busy} onClick={() => act(() => skipJobberStep(run.id, run.phase), `Skip the rest of ${run.phaseLabel} for now and go on to the next step? What's already read stays. Run Full migration again later (overnight is best) to finish it.`)}
+                  className={`${btn} border border-slate-300 text-slate-700`}>Skip {run.phaseLabel}</button>)}
               {["running", "paused"].includes(run.status) && <button disabled={busy} onClick={() => act(() => controlJobberRun(run.id, "cancel"), "Stop this run? What it already copied stays (you can undo it).")} className={`${btn} border border-slate-300 text-slate-700`}>Cancel</button>}
             </div>
             <div className="-mx-4 overflow-x-auto sm:mx-0">
@@ -127,7 +132,7 @@ export default function JobberDashboard({ initial, callback }: { initial: Jobber
                 <tbody>
                   {run.rows.map((r) => (
                     <tr key={r.key} className={`border-b border-slate-100 ${r.state === "now" ? "bg-violet-50" : ""}`}>
-                      <td className="px-4 py-2 sm:px-2"><span className="mr-1.5">{r.state === "done" ? "✓" : r.state === "now" ? "▸" : "·"}</span>{r.label}</td>
+                      <td className="px-4 py-2 sm:px-2"><span className="mr-1.5">{r.s?.skippedPhase ? "⤼" : r.state === "done" ? "✓" : r.state === "now" ? "▸" : "·"}</span>{r.label}{r.s?.skippedPhase && <span className="ml-1 text-xs text-slate-500">(skipped)</span>}</td>
                       <td className="px-2 py-2 text-right tabular-nums">{fmt(r.s?.total)}</td><td className="px-2 py-2 text-right tabular-nums">{fmt(r.s?.fetched)}</td>
                       <td className="px-2 py-2 text-right tabular-nums">{fmt(r.s?.created)}</td><td className="px-2 py-2 text-right tabular-nums">{fmt(r.s?.updated)}</td>
                       <td className="px-2 py-2 text-right tabular-nums text-slate-500">{fmt(r.s?.unchanged)}</td>

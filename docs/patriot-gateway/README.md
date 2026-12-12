@@ -19,7 +19,7 @@ Source: David's Google Doc "Patriot API" (pasted from docs.patriotssecure.com), 
 | Save card to wallet | `POST /customers/{id}/payment-methods` with `source: "ref-<transaction id>"` | "Create Payment Method From Source". Falls back to `tkn-<card_ref>`. 409 = already in the wallet: we match it by last 4 + expiry. Stored in `SavedCard.paymentMethodId`. |
 | List wallet | `GET /customers/{id}/payment-methods?type=card` | The invoice page lists every card in the wallet when charging card on file. |
 | Remove card | `DELETE /payment-methods/{id}` | "Remove card" on the invoice page. |
-| Refund / void | `POST /transactions/reversal` `{reference_number, amount?}` | No amount: void if unsettled, full refund if settled. With amount: **adjust** (lowers the charge) if unsettled, refund if settled. Void answer has no new reference number. |
+| Refund / void | `POST /transactions/reversal` `{reference_number, amount?}` | No amount: void if unsettled, full refund if settled. With amount: **adjust** (lowers the charge) if unsettled, refund if settled. Void answer has no new reference number. Needs Charge + Void + Refund on the source key. On error **00080** ("Transaction type not allowed from this source" = key missing a permission) RyzeOS reads `GET /transactions/{id}` and calls just `/transactions/void` (unsettled, full) or `/transactions/refund` (settled); partial unsettled needs Adjust. If that's refused too, the invoice page names the permission to tick in Control Panel > Source Management. |
 | Sync refunds/voids done in Tricera | `GET /transactions?date_from=…` | Every 5 minutes + webhook `/api/public/patriot?key=…`. Voided originals, refunds (type refund/credit) and adjusts are put on the invoice once. |
 
 ### Declines

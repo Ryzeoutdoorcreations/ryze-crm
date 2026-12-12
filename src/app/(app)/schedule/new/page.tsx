@@ -7,7 +7,8 @@ import { listReps } from "@/lib/reps";
 import { pickableReps } from "@/lib/rep-pick";
 import { ymd } from "@/lib/day-map";
 import { customerScope } from "@/lib/scope";
-import { formWhen, canEditEvent, canBookTimeOffFor } from "@/lib/calendar-items";
+import { formWhen, canEditEvent, canBookTimeOffFor, seriesInfo } from "@/lib/calendar-items";
+import { TimeOffWhen } from "@/components/schedule/time-off-when";
 import { TimeSelect } from "@/components/time-select";
 import { LiveBookingMap } from "@/components/live-booking-map";
 import { CustomerField, type CustomerHit } from "@/components/schedule/customer-field";
@@ -15,15 +16,18 @@ import { AddressPick, type AddressOption } from "@/components/schedule/address-p
 import { OpenSlotsPicker } from "@/components/slots/open-slots-picker";
 import { canSeeSlots } from "@/lib/slot-access";
 import { PROPERTY_ORDER } from "@/lib/properties";
-import { bookCustomerAppointmentAction, saveTaskAction, saveEventAction, saveTimeOffAction } from "../actions";
+import { FollowUpDay } from "@/components/schedule/follow-up-when";
+import { FOLLOW_UP_HOW, FOLLOW_UP_ICON } from "@/lib/follow-ups";
+import { addDays } from "@/lib/day-map";
+import { bookCustomerAppointmentAction, scheduleFollowUpAction, saveTaskAction, saveEventAction, saveTimeOffAction } from "../actions";
 
-const TYPES = { appointment: "Sales appointment", task: "Task", event: "Event", timeoff: "Time off" } as const;
+const TYPES = { appointment: "Sales appointment", followup: "Follow-up", task: "Task", event: "Event", timeoff: "Time off" } as const;
 type Type = keyof typeof TYPES;
 const field = "w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base";
 const lab = "block space-y-1 text-sm font-medium text-slate-700";
 
-/** The forms behind the Calendar's + button: sales appointment (existing customer), task, event, time off. Also edits. */
-export default async function NewCalendarItem({ searchParams }: { searchParams: Promise<{ type?: string; day?: string; id?: string; customer?: string; from?: string; error?: string }> }) {
+/** The forms behind the Calendar's + button: sales appointment (existing customer), client follow-up, task, event, time off. Also edits. */
+export default async function NewCalendarItem({ searchParams }: { searchParams: Promise<{ type?: string; day?: string; id?: string; customer?: string; from?: string; appt?: string; error?: string }> }) {
   const session = await requireAccess("scheduling");
   const { user, perms } = session;
   const sp = await searchParams;
@@ -33,7 +37,7 @@ export default async function NewCalendarItem({ searchParams }: { searchParams: 
   const canBook = can(perms, "scheduling", "create");
   const manager = !user.role.ownRecordsOnly && can(perms, "scheduling", "edit");
   const id = sp.id ?? "";
-  const self = `/schedule/new?${new URLSearchParams(Object.entries({ type, day, id, customer: sp.customer, from: sp.from }).filter(([, v]) => v) as [string, string][])}`;
+  const self = `/schedule/new?${new URLSearchParams(Object.entries({ type, day, id, customer: sp.customer, from: sp.from, appt: sp.appt }).filter(([, v]) => v) as [string, string][])}`;
 
   const team = await db.user.findMany({ where: { deletedAt: null, active: true, role: { key: { notIn: ["installer", "pergola_installer"] } } }, orderBy: { name: "asc" }, select: { id: true, name: true } });
 
@@ -46,11 +50,12 @@ export default async function NewCalendarItem({ searchParams }: { searchParams: 
   if (id && !task && !event && !off) notFound();
   if (event && !canEditEvent(session, event.createdById)) notFound();
   if (off && (off.source === "google" || !canBookTimeOffFor(session, off.userId))) notFound();
+  const offSeries = off ? await seriesInfo(off.seriesId, off.userId, off.startAt) : null;
   if (task && user.role.ownRecordsOnly && task.createdById !== user.id && !task.assignees.some((a) => a.userId === user.id)) notFound();
 
   const asHit = (c: { id: string; displayName: string; billingStreet1: string | null; billingCity: string | null; billingZip: string | null } | null | undefined): CustomerHit | null =>
     c ? { id: c.id, name: c.displayName, street: c.billingStreet1 ?? "", city: c.billingCity ?? "", zip: c.billingZip ?? "" } : null;
-  const preCustomer = sp.customer ? await db.customer.findFirst({ where: { id: sp.customer, AND: [customerScope(session)] }, select: { id: true, displayName: true, billingStreet1: true, billingCity: true, billingZip: true,
+  const preCustomer = sp.customer ? await db.customer.findFirst({ where: { id: sp.customer, AND: [customerScope(session)] }, select: { id: true, displayName: true, assignedToId: true, billingStreet1: true, billingCity: true, billingZip: true,
     properties: { orderBy: PROPERTY_ORDER, select: { id: true, name: true, street1: true, city: true, zip: true } },
     opportunities: { where: { stage: { isWon: false, isLost: false } }, orderBy: { updatedAt: "desc" }, take: 1, select: { id: true, title: true, stage: { select: { key: true, name: true } } } } } }) : null;
   // Booked from the customer's page (Ron, 2026-12-08): back goes to the customer, and booking returns there.
@@ -61,6 +66,10 @@ export default async function NewCalendarItem({ searchParams }: { searchParams: 
   const openDeal = type === "appointment" ? preCustomer?.opportunities[0] ?? null : null;
   const freshDeal = !!openDeal && ["new_lead", "contact_attempted"].includes(openDeal.stage.key);
 
+  // Follow-up from an appointment card: the appointment's rep is the default "for" (managers can change it).
+  const fromAppt = type === "followup" && sp.appt && preCustomer ? await db.appointment.findFirst({ where: { id: sp.appt, customerId: preCustomer.id }, select: { assignedToId: true } }) : null;
+
+  const reps = type === "followup" && manager ? await listReps() : [];
   const tabs = (Object.keys(TYPES) as Type[]).filter((t) => (t === "appointment" || t === "event" ? canBook : true));
   if (!tabs.includes(type)) notFound();
   const editing = !!id;
@@ -142,6 +151,45 @@ export default async function NewCalendarItem({ searchParams }: { searchParams: 
         </form>
       )}
 
+      {type === "followup" && (() => {
+        const defRep = fromAppt?.assignedToId ?? preCustomer?.assignedToId ?? user.id;
+        const startDay = day > today ? day : addDays(today, 1);
+        return (
+          <form action={scheduleFollowUpAction} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4">
+            <input type="hidden" name="back" value={self} />
+            {fromCustomer && <input type="hidden" name="from" value="customer" />}
+            {sp.appt && <input type="hidden" name="appointmentId" value={sp.appt} />}
+            <div className="space-y-1"><p className="text-sm font-medium text-slate-700">Client</p><CustomerField initial={asHit(preCustomer)} required /></div>
+            <fieldset className="space-y-1.5">
+              <legend className="text-sm font-medium text-slate-700">How</legend>
+              <div className="grid grid-cols-3 gap-2">
+                {(Object.keys(FOLLOW_UP_HOW) as (keyof typeof FOLLOW_UP_HOW)[]).map((h) => (
+                  <label key={h} className="flex cursor-pointer select-none flex-col items-center gap-1 rounded-xl border border-slate-300 bg-white py-3 text-base font-medium text-slate-700 has-[:checked]:border-violet-500 has-[:checked]:bg-violet-100 has-[:checked]:text-violet-900">
+                    <input type="radio" name="how" value={h} defaultChecked={h === "call"} className="sr-only" />
+                    <span className="text-2xl" aria-hidden>{FOLLOW_UP_ICON[h]}</span>{FOLLOW_UP_HOW[h]}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <div className="space-y-1"><p className="text-sm font-medium text-slate-700">Day</p><FollowUpDay today={today} initial={startDay} className={field} /></div>
+            <div className="grid grid-cols-2 gap-3">
+              <label className={lab}><span>Time</span><TimeSelect name="time" defaultValue="10:00" required className={field} /></label>
+              {manager ? (
+                <label className={lab}><span>For</span>
+                  <select name="repId" defaultValue={defRep} className={field}>
+                    <option value={user.id}>Me</option>
+                    {pickableReps(reps, defRep).filter((r) => r.id !== user.id).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                  </select></label>
+              ) : <div className={lab}><span className="block">For</span><span className="block py-2.5 text-base text-slate-900">You</span></div>}
+            </div>
+            <label className={lab}><span>What about? <span className="font-normal text-slate-500">(optional)</span></span>
+              <input name="note" placeholder="e.g. Check if they talked it over, send revised quote" className={field} /></label>
+            <p className="rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-600">It goes on the Calendar and the client&apos;s page, and your phone gets a reminder 15 minutes before.</p>
+            <button className="w-full rounded-xl bg-violet-700 px-4 py-3 text-base font-semibold text-white sm:w-auto">Schedule follow-up</button>
+          </form>
+        );
+      })()}
+
       {type === "task" && (() => {
         const w = task ? { day: ymd(task.dueAt), time: task.hasTime ? task.dueAt.toLocaleTimeString("en-GB", { timeZone: "America/Phoenix", hour: "2-digit", minute: "2-digit", hour12: false }) : "" } : { day, time: "" };
         return (
@@ -177,7 +225,7 @@ export default async function NewCalendarItem({ searchParams }: { searchParams: 
       })()}
 
       {type === "timeoff" && (() => {
-        const w = off ? formWhen(off) : { day, endDay: day, start: "", end: "" };
+        const w = off ? formWhen(off) : { day, endDay: day, start: "09:00", end: "12:00" };
         return (
           <form action={saveTimeOffAction} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4">
             <input type="hidden" name="back" value={self} /><input type="hidden" name="id" value={id} />
@@ -185,7 +233,7 @@ export default async function NewCalendarItem({ searchParams }: { searchParams: 
               <label className={lab}><span>Who&apos;s off</span>
                 <select name="userId" defaultValue={off?.userId ?? user.id} className={field}>{team.map((u) => <option key={u.id} value={u.id}>{u.name}{u.id === user.id ? " (me)" : ""}</option>)}</select></label>
             ) : <input type="hidden" name="userId" value={user.id} />}
-            {whenFields(w, off?.allDay ?? true)}
+            <TimeOffWhen {...w} allDay={off?.allDay ?? true} today={today} series={editing ? offSeries : undefined} />
             <label className={lab}><span>Reason <span className="font-normal text-slate-500">(optional)</span></span><input name="reason" defaultValue={off?.reason ?? ""} placeholder="Vacation, doctor, family…" className={field} /></label>
             <p className="rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-600">A sales rep&apos;s time off takes their spot out of Open slots and online booking, and they can&apos;t be given appointments while they&apos;re off.</p>
             <button className="w-full rounded-xl bg-violet-700 px-4 py-3 text-base font-semibold text-white sm:w-auto">{editing ? "Save time off" : "Book time off"}</button>

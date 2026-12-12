@@ -81,7 +81,7 @@ export function AppNav({ items, tabs, user, role, logout, messages, texts, theme
   return (
     <>
       {/* Top bar (all screens) */}
-      <header className="sticky top-0 z-30 flex items-center gap-2 sm:gap-3 border-b border-white/10 bg-slate-900 px-4 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] text-white">
+      <header className="sticky top-0 z-30 print:hidden flex items-center gap-2 sm:gap-3 border-b border-white/10 bg-slate-900 px-4 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] text-white">
         <Link href="/" className="flex items-center gap-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/ryze-logo.png" alt="" className="h-8 w-8 rounded-md bg-black object-contain" />
@@ -95,7 +95,7 @@ export function AppNav({ items, tabs, user, role, logout, messages, texts, theme
       </header>
 
       {/* Bottom bar (all screens): the main screens, big enough for a thumb, plus "More" */}
-      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
+      <nav className="fixed inset-x-0 bottom-0 z-40 print:hidden border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
         <div className="mx-auto flex max-w-4xl lg:max-w-5xl">
         {tabItems.map((n, i) => link(n, `${barPlace(n.href, i)} flex-1 flex-col items-center gap-0.5 py-2 text-[11px] md:text-xs text-slate-500 aria-[current=page]:text-violet-700`, true))}
         <button type="button" data-tour-nav="more" onClick={() => setOpen(true)} className="order-last flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] md:text-xs text-slate-500">

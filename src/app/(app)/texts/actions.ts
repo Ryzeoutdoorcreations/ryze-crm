@@ -1,11 +1,17 @@
 "use server";
 import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
-import { createLead } from "@/lib/leads";
+import { countTextAsTry, createLead } from "@/lib/leads";
+import { can } from "@/lib/permissions";
+import { draftFollowUpText, isDraftStyle } from "@/lib/ai/follow-up-draft";
 import { readTextMediaToken, saveTextMedia, textMediaUrl, TEXT_MEDIA_PER_TEXT } from "@/lib/text-media";
-import { assertTextCustomer, canSendTexts, claimTexts, seesUnknownTexts, sendCustomerText, syncCustomerTexts, textCustomerScope, textsAllowed } from "@/lib/customer-texts";
+import { assertTextCustomer, canSendTexts, claimTexts, seesUnknownTexts, sendCustomerText, syncCustomerTexts, syncTextsSoon, textCustomerScope, textsAllowed } from "@/lib/customer-texts";
+
+/** How an Onyx-drafted follow-up text starts on the timeline (the daily brief counts these). */
+const ONYX_FOLLOW_UP = "✨ Follow-up text sent";
 
 export type TextRow = { id: string; direction: "in" | "out"; body: string; media: string[]; status: string | null; error: string | null; at: string; by: string | null };
 
@@ -53,7 +59,21 @@ export async function uploadTextPictureAction(customerId: string, form: FormData
 }
 
 /** Sends a text to a customer from their conversation, with any pictures uploaded for it (MMS). */
-export async function sendTextAction(customerId: string, body: string, pictures: string[] = []): Promise<{ error?: string; row?: TextRow }> {
+/**
+ * ✨ Onyx draft (David 2026-12-11): writes a personal follow-up text from the customer's notes, check-in and quote. It only
+ * fills the reply box; the person reads it and taps Send. Needs Onyx (AI) on their role and the right to send texts.
+ */
+export async function draftFollowUpAction(customerId: string, style: string = "friendly", previous?: string | null): Promise<{ error?: string; text?: string }> {
+  const s = await session();
+  if (!canSendTexts(s.perms)) return { error: "Your role can read texts but not send them." };
+  if (!can(s.perms, "ai")) return { error: "Onyx isn't turned on for your role." };
+  await assertTextCustomer(s, customerId);
+  const r = await draftFollowUpText(customerId, s, isDraftStyle(style) ? style : "friendly", previous);
+  if (r.text) await audit(s.user.id, "customer", customerId, "onyx_draft", { style });
+  return r;
+}
+
+export async function sendTextAction(customerId: string, body: string, pictures: string[] = [], onyx = false): Promise<{ error?: string; row?: TextRow }> {
   const s = await session();
   if (!canSendTexts(s.perms)) return { error: "Your role can read texts but not send them." };
   await assertTextCustomer(s, customerId);
@@ -64,7 +84,11 @@ export async function sendTextAction(customerId: string, body: string, pictures:
     const media = ids.map((id) => found.find((m) => m.id === id)).filter((m) => !!m).map(textMediaUrl);
     if (pictures.length && !media.length) return { error: "That picture didn't upload. Add it again." };
     const m = await sendCustomerText(customerId, body, s.user.id, media);
-    await audit(s.user.id, "customer", customerId, "text", { textId: m.id, ...(media.length ? { pictures: media.length } : {}) });
+    await audit(s.user.id, "customer", customerId, "text", { textId: m.id, ...(media.length ? { pictures: media.length } : {}), ...(onyx ? { onyx: true } : {}) });
+    // An Onyx follow-up goes on the open deal's timeline, so the deal shows it was worked (and the daily brief can count them).
+    if (onyx) await logOnyxFollowUp(customerId, body, s.user.id).catch((e) => console.error("onyx follow-up log", e));
+    // Texting a lead counts as a try on the Lead pipeline (one per burst of texts).
+    if (await countTextAsTry(customerId, s.user.id).catch((e) => { console.error("text try failed", e); return false; })) { revalidatePath("/new-leads"); revalidatePath("/leads"); }
     await db.textMessage.updateMany({ where: { customerId, direction: "in", readAt: null }, data: { readAt: new Date() } });
     return { row: toRow({ ...m, user: { name: s.user.name } }) };
   } catch (e) { return { error: (e as Error).message }; }
@@ -97,4 +121,17 @@ export async function attachNumberAction(formData: FormData) {
   await db.textMessage.updateMany({ where: { customerId: null, phone }, data: { customerId: found[0].id } });
   await db.activity.create({ data: { type: "note", body: `Texts from ${phone} were attached to this customer.`, customerId: found[0].id, userId: s.user.id } });
   redirect(`/texts/${found[0].id}`);
+}
+
+/** The Texts inbox asks GoHighLevel for anything new (unless someone just did). Returns how many texts came in. */
+export async function checkTextsNowAction(): Promise<number> {
+  await session();
+  return (await syncTextsSoon("inbox", 15_000)).added ?? 0;
+}
+
+async function logOnyxFollowUp(customerId: string, body: string, userId: string) {
+  const opp = await db.opportunity.findFirst({ where: { customerId, stage: { isWon: false, isLost: false } }, orderBy: { updatedAt: "desc" }, select: { id: true } });
+  const text = body.trim().replace(/\s+/g, " ");
+  await db.activity.create({ data: { type: "text", body: `${ONYX_FOLLOW_UP}: ${text.length > 180 ? `${text.slice(0, 179)}…` : text}`, customerId, opportunityId: opp?.id ?? null, userId } });
+  if (opp) await db.opportunity.update({ where: { id: opp.id }, data: { updatedAt: new Date() } });
 }

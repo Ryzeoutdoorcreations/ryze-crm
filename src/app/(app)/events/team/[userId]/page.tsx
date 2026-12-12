@@ -6,7 +6,9 @@ import { can } from "@/lib/permissions";
 import { phone, usd } from "@/lib/format";
 import { PeriodPicker, WorkerPeriod } from "@/components/events/worker-period";
 import { addDay, eventConfig, payPeriod } from "@/lib/events";
-import { removeStaffAction, updateStaffAction } from "../../actions";
+import { removeStaffAction, saveHomeAction, updateStaffAction } from "../../actions";
+import { AddressFields } from "@/components/address-fields";
+import { placesReady } from "@/lib/places";
 
 const input = "mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-base sm:text-sm";
 
@@ -49,6 +51,18 @@ export default async function TeamMemberPage({ params, searchParams }: { params:
           </form>
         </details>
       )}
+
+      <details className="rounded-xl border border-slate-200 bg-white p-4" open={staff.homeLat == null}>
+        <summary className="cursor-pointer font-semibold text-slate-900">🏠 Home address{staff.homeLat == null
+          ? <span className="ml-1 font-normal text-amber-700">· needed for mileage</span>
+          : <span className="ml-1 font-normal text-slate-500">· {[staff.homeStreet, staff.homeCity].filter(Boolean).join(", ")}</span>}</summary>
+        <form action={saveHomeAction} className="mt-3 space-y-2">
+          <input type="hidden" name="userId" value={userId} />
+          <AddressFields lookup={placesReady()} initial={{ street: staff.homeStreet, city: staff.homeCity, zip: staff.homeZip }} inputClass="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-base sm:text-sm" />
+          <p className="text-xs text-slate-500">Only managers see this. Each day they work, miles are worked out for them: driving distance from here to the event and back, minus {cfg.deductMiles} miles, at ${cfg.mileageRate} a mile. They can&apos;t change their own miles; you can, under Fix this entry.</p>
+          <button className="rounded-lg bg-violet-700 px-4 py-2 text-sm font-medium text-white">Save home address</button>
+        </form>
+      </details>
 
       <PeriodPicker base={`/events/team/${userId}`} period={period} />
       <WorkerPeriod userId={userId} period={period} manage showPay={pay} back={back} events={events} />

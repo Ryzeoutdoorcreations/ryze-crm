@@ -4,6 +4,7 @@
  * leads page, at most every 10 minutes, so they keep working even if the hourly job is not set up.
  */
 import { closeOverdueClocks, locateNewEvents } from "./events";
+import { fillMiles } from "./event-miles";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { db } from "./db";
 import { moveDeal } from "./sales-flow";
@@ -49,6 +50,9 @@ export async function runAutomations(userId: string | null = null) {
   // Events added in bulk: find each booth's spot from its address for the clock-out geofence.
   const located = await locateNewEvents().catch((e) => { console.error("event lookups", e); return 0; });
   if (located) results.push({ rule: "Event addresses found on the map", moved: located });
+  // Brand ambassador mileage: days still without miles (the event's map spot or their home address came in later).
+  const miled = await fillMiles().catch((e) => { console.error("event miles", e); return 0; });
+  if (miled) results.push({ rule: "Brand ambassador miles worked out", moved: miled });
   // GoodLeap has no webhooks, so loan statuses are checked here (hourly).
   const loans = await refreshOpenLoans().catch((e) => { console.error("GoodLeap refresh", e); return 0; });
   if (loans) results.push({ rule: "GoodLeap loan status check", moved: loans });

@@ -7,10 +7,10 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getSession } from "@/lib/auth";
-import { can } from "@/lib/permissions";
+import { can, canConfirmAppointments, CONFIRM_STATUSES } from "@/lib/permissions";
 import { audit } from "@/lib/audit";
 import { assertCustomer, ownAppointment, ownJob } from "@/lib/scope";
-import { setAppointmentStatus, APPOINTMENT_STATUS } from "@/lib/leads";
+import { setAppointmentStatusOrIssue, STATUS_WORDS } from "@/lib/leads";
 import { setStep } from "@/lib/projects";
 import { autoSendUpdates } from "@/lib/customer-updates";
 import { cleanDrawing } from "@/lib/site-drawing";
@@ -57,11 +57,12 @@ export async function POST(req: Request) {
       revalidatePath(`/jobs/${jobId}`); revalidatePath(`/customers/${job.customerId}`);
     } else if (kind === "appt_status") {
       need("scheduling", "edit");
-      const appointmentId = text(p.appointmentId, 40), status = text(p.status, 20) as keyof typeof APPOINTMENT_STATUS;
-      if (!(status in APPOINTMENT_STATUS)) throw new Refused("Unknown status.");
+      const appointmentId = text(p.appointmentId, 40), status = text(p.status, 20);
+      if (!(status in STATUS_WORDS)) throw new Refused("Unknown status.");
+      if (CONFIRM_STATUSES.includes(status) && !canConfirmAppointments(s.perms, s.user.role.key)) throw new Refused("Only the office confirms appointments.", 403);
       await ownAppointment(s, appointmentId, { running: true });
       if (!(await db.appointment.count({ where: { id: appointmentId } }))) throw new Refused("That appointment was deleted.", 404);
-      await setAppointmentStatus(appointmentId, status, s.user.id);
+      await setAppointmentStatusOrIssue(appointmentId, status, s.user.id);
       for (const path of ["/leads", "/new-leads", "/pipeline", "/calendar", "/schedule"]) revalidatePath(path);
       revalidatePath("/customers", "layout");
     } else if (kind === "step") {

@@ -6,7 +6,7 @@ import { can } from "@/lib/permissions";
 import { usd } from "@/lib/format";
 import { EventsTabs } from "@/components/events/events-tabs";
 import { PeriodPicker } from "@/components/events/worker-period";
-import { hoursLabel, payPeriod, payReport, eventConfig, periodLabel } from "@/lib/events";
+import { addNewAmbassadors, hoursLabel, payPeriod, payReport, eventConfig, periodLabel, HOME_OMIT } from "@/lib/events";
 import { addTeamMemberAction } from "../actions";
 
 const input = "mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-base sm:text-sm";
@@ -18,10 +18,11 @@ export default async function EventsTeamPage({ searchParams }: { searchParams: P
   const pay = can(perms, "events", "approve");
   const cfg = await eventConfig();
   const period = payPeriod(cfg.payPeriod, Math.min(0, Math.round(Number(sp.p) || 0)));
+  await addNewAmbassadors().catch(() => {});
   const [{ rows }, others, me] = await Promise.all([
     payReport(period),
     db.user.findMany({ where: { active: true, deletedAt: null, eventStaff: { is: null } }, orderBy: { name: "asc" }, select: { id: true, name: true, role: { select: { name: true } } } }),
-    db.eventStaff.findUnique({ where: { userId: user.id } }),
+    db.eventStaff.findUnique({ where: { userId: user.id }, omit: HOME_OMIT }),
   ]);
   let fresh: { name: string; email: string; password: string; sent?: boolean; reason?: string | null } | null = null;
   try { const raw = (await cookies()).get("ryze_event_newpw")?.value; fresh = raw ? JSON.parse(raw) : null; } catch { /* ignore */ }
@@ -64,7 +65,7 @@ export default async function EventsTeamPage({ searchParams }: { searchParams: P
           </Link></li>))}
         {!active.length && <li className="px-4 py-6 text-center text-sm text-slate-500">No brand ambassadors yet. Add your first one below.</li>}
       </ul>
-      {pay && <p className="text-xs text-slate-500">Pay for {periodLabel(period)}: hours × each person&apos;s hourly rate, plus mileage (round trip − {cfg.deductMiles} mi a day, × ${cfg.mileageRate}/mi), plus {usd(cfg.ranBonus)} per ran appointment or {usd(cfg.soldBonus)} per sold one. Change the amounts in <Link href="/settings/events" className="text-violet-700 hover:underline">Settings › Events</Link>.</p>}
+      {pay && <p className="text-xs text-slate-500">Pay for {periodLabel(period)}: hours × each person&apos;s hourly rate, plus mileage (round trip − {cfg.deductMiles} mi a day, × ${cfg.mileageRate}/mi), plus {usd(cfg.ranBonus)} per ran appointment or {usd(cfg.soldBonus)} per sold one (split 50/50 when two brand ambassadors set the lead together). Change the amounts in <Link href="/settings/events" className="text-violet-700 hover:underline">Settings › Events</Link>.</p>}
 
       <details className="rounded-xl border border-slate-200 bg-white p-4" open={!active.length}>
         <summary className="cursor-pointer font-semibold text-slate-900">+ Add a brand ambassador</summary>

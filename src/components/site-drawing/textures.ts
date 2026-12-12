@@ -3,11 +3,11 @@
  * A shape uses its first price book item's drawing swatch (Settings > Price book > Drawing swatch); otherwise a built-in
  * pattern for its type. Runs in the browser: built-in patterns are drawn once on a small canvas and kept as a data URL.
  */
-import { PAVER_COLORS, type DrawFill, type ProductDraw, type Shape } from "@/lib/site-drawing";
+import { categoryForProduct, PAVER_COLORS, surfaceRank, type DrawFill, type ProductDraw, type Shape } from "@/lib/site-drawing";
 
 /** A repeating fill: one copy of `url` covers `ft` feet across (and `h` feet down when the picture isn't square). */
 export type Fill = { key: string; url: string; ft: number; h?: number };
-export type SwatchProduct = { id: string; name?: string; swatch?: boolean; swatchFt?: number | null; v?: number; draw?: ProductDraw | null };
+export type SwatchProduct = { id: string; name?: string; unit?: string; section?: string | null; swatch?: boolean; swatchFt?: number | null; v?: number; draw?: ProductDraw | null };
 
 const cache = new Map<string, string>();
 /** Same numbers every time, so a pattern never shimmers between redraws. */
@@ -153,7 +153,11 @@ export const fillOfChoice = (f: DrawFill): Fill | null => (f.img ? { key: `f-${f
 export function fillFor(s: Shape, products: Map<string, SwatchProduct>): Fill | null {
   if (s.kind !== "area") return null;
   if (s.fill) { const f = fillFromKey(s.fill); if (f) return f; }
-  for (const it of s.items) {
+  // Pavers or turf filled over ground prep (David 2026-12-11): the look comes from the items that show on top, not the prep under them
+  const catOf = (id: string) => { const p = products.get(id); return p?.name && p.unit ? categoryForProduct({ name: p.name, unit: p.unit, section: p.section ?? null, draw: p.draw ?? null }) : null; };
+  const ranked = s.items.map((it) => ({ it, c: catOf(it.productId) })), top = Math.max(0, ...ranked.map((x) => (x.c ? surfaceRank(x.c) : 0)));
+  const showing = top > 0 ? ranked.filter((x) => x.c && surfaceRank(x.c) === top) : ranked;
+  for (const { it } of showing) {
     const p = products.get(it.productId), pat = p?.draw?.pattern;
     if (pat === "none") return p?.draw?.fill ? solidFill(p.draw.fill) : null;
     if (pat) return builtInFill(pat);
@@ -161,6 +165,7 @@ export function fillFor(s: Shape, products: Map<string, SwatchProduct>): Fill | 
   }
   // older drawings saved a putting green item as turf: it still gets the putting green look (David 2026-12-06)
   if (s.category === "turf" && s.items.some((it) => /putting/i.test(products.get(it.productId)?.name ?? ""))) return builtInFill("putting_green");
+  if (top > 0 && surfaceRank(s.category) < top) return builtInFill(showing[0].c!);
   return builtInFill(s.category);
 }
 

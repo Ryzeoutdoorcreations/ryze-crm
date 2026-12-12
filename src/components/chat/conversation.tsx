@@ -1,9 +1,10 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChatMsg, ChatReactionGroup, ChatReplyTo } from "@/lib/chat";
 import { shrinkImage } from "@/components/image-shrinker";
+import { ZoomPhoto } from "@/components/zoom-photo";
 import { useShell } from "./messages-shell";
 import { Avatar, clock, dayLabel, getJson, sameDay } from "./util";
 import { ChannelDetails, type Person } from "./channel-details";
@@ -19,15 +20,42 @@ function Pressable({ onLong, className, children }: { onLong: () => void; classN
   return <div {...press.handlers} className={`select-none [-webkit-touch-callout:none] ${className ?? ""}`}>{children}</div>;
 }
 
+/** Shows its children only if still on screen after `ms` (so a quick send doesn't flash "Sending…" and jump). */
+function Late({ ms, children }: { ms: number; children: React.ReactNode }) {
+  const [show, setShow] = useState(false);
+  useEffect(() => { const t = setTimeout(() => setShow(true), ms); return () => clearTimeout(t); }, [ms]);
+  return show ? <>{children}</> : null;
+}
+
+const byTime = (a: { at: string; state?: string }, b: { at: string; state?: string }) => a.at.localeCompare(b.at) || (a.state ? 1 : 0) - (b.state ? 1 : 0);
+/** Same message, nothing changed (the live check often sends a message again). */
+const sameMsg = (a: ChatMsg, b: ChatMsg) => a.id === b.id && a.body === b.body && a.deleted === b.deleted && !!a.edited === !!b.edited
+  && JSON.stringify(a.reactions ?? []) === JSON.stringify(b.reactions ?? []) && JSON.stringify(a.card ?? null) === JSON.stringify(b.card ?? null)
+  && JSON.stringify(a.replyTo ?? null) === JSON.stringify(b.replyTo ?? null) && a.files.length === b.files.length;
+
 /** Short text for a message in the reply bar and menus. */
 const snippet = (m: { body: string; files?: { mime: string }[]; card?: unknown }) =>
   isGif(m.body) ? "GIF" : m.body.trim() || (m.files?.length ? "📷 Photo" : m.card ? "RyzeOS post" : "");
+
+
+/**
+ * "Looking at it" also needs a touch, click, key or scroll in the last 2 minutes. Without this, a computer left on a
+ * conversation (screen asleep, Chrome still in front) kept marking it read, so the phone never buzzed for it (2026-12-08).
+ */
+const IDLE_MS = 120_000;
+let lastInput = Date.now();
+if (typeof window !== "undefined") {
+  const seen = () => { lastInput = Date.now(); };
+  for (const ev of ["pointerdown", "keydown", "wheel", "touchstart", "scroll"]) window.addEventListener(ev, seen, { passive: true, capture: true });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) seen(); });
+}
 
 export type ConvChannel = {
   id: string; kind: string; title: string; name: string; visibility: string; description: string; muted: boolean; team: boolean;
   members: Person[]; memberCount: number | null;
 };
-type Local = ChatMsg & { state?: "sending" | "failed"; previews?: string[]; retry?: () => void };
+/** `k` keeps a sent message the same on screen when the server's copy replaces the "sending" one (no redraw or photo reload). */
+type Local = ChatMsg & { state?: "sending" | "failed"; previews?: string[]; retry?: () => void; k?: string };
 
 const MAX_FILES = 10, MAX_UPLOAD = 5_500_000;
 const URL_RE = /(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g;
@@ -62,12 +90,171 @@ function useMentions(text: string, box: React.RefObject<HTMLTextAreaElement | nu
   return { list, pick, track };
 }
 
+type RowActions = {
+  sheet: (s: { id: string; grid?: boolean }) => void; react: (id: string, emoji: string) => void; who: (w: { id: string; emoji: string }) => void;
+  reply: (m: Local) => void; remove: (id: string) => void; view: (src: string) => void; jump: (id: string) => void;
+};
+
+/**
+ * One message. Drawn again only when that message (or the one above it) changes, not on every key typed in the
+ * message box or every live check: redrawing every message per key made typing lag on phones (2026-12-10).
+ */
+const MessageRow = memo(function MessageRow({ m, prev, meId, meName, isManager, flash, act }: {
+  m: Local; prev?: Local; meId: string; meName: string; isManager: boolean; flash: boolean; act: RowActions;
+}) {
+  const me = { id: meId, name: meName };
+              const newDay = !prev || !sameDay(prev.at, m.at);
+    const grouped = !newDay && prev && prev.userId === m.userId && new Date(m.at).getTime() - new Date(prev.at).getTime() < 5 * 60_000;
+    const mine = m.userId === me.id;
+    const served = m.state ? [] : m.files.filter((f) => f.mime.startsWith("image/")).map((f) => `/api/messages/file/${f.id}`);
+    // Photos you just sent keep showing from the phone's copy, so they don't blink while the uploaded copy loads.
+    const photos = m.previews?.length ? m.previews : served;
+    const others = m.state ? [] : m.files.filter((f) => !f.mime.startsWith("image/"));
+    const open = () => { if (!m.state) act.sheet({ id: m.id }); };
+    const chips = !m.state && (m.reactions?.length ?? 0) > 0 && (
+      <ReactionChips reactions={m.reactions!} meId={me.id} align={mine ? "end" : "start"} onToggle={(e) => act.react(m.id, e)}
+        onAdd={() => act.sheet({ id: m.id, grid: true })} onWho={(e) => act.who({ id: m.id, emoji: e })} />
+    );
+    const hoverTools = !m.state && (
+      <div className="flex items-center gap-0.5 self-center opacity-60 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100">
+        <button type="button" onClick={() => act.sheet({ id: m.id, grid: true })} aria-label="Add reaction" title="Add reaction" className="hidden rounded-full p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 md:block"><AddReactionIcon className="h-[18px] w-[18px]" /></button>
+        <button type="button" onClick={() => act.reply(m)} aria-label="Reply" title="Reply" className="hidden rounded-full p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 md:block"><ReplyIcon className="h-[18px] w-[18px]" /></button>
+        <button type="button" onClick={open} aria-label="Message options" title="More" className="rounded-full px-1.5 text-slate-400 hover:text-slate-700">⋯</button>
+      </div>
+    );
+    const flashing = flash ? "rounded-2xl bg-amber-100 transition-colors" : "transition-colors";
+    if (m.card?.type === "sale" || m.card?.type === "review") return (
+      <Fragment key={m.id}>
+        {newDay && <div className="my-3 flex items-center gap-3 text-xs font-medium text-slate-400"><span className="h-px flex-1 bg-slate-200" />{dayLabel(m.at)}<span className="h-px flex-1 bg-slate-200" /></div>}
+        <div id={`m-${m.id}`} className={`group mt-4 mb-2 flex flex-col items-center ${flashing}`}>
+          <Pressable onLong={open}>
+            {m.card.type === "sale" ? <SaleCardView card={m.card} id={m.id} at={m.at} /> : <ReviewCardView card={m.card} />}
+          </Pressable>
+          {chips}
+          <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-400">
+            <span>Posted by RyzeOS · {clock(m.at)}</span>
+            <button type="button" onClick={() => act.sheet({ id: m.id, grid: true })} className="opacity-60 hover:text-slate-700 md:opacity-0 md:group-hover:opacity-100">React</button>
+            <button type="button" onClick={() => act.reply(m)} className="opacity-60 hover:text-slate-700 md:opacity-0 md:group-hover:opacity-100">Reply</button>
+            {isManager && <button type="button" onClick={() => act.remove(m.id)} className="opacity-60 hover:text-red-600 md:opacity-0 md:group-hover:opacity-100">Delete</button>}
+          </div>
+        </div>
+      </Fragment>
+    );
+    const q = m.replyTo;
+    return (
+      <Fragment key={m.id}>
+        {newDay && <div className="my-3 flex items-center gap-3 text-xs font-medium text-slate-400"><span className="h-px flex-1 bg-slate-200" />{dayLabel(m.at)}<span className="h-px flex-1 bg-slate-200" /></div>}
+        <div id={`m-${m.id}`} className={`group flex gap-2 ${mine ? "flex-row-reverse" : ""} ${grouped && !q ? "mt-0.5" : "mt-3"} ${flashing}`}>
+          {!mine && <div className="w-8 shrink-0">{(!grouped || q) && <Avatar id={m.userId} name={m.userName} size={32} />}</div>}
+          <div className={`flex min-w-0 max-w-[80%] flex-col md:max-w-[65%] ${mine ? "items-end" : "items-start"}`}>
+            {(!grouped || q) && <div className={`mb-0.5 px-1 text-xs text-slate-500 ${mine ? "text-right" : ""}`}>{!mine && <b className="font-semibold text-slate-700">{m.userName} </b>}{clock(m.at)}</div>}
+            {q && (
+              <button type="button" onClick={() => act.jump(q.id)} aria-label={`Replying to ${q.userName}. Go to that message.`}
+                className={`mb-1 max-w-full rounded-xl border-l-4 border-violet-400 bg-slate-100 px-3 py-1.5 text-left text-[13px] leading-snug ${mine ? "self-end" : "self-start"}`}>
+                <span className="block text-xs font-semibold text-violet-700">↩ {q.userId === me.id ? "You" : q.userName}</span>
+                <span className="line-clamp-2 break-words text-slate-600">{q.deleted ? <i>Message deleted</i> : q.body}</span>
+              </button>
+            )}
+            <Pressable onLong={open} className={`flex max-w-full flex-col ${mine ? "items-end" : "items-start"}`}>
+            {photos.length > 0 && (
+              <div className={`mb-1 grid gap-1 ${photos.length === 1 ? "grid-cols-1" : "grid-cols-2"}`}>
+                {photos.map((src, pi) => (
+                  <button key={pi} type="button" onClick={() => !m.state && served[pi] && act.view(served[pi])} className="overflow-hidden rounded-2xl bg-slate-200">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={src} alt="Photo" loading="lazy" draggable={false} className={`${photos.length === 1 ? "max-h-72 w-auto" : "h-32 w-32 object-cover md:h-40 md:w-40"} transition-opacity duration-300 ${m.state === "sending" ? "opacity-60" : ""}`} />
+                  </button>
+                ))}
+              </div>
+            )}
+            {others.map((f) => <a key={f.id} href={`/api/messages/file/${f.id}?download`} className="mb-1 rounded-xl bg-white px-3 py-2 text-sm text-violet-700 shadow-sm">📎 {f.name}</a>)}
+            {m.body && isGif(m.body) && (
+              <a href={m.body.trim()} target="_blank" rel="noopener noreferrer" draggable={false} className={`overflow-hidden rounded-2xl bg-slate-200 ${m.state === "sending" ? "opacity-60" : ""}`}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={m.body.trim()} alt="GIF" loading="lazy" draggable={false} className="max-h-60 w-auto max-w-full" />
+              </a>
+            )}
+            {m.body && !isGif(m.body) && (
+              <div className={`whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-[15px] leading-snug ${mine ? "bg-violet-600 text-white" : "bg-white text-slate-900 shadow-sm ring-1 ring-slate-100"} transition-opacity duration-300 ${m.state === "sending" ? "opacity-70" : ""}`}>
+                <Linkified text={m.body} meName={mine ? undefined : me.name} />
+              </div>
+            )}
+            </Pressable>
+            {m.edited && !m.state && <div className="px-1 text-[11px] text-slate-400">(edited)</div>}
+            {chips}
+            {m.state === "sending" && <Late ms={1500}><div className="px-1 text-[11px] text-slate-400">Sending…</div></Late>}
+            {m.state === "failed" && <button type="button" onClick={() => m.retry?.()} className="px-1 text-[11px] font-medium text-red-600">Not sent. Tap to try again</button>}
+          </div>
+          {hoverTools}
+        </div>
+      </Fragment>
+    );
+});
+
+/**
+ * The last messages of conversations opened since the app loaded, so switching back to one shows them the instant it's
+ * tapped (loading.tsx) while the server sends the latest. Like Slack, it never waits on a blank screen.
+ */
+const recent = new Map<string, { title: string; avatarId: string; channel: boolean; sub: string; msgs: Local[]; meId: string; meName: string }>();
+const noop: RowActions = { sheet: () => {}, react: () => {}, who: () => {}, reply: () => {}, remove: () => {}, view: () => {}, jump: () => {} };
+
+/** Shown the moment a conversation is tapped, until it opens: its name, and its messages if it was opened before. */
+export function ConversationPlaceholder({ id }: { id?: string }) {
+  const shell = useShell();
+  const scroller = useRef<HTMLDivElement>(null);
+  const seen = id ? recent.get(id) : undefined;
+  const sum = shell.channels.find((c) => c.id === id);
+  const title = sum?.title ?? seen?.title ?? "";
+  const isChannel = sum ? sum.kind === "channel" : seen?.channel ?? true;
+  useLayoutEffect(() => { const el = scroller.current; if (el) el.scrollTop = el.scrollHeight; }, [id]);
+  return (
+    <div className="relative flex h-full min-h-0 flex-col" aria-busy="true">
+      <div className="flex items-center gap-2 border-b border-slate-200 bg-white px-2 py-2 md:px-4">
+        <Link href="/messages" className="rounded-full px-2 py-1 text-2xl leading-none text-violet-700 md:hidden" aria-label="Back to all messages">‹</Link>
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          {title ? <Avatar id={sum?.otherId ?? seen?.avatarId ?? id ?? ""} name={title} size={34} channel={isChannel} /> : <span className="h-[34px] w-[34px] shrink-0 rounded-full bg-slate-200" />}
+          <span className="min-w-0">
+            {title ? <span className="block truncate font-semibold text-slate-900">{title}</span> : <span className="block h-4 w-32 rounded bg-slate-200" />}
+            <span className="block truncate text-xs text-slate-500">{seen?.sub || "\u00a0"}</span>
+          </span>
+        </div>
+      </div>
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="px-3 py-3 md:px-6">
+          {seen ? seen.msgs.map((m, i) => <MessageRow key={m.k ?? m.id} m={m} prev={seen.msgs[i - 1]} meId={seen.meId} meName={seen.meName} isManager={false} flash={false} act={noop} />)
+            : <div className="animate-pulse space-y-4 pt-6">
+                {[60, 40, 75, 50, 35].map((w, i) => (
+                  <div key={i} className={`flex gap-2 ${i % 3 === 2 ? "flex-row-reverse" : ""}`}>
+                    {i % 3 !== 2 && <span className="h-8 w-8 shrink-0 rounded-full bg-slate-200" />}
+                    <span className="h-9 rounded-2xl bg-slate-200" style={{ width: `${w}%` }} />
+                  </div>
+                ))}
+              </div>}
+        </div>
+      </div>
+      <div className="border-t border-slate-200 bg-white px-2 pb-2 pt-2 md:px-4">
+        <div className="flex items-end gap-2">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xl">📷</span>
+          <span className="flex h-10 shrink-0 items-center justify-center rounded-full bg-slate-100 px-2.5 text-xs font-bold text-slate-700">GIF</span>
+          <span className="h-10 flex-1 rounded-2xl border border-slate-300 px-3.5 py-2 text-base text-slate-400">Message</span>
+          <span className="h-10 shrink-0 rounded-full bg-slate-300 px-4 py-2 font-medium text-white">Send</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** One conversation: messages (newest at the bottom), live updates, photos and the message box. */
 export function Conversation({ channel, me, initial, more: initialMore, loadedAt, canManage, isManager, people, blocked: initialBlocked = [] }: {
   channel: ConvChannel; me: { id: string; name: string }; initial: ChatMsg[]; more: boolean; loadedAt: string; canManage: boolean; isManager: boolean; people: Person[]; blocked?: string[];
 }) {
   const router = useRouter();
   const shell = useShell();
+  const meId = me.id;
+  // Sends whose message the live check already put on screen (so the send's own answer doesn't add it twice).
+  const sentEarly = useRef(new Set<string>());
+  // Phone copies of sent photos stay on screen (see MessageRow); free them when leaving the conversation.
+  const blobs = useRef<string[]>([]);
+  useEffect(() => () => blobs.current.forEach((u) => URL.revokeObjectURL(u)), []);
   const [msgs, setMsgs] = useState<Local[]>(initial);
   const [more, setMore] = useState(initialMore);
   const [loadingOld, setLoadingOld] = useState(false);
@@ -78,6 +265,7 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
   const [newBelow, setNewBelow] = useState(0);
   const [details, setDetails] = useState(false);
   const [viewer, setViewer] = useState<string | null>(null);
+  const closeViewer = useCallback(() => setViewer(null), []);
   const [blocked, setBlocked] = useState<string[]>(initialBlocked);
   const [notice, setNotice] = useState("");
   const [gifOpen, setGifOpen] = useState(false);
@@ -94,21 +282,36 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
   const fileInput = useRef<HTMLInputElement>(null);
 
   // Merge new and changed (deleted) messages from the live check.
+  // The live check sends back anything that changed in the last few seconds, often the same messages again: keep the
+  // ones already on screen as they are, so nothing redraws (or flickers) unless it really changed.
   const merge = useCallback((incoming: ChatMsg[]) => {
     if (!incoming.length) return;
     setMsgs((cur) => {
       const byId = new Map(cur.map((m) => [m.id, m]));
-      let added = 0;
-      for (const m of incoming) { if (!byId.has(m.id) && !m.deleted) added++; if (byId.has(m.id) || !m.deleted) byId.set(m.id, m); }
+      let added = 0, changed = false;
+      for (const m of incoming) {
+        const had = byId.get(m.id);
+        if (had && !had.state && sameMsg(had, m)) continue;
+        if (!had && m.deleted) continue;
+        if (!had) {
+          // My own message the live check found before the send finished: swap it in for the "sending" copy.
+          const pending = m.userId === meId ? [...byId.values()].find((x) => x.state === "sending" && x.body === m.body && (x.replyTo?.id ?? null) === (m.replyTo?.id ?? null)) : undefined;
+          if (pending) { byId.delete(pending.id); sentEarly.current.add(pending.id); byId.set(m.id, { ...m, k: pending.id, previews: pending.previews }); changed = true; continue; }
+          added++;
+        }
+        byId.set(m.id, had ? { ...m, k: had.k, previews: had.previews } : m);
+        changed = true;
+      }
+      if (!changed) return cur;
       if (added && !atBottom.current) setNewBelow((n) => n + added);
-      return [...byId.values()].sort((a, b) => a.at.localeCompare(b.at) || (a.state ? 1 : 0) - (b.state ? 1 : 0));
+      return [...byId.values()].sort(byTime);
     });
-  }, []);
+  }, [meId]);
 
   useEffect(() => shell.watch({
     channelId: channel.id,
     after: () => after.current,
-    looking: () => !document.hidden && document.hasFocus(),
+    looking: () => !document.hidden && document.hasFocus() && Date.now() - lastInput < IDLE_MS,
     onMessages: (m, now) => { merge(m); after.current = new Date(new Date(now).getTime() - 10_000).toISOString(); },
     onGone: () => router.push("/messages"),
   }), [shell, channel.id, merge, router]);
@@ -180,15 +383,21 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
       picked.forEach((f) => fd.append("files", f.file, f.file.name));
       try {
         const r = await getJson<{ message: ChatMsg }>("/api/messages/send", { method: "POST", body: fd });
-        setMsgs((cur) => [...cur.filter((m) => m.id !== tempId && m.id !== r.message.id), r.message as Local].sort((a, b) => a.at.localeCompare(b.at) || (a.state ? 1 : 0) - (b.state ? 1 : 0)));
-        picked.forEach((f) => URL.revokeObjectURL(f.url));
+        setMsgs((cur) => {
+          const have = cur.find((m) => m.id === r.message.id);
+          const rest = cur.filter((m) => m.id !== tempId && m.id !== r.message.id);
+          return [...rest, have && sameMsg(have, r.message) ? have : { ...r.message, k: tempId, previews: local.previews }].sort(byTime);
+        });
+        sentEarly.current.delete(tempId);
         shell.pollNow();
       } catch (e) {
+        if (sentEarly.current.has(tempId)) return; // it did arrive; only the answer got lost
         setErr((e as Error).message);
         setMsgs((cur) => cur.map((m) => (m.id === tempId ? { ...m, state: "failed" } : m)));
       }
     };
     local.retry = attempt;
+    blobs.current.push(...(local.previews ?? []));
     atBottom.current = true;
     setMsgs((cur) => [...cur, local]);
     if (gifUrl) setGifOpen(false); else { setText(""); setFiles([]); box.current?.focus({ preventScroll: true }); }
@@ -241,7 +450,7 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
     try {
       const r = await getJson<{ message: ChatMsg }>("/api/messages/edit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: m.id, body }) });
       // Replies quoting it show the new text too.
-      setMsgs((cur) => cur.map((x) => (x.id === m.id ? (r.message as Local) : x.replyTo?.id === m.id ? { ...x, replyTo: { ...x.replyTo, body: r.message.body.slice(0, 200) } } : x)));
+      setMsgs((cur) => cur.map((x) => (x.id === m.id ? { ...r.message, k: x.k, previews: x.previews } : x.replyTo?.id === m.id ? { ...x, replyTo: { ...x.replyTo, body: r.message.body.slice(0, 200) } } : x)));
     } catch (e) {
       setErr((e as Error).message);
       setMsgs((cur) => cur.map((x) => (x.id === m.id ? m : x)));
@@ -274,8 +483,16 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
   const mention = useMentions(text, box, (channel.team || !channel.members.length ? people : channel.members).filter((p) => p.id !== me.id), setText, channel.kind === "channel");
   const starred = !!shell.channels.find((c) => c.id === channel.id)?.starred;
 
-  const shown = msgs.filter((m) => !m.deleted && !blocked.includes(m.userId));
-  const hiddenCount = msgs.filter((m) => !m.deleted && blocked.includes(m.userId)).length;
+  const shown = useMemo(() => msgs.filter((m) => !m.deleted && !blocked.includes(m.userId)), [msgs, blocked]);
+  const hiddenCount = useMemo(() => msgs.filter((m) => !m.deleted && blocked.includes(m.userId)).length, [msgs, blocked]);
+
+  // The message rows get one handler object that never changes, so they don't redraw when the conversation does.
+  const latest = useRef<RowActions>(null!);
+  latest.current = { sheet: setSheet, react: (id, e) => void react(id, e), who: setWho, reply: startReply, remove: (id) => void remove(id), view: setViewer, jump: jumpTo };
+  const act = useMemo<RowActions>(() => ({
+    sheet: (v) => latest.current.sheet(v), react: (id, e) => latest.current.react(id, e), who: (v) => latest.current.who(v),
+    reply: (m) => latest.current.reply(m), remove: (id) => latest.current.remove(id), view: (src) => latest.current.view(src), jump: (id) => latest.current.jump(id),
+  }), []);
 
   // Report a message to the managers, or block (hide) everything from its sender, for you only.
   const report = async (m: Local) => {
@@ -296,6 +513,12 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
       setNotice(on ? `${name} is blocked.` : `${name} is unblocked.`);
     } catch (e) { setErr((e as Error).message); }
   };
+  // Remember the newest messages for an instant redraw the next time this conversation is opened.
+  useEffect(() => {
+    recent.set(channel.id, { title: channel.title, channel: channel.kind === "channel", sub: channel.description || subtitle,
+      avatarId: channel.kind === "dm" ? (channel.members.find((p) => p.id !== me.id)?.id ?? channel.id) : channel.id,
+      msgs: shown.filter((m) => !m.state).slice(-30), meId: me.id, meName: me.name });
+  });
   const subtitle = channel.kind === "dm" ? (channel.members.length > 2 ? `${channel.members.length} people` : "Direct message")
     : channel.team ? "Everyone on the team" : `🔒 Private · ${channel.memberCount} ${channel.memberCount === 1 ? "person" : "people"}`;
 
@@ -326,92 +549,9 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
             <p className="mt-2">{channel.kind === "dm" ? `This is the start of your conversation with ${channel.title}.` : `This is the start of #${channel.name}.`}</p>
           </div>
         )}
-        {shown.map((m, i) => {
-          const prev = shown[i - 1];
-          const newDay = !prev || !sameDay(prev.at, m.at);
-          const grouped = !newDay && prev && prev.userId === m.userId && new Date(m.at).getTime() - new Date(prev.at).getTime() < 5 * 60_000;
-          const mine = m.userId === me.id;
-          const photos = m.state ? (m.previews ?? []) : m.files.filter((f) => f.mime.startsWith("image/")).map((f) => `/api/messages/file/${f.id}`);
-          const others = m.state ? [] : m.files.filter((f) => !f.mime.startsWith("image/"));
-          const open = () => { if (!m.state) setSheet({ id: m.id }); };
-          const chips = !m.state && (m.reactions?.length ?? 0) > 0 && (
-            <ReactionChips reactions={m.reactions!} meId={me.id} align={mine ? "end" : "start"} onToggle={(e) => void react(m.id, e)}
-              onAdd={() => setSheet({ id: m.id, grid: true })} onWho={(e) => setWho({ id: m.id, emoji: e })} />
-          );
-          const hoverTools = !m.state && (
-            <div className="flex items-center gap-0.5 self-center opacity-60 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100">
-              <button type="button" onClick={() => setSheet({ id: m.id, grid: true })} aria-label="Add reaction" title="Add reaction" className="hidden rounded-full p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 md:block"><AddReactionIcon className="h-[18px] w-[18px]" /></button>
-              <button type="button" onClick={() => startReply(m)} aria-label="Reply" title="Reply" className="hidden rounded-full p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 md:block"><ReplyIcon className="h-[18px] w-[18px]" /></button>
-              <button type="button" onClick={open} aria-label="Message options" title="More" className="rounded-full px-1.5 text-slate-400 hover:text-slate-700">⋯</button>
-            </div>
-          );
-          const flashing = flash === m.id ? "rounded-2xl bg-amber-100 transition-colors" : "transition-colors";
-          if (m.card?.type === "sale" || m.card?.type === "review") return (
-            <Fragment key={m.id}>
-              {newDay && <div className="my-3 flex items-center gap-3 text-xs font-medium text-slate-400"><span className="h-px flex-1 bg-slate-200" />{dayLabel(m.at)}<span className="h-px flex-1 bg-slate-200" /></div>}
-              <div id={`m-${m.id}`} className={`group mt-4 mb-2 flex flex-col items-center ${flashing}`}>
-                <Pressable onLong={open}>
-                  {m.card.type === "sale" ? <SaleCardView card={m.card} id={m.id} at={m.at} /> : <ReviewCardView card={m.card} />}
-                </Pressable>
-                {chips}
-                <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-400">
-                  <span>Posted by RyzeOS · {clock(m.at)}</span>
-                  <button type="button" onClick={() => setSheet({ id: m.id, grid: true })} className="opacity-60 hover:text-slate-700 md:opacity-0 md:group-hover:opacity-100">React</button>
-                  <button type="button" onClick={() => startReply(m)} className="opacity-60 hover:text-slate-700 md:opacity-0 md:group-hover:opacity-100">Reply</button>
-                  {isManager && <button type="button" onClick={() => remove(m.id)} className="opacity-60 hover:text-red-600 md:opacity-0 md:group-hover:opacity-100">Delete</button>}
-                </div>
-              </div>
-            </Fragment>
-          );
-          const q = m.replyTo;
-          return (
-            <Fragment key={m.id}>
-              {newDay && <div className="my-3 flex items-center gap-3 text-xs font-medium text-slate-400"><span className="h-px flex-1 bg-slate-200" />{dayLabel(m.at)}<span className="h-px flex-1 bg-slate-200" /></div>}
-              <div id={`m-${m.id}`} className={`group flex gap-2 ${mine ? "flex-row-reverse" : ""} ${grouped && !q ? "mt-0.5" : "mt-3"} ${flashing}`}>
-                {!mine && <div className="w-8 shrink-0">{(!grouped || q) && <Avatar id={m.userId} name={m.userName} size={32} />}</div>}
-                <div className={`flex min-w-0 max-w-[80%] flex-col md:max-w-[65%] ${mine ? "items-end" : "items-start"}`}>
-                  {(!grouped || q) && <div className={`mb-0.5 px-1 text-xs text-slate-500 ${mine ? "text-right" : ""}`}>{!mine && <b className="font-semibold text-slate-700">{m.userName} </b>}{clock(m.at)}</div>}
-                  {q && (
-                    <button type="button" onClick={() => jumpTo(q.id)} aria-label={`Replying to ${q.userName}. Go to that message.`}
-                      className={`mb-1 max-w-full rounded-xl border-l-4 border-violet-400 bg-slate-100 px-3 py-1.5 text-left text-[13px] leading-snug ${mine ? "self-end" : "self-start"}`}>
-                      <span className="block text-xs font-semibold text-violet-700">↩ {q.userId === me.id ? "You" : q.userName}</span>
-                      <span className="line-clamp-2 break-words text-slate-600">{q.deleted ? <i>Message deleted</i> : q.body}</span>
-                    </button>
-                  )}
-                  <Pressable onLong={open} className={`flex max-w-full flex-col ${mine ? "items-end" : "items-start"}`}>
-                  {photos.length > 0 && (
-                    <div className={`mb-1 grid gap-1 ${photos.length === 1 ? "grid-cols-1" : "grid-cols-2"}`}>
-                      {photos.map((src) => (
-                        <button key={src} type="button" onClick={() => !m.state && setViewer(src)} className="overflow-hidden rounded-2xl bg-slate-200">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img src={src} alt="Photo" loading="lazy" draggable={false} className={`${photos.length === 1 ? "max-h-72 w-auto" : "h-32 w-32 object-cover md:h-40 md:w-40"} ${m.state === "sending" ? "opacity-60" : ""}`} />
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  {others.map((f) => <a key={f.id} href={`/api/messages/file/${f.id}?download`} className="mb-1 rounded-xl bg-white px-3 py-2 text-sm text-violet-700 shadow-sm">📎 {f.name}</a>)}
-                  {m.body && isGif(m.body) && (
-                    <a href={m.body.trim()} target="_blank" rel="noopener noreferrer" draggable={false} className={`overflow-hidden rounded-2xl bg-slate-200 ${m.state === "sending" ? "opacity-60" : ""}`}>
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={m.body.trim()} alt="GIF" loading="lazy" draggable={false} className="max-h-60 w-auto max-w-full" />
-                    </a>
-                  )}
-                  {m.body && !isGif(m.body) && (
-                    <div className={`whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-[15px] leading-snug ${mine ? "bg-violet-600 text-white" : "bg-white text-slate-900 shadow-sm ring-1 ring-slate-100"} ${m.state === "sending" ? "opacity-70" : ""}`}>
-                      <Linkified text={m.body} meName={mine ? undefined : me.name} />
-                    </div>
-                  )}
-                  </Pressable>
-                  {m.edited && !m.state && <div className="px-1 text-[11px] text-slate-400">(edited)</div>}
-                  {chips}
-                  {m.state === "sending" && <div className="px-1 text-[11px] text-slate-400">Sending…</div>}
-                  {m.state === "failed" && <button type="button" onClick={() => m.retry?.()} className="px-1 text-[11px] font-medium text-red-600">Not sent. Tap to try again</button>}
-                </div>
-                {hoverTools}
-              </div>
-            </Fragment>
-          );
-        })}
+        {shown.map((m, i) => (
+          <MessageRow key={m.k ?? m.id} m={m} prev={shown[i - 1]} meId={me.id} meName={me.name} isManager={isManager} flash={flash === m.id} act={act} />
+        ))}
        </div>
       </div>
 
@@ -476,23 +616,13 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
             onPaste={(e) => { const imgs = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/")); if (imgs.length) { e.preventDefault(); const dt = new DataTransfer(); imgs.forEach((f) => dt.items.add(f)); void pick(dt.files); } }}
             placeholder="Message"
             className="max-h-[150px] min-h-10 flex-1 resize-none rounded-2xl border border-slate-300 px-3.5 py-2 text-base leading-snug focus:border-violet-500 focus:outline-none" />
-          <button type="button" onClick={() => void send()} disabled={editing ? !text.trim() && !editing.files.length : (!text.trim() && !files.length) || preparing}
+          {/* Keeps the keyboard up on a phone when Send is tapped (it used to drop and pop back up after every message). */}
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => void send()} disabled={editing ? !text.trim() && !editing.files.length : (!text.trim() && !files.length) || preparing}
             className="h-10 shrink-0 rounded-full bg-violet-700 px-4 font-medium text-white disabled:bg-slate-300">{editing ? "Save" : "Send"}</button>
         </div>
       </div>
 
-      {viewer && (
-        <div className="fixed inset-0 z-[60] flex flex-col bg-black/95" role="dialog" aria-modal="true" aria-label="Photo">
-          <div className="flex justify-between p-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
-            <a href={`${viewer}?download`} className="rounded-full bg-white/15 px-4 py-1.5 text-sm text-white">Save</a>
-            <button type="button" onClick={() => setViewer(null)} className="rounded-full bg-white/15 px-4 py-1.5 text-sm text-white">Close</button>
-          </div>
-          <button type="button" onClick={() => setViewer(null)} className="flex min-h-0 flex-1 items-center justify-center p-2" aria-label="Close photo">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={viewer} alt="Photo" className="max-h-full max-w-full object-contain" />
-          </button>
-        </div>
-      )}
+      {viewer && <ZoomPhoto src={viewer} saveHref={`${viewer}?download`} onClose={closeViewer} />}
       {sheet && (() => {
         const m = msgs.find((x) => x.id === sheet.id);
         if (!m) return null;

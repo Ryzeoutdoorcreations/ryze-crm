@@ -10,7 +10,7 @@ import { optionTotals, applyDiscount } from "@/lib/quote-math";
 import { date, phone as fmtPhone } from "@/lib/format";
 import { advanceDeal } from "@/lib/sales-flow";
 import { getSetting } from "@/lib/settings";
-import { paymentOptions } from "@/lib/goodleap";
+import { goodleapReady, refreshMonthlyFactor, savedMonthlyFactor } from "@/lib/goodleap";
 import { applyPick, selectionsForLines } from "@/lib/selections";
 import { recalc } from "@/app/(app)/quotes/actions";
 import { getSession } from "@/lib/auth";
@@ -145,6 +145,9 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
   const [cashPct, finPct, contractTerms, coAddress, coPhone, coRoc] = await Promise.all([depositPercentFor("cash"), depositPercentFor("financing"), getSetting("contracts.terms"),
     getSetting("company.address"), getSetting("company.phone"), getSetting("company.roc")]);
   const sels = await selectionsForLines(q.options.flatMap((o) => o.lineItems));
+  // Price raise (src/lib/price-raise.ts): upgrade prices go up by the same % the line does once picked
+  const raiseM = 1 + Number(q.raisePercent ?? 0) / 100;
+  if (raiseM !== 1) for (const v of sels.values()) for (const g of v) { g.applied = Math.round(g.applied * raiseM * 100) / 100; for (const o of g.options) o.unitDiff = Math.round(o.unitDiff * raiseM * 100) / 100; }
   // Once approved, show only what they picked.
   const shown = done && q.approvedOptionId ? q.options.filter((o) => o.id === q.approvedOptionId) : q.options;
   const options: ProposalOption[] = shown.filter((o) => o.lineItems.length).map((o) => ({
@@ -157,9 +160,10 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
   let monthlyFactor: number | null = null;
   const ref = Math.max(...q.options.map((o) => optionTotals(o.lineItems).price), 0);
   if (ref > 0 && !done) {
-    const po = await paymentOptions(ref).catch(() => null);
-    const best = po?.options.map((o) => o.monthly).filter((m): m is number => !!m).sort((a, b) => a - b)[0];
-    if (best) monthlyFactor = best / ref;
+    // Never hold the proposal up on GoodLeap: use the saved rate, and refresh it after the page is sent.
+    const saved = await savedMonthlyFactor();
+    monthlyFactor = saved.factor;
+    if (saved.stale && (await goodleapReady())) after(() => refreshMonthlyFactor(ref));
   }
   // Financing always starts with the deposit (10% down by default); the monthly is on the rest.
   const downPercent = Number(await getSetting("contracts.depositPercent"));
@@ -240,6 +244,13 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
         {q.status === "changes_requested" && <div className="rounded-3xl bg-amber-50 p-5 text-amber-900">Thanks, we got your change request and will send an updated proposal.</div>}
         {expired && <div className="rounded-3xl bg-white p-5">This proposal has expired. Please contact us for updated pricing.</div>}
         {error && <div className="rounded-3xl bg-red-50 p-5 text-red-800">{error === "colors" ? "Please choose every color and material before signing." : "Please type your name, sign, and tick the box to approve."}</div>}
+        {/* Description of work the rep wrote (David 2026-12-09); the crew sees the same words on the work order */}
+        {q.workDescription && (
+          <section className="rounded-3xl bg-white p-5 sm:p-8" data-testid="work-description">
+            <h2 className="text-xl font-semibold text-slate-900">Scope of work</h2>
+            <p className="mt-2 whitespace-pre-wrap leading-relaxed text-slate-700">{q.workDescription}</p>
+          </section>
+        )}
         {options.length ? (
           <QuoteProposal token={token} options={options} discount={Number(q.discount)} showLinePrices={showLinePrices} monthlyFactor={monthlyFactor} downPercent={downPercent} incentive={incentive} yardUrl={yardImg ? `/q/${token}/image/${yardImg.id}` : null} pergola={pergola} bbq={bbq}
             nextSteps={<NextSteps text={timeline} done={done ? 1 : 0} />}

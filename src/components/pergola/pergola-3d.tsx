@@ -70,16 +70,18 @@ export function buildPergola(d: PergolaDesign, pal: Palette) {
     const backLen = side ? W + 8 : W + 10;
     const backX = side === "left" ? -W / 2 - 0.6 + backLen / 2 : side === "right" ? W / 2 + 0.6 - backLen / 2 : 0;
     const wall = box(backLen, wallH, 0.6, stucco, backX, wallH / 2, back - 0.3);
-    wall.castShadow = false; g.add(wall);
+    wall.castShadow = false; wall.name = "house"; g.add(wall);
     g.add(box(W, BEAM_H, 0.25, postM, 0, H + BEAM_H / 2, back + 0.125));
     // a sliding door so it reads as a house
-    g.add(box(Math.min(8, W * 0.5), 7, 0.1, mat("#9fb3c4", { roughness: 0.2, metalness: 0.4 }), side ? -sideX * 0.15 : 0, 3.5, back + 0.02));
+    const door = box(Math.min(8, W * 0.5), 7, 0.1, mat("#9fb3c4", { roughness: 0.2, metalness: 0.4 }), side ? -sideX * 0.15 : 0, 3.5, back + 0.02);
+    door.name = "house"; g.add(door); // the house parts are left out of "View in your yard" (src/lib/ar-view.ts)
     if (side) {
       const sideLen = D + 8, dir = side === "left" ? -1 : 1;
       const sw = box(0.6, wallH, sideLen, stucco, sideX + dir * 0.3, wallH / 2, back - 0.6 + sideLen / 2);
-      sw.castShadow = false; g.add(sw);
+      sw.castShadow = false; sw.name = "house"; g.add(sw);
       g.add(box(0.25, BEAM_H, D, postM, sideX - dir * 0.125, H + BEAM_H / 2, 0)); // side ledger
-      g.add(box(0.1, 4, 3.5, mat("#9fb3c4", { roughness: 0.2, metalness: 0.4 }), sideX - dir * 0.02, 5, D * 0.1)); // a window
+      const win = box(0.1, 4, 3.5, mat("#9fb3c4", { roughness: 0.2, metalness: 0.4 }), sideX - dir * 0.02, 5, D * 0.1); // a window
+      win.name = "house"; g.add(win);
     }
   }
 

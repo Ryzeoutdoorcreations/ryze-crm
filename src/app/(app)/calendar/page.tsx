@@ -2,10 +2,10 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
-import { can } from "@/lib/permissions";
+import { can, canConfirmAppointments, CONFIRM_STATUSES } from "@/lib/permissions";
 import { phone } from "@/lib/format";
 import { listReps } from "@/lib/reps";
-import { APPOINTMENT_STATUS } from "@/lib/leads";
+import { STATUS_WORDS, UNCONFIRMED_PILL, statusWords } from "@/lib/leads";
 import { AppointmentStatusButtons } from "@/components/offline/appointment-status-buttons";
 import { AssignRep } from "@/components/assign-rep";
 import { regionOf } from "@/lib/geo";
@@ -13,6 +13,7 @@ import { dayMap } from "@/lib/day-map";
 import { appointmentScope, myAppointments } from "@/lib/scope";
 import { ShadowPicker } from "@/components/shadow-picker";
 import { DayMapPanel } from "@/components/day-map-panel";
+import { splitQualifyingNote } from "@/lib/qualify";
 
 const TZ = "America/Phoenix";
 const ymd = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: TZ });
@@ -24,11 +25,13 @@ const STATUS_STYLE: Record<string, string> = {
   scheduled: "bg-sky-100 text-sky-800", confirmed: "bg-teal-100 text-teal-800", ran: "bg-green-100 text-green-800",
   no_show: "bg-amber-100 text-amber-800", cancelled: "bg-slate-200 text-slate-600 line-through",
 };
-const NEXT: Record<string, (keyof typeof APPOINTMENT_STATUS)[]> = {
-  scheduled: ["confirmed", "ran", "no_show", "cancelled"], confirmed: ["ran", "no_show", "cancelled"],
+const NEXT: Record<string, (keyof typeof STATUS_WORDS)[]> = {
+  scheduled: ["confirmed", "unconfirmed", "ran", "no_show", "cancelled"], confirmed: ["ran", "no_show", "cancelled"],
   ran: [], no_show: ["scheduled"], cancelled: ["scheduled"],
 };
-const BUTTON_LABEL: Record<string, string> = { confirmed: "Confirm", ran: "Ran", no_show: "No-show", cancelled: "Cancel", scheduled: "Reopen" };
+/** An "Unconfirmed issued" appointment can still be confirmed if the customer answers later. */
+const nextFor = (a: { status: string; unconfirmedIssued: boolean }) => a.status === "confirmed" && a.unconfirmedIssued ? ["confirmed", ...NEXT.confirmed] : NEXT[a.status] ?? [];
+const BUTTON_LABEL: Record<string, string> = { confirmed: "Confirm", unconfirmed: "Unconfirmed issued", ran: "Ran", no_show: "No-show", cancelled: "Cancel", scheduled: "Reopen" };
 
 export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ day?: string; rep?: string; days?: string }> }) {
   const session = await requireAccess("scheduling");
@@ -55,6 +58,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     db.appointment.count({ where: { ...appointmentScope(session), customer: { isTest: false }, status: "scheduled", startAt: { gte: azMidnight(tomorrow), lt: azMidnight(addDays(tomorrow, 1)) } } }),
   ]);
   const edit = can(perms, "scheduling", "edit");
+  const confirmOk = canConfirmAppointments(perms, user.role.key);
   const days = Array.from({ length: span }, (_, i) => addDays(day, i));
   const q = (o: Record<string, string | undefined>) => {
     const p = new URLSearchParams(Object.entries({ day, rep: sp.rep, days: sp.days, ...o }).filter(([, v]) => v) as [string, string][]);
@@ -84,7 +88,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
       )}
       {tomorrowUnconfirmed > 0 && (
         <Link href={`/calendar?day=${tomorrow}&days=1`} className="block rounded-md bg-sky-50 border border-sky-300 px-4 py-2 text-sm text-sky-900">
-          {tomorrowUnconfirmed} appointment{tomorrowUnconfirmed === 1 ? "" : "s"} tomorrow {tomorrowUnconfirmed === 1 ? "isn't" : "aren't"} confirmed with the customer yet. Confirm first, then assign a rep →</Link>
+          {tomorrowUnconfirmed} appointment{tomorrowUnconfirmed === 1 ? "" : "s"} tomorrow {tomorrowUnconfirmed === 1 ? "isn't" : "aren't"} confirmed with the customer yet. Confirm (or mark Unconfirmed issued), then assign a rep →</Link>
       )}
       <div className="flex flex-wrap gap-2">
         <Link href={q({ days: "1" })} className={chip(span === 1)}>Day</Link>
@@ -118,20 +122,21 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                   {a.customer.phone && <a href={`tel:${a.customer.phone}`} className="text-violet-700 text-sm">{phone(a.customer.phone)}</a>}
                   <span className="text-sm text-slate-500">{[a.customer.billingStreet1, a.customer.billingCity].filter(Boolean).join(", ")}{a.customer.billingCity ? ` · ${regionOf(a.customer.billingCity)}` : ""}</span>
                   {a.status === "scheduled" && !a.assignedToId
-                    ? <span className="text-sm text-sky-800">Confirm first, then assign a rep</span>
+                    ? <span className="text-sm text-sky-800">Confirm (or Unconfirmed issued) first, then assign a rep</span>
                     : edit && !own && (a.status === "scheduled" || a.status === "confirmed")
                     ? <AssignRep key={`${a.id}-${a.assignedToId ?? ""}`} appointmentId={a.id} repId={a.assignedToId} reps={reps} />
                     : <span className={`text-sm ${a.assignedTo ? "text-slate-600" : "text-amber-700"}`}>{a.assignedTo?.name ?? "No rep yet"}</span>}
                   {edit && !own && (a.status === "scheduled" || a.status === "confirmed")
                     ? <ShadowPicker key={`sh-${a.id}-${a.assignedToId ?? ""}-${a.shadows.map((x) => x.id).join()}`} appointmentId={a.id} primaryId={a.assignedToId} shadows={a.shadows} reps={reps} />
                     : a.shadows.length > 0 && <span className="text-sm text-indigo-700">{a.shadows.some((x) => x.id === user.id) ? "You're shadowing" : `+ ${a.shadows.map((x) => x.name).join(", ")} shadowing`}</span>}
-                  <span className={`ml-auto text-xs rounded px-2 py-0.5 ${STATUS_STYLE[a.status] ?? ""}`}>{APPOINTMENT_STATUS[a.status as keyof typeof APPOINTMENT_STATUS] ?? a.status}</span>
-                  {a.notes && <p className="basis-full text-sm text-slate-600">{a.notes}</p>}
+                  <span className={`ml-auto text-xs rounded px-2 py-0.5 ${a.status === "confirmed" && a.unconfirmedIssued ? UNCONFIRMED_PILL : STATUS_STYLE[a.status] ?? ""}`}>{a.status === "confirmed" && a.unconfirmedIssued ? "⚠ " : ""}{statusWords(a)}</span>
+                  {splitQualifyingNote(a.notes).qualifying && <p className="basis-full rounded-md bg-violet-50 px-2 py-1 text-sm text-violet-950"><span className="font-medium text-violet-800">Qualifying: </span>{splitQualifyingNote(a.notes).qualifying}</p>}
+                  {splitQualifyingNote(a.notes).rest && <p className="basis-full whitespace-pre-wrap text-sm text-slate-600">{splitQualifyingNote(a.notes).rest}</p>}
                   <div className="basis-full flex flex-wrap gap-2 items-center">
                     {edit && (!own || a.assignedToId === user.id) && (
-                      <AppointmentStatusButtons appointmentId={a.id} customer={a.customer.displayName} done={APPOINTMENT_STATUS}
-                        buttons={(NEXT[a.status] ?? []).map((s) => ({ status: s, label: BUTTON_LABEL[s],
-                          className: `rounded-md border px-2.5 py-1 text-xs ${s === "cancelled" || s === "no_show" ? "border-slate-300 text-slate-600" : s === "confirmed" ? "border-teal-700 bg-teal-700 font-medium text-white" : "border-teal-300 text-teal-800 hover:bg-teal-50"}` }))} />
+                      <AppointmentStatusButtons appointmentId={a.id} customer={a.customer.displayName} done={STATUS_WORDS}
+                        buttons={nextFor(a).filter((s) => confirmOk || !CONFIRM_STATUSES.includes(s)).map((s) => ({ status: s, label: BUTTON_LABEL[s],
+                          className: `rounded-md border px-2.5 py-1 text-xs ${s === "cancelled" || s === "no_show" ? "border-slate-300 text-slate-600" : s === "confirmed" ? "border-teal-700 bg-teal-700 font-medium text-white" : s === "unconfirmed" ? "border-amber-400 bg-amber-50 font-medium text-amber-900" : "border-teal-300 text-teal-800 hover:bg-teal-50"}` }))} />
                     )}
                     {a.opportunity && <span className="text-xs text-slate-500">Deal: {a.opportunity.stage.name}</span>}
                   </div>

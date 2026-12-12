@@ -25,7 +25,7 @@ export default async function ConfirmPage({ params }: { params: Promise<{ token:
   const rep = a.assignedTo?.active ? a.assignedTo : null;
   // The answer only counts for the time it was about; after a move by the office, they can answer again.
   const sameTime = c.startAt.getTime() === a.startAt.getTime() || (c.newStartAt?.getTime() === a.startAt.getTime());
-  const days = open && a.type === "sales" ? await pickableSlots(a.startAt) : [];
+  const days = open && a.type === "sales" ? await pickableSlots(a.startAt, undefined, prop?.city || cust.billingCity) : [];
   const dateLine = a.startAt.toLocaleDateString("en-US", { timeZone: TZ, weekday: "long", month: "long", day: "numeric" });
   const timeLine = a.startAt.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
 
@@ -52,7 +52,7 @@ export default async function ConfirmPage({ params }: { params: Promise<{ token:
               <div className="min-w-0"><p className="font-semibold text-slate-900">{rep.name}</p><p className="text-sm text-slate-500">{rep.jobTitle || DEFAULT_TITLE}</p></div>
             </div>
           )}
-          <ConfirmPanel token={c.token} open={open} status={a.status} answer={sameTime ? c.response : null} newWhen={c.newStartAt ? whenWords(c.newStartAt) : null}
+          <ConfirmPanel token={c.token} open={open} status={a.unconfirmedIssued ? "scheduled" : a.status} answer={sameTime ? c.response : null} newWhen={c.newStartAt ? whenWords(c.newStartAt) : null}
             when={whenWords(a.startAt)} days={days} canPick={a.type === "sales"} phone={phone} tel={tel} />
         </div>
       </div>

@@ -1,15 +1,17 @@
 "use server";
+import { addDay, eventKey, todayAz } from "@/lib/events";
+import { audit } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { can } from "@/lib/permissions";
+import { can, canConfirmAppointments, CONFIRM_STATUSES } from "@/lib/permissions";
 import { customerScope, ownAppointment, ownOpportunity } from "@/lib/scope";
 import { canChangeRep } from "@/lib/reps";
 import { onMyWayMessage } from "@/lib/customer-messages";
 import { activeRun, notePracticeCustomer } from "@/lib/tutorial-runs";
 import { qualifyingFromForm } from "@/lib/qualify";
-import { assignAppointmentRep, setAppointmentShadows, rescheduleAppointment, bookAppointment, createLead, logContact, markLeadLost, moveLeadByHand, setAppointmentStatus, CONTACT_OUTCOMES, APPOINTMENT_STATUS, type ContactOutcome } from "@/lib/leads";
+import { assignAppointmentRep, setAppointmentShadows, rescheduleAppointment, bookAppointment, createLead, logContact, markLeadLost, moveLeadByHand, setAppointmentStatus, setAppointmentStatusOrIssue, issueUnconfirmed, setCallOutcome, markBadData, sendLeadToSales, CONTACT_OUTCOMES, type ContactOutcome } from "@/lib/leads";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const refresh = () => { revalidatePath("/leads"); revalidatePath("/new-leads"); revalidatePath("/pipeline"); revalidatePath("/calendar"); revalidatePath("/schedule"); revalidatePath("/customers", "layout"); };
@@ -77,16 +79,21 @@ export async function addLead(formData: FormData) {
     redirect(`/leads?${q}`);
   }
   // Events leads: which event, and the brand ambassador who booked it (gets the ran / sold bonus).
-  const ev = str(formData, "eventId") ? await db.event.findUnique({ where: { id: str(formData, "eventId") }, select: { id: true, name: true } }) : null;
-  const worker = str(formData, "workerId") ? await db.eventStaff.findUnique({ where: { userId: str(formData, "workerId") }, select: { userId: true } }) : null;
+  let ev: { id: string; name: string; startDay: string } | null = null;
+  if (str(formData, "eventId") === NEW_EVENT) {
+    try { ev = await eventFromLeadForm(formData, session); }
+    catch (e) { redirect(`/leads?error=${encodeURIComponent((e as Error).message)}`); }
+  } else if (str(formData, "eventId")) ev = await db.event.findUnique({ where: { id: str(formData, "eventId") }, select: { id: true, name: true, startDay: true } });
+  if (ev && ev.startDay > todayAz()) redirect(`/leads?error=${encodeURIComponent(`${ev.name} hasn't happened yet, so a lead can't come from it. Pick the event they signed up at.`)}`);
+  const credit = await eventCredit(formData);
   const lead = leadFrom(formData);
   let res;
   try { res = await createLead(ev ? { ...lead, campaign: ev.name } : lead, session.user.id); }
   catch (e) { redirect(`/leads?error=${encodeURIComponent((e as Error).message)}`); }
   const taken = await claimForRep(session, res);
   if (taken) redirect(`/leads?error=${encodeURIComponent(taken)}`);
-  if (!res.duplicate && (ev || worker)) {
-    await db.opportunity.update({ where: { id: res.opportunity.id }, data: { eventId: ev?.id ?? null, eventWorkerId: worker?.userId ?? null, setterId: worker?.userId ?? undefined } });
+  if (!res.duplicate && (ev || credit.workerId)) {
+    await db.opportunity.update({ where: { id: res.opportunity.id }, data: { eventId: ev?.id ?? null, eventWorkerId: credit.workerId, eventWorker2Id: credit.workerId2, setterId: credit.workerId ?? undefined } });
     revalidatePath("/events", "layout");
   }
   const appt = await bookFromLeadForm(formData, res.opportunity.id, session);
@@ -95,6 +102,39 @@ export async function addLead(formData: FormData) {
   if (appt.booked) q.set("booked", appt.booked);
   if (appt.error) q.set("error", appt.error);
   redirect(`/leads?${q}`);
+}
+
+/** The "+ Add an event" choice in the Which event? list on Book New Lead. */
+const NEW_EVENT = "__new";
+
+/**
+ * "+ Add an event" on Book New Lead (Ron, 2026-12-09: the office needs to add an event that isn't listed yet, right on the form).
+ * Makes a one-day event with just a name, the day and where it is; the rest can be filled in on the Events page.
+ * Leads only come from events that have happened, so the day is today or up to 60 days back, never ahead.
+ * Picking a name that's already on the list for that day uses that event instead of making a second one.
+ */
+async function eventFromLeadForm(f: FormData, session: Awaited<ReturnType<typeof requireAccess>>) {
+  if (!can(session.perms, "events", "create") && !can(session.perms, "leads")) throw new Error("Your role can't add events. Pick one from the list, or ask the office to add it.");
+  const name = str(f, "newEventName"), today = todayAz(), day = str(f, "newEventDay") || today, where = str(f, "newEventWhere");
+  if (!name) throw new Error("Type the new event's name.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error("Pick the day of the new event.");
+  if (day > today) throw new Error("A lead can only come from an event that has happened, so the new event's day can't be in the future.");
+  if (day < addDay(today, -60)) throw new Error("That day is more than 60 days ago. Add older events on the Events page.");
+  const same = (await db.event.findMany({ where: { startDay: { lte: day }, endDay: { gte: day }, status: { not: "cancelled" } }, select: { id: true, name: true, startDay: true } }))
+    .find((e) => eventKey(e.name) === eventKey(name));
+  if (same) return same;
+  const ev = await db.event.create({ data: { name, startDay: day, endDay: day, status: "confirmed", venue: where || null, notes: "Added from Book New Lead.", createdById: session.user.id }, select: { id: true, name: true, startDay: true } });
+  await audit(session.user.id, "event", ev.id, "create", { name, by: "Book New Lead" });
+  revalidatePath("/events", "layout");
+  return ev;
+}
+
+/** The brand ambassador(s) credited on an events lead: "workerId", plus "workerId2" when two teamed up (David 2026-12-09, bonus split 50/50). */
+async function eventCredit(formData: FormData) {
+  const ids = [...new Set([str(formData, "workerId"), str(formData, "workerId2")].filter(Boolean))];
+  const staff = ids.length ? await db.eventStaff.findMany({ where: { userId: { in: ids } }, select: { userId: true } }) : [];
+  const [first, second] = ids.filter((id) => staff.some((s) => s.userId === id));
+  return { workerId: first ?? null, workerId2: second ?? null };
 }
 
 /**
@@ -116,18 +156,19 @@ export async function addEventLead(formData: FormData) {
     redirect(`/leads/event?${q}`);
   }
   const eventId = str(formData, "eventId");
-  const ev = eventId ? await db.event.findUnique({ where: { id: eventId }, select: { id: true, name: true } }) : null;
+  const ev = eventId ? await db.event.findUnique({ where: { id: eventId }, select: { id: true, name: true, startDay: true } }) : null;
+  if (ev && ev.startDay > todayAz()) redirect(`/leads/event?error=${encodeURIComponent(`${ev.name} hasn't happened yet, so a lead can't come from it. Pick the event they signed up at.`)}`);
   const event = ev?.name ?? str(formData, "campaign");
-  const workerId = str(formData, "workerId");
-  const worker = workerId ? await db.eventStaff.findUnique({ where: { userId: workerId }, select: { userId: true } }) : null;
-  const keep = { ...(ev ? { eventId: ev.id } : { event }), ...(worker ? { workerId: worker.userId } : {}) };
+  const credit = await eventCredit(formData);
+  // Keep the event and both ambassadors picked for the next sign-up at the booth.
+  const keep = { ...(ev ? { eventId: ev.id } : { event }), ...(credit.workerId ? { workerId: credit.workerId } : {}), ...(credit.workerId2 ? { workerId2: credit.workerId2 } : {}) };
   let res;
   try { res = await createLead({ ...leadFrom(formData), campaign: event, source: "Events" }, session.user.id); }
   catch (e) { redirect(`/leads/event?${new URLSearchParams({ ...keep, error: (e as Error).message })}`); }
   const taken = await claimForRep(session, res);
   if (taken) redirect(`/leads/event?${new URLSearchParams({ ...keep, error: taken })}`);
   // A brand-new deal gets the event and the credit. An existing customer's open deal keeps whoever it already had.
-  if (!res.duplicate) await db.opportunity.update({ where: { id: res.opportunity.id }, data: { eventId: ev?.id ?? null, eventWorkerId: worker?.userId ?? null, setterId: worker?.userId ?? undefined } });
+  if (!res.duplicate) await db.opportunity.update({ where: { id: res.opportunity.id }, data: { eventId: ev?.id ?? null, eventWorkerId: credit.workerId, eventWorker2Id: credit.workerId2, setterId: credit.workerId ?? undefined } });
   const appt = await bookFromLeadForm(formData, res.opportunity.id, session);
   refresh();
   revalidatePath("/events", "layout");
@@ -142,6 +183,23 @@ export async function logContactAction(formData: FormData) {
   const outcome = str(formData, "outcome") as ContactOutcome;
   if (!(outcome in CONTACT_OUTCOMES)) throw new Error("Unknown outcome");
   await logContact(str(formData, "opportunityId"), outcome, str(formData, "note") || null, user.id);
+  refresh();
+}
+
+/** Lead pipeline board: a call or text made outside RyzeOS, logged by hand. Counts as a try (and moves the card like the list's buttons). */
+export async function logTryAction(opportunityId: string, outcome: string) {
+  const { user } = await requireAccess("leads", "edit");
+  if (!(outcome in CONTACT_OUTCOMES)) throw new Error("Unknown outcome");
+  await logContact(opportunityId, outcome as ContactOutcome, null, user.id);
+  refresh();
+}
+
+/** After tapping 📞 Call: how it went. Fills in the try the tap logged (src/lib/leads.ts). */
+export async function callOutcomeAction(opportunityId: string, outcome: string) {
+  const { user } = await requireAccess("leads", "edit");
+  if (outcome === "bad_data") { await markBadData(opportunityId, user.id); refresh(); return; }
+  if (!(outcome in CONTACT_OUTCOMES)) throw new Error("Unknown outcome");
+  await setCallOutcome(opportunityId, outcome as ContactOutcome, user.id);
   refresh();
 }
 
@@ -173,10 +231,9 @@ export async function bookAction(formData: FormData) {
 export async function appointmentStatusAction(formData: FormData) {
   const session = await requireAccess("scheduling", "edit");
   const { user } = session;
+  if (CONFIRM_STATUSES.includes(str(formData, "status")) && !canConfirmAppointments(session.perms, user.role.key)) throw new Error(NO_CONFIRM);
   await ownAppointment(session, str(formData, "appointmentId"), { running: true });
-  const status = str(formData, "status") as keyof typeof APPOINTMENT_STATUS;
-  if (!(status in APPOINTMENT_STATUS)) throw new Error("Unknown status");
-  await setAppointmentStatus(str(formData, "appointmentId"), status, user.id);
+  await setAppointmentStatusOrIssue(str(formData, "appointmentId"), str(formData, "status"), user.id);
   refresh();
 }
 
@@ -262,11 +319,32 @@ export async function moveLeadAction(opportunityId: string, to: string, reason?:
   refresh();
 }
 
+/** Lead pipeline: send a lead a rep is already working straight to the Sales pipeline, at the stage picked, optionally with a rep. */
+export async function sendLeadToSalesAction(opportunityId: string, stageKey: string, repId: string | null) {
+  const session = await requireAccess("pipeline", "edit");
+  if (!can(session.perms, "leads", "edit")) throw new Error("Your role can't move leads.");
+  await ownOpportunity(session, opportunityId);
+  await sendLeadToSales(opportunityId, stageKey, repId || null, session.user.id);
+  refresh();
+}
+
+const NO_CONFIRM = "Only the office confirms appointments with the customer. The events team books them; they stay Booked until the office confirms.";
+
 /** Lead pipeline: office staff confirmed the appointment with the customer. The deal moves to Appointment Confirmed (Sales pipeline, ready for a rep). */
 export async function confirmLeadAction(appointmentId: string) {
   const session = await requireAccess("scheduling", "edit");
+  if (!canConfirmAppointments(session.perms, session.user.role.key)) throw new Error(NO_CONFIRM);
   await ownAppointment(session, appointmentId, { running: true });
   await setAppointmentStatus(appointmentId, "confirmed", session.user.id);
+  refresh();
+}
+
+/** Lead pipeline: the customer never confirmed, but the rep is still going ("Unconfirmed issued"). Goes to the Sales pipeline like Confirmed, tagged. */
+export async function issueUnconfirmedLeadAction(appointmentId: string) {
+  const session = await requireAccess("scheduling", "edit");
+  if (!canConfirmAppointments(session.perms, session.user.role.key)) throw new Error(NO_CONFIRM);
+  await ownAppointment(session, appointmentId, { running: true });
+  await issueUnconfirmed(appointmentId, session.user.id);
   refresh();
 }
 

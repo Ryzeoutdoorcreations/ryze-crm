@@ -5,7 +5,8 @@ import { getSetting } from "@/lib/settings";
 import { locate, spotFor, type Addr } from "@/lib/geo";
 import { opsItems, parseAddress } from "@/lib/ops-logistics";
 import { OpsZoneMap } from "@/components/ops-zone-map";
-import { requirePriceBookAdmin, saveOpsAction } from "../actions";
+import { requirePriceBookAdmin, saveOpsAction, saveTownAction } from "../actions";
+import { townRates } from "@/lib/out-of-town";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Operations & Logistics" };
@@ -15,8 +16,8 @@ const input = "rounded-md border border-slate-300 bg-white px-2 py-2 text-base s
 export default async function OpsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   await requirePriceBookAdmin();
   const sp = await searchParams;
-  const [ops, address, props] = await Promise.all([opsItems(), getSetting("company.address"),
-    db.property.findMany({ where: { street1: { not: null } }, orderBy: { createdAt: "desc" }, take: 400, select: { street1: true, city: true, state: true, zip: true, customer: { select: { displayName: true } } } })]);
+  const [ops, address, props, town] = await Promise.all([opsItems(), getSetting("company.address"),
+    db.property.findMany({ where: { street1: { not: null } }, orderBy: { createdAt: "desc" }, take: 400, select: { street1: true, city: true, state: true, zip: true, customer: { select: { displayName: true } } } }), townRates()]);
   const office = parseAddress(String(address));
   const addrs: Addr[] = props.map((p) => ({ street: p.street1, city: p.city, state: p.state, zip: p.zip }));
   // only addresses already looked up (plus city centres), so the page opens fast
@@ -26,7 +27,7 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
   return (
     <div className="mx-auto max-w-5xl space-y-4">
       <Link href="/settings/price-book" className="text-sm text-violet-700">‹ Price book</Link>
-      <h1 className="text-2xl font-bold text-slate-900">🚚 Operations &amp; Logistics</h1>
+      <h1 className="text-2xl font-bold text-slate-900">🚚 Operations &amp; Logistics · Out of town</h1>
       {sp.ok && <p className="rounded-md border border-green-200 bg-green-50 px-4 py-2 text-sm text-green-900">{sp.ok}</p>}
       {sp.error && <p className="rounded-md border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
       <p className="text-sm text-slate-600">Every quote made from a drawing gets one Operations &amp; Logistics line. Draw as many areas as you need: clients in a green (in-town) area get the standard one, clients in an orange (out-of-town) area get the out-of-town one.</p>
@@ -45,6 +46,18 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
           <label className="mt-2 block text-xs">Out of town starts past (miles from the office, straight line). Only used when no area is drawn.
             <input name="farMiles" type="number" step="any" min={1} defaultValue={ops.farMiles} className={`${input} block w-32`} /></label>
         </details>
+        <div className="flex justify-end"><button className="rounded-lg bg-violet-700 px-6 py-2.5 text-sm font-semibold text-white">Save</button></div>
+      </form>
+      {/* Out-of-town prices (David 2026-12-09): the same in-town / out-of-town areas raise the price book on out-of-town quotes */}
+      <form id="town" action={saveTownAction} className="space-y-3 rounded-2xl border border-orange-200 bg-orange-50/50 p-4" data-testid="town-settings">
+        <h2 className="text-lg font-semibold text-slate-900">Out-of-town prices</h2>
+        <p className="text-sm text-slate-600">On a job in an out-of-town area (the orange areas above), every price book item on the quote goes up by this much. It&apos;s folded into the item&apos;s price, so the customer never sees a separate charge; reps see an &quot;Out of town&quot; note on each line. Block walls go up per foot of wall. An item can set its own amount (or 0 for none) in Price book › the item › Unit &amp; pricing.</p>
+        <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" name="townOn" defaultChecked={town.on} className="h-5 w-5" /> Raise prices on out-of-town jobs</label>
+        <div className="flex flex-wrap gap-4">
+          <label className="text-sm text-slate-700">Per sq ft (turf, pavers…)<span className="relative mt-1 block w-32"><span className="pointer-events-none absolute inset-y-0 left-2 flex items-center text-slate-500">$</span><input name="townSqft" type="number" step="0.01" min={0} defaultValue={town.sqft} className={`${input} block w-full pl-5`} /></span></label>
+          <label className="text-sm text-slate-700">Per linear ft (block walls, edging…)<span className="relative mt-1 block w-32"><span className="pointer-events-none absolute inset-y-0 left-2 flex items-center text-slate-500">$</span><input name="townLinft" type="number" step="0.01" min={0} defaultValue={town.linft} className={`${input} block w-full pl-5`} /></span></label>
+        </div>
+        <p className="text-xs text-slate-500">Items sold each, by the hour or by the ton only go up when the item sets its own amount. Operations &amp; Logistics never does (it has its own out-of-town item). Changes apply to quotes made or re-priced from now on.</p>
         <div className="flex justify-end"><button className="rounded-lg bg-violet-700 px-6 py-2.5 text-sm font-semibold text-white">Save</button></div>
       </form>
     </div>

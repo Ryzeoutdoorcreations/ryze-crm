@@ -15,6 +15,7 @@ import { db } from "./db";
 import { audit } from "./audit";
 import { notify } from "./notifications";
 import { addDay, azAt, todayAz, TZ } from "./events";
+import { splitQualifyingNote } from "./qualify";
 
 const KEY = "appointments.repAlerts";
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -68,7 +69,7 @@ export async function alertRepAboutAppointment(appointmentId: string, repId: str
     const cfg = await repAlertConfig();
     if (why === "assigned" ? !cfg.onAssign : !cfg.onMove) return;
     const a = await db.appointment.findUnique({ where: { id: appointmentId },
-      select: { id: true, type: true, status: true, startAt: true, customer: { select: { displayName: true, billingCity: true, isTest: true } } } });
+      select: { id: true, type: true, status: true, unconfirmedIssued: true, startAt: true, notes: true, customer: { select: { displayName: true, billingCity: true, isTest: true } } } });
     if (!a || a.customer.isTest || !["scheduled", "confirmed"].includes(a.status) || a.startAt.getTime() < Date.now()) return;
     const rep = await db.user.findUnique({ where: { id: repId }, select: { active: true, deletedAt: true } });
     if (!rep?.active || rep.deletedAt) return;
@@ -76,9 +77,11 @@ export async function alertRepAboutAppointment(appointmentId: string, repId: str
     const kind = TYPE_WORD[a.type] ?? "Appointment";
     await notify([repId], "appointment", {
       title: why === "assigned" ? `📅 New ${kind.toLowerCase()}: ${dayWords(a.startAt)}, ${time(a.startAt)}` : `🔁 Appointment moved: ${dayWords(a.startAt)}, ${time(a.startAt)}`,
-      body: why === "assigned" ? `You're assigned to ${where}.` : `${where} is now ${dayWords(a.startAt)} at ${time(a.startAt)}.`,
+      body: (why === "assigned" ? `You're assigned to ${where}.` : `${where} is now ${dayWords(a.startAt)} at ${time(a.startAt)}.`)
+        + (a.status === "confirmed" && a.unconfirmedIssued ? " ⚠ The customer didn't confirm, so call ahead." : "")
+        + (splitQualifyingNote(a.notes).qualifying ? `\nQualifying: ${splitQualifyingNote(a.notes).qualifying}` : ""),
       url: dayUrl(a.startAt), tag: `appt-${a.id}`,
-    });
+    }, { alert: "appt_assigned" });
   } catch (e) { console.error("rep appointment alert failed", e); }
 }
 
@@ -88,7 +91,7 @@ export async function dayAgendas(day: string) {
     where: { status: { in: ["scheduled", "confirmed"] }, customer: { isTest: false }, startAt: { gte: azAt(day, "00:00"), lt: azAt(addDay(day, 1), "00:00") },
       OR: [{ assignedToId: { not: null } }, { shadows: { some: {} } }] },
     orderBy: { startAt: "asc" },
-    select: { id: true, type: true, startAt: true, assignedToId: true, shadows: { select: { id: true } }, customer: { select: { displayName: true, billingCity: true } } } });
+    select: { id: true, type: true, status: true, unconfirmedIssued: true, startAt: true, assignedToId: true, shadows: { select: { id: true } }, customer: { select: { displayName: true, billingCity: true } } } });
   const byUser = new Map<string, typeof appts>();
   for (const a of appts) for (const uid of [a.assignedToId, ...a.shadows.map((s) => s.id)]) {
     if (!uid) continue;
@@ -97,9 +100,9 @@ export async function dayAgendas(day: string) {
   return byUser;
 }
 
-export function morningMessage(day: string, list: { startAt: Date; type: string; customer: { displayName: string; billingCity: string | null } }[]) {
+export function morningMessage(day: string, list: { startAt: Date; type: string; status?: string; unconfirmedIssued?: boolean; customer: { displayName: string; billingCity: string | null } }[]) {
   const n = list.length;
-  const lines = list.map((a) => `${time(a.startAt)} ${a.customer.displayName}${a.customer.billingCity ? ` (${a.customer.billingCity})` : ""}${a.type !== "sales" ? `, ${(TYPE_WORD[a.type] ?? a.type).toLowerCase()}` : ""}`);
+  const lines = list.map((a) => `${time(a.startAt)} ${a.customer.displayName}${a.customer.billingCity ? ` (${a.customer.billingCity})` : ""}${a.type !== "sales" ? `, ${(TYPE_WORD[a.type] ?? a.type).toLowerCase()}` : ""}${a.status === "confirmed" && a.unconfirmedIssued ? " ⚠ unconfirmed, call ahead" : ""}`);
   return { title: `☀️ Good morning! You have ${n} appointment${n === 1 ? "" : "s"} today`, body: lines.join("\n"), url: dayUrl(azAt(day, "12:00")), tag: `day-${day}` };
 }
 
@@ -122,7 +125,7 @@ export async function sweepMorningAlerts(now = new Date(), opts: { force?: boole
   const agendas = await dayAgendas(day);
   if (!agendas.size) return 0;
   const people = await db.user.findMany({ where: { id: { in: [...agendas.keys()] }, active: true, deletedAt: null }, select: { id: true } });
-  for (const p of people) await notify([p.id], "appointment", morningMessage(day, agendas.get(p.id)!)).catch((e) => console.error("morning alert failed", e));
+  for (const p of people) await notify([p.id], "appointment", morningMessage(day, agendas.get(p.id)!), { alert: "appt_morning" }).catch((e) => console.error("morning alert failed", e));
   return people.length;
 }
 

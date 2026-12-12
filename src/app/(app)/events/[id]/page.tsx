@@ -9,7 +9,7 @@ import { Directions } from "@/components/directions";
 import { shortDate } from "@/components/simple-list";
 import { EventForm } from "@/components/events/event-form";
 import { SpotButton } from "@/components/events/spot-button";
-import { EVENT_STATUS, OUT_REASON, eventConfig, eventDays, eventStats, eventTeam, hasFence, hhmmLabel, hoursLabel, hoursOf, timeLabel, todayAz, type EventStatus } from "@/lib/events";
+import { EVENT_STATUS, OUT_REASON, addDay, eventConfig, eventDays, eventStats, eventTeam, hasFence, hhmmLabel, hoursLabel, hoursOf, timeLabel, todayAz, type EventStatus } from "@/lib/events";
 import { deleteContactAction, deleteEventAction, saveContactAction, saveShiftsAction, setCreditAction, setEventStatusAction, relocateEventAction } from "../actions";
 
 const card = "rounded-xl border border-slate-200 bg-white p-4 sm:p-5";
@@ -29,6 +29,9 @@ function ContactForm({ eventId, c }: { eventId: string; c?: { id: string; name: 
     </form>
   );
 }
+
+const PIN_FROM: Record<string, string> = { google: "found by Google Maps", census: "from the street address", census_checked: "from the street address",
+  device: "set at the venue", approx: "city centre only" };
 
 export default async function EventPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ ok?: string; error?: string; edit?: string }> }) {
   const { perms, user } = await requireAccess("events");
@@ -57,6 +60,9 @@ export default async function EventPage({ params, searchParams }: { params: Prom
     edit ? eventStats([id]) : null,
   ]);
   const s = stats?.by.get(id);
+  // A lead on the wrong event (e.g. picked next week's market by mistake) can be moved to the one it came from.
+  const moveTo = edit && stats?.deals.length ? [ev, ...(await db.event.findMany({ where: { id: { not: ev.id }, status: { not: "cancelled" }, startDay: { lte: todayAz(), gte: addDay(ev.startDay, -45) } },
+    orderBy: [{ startDay: "desc" }], take: 80, select: { id: true, name: true, startDay: true, endDay: true } }))] : [ev];
   const st = EVENT_STATUS[ev.status as EventStatus] ?? EVENT_STATUS.planned;
   const addr = [ev.street, ev.city, ev.state, ev.zip].filter(Boolean).join(", ");
   const working = new Set(ev.shifts.map((x) => x.userId));
@@ -133,9 +139,12 @@ export default async function EventPage({ params, searchParams }: { params: Prom
         <h2 className="font-semibold text-slate-900">Auto clock-out</h2>
         {hasFence(ev)
           ? <p className="mt-1 text-sm text-slate-700">On. Brand ambassadors more than <b>{ev.radiusFeet.toLocaleString()} ft</b> from the booth are clocked out{ev.locationSource === "device" ? " (spot set at the venue)" : ""}. Anyone still clocked in {cfg.graceMinutes} minutes after closing is clocked out at {hhmmLabel(ev.closesAt)}.</p>
-          : <p className="mt-1 text-sm text-amber-800">The map couldn&apos;t find this address exactly, so leaving the area won&apos;t clock people out. They&apos;re still clocked out at closing time. {placesReady() ? "Tap Look up the address again, or at the venue tap Use my location here." : "At the venue, tap the button below to fix it."}</p>}
+          : <p className="mt-1 text-sm text-amber-800"><b>Clock-in is locked</b>: the map couldn&apos;t find this address exactly, and brand ambassadors can only clock in at the booth. {placesReady() ? "Tap Look up the address again, or at the venue tap Use my location here." : "At the venue, tap the button below to fix it."}</p>}
+        {ev.latitude != null && ev.longitude != null && (
+          <p className="mt-1 text-sm text-slate-600">Clock-in pin: <a href={`https://www.google.com/maps/search/?api=1&query=${ev.latitude},${ev.longitude}`} target="_blank" rel="noreferrer" className="font-medium text-violet-700 hover:underline">see it on the map</a>
+            {" "}<span className="text-slate-500">({PIN_FROM[ev.locationSource ?? ""] ?? "from the address"}). If it isn&apos;t where the booth is, brand ambassadors there can&apos;t clock in.</span></p>)}
         {edit && <div className="mt-2 flex flex-wrap gap-2">
-          {!hasFence(ev) && placesReady() && (ev.street || ev.venue) && (
+          {ev.locationSource !== "device" && placesReady() && (ev.street || ev.venue) && (
             <form action={relocateEventAction}><input type="hidden" name="id" value={ev.id} />
               <button className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-violet-700">🔎 Look up the address again</button></form>)}
           <SpotButton eventId={ev.id} label={hasFence(ev) ? "Move the spot to where I am" : "Use my location here"} />
@@ -179,7 +188,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
       {stats && (
         <section className={card}>
           <h2 className="font-semibold text-slate-900">Leads from this event <span className="font-normal text-slate-400">{stats.deals.length}</span></h2>
-          <p className="text-xs text-slate-500">The bonus goes to the brand ambassador who booked the lead. Change it here if it&apos;s wrong.</p>
+          <p className="text-xs text-slate-500">The bonus goes to the brand ambassador who booked the lead. If two teamed up, add the second one and they split it 50/50. Change it here if it&apos;s wrong.</p>
           {!stats.deals.length && <p className="mt-1 text-sm text-slate-500">No leads yet. Leads signed up with <Link href={`/leads/event?eventId=${ev.id}`} className="text-violet-700 hover:underline">event sign-up</Link> show here.</p>}
           <ul className="mt-1 divide-y divide-slate-100">{stats.deals.map((d) => (
             <li key={d.id} className="py-3">
@@ -187,11 +196,23 @@ export default async function EventPage({ params, searchParams }: { params: Prom
                 <Link href={`/customers/${d.customerId}`} className="min-w-0 flex-1 truncate font-medium text-slate-900 hover:text-violet-700">{d.customer.displayName}</Link>
                 <span className="shrink-0 text-sm text-slate-600">{d.soldAt ? `Sold ${usd(d.soldTotal)}` : d.ranAt ? "Ran" : d.stage.name}</span>
               </div>
-              <form action={setCreditAction} className="mt-1 flex items-center gap-2">
+              <form action={setCreditAction} className="mt-1 flex flex-wrap items-center gap-2">
                 <input type="hidden" name="opportunityId" value={d.id} /><input type="hidden" name="back" value={`/events/${ev.id}`} />
-                <select name="workerId" defaultValue={d.eventWorkerId ?? ""} className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm">
-                  <option value="">No credit</option>
-                  {[...team.map((t) => ({ id: t.userId, name: t.user.name })), ...(d.eventWorker && !team.some((t) => t.userId === d.eventWorker!.id) ? [d.eventWorker] : [])].map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                {(() => {
+                  const opts = [...team.map((t) => ({ id: t.userId, name: t.user.name })), ...[d.eventWorker, d.eventWorker2].filter((w): w is { id: string; name: string } => !!w && !team.some((t) => t.userId === w.id))];
+                  return <>
+                    <select name="workerId" defaultValue={d.eventWorkerId ?? ""} aria-label="Brand ambassador" className="min-w-0 flex-1 basis-36 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm">
+                      <option value="">No credit</option>
+                      {opts.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                    </select>
+                    <select name="workerId2" defaultValue={d.eventWorker2Id ?? ""} aria-label="Second brand ambassador" className="min-w-0 flex-1 basis-36 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm">
+                      <option value="">+ Teammate (split)</option>
+                      {opts.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                    </select>
+                  </>;
+                })()}
+                <select name="eventId" defaultValue={ev.id} aria-label="Event" className="min-w-0 flex-1 basis-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm">
+                  {moveTo.map((o) => <option key={o.id} value={o.id}>{o.id === ev.id ? `This event (${eventDays(o)})` : `Move to: ${o.name} · ${eventDays(o)}`}</option>)}
                 </select>
                 <button className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm">Save</button>
               </form>

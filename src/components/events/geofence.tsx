@@ -44,7 +44,7 @@ export function EventGeofence({ entryId }: { entryId: string | null }) {
         if (r.clockedOut) { done.current = true; if (r.why) setNotice(r.why); router.refresh(); }
       } catch { /* offline: try again on the next reading */ } finally { busy.current = false; }
     };
-    const watch = navigator.geolocation.watchPosition((p) => send(p), () => {}, { enableHighAccuracy: true, maximumAge: 30_000, timeout: 60_000 });
+    const watch = navigator.geolocation.watchPosition((p) => send(p), () => {}, { enableHighAccuracy: true, maximumAge: 10_000, timeout: 60_000 });
     // Coming back to the app (unlocking the phone): check straight away.
     const wake = () => { if (document.visibilityState === "visible") navigator.geolocation.getCurrentPosition((p) => send(p, true), () => {}, { enableHighAccuracy: true, timeout: 20_000 }); };
     document.addEventListener("visibilitychange", wake);

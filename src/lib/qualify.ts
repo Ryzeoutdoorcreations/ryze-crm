@@ -107,3 +107,31 @@ export function budgetBucket(v: unknown) {
   if (!(n > 0)) return "No budget given";
   return BUDGET_BUCKETS.find((b) => n >= b.min && n < b.max)?.label ?? "$50k+";
 }
+
+/**
+ * Qualifying in the appointment notes (Ron + David, 2026-12-09): what the setter asked while booking goes into the sales
+ * appointment's notes so the rep sees it on the appointment, the calendar and their phone alert. It's one line that starts
+ * with "Qualifying:" at the top of the notes, rewritten whenever the answers change; anything else in the notes is left alone.
+ */
+export const QUAL_NOTE_PREFIX = "Qualifying: ";
+
+/** The notes with the "Qualifying:" line taken out (what the edit box shows, since that line looks after itself). */
+export function withoutQualifyingNote(notes: string | null | undefined) {
+  const rest = (notes ?? "").split("\n").filter((l) => !l.startsWith(QUAL_NOTE_PREFIX)).join("\n").trim();
+  return rest || null;
+}
+
+/** The notes with the current "Qualifying:" line on top (or none, when nothing has been asked). */
+export function withQualifyingNote(notes: string | null | undefined, q: QualRead) {
+  const rest = withoutQualifyingNote(notes);
+  const line = qualifyingLine(q);
+  if (!line) return rest;
+  const star = isQualified(q) ? "⭐ Qualified · " : "";
+  return [`${QUAL_NOTE_PREFIX}${star}${line}`, rest].filter(Boolean).join("\n");
+}
+
+/** Splits appointment notes into the "Qualifying:" answers and the rest, for showing them apart. */
+export function splitQualifyingNote(notes: string | null | undefined) {
+  const line = (notes ?? "").split("\n").find((l) => l.startsWith(QUAL_NOTE_PREFIX));
+  return { qualifying: line ? line.slice(QUAL_NOTE_PREFIX.length).trim() : null, rest: withoutQualifyingNote(notes) };
+}

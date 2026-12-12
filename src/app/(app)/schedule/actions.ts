@@ -7,8 +7,11 @@ import { db } from "@/lib/db";
 import { customerScope } from "@/lib/scope";
 import { bookForCustomer } from "@/lib/book-customer";
 import { createTask, updateTask, setTaskDone, deleteTask } from "@/lib/tasks";
+import { scheduleFollowUp } from "@/lib/follow-ups";
 import { PROPERTY_ORDER } from "@/lib/properties";
-import { saveCalendarEvent, deleteCalendarEvent, saveTimeOff, deleteTimeOff, canEditEvent, canBookTimeOffFor } from "@/lib/calendar-items";
+import { saveCalendarEvent, deleteCalendarEvent, bookTimeOff, updateTimeOff, deleteTimeOff, canEditEvent, canBookTimeOffFor, type SeriesScope } from "@/lib/calendar-items";
+import type { Repeat } from "@/lib/time-off-repeat";
+import { ymd } from "@/lib/day-map";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const back = (f: FormData, err: string) => {
@@ -42,6 +45,21 @@ export async function bookCustomerAppointmentAction(f: FormData) {
   }
   // Booked from the customer's page: go back there, with the new appointment open at the top.
   if (fromCustomer) { revalidatePath("/schedule"); revalidatePath("/slots"); redirect(`/customers/${customerId}?appt=${apptId}&booked=1#appointments`); }
+  done(day);
+}
+
+/** A client follow-up (call, text or visit) at a date + time, for the rep (David 2026-12-09). Saved as a task. */
+export async function scheduleFollowUpAction(f: FormData) {
+  const s = await requireAccess("scheduling");
+  const customerId = str(f, "customerId"), day = dayOf(f);
+  try {
+    await scheduleFollowUp(s, { customerId, how: str(f, "how"), day, time: str(f, "time"), repId: str(f, "repId") || null, note: str(f, "note"), appointmentId: str(f, "appointmentId") || null });
+    revalidatePath(`/customers/${customerId}`); revalidatePath("/pipeline"); revalidatePath("/");
+  } catch (e) {
+    if (isNext(e)) throw e;
+    back(f, (e as Error).message);
+  }
+  if (str(f, "from") === "customer") { revalidatePath("/schedule"); redirect(`/customers/${customerId}?followup=1#follow-up`); }
   done(day);
 }
 
@@ -117,22 +135,42 @@ export async function deleteEventAction(f: FormData) {
 
 // ───────── Time off ─────────
 
+/** How often, from the time off form: one time, several picked days, or every week on set weekdays until an end date. */
+function repeatFrom(f: FormData): Repeat {
+  const mode = str(f, "repeat");
+  if (mode === "dates") return { mode, dates: str(f, "dates").split(",").map((d) => d.trim()).filter(Boolean) };
+  if (mode === "weekly") return { mode, weekdays: f.getAll("weekdays").map((x) => Number(x)).filter((n) => Number.isInteger(n)), every: Number(str(f, "every")) || 1, until: str(f, "until") };
+  return { mode: "once" };
+}
+const scopeOf = (f: FormData): SeriesScope => (["following", "all"].includes(str(f, "scope")) ? (str(f, "scope") as SeriesScope) : "one");
+
 export async function saveTimeOffAction(f: FormData) {
   const s = await requireAccess("scheduling");
   const id = str(f, "id"), w = when(f), userId = str(f, "userId") || s.user.id;
+  let goTo = w.day;
   try {
     if (!(canBookTimeOffFor(s, userId))) throw new Error("You can only book your own time off.");
     if (id) {
       const cur = await db.timeOff.findUnique({ where: { id } });
       if (!cur || !(canBookTimeOffFor(s, cur.userId))) throw new Error("You can't change that time off.");
       if (cur.source === "google") throw new Error("That busy time comes from Google Calendar. Change it there.");
+      const scope = scopeOf(f);
+      // Changing the whole series keeps each day's own date, so the calendar opens on the day being edited.
+      if (scope !== "one" && cur.seriesId) {
+        goTo = ymd(cur.startAt);
+        await updateTimeOff(id, { userId, ...w, day: goTo, endDay: goTo, reason: str(f, "reason") }, scope, s.user.id);
+      } else {
+        await updateTimeOff(id, { userId, ...w, reason: str(f, "reason") }, "one", s.user.id);
+      }
+    } else {
+      const repeat = repeatFrom(f);
+      goTo = await bookTimeOff({ userId, ...w, reason: str(f, "reason") }, repeat, s.user.id);
     }
-    await saveTimeOff({ userId, ...w, reason: str(f, "reason") }, s.user.id, id || undefined);
   } catch (e) {
     if (isNext(e)) throw e;
     back(f, (e as Error).message);
   }
-  done(w.day);
+  done(goTo);
 }
 
 export async function deleteTimeOffAction(f: FormData) {
@@ -140,8 +178,8 @@ export async function deleteTimeOffAction(f: FormData) {
   const t = await db.timeOff.findUnique({ where: { id: str(f, "id") } });
   if (!t || !(canBookTimeOffFor(s, t.userId))) throw new Error("You can't delete that time off.");
   if (t.source === "google") throw new Error("That busy time comes from Google Calendar. Change it there.");
-  await deleteTimeOff(t.id, s.user.id);
-  done(t.startAt.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }));
+  await deleteTimeOff(t.id, s.user.id, scopeOf(f));
+  done(ymd(t.startAt));
 }
 
 /** Customer search for the sales appointment form: name, phone, email or street. */

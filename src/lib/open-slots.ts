@@ -9,7 +9,7 @@
 import "server-only";
 import { db } from "./db";
 import { audit } from "./audit";
-import { regionOf } from "./geo";
+import { regionOf, REGION_NAMES } from "./geo";
 import { addDay, azAt, todayAz, TZ } from "./events";
 
 const KEY = "slots.open";
@@ -26,6 +26,11 @@ export type SlotConfig = {
   dates: Record<string, Record<string, number>>;
   daysAhead: number; // today plus this many days are shown
 };
+
+/** How far ahead a board can show: three months (Ron, 2026-12-11: Tucson trips are planned well ahead; it was three weeks). */
+export const MAX_DAYS_AHEAD = 90;
+/** How far ahead a manager can set one date's own times, even past what the board shows. */
+export const MAX_DATE_AHEAD = 365;
 
 /** The start times in the manager's Slack posts: 8, 11, 1, 3 and 5. */
 export const DEFAULT_TIMES = ["08:00", "11:00", "13:00", "15:00", "17:00"];
@@ -46,24 +51,68 @@ export function normalizeSlots(v: Partial<SlotConfig> | null | undefined, fallba
   const today = todayAz();
   const dates = Object.fromEntries(Object.entries(v?.dates ?? {}).filter(([d]) => YMD.test(d) && d >= addDay(today, -7)).map(([d, m]) => [d, cleanDay(m)]));
   const times = [...new Set([...Object.values(week), ...Object.values(dates)].flatMap((m) => Object.keys(m)))].sort();
-  const daysAhead = Math.min(21, Math.max(1, Math.round(Number(v?.daysAhead ?? 6)) || 6));
+  const daysAhead = Math.min(MAX_DAYS_AHEAD, Math.max(1, Math.round(Number(v?.daysAhead ?? 6)) || 6));
   return { times, week, dates, daysAhead };
 }
 
 const salesReps = () => db.user.count({ where: { active: true, deletedAt: null, role: { key: "sales_rep" } } });
 
-export async function slotConfig(): Promise<SlotConfig & { saved: boolean }> {
-  const row = await db.setting.findUnique({ where: { key: KEY } });
+// ───────── Out-of-town areas (David, 2026-12-11) ─────────
+// Tucson (and any other far-away region a manager turns on) gets its own booking section: its own start times and
+// numbers, and only appointments whose address is in that region count toward it. Those appointments no longer use
+// up the Phoenix-area slots. The usual board ("Phoenix area") is everything else, as before.
+
+const AREAS_KEY = "slots.areas";
+/** Regions far enough away to have their own board. Tucson is on until a manager changes it. */
+export const AREA_CHOICES = REGION_NAMES.filter((r) => ["Tucson", "Pinal / South", "White Mountains", "Northern AZ"].includes(r));
+const DEFAULT_AREAS = ["Tucson"];
+export type SlotArea = { key: string; name: string; regions: string[] };
+/** The usual board: every address that isn't in an out-of-town area. */
+export const MAIN_AREA: SlotArea = { key: "", name: "Phoenix area", regions: [] };
+export const areaKey = (region: string) => region.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+export async function outOfTownAreas(): Promise<SlotArea[]> {
+  const row = await db.setting.findUnique({ where: { key: AREAS_KEY } });
+  const v = row?.value as { regions?: unknown } | undefined;
+  const regions = Array.isArray(v?.regions) ? (v.regions as unknown[]).map(String).filter((r) => AREA_CHOICES.includes(r)) : DEFAULT_AREAS;
+  return regions.map((r) => ({ key: areaKey(r), name: r, regions: [r] }));
+}
+
+export async function saveOutOfTownAreas(regions: string[], userId: string) {
+  const value = { regions: [...new Set(regions)].filter((r) => AREA_CHOICES.includes(r)) };
+  await db.setting.upsert({ where: { key: AREAS_KEY }, update: { value, updatedById: userId }, create: { key: AREAS_KEY, value, updatedById: userId } });
+  await audit(userId, "setting", AREAS_KEY, "update", value);
+}
+
+/** Which board an address belongs to: an out-of-town area's key, or "" for the usual Phoenix-area board. */
+export const areaFor = (areas: SlotArea[], city?: string | null, zip?: string | null) => {
+  const region = regionOf(city?.trim() || null, zip);
+  return (region && areas.find((a) => a.regions.includes(region))?.key) || "";
+};
+/** The area for a ?area= value; unknown keys fall back to the usual board. */
+export const pickArea = (areas: SlotArea[], key?: string | null) => areas.find((a) => a.key === key) ?? MAIN_AREA;
+
+const keyFor = (area = "") => (area ? `${KEY}.${area}` : KEY);
+
+export async function slotConfig(area = ""): Promise<SlotConfig & { saved: boolean }> {
+  const row = await db.setting.findUnique({ where: { key: keyFor(area) } });
   if (row) return { ...normalizeSlots(row.value as Partial<SlotConfig>), saved: true };
+  if (area) {
+    // An out-of-town area nobody has set up yet: the usual weekly times, one appointment each, so setters can book right away.
+    const main = await slotConfig();
+    const week = Object.fromEntries(Object.entries(main.week).map(([d, m]) => [d, Object.fromEntries(Object.keys(m).map((t) => [t, 1]))]));
+    return { ...normalizeSlots({ week, daysAhead: main.daysAhead }), saved: false };
+  }
   return { ...normalizeSlots(null, Math.max(1, await salesReps())), saved: false };
 }
 
-export async function saveSlotConfig(c: Partial<SlotConfig>, userId: string) {
-  const cur: Partial<SlotConfig> = await slotConfig();
+export async function saveSlotConfig(c: Partial<SlotConfig>, userId: string, area = "") {
+  const cur: Partial<SlotConfig> = await slotConfig(area);
   const value = normalizeSlots({ ...cur, ...c });
   delete (value as Partial<SlotConfig>).times; // worked out again on every read
-  await db.setting.upsert({ where: { key: KEY }, update: { value, updatedById: userId }, create: { key: KEY, value, updatedById: userId } });
-  await audit(userId, "setting", KEY, "update", value);
+  const key = keyFor(area);
+  await db.setting.upsert({ where: { key }, update: { value, updatedById: userId }, create: { key, value, updatedById: userId } });
+  await audit(userId, "setting", key, "update", value);
   return value;
 }
 
@@ -86,17 +135,24 @@ export function slotFor(times: string[], hhmm: string) {
 /** Capacity for one date: the one-off change for that date, or that day of the week. */
 export const capacityFor = (c: SlotConfig, date: string) => c.dates[date] ?? c.week[String(azAt(date, "12:00").getUTCDay())] ?? {};
 
-/** Every day from today through daysAhead, with each time's capacity, bookings and what's still open. */
-export async function slotBoard(c?: SlotConfig, now = new Date()): Promise<SlotDay[]> {
-  const cfg = c ?? (await slotConfig());
+/** Every day from today through daysAhead, with each time's capacity, bookings and what's still open.
+ *  `area` picks the board: "" is the usual Phoenix-area one, else an out-of-town area's key (only its addresses count). */
+export async function slotBoard(c?: SlotConfig, now = new Date(), area = ""): Promise<SlotDay[]> {
+  const cfg = c ?? (await slotConfig(area));
   const today = todayAz(now);
   const last = addDay(today, cfg.daysAhead);
-  const appts = cfg.times.length ? await db.appointment.findMany({
+  const areas = await outOfTownAreas();
+  const all = cfg.times.length ? await db.appointment.findMany({
     where: { type: "sales", status: { not: "cancelled" }, customer: { isTest: false }, startAt: { gte: azAt(today, "00:00"), lt: azAt(addDay(last, 1), "00:00") } },
-    select: { startAt: true, customer: { select: { billingCity: true } }, opportunity: { select: { property: { select: { city: true } } } } } }) : [];
+    select: { startAt: true, customer: { select: { billingCity: true, billingZip: true } }, opportunity: { select: { property: { select: { city: true, zip: true } } } } } }) : [];
+  const appts = all.filter((a) => {
+    const p = a.opportunity?.property;
+    return (p?.city || p?.zip ? areaFor(areas, p.city, p.zip) : areaFor(areas, a.customer.billingCity, a.customer.billingZip)) === area;
+  });
   // Sales reps with time off: each one off during a start time takes one appointment out of it (David, 2026-12-02).
-  // Busy times from a rep's own Google Calendar (source "google") count the same way.
-  const off = cfg.times.length ? await db.timeOff.findMany({
+  // Busy times from a rep's own Google Calendar (source "google") count the same way. Out-of-town boards are set by hand
+  // (whoever drives down that day), so time off only comes off the usual board.
+  const off = cfg.times.length && !area ? await db.timeOff.findMany({
     where: { startAt: { lt: azAt(addDay(last, 1), "00:00") }, endAt: { gt: azAt(today, "00:00") }, user: { active: true, deletedAt: null, role: { key: "sales_rep" } } },
     select: { userId: true, startAt: true, endAt: true, source: true, user: { select: { name: true } } } }) : [];
   /** Distinct reps off at a start time (an appointment there runs about 90 minutes). */
@@ -111,7 +167,8 @@ export async function slotBoard(c?: SlotConfig, now = new Date()): Promise<SlotD
     const d = a.startAt.toLocaleDateString("en-CA", { timeZone: TZ }), dayTimes = Object.keys(capacityFor(cfg, d));
     const k = `${d} ${slotFor(dayTimes.length ? dayTimes : cfg.times, azHHMM(a.startAt))}`;
     booked.set(k, (booked.get(k) ?? 0) + 1);
-    const region = regionOf(a.opportunity?.property?.city || a.customer.billingCity);
+    const p = a.opportunity?.property;
+    const region = p?.city || p?.zip ? regionOf(p.city, p.zip) : regionOf(a.customer.billingCity, a.customer.billingZip);
     if (region) { const r = regions.get(k) ?? {}; r[region] = (r[region] ?? 0) + 1; regions.set(k, r); }
   }
   const days: SlotDay[] = [];
@@ -145,9 +202,10 @@ export const dayName = (date: string, today = todayAz()) =>
 export const dayLong = (date: string) => `${azAt(date, "12:00").toLocaleDateString("en-US", { timeZone: TZ, weekday: "long" })} ${ordinal(Number(date.slice(8)))}`;
 
 /** The board as a message, in the same shape as the old Slack post. */
-export function slotsText(days: SlotDay[], url?: string) {
+export function slotsText(days: SlotDay[], url?: string, areaName?: string) {
   const lines = days.filter((d) => d.open > 0).map((d) => `${dayLong(d.date)}: We need ${countWord(d.open)}! ${d.slots.flatMap((s) => Array(s.open).fill(shortTime(s.time))).join(", ")}`);
   const total = days.reduce((n, d) => n + d.open, 0);
-  if (!lines.length) return "Open slots: every time is full right now. 🎉";
-  return [`Open slots: we need ${total} appointment${total === 1 ? "" : "s"}!`, "", ...lines, ...(url ? ["", `Tap a time to book it: ${url}`] : [])].join("\n");
+  const head = areaName ? `${areaName} open slots` : "Open slots";
+  if (!lines.length) return `${head}: every time is full right now. 🎉`;
+  return [`${head}: we need ${total} appointment${total === 1 ? "" : "s"}!`, "", ...lines, ...(url ? ["", `Tap a time to book it: ${url}`] : [])].join("\n");
 }

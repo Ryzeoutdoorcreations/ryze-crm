@@ -19,6 +19,11 @@ export type Bbq3DHandle = { snapshot: () => string | null; setView: (v: BbqViewN
 
 // ───────────── Textures ─────────────
 const texCache = new Map<string, THREE.Texture>();
+/** Photo textures still loading; "View in your yard" waits for them so the AR copy has the real stone and tile. */
+const loading = new Set<Promise<void>>();
+export async function texturesReady(maxMs = 8000) {
+  await Promise.race([Promise.all([...loading]), new Promise((r) => setTimeout(r, maxMs))]);
+}
 function canvasTex(key: string, size: number, draw: (g: CanvasRenderingContext2D, s: number) => void, color = true) {
   const hit = texCache.get(key); if (hit) return hit;
   const c = document.createElement("canvas"); c.width = c.height = size;
@@ -93,6 +98,10 @@ function photoTex(url: string, hex: string, seamless = true, repeat = 1, tint = 
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.colorSpace = THREE.SRGBColorSpace; t.repeat.set(repeat, repeat);
   texCache.set(key, t);
   const img = new Image(); img.crossOrigin = "anonymous";
+  let done = () => {};
+  const wait = new Promise<void>((r) => { done = r; }); loading.add(wait);
+  const finish = () => { loading.delete(wait); done(); };
+  img.onerror = finish;
   img.onload = () => {
     const blend = (src: CanvasImageSource, w: number, h: number, horiz: boolean) => {
       const B = Math.round((horiz ? w : h) * 0.14);
@@ -115,6 +124,7 @@ function photoTex(url: string, hex: string, seamless = true, repeat = 1, tint = 
       g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
     } else g.drawImage(src, 0, 0, S, S);
     t.needsUpdate = true;
+    finish();
   };
   img.src = url;
   return t;

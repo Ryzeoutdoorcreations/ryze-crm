@@ -3,7 +3,8 @@ import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { phone as fmtPhone } from "@/lib/format";
-import { conversationUrl, seesUnknownTexts, textCustomerScope, textsAllowed } from "@/lib/customer-texts";
+import { conversationUrl, seesUnknownTexts, textCustomerScope, textSyncStatus, textsAllowed } from "@/lib/customer-texts";
+import { TextsLive } from "@/components/texts-live";
 import { textingReady } from "@/lib/texting";
 
 export const dynamic = "force-dynamic";
@@ -31,6 +32,9 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
     ] },
     select: { customerId: true, phone: true, direction: true, body: true, mediaUrls: true, sentAt: true, readAt: true, customer: { select: { displayName: true } } },
     orderBy: { sentAt: "desc" }, take: 600 });
+  const ready = await textingReady();
+  const { sync } = ready && unknown ? await textSyncStatus() : { sync: null };
+  const mins = sync ? Math.round((Date.now() - sync.at) / 60_000) : null;
   const threads = new Map<string, { last: (typeof recent)[number]; unread: number }>();
   for (const m of recent) {
     const k = m.customerId ?? `n:${m.phone}`;
@@ -56,7 +60,15 @@ export default async function TextsPage({ searchParams }: { searchParams: Promis
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       <div className="flex items-center justify-between gap-3"><h1 className="text-2xl font-bold">Texts</h1>
-        {!(await textingReady()) && <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs text-amber-900">GoHighLevel not connected</span>}</div>
+        {!ready && <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs text-amber-900">GoHighLevel not connected</span>}
+        {ready && sync && sync.ok && mins! < 10 && <span className="text-xs text-slate-500">Up to date with GoHighLevel{mins! >= 1 ? ` (${mins} min ago)` : ""}</span>}</div>
+      {ready && <TextsLive />}
+      {ready && unknown && (!sync || !sync.ok || mins! >= 10) && (
+        <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          {!sync ? "RyzeOS hasn't checked GoHighLevel for texts yet. It will in a moment."
+            : !sync.ok ? `RyzeOS couldn't read texts from GoHighLevel: ${sync.error ?? "unknown error"}. See Settings → Integrations → HighLevel.`
+            : `RyzeOS last checked GoHighLevel for texts ${mins} min ago.`}
+        </p>)}
       <form className="flex gap-2"><input name="q" defaultValue={q} placeholder="Search name, number or message" className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-base" />
         {sp.show && <input type="hidden" name="show" value={sp.show} />}</form>
       <div className="flex flex-wrap gap-2">{chip(undefined, "All")}{chip("unread", "Unread")}{unknown && chip("unknown", "Unknown numbers")}</div>

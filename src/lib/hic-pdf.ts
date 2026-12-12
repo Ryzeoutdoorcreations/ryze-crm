@@ -100,6 +100,7 @@ export async function hicPdf(contractId: string, opts: { logoUrl?: string } = {}
 
   // Scope of work
   heading(`Scope of work${scope.option ? `: ${scope.option}` : ""}`);
+  if (scope.notes) { for (const d of wrap(scope.notes.replace(/[•●▪]/g, "-"), font, 9.5, CW).slice(0, 30)) { room(13); text(d, M, y, { size: 9.5 }); y -= 13; } y -= 6; }
   for (const l of scope.items) {
     const name = wrap(l.name, bold, 10, CW - 110);
     const qty = l.qtyNote ?? `${l.quantity.toLocaleString("en-US", { maximumFractionDigits: 2 })}${UNIT[l.unit] ?? ""}`;

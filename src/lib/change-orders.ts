@@ -159,7 +159,7 @@ export async function applyChangeOrder(id: string, userId: string | null) {
     : (await db.user.findMany({ where: { active: true, deletedAt: null, role: { key: "production_manager" } }, select: { id: true } })).map((u) => u.id);
   await notify([...pms, job.opportunity?.ownerId ?? "", co.createdById ?? ""].filter((x) => x && x !== userId), "change_order", {
     title: `Change order #${co.number} signed`, body: `${job.customer.displayName} (job #${job.number}) added ${co.lines.length} item${co.lines.length === 1 ? "" : "s"}. It's on the work order now.`,
-    url: `/jobs/${job.id}#change-orders`, tag: `co-${id}` }).catch((e) => console.error("change order push", e));
+    url: `/jobs/${job.id}#change-orders`, tag: `co-${id}` }, { alert: "change_order", actorId: userId, own: [...pms, job.opportunity?.ownerId, co.createdById] }).catch((e) => console.error("change order push", e));
 }
 
 /** Takes an applied change order back off the job (when it's voided). Payments already on the invoice can't be more than what's left. */

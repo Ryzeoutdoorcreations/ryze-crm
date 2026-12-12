@@ -9,6 +9,7 @@ import { unitFrom } from "./product-import";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Prisma, type PricingUnit } from "@prisma/client";
 import { db } from "./db";
+import { ensureBbqDelivery } from "./bbq-delivery";
 import { audit } from "./audit";
 import { integrationOn, switchedOffMessage } from "./integration-switch";
 import { getSetting } from "./settings";
@@ -242,6 +243,8 @@ async function quoteForProject(p: ArcProject) {
         expiresAt: new Date(Date.now() + expiryDays * 86_400_000) } });
       await db.activity.create({ data: { type: "note", body: `Quote #${quote.number} created from the ArcSite design "${title}"${revisionOf ? ` (a new version of quote #${revisionOf}, which was already sent)` : ""}`, customerId: customer.id, opportunityId: opp.id, userId: rep?.id ?? null } });
       await audit(rep?.id ?? null, "quote", quote.id, "create_from_arcsite", { arcsiteProjectId: p.id });
+      // Loaded here, not at the top: leads.ts imports this file. A quote made for the customer means their appointment ran.
+      await import("./leads").then((m) => m.markRanFromQuote(quote, rep?.id ?? null));
       return { quote, created: true };
     } catch (e) {
       if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") || attempt > 4) throw e;
@@ -275,6 +278,8 @@ export async function syncDrawing(drawingId: string) {
     db.quoteOption.update({ where: { id: option.id }, data: { name } }),
     db.quoteLineItem.createMany({ data: lines.map((l) => ({ ...l, optionId: option.id })) }),
   ]);
+  // BBQ island delivery fee once per option with an island (David 2026-12-09)
+  await ensureBbqDelivery(quote.id).catch((e) => console.error("bbq delivery line", e));
   const opts = await db.quoteOption.findMany({ where: { quoteId: quote.id }, include: { lineItems: true } });
   const best = Math.max(0, ...opts.map((o) => optionTotals(o.lineItems).price));
   const { total } = applyDiscount(best, Number(quote.discount));

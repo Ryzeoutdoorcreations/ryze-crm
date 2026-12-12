@@ -23,6 +23,8 @@ import { OfflineStatus } from "@/components/offline/offline-status";
 import { Coach } from "@/components/tutorial/coach";
 import { buildTour, tourFor, type TourKey } from "@/lib/tutorials";
 import { canManageTraining, currentRun } from "@/lib/tutorial-runs";
+import { afterAppointmentPopup } from "@/lib/no-sale";
+import { AfterAppointmentPopup } from "@/components/after-appointment-popup";
 
 
 
@@ -49,6 +51,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // On the clock at an event with a geofence: watch the phone's location on every screen.
   const clock = can(session.perms, "events") ? await db.timeEntry.findFirst({ where: { userId: session.user.id, clockOutAt: null }, select: { id: true, event: { select: { latitude: true, locationSource: true } } } }) : null;
   const fenced = clock?.event?.latitude != null && clock.event.locationSource !== "approx";
+  // "How did it go?" pops up on any screen once the rep's sales appointment is over (src/lib/no-sale.ts).
+  const checkin = can(session.perms, "scheduling", "edit") ? await afterAppointmentPopup(session.user.id).catch((e) => { console.error("check-in pop-up", e); return null; }) : null;
   return (
     <div className="min-h-screen bg-slate-50">
       <Suspense><NavProgress /></Suspense>
@@ -67,6 +71,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       {/* No signal: today's screens stay on the phone, saves wait and upload later (src/lib/offline). */}
       <OfflineStatus userId={session.user.id} />
       <Suspense><Coach tour={tour} run={run ? { id: run.id, status: run.status === "active" ? "active" : "assigned", step: run.step, tour: run.tour, customerId: run.practiceCustomerIds[0] ?? null } : null} /></Suspense>
+      {checkin && (checkin.items.length > 0 || checkin.nextEndAt) && (
+        <AfterAppointmentPopup items={checkin.items} nextEndAt={checkin.nextEndAt} tomorrow={new Date(Date.now() + 86_400_000).toLocaleDateString("en-CA", { timeZone: "America/Phoenix" })} />)}
       <main className="min-w-0 px-4 pt-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:px-8 md:pt-6">{children}</main>
     </div>
   );

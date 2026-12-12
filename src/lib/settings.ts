@@ -7,6 +7,7 @@ export const SETTING_DEFAULTS = {
   "quotes.discountApprovalPercent": 10, // discounts above this % of the subtotal need a manager
   "quotes.expiryDays": 15, // David 2026-11-29: a proposal is good for 15 days from the date it was sent (or presented)
   "quotes.minMarginPercent": 35, // margin warning threshold
+  "quotes.maxRaisePercent": 15, // Price raise (David 2026-12-09): the most a rep can raise every line of a quote by, in %. 0 = the Price raise card is hidden. src/lib/price-raise.ts
   "quotes.showLinePrices": 0, // David 2026-11-28: customers see quantities only. 1 = customers see the price of each item on their proposal; 0 = only totals and upgrade prices
   "quotes.taxRatePercent": 0, // Arizona TPT varies by city; set per company policy
   // "What happens next" on the proposal and after signing: one step per line, "Step | timing | details" (timing and details optional).
@@ -60,11 +61,14 @@ export const SETTING_DEFAULTS = {
   "bbq.price.pitGas": BBQP.pitGas,
   "bbq.price.gasLine": BBQP.gasLine,
   "bbq.price.permit": BBQP.permit,
+  /** BBQ island delivery fee, once on every quote option with an island (David 2026-12-09, src/lib/bbq-delivery.ts) */
+  "bbq.price.delivery": BBQP.delivery,
   "bbq.cost.islandPerFt": BBQC.islandPerFt,
   "bbq.cost.stonePerSqft": BBQC.stonePerSqft,
   "bbq.cost.barPerFt": BBQC.barPerFt,
   "bbq.cost.pitGas": BBQC.pitGas,
   "bbq.cost.gasLine": BBQC.gasLine,
+  "bbq.cost.delivery": BBQC.delivery,
   "company.address": "190 E Corporate Pl, Suite 4, Chandler, AZ 85225",
   "company.phone": "480-431-6497",
   "company.roc": "343847",
@@ -78,6 +82,8 @@ export const SETTING_DEFAULTS = {
   "drawings.kits": "",
   // Custom drawing shapes (Settings > Drawing shapes, David 2026-12-03): JSON [{ id, name, data: DrawingData, productIds, updatedAt }]
   "drawings.symbols": "",
+  // Shapes library (David 2026-12-10): built-in library shapes a manager took out, JSON ["lib:car", "rect", ...] (src/lib/shape-library.ts)
+  "drawings.libraryHidden": "",
   // Line look per price book item (David 2026-12-03): JSON {"productId": {"color": "#dc2626", "dash": "dashed"}}; new lines drawn with that item start with it
   // Fill colours & textures the Fill tool offers (Settings > Drawing shapes, David 2026-12-03): JSON DrawFill[]; empty = the built-in set
   "drawings.fills": "",
@@ -89,6 +95,11 @@ export const SETTING_DEFAULTS = {
   "ops.farId": "",
   // the standard (in town) area drawn on the map, JSON [[lat, lng], ...]; outside it is out of town. Empty = use ops.farMiles
   "ops.zone": "",
+  // Out-of-town prices (David 2026-12-09): on out-of-town jobs (same test as above) price book lines go up by this much
+  // per sq ft / per linear ft (block walls per ft of wall). Each item can set its own amount. town.on 0 = off. src/lib/out-of-town.ts
+  "town.on": 1,
+  "town.sqft": 1,
+  "town.linft": 1,
   "drawings.lineLooks": "", // ArcSite user (email) who owns projects the CRM makes when the rep isn't an ArcSite user or no rep is assigned yet
   "goodleap.categoryId": "",
   "goodleap.submitterEmail": "", // GoodLeap user who sends applications when the rep has no GoodLeap login (Settings > Integrations) // GoodLeap install category used for payment options on quotes (Settings > Integrations)
@@ -99,6 +110,7 @@ export const SETTING_DEFAULTS = {
   "celebrations.enabled": 1,
   // Link to the RyzeOS iPhone/iPad app (App Store or TestFlight invite) put in new users' login emails. Empty = tell them to add ryzeos.net to their Home Screen. Edit in Settings > Users.
   "users.appLink": "",
+  "app.minVersion": "", // iPhone/iPad app versions older than this must update (no "Later" on the popup); "" = just suggest the newest App Store version
   "texts.reminderMinutes": 30, // a customer's text nobody has answered for this long (business hours) reminds office staff once; 0 = off
   "ai.enabled": 1, // 1 = the team's AI assistant is on; 0 = off for everyone (Settings > AI assistant)
   "ai.voice": "Algenib", // David 2026-11-29 picked Algenib: Google Cloud voice for reading answers aloud; one of VOICES in src/lib/ai/voice.ts
@@ -122,8 +134,13 @@ export const SETTING_DEFAULTS = {
   // David 2026-11-29: mileage is home → event → home, minus 12 miles, at $0.655 a mile (so the 12 miles take off $7.86). Per day worked.
   "events.mileageRate": 0.655,
   "events.mileageDeductMiles": 12,
-  "events.closeGraceMinutes": 30, // anyone still on the clock this long after an event closes is clocked out at closing time
+  "events.closeGraceMinutes": 15, // breakdown time (David 2026-12-10): anyone still on the clock is clocked out this long after the event closes, and paid to then
   "events.radiusFeet": 1000, // default geofence for new events: farther than this from the booth clocks a worker out
+  // Commission payday (David 2026-12-09): a finalized commission is paid on the next payday after it's finalized.
+  // payWeekday 0 = Sunday ... 5 = Friday. payFrequency "weekly" or "biweekly"; biweekly paydays line up with payAnchor (any past payday, YYYY-MM-DD).
+  "commissions.payWeekday": 5,
+  "commissions.payFrequency": "weekly",
+  "commissions.payAnchor": "2026-12-11",
   "commissions.maxConcessionPercent": 15, // David 2026-11-29: discount + GoodLeap dealer fee together can't pass this % of the project
   // Placeholder until Ryze supplies its own contract language (Settings > Contracts).
   "contracts.terms": "RYZE OUTDOOR CREATIONS STANDARD TERMS (placeholder: replace in Settings > Contracts before sending contracts)\n\n1. Scope. Ryze will perform the work listed above at the property shown.\n2. Price and payment. The customer agrees to the contract price. The deposit is due at signing; the balance is due as set out above.\n3. Changes. Changes to the scope must be agreed in writing and may change the price and schedule.\n4. Schedule. Start dates are estimates and may move for weather, permits, HOA approval or material availability.\n5. Warranty. Workmanship and product warranties are as provided separately by Ryze and the manufacturers.",

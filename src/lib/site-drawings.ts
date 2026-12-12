@@ -12,6 +12,9 @@ import { salesStage } from "./sales-flow";
 import { optionTotals, applyDiscount } from "./quote-math";
 import { withAlternatives } from "./arcsite";
 import { opsFor } from "./ops-logistics";
+import { applyTownPricing } from "./out-of-town";
+import { ensureBbqDelivery } from "./bbq-delivery";
+import { applyRaise } from "./price-raise";
 import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, categoryForProduct, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, blockOf, wallBlocks, blocksBought, blockLinePrice, blockNote, isWallInstall, wallColor, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
 import { symbolOf } from "@/components/site-drawing/geometry";
 import { PROPERTY_ORDER } from "@/lib/properties";
@@ -193,6 +196,7 @@ export async function quoteFromDrawing(drawingId: string, userId: string, target
           opportunityId: opp.id, createdById: userId, expiresAt: new Date(Date.now() + expiryDays * 86_400_000) } });
         quoteId = q.id;
         await audit(userId, "quote", q.id, "create_from_drawing", { drawingId });
+        await import("./leads").then((m) => m.markRanFromQuote(q, userId));
         await db.activity.create({ data: { type: "note", body: `Quote #${q.number} created from the site drawing "${d.name}"`, customerId: d.customerId, opportunityId: opp.id, userId } });
       } catch (e) { if (attempt > 4) throw e; }
     }
@@ -214,6 +218,13 @@ export async function quoteFromDrawing(drawingId: string, userId: string, target
   ]);
   // designs built with the drawing's Pergola / Outdoor kitchen / Fire pit tools before it had a quote
   await pushDrawingDesigns(d.id, quoteId, optionId);
+  // out-of-town jobs: every price book line goes up (David 2026-12-09). The quote's own choice wins once a rep set it.
+  const saved = (await db.quote.findUniqueOrThrow({ where: { id: quoteId }, select: { outOfTown: true } })).outOfTown;
+  await applyTownPricing(quoteId, saved ?? ops.far);
+  // BBQ island delivery fee once per option with an island (David 2026-12-09)
+  await ensureBbqDelivery(quoteId).catch((e) => console.error("bbq delivery line", e));
+  // the rep's price raise covers the drawing's lines too (src/lib/price-raise.ts)
+  await applyRaise(quoteId);
   const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });
   const best = Math.max(0, ...q.options.map((o) => optionTotals(o.lineItems).price));
   const { total } = applyDiscount(best, Number(q.discount));
@@ -260,13 +271,18 @@ export async function drawingLineLooks(): Promise<Record<string, LineLook>> {
 
 // ───────────── Custom drawing shapes (Settings › Drawing shapes) ─────────────
 /** A custom shape: drawn on the grid like a site drawing, then attached to price book items so they show as that shape. */
-export type StoredSymbol = { id: string; name: string; data: DrawingData; productIds: string[]; updatedAt: number };
+export type StoredSymbol = { id: string; name: string; data: DrawingData; productIds: string[]; updatedAt: number;
+  /** Shapes library (David 2026-12-10): the group it's listed under (blank = "Ryze shapes"), left out of the library, or placed as
+   *  loose outlines the rep fills (a standard patio layout) instead of one piece */
+  group?: string | null; hideInLibrary?: boolean; asOutlines?: boolean };
 
 export async function drawingSymbols(): Promise<StoredSymbol[]> {
   try {
     const v = JSON.parse(String(await getSetting("drawings.symbols")) || "[]");
     return Array.isArray(v) ? v.filter((x) => x && typeof x.id === "string").map((x) => ({ id: x.id, name: String(x.name ?? "Shape").slice(0, 80), data: cleanDrawing(x.data),
-      productIds: Array.isArray(x.productIds) ? x.productIds.filter((p: unknown) => typeof p === "string") : [], updatedAt: Number(x.updatedAt) || 0 })) : [];
+      productIds: Array.isArray(x.productIds) ? x.productIds.filter((p: unknown) => typeof p === "string") : [], updatedAt: Number(x.updatedAt) || 0,
+      ...(typeof x.group === "string" && x.group.trim() ? { group: x.group.trim().slice(0, 40) } : {}), ...(x.hideInLibrary === true ? { hideInLibrary: true } : {}),
+      ...(x.asOutlines === true ? { asOutlines: true } : {}) })) : [];
   } catch { return []; }
 }
 
@@ -277,9 +293,15 @@ export async function symbolsForDrawing(): Promise<{ symbols: DrawSymbol[]; byPr
     const r = symbolOf(s.data);
     if (!r.parts.length) return [];
     for (const p of s.productIds) byProduct.set(p, s.id);
-    return [{ id: s.id, name: s.name, ...r }];
+    return [{ id: s.id, name: s.name, ...r, group: s.group ?? null, ...(s.hideInLibrary ? { hideInLibrary: true } : {}), ...(s.asOutlines ? { asOutlines: true } : {}) }];
   });
   return { symbols, byProduct };
+}
+
+/** Built-in library shapes a manager took out of the Shapes library (their keys). */
+export async function libraryHidden(): Promise<string[]> {
+  try { const v = JSON.parse(String(await getSetting("drawings.libraryHidden")) || "[]"); return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 500) : []; }
+  catch { return []; }
 }
 
 // ───────────── Satellite tiles ─────────────

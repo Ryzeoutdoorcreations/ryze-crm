@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { date, usd } from "@/lib/format";
 import {
-  leadSourceReport, monthLabel, moneyReport, productionReport, profitReport, reviewsReport, salesReport, setterReport, type ReportPeriod,
+  leadSourceReport, monthLabel, moneyReport, productionReport, profitReport, reviewsReport, salesReport, setterReport, unconfirmedReport, type ReportPeriod,
 } from "@/lib/reports";
 import { Bars, Card, Empty, Note, Row, Stat, Stats, Table } from "./ui";
 import { leadQualityReport, type QualRow } from "@/lib/qualify-report";
@@ -47,7 +47,7 @@ export async function SalesSection({ p, meId, repId }: { p: ReportPeriod; meId: 
 }
 
 export async function SettersSection({ p, setterId }: { p: ReportPeriod; setterId?: string }) {
-  const r = await setterReport(p, setterId);
+  const [r, u] = await Promise.all([setterReport(p, setterId), setterId ? null : unconfirmedReport(p)]);
   const t = r.total;
   return (
     <div className="space-y-6">
@@ -63,6 +63,14 @@ export async function SettersSection({ p, setterId }: { p: ReportPeriod; setterI
             foot={r.rows.length > 1 ? <Row foot cells={["Everyone", t.set, t.sat, pc(t.sitRate), t.noShow, t.cancelled, t.upcoming, t.sold, pc(t.closeRate), usd(t.revenue)]} /> : undefined}>
             {r.rows.map((x) => <Row key={x.id} cells={[x.name, x.set, x.sat, pc(x.sitRate), x.noShow, x.cancelled, x.upcoming, x.sold, pc(x.closeRate), usd(x.revenue)]} />)}
             {!r.rows.length && <Empty cols={10} text="No appointments were booked in this period." />}
+          </Table>
+        </Card>
+      )}
+      {u && (
+        <Card title="⚠ Unconfirmed issued" note="Sales appointments in this period, by appointment day: the ones sent without the customer confirming, next to the confirmed ones. Sit rate leaves out ones still coming up or cancelled.">
+          <Table head={["", "Appointments", "Sat", "Sit rate", "No-show", "Cancelled", "Upcoming", "Sold", "Close rate"]}>
+            <Row cells={["Unconfirmed issued", u.unconfirmed.issued, u.unconfirmed.sat, pc(u.unconfirmed.sitRate), u.unconfirmed.noShow, u.unconfirmed.cancelled, u.unconfirmed.upcoming, u.unconfirmed.sold, pc(u.unconfirmed.closeRate)]} />
+            <Row cells={["Confirmed", u.confirmed.issued, u.confirmed.sat, pc(u.confirmed.sitRate), u.confirmed.noShow, u.confirmed.cancelled, u.confirmed.upcoming, u.confirmed.sold, pc(u.confirmed.closeRate)]} />
           </Table>
         </Card>
       )}
@@ -276,8 +284,8 @@ export async function ReviewsSection({ p }: { p: ReportPeriod }) {
   );
 }
 
-const QUAL_HEAD = ["Leads", "Sat", "Sold", "Close rate", "Revenue", "Avg sale"];
-const qualCells = (x: QualRow) => [x.leads, x.sat, x.sold, pc(x.closeRate), usd(x.revenue), x.sold ? usd(x.avgSale) : "—"];
+const QUAL_HEAD = ["Leads", "Bad data", "Sat", "Sold", "Close rate", "Revenue", "Avg sale"];
+const qualCells = (x: QualRow) => [x.leads, x.badData ? <span key="b" className="font-semibold text-red-700">{x.badData}</span> : 0, x.sat, x.sold, pc(x.closeRate), usd(x.revenue), x.sold ? usd(x.avgSale) : "—"];
 const azShort = (d: Date) => d.toLocaleDateString("en-US", { timeZone: "America/Phoenix", month: "short", day: "numeric" });
 
 /** Lead quality (David, 2026-12-05): lead form qualifying answers vs. what sold, and the reps' no-sale check-ins. */
@@ -287,20 +295,20 @@ export async function LeadQualitySection({ p }: { p: ReportPeriod }) {
     <Card title={title} note={note}>
       <Table head={[first, ...QUAL_HEAD]}>
         {rows.map((x) => <Row key={x.label} cells={[x.label, ...qualCells(x)]} />)}
-        {!rows.length && <Empty cols={7} text="No answers yet in this period." />}
+        {!rows.length && <Empty cols={8} text="No answers yet in this period." />}
       </Table>
     </Card>
   );
   return (
     <div className="space-y-6">
       <Stats>
-        <Stat tone="dark" label="New leads" value={l.total.leads} sub={`${l.asked} with qualifying answers`} />
+        <Stat tone="dark" label="New leads" value={l.total.leads} sub={`${l.asked} with qualifying answers${l.total.badData ? ` · 🚫 ${l.total.badData} bad data` : ""}`} />
         <Stat tone="amber" label="⭐ Qualified" value={l.qualified.leads} sub={`${pc(l.total.leads ? Math.round((l.qualified.leads / l.total.leads) * 1000) / 10 : 0)} of leads`} />
         <Stat label="Qualified close rate" value={pc(l.qualified.closeRate)} sub={`${l.qualified.sold} of ${l.qualified.sat} sits`} />
         <Stat label="Everyone else" value={pc(l.notQualified.closeRate)} sub={`${l.notQualified.sold} of ${l.notQualified.sat} sits`} />
       </Stats>
       {table("Qualified vs. not", "Group", [l.qualified, l.notQualified], "Qualified = 0–6 month timeline, gave a budget, and both decision makers can be at the appointment.")}
-      {table("By lead source and ad", "Source · campaign / ad", l.campaigns, "The exact campaign or ad each lead came from (from HighLevel or the lead form). Sat = had a sales appointment that ran.")}
+      {table("By lead source and ad", "Source · campaign / ad", l.campaigns, "The exact campaign or ad each lead came from (from HighLevel or the lead form). Bad data = closed after a call as a wrong or disconnected number or fake info. Sat = had a sales appointment that ran.")}
       {table("By timeline", "Timeline", l.timeline)}
       {table("By estimated budget", "Budget", l.budget)}
       {table("Both decision makers", "Decision makers", l.decisionMakers)}

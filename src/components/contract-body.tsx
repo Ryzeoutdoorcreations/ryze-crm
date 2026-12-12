@@ -13,6 +13,7 @@ export function ContractBody({ c, choices }: { c: { number: number; title: strin
     <div className="space-y-5">
       <section>
         <h2 className="font-semibold text-slate-900">Scope of work: {scope.option}</h2>
+        {scope.notes && <p className="mt-2 whitespace-pre-wrap rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700" data-testid="work-description">{scope.notes}</p>}
         <ul className="mt-2 divide-y divide-slate-100 text-sm">
           {scope.items.map((l, i) => (
             <li key={i} className="py-2 flex gap-3">

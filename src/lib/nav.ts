@@ -14,6 +14,8 @@ export const NAV: { href: string; label: string; module: Module | null; icon: st
   { href: "/texts", label: "Customer texts", module: null, icon: "📱" },
   { href: "/assistant", label: "Onyx", module: "ai", icon: "✨" },
   { href: "/dashboard", label: "Dashboard", module: "dashboard", icon: "📊" },
+  { href: "/brief", label: "Daily brief", module: null, icon: "🌅" },
+  { href: "/follow-ups", label: "Follow-ups", module: null, icon: "🔁" },
   { href: "/new-leads", label: "Lead pipeline", module: "leads", icon: "📥" },
   { href: "/leads", label: "Book New Lead", module: "leads", icon: "➕" },
   { href: "/design", label: "Ryze Design Tool", module: "quotes", icon: "📐" },
@@ -54,6 +56,11 @@ export const canSeeMyCommissions = (p: Session["perms"]) => can(p, "sales_perfor
 /** Same rule as textsAllowed in customer-texts.ts: anyone who works with customers or leads. */
 export const textsVisible = (p: Session["perms"]) => can(p, "customers") || can(p, "leads") || can(p, "communications");
 
+/** Follow-ups (/follow-ups): anyone who works leads or deals and can see texts. */
+export const canSeeFollowUps = (p: Session["perms"]) => textsVisible(p) && (can(p, "leads") || can(p, "pipeline"));
+/** Daily brief (/brief): owners and managers who see both the Lead pipeline and the Sales pipeline (not Sales Reps). */
+export const canSeeBrief = (p: Session["perms"], ownRecordsOnly: boolean) => !ownRecordsOnly && can(p, "leads") && can(p, "pipeline");
+
 /** The screens a person can open (menu and home page tiles), and the phone's bottom tabs. */
 export function navFor(session: Session, opts: { messages: boolean } = { messages: true }) {
   const items = NAV.filter((n) => (n.href === "/messages" ? opts.messages
@@ -71,6 +78,8 @@ export function navFor(session: Session, opts: { messages: boolean } = { message
     : n.href === "/my-commissions" ? canSeeMyCommissions(session.perms)
     // Book New Lead needs Leads "Add", not "See": brand ambassadors can book leads without seeing everyone else's.
     : n.href === "/leads" ? can(session.perms, "leads", "create")
+    : n.href === "/follow-ups" ? canSeeFollowUps(session.perms)
+    : n.href === "/brief" ? canSeeBrief(session.perms, session.user.role.ownRecordsOnly)
     : n.href === "/reports" ? reportTabsFor(session.perms).length > 0
     : n.href === "/crew" ? can(session.perms, "projects") && (!!session.user.crewMember || session.user.role.key === "installer")
     : !n.module || can(session.perms, n.module))).map(({ href, label, icon }) => ({ href, label, icon }));

@@ -5,6 +5,7 @@
 import { db } from "./db";
 import { recordPayment, statusFor } from "./invoices";
 import { contractReadiness, recordDeposit } from "./contracts";
+import { refundIssuedMessage } from "./customer-messages";
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
@@ -49,14 +50,17 @@ export async function recordRefund(reference: string, refundedTotal: number, via
     if (!(amount > 0.004)) return null;
     const inv = await tx.invoice.findUniqueOrThrow({ where: { id: original.invoiceId } });
     const total = Number(inv.total), paid = r2(Number(inv.paid) - amount);
-    await tx.payment.create({ data: { invoiceId: inv.id, amount: -amount, method: original.method, reference: ref, receivedAt: new Date(), note: `Refunded in ${via}` } });
+    const row = await tx.payment.create({ data: { invoiceId: inv.id, amount: -amount, method: original.method, reference: ref, receivedAt: new Date(), note: `Refunded in ${via}` } });
     await tx.invoice.update({ where: { id: inv.id }, data: { paid, balance: inv.status === "void" ? 0 : r2(total - paid),
       status: statusFor({ status: inv.status, total, paid, dueAt: inv.dueAt }) } });
-    return { amount, inv };
+    return { amount, inv, row };
   });
   if (!added) return { skipped: "already recorded" };
-  const { amount, inv } = added;
+  const { amount, inv, row } = added;
   const whole = refunded >= Number(original.amount);
   await db.activity.create({ data: { type: "payment_refunded", body: `Refund of $${amount.toFixed(2)} issued in ${via} on invoice #${inv.number} (${whole ? "the whole" : `$${refunded.toFixed(2)} of the`} $${Number(original.amount).toFixed(2)} payment refunded so far). The invoice balance was updated${inv.contractId ? ". If the job is cancelled, void the invoice (and contract) too" : ""}.`, customerId: inv.customerId, jobId: inv.jobId } });
+  // The customer's refund receipt (text + email, Settings > Customer messages). Never fails the refund.
+  await refundIssuedMessage(row.id, null);
+  await import("./sale-celebration").then((m) => m.refreshSaleCardForInvoice(inv.id)).catch(() => {});
   return { refunded: amount };
 }

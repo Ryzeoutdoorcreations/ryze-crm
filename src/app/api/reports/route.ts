@@ -51,11 +51,11 @@ async function build(tab: ReportTab, p: ReturnType<typeof reportPeriod>, me: { i
   }
   if (tab === "quality") {
     const { leads: l, checkins: c } = await leadQualityReport(p);
-    const head = ["Leads", "Sat", "Sold", "Close rate (%)", "Revenue ($)"];
-    const part = (title: string, rows: { label: string; leads: number; sat: number; sold: number; closeRate: number; revenue: number }[]): Cell[][] =>
-      [[title, ...head], ...rows.map((x) => [x.label, x.leads, x.sat, x.sold, x.closeRate, x.revenue]), blank];
+    const head = ["Leads", "Bad data", "Sat", "Sold", "Close rate (%)", "Revenue ($)"];
+    const part = (title: string, rows: { label: string; leads: number; badData: number; sat: number; sold: number; closeRate: number; revenue: number }[]): Cell[][] =>
+      [[title, ...head], ...rows.map((x) => [x.label, x.leads, x.badData, x.sat, x.sold, x.closeRate, x.revenue]), blank];
     return [
-      ...part("Qualified", [l.qualified, l.notQualified, l.total]), ...part("Timeline", l.timeline), ...part("Budget", l.budget),
+      ...part("Qualified", [l.qualified, l.notQualified, l.total]), ...part("Lead source · campaign / ad", l.campaigns), ...part("Timeline", l.timeline), ...part("Budget", l.budget),
       ...part("Both decision makers", l.decisionMakers), ...part("Project", l.projects), ...part("Homeowner", l.homeowner), ...part("Paying with", l.financing),
       ["Objection", "No-sale check-ins"], ...c.objections.map((o) => [o.label, o.count]), blank,
       ["Rep", "Ran", "Sold", "No sale", "Missing check-in", "Both DMs there", "Follow-ups"], ...c.reps.map((r) => [r.name, r.ran, r.sold, r.noSale, r.missing, r.bothThere, r.followUps]), blank,

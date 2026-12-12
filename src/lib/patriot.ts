@@ -200,7 +200,7 @@ async function recordDecline(inv: { id: string; number: number; customerId: stri
       title: `⚠️ ${help.title}: ${cust?.displayName ?? "customer"}`,
       body: `Invoice #${inv.number}, $${amount.toFixed(2)}. Processor said: ${said}. ${help.todo}`,
       url: `/invoices/${inv.id}`,
-    }).catch((e) => console.error("Decline alert failed", e));
+    }, { alert: "card_declined", own: [cust?.assignedToId] }).catch((e) => console.error("Decline alert failed", e));
   }
   return help;
 }
@@ -402,6 +402,30 @@ export async function linkSavedCardsToWallets(max = 10) {
 
 type ReverseRes = { status?: string; status_code?: string; error_code?: string; error_message?: string; error_details?: string; type?: string; reference_number?: number };
 
+/** A reversal / void / refund call that hands back the gateway's error fields instead of throwing, so we can show them. */
+async function reverseCall(path: string, body: Record<string, unknown>): Promise<ReverseRes> {
+  return patriot<ReverseRes>("POST", path, body).catch((e) => {
+    const d = e instanceof PatriotError ? e.body as ReverseRes : null;
+    if (d && (d.error_code || d.error_message)) return { ...d, status: d.status ?? "Error" };
+    if (e instanceof PatriotError && e.status === 403) return { status: "Error", error_code: "403", error_message: e.message };
+    throw e;
+  });
+}
+
+/** Gateway error 00080 "Transaction type not allowed from this source" (or a 403): the source key lacks a permission. */
+export const notAllowed = (r: { status?: string; error_code?: string | number; error_message?: string }) =>
+  !(/^approved$/i.test(r.status ?? "")) && (/^0*(80|403)$/.test(String(r.error_code ?? "")) || /not allowed from this source|doesn't have permission/i.test(r.error_message ?? ""));
+
+/** What to tick in Tricera when the source key isn't allowed to give money back. */
+export function permissionHelp(need: "Void" | "Refund" | "Adjust" | null) {
+  const steps = "Owner fix (2 minutes): log in to tricerasecure.com > Control Panel > Source Management > open the source key RyzeOS uses (not the Tokenization one) > Edit > under Permissions tick Void, Refund and Adjust > Save. Then tap Refund again.";
+  const what = need === "Void" ? "This charge hasn't settled yet (same day), so it has to be voided, and the card gateway key RyzeOS uses isn't allowed to void."
+    : need === "Refund" ? "This charge has already settled, so it has to be refunded, and the card gateway key RyzeOS uses isn't allowed to refund."
+    : need === "Adjust" ? `This charge hasn't settled yet (same day), so taking back only part of it means lowering the charge ("Adjust"), and the card gateway key RyzeOS uses isn't allowed to do that. Or wait until tomorrow, after the batch closes, and it will go through as a normal refund.`
+    : "The card gateway key RyzeOS uses isn't allowed to void or refund.";
+  return `The card gateway said no (00080 · Transaction type not allowed from this source). ${what} Nothing was changed. ${steps}`;
+}
+
 /** How much of a card payment taken through RyzeOS (reference "Patriot <id>") can still be refunded. */
 export async function refundableLeft(paymentId: string) {
   const pay = await db.payment.findUnique({ where: { id: paymentId }, include: { invoice: { select: { id: true, number: true, customerId: true, jobId: true } } } });
@@ -430,16 +454,30 @@ export async function refundCardPayment(paymentId: string, amount: number | null
     if (!(left > 0)) throw new Error("This payment has already been refunded in full.");
     if (!(amt >= 0.01) || amt > left + 0.004) throw new Error(`Enter an amount between $0.01 and $${left.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.`);
     const whole = refunded === 0 && amt >= left - 0.004;
-    const res = await patriot<ReverseRes>("POST", "/transactions/reversal", {
+    const details = { description: `Refund · Invoice #${pay.invoice.number}${item ? ` · ${item}` : ""}: ${reason}`.slice(0, 255), clerk: userName.slice(0, 64) };
+    // The reversal picks void / adjust / refund by itself, but needs the Charge, Void AND Refund permissions on the source key.
+    let res = await reverseCall("/transactions/reversal", {
       reference_number: Number(txnId),
       ...(whole ? {} : { amount: amt }), // no amount = the whole charge back, card fee included
       // A partial refund for one line on the invoice says which line (Tricera rep: itemized refunds tied to the item).
-      transaction_details: { description: `Refund · Invoice #${pay.invoice.number}${item ? ` · ${item}` : ""}: ${reason}`.slice(0, 255), clerk: userName.slice(0, 64) },
-    }).catch((e) => {
-      const d = e instanceof PatriotError ? e.body as ReverseRes : null;
-      if (d && (d.error_code || d.error_message)) return { ...d, status: d.status ?? "Error" };
-      throw e;
+      transaction_details: details,
     });
+    // 00080 "Transaction type not allowed from this source" = the source key is missing one of those permissions (David's
+    // first live refund, 2026-12-09). Ask the gateway whether the charge has settled and call the one step that's needed,
+    // so a key that has Void but not Refund (or the other way round) still works.
+    let need: "Void" | "Refund" | "Adjust" | null = null;
+    if (notAllowed(res)) {
+      const t = await patriot<Txn & { settled_date?: string | null }>("GET", `/transactions/${Number(txnId)}`).catch(() => null);
+      const settled = !!t && (!!t.settled_date || /settled/i.test(t.status_details?.status ?? ""));
+      if (t && settled) {
+        need = "Refund";
+        res = { ...(await reverseCall("/transactions/refund", { reference_number: Number(txnId), ...(whole ? {} : { amount: amt }), transaction_details: details })), type: "Refund" };
+      } else if (t && whole) {
+        need = "Void";
+        res = { ...(await reverseCall("/transactions/void", { reference_number: Number(txnId), transaction_details: details })), type: "Void" };
+      } else need = t ? "Adjust" : null;
+    }
+    if (notAllowed(res)) throw new Error(permissionHelp(need));
     if (!(/^approved$/i.test(res.status ?? "") || res.status_code === "A"))
       throw new Error(`The card gateway didn't refund it: ${rawDecline({ code: res.error_code, message: res.error_message, details: res.error_details, status: res.status })}. Nothing was changed.`);
     // A refund is a new gateway transaction: claim it so the 5-minute check doesn't count it again.

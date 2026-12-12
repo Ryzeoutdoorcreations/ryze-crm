@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useOptimistic, useState, useTransition } from "react";
+import { CallButton } from "./call-button";
 
 /**
  * Lead pipeline board (David, 2026-12-02): the leads from New leads laid out by where they stand.
@@ -10,9 +11,14 @@ import { useOptimistic, useState, useTransition } from "react";
  * back too (David, 2026-12-08): moving a Booked or Confirmed lead back cancels its appointment, after a confirm sheet.
  * A cancelled appointment moves its lead back to Follow up on its own (src/lib/leads.ts). Office staff move a Booked card to Confirmed (drag, Move to, or its
  * Confirm button) once they've confirmed with the customer: the deal goes to Appointment Confirmed in the Sales pipeline, ready for a rep.
+ * "Unconfirmed issued" (David + Ron, 2026-12-09): the customer never confirmed but the rep is still going. It lands in Confirmed
+ * (and the Sales pipeline) the same way, with an amber ⚠ Unconfirmed issued tag on the card.
+ * "Sales pipeline…" in Move to (Ron + David, 2026-12-10): a lead a rep is already working goes straight to the Sales pipeline,
+ * at the stage picked and with a rep, without a booked or confirmed appointment.
  */
 export type LeadColumnKey = "new" | "attempting" | "follow_up" | "booked" | "confirmed" | "lost";
 export type LeadCard = { id: string; customerId: string; name: string; phone: string | null; source: string; city: string | null; since: string; late: boolean; note: string | null; appointmentId?: string | null;
+  /** Sent to the rep without the customer confirming ("Unconfirmed issued"): shown as an amber tag */ unconfirmed?: boolean;
   /** Lead qualifying (src/lib/qualify.ts): the ⭐ badge, and a short line of the answers */ qualified?: boolean; qual?: string | null };
 export type LeadColumn = { key: LeadColumnKey; name: string; color: string; hint: string; count: number; cards: LeadCard[] };
 
@@ -31,17 +37,31 @@ function age(iso: string) {
   return m < 1 ? "just now" : m < 60 ? `${m}m ago` : m < 48 * 60 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`;
 }
 
-export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm }: { columns: LeadColumn[]; canEdit: boolean; canConfirm: boolean;
-  onMove: (opportunityId: string, to: LeadColumnKey, reason?: string) => Promise<void>; onConfirm: (appointmentId: string) => Promise<void> }) {
+/** Move to option that opens the Send to Sales pipeline sheet (it isn't a board column). */
+const SALES = "__sales";
+/** Columns of leads still being worked: their cards count tries (every 📞 Call tap, texts sent, and tries logged by hand). */
+const WORKING: LeadColumnKey[] = ["new", "attempting", "follow_up"];
+/** Calls and texts made outside RyzeOS (own phone, cell's texting app) can be logged by hand: each one is a try. */
+const LOG_TRY: [string, string][] = [["no_answer", "Called, no answer"], ["voicemail", "Called, left voicemail"], ["texted", "Sent a text"], ["emailed", "Sent an email"], ["talked", "Talked, follow up later"]];
+
+export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm, onUnconfirmed, onCallOutcome, onLogTry, sales }: { columns: LeadColumn[]; canEdit: boolean; canConfirm: boolean;
+  onMove: (opportunityId: string, to: LeadColumnKey, reason?: string) => Promise<void>; onConfirm: (appointmentId: string) => Promise<void>;
+  onUnconfirmed: (appointmentId: string) => Promise<void>; onCallOutcome: (opportunityId: string, outcome: string) => Promise<void>;
+  onLogTry: (opportunityId: string, outcome: string) => Promise<void>;
+  /** Send to Sales pipeline: only for people who can move deals there (pipeline edit) */
+  sales?: { stages: { key: string; name: string }[]; reps: { id: string; name: string; sales: boolean }[]; defaultStage: string;
+    onSend: (opportunityId: string, stageKey: string, repId: string | null) => Promise<void> } | null }) {
   const router = useRouter();
   const [pending, start] = useTransition();
-  const [cols, move] = useOptimistic(columns, (state, { id, to }: { id: string; to: LeadColumnKey }) => {
+  const [cols, move] = useOptimistic(columns, (state, { id, to, unconfirmed }: { id: string; to: LeadColumnKey | typeof SALES; unconfirmed?: boolean }) => {
     const card = state.flatMap((c) => c.cards).find((c) => c.id === id);
     if (!card) return state;
+    // Sent to the Sales pipeline: it leaves the board.
+    if (to === SALES) return state.map((c) => c.cards.some((x) => x.id === id) ? { ...c, count: c.count - 1, cards: c.cards.filter((x) => x.id !== id) } : c);
     return state.map((c) => {
       const has = c.cards.some((x) => x.id === id);
       if (has && c.key !== to) return { ...c, count: c.count - 1, cards: c.cards.filter((x) => x.id !== id) };
-      if (c.key === to && !has) return { ...c, count: c.count + 1, cards: [{ ...card, since: new Date().toISOString(), late: false }, ...c.cards] };
+      if (c.key === to && !has) return { ...c, count: c.count + 1, cards: [{ ...card, since: new Date().toISOString(), late: false, unconfirmed: !!unconfirmed }, ...c.cards] };
       return c;
     });
   });
@@ -50,7 +70,24 @@ export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm }: {
   /** Booked → Confirmed is the office's step (scheduling edit), and so is anything that changes an appointment; the rest is working the lead (leads edit). */
   const allowed = (from: LeadColumnKey, to: LeadColumnKey) => to !== from && TARGETS[from].includes(to)
     && (to === "confirmed" ? canConfirm : HAS_APPT.includes(from) ? canEdit && canConfirm : canEdit);
-  const movable = (from: LeadColumnKey) => TARGETS[from].some((to) => allowed(from, to));
+  const movable = (from: LeadColumnKey) => TARGETS[from].some((to) => allowed(from, to)) || (!!sales && canEdit && from !== "confirmed");
+
+  /** Send to Sales pipeline sheet: pick the stage and the rep working it. */
+  const [send, setSend] = useState<LeadCard | null>(null);
+  const [stageKey, setStageKey] = useState(sales?.defaultStage ?? "");
+  const [repId, setRepId] = useState("");
+  const [sendError, setSendError] = useState<string | null>(null);
+  function openSend(card: LeadCard) { setStageKey(sales?.defaultStage ?? ""); setRepId(""); setSendError(null); setSend(card); }
+  function doSend() {
+    const card = send;
+    if (!card || !sales || !stageKey) return;
+    setSend(null);
+    start(async () => {
+      move({ id: card.id, to: SALES });
+      try { await sales.onSend(card.id, stageKey, repId || null); }
+      catch (e) { setSendError(`${card.name} wasn't sent: ${(e as Error).message}`); router.refresh(); }
+    });
+  }
 
   function moveTo(id: string, from: LeadColumnKey, to: LeadColumnKey) {
     if (!id || !allowed(from, to)) return;
@@ -78,10 +115,11 @@ export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm }: {
   /** Move to menu on every card that can move: a native select, so it's a big easy list on a phone. */
   const moveMenu = (card: LeadCard, from: LeadColumnKey) => (
     <select value="" disabled={pending} aria-label="Move to" draggable={false} onMouseDown={(e) => e.stopPropagation()}
-      onChange={(e) => moveTo(card.id, from, e.target.value as LeadColumnKey)}
+      onChange={(e) => e.target.value === SALES ? openSend(card) : moveTo(card.id, from, e.target.value as LeadColumnKey)}
       className="min-w-0 flex-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-2 text-xs text-slate-700">
       <option value="">Move to…</option>
       {cols.filter((c) => allowed(from, c.key) && c.key !== "confirmed").map((c) => <option key={c.key} value={c.key}>{c.name}</option>)}
+      {sales && canEdit && from !== "confirmed" && <option value={SALES}>💼 Sales pipeline…</option>}
     </select>
   );
 
@@ -89,6 +127,16 @@ export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm }: {
     if (!card.appointmentId) return;
     const apptId = card.appointmentId;
     start(async () => { move({ id: card.id, to: "confirmed" }); await onConfirm(apptId); });
+  }
+
+  /** The customer didn't confirm, but the rep is still going: off to Confirmed / Sales pipeline, tagged. Asks first. */
+  const [unconf, setUnconf] = useState<LeadCard | null>(null);
+  function issue() {
+    const card = unconf;
+    setUnconf(null);
+    if (!card?.appointmentId) return;
+    const apptId = card.appointmentId;
+    start(async () => { move({ id: card.id, to: "confirmed", unconfirmed: true }); await onUnconfirmed(apptId); });
   }
 
   return (
@@ -119,6 +167,7 @@ export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm }: {
                   {card.qualified && <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900 ring-1 ring-amber-300">⭐ Qualified</span>}
                   {!card.qualified && card.qual && <span className="truncate">{card.qual}</span>}</p>}
                 {card.note && <p className="mt-1 line-clamp-2 text-xs text-slate-600">{card.note}</p>}
+                {card.unconfirmed && <p className="mt-1"><span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900 ring-1 ring-amber-300">⚠ Unconfirmed issued</span></p>}
                 {card.late && <p className="mt-1 text-xs text-red-700">Not contacted yet</p>}
                 {col.key === "booked" && (
                   <div className="mt-2 flex gap-2">
@@ -128,12 +177,28 @@ export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm }: {
                       : <span className="flex-1 self-center text-xs text-slate-500">{card.appointmentId ? "Office confirms it" : "No upcoming appointment"}</span>}
                   </div>
                 )}
+                {col.key === "booked" && canConfirm && card.appointmentId && (
+                  <button type="button" disabled={pending} onClick={() => setUnconf(card)}
+                    className="mt-2 w-full rounded-md border border-amber-400 bg-amber-50 px-2.5 py-2 text-xs font-medium text-amber-900">⚠ Unconfirmed issued (send rep anyway)</button>
+                )}
                 {movable(col.key) && (
                   <div className="mt-2 flex gap-2">
-                    {col.key !== "booked" && card.phone && <a href={`tel:${card.phone}`} draggable={false} className="rounded-md bg-violet-700 px-2.5 py-2 text-xs font-medium text-white">📞 Call</a>}
-                    {col.key !== "booked" && card.phone && <Link href={`/texts/${card.customerId}`} prefetch={false} draggable={false} className="rounded-md bg-violet-50 px-2.5 py-2 text-xs font-medium text-violet-700">💬 Text</Link>}
+                    {col.key !== "booked" && card.phone && <CallButton phone={card.phone} opportunityId={card.id} name={card.name} onOutcome={canEdit && WORKING.includes(col.key) ? onCallOutcome : undefined}
+                      className="rounded-md bg-violet-700 px-2.5 py-2 text-xs font-medium text-white">📞 Call</CallButton>}
+                    {col.key !== "booked" && card.phone && (col.key === "follow_up"
+                      // Follow up: the text opens with a personal follow-up Onyx wrote from the notes (the setter reads it and taps Send).
+                      ? <Link href={`/texts/${card.customerId}?draft=1`} prefetch={false} draggable={false} className="rounded-md bg-violet-50 px-2.5 py-2 text-xs font-medium text-violet-700">✨ Text</Link>
+                      : <Link href={`/texts/${card.customerId}`} prefetch={false} draggable={false} className="rounded-md bg-violet-50 px-2.5 py-2 text-xs font-medium text-violet-700">💬 Text</Link>)}
                     {moveMenu(card, col.key)}
                   </div>
+                )}
+                {canEdit && WORKING.includes(col.key) && (
+                  <select value="" disabled={pending} aria-label="Log a try" draggable={false} onMouseDown={(e) => e.stopPropagation()}
+                    onChange={(e) => { const outcome = e.target.value; if (outcome) start(async () => { await onLogTry(card.id, outcome); }); }}
+                    className="mt-2 w-full rounded-md border border-dashed border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-600">
+                    <option value="">＋ Log a call or text from your own phone…</option>
+                    {LOG_TRY.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+                  </select>
                 )}
               </article>
             ))}
@@ -141,6 +206,51 @@ export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm }: {
           </div>
         </section>
       ))}
+      {sendError && (
+        <div role="alert" className="fixed inset-x-4 bottom-24 z-[60] mx-auto flex max-w-md items-start gap-3 rounded-xl bg-red-700 px-4 py-3 text-sm text-white shadow-lg">
+          <span className="flex-1">{sendError}</span>
+          <button type="button" onClick={() => setSendError(null)} aria-label="Dismiss" className="font-semibold">✕</button>
+        </div>
+      )}
+      {send && sales && (
+        <div role="dialog" aria-modal="true" aria-label={`Send ${send.name} to the Sales pipeline`}>
+          <div className="fixed inset-0 z-[60] bg-slate-900/55" onClick={() => setSend(null)} />
+          <div className="confirm-pop-panel space-y-3 rounded-2xl bg-white p-5 shadow-xl">
+            <h3 className="text-base font-semibold text-slate-900">Send {send.name} to the Sales pipeline?</h3>
+            <p className="text-sm text-slate-600">For a lead a rep is already working. It leaves the Lead pipeline and shows in the Sales pipeline, no appointment needed.{send.appointmentId ? " Their appointment stays as it is." : ""}</p>
+            <label className="block text-sm font-medium text-slate-700">Sales stage
+              <select value={stageKey} onChange={(e) => setStageKey(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-base">
+                {sales.stages.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
+              </select>
+            </label>
+            <label className="block text-sm font-medium text-slate-700">Sales rep
+              <select value={repId} onChange={(e) => setRepId(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-base">
+                <option value="">No rep yet</option>
+                {sales.reps.filter((r) => r.sales).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                {sales.reps.some((r) => !r.sales) && <optgroup label="Managers">{sales.reps.filter((r) => !r.sales).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</optgroup>}
+              </select>
+            </label>
+            {repId && <p className="text-xs text-slate-500">The rep gets a phone alert and the deal shows under their name.</p>}
+            <div className="flex gap-2 pt-1">
+              <button type="button" onClick={() => setSend(null)} className="flex-1 rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-medium text-slate-700">Keep it</button>
+              <button type="button" onClick={doSend} disabled={!stageKey} className="flex-1 rounded-lg bg-violet-700 px-3 py-2.5 text-sm font-medium text-white">💼 Send to Sales</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {unconf && (
+        <div role="dialog" aria-modal="true" aria-label={`Mark ${unconf.name} Unconfirmed issued`}>
+          <div className="fixed inset-0 z-[60] bg-slate-900/55" onClick={() => setUnconf(null)} />
+          <div className="confirm-pop-panel space-y-3 rounded-2xl bg-white p-5 shadow-xl">
+            <h3 className="text-base font-semibold text-slate-900">Send a rep to {unconf.name} without a confirmation?</h3>
+            <p className="text-sm text-slate-600">The customer didn&apos;t confirm, but the appointment still runs. It goes to the Sales pipeline for a rep like a confirmed one, tagged <b>⚠ Unconfirmed issued</b> so the rep knows. If the customer confirms later, the tag comes off.</p>
+            <div className="flex gap-2 pt-1">
+              <button type="button" onClick={() => setUnconf(null)} className="flex-1 rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-medium text-slate-700">Keep it</button>
+              <button type="button" onClick={issue} className="flex-1 rounded-lg bg-amber-600 px-3 py-2.5 text-sm font-medium text-white">Unconfirmed issued</button>
+            </div>
+          </div>
+        </div>
+      )}
       {ask && (
         <div role="dialog" aria-modal="true" aria-label={`Move ${ask.name} to ${colName(ask.to)}`}>
           <div className="fixed inset-0 z-[60] bg-slate-900/55" onClick={() => setAsk(null)} />

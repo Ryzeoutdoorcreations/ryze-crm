@@ -54,6 +54,9 @@ export type Shape = {
   lock?: { w: number; e: 0 | 1 } | null;
   /** Custom-shape symbols (a product with a drawing shape): how far it's turned, in degrees clockwise */
   rot?: number;
+  /** Placed from the Shapes library (David 2026-12-10): the shape it's drawn as, "lib:<key>" (built in) or a Settings ›
+   *  Drawing shapes id. Only on counts; wins over its product's shape. */
+  sym?: string | null;
   /** Turf: degrees the rolls are turned from the area's longest side (0 = along it). Blades are directional, so every roll runs the same way. */
   rollTurn?: number;
   /** A filled outline: what it was before the product went on, so deleting the product leaves the lines (David 2026-12-03) */
@@ -70,6 +73,8 @@ export type Shape = {
   roof?: "flat" | "pitch" | null;
   /** Covered patio: posts the rep took out in View in 3D (their numbers, counted round the outline). */
   noPosts?: number[] | null;
+  /** Drawn with the Circle tool (David 2026-12-09): stays round when resized, and its diameter can be typed */
+  circle?: boolean;
 };
 /** The satellite picture lined up under the drawing: turned `rot` degrees, scaled by `scale`, then moved dx/dy feet (calibration). */
 export type SatFit = { rot: number; scale: number; dx: number; dy: number };
@@ -82,7 +87,25 @@ export type SatFit = { rot: number; scale: number; dx: number; dy: number };
 export type DesignTag = "pergola" | "bbq" | "firepit";
 export const isDesignTag = (v: unknown): v is DesignTag => v === "pergola" || v === "bbq" || v === "firepit";
 export type ModelSpot = { kind: "pergola" | "bbq" | "firepit"; at: Pt; rot: number; hidden?: boolean; auto?: boolean };
-export type DrawingData = { center: Pt; zoom: number; shapes: Shape[]; satellite?: boolean; origin?: Pt; sat?: SatFit; models?: ModelSpot[] };
+/**
+ * A picture put under the drawing to trace over (David 2026-12-09): a Moasure layout exported as a picture, a screenshot, a
+ * plot plan. The picture itself is stored on the drawing row (SiteDrawing.traceData); this is where it sits.
+ * `v` changes whenever a new picture is uploaded. `w`/`h` are its size in pixels; `x`/`y` its middle in grid feet;
+ * `ftPerPx` its scale (set by "Scale image": drag along a known length and type it); `rot` degrees clockwise.
+ */
+export type TraceFit = { v: string; w: number; h: number; x: number; y: number; ftPerPx: number; rot: number; opacity: number; locked?: boolean; hidden?: boolean };
+export type DrawingData = { center: Pt; zoom: number; shapes: Shape[]; satellite?: boolean; origin?: Pt; sat?: SatFit; models?: ModelSpot[]; trace?: TraceFit };
+
+/** Cleans a saved TraceFit (null when it isn't one). */
+export function cleanTrace(raw: unknown): TraceFit | null {
+  const t = raw as Partial<TraceFit> | null;
+  const n = (v: unknown, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : null);
+  if (!t || typeof t !== "object" || typeof t.v !== "string" || !/^[a-z0-9]{1,20}$/i.test(t.v)) return null;
+  const w = n(t.w, 1, 20000), h = n(t.h, 1, 20000), x = n(t.x, -1e5, 1e5), y = n(t.y, -1e5, 1e5), f = n(t.ftPerPx, 1e-5, 100);
+  if (w === null || h === null || x === null || y === null || f === null) return null;
+  return { v: t.v, w, h, x, y, ftPerPx: f, rot: ((n(t.rot, -1e4, 1e4) ?? 0) % 360 + 540) % 360 - 180, opacity: n(t.opacity, 0.1, 1) ?? 0.6,
+    ...(t.locked === true ? { locked: true } : {}), ...(t.hidden === true ? { hidden: true } : {}) };
+}
 
 /** Colours for lines (bottom bar › Line). */
 export const LINE_COLORS: { key: string; label: string; color: string }[] = [
@@ -111,7 +134,10 @@ export const ROLL_FT = 15;
 
 /** A custom shape from Settings › Drawing shapes (an outdoor kitchen, a fire pit…), drawn in feet around its middle. */
 export type SymbolPart = { kind: ShapeKind; pts: [number, number][]; category: string; label?: string; color?: string | null; dash?: Shape["dash"] };
-export type DrawSymbol = { id: string; name: string; w: number; h: number; parts: SymbolPart[] };
+export type DrawSymbol = { id: string; name: string; w: number; h: number; parts: SymbolPart[];
+  /** Shapes library (Settings › Drawing shapes): the group it's listed under, whether it's left out, and whether it goes
+   *  down as loose outlines the rep can fill (else one piece) */
+  group?: string | null; hideInLibrary?: boolean; asOutlines?: boolean };
 
 export type Category = { key: string; kind: ShapeKind; label: string; color: string; words: string[] };
 /** The shape types reps pick from. `words` find matching price book items when no default items are saved. */
@@ -150,11 +176,13 @@ export const CATEGORIES: Category[] = [
   { key: "kitchen3d", kind: "area", label: "Outdoor kitchen / fire pit (3D builder)", color: "#c2410c", words: [] },
   { key: "feature", kind: "count", label: "Fire pit / BBQ / feature", color: "#f97316", words: ["fire", "bbq", "island", "kitchen", "fountain"] },
   { key: "count_other", kind: "count", label: "Other item", color: "#a855f7", words: [] },
+  // Objects from the Shapes library (patio set, car, shed…, David 2026-12-10): on the drawing to show the yard, never priced
+  { key: "object", kind: "count", label: "Object (not priced)", color: "#64748b", words: [] },
   { key: "text", kind: "text", label: "Text", color: "#0f172a", words: [] },
 ];
 export const categoryOf = (key: string) => CATEGORIES.find((c) => c.key === key) ?? CATEGORIES.find((c) => c.key === "area_other")!;
 /** Outlines that are only there to draw on top of (a Moasure property outline): never priced. */
-export const isReference = (category: string) => category === "reference" || category === "house" || category === "patio" || category === "reference_line" || category === "cutout" || category === "text" || category === "structure" || category === "door" || category === "dimension" || category === "kitchen3d" || isOutline(category);
+export const isReference = (category: string) => category === "reference" || category === "house" || category === "patio" || category === "reference_line" || category === "cutout" || category === "text" || category === "structure" || category === "door" || category === "dimension" || category === "kitchen3d" || category === "object" || isOutline(category);
 /** How wide a symbol is drawn when the rep hasn't sized it (feet). */
 export const symbolFt = (s: Pick<Shape, "category" | "size">) => s.size && s.size > 0 ? s.size : s.category === "tree" ? 5 : s.category === "feature" ? 4 : s.category === "light" ? 1.5 : 2;
 /** Drawn but not filled with a type yet. */
@@ -207,11 +235,19 @@ export function rawMeasure(s: Shape) {
 const GROUND = new Set(["turf", "putting_green", "pavers", "concrete", "gravel", "planter", "area_other"]);
 /** A ground area: loses the parts of it that other areas cover. */
 export const isGround = (s: Pick<Shape, "kind" | "category">) => s.kind === "area" && GROUND.has(s.category);
-const covers = (c: Shape) => c.kind === "area" && c.points.length >= 3 && (GROUND.has(c.category) || (c.category === "cutout" && !c.subtractFrom));
+/** Areas that lose what's drawn inside / on top of them: ground areas, and outlines given just a fill colour or texture. */
+const isHost = (s: Shape) => isGround(s) || (s.kind === "area" && isOutline(s.category) && !!s.fill);
+/**
+ * What takes a piece out of the area under it: other ground areas, cutouts (pool), the house, and closed outlines drawn
+ * inside it that haven't been filled yet (David 2026-12-09): a rectangle drawn inside a turf rectangle is its own section,
+ * so the turf goes around it, on screen and in the quote, whether or not it gets a product later.
+ */
+const covers = (c: Shape) => c.kind === "area" && c.points.length >= 3
+  && (GROUND.has(c.category) || isOutline(c.category) || c.category === "house" || (c.category === "cutout" && !c.subtractFrom));
 const bbox = (pts: Pt[]) => { const la = pts.map((p) => p[0]), ln = pts.map((p) => p[1]); return [Math.min(...la), Math.max(...la), Math.min(...ln), Math.max(...ln)]; };
 /** The areas drawn on top of `s` that take part of it away (they overlap its box; the exact overlap is worked out after). */
 export function coversOf(s: Shape, shapes: Shape[]): Shape[] {
-  if (!isGround(s) || s.points.length < 3) return [];
+  if (!isHost(s) || s.points.length < 3) return [];
   const a = areaSqFt(s.points), z = s.z ?? 0, [la0, la1, ln0, ln1] = bbox(s.points);
   return shapes.filter((c) => {
     if (c.id === s.id || !covers(c) || c.subtractFrom === s.id) return false;
@@ -372,6 +408,19 @@ export function categoryForProduct(p: DrawP): string {
   return hit?.key ?? `${kind === "area" ? "area" : kind}_other`;
 }
 
+/**
+ * Fills stacked on one area (David 2026-12-11): ground prep filled first, then pavers or turf filled over it. Both stay priced,
+ * and the one you'd see from above shows: finished surfaces (turf, putting green, pavers, concrete) over planters over rock,
+ * and everything over prep / demo / other. A tie goes to the one filled last (it's put first on the shape).
+ */
+const SURFACE_RANK: Record<string, number> = { turf: 3, putting_green: 3, pavers: 3, concrete: 3, planter: 2, gravel: 1 };
+export const surfaceRank = (category: string) => SURFACE_RANK[category] ?? 0;
+/** An area's items, the ones that show on top first (keeps the order inside each rank). `catOf` = the item's category, or null when unknown. */
+export function topFirst<T extends { productId: string }>(items: T[], catOf: (productId: string) => string | null): T[] {
+  const r = (it: T) => { const c = catOf(it.productId); return c ? surfaceRank(c) : 0; };
+  return items.map((it, i) => ({ it, i, r: r(it) })).sort((a, b) => b.r - a.r || a.i - b.i).map((x) => x.it);
+}
+
 /** Cleans what the browser sends: keeps the shape of the data, drops anything else. */
 export function cleanDrawing(raw: unknown): DrawingData {
   const r = (raw ?? {}) as Partial<DrawingData>;
@@ -399,6 +448,8 @@ export function cleanDrawing(raw: unknown): DrawingData {
       ...(isDoorType(s.doorType) ? { doorType: s.doorType } : {}),
       ...(s.kind === "count" && isPlantModel(s.plant) ? { plant: s.plant } : {}),
       ...(s.roof === "flat" || s.roof === "pitch" ? { roof: s.roof } : {}),
+      ...(s.circle === true && s.kind === "area" ? { circle: true } : {}),
+      ...(s.kind === "count" && typeof s.sym === "string" && /^[\w:-]{1,60}$/.test(s.sym) ? { sym: s.sym } : {}),
       ...(Array.isArray(s.noPosts) && s.noPosts.length ? { noPosts: [...new Set((s.noPosts as unknown[]).filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n < 1000))].slice(0, 200) } : {}),
       ...(typeof s.wallH === "number" && Number.isFinite(s.wallH) && s.wallH > 0 && s.wallH <= 240 ? { wallH: Math.round(s.wallH * 100) / 100 } : {}),
       ...(typeof s.rollTurn === "number" && Number.isFinite(s.rollTurn) && ((s.rollTurn % 360) + 360) % 360 !== 0 ? { rollTurn: Math.round((((s.rollTurn % 360) + 540) % 360 - 180) * 10) / 10 } : {}) }];
@@ -409,7 +460,8 @@ export function cleanDrawing(raw: unknown): DrawingData {
   }).filter((m, i, a) => a.findIndex((x) => x.kind === m.kind) === i);
   const sat = r.sat && typeof r.sat === "object" ? { rot: num(r.sat.rot, 0) % 360, scale: Math.min(5, Math.max(0.2, num(r.sat.scale, 1))), dx: Math.max(-1e5, Math.min(1e5, num(r.sat.dx, 0))), dy: Math.max(-1e5, Math.min(1e5, num(r.sat.dy, 0))) } : null;
   return { center: pt(r.center) ?? [33.3, -111.84], zoom: Math.min(23, Math.max(3, num(r.zoom, 20))), shapes, satellite: r.satellite !== false, ...(pt(r.origin) ? { origin: pt(r.origin)! } : {}),
-    ...(sat && (sat.rot || sat.scale !== 1 || sat.dx || sat.dy) ? { sat } : {}), ...(models.length ? { models } : {}) };
+    ...(sat && (sat.rot || sat.scale !== 1 || sat.dx || sat.dy) ? { sat } : {}), ...(models.length ? { models } : {}),
+    ...(cleanTrace(r.trace) ? { trace: cleanTrace(r.trace)! } : {}) };
 }
 
 /**
@@ -601,6 +653,7 @@ export type QtyRule = "auto" | "measure" | "rolls" | "per" | "overage" | "blocks
 export const START_TOOLS = [
   { key: "fill", label: "Fill Area - Pick Internal Point", kinds: ["area"] },
   { key: "rect", label: "Draw Area - Rectangle", kinds: ["area"] },
+  { key: "circle", label: "Draw Area - Circle", kinds: ["area"] },
   { key: "lines", label: "Draw Polygon / Continuous Lines", kinds: ["area", "line"] },
   { key: "pen", label: "Draw Freehand", kinds: ["area", "line"] },
   { key: "roll", label: "Turf - one 15 ft roll", kinds: ["area"] },
@@ -639,6 +692,8 @@ export type ProductDraw = {
   footPrice?: number; footCost?: number;
   /** Trees / plants (David 2026-12-06): the 3D model (and top-view symbol) it shows as. Unset = guessed from the name and size. */
   plant?: PlantModelKey;
+  /** Out-of-town extra per unit (David 2026-12-09; per ft of wall for block walls). Unset = Settings' per sq ft / per ft amount; 0 = never goes up. src/lib/out-of-town.ts */
+  townUp?: number;
 };
 type DrawP = { name: string; unit: string; section?: string | null; draw?: ProductDraw | null; drawing?: unknown } | null | undefined;
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -674,6 +729,8 @@ export function cleanProductDraw(v: unknown): ProductDraw | null {
   if (ic !== undefined) out.installCost = ic;
   if (waste) out.waste = waste;
   if (min) out.min = min;
+  const tu = num(r.townUp, 0, 100000);
+  if (tu !== undefined) out.townUp = tu;
   return Object.keys(out).length ? out : null;
 }
 /** A product's design tool settings, whether it came from the browser (`draw`) or the database (`drawing`). */

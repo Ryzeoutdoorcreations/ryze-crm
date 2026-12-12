@@ -124,7 +124,7 @@ function drawFields(f: FormData) {
     pattern: s(f, "drawPattern") || null, fill: s(f, "drawPattern") === "none" ? s(f, "drawFill") : null, rule: s(f, "drawRule"),
     rollW: num("drawRollW"), rollMax: num("drawRollMax"), per: num("drawPer"), perUnit: s(f, "drawPerUnit"), perRound: s(f, "drawPerRound"),
     waste: num("drawWaste"), min: num("drawMin"), installPrice: num("drawInstallPrice"), installCost: num("drawInstallCost"), pallet: num("drawPallet"),
-    blockL: num("drawBlockL"), blockH: num("drawBlockH"), footPrice: num("drawFootPrice"), footCost: num("drawFootCost"), plant: s(f, "drawPlant") || undefined });
+    townUp: num("drawTownUp"), blockL: num("drawBlockL"), blockH: num("drawBlockH"), footPrice: num("drawFootPrice"), footCost: num("drawFootCost"), plant: s(f, "drawPlant") || undefined });
   return { drawing: draw ?? P.DbNull };
 }
 
@@ -321,4 +321,16 @@ export async function saveOpsAction(f: FormData) {
   await audit(user.id, "product", "ops", "settings", { farMiles: mi, nearId: s(f, "nearId"), farId: s(f, "farId"), areas: zone?.areas.length ?? 0 });
   revalidatePath("/settings/price-book");
   done(zone ? `Saved ${zone.areas.filter((a) => a.kind === "near").length} in-town and ${zone.areas.filter((a) => a.kind === "far").length} out-of-town area(s). Everywhere else is ${zone.outside === "far" ? "out of town" : "in town"}.` : `Saved. No area drawn, so clients more than ${mi} miles from the office get the out-of-town one.`);
+}
+
+/** Out-of-town prices (David 2026-12-09): how much price book items go up on out-of-town jobs */
+export async function saveTownAction(f: FormData) {
+  const { user } = await requirePriceBookAdmin();
+  const done = (msg: string, kind: "ok" | "error" = "ok"): never => redirect(`/settings/price-book/ops?${kind}=${encodeURIComponent(msg)}#town`);
+  const sq = Number(s(f, "townSqft") || 0), lf = Number(s(f, "townLinft") || 0), on = f.get("townOn") === "on";
+  if (![sq, lf].every((x) => Number.isFinite(x) && x >= 0 && x <= 1000)) done("Type the amounts as dollars, e.g. 1.", "error");
+  await Promise.all([setSetting("town.on", on ? 1 : 0, user.id), setSetting("town.sqft", sq, user.id), setSetting("town.linft", lf, user.id)]);
+  await audit(user.id, "product", "town", "settings", { on, sqft: sq, linft: lf });
+  revalidatePath("/settings/price-book");
+  done(on ? `Saved. Out-of-town jobs go up $${sq.toFixed(2)} per sq ft and $${lf.toFixed(2)} per linear ft on new quotes.` : "Saved. Out-of-town prices are off.");
 }

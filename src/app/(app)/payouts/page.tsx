@@ -7,29 +7,66 @@ import { getSetting } from "@/lib/settings";
 import { repRows, subRows } from "@/lib/payouts";
 import { parsePlans } from "@/lib/goodleap-plans";
 import { RepFinalizeForm, SubFinalizeForm } from "@/components/payout-forms";
-import { reopenPayoutAction, saveCommissionRulesAction } from "./actions";
+import { azDay, azNoon, nextPayday, paySchedule, scheduleText, PAID_METHODS, WEEKDAYS } from "@/lib/payday";
+import { markPaidAction, reopenPayoutAction, saveCommissionRulesAction, setPayDateAction, undoPaidAction } from "./actions";
 
-const SHOW = { ready: "Ready to pay", waiting: "Waiting", paid: "Finalized" } as const;
+const SHOW = { ready: "Ready to pay", waiting: "Waiting", finalized: "Finalized", paid: "Paid" } as const;
+const dayLabel = (d: Date | string) => new Date(d).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "America/Phoenix" });
 type Show = keyof typeof SHOW;
 
 export default async function PayoutsPage({ searchParams }: { searchParams: Promise<{ tab?: string; show?: string; ok?: string; error?: string }> }) {
   const session = await requireAccess("commissions");
   const sp = await searchParams;
   const tab = sp.tab === "sub" ? "sub" : "rep";
-  const show: Show = sp.show === "waiting" || sp.show === "paid" ? sp.show : "ready";
+  const show: Show = sp.show === "waiting" || sp.show === "paid" || sp.show === "finalized" ? sp.show : "ready";
   const canEdit = can(session.perms, "commissions", "edit");
   const [reps, subs, sheets, ratePct, capPct, feeText] = await Promise.all([repRows(), subRows(), db.rateSheet.count({ where: { rates: { some: {} } } }),
     getSetting("commissions.ratePercent"), getSetting("commissions.maxConcessionPercent"), getSetting("goodleap.dealerFees")]);
+  const schedule = await paySchedule();
+  const payday = nextPayday(schedule);
+  const today = azDay(new Date());
+  // Finalized commissions not paid yet, by payday: what the office needs to pay out and when.
+  const due = reps.filter((r) => r.status === "finalized");
+  const dueByDay = [...due.reduce((m, r) => { const d = r.payout!.payDate ? azDay(r.payout!.payDate) : "none"; m.set(d, [...(m.get(d) ?? []), r]); return m; }, new Map<string, typeof due>())]
+    .sort(([a], [b]) => a.localeCompare(b));
   const plans = parsePlans(feeText);
   const rows = tab === "rep" ? reps : subs;
   const counts = Object.fromEntries((Object.keys(SHOW) as Show[]).map((k) => [k, rows.filter((r) => r.status === k).length])) as Record<Show, number>;
   const href = (t: string, s: string) => `/payouts?tab=${t}&show=${s}`;
-  const finalizedBy = new Map((await db.user.findMany({ where: { id: { in: rows.map((r) => r.payout?.finalizedById).filter(Boolean) as string[] } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
+  const finalizedBy = new Map((await db.user.findMany({ where: { id: { in: rows.flatMap((r) => [r.payout?.finalizedById, r.payout?.paidById]).filter(Boolean) as string[] } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
+  const who = (id: string | null) => id ? ` by ${finalizedBy.get(id) ?? "someone"}` : "";
+  const field = "rounded-md border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm";
   const Paid = ({ p }: { p: NonNullable<(typeof rows)[number]["payout"]> }) => (
-    <div className="flex flex-wrap items-center gap-3 rounded-md bg-green-50 px-3 py-2 text-sm text-green-900">
-      <span>Finalized {usd(p.amount, 2)} on {date(p.createdAt)}{p.finalizedById ? ` by ${finalizedBy.get(p.finalizedById) ?? "someone"}` : ""}{p.note ? ` · ${p.note}` : ""}</span>
-      {canEdit && <form action={reopenPayoutAction} className="ml-auto"><input type="hidden" name="id" value={p.id} />
-        <button className="rounded border border-green-300 bg-white px-2.5 py-1 text-xs text-green-900">Reopen</button></form>}
+    <div className="space-y-2 rounded-md bg-green-50 px-3 py-2 text-sm text-green-900">
+      <div className="flex flex-wrap items-center gap-3">
+        <span>Finalized {usd(p.amount, 2)} on {date(p.createdAt)}{who(p.finalizedById)}{p.note ? ` · ${p.note}` : ""}</span>
+        {canEdit && !p.paidAt && <form action={reopenPayoutAction} className="ml-auto"><input type="hidden" name="id" value={p.id} />
+          <button className="rounded border border-green-300 bg-white px-2.5 py-1 text-xs text-green-900">Reopen</button></form>}
+      </div>
+      {p.paidAt ? (
+        <div className="flex flex-wrap items-center gap-3 font-medium">
+          <span>✅ Paid {dayLabel(p.paidAt)} · {p.paidMethod}{p.paidRef ? ` #${p.paidRef.replace(/^#/, "")}` : ""}{who(p.paidById)}</span>
+          {canEdit && <form action={undoPaidAction} className="ml-auto"><input type="hidden" name="id" value={p.id} />
+            <button className="rounded border border-green-300 bg-white px-2.5 py-1 text-xs font-normal text-green-900">Undo paid</button></form>}
+        </div>
+      ) : (<>
+        {p.payDate && <p className={azDay(p.payDate) < today ? "font-medium text-red-700" : "font-medium"}>Payday: {dayLabel(p.payDate)}{azDay(p.payDate) < today ? " (past due)" : ""}</p>}
+        {canEdit && (
+          <div className="flex flex-wrap items-end gap-2 border-t border-green-200 pt-2">
+            <form action={markPaidAction} className="flex flex-wrap items-end gap-2">
+              <input type="hidden" name="id" value={p.id} />
+              <label className="text-xs">Paid on<input type="date" name="paidOn" defaultValue={today} className={`block ${field}`} /></label>
+              <label className="text-xs">How<select name="method" defaultValue="Direct deposit" className={`block ${field}`}>{PAID_METHODS.map((m) => <option key={m}>{m}</option>)}</select></label>
+              <label className="text-xs">Check / ref # <span className="text-green-700">(optional)</span><input name="ref" className={`block w-32 ${field}`} /></label>
+              <button className="rounded-md bg-green-700 px-4 py-2.5 font-medium text-white">Mark paid</button>
+            </form>
+            {p.kind === "rep" && <form action={setPayDateAction} className="flex items-end gap-2 sm:ml-auto">
+              <input type="hidden" name="id" value={p.id} />
+              <label className="text-xs">Move payday<input type="date" name="payDate" defaultValue={p.payDate ? azDay(p.payDate) : azDay(payday)} className={`block ${field}`} /></label>
+              <button className="rounded border border-green-300 bg-white px-3 py-2.5 text-xs text-green-900">Save</button>
+            </form>}
+          </div>)}
+      </>)}
     </div>
   );
   const Deds = ({ list }: { list: { id: string; reason: string; item: string | null; amount: number }[] }) => list.length ? (
@@ -40,7 +77,7 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
   return (
     <div className="space-y-4 max-w-4xl">
       <h1 className="text-2xl font-bold text-slate-900">Commissions &amp; sub pay</h1>
-      <p className="text-sm text-slate-600">Check each job, then tap Finalize. Deductions come from the <b>Deductions</b> card on each job page. Reps get {ratePct}% of the contract total once the job is complete and paid in full; discount plus GoodLeap fee can&apos;t pass {capPct}%.</p>
+      <p className="text-sm text-slate-600">Check each job, then tap Finalize. Deductions come from the <b>Deductions</b> card on each job page. Reps get {ratePct}% of the contract total once the job is complete and paid in full; discount plus GoodLeap fee can&apos;t pass {capPct}%. Finalized commissions are paid on the next payday ({scheduleText(schedule)}; next is <b>{dayLabel(payday)}</b>). Tap <b>Mark paid</b> once the money goes out.</p>
       {sp.ok && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">{sp.ok}</p>}
       {sp.error && <p className="rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
 
@@ -55,6 +92,16 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
         {(Object.keys(SHOW) as Show[]).map((s) => (
           <Link key={s} href={href(tab, s)} className={`whitespace-nowrap rounded-full px-3 py-1.5 text-sm ${show === s ? "bg-slate-900 text-white" : "bg-white border border-slate-200 text-slate-700"}`}>{SHOW[s]} {counts[s]}</Link>))}
       </div>
+
+      {tab === "rep" && dueByDay.length > 0 && (
+        <div className="rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-sm text-violet-950">
+          <p className="font-medium">To pay</p>
+          <ul className="mt-1 space-y-0.5">{dueByDay.map(([d, list]) => (
+            <li key={d} className={`flex justify-between gap-3 ${d !== "none" && d < today ? "text-red-700" : ""}`}>
+              <Link href={href("rep", "finalized")} className="hover:underline">{d === "none" ? "No payday set" : `${dayLabel(azNoon(d))}${d < today ? " (past due)" : ""}`} · {list.length} commission{list.length === 1 ? "" : "s"}</Link>
+              <span className="tabular-nums font-medium">{usd(list.reduce((s, r) => s + Number(r.payout!.amount), 0), 2)}</span></li>))}</ul>
+        </div>
+      )}
 
       {tab === "sub" && !sheets && (
         <p className="rounded-md bg-amber-50 border border-amber-200 px-4 py-2 text-sm text-amber-900">The install rate sheets are empty, so expected sub pay shows $0. Fill them in on <Link href="/settings/crews/rates" className="underline">Settings → Crews → Install rates</Link>, and put each sub on a sheet.</p>
@@ -76,14 +123,14 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
                 <div><p className="text-xs text-slate-500">Contract total</p><p className="tabular-nums">{usd(r.total, 2)}</p>
                   {r.coCount > 0 && <p className="text-xs text-slate-500">incl. {r.coCount} change order{r.coCount === 1 ? "" : "s"} {usd(r.coTotal, 2)}</p>}</div>
                 <div><p className="text-xs text-slate-500">Commission {r.ratePct}%</p><p className="tabular-nums">{usd(r.commission, 2)}</p></div>
-                <div><p className="text-xs text-slate-500">Discount</p><p className="tabular-nums">{usd(r.discount, 2)} ({r.discountPct}%)</p></div>
+                <div><p className="text-xs text-slate-500">Discount</p><p className="tabular-nums">{usd(r.discount, 2)} ({r.discountPct}%)</p>{r.raise > 0 && <p className="text-xs text-sky-800">Rep raised prices +{usd(r.raise, 2)}; discount counts from {usd(r.original, 2)}</p>}</div>
                 <div><p className="text-xs text-slate-500">Paid with</p><p>{r.paymentMethod === "financing" ? `${r.lender}${r.plan && r.lender === "GoodLeap" ? ` · ${r.plan}` : ""}${r.feePct !== null ? ` · fee ${r.feePct}%` : ""}` : "Card / check"}</p></div>
               </div>
               <Deds list={r.deductions} />
               {r.waiting && !r.payout && <p className="rounded-md bg-slate-50 px-3 py-2 text-sm text-slate-600">Waiting: {r.waiting}.</p>}
               {r.payout ? <Paid p={r.payout} /> : r.status === "ready" && canEdit && (
-                <RepFinalizeForm jobId={r.job.id} commission={r.commission} dedTotal={r.dedTotal} discountPct={r.discountPct} maxPct={r.maxPct}
-                  subtotal={r.subtotal} financed={r.paymentMethod === "financing"} feePct={r.feePct} plans={plans} defaultPlan={r.plan} />)}
+                <RepFinalizeForm payDate={azDay(payday)} jobId={r.job.id} commission={r.commission} dedTotal={r.dedTotal} discountPct={r.discountPct} maxPct={r.maxPct}
+                  subtotal={r.original} financed={r.paymentMethod === "financing"} feePct={r.feePct} plans={plans} defaultPlan={r.plan} />)}
               <Link href={`/jobs/${r.job.id}#deductions`} className="inline-block text-sm text-violet-700 hover:underline">Open job #{r.job.number}</Link>
             </div>
           </details>
@@ -123,6 +170,11 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
           <form action={saveCommissionRulesAction} className="mt-3 flex flex-wrap items-end gap-2">
             <label className="text-xs text-slate-600">Rep commission % of contract total<input name="ratePercent" inputMode="decimal" defaultValue={ratePct} className="block w-32 rounded-md border border-slate-300 px-3 py-2" /></label>
             <label className="text-xs text-slate-600">Max discount + GoodLeap fee %<input name="maxConcessionPercent" inputMode="decimal" defaultValue={capPct} className="block w-32 rounded-md border border-slate-300 px-3 py-2" /></label>
+            <label className="text-xs text-slate-600">Commission payday<select name="payWeekday" defaultValue={schedule.weekday} className="block rounded-md border border-slate-300 px-3 py-2">
+              {WEEKDAYS.map((w, i) => <option key={w} value={i}>{w}</option>)}</select></label>
+            <label className="text-xs text-slate-600">How often<select name="payFrequency" defaultValue={schedule.frequency} className="block rounded-md border border-slate-300 px-3 py-2">
+              <option value="weekly">Every week</option><option value="biweekly">Every other week</option></select></label>
+            <label className="text-xs text-slate-600">A recent payday (every other week only)<input type="date" name="payAnchor" defaultValue={schedule.anchor} className="block rounded-md border border-slate-300 px-3 py-2" /></label>
             <label className="block w-full text-xs text-slate-600">GoodLeap dealer fees, one plan per line: <i>Plan | fee %</i> (update when GoodLeap sends a new rate sheet)
               <textarea name="dealerFees" rows={6} defaultValue={feeText} className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-xs" /></label>
             <button className="rounded-md bg-slate-900 px-4 py-2 font-medium text-white">Save</button>

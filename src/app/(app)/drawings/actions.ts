@@ -8,7 +8,8 @@ import { audit } from "@/lib/audit";
 import { setSetting } from "@/lib/settings";
 import { cleanDrawing, cleanFills, cleanLook, CATEGORIES, type ShapeItem } from "@/lib/site-drawing";
 import { drawingKits, drawingLineLooks, drawingSymbols, quoteFromDrawing, type StoredSymbol } from "@/lib/site-drawings";
-import { locate } from "@/lib/geo";
+import { censusSearch, locate } from "@/lib/geo";
+import { searchPlaces } from "@/lib/places";
 import { storeDrawingDesign } from "@/lib/drawing-design-store";
 import { PROPERTY_ORDER } from "@/lib/properties";
 
@@ -54,6 +55,44 @@ export async function saveDrawing(drawingId: string, name: string, raw: unknown)
   return { ok: true as const, savedAt: Date.now() };
 }
 
+/**
+ * Add image (David 2026-12-09): the picture reps trace over, e.g. a Moasure layout. Stored on the drawing row, not in its
+ * data, so autosave stays small. `image` is a data URL (PNG / JPEG / WebP, at most ~4 MB). Returns the new version key
+ * the editor puts in data.trace.v.
+ */
+export async function saveDrawingTrace(drawingId: string, image: string) {
+  const { session, d } = await ownDrawing(drawingId, "create");
+  const m = image.match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/);
+  if (!m) return { ok: false as const, error: "That file isn't a picture RyzeOS can use. Try a PNG or JPG." };
+  const data = Buffer.from(m[2], "base64");
+  if (data.length > 4_500_000) return { ok: false as const, error: "That picture is too big. Try a smaller screenshot." };
+  await db.siteDrawing.update({ where: { id: d.id }, data: { traceMime: m[1], traceData: data, updatedById: session.user.id } });
+  await audit(session.user.id, "site_drawing", d.id, "update", { traceImage: data.length });
+  return { ok: true as const, v: Date.now().toString(36) };
+}
+
+/**
+ * Satellite address search (David 2026-12-09): when the satellite opens on the wrong house, the rep types the right address
+ * (or pastes "lat, lng") and picks it. Google first (best for new builds), then the free Census lookup.
+ */
+export async function findDrawingSpot(drawingId: string, query: string) {
+  await ownDrawing(drawingId, "view");
+  const q = query.trim().slice(0, 200);
+  const ll = q.match(/^(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)$/);
+  if (ll) return { ok: true as const, spots: [{ label: q, lat: Number(ll[1]), lng: Number(ll[2]) }] };
+  if (q.length < 4) return { ok: false as const, error: "Type the street address." };
+  const google = await searchPlaces(q, 5);
+  const spots = google.length ? google : await censusSearch(q);
+  return spots.length ? { ok: true as const, spots } : { ok: false as const, error: "No address found. Check the spelling, or add the city." };
+}
+
+/** Remove image: takes the trace picture off the drawing (the editor drops data.trace and saves). */
+export async function removeDrawingTrace(drawingId: string) {
+  const { session, d } = await ownDrawing(drawingId, "create");
+  await db.siteDrawing.update({ where: { id: d.id }, data: { traceMime: null, traceData: null, updatedById: session.user.id } });
+  return { ok: true as const };
+}
+
 /** "Make quote": saves, then fills in the quote. `image` is the drawing picture as a data URL (JPEG or PNG). */
 export async function makeQuoteFromDrawing(drawingId: string, name: string, raw: unknown, target: string, image: string | null) {
   const { session } = await ownDrawing(drawingId, "create");
@@ -81,7 +120,7 @@ export async function copyDrawing(formData: FormData) {
   const { session, d } = await ownDrawing(str(formData, "drawingId"), "create");
   const full = await db.siteDrawing.findUniqueOrThrow({ where: { id: d.id } });
   const copy = await db.siteDrawing.create({ data: { customerId: full.customerId, propertyId: full.propertyId, opportunityId: full.opportunityId,
-    name: `${full.name} (copy)`.slice(0, 80), data: full.data ?? {}, createdById: session.user.id, updatedById: session.user.id } });
+    name: `${full.name} (copy)`.slice(0, 80), data: full.data ?? {}, traceMime: full.traceMime, traceData: full.traceData, createdById: session.user.id, updatedById: session.user.id } });
   await audit(session.user.id, "site_drawing", copy.id, "create", { name: copy.name, copiedFrom: d.id });
   // from the customer page: stay there, with the copy at the top of the list (David 2026-12-03)
   if (str(formData, "back") === "customer") { revalidatePath(`/customers/${full.customerId}`); redirect(`/customers/${full.customerId}?drawing=copied#drawings`); }
@@ -133,6 +172,27 @@ export async function setSymbolProducts(id: string, productIds: string[]) {
   const list = await drawingSymbols(), ids = [...new Set(productIds.filter((x) => typeof x === "string"))].slice(0, 200);
   for (const s of list) s.productIds = s.id === id ? ids : s.productIds.filter((p) => !ids.includes(p));
   await writeSymbols(list, session.user.id);
+  return { ok: true as const };
+}
+
+/** Shapes library settings for one of Ryze's own shapes (David 2026-12-10): its group, in or out, one piece or outlines. */
+export async function setSymbolLibrary(id: string, opts: { group?: string | null; hideInLibrary?: boolean; asOutlines?: boolean }) {
+  const session = await requireAccess("quotes", "approve");
+  const list = await drawingSymbols(), s = list.find((x) => x.id === id);
+  if (!s) throw new Error("That shape was deleted.");
+  if (opts.group !== undefined) s.group = typeof opts.group === "string" && opts.group.trim() ? opts.group.trim().slice(0, 40) : null;
+  if (opts.hideInLibrary !== undefined) s.hideInLibrary = opts.hideInLibrary === true || undefined;
+  if (opts.asOutlines !== undefined) s.asOutlines = opts.asOutlines === true || undefined;
+  await writeSymbols(list, session.user.id);
+  return { ok: true as const };
+}
+
+/** Built-in library shapes taken out of (or put back in) the Shapes library. */
+export async function setLibraryHidden(keys: string[]) {
+  const session = await requireAccess("quotes", "approve");
+  const clean = [...new Set((Array.isArray(keys) ? keys : []).filter((k) => typeof k === "string" && /^[\w:-]{1,60}$/.test(k)))].slice(0, 500);
+  await setSetting("drawings.libraryHidden", JSON.stringify(clean), session.user.id);
+  revalidatePath("/settings/drawing-shapes");
   return { ok: true as const };
 }
 

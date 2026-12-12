@@ -22,6 +22,7 @@ export function RepPicker({ reps, selected }: { reps: { id: string; name: string
     const q = new URLSearchParams(params.toString());
     q.delete("rep");
     if (ids.length && ids.length < options.length) q.set("reps", ids.join(",")); else q.delete("reps");
+    if (path === "/schedule") q.set("f", "1"); // calendar: the URL now wins over the remembered reps
     setOpen(false);
     router.push(`${path}?${q}`);
   };

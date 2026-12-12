@@ -18,12 +18,14 @@ import { audit } from "./audit";
 import { selectionsForLines, selectionText } from "./selections";
 import { getSetting } from "./settings";
 import { gateMessage, installPhotoGate } from "./photos";
-import { applyDiscount } from "./quote-math";
+import { applyDiscount, raiseTotal } from "./quote-math";
 import { celebrateSignedContract, refreshSaleCard } from "./sale-celebration";
 import { advanceDeal, moveDeal, salesStage, productionStage } from "./sales-flow";
 
 export type ScopeItem = { name: string; description: string | null; quantity: number; unit: string; unitPrice: number; total: number; qtyNote?: string | null };
-export type Scope = { option: string; items: ScopeItem[]; subtotal: number; discount: number; total: number };
+/** raise = how much of the subtotal is the rep's price raise (src/lib/price-raise.ts); the discount limit counts from subtotal − raise */
+/** notes = the quote's Description of work (David 2026-12-09), copied in so the signed contract keeps the words the customer read */
+export type Scope = { option: string; items: ScopeItem[]; subtotal: number; discount: number; total: number; raise?: number; notes?: string };
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
@@ -53,7 +55,8 @@ export async function createContractFromQuote(quoteId: string, opts: { paymentMe
     name: l.name, description: [l.description, selectionText(sels.get(l.id))].filter(Boolean).join("\n") || null, quantity: Number(l.quantity), unit: l.unit, unitPrice: Number(l.unitPrice), total: r2(Number(l.quantity) * Number(l.unitPrice)), qtyNote: l.qtyNote }));
   const subtotal = r2(items.reduce((s, i) => s + i.total, 0));
   const { total } = applyDiscount(subtotal, Number(q.discount));
-  const scope: Scope = { option: option.name, items, subtotal, discount: r2(subtotal - total), total };
+  const raise = raiseTotal(option.lineItems);
+  const scope: Scope = { option: option.name, items, subtotal, discount: r2(subtotal - total), total, ...(raise > 0 ? { raise } : {}), ...(q.workDescription ? { notes: q.workDescription } : {}) };
   const [terms, depositPercent] = await Promise.all([getSetting("contracts.terms"), depositPercentFor(opts.paymentMethod)]);
   const deposit = opts.depositAmount ?? r2((total * depositPercent) / 100);
   const contract = await withNumber("contract", (number) => db.contract.create({ data: {
@@ -140,6 +143,7 @@ export async function markFinancingDeclined(contractId: string, next: { cash: tr
   }
   await db.contract.update({ where: { id: contractId }, data: { financingLender: next.lender === "GoodLeap" ? null : next.lender, financingApprovedAt: null } });
   await db.activity.create({ data: { type: "note", body: `${declined} didn't approve the financing on contract #${c.number}. Trying ${next.lender} next.`, customerId: c.customerId, opportunityId: c.opportunityId, userId } });
+  await refreshSaleCard(contractId);
   if (c.opportunityId && !c.installAt) {
     const opp = await db.opportunity.findUnique({ where: { id: c.opportunityId }, include: { stage: true } });
     if (opp && !opp.stage.isWon && !opp.stage.isLost)
@@ -208,6 +212,8 @@ export async function advanceIfReady(contractId: string, userId: string | null) 
   if (r.financingOk && c.paymentMethod === "financing" && !c.financingApprovedAt)
     await db.contract.update({ where: { id: contractId }, data: { financingApprovedAt: new Date() } });
   if (r.ready && !c.installAt) await advanceDeal(c.opportunityId, "schedule_install", `contract #${c.number}: deposit in${c.paymentMethod === "financing" ? " and financing approved" : ""}`, userId);
+  // The 🎉 card in #show-me-the-money shows the funding source and money collected, so it follows every payment step.
+  await refreshSaleCard(contractId);
   return r;
 }
 
@@ -313,6 +319,7 @@ export async function withdrawDepositWaiver(contractId: string, userId: string) 
   await db.contract.update({ where: { id: contractId }, data: { depositWaiver: null, depositWaiverReason: null, depositWaiverById: null } });
   await db.activity.create({ data: { type: "note", body: `No-deposit request on contract #${c.number} cancelled: the customer will pay the deposit ($${Number(c.depositAmount).toFixed(2)})`, customerId: c.customerId, opportunityId: c.opportunityId, userId } });
   await audit(userId, "contract", contractId, "deposit_waiver_withdrawn", { was: c.depositWaiver, reason: c.depositWaiverReason });
+  await refreshSaleCard(contractId);
   if (c.depositWaiver === "approved" && c.opportunityId && !c.installAt) {
     const r = await contractReadiness(contractId);
     const opp = await db.opportunity.findUnique({ where: { id: c.opportunityId }, include: { stage: true } });

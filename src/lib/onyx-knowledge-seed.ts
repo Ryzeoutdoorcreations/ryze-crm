@@ -154,4 +154,14 @@ export const SEED_FACTS: SeedFact[] = [
   { key: "r-warranty-fee", topic: "business", source: "ryze", question: "Is there a fee for warranty visits?", answer: "Warranty and service requests have a $100 assessment fee.", keywords: "warranty service fee assessment visit charge", audience: "team" },
   { key: "r-deposit", topic: "business", source: "ryze", question: "What deposit does Ryze take?", answer: "50% at signing for card or check, 10% for GoodLeap-financed deals. Skipping the deposit needs manager approval.", keywords: "deposit down payment signing goodleap", audience: "team" },
   { key: "r-license", topic: "business", source: "ryze", question: "What is Ryze's license number and address?", answer: "Ryze Outdoor Creations, ROC #343847. 190 E Corporate Pl, Suite 4, Chandler, AZ 85225. Phone (480) 431-6497.", keywords: "license roc number address phone office" },
+  // ───────── How to use RyzeOS (added after the first load; see LATER_FACT_KEYS) ─────────
+  { key: "r-slots-far-date", topic: "ryzeos", source: "ryze", question: "How do I set open slots more than 3 weeks out, like for a Tucson trip?",
+    answer: "Managers: open Open slots, tap the 🚗 Tucson tab (or stay on Phoenix area), and use 📅 Set any date near the top. Pick the date (up to a year out), tap Open day, set that day's start times and how many appointments each takes, and tap Save this day. No times means closed that day. Dates you've set past the board show as chips so you can tap back into them. To let setters book further out too, tap Edit times & numbers and change How far ahead the board shows (up to three months, each area has its own). That doesn't change how far customers can book themselves online.",
+    keywords: "open slots tucson out of town further far ahead weeks months future date schedule block blocks edit change time slot availability board set times trip" },
+  { key: "r-slots-edit", topic: "ryzeos", source: "ryze", question: "How do I change open slot times and numbers?",
+    answer: "Managers (owner, general manager, sales manager, events manager, office) open Open slots and tap Edit times & numbers. Each day of the week has its own start times and how many appointments each takes; a day with no times is closed. Use the tabs at the top to switch between Phoenix area and 🚗 Tucson, which has its own times. To change one date only (a holiday, a rep off), tap Change this day only on that day on the board, or 📅 Set any date for dates further out.",
+    keywords: "open slots edit times numbers capacity how many appointments weekday saturday closed tucson phoenix change day only" },
 ];
+
+/** Facts added after the first load. Each is added once to an existing knowledge base (so a deleted one doesn't come back). */
+export const LATER_FACT_KEYS = ["r-slots-far-date", "r-slots-edit"];

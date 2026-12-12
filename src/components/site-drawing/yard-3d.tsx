@@ -10,18 +10,20 @@
  * Clean model look like the pergola designer, not photo-real. Units are feet: x east, z south (down the drawing), y up.
  */
 import { useEffect, useRef, useState } from "react";
+import { ArButton } from "@/components/ar-button";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { buildPergola, dims as pergolaDims, type Palette } from "@/components/pergola/pergola-3d";
 import { build as buildBbq, bounds as bbqBounds } from "@/components/bbq/bbq-3d";
 import type { PergolaDesign } from "@/lib/pergola-design";
 import type { Accessory, BbqDesign, BbqPalette } from "@/lib/bbq-design";
-import { isPuttingFlag, BLOCK_H_IN, BLOCK_L_IN, blockOf, wallLayers, wallColor, categoryForProduct, categoryOf, paverOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
+import { isPuttingFlag, coversOf, cutOut, BLOCK_H_IN, BLOCK_L_IN, blockOf, wallLayers, wallColor, categoryForProduct, topFirst, categoryOf, paverOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
 import { builtInFill, fillFor, type Fill, type SwatchProduct } from "./textures";
 import { centroid, makeFrame, polyArea, type XY } from "./geometry";
 import { bbqPieces, boxCenter, modelSpot, pergolaPieces, turnedCenter } from "@/lib/drawing-designs";
 import { plantModelOf } from "@/lib/plant-models";
 import { plantMesh, puttingFlag } from "./plants-3d";
+import { libObjectModel } from "./library-3d";
 import { doorDef, doorOnWall, nearestWall, type DoorDef } from "@/lib/house-doors";
 
 export type YardProduct = SwatchProduct & { name: string; unit: string; section?: string | null; symbol?: string | null; draw?: ProductDraw | null };
@@ -155,6 +157,7 @@ function doorsOn(pts: XY[], closed: boolean, doors: YardDoor[], taken: Set<strin
 /** A house from its outline: stucco walls with windows and doors, and a hip roof (sloped all round, eaves past the walls). */
 function buildHouse(raw: XY[], doors: YardDoor[] = [], taken = new Set<string>()) {
   const g = new THREE.Group(), pts = dedupe(raw);
+  g.name = "house"; // the real yard already has the house: left out of "View in your yard" (src/lib/ar-view.ts)
   if (pts.length < 3) return g;
   const mine = doorsOn(pts, true, doors, taken);
   g.add(shadowed(slab(pts, [], WALL_H, 0, mat(STUCCO), mat(STUCCO))));
@@ -330,8 +333,9 @@ function blockWallMats(hex: string, lenIn: number, hIn: number, aniso: number, l
 /** What kind of thing a shape is, looking past "Other" to the product on it (an "Other area" with a turf item is turf). */
 function kindOf(s: Shape, products: Map<string, YardProduct>) {
   if (!/_other$/.test(s.category) || !s.items[0]) return s.category;
-  const p = products.get(s.items[0].productId);
-  return p ? categoryForProduct({ name: p.name, unit: p.unit, section: p.section ?? null, draw: p.draw ?? null } as Parameters<typeof categoryForProduct>[0]) : s.category;
+  const catOf = (id: string) => { const p = products.get(id); return p ? categoryForProduct({ name: p.name, unit: p.unit, section: p.section ?? null, draw: p.draw ?? null } as Parameters<typeof categoryForProduct>[0]) : null; };
+  // pavers filled over ground prep show as pavers (David 2026-12-11)
+  return catOf(topFirst(s.items, catOf)[0].productId) ?? s.category;
 }
 const nameOf = (s: Shape, products: Map<string, YardProduct>) => `${s.label} ${s.items.map((i) => products.get(i.productId)?.name ?? "").join(" ")}`.toLowerCase();
 const BBQ_WORDS = /bbq|kitchen|island|grill/;
@@ -386,7 +390,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
   onModels: (m: ModelSpot[]) => void; onPiece?: (m: PieceMove) => void; onClose: () => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const api = useRef<{ view: (v: ViewName) => void; turn: (deg: number) => void; reset: () => void; remove: () => void; restore: (k: Kind) => void; picture: () => string | null } | null>(null);
+  const api = useRef<{ view: (v: ViewName) => void; turn: (deg: number) => void; reset: () => void; remove: () => void; restore: (k: Kind) => void; picture: () => string | null; yard: () => THREE.Object3D } | null>(null);
   const [removed, setRemoved] = useState<Kind[]>([]);
   const [selected, setSelected] = useState<MKey | null>(null);
   const [pieceLabel, setPieceLabel] = useState<Record<MKey, string>>({});
@@ -457,6 +461,14 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
       const m = slab(pts, holes, h, lift(), top, s && /pavers|concrete/.test(k) ? mat("#b5aa98") : sideM);
       return m;
     };
+    /** An area's surface in pieces [outer, ...holes]: cutouts set to subtract from it and the shapes drawn inside / on top of it taken out. */
+    const netOf = (s: Shape, pts: XY[]): XY[][][] => {
+      const hs = [...shapes.filter((c) => c.subtractFrom === s.id && c.kind === "area"), ...(s.override == null ? coversOf(s, shapes) : [])]
+        .map((c) => ft.get(c.id)).filter((h): h is XY[] => !!h && h.length >= 3);
+      if (!hs.length) return [[pts]];
+      const net = cutOut(pts as [number, number][], hs as [number, number][][]);
+      return net ? net.map((poly) => poly.map((r) => (r.length > 1 && r[0][0] === r[r.length - 1][0] && r[0][1] === r[r.length - 1][1] ? r.slice(0, -1) : r) as XY[])) : [[pts, ...hs]];
+    };
 
     // the BBQ design stands in for its symbol, unless it was moved somewhere else by hand
     // the BBQ symbol: hidden while the BBQ design stands on it (kept so it can come back when the design is taken out)
@@ -482,14 +494,14 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
         // an outline given a fill colour or texture (Fill tool) shows as that surface
         if ((k === "outline" || k === "reference") && s.fill) {
           const fk = s.fill.startsWith("p:") ? s.fill.slice(2).replace(/^pavers.*/, "pavers") : "area_other";
-          yard.add(areaMesh(pts, [], fk, s, fillFor(s, products), "#cbd5e1")); continue;
+          for (const [o, ...hs] of netOf(s, pts)) yard.add(areaMesh(o, hs, fk, s, fillFor(s, products), "#cbd5e1"));
+          continue;
         }
         if (k === "outline" || k === "reference") {
           const line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts.map(([x, z]) => new THREE.Vector3(x, 0.02 + lift(), z))), new THREE.LineBasicMaterial({ color: k === "reference" ? "#8b7d66" : "#475569" }));
           yard.add(line); continue;
         }
-        const holes = shapes.filter((c) => c.subtractFrom === s.id && c.kind === "area").map((c) => ft.get(c.id)!);
-        yard.add(areaMesh(pts, holes, k, s, fillFor(s, products), categoryOf(k).color));
+        for (const [o, ...hs] of netOf(s, pts)) yard.add(areaMesh(o, hs, k, s, fillFor(s, products), categoryOf(k).color));
         if (s.dash === "brick") yard.add(band(pts, true, 0.5, 0.22, 0, curbM(s)));
         continue;
       }
@@ -499,11 +511,13 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
         if (k === "structure") {
           // a wall drawn with the Wall tool is a 6 ft yard wall (David 2026-12-06); one with a door on it is a house wall (9 ft)
           const on = doorsOn(pts, false, doors, doorsTaken);
-          yard.add(band(pts, false, 0.5, on.length ? WALL_H : YARD_WALL_H, 0, () => mat(STUCCO)));
+          const wall = band(pts, false, 0.5, on.length ? WALL_H : YARD_WALL_H, 0, () => mat(STUCCO));
+          if (on.length) wall.name = "house"; // a house wall: already there, so not in "View in your yard"
+          yard.add(wall);
           // a door on a hand-drawn wall shows on both faces
           for (const d of on) {
             const [a, b] = d.ab, L = Math.hypot(b[0] - a[0], b[1] - a[1]), nx = -(b[1] - a[1]) / L, nz = (b[0] - a[0]) / L;
-            for (const sg of [1, -1]) { const m = doorMesh(a, b, nx * sg, nz * sg, d.door.def); m.position.x += nx * sg * 0.25; m.position.z += nz * sg * 0.25; yard.add(m); }
+            for (const sg of [1, -1]) { const m = doorMesh(a, b, nx * sg, nz * sg, d.door.def); m.position.x += nx * sg * 0.25; m.position.z += nz * sg * 0.25; m.name = "house"; yard.add(m); }
           }
         }
         else if (k === "wall") {
@@ -529,11 +543,14 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
         continue;
       }
       if (s.kind === "count") {
-        const symId = s.items[0] ? products.get(s.items[0].productId)?.symbol : null, sym = symId ? symbols.get(symId) : undefined;
+        const symId = s.sym ?? (s.items[0] ? products.get(s.items[0].productId)?.symbol : null), sym = symId ? symbols.get(symId) : undefined;
         const d = symbolFt(s);
         for (const [pi, [x, z]] of pts.entries()) {
           if (sym) {
             const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = (-(s.rot ?? 0) * Math.PI) / 180;
+            // a Shapes library object (patio set, car, hot tub…) has its own model (David 2026-12-10); other shapes are raised from their parts
+            const model = symId ? libObjectModel(symId) : null;
+            if (model) { g.add(model); yard.add(g); continue; }
             for (const part of sym.parts) {
               if (part.pts.length < 2 || part.kind === "text" || part.kind === "count") continue;
               if (part.kind === "area" && part.pts.length > 2) {
@@ -761,6 +778,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
         gone.add(k); setRemoved(([...gone].filter(isKind)) as Kind[]); save();
       },
       restore: (k) => { if (!models.has(k)) return; models.get(k)!.visible = true; gone.delete(k); setRemoved(([...gone].filter(isKind)) as Kind[]); select(k); save(); boxHelper.setFromObject(models.get(k)!); },
+      yard: () => yard,
       picture: () => {
         boxHelper.visible = false; renderer.render(scene, camera);
         const url = cv.toDataURL("image/jpeg", 0.9); boxHelper.visible = !!sel; return url;
@@ -797,6 +815,8 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
       <header className="flex items-center gap-2 bg-white px-2 pb-2 pt-[calc(0.5rem+env(safe-area-inset-top))] shadow-sm sm:px-3">
         <button onClick={onClose} className="rounded-xl px-3 py-2 text-sm font-semibold text-violet-700 hover:bg-violet-50">‹ Drawing</button>
         <h2 className="min-w-0 flex-1 truncate text-center text-base font-bold text-slate-900">3D view</h2>
+        <ArButton name="Yard design" label="📱 In your yard" getModel={() => api.current?.yard() ?? null}
+          className={`${btn} bg-violet-700 text-white disabled:opacity-60`} />
         <button onClick={savePicture} className={`${btn} border border-slate-300 bg-white text-slate-800`} aria-label="Save picture">⤓<span className="hidden sm:inline"> Picture</span></button>
       </header>
       <div className="relative min-h-0 flex-1">

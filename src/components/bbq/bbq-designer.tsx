@@ -1,11 +1,12 @@
 "use client";
 import dynamic from "next/dynamic";
+import { ArButton } from "@/components/ar-button";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import {
   DEPTH, DROP_STEP, LIMITS, dropRoom, PIT_HEIGHT, frontEdge, pitFoot, pitPerimeter, bbqChecklist, bbqLines, bbqPalette, faceFinish, fitAt, ft, islandLength, islandOutline, itemProblems, legLength, legOuterKey,
   newFirepit, newIsland, pitCap, runOf, islandRuns, barRuns, runWords, runStart, shortName, unpricedParts, usesStone, usesStucco, islandLook, islandUses,
-  STUCCO_TEXTURES, swatchBg, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices, type ColorChoice, type IslandLook, type FaceKey, type Finish, type Firepit, type FirepitStyle, type Island, type Placed, type Run,
+  STUCCO_TEXTURES, swatchBg, bbqDeliveryFor, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices, type ColorChoice, type IslandLook, type FaceKey, type Finish, type Firepit, type FirepitStyle, type Island, type Placed, type Run,
 } from "@/lib/bbq-design";
 import type { Bbq3DHandle, BbqViewName } from "./bbq-3d";
 import { BbqPlan, type PlanPick } from "./bbq-plan";
@@ -97,8 +98,9 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
   const checks = bbqChecklist(d, acc);
   const done = checks.filter((c) => c.done).length;
   const bad = new Set(itemProblems(d, acc));
-  const lines = bbqLines(d, prices, { islandPerFt: 0, stonePerSqft: 0, barPerFt: 0, pitGas: 0, gasLine: 0 }, acc);
-  const total = lines.filter((l) => !l.isOptional).reduce((s, l) => s + l.quantity * l.unitPrice, 0);
+  const lines = bbqLines(d, prices, { islandPerFt: 0, stonePerSqft: 0, barPerFt: 0, pitGas: 0, gasLine: 0, delivery: 0 }, acc);
+  const delivery = bbqDeliveryFor(d, prices);
+  const total = lines.filter((l) => !l.isOptional).reduce((s, l) => s + l.quantity * l.unitPrice, 0) + delivery;
   const unpriced = unpricedParts(d, prices);
 
   const set = (patch: Partial<BbqDesign> | ((x: BbqDesign) => BbqDesign)) => {
@@ -289,7 +291,12 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
               <div className="pointer-events-auto flex gap-1 rounded-full bg-white/85 p-1 shadow backdrop-blur">
                 {views.map((v) => <button key={v.key} type="button" onClick={() => view.current?.setView(v.key)} className="rounded-full px-2.5 py-1.5 text-xs font-semibold text-slate-700 active:bg-violet-100 sm:px-3">{v.label}</button>)}
               </div>
-              {show && <button type="button" onClick={() => setShow(false)} className="pointer-events-auto rounded-full bg-slate-900/85 px-4 py-2 text-sm font-semibold text-white shadow">✕ Close</button>}
+              <div className="pointer-events-auto flex items-center gap-2">
+                <ArButton name={d.islands.length ? "BBQ island" : "Fire pit"} disabledReason={!d.islands.length && !d.firepits.length ? "Add an island or fire pit first." : null}
+                  getModel={async () => { const m = await import("./bbq-3d"); const g = m.build(d, pal, acc, null, false); await m.texturesReady(); return g; }}
+                  className="rounded-full bg-violet-700 px-3 py-2 text-xs font-semibold text-white shadow disabled:opacity-60 sm:text-sm" />
+                {show && <button type="button" onClick={() => setShow(false)} className="rounded-full bg-slate-900/85 px-4 py-2 text-sm font-semibold text-white shadow">✕ Close</button>}
+              </div>
             </div>
             {!show && brush && (
               <div className="absolute inset-x-2 bottom-2 flex items-center gap-2 rounded-2xl bg-slate-900/85 p-2 pl-3 text-sm text-white shadow-lg">
@@ -335,7 +342,7 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
                   </li>))}
               </ul>
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 text-sm">
-                <span className="text-slate-600">Design total on the quote</span><b className="tabular-nums text-slate-900">{usd(total)}</b>
+                <span className="text-slate-600">Design total on the quote{delivery > 0 && <span className="block text-xs text-slate-500">Includes {usd(delivery)} BBQ island delivery</span>}</span><b className="tabular-nums text-slate-900">{usd(total)}</b>
               </div>
               {unpriced.length > 0 && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">No price set yet for: <b>{unpriced.join(", ")}</b>. Those lines go on the quote at $0 until a manager sets them in Settings, BBQ island designer.</p>}
               {done === checks.length

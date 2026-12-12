@@ -78,7 +78,7 @@ export async function requestServiceAction(f: FormData) {
 
   const c = await db.customer.findUniqueOrThrow({ where: { id: customerId }, select: { displayName: true } });
   const team = await db.user.findMany({ where: { active: true, deletedAt: null, OR: [{ role: { key: { in: ["production_manager", "office"] } } }, ...(original?.projectManagerId ? [{ id: original.projectManagerId }] : [])] }, select: { id: true } });
-  await notify(team.map((u) => u.id), "service_request", { title: `🛠️ Service request from ${c.displayName}`, body: issue.slice(0, 200), url: `/service/${call.id}`, tag: `service-${call.id}` })
+  await notify(team.map((u) => u.id), "service_request", { title: `🛠️ Service request from ${c.displayName}`, body: issue.slice(0, 200), url: `/service/${call.id}`, tag: `service-${call.id}` }, { alert: "service_request", own: [original?.projectManagerId] })
     .catch((e) => console.error("service request alert failed", e));
   revalidatePath("/service");
   redirect(`/portal?tab=warranty&ok=${encodeURIComponent(`Thanks! Service request #${number} is in. Our team will reach out to schedule a visit.`)}`);

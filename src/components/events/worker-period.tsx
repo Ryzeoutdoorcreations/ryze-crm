@@ -2,7 +2,8 @@ import Link from "next/link";
 import { usd } from "@/lib/format";
 import { db } from "@/lib/db";
 import { shortDate } from "@/components/simple-list";
-import { OUT_REASON, creditPartner, creditShare, dealBonus, hoursLabel, hoursOf, payReport, timeLabel, todayAz, type PayPeriod } from "@/lib/events";
+import { ClockPinsMap, type ClockPin } from "./clock-pins-map";
+import { OUT_REASON, feetBetween, creditPartner, creditShare, dealBonus, hoursLabel, hoursOf, payReport, timeLabel, todayAz, type PayPeriod } from "@/lib/events";
 import { clearFlagAction, deleteEntryAction, saveEntryAction } from "@/app/(app)/events/actions";
 
 const card = "rounded-xl border border-slate-200 bg-white p-4 sm:p-5";
@@ -75,6 +76,7 @@ export async function WorkerPeriod({ userId, period, manage, showPay, back, even
             {e.flag && <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-amber-800">⚠︎ {e.flag}
               {manage && <form action={clearFlagAction}><input type="hidden" name="id" value={e.id} /><button className="rounded border border-amber-300 px-1.5 py-0.5 font-medium">Looks right</button></form>}</p>}
             {e.note && <p className="mt-1 text-xs text-slate-500">{e.note}</p>}
+            <EntryPins e={e} />
             {manage && (
               <details className="mt-1 text-sm"><summary className="cursor-pointer text-violet-700">Fix this entry</summary>
                 <form action={saveEntryAction} className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -127,5 +129,32 @@ export async function WorkerPeriod({ userId, period, manage, showPay, back, even
         })}</ul>
       </section>
     </div>
+  );
+}
+
+const away = (ft: number | null) => ft == null ? "" : ft >= 5280 ? ` · ${(ft / 5280).toFixed(1)} mi from the event address` : ` · ${ft.toLocaleString()} ft from the event address`;
+
+/** Where the phone was at clock-in and clock-out, on a map next to the event's address. */
+function EntryPins({ e }: { e: { inLat: number | null; inLng: number | null; outLat: number | null; outLng: number | null; event: { name: string; latitude: number | null; longitude: number | null } | null } }) {
+  const evPin = e.event?.latitude != null && e.event.longitude != null ? { lat: e.event.latitude, lng: e.event.longitude } : null;
+  const inPin = e.inLat != null && e.inLng != null ? { lat: e.inLat, lng: e.inLng } : null;
+  const outPin = e.outLat != null && e.outLng != null ? { lat: e.outLat, lng: e.outLng } : null;
+  if (!inPin && !outPin) return <p className="mt-1 text-xs text-slate-400">📍 No location pins (the phone didn&apos;t share its location).</p>;
+  const ft = (p: { lat: number; lng: number } | null) => p && evPin ? feetBetween(p, evPin) : null;
+  const pins: ClockPin[] = [
+    ...(evPin ? [{ ...evPin, kind: "event" as const, title: e.event?.name ?? "Event" }] : []),
+    ...(inPin ? [{ ...inPin, kind: "in" as const, title: "Clocked in here" }] : []),
+    ...(outPin ? [{ ...outPin, kind: "out" as const, title: "Clocked out here" }] : []),
+  ];
+  return (
+    <details className="mt-1 text-sm">
+      <summary className="cursor-pointer text-violet-700">📍 Clock-in / out map</summary>
+      <p className="mt-1 text-xs text-slate-600">
+        {inPin ? <>In: <a className="text-violet-700 underline" target="_blank" rel="noreferrer" href={`https://www.google.com/maps/search/?api=1&query=${inPin.lat},${inPin.lng}`}>open in Maps</a>{away(ft(inPin))}</> : "In: no pin"}
+        <br />
+        {outPin ? <>Out: <a className="text-violet-700 underline" target="_blank" rel="noreferrer" href={`https://www.google.com/maps/search/?api=1&query=${outPin.lat},${outPin.lng}`}>open in Maps</a>{away(ft(outPin))}</> : "Out: no pin"}
+      </p>
+      <div className="mt-2"><ClockPinsMap pins={pins} height={220} /></div>
+    </details>
   );
 }

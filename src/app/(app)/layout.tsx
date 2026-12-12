@@ -47,9 +47,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const messages = chat.allowed;
   const { items, tabs } = navFor(session, { messages });
   const tour = buildTour((run?.tour as TourKey | undefined) ?? roleTour, { first: session.user.name.split(/\s+/)[0], items, tabs, settings: canManageTraining(session.user.role.key) });
-  // On the clock at an event with a geofence: watch the phone's location on every screen.
-  const clock = can(session.perms, "events") ? await db.timeEntry.findFirst({ where: { userId: session.user.id, clockOutAt: null }, select: { id: true, event: { select: { latitude: true, locationSource: true } } } }) : null;
-  const fenced = clock?.event?.latitude != null && clock.event.locationSource !== "approx";
+  // On the clock at an event: the phone checks in about once a minute (catches closing time while the app is open).
+  const clock = can(session.perms, "events") ? await db.timeEntry.findFirst({ where: { userId: session.user.id, clockOutAt: null }, select: { id: true } }) : null;
   // "How did it go?" pops up on any screen once the rep's sales appointment is over (src/lib/no-sale.ts).
   const checkin = can(session.perms, "scheduling", "edit") ? await afterAppointmentPopup(session.user.id).catch((e) => { console.error("check-in pop-up", e); return null; }) : null;
   return (
@@ -63,7 +62,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <FaceIdOffer />
       <ThemeSync theme={asTheme(session.user.theme)} />
       {/* Stays mounted after an auto clock-out so its notice survives the refresh. */}
-      {can(session.perms, "events") && <EventGeofence entryId={clock && fenced ? clock.id : null} />}
+      {can(session.perms, "events") && <EventGeofence entryId={clock ? clock.id : null} />}
       <AppNav items={items} tabs={tabs} user={session.user.name} role={session.user.role.name} logout={logout} messages={messages} texts={textsVisible(session.perms)} theme={asTheme(session.user.theme)} />
       {/* No signal: today's screens stay on the phone, saves wait and upload later (src/lib/offline). */}
       <OfflineStatus userId={session.user.id} />

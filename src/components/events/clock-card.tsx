@@ -38,9 +38,7 @@ export function ClockCard({ entry, events, defaultEventId }: { entry: Entry; eve
         <p className="mt-1 text-lg font-semibold text-slate-900">{entry.eventName}</p>
         <p suppressHydrationWarning className="text-4xl font-bold tabular-nums text-slate-900">{elapsed(entry.since)}</p>
         <p className="text-sm text-slate-600">Since {entry.sinceLabel}</p>
-        <p className="mt-2 text-xs text-slate-600">{entry.fenced
-          ? "📍 If you leave the event, you'll be clocked out automatically. Your phone only checks while RyzeOS is open, so keep it open when you can. After closing you get 15 minutes to break down the booth, then you're clocked out automatically."
-          : "After closing you get 15 minutes to break down the booth, then you're clocked out automatically."}</p>
+        <p className="mt-2 text-xs text-slate-600">📍 Your clock-in spot was saved, and your clock-out spot will be too. After closing you get 15 minutes to break down the booth, then you&apos;re clocked out automatically.</p>
         <p className="mt-2 text-xs text-slate-600">🚗 Your miles are added for you, from your home address to the event and back.</p>
         {error && <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
         <button type="button" disabled={pending}
@@ -60,7 +58,7 @@ export function ClockCard({ entry, events, defaultEventId }: { entry: Entry; eve
               <select value={eventId} onChange={(e) => setEventId(e.target.value)} className="mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-3 text-base">
                 {events.map((e) => <option key={e.id} value={e.id}>{e.name} ({e.hours})</option>)}</select></label>
           ) : <p className="mt-1 text-slate-700"><b>{events[0].name}</b> <span className="text-slate-500">· {events[0].hours}{events[0].venue ? ` · ${events[0].venue}` : ""}</span></p>}
-          <p className="mt-2 text-xs text-slate-500">Your phone will ask to use your location. Tap Allow: it checks you&apos;re at the event.</p>
+          <p className="mt-2 text-xs text-slate-500">Your phone will ask to use your location. Tap Allow: your clock-in spot is saved for your events manager.</p>
           {error && <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
           <button type="button" disabled={pending || !eventId}
             onClick={() => { setStep("Finding you…"); run(async () => { const pos = await getPos(); setStep("Clocking in…"); return clockInAction(eventId, pos); }); }}

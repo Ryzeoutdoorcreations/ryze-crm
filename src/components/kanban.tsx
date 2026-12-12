@@ -4,7 +4,9 @@ import { useOptimistic, useTransition } from "react";
 
 /** A card on a pipeline board: a sales deal or a production project. */
 /** `phone` is the customer's phone: the card shows a 📞 Call button that opens the person's own phone dialer. */
-export type Card = { id: string; href: string; title: string; value: number; meta: string; badge?: string | null; stageEnteredAt: string; alert?: string | null; phone?: string | null };
+export type Card = { id: string; href: string; title: string; value: number; meta: string; badge?: string | null; stageEnteredAt: string; alert?: string | null; phone?: string | null;
+  /** ✨ Text: opens the customer's texts with an Onyx follow-up drafted (Follow-Up and Rehash deals) */
+  textHref?: string | null };
 /** `askReason` is the question shown when a card is dropped here (for example why a deal was lost). */
 export type Column = { id: string; name: string; color: string; closed: boolean; staleAfterDays: number | null; count: number; total: number; cards: Card[]; askReason?: string };
 
@@ -73,6 +75,11 @@ export function Kanban({ columns, canEdit, onMove, hideValue }: { columns: Colum
                     <a href={`tel:${card.phone.replace(/[^\d+]/g, "")}`} draggable={false} onMouseDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}
                       aria-label={`Call ${card.title}`} title={`Call ${card.title}`}
                       className="shrink-0 inline-flex min-h-9 items-center rounded-md bg-violet-700 px-3 text-xs font-medium text-white hover:bg-violet-800">📞 Call</a>
+                  )}
+                  {card.textHref && (
+                    <Link href={card.textHref} prefetch={false} draggable={false} onMouseDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}
+                      aria-label={`Text ${card.title} (Onyx drafts it)`} title="Onyx drafts a follow-up text; you read it and tap Send"
+                      className="shrink-0 inline-flex min-h-9 items-center rounded-md bg-violet-50 px-3 text-xs font-medium text-violet-700 hover:bg-violet-100">✨ Text</Link>
                   )}
                   {canEdit && (
                     <select value={col.id} disabled={pending} aria-label="Move to stage" draggable={false} onMouseDown={(e) => e.stopPropagation()}

@@ -703,7 +703,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       {tab === "texts" && texts && (
         <section id="texts">
           <div className="mb-1 flex justify-end px-1"><Link href={`/texts/${c.id}`} className="text-sm text-violet-700">Full screen</Link></div>
-          <TextConversation customerId={c.id} initial={texts.rows} optOut={texts.optOut} canSend={canSendTexts(perms)} ready={(await textingReady())} templates={textTemplates} />
+          <TextConversation customerId={c.id} initial={texts.rows} optOut={texts.optOut} canSend={canSendTexts(perms)} ready={(await textingReady())} templates={textTemplates} onyx={can(perms, "ai")} />
         </section>
       )}
 

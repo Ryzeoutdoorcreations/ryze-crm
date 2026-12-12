@@ -5,6 +5,8 @@ import { requireAccess } from "@/lib/auth";
 import { opportunityScope } from "@/lib/scope";
 import { can } from "@/lib/permissions";
 import { Kanban, type Card, type Column } from "@/components/kanban";
+import { canSendTexts } from "@/lib/customer-texts";
+import { ONYX_TEXT_STAGES } from "@/lib/follow-up-queue";
 import { moveOpportunity } from "./actions";
 
 const CLOSED_LIMIT = 30;
@@ -35,6 +37,8 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
   const byStage = new Map<string, typeof open>();
   for (const o of [...open, ...closedLists.flat()]) byStage.set(o.stageId, [...(byStage.get(o.stageId) ?? []), o]);
   const now = new Date();
+  // ✨ Text on deals waiting on the customer (Follow-Up, Rehash…): Onyx drafts a personal follow-up (David 2026-12-11).
+  const onyxText = can(perms, "ai") && canSendTexts(perms);
   const columns: Column[] = stages.map((s) => {
     const t = totals.find((x) => x.stageId === s.id);
     const cards: Card[] = (byStage.get(s.id) ?? []).map((o) => ({
@@ -42,6 +46,7 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
       meta: [o.owner?.name ?? "Unassigned", o.leadSource?.name].filter(Boolean).join(" · "), stageEnteredAt: o.stageEnteredAt.toISOString(),
       alert: o.nextActionAt && o.nextActionAt < now ? "Follow-up overdue" : null, phone: o.customer.phone,
       badge: o.appointments.length ? "⚠ Unconfirmed issued" : null,
+      textHref: onyxText && o.customer.phone && ONYX_TEXT_STAGES.includes(s.key) ? `/texts/${o.customerId}?draft=1` : null,
     }));
     return { id: s.id, name: s.name, color: s.color, closed: s.isWon || s.isLost, staleAfterDays: s.staleAfterDays, count: t?._count ?? 0,
       total: Number(t?._sum.value ?? 0), cards, askReason: s.isLost ? "Why was this lost? (price, timing, went with competitor, no response...)" : undefined };

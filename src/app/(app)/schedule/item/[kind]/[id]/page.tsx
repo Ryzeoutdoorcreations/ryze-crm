@@ -51,7 +51,10 @@ export default async function CalendarItemPage({ params }: { params: Promise<{ k
       {t.followUp && c && !t.completedAt && (c.phone || addr) && (
         <div className="mb-2 flex gap-2">
           {c.phone && <a href={`tel:${c.phone}`} className={btn}>📞 Call</a>}
-          {c.phone && <a href={`sms:${c.phone}`} className={btn}>💬 Text</a>}
+          {c.phone && (t.followUp === "text" && can(perms, "ai")
+            // A text follow-up: Onyx drafts it from the client's notes in RyzeOS Texts; the rep reads it and taps Send.
+            ? <Link href={`/texts/${c.id}?draft=1`} className={btn}>✨ Text</Link>
+            : <a href={`sms:${c.phone}`} className={btn}>💬 Text</a>)}
           {t.followUp === "visit" && addr && <Directions address={addr} className={btn}>🏠 Directions</Directions>}
         </div>
       )}

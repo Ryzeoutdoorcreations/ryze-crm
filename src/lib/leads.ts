@@ -139,6 +139,11 @@ export const CALL_TAPPED = "Called";
 const TEXT_BURST_MINUTES = 30;
 const WORKING = ["new_lead", "contact_attempted"];
 
+/** Lead pipeline columns (src/app/(app)/new-leads/page.tsx): the latest call was "Talked, follow up later", or the lead was put back in Follow up (appointment cancelled, or moved by hand). */
+export const isFollowUp = (a?: { type: string; body: string | null }) => !!a && (a.type === "follow_up" || !!a.body?.startsWith(CONTACT_OUTCOMES.talked));
+/** A plain "Called" (outcome skipped) or a text doesn't say whether they talked, so the column follows the latest try that does. Activities newest first. */
+export const decides = (acts: { type: string; body: string | null }[]) => acts.find((a) => !(a.type === "contact_attempt" && (a.body === CALL_TAPPED || a.body?.startsWith(CONTACT_OUTCOMES.texted))));
+
 /** The open lead being worked for a customer, if any. */
 export async function workingLead(customerId: string) {
   return db.opportunity.findFirst({ where: { customerId, stage: { key: { in: WORKING } } }, orderBy: { createdAt: "desc" }, select: { id: true } });

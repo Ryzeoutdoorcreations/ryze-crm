@@ -14,10 +14,12 @@ import { customerTexts } from "../actions";
 export const dynamic = "force-dynamic";
 
 /** One customer's text conversation, full screen (from the Texts inbox, a notification, or Book New Lead). */
-export default async function CustomerTextsPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function CustomerTextsPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ draft?: string }> }) {
   const s = await getSession();
   if (!s) redirect("/login");
   const { id } = await params;
+  // ?draft=1 (the ✨ Text buttons on the boards, the follow-up list and the daily brief): Onyx writes a follow-up right away.
+  const { draft } = await searchParams;
   const { rows, optOut } = await customerTexts(id); // checks access
   const c = await db.customer.findUnique({ where: { id }, select: { displayName: true, phone: true } });
   if (!c) notFound();
@@ -32,7 +34,7 @@ export default async function CustomerTextsPage({ params }: { params: Promise<{ 
         {c.phone && <CallButton phone={c.phone} customerId={id} className="rounded-full bg-slate-100 px-4 py-2 text-sm font-medium text-slate-700">Call</CallButton>}
       </div>
       <TextConversation customerId={id} initial={rows} optOut={optOut} canSend={canSendTexts(s.perms) && !!c.phone} ready={(await textingReady())}
-        templates={await textTemplates(id, c.displayName)} tall />
+        templates={await textTemplates(id, c.displayName)} tall onyx={can(s.perms, "ai")} autoDraft={draft === "1"} />
     </div>
   );
 }

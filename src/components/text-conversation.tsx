@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { customerTexts, sendTextAction, uploadTextPictureAction, type TextRow } from "@/app/(app)/texts/actions";
+import { customerTexts, draftFollowUpAction, sendTextAction, uploadTextPictureAction, type TextRow } from "@/app/(app)/texts/actions";
 import { shrinkImage } from "@/components/image-shrinker";
 
 const MAX_PICS = 5;
@@ -30,14 +30,21 @@ const when = (iso: string) => {
   if (day(d) === day(now)) return time;
   return `${d.toLocaleDateString("en-US", { timeZone: PHX, month: "short", day: "numeric", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) })}, ${time}`;
 };
+/** The ✨ Onyx draft styles (same keys as DRAFT_STYLES in src/lib/ai/follow-up-draft.ts, which is server-only). */
+const DRAFT_STYLES: [string, string][] = [["friendly", "Friendly"], ["short", "Shorter"], ["objection", "Answer the objection"], ["value", "Give a reason"], ["last", "Last try"]];
+
 const STATUS: Record<string, string> = { delivered: "Delivered", read: "Delivered", sent: "Sent", pending: "Sending", failed: "Failed", undelivered: "Not delivered" };
 
 /**
  * A customer's texts like the Messages app: theirs on the left, Ryze's on the right, with a reply box and ready-made messages.
  * Checks GoHighLevel when it opens, then looks for new texts every 15 seconds while the screen is showing.
  */
-export function TextConversation({ customerId, initial, optOut: optOut0, canSend, ready, templates = [], tall }: {
-  customerId: string; initial: TextRow[]; optOut: boolean; canSend: boolean; ready: boolean; templates?: [string, string][]; tall?: boolean }) {
+export function TextConversation({ customerId, initial, optOut: optOut0, canSend, ready, templates = [], tall, onyx, autoDraft }: {
+  customerId: string; initial: TextRow[]; optOut: boolean; canSend: boolean; ready: boolean; templates?: [string, string][]; tall?: boolean;
+  /** Show ✨ Onyx draft (the person has Onyx on their role) */
+  onyx?: boolean;
+  /** Write a draft as soon as the screen opens (from a "✨ Text" button on a board, the brief or the follow-up list) */
+  autoDraft?: boolean }) {
   const [rows, setRows] = useState(initial);
   const [optOut, setOptOut] = useState(optOut0);
   const [body, setBody] = useState("");
@@ -49,6 +56,25 @@ export function TextConversation({ customerId, initial, optOut: optOut0, canSend
   const [pics, setPics] = useState<Pic[]>([]);
   const uploading = pics.some((p) => !p.url && !p.error);
   const ready2 = pics.filter((p) => p.url);
+  // ✨ Onyx draft: what Onyx wrote last (to ask for "a different one"), and whether the box holds an Onyx draft right now.
+  const [drafting, setDrafting] = useState(false);
+  const [lastDraft, setLastDraft] = useState<string | null>(null);
+  const [fromOnyx, setFromOnyx] = useState(false);
+  const draft = async (style = "friendly") => {
+    if (drafting) return;
+    setErr(null); setDrafting(true);
+    try {
+      const r = await draftFollowUpAction(customerId, style, fromOnyx ? lastDraft : null);
+      if (r.error) setErr(r.error);
+      else if (r.text) { setBody(r.text); setLastDraft(r.text); setFromOnyx(true); }
+    } catch { setErr("Onyx couldn't write a draft right now. Check your signal and try again."); }
+    finally { setDrafting(false); }
+  };
+  const autoRan = useRef(false);
+  useEffect(() => {
+    if (autoDraft && onyx && canSend && ready && !optOut0 && !autoRan.current) { autoRan.current = true; void draft(); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoDraft]);
 
   const addPics = (files: FileList | null) => {
     if (!files?.length) return;
@@ -88,10 +114,10 @@ export function TextConversation({ customerId, initial, optOut: optOut0, canSend
 
   const send = () => start(async () => {
     setErr(null);
-    const r = await sendTextAction(customerId, body, ready2.map((p) => p.url!));
+    const r = await sendTextAction(customerId, body, ready2.map((p) => p.url!), fromOnyx);
     if (r.error) { setErr(r.error); return; }
     atBottom.current = true;
-    setBody("");
+    setBody(""); setFromOnyx(false); setLastDraft(null);
     pics.forEach((p) => URL.revokeObjectURL(p.preview));
     setPics([]);
     if (r.row) setRows((x) => [...x, r.row!]);
@@ -100,7 +126,7 @@ export function TextConversation({ customerId, initial, optOut: optOut0, canSend
   return (
     <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
       <div ref={box} onScroll={(e) => { const el = e.currentTarget; atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}
-        className={`space-y-2 overflow-y-auto bg-slate-50 px-3 py-3 ${tall ? (pics.length ? "h-[calc(100dvh-25rem)] min-h-48" : "h-[calc(100dvh-19rem)] min-h-64") : "max-h-96 min-h-24"}`}>
+        className={`space-y-2 overflow-y-auto bg-slate-50 px-3 py-3 ${tall ? (pics.length && (drafting || fromOnyx) ? "h-[calc(100dvh-35rem)] min-h-32" : drafting || fromOnyx ? "h-[calc(100dvh-29rem)] min-h-40" : pics.length ? "h-[calc(100dvh-25rem)] min-h-48" : "h-[calc(100dvh-19rem)] min-h-64") : "max-h-96 min-h-24"}`}>
         {!rows.length && <p className="py-6 text-center text-sm text-slate-500">No texts yet.{ready ? "" : " Texting turns on once GoHighLevel is connected (Settings → Integrations)."}</p>}
         {rows.map((m, i) => {
           const mine = m.direction === "out";
@@ -129,8 +155,22 @@ export function TextConversation({ customerId, initial, optOut: optOut0, canSend
         <div className="space-y-2 border-t border-slate-200 p-2">
           {optOut && <p className="rounded bg-amber-50 px-2 py-1 text-xs text-amber-900">They texted STOP, so texts to them are blocked until they text START.</p>}
           {!ready && <p className="rounded bg-amber-50 px-2 py-1 text-xs text-amber-900">Texting turns on once GoHighLevel is connected (Settings → Integrations).</p>}
-          {templates.length > 0 && <div className="flex gap-1 overflow-x-auto pb-0.5">{templates.map(([label, text]) => (
-            <button key={label} type="button" onClick={() => setBody(text)} className="shrink-0 rounded-full border border-slate-300 px-2.5 py-1 text-xs text-slate-700 hover:border-violet-400">{label}</button>))}</div>}
+          {onyx && ready && !optOut && (drafting || fromOnyx) && (
+            <div className="rounded-xl border border-violet-200 bg-violet-50 px-2.5 py-2" aria-live="polite">
+              <p className="text-xs font-medium text-violet-900">{drafting ? "✨ Onyx is writing a follow-up from their notes, check-in and quote…" : "✨ Drafted by Onyx. Read it over, edit anything, then tap Send."}</p>
+              {!drafting && <div className="mt-1.5 flex gap-1 overflow-x-auto pb-0.5">
+                <button type="button" onClick={() => draft("friendly")} className="shrink-0 rounded-full bg-violet-700 px-2.5 py-1 text-xs font-medium text-white">↻ Another</button>
+                {DRAFT_STYLES.filter(([k]) => k !== "friendly").map(([k, label]) => (
+                  <button key={k} type="button" onClick={() => draft(k)} className="shrink-0 rounded-full border border-violet-300 bg-white px-2.5 py-1 text-xs text-violet-800">{label}</button>))}
+                <button type="button" onClick={() => { setBody(""); setFromOnyx(false); setLastDraft(null); }} className="shrink-0 rounded-full border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-600">Clear</button>
+              </div>}
+            </div>
+          )}
+          {(templates.length > 0 || (onyx && ready && !optOut && !drafting && !fromOnyx)) && <div className="flex gap-1 overflow-x-auto pb-0.5">
+            {onyx && ready && !optOut && !drafting && !fromOnyx && (
+              <button type="button" onClick={() => draft()} className="shrink-0 rounded-full bg-gradient-to-r from-violet-700 to-fuchsia-600 px-2.5 py-1 text-xs font-semibold text-white">✨ Onyx draft</button>)}
+            {templates.map(([label, text]) => (
+            <button key={label} type="button" onClick={() => { setBody(text); setFromOnyx(false); }} className="shrink-0 rounded-full border border-slate-300 px-2.5 py-1 text-xs text-slate-700 hover:border-violet-400">{label}</button>))}</div>}
           {pics.length > 0 && <div className="flex gap-2 overflow-x-auto pb-1 pt-1">{pics.map((p) => (
             <div key={p.key} className="relative h-20 w-20 shrink-0">
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -149,7 +189,7 @@ export function TextConversation({ customerId, initial, optOut: optOut0, canSend
               <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="8.5" cy="10" r="1.5" /><path d="m21 15-5-5L5 19" /></svg>
             </button>
-            <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={Math.min(5, Math.max(1, body.split("\n").length))} maxLength={1000}
+            <textarea value={body} onChange={(e) => { setBody(e.target.value); if (!e.target.value.trim()) setFromOnyx(false); }} disabled={drafting} rows={Math.min(5, Math.max(fromOnyx || drafting ? 4 : 1, body.split("\n").length))} maxLength={1000}
               placeholder={pics.length ? "Add a message (optional)" : "Text message"} className="min-w-0 flex-1 resize-none rounded-2xl border border-slate-300 px-3 py-2 text-base" />
             <button type="button" onClick={send} disabled={(!body.trim() && !ready2.length) || uploading || sending || !ready || optOut}
               className="h-10 shrink-0 rounded-full bg-violet-700 px-4 text-sm font-semibold text-white disabled:opacity-40">{sending ? "Sending…" : "Send"}</button>

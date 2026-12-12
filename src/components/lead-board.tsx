@@ -185,7 +185,10 @@ export function LeadBoard({ columns, canEdit, canConfirm, onMove, onConfirm, onU
                   <div className="mt-2 flex gap-2">
                     {col.key !== "booked" && card.phone && <CallButton phone={card.phone} opportunityId={card.id} name={card.name} onOutcome={canEdit && WORKING.includes(col.key) ? onCallOutcome : undefined}
                       className="rounded-md bg-violet-700 px-2.5 py-2 text-xs font-medium text-white">📞 Call</CallButton>}
-                    {col.key !== "booked" && card.phone && <Link href={`/texts/${card.customerId}`} prefetch={false} draggable={false} className="rounded-md bg-violet-50 px-2.5 py-2 text-xs font-medium text-violet-700">💬 Text</Link>}
+                    {col.key !== "booked" && card.phone && (col.key === "follow_up"
+                      // Follow up: the text opens with a personal follow-up Onyx wrote from the notes (the setter reads it and taps Send).
+                      ? <Link href={`/texts/${card.customerId}?draft=1`} prefetch={false} draggable={false} className="rounded-md bg-violet-50 px-2.5 py-2 text-xs font-medium text-violet-700">✨ Text</Link>
+                      : <Link href={`/texts/${card.customerId}`} prefetch={false} draggable={false} className="rounded-md bg-violet-50 px-2.5 py-2 text-xs font-medium text-violet-700">💬 Text</Link>)}
                     {moveMenu(card, col.key)}
                   </div>
                 )}

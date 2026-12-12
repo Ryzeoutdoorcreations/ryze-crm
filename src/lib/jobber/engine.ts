@@ -160,6 +160,11 @@ export class Ctx {
   }
 
   /** Saves a raw copy (nested records like payments and notes get their own rows too). */
+  async seenThisRun(entity: string, jobberId: string) {
+    const row = await db.jobberRaw.findUnique({ where: { entity_jobberId: { entity, jobberId } }, select: { lastRunId: true } });
+    return row?.lastRunId === this.run.id;
+  }
+
   async raw(entity: string, node: Any) {
     if (!node?.id) return null;
     const hash = hashOf(node);
@@ -331,9 +336,11 @@ async function pageStep(ctx: Ctx, run: RunRow, phase: Phase, cursor: Cursor, dea
   for (const node of page.nodes ?? []) {
     // Over time: stop mid-page (Netlify cuts a request off at about 10 s). Records already mapped are skipped quickly when the page is re-fetched.
     if (Date.now() > deadline + 1000) throw new OutOfTime();
+    // Already handled in this run (mapped or failed): the page was cut short and fetched again. Skip it before
+    // fetching the rest of its line items, or a page of big quotes is redone every step and never finishes.
+    if (node?.id && (await ctx.seenThisRun(phase.key, node.id))) continue;
     await drain(phase, node, spec, schema, nodeT, deadline);
     const r = await ctx.raw(phase.key, node);
-    if (r?.seen && !ctx.dry && r.mappedHash === r.hash) continue; // counted when the page was first read
     st.fetched++;
     if (r && !ctx.dry && r.mappedHash === r.hash) { if (phase.kind !== "notes") st.unchanged++; continue; }
     const failedBefore = Object.values(ctx.stats).reduce((a, x) => a + x.failed, 0);
@@ -359,8 +366,10 @@ async function drain(phase: Phase, node: Any, spec: Spec, schema: SchemaMap | nu
     const [name, sub] = item;
     let conn = node[name] as { nodes: Any[]; pageInfo?: { hasNextPage: boolean; endCursor: string | null } } | undefined;
     for (let i = 0; conn?.pageInfo?.hasNextPage && i < 40; i++) {
+      // Netlify cuts a step off at about 10 s, and a cut-off step saves nothing: stop in time instead (the record is redone next step).
+      if (Date.now() > deadline + 1000) throw new OutOfTime();
       const q = `query { ${singular}(id: ${JSON.stringify(node.id)}) { ${select(schema, nodeT, [[name, sub, { first: 50, after: conn.pageInfo.endCursor }]])} } }`;
-      const r = await gql<Any>(q, {}, { deadline: deadline + 10_000 });
+      const r = await gql<Any>(q, {}, { deadline: deadline + 1500 });
       const more = r.data[singular]?.[name];
       if (!more) break;
       node[name] = { nodes: [...conn.nodes, ...(more.nodes ?? [])], pageInfo: more.pageInfo };

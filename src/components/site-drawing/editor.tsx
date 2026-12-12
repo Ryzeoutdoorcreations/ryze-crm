@@ -27,6 +27,7 @@ import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from 
 import { findDrawingSpot, saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook, saveDrawingTrace, removeDrawingTrace } from "@/app/(app)/drawings/actions";
 import { readTraceFile } from "./trace-image";
 import { drawingPicture } from "./picture";
+import { actionErrorText, isServerCrash } from "@/lib/action-error";
 import dynamic from "next/dynamic";
 import type { PieceMove, YardDesigns } from "./yard-3d";
 import { PAVER_COLORS, paverOf, type ModelSpot, type DesignTag } from "@/lib/site-drawing";
@@ -508,14 +509,18 @@ export function SiteDrawingEditor(p: Props) {
 
   // ───── saving ─────
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Everything that gets saved: shapes, satellite fit, 3D models and the trace image (autosave and Make quote both use this). */
+  const currentData = useCallback((): DrawingData => {
+    const { shapes: s, satellite: on, sat: fit, models: ms, trace: tr } = latest.current, v = viewRef.current;
+    const center = frame.toLL([v.cx, v.cy]);
+    const zoom = Math.log2((156543.03392 * Math.cos((center[0] * Math.PI) / 180) * 3.280839895) * v.s);
+    return { center, zoom, shapes: s, satellite: on, origin, sat: fit, ...(ms.length ? { models: ms } : {}), ...(tr && !symbolMode ? { trace: tr } : {}) };
+  }, [frame, origin, symbolMode]);
   const flush = useCallback(async () => {
     if (!p.canEdit) return;
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
     setSave("saving");
-    const { name: n, shapes: s, satellite: on, sat: fit, models: ms, trace: tr } = latest.current, v = viewRef.current;
-    const center = frame.toLL([v.cx, v.cy]);
-    const zoom = Math.log2((156543.03392 * Math.cos((center[0] * Math.PI) / 180) * 3.280839895) * v.s);
-    const data: DrawingData = { center, zoom, shapes: s, satellite: on, origin, sat: fit, ...(ms.length ? { models: ms } : {}), ...(tr && !symbolMode ? { trace: tr } : {}) };
+    const n = latest.current.name, data = currentData();
     try {
       await (symbolMode ? saveSymbol(p.id, n, data) : saveDrawing(p.id, n, data));
       setSave("saved");
@@ -531,7 +536,7 @@ export function SiteDrawingEditor(p: Props) {
       }
       setSave("error");
     }
-  }, [p.id, p.canEdit, p.customer.name, frame, origin, symbolMode]);
+  }, [p.id, p.canEdit, p.customer.name, currentData, symbolMode]);
   // Opened again before the signal came back: carry on from the copy waiting on this phone, not the older server one.
   useEffect(() => {
     if (symbolMode || !p.canEdit) return;
@@ -1495,7 +1500,7 @@ export function SiteDrawingEditor(p: Props) {
       traceFit({ v: r.v, w: img.w, h: img.h, x: view.cx, y: view.cy, ftPerPx: fpp, rot: 0, opacity: trace?.opacity ?? 0.6 });
       setTool("imgcal"); setFlash(null);
     } catch (e) {
-      setProblem(isNetworkError(e) ? "No signal. Add the image again once you're back online." : (e as Error).message || "Couldn't read that file. Try a PNG or JPG screenshot.");
+      setProblem(isNetworkError(e) ? "No signal. Add the image again once you're back online." : actionErrorText(e, "Couldn't add that image. Try a smaller PNG or JPG screenshot."));
     } finally { setBusy(null); }
   };
   const removeTrace = async () => {
@@ -1815,18 +1820,25 @@ export function SiteDrawingEditor(p: Props) {
 
   const makeQuote = async () => {
     setBusy("Making the drawing picture…"); setProblem(null);
+    if (timer.current) { clearTimeout(timer.current); timer.current = null; }
     try {
-      const v = viewRef.current, center = frame.toLL([v.cx, v.cy]);
-      const data: DrawingData = { center, zoom: 20, shapes, satellite, origin, sat };
-      const pic = await drawingPicture(data, name, `${p.customer.name}${p.customer.address ? ` · ${p.customer.address}` : ""} · ${new Date().toLocaleDateString("en-US")}`, p.provider === "google" ? 21 : 19, productById, symbolById);
+      // the full drawing (3D models and trace image too), so making a quote never drops them from the saved drawing
+      const data = currentData();
+      const pic = await drawingPicture({ ...data, zoom: 20 }, name, `${p.customer.name}${p.customer.address ? ` · ${p.customer.address}` : ""} · ${new Date().toLocaleDateString("en-US")}`, p.provider === "google" ? 21 : 19, productById, symbolById).catch(() => null);
       setBusy("Filling in the quote…");
-      const r = await makeQuoteFromDrawing(p.id, name, data, target, pic);
+      let r;
+      try { r = await makeQuoteFromDrawing(p.id, name, data, target, pic); }
+      catch (e) {
+        // The server turned the request down before it started (e.g. the picture was too big to send): once more without it.
+        if (!pic || !isServerCrash(e)) throw e;
+        r = await makeQuoteFromDrawing(p.id, name, data, target, null);
+      }
       if (!r.ok) { setProblem(r.error); setBusy(null); return; }
       setSave("saved");
       router.push(`/quotes/${r.quoteId}?option=${r.optionId}`);
     } catch (e) {
       setProblem(isNetworkError(e) ? "Making a quote needs signal. Your drawing is saved on this phone; try again when you're back in signal."
-        : (e as Error).message || "Something went wrong. Try again.");
+        : actionErrorText(e, "Couldn't make the quote: something went wrong on the server. Your drawing is saved. Try again in a minute; if it keeps happening, tap Report a bug."));
       setBusy(null);
     }
   };

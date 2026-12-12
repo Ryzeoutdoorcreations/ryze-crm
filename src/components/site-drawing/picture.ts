@@ -352,5 +352,10 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
     const tons = per ? Math.ceil(qty / per.per - 1e-6) : 0;
     if (s.category !== "structure") ctx.fillText(s.kind === "count" ? `× ${Math.round(qty)}` : fmtMeasure(qty, s.kind) + (per && tons ? ` · ${tons} ${per.unit}${tons === 1 ? "" : "s"}` : "") + (rolls.length ? ` · ${rolls.length} roll${rolls.length === 1 ? "" : "s"} ${rollW}' wide: ${rolls.map((l) => `${l}'`).join(", ")}` : ""), x + 80 + nameW, y);
   });
-  try { return canvas.toDataURL("image/jpeg", 0.86); } catch { return null; }
+  // Keep it well under what the server takes in one request (6 MB with the drawing itself): lower the quality if a busy
+  // satellite or texture picture comes out big.
+  try {
+    for (const q of [0.86, 0.72, 0.6]) { const url = canvas.toDataURL("image/jpeg", q); if (url.length < 3_000_000) return url; }
+    return null;
+  } catch { return null; }
 }

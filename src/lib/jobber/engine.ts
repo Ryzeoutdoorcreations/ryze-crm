@@ -25,7 +25,10 @@ export type EntityStats = { fetched: number; created: number; updated: number; u
   skippedPhase?: boolean };
 export type Cursor = { phase: number; after: string | null; pageSize: number; failures: number; lastCost?: number; rawAfter?: string | null; rollback?: boolean; notes?: string[];
   /** Why the last step stopped early without an error (e.g. waiting for Jobber's rate limit), and when */
-  wait?: { why: string; at: string } };
+  wait?: { why: string; at: string };
+  /** The last few steps (newest first), shown under "Recent steps" so a slow run can be diagnosed from a screenshot */
+  log?: StepLog[] };
+export type StepLog = { at: string; ms: number; phase: string; size: number; read: number; note: string };
 
 const ACTIVE = ["running", "rolling_back"];
 const SAMPLE = 15; // dry-run previews kept per entity
@@ -88,19 +91,20 @@ export class Ctx {
     await this.item(entity, jobberId, "failed", { error });
   }
 
+  /** Jobber id → RyzeOS id, filled one lookup at a time. (Loading every customer and property up front took seconds
+   *  on each short step, which pushed steps past Netlify's time limit once there were ~30,000 of them.) */
   private async map(kind: Kind) {
-    if (!this.maps[kind]) {
-      const rows = await delegate(KIND_MODEL[kind]).findMany({ where: { jobberId: { not: null } }, select: { id: true, jobberId: true } });
-      this.maps[kind] = new Map(rows.map((r) => [r.jobberId as string, r.id as string]));
-    }
-    return this.maps[kind]!;
+    return (this.maps[kind] ??= new Map<string, string>());
   }
 
   /** RyzeOS id for a Jobber id. In a dry run a record that would be created resolves to a placeholder. */
   async resolve(kind: Kind, jobberId?: string | null): Promise<string | null> {
     if (!jobberId) return null;
-    const hit = (await this.map(kind)).get(jobberId);
+    const cache = await this.map(kind);
+    const hit = cache.get(jobberId);
     if (hit) return hit;
+    const row = await delegate(KIND_MODEL[kind]).findUnique({ where: { jobberId }, select: { id: true } });
+    if (row) { cache.set(jobberId, row.id as string); return row.id as string; }
     if (this.dry && (await db.jobberRaw.findUnique({ where: { entity_jobberId: { entity: KIND_ENTITY[kind], jobberId } }, select: { id: true } }))) return `dry:${jobberId}`;
     return null;
   }
@@ -259,7 +263,8 @@ export async function step(budgetMs = 7000): Promise<{ active: boolean; runId?: 
   if (!found) return { active: false };
   const run = found;
   if (!(await lease(run.id, budgetMs))) return { active: true, runId: run.id };
-  const deadline = Date.now() + budgetMs;
+  const t0 = Date.now();
+  const deadline = t0 + budgetMs;
   const cursor = { ...(run.cursor as Cursor) };
   const stats = { ...((run.stats ?? {}) as Record<string, EntityStats>) };
   cursor.notes ??= [];
@@ -271,7 +276,8 @@ export async function step(budgetMs = 7000): Promise<{ active: boolean; runId?: 
   let ended = false;
   const watchdog = setTimeout(() => {
     if (ended) return;
-    const smaller = { ...start, pageSize: Math.max(1, Math.floor((start.pageSize || 2) / 2)), lastCost: undefined, failures: (start.failures ?? 0) + 1 };
+    const smaller: Cursor = { ...start, pageSize: Math.max(1, Math.floor((start.pageSize || 2) / 2)), lastCost: undefined, failures: (start.failures ?? 0) + 1 };
+    smaller.log = [{ at: new Date(t0).toISOString(), ms: Date.now() - t0, phase: PHASES[start.phase]?.label ?? "", size: start.pageSize, read: 0, note: `ran long: ${ctx.where}` }, ...(start.log ?? [])].slice(0, 8);
     console.error("Jobber migration step ran long", run.id, ctx.where);
     db.jobberRun.updateMany({ where: { id: run.id, status: { in: ACTIVE } }, data: {
       cursor: smaller as Prisma.InputJsonValue, lockedUntil: null,
@@ -319,6 +325,9 @@ export async function step(budgetMs = 7000): Promise<{ active: boolean; runId?: 
   }
   ended = true;
   clearTimeout(watchdog);
+  const readNow = Object.values(stats).reduce((a, x) => a + (x.fetched ?? 0), 0), readBefore = Object.values((run.stats ?? {}) as Record<string, EntityStats>).reduce((a, x) => a + (x.fetched ?? 0), 0);
+  cursor.log = [{ at: new Date(t0).toISOString(), ms: Date.now() - t0, phase: PHASES[start.phase]?.label ?? "", size: start.pageSize, read: readNow - readBefore,
+    note: error ?? cursor.wait?.why ?? "" }, ...(cursor.log ?? [])].slice(0, 8);
   await save(true);
   return { active: ACTIVE.includes(status), runId: run.id };
 
@@ -359,7 +368,7 @@ async function pageStep(ctx: Ctx, run: RunRow, phase: Phase, cursor: Cursor, dea
   if (!cursor.after && page.totalCount != null && phase.kind !== "notes") st.total = page.totalCount;
   for (const node of page.nodes ?? []) {
     // Over time: stop mid-page (Netlify cuts a request off at about 10 s). Records already mapped are skipped quickly when the page is re-fetched.
-    if (Date.now() > deadline + 1000) throw new OutOfTime();
+    if (Date.now() > deadline) throw new OutOfTime();
     // Already handled in this run (mapped or failed): the page was cut short and fetched again. Skip it before
     // fetching the rest of its line items, or a page of big quotes is redone every step and never finishes.
     if (node?.id && (await ctx.seenThisRun(phase.key, node.id))) continue;
@@ -393,9 +402,9 @@ async function drain(phase: Phase, node: Any, spec: Spec, schema: SchemaMap | nu
     let conn = node[name] as { nodes: Any[]; pageInfo?: { hasNextPage: boolean; endCursor: string | null } } | undefined;
     for (let i = 0; conn?.pageInfo?.hasNextPage && i < 40; i++) {
       // Netlify cuts a step off at about 10 s, and a cut-off step saves nothing: stop in time instead (the record is redone next step).
-      if (Date.now() > deadline + 1000) throw new OutOfTime();
+      if (Date.now() > deadline) throw new OutOfTime();
       const q = `query { ${singular}(id: ${JSON.stringify(node.id)}) { ${select(schema, nodeT, [[name, sub, { first: 50, after: conn.pageInfo.endCursor }]])} } }`;
-      const r = await gql<Any>(q, {}, { deadline: deadline + 1500 });
+      const r = await gql<Any>(q, {}, { deadline: deadline + 500 });
       const more = r.data[singular]?.[name];
       if (!more) break;
       node[name] = { nodes: [...conn.nodes, ...(more.nodes ?? [])], pageInfo: more.pageInfo };

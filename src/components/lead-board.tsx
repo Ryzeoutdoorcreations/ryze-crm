@@ -21,7 +21,8 @@ export type LeadColumnKey = "new" | "attempting" | "follow_up" | "booked" | "con
 export type LeadFollowUp = { at: string; label: string; overdue: boolean };
 export type LeadCard = { followUp?: LeadFollowUp | null; id: string; customerId: string; name: string; phone: string | null; source: string; city: string | null; since: string; late: boolean; note: string | null; appointmentId?: string | null;
   /** Sent to the rep without the customer confirming ("Unconfirmed issued"): shown as an amber tag */ unconfirmed?: boolean;
-  /** Lead qualifying (src/lib/qualify.ts): the ⭐ badge, and a short line of the answers */ qualified?: boolean; qual?: string | null };
+  /** Lead qualifying (src/lib/qualify.ts): the ⭐ badge, and a short line of the answers */ qualified?: boolean; qual?: string | null;
+  /** Possible duplicate (same phone, email or name; src/lib/customer-merge.ts): the first match, and how many there are */ dup?: { id: string; name: string; why: string; more: number } | null };
 export type LeadColumn = { key: LeadColumnKey; name: string; color: string; hint: string; count: number; cards: LeadCard[] };
 
 /** Where a card can be moved to by hand, from each column. New is where leads arrive, so nothing moves back to it. */
@@ -46,7 +47,7 @@ const WORKING: LeadColumnKey[] = ["new", "attempting", "follow_up"];
 /** Calls and texts made outside RyzeOS (own phone, cell's texting app) can be logged by hand: each one is a try. */
 const LOG_TRY: [string, string][] = [["no_answer", "Called, no answer"], ["voicemail", "Called, left voicemail"], ["texted", "Sent a text"], ["emailed", "Sent an email"], ["talked", "Talked, follow up later"]];
 
-export function LeadBoard({ columns, canEdit, canConfirm, canFollowUp = false, onMove, onConfirm, onUnconfirmed, onCallOutcome, onLogTry, sales }: { columns: LeadColumn[]; canEdit: boolean; canConfirm: boolean; /** Can schedule follow-ups (Calendar See) */ canFollowUp?: boolean;
+export function LeadBoard({ columns, canEdit, canConfirm, canFollowUp = false, canMerge = false, onMove, onConfirm, onUnconfirmed, onCallOutcome, onLogTry, sales }: { columns: LeadColumn[]; canEdit: boolean; canConfirm: boolean; /** Can schedule follow-ups (Calendar See) */ canFollowUp?: boolean; /** Can merge duplicate customers */ canMerge?: boolean;
   onMove: (opportunityId: string, to: LeadColumnKey, reason?: string) => Promise<void>; onConfirm: (appointmentId: string) => Promise<void>;
   onUnconfirmed: (appointmentId: string) => Promise<void>; onCallOutcome: (opportunityId: string, outcome: string) => Promise<void>;
   onLogTry: (opportunityId: string, outcome: string) => Promise<void>;
@@ -171,6 +172,12 @@ export function LeadBoard({ columns, canEdit, canConfirm, canFollowUp = false, o
                 {card.followUp && <p className={`mt-1.5 inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ${card.followUp.overdue ? "bg-red-50 text-red-800 ring-red-300" : "bg-amber-50 text-amber-900 ring-amber-300"}`}>⏰ {card.followUp.label}{card.followUp.overdue ? " · overdue" : ""}</p>}
                 {!card.followUp && col.key === "follow_up" && canFollowUp && <Link href={`/schedule/new?type=followup&customer=${card.customerId}&from=leads`} prefetch={false} draggable={false}
                   className="mt-1.5 inline-flex rounded-full border border-dashed border-amber-400 px-2 py-0.5 text-xs font-medium text-amber-800 hover:bg-amber-50">⏰ Set call-back time</Link>}
+                {card.dup && (canMerge
+                  ? <Link href={`/merge?a=${card.customerId}&b=${card.dup.id}&back=${encodeURIComponent("/new-leads")}`} prefetch={false} draggable={false}
+                      className="mt-1.5 flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-900 hover:bg-amber-100">
+                      <span className="min-w-0 flex-1">⚠ Possible duplicate of <b>{card.dup.name}</b> ({card.dup.why}){card.dup.more ? ` +${card.dup.more}` : ""}</span>
+                      <span className="shrink-0 font-semibold text-violet-700">Merge</span></Link>
+                  : <p className="mt-1.5 truncate rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-900">⚠ Possible duplicate of {card.dup.name} ({card.dup.why})</p>)}
                 {card.note && <p className="mt-1 line-clamp-2 text-xs text-slate-600">{card.note}</p>}
                 {card.unconfirmed && <p className="mt-1"><span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900 ring-1 ring-amber-300">⚠ Unconfirmed issued</span></p>}
                 {card.late && <p className="mt-1 text-xs text-red-700">Not contacted yet</p>}

@@ -159,8 +159,10 @@ model Customer {
   referrals         Customer[]        @relation("Referral")
   assignedToId      String?
   assignedTo        User?             @relation(fields: [assignedToId], references: [id])
-  /// When duplicates are merged the loser points at the survivor
+  /// When duplicates are merged the loser points at the survivor (src/lib/customer-merge.ts); it stays as an archived record
   mergedIntoId      String?
+  /// Customers someone marked "Not a duplicate" of this one, so the pair isn't suggested again
+  notDuplicateOf    String[]          @default([])
   /// The matching contact in GoHighLevel (texting and leads)
   ghlContactId      String?           @unique
   /// The matching customer record in the card gateway (Tricera/Patriot), made the first time they pay by card; customer_number there = this id

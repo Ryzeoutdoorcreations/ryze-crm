@@ -14,6 +14,7 @@ import { isQualified, qualifyingLine, type QualRead } from "@/lib/qualify";
 import { BookForm } from "@/components/book-form";
 import { LeadBoard, type LeadCard, type LeadColumn, type LeadFollowUp } from "@/components/lead-board";
 import { CallButton } from "@/components/call-button";
+import { canMergeCustomers, duplicatesFor, whyText } from "@/lib/customer-merge";
 import { callOutcomeAction, confirmLeadAction, issueUnconfirmedLeadAction, logContactAction, logTryAction, lostAction, moveLeadAction, sendLeadToSalesAction } from "../leads/actions";
 
 /**
@@ -67,7 +68,7 @@ const soonest = (a: LeadCard, b: LeadCard) => (a.followUp ? Date.parse(a.followU
 const FollowUpTag = ({ f }: { f: LeadFollowUp }) => (
   <p className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ${f.overdue ? "bg-red-50 text-red-800 ring-red-300" : "bg-amber-50 text-amber-900 ring-amber-300"}`}>⏰ {f.label}{f.overdue ? " · overdue" : ""}</p>);
 
-export default async function NewLeadsPage({ searchParams }: { searchParams: Promise<{ source?: string; show?: string; error?: string; view?: string; book?: string }> }) {
+export default async function NewLeadsPage({ searchParams }: { searchParams: Promise<{ source?: string; show?: string; error?: string; view?: string; book?: string; merged?: string }> }) {
   const session = await requireAccess("leads");
   const { perms } = session;
   after(runAutomationsIfDue);
@@ -114,6 +115,10 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
   const edit = can(perms, "leads", "edit");
   // Ron (2026-12-11): the follow-up date + time right on the card, so nobody has to open each lead to see when to call back.
   const followUps = await nextFollowUps([...all, ...booked, ...confirmed]);
+  // Ron (2026-12-12): flag leads that look like someone already in RyzeOS (same phone, email or name), with a Merge link.
+  const canMerge = canMergeCustomers(session);
+  const dupMap = await duplicatesFor([...all, ...booked, ...confirmed].map((o) => o.customerId)).catch((e) => { console.error("duplicates", e); return new Map() as Awaited<ReturnType<typeof duplicatesFor>>; });
+  const dupOf = (customerId: string) => { const d = dupMap.get(customerId); return d?.length ? { id: d[0].id, name: d[0].displayName, why: whyText(d[0].why), more: d.length - 1 } : null; };
   const fresh = (o: (typeof all)[number]) => o.stage.key === "new_lead";
   const counts = { all: all.length, new: all.filter(fresh).length, tried: all.filter((o) => !fresh(o)).length };
   const leads = all.filter((o) => (show === "all" || (show === "new") === fresh(o)) && (!sp.source || o.leadSourceId === sp.source));
@@ -136,7 +141,7 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
   const card = (o: QualRead & { id: string; customerId: string; createdAt: Date; stageEnteredAt: Date; campaign: string | null; leadSource: { name: string } | null;
     customer: { displayName: string; phone: string | null; billingCity: string | null } }, extra: Partial<LeadCard> = {}): LeadCard => ({
     id: o.id, customerId: o.customerId, name: o.customer.displayName, phone: o.customer.phone, source: [o.leadSource?.name ?? "No source", o.campaign].filter(Boolean).join(" · "),
-    city: o.customer.billingCity, since: o.stageEnteredAt.toISOString(), late: false, note: null, qualified: isQualified(o), qual: qualifyingLine(o) || null, followUp: followUps.get(o.id) ?? null, ...extra });
+    city: o.customer.billingCity, since: o.stageEnteredAt.toISOString(), late: false, note: null, qualified: isQualified(o), qual: qualifyingLine(o) || null, followUp: followUps.get(o.id) ?? null, dup: dupOf(o.customerId), ...extra });
   const open = all.filter((o) => !sp.source || o.leadSourceId === sp.source);
   const fmt = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const newCards = open.filter(fresh).map((o) => card(o, { since: o.createdAt.toISOString(), late: Date.now() - o.createdAt.getTime() > FLAG_MINUTES * 60_000 }));
@@ -170,6 +175,7 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
         </div>
       </div>
       {sp.error && <p className="rounded-md border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
+      {sp.merged && <p className="rounded-md border border-green-200 bg-green-50 px-4 py-2 text-sm text-green-900">Merged {sp.merged}. Everything is on one record now.</p>}
 
       <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0">
         {board && <Link href={href({ source: undefined })} className={chip(!sp.source)}>All sources</Link>}
@@ -182,7 +188,7 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
         ))}
       </div>
 
-      {board ? <LeadBoard columns={columns} canEdit={edit} canFollowUp={can(perms, "scheduling")} canConfirm={canConfirmAppointments(perms, session.user.role.key)} onMove={moveLeadAction} onConfirm={confirmLeadAction} onUnconfirmed={issueUnconfirmedLeadAction} onCallOutcome={callOutcomeAction} onLogTry={logTryAction} sales={sales} /> : <ul className="space-y-3">
+      {board ? <LeadBoard columns={columns} canEdit={edit} canFollowUp={can(perms, "scheduling")} canMerge={canMerge} canConfirm={canConfirmAppointments(perms, session.user.role.key)} onMove={moveLeadAction} onConfirm={confirmLeadAction} onUnconfirmed={issueUnconfirmedLeadAction} onCallOutcome={callOutcomeAction} onLogTry={logTryAction} sales={sales} /> : <ul className="space-y-3">
         {leads.map((o) => {
           const isNew = fresh(o);
           const late = isNew && Date.now() - o.createdAt.getTime() > FLAG_MINUTES * 60_000;
@@ -202,6 +208,10 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
               </div>
               {late && <p className="text-xs font-medium text-red-700">Not contacted yet. Came in {ago(o.createdAt)}.</p>}
               {followUps.get(o.id) && <FollowUpTag f={followUps.get(o.id)!} />}
+              {(() => { const d = dupOf(o.customerId); return d && (canMerge
+                ? <Link href={`/merge?a=${o.customerId}&b=${d.id}&back=${encodeURIComponent("/new-leads?view=list")}`} className="flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                    <span className="min-w-0 flex-1">⚠ Possible duplicate of <b>{d.name}</b> ({d.why}){d.more ? ` +${d.more} more` : ""}</span><span className="shrink-0 font-semibold text-violet-700">Merge</span></Link>
+                : <p className="text-sm text-amber-900">⚠ Possible duplicate of {d.name} ({d.why})</p>); })()}
               {!isNew && o.activities[0] && <p className="text-xs text-slate-500">Last: {o.activities[0].body} {ago(o.activities[0].occurredAt)}{o.setter ? ` (${o.setter.name})` : ""}</p>}
 
               <div className="grid grid-cols-3 gap-2">

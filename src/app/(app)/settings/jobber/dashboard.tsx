@@ -141,6 +141,10 @@ export default function JobberDashboard({ initial, callback }: { initial: Jobber
                 </tbody>
               </table>
             </div>
+            {run.log.length > 0 && run.status !== "done" && (
+              <details className="text-sm text-slate-600" data-testid="jobber-steps"><summary className="cursor-pointer font-medium text-slate-800">Recent steps</summary>
+                <ul className="mt-1 space-y-0.5 text-xs">{run.log.map((l, i) => (
+                  <li key={i}>{when(l.at)} · {(l.ms / 1000).toFixed(1)} s · {l.phase} · asked {l.size} · read {l.read}{l.note ? ` · ${l.note}` : ""}</li>))}</ul></details>)}
             {run.notes.length > 0 && (
               <details className="text-sm text-slate-600"><summary className="cursor-pointer font-medium text-slate-800">Notes ({run.notes.length})</summary>
                 <ul className="mt-1 list-disc space-y-0.5 pl-5">{run.notes.map((n) => <li key={n}>{n}</li>)}</ul></details>)}

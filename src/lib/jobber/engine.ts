@@ -11,7 +11,7 @@ import "server-only";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { createHash } from "node:crypto";
 import { db } from "../db";
-import { clearSchemaCache, gql, loadSchema, nodeType, OutOfTime, QueryTooCostly, rootField, SchemaChanged, select, updatedFilter, type Cost, type SchemaMap, type Spec } from "./api";
+import { clearSchemaCache, gql, loadSchema, nodeType, OutOfTime, QueryTooCostly, QueryTooSlow, rootField, SchemaChanged, select, updatedFilter, type Cost, type SchemaMap, type Spec } from "./api";
 import { PHASES, SINGULAR, VISIT, type Phase } from "./entities";
 import { deleteFile, putFile } from "./storage";
 import { deleteParts, putParts } from "../photos";
@@ -66,6 +66,8 @@ export class Ctx {
   maps: Partial<Record<Kind, Map<string, string>>> = {};
   stageIds: Record<string, string> | null = null;
   samples: Record<string, number> = {};
+  /** What the step is doing right now, for the watchdog's message */
+  where = "starting";
   constructor(public run: { id: string; mode: Mode }, public stats: Record<string, EntityStats>, public notes: string[]) {}
   get dry() { return this.run.mode === "dry_run"; }
   s(entity: string) { return (this.stats[entity] ??= emptyStats()); }
@@ -263,6 +265,20 @@ export async function step(budgetMs = 7000): Promise<{ active: boolean; runId?: 
   cursor.notes ??= [];
   const ctx = new Ctx({ id: run.id, mode: run.mode as Mode }, stats, cursor.notes);
   let status = run.status, error: string | null = null, reconciliation: Prisma.InputJsonValue | undefined;
+  // Watchdog: Netlify cuts a request off at about 10 s and a cut-off step saves nothing, so a page that always runs long
+  // would repeat forever with no message. Shortly after the budget, say what it was doing and try a smaller page next.
+  const start = { ...(run.cursor as Cursor) };
+  let ended = false;
+  const watchdog = setTimeout(() => {
+    if (ended) return;
+    const smaller = { ...start, pageSize: Math.max(1, Math.floor((start.pageSize || 2) / 2)), lastCost: undefined, failures: (start.failures ?? 0) + 1 };
+    console.error("Jobber migration step ran long", run.id, ctx.where);
+    db.jobberRun.updateMany({ where: { id: run.id, status: { in: ACTIVE } }, data: {
+      cursor: smaller as Prisma.InputJsonValue, lockedUntil: null,
+      error: `A step ran too long (${ctx.where}). Trying ${smaller.pageSize} at a time.`,
+      ...(smaller.failures >= 12 ? { status: "paused" } : {}),
+    } }).catch(() => {});
+  }, budgetMs + 1800);
   try {
     if (cursor.rollback) { if (await rollbackStep(run, deadline)) status = "rolled_back"; }
     else {
@@ -277,6 +293,7 @@ export async function step(budgetMs = 7000): Promise<{ active: boolean; runId?: 
           await save();
         }
       }
+      ctx.where = "loading Jobber's field list";
       const schema = await loadSchema(deadline);
       while (Date.now() < deadline - 1500 && cursor.phase < PHASES.length) {
         const phase = PHASES[cursor.phase];
@@ -300,6 +317,8 @@ export async function step(budgetMs = 7000): Promise<{ active: boolean; runId?: 
       if (cursor.failures >= 5) status = "paused";
     }
   }
+  ended = true;
+  clearTimeout(watchdog);
   await save(true);
   return { active: ACTIVE.includes(status), runId: run.id };
 
@@ -324,10 +343,15 @@ async function pageStep(ctx: Ctx, run: RunRow, phase: Phase, cursor: Cursor, dea
   const conn = schema?.types[schema.types[schema.queryType]?.fields[root]?.type ?? ""];
   const query = `query { ${root}(${args}) { nodes { ${select(schema, nodeT, spec)} } pageInfo { hasNextPage endCursor }${!conn || conn.fields.totalCount ? " totalCount" : ""} } }`;
   let res: { data: Any; cost?: Cost };
+  ctx.where = `asking Jobber for ${cursor.pageSize} ${phase.label.toLowerCase()}`;
   try {
     res = await gql<Any>(query, {}, { deadline, expectCost: cursor.lastCost });
   } catch (e) {
-    if (e instanceof QueryTooCostly && cursor.pageSize > 1) { cursor.pageSize = Math.max(1, Math.floor(cursor.pageSize / 2)); return false; }
+    if ((e instanceof QueryTooCostly || e instanceof QueryTooSlow) && cursor.pageSize > 1) {
+      cursor.pageSize = Math.max(1, Math.floor(cursor.pageSize / 2));
+      cursor.wait = { why: `${e.message}; asking for ${cursor.pageSize} at a time`, at: new Date().toISOString() };
+      return false;
+    }
     throw e;
   }
   cursor.lastCost = res.cost?.requestedQueryCost;
@@ -339,7 +363,9 @@ async function pageStep(ctx: Ctx, run: RunRow, phase: Phase, cursor: Cursor, dea
     // Already handled in this run (mapped or failed): the page was cut short and fetched again. Skip it before
     // fetching the rest of its line items, or a page of big quotes is redone every step and never finishes.
     if (node?.id && (await ctx.seenThisRun(phase.key, node.id))) continue;
+    ctx.where = `reading the rest of a record's lists from Jobber (${phase.label.toLowerCase()})`;
     await drain(phase, node, spec, schema, nodeT, deadline);
+    ctx.where = `saving ${phase.label.toLowerCase()} into RyzeOS`;
     const r = await ctx.raw(phase.key, node);
     st.fetched++;
     if (r && !ctx.dry && r.mappedHash === r.hash) { if (phase.kind !== "notes") st.unchanged++; continue; }

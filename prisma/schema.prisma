@@ -1443,6 +1443,8 @@ model DeviceToken {
   platform   String   @default("ios")
   createdAt  DateTime @default(now())
   lastUsedAt DateTime @default(now())
+  /// The red number last put on the app icon (null = not known yet). src/lib/push.ts syncAppBadge.
+  badge      Int?
 
   @@index([userId])
 }

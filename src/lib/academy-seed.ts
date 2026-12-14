@@ -452,7 +452,7 @@ const CC_FLAG = "academy.cultureProgram";
  * Loads David's Company Culture & Onboarding curriculum (2026-12-07) into the Company Culture and Onboarding category,
  * once per CULTURE_VERSION: 9 courses / 90 lessons with checks (drawn course assessment of every lesson check, pass 90),
  * the Onyx Situational Simulator (25 scenarios, culture scorecard), the "Ryze Culture Certified" program and its Quick
- * Reference, assigned to every role except Owner/Admin (due in 30 days). It replaces, never merges: any other course in
+ * Reference, assigned to every role except Owner/Admin and Field Crew ("installer", removed 2026-12-14) (due in 30 days). It replaces, never merges: any other course in
  * the category (the old Welcome course) is archived, so people's progress, attempts and certificates on it are kept.
  * Nothing outside the category is touched.
  */

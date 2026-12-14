@@ -109,6 +109,33 @@ export const matches = (line: { name: string; section: string }, ws: string[]) =
   return ws.some((w) => !w.startsWith("-") && has(w)) && !no.some((w) => has(w));
 };
 
+/** Not the surface itself: supplies and side work quoted by the sq ft next to turf or pavers (infill, sealer, removal…). */
+const NOT_SURFACE = /remov|demo|haul|infill|sand|seal|seam|glue|nail|staple|tape|edging|border|weed|base|deodor|maint|repair|clean|prep|grading|excavat|compact|cup|flag|kit|tool|delivery|permit|logistic|wall|step|curb|cap\b|coping/i;
+
+/**
+ * Lines a base material is worked out from. "turf & install" takes the turf installation lines; when the work order has
+ * none, it takes the turf lines themselves. Quotes made from a site drawing fold the install labor into one turf line
+ * ("Synthetic Turf - Pet Turf", installed sq ft) and one paver line ("Phoenix Paver - Holland"), so there's no
+ * "installation" line to match (David 2026-12-14: base wasn't being added to POs for those).
+ */
+export function baseLines<L extends { name: string; section: string; unit: string; quantity: number }>(lines: L[], ws: string[], perUnit: string): L[] {
+  // Items carried over from Jobber are "each" with the square feet typed as the quantity ("Artificial Turf Installation - 1" × 600),
+  // so a sq ft rule also counts an "each" line of 25 or more.
+  const sized = lines.filter((l) => l.unit === perUnit || (perUnit === "sq ft" && l.unit === "ea" && l.quantity >= 25));
+  const no = ws.filter((w) => w.startsWith("-"));
+  const hit = new Set(sized.filter((l) => matches(l, ws)));
+  for (const w of ws.filter((x) => !x.startsWith("-"))) {
+    const parts = w.split("&").map((x) => x.trim()).filter(Boolean);
+    if (!parts.some((x) => x.startsWith("install"))) continue;
+    if (sized.some((l) => matches(l, [w, ...no]))) continue;
+    const kind = parts.filter((x) => !x.startsWith("install"));
+    if (!kind.length) continue;
+    // The surface line names the kind ("turf", "paver") in its name or section and isn't a supply or side job.
+    for (const l of sized) if (matches(l, [kind.join(" & "), ...no]) && !NOT_SURFACE.test(l.name)) hit.add(l);
+  }
+  return [...hit];
+}
+
 /** Round an order quantity up to a whole unit (you can't order 2.3 bags). */
 const roundUp = (n: number) => Math.ceil(n - 1e-9);
 const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
@@ -164,7 +191,7 @@ export async function planFromLines(lines: WorkLine[]): Promise<{ drafts: Draft[
   for (const m of materials) {
     const ws = words(m.matchText);
     const perUnit = normUnit(m.perUnit);
-    const hit = lines.filter((l) => matches(l, ws) && l.unit === perUnit);
+    const hit = baseLines(lines, ws, perUnit);
     const size = hit.reduce((s, l) => s + l.quantity, 0);
     if (!size || Number(m.perQty) <= 0) continue;
     const waste = Number(m.wastePercent);

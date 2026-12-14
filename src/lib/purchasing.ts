@@ -140,7 +140,7 @@ export function baseLines<L extends { name: string; section: string; unit: strin
 }
 
 /** Infill sand lines (Cool Tech, silica, Camofill), bought by the bag from the turf area. */
-const INFILL = /infill|cool ?tech|silica|camofill|envirofill|zeofill|durafill/i;
+const INFILL = /infill|camofill|envirofill|zeofill|durafill|(silica|cool ?tech)[^,]*sand/i; // not turf named "… Cool Tech"
 
 /** Round an order quantity up to a whole unit (you can't order 2.3 bags). */
 const roundUp = (n: number) => Math.ceil(n - 1e-9);
@@ -193,10 +193,20 @@ export async function planFromLines(lines: WorkLine[]): Promise<{ drafts: Draft[
     const base = fromTurf ? turfSqFt : l.over !== undefined ? withOverage(l.quantity, l.over, l.pallet) : l.quantity;
     const baseUnit = fromTurf ? "sq ft of turf" : l.unit;
     const exact = !c ? base : c.op === "multiply" ? base * c.per : base / c.per;
-    const qty = !c ? Math.round(base * 100) / 100 : Math.max(1, c.rounding === "down" ? Math.floor(exact + 1e-9) : c.rounding === "nearest" ? Math.round(exact) : roundUp(exact));
+    let qty = !c ? Math.round(base * 100) / 100 : Math.max(1, c.rounding === "down" ? Math.floor(exact + 1e-9) : c.rounding === "nearest" ? Math.round(exact) : roundUp(exact));
+    // Turf from a site drawing comes with a cut list: order what's cut (12 ft off a 15 ft roll), not installed sq ft ÷ 15
+    // (David 2026-12-14: 120 sq ft installed ordered 8 lin ft while the cut list said 12 ft). Lin ft = the roll lengths added up.
+    let unit = c ? c.unit : l.unit;
+    if (l.rolls?.length) {
+      const linFt = l.rolls.reduce((n, r) => n + r, 0), rollSqFt = linFt * (l.rollW ?? 15);
+      const u = normUnit(unit);
+      if (u === "lin ft") qty = linFt;
+      else if (/^rolls?$/i.test(u)) qty = l.rolls.length;
+      else if (u === "sq ft" || !c) { qty = rollSqFt; unit = "sq ft"; }
+    }
     const ovNote = l.over !== undefined && (l.over || l.pallet) ? `${fmt(l.quantity)} ${l.unit} installed${l.over ? ` + ${l.over}%` : ""}${l.pallet ? `, in ${l.pallet} ${l.unit} pallets` : ""} = ${fmt(base)} ${l.unit}${l.pallet ? ` (${fmt(base / l.pallet)} pallet${base / l.pallet === 1 ? "" : "s"})` : ""}` : "";
     const calc = c ? `${ovNote ? `${ovNote}. ` : ""}For ${fmt(base)} ${baseUnit}: ${fmt(base)} ${c.op === "multiply" ? "×" : "÷"} ${fmt(c.per)} = ${fmt(exact)} ${c.unit}, rounded ${c.rounding === "nearest" ? "to nearest" : c.rounding}.` : "";
-    add(vendor?.id ?? null, { name: l.name, quantity: qty, unit: c ? c.unit : l.unit, unitCost: 0, source: "product",
+    add(vendor?.id ?? null, { name: l.name, quantity: qty, unit, unitCost: 0, source: "product",
       note: [l.changeOrderNumber ? `Change order #${l.changeOrderNumber}` : "", l.picks.join(" · "), l.rolls?.length ? `Cut list: ${rollsText(l.rolls, l.rollW)}` : calc || ovNote].filter(Boolean).join(" · ") || null });
   }
 

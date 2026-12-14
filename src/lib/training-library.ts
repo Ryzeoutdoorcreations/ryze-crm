@@ -488,7 +488,7 @@ export const LESSONS: Lesson[] = [
     summary: "Move one appointment to another rep.",
     steps: [
       { title: "Change rep", shot: "of-changerep",
-        body: "On the customer page, on the appointment card, tap **✏️ Change rep**, pick the rep (it shows who's busy or off) and tap **Save**. Only Sales Reps are listed. The new rep is alerted and the customer is told who's coming." },
+        body: "On the customer page, on the appointment card, tap **✏️ Change rep**, pick the rep (it shows who's off, and who already has an appointment then; you can still pick them) and tap **Save**. Only Sales Reps are listed. The new rep is alerted and the customer is told who's coming." },
     ],
   },
   {

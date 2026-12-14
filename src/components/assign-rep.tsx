@@ -3,7 +3,7 @@ import { useActionState, useState } from "react";
 import { assignRepAction } from "@/app/(app)/leads/actions";
 import { pickableReps } from "@/lib/rep-pick";
 
-/** Rep picker on an appointment: saves as soon as a rep is picked, and goes back if the rep is busy. */
+/** Rep picker on an appointment: saves as soon as a rep is picked, and goes back if the rep is off then. A rep can be on more than one appointment at the same time. */
 export function AssignRep({ appointmentId, repId, reps }: { appointmentId: string; repId: string | null; reps: { id: string; name: string; sales?: boolean }[] }) {
   const [value, setValue] = useState(repId ?? "");
   const [state, action, pending] = useActionState(async (prev: { error?: string; ok?: boolean } | null, f: FormData) => {

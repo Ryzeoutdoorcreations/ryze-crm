@@ -207,11 +207,22 @@ export async function markLeadLost(opportunityId: string, reason: string, userId
   await moveDeal(opportunityId, stage.id, { userId, reason: reason || "Not interested" });
 }
 
-/** Throws if the rep already has an open appointment overlapping this time (running it or shadowing on it). */
+/**
+ * The customer this rep already has an open appointment with at that time (running it or shadowing on it), or null.
+ * Only a heads-up: a rep can be booked on more than one appointment at the same time (David 2026-12-14).
+ */
+export async function repDoubleBooked(repId: string, startAt: Date, endAt: Date, exceptId?: string) {
+  const other = await db.appointment.findFirst({ where: { OR: [{ assignedToId: repId }, { shadows: { some: { id: repId } } }], status: { in: ["scheduled", "confirmed"] }, customer: { isTest: false }, startAt: { lt: endAt }, endAt: { gt: startAt },
+    ...(exceptId ? { NOT: { id: exceptId } } : {}) }, select: { customer: { select: { displayName: true } } }, orderBy: { startAt: "asc" } });
+  return other?.customer.displayName ?? null;
+}
+
+/**
+ * Throws if the rep has time off (or a Google Calendar busy block) overlapping this time. Other appointments at the
+ * same time don't block: the same rep can be booked on several appointments in one slot (see repDoubleBooked).
+ */
 export async function checkClash(repId: string, startAt: Date, endAt: Date, exceptId?: string, who = "That rep") {
-  const clash = await db.appointment.findFirst({ where: { OR: [{ assignedToId: repId }, { shadows: { some: { id: repId } } }], status: { in: ["scheduled", "confirmed"] }, customer: { isTest: false }, startAt: { lt: endAt }, endAt: { gt: startAt },
-    ...(exceptId ? { NOT: { id: exceptId } } : {}) }, include: { customer: { select: { displayName: true } } } });
-  if (clash) throw new Error(`${who} already has ${clash.customer.displayName} at that time.`);
+  void exceptId;
   const off = await db.timeOff.findFirst({ where: { userId: repId, startAt: { lt: endAt }, endAt: { gt: startAt } }, select: { reason: true, source: true }, orderBy: { source: { sort: "asc", nulls: "first" } } });
   if (off) {
     const name = who === "That rep" ? (await db.user.findUnique({ where: { id: repId }, select: { name: true } }))?.name ?? who : who;
@@ -257,11 +268,12 @@ export async function bookAppointment(p: { opportunityId: string; repId?: string
   const endAt = new Date(p.startAt.getTime() + p.minutes * 60_000);
   const repId = p.repId || null;
   if (repId) await checkClash(repId, p.startAt, endAt);
+  const also = repId ? await repDoubleBooked(repId, p.startAt, endAt) : null;
   const appt = await db.appointment.create({ data: { type: "sales", startAt: p.startAt, endAt, customerId: opp.customerId, opportunityId: opp.id,
     assignedToId: repId, notes: withQualifyingNote(p.notes, opp) } });
   await db.opportunity.update({ where: { id: opp.id }, data: { ownerId: opp.ownerId ?? repId, setterId: opp.setterId ?? userId, firstContactAt: opp.firstContactAt ?? new Date() } });
   const rep = repId ? await db.user.findUnique({ where: { id: repId }, select: { name: true } }) : null;
-  await db.activity.create({ data: { type: "appointment", body: `Appointment booked for ${azTime(p.startAt)}${rep ? ` with ${rep.name}` : ", rep to be assigned"}`,
+  await db.activity.create({ data: { type: "appointment", body: `Appointment booked for ${azTime(p.startAt)}${rep ? ` with ${rep.name}` : ", rep to be assigned"}${also ? ` (${rep?.name ?? "the rep"} also has ${also} then)` : ""}`,
     customerId: opp.customerId, opportunityId: opp.id, userId } });
   await audit(userId, "appointment", appt.id, "book", { repId, startAt: p.startAt.toISOString() });
   await advanceDeal(opp.id, "appt_scheduled", "appointment booked", userId);
@@ -300,10 +312,11 @@ export async function assignAppointmentRep(appointmentId: string, repId: string 
   const a = await db.appointment.findUniqueOrThrow({ where: { id: appointmentId } });
   if ((a.assignedToId ?? null) === repId) return a;
   if (repId) await checkClash(repId, a.startAt, a.endAt, a.id);
+  const also = repId ? await repDoubleBooked(repId, a.startAt, a.endAt, a.id) : null;
   const updated = await db.appointment.update({ where: { id: a.id }, data: { assignedToId: repId, ...(repId ? { shadows: { disconnect: { id: repId } } } : {}) } });
   if (a.opportunityId && repId) await db.opportunity.update({ where: { id: a.opportunityId }, data: { ownerId: repId } });
   const rep = repId ? await db.user.findUnique({ where: { id: repId }, select: { name: true } }) : null;
-  await db.activity.create({ data: { type: "appointment", body: rep ? `${rep.name} assigned to the ${azTime(a.startAt)} appointment` : `Rep removed from the ${azTime(a.startAt)} appointment`,
+  await db.activity.create({ data: { type: "appointment", body: rep ? `${rep.name} assigned to the ${azTime(a.startAt)} appointment${also ? ` (also has ${also} then)` : ""}` : `Rep removed from the ${azTime(a.startAt)} appointment`,
     customerId: a.customerId, opportunityId: a.opportunityId, userId } });
   await audit(userId, "appointment", a.id, "assign", { from: a.assignedToId, to: repId });
   await pushAppointmentToSiroQuietly(a.id);

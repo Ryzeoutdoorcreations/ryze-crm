@@ -40,6 +40,37 @@ export async function moveVisit(visitId: string, toDay: string, userId: string) 
   return updated;
 }
 
+/** Sets who's on a visit (the field crew boxes ticked). Works on any visit, already scheduled or not. */
+export async function setVisitCrew(visitId: string, crewIds: string[], userId: string) {
+  const v = await db.visit.findUniqueOrThrow({ where: { id: visitId }, include: { assignments: { include: { crewMember: { select: { id: true, name: true } } } }, job: { select: { id: true, customerId: true } } } });
+  const want = [...new Set(crewIds.filter(Boolean))];
+  const had = v.assignments.map((a) => a.crewMemberId);
+  const add = want.filter((id) => !had.includes(id)), drop = had.filter((id) => !want.includes(id));
+  if (!add.length && !drop.length) return v;
+  await db.$transaction([
+    db.visitAssignment.deleteMany({ where: { visitId, crewMemberId: { in: drop } } }),
+    db.visitAssignment.createMany({ data: add.map((crewMemberId) => ({ visitId, crewMemberId })), skipDuplicates: true }),
+  ]);
+  const names = want.length ? (await db.crewMember.findMany({ where: { id: { in: want } }, select: { name: true }, orderBy: { name: "asc" } })).map((c) => c.name).join(", ") : "";
+  if (v.job) {
+    await db.activity.create({ data: { type: "visit_crew", jobId: v.job.id, customerId: v.job.customerId, userId,
+      body: `${v.startAt ? `Visit ${ymdLabel(ymd(v.startAt))}` : "Visit"} crew ${names ? `set to ${names}` : "cleared"}` } });
+  }
+  await audit(userId, "visit", v.id, "crew", { from: had, to: want });
+  return v;
+}
+
+/** Calendar drag from one crew column to another: swap that crew for the new one, keep anyone else on the visit. */
+export async function swapVisitCrew(visitId: string, fromCrew: string, toCrew: string, fieldCrewIds: string[], userId: string) {
+  const v = await db.visit.findUniqueOrThrow({ where: { id: visitId }, select: { completedAt: true, assignments: { select: { crewMemberId: true } } } });
+  if (v.completedAt) throw new Error("This visit is already complete.");
+  const had = v.assignments.map((a) => a.crewMemberId);
+  // "none" = the No field crew column. Dropping there takes every field crew off; non-field people (e.g. a PM) stay.
+  let next = toCrew === "none" ? had.filter((id) => !fieldCrewIds.includes(id)) : had.filter((id) => id !== fromCrew);
+  if (toCrew !== "none") next = [...next, toCrew];
+  return setVisitCrew(visitId, next, userId);
+}
+
 export async function completeVisit(visitId: string, done: boolean, userId: string) {
   const v = await db.visit.update({ where: { id: visitId }, data: done ? { completedAt: new Date(), status: "completed" } : { completedAt: null, status: "upcoming" } });
   await audit(userId, "visit", v.id, done ? "complete" : "reopen");

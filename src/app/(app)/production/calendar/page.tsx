@@ -68,13 +68,13 @@ export default async function ProductionCalendar({ searchParams }: { searchParam
     : view === "week" ? `${label(days[0], { month: "short", day: "numeric" })} – ${label(days[6], { month: "short", day: "numeric", year: "numeric" })}`
     : label(day, { weekday: "long", month: "long", day: "numeric" });
 
-  const Card = ({ v, d, compact }: { v: (typeof visits)[number]; d: string; compact?: boolean }) => {
+  const Card = ({ v, d, compact, col }: { v: (typeof visits)[number]; d: string; compact?: boolean; col?: string }) => {
     const all = visitDays(v.startAt!, v.endAt), n = all.indexOf(d) + 1;
     const movable = canMove && !v.completedAt;
     const crewNames = v.assignments.map((a) => a.crewMember.name).join(", ");
     const c = color(fieldCrew(v)[0]?.crewMember.id);
     return (
-      <Link href={`/jobs/${v.job!.id}`} draggable={movable} data-visit={movable ? v.id : undefined} data-from-day={d} data-first-day={all[0]}
+      <Link href={`/jobs/${v.job!.id}#visits`} draggable={movable} data-visit={movable ? v.id : undefined} data-from-day={d} data-first-day={all[0]} data-from-crew={col}
         title={`${v.job!.customer.displayName} · Job #${v.job!.number}${crewNames ? ` · ${crewNames}` : ""}${all.length > 1 ? ` · day ${n} of ${all.length}` : ""}`}
         className={`block rounded-md px-1.5 py-1 text-[11px] leading-tight text-white shadow-sm hover:shadow-md ${movable ? "cursor-grab active:cursor-grabbing" : ""} ${v.completedAt ? "opacity-50" : ""} ${fieldCrew(v).length ? "" : "ring-2 ring-amber-400"}`}
         style={{ background: c }}>
@@ -121,10 +121,10 @@ export default async function ProductionCalendar({ searchParams }: { searchParam
             <FitHeight min={240} className="overflow-x-auto overflow-y-hidden overscroll-x-contain">
             <div className="grid h-full min-w-full grid-rows-1" style={{ gridTemplateColumns: `repeat(${Math.max(crewCols.length, 1)}, minmax(170px, 1fr))` }}>
               {crewCols.map((c) => (
-                <div key={c.id} className="flex h-full min-h-0 flex-col border-l border-slate-200 first:border-l-0">
+                <div key={c.id} data-crew-name={c.name} className="flex h-full min-h-0 flex-col border-l border-slate-200 first:border-l-0">
                   <div className="shrink-0 border-b border-slate-200 bg-slate-50 px-2 py-2 text-sm text-slate-700 truncate">
                     <span className="mr-1.5 inline-block h-2.5 w-2.5 rounded-full" style={{ background: color(c.id === "none" ? null : c.id) }} />{c.name} <span className="text-xs text-slate-400">{c.list.length || ""}</span></div>
-                  <div data-drop-day={canMove ? day : undefined} className="min-h-0 flex-1 space-y-1.5 overflow-y-auto overscroll-y-contain p-1.5 pb-28 [-webkit-overflow-scrolling:touch]">{c.list.map((v) => <Card key={v.id} v={v} d={day} />)}</div>
+                  <div data-drop-day={canMove ? day : undefined} data-drop-crew={canMove ? c.id : undefined} className="min-h-0 flex-1 space-y-1.5 overflow-y-auto overscroll-y-contain p-1.5 pb-28 [-webkit-overflow-scrolling:touch]">{c.list.map((v) => <Card key={v.id} v={v} d={day} col={c.id} />)}</div>
                 </div>))}
               {!crewCols.length && <p className="p-8 text-center text-slate-500" data-drop-day={canMove ? day : undefined}>Nothing booked this day.</p>}
             </div>
@@ -165,7 +165,7 @@ export default async function ProductionCalendar({ searchParams }: { searchParam
           </div>
         )}
       </VisitDnd>
-      <p className="text-xs text-slate-500">Colours are crews (the first crew on the visit); an amber outline means no crew yet; faded with ✓ means done. Click a visit to open the job{canMove ? "; drag it to another day to move it (multi-day visits move together)" : ""}. Book visits from a job page with <b>Schedule a visit</b>.</p>
+      <p className="text-xs text-slate-500">Colours are crews (the first crew on the visit); an amber outline means no crew yet; faded with ✓ means done. Click a visit to open the job and tap <b>Assign crew</b> or <b>Change crew</b>{canMove ? "; drag it to another day to move it (multi-day visits move together); in Day view, drag it into a crew’s column to give it to that crew" : ""}. Book visits from a job page with <b>Schedule a visit</b>.</p>
     </div>
   );
 }

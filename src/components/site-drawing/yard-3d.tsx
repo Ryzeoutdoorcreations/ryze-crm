@@ -17,7 +17,7 @@ import { buildPergola, dims as pergolaDims, type Palette } from "@/components/pe
 import { build as buildBbq, bounds as bbqBounds } from "@/components/bbq/bbq-3d";
 import type { PergolaDesign } from "@/lib/pergola-design";
 import type { Accessory, BbqDesign, BbqPalette } from "@/lib/bbq-design";
-import { isPuttingFlag, coversOf, cutOut, BLOCK_H_IN, BLOCK_L_IN, blockOf, wallLayers, wallColor, categoryForProduct, topFirst, categoryOf, paverOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
+import { isPuttingFlag, coversOf, cutOut, BLOCK_H_IN, BLOCK_L_IN, blockOf, wallLayers, wallColor, categoryForProduct, layerCategory, topFirst, categoryOf, paverOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
 import { builtInFill, fillFor, type Fill, type SwatchProduct } from "./textures";
 import { centroid, makeFrame, polyArea, type XY } from "./geometry";
 import { bbqPieces, boxCenter, modelSpot, pergolaPieces, turnedCenter } from "@/lib/drawing-designs";
@@ -335,7 +335,8 @@ function kindOf(s: Shape, products: Map<string, YardProduct>) {
   if (!/_other$/.test(s.category) || !s.items[0]) return s.category;
   const catOf = (id: string) => { const p = products.get(id); return p ? categoryForProduct({ name: p.name, unit: p.unit, section: p.section ?? null, draw: p.draw ?? null } as Parameters<typeof categoryForProduct>[0]) : null; };
   // pavers filled over ground prep show as pavers (David 2026-12-11)
-  return catOf(topFirst(s.items, catOf)[0].productId) ?? s.category;
+  const layer = (id: string) => { const p = products.get(id); return p ? layerCategory({ name: p.name, unit: p.unit, section: p.section ?? null, draw: p.draw ?? null } as Parameters<typeof layerCategory>[0]) : null; };
+  return catOf(topFirst(s.items, layer)[0].productId) ?? s.category;
 }
 const nameOf = (s: Shape, products: Map<string, YardProduct>) => `${s.label} ${s.items.map((i) => products.get(i.productId)?.name ?? "").join(" ")}`.toLowerCase();
 const BBQ_WORDS = /bbq|kitchen|island|grill/;

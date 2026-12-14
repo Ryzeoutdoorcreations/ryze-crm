@@ -401,6 +401,8 @@ export function categoryForProduct(p: DrawP): string {
   const kind: ShapeKind = drawOf(p)?.rule === "blocks" ? "line" : p.unit === "SQFT" ? "area" : p.unit === "LINFT" ? "line" : "count";
   const as = drawOf(p)?.as;
   if (as && CATEGORIES.some((c) => c.key === as && c.kind === kind)) return as;
+  // "Turf removal", "Grass haul off", "Paver demo": removal work, not the surface itself, even though the name says turf (David 2026-12-14)
+  if (kind === "area" && REMOVAL_WORDS.test(p.name)) return "demo";
   const text = `${p.name} ${p.section ?? ""}`.toLowerCase();
   // "Putting green turf" is a putting green, not main turf (David 2026-12-06)
   if (kind === "area" && /putting/.test(p.name.toLowerCase())) return "putting_green";
@@ -415,6 +417,17 @@ export function categoryForProduct(p: DrawP): string {
  */
 const SURFACE_RANK: Record<string, number> = { turf: 3, putting_green: 3, pavers: 3, concrete: 3, planter: 2, gravel: 1 };
 export const surfaceRank = (category: string) => SURFACE_RANK[category] ?? 0;
+const REMOVAL_WORDS = /demo|remov|haul|tear.?out|rip.?out/i;
+/** Work done to the ground before the surface goes in: it always goes under, whatever section it's in ("Turf ground prep"). */
+const PREP_WORDS = /prep|excavat|grading|compact|sub.?base|weed barrier/i;
+/**
+ * The type an item counts as when deciding which fill shows on top. Same as categoryForProduct, except ground prep is "prep"
+ * (never on top) unless the price book says what it draws as. Fixes turf filled with ground prep or removal showing red hatch (2026-12-14).
+ */
+export function layerCategory(p: DrawP): string {
+  if (p && !drawOf(p)?.as && PREP_WORDS.test(p.name)) return "prep";
+  return categoryForProduct(p);
+}
 /** An area's items, the ones that show on top first (keeps the order inside each rank). `catOf` = the item's category, or null when unknown. */
 export function topFirst<T extends { productId: string }>(items: T[], catOf: (productId: string) => string | null): T[] {
   const r = (it: T) => { const c = catOf(it.productId); return c ? surfaceRank(c) : 0; };

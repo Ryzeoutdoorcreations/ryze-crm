@@ -21,7 +21,7 @@ import { JobWorkOrder } from "@/components/job-work-order";
 import { JobBbqDesign } from "@/components/bbq/job-bbq-design";
 import { JobStage } from "@/components/job-stage";
 import { JobPurchaseOrders } from "@/components/job-purchase-orders";
-import { completeVisitAction, scheduleVisitAction } from "../../production/calendar/actions";
+import { completeVisitAction, scheduleVisitAction, setVisitCrewAction } from "../../production/calendar/actions";
 import { ymd as azYmd } from "@/lib/day-map";
 import { projectPanel } from "@/lib/projects";
 import { JobChecklist } from "@/components/job-checklist";
@@ -302,7 +302,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         ) : <p className="text-sm text-slate-500">No notes yet.</p>}
       </section>
 
-      <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-2">
+      <section id="visits" className="scroll-mt-20 bg-white rounded-xl border border-slate-200 p-5 space-y-2">
         <h2 className="font-semibold text-slate-900">Visits <span className="text-sm font-normal text-slate-400">{job.visits.length}</span></h2>
         {job.visits.length ? (
           <ul className="text-sm divide-y divide-slate-100">{job.visits.map((v) => (
@@ -313,6 +313,25 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                 {editable && v.startAt && <form action={completeVisitAction}><input type="hidden" name="visitId" value={v.id} /><input type="hidden" name="done" value={v.completedAt ? "0" : "1"} />
                   <button className="rounded border border-slate-300 px-2 py-0.5 text-xs text-slate-700 hover:border-violet-400">{v.completedAt ? "Reopen" : "Mark done"}</button></form>}
                 {v.startAt && !v.completedAt && <Link href={`/production/calendar?view=week&day=${azYmd(v.startAt)}`} className="text-xs text-violet-700 hover:underline">Calendar</Link>}</span>
+              {editable && !v.completedAt && (() => {
+                const on = new Set(v.assignments.map((a) => a.crewMemberId));
+                const hasCrew = crews.some((c) => on.has(c.id));
+                return (
+                  <details className="basis-full">
+                    <summary className={`inline-flex cursor-pointer items-center rounded-md px-3 py-2 text-sm font-medium ${hasCrew ? "border border-slate-300 text-slate-700" : "bg-violet-700 text-white"}`}>{hasCrew ? "Change crew" : "+ Assign crew"}</summary>
+                    <form action={setVisitCrewAction} className="mt-2 space-y-2 rounded-lg border border-violet-200 bg-violet-50/40 p-3">
+                      <input type="hidden" name="visitId" value={v.id} />
+                      {/* Keep anyone on the visit who isn't field crew (e.g. imported from Jobber) so saving doesn't drop them. */}
+                      {v.assignments.filter((a) => !crews.some((c) => c.id === a.crewMemberId)).map((a) => <input key={a.crewMemberId} type="hidden" name="crewIds" value={a.crewMemberId} />)}
+                      <p className="text-xs text-slate-600">Tick who&apos;s doing this visit. Same day and time; only the crew changes.</p>
+                      <div className="flex flex-wrap gap-2">{crews.map((c) => (
+                        <label key={c.id} className="flex items-center gap-2 rounded-full border border-slate-300 bg-white px-3 py-2 text-sm has-[:checked]:border-violet-500 has-[:checked]:bg-violet-100">
+                          <input type="checkbox" name="crewIds" value={c.id} defaultChecked={on.has(c.id)} className="h-4 w-4 accent-violet-700" />{c.name}</label>))}
+                        {!crews.length && <span className="text-xs text-slate-500">No field crew yet. Add them in Settings → Crews.</span>}</div>
+                      <button className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white">Save crew</button>
+                    </form>
+                  </details>);
+              })()}
             </li>))}</ul>
         ) : <p className="text-sm text-slate-500">No visits scheduled yet.</p>}
         {editable && (

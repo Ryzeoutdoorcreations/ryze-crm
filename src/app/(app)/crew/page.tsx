@@ -11,6 +11,8 @@ import { JobCompleteButton } from "@/components/job-complete-button";
 import { completeBlockers } from "@/lib/job-complete";
 import { ChangeOrderBanner } from "@/components/change-order-banner";
 import { JobWorkOrder } from "@/components/job-work-order";
+import { CrewTabs } from "@/components/crew-tabs";
+import Link from "next/link";
 
 const TZ = "America/Phoenix";
 const when = (d: Date | null, allDay: boolean) => !d ? "Not scheduled" : d.toLocaleString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", ...(allDay ? {} : { hour: "numeric", minute: "2-digit" }) });
@@ -19,13 +21,17 @@ const when = (d: Date | null, allDay: boolean) => !d ? "Not scheduled" : d.toLoc
  * Field Crew: their own visits with the customer's name, the job address and the work order. No prices anywhere,
  * so nothing with money is even loaded from the database.
  */
-export default async function MyJobsPage() {
+export default async function MyJobsPage({ searchParams }: { searchParams: Promise<{ visit?: string; back?: string }> }) {
+  const sp = await searchParams;
+  // ?visit=<id> (tapped on the calendar) shows just that visit's card, but only if it's one of this crew's visits.
+  const visitId = sp.visit && /^[\w-]+$/.test(sp.visit) ? sp.visit : null;
+  const back = sp.back?.startsWith("/crew/calendar") ? sp.back : "/crew/calendar";
   const session = await requireAccess("projects");
   const { user } = session;
   const crew = await db.crewMember.findUnique({ where: { userId: user.id }, select: { id: true, name: true } });
   const today = ymd(new Date());
   const visits = crew ? await db.visit.findMany({
-    where: { assignments: { some: { crewMemberId: crew.id } }, OR: [{ startAt: { gte: azMidnight(addDays(today, -7)), lt: azMidnight(addDays(today, 45)) } }, { startAt: null, completedAt: null }] },
+    where: visitId ? { id: visitId, assignments: { some: { crewMemberId: crew.id } } } : { assignments: { some: { crewMemberId: crew.id } }, OR: [{ startAt: { gte: azMidnight(addDays(today, -7)), lt: azMidnight(addDays(today, 45)) } }, { startAt: null, completedAt: null }] },
     orderBy: [{ startAt: "asc" }], take: 100,
     select: { id: true, title: true, status: true, allDay: true, startAt: true, completedAt: true, instructions: true,
       assignments: { select: { crewMember: { select: { name: true } } } },
@@ -38,7 +44,7 @@ export default async function MyJobsPage() {
         // The work order (design, products, Jobber instructions/lines) is the same JobWorkOrder the PM sees on the job page, no prices.
         quoteId: true, jobberId: true, jobberInstructions: true } } },
   }) : [];
-  const upcoming = visits.filter((v) => !v.completedAt && (!v.startAt || ymd(v.startAt) >= today));
+  const upcoming = visitId ? visits : visits.filter((v) => !v.completedAt && (!v.startAt || ymd(v.startAt) >= today));
   const done = visits.filter((v) => !upcoming.includes(v));
   // Check-ins, photos and the crew's checklist steps, shown once per job (on its first card).
   const jobIds = [...new Set([...upcoming, ...done].map((v) => v.job?.id).filter(Boolean))] as string[];
@@ -99,9 +105,10 @@ export default async function MyJobsPage() {
 
   return (
     <div className="space-y-5 max-w-3xl">
-      <h1 className="text-2xl font-bold text-slate-900">My jobs</h1>
+      <CrewTabs active={visitId ? "calendar" : "list"} />
+      {visitId && <Link href={back} className="inline-block text-sm font-medium text-violet-700">‹ Back to calendar</Link>}
       {!crew && <p className="rounded-md bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900">Your login isn&apos;t linked to a crew name yet. Ask the office to link it in Settings, then Users.</p>}
-      {crew && <ul className="space-y-3">{upcoming.map(card)}{!upcoming.length && <li className="text-center text-slate-500 py-8">No upcoming jobs.</li>}</ul>}
+      {crew && <ul className="space-y-3">{upcoming.map(card)}{!upcoming.length && <li className="text-center text-slate-500 py-8">{visitId ? "This visit isn’t on your crew any more." : "No upcoming jobs."}</li>}</ul>}
       {done.length > 0 && <><h2 className="font-semibold text-slate-700">Last 7 days</h2><ul className="space-y-3">{done.map(card)}</ul></>}
     </div>
   );

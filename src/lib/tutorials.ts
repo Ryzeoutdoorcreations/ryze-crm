@@ -67,7 +67,7 @@ export const NAV_HELP: Record<string, string> = {
   "/invoices": "Invoices and payments.",
   "/payouts": "Commissions and sub pay.",
   "/my-commissions": "My commissions: what you've earned and when it pays.",
-  "/crew": "My jobs: your jobs with the address and work order.",
+  "/crew": "My jobs: your jobs with the address and work order. Tap Calendar to see them by day, week or month.",
   "/settings": "Settings: users, roles, prices and how RyzeOS works.",
   "/academy": "Ryze Academy: courses on our products, installs, sales and RyzeOS, plus this walkthrough to replay any time.",
 };

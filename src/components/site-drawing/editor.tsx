@@ -21,7 +21,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, footprintFt, isOutline, isReference, itemQty, LINE_COLORS, measureAll, ROLL_FT, symbolFt,
-  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, cutOut, turfRollsXY, rollsText, OPS_FALLBACK, surfaceRank, topFirst, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type TraceFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
+  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, cutOut, turfRollsXY, rollsText, OPS_FALLBACK, surfaceRank, topFirst, layerCategory, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type TraceFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
 import { findDrawingSpot, saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook, saveDrawingTrace, removeDrawingTrace } from "@/app/(app)/drawings/actions";
@@ -682,14 +682,17 @@ export function SiteDrawingEditor(p: Props) {
     }
     // Filled over (David 2026-12-11): pavers or turf filled on top of ground prep both stay priced, and the one you'd see from
     // above becomes what the area is (its look, type, name and legend row). Prep / demo filled over pavers just goes underneath.
-    if (s.kind === "area" && kind === "area" && surfaceRank(cat) > 0) {
-      const tops = topFirst(s.items, itemCat), was = tops[0] ? productById.get(tops[0].productId) : undefined;
-      const wasRank = Math.max(surfaceRank(s.category), tops[0] ? surfaceRank(itemCat(tops[0].productId) ?? "") : 0);
-      if (surfaceRank(cat) >= wasRank) return showOnTop(s, x, item, was);
+    if (s.kind === "area" && kind === "area" && surfaceRank(layerOf(x)) > 0) {
+      const tops = topFirst(s.items, layerCat), was = tops[0] ? productById.get(tops[0].productId) : undefined;
+      const wasRank = tops.length ? surfaceRank(layerCat(tops[0].productId) ?? "") : surfaceRank(s.category);
+      if (surfaceRank(layerOf(x)) >= wasRank) return showOnTop(s, x, item, was);
     }
     return s.items.some((i) => i.productId === x.id) ? s : { ...s, items: [...s.items, item] };
   };
   const itemCat = (id: string) => { const pr = productById.get(id); return pr ? drawCategory(pr) : null; };
+  /** Which fill shows on top: ground prep and removal never do, even when they're in the Turf section (2026-12-14) */
+  const layerOf = (x: DrawProduct) => (x.symbol ? drawCategory(x) : layerCategory(x));
+  const layerCat = (id: string) => { const pr = productById.get(id); return pr ? layerOf(pr) : null; };
   /** `x` goes on top of an area that's already filled: first item, its type, its name (if the name was the old product's) and its look. */
   const showOnTop = (s: Shape, x: DrawProduct, item: ShapeItem, was: DrawProduct | undefined): Shape => {
     const cat = drawCategory(x), old = s.items.find((i) => i.productId === x.id);
@@ -704,7 +707,7 @@ export function SiteDrawingEditor(p: Props) {
   const withoutItem = (s: Shape, k: number): Shape => {
     const items = s.items.filter((_, j) => j !== k), gone = s.items[k];
     if (s.kind !== "area" || !gone || itemCat(gone.productId) !== s.category || !items.length) return { ...s, items };
-    const next = topFirst(items, itemCat)[0], np = productById.get(next.productId);
+    const next = topFirst(items, layerCat)[0], np = productById.get(next.productId);
     if (!np) return { ...s, items };
     const nc = drawCategory(np), gp = productById.get(gone.productId);
     if (categoryOf(nc).kind !== "area") return { ...s, items };

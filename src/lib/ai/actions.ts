@@ -13,7 +13,7 @@ import { z } from "zod";
 import { db } from "../db";
 import { can } from "../permissions";
 import { appointmentScope, customerScope } from "../scope";
-import { checkClash, rescheduleAppointment, setAppointmentStatus, APPOINTMENT_STATUS } from "../leads";
+import { checkClash, repDoubleBooked, rescheduleAppointment, setAppointmentStatus, APPOINTMENT_STATUS } from "../leads";
 import { bookForCustomer } from "../book-customer";
 import { createTask } from "../tasks";
 import { saveCheckin, type NoSaleInput } from "../no-sale";
@@ -62,8 +62,11 @@ const azDay = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: TZ });
 const azTime = (d: Date) => d.toLocaleTimeString("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
 const addr = (p?: { street1: string | null; city: string | null } | null) => (p ? [p.street1, p.city].filter(Boolean).join(", ") || null : null);
 const own = (s: AiSession) => s.user.role.ownRecordsOnly;
+/** Refuses if the rep is off then. Another appointment at the same time is allowed: returns a heads-up line for the card. */
 const clash = async (repId: string, start: Date, end: Date, exceptId?: string) => {
   try { await checkClash(repId, start, end, exceptId); } catch (e) { refuse((e as Error).message); }
+  const other = await repDoubleBooked(repId, start, end, exceptId);
+  return other ? `Heads-up: ${(await userName(repId)) ?? "that rep"} already has ${other} at that time. It will still be booked.` : undefined;
 };
 
 async function userName(userId: string | null | undefined) {
@@ -92,13 +95,13 @@ export async function prepare(s: AiSession, a: OnyxAction): Promise<ActionCard> 
       if (start.getTime() < Date.now() - 5 * 60_000) refuse("That time has already passed.");
       if (own(s) && a.repId && a.repId !== s.user.id) refuse("Sales Reps book appointments for themselves only. Ask the office to book it for another rep.");
       const repId = own(s) ? s.user.id : a.repId ?? null;
-      if (repId) await clash(repId, start, end);
+      const double = repId ? await clash(repId, start, end) : undefined;
       const open = await db.opportunity.findFirst({ where: { customerId: c.id, stage: { isWon: false, isLost: false } }, select: { id: true } });
       if (!open && !c.leadSourceId && !a.source) refuse("This customer has no open deal and no lead source, so a new deal needs one. Ask which lead source (Events, Google LSA, Meta, Website or Referral).");
       const rep = await userName(repId);
       return { ...base, title: "Book appointment", confirm: "Book it",
         lines: [`Customer: ${c.displayName}`, `When: ${when(start)} (${minutes} min)`, `Rep: ${rep ?? "to be assigned"}`, ...(addr(c.properties[0]) ? [`Address: ${addr(c.properties[0])}`] : []), ...(a.notes ? [`Notes: ${a.notes}`] : [])],
-        warn: open ? undefined : `Starts a new deal for ${c.displayName}${a.source ? ` (lead source: ${a.source})` : ""}.`,
+        warn: [open ? null : `Starts a new deal for ${c.displayName}${a.source ? ` (lead source: ${a.source})` : ""}.`, double].filter(Boolean).join(" ") || undefined,
         spoken: `Book ${c.displayName} for ${when(start)}${rep ? ` with ${rep}` : ", rep to be assigned"}?` };
     }
     case "move_appointment": {
@@ -113,12 +116,12 @@ export async function prepare(s: AiSession, a: OnyxAction): Promise<ActionCard> 
       const moved = start.getTime() !== ap.startAt.getTime();
       if (moved && start.getTime() < Date.now() - 5 * 60_000) refuse("That time has already passed.");
       const repId = changeRep ? a.repId ?? null : ap.assignedToId;
-      if (repId && (moved || changeRep)) await clash(repId, start, end, ap.id);
+      const double = repId && (moved || changeRep) ? await clash(repId, start, end, ap.id) : undefined;
       const newRep = changeRep ? await userName(repId) : null;
       return { ...base, title: moved ? "Move appointment" : "Change rep", confirm: moved ? "Move it" : "Change rep",
         lines: [`Customer: ${ap.customer.displayName}`, ...(moved ? [`From: ${when(ap.startAt)}`, `To: ${when(start)}`] : [`When: ${when(ap.startAt)}`]),
           changeRep ? `Rep: ${ap.assignedTo?.name ?? "none"} → ${newRep ?? "no rep yet"}` : `Rep: ${ap.assignedTo?.name ?? "to be assigned"}`],
-        warn: moved ? "The customer gets the usual \"appointment moved\" message." : undefined,
+        warn: [moved ? "The customer gets the usual \"appointment moved\" message." : null, double].filter(Boolean).join(" ") || undefined,
         spoken: moved ? `Move ${ap.customer.displayName} from ${when(ap.startAt)} to ${when(start)}${changeRep ? ` with ${newRep ?? "no rep"}` : ""}?`
           : `Change the rep on ${ap.customer.displayName}'s appointment to ${newRep ?? "no rep"}?` };
     }

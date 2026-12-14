@@ -6,7 +6,7 @@ type Rep = { id: string; name: string };
 
 /**
  * Reps shadowing (riding along on) an appointment: a chip per shadow with ✕ to remove, and "+ Shadow" to add one.
- * Saves straight away and goes back if that rep is busy. Credit stays with the main rep.
+ * Saves straight away and goes back if that rep is off then. Credit stays with the main rep.
  */
 export function ShadowPicker({ appointmentId, primaryId, shadows, reps }: { appointmentId: string; primaryId: string | null; shadows: Rep[]; reps: Rep[] }) {
   const [list, setList] = useState(shadows);

@@ -9,7 +9,7 @@
  */
 import { randomBytes } from "crypto";
 import { db } from "./db";
-import { overOf, palletOf, rollSpec, rollsText, withOverage } from "./site-drawing";
+import { drawOf, overOf, palletOf, rollSpec, rollsText, withOverage } from "./site-drawing";
 
 export const PO_STATUS = { draft: "Draft", sent: "Sent", received: "Delivered", will_call: "Ready for will call", issue: "Short / damaged", cancelled: "Cancelled" } as const;
 /** Ordered (sent or further along), and materials in hand. */
@@ -42,7 +42,9 @@ export type WorkLine = { id: string; name: string; description: string; section:
   /** Turf from a site drawing: the 15 ft wide roll lengths to cut */
   rolls?: number[]; rollW?: number;
   /** Pavers (installed + overage): % extra product ordered on top of the installed sq ft */
-  over?: number; pallet?: number | null };
+  over?: number; pallet?: number | null;
+  /** The drawing already turned the area into order units ("1 bag per 25 sq ft" in the Design tool), so the quantity isn't sq ft */
+  perRule?: boolean };
 /** "Order as" on the price book item: 1 `unit` for every `per` of the quote's unit. */
 export type Conversion = { unit: string; per: number; op: string; rounding: string } | null;
 const toConv = (p: { poUnit: string | null; poPer: unknown; poOp: string; poRounding: string } | null | undefined): Conversion =>
@@ -80,6 +82,7 @@ export async function quoteWorkLines(quoteId: string | null | undefined): Promis
       picks: l.selections.filter((s) => s.option).map((s) => `${s.group.name}: ${s.option!.name}`),
       service: l.product?.category === "service" || l.unit === "HOUR",
       ...(l.unit === "SQFT" && overOf({ name: l.name, unit: "SQFT", drawing: l.product?.drawing ?? null }) !== null ? { over: overOf({ name: l.name, unit: "SQFT", drawing: l.product?.drawing ?? null })!, pallet: palletOf({ name: l.name, unit: "SQFT", drawing: l.product?.drawing ?? null }) } : {}),
+      ...(drawOf({ name: l.name, unit: l.unit, drawing: l.product?.drawing ?? null })?.rule === "per" ? { perRule: true } : {}),
       ...(l.turfRolls.length ? { rolls: l.turfRolls, rollW: rollSpec({ name: l.name, unit: "SQFT", drawing: l.product?.drawing ?? null }).w } : {}),
     };
   });
@@ -136,6 +139,9 @@ export function baseLines<L extends { name: string; section: string; unit: strin
   return [...hit];
 }
 
+/** Infill sand lines (Cool Tech, silica, Camofill), bought by the bag from the turf area. */
+const INFILL = /infill|cool ?tech|silica|camofill|envirofill|zeofill|durafill/i;
+
 /** Round an order quantity up to a whole unit (you can't order 2.3 bags). */
 const roundUp = (n: number) => Math.ceil(n - 1e-9);
 const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
@@ -169,6 +175,8 @@ export async function planFromLines(lines: WorkLine[]): Promise<{ drafts: Draft[
   const byVendor = new Map<string | null, DraftLine[]>();
   const add = (v: string | null, l: DraftLine) => byVendor.set(v, [...(byVendor.get(v) ?? []), l]);
   const notOrdered: WorkLine[] = [];
+  // Turf area on the work order, for infill sand (Cool Tech, silica): bags come from the turf's sq ft (David 2026-12-14).
+  const turfSqFt = baseLines(lines, ["turf & install", "-remov", "-demo"], "sq ft").reduce((n, l) => n + l.quantity, 0);
 
   for (const l of lines) {
     // Only price book items switched to "Order on PO" are ordered (David 2026-11-29: products only, never installation or labor).
@@ -179,11 +187,15 @@ export async function planFromLines(lines: WorkLine[]): Promise<{ drafts: Draft[
     // Sold differently than quoted (infill: quoted by the sq ft, bought by the bag): convert, and keep the working-out in the note.
     const c = item.conv;
     // pavers: order the installed area plus the overage
-    const base = l.over !== undefined ? withOverage(l.quantity, l.over, l.pallet) : l.quantity;
+    // Infill quoted as 1 each, or already in bags from the drawing tool: work the bags out from the turf area instead,
+    // so it isn't divided twice (25 bags ÷ 25 = 1) or ordered as a single bag.
+    const fromTurf = !!c && c.op !== "multiply" && INFILL.test(l.name) && turfSqFt > 0 && (l.unit !== "sq ft" || !!l.perRule);
+    const base = fromTurf ? turfSqFt : l.over !== undefined ? withOverage(l.quantity, l.over, l.pallet) : l.quantity;
+    const baseUnit = fromTurf ? "sq ft of turf" : l.unit;
     const exact = !c ? base : c.op === "multiply" ? base * c.per : base / c.per;
     const qty = !c ? Math.round(base * 100) / 100 : Math.max(1, c.rounding === "down" ? Math.floor(exact + 1e-9) : c.rounding === "nearest" ? Math.round(exact) : roundUp(exact));
     const ovNote = l.over !== undefined && (l.over || l.pallet) ? `${fmt(l.quantity)} ${l.unit} installed${l.over ? ` + ${l.over}%` : ""}${l.pallet ? `, in ${l.pallet} ${l.unit} pallets` : ""} = ${fmt(base)} ${l.unit}${l.pallet ? ` (${fmt(base / l.pallet)} pallet${base / l.pallet === 1 ? "" : "s"})` : ""}` : "";
-    const calc = c ? `${ovNote ? `${ovNote}. ` : ""}For ${fmt(base)} ${l.unit}: ${fmt(base)} ${c.op === "multiply" ? "×" : "÷"} ${fmt(c.per)} = ${fmt(exact)} ${c.unit}, rounded ${c.rounding === "nearest" ? "to nearest" : c.rounding}.` : "";
+    const calc = c ? `${ovNote ? `${ovNote}. ` : ""}For ${fmt(base)} ${baseUnit}: ${fmt(base)} ${c.op === "multiply" ? "×" : "÷"} ${fmt(c.per)} = ${fmt(exact)} ${c.unit}, rounded ${c.rounding === "nearest" ? "to nearest" : c.rounding}.` : "";
     add(vendor?.id ?? null, { name: l.name, quantity: qty, unit: c ? c.unit : l.unit, unitCost: 0, source: "product",
       note: [l.changeOrderNumber ? `Change order #${l.changeOrderNumber}` : "", l.picks.join(" · "), l.rolls?.length ? `Cut list: ${rollsText(l.rolls, l.rollW)}` : calc || ovNote].filter(Boolean).join(" · ") || null });
   }

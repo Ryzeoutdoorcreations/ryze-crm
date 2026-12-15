@@ -4,7 +4,7 @@ import { ArButton } from "@/components/ar-button";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import {
-  DEPTH, DROP_STEP, LIMITS, dropRoom, PIT_HEIGHT, frontEdge, pitFoot, pitPerimeter, bbqChecklist, bbqLines, bbqPalette, faceFinish, fitAt, ft, islandLength, islandOutline, itemProblems, legLength, legOuterKey,
+  DEPTH, DROP_STEP, LIMITS, dropRoom, PIT_HEIGHT, frontEdge, pitFoot, pitPricedFeet, bbqChecklist, bbqLines, bbqPalette, faceFinish, fitAt, ft, islandLength, islandOutline, itemProblems, legLength, legOuterKey,
   newFirepit, newIsland, pitCap, runOf, islandRuns, barRuns, runWords, runStart, shortName, unpricedParts, usesStone, usesStucco, islandLook, islandUses,
   STUCCO_TEXTURES, swatchBg, bbqDeliveryFor, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices, type ColorChoice, type IslandLook, type FaceKey, type Finish, type Firepit, type FirepitStyle, type Island, type Placed, type Run,
 } from "@/lib/bbq-design";
@@ -474,7 +474,7 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
                           </div>
                         </div>
                       </div>
-                      <p className="text-xs text-slate-500">Priced like the islands along the outside: {pitPerimeter(pit)} lin ft.</p>
+                      <p className="text-xs text-slate-500">Priced like the islands by one side (the longest): {pitPricedFeet(pit)} lin ft.</p>
                       <Chips value={pit.finish} onPick={(k) => setPit(pitIdx, { finish: k })} options={[{ key: "stucco", label: "Stucco" }, { key: "stone", label: "Stacked stone" }]} />
                       <p className="text-xs text-slate-500">The cap matches the countertop. Colors are picked below with the islands.</p>
                     </>)}

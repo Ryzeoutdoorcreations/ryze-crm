@@ -9,6 +9,7 @@
  */
 import { randomBytes } from "crypto";
 import { db } from "./db";
+import { INFILL_KINDS, INFILL_PER_BAG } from "./purchasing-defaults";
 import { drawOf, overOf, palletOf, rollSpec, rollsText, withOverage } from "./site-drawing";
 
 export const PO_STATUS = { draft: "Draft", sent: "Sent", received: "Delivered", will_call: "Ready for will call", issue: "Short / damaged", cancelled: "Cancelled" } as const;
@@ -178,7 +179,24 @@ export async function planFromLines(lines: WorkLine[]): Promise<{ drafts: Draft[
   // Turf area on the work order, for infill sand (Cool Tech, silica): bags come from the turf's sq ft (David 2026-12-14).
   const turfSqFt = baseLines(lines, ["turf & install", "-remov", "-demo"], "sq ft").reduce((n, l) => n + l.quantity, 0);
 
+  const infillDone = new Set<string>();
+  // Polymer sand comes from its own rule (bags per paver sq ft), so a polymer sand line on the quote isn't ordered twice.
+  const polyRule = materials.some((m) => /poly(mer)?\s*sand/i.test(m.name));
   for (const l of lines) {
+    // Infill sand (David 2026-12-15): the line's words pick the kind and vendor, bags come from the turf installed.
+    const text = `${l.name} ${l.description} ${l.picks.join(" ")}`;
+    const kind = (INFILL.test(l.name) || /\binfill\b|t-?cool/i.test(l.name)) ? INFILL_KINDS.find((k) => k.word.test(text)) : undefined;
+    const infillArea = turfSqFt > 0 ? turfSqFt : normUnit(l.unit) === "sq ft" ? l.quantity : 0;
+    if (kind && infillArea > 0) {
+      if (infillDone.has(kind.name)) continue; // two lines of the same infill: one order for the turf area
+      infillDone.add(kind.name);
+      const v = vendors.find((x) => kind.vendor.test(x.name));
+      add(v?.id ?? null, { name: kind.name, quantity: Math.max(1, Math.floor(infillArea / INFILL_PER_BAG + 1e-9)), unit: "bag", unitCost: 0, source: "product",
+        note: [l.changeOrderNumber ? `Change order #${l.changeOrderNumber}` : "",
+          `For ${fmt(infillArea)} sq ft of turf: 1 bag per ${INFILL_PER_BAG} sq ft, rounded down.${v ? "" : ` Add ${kind.vendorName} in Settings › Vendors & materials.`}`].filter(Boolean).join(" · ") });
+      continue;
+    }
+    if (polyRule && /poly(mer)?\s*sand/i.test(l.name)) { notOrdered.push(l); continue; }
     // Only price book items switched to "Order on PO" are ordered (David 2026-11-29: products only, never installation or labor).
     // Vendor: the one picked on the item, else the vendor whose "supplies" words match, else a PO with no vendor yet.
     const item = l.productId ? { vendorId: l.vendorId, onPo: l.onPo, conv: l.conv } : byName.get(l.name.trim().toLowerCase());

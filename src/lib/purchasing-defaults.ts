@@ -1,6 +1,6 @@
 /**
  * Ryze's vendors and base-material rules as David gave them on 2026-11-29. Seeded once; edit in Settings > Vendors & materials.
- * - Base: 1 ton of 1/4 minus for every 110 sq ft of the turf installation and paver installation lines. It's the only
+ * - Base: 1 ton of 1/4 minus for every 100 sq ft (David 2026-12-15; was 110) of the turf installation and paver installation lines. It's the only
  *   automatic base material (David, 2026-11-29 10:43; the earlier infill and polymer sand rules were turned off).
  * "-word" skips lines; "a & b" needs both words. Only price book items switched to "Order on PO" are ordered at all.
  * Which vendor supplies what is a first guess; David confirms.
@@ -12,8 +12,19 @@ export const DEFAULT_VENDORS = [
   { name: "Ewing Landscape Products", supplies: "1/4 minus, base, rock, gravel, decomposed granite, paver, edging, irrigation, -remov, -demo" },
   { name: "Moon Valley Nursery", supplies: "tree, plant, shrub, palm, cactus, sod, -remov, -demo" },
 ];
+/**
+ * Infill sand (David 2026-12-15): an infill line that says "cool tech" orders T-Cool from TurfHub, one that says "silica"
+ * orders standard silica from No Limit Turf. 1 50 lb bag for every 25 sq ft of turf installed, rounded down (David 2026-11-29).
+ */
+export const INFILL_PER_BAG = 25;
+/** Gray polymer sand: 1 bag per 110 sq ft of paver install (David 2026-12-15). */
+export const POLY_MATCH = "paver & install, -remov, -demo";
+export const INFILL_KINDS = [
+  { word: /cool ?tech|t-?cool/i, name: "T-Cool infill sand, 50 lb bag", vendor: /turf ?hub/i, vendorName: "TurfHub" },
+  { word: /silica/i, name: "Standard silica infill sand, 50 lb bag", vendor: /no ?limit/i, vendorName: "No Limit Turf" },
+];
 export const DEFAULT_MATERIALS = [
-  { name: "1/4 minus (base)", matchText: BASE_MATCH, amount: 1, orderUnit: "ton", perQty: 110, perUnit: "sq ft", rounding: "up", vendor: "Ewing Landscape Products" },
+  { name: "1/4 minus (base)", matchText: BASE_MATCH, amount: 1, orderUnit: "ton", perQty: 100, perUnit: "sq ft", rounding: "up", vendor: "Ewing Landscape Products" },
 ];
 
 /**

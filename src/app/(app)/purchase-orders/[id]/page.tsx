@@ -142,7 +142,7 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
           )}
         </div>
       )}
-      {editable && po.status === "draft" && <p className="text-xs text-slate-500 print:hidden">Save your changes first. &quot;Email PDF&quot; opens Mail addressed to {po.vendor?.email ?? "the vendor"} with the order written out and a link to the PDF, and marks the PO sent. &quot;Save or share PDF&quot; attaches the PDF itself (Mail, Messages or Save to Files); tap &quot;Mark as sent&quot; after.</p>}
+      {editable && po.status === "draft" && <p className="text-xs text-slate-500 print:hidden">Save your changes first. &quot;Email PDF&quot; sends the order straight from RyzeOS to {po.vendor?.email ?? "the vendor's email (add it in Settings › Vendors & materials)"} with the PDF attached, and marks the PO sent. Vendor replies go to the office email. &quot;Save or share PDF&quot; is there if you&apos;d rather text it or save it.</p>}
 
       <PoDocument po={po} showCost={showCost} />
     </div>

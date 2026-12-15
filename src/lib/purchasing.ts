@@ -314,7 +314,7 @@ export const poTotal = (lines: { quantity: unknown; unitCost: unknown }[]) =>
 /** The note as the vendor sees it: color picks and the PM's notes, without Ryze's working-out ("For 500 sq ft: …"). */
 export const vendorNote = (note: string | null) => note?.replace(/(^|\s·\s)For [^·]*$/, "").trim() || null;
 
-/** The email to the vendor, for the Mail app (mailto:). */
+/** The email to the vendor as plain text (the emailed PO and the share sheet). */
 export function poEmail(po: { number: number; neededBy: Date | null; deliverTo: string | null; notes: string | null;
   vendor: { contactName: string | null } | null; job: { number: number } | null;
   lines: { name: string; quantity: unknown; unit: string; note: string | null }[] }, link: string) {

@@ -154,7 +154,7 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
                       <td className="py-1 text-right tabular-nums">{usd(l.rate ?? 0, 2)}</td><td className="py-1 text-right tabular-nums">{usd(l.expected, 2)}</td></tr>))}
                     <tr className="border-t border-slate-200 font-medium"><td colSpan={3} className="py-1">Rate sheet total</td><td className="py-1 text-right tabular-nums">{usd(r.expected, 2)}</td></tr></tbody></table>
               ) : <p className="text-sm text-slate-500">No line on this contract has a rate on {r.crew.sheet ?? "a rate sheet"} yet.</p>}
-              {r.unpriced.length > 0 && <p className="text-xs text-slate-500">Not on their sheet (someone else&apos;s work, or add a rate): {r.unpriced.join(", ")}</p>}
+              {r.unpaid.length > 0 && <p className="text-xs text-slate-500">Paying $0 on (someone else&apos;s work, or <Link href="/settings/crews/rates/links?show=unlinked" className="text-violet-700 underline">link it to a rate</Link>): {r.unpaid.map((u) => `${u.name} (${u.why})`).join(", ")}</p>}
               <Deds list={r.deductions} />
               {r.payout ? <Paid p={r.payout} /> : canEdit && <SubFinalizeForm jobId={r.job.id} crewId={r.crew.id} expected={r.expected} dedTotal={r.dedTotal} />}
               <Link href={`/jobs/${r.job.id}#deductions`} className="inline-block text-sm text-violet-700 hover:underline">Open job #{r.job.number}</Link>

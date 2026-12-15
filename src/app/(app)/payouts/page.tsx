@@ -8,7 +8,8 @@ import { repRows, subRows } from "@/lib/payouts";
 import { parsePlans } from "@/lib/goodleap-plans";
 import { RepFinalizeForm, SubFinalizeForm } from "@/components/payout-forms";
 import { azDay, azNoon, nextPayday, paySchedule, scheduleText, PAID_METHODS, WEEKDAYS } from "@/lib/payday";
-import { markPaidAction, reopenPayoutAction, saveCommissionRulesAction, setPayDateAction, undoPaidAction } from "./actions";
+import { markPaidAction, reopenPayoutAction, saveCommissionRulesAction, sendBackSubInvoiceAction, setPayDateAction, undoPaidAction } from "./actions";
+import type { InvoiceExtra, InvoiceLine } from "@/lib/sub-invoices";
 
 const SHOW = { ready: "Ready to pay", waiting: "Waiting", finalized: "Finalized", paid: "Paid" } as const;
 const dayLabel = (d: Date | string) => new Date(d).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "America/Phoenix" });
@@ -18,7 +19,8 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
   const session = await requireAccess("commissions");
   const sp = await searchParams;
   const tab = sp.tab === "sub" ? "sub" : "rep";
-  const show: Show = sp.show === "waiting" || sp.show === "paid" || sp.show === "finalized" ? sp.show : "ready";
+  // "invoices" (Sub pay only): subs' invoices sent from the app and waiting for the PM (David 2026-12-15).
+  const show: Show | "invoices" = sp.show === "waiting" || sp.show === "paid" || sp.show === "finalized" ? sp.show : sp.show === "invoices" && tab === "sub" ? "invoices" : "ready";
   const canEdit = can(session.perms, "commissions", "edit");
   const [reps, subs, sheets, ratePct, capPct, feeText] = await Promise.all([repRows(), subRows(), db.rateSheet.count({ where: { rates: { some: {} } } }),
     getSetting("commissions.ratePercent"), getSetting("commissions.maxConcessionPercent"), getSetting("goodleap.dealerFees")]);
@@ -30,6 +32,10 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
   const dueByDay = [...due.reduce((m, r) => { const d = r.payout!.payDate ? azDay(r.payout!.payDate) : "none"; m.set(d, [...(m.get(d) ?? []), r]); return m; }, new Map<string, typeof due>())]
     .sort(([a], [b]) => a.localeCompare(b));
   const plans = parsePlans(feeText);
+  const subInvoices = new Map((await db.subInvoice.findMany({ where: { jobId: { in: [...new Set(subs.map((r) => r.job.id))] } } })).map((i) => [`${i.jobId}:${i.crewMemberId}`, i]));
+  const invOf = (r: (typeof subs)[number]) => subInvoices.get(`${r.job.id}:${r.crew.id}`) ?? null;
+  const invoicesIn = subs.filter((r) => !r.payout && invOf(r)?.status === "submitted");
+  const listed = (r: (typeof rows)[number]) => show === "invoices" ? !r.payout && invOf(r as (typeof subs)[number])?.status === "submitted" : r.status === show;
   const rows = tab === "rep" ? reps : subs;
   const counts = Object.fromEntries((Object.keys(SHOW) as Show[]).map((k) => [k, rows.filter((r) => r.status === k).length])) as Record<Show, number>;
   const href = (t: string, s: string) => `/payouts?tab=${t}&show=${s}`;
@@ -91,6 +97,7 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
       <div className="flex gap-1 overflow-x-auto">
         {(Object.keys(SHOW) as Show[]).map((s) => (
           <Link key={s} href={href(tab, s)} className={`whitespace-nowrap rounded-full px-3 py-1.5 text-sm ${show === s ? "bg-slate-900 text-white" : "bg-white border border-slate-200 text-slate-700"}`}>{SHOW[s]} {counts[s]}</Link>))}
+        {tab === "sub" && <Link href={href("sub", "invoices")} className={`whitespace-nowrap rounded-full px-3 py-1.5 text-sm ${show === "invoices" ? "bg-violet-700 text-white" : invoicesIn.length ? "border border-violet-300 bg-violet-50 font-medium text-violet-800" : "bg-white border border-slate-200 text-slate-700"}`}>🧾 Invoices to review {invoicesIn.length}</Link>}
       </div>
 
       {tab === "rep" && dueByDay.length > 0 && (
@@ -108,7 +115,7 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
       )}
 
       <div className="space-y-3">
-        {tab === "rep" && reps.filter((r) => r.status === show).map((r) => (
+        {tab === "rep" && reps.filter(listed).map((r) => (
           <details key={r.job.id} className="rounded-xl border border-slate-200 bg-white" open={show === "ready" && counts.ready <= 3}>
             <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
               <span className="font-medium text-slate-900">{r.rep.name}</span>
@@ -136,10 +143,11 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
           </details>
         ))}
 
-        {tab === "sub" && subs.filter((r) => r.status === show).map((r) => (
-          <details key={`${r.job.id}-${r.crew.id}`} className="rounded-xl border border-slate-200 bg-white" open={show === "ready" && counts.ready <= 3}>
+        {tab === "sub" && subs.filter(listed).map((r) => { const inv = invOf(r); return (
+          <details key={`${r.job.id}-${r.crew.id}`} className="rounded-xl border border-slate-200 bg-white" open={(show === "ready" && counts.ready <= 3) || (show === "invoices" && invoicesIn.length <= 3)}>
             <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
               <span className="font-medium text-slate-900">{r.crew.name}</span>
+              {inv && !r.payout && <span className={`rounded px-2 py-0.5 text-xs ${inv.status === "returned" ? "bg-red-100 text-red-800" : "bg-violet-100 text-violet-800"}`}>{inv.status === "returned" ? "🧾 Sent back" : `🧾 Invoice ${usd(inv.total, 2)}`}</span>}
               <span className="text-sm text-slate-500">Job #{r.job.number} · {r.job.customer}</span>
               {!r.crew.sheet && <span className="rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-900">No rate sheet</span>}
               {r.dedTotal > 0 && <span className="rounded bg-rose-100 px-2 py-0.5 text-xs text-rose-800">−{usd(r.dedTotal, 2)}</span>}
@@ -155,13 +163,15 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
                     <tr className="border-t border-slate-200 font-medium"><td colSpan={3} className="py-1">Rate sheet total</td><td className="py-1 text-right tabular-nums">{usd(r.expected, 2)}</td></tr></tbody></table>
               ) : <p className="text-sm text-slate-500">No line on this contract has a rate on {r.crew.sheet ?? "a rate sheet"} yet.</p>}
               {r.unpriced.length > 0 && <p className="text-xs text-slate-500">Not on their sheet (someone else&apos;s work, or add a rate): {r.unpriced.join(", ")}</p>}
+              {inv && <SubInvoiceCard inv={inv} canSendBack={canEdit && !r.payout && inv.status === "submitted"} />}
               <Deds list={r.deductions} />
-              {r.payout ? <Paid p={r.payout} /> : canEdit && <SubFinalizeForm jobId={r.job.id} crewId={r.crew.id} expected={r.expected} dedTotal={r.dedTotal} />}
+              {r.payout ? <Paid p={r.payout} /> : canEdit && <SubFinalizeForm key={inv?.updatedAt.toISOString() ?? "none"} jobId={r.job.id} crewId={r.crew.id} expected={r.expected} dedTotal={r.dedTotal}
+                invoiceTotal={inv && inv.status === "submitted" ? Number(inv.total) : null} />}
               <Link href={`/jobs/${r.job.id}#deductions`} className="inline-block text-sm text-violet-700 hover:underline">Open job #{r.job.number}</Link>
             </div>
           </details>
-        ))}
-        {!rows.filter((r) => r.status === show).length && <p className="rounded-xl border border-slate-200 bg-white px-4 py-8 text-center text-sm text-slate-500">Nothing {SHOW[show].toLowerCase()} here.</p>}
+        ); })}
+        {!rows.filter(listed).length && <p className="rounded-xl border border-slate-200 bg-white px-4 py-8 text-center text-sm text-slate-500">{show === "invoices" ? "No sub invoices waiting." : `Nothing ${SHOW[show].toLowerCase()} here.`}</p>}
       </div>
 
       {can(session.perms, "commissions", "approve") && (
@@ -181,6 +191,39 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
           </form>
         </details>
       )}
+    </div>
+  );
+}
+
+/** A sub's invoice sent from the app: their rate-sheet lines, extras with photos, note, and Send back. */
+function SubInvoiceCard({ inv, canSendBack }: { inv: { id: string; status: string; refNumber: string | null; note: string | null; lines: unknown; extras: unknown; lineTotal: unknown; extraTotal: unknown; total: unknown; submittedAt: Date; reviewNote: string | null }; canSendBack: boolean }) {
+  const lines = inv.lines as InvoiceLine[], extras = inv.extras as InvoiceExtra[];
+  return (
+    <div className={`space-y-2 rounded-lg border px-3 py-2.5 text-sm ${inv.status === "returned" ? "border-red-200 bg-red-50" : "border-violet-200 bg-violet-50"}`}>
+      <p className="font-medium text-slate-900">🧾 Their invoice{inv.refNumber ? ` #${inv.refNumber}` : ""} · sent {date(inv.submittedAt)}</p>
+      <ul className="space-y-0.5">
+        {lines.map((l, i) => <li key={i} className="flex justify-between gap-3"><span>{l.service ?? l.name} · {l.quantity} {l.unit ?? ""} × {usd(l.rate, 2)}</span><span className="tabular-nums">{usd(l.amount, 2)}</span></li>)}
+        {extras.map((e, i) => (
+          <li key={`x${i}`} className="rounded bg-white/70 px-2 py-1">
+            <div className="flex justify-between gap-3 font-medium text-amber-900"><span>Extra: {e.description}</span><span className="tabular-nums">{usd(e.amount, 2)}</span></div>
+            {e.photoIds.length > 0 && <div className="mt-1 flex flex-wrap gap-1.5">{e.photoIds.map((id) => (
+              <a key={id} href={`/api/job-photos/${id}`} target="_blank" rel="noreferrer">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={`/api/job-photos/${id}?thumb=1`} alt="Extra work photo" className="h-14 w-14 rounded object-cover" /></a>))}</div>}
+          </li>))}
+        <li className="flex justify-between gap-3 border-t border-violet-200 pt-1 font-semibold"><span>Invoice total{Number(inv.extraTotal) > 0 ? ` (rate sheet ${usd(Number(inv.lineTotal), 2)} + extras ${usd(Number(inv.extraTotal), 2)})` : ""}</span><span className="tabular-nums">{usd(Number(inv.total), 2)}</span></li>
+      </ul>
+      {inv.note && <p className="text-slate-700">Note: {inv.note}</p>}
+      {inv.status === "returned" && <p className="text-red-800">Sent back: “{inv.reviewNote}”. Waiting for them to fix and resend.</p>}
+      {canSendBack && (
+        <details>
+          <summary className="cursor-pointer text-xs font-medium text-red-700">Send back to fix</summary>
+          <form action={sendBackSubInvoiceAction} className="mt-2 flex flex-wrap items-end gap-2">
+            <input type="hidden" name="id" value={inv.id} />
+            <label className="flex-1 text-xs text-slate-600">What do they need to fix?<input name="reason" required className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm" placeholder="e.g. Add a photo of the extra removal" /></label>
+            <button className="rounded-md bg-red-600 px-3 py-2 text-sm font-medium text-white">Send back</button>
+          </form>
+        </details>)}
     </div>
   );
 }

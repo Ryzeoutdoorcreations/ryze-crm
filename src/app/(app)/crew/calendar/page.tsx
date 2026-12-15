@@ -5,6 +5,7 @@ import { addDays, azMidnight, ymd } from "@/lib/day-map";
 import { visitDays } from "@/lib/visits";
 import { WeekStrip } from "@/components/schedule/week-strip";
 import { CrewTabs } from "@/components/crew-tabs";
+import { isInvoicingCrew } from "@/lib/sub-invoices";
 
 const TZ = "America/Phoenix";
 const time = (d: Date) => d.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" }).replace(":00", "").replace(" AM", "a").replace(" PM", "p");
@@ -29,7 +30,7 @@ export default async function CrewCalendar({ searchParams }: { searchParams: Pro
   const days = Array.from({ length: count }, (_, i) => addDays(from, i));
   const rangeStart = azMidnight(from), rangeEnd = azMidnight(addDays(from, count));
 
-  const crew = await db.crewMember.findUnique({ where: { userId: session.user.id }, select: { id: true } });
+  const crew = await db.crewMember.findUnique({ where: { userId: session.user.id }, select: { id: true, kind: true, rateSheetId: true } });
   const visits = crew ? await db.visit.findMany({
     where: { assignments: { some: { crewMemberId: crew.id } }, startAt: { lt: rangeEnd }, OR: [{ endAt: { gt: rangeStart } }, { endAt: null, startAt: { gte: rangeStart } }] },
     orderBy: { startAt: "asc" }, take: 500,
@@ -86,7 +87,7 @@ export default async function CrewCalendar({ searchParams }: { searchParams: Pro
 
   return (
     <div className="mx-auto max-w-5xl space-y-4 pb-28">
-      <CrewTabs active="calendar" />
+      <CrewTabs active="calendar" invoices={!!crew && isInvoicingCrew(crew)} />
       {!crew ? <p className="rounded-md bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900">Your login isn&apos;t linked to a crew name yet. Ask the office to link it in Settings, then Users.</p> : <>
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex w-full rounded-lg bg-slate-100 p-1 sm:w-64">

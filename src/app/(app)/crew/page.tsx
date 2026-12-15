@@ -12,6 +12,7 @@ import { completeBlockers } from "@/lib/job-complete";
 import { ChangeOrderBanner } from "@/components/change-order-banner";
 import { JobWorkOrder } from "@/components/job-work-order";
 import { CrewTabs } from "@/components/crew-tabs";
+import { isInvoicingCrew } from "@/lib/sub-invoices";
 import Link from "next/link";
 
 const TZ = "America/Phoenix";
@@ -28,7 +29,7 @@ export default async function MyJobsPage({ searchParams }: { searchParams: Promi
   const back = sp.back?.startsWith("/crew/calendar") ? sp.back : "/crew/calendar";
   const session = await requireAccess("projects");
   const { user } = session;
-  const crew = await db.crewMember.findUnique({ where: { userId: user.id }, select: { id: true, name: true } });
+  const crew = await db.crewMember.findUnique({ where: { userId: user.id }, select: { id: true, name: true, kind: true, rateSheetId: true } });
   const today = ymd(new Date());
   const visits = crew ? await db.visit.findMany({
     where: visitId ? { id: visitId, assignments: { some: { crewMemberId: crew.id } } } : { assignments: { some: { crewMemberId: crew.id } }, OR: [{ startAt: { gte: azMidnight(addDays(today, -7)), lt: azMidnight(addDays(today, 45)) } }, { startAt: null, completedAt: null }] },
@@ -51,6 +52,10 @@ export default async function MyJobsPage({ searchParams }: { searchParams: Promi
   const panels = new Map(await Promise.all(jobIds.map(async (id) => [id, await projectPanel(session, id)] as const)));
   const blockers = new Map(await Promise.all(jobIds.map(async (id) => [id, await completeBlockers(id)] as const)));
   const shownPanel = new Set<string>();
+  // Subs send their invoice from the job once Job complete is done (just the status here: nothing with money is loaded).
+  const isSub = !!crew && isInvoicingCrew(crew);
+  const invoiced = new Map(isSub && jobIds.length ? (await db.subInvoice.findMany({ where: { crewMemberId: crew!.id, jobId: { in: jobIds } }, select: { jobId: true, status: true } }))
+    .map((i) => [i.jobId, i.status] as const) : []);
 
   const card = (v: (typeof visits)[number]) => {
     const p = v.job?.property;
@@ -85,6 +90,12 @@ export default async function MyJobsPage({ searchParams }: { searchParams: Promi
               {(() => { const b = blockers.get(jobId)!, walk = pm.checklist.steps.find((st) => st.kind === "photos");
                 return <JobCompleteButton jobId={jobId} customerName={v.job.customer.displayName} missing={b.missing} openPunch={b.openPunch} openChangeOrders={b.openChangeOrders}
                   signed={pm.signOffs.length > 0} done={!!walk?.done && !walk.automatic} />; })()}
+              {isSub && (() => {
+                const st = invoiced.get(jobId), walk = pm.checklist.steps.find((x) => x.kind === "photos"), finished = !!v.completedAt || (!!walk?.done && !walk.automatic);
+                if (!st && !finished) return null;
+                return <Link href={`/crew/invoices/${jobId}`} className={`block rounded-xl px-4 py-3 text-center text-base font-semibold ${st === "submitted" ? "border border-sky-200 bg-sky-50 text-sky-800" : st === "returned" ? "bg-red-600 text-white" : "bg-violet-700 text-white"}`}>
+                  {st === "submitted" ? "🧾 Invoice sent · view it" : st === "returned" ? "🧾 Invoice sent back: fix and resend" : "🧾 Send your invoice"}</Link>;
+              })()}
               {pm.checkIns.length > 0 && (
                 <details>
                   <summary className="cursor-pointer text-sm font-medium text-slate-800">Past check-ins ({pm.checkIns.length})</summary>
@@ -105,7 +116,7 @@ export default async function MyJobsPage({ searchParams }: { searchParams: Promi
 
   return (
     <div className="space-y-5 max-w-3xl">
-      <CrewTabs active={visitId ? "calendar" : "list"} />
+      <CrewTabs active={visitId ? "calendar" : "list"} invoices={isSub} />
       {visitId && <Link href={back} className="inline-block text-sm font-medium text-violet-700">‹ Back to calendar</Link>}
       {!crew && <p className="rounded-md bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900">Your login isn&apos;t linked to a crew name yet. Ask the office to link it in Settings, then Users.</p>}
       {crew && <ul className="space-y-3">{upcoming.map(card)}{!upcoming.length && <li className="text-center text-slate-500 py-8">{visitId ? "This visit isn’t on your crew any more." : "No upcoming jobs."}</li>}</ul>}

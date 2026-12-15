@@ -60,7 +60,7 @@ async function post(url: string, body: BodyInit): Promise<Sent> {
 
 /** `queue: false` is for the outbox itself: report a lost signal instead of queueing again. */
 type SendOpts = { queue?: boolean };
-export type SendResult = { error: string; offline?: boolean; status?: number };
+export type SendResult = { error: string; offline?: boolean; status?: number; id?: string };
 
 /**
  * No signal: the photo or video waits on the phone (Waiting to upload) and goes up on its own later.
@@ -83,7 +83,13 @@ async function sendPhoto(file: File, t: PhotoTarget, spot: Spot, takenAt: number
   const th = await thumbOf(photo);
   if (th) fd.set("thumb", new File([th], "thumb.jpg", { type: "image/jpeg" }));
   const r = await post("/api/photos", fd);
-  return { error: r.error ?? "", offline: r.offline, status: r.status };
+  return { error: r.error ?? "", offline: r.offline, status: r.status, id: r.id };
+}
+
+/** One photo, sent now (never queued), with its id back so it can be linked to something (a sub's invoice extra). */
+export async function uploadPhotoNow(file: File, t: PhotoTarget): Promise<{ id?: string; error: string }> {
+  const r = await sendPhoto(file, t, null, file.lastModified || Date.now());
+  return { id: r.id, error: r.error || (r.id ? "" : "Upload failed.") };
 }
 
 /** One photo. Returns an error message, or "". With no signal it waits on the phone and returns "". */

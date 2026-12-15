@@ -30,7 +30,7 @@ import { drawingPicture } from "./picture";
 import { actionErrorText, isServerCrash } from "@/lib/action-error";
 import dynamic from "next/dynamic";
 import type { PieceMove, YardDesigns } from "./yard-3d";
-import { PAVER_COLORS, paverOf, wallLayers, BLOCK_H_IN, RAISE_CATS, type ModelSpot, type DesignTag } from "@/lib/site-drawing";
+import { PAVER_COLORS, TRAVERTINE_COLORS, STONE_COLORS, paverOf, wallLayers, BLOCK_H_IN, RAISE_CATS, type ModelSpot, type DesignTag } from "@/lib/site-drawing";
 import { EMPTY_DESIGN, MAX_PERGOLAS, allPergolaLines, designComplete, designPalette, type PergolaChoices, type PergolaDesign, type PergolaPrices } from "@/lib/pergola-design";
 import { EMPTY_BBQ, EMPTY_FIREPIT, bbqDeliveryFor, bbqLines, bbqPalette, frontEdge, newFirepit, newIsland, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices } from "@/lib/bbq-design";
 import { bbqPieces, boxCenter, pergolaPieces, placePieces, turnedCenter } from "@/lib/drawing-designs";
@@ -1512,6 +1512,9 @@ export function SiteDrawingEditor(p: Props) {
   };
   /** Fill colour or texture on the picked areas (null takes it off) */
   const fillSel = (fill: string | null) => commit(shapes.map((s) => (selIds.includes(s.id) && s.kind === "area" ? { ...s, fill } : s)));
+  /** Travertine area or border line (David 2026-12-15): gets the travertine colour picker instead of the paver one */
+  const isTravertineShape = (x: Shape) => (x.kind === "area" || x.kind === "line")
+    && (/travertin/i.test(x.items.map((i) => productById.get(i.productId)?.name ?? "").join(" ")) || !!x.fill?.startsWith("p:trav_"));
   /** Is this a paver area or a "Pavers" border line (gets the paver colour picker)? */
   const isPaverShape = (x: Shape) => {
     const names = x.items.map((i) => productById.get(i.productId)?.name ?? "").join(" ");
@@ -1520,9 +1523,9 @@ export function SiteDrawingEditor(p: Props) {
   };
   /** Paver colour (David 2026-12-03): areas get that colour's paver pattern, border lines its brick colour */
   const setPaver = (ids: string[], key: string) => {
-    const pc = PAVER_COLORS.find((c) => c.key === key); if (!pc) return;
+    const pc = STONE_COLORS.find((c) => c.key === key); if (!pc) return;
     commit(shapes.map((x) => !ids.includes(x.id) ? x : x.kind === "area" ? { ...x, fill: `p:${pc.key}` } : x.kind === "line" ? { ...x, color: pc.line, dash: "brick" as const } : x));
-    setFlash(`${pc.name} pavers`);
+    setFlash(`${pc.name} ${pc.key.startsWith("trav_") ? "travertine" : "pavers"}`);
   };
   /** Raised areas (David 2026-12-14): how tall the block wall round this area is (inches its blocks reach), or null when
    *  no wall runs along its edge. "Top of the wall" sets the area's height to it so the pavers sit on top of the wall in 3D. */
@@ -2498,7 +2501,15 @@ export function SiteDrawingEditor(p: Props) {
                 <span className="h-4 w-4 shrink-0 rounded" style={{ background: swatch(k.key) }} />{k.label}</button>))}</div>
           </div>)}
 
-        {p.canEdit && isPaverShape(sel) && (
+        {p.canEdit && isTravertineShape(sel) && (
+          <div data-testid="travertine-colors">
+            <h3 className="mb-1 text-sm font-bold text-slate-900">Travertine colour</h3>
+            <div className="flex flex-wrap gap-1">{TRAVERTINE_COLORS.map((pc) => (
+              <FillChip key={pc.key} f={{ id: pc.key, name: pc.name, pattern: pc.key }} on={paverOf(sel)?.key === pc.key} onClick={() => setPaver([sel.id], pc.key)} />))}</div>
+            <p className="mt-1 text-xs text-slate-500">Shows on the drawing, the quote picture and in 3D.</p>
+          </div>)}
+
+        {p.canEdit && isPaverShape(sel) && !isTravertineShape(sel) && (
           <div data-testid="paver-colors">
             <h3 className="mb-1 text-sm font-bold text-slate-900">Paver colour</h3>
             <div className="flex flex-wrap gap-1">{PAVER_COLORS.filter((pc) => sel.kind === "line" || !pc.borderOnly).map((pc) => (
@@ -2978,8 +2989,8 @@ export function SiteDrawingEditor(p: Props) {
                 <HouseChip on={fillWith === HOUSE_FILL} onClick={() => setFillWith(HOUSE_FILL)} />
                 <PatioChip on={fillWith === PATIO_FILL} onClick={() => setFillWith(PATIO_FILL)} />
                 {(p.fills ?? []).map((f) => <FillChip key={f.id} f={f} on={fillWith === fillKey(f)} onClick={() => setFillWith(fillKey(f))} />)}
-                {PAVER_COLORS.filter((pc) => !pc.borderOnly && !(p.fills ?? []).some((f) => f.pattern === pc.key)).map((pc) => (
-                  <FillChip key={pc.key} f={{ id: pc.key, name: `${pc.name} pavers`, pattern: pc.key }} on={fillWith === `p:${pc.key}`} onClick={() => setFillWith(`p:${pc.key}`)} />))}
+                {STONE_COLORS.filter((pc) => !pc.borderOnly && !(p.fills ?? []).some((f) => f.pattern === pc.key)).map((pc) => (
+                  <FillChip key={pc.key} f={{ id: pc.key, name: `${pc.name} ${pc.key.startsWith("trav_") ? "travertine" : "pavers"}`, pattern: pc.key }} on={fillWith === `p:${pc.key}`} onClick={() => setFillWith(`p:${pc.key}`)} />))}
               </div>)}
             {(tool === "text" || tool === "callout") && (
               <div className="mb-1.5 flex items-center gap-1 border-b border-slate-100 pb-1.5" data-testid="text-size-choices">
@@ -3100,6 +3111,10 @@ export function SiteDrawingEditor(p: Props) {
                   <p className="px-1 pb-1 pt-2 text-xs text-slate-600">Paver colour</p>
                   <div className="flex flex-wrap gap-1" data-testid="fill-pop-pavers">
                     {PAVER_COLORS.filter((pc) => !pc.borderOnly).map((pc) => <FillChip key={pc.key} f={{ id: pc.key, name: pc.name, pattern: pc.key }} on={now === `p:${pc.key}`} onClick={() => fillSel(`p:${pc.key}`)} />)}
+                  </div>
+                  <p className="px-1 pb-1 pt-2 text-xs text-slate-600">Travertine colour</p>
+                  <div className="flex flex-wrap gap-1" data-testid="fill-pop-travertine">
+                    {TRAVERTINE_COLORS.map((pc) => <FillChip key={pc.key} f={{ id: pc.key, name: pc.name, pattern: pc.key }} on={now === `p:${pc.key}`} onClick={() => fillSel(`p:${pc.key}`)} />)}
                   </div>
                 </div>);
             })()}

@@ -640,11 +640,23 @@ export const PAVER_COLORS: { key: string; name: string; line: string; photo?: st
   { key: "pavers_native", name: "Native", line: "#7f1d1d", photo: "/pavers/pavers-native.jpg" },
   { key: "pavers_black", name: "Black", line: "#111827", photo: "/pavers/pavers-black.jpg", borderOnly: true },
 ];
-export const paverColor = (key: string | null | undefined) => PAVER_COLORS.find((c) => c.key === key) ?? null;
-/** The paver colour a shape shows: its own fill on areas, its line colour on "Pavers" lines (null = not a paver colour) */
+/** Travertine colours (David 2026-12-15) for "Premium travertine install": Ivory, Silver, Walnut and Dark Noche, each a
+ *  12 ft seamless French-pattern tile (public/pavers/travertine-*.jpg) cut from David's photos of the real stone.
+ *  Same use as the paver colours: "p:<key>" fill on areas (drawing, quote picture, 3D), line colour on border lines. */
+export const TRAVERTINE_COLORS: typeof PAVER_COLORS = [
+  { key: "trav_ivory", name: "Ivory", line: "#d8cdbd", photo: "/pavers/travertine-ivory.jpg" },
+  { key: "trav_silver", name: "Silver", line: "#9ca3af", photo: "/pavers/travertine-silver.jpg" },
+  { key: "trav_walnut", name: "Walnut", line: "#8b7765", photo: "/pavers/travertine-walnut.jpg" },
+  { key: "trav_dark_noche", name: "Dark Noche", line: "#a5825f", photo: "/pavers/travertine-dark-noche.jpg" },
+];
+/** Every stone colour (pavers + travertine) */
+export const STONE_COLORS = [...PAVER_COLORS, ...TRAVERTINE_COLORS];
+export const isTravertineColor = (key: string | null | undefined) => !!key?.startsWith("trav_");
+export const paverColor = (key: string | null | undefined) => STONE_COLORS.find((c) => c.key === key) ?? null;
+/** The paver/travertine colour a shape shows: its own fill on areas, its line colour on border lines (null = not one) */
 export function paverOf(s: Pick<Shape, "fill" | "color" | "kind">) {
   if (s.fill?.startsWith("p:")) return paverColor(s.fill.slice(2));
-  return s.color ? PAVER_COLORS.find((c) => c.line.toLowerCase() === s.color!.toLowerCase()) ?? null : null;
+  return s.color ? STONE_COLORS.find((c) => c.line.toLowerCase() === s.color!.toLowerCase()) ?? null : null;
 }
 export const DEFAULT_FILLS: DrawFill[] = [
   { id: "grass", name: "Grass", pattern: "turf" }, { id: "concrete", name: "Concrete", pattern: "concrete" }, { id: "pavers", name: "Pavers", pattern: "pavers" }, { id: "pavers_gray", name: "Gray pavers", pattern: "pavers_gray" },
@@ -673,6 +685,7 @@ export function cleanFills(v: unknown): DrawFill[] {
 export const PATTERNS: { key: string; label: string }[] = [
   { key: "turf", label: "Turf" }, { key: "putting_green", label: "Putting green" }, { key: "pavers", label: "Pavers" }, { key: "concrete", label: "Concrete" },
   { key: "gravel", label: "Rock / gravel" }, { key: "planter", label: "Planter / mulch" }, { key: "pergola", label: "Pergola" }, { key: "demo", label: "Demo (red hatch)" },
+  ...TRAVERTINE_COLORS.map((t) => ({ key: t.key, label: `${t.name} travertine` })),
 ];
 export type QtyRule = "auto" | "measure" | "rolls" | "per" | "overage" | "blocks";
 /** The drawing tools a product can open with when it's picked (David 2026-12-03) */

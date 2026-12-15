@@ -80,6 +80,20 @@ export function postLayout(d: PergolaDesign): (Post & { id: string })[] {
   return list.map((p) => ({ row: p.row, x: clampPost(p.x, W) })).sort((a, b) => (a.row === b.row ? a.x - b.x : a.row === "f" ? -1 : 1))
     .map((p, i) => ({ ...p, id: `${p.row}${i}` }));
 }
+/** Width changed: custom posts keep their place proportionally (standard posts re-lay themselves), still 1 ft from the ends. */
+export function scalePosts(d: PergolaDesign, newW: number): Post[] | null {
+  if (!d.posts) return null;
+  const oldW = d.width ?? PREVIEW_SIZE.width;
+  return postLayout(d).map((p) => ({ row: p.row, x: POST_EDGE + ((p.x - POST_EDGE) * (newW - POST_EDGE * 2)) / Math.max(1, oldW - POST_EDGE * 2) }));
+}
+/** A new roof size (feet), e.g. from resizing the pergola's footprint on the site drawing (David 2026-12-15): rounded to
+ *  the half foot and kept in the limits like the designer does, with custom posts moved along. */
+export function resizePergola(d: PergolaDesign, width: number, depth: number): PergolaDesign {
+  const fit = (n: number) => Math.min(LIMITS.max, Math.max(LIMITS.min, Math.round(n * 2) / 2));
+  const W = fit(width), D = fit(depth);
+  if (W === d.width && D === d.depth) return d;
+  return { ...d, width: W, depth: D, posts: scalePosts(d, W) };
+}
 export function postSummary(d: PergolaDesign) {
   const all = postLayout(d);
   const front = all.filter((p) => p.row === "f").length, back = all.length - front;

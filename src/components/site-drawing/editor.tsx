@@ -31,9 +31,9 @@ import { actionErrorText, isServerCrash } from "@/lib/action-error";
 import dynamic from "next/dynamic";
 import type { PieceMove, YardDesigns } from "./yard-3d";
 import { PAVER_COLORS, paverOf, wallLayers, BLOCK_H_IN, RAISE_CATS, type ModelSpot, type DesignTag } from "@/lib/site-drawing";
-import { EMPTY_DESIGN, MAX_PERGOLAS, allPergolaLines, designComplete, designPalette, type PergolaChoices, type PergolaDesign, type PergolaPrices } from "@/lib/pergola-design";
-import { EMPTY_BBQ, EMPTY_FIREPIT, bbqDeliveryFor, bbqLines, bbqPalette, frontEdge, newFirepit, newIsland, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices } from "@/lib/bbq-design";
-import { bbqPieces, boxCenter, pergolaPieces, placePieces, turnedCenter } from "@/lib/drawing-designs";
+import { EMPTY_DESIGN, MAX_PERGOLAS, allPergolaLines, designComplete, designPalette, resizePergola, type PergolaChoices, type PergolaDesign, type PergolaPrices } from "@/lib/pergola-design";
+import { EMPTY_BBQ, EMPTY_FIREPIT, bbqDeliveryFor, bbqLines, bbqPalette, frontEdge, newFirepit, newIsland, toYard, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices } from "@/lib/bbq-design";
+import { bbqPieces, boxCenter, pergolaPieces, placePieces, sizeAlong, turnDir, turnedCenter } from "@/lib/drawing-designs";
 import { saveDrawingDesign } from "@/app/(app)/drawings/actions";
 import { DOOR_TYPES, doorDef, doorOnWall, nearestWall, type DoorType } from "@/lib/house-doors";
 import { flagGlyph, plantGlyph, plantModel, plantModelOf } from "@/lib/plant-models";
@@ -1949,6 +1949,85 @@ export function SiteDrawingEditor(p: Props) {
     else if (kind === "pergola") setFlash("Pick the pergola's size in the builder to put it on the drawing.");
   };
 
+  /*
+   * Resizing a builder footprint in 2D (David 2026-12-15): a pergola or fire pit dragged bigger or smaller on the drawing
+   * changes the design itself (size, posts, quote lines, View in 3D), as if the rep had typed the size in the builder.
+   * The footprint then squares up to the new size. Outdoor kitchens are laid out (counters, appliances, L legs) in the
+   * builder, so their footprint goes back to the design's size. Only a change the rep makes counts: a footprint seen for
+   * the first time (drawing opened, builder saved) is just remembered, so a design changed on the quote isn't undone.
+   */
+  const footSeen = useRef(new Map<string, { w: number; d: number }>());
+  const designTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const saveDesignSoon = useCallback((key: string, kind: "pergola" | "bbq", design: PergolaDesign | BbqDesign, index = 0) => {
+    const t = designTimers.current;
+    const old = t.get(key);
+    if (old) clearTimeout(old);
+    t.set(key, setTimeout(() => {
+      t.delete(key);
+      saveDrawingDesign(p.id, kind, JSON.stringify(design), null, index)
+        .then((r) => { if (!r.ok) setProblem(r.error ?? "Couldn't save the new size."); })
+        .catch(() => setProblem("Couldn't save the new size. Check the connection and try again."));
+    }, 700));
+  }, [p.id]);
+  useEffect(() => {
+    const seen = footSeen.current, fixes = new Map<string, Partial<Shape>>();
+    const pits = shapes.filter((x) => x.design === "firepit"), islands = shapes.filter((x) => x.design === "bbq");
+    let pergolas = built.pergolas, bbq = built.bbq, bbqChanged = false, kitchenBack = false;
+    const pergolaChanged = new Set<number>();
+    const same = (a: { w: number; d: number }, b: { w: number; d: number }) => Math.abs(a.w - b.w) < 0.02 && Math.abs(a.d - b.d) < 0.02;
+    for (const s of shapes) {
+      if (!s.design) continue;
+      const pts = ftOf.get(s.id) ?? [];
+      if (pts.length < 3) continue;
+      const rot = s.rot ?? 0;
+      let u = turnDir(rot), idx = 0;
+      if (s.design === "firepit") {
+        idx = pits.indexOf(s);
+        const fp = bbq?.firepits[idx];
+        if (!fp) continue;
+        const a = toYard(fp, { x: 1, z: 0 }), o = toYard(fp, { x: 0, z: 0 });
+        u = turnDir(rot, [a.x - o.x, a.z - o.z]);
+      } else if (s.design === "bbq") { idx = islands.indexOf(s); if (!bbq?.islands[idx]) continue; }
+      else { idx = s.designIdx ?? 0; if (!pergolas[idx]?.width) continue; }
+      const size = sizeAlong(pts, u), prev = seen.get(s.id);
+      seen.set(s.id, size);
+      if (!prev || same(prev, size) || !p.canEdit || !p.builder) continue;
+      // the rep resized it
+      let piece: XY[] | undefined, label = s.label;
+      if (s.design === "pergola") {
+        const nd = resizePergola(pergolas[idx], size.w, size.d);
+        if (nd !== pergolas[idx]) { pergolas = pergolas.map((x, k) => (k === idx ? nd : x)); pergolaChanged.add(idx); }
+        const pc = pergolaPieces(nd, idx)[0];
+        piece = pc?.pts; label = pc?.label ?? label;
+      } else if (s.design === "firepit" && bbq) {
+        const fp = bbq.firepits[idx], fit = (n: number) => Math.min(12, Math.max(3, Math.round(n)));
+        const length = fit(size.w), width = fit(size.d);
+        if (length !== fp.length || width !== (fp.style === "square" ? fp.length : fp.width)) {
+          // a square pit pulled longer one way becomes a rectangle (and the other way round)
+          const style = fp.style && (length === width ? "square" : "rect");
+          bbq = { ...bbq, firepits: bbq.firepits.map((x, k) => (k === idx ? { ...x, length, width, style } : x)) };
+          bbqChanged = true;
+        }
+        const pc = bbqPieces(bbq).filter((x) => x.tag === "firepit")[idx];
+        piece = pc?.pts; label = pc?.label ?? label;
+      } else if (bbq) {
+        piece = bbqPieces(bbq).filter((x) => x.tag === "bbq")[idx]?.pts;
+        kitchenBack = true;
+      }
+      if (!piece) continue;
+      const fixed = placePieces([piece], boxCenter([piece]), turnedCenter([pts], rot), rot)[0];
+      fixes.set(s.id, { points: fixed.map(frame.toLL), label });
+      seen.set(s.id, sizeAlong(fixed, u));
+    }
+    if (fixes.size) { setShapes((cur) => cur.map((x) => (fixes.has(x.id) ? { ...x, ...fixes.get(x.id) } : x))); later(); }
+    if (pergolaChanged.size || bbqChanged) setBuilt({ pergolas, bbq });
+    for (const n of pergolaChanged) saveDesignSoon(`pergola${n}`, "pergola", pergolas[n], n);
+    if (bbqChanged && bbq) saveDesignSoon("bbq", "bbq", bbq);
+    if (pergolaChanged.size === 1) { const d = pergolas[[...pergolaChanged][0]]; setFlash(`Pergola is now ${d.width} × ${d.depth} ft. The price on the quote changed with it.`); }
+    else if (bbqChanged) setFlash("Fire pit size changed. The price on the quote changed with it.");
+    else if (kitchenBack) setFlash("Change the outdoor kitchen's size with Edit in 3D (its counters and appliances are laid out there).");
+  }, [shapes, ftOf, frame, built, p.canEdit, p.builder, later, saveDesignSoon]);
+
   /** The builder's own quote lines, shown with the drawing's so the total matches the quote */
   const builderLines = useMemo(() => {
     const out: { key: string; name: string; total: number }[] = [];
@@ -2524,7 +2603,7 @@ export function SiteDrawingEditor(p: Props) {
         {sel.design ? (
           <div className="rounded-xl border border-violet-200 bg-violet-50 p-3 text-sm text-violet-900" data-testid="design-shape">
             <p className="font-semibold">Built in 3D</p>
-            <p className="mt-0.5 text-violet-800">Priced by the {sel.design === "pergola" ? "pergola" : "outdoor kitchen & fire pit"} builder, so the quote gets the same lines as the builder. Move or turn it here; change its size and options in the builder. Deleting it here only takes it off the drawing.</p>
+            <p className="mt-0.5 text-violet-800">Priced by the {sel.design === "pergola" ? "pergola" : "outdoor kitchen & fire pit"} builder, so the quote gets the same lines as the builder. {sel.design === "bbq" ? "Move or turn it here; change its size and options in the builder." : "Move, turn or resize it here (drag its corners or sides) and the price follows; change its options in the builder."} Deleting it here only takes it off the drawing.</p>
             {p.builder && <button onClick={() => openBuilder(sel.design === "pergola" ? "pergola" : sel.design === "firepit" ? "firepit" : "kitchen", null, sel.designIdx ?? 0)} className={`${btn} mt-2 w-full bg-violet-700 text-white`}>Edit in 3D</button>}
           </div>
         ) : foot && (

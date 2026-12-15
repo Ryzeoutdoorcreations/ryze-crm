@@ -51,7 +51,7 @@ const Yard3DView = dynamic(() => import("./yard-3d").then((m) => m.Yard3DView), 
   loading: () => <div className="fixed inset-0 z-[1200] grid place-items-center bg-[#dfe9f3] text-sm text-slate-500">Building 3D…</div> });
 import { builtInFill, fillFor, fillOfChoice, registerFills, type Fill } from "./textures";
 import { add, alignNudge, bbox, centroid, dist, edgeNormal, fmtFt, makeFrame, nearestOnSeg, polyArea, pushEdge, raysToLines, regionAt,
-  rotateAround, setEdgeLength, simplifyLoop, closeStroke, circlePoints, simplifyPath, snapPoint, sub, type Seg, type XY } from "./geometry";
+  rotateAround, setEdgeLength, simplifyLoop, closeStroke, circlePoints, sidesOf, cornerIdx, bendSide, refitArcs, arcLength, bulgeForLength, type Side, simplifyPath, snapPoint, sub, type Seg, type XY } from "./geometry";
 import { LIB_GROUPS, LIB_OBJECTS, LIB_OUTLINES, libOutlinePts, type LibOutline } from "@/lib/shape-library";
 import { ShapeThumb } from "./shape-thumb";
 
@@ -118,15 +118,16 @@ function PatioChip({ on, onClick }: { on: boolean; onClick: () => void }) {
     <span className="grid h-9 w-9 place-items-center rounded-lg border border-slate-300 bg-stone-200 text-lg">⛱️</span>
     <span className="w-full text-center">Covered patio</span></button>;
 }
-type Tool = "select" | "multi" | "lines" | "pen" | "rect" | "circle" | "wall" | "symbol" | "fill" | "distance" | "text" | "callout" | "roll" | "calibrate" | "door" | "imgcal" | "imgmove";
+type Tool = "select" | "multi" | "lines" | "arc" | "pen" | "rect" | "circle" | "wall" | "symbol" | "fill" | "distance" | "text" | "callout" | "roll" | "calibrate" | "door" | "imgcal" | "imgmove";
 type Group = "draw" | "fill" | "measure" | "annotate" | "multi" | "product";
 type Panel = "none" | "shape" | "list" | "quote" | "import" | "products" | "library";
 /** What the next drawn shape becomes: a price book product's type (ArcSite: pick the product, then draw it), or a measurement. */
 type DrawAs = { category?: string; productId?: string; measure?: boolean };
 type ImportRow = { name: string; closed: boolean; include: boolean; category: string; flat?: [number, number][]; geo?: Pt[] };
-type Dim = { a: XY; b: XY; text: string; color: string; off: number; h?: string };
+/** `apex`: a curved side's length, written just off the middle of the curve (no dimension line) */
+type Dim = { a: XY; b: XY; text: string; color: string; off: number; h?: string; apex?: XY };
 type Live = { preview?: Record<string, XY[]>; size?: Record<string, number>; guides?: Seg[]; dims?: Dim[]; loupe?: XY | null; hover?: XY | null;
-  box?: [XY, XY]; pen?: XY[]; rect?: [XY, XY]; circle?: [XY, number]; closeAt?: XY | null; willClose?: boolean; moveLine?: [XY, XY]; note?: string; rot?: Record<string, number>; lock?: 0 | 1; cal?: [XY, XY] };
+  box?: [XY, XY]; pen?: XY[]; rect?: [XY, XY]; circle?: [XY, number]; closeAt?: XY | null; willClose?: boolean; moveLine?: [XY, XY]; note?: string; arcs?: Record<string, number[]>; arcLine?: [XY, XY]; rot?: Record<string, number>; lock?: 0 | 1; cal?: [XY, XY] };
 type Gesture =
   | { k: "pan"; sx: number; sy: number; cx: number; cy: number; moved: boolean; sid: string | null }
   | { k: "pinch"; d0: number; m0: XY; s0: number; w0: XY }
@@ -139,6 +140,9 @@ type Gesture =
   | { k: "pen"; pts: XY[]; sid: string | null }
   | { k: "rect"; a: XY; sid: string | null }
   | { k: "circle"; c: XY; sid: string | null }
+  /** Arc tool: bending side `side` of a line or outline (or a new arc's only side); `arcDraw` drags out a new arc's ends */
+  | { k: "bend"; id: string; side: number; moved: boolean }
+  | { k: "arcDraw"; a: XY; sid: string | null }
   | { k: "box"; a: XY; sid: string | null; down: XY }
   | { k: "move"; start: XY; ids: string[]; down: XY; moved: boolean; sid: string | null }
   | { k: "vertex"; id: string; i: number }
@@ -164,6 +168,7 @@ const ICON = {
   pen: "M2 14c2-6 4-6 6 0s4 6 6 0 4-6 6 0",
   rect: "M4 6h16v12H4z",
   circle: "M12 4a8 8 0 100 16 8 8 0 000-16zM12 12h8",
+  arc: "M4 19C4 10 10 5 20 5M4 19h.01M20 5h.01",
   symbol: "M12 3a9 9 0 100 18 9 9 0 000-18zM12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4",
   moasure: "M5 4h11a3 3 0 013 3v9l-3 4H5zM9 9v3M12 9v5M15 9v3",
   distance: "M3 12h18M3 8v8M21 8v8M7 10l-4 2 4 2M17 10l4 2-4 2",
@@ -200,6 +205,7 @@ type ToolDef = { key: Tool | "moasure" | "image"; label: string; icon: string; m
 const MENUS: Record<Exclude<Group, "product">, ToolDef[]> = {
   draw: [
     { key: "lines", label: "Continuous Lines", icon: ICON.lines },
+    { key: "arc", label: "Arc", icon: ICON.arc },
     { key: "pen", label: "Freehand Forms", icon: ICON.pen },
     { key: "rect", label: "Rectangle", icon: ICON.rect },
     { key: "circle", label: "Circle", icon: ICON.circle },
@@ -233,6 +239,7 @@ const PRODUCT_TOOLS: Record<ShapeKind, ToolDef[]> = {
   ],
   line: [
     { key: "lines", label: "Draw Continuous Lines", icon: ICON.lines },
+    { key: "arc", label: "Draw Arc", icon: ICON.arc },
     { key: "pen", label: "Draw Freehand", icon: ICON.pen },
   ],
   count: [{ key: "symbol", label: "Place Symbols", icon: ICON.symbol }],
@@ -264,6 +271,7 @@ const HINT: Record<Exclude<Tool, "select">, string> = {
   multi: "Tap shapes to add or take them out, or drag a box. Drag any picked shape to move them all.",
   lines: "Draw without lifting: a corner goes in wherever you turn. Lines snap to whole feet and straight angles. End on the first corner to close it. Tap off the line to stop.",
   wall: "Draw walls without lifting: a corner goes in wherever you turn. Tap off the wall to stop.",
+  arc: "Drag the middle of any side to curve it (drag back to straighten). Or drag on open space from one end to the other, then drag the dot in its middle to bend it. Tap the curve's length to type it.",
   pen: "Draw with your finger or Pencil. Come back to the green dot to close the shape.",
   rect: "Drag from one corner to the opposite corner.",
   circle: "Put your finger or Pencil on the middle and drag out to the edge. Tap the size after to type it exactly.",
@@ -404,6 +412,8 @@ export function SiteDrawingEditor(p: Props) {
   // Fill colours & textures (David 2026-12-03): what the Fill tool fills with when no product is picked, and the next text's size
   useMemo(() => registerFills(p.fills ?? []), [p.fills]);
   const [fillWith, setFillWith] = useState<string | null>(null);
+  /** Arc tool: the arc just drawn, which shows the dot to bend it */
+  const [arcNew, setArcNew] = useState<string | null>(null);
   const [textSize, setTextSize] = useState(1);
   const [drawAs, setDrawAs] = useState<DrawAs>({});
   const [menu, setMenu] = useState<Group | null>(null);
@@ -480,7 +490,16 @@ export function SiteDrawingEditor(p: Props) {
   const ftOf = useMemo(() => new Map(shapes.map((s) => [s.id, s.points.map(frame.toFt)])), [shapes, frame]);
   const sel = selIds.length === 1 ? shapes.find((s) => s.id === selIds[0]) ?? null : null;
   const selected = useMemo(() => shapes.filter((s) => selIds.includes(s.id)), [shapes, selIds]);
-  const ptsOf = useCallback((id: string) => live.preview?.[id] ?? ftOf.get(id) ?? [], [live.preview, ftOf]);
+  const shapeById = useMemo(() => new Map(shapes.map((s) => [s.id, s])), [shapes]);
+  /** Curved sides follow their corners: after a drag, push, typed length, turn or stretch, each one is a true arc again. */
+  const refit = useCallback((id: string, next: XY[], arcs?: number[]) => {
+    const s = shapeById.get(id);
+    if (arcs || !s?.arcPts?.length) return next;
+    return refitArcs(ftOf.get(id) ?? [], next, s.kind === "area", s.arcPts);
+  }, [shapeById, ftOf]);
+  const ptsOf = useCallback((id: string) => { const pv = live.preview?.[id]; return pv ? refit(id, pv, live.arcs?.[id]) : ftOf.get(id) ?? []; }, [live.preview, live.arcs, ftOf, refit]);
+  /** The corner-to-corner sides of a line or outline (a curved side counts as one side) */
+  const sidesFor = useCallback((s: Shape, pts: XY[]): Side[] => sidesOf(pts, s.kind === "area", live.arcs?.[s.id] ?? s.arcPts), [live.arcs]);
   /** The custom shape a symbol is drawn as (its product has one in Settings › Drawing shapes) */
   const symOf = useCallback((s: Shape) => {
     if (s.kind !== "count") return undefined;
@@ -573,6 +592,7 @@ export function SiteDrawingEditor(p: Props) {
     // doors stay on the house wall when they're dragged (David 2026-12-05)
     const map = { ...map0 };
     for (const s of shapes) if (s.category === "door" && map[s.id]) map[s.id] = resnapDoor(map[s.id], null, map0);
+    for (const id of Object.keys(map)) map[id] = refit(id, map[id], extra?.[id]?.arcPts);
     return commit(shapes.map((s) => (map[s.id] || extra?.[s.id] ? { ...s, ...(map[s.id] ? { points: map[s.id].map(frame.toLL) } : {}), ...(extra?.[s.id] ?? {}) } : s)));
   };
   const forgetGone = (next: Shape[]) => setSelIds((ids) => ids.filter((id) => next.some((s) => s.id === id)));
@@ -859,6 +879,22 @@ export function SiteDrawingEditor(p: Props) {
   };
   const loupeFor = (e: { pointerType: string }, sp: XY) => (e.pointerType === "mouse" ? null : sp);
 
+  /** Lines and outlines whose sides can be curved (not circles, turf rolls, doors, measurements or builder footprints) */
+  const bendable = (s: Shape) => (s.kind === "line" || s.kind === "area") && !s.circle && !s.lock && !s.design && s.category !== "door" && s.category !== "dimension";
+  /** Arc tool: the side under the finger (a curved side counts as one side) */
+  const sideAt = (w: XY): { id: string; side: number } | null => {
+    let best: { id: string; side: number } | null = null, bd = 24 / view.s;
+    for (const s of shapes) {
+      if (!bendable(s)) continue;
+      const pts = ftOf.get(s.id) ?? [];
+      if (pts.length < 2 || cornerIdx(pts.length, s.arcPts).length > 60) continue;
+      for (const sd of sidesOf(pts, s.kind === "area", s.arcPts)) {
+        const run = [pts[sd.a], ...sd.inner.map((i) => pts[i]), pts[sd.b]];
+        for (let i = 0; i + 1 < run.length; i++) { const d = nearestOnSeg(w, run[i], run[i + 1]).d; if (d < bd) { bd = d; best = { id: s.id, side: sd.k }; } }
+      }
+    }
+    return best;
+  };
   const snapDraw = (raw: XY, last: XY | null, cur: XY[] = draft) => {
     const own = cur.length >= 3 ? [cur[0]] : [];
     return snapPoint(raw, { last, pts: [...cornersExcept(), ...own, ...cur.slice(0, -1)], segs: segsExcept(), tolFt, step });
@@ -880,7 +916,7 @@ export function SiteDrawingEditor(p: Props) {
     if (pointers.current.size === 2) {
       // second finger: whatever the first finger started becomes a pinch (an unfinished drag is dropped)
       if (g.current?.k === "pen" || g.current?.k === "rect" || g.current?.k === "circle" || g.current?.k === "box") setLive({});
-      if (g.current && ["move", "vertex", "edge", "rot", "scale"].includes(g.current.k)) setLive({});
+      if (g.current && ["move", "vertex", "edge", "rot", "scale", "bend", "arcDraw"].includes(g.current.k)) setLive({});
       const [a, b] = [...pointers.current.values()];
       const m0: XY = [(a.x + b.x) / 2, (a.y + b.y) / 2];
       g.current = { k: "pinch", d0: Math.hypot(b.x - a.x, b.y - a.y) || 1, m0, s0: viewRef.current.s, w0: toW(m0[0], m0[1]) };
@@ -893,6 +929,12 @@ export function SiteDrawingEditor(p: Props) {
     const sid = el.closest("[data-sid]")?.getAttribute("data-sid") ?? null;
     const fingerPans = (penSeen.current && e.pointerType === "touch") || (e.pointerType === "mouse" && (e.button === 1 || e.button === 2 || spaceDown.current));
     if ((fingerPans && tool !== "imgmove") || !p.canEdit) { g.current = { k: "pan", sx: sp[0], sy: sp[1], cx: view.cx, cy: view.cy, moved: false, sid: null }; return; }
+    if (h?.startsWith("ab:") && (tool === "select" || tool === "arc")) {
+      const [, id, k] = h.split(":");
+      g.current = { k: "bend", id, side: Number(k), moved: false };
+      setLive({ loupe: loupeFor(e, sp) });
+      return;
+    }
     if (h && (tool === "select" || tool === "multi" || ((tool === "lines" || tool === "wall") && h === "dd"))) {
       if (h.startsWith("v:") && sel) { g.current = { k: "vertex", id: sel.id, i: Number(h.slice(2)) }; return; }
       if (h.startsWith("e:") && sel) { g.current = { k: "edge", id: sel.id, e: Number(h.slice(2)), start: w }; return; }
@@ -940,6 +982,14 @@ export function SiteDrawingEditor(p: Props) {
         if (!last) { const s0 = snapDraw(w, null); setDraft([s0.p]); setLive({ hover: s0.p, loupe: loupeFor(e, sp), guides: s0.guides }); g.current = { k: "seg", down: sp, moved: false, started: true }; return; }
         const s1 = snapDraw(w, last); segLive(s1.p, loupeFor(e, sp), s1.guides);
         g.current = { k: "seg", down: sp, moved: false, started: false };
+        return;
+      }
+      case "arc": {
+        // on a side: bend it; on open space: drag out a new arc's two ends
+        const hit = sideAt(w);
+        if (hit) { g.current = { k: "bend", id: hit.id, side: hit.side, moved: false }; setLive({ loupe: loupeFor(e, sp) }); return; }
+        const a = snapDraw(w, null, []).p;
+        g.current = { k: "arcDraw", a, sid }; setArcNew(null); setLive({ arcLine: [a, a], loupe: loupeFor(e, sp) });
         return;
       }
       case "pen": g.current = { k: "pen", pts: [w], sid }; setLive({ pen: [w], loupe: loupeFor(e, sp) }); return;
@@ -1072,12 +1122,38 @@ export function SiteDrawingEditor(p: Props) {
         // a callout's bend: dragging the middle of a straight arrow adds the bend point
         const pts = s.kind === "text" && G.i === 2 && (ftOf.get(G.id)?.length ?? 0) === 2 ? [...(ftOf.get(G.id) ?? []), w] : ftOf.get(G.id) ?? [];
         const closed = s.kind === "area", n = pts.length;
-        const prev = G.i > 0 ? pts[G.i - 1] : closed ? pts[n - 1] : n > 1 ? pts[1] : null;
+        // straight-angle snapping is to the corner before it (not to a point along a curve)
+        const cs = cornerIdx(n, s.arcPts), ci = cs.indexOf(G.i), pc = ci > 0 ? cs[ci - 1] : closed ? cs[cs.length - 1] : cs.length > 1 ? cs[1] : -1;
+        const prev = s.arcPts?.length ? (pc >= 0 && pc !== G.i ? pts[pc] : null) : G.i > 0 ? pts[G.i - 1] : closed ? pts[n - 1] : n > 1 ? pts[1] : null;
         const others = [...cornersExcept([G.id]), ...pts.filter((_, j) => j !== G.i)];
         const sn = s.kind === "text" ? { p: w, guides: [] } : s.kind === "count" ? { p: [Math.round(w[0] / step) * step, Math.round(w[1] / step) * step] as XY, guides: [] }
           : snapPoint(w, { last: prev, pts: others, segs: segsExcept([G.id]), tolFt, step });
         const next = pts.map((q, j) => (j === G.i ? sn.p : q));
         setLive({ preview: { [G.id]: next }, guides: sn.guides, loupe: loupeFor(e, sp), dims: s.kind === "count" || s.kind === "text" ? [] : greenGuides([sn.p], segsExcept([G.id])) });
+        return;
+      }
+      case "arcDraw": {
+        const b = snapDraw(w, G.a, []);
+        const L = dist(G.a, b.p);
+        setLive({ arcLine: [G.a, b.p], guides: b.guides, loupe: loupeFor(e, sp), dims: L > 0.05 ? [{ a: G.a, b: b.p, text: fmtFt(L), color: "#2563eb", off: 22 }] : [] });
+        return;
+      }
+      case "bend": {
+        const s = shapeById.get(G.id), pts = ftOf.get(G.id) ?? [];
+        if (!s) return;
+        const sd = sidesOf(pts, s.kind === "area", s.arcPts)[G.side];
+        if (!sd) return;
+        G.moved = true;
+        const A = pts[sd.a], B = pts[sd.b], c = dist(A, B), nr = edgeNormal(A, B), M: XY = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2];
+        // the middle of the curve follows the finger straight out from the side; snaps to whole (or half) feet, and back to straight
+        let h = (w[0] - M[0]) * nr[0] + (w[1] - M[1]) * nr[1];
+        const hs = step >= 1 ? step / 2 : step;
+        h = Math.abs(h) * view.s < 10 ? 0 : Math.round(h / hs) * hs;
+        h = Math.max(-c * 1.5, Math.min(c * 1.5, h));
+        const bent = bendSide(pts, s.kind === "area", s.arcPts, G.side, h), apex: XY = [M[0] + nr[0] * h, M[1] + nr[1] * h];
+        const dims: Dim[] = h ? [{ a: A, b: B, apex, text: `⌒ ${fmtFt(arcLength(c, h))}`, color: "#2563eb", off: Math.sign(h) * 20 }, { a: M, b: apex, text: fmtFt(Math.abs(h)), color: "#16a34a", off: 0 }]
+          : [{ a: A, b: B, text: fmtFt(c), color: "#2563eb", off: 20 }];
+        setLive({ preview: { [G.id]: bent.pts }, arcs: { [G.id]: bent.arcPts }, dims, loupe: loupeFor(e, sp) });
         return;
       }
       case "edge": {
@@ -1185,6 +1261,21 @@ export function SiteDrawingEditor(p: Props) {
           return;
         }
         addCorner(hover, draft);
+        return;
+      }
+      case "arcDraw": {
+        const ln = live.arcLine;
+        setLive({});
+        if (!ln || dist(ln[0], ln[1]) < 0.5) { if (G.sid) { cancelDraw(); pick([G.sid]); } else setFlash("Drag from one end of the arc to the other, or drag the middle of a side to curve it."); return; }
+        const made = finishShape([ln[0], ln[1]], "line");
+        if (made) { setArcNew(made.id); setFlash("Now drag the dot in the middle to bend it."); }
+        return;
+      }
+      case "bend": {
+        const pv = live.preview, arcs = live.arcs;
+        setLive({});
+        if (!G.moved) { if (tool === "arc") setFlash("Drag the side to curve it."); return; }
+        if (pv && arcs) setPts(pv, { [G.id]: { arcPts: arcs[G.id] ?? [] } });
         return;
       }
       case "pen": {
@@ -1317,14 +1408,21 @@ export function SiteDrawingEditor(p: Props) {
   const openSide = (id: string, k: number) => {
     const s = shapes.find((x) => x.id === id), pts = ftOf.get(id);
     if (!s || !pts || pts.length < 2) return;
-    const closed = s.kind === "area", n = closed ? pts.length : pts.length - 1, a = pts[k], b = pts[(k + 1) % pts.length];
-    if (!a || !b) return;
+    const closed = s.kind === "area", sides = sidesOf(pts, closed, s.arcPts), n = sides.length, sd = sides[k];
+    if (!sd) return;
+    const a = pts[sd.a], b = pts[sd.b];
     // the next side that can change: not a turf roll's fixed width
     let nk = -1;
     for (let j = 1; j < n; j++) { const c = (k + j) % n; if (!closed && c <= k) break; if (!(s.lock && c % 2 === s.lock.e)) { nk = c; break; } }
-    const apply = (v: number) => setPts({ [id]: setEdgeLength(pts, k, closed, v) });
-    setPad({ title: `Side ${k + 1} of ${n} (${s.label || categoryOf(s.category).label})`, value: dist(a, b), apply,
-      ...(nk >= 0 ? { next: (v: number) => { apply(v); setTimeout(() => openSideRef.current(id, nk), 0); } } : {}) });
+    const curved = sd.inner.length > 0, c = dist(a, b);
+    // a curved side: type how long the curve is; its ends stay put and it bows more or less (shorter than straight = straight)
+    const apply = curved
+      ? (v: number) => { const bent = bendSide(pts, closed, s.arcPts, k, (Math.sign(sd.h) || 1) * bulgeForLength(c, v)); setPts({ [id]: bent.pts }, { [id]: { arcPts: bent.arcPts } }); }
+      : (v: number) => setPts({ [id]: setEdgeLength(pts, sd.a, closed, v) });
+    const next = nk >= 0 ? { next: (v: number) => { apply(v); setTimeout(() => openSideRef.current(id, nk), 0); } } : {};
+    const name = s.label || categoryOf(s.category).label;
+    if (curved) { setPad({ title: `Curve, side ${k + 1} of ${n} (${name})`, value: sd.len, apply, ...next }); return; }
+    setPad({ title: `Side ${k + 1} of ${n} (${name})`, value: c, apply, ...next });
   };
   const openSideRef = useRef(openSide); openSideRef.current = openSide;
 
@@ -1998,6 +2096,17 @@ export function SiteDrawingEditor(p: Props) {
 
   /** A dimension line in screen space: extension ticks, arrows, the length in a box (tap it to type a length when it has `h`). */
   const dimEl = (d: Dim, key: string) => {
+    if (d.apex) {
+      // a curve's length: the number just off the middle of the curve, turned to run along it
+      const A = toS(d.a), B = toS(d.b), P = toS(d.apex), L = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1, ux = (B[0] - A[0]) / L, uy = (B[1] - A[1]) / L;
+      const m: XY = [P[0] - uy * d.off, P[1] + ux * d.off], tw = d.text.length * 7.6 + 10;
+      let ang = (Math.atan2(uy, ux) * 180) / Math.PI;
+      if (ang > 90) ang -= 180; if (ang < -90) ang += 180;
+      return <g key={key} transform={`translate(${m[0]} ${m[1]}) rotate(${ang})`} data-h={d.h} style={{ cursor: d.h ? "pointer" : undefined, pointerEvents: d.h ? "all" : "none" }}>
+        {d.h && <rect x={-tw / 2 - 10} y={-18} width={tw + 20} height={36} fill="transparent" />}
+        <text y={4.5} textAnchor="middle" fontSize={13.5} fontWeight={500} fill={d.color} stroke={satellite ? "rgba(15,23,42,.85)" : "#fbfaf7"} strokeWidth={3.5} paintOrder="stroke" strokeLinejoin="round" fontFamily="system-ui,-apple-system,sans-serif">{d.text}</text>
+      </g>;
+    }
     const A = toS(d.a), B = toS(d.b), L = Math.hypot(B[0] - A[0], B[1] - A[1]);
     if (L < 4) return null;
     const ux = (B[0] - A[0]) / L, uy = (B[1] - A[1]) / L, nx = -uy * d.off, ny = ux * d.off;
@@ -2024,14 +2133,21 @@ export function SiteDrawingEditor(p: Props) {
       const b = bbox(pts), c: XY = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2], r = (b.x1 - b.x0) / 2;
       return [{ a: [c[0] - r, b.y0], b: [c[0] + r, b.y0], text: `⌀ ${fmtFt(r * 2)}`, color, off: -22, h: tappable ? `dia:${s.id}` : undefined }];
     }
-    if (pts.length > 12) return []; // freehand curves: no side lengths (ArcSite doesn't either)
-    const closed = s.kind === "area", n = pts.length, c = closed ? centroid(pts) : null, out: Dim[] = [];
-    for (let k = 0; k < (closed ? n : n - 1); k++) {
-      const a = pts[k], b = pts[(k + 1) % n], L = dist(a, b);
+    const sides = sidesFor(s, pts);
+    if (sides.length > 12) return []; // freehand curves: no side lengths (ArcSite doesn't either)
+    const closed = s.kind === "area", c = closed ? centroid(pts) : null, out: Dim[] = [];
+    for (const sd of sides) {
+      const a = pts[sd.a], b = pts[sd.b], L = dist(a, b);
+      if (sd.inner.length) {
+        // a curved side: its length along the curve, by the middle of the curve (tap it to type the curve's length)
+        if (sd.len * view.s < 34) continue;
+        out.push({ a, b, apex: sd.apex, text: `⌒ ${fmtFt(sd.len)}`, color, off: (Math.sign(sd.h) || 1) * 26, h: tappable ? `dim:${s.id}:${sd.k}` : undefined });
+        continue;
+      }
       if (L < 0.5 || L * view.s < 34) continue;
       let off = 20;
       if (c) { const nrm = edgeNormal(a, b), mid: XY = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; if ((c[0] - mid[0]) * nrm[0] + (c[1] - mid[1]) * nrm[1] > 0) off = -20; }
-      out.push({ a, b, text: fmtFt(L), color, off, h: tappable ? `dim:${s.id}:${k}` : undefined });
+      out.push({ a, b, text: fmtFt(L), color, off, h: tappable ? `dim:${s.id}:${sd.k}` : undefined });
     }
     return out;
   };
@@ -2120,17 +2236,26 @@ export function SiteDrawingEditor(p: Props) {
         if (single && (single.kind === "area" || single.kind === "line") && single.category !== "dimension") {
           const pts = ptsOf(single.id);
           if (!g.current || g.current.k !== "move") sideDims(single, pts, "#2563eb", true).forEach((d, i) => els.push(dimEl(d, `sel${i}`)));
-          if (pts.length <= 12) for (let k = 0; k < (single.kind === "area" ? pts.length : pts.length - 1); k++) {
+          const sides = sidesFor(single, pts), corners = cornerIdx(pts.length, live.arcs?.[single.id] ?? single.arcPts);
+          if (sides.length <= 12) for (const sd of sides) {
+            const k = sd.a;
             // a turf roll: only its short ends move (that changes the length); the 15 ft width stays
             if (single.lock && k % 2 !== single.lock.e) continue;
-            const a = toS(pts[k]), c2 = toS(pts[(k + 1) % pts.length]);
+            const a = toS(pts[sd.a]), c2 = toS(pts[sd.b]);
+            if (sd.inner.length) {
+              // a curved side: a round handle on the middle of the curve bends it more or less (drag it back to straighten)
+              const P = toS(sd.apex);
+              els.push(<g key={`ab${sd.k}`} data-h={`ab:${single.id}:${sd.k}`} style={{ cursor: "move" }} aria-label="Bend this curve"><circle cx={P[0]} cy={P[1]} r={18} fill="transparent" />
+                <circle cx={P[0]} cy={P[1]} r={7} fill="#fff" stroke="#2563eb" strokeWidth={2.2} /><circle cx={P[0]} cy={P[1]} r={2.4} fill="#2563eb" /></g>);
+              continue;
+            }
             if (Math.hypot(c2[0] - a[0], c2[1] - a[1]) < 70) continue;
             const m: XY = [(a[0] + c2[0]) / 2, (a[1] + c2[1]) / 2];
             els.push(<g key={`e${k}`} data-h={`e:${k}`} style={{ cursor: "move" }}><circle cx={m[0]} cy={m[1]} r={16} fill="transparent" />
               <rect x={m[0] - 6} y={m[1] - 6} width={12} height={12} transform={`rotate(45 ${m[0]} ${m[1]})`} fill="#fff" stroke="#ef4444" strokeWidth={1.6} /></g>);
           }
-          if (pts.length <= 16 && !single.lock) pts.forEach((q, i) => {
-            const P = toS(q);
+          if (corners.length <= 16 && !single.lock) corners.forEach((i) => {
+            const q = pts[i], P = toS(q);
             els.push(<g key={`v${i}`} data-h={`v:${i}`} style={{ cursor: "crosshair" }}><circle cx={P[0]} cy={P[1]} r={17} fill="transparent" />
               <rect x={P[0] - 5.5} y={P[1] - 5.5} width={11} height={11} fill="#fff" stroke="#ea580c" strokeWidth={2} /></g>);
           });
@@ -2192,6 +2317,20 @@ export function SiteDrawingEditor(p: Props) {
       els.push(<circle key="lc" cx={C[0]} cy={C[1]} r={r} fill={drawAs.productId ? "rgba(34,197,94,.18)" : "rgba(37,99,235,.06)"} stroke={satellite ? "#fff" : "#111827"} strokeWidth={2.4} style={{ pointerEvents: "none" }} />);
       els.push(<circle key="lcc" cx={C[0]} cy={C[1]} r={3.5} fill="#2563eb" style={{ pointerEvents: "none" }} />);
       if (live.note) els.push(<text key="lcn" x={C[0]} y={C[1] + Math.max(24, r + 22)} textAnchor="middle" fontSize={14} fontWeight={600} fill="#0f172a" stroke="#fff" strokeWidth={3} paintOrder="stroke" style={{ pointerEvents: "none" }}>{live.note}</text>);
+    }
+    if (live.arcLine && dist(live.arcLine[0], live.arcLine[1]) > 0.05) {
+      const A = toS(live.arcLine[0]), B = toS(live.arcLine[1]);
+      els.push(<path key="arcl" d={`M${A[0]},${A[1]}L${B[0]},${B[1]}`} stroke={satellite ? "#fff" : "#111827"} strokeWidth={2.4} strokeDasharray="8 5" style={{ pointerEvents: "none" }} />);
+      [A, B].forEach((P, k) => els.push(<circle key={`arce${k}`} cx={P[0]} cy={P[1]} r={4} fill="#fff" stroke="#2563eb" strokeWidth={2} style={{ pointerEvents: "none" }} />));
+    }
+    // Arc tool: the arc just drawn (or the shape picked when Curve was tapped) shows a dot on the middle of each side to bend it
+    if (tool === "arc" && arcNew && !g.current) {
+      const s = shapeById.get(arcNew), pts = s ? ptsOf(s.id) : [];
+      if (s && bendable(s)) for (const sd of sidesFor(s, pts)) {
+        const P = toS(sd.inner.length ? sd.apex : [(pts[sd.a][0] + pts[sd.b][0]) / 2, (pts[sd.a][1] + pts[sd.b][1]) / 2]);
+        els.push(<g key={`an${sd.k}`} data-h={`ab:${s.id}:${sd.k}`} style={{ cursor: "move" }} aria-label="Bend this side" data-testid="arc-bend-dot"><circle cx={P[0]} cy={P[1]} r={20} fill="transparent" />
+          <circle cx={P[0]} cy={P[1]} r={9} fill="#2563eb" stroke="#fff" strokeWidth={2.5} /></g>);
+      }
     }
     if (live.rect) {
       const [a, b] = live.rect, A = toS(a), B = toS(b);
@@ -2968,6 +3107,7 @@ export function SiteDrawingEditor(p: Props) {
               {barAction("move", "Move", ICON.move, () => setFlash("Drag the shape, or the ✥ in its middle, to move it."))}
               {!(sel?.kind === "text") && barAction("rotate", "Rotate", ICON.rotate, () => setPop(pop === "turn" ? null : "turn"), pop === "turn" ? "text-orange-600" : "text-slate-700")}
               {selected.some((s) => s.kind === "area") && barAction("fillpick", "Fill", ICON.fill, () => setPop(pop === "fillpick" ? null : "fillpick"), pop === "fillpick" ? "text-orange-600" : "text-slate-700")}
+              {sel && bendable(sel) && barAction("curve", "Curve", ICON.arc, () => { setArcNew(sel.id); pick([]); setDrawAs({}); setDraft([]); setLive({}); setTool("arc"); setFlash("Drag the blue dot on any side to curve it."); })}
               {selected.some(styleable) && barAction("line", "Line", ICON.lineStyle, () => setPop(pop === "style" ? null : "style"), pop === "style" ? "text-orange-600" : "text-slate-700")}
               {selected.some(isTurfShape) && barAction("rolls", "Rolls", ICON.roll, () => setPop(pop === "rolls" ? null : "rolls"), pop === "rolls" ? "text-orange-600" : "text-slate-700")}
               {!(sel?.kind === "text") && barAction("layer", "Layer", ICON.front, () => setPop(pop === "layer" ? null : "layer"), pop === "layer" ? "text-orange-600" : "text-slate-700")}

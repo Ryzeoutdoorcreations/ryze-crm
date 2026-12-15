@@ -75,6 +75,9 @@ export type Shape = {
   noPosts?: number[] | null;
   /** Drawn with the Circle tool (David 2026-12-09): stays round when resized, and its diameter can be typed */
   circle?: boolean;
+  /** Curved sides (Arc tool, David 2026-12-15): the point numbers that sit along a curve between two corners. The curve
+   *  is saved as real points, so every measurement uses it; this only says which points are corners and which aren't. */
+  arcPts?: number[];
 };
 /** The satellite picture lined up under the drawing: turned `rot` degrees, scaled by `scale`, then moved dx/dy feet (calibration). */
 export type SatFit = { rot: number; scale: number; dx: number; dy: number };
@@ -462,6 +465,10 @@ export function cleanDrawing(raw: unknown): DrawingData {
       ...(s.kind === "count" && isPlantModel(s.plant) ? { plant: s.plant } : {}),
       ...(s.roof === "flat" || s.roof === "pitch" ? { roof: s.roof } : {}),
       ...(s.circle === true && s.kind === "area" ? { circle: true } : {}),
+      ...((s.kind === "line" || s.kind === "area") && Array.isArray(s.arcPts) && s.arcPts.length ? (() => {
+        const a = [...new Set((s.arcPts as unknown[]).filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n > 0 && n < points.length))].sort((x, y) => x - y);
+        return a.length ? { arcPts: a } : {};
+      })() : {}),
       ...(s.kind === "count" && typeof s.sym === "string" && /^[\w:-]{1,60}$/.test(s.sym) ? { sym: s.sym } : {}),
       ...(Array.isArray(s.noPosts) && s.noPosts.length ? { noPosts: [...new Set((s.noPosts as unknown[]).filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n < 1000))].slice(0, 200) } : {}),
       ...(typeof s.wallH === "number" && Number.isFinite(s.wallH) && s.wallH > 0 && s.wallH <= 240 ? { wallH: Math.round(s.wallH * 100) / 100 } : {}),
@@ -669,6 +676,7 @@ export const START_TOOLS = [
   { key: "circle", label: "Draw Area - Circle", kinds: ["area"] },
   { key: "lines", label: "Draw Polygon / Continuous Lines", kinds: ["area", "line"] },
   { key: "pen", label: "Draw Freehand", kinds: ["area", "line"] },
+  { key: "arc", label: "Draw Arc", kinds: ["line"] },
   { key: "roll", label: "Turf - one 15 ft roll", kinds: ["area"] },
 ] as const;
 export type StartTool = (typeof START_TOOLS)[number]["key"];

@@ -369,6 +369,25 @@ export function fitAt(design: BbqDesign, acc: Map<string, Accessory>, island: nu
   const good = cands.map((x) => Math.min(hi, Math.max(lo, x))).filter(ok).sort((a, b) => Math.abs(a - want) - Math.abs(b - want));
   return good.length ? Math.round(good[0] * 1000) / 1000 : null;
 }
+/** After an island changes size or shape: its counter items keep their spots where they still fit, else move to the first
+ *  side with room (the builder and a footprint resized on the site drawing both use this). */
+export function refitIslandItems(x: BbqDesign, acc: Map<string, Accessory>, n: number): BbqDesign {
+  let out = x;
+  for (const p of x.items.filter((q) => q.island === n)) {
+    const a = acc.get(p.productId); if (!a || a.mount === "none") continue;
+    const i = out.islands[n];
+    const sides = islandRuns(i).map((r) => r.run);
+    let run: Run = sides.includes(p.run) ? p.run : "main";
+    let at = fitAt(out, acc, n, run, a.w, a.mount, p.at, p.uid);
+    for (const other of sides) {
+      if (at !== null) break;
+      const at2 = fitAt(out, acc, n, other, a.w, a.mount, 0, p.uid);
+      if (at2 !== null) { run = other; at = at2; }
+    }
+    out = { ...out, items: out.items.map((q) => (q.uid === p.uid ? { ...q, run, at: at ?? q.at } : q)) };
+  }
+  return out;
+}
 /** Items that no longer fit where they are (island got shorter, overlap): for the checklist. */
 export function itemProblems(design: BbqDesign, acc: Map<string, Accessory>) {
   const bad: string[] = [];

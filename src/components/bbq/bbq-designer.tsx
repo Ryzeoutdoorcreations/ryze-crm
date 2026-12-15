@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import {
   DEPTH, DROP_STEP, LIMITS, dropRoom, PIT_HEIGHT, frontEdge, pitFoot, pitPricedFeet, bbqChecklist, bbqLines, bbqPalette, faceFinish, fitAt, ft, islandLength, islandOutline, itemProblems, legLength, legOuterKey,
-  newFirepit, newIsland, pitCap, runOf, islandRuns, barRuns, runWords, runStart, shortName, unpricedParts, usesStone, usesStucco, islandLook, islandUses,
+  newFirepit, newIsland, pitCap, refitIslandItems, runOf, islandRuns, barRuns, runWords, runStart, shortName, unpricedParts, usesStone, usesStucco, islandLook, islandUses,
   STUCCO_TEXTURES, swatchBg, bbqDeliveryFor, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices, type ColorChoice, type IslandLook, type FaceKey, type Finish, type Firepit, type FirepitStyle, type Island, type Placed, type Run,
 } from "@/lib/bbq-design";
 import type { Bbq3DHandle, BbqViewName } from "./bbq-3d";
@@ -134,23 +134,7 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
   const islandIdx = pick?.kind === "island" ? pick.index : d.islands.length ? 0 : -1;
   const isl = islandIdx >= 0 ? d.islands[islandIdx] : null;
   /** Re-seat the items on one island after its shape or length changed (each keeps as close to its spot as it can). */
-  const refit = (x: BbqDesign, n: number): BbqDesign => {
-    let out = x;
-    for (const p of x.items.filter((q) => q.island === n)) {
-      const a = acc.get(p.productId); if (!a || a.mount === "none") continue;
-      const i = out.islands[n];
-      const sides = islandRuns(i).map((r) => r.run);
-      let run: Run = sides.includes(p.run) ? p.run : "main";
-      let at = fitAt(out, acc, n, run, a.w, a.mount, p.at, p.uid);
-      for (const other of sides) {
-        if (at !== null) break;
-        const at2 = fitAt(out, acc, n, other, a.w, a.mount, 0, p.uid);
-        if (at2 !== null) { run = other; at = at2; }
-      }
-      out = { ...out, items: out.items.map((q) => (q.uid === p.uid ? { ...q, run, at: at ?? q.at } : q)) };
-    }
-    return out;
-  };
+  const refit = (x: BbqDesign, n: number): BbqDesign => refitIslandItems(x, acc, n);
   const setIsland = (n: number, patch: Partial<Island>, refitItems = false) => set((x) => {
     const next = { ...x, islands: x.islands.map((i, k) => (k === n ? { ...i, ...patch } : i)) };
     return refitItems ? refit(next, n) : next;

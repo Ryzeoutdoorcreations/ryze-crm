@@ -486,7 +486,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
     const areaMesh = (pts: XY[], holes: XY[][], k: string, s: Shape | null, fill: Fill | null, color: string): THREE.Object3D => {
       const up = raisedFt(s);
       // a putting green however it was set up: its type, its fill, or a turf area whose own name / first item says putting
-      if (!up && (k === "putting_green" || fill?.key === "putting_green" || (s && /turf/.test(k) && /putting/i.test(`${s.label} ${products.get(s.items[0]?.productId ?? "")?.name ?? ""}`)))) return greenMesh(pts, holes);
+      if (!up && (k === "putting_green" || fill?.key === "putting_green" || (s && /turf/.test(k) && /putting/i.test(`${s.label} ${products.get(s.items[0]?.productId ?? "")?.name ?? ""}`)))) return greenMesh(pts, holes, s);
       // raised: the top sits just above the wall's top, so it reads flush with the wall in 3D
       const h = up ? up + 0.03 : /pavers|concrete/.test(k) ? 0.15 : /turf|putting/.test(k) ? 0.07 : k === "planter" ? 0.05 : 0.03;
       let top: THREE.Material;
@@ -497,21 +497,25 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
     };
     /**
      * A putting green (David 2026-12-15) so it stands out from the turf around it: a brighter, smoother striped surface sitting a little
-     * above the turf, framed by a darker, slightly taller 1 ft fringe (collar) of turf along every edge, holes included.
+     * above the turf, framed by a slightly taller fringe (collar) of turf just outside every edge, holes included. The fringe is the
+     * turf the rep picked for it (its width and look), else a darker 1 ft band of plain turf.
      */
-    const greenMesh = (pts: XY[], holes: XY[][]) => {
+    const greenMesh = (pts: XY[], holes: XY[][], s: Shape | null) => {
       const g = new THREE.Group();
       const tt = puttingTex(aniso).clone(); tt.repeat.set(1 / GREEN_TILE_FT, 1 / GREEN_TILE_FT);
       const top = mat("#ffffff", { map: tt, roughness: 0.55 });
       g.add(slab(pts, holes, 0.11, lift(), top, mat("#4f9a30")));
-      const turf = builtInFill("turf");
+      const fi = s?.items.find((x) => x.fringe), w = fi && fi.factor > 0 ? Math.min(10, fi.factor) : 1;
+      const picked = fi ? fillFor({ kind: "area", category: "turf", items: [{ productId: fi.productId, basis: "measure", factor: 1 }] } as unknown as Shape, products) : null;
+      const turf = picked ?? builtInFill("turf");
       const fringeM = (len: number) => {
         if (!turf) return mat("#3d6e22", { roughness: 1 });
-        const t = fillTex(turf, aniso).clone(); t.repeat.set(len / turf.ft, 1 / turf.ft);
-        return mat("#b4d494", { map: t, roughness: 1 });
+        const t = fillTex(turf, aniso).clone(); t.repeat.set(len / turf.ft, w / (turf.h ?? turf.ft));
+        return mat(picked ? "#e2ecd8" : "#b4d494", { map: t, roughness: 1 });
       };
       const y0 = lift();
-      for (const ring of [pts, ...holes]) if (ring.length > 2) g.add(band(ring, true, 1, 0.14, y0, fringeM));
+      // just outside the green: the outline pushed out half the width, each hole pulled in half the width
+      for (const [ring, d] of [[pts, -w / 2] as const, ...holes.map((h) => [h, w / 2] as const)]) if (ring.length > 2) g.add(band(offsetPoly(ring, d), true, w, 0.14, y0, fringeM));
       return g;
     };
     /** An area's surface in pieces [outer, ...holes]: cutouts set to subtract from it and the shapes drawn inside / on top of it taken out. */

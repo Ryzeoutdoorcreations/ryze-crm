@@ -155,7 +155,8 @@ export function fillFor(s: Shape, products: Map<string, SwatchProduct>): Fill | 
   if (s.fill) { const f = fillFromKey(s.fill); if (f) return f; }
   // Pavers or turf filled over ground prep (David 2026-12-11): the look comes from the items that show on top, not the prep under them
   const catOf = (id: string) => { const p = products.get(id); return p?.name && p.unit ? layerCategory({ name: p.name, unit: p.unit, section: p.section ?? null, draw: p.draw ?? null }) : null; };
-  const ranked = s.items.map((it) => ({ it, c: catOf(it.productId) })), top = Math.max(0, ...ranked.map((x) => (x.c ? surfaceRank(x.c) : 0)));
+  // a putting green's fringe turf never sets the green's own look
+  const ranked = s.items.filter((it) => !it.fringe).map((it) => ({ it, c: catOf(it.productId) })), top = Math.max(0, ...ranked.map((x) => (x.c ? surfaceRank(x.c) : 0)));
   const showing = top > 0 ? ranked.filter((x) => x.c && surfaceRank(x.c) === top) : ranked;
   for (const { it, c } of showing) {
     const p = products.get(it.productId), pat = p?.draw?.pattern;
@@ -166,7 +167,7 @@ export function fillFor(s: Shape, products: Map<string, SwatchProduct>): Fill | 
     if (top > 0 && c && builtInFill(c)) return builtInFill(c);
   }
   // older drawings saved a putting green item as turf: it still gets the putting green look (David 2026-12-06)
-  if (s.category === "turf" && s.items.some((it) => /putting/i.test(products.get(it.productId)?.name ?? ""))) return builtInFill("putting_green");
+  if (s.category === "turf" && s.items.some((it) => !it.fringe && /putting/i.test(products.get(it.productId)?.name ?? ""))) return builtInFill("putting_green");
   if (top > 0 && surfaceRank(s.category) < top) return builtInFill(showing[0].c!);
   return builtInFill(s.category);
 }

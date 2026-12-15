@@ -41,9 +41,14 @@ export async function createDrawing(formData: FormData) {
     if (spot) { center = [spot.lat, spot.lng]; zoom = spot.approx ? 14 : 20; }
   }
   const count = await db.siteDrawing.count({ where: { customerId } });
-  const d = await db.siteDrawing.create({ data: { customerId, propertyId: prop?.id ?? null, opportunityId: c.opportunities[0]?.id ?? null,
-    name: str(formData, "name") || (count ? `Design ${count + 1}` : "Design"), data: { center, zoom, shapes: [], satellite: false, origin: center }, createdById: session.user.id, updatedById: session.user.id } });
-  await audit(session.user.id, "site_drawing", d.id, "create", { customerId });
+  // "Site drawing for Option B" on a quote (David 2026-12-15): the drawing belongs to that option, and Make quote fills it in
+  const optionId = str(formData, "optionId");
+  const opt = optionId ? await db.quoteOption.findFirst({ where: { id: optionId, quoteId: str(formData, "quoteId"), quote: { customerId, status: "draft" } },
+    select: { id: true, quoteId: true, quote: { select: { opportunityId: true } } } }) : null;
+  const d = await db.siteDrawing.create({ data: { customerId, propertyId: prop?.id ?? null, opportunityId: opt?.quote.opportunityId ?? c.opportunities[0]?.id ?? null,
+    name: str(formData, "name") || (count ? `Design ${count + 1}` : "Design"), data: { center, zoom, shapes: [], satellite: false, origin: center }, createdById: session.user.id, updatedById: session.user.id,
+    ...(opt ? { quoteId: opt.quoteId, optionId: opt.id } : {}) } });
+  await audit(session.user.id, "site_drawing", d.id, "create", { customerId, ...(opt ? { quoteId: opt.quoteId, optionId: opt.id } : {}) });
   redirect(`/drawings/${d.id}`);
 }
 

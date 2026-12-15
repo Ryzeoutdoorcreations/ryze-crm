@@ -61,34 +61,34 @@ export async function kitchenProducts(withCost = true) {
 }
 export const accessoryMap = (list: Accessory[]) => new Map(list.map((a) => [a.id, a]));
 
-/** Why a quote with a BBQ design can't go to the client yet, or null when it can. */
+/** Why a quote with a BBQ design can't go to the client yet, or null when it can. Each option's own design must be done. */
 export async function bbqSendBlock(quoteId: string) {
-  const q = await db.quote.findUnique({ where: { id: quoteId }, select: { bbqDesign: true } });
-  if (!q?.bbqDesign) return null;
-  const d = cleanBbq(q.bbqDesign);
+  const options = await db.quoteOption.findMany({ where: { quoteId }, orderBy: { order: "asc" }, select: { name: true, bbqDesign: true } });
+  const all = options.length;
+  if (!options.some((o) => o.bbqDesign)) return null;
   const { accessories } = await kitchenProducts(false);
   const acc = accessoryMap(accessories);
-  if (bbqComplete(d, acc)) return null;
-  return `This quote has a BBQ island / fire pit design. Finish it first (still needed: ${bbqMissing(d, acc).join(", ")}).`;
+  for (const o of options) {
+    if (!o.bbqDesign) continue;
+    const d = cleanBbq(o.bbqDesign);
+    if (bbqComplete(d, acc)) continue;
+    return `This quote has a BBQ island / fire pit design${all > 1 ? ` on ${o.name}` : ""}. Finish it first (still needed: ${bbqMissing(d, acc).join(", ")}).`;
+  }
+  return null;
 }
 
 /**
- * Writes the design's lines onto the quote: islands by the linear foot, stacked stone, bar seating, each price book item,
- * gas line, fire pits, and the permit choice. They go on the option that already has them (else the first option) and are
- * rebuilt on every save.
+ * Writes the design's lines onto its option: islands by the linear foot, stacked stone, bar seating, each price book item,
+ * gas line, fire pits, and the permit choice. Rebuilt on every save; other options (each with their own design) aren't touched.
  */
-/** `prefer`: the option the lines go in (the site drawing's own option when built inside the drawing). */
-export async function syncBbqLines(quoteId: string, design: BbqDesign, prefer?: string | null) {
+export async function syncBbqLines(quoteId: string, design: BbqDesign, optionId: string) {
   const [prices, costs, kp] = await Promise.all([bbqPrices(), bbqCosts(), kitchenProducts(true)]);
   const lines = bbqLines(design, prices, costs, accessoryMap(kp.accessories), kp.islandProductId);
-  const options = await db.quoteOption.findMany({ where: { quoteId }, orderBy: { order: "asc" }, select: { id: true, lineItems: { where: { designKey: BBQ_KEY }, select: { id: true }, take: 1 } } });
-  let optionId = (prefer && options.some((o) => o.id === prefer) ? prefer : null) ?? options.find((o) => o.lineItems.length)?.id ?? options[0]?.id;
-  if (!optionId) optionId = (await db.quoteOption.create({ data: { quoteId, name: "Option A", order: 0, selected: true } })).id;
   const base = await db.quoteLineItem.aggregate({ where: { optionId, OR: [{ designKey: null }, { designKey: { not: BBQ_KEY } }] }, _max: { order: true } });
   const start = (base._max.order ?? -1) + 1;
   await db.$transaction([
-    db.quoteLineItem.deleteMany({ where: { option: { quoteId }, designKey: BBQ_KEY } }),
-    db.quoteLineItem.createMany({ data: lines.map((l) => ({ ...l, order: start + l.order, optionId: optionId!, designKey: BBQ_KEY })) }),
+    db.quoteLineItem.deleteMany({ where: { optionId, designKey: BBQ_KEY } }),
+    db.quoteLineItem.createMany({ data: lines.map((l) => ({ ...l, order: start + l.order, optionId, designKey: BBQ_KEY })) }),
   ]);
   // Operations & Logistics once per quote, in-town or out-of-town (David 2026-12-09: designer-only quotes had none)
   await ensureOps(quoteId).catch((e) => console.error("ops line", e));

@@ -18,10 +18,10 @@ type Props = {
   downPercent?: number;
   incentive?: { amount: number; label: string; endsAt: string } | null;
   yardUrl?: string | null;
-  /** The 3D pergola design, when the quote has one. */
-  pergola?: React.ReactNode;
-  /** The 3D BBQ island / fire pit design, when the quote has one. */
-  bbq?: React.ReactNode;
+  /** The 3D pergola design of each option that has one, by option id (each option has its own, David 2026-12-15). */
+  pergola?: Record<string, React.ReactNode>;
+  /** The 3D BBQ island / fire pit design of each option that has one, by option id. */
+  bbq?: Record<string, React.ReactNode>;
   nextSteps?: React.ReactNode;
   /** The contract terms and deposit rules, shown at the signature: signing the proposal signs the contract too. */
   terms?: React.ReactNode;
@@ -55,7 +55,7 @@ function build(opt: ProposalOption): { sections: Section[]; addOns: ProposalLine
   return { sections: sections.filter((s) => s.blocks.length), addOns, adjustments };
 }
 
-export function QuoteProposal({ token, options: baseOptions, discount, showLinePrices, monthlyFactor, locked, approvedOptionId, present, respond, onSelect, downPercent = 0, incentive = null, yardUrl = null, pergola = null, bbq = null, nextSteps, terms, termsText = null }: Props) {
+export function QuoteProposal({ token, options: baseOptions, discount, showLinePrices, monthlyFactor, locked, approvedOptionId, present, respond, onSelect, downPercent = 0, incentive = null, yardUrl = null, pergola, bbq, nextSteps, terms, termsText = null }: Props) {
   const [optId, setOptId] = useState(approvedOptionId ?? baseOptions[0]?.id);
   // Color/material picks: key "lineId|groupId" -> option id. Price differences are applied on top of what the server already added.
   const [sel, setSel] = useState<Record<string, string>>({});
@@ -173,16 +173,16 @@ export function QuoteProposal({ token, options: baseOptions, discount, showLineP
             <figcaption className="px-6 py-3 text-sm text-slate-500">{opt.imageUrl ? `Your design · ${opt.name}` : "Your yard today"}</figcaption>
           </figure>
         )}
-        {pergola && (
+        {pergola?.[opt.id] && (
           <section className="space-y-3 rounded-3xl bg-white p-5 sm:p-6">
             <h3 className="text-xl font-semibold text-slate-900">Your pergola</h3>
-            {pergola}
+            {pergola[opt.id]}
           </section>
         )}
-        {bbq && (
+        {bbq?.[opt.id] && (
           <section className="space-y-3 rounded-3xl bg-white p-5 sm:p-6">
             <h3 className="text-xl font-semibold text-slate-900">Your outdoor kitchen</h3>
-            {bbq}
+            {bbq[opt.id]}
           </section>
         )}
 

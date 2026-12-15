@@ -5,6 +5,7 @@ import { cleanDesign, MAX_PERGOLAS, packPergolas, pergolaImageSource, pergolasOf
 import { cleanBbq, type BbqDesign } from "@/lib/bbq-design";
 import { syncPergolaLines } from "@/lib/pergola";
 import { syncBbqLines } from "@/lib/bbq";
+import { designOption } from "@/lib/option-designs";
 
 /*
  * Pergola / Outdoor kitchen / Fire pit builders inside the site drawing (David 2026-12-05).
@@ -15,12 +16,17 @@ import { syncBbqLines } from "@/lib/bbq";
 
 export type DesignKind = "pergola" | "bbq";
 
-/** The drawing's quote while it can still change (a draft), else null. */
+/**
+ * The drawing's quote while it can still change (a draft), else null, with the designs of the drawing's own option
+ * (each option has its own designs, David 2026-12-15).
+ */
 export async function drawingQuote(drawingId: string) {
   const d = await db.siteDrawing.findUnique({ where: { id: drawingId }, select: { quoteId: true, optionId: true } });
   if (!d?.quoteId) return null;
-  const q = await db.quote.findUnique({ where: { id: d.quoteId }, select: { id: true, number: true, status: true, pergolaDesign: true, bbqDesign: true } });
-  return q && q.status === "draft" ? { ...q, optionId: d.optionId } : null;
+  const q = await db.quote.findUnique({ where: { id: d.quoteId }, select: { id: true, number: true, status: true } });
+  if (!q || q.status !== "draft") return null;
+  const opt = await designOption(q.id, d.optionId);
+  return { ...q, optionId: opt.id, pergolaDesign: opt.pergolaDesign, bbqDesign: opt.bbqDesign };
 }
 
 /** The designs this drawing's Pergola / Outdoor kitchen / Fire pit tools open with. */
@@ -29,8 +35,8 @@ export async function drawingDesigns(drawingId: string): Promise<{ pergolas: Per
   const drafts = await db.pergolaDraft.findMany({ where: { drawingId, linkedAt: null }, orderBy: { updatedAt: "desc" }, select: { kind: true, design: true } });
   const draft = (k: DesignKind) => drafts.find((x) => x.kind === k)?.design ?? null;
   // a quote that was already sent: a new quote gets made next time, starting from what was sent
-  const sent = q ? null : await db.siteDrawing.findUnique({ where: { id: drawingId }, select: { quoteId: true } })
-    .then((d) => (d?.quoteId ? db.quote.findUnique({ where: { id: d.quoteId }, select: { pergolaDesign: true, bbqDesign: true } }) : null));
+  const sent = q ? null : await db.siteDrawing.findUnique({ where: { id: drawingId }, select: { optionId: true } })
+    .then((d) => (d?.optionId ? db.quoteOption.findUnique({ where: { id: d.optionId }, select: { pergolaDesign: true, bbqDesign: true } }) : null));
   const p = q ? q.pergolaDesign : draft("pergola") ?? sent?.pergolaDesign, b = q ? q.bbqDesign : draft("bbq") ?? sent?.bbqDesign;
   return { pergolas: pergolasOf(p), bbq: b ? cleanBbq(b) : null, quote: q?.number ?? null };
 }
@@ -51,13 +57,13 @@ export async function storeDrawingDesign(drawingId: string, customerId: string, 
     if (kind === "pergola") {
       const list = pergolasOf(q.pergolaDesign), n = at(list);
       source = pergolaImageSource(n);
-      await db.$transaction([db.quote.update({ where: { id: q.id }, data: { pergolaDesign: packPergolas(list) ?? undefined } }),
-        ...(pic ? [db.quoteImage.deleteMany({ where: { quoteId: q.id, source } }), db.quoteImage.create({ data: { quoteId: q.id, source, mime: pic.mime, data: pic.data } })] : [])]);
+      await db.$transaction([db.quoteOption.update({ where: { id: q.optionId }, data: { pergolaDesign: packPergolas(list) ?? undefined } }),
+        ...(pic ? [db.quoteImage.deleteMany({ where: { quoteId: q.id, optionId: q.optionId, source } }), db.quoteImage.create({ data: { quoteId: q.id, optionId: q.optionId, source, mime: pic.mime, data: pic.data } })] : [])]);
       await syncPergolaLines(q.id, list, q.optionId);
     } else {
       const design = cleanBbq(raw);
-      await db.$transaction([db.quote.update({ where: { id: q.id }, data: { bbqDesign: design } }),
-        ...(pic ? [db.quoteImage.deleteMany({ where: { quoteId: q.id, source } }), db.quoteImage.create({ data: { quoteId: q.id, source, mime: pic.mime, data: pic.data } })] : [])]);
+      await db.$transaction([db.quoteOption.update({ where: { id: q.optionId }, data: { bbqDesign: design } }),
+        ...(pic ? [db.quoteImage.deleteMany({ where: { quoteId: q.id, optionId: q.optionId, source } }), db.quoteImage.create({ data: { quoteId: q.id, optionId: q.optionId, source, mime: pic.mime, data: pic.data } })] : [])]);
       await syncBbqLines(q.id, design, q.optionId);
     }
     return { quoteId: q.id as string | null };
@@ -74,8 +80,8 @@ export async function storeDrawingDesign(drawingId: string, customerId: string, 
 }
 
 /**
- * "Make quote": the drawing's design drafts go onto the quote (design, picture and quote lines in the drawing's option)
- * and are marked linked. A quote that already has its own design keeps it unless the drawing has a newer one.
+ * "Make quote": the drawing's design drafts go onto the drawing's option (design, picture and quote lines) and are marked
+ * linked. An option that already has its own design keeps it unless the drawing has a newer one.
  */
 export async function pushDrawingDesigns(drawingId: string, quoteId: string, optionId: string) {
   const drafts = await db.pergolaDraft.findMany({ where: { drawingId, linkedAt: null }, orderBy: { updatedAt: "desc" } });
@@ -84,14 +90,14 @@ export async function pushDrawingDesigns(drawingId: string, quoteId: string, opt
     if (done.has(d.kind) || !d.design) continue;
     done.add(d.kind);
     const source = d.kind === "pergola" ? "pergola3d" : "bbq3d";
-    const pic = d.imageData && d.imageMime ? [db.quoteImage.deleteMany({ where: { quoteId, source } }), db.quoteImage.create({ data: { quoteId, source, mime: d.imageMime, data: d.imageData } })] : [];
+    const pic = d.imageData && d.imageMime ? [db.quoteImage.deleteMany({ where: { quoteId, optionId, source } }), db.quoteImage.create({ data: { quoteId, optionId, source, mime: d.imageMime, data: d.imageData } })] : [];
     if (d.kind === "pergola") {
       const list = pergolasOf(d.design);
-      await db.$transaction([db.quote.update({ where: { id: quoteId }, data: { pergolaDesign: packPergolas(list) ?? undefined } }), ...pic]);
+      await db.$transaction([db.quoteOption.update({ where: { id: optionId }, data: { pergolaDesign: packPergolas(list) ?? undefined } }), ...pic]);
       await syncPergolaLines(quoteId, list, optionId);
     } else {
       const design = cleanBbq(d.design);
-      await db.$transaction([db.quote.update({ where: { id: quoteId }, data: { bbqDesign: design } }), ...pic]);
+      await db.$transaction([db.quoteOption.update({ where: { id: optionId }, data: { bbqDesign: design } }), ...pic]);
       await syncBbqLines(quoteId, design, optionId);
     }
   }

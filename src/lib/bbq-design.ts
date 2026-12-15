@@ -11,7 +11,8 @@
  *  - an optional raised backsplash with bar seating;
  *  - the grill and accessories come from the price book's BBQ Kitchen items and can be dragged around on the 3D model;
  *  - a fire pit builder in the same tool: square or rectangle, built like the islands (stucco or stacked stone, countertop
- *    cap), no taller than 20″, priced like an island along its outside perimeter (David, 2026-12-03).
+ *    cap), no taller than 20″, priced like an island per linear foot of ONE side only, the longest side
+ *    (a 4×4 pit = 4 lin ft; David, 2026-12-14; was the outside perimeter).
  *
  * Shared by the server and the browser: no database code here.
  */
@@ -451,6 +452,8 @@ export const barFeet = (i: Island) => (i.bar ? islandLength(i) : 0) + (i.shape =
 /** Fire pit footprint (feet): w side to side, d front to back. */
 export const pitFoot = (p: Firepit) => ({ w: p.length, d: p.style === "square" ? p.length : p.width });
 export const pitPerimeter = (p: Firepit) => { const f = pitFoot(p); return 2 * (f.w + f.d); };
+/** Linear feet a fire pit is charged for (price and cost): one side only, the longest (David 2026-12-14: a 4×4 pit = 4 lin ft). */
+export const pitPricedFeet = (p: Firepit) => { const f = pitFoot(p); return Math.max(f.w, f.d); };
 export const pitSizeWords = (p: Firepit) => { const f = pitFoot(p); return `${ft(f.w)} × ${ft(f.d)}, ${Math.round(p.height * 12)}″ tall`; };
 export const FIREPIT_LABEL: Record<FirepitStyle, string> = { square: "Square fire pit", rect: "Rectangle fire pit" };
 
@@ -569,14 +572,14 @@ export const DEFAULT_BBQ_CHOICES = {
 /**
  * Prices (David, 2026-12-03): island $675 per linear foot at 3 ft deep with stucco (the price book's "Custom Outdoor Kitchen
  * Island" item, Ryze cost $350); stacked stone +$65 per sq ft of facing; bar seating backsplash +$20 per linear foot; fire
- * pits priced like the island along their outside perimeter. Accessories always use their own price book price and cost.
+ * pits priced like the island per linear foot of one side (the longest; 2026-12-14). Accessories always use their own price book price and cost.
  */
 export type BbqPrices = { islandPerFt: number; stonePerSqft: number; barPerFt: number; pitGas: number; gasLine: number; permit: number; delivery: number };
 export const DEFAULT_BBQ_PRICES: BbqPrices = { islandPerFt: 675, stonePerSqft: 65, barPerFt: 20, pitGas: 0, gasLine: 2900, permit: 0, delivery: 600 };
 export type BbqCosts = Omit<BbqPrices, "permit">;
 export const DEFAULT_BBQ_COSTS: BbqCosts = { islandPerFt: 350, stonePerSqft: 0, barPerFt: 0, pitGas: 0, gasLine: 0, delivery: 0 };
 export const BBQ_PRICE_LABELS: Record<keyof BbqPrices, [string, string]> = {
-  islandPerFt: ["Island and fire pit, per linear foot", "Islands: 3 ft deep, stucco, countertop; L shapes count both legs (corner once). Fire pits: their outside perimeter."],
+  islandPerFt: ["Island and fire pit, per linear foot", "Islands: 3 ft deep, stucco, countertop; L shapes count both legs (corner once). Fire pits: one side only (the longest), so a 4×4 pit is 4 ft."],
   stonePerSqft: ["Stacked stone facing, per sq ft (extra)", "Over the stucco price, for the sides picked as stacked stone"],
   barPerFt: ["Bar seating backsplash, per linear foot (extra)", "Raised to 42″ with a bar top overhang"],
   pitGas: ["Gas burner for a fire pit (each)", "Burner, fire glass and key valve"],
@@ -646,9 +649,9 @@ export function bbqLines(d: BbqDesign, price: BbqPrices, cost: BbqCosts, acc: Ma
     if (!p.style) return;
     const name = d.firepits.length > 1 ? ` ${n + 1}` : "";
     const fin = p.finish === "stone" ? "stacked stone" : "stucco";
-    const per = pitPerimeter(p);
+    const per = pitPricedFeet(p);
     add({ name: `${p.style === "square" ? "Square" : "Rectangle"} fire pit${name}, ${per} lin ft`, unit: "LINFT", quantity: per, unitPrice: price.islandPerFt, unitCost: cost.islandPerFt, section: "Fire pit",
-      qtyNote: `${per} lin ft (outside perimeter)`,
+      qtyNote: `${per} lin ft (one side)`,
       description: `${pitSizeWords(p)}. Steel frame, ${fin} facing, ${pitCap(d) ? `${pitCap(d)} tile` : "tile"} cap.` });
     if (p.fuel === "gas") add({ name: `Gas fire pit burner${name}`, unit: "EACH", quantity: 1, unitPrice: price.pitGas, unitCost: cost.pitGas, section: "Fire pit", description: "Burner, fire glass and key valve." });
   });

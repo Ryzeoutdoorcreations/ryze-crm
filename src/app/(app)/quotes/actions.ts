@@ -18,6 +18,7 @@ import { pergolaSendBlock } from "@/lib/pergola";
 import { WORK_DESC_LOCKED } from "@/lib/work-description";
 import { bbqSendBlock } from "@/lib/bbq";
 import { createDraftQuote } from "@/lib/quote-create";
+import { copyOptionDrawings, copyOptionPics } from "@/lib/option-designs";
 import { optionTotals, applyDiscount, bestOption, offOriginal, raiseFor } from "@/lib/quote-math";
 import { advanceDeal } from "@/lib/sales-flow";
 import { markRanFromQuote } from "@/lib/leads";
@@ -52,15 +53,29 @@ export async function createQuote(formData: FormData) {
   redirect(`/quotes/${q.id}`);
 }
 
+type CopyableLine = Prisma.QuoteLineItemGetPayload<{ include: { selections: true } }>;
+/** One quote line as it is (design lines, choices, sections and picks included), for copying a quote or an option. */
+const copyLine = (l: CopyableLine) => ({ productId: l.productId, name: l.name, description: l.description, quantity: l.quantity, unit: l.unit, unitPrice: l.unitPrice, unitCost: l.unitCost,
+  isOptional: l.isOptional, choiceGroup: l.choiceGroup, section: l.section, qtyNote: l.qtyNote, designKey: l.designKey, turfRolls: l.turfRolls, townUp: l.townUp, raiseUp: l.raiseUp, order: l.order,
+  selections: { create: l.selections.map((x) => ({ groupId: x.groupId, optionId: x.optionId, appliedDiff: x.appliedDiff, pickedBy: x.pickedBy })) } });
+
 export async function addOption(formData: FormData) {
   const session = await requireAccess("quotes", "edit");
   const { user } = session;
   const quoteId = str(formData, "quoteId"), copyFrom = str(formData, "copyFrom");
   await ownQuote(session, quoteId);
   const count = await db.quoteOption.count({ where: { quoteId } });
-  const source = copyFrom ? await db.quoteOption.findUnique({ where: { id: copyFrom }, include: { lineItems: true } }) : null;
+  const source = copyFrom ? await db.quoteOption.findFirst({ where: { id: copyFrom, quoteId }, include: { lineItems: { orderBy: { order: "asc" }, include: { selections: true } } } }) : null;
+  // "Duplicate Option A" (David 2026-12-15): the copy gets its own designs (3D pergola / BBQ and site drawing) to change
+  // without touching Option A, plus every line as it is, design lines and picks included.
   const o = await db.quoteOption.create({ data: { quoteId, name: OPTION_NAMES[count] ?? `Option ${count + 1}`, order: count,
-    lineItems: source ? { create: source.lineItems.map((l) => ({ productId: l.productId, name: l.name, description: l.description, quantity: l.quantity, unit: l.unit, unitPrice: l.unitPrice, unitCost: l.unitCost, isOptional: l.isOptional, order: l.order, townUp: l.townUp, raiseUp: l.raiseUp })) } : undefined } });
+    ...(source?.pergolaDesign ? { pergolaDesign: source.pergolaDesign } : {}), ...(source?.bbqDesign ? { bbqDesign: source.bbqDesign } : {}),
+    lineItems: source ? { create: source.lineItems.map(copyLine) } : undefined } });
+  if (source) {
+    await copyOptionPics(quoteId, source.id, quoteId, o.id);
+    // Make quote names the option after its drawing, so the copied drawing takes the new option's name
+    await copyOptionDrawings(source.id, quoteId, o.id, user.id, (n) => (n === source.name ? o.name : `${n} (${o.name})`));
+  }
   await audit(user.id, "quote", quoteId, "add_option", { optionId: o.id, copiedFrom: copyFrom || null });
   await recalc(quoteId);
   redirect(`/quotes/${quoteId}?option=${o.id}`);
@@ -383,15 +398,19 @@ export async function copyQuote(formData: FormData) {
   const last = await db.quote.aggregate({ _max: { number: true } });
   const q = await db.quote.create({ data: { number: (last._max.number ?? 0) + 1, title: src.title, status: "draft", customerId: src.customerId, propertyId: src.propertyId,
     opportunityId: opp && !opp.stage.isWon && !opp.stage.isLost ? opp.id : null, createdById: user.id, notes: `Copied from quote #${src.number}`,
-    expiresAt: new Date(Date.now() + expiryDays * 86_400_000), outOfTown: src.outOfTown, raisePercent: src.raisePercent, workDescription: src.workDescription, ...(src.pergolaDesign ? { pergolaDesign: src.pergolaDesign } : {}), ...(src.bbqDesign ? { bbqDesign: src.bbqDesign } : {}),
-    options: { create: src.options.map((o) => ({ name: o.name, order: o.order, lineItems: { create: o.lineItems.map((l) => ({ productId: l.productId, name: l.name, description: l.description,
-      quantity: l.quantity, unit: l.unit, unitPrice: l.unitPrice, unitCost: l.unitCost, isOptional: l.isOptional, choiceGroup: l.choiceGroup, section: l.section, qtyNote: l.qtyNote, designKey: l.designKey, turfRolls: l.turfRolls, townUp: l.townUp, raiseUp: l.raiseUp, order: l.order,
-      selections: { create: l.selections.map((x) => ({ groupId: x.groupId, optionId: x.optionId, appliedDiff: x.appliedDiff, pickedBy: x.pickedBy })) } })) } })) } } });
-  // The 3D pergola design's picture comes along too, so the copy's proposal shows it right away.
-  for (const source of ["pergola3d", "pergola3d:2", "pergola3d:3", "pergola3d:4", "bbq3d"]) {
-    const pic = await db.quoteImage.findFirst({ where: { quoteId: src.id, source }, orderBy: { createdAt: "desc" }, select: { mime: true, data: true } });
-    if (pic) await db.quoteImage.create({ data: { quoteId: q.id, source, mime: pic.mime, data: pic.data } });
+    expiresAt: new Date(Date.now() + expiryDays * 86_400_000), outOfTown: src.outOfTown, raisePercent: src.raisePercent, workDescription: src.workDescription } });
+  // Each option comes over with its own copy of its designs (David 2026-12-15): 3D pergola / BBQ designs and their
+  // pictures, and the site drawings as new drawings of the copy's own, so changing the copy never changes the original.
+  for (const o of src.options) {
+    const copy = await db.quoteOption.create({ data: { quoteId: q.id, name: o.name, order: o.order, selected: o.selected,
+      ...(o.pergolaDesign ? { pergolaDesign: o.pergolaDesign } : {}), ...(o.bbqDesign ? { bbqDesign: o.bbqDesign } : {}),
+      lineItems: { create: o.lineItems.map(copyLine) } } });
+    await copyOptionPics(src.id, o.id, q.id, copy.id);
+    await copyOptionDrawings(o.id, q.id, copy.id, user.id);
   }
+  // quote-wide pictures (the yard photo) come along too
+  const yard = await db.quoteImage.findMany({ where: { quoteId: src.id, optionId: null, lineItemId: null, source: "yard" }, orderBy: { createdAt: "asc" }, select: { source: true, mime: true, data: true } });
+  for (const pic of yard) await db.quoteImage.create({ data: { quoteId: q.id, source: pic.source, mime: pic.mime, data: pic.data } });
   await audit(user.id, "quote", q.id, "copy", { from: src.id });
   await markRanFromQuote(q, user.id);
   await recalc(q.id);

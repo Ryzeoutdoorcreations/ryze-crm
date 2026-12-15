@@ -15,10 +15,15 @@ import { drawingDesigns } from "@/lib/drawing-design-store";
 import { bbqPalette, cleanBbq } from "@/lib/bbq-design";
 import type { YardDesigns } from "@/components/site-drawing/yard-3d";
 
-/** The client's 3D pergola and BBQ designs for View in 3D: from the drawing's own quote first, else their latest quote with one. */
-async function yardDesigns(customerId: string, quoteId: string | null): Promise<YardDesigns> {
-  const qs = await db.quote.findMany({ where: { customerId }, orderBy: { number: "desc" }, take: 40, select: { id: true, number: true, pergolaDesign: true, bbqDesign: true } });
-  const ordered = [...qs.filter((q) => q.id === quoteId), ...qs.filter((q) => q.id !== quoteId)];
+/**
+ * The client's 3D pergola and BBQ designs for View in 3D: from the drawing's own option first, then the rest of its quote,
+ * else their latest quote with one (each option has its own designs, David 2026-12-15).
+ */
+async function yardDesigns(customerId: string, quoteId: string | null, optionId: string | null): Promise<YardDesigns> {
+  const qs = await db.quote.findMany({ where: { customerId }, orderBy: { number: "desc" }, take: 40,
+    select: { id: true, number: true, options: { orderBy: { order: "asc" }, select: { id: true, pergolaDesign: true, bbqDesign: true } } } });
+  const ordered = [...qs.filter((q) => q.id === quoteId), ...qs.filter((q) => q.id !== quoteId)]
+    .flatMap((q) => [...q.options.filter((o) => o.id === optionId), ...q.options.filter((o) => o.id !== optionId)].map((o) => ({ ...o, number: q.number })));
   const pq = ordered.find((q) => q.pergolaDesign && cleanDesign(q.pergolaDesign).width), bq = ordered.find((q) => q.bbqDesign && (cleanBbq(q.bbqDesign).islands.length || cleanBbq(q.bbqDesign).firepits.length));
   const pergola = pq ? (() => { const design = cleanDesign(pq.pergolaDesign); return pergolaChoices().then((c) => ({ design, palette: designPalette(design, c), quote: pq.number })); })() : null;
   // item prices and costs stay on the server
@@ -46,7 +51,7 @@ export default async function DrawingPage({ params }: { params: Promise<{ id: st
     drawingLineLooks(),
     drawingFills(),
     drawingSections(),
-    yardDesigns(d.customerId, d.quoteId).catch(() => ({ pergola: null, bbq: null })),
+    yardDesigns(d.customerId, d.quoteId, d.optionId).catch(() => ({ pergola: null, bbq: null })),
     // the Pergola / Outdoor kitchen / Fire pit builders inside the drawing (David 2026-12-05)
     drawingDesigns(d.id).catch(() => ({ pergolas: [], bbq: null, quote: null })),
     pergolaChoices(), bbqChoices(), bbqPrices(), kitchenProducts(false), pergolaPrices(),

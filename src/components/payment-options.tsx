@@ -2,7 +2,6 @@ import Link from "next/link";
 import { db } from "@/lib/db";
 import { goodleapReady, paymentOptions, pretty } from "@/lib/goodleap";
 import { depositFor } from "@/lib/contracts";
-import { sendApplicationAction } from "@/app/(app)/financing/actions";
 
 /**
  * GoodLeap on a quote: monthly payment options for the total, and "Send GoodLeap application" (ShareApp link by email).
@@ -43,23 +42,7 @@ export async function PaymentOptions({ quoteId, amount, email, canSend }: { quot
           <p><Link href={`/customers/${sent[0].customerId}?tab=details#financing`} className="font-medium text-violet-700 underline">See the loan on the customer</Link> (status is checked every hour, or tap Check now there).</p>
         </div>
       )}
-      {canSend && res.options.length > 0 && (
-        <form action={sendApplicationAction} className="space-y-2 border-t border-slate-100 pt-3">
-          <input type="hidden" name="quoteId" value={quoteId} />
-          <p className="font-medium text-slate-800">Send the customer a GoodLeap application</p>
-          <label className="block text-xs text-slate-600">Loan program
-            <select name="offerId" required className="mt-0.5 block w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm">
-              {res.options.map((o) => <option key={o.offerId} value={o.offerId}>{o.name}{o.monthly ? ` (${money(o.monthly)}/mo)` : ""}</option>)}</select></label>
-          <label className="block text-xs text-slate-600">Customer email
-            <input name="email" type="email" required defaultValue={email ?? ""} className="mt-0.5 block w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm" /></label>
-          <button name="here" value="1" className="w-full rounded-md bg-violet-700 px-3 py-2 text-sm font-medium text-white">
-            <span className="block">Apply now on this iPad ({money(financed)})</span>
-            <span className="block text-xs font-normal text-violet-100">Pass device to homeowner</span>
-          </button>
-          <button className="w-full rounded-md border border-violet-300 px-3 py-2 text-sm font-medium text-violet-800">Email the application instead</button>
-          <p className="text-xs text-slate-400">Apply now opens GoodLeap&apos;s secure application right here so the customer can fill it out with you (their SSN and income go only to GoodLeap). Or GoodLeap emails them the link. Either way the loan shows up on this customer automatically.</p>
-        </form>
-      )}
+      {canSend && <p className="border-t border-slate-100 pt-3 text-xs text-slate-500">To apply, use the GoodLeap app. Then link the loan on the customer&apos;s page (Financing → Link a GoodLeap loan) so RyzeOS tracks it.</p>}
     </div>
   );
 }

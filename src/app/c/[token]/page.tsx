@@ -6,13 +6,13 @@ import { getSession } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { getSetting } from "@/lib/settings";
 import { contractReadiness, lenderName, markFinancingApproved, markFinancingDeclined, otherLenders, recordDeposit, requestDepositWaiver, scheduleInstall, signContract, canChoosePayment, choosePaymentMethod, depositPercentFor } from "@/lib/contracts";
-import { goodleapReady, paymentOptions, refreshLoan, sendApplication } from "@/lib/goodleap";
+import { refreshLoan } from "@/lib/goodleap";
 import { ContractBody } from "@/components/contract-body";
 import { InstallPhotos } from "@/components/photos/install-photos";
 import { installPhotoGate } from "@/lib/photos";
 import { NextSteps } from "@/components/next-steps";
 import { SignForm } from "./sign-form";
-import { confirmReturn, payableNow, stripeSite } from "@/lib/stripe";
+import { confirmReturn, payableNow } from "@/lib/stripe";
 import { justPaidOnline } from "@/lib/patriot";
 import { onlinePayReady, onlineProvider } from "@/lib/online-pay";
 import { PayOnline } from "@/components/pay-online";
@@ -79,24 +79,6 @@ async function askNoDeposit(formData: FormData) {
   try { await requestDepositWaiver(c.id, String(formData.get("reason") ?? ""), s!.user.id); }
   catch (e) { back(token, present, err((e as Error).message)); }
   back(token, present);
-}
-
-/** GoodLeap's secure application, emailed to the customer. The rep or the customer can send it. */
-async function startFinancing(formData: FormData) {
-  "use server";
-  const { token, present, c, s, rep } = await load(formData);
-  if (!c || c.status !== "signed" || c.paymentMethod !== "financing") return back(token, present);
-  let msg = "sent=1", link: string | null = null;
-  // "Apply now on this iPad" (rep only): open GoodLeap's application right away; GoodLeap sends them back here after.
-  const here = rep && !!formData.get("here");
-  try {
-    const r = await sendApplication({ quoteId: c.quoteId, offerId: String(formData.get("offerId") ?? ""), email: String(formData.get("email") ?? ""), here,
-      returnUrl: `${stripeSite(await headers())}/c/${token}${present ? "?present=1&" : "?"}applied=1#top` }, rep ? s!.user.id : null);
-    if (here) link = r.link;
-  }
-  catch (e) { msg = err((e as Error).message); }
-  if (link) redirect(link);
-  back(token, present, msg);
 }
 
 /** Rep only: re-check GoodLeap, or record that GoodLeap approved the loan (seen in the GoodLeap portal). */
@@ -196,7 +178,6 @@ export default async function PublicContract({ params, searchParams }: { params:
   const loan = signed && financing && goodleap ? await db.financingLoan.findFirst({ where: { quoteId: c.quoteId }, orderBy: { createdAt: "desc" } }) : null;
   // Training practice customers never reach GoodLeap: the rep practices with the "approved it" button instead.
   const practice = c.customer.isTest;
-  const offers = !practice && signed && financing && goodleap && !r?.financingOk && (!loan || rep) && (await goodleapReady()) ? (await paymentOptions(Math.max(total - deposit, 0)).catch(() => null))?.options ?? [] : [];
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
   const pretty = (s: string | null) => (s ?? "").toLowerCase().replace(/_/g, " ");
 
@@ -345,25 +326,9 @@ export default async function PublicContract({ params, searchParams }: { params:
                 <p className="text-slate-600">{loan.goodleapLoanId ? `Application received by GoodLeap (${pretty(loan.status)}).` : `Application emailed to ${loan.shareEmail}.`}{" "}
                   {rep ? "Once GoodLeap approves it, this moves on by itself, or mark it approved below." : "Check your email to finish it. We'll move ahead as soon as GoodLeap approves it."}
                   {loan.shareLink && !loan.goodleapLoanId && <> <a href={loan.shareLink} className="font-medium text-violet-700 underline">{rep ? "Open the application on this iPad" : "Open your application"}</a></>}</p>
-              ) : <p className="text-slate-600">{rep ? "Send GoodLeap's secure application to the customer's email. They apply on their phone; RyzeOS never sees their SSN or income." : "Apply with GoodLeap: we'll email you their secure application. It takes a few minutes on your phone."}</p>}
+              ) : <p className="text-slate-600">{rep ? "Have the customer apply in the GoodLeap app, then mark it approved below once GoodLeap approves it." : "Your project consultant will help you apply with GoodLeap. We'll move ahead as soon as GoodLeap approves it."}</p>}
             </div>
-            {sp.sent && <p className="rounded-lg bg-green-50 p-3 text-green-800">Application sent. Check the email inbox for a message from GoodLeap.</p>}
-            {sp.applied && <p className="rounded-lg bg-green-50 p-3 text-green-800">Back from GoodLeap. Once it approves, this moves on by itself. Tap Check GoodLeap now to see the decision.</p>}
-            {offers.length > 0 && (
-              <form action={startFinancing} className="grid gap-3 sm:grid-cols-2">
-                {hidden}
-                <label className="text-sm font-medium text-slate-700">Loan program<select name="offerId" className={field}>
-                  {offers.map((o) => <option key={o.offerId} value={o.offerId}>{o.name}{o.monthly ? ` ($${o.monthly.toFixed(2)}/mo)` : ""}</option>)}</select></label>
-                <label className="text-sm font-medium text-slate-700">{rep ? "Customer email" : "Your email"}<input name="email" type="email" required defaultValue={loan?.shareEmail ?? c.customer.email ?? ""} className={field} /></label>
-                {rep && <button name="here" value="1" className={`${btn} sm:col-span-2`}>
-                  <span className="block">Apply now on this iPad</span>
-                  <span className="block text-xs font-normal opacity-80">Pass device to homeowner</span>
-                </button>}
-                <button className={rep ? "rounded-xl border border-slate-300 px-5 py-3 font-medium sm:col-span-2" : `${btn} sm:col-span-2`}>{loan ? "Email it again" : rep ? "Email the application instead" : "Email application"}</button>
-              </form>
-            )}
-            {practice && <p className="rounded-lg border border-violet-200 bg-violet-50 p-3 text-sm text-violet-900">🎓 Practice customer: nothing goes to GoodLeap. On a real deal you&apos;d send the application here. Tap the green button to practice the next step.</p>}
-            {!practice && goodleap && !offers.length && !loan && <p className="text-sm text-slate-500">{rep ? "GoodLeap isn't connected yet, so send the application from GoodLeap as usual, then mark it approved here." : "Your project consultant will send your GoodLeap application."}</p>}
+            {practice && <p className="rounded-lg border border-violet-200 bg-violet-50 p-3 text-sm text-violet-900">🎓 Practice customer: nothing goes to GoodLeap. On a real deal the customer applies in the GoodLeap app. Tap the green button to practice the next step.</p>}
             {rep && (
               <form action={financingStatus} className="flex flex-wrap gap-2 border-t border-slate-100 pt-4">
                 {hidden}

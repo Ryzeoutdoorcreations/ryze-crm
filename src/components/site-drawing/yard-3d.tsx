@@ -17,7 +17,7 @@ import { buildPergola, dims as pergolaDims, type Palette } from "@/components/pe
 import { build as buildBbq, bounds as bbqBounds, stoneLook } from "@/components/bbq/bbq-3d";
 import type { PergolaDesign } from "@/lib/pergola-design";
 import type { Accessory, BbqDesign, BbqPalette } from "@/lib/bbq-design";
-import { isPuttingFlag, coversOf, cutOut, BLOCK_H_IN, BLOCK_L_IN, blockOf, wallLayers, wallColor, stoneOf, stoneWallH, STONE_COLORS, type StoneFace, categoryForProduct, layerCategory, topFirst, categoryOf, paverOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
+import { isPuttingFlag, isPuttName, coversOf, cutOut, BLOCK_H_IN, BLOCK_L_IN, blockOf, wallLayers, wallColor, stoneOf, stoneWallH, STONE_COLORS, type StoneFace, categoryForProduct, layerCategory, topFirst, categoryOf, paverOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
 import { builtInFill, fillFor, type Fill, type SwatchProduct } from "./textures";
 import { centroid, makeFrame, pointInPoly, polyArea, type XY } from "./geometry";
 import { bbqPieces, boxCenter, modelSpot, pergolaPieces, turnedCenter } from "@/lib/drawing-designs";
@@ -507,7 +507,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
     const areaMesh = (pts: XY[], holes: XY[][], k: string, s: Shape | null, fill: Fill | null, color: string): THREE.Object3D => {
       const up = raisedFt(s);
       // a putting green however it was set up: its type, its fill, or a turf area whose own name / first item says putting
-      if (!up && (k === "putting_green" || fill?.key === "putting_green" || (s && /turf/.test(k) && /putting/i.test(`${s.label} ${products.get(s.items[0]?.productId ?? "")?.name ?? ""}`)))) return greenMesh(pts, holes, s);
+      if (!up && (k === "putting_green" || fill?.key === "putting_green" || (s && /turf/.test(k) && isPuttName(`${s.label} ${products.get(s.items[0]?.productId ?? "")?.name ?? ""}`)))) return greenMesh(pts, holes, s);
       // raised: the top sits just above the wall's top, so it reads flush with the wall in 3D
       const h = up ? up + 0.03 : /pavers|concrete/.test(k) ? 0.15 : /turf|putting/.test(k) ? 0.07 : k === "planter" ? 0.05 : 0.03;
       let top: THREE.Material;

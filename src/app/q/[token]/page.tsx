@@ -24,7 +24,8 @@ import { BbqShowcase } from "@/components/bbq/bbq-showcase";
 import { bbqChoices, kitchenProducts } from "@/lib/bbq";
 import { bbqPalette, cleanBbq } from "@/lib/bbq-design";
 import { pergolaChoices } from "@/lib/pergola";
-import { cleanDesign, pergolasOf, pergolaImageSource, designPalette } from "@/lib/pergola-design";
+import { pergolasOf, pergolaImageSource, designPalette } from "@/lib/pergola-design";
+import { isDesignPic } from "@/lib/option-designs";
 
 // Public customer page for a quote. No login; the unguessable token is the key. ?present=1 is the rep's in-home mode.
 
@@ -151,7 +152,7 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
   // Once approved, show only what they picked.
   const shown = done && q.approvedOptionId ? q.options.filter((o) => o.id === q.approvedOptionId) : q.options;
   const options: ProposalOption[] = shown.filter((o) => o.lineItems.length).map((o) => ({
-    id: o.id, name: o.name, imageUrl: (() => { const img = q.images.find((i) => i.optionId === o.id && !i.lineItemId && !i.source?.startsWith("arcsitepdf:")); return img ? `/q/${token}/image/${img.id}` : null; })(),
+    id: o.id, name: o.name, imageUrl: (() => { const img = q.images.find((i) => i.optionId === o.id && !i.lineItemId && !i.source?.startsWith("arcsitepdf:") && !isDesignPic(i.source)); return img ? `/q/${token}/image/${img.id}` : null; })(),
     lines: o.lineItems.filter((l) => !(done && l.isOptional)).map((l) => ({ id: l.id, name: l.name, description: l.description, qty: Number(l.quantity), unit: UNIT[l.unit] ?? "", qtyNote: l.qtyNote,
       unitPrice: Number(l.unitPrice), amount: Math.round(Number(l.quantity) * Number(l.unitPrice) * 100) / 100, isOptional: done ? false : l.isOptional, choiceGroup: done ? null : l.choiceGroup,
       section: l.section, selections: sels.get(l.id) ?? [], imageUrl: (() => { const img = q.images.find((i) => i.lineItemId === l.id); return img ? `/q/${token}/image/${img.id}` : l.productId && productImg.get(l.productId) ? `/q/${token}/product/${productImg.get(l.productId)}` : null; })() })),
@@ -177,21 +178,27 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
 
   // The same banner for every client (Settings > Presentation); the job's drawing shows under "Your project" instead.
   const banner = await proposalBanner();
-  // The rep's 3D pergola design (2026-12-03): picture + selections, and the client can turn it around in 3D.
-  const pergolaDesign = q.pergolaDesign ? cleanDesign(q.pergolaDesign) : null;
-  // The 3D BBQ island / fire pit design (2026-12-03). Item prices and costs are left out of what the browser gets.
-  const bbqDesign = q.bbqDesign ? cleanBbq(q.bbqDesign) : null;
-  const bbqImg = q.images.find((i) => i.source === "bbq3d");
-  const bbq = bbqDesign ? <BbqShowcase design={bbqDesign} palette={bbqPalette(bbqDesign, await bbqChoices())} brand={BRAND} imageUrl={bbqImg ? `/q/${token}/image/${bbqImg.id}` : null}
-    accessories={(await kitchenProducts(false)).accessories.map((a) => ({ ...a, price: 0, description: null }))} /> : null;
+  // The rep's 3D pergola and BBQ designs (2026-12-03), one set per option (David 2026-12-15): the client sees the design
+  // of the option they're looking at. Item prices and costs are left out of what the browser gets.
+  const withPergola = shown.filter((o) => pergolasOf(o.pergolaDesign).length), withBbq = shown.filter((o) => o.bbqDesign);
+  const [pChoices, bChoices, kp] = await Promise.all([withPergola.length ? pergolaChoices() : null, withBbq.length ? bbqChoices() : null, withBbq.length ? kitchenProducts(false) : null]);
+  const bbq: Record<string, React.ReactNode> = {};
+  if (bChoices && kp) for (const o of withBbq) {
+    const design = cleanBbq(o.bbqDesign);
+    const img = q.images.find((i) => i.source === "bbq3d" && i.optionId === o.id);
+    bbq[o.id] = <BbqShowcase design={design} palette={bbqPalette(design, bChoices)} brand={BRAND} imageUrl={img ? `/q/${token}/image/${img.id}` : null}
+      accessories={kp.accessories.map((a) => ({ ...a, price: 0, description: null }))} />;
+  }
   // more than one pergola (David 2026-12-05): each one with its own picture, numbered
-  const pergolaList = pergolaDesign ? pergolasOf(q.pergolaDesign) : [];
-  const pChoices = pergolaList.length ? await pergolaChoices() : null;
-  const pergola = pergolaList.length && pChoices ? <div className="space-y-6">{pergolaList.map((d, n) => {
-    const img = q.images.find((i) => i.source === pergolaImageSource(n));
-    return <div key={n} className="space-y-2">{pergolaList.length > 1 && <h4 className="text-lg font-semibold text-slate-900">Pergola {n + 1}</h4>}
-      <PergolaShowcase design={d} palette={designPalette(d, pChoices)} imageUrl={img ? `/q/${token}/image/${img.id}` : null} brand={BRAND} /></div>;
-  })}</div> : null;
+  const pergola: Record<string, React.ReactNode> = {};
+  if (pChoices) for (const o of withPergola) {
+    const list = pergolasOf(o.pergolaDesign);
+    pergola[o.id] = <div className="space-y-6">{list.map((d, n) => {
+      const img = q.images.find((i) => i.source === pergolaImageSource(n) && i.optionId === o.id);
+      return <div key={n} className="space-y-2">{list.length > 1 && <h4 className="text-lg font-semibold text-slate-900">Pergola {n + 1}</h4>}
+        <PergolaShowcase design={d} palette={designPalette(d, pChoices)} imageUrl={img ? `/q/${token}/image/${img.id}` : null} brand={BRAND} /></div>;
+    })}</div>;
+  }
 
   return (
     <main style={{ ["--brand" as string]: BRAND }} className="min-h-screen bg-[#ecebe7] pb-10 print:bg-white">

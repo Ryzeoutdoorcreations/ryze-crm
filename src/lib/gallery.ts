@@ -69,8 +69,8 @@ export async function galleryJobs(opts: { manage: boolean }): Promise<GalleryJob
     select: { id: true, number: true, title: true, customerId: true, quoteId: true, completedAt: true, createdAt: true,
       galleryStyles: true, galleryStylesManual: true, galleryHidden: true, galleryCoverId: true,
       property: { select: { city: true } }, customer: { select: { billingCity: true } },
-      quote: { select: { approvedOptionId: true, pergolaDesign: true, bbqDesign: true,
-        options: { select: { id: true, selected: true, lineItems: { where: { isOptional: false }, orderBy: { order: "asc" },
+      quote: { select: { approvedOptionId: true,
+        options: { select: { id: true, selected: true, pergolaDesign: true, bbqDesign: true, lineItems: { where: { isOptional: false }, orderBy: { order: "asc" },
           select: { name: true, section: true, designKey: true, selections: { select: { group: { select: { name: true } }, option: { select: { name: true } } } } } } } } } } },
   });
   if (!jobs.length) return [];
@@ -107,7 +107,7 @@ export async function galleryJobs(opts: { manage: boolean }): Promise<GalleryJob
       lines: (opt?.lineItems ?? []).map((l) => ({ name: l.name, section: l.section, designKey: l.designKey,
         picks: l.selections.map((x) => ({ group: x.group.name, option: x.option?.name ?? null })) })),
       drawings: j.quoteId ? drawings.filter((d) => d.quoteId === j.quoteId).map((d) => d.data) : [],
-      pergola: q?.pergolaDesign ?? null, bbq: q?.bbqDesign ?? null,
+      pergola: opt?.pergolaDesign ?? null, bbq: opt?.bbqDesign ?? null,
     }, styles);
     const known = new Set(styles.map((s) => s.key));
     const last = after.at(-1);

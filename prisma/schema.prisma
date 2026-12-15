@@ -589,13 +589,13 @@ model Quote {
   jobberStatus         String?
   jobberSalesperson    String?
   customFields         Json?
-  /// 3D pergola designer (src/lib/pergola-design.ts): size, colors, fans/lights and where they go, top style. Its picture is QuoteImage source "pergola3d".
   /// Out-of-town prices on (true) or off (false); null = not worked out yet (src/lib/out-of-town.ts)
   outOfTown            Boolean?
   /// Price raise (David 2026-12-09): the rep's % markup on every line, folded into each line's price (QuoteLineItem.raiseUp). null/0 = none. src/lib/price-raise.ts
   raisePercent         Decimal?     @db.Decimal(5, 2)
+  /// OLD (before 2026-12-15): designs now live on each option (QuoteOption.pergolaDesign / bbqDesign). Kept only so the
+  /// data isn't lost; nothing reads or writes these any more.
   pergolaDesign        Json?
-  /// 3D BBQ island & fire pit design (src/lib/bbq-design.ts), picture in QuoteImage source "bbq3d"
   bbqDesign            Json?
   images               QuoteImage[]
   createdAt            DateTime     @default(now())
@@ -620,6 +620,11 @@ model QuoteOption {
   selected         Boolean         @default(false)
   /// The ArcSite drawing this option was built from
   arcsiteDrawingId String?
+  /// 3D pergola designer (src/lib/pergola-design.ts): one design or { pergolas: [...] }. Each option has its own (David 2026-12-15:
+  /// a copied quote or Option B gets its own design to change). Pictures: QuoteImage source "pergola3d", "pergola3d:2"… with this optionId.
+  pergolaDesign    Json?
+  /// 3D BBQ island & fire pit design (src/lib/bbq-design.ts), picture QuoteImage source "bbq3d" with this optionId
+  bbqDesign        Json?
   lineItems        QuoteLineItem[]
 
   @@index([quoteId])

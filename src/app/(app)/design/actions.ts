@@ -11,6 +11,7 @@ import { createDraftQuote } from "@/lib/quote-create";
 import { syncPergolaLines } from "@/lib/pergola";
 import { EMPTY_BBQ, EMPTY_FIREPIT, cleanBbq } from "@/lib/bbq-design";
 import { syncBbqLines } from "@/lib/bbq";
+import { designOption } from "@/lib/option-designs";
 
 /*
  * Ryze Design Tool (David, 2026-12-03): reps can design a pergola before it belongs to anyone, then link it to a client
@@ -51,8 +52,9 @@ export async function openQuotesFor(customerId: string) {
   const s = await requireAccess("quotes");
   await assertCustomer(s, customerId);
   const qs = await db.quote.findMany({ where: { customerId, status: { notIn: LOCKED } }, orderBy: { updatedAt: "desc" }, take: 10,
-    select: { id: true, number: true, title: true, status: true, pergolaDesign: true, bbqDesign: true } });
-  return qs.map((q) => ({ id: q.id, label: `#${q.number} · ${q.title ?? "Untitled quote"}`, status: q.status, hasDesign: !!q.pergolaDesign, hasBbq: !!q.bbqDesign }));
+    select: { id: true, number: true, title: true, status: true, options: { select: { pergolaDesign: true, bbqDesign: true } } } });
+  return qs.map((q) => ({ id: q.id, label: `#${q.number} · ${q.title ?? "Untitled quote"}`, status: q.status,
+    hasDesign: q.options.some((o) => !!o.pergolaDesign), hasBbq: q.options.some((o) => !!o.bbqDesign) }));
 }
 
 /** "Start a new pergola" on the Design Tool page. */
@@ -97,21 +99,22 @@ export async function linkPergolaDraft(id: string, customerId: string, quoteId: 
     if (!can(s.perms, "quotes", "create")) return "Your role can't start new quotes. Pick one of the client's quotes.";
     target = (await createDraftQuote(s.user.id, customerId, d.title || "Pergola")).id;
   }
-  // it becomes the quote's (first) pergola; any other pergolas on that quote stay
-  const list = pergolasOf((await db.quote.findUnique({ where: { id: target }, select: { pergolaDesign: true } }))?.pergolaDesign);
+  // it becomes the (first) pergola of the option that has one (else the first option); any other pergolas there stay
+  const opt = await designOption(target, null, "pergola");
+  const list = pergolasOf(opt.pergolaDesign);
   list[0] = cleanDesign(d.design);
   await db.$transaction([
-    db.quote.update({ where: { id: target }, data: { pergolaDesign: packPergolas(list) ?? undefined } }),
-    ...(d.imageData && d.imageMime ? [db.quoteImage.deleteMany({ where: { quoteId: target, source: "pergola3d" } }),
-      db.quoteImage.create({ data: { quoteId: target, source: "pergola3d", mime: d.imageMime, data: d.imageData } })] : []),
+    db.quoteOption.update({ where: { id: opt.id }, data: { pergolaDesign: packPergolas(list) ?? undefined } }),
+    ...(d.imageData && d.imageMime ? [db.quoteImage.deleteMany({ where: { quoteId: target, optionId: opt.id, source: "pergola3d" } }),
+      db.quoteImage.create({ data: { quoteId: target, optionId: opt.id, source: "pergola3d", mime: d.imageMime, data: d.imageData } })] : []),
     db.pergolaDraft.update({ where: { id }, data: { customerId, quoteId: target, linkedAt: new Date() } }),
   ]);
-  await syncPergolaLines(target, list);
+  await syncPergolaLines(target, list, opt.id);
   const q = await db.quote.findUniqueOrThrow({ where: { id: target }, select: { number: true, customerId: true, opportunityId: true } });
   await db.activity.create({ data: { type: "note", body: `3D pergola design from the Ryze Design Tool linked to quote #${q.number}`, customerId: q.customerId, opportunityId: q.opportunityId, userId: s.user.id } }).catch(() => null);
   await audit(s.user.id, "quote", target, "pergola_design_linked", { draftId: id });
   revalidatePath("/design");
-  redirect(`/quotes/${target}`);
+  redirect(`/quotes/${target}?option=${opt.id}`);
 }
 
 export async function deletePergolaDraft(formData: FormData) {
@@ -166,16 +169,17 @@ export async function linkBbqDraft(id: string, customerId: string, quoteId: stri
     target = (await createDraftQuote(s.user.id, customerId, d.title || "Outdoor kitchen")).id;
   }
   const design = cleanBbq(d.design);
+  const opt = await designOption(target, null, "bbq");
   await db.$transaction([
-    db.quote.update({ where: { id: target }, data: { bbqDesign: design } }),
-    ...(d.imageData && d.imageMime ? [db.quoteImage.deleteMany({ where: { quoteId: target, source: "bbq3d" } }),
-      db.quoteImage.create({ data: { quoteId: target, source: "bbq3d", mime: d.imageMime, data: d.imageData } })] : []),
+    db.quoteOption.update({ where: { id: opt.id }, data: { bbqDesign: design } }),
+    ...(d.imageData && d.imageMime ? [db.quoteImage.deleteMany({ where: { quoteId: target, optionId: opt.id, source: "bbq3d" } }),
+      db.quoteImage.create({ data: { quoteId: target, optionId: opt.id, source: "bbq3d", mime: d.imageMime, data: d.imageData } })] : []),
     db.pergolaDraft.update({ where: { id }, data: { customerId, quoteId: target, linkedAt: new Date() } }),
   ]);
-  await syncBbqLines(target, design);
+  await syncBbqLines(target, design, opt.id);
   const q = await db.quote.findUniqueOrThrow({ where: { id: target }, select: { number: true, customerId: true, opportunityId: true } });
   await db.activity.create({ data: { type: "note", body: `3D BBQ island / fire pit design from the Ryze Design Tool linked to quote #${q.number}`, customerId: q.customerId, opportunityId: q.opportunityId, userId: s.user.id } }).catch(() => null);
   await audit(s.user.id, "quote", target, "bbq_design_linked", { draftId: id });
   revalidatePath("/design");
-  redirect(`/quotes/${target}`);
+  redirect(`/quotes/${target}?option=${opt.id}`);
 }

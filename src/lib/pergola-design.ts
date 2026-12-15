@@ -1,7 +1,7 @@
 /**
  * 3D pergola designer (David, 2026-12-03). Reps build the pergola with the client on the iPad while quoting: size, main post
  * color, rafter color, top cover and ceiling colors, fan and light options and where they go, and a lattice or solid top. The design is
- * saved on the quote (Quote.pergolaDesign, plus a picture in QuoteImage source "pergola3d"), shown on the customer proposal,
+ * saved on the quote option (QuoteOption.pergolaDesign, plus a picture in QuoteImage source "pergola3d" with that option's id), shown on the customer proposal,
  * and handed to the pergola installer on the pergola work order.
  *
  * A quote with a pergola on it can't be sent or presented until every item on the checklist below is done.
@@ -127,7 +127,7 @@ export const lightKind = (name: string | null) => !name || name === NONE ? "none
 const SIDES: unknown[] = ["front", "back", "left", "right"];
 /** Makes whatever was saved (or posted) into a clean design. */
 /*
- * More than one pergola on a quote (David 2026-12-05). Quote.pergolaDesign holds one design (as before) or
+ * More than one pergola on a quote (David 2026-12-05). QuoteOption.pergolaDesign holds one design (as before) or
  * { pergolas: [design, design, …] } once a second one is added. cleanDesign() on either gives pergola 1, so screens that
  * only know one pergola keep working; pergolasOf() gives them all.
  */
@@ -137,7 +137,7 @@ export function pergolasOf(raw: unknown): PergolaDesign[] {
   const list = (raw as { pergolas?: unknown }).pergolas;
   return Array.isArray(list) ? list.slice(0, MAX_PERGOLAS).map((x) => cleanDesign(x)) : [cleanDesign(raw)];
 }
-/** What goes in Quote.pergolaDesign: one design as it always was, or the list. */
+/** What goes in QuoteOption.pergolaDesign: one design as it always was, or the list. */
 export const packPergolas = (list: PergolaDesign[]): PergolaDesign | { pergolas: PergolaDesign[] } | null =>
   list.length === 0 ? null : list.length === 1 ? list[0] : { pergolas: list.slice(0, MAX_PERGOLAS) };
 /** Picture source on QuoteImage for pergola n (0 = the first, "pergola3d" as before). */

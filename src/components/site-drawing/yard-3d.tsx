@@ -19,7 +19,7 @@ import type { PergolaDesign } from "@/lib/pergola-design";
 import type { Accessory, BbqDesign, BbqPalette } from "@/lib/bbq-design";
 import { isPuttingFlag, coversOf, cutOut, BLOCK_H_IN, BLOCK_L_IN, blockOf, wallLayers, wallColor, stoneOf, stoneWallH, STONE_COLORS, type StoneFace, categoryForProduct, layerCategory, topFirst, categoryOf, paverOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
 import { builtInFill, fillFor, type Fill, type SwatchProduct } from "./textures";
-import { centroid, makeFrame, polyArea, type XY } from "./geometry";
+import { centroid, makeFrame, pointInPoly, polyArea, type XY } from "./geometry";
 import { bbqPieces, boxCenter, modelSpot, pergolaPieces, turnedCenter } from "@/lib/drawing-designs";
 import { plantModelOf } from "@/lib/plant-models";
 import { plantMesh, puttingFlag } from "./plants-3d";
@@ -473,12 +473,19 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
     };
     // paver borders take the shape's paver colour (its own fill, or the line's colour)
     const curbM = (s: Shape) => (len: number) => s.dash === "brick" || /paver|brick/.test(nameOf(s, products)) ? brickTex(len, 0.5, paverOf(s)?.key ?? "pavers") : mat(s.color ?? "#cbc3b5");
+    // raised areas (David 2026-12-14): pavers filled inside a block wall and built up, so the top sits on the wall
+    const raisedFt = (s: Shape | null) => (s && s.kind === "area" && (s.raise ?? 0) > 0 ? s.raise! / 12 : 0);
+    const raisedAreas = shapes.filter((s) => raisedFt(s) > 0 && ft.get(s.id)!.length >= 3).map((s) => ({ pts: ft.get(s.id)!, h: raisedFt(s) + 0.03 }));
+    /** How high the ground is at a spot: the top of the highest raised area it's in, else 0. Plants, lights and models stand on it. */
+    const groundAt = (x: number, z: number) => raisedAreas.reduce((m, r) => (r.h > m && pointInPoly([x, z], r.pts) ? r.h : m), 0);
     const areaMesh = (pts: XY[], holes: XY[][], k: string, s: Shape | null, fill: Fill | null, color: string) => {
-      const h = /pavers|concrete/.test(k) ? 0.15 : /turf|putting/.test(k) ? 0.07 : k === "planter" ? 0.05 : 0.03;
+      const up = raisedFt(s);
+      // raised: the top sits just above the wall's top, so it reads flush with the wall in 3D
+      const h = up ? up + 0.03 : /pavers|concrete/.test(k) ? 0.15 : /turf|putting/.test(k) ? 0.07 : k === "planter" ? 0.05 : 0.03;
       let top: THREE.Material;
       if (fill) { const t = fillTex(fill, aniso); const tt = t.clone(); tt.repeat.set(1 / fill.ft, 1 / (fill.h ?? fill.ft)); top = mat("#ffffff", { map: tt, roughness: k === "turf" ? 1 : 0.9 }); }
       else top = mat(color);
-      const m = slab(pts, holes, h, lift(), top, s && /pavers|concrete/.test(k) ? mat("#b5aa98") : sideM);
+      const m = slab(pts, holes, h, lift(), top, up ? mat("#b9ad9b") : s && /pavers|concrete/.test(k) ? mat("#b5aa98") : sideM);
       return m;
     };
     /** An area's surface in pieces [outer, ...holes]: cutouts set to subtract from it and the shapes drawn inside / on top of it taken out. */
@@ -522,7 +529,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
           yard.add(line); continue;
         }
         for (const [o, ...hs] of netOf(s, pts)) yard.add(areaMesh(o, hs, k, s, fillFor(s, products), categoryOf(k).color));
-        if (s.dash === "brick") yard.add(band(pts, true, 0.5, 0.22, 0, curbM(s)));
+        if (s.dash === "brick") yard.add(band(pts, true, 0.5, 0.22, raisedFt(s), curbM(s)));
         continue;
       }
       if (s.kind === "line") {
@@ -572,7 +579,12 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
       if (s.kind === "count") {
         const symId = s.sym ?? (s.items[0] ? products.get(s.items[0].productId)?.symbol : null), sym = symId ? symbols.get(symId) : undefined;
         const d = symbolFt(s);
+        // on a raised area: whatever a point adds stands on top of it (plants are lifted when they're placed)
+        let lifted = () => {};
         for (const [pi, [x, z]] of pts.entries()) {
+          lifted();
+          const from = yard.children.length, gy = groundAt(x, z);
+          lifted = () => { if (gy) for (const o of yard.children.slice(from)) o.position.y += gy; lifted = () => {}; };
           if (sym) {
             const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = (-(s.rot ?? 0) * Math.PI) / 180;
             // a Shapes library object (patio set, car, hot tub…) has its own model (David 2026-12-10); other shapes are raised from their parts
@@ -599,6 +611,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
           else if (k === "feature") yard.add(feature(x, z, d, s.rot ?? 0, /fire/.test(name)));
           else { const b = new THREE.Mesh(new THREE.BoxGeometry(d * 0.6, d * 0.6, d * 0.6), mat(categoryOf(k).color)); b.position.set(x, d * 0.3, z); yard.add(shadowed(b)); }
         }
+        lifted();
       }
     }
 
@@ -619,7 +632,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
       const sz = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3());
       const m = new THREE.Mesh(new THREE.BoxGeometry(sz.x, sz.y, sz.z), hitM); m.position.copy(c); g.add(m);
     };
-    const place = (k: MKey, p: Placed) => { const g = models.get(k); if (!g) return; g.position.set(p.x, 0, p.z); g.rotation.y = (-p.rot * Math.PI) / 180; spots.set(k, p); };
+    const place = (k: MKey, p: Placed) => { const g = models.get(k); if (!g) return; g.position.set(p.x, groundAt(p.x, p.z), p.z); g.rotation.y = (-p.rot * Math.PI) / 180; spots.set(k, p); };
     // fire pits split off a BBQ design go wherever the BBQ goes until they're moved
     const autoFor = (k: Kind) => autoSpot(k === "firepit" && models.has("bbq") && !shapes.some((s) => s.design === "firepit") ? "bbq" : k, shapes, ft, products, designs, houses[0] ?? null);
     const fallback = (k: Kind): Placed => k === "firepit" && spots.has("bbq") ? spots.get("bbq")! : k === "pergola" ? { x: -ext * 0.15, z: ext * 0.15, rot: 0 } : { x: ext * 0.15, z: ext * 0.2, rot: 0 };
@@ -691,7 +704,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
       const W = Math.max(6, Math.min(40, Math.max(...rx) - Math.min(...rx))), D = Math.max(6, Math.min(40, Math.max(...rz) - Math.min(...rz)));
       const g = shadowed(buildPergola({ width: W, depth: D, height: 9, mount: "freestanding", wall: "straight", top: "lattice", postColor: null, rafterColor: null, coverColor: null, ceilingColor: null, fan: null, light: null, fans: [], lights: [], notes: "", posts: null, privacy: [] },
         { post: "#8d8478", rafter: "#8d8478", cover: "#8d8478", ceiling: "#8d8478" }));
-      g.position.set(one.x, 0, one.z); g.rotation.y = -a; yard.add(g); areaPergolas.push(g);
+      g.position.set(one.x, groundAt(one.x, one.z), one.z); g.rotation.y = -a; yard.add(g); areaPergolas.push(g);
     }
     setNotes(missing.map((k) => k === "pergola" ? "No pergola area on the drawing, so the pergola is set beside the yard. Drag it where it goes." : `No BBQ symbol on the drawing, so the ${k === "firepit" ? "fire pit" : "BBQ"} is set beside the yard. Drag it where it goes.`));
     // the stand-ins give way to the real designs once they're added: the plain pergola in its area, the BBQ symbol

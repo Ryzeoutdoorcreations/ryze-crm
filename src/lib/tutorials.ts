@@ -185,7 +185,7 @@ function practiceSteps(first: string): TourStep[] {
     { title: "Put it all in place", on: DRAWING, href: "practice:customer", free: true, advance: "next",
       body: "Drag the pergola, kitchen and fire pit to where they go. Tap 3D View to show the customer their yard, then come back. Tap Next when it looks right." },
     { title: "Open the quote", on: DRAWING, href: "practice:customer", target: '[data-tour="drawing-quote"]', advance: "tap",
-      body: "The $ button shows what the drawing comes to. Tap it." },
+      body: "Tap the $ Quote button to see what the drawing comes to. The button itself never shows a price, so the customer can watch you draw." },
     { title: "Make the quote", on: DRAWING, href: "practice:customer", target: '[data-tour="make-quote"]', advance: "url", until: "^/quotes/[^/?]+",
       body: "Every line from the drawing and the 3D builders goes onto the quote, with the pictures. Tap Make quote." },
     { title: "Your quote", on: QUOTE, href: "practice:customer", target: "main h1", advance: "next",

@@ -21,7 +21,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, footprintFt, isOutline, isReference, itemQty, LINE_COLORS, measureAll, ROLL_FT, symbolFt,
-  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, cutOut, turfRollsXY, rollsText, OPS_FALLBACK, surfaceRank, topFirst, layerCategory, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, stoneOf, stoneWallH, stoneSqft, stoneGroups, stoneNote, STONE_LINE_NAME, capOf, capsFor, capGroups, capLineName, capColor, isCmuWall, STONE_COLORS, STONE_FACES, STONE_FACE_LABEL, type StoneFace, fringeSqFt, FRINGE_FT_DEFAULT, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type TraceFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
+  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, cutOut, turfRollsXY, rollsText, OPS_FALLBACK, surfaceRank, topFirst, layerCategory, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, stoneOf, stoneWallH, stoneSqft, stoneGroups, stoneNote, STONE_LINE_NAME, capOf, capsFor, capGroups, capLineName, capColor, isCmuWall, isFillItem, fillAmount, FILL_IN_DEFAULT, STONE_COLORS, STONE_FACES, STONE_FACE_LABEL, type StoneFace, fringeSqFt, FRINGE_FT_DEFAULT, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type TraceFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
 import { findDrawingSpot, saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook, saveDrawingTrace, removeDrawingTrace } from "@/app/(app)/drawings/actions";
@@ -305,7 +305,9 @@ function defaultBasis(kind: ShapeKind, unit: string): Basis {
   return "measure";
 }
 /** Block wall items are priced per block but measured along the wall */
-const basisFor = (kind: ShapeKind, x: DrawProduct): Basis => (blockOf(x) ? "measure" : defaultBasis(kind, x.unit));
+const basisFor = (kind: ShapeKind, x: DrawProduct): Basis => (blockOf(x) || (kind === "area" && isFillItem(x)) ? "measure" : defaultBasis(kind, x.unit));
+/** The area has fill dirt on it (priced by sq ft × its height, David 2026-12-15) */
+const hasFillItem = (s: Shape, byId: Map<string, DrawProduct>) => s.kind === "area" && s.items.some((it) => it.basis !== "fixed" && isFillItem(byId.get(it.productId)));
 const BASIS_LABEL: Record<ShapeKind, Partial<Record<Basis, string>>> = {
   area: { measure: "Square feet", perimeter: "Perimeter (ft)", fixed: "Set number" },
   line: { measure: "Length (ft)", fixed: "Set number" },
@@ -1772,7 +1774,7 @@ export function SiteDrawingEditor(p: Props) {
         cur.ft += bw.w.ft; cur.laid += bw.w.laid; blocks.set(bw.it.productId, cur); totals.set(bw.it.productId, cur.laid);
         for (const it of s.items) {
           if (it === bw.it || isWallInstall(productById.get(it.productId))) continue;
-          const per = perOf(productById.get(it.productId), s.kind);
+          const per = perOf(productById.get(it.productId), s.kind, s);
           if (per) perIds.set(it.productId, per);
           const q = itemQty(it, measured.get(s.id)!, per?.per ?? false);
           if (q > 0) totals.set(it.productId, (totals.get(it.productId) ?? 0) + q);
@@ -1786,7 +1788,7 @@ export function SiteDrawingEditor(p: Props) {
         cur.installed += o.installed; cur.bought = withOverage(cur.installed, o.pct, o.pallet); turf.set(o.it.productId, cur); totals.set(o.it.productId, cur.installed);
         for (const it of s.items) {
           if (it === o.it || isInstallFor(productById.get(it.productId), o.pr)) continue;
-          const per = perOf(productById.get(it.productId), s.kind);
+          const per = perOf(productById.get(it.productId), s.kind, s);
           if (per) perIds.set(it.productId, per);
           const q = itemQty(it, measured.get(s.id)!, per?.per ?? false);
           if (q > 0) totals.set(it.productId, (totals.get(it.productId) ?? 0) + q);
@@ -1803,7 +1805,7 @@ export function SiteDrawingEditor(p: Props) {
         if (t && (it === t.it || isTurfInstall(productById.get(it.productId)))) continue;
         // putting green fringe: its own line, the green's edge × the fringe width (the server does the same)
         if (it.fringe) { fringe.set(it.productId, (fringe.get(it.productId) ?? 0) + fringeSqFt(it, measured.get(s.id)!)); continue; }
-        const per = perOf(productById.get(it.productId), s.kind);
+        const per = perOf(productById.get(it.productId), s.kind, s);
         if (per) perIds.set(it.productId, per);
         const q = itemQty(it, measured.get(s.id)!, per?.per ?? false);
         if (q > 0) totals.set(it.productId, (totals.get(it.productId) ?? 0) + q);
@@ -2646,8 +2648,8 @@ export function SiteDrawingEditor(p: Props) {
             <p className="mt-1 text-xs text-slate-500">Shows on the drawing, the quote picture and in 3D.</p>
           </div>)}
 
-        {sel.kind === "area" && (RAISE_CATS.includes(sel.category) || ((sel.category === "outline" || sel.category === "reference") && !!sel.fill)) && (
-          <RaiseBox raise={sel.raise ?? null} wallIn={wallAround(sel)} canEdit={p.canEdit} onRaise={(inches) => update(sel.id, { raise: inches })} />)}
+        {sel.kind === "area" && (RAISE_CATS.includes(sel.category) || hasFillItem(sel, productById) || ((sel.category === "outline" || sel.category === "reference") && !!sel.fill)) && (
+          <RaiseBox raise={sel.raise ?? null} wallIn={wallAround(sel)} canEdit={p.canEdit} fill={hasFillItem(sel, productById)} onRaise={(inches) => update(sel.id, { raise: inches })} />)}
 
         {sel.kind === "area" && sel.category === "patio" && (
           <div className="rounded-xl border border-stone-200 bg-stone-50 p-3" data-testid="patio-roof">
@@ -2711,7 +2713,7 @@ export function SiteDrawingEditor(p: Props) {
           <h3 className="mb-2 text-sm font-bold text-slate-900">On the quote</h3>
           {sel.items.length ? (
             <ul className="space-y-2">{sel.items.map((it, k) => {
-              const pr = productById.get(it.productId), tf = turfFor(sel), tr = tf && tf.it === it ? tf.tr : null, per = tr ? null : perOf(pr, sel.kind), of = overFor(sel), ov = of && of.it === it ? of : null;
+              const pr = productById.get(it.productId), tf = turfFor(sel), tr = tf && tf.it === it ? tf.tr : null, per = tr ? null : perOf(pr, sel.kind, sel), of = overFor(sel), ov = of && of.it === it ? of : null;
               const raw = itemQty(it, m, it.basis !== "fixed" ? per?.per ?? false : false), qty = tr || it.basis === "fixed" ? raw : finishQty(pr, raw, per), tons = it.basis !== "fixed" ? per : null;
               const set = (patch: Partial<ShapeItem>) => update(sel.id, { items: sel.items.map((x, j) => (j === k ? { ...x, ...patch } : x)) });
               const bf = blockFor(sel), bw = bf && bf.it === it ? bf : null;
@@ -2736,7 +2738,13 @@ export function SiteDrawingEditor(p: Props) {
                     </label>
                   </div>
                   <p className="mt-1.5 text-xs text-slate-500">= <b className="text-slate-800">{qty.toLocaleString()} {tons ? (qty === 1 ? tons.unit : `${tons.unit}s`) : pr ? UNIT_LABEL[pr.unit] : ""}</b>{pr && <> · {usd(qty * pr.price)}</>}</p>
-                  {tons && <p className="text-xs text-slate-500">1 {tons.unit} for every {tons.per} {sel.kind === "line" ? "ft" : "sq ft"}, rounded {tons.round === "nearest" ? "to the nearest" : tons.round}{pr?.draw?.waste ? `, plus ${pr.draw.waste}% waste` : ""}.</p>}
+                  {tons?.fill && (() => {
+                    const sq = itemQty(it, m), a = fillAmount(sq, tons.fill.depthIn, tons.fill.tonsPerYd);
+                    return <p className="mt-1 rounded-lg bg-amber-50 px-2.5 py-2 text-xs text-amber-900" data-testid="fill-note">
+                      {sq.toLocaleString()} sq ft × {wallHeightText(tons.fill.depthIn)} high = <b>{(Math.round(a.cuYd * 10) / 10).toLocaleString()} cu yd</b> × {tons.fill.tonsPerYd} tons per cu yd = {(Math.round(a.tons * 10) / 10).toLocaleString()} tons, rounded up{pr?.draw?.waste ? ` with ${pr.draw.waste}% waste` : ""}. The purchase order orders the same tons.
+                      {!(sel.raise && sel.raise > 0) && <> <b>Set how high it&apos;s filled in ⬆ Fill height above</b> (using {wallHeightText(pr?.draw?.fillIn ?? FILL_IN_DEFAULT)} until you do).</>}</p>;
+                  })()}
+                  {tons && !tons.fill && <p className="text-xs text-slate-500">1 {tons.unit} for every {tons.per} {sel.kind === "line" ? "ft" : "sq ft"}, rounded {tons.round === "nearest" ? "to the nearest" : tons.round}{pr?.draw?.waste ? `, plus ${pr.draw.waste}% waste` : ""}.</p>}
                   {!tons && !tr && pr?.draw?.waste && it.basis !== "fixed" ? <p className="text-xs text-slate-500">Includes {pr.draw.waste}% waste.</p> : null}</>}
                   {ov && <p className="mt-1.5 rounded-lg bg-orange-50 px-2.5 py-2 text-xs text-orange-900" data-testid="overage-note">One line on the quote: {ov.inst ? <>labor on the {qty.toLocaleString()} sq ft installed ({ov.inst.name}, ${ov.inst.price.toFixed(2)}/sq ft)</> : <>no installation item or installed price, so no labor</>} + {pr?.name} on {withOverage(qty, ov.pct, ov.pallet).toLocaleString()} sq ft ({ov.pallet ? `rounded up to whole ${ov.pallet} sq ft pallets, ` : ""}${pr?.price.toFixed(2)}/sq ft).</p>}
                   {tr && <div className="mt-1.5 rounded-lg bg-emerald-50 px-2.5 py-2 text-xs text-emerald-900" data-testid="turf-rolls">
@@ -3458,13 +3466,15 @@ function StoneBox({ pr, lengthFt, stone, heightIn, block, canEdit, colors, onSto
  * Raised area (David 2026-12-14): build a filled area up (pavers on top of a block wall) so View in 3D shows it raised.
  * The wall is its own quote line; the area's own items are priced the same at any height.
  */
-function RaiseBox({ raise, wallIn, canEdit, onRaise }: { raise: number | null; wallIn: number | null; canEdit: boolean; onRaise: (inches: number | null) => void }) {
+function RaiseBox({ raise, wallIn, canEdit, onRaise, fill }: { raise: number | null; wallIn: number | null; canEdit: boolean; onRaise: (inches: number | null) => void; fill?: boolean }) {
   const cur = raise ?? 0;
   const chip = (on: boolean) => `rounded-full px-3 py-2 text-sm font-semibold ${on ? "bg-stone-800 text-white" : "bg-white text-stone-700 ring-1 ring-stone-300"}`;
   return (
     <div className="rounded-xl border border-stone-200 bg-stone-50 p-3" data-testid="raise-box">
-      <h3 className="mb-1 text-sm font-bold text-slate-900">⬆ Raised area</h3>
-      <p className="mb-2 text-xs text-slate-500">Builds this area up so View in 3D shows it raised. Draw the wall round it first (the wall is its own line on the quote); this area&apos;s price stays the same.</p>
+      <h3 className="mb-1 text-sm font-bold text-slate-900">{fill ? "⬆ Fill height" : "⬆ Raised area"}</h3>
+      <p className="mb-2 text-xs text-slate-500">{fill
+        ? "How high the fill dirt goes (e.g. to the top of the planter wall). Sq ft × this height gives the cubic yards and tons on the quote and the purchase order. View in 3D shows it raised too."
+        : <>Builds this area up so View in 3D shows it raised. Draw the wall round it first (the wall is its own line on the quote); this area&apos;s price stays the same.</>}</p>
       {wallIn != null && <button type="button" disabled={!canEdit} onClick={() => onRaise(wallIn)} aria-pressed={cur === wallIn} data-testid="raise-match"
         className={`mb-2 w-full rounded-xl px-3 py-3 text-sm font-semibold ${cur === wallIn ? "bg-stone-800 text-white" : "bg-white text-stone-800 ring-1 ring-stone-300"}`}>
         {cur === wallIn ? "✓ " : ""}Top of the wall ({wallHeightText(wallIn)})</button>}

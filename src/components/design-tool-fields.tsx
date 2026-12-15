@@ -7,7 +7,7 @@
  */
 import { brickCss } from "@/components/site-drawing/brick-line";
 import { useEffect, useState } from "react";
-import { BLOCK_H_IN, BLOCK_L_IN, CATEGORIES, LINE_COLORS, PALLET_SIZES, PATTERNS, START_TOOLS, ROLL_MAX_FT, ROLL_WIDTH_FT, SQFT_PER_TON, STONE_PRICE_DEFAULT, CAP_PRICE_DEFAULT, categoryForProduct, stoneOf, dashArray, isReference, isTonItem, isTurfItem, type LineLook, type ProductDraw } from "@/lib/site-drawing";
+import { BLOCK_H_IN, BLOCK_L_IN, CATEGORIES, LINE_COLORS, PALLET_SIZES, PATTERNS, START_TOOLS, ROLL_MAX_FT, ROLL_WIDTH_FT, SQFT_PER_TON, STONE_PRICE_DEFAULT, CAP_PRICE_DEFAULT, categoryForProduct, stoneOf, dashArray, isReference, isTonItem, isFillItem, FILL_TONS_PER_YD, FILL_IN_DEFAULT, isTurfItem, type LineLook, type ProductDraw } from "@/lib/site-drawing";
 import { builtInFill, solidFill } from "@/components/site-drawing/textures";
 import { PlantModelPicker } from "@/components/site-drawing/plant-model-picker";
 import { guessPlantModel, plantModel, type PlantModelKey } from "@/lib/plant-models";
@@ -31,10 +31,11 @@ export function DesignToolFields({ name, unit, section, draw, look, sections, sw
   const [preview, setPreview] = useState<string | null>(null);
   const [plant, setPlant] = useState<PlantModelKey | null>(draw?.plant ?? null);
   const p = { name: name ?? "", unit: unit ?? "EACH", section: section ?? null };
-  const guess = categoryForProduct({ ...p, draw: rule === "blocks" ? { rule: "blocks" } : null });
+  const guess = categoryForProduct({ ...p, draw: rule === "blocks" || rule === "fill" ? { rule } : null });
   const cat = as || guess, kind = CATEGORIES.find((c) => c.key === cat)?.kind ?? "area";
   // what "Automatic" does for this item today, so the choice is clear
-  const autoRule = isTurfItem({ ...p, draw: null }) ? `turf rolls, ${ROLL_WIDTH_FT} ft wide up to ${ROLL_MAX_FT} ft` : isTonItem({ ...p, draw: null }, "area") ? `1 ton per ${SQFT_PER_TON} sq ft` : "as measured";
+  const autoFill = isFillItem({ ...p, draw: null });
+  const autoRule = autoFill ? `fill dirt: sq ft × height → tons at ${FILL_TONS_PER_YD} tons/cu yd` : isTurfItem({ ...p, draw: null }) ? `turf rolls, ${ROLL_WIDTH_FT} ft wide up to ${ROLL_MAX_FT} ft` : isTonItem({ ...p, draw: null }, "area") ? `1 ton per ${SQFT_PER_TON} sq ft` : "as measured";
   useEffect(() => {
     const f = pattern === "none" ? solidFill(fill) : pattern ? builtInFill(pattern) : swatchUrl ? { url: swatchUrl } : builtInFill(cat);
     setPreview(f?.url ?? null);
@@ -120,6 +121,7 @@ export function DesignToolFields({ name, unit, section, draw, look, sections, sw
             {unit === "SQFT" && <option value="overage">Installed + pallets (pavers: labor on the area, product rounded up to whole pallets)</option>}
             {unit === "SQFT" && <option value="rolls">By the roll (turf-style: labor on the area, product on full rolls)</option>}
             <option value="per">1 per amount (tons, pallets, bags…)</option>
+            <option value="fill">Fill dirt by the ton (sq ft × fill height → cubic yards → tons)</option>
             <option value="blocks">Block wall (blocks from length × layers, labor per block laid, footing per ft)</option>
           </select></label>
         {(rule === "rolls" || (rule === "auto" && isTurfItem({ ...p, draw: null }))) && <div className="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50/60 p-3" data-testid="turf-prices">
@@ -180,6 +182,14 @@ export function DesignToolFields({ name, unit, section, draw, look, sections, sw
             <p className="text-[11px] text-slate-500">The rep turns stone on per wall, picks one side or both, the wall height and the colour (the BBQ builder&apos;s stacked stone colours). Example: a 20 ft wall 3 ft tall with stone on both sides is 120 sq ft (faces only, not the top or ends). A travertine cap (12&quot; × 12&quot;) is per ft of wall (20 ft = 20 caps), its own quote line; blank price = ${CAP_PRICE_DEFAULT}/ft. Blank price = ${STONE_PRICE_DEFAULT}/sq ft. On by itself for items named CMU or masonry.</p>
           </div>;
         })()}
+        {(rule === "fill" || (rule === "auto" && autoFill)) && <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50/60 p-3" data-testid="fill-fields">
+          <p className="text-xs font-semibold text-amber-900">Fill dirt by the ton</p>
+          <div className="flex flex-wrap gap-3">
+            <label className="text-xs text-slate-600">Tons per cubic yard<input name="drawTonsPerYd" type="number" step="any" min={0.1} max={5} defaultValue={draw?.tonsPerYd ?? ""} placeholder={String(FILL_TONS_PER_YD)} className={`${input} block w-28`} data-testid="tons-per-yd" /></label>
+            <label className="text-xs text-slate-600">Height if the rep doesn&apos;t set one (inches)<input name="drawFillIn" type="number" step="any" min={1} max={120} defaultValue={draw?.fillIn ?? ""} placeholder={String(FILL_IN_DEFAULT)} className={`${input} block w-28`} /></label>
+          </div>
+          <p className="text-[11px] text-slate-500">Set the item&apos;s unit to Each so its price and cost are per ton. The rep fills the area (a planter) and sets its ⬆ Fill height. Example: 10 × 12 ft planter filled 18&quot; high = 120 sq ft × 1.5 ft = 180 cu ft = 6.7 cu yd × {draw?.tonsPerYd ?? FILL_TONS_PER_YD} = {(Math.round(((120 * 1.5) / 27) * (draw?.tonsPerYd ?? FILL_TONS_PER_YD) * 10) / 10)} tons, rounded up to {Math.ceil(((120 * 1.5) / 27) * (draw?.tonsPerYd ?? FILL_TONS_PER_YD) - 1e-6)} tons on the quote and the purchase order. Dirt settles, so add a waste % below if you want extra.</p>
+        </div>}
         {rule === "rolls" && <div className="flex flex-wrap gap-3">
           <label className="text-xs text-slate-600">Roll width (ft)<input name="drawRollW" type="number" step="any" min={1} max={50} defaultValue={draw?.rollW ?? ROLL_WIDTH_FT} className={`${input} block w-24`} /></label>
           <label className="text-xs text-slate-600">Longest roll (ft)<input name="drawRollMax" type="number" step="any" min={5} max={500} defaultValue={draw?.rollMax ?? ROLL_MAX_FT} className={`${input} block w-24`} /></label>

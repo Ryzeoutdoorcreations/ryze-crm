@@ -420,8 +420,10 @@ export const isPuttName = (name: string) => /\bputt(ing|s)?\b/i.test(name);
 export function categoryForProduct(p: DrawP): string {
   if (!p) return "area_other";
   // block wall items are priced per block but drawn as a wall line (David 2026-12-03)
-  const kind: ShapeKind = drawOf(p)?.rule === "blocks" ? "line" : p.unit === "SQFT" ? "area" : p.unit === "LINFT" ? "line" : "count";
+  // fill dirt is priced per ton but drawn as an area (David 2026-12-15)
+  const kind: ShapeKind = drawOf(p)?.rule === "blocks" ? "line" : p.unit === "SQFT" || isFillItem(p) ? "area" : p.unit === "LINFT" ? "line" : "count";
   const as = drawOf(p)?.as;
+  if (!(as && CATEGORIES.some((c) => c.key === as && c.kind === kind)) && isFillItem(p)) return "planter";
   if (as && CATEGORIES.some((c) => c.key === as && c.kind === kind)) return as;
   // "Turf removal", "Grass haul off", "Paver demo": removal work, not the surface itself, even though the name says turf (David 2026-12-14)
   if (kind === "area" && REMOVAL_WORDS.test(p.name)) return "demo";
@@ -526,6 +528,35 @@ export function isTonItem(p: DrawP, kind?: ShapeKind) {
   return !!p && ruleOf(p) === "auto" && kind !== "line" && kind !== "count" && p.unit !== "SQFT" && p.unit !== "LINFT" && /gravel/i.test(p.name) && !/remov|demo|haul/i.test(p.name);
 }
 export const roundTons = (t: number) => Math.ceil(t - 1e-6);
+
+/**
+ * Fill dirt by the ton (David 2026-12-15): the rep fills an area (a planter) and sets how high it's filled (the area's
+ * ⬆ height, Shape.raise). Volume = sq ft × height → cubic yards (÷ 27) → tons (× tons per cu yd, 1.3 unless the price book
+ * says otherwise). A quote line adds up every shape's tons, then rounds up to a whole ton (plus any waste %).
+ * Applies to items set to the "fill" rule, or named fill dirt / fill soil / topsoil and not priced per sq ft or lin ft.
+ */
+export const FILL_TONS_PER_YD = 1.3, FILL_IN_DEFAULT = 12;
+const FILL_WORDS = /fill\s*(dirt|soil)|top\s*soil|dirt\s*fill|planter\s*(soil|mix)/i;
+export function isFillItem(p: DrawP) {
+  if (!p) return false;
+  const r = drawOf(p)?.rule ?? "auto";
+  return r === "fill" || (r === "auto" && p.unit !== "SQFT" && p.unit !== "LINFT" && p.unit !== "HOUR" && FILL_WORDS.test(p.name) && !/remov|demo|haul/i.test(p.name));
+}
+export const fillTonsPerYd = (p: DrawP) => drawOf(p)?.tonsPerYd ?? FILL_TONS_PER_YD;
+/** How high an area is filled, in inches: the height the rep set on it, else the price book's default (12") */
+export const fillDepthIn = (s: Pick<Shape, "raise"> | null | undefined, p: DrawP) => (s?.raise && s.raise > 0 ? s.raise : drawOf(p)?.fillIn ?? FILL_IN_DEFAULT);
+/** Cubic yards and tons for sq ft filled this many inches high */
+export function fillAmount(sqft: number, depthIn: number, tonsPerYd: number) {
+  const cuYd = (sqft * (depthIn / 12)) / 27;
+  return { cuYd, tons: cuYd * tonsPerYd };
+}
+const n1 = (v: number) => (Math.round(v * 10) / 10).toLocaleString("en-US");
+/** "9 tons · 120 sq ft × 18" high = 6.7 cu yd × 1.3 tons/cu yd = 8.7 tons" */
+export function fillNote(f: { sqft: number; cuYd: number; tons: number; depths: number[]; tonsPerYd: number }, qty?: number) {
+  const ds = [...new Set(f.depths)], h = ds.length === 1 ? ` × ${FT_IN(ds[0])} high` : " (different heights)";
+  // the tons go first: purchase orders read the first number of a line's note
+  return `${qty !== undefined ? `${qty.toLocaleString("en-US")} ton${qty === 1 ? "" : "s"} · ` : ""}${Math.round(f.sqft).toLocaleString("en-US")} sq ft${h} = ${n1(f.cuYd)} cu yd × ${f.tonsPerYd} tons/cu yd = ${n1(f.tons)} tons`;
+}
 
 
 // ───────────── Turf rolls (David, 2026-12-03) ─────────────
@@ -705,7 +736,7 @@ export const PATTERNS: { key: string; label: string }[] = [
   { key: "gravel", label: "Rock / gravel" }, { key: "planter", label: "Planter / mulch" }, { key: "pergola", label: "Pergola" }, { key: "demo", label: "Demo (red hatch)" },
   ...TRAVERTINE_COLORS.map((t) => ({ key: t.key, label: `${t.name} travertine` })),
 ];
-export type QtyRule = "auto" | "measure" | "rolls" | "per" | "overage" | "blocks";
+export type QtyRule = "auto" | "measure" | "rolls" | "per" | "overage" | "blocks" | "fill";
 /** The drawing tools a product can open with when it's picked (David 2026-12-03) */
 export const START_TOOLS = [
   { key: "fill", label: "Fill Area - Pick Internal Point", kinds: ["area"] },
@@ -757,6 +788,9 @@ export type ProductDraw = {
   stone?: boolean; stonePrice?: number; stoneCost?: number;
   /** Travertine cap (12" x 12", David 2026-12-15): price / Ryze cost per linear ft of wall (install + material). Unset = $20 / $0. */
   capPrice?: number; capCost?: number;
+  /** "fill" (fill dirt, David 2026-12-15): tons per cubic yard (unset = 1.3) and the fill height in inches used when the rep hasn't
+   *  set the area's height (unset = 12"). */
+  tonsPerYd?: number; fillIn?: number;
 };
 type DrawP = { name: string; unit: string; section?: string | null; draw?: ProductDraw | null; drawing?: unknown } | null | undefined;
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -771,7 +805,12 @@ export function cleanProductDraw(v: unknown): ProductDraw | null {
   if (typeof r.as === "string" && CATEGORIES.some((c) => c.key === r.as && !isReference(c.key) && c.kind !== "text")) out.as = r.as;
   if (r.pattern === "none" || PATTERNS.some((p) => p.key === r.pattern)) out.pattern = r.pattern as string;
   if (typeof r.fill === "string" && HEX.test(r.fill)) out.fill = r.fill;
-  if (r.rule === "measure" || r.rule === "rolls" || r.rule === "per" || r.rule === "overage" || r.rule === "blocks") out.rule = r.rule;
+  if (r.rule === "measure" || r.rule === "rolls" || r.rule === "per" || r.rule === "overage" || r.rule === "blocks" || r.rule === "fill") out.rule = r.rule;
+  if (out.rule === "fill") {
+    const t = num(r.tonsPerYd, 0.1, 5), h = num(r.fillIn, 1, 120);
+    if (t !== undefined) out.tonsPerYd = t;
+    if (h !== undefined) out.fillIn = h;
+  }
   if (out.rule === "blocks") {
     out.blockL = num(r.blockL, 1, 120) ?? BLOCK_L_IN; out.blockH = num(r.blockH, 1, 48) ?? BLOCK_H_IN;
     const fp = num(r.footPrice, 0, 10000), fc = num(r.footCost, 0, 10000);
@@ -854,8 +893,13 @@ export function ownInstall(p: DrawP): { price: number; cost: number } | null {
   return d?.installPrice !== undefined ? { price: d.installPrice, cost: d.installCost ?? 0 } : null;
 }
 /** "1 per X" items (gravel by the ton, or a price book rule): sq ft (or ft) per unit, its name and rounding. Null = as measured. */
-export function perOf(p: DrawP, kind?: ShapeKind): { per: number; unit: string; round: "up" | "down" | "nearest" } | null {
+export function perOf(p: DrawP, kind?: ShapeKind, s?: Pick<Shape, "raise"> | null): { per: number; unit: string; round: "up" | "down" | "nearest"; fill?: { depthIn: number; tonsPerYd: number } } | null {
   if (!p || kind === "count") return null;
+  // fill dirt: sq ft per ton at this area's height (27 cu ft a yard)
+  if (kind === "area" && isFillItem(p)) {
+    const depthIn = fillDepthIn(s, p), tonsPerYd = fillTonsPerYd(p);
+    return { per: 27 / ((depthIn / 12) * tonsPerYd), unit: "ton", round: "up", fill: { depthIn, tonsPerYd } };
+  }
   const d = drawOf(p);
   if (d?.rule === "per" && d.per) return { per: d.per, unit: d.perUnit ?? "unit", round: d.perRound ?? "up" };
   return isTonItem(p, kind) ? { per: SQFT_PER_TON, unit: "ton", round: "up" } : null;
@@ -1018,6 +1062,7 @@ export function ruleText(p: DrawP, kind?: ShapeKind) {
   const ov = overOf(p);
   const pl = palletOf(p);
   const bl = blockOf(p);
+  if (isFillItem(p)) return [`fill dirt: sq ft × height → cu yd × ${fillTonsPerYd(p)} tons/cu yd, rounded up`, d?.waste ? `+${d.waste}% waste` : "", d?.min ? `min ${d.min}` : ""].filter(Boolean).join(" · ");
   if (bl) return [`block wall: ${bl.len}" × ${bl.h}" blocks, ${12 / bl.h} layers per ft of height`, bl.waste ? `+${bl.waste}% waste` : "", bl.footPrice ? `footing $${bl.footPrice}/ft` : ""].filter(Boolean).join(" · ");
   const parts = [ov !== null ? `installed + product${ov ? ` (+${ov}%)` : ""}${pl ? ` in ${pl} sq ft pallets` : ""}` : isTurfItem(p) ? `${rollSpec(p).w} ft rolls up to ${rollSpec(p).max} ft` : per ? `1 ${per.unit} per ${per.per} ${u}` : d?.rule === "measure" ? "as measured" : ""];
   if (d?.waste) parts.push(`+${d.waste}% waste`);

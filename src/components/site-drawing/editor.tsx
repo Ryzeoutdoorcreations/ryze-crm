@@ -21,7 +21,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, footprintFt, isOutline, isReference, itemQty, LINE_COLORS, measureAll, ROLL_FT, symbolFt,
-  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, cutOut, turfRollsXY, rollsText, OPS_FALLBACK, surfaceRank, topFirst, layerCategory, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type TraceFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
+  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, cutOut, turfRollsXY, rollsText, OPS_FALLBACK, surfaceRank, topFirst, layerCategory, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, fringeSqFt, FRINGE_FT_DEFAULT, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type TraceFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
 import { findDrawingSpot, saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook, saveDrawingTrace, removeDrawingTrace } from "@/app/(app)/drawings/actions";
@@ -1684,6 +1684,11 @@ export function SiteDrawingEditor(p: Props) {
     return { rows, pts: placeFlat(rows.map((r) => ({ points: r.flat! })), frame.toLL([view.cx, view.cy]), placing.deg, UNIT_FT[imp.unit]) };
   }, [placing, imp, view.cx, view.cy, frame]);
 
+  /** Turf items a putting green's fringe can be (David 2026-12-15): every turf (rolls rule) in the price book. */
+  const fringeTurfs = useMemo(() => p.products.filter((x) => isTurfItem(x)), [p.products]);
+  /** A putting green: its type, its fill, or a turf area whose name or first item says putting. */
+  const isGreen = (s: Shape) => s.category === "putting_green" || s.fill === "p:putting_green"
+    || (s.category === "turf" && /putting/i.test(`${s.label} ${productById.get(s.items.find((x) => !x.fringe)?.productId ?? "")?.name ?? ""}`));
   // Turf's installation (labor) rate: the item on the area, else the price book's turf installation item
   const defaultInstall = useMemo(() => p.products.find((x) => isTurfInstall(x)) ?? null, [p.products]);
   const isTurfShape = (s: Shape) => s.kind === "area" && !isReference(s.category) && s.items.some((x) => x.basis === "measure" && isTurfItem(productById.get(x.productId)));
@@ -1721,6 +1726,7 @@ export function SiteDrawingEditor(p: Props) {
   const lines = useMemo(() => {
     const blocks = new Map<string, { ft: number; laid: number; inst: DrawProduct | null }>();
     const totals = new Map<string, number>(), perIds = new Map<string, ReturnType<typeof perOf>>(), turf = new Map<string, { installed: number; bought: number; inst: DrawProduct | null; over?: number; pallet?: number | null }>();
+    const fringe = new Map<string, number>();
     for (const s of shapes) if (!isReference(s.category)) {
       // block walls: one line, blocks bought (+ waste) with labor per block laid and the footing per ft (the server does the same)
       const bw = blockFor(s);
@@ -1758,6 +1764,8 @@ export function SiteDrawingEditor(p: Props) {
       }
       for (const it of s.items) {
         if (t && (it === t.it || isTurfInstall(productById.get(it.productId)))) continue;
+        // putting green fringe: its own line, the green's edge × the fringe width (the server does the same)
+        if (it.fringe) { fringe.set(it.productId, (fringe.get(it.productId) ?? 0) + fringeSqFt(it, measured.get(s.id)!)); continue; }
         const per = perOf(productById.get(it.productId), s.kind);
         if (per) perIds.set(it.productId, per);
         const q = itemQty(it, measured.get(s.id)!, per?.per ?? false);
@@ -1775,6 +1783,7 @@ export function SiteDrawingEditor(p: Props) {
       if (t) { const { unitPrice } = turfLinePrice(t.installed, t.bought, { price: pr.price, cost: 0 }, t.inst ? { price: t.inst.price, cost: 0 } : null); return [{ ...pr, price: unitPrice, qty, total: qty * unitPrice, turf: { bought: t.bought, inst: t.inst, rate: pr.price, over: t.over, pallet: t.pallet } }]; }
       return [{ ...pr, qty, total: qty * pr.price, tons: perIds.get(id)?.unit }];
     });
+    for (const [id, qty] of fringe) { const pr = productById.get(id); if (pr && qty > 0) out.push({ ...pr, id: `fringe-${id}`, name: `${pr.name} - putting green fringe`, qty, total: qty * pr.price }); }
     // Operations & Logistics is added to every drawing quote (the server does the same when the quote is made)
     if ((out.length || shapes.some((x) => x.design)) && !out.some((l) => OPS_ITEM.test(l.name))) {
       const ops = (p.ops ? p.products.find((x) => x.id === p.ops!.id) : undefined) ?? p.products.find((x) => OPS_ITEM.test(x.name));
@@ -2208,7 +2217,7 @@ export function SiteDrawingEditor(p: Props) {
     // Turf: where the 15 ft rolls go (seams, on every turf area) and which way they run (arrows and sizes, on picked ones)
     for (const sel of drawing ? [] : shapes.filter(isTurfShape)) {
       const on = selIds.includes(sel.id) && tool === "select";
-      const tp = sel.items.map((x) => productById.get(x.productId)).find((x) => isTurfItem(x));
+      const tp = sel.items.filter((x) => !x.fringe).map((x) => productById.get(x.productId)).find((x) => isTurfItem(x));
       const pts = ptsOf(sel.id), tr = turfRollsXY(pts.map(([x, y]) => [x, -y]), sel.rollTurn ?? 0, rollSpec(tp),
         sel.override == null ? coversOf(sel, shapes).map((c) => ptsOf(c.id).map(([x, y]) => [x, -y] as [number, number])) : []);
       if (tr) {
@@ -2530,6 +2539,31 @@ export function SiteDrawingEditor(p: Props) {
           </details>;
         })()}
 
+        {sel.kind === "area" && isGreen(sel) && (() => {
+          // putting green fringe (David 2026-12-15): the rep picks the customer's turf for the fringe; quoted on the green's edge × the width
+          const k = sel.items.findIndex((x) => x.fringe), it = k >= 0 ? sel.items[k] : null, w = it?.factor ?? FRINGE_FT_DEFAULT;
+          const setFringe = (productId: string | null, width = w) => update(sel.id, { items: productId
+            ? (it ? sel.items.map((x, j) => (j === k ? { ...x, productId, factor: width } : x)) : [...sel.items, { productId, basis: "perimeter", factor: width, fringe: true }])
+            : sel.items.filter((x) => !x.fringe) });
+          const sq = it ? fringeSqFt(it, m) : 0, pr = it ? productById.get(it.productId) : undefined;
+          return <div className="rounded-xl border border-lime-300 bg-lime-50 p-3" data-testid="green-fringe">
+            <h3 className="mb-1 text-sm font-bold text-slate-900">⛳ Fringe</h3>
+            <p className="mb-2 text-xs text-slate-500">The turf around the green. Pick the customer&apos;s turf. It goes on the quote and purchase order as its own line.</p>
+            <div className="grid grid-cols-[1fr_6.5rem] gap-2">
+              <select value={it?.productId ?? ""} disabled={!p.canEdit} onChange={(e) => setFringe(e.target.value || null)} className={field} aria-label="Fringe turf">
+                <option value="">No fringe</option>
+                {fringeTurfs.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+              </select>
+              <label className="relative block">
+                <input type="number" inputMode="decimal" step="any" min={0.25} disabled={!p.canEdit || !it} defaultValue={w} key={`fw-${w}`}
+                  onBlur={(e) => { const v = Number(e.target.value); if (it && v > 0 && v !== w) setFringe(it.productId, Math.min(10, v)); }} className={`${field} pr-9`} aria-label="Fringe width in feet" />
+                <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-slate-400">ft</span>
+              </label>
+            </div>
+            {it && <p className="mt-1.5 text-xs text-slate-600">{Math.round(m.perimeter).toLocaleString()} ft of edge × {w} ft wide = <b className="text-slate-800">{sq.toLocaleString()} sq ft</b>{pr && <> · {usd(sq * pr.price)}</>}</p>}
+          </div>;
+        })()}
+
         {!ref && <div>
           <h3 className="mb-2 text-sm font-bold text-slate-900">On the quote</h3>
           {sel.items.length ? (
@@ -2541,7 +2575,7 @@ export function SiteDrawingEditor(p: Props) {
               return (
                 <li key={`${it.productId}-${k}`} className="rounded-xl border border-slate-200 p-3">
                   <div className="flex items-start gap-2">
-                    <p className="min-w-0 flex-1 text-sm font-semibold text-slate-900">{pr?.name ?? "Item no longer in the price book"}</p>
+                    <p className="min-w-0 flex-1 text-sm font-semibold text-slate-900">{it.fringe && <span className="text-lime-700">Fringe · </span>}{pr?.name ?? "Item no longer in the price book"}</p>
                     {p.canEdit && <button onClick={() => commit(shapes.map((x) => (x.id === sel.id ? withoutItem(sel, k) : x)))} className="-m-1 rounded-full p-1.5 text-slate-400 hover:bg-slate-100" aria-label="Remove item">✕</button>}
                   </div>
                   {bw && <BlockWallBox bw={bw} wallH={sel.wallH ?? null} color={sel.wallColor ?? null} canEdit={p.canEdit} onHeight={(h) => update(sel.id, { wallH: h })} onColor={(c) => update(sel.id, { wallColor: c })} />}

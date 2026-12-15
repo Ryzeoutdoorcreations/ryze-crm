@@ -30,7 +30,7 @@ export const INFILL_KINDS = [
   { word: /silica/i, name: "Standard silica infill sand, 50 lb bag", vendor: /no ?limit/i, vendorName: "No Limit Turf" },
 ];
 export const DEFAULT_MATERIALS = [
-  { name: "1/4 minus (base)", matchText: BASE_MATCH, amount: 1, orderUnit: "ton", perQty: 100, perUnit: "sq ft", rounding: "up", vendor: "Ewing Landscape Products" },
+  { name: "1/4 minus base", matchText: BASE_MATCH, amount: 1, orderUnit: "ton", perQty: 100, perUnit: "sq ft", rounding: "up", vendor: "Ewing Landscape Products" },
 ];
 
 /**

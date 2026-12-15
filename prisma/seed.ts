@@ -381,6 +381,11 @@ async function main() {
     if (!hadPoly.count) await db.baseMaterial.create({ data: { ...poly, order: 1 } });
     await db.setting.create({ data: { key: "purchasing.baseInfill2026-12-15", value: true } });
   }
+  // David 2026-12-15: the PO says just "1/4 minus base".
+  if (!(await db.setting.findUnique({ where: { key: "purchasing.baseName2026-12-15" } }))) {
+    await db.baseMaterial.updateMany({ where: { name: "1/4 minus (base)" }, data: { name: "1/4 minus base" } });
+    await db.setting.create({ data: { key: "purchasing.baseName2026-12-15", value: true } });
+  }
   // David 2026-11-29: service calls replace the Repairs column. Rename it, and turn the repairs already there into service calls.
   if (!(await db.setting.findUnique({ where: { key: "warranty.serviceCalls2026-11-29" } }))) {
     const stage = await db.pipelineStage.findUnique({ where: { pipeline_key: { pipeline: PipelineKind.PRODUCTION, key: "repairs" } } });

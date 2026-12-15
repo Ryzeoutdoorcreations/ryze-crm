@@ -1,6 +1,6 @@
 /**
  * 3D BBQ island & fire pit builder (David, 2026-12-03). Same idea as the 3D pergola designer: the rep builds the outdoor
- * kitchen with the client on the iPad, the design is saved on the quote (Quote.bbqDesign, picture in QuoteImage source
+ * kitchen with the client on the iPad, the design is saved on the quote (QuoteOption.bbqDesign, each option its own; picture in QuoteImage source
  * "bbq3d"), it fills the quote lines by itself, shows on the customer proposal, and goes to the crew on the job.
  *
  * What David asked for:

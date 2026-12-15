@@ -4,6 +4,7 @@
  * Runs in the browser. Tiles come from /api/map-tile (same site), so the canvas can be saved.
  */
 import { strokeBrick } from "./brick-line";
+import { sidesOf } from "./geometry";
 import { fillFor, type SwatchProduct } from "./textures";
 import { flagGlyph, plantGlyph, plantModelOf } from "@/lib/plant-models";
 import { areaSqFt, categoryOf, coversOf, cutOut, dashArray, isTurfItem, turfRolls, perOf, rollSpec, edgeFt, fmtMeasure, measureAll, isReference, isOutline, isPuttingFlag, symbolFt, type DrawingData, type DrawSymbol, type ProductDraw, type Pt, type Shape } from "@/lib/site-drawing";
@@ -254,11 +255,35 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   // measurements the rep drew first, then "Add Dimensions" shapes, then every other side where there's room
   for (const s of order) if (s.category === "dimension" && s.points.length >= 2) dimLine(s.points[0], s.points[s.points.length - 1], 0, true);
   for (const pass of [true, false]) for (const s of order) {
-    if (!!s.dims !== pass || (s.kind !== "area" && s.kind !== "line") || s.category === "dimension" || s.points.length < 2 || s.points.length > (pass ? 40 : 12)) continue;
+    const curved = !!s.arcPts?.length, sides = curved ? sidesOf(s.points.map(at), s.kind === "area", s.arcPts) : null;
+    if (!!s.dims !== pass || (s.kind !== "area" && s.kind !== "line") || s.category === "dimension" || s.points.length < 2 || (sides?.length ?? s.points.length) > (pass ? 40 : 12)) continue;
     // Plain outlines and measuring areas only get lengths when the rep asked (Add Dimensions)
     if (!pass && isReference(s.category) && s.category !== "structure") continue;
     // a wavy freehand line (drain pipe, wire) is measured as one length in the legend, not side by side
-    if (!pass && s.kind === "line" && s.points.length > 3 && s.points.some((p0, k) => k > 0 && edgeFt(s.points[k - 1], p0) < 8)) continue;
+    if (!pass && !curved && s.kind === "line" && s.points.length > 3 && s.points.some((p0, k) => k > 0 && edgeFt(s.points[k - 1], p0) < 8)) continue;
+    if (sides) {
+      // a shape with curved sides (Arc tool): straight sides get dimension lines, curves get their length by the curve
+      for (const sd of sides) {
+        if (!sd.inner.length) { if (edgeFt(s.points[sd.a], s.points[sd.b]) >= 2) dimLine(s.points[sd.a], s.points[sd.b], outward(s, sd.a, s.category === "structure" ? 34 : 26), pass); continue; }
+        const run = [sd.a, ...sd.inner, sd.b].map((i) => s.points[i]);
+        let ft = 0;
+        for (let i = 1; i < run.length; i++) ft += edgeFt(run[i - 1], run[i]);
+        if (ft < 2) continue;
+        const [ax, ay] = at(s.points[sd.a]), [bx, by] = at(s.points[sd.b]), L = Math.hypot(bx - ax, by - ay) || 1, ux = (bx - ax) / L, uy = (by - ay) / L, off = (Math.sign(sd.h) || 1) * 22;
+        const mx = sd.apex[0] - uy * off, my = sd.apex[1] + ux * off, text = `⌒ ${ftText(ft)}`;
+        ctx.font = "500 19px system-ui, -apple-system, sans-serif";
+        const tw = ctx.measureText(text).width + 12;
+        if (!pass && !free(mx, my, tw, 24)) continue;
+        take(mx, my, tw, 24);
+        let ang = Math.atan2(uy, ux); if (ang > Math.PI / 2) ang -= Math.PI; if (ang < -Math.PI / 2) ang += Math.PI;
+        ctx.save(); ctx.translate(mx, my); ctx.rotate(ang);
+        ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+        ctx.strokeStyle = dimHalo; ctx.lineWidth = 5; ctx.strokeText(text, 0, 1);
+        ctx.fillStyle = dimInk; ctx.fillText(text, 0, 1);
+        ctx.restore();
+      }
+      continue;
+    }
     const n = s.points.length, edges = s.kind === "area" && n >= 3 ? n : n - 1, done: [number, number][] = [];
     for (let k = 0; k < edges; k++) {
       const a = s.points[k], b = s.points[(k + 1) % n], ft = edgeFt(a, b);

@@ -65,6 +65,9 @@ export type Shape = {
   wallColor?: string | null;
   /** Block walls (David 2026-12-03): how tall the wall is, in inches. Blocks stack 4" a layer, so 24" = 6 layers. Unset = 24". */
   wallH?: number | null;
+  /** Raised area (David 2026-12-14): a filled area (pavers on top of a block wall, a raised patio…) built up this many inches above
+   *  the ground. Only changes View in 3D: the wall around it is priced as its own line, the pavers are priced the same. Unset = ground level. */
+  raise?: number | null;
   /** Doors on the house (David 2026-12-05): which door this is (a DOOR_TYPES key). Only on category "door" lines. */
   doorType?: DoorType | null;
   /** Trees / plants (David 2026-12-06): this plant's own 3D look, over its price book item's. Unset = the item's. */
@@ -75,7 +78,12 @@ export type Shape = {
   noPosts?: number[] | null;
   /** Drawn with the Circle tool (David 2026-12-09): stays round when resized, and its diameter can be typed */
   circle?: boolean;
+  /** Curved sides (Arc tool, David 2026-12-15): the point numbers that sit along a curve between two corners. The curve
+   *  is saved as real points, so every measurement uses it; this only says which points are corners and which aren't. */
+  arcPts?: number[];
 };
+/** Filled areas that can be raised (Shape.raise); outlines given a fill colour can be too. */
+export const RAISE_CATS = ["turf", "putting_green", "pavers", "concrete", "gravel", "planter", "area_other"];
 /** The satellite picture lined up under the drawing: turned `rot` degrees, scaled by `scale`, then moved dx/dy feet (calibration). */
 export type SatFit = { rot: number; scale: number; dx: number; dy: number };
 /** `origin` is the fixed spot the grid is measured from, so the 1-foot grid lines stay put between visits. */
@@ -462,9 +470,14 @@ export function cleanDrawing(raw: unknown): DrawingData {
       ...(s.kind === "count" && isPlantModel(s.plant) ? { plant: s.plant } : {}),
       ...(s.roof === "flat" || s.roof === "pitch" ? { roof: s.roof } : {}),
       ...(s.circle === true && s.kind === "area" ? { circle: true } : {}),
+      ...((s.kind === "line" || s.kind === "area") && Array.isArray(s.arcPts) && s.arcPts.length ? (() => {
+        const a = [...new Set((s.arcPts as unknown[]).filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n > 0 && n < points.length))].sort((x, y) => x - y);
+        return a.length ? { arcPts: a } : {};
+      })() : {}),
       ...(s.kind === "count" && typeof s.sym === "string" && /^[\w:-]{1,60}$/.test(s.sym) ? { sym: s.sym } : {}),
       ...(Array.isArray(s.noPosts) && s.noPosts.length ? { noPosts: [...new Set((s.noPosts as unknown[]).filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n < 1000))].slice(0, 200) } : {}),
       ...(typeof s.wallH === "number" && Number.isFinite(s.wallH) && s.wallH > 0 && s.wallH <= 240 ? { wallH: Math.round(s.wallH * 100) / 100 } : {}),
+      ...(s.kind === "area" && typeof s.raise === "number" && Number.isFinite(s.raise) && s.raise > 0 && s.raise <= 120 ? { raise: Math.round(s.raise * 100) / 100 } : {}),
       ...(typeof s.rollTurn === "number" && Number.isFinite(s.rollTurn) && ((s.rollTurn % 360) + 360) % 360 !== 0 ? { rollTurn: Math.round((((s.rollTurn % 360) + 540) % 360 - 180) * 10) / 10 } : {}) }];
   });
   const models = (Array.isArray(r.models) ? r.models : []).flatMap((m): ModelSpot[] => {
@@ -669,6 +682,7 @@ export const START_TOOLS = [
   { key: "circle", label: "Draw Area - Circle", kinds: ["area"] },
   { key: "lines", label: "Draw Polygon / Continuous Lines", kinds: ["area", "line"] },
   { key: "pen", label: "Draw Freehand", kinds: ["area", "line"] },
+  { key: "arc", label: "Draw Arc", kinds: ["line"] },
   { key: "roll", label: "Turf - one 15 ft roll", kinds: ["area"] },
 ] as const;
 export type StartTool = (typeof START_TOOLS)[number]["key"];

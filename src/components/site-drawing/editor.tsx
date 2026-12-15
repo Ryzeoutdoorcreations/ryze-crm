@@ -21,7 +21,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, footprintFt, isOutline, isReference, itemQty, LINE_COLORS, measureAll, ROLL_FT, symbolFt,
-  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, cutOut, turfRollsXY, rollsText, OPS_FALLBACK, surfaceRank, topFirst, layerCategory, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type TraceFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
+  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, cutOut, turfRollsXY, rollsText, OPS_FALLBACK, surfaceRank, topFirst, layerCategory, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, stoneOf, stoneWallH, stoneSqft, stoneGroups, stoneNote, STONE_LINE_NAME, STONE_COLORS, STONE_FACES, STONE_FACE_LABEL, type StoneFace, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type TraceFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
 import { findDrawingSpot, saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook, saveDrawingTrace, removeDrawingTrace } from "@/app/(app)/drawings/actions";
@@ -1664,6 +1664,9 @@ export function SiteDrawingEditor(p: Props) {
       if (t) { const { unitPrice } = turfLinePrice(t.installed, t.bought, { price: pr.price, cost: 0 }, t.inst ? { price: t.inst.price, cost: 0 } : null); return [{ ...pr, price: unitPrice, qty, total: qty * unitPrice, turf: { bought: t.bought, inst: t.inst, rate: pr.price, over: t.over, pallet: t.pallet } }]; }
       return [{ ...pr, qty, total: qty * pr.price, tons: perIds.get(id)?.unit }];
     });
+    // stacked stone on masonry walls: its own line per colour (the server does the same)
+    for (const g of stoneGroups(shapes, (id) => productById.get(id), measured))
+      out.push({ id: `stone-${g.color}`, name: `${STONE_LINE_NAME} (${g.color})`, unit: "SQFT", price: g.price, section: g.section, sku: null, qty: g.sqft, total: g.sqft * g.price, note: stoneNote(g.walls) });
     // Operations & Logistics is added to every drawing quote (the server does the same when the quote is made)
     if ((out.length || shapes.some((x) => x.design)) && !out.some((l) => OPS_ITEM.test(l.name))) {
       const ops = (p.ops ? p.products.find((x) => x.id === p.ops!.id) : undefined) ?? p.products.find((x) => OPS_ITEM.test(x.name));
@@ -2389,6 +2392,10 @@ export function SiteDrawingEditor(p: Props) {
                     <p className="min-w-0 flex-1 text-sm font-semibold text-slate-900">{pr?.name ?? "Item no longer in the price book"}</p>
                     {p.canEdit && <button onClick={() => commit(shapes.map((x) => (x.id === sel.id ? withoutItem(sel, k) : x)))} className="-m-1 rounded-full p-1.5 text-slate-400 hover:bg-slate-100" aria-label="Remove item">✕</button>}
                   </div>
+                  {stoneOf(pr) && sel.items.findIndex((x) => stoneOf(productById.get(x.productId))) === k && (sel.kind === "line" || sel.kind === "area") && pr && (
+                    <StoneBox pr={pr} lengthFt={sel.kind === "line" ? m.measure : m.perimeter} stone={sel.stone ?? null} heightIn={stoneWallH(sel, pr)} block={!!bw} canEdit={p.canEdit}
+                      colors={p.builder?.bbqChoices.stoneColors?.length ? p.builder.bbqChoices.stoneColors : STONE_COLORS}
+                      onStone={(v) => update(sel.id, { stone: v })} onHeight={(h) => update(sel.id, { wallH: h })} />)}
                   {bw && <BlockWallBox bw={bw} wallH={sel.wallH ?? null} color={sel.wallColor ?? null} canEdit={p.canEdit} onHeight={(h) => update(sel.id, { wallH: h })} onColor={(c) => update(sel.id, { wallColor: c })} />}
                   {!bw && <><div className="mt-2 grid grid-cols-2 gap-2">
                     <select value={it.basis} disabled={!p.canEdit} onChange={(e) => set({ basis: e.target.value as Basis, factor: e.target.value === "fixed" ? 1 : it.basis === "fixed" ? 1 : it.factor })} className={field} aria-label="Based on">
@@ -3022,6 +3029,7 @@ export function SiteDrawingEditor(p: Props) {
         {!p.canEdit && <p className="absolute bottom-3 left-3 z-[1000] rounded-xl bg-white/95 px-3 py-2 text-xs text-slate-600 shadow">View only</p>}
       </div>
       {show3d && <Yard3DView data={{ center: p.data.center, zoom: p.data.zoom, shapes, origin, models }} products={productById} symbols={symbolById}
+        stoneColors={p.builder?.bbqChoices.stoneColors?.length ? p.builder.bbqChoices.stoneColors : STONE_COLORS}
         designs={yardDesigns} canEdit={p.canEdit} onClose={() => setShow3d(false)}
         onModels={(m) => { setModels(m); later(); }} onPiece={onPiece3d} />}
       {building && p.builder && (
@@ -3043,6 +3051,52 @@ export function SiteDrawingEditor(p: Props) {
         </div>)}
     </div>
   );
+}
+
+/**
+ * Stacked stone facing on a masonry (CMU) wall (David 2026-12-15): on/off, one side or both, the wall's height and the colour.
+ * Priced per sq ft of facing (length × height × sides) as its own quote line.
+ */
+function StoneBox({ pr, lengthFt, stone, heightIn, block, canEdit, colors, onStone, onHeight }: {
+  pr: DrawProduct; lengthFt: number; stone: { face: StoneFace; color: string } | null; heightIn: number; block: boolean; canEdit: boolean;
+  colors: { name: string; hex: string; img?: string }[]; onStone: (v: { face: StoneFace; color: string } | null) => void; onHeight: (inches: number) => void;
+}) {
+  const st = stoneOf(pr)!, color = stone ? (colors.find((c) => c.name === stone.color) ?? colors[0]) : null;
+  const sqft = stone ? Math.ceil(stoneSqft(lengthFt, heightIn, stone.face) - 1e-6) : 0;
+  return (
+    <div className="mt-2 space-y-2 rounded-lg bg-amber-50/70 p-2.5 text-xs text-stone-800 ring-1 ring-amber-200" data-testid="stone-box">
+      <label className="flex items-center gap-2 text-sm font-semibold text-stone-900">
+        <input type="checkbox" className="h-5 w-5 accent-stone-800" disabled={!canEdit} checked={!!stone} data-testid="stone-on"
+          onChange={(e) => onStone(e.target.checked ? { face: "front", color: colors[0]?.name ?? STONE_COLORS[0].name } : null)} />
+        Stacked stone facing <span className="font-normal text-stone-500">+${st.price.toFixed(2)}/sq ft</span>
+      </label>
+      {stone && <>
+        <div className="flex flex-wrap gap-1" role="group" aria-label="Which sides">{STONE_FACES.map((f) => (
+          <button type="button" key={f} disabled={!canEdit} onClick={() => onStone({ ...stone, face: f })} aria-pressed={stone.face === f} data-testid={`stone-face-${f}`}
+            className={`rounded-full px-3 py-2 font-semibold ${stone.face === f ? "bg-stone-800 text-white" : "bg-white text-stone-700 ring-1 ring-stone-300"}`}>{STONE_FACE_LABEL[f]}</button>))}
+        </div>
+        {stone.face !== "both" && <p className="text-stone-500">Check the side in View in 3D. Tap the other button to flip it.</p>}
+        {!block && <>
+          <p className="pt-1 font-semibold text-stone-900">Wall height</p>
+          <div className="flex flex-wrap gap-1">{[24, 36, 48, 72].map((h) => (
+            <button type="button" key={h} disabled={!canEdit} onClick={() => onHeight(h)} aria-pressed={heightIn === h}
+              className={`rounded-full px-3 py-2 font-semibold ${heightIn === h ? "bg-stone-800 text-white" : "bg-white text-stone-700 ring-1 ring-stone-300"}`}>{wallHeightText(h)}</button>))}
+            <label className="flex items-center gap-1 rounded-full bg-white px-2 ring-1 ring-stone-300">
+              <input type="number" inputMode="decimal" min={1} max={240} step="any" disabled={!canEdit} key={heightIn} defaultValue={heightIn} onBlur={(e) => { const v = Number(e.target.value); if (v > 0) onHeight(Math.min(240, v)); }}
+                className="w-12 bg-transparent py-1.5 text-right outline-none" aria-label="Wall height in inches" data-testid="stone-height" /> in</label>
+          </div>
+        </>}
+        <p data-testid="stone-sqft"><b>{Math.round(lengthFt * 10) / 10} ft × {wallHeightText(heightIn)}{stone.face === "both" ? " × 2 sides" : ""} = {sqft.toLocaleString()} sq ft</b> × ${st.price.toFixed(2)} = <b className="text-stone-900">{usd(sqft * st.price)}</b></p>
+        <p className="pt-1 font-semibold text-stone-900">Stone colour</p>
+        <div className="flex flex-wrap gap-1.5" data-testid="stone-colors">{colors.map((c) => {
+          const on = color?.name === c.name;
+          return <button type="button" key={c.name} disabled={!canEdit} onClick={() => onStone({ ...stone, color: c.name })} aria-pressed={on}
+            className={`flex w-[4.5rem] flex-col items-center gap-0.5 rounded-lg p-1 ${on ? "bg-white ring-2 ring-stone-800" : "ring-1 ring-stone-200"}`}>
+            <span className="h-9 w-14 rounded bg-cover bg-center" style={c.img ? { backgroundImage: `url(${c.img})` } : { background: c.hex }} aria-hidden />
+            <span className="text-center text-[11px] font-semibold leading-tight">{c.name}</span></button>;
+        })}</div>
+      </>}
+    </div>);
 }
 
 /**

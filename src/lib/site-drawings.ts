@@ -15,7 +15,7 @@ import { opsFor } from "./ops-logistics";
 import { applyTownPricing } from "./out-of-town";
 import { ensureBbqDelivery } from "./bbq-delivery";
 import { applyRaise } from "./price-raise";
-import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, categoryForProduct, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, blockOf, wallBlocks, blocksBought, blockLinePrice, blockNote, isWallInstall, wallColor, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
+import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, categoryForProduct, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, blockOf, wallBlocks, blocksBought, blockLinePrice, blockNote, isWallInstall, wallColor, stoneGroups, stoneNote, STONE_LINE_NAME, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
 import { symbolOf } from "@/components/site-drawing/geometry";
 import { PROPERTY_ORDER } from "@/lib/properties";
 
@@ -129,6 +129,10 @@ export async function drawingLines(raw: unknown, ops?: { id: string; name: strin
       unitCost: Number(p.materialCost) + Number(p.laborCost), order: lines.length, section: p.section, choiceGroup: p.choiceGroup,
       ...(t ? { turfRolls: rolls.get(p.id), turfMeta: { installed: t.installed, bought: t.bought, install: ownInstall(p) ?? (inst ? { price: Number(inst.price), cost: Number(inst.materialCost) + Number(inst.laborCost) } : null) } } : {}) });
   }
+  // Stacked stone on masonry walls (David 2026-12-15): its own line per colour, per sq ft of facing
+  for (const g of stoneGroups(data.shapes, (id) => products.find((x) => x.id === id), m))
+    lines.push({ productId: null, name: `${STONE_LINE_NAME} (${g.color})`, description: "Stacked stone veneer on the block wall", quantity: g.sqft, unit: "SQFT", unitPrice: g.price, unitCost: g.cost,
+      order: lines.length, section: g.section, choiceGroup: null, qtyNote: `${g.sqft.toLocaleString("en-US")} sq ft · ${stoneNote(g.walls)}` });
   // Operations & Logistics goes on every drawing quote, once
   // `force`: the drawing only has 3D builder designs (their lines come from the builder), but still carries Operations & Logistics
   if ((lines.length || force) && !lines.some((l) => OPS_ITEM.test(l.name))) {

@@ -14,10 +14,10 @@ import { ArButton } from "@/components/ar-button";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { buildPergola, dims as pergolaDims, type Palette } from "@/components/pergola/pergola-3d";
-import { build as buildBbq, bounds as bbqBounds } from "@/components/bbq/bbq-3d";
+import { build as buildBbq, bounds as bbqBounds, stoneLook } from "@/components/bbq/bbq-3d";
 import type { PergolaDesign } from "@/lib/pergola-design";
 import type { Accessory, BbqDesign, BbqPalette } from "@/lib/bbq-design";
-import { isPuttingFlag, coversOf, cutOut, BLOCK_H_IN, BLOCK_L_IN, blockOf, wallLayers, wallColor, categoryForProduct, layerCategory, topFirst, categoryOf, paverOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
+import { isPuttingFlag, coversOf, cutOut, BLOCK_H_IN, BLOCK_L_IN, blockOf, wallLayers, wallColor, stoneOf, stoneWallH, STONE_COLORS, type StoneFace, categoryForProduct, layerCategory, topFirst, categoryOf, paverOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
 import { builtInFill, fillFor, type Fill, type SwatchProduct } from "./textures";
 import { centroid, makeFrame, polyArea, type XY } from "./geometry";
 import { bbqPieces, boxCenter, modelSpot, pergolaPieces, turnedCenter } from "@/lib/drawing-designs";
@@ -313,6 +313,23 @@ function blockTex(hex: string, lenIn: number, hIn: number, aniso: number) {
   return t;
 }
 /** A block wall's materials for one straight piece (BoxGeometry faces: ends, top, bottom, two faces), textures scaled to feet */
+/** Stacked stone veneer on one or both faces of a wall drawn along `pts` (David 2026-12-15): "front" is the left side walking the wall as drawn */
+function stoneFacing(pts: XY[], wallW: number, h: number, face: StoneFace, hex: string, img?: string) {
+  const g = new THREE.Group(), T = 0.12, plain = mat(hex, { roughness: 0.95 });
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1], dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz);
+    if (L < 0.05) continue;
+    const nx = dz / L, nz = -dx / L, len = L + (i > 0 ? wallW / 2 : 0) + (i < pts.length - 2 ? wallW / 2 : 0), mid = (L + (i < pts.length - 2 ? wallW / 2 : 0) - (i > 0 ? wallW / 2 : 0)) / 2;
+    for (const sg of face === "both" ? [1, -1] : face === "front" ? [1] : [-1]) {
+      const look = stoneLook(hex, img, len / 2, (h + 0.02) / 2);
+      const m = new THREE.Mesh(new THREE.BoxGeometry(len, h + 0.02, T), [plain, plain, plain, plain, look, look]);
+      const off = sg * (wallW / 2 + T / 2);
+      m.position.set(a[0] + (dx / L) * mid + nx * off, (h + 0.02) / 2, a[1] + (dz / L) * mid + nz * off); m.rotation.y = -Math.atan2(dz, dx);
+      g.add(m);
+    }
+  }
+  return shadowed(g);
+}
 function blockWallMats(hex: string, lenIn: number, hIn: number, aniso: number, len: number, h: number, w: number, photo?: string) {
   // David's photo tiles are 3 ft x 2 ft of 12" x 4" blocks (3 blocks x 6 layers); other block sizes use the drawn blocks
   const usePhoto = photo && lenIn === 12 && hIn === 4;
@@ -386,8 +403,10 @@ function autoSpot(kind: Kind, shapes: Shape[], ft: Map<string, XY[]>, products: 
 
 type ViewName = "corner" | "top" | "eye";
 
-export function Yard3DView({ data, products, symbols, designs, canEdit, onModels, onPiece, onClose }: {
+export function Yard3DView({ data, products, symbols, designs, canEdit, onModels, onPiece, onClose, stoneColors = STONE_COLORS }: {
   data: DrawingData; products: Map<string, YardProduct>; symbols: Map<string, DrawSymbol>; designs: YardDesigns; canEdit: boolean;
+  /** Stacked stone colours for stone-faced walls (Settings › BBQ island designer) */
+  stoneColors?: { name: string; hex: string; img?: string }[];
   onModels: (m: ModelSpot[]) => void; onPiece?: (m: PieceMove) => void; onClose: () => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -525,10 +544,17 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
           // block walls (Easton / Weston): 8" deep, real 12" x 4" layers, no cap (David 2026-12-03)
           const bp = s.items.map((it) => products.get(it.productId)).find((p) => p && blockOf({ name: p.name, unit: p.unit, draw: p.draw ?? null }));
           const spec = bp ? blockOf({ name: bp.name, unit: bp.unit, draw: bp.draw ?? null }) : null;
-          const wc = wallColor(s.wallColor), lenIn = spec?.len ?? BLOCK_L_IN, hIn = spec?.h ?? BLOCK_H_IN, wh = wallLayers(s.wallH ?? (spec ? null : 19), hIn) * hIn / 12;
+          // masonry (CMU) walls that take stacked stone stand at their picked height (David 2026-12-15)
+          const sp = s.items.map((it) => products.get(it.productId)).find((p) => p && stoneOf({ name: p.name, unit: p.unit, draw: p.draw ?? null }));
+          const wc = wallColor(s.wallColor), lenIn = spec?.len ?? BLOCK_L_IN, hIn = spec?.h ?? BLOCK_H_IN;
+          const wh = sp && !spec ? stoneWallH(s, { name: sp.name, unit: sp.unit, draw: sp.draw ?? null }) / 12 : wallLayers(s.wallH ?? (spec ? null : 19), hIn) * hIn / 12;
           const g = band(pts, false, 0.67, wh, 0, () => mat("#fff"));
           g.children.forEach((m) => { const box = (m as THREE.Mesh).geometry as THREE.BoxGeometry; const { width, height, depth } = box.parameters; (m as THREE.Mesh).material = blockWallMats(spec ? wc.hex : BLOCK_SHADE, lenIn, hIn, aniso, width, height, depth, spec ? wc.photo : undefined); });
           yard.add(g);
+          if (s.stone && sp) {
+            const pick = stoneColors.find((c) => c.name === s.stone!.color) ?? stoneColors[0] ?? STONE_COLORS[0];
+            yard.add(stoneFacing(pts, 0.67, wh, s.stone.face, pick.hex, pick.img));
+          }
         }
         else if (k === "fence") {
           const col = s.color ?? (/iron|metal|steel|alum/.test(name) ? "#262626" : "#8a6a4a");

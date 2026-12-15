@@ -7,7 +7,7 @@
  */
 import { brickCss } from "@/components/site-drawing/brick-line";
 import { useEffect, useState } from "react";
-import { BLOCK_H_IN, BLOCK_L_IN, CATEGORIES, LINE_COLORS, PALLET_SIZES, PATTERNS, START_TOOLS, ROLL_MAX_FT, ROLL_WIDTH_FT, SQFT_PER_TON, categoryForProduct, dashArray, isReference, isTonItem, isTurfItem, type LineLook, type ProductDraw } from "@/lib/site-drawing";
+import { BLOCK_H_IN, BLOCK_L_IN, CATEGORIES, LINE_COLORS, PALLET_SIZES, PATTERNS, START_TOOLS, ROLL_MAX_FT, ROLL_WIDTH_FT, SQFT_PER_TON, STONE_PRICE_DEFAULT, categoryForProduct, stoneOf, dashArray, isReference, isTonItem, isTurfItem, type LineLook, type ProductDraw } from "@/lib/site-drawing";
 import { builtInFill, solidFill } from "@/components/site-drawing/textures";
 import { PlantModelPicker } from "@/components/site-drawing/plant-model-picker";
 import { guessPlantModel, plantModel, type PlantModelKey } from "@/lib/plant-models";
@@ -163,6 +163,19 @@ export function DesignToolFields({ name, unit, section, draw, look, sections, sw
           </div>
           <p className="text-[11px] text-slate-500">{draw?.installPrice === undefined ? (wallInstall ? `Blank labor price uses ${wallInstall.name} ($${wallInstall.price.toFixed(2)} per block). ` : "Blank labor price means no labor is charged. ") : ""}The rep draws the wall and picks its height. Example with 12&quot; × 4&quot; blocks: a 20 ft wall 2 ft tall is 6 layers = 120 blocks laid; +5% waste = 126 blocks bought. The customer pays 126 × the block price + 120 × labor + 20 ft × footing. The purchase order orders the 126 blocks.</p>
         </div>}
+        {(unit === "LINFT" || rule === "blocks") && (() => {
+          const offered = !!stoneOf({ ...p, draw: draw ?? null });
+          return <div className="space-y-2 rounded-lg border border-stone-300 bg-stone-50 p-3" data-testid="stone-prices">
+            <label className="flex items-center gap-2 text-xs font-semibold text-stone-900">
+              <input type="checkbox" name="drawStone" defaultChecked={offered} className="h-4 w-4" data-testid="stone-offer" />
+              Offer stacked stone facing on this wall (its own quote line, per sq ft of facing)</label>
+            <div className="flex flex-wrap gap-3">
+              <label className="text-xs text-slate-600">Stone price ($ per sq ft)<input name="drawStonePrice" type="number" step="0.01" min={0} defaultValue={draw?.stonePrice ?? ""} placeholder={String(STONE_PRICE_DEFAULT)} className={`${input} block w-32`} data-testid="stone-price" /></label>
+              <label className="text-xs text-slate-600">Stone cost ($ per sq ft)<input name="drawStoneCost" type="number" step="0.01" min={0} defaultValue={draw?.stoneCost ?? ""} placeholder="0" className={`${input} block w-32`} /></label>
+            </div>
+            <p className="text-[11px] text-slate-500">The rep turns stone on per wall, picks one side or both, the wall height and the colour (the BBQ builder&apos;s stacked stone colours). Example: a 20 ft wall 3 ft tall with stone on both sides is 120 sq ft. Blank price = ${STONE_PRICE_DEFAULT}/sq ft. On by itself for items named CMU or masonry.</p>
+          </div>;
+        })()}
         {rule === "rolls" && <div className="flex flex-wrap gap-3">
           <label className="text-xs text-slate-600">Roll width (ft)<input name="drawRollW" type="number" step="any" min={1} max={50} defaultValue={draw?.rollW ?? ROLL_WIDTH_FT} className={`${input} block w-24`} /></label>
           <label className="text-xs text-slate-600">Longest roll (ft)<input name="drawRollMax" type="number" step="any" min={5} max={500} defaultValue={draw?.rollMax ?? ROLL_MAX_FT} className={`${input} block w-24`} /></label>

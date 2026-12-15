@@ -15,7 +15,7 @@ import { opsFor } from "./ops-logistics";
 import { applyTownPricing } from "./out-of-town";
 import { ensureBbqDelivery } from "./bbq-delivery";
 import { applyRaise } from "./price-raise";
-import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, categoryForProduct, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, blockOf, wallBlocks, blocksBought, blockLinePrice, blockNote, isWallInstall, wallColor, stoneGroups, stoneNote, STONE_LINE_NAME, capGroups, CAP_LINE_NAME, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
+import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, fringeSqFt, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, categoryForProduct, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, blockOf, wallBlocks, blocksBought, blockLinePrice, blockNote, isWallInstall, wallColor, stoneGroups, stoneNote, STONE_LINE_NAME, capGroups, CAP_LINE_NAME, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
 import { symbolOf } from "@/components/site-drawing/geometry";
 import { PROPERTY_ORDER } from "@/lib/properties";
 
@@ -38,6 +38,7 @@ export async function drawingLines(raw: unknown, ops?: { id: string; name: strin
   // Block walls (David 2026-12-03): blocks laid from length × layers, + waste; labor per block laid; footing per ft
   const blocks = new Map<string, { ft: number; laid: number; walls: { ft: number; layers: number; heightIn: number }[]; colors: string[]; installId: string | null }>();
   let wallInstall: (typeof products)[number] | null | undefined;
+  const fringe = new Map<string, { sqft: number; edge: number; widths: Set<number> }>();
   for (const s of data.shapes) {
     if (isReference(s.category)) continue;
     const blockIt = s.kind === "line" || s.kind === "area" ? s.items.find((it) => blockOf(products.find((x) => x.id === it.productId))) : undefined;
@@ -66,6 +67,12 @@ export async function drawingLines(raw: unknown, ops?: { id: string; name: strin
     const ovPr = ovIt ? products.find((x) => x.id === ovIt.productId) : undefined;
     for (const it of s.items) {
       const pr = products.find((x) => x.id === it.productId), per = perOf(pr, s.kind);
+      // putting green fringe (David 2026-12-15): its own line, the green's edge × the fringe width
+      if (it.fringe) {
+        const f = fringe.get(it.productId) ?? { sqft: 0, edge: 0, widths: new Set<number>() }, mm = m.get(s.id)!;
+        f.sqft += fringeSqFt(it, mm); f.edge += mm.perimeter; f.widths.add(it.factor); fringe.set(it.productId, f);
+        continue;
+      }
       if (ovIt && ovPr && it === ovIt) {
         // its installation item: on this shape, else the price book's (Paver installation for pavers)
         let installId = s.items.map((x) => products.find((p) => p.id === x.productId)).find((x) => isInstallFor(x, ovPr))?.id ?? null;
@@ -137,6 +144,14 @@ export async function drawingLines(raw: unknown, ops?: { id: string; name: strin
   for (const g of capGroups(data.shapes, (id) => products.find((x) => x.id === id), m))
     lines.push({ productId: null, name: CAP_LINE_NAME, description: "12\" x 12\" travertine caps on top of the block wall", quantity: g.caps, unit: "LINFT", unitPrice: g.price, unitCost: g.cost,
       order: lines.length, section: g.section, choiceGroup: null, qtyNote: `${g.caps.toLocaleString("en-US")} ft of wall · ${g.caps.toLocaleString("en-US")} caps (12" x 12")` });
+  for (const [productId, f] of fringe) {
+    const p = products.find((x) => x.id === productId);
+    if (!p || f.sqft <= 0) continue;
+    const w = f.widths.size === 1 ? [...f.widths][0] : null;
+    lines.push({ productId: p.id, name: `${p.name} - putting green fringe`, description: p.description, quantity: f.sqft, unit: p.unit, unitPrice: Number(p.price),
+      unitCost: Number(p.materialCost) + Number(p.laborCost), order: lines.length, section: p.section, choiceGroup: null,
+      qtyNote: `${Math.round(f.edge).toLocaleString("en-US")} ft of putting green edge${w ? ` × ${w} ft wide` : ""}` });
+  }
   // Operations & Logistics goes on every drawing quote, once
   // `force`: the drawing only has 3D builder designs (their lines come from the builder), but still carries Operations & Logistics
   if ((lines.length || force) && !lines.some((l) => OPS_ITEM.test(l.name))) {

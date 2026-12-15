@@ -18,7 +18,12 @@ export type Pt = [number, number]; // [lat, lng]
 export type ShapeKind = "area" | "line" | "count" | "text";
 /** What an item's quantity is based on: the shape's main measurement, an area's perimeter, or a fixed number. */
 export type Basis = "measure" | "perimeter" | "fixed";
-export type ShapeItem = { productId: string; basis: Basis; factor: number };
+/** `fringe` (David 2026-12-15): the turf the rep picked for a putting green's fringe, quoted on the green's edge × `factor` ft wide. */
+export type ShapeItem = { productId: string; basis: Basis; factor: number; fringe?: boolean };
+/** How wide a putting green's fringe is when the rep hasn't changed it, in feet. */
+export const FRINGE_FT_DEFAULT = 1;
+/** The fringe square feet of a fringe item: the green's edge (perimeter) × the fringe width, rounded up. */
+export const fringeSqFt = (it: ShapeItem, m: Measured) => Math.max(0, Math.ceil(m.perimeter * (Number.isFinite(it.factor) ? it.factor : FRINGE_FT_DEFAULT) - 1e-6));
 export type Shape = {
   id: string;
   kind: ShapeKind;
@@ -457,7 +462,7 @@ export function cleanDrawing(raw: unknown): DrawingData {
     if (!s || typeof s !== "object" || !["area", "line", "count", "text"].includes(s.kind)) return [];
     const points = (Array.isArray(s.points) ? s.points : []).slice(0, 500).map(pt).filter(Boolean) as Pt[];
     const items = (Array.isArray(s.items) ? s.items : []).slice(0, 30).flatMap((i): ShapeItem[] =>
-      i && typeof i.productId === "string" && i.productId ? [{ productId: i.productId.slice(0, 40), basis: (["measure", "perimeter", "fixed"].includes(i.basis) ? i.basis : "measure") as Basis, factor: num(i.factor, 1) }] : []);
+      i && typeof i.productId === "string" && i.productId ? [{ productId: i.productId.slice(0, 40), basis: (["measure", "perimeter", "fixed"].includes(i.basis) ? i.basis : "measure") as Basis, factor: num(i.factor, 1), ...(i.fringe === true ? { fringe: true } : {}) }] : []);
     return [{ id: str(s.id, 40) || Math.random().toString(36).slice(2, 10), kind: s.kind, category: s.kind === "text" ? "text" : str(s.category, 40) || `${s.kind}_other`, label: str(s.label, s.kind === "text" ? 300 : 80),
       points, items, override: typeof s.override === "number" && Number.isFinite(s.override) && s.override >= 0 ? s.override : null,
       subtractFrom: typeof s.subtractFrom === "string" && s.subtractFrom ? s.subtractFrom.slice(0, 40) : null,

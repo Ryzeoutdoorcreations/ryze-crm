@@ -21,7 +21,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, footprintFt, isOutline, isReference, itemQty, LINE_COLORS, measureAll, ROLL_FT, symbolFt,
-  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, cutOut, turfRollsXY, rollsText, OPS_FALLBACK, surfaceRank, topFirst, layerCategory, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, stoneOf, stoneWallH, stoneSqft, stoneGroups, stoneNote, STONE_LINE_NAME, capOf, capsFor, capGroups, CAP_LINE_NAME, STONE_COLORS, STONE_FACES, STONE_FACE_LABEL, type StoneFace, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type TraceFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
+  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, cutOut, turfRollsXY, rollsText, OPS_FALLBACK, surfaceRank, topFirst, layerCategory, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, stoneOf, stoneWallH, stoneSqft, stoneGroups, stoneNote, STONE_LINE_NAME, capOf, capsFor, capGroups, CAP_LINE_NAME, STONE_COLORS, STONE_FACES, STONE_FACE_LABEL, type StoneFace, fringeSqFt, FRINGE_FT_DEFAULT, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type TraceFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
 import { findDrawingSpot, saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook, saveDrawingTrace, removeDrawingTrace } from "@/app/(app)/drawings/actions";
@@ -51,7 +51,7 @@ const Yard3DView = dynamic(() => import("./yard-3d").then((m) => m.Yard3DView), 
   loading: () => <div className="fixed inset-0 z-[1200] grid place-items-center bg-[#dfe9f3] text-sm text-slate-500">Building 3D…</div> });
 import { builtInFill, fillFor, fillOfChoice, registerFills, type Fill } from "./textures";
 import { add, alignNudge, bbox, centroid, dist, edgeNormal, fmtFt, makeFrame, nearestOnSeg, polyArea, pushEdge, raysToLines, regionAt,
-  rotateAround, setEdgeLength, simplifyLoop, closeStroke, circlePoints, sidesOf, cornerIdx, bendSide, refitArcs, arcLength, bulgeForLength, type Side, simplifyPath, snapPoint, sub, type Seg, type XY } from "./geometry";
+  rotateAround, setEdgeLength, simplifyLoop, closeStroke, circlePoints, pointInPoly, sidesOf, cornerIdx, bendSide, refitArcs, arcLength, bulgeForLength, type Side, simplifyPath, snapPoint, sub, type Seg, type XY } from "./geometry";
 import { LIB_GROUPS, LIB_OBJECTS, LIB_OUTLINES, libOutlinePts, type LibOutline } from "@/lib/shape-library";
 import { ShapeThumb } from "./shape-thumb";
 
@@ -746,6 +746,34 @@ export function SiteDrawingEditor(p: Props) {
   };
   // ───── Shapes library (David 2026-12-10): ready-made shapes dropped in the middle of the screen at real size ─────
   const nextLabel = (base: string, taken: Shape[] = shapes) => { const n = taken.filter((s) => s.label.startsWith(base)).length; return `${base}${n ? ` ${n + 1}` : ""}`; };
+  /** Covered patio over pavers (David 2026-12-15): the patio is a roof on top, so whatever area is already there (pavers, turf,
+   *  a property outline, a fill colour) stays drawn, in 3D and priced, and the patio is added as its own shape over it. Only a
+   *  bare outline (nothing on it yet) turns into the patio itself. */
+  const asPatio = (list: Shape[], ids: string[]): { list: Shape[]; added: string[] } => {
+    const out: Shape[] = [], added: string[] = [];
+    for (const s of list) {
+      if (!ids.includes(s.id) || s.kind !== "area" || s.category === "patio") { out.push(s); continue; }
+      if (isOutline(s.category) && !s.fill && !s.items.length) { out.push({ ...filled(s, "patio"), items: [], fill: null }); continue; }
+      // already a patio on this exact spot: don't stack another one
+      const twin = list.find((x) => x.category === "patio" && x.kind === "area" && x.points.length === s.points.length && x.points.every((p, i) => p[0] === s.points[i][0] && p[1] === s.points[i][1]));
+      if (twin) continue;
+      const roof: Shape = { id: rid(), kind: "area", category: "patio", label: nextLabel("Covered patio", [...list, ...out]), points: s.points.map((p) => [p[0], p[1]] as Pt), items: [],
+        ...(s.z ? { z: s.z } : {}), ...(s.circle ? { circle: true } : {}), ...(s.arcPts?.length ? { arcPts: [...s.arcPts] } : {}) };
+      out.push(s, roof); added.push(roof.id);
+    }
+    return { list: out, added };
+  };
+  /** A product put on a shape. On a covered patio it goes on a new area under the patio (pavers under the roof), so the patio stays. */
+  const putProduct = (list: Shape[], target: Shape, x: DrawProduct): { list: Shape[]; shape: Shape } => {
+    if (target.kind === "area" && target.category === "patio") {
+      const base: Shape = { id: rid(), kind: "area", category: "outline", label: "Outline", points: target.points.map((p) => [p[0], p[1]] as Pt), items: [],
+        ...(target.z ? { z: target.z } : {}), ...(target.circle ? { circle: true } : {}), ...(target.arcPts?.length ? { arcPts: [...target.arcPts] } : {}) };
+      const under = productOnShape(base, x);
+      return { list: list.flatMap((s) => (s.id === target.id ? [under, s] : [s])), shape: under };
+    }
+    const next = productOnShape(target, x);
+    return { list: next === target ? list : list.map((s) => (s.id === target.id ? next : s)), shape: next };
+  };
   const libPlaced = (added: Shape[], note: string) => {
     if (!added.length) return;
     commit([...shapes, ...added]); cancelDraw(); setLibSize(null); pick(added.map((x) => x.id));
@@ -791,11 +819,14 @@ export function SiteDrawingEditor(p: Props) {
     const region = regionAt(w, segsExcept());
     if (!region) { setFlash("That spot isn't inside a closed shape. Close the outline first, or tap inside it."); return; }
     const ra = polyArea(region), rc = centroid(region);
-    const same = shapes.find((s) => s.kind === "area" && (ftOf.get(s.id)?.length ?? 0) >= 3 && Math.abs(polyArea(ftOf.get(s.id)!) - ra) < Math.max(0.5, ra * 0.01) && dist(centroid(ftOf.get(s.id)!), rc) < 0.5);
+    const sames = shapes.filter((s) => s.kind === "area" && (ftOf.get(s.id)?.length ?? 0) >= 3 && Math.abs(polyArea(ftOf.get(s.id)!) - ra) < Math.max(0.5, ra * 0.01) && dist(centroid(ftOf.get(s.id)!), rc) < 0.5);
     const product = drawAs.productId ? productById.get(drawAs.productId) : undefined;
+    // a covered patio over pavers is two shapes on one spot: a patio fill finds the patio, a product finds what's under it
+    const same = !product && !drawAs.measure && fillWith === PATIO_FILL ? sames.find((s) => s.category === "patio") ?? sames[0]
+      : sames.find((s) => s.category !== "patio") ?? sames[0];
     // House: the area inside the walls becomes the house (not priced)
     if (!product && !drawAs.measure && fillWith === PATIO_FILL) {
-      if (same) commit(shapes.map((s) => (s.id === same.id ? { ...filled(s, "patio"), items: [], fill: null } : s)));
+      if (same) commit(asPatio(shapes, [same.id]).list);
       else if (!finishShape(region, "area", { patio: true })) return;
       setFlash("Covered patio filled. Pick a flat roof or one that matches the house, then tap 3D.");
       return;
@@ -813,8 +844,7 @@ export function SiteDrawingEditor(p: Props) {
       return;
     }
     if (same) {
-      const next = product ? productOnShape(same, product) : drawAs.measure ? same : same;
-      if (next !== same) commit(shapes.map((s) => (s.id === same.id ? next : s)));
+      if (product) { const r = putProduct(shapes, same, product); if (r.list !== shapes) commit(r.list); }
       // with a product picked, keep filling (ArcSite): nothing gets picked, so the next product tap picks the next product
       if (product) setFlash(`${product.name} fills ${Math.round(ra).toLocaleString()} sq ft`);
       else if (drawAs.measure) setFlash(`Measured ${Math.round(ra).toLocaleString()} sq ft`);
@@ -1538,7 +1568,11 @@ export function SiteDrawingEditor(p: Props) {
     return best;
   };
   /** Makes the picked areas the house */
-  const patioSel = () => { commit(shapes.map((s) => (selIds.includes(s.id) && s.kind === "area" ? { ...filled(s, "patio"), items: [], fill: null } : s))); setPop(null); setFlash("Set as a covered patio. Pick its roof, then tap 3D."); };
+  const patioSel = () => {
+    const r = asPatio(shapes, selIds); commit(r.list); setPop(null);
+    if (r.added.length) { pick(r.added, "shape"); setFlash("Covered patio added on top. What's under it stays drawn and priced. Pick its roof, then tap 3D."); }
+    else setFlash("Set as a covered patio. Pick its roof, then tap 3D.");
+  };
   const houseSel = () => { commit(shapes.map((s) => (selIds.includes(s.id) && s.kind === "area" ? { ...filled(s, "house"), items: [], fill: null } : s))); setPop(null); setFlash("Set as the house. Tap 3D to see it built."); };
   /** Line look: dashes and colour on the picked lines and outlines */
   const styleSel = (patch: Pick<Shape, "color"> | Pick<Shape, "dash">) =>
@@ -1636,9 +1670,9 @@ export function SiteDrawingEditor(p: Props) {
     pushRecent(x.id);
     const cat = drawCategory(x), kind = categoryOf(cat).kind;
     if (sel && sel.kind !== "text") {
-      const next = productOnShape(sel, x);
-      if (next !== sel) commit(shapes.map((s) => (s.id === sel.id ? next : s)));
-      setFlash(`${x.name} is on ${next.label}`);
+      const r = putProduct(shapes, sel, x);
+      if (r.list !== shapes) commit(r.list);
+      setFlash(sel.category === "patio" && sel.kind === "area" ? `${x.name} added under ${sel.label}` : `${x.name} is on ${r.shape.label}`);
       return;
     }
     setDrawAs({ category: cat, productId: x.id }); setDraft([]); setMenu(null); setSelIds([]); symbolShape.current = null;
@@ -1684,6 +1718,11 @@ export function SiteDrawingEditor(p: Props) {
     return { rows, pts: placeFlat(rows.map((r) => ({ points: r.flat! })), frame.toLL([view.cx, view.cy]), placing.deg, UNIT_FT[imp.unit]) };
   }, [placing, imp, view.cx, view.cy, frame]);
 
+  /** Turf items a putting green's fringe can be (David 2026-12-15): every turf (rolls rule) in the price book. */
+  const fringeTurfs = useMemo(() => p.products.filter((x) => isTurfItem(x)), [p.products]);
+  /** A putting green: its type, its fill, or a turf area whose name or first item says putting. */
+  const isGreen = (s: Shape) => s.category === "putting_green" || s.fill === "p:putting_green"
+    || (s.category === "turf" && /putting/i.test(`${s.label} ${productById.get(s.items.find((x) => !x.fringe)?.productId ?? "")?.name ?? ""}`));
   // Turf's installation (labor) rate: the item on the area, else the price book's turf installation item
   const defaultInstall = useMemo(() => p.products.find((x) => isTurfInstall(x)) ?? null, [p.products]);
   const isTurfShape = (s: Shape) => s.kind === "area" && !isReference(s.category) && s.items.some((x) => x.basis === "measure" && isTurfItem(productById.get(x.productId)));
@@ -1721,6 +1760,7 @@ export function SiteDrawingEditor(p: Props) {
   const lines = useMemo(() => {
     const blocks = new Map<string, { ft: number; laid: number; inst: DrawProduct | null }>();
     const totals = new Map<string, number>(), perIds = new Map<string, ReturnType<typeof perOf>>(), turf = new Map<string, { installed: number; bought: number; inst: DrawProduct | null; over?: number; pallet?: number | null }>();
+    const fringe = new Map<string, number>();
     for (const s of shapes) if (!isReference(s.category)) {
       // block walls: one line, blocks bought (+ waste) with labor per block laid and the footing per ft (the server does the same)
       const bw = blockFor(s);
@@ -1758,6 +1798,8 @@ export function SiteDrawingEditor(p: Props) {
       }
       for (const it of s.items) {
         if (t && (it === t.it || isTurfInstall(productById.get(it.productId)))) continue;
+        // putting green fringe: its own line, the green's edge × the fringe width (the server does the same)
+        if (it.fringe) { fringe.set(it.productId, (fringe.get(it.productId) ?? 0) + fringeSqFt(it, measured.get(s.id)!)); continue; }
         const per = perOf(productById.get(it.productId), s.kind);
         if (per) perIds.set(it.productId, per);
         const q = itemQty(it, measured.get(s.id)!, per?.per ?? false);
@@ -1780,6 +1822,7 @@ export function SiteDrawingEditor(p: Props) {
       out.push({ id: `stone-${g.color}`, name: `${STONE_LINE_NAME} (${g.color})`, unit: "SQFT", price: g.price, section: g.section, sku: null, qty: g.sqft, total: g.sqft * g.price, note: stoneNote(g.walls) });
     for (const g of capGroups(shapes, (id) => productById.get(id), measured))
       out.push({ id: `cap-${g.price}`, name: CAP_LINE_NAME, unit: "LINFT", price: g.price, section: g.section, sku: null, qty: g.caps, total: g.caps * g.price, note: `${g.caps} caps (12" x 12")` });
+    for (const [id, qty] of fringe) { const pr = productById.get(id); if (pr && qty > 0) out.push({ ...pr, id: `fringe-${id}`, name: `${pr.name} - putting green fringe`, qty, total: qty * pr.price }); }
     // Operations & Logistics is added to every drawing quote (the server does the same when the quote is made)
     if ((out.length || shapes.some((x) => x.design)) && !out.some((l) => OPS_ITEM.test(l.name))) {
       const ops = (p.ops ? p.products.find((x) => x.id === p.ops!.id) : undefined) ?? p.products.find((x) => OPS_ITEM.test(x.name));
@@ -2011,7 +2054,9 @@ export function SiteDrawingEditor(p: Props) {
 
   /** Drawing order, bottom to top: the layer (Bring to Front / Send to Back), then areas under lines under symbols, bigger areas first. */
   const drawOrder = useMemo(() => shapes.filter((s) => s.kind !== "text").map((s) => ({ s, a: s.kind === "area" ? polyArea(ftOf.get(s.id) ?? []) : 0 }))
-    .sort((x, y) => (x.s.z ?? 0) - (y.s.z ?? 0) || KIND_RANK[x.s.kind] - KIND_RANK[y.s.kind] || y.a - x.a).map((x) => x.s), [shapes, ftOf]);
+    .sort((x, y) => (x.s.z ?? 0) - (y.s.z ?? 0) || KIND_RANK[x.s.kind] - KIND_RANK[y.s.kind]
+      // a covered patio is a roof: it sits over the pavers / turf under it, whatever size they are (David 2026-12-15)
+      || (x.s.category === "patio" ? 1 : 0) - (y.s.category === "patio" ? 1 : 0) || y.a - x.a).map((x) => x.s), [shapes, ftOf]);
   const hit = (s: string) => ({ "data-sid": s, style: { pointerEvents: drawing ? "none" : "stroke" } as React.CSSProperties });
 
   /** One custom shape (Settings › Drawing shapes) at a spot, turned, in feet. */
@@ -2041,7 +2086,7 @@ export function SiteDrawingEditor(p: Props) {
       const col = s.color ?? (f ? (satellite ? "#ffffff" : "#1f2937") : s.category === "cutout" ? "#0284c7" : ink);
       const wpx = s.color || s.dash ? 3 : f ? 1.6 : 2.4, da = s.dash ? dashArray(s.dash, wpx) : s.category === "reference" ? [8, 6] : null;
       return <g key={s.id}>
-        <path data-sid={s.id} d={fillD(s.id, pts)} fillRule="evenodd" fill={fillAttr} stroke="none" style={{ pointerEvents: drawing ? "none" : "visiblePainted" }} />
+        <path data-sid={s.id} d={fillD(s.id, pts)} fillRule="evenodd" fill={fillAttr} fillOpacity={s.category === "patio" ? 0.55 : undefined} stroke="none" style={{ pointerEvents: drawing ? "none" : "visiblePainted" }} />
         {s.dash === "brick" ? <BrickPath d={pathD(pts, true) + "Z"} color={s.color ?? "#7c2d12"} w={wpx} />
           : <path d={pathD(pts, true)} fill="none" stroke={col} strokeWidth={wpx} strokeDasharray={da?.join(" ")} strokeLinecap={s.dash === "dotted" ? "round" : "butt"} strokeLinejoin="round" vectorEffect="non-scaling-stroke" style={{ pointerEvents: "none" }} />}
         <path {...hit(s.id)} d={pathD(pts, true)} fill="none" stroke="transparent" strokeWidth={14} vectorEffect="non-scaling-stroke" />
@@ -2213,7 +2258,7 @@ export function SiteDrawingEditor(p: Props) {
     // Turf: where the 15 ft rolls go (seams, on every turf area) and which way they run (arrows and sizes, on picked ones)
     for (const sel of drawing ? [] : shapes.filter(isTurfShape)) {
       const on = selIds.includes(sel.id) && tool === "select";
-      const tp = sel.items.map((x) => productById.get(x.productId)).find((x) => isTurfItem(x));
+      const tp = sel.items.filter((x) => !x.fringe).map((x) => productById.get(x.productId)).find((x) => isTurfItem(x));
       const pts = ptsOf(sel.id), tr = turfRollsXY(pts.map(([x, y]) => [x, -y]), sel.rollTurn ?? 0, rollSpec(tp),
         sel.override == null ? coversOf(sel, shapes).map((c) => ptsOf(c.id).map(([x, y]) => [x, -y] as [number, number])) : []);
       if (tr) {
@@ -2524,6 +2569,18 @@ export function SiteDrawingEditor(p: Props) {
             {(sel.noPosts?.length ?? 0) > 0 && <button type="button" disabled={!p.canEdit} onClick={() => update(sel.id, { noPosts: null })} className="mt-2 w-full rounded-xl bg-white px-3 py-2.5 text-sm font-semibold text-stone-700 ring-1 ring-stone-300" data-testid="posts-back">
               Put posts back ({sel.noPosts!.length} taken out)</button>}
             <p className="mt-2 text-xs text-slate-500">To take a post out, open 3D, tap the post and tap Delete.</p>
+            {(() => {
+              // what's under the roof stays drawn and priced (David 2026-12-15); tap one to pick it, since the patio sits on top
+              const roof = ftOf.get(sel.id) ?? [];
+              const under = roof.length >= 3 ? shapes.filter((x) => x.kind === "area" && x.id !== sel.id && x.category !== "patio" && !isOutline(x.category) && x.category !== "reference"
+                && (ftOf.get(x.id)?.length ?? 0) >= 3 && pointInPoly(centroid(ftOf.get(x.id)!), roof)) : [];
+              return <div className="mt-3 border-t border-stone-200 pt-2" data-testid="patio-under">
+                <h4 className="text-xs font-bold uppercase tracking-wide text-slate-500">Under this patio</h4>
+                {under.length ? <div className="mt-1 flex flex-wrap gap-1.5">{under.map((x) => (
+                  <button key={x.id} type="button" onClick={() => pick([x.id], "shape")} className="rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 ring-1 ring-stone-300">{x.label}</button>))}</div>
+                  : <p className="mt-1 text-xs text-slate-500">Nothing yet. To put pavers under the roof, keep the patio picked and tap the pavers in Products. The patio stays.</p>}
+              </div>;
+            })()}
           </div>)}
 
         {sel.kind === "count" && sel.category === "tree" && (() => {
@@ -2533,6 +2590,31 @@ export function SiteDrawingEditor(p: Props) {
             <p className="my-2 text-xs text-slate-500">How {sel.points.length > 1 ? "these plants show" : "this plant shows"} in View in 3D and on the drawing. Automatic uses the price book item&apos;s look.</p>
             <PlantModelPicker value={sel.plant ?? null} auto={plantModelOf({}, pr, sel.label, symbolFt(sel))} disabled={!p.canEdit} autoLabel={pr?.draw?.plant ? "Same as the price book" : "Automatic"} onPick={(k) => update(sel.id, { plant: k })} />
           </details>;
+        })()}
+
+        {sel.kind === "area" && isGreen(sel) && (() => {
+          // putting green fringe (David 2026-12-15): the rep picks the customer's turf for the fringe; quoted on the green's edge × the width
+          const k = sel.items.findIndex((x) => x.fringe), it = k >= 0 ? sel.items[k] : null, w = it?.factor ?? FRINGE_FT_DEFAULT;
+          const setFringe = (productId: string | null, width = w) => update(sel.id, { items: productId
+            ? (it ? sel.items.map((x, j) => (j === k ? { ...x, productId, factor: width } : x)) : [...sel.items, { productId, basis: "perimeter", factor: width, fringe: true }])
+            : sel.items.filter((x) => !x.fringe) });
+          const sq = it ? fringeSqFt(it, m) : 0, pr = it ? productById.get(it.productId) : undefined;
+          return <div className="rounded-xl border border-lime-300 bg-lime-50 p-3" data-testid="green-fringe">
+            <h3 className="mb-1 text-sm font-bold text-slate-900">⛳ Fringe</h3>
+            <p className="mb-2 text-xs text-slate-500">The turf around the green. Pick the customer&apos;s turf. It goes on the quote and purchase order as its own line.</p>
+            <div className="grid grid-cols-[1fr_6.5rem] gap-2">
+              <select value={it?.productId ?? ""} disabled={!p.canEdit} onChange={(e) => setFringe(e.target.value || null)} className={field} aria-label="Fringe turf">
+                <option value="">No fringe</option>
+                {fringeTurfs.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+              </select>
+              <label className="relative block">
+                <input type="number" inputMode="decimal" step="any" min={0.25} disabled={!p.canEdit || !it} defaultValue={w} key={`fw-${w}`}
+                  onBlur={(e) => { const v = Number(e.target.value); if (it && v > 0 && v !== w) setFringe(it.productId, Math.min(10, v)); }} className={`${field} pr-9`} aria-label="Fringe width in feet" />
+                <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-slate-400">ft</span>
+              </label>
+            </div>
+            {it && <p className="mt-1.5 text-xs text-slate-600">{Math.round(m.perimeter).toLocaleString()} ft of edge × {w} ft wide = <b className="text-slate-800">{sq.toLocaleString()} sq ft</b>{pr && <> · {usd(sq * pr.price)}</>}</p>}
+          </div>;
         })()}
 
         {!ref && <div>
@@ -2546,7 +2628,7 @@ export function SiteDrawingEditor(p: Props) {
               return (
                 <li key={`${it.productId}-${k}`} className="rounded-xl border border-slate-200 p-3">
                   <div className="flex items-start gap-2">
-                    <p className="min-w-0 flex-1 text-sm font-semibold text-slate-900">{pr?.name ?? "Item no longer in the price book"}</p>
+                    <p className="min-w-0 flex-1 text-sm font-semibold text-slate-900">{it.fringe && <span className="text-lime-700">Fringe · </span>}{pr?.name ?? "Item no longer in the price book"}</p>
                     {p.canEdit && <button onClick={() => commit(shapes.map((x) => (x.id === sel.id ? withoutItem(sel, k) : x)))} className="-m-1 rounded-full p-1.5 text-slate-400 hover:bg-slate-100" aria-label="Remove item">✕</button>}
                   </div>
                   {stoneOf(pr) && sel.items.findIndex((x) => stoneOf(productById.get(x.productId))) === k && (sel.kind === "line" || sel.kind === "area") && pr && (

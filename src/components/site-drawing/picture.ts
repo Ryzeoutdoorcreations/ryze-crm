@@ -114,7 +114,9 @@ export async function drawingPicture(data: DrawingData, title: string, subtitle:
   }));
 
   // Shapes: by layer (Bring to Front / Send to Back), then references first (underneath), then areas, then lines, then counts.
-  const order = [...shapes].sort((a, b) => (a.z ?? 0) - (b.z ?? 0) || (isReference(b.category) ? 1 : 0) - (isReference(a.category) ? 1 : 0) || ["area", "line", "count", "text"].indexOf(a.kind) - ["area", "line", "count", "text"].indexOf(b.kind)
+  // (a covered patio is a roof, so it goes on top of the pavers under it, David 2026-12-15)
+  const under = (s: Shape) => isReference(s.category) && s.category !== "patio";
+  const order = [...shapes].sort((a, b) => (a.z ?? 0) - (b.z ?? 0) || (under(b) ? 1 : 0) - (under(a) ? 1 : 0) || ["area", "line", "count", "text"].indexOf(a.kind) - ["area", "line", "count", "text"].indexOf(b.kind)
     // same as the drawing screen: on the same layer, smaller areas sit on top of bigger ones (pavers inside turf)
     || (a.kind === "area" && b.kind === "area" ? areaSqFt(b.points) - areaSqFt(a.points) : 0));
   const flagOf = (s: Shape) => s.kind === "count" && isPuttingFlag(`${(s.items[0] && products.get(s.items[0].productId)?.name) || ""} ${s.label}`);

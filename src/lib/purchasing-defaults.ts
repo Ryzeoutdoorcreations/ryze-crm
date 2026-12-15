@@ -19,6 +19,12 @@ export const DEFAULT_VENDORS = [
 export const INFILL_PER_BAG = 25;
 /** Gray polymer sand: 1 bag per 110 sq ft of paver install (David 2026-12-15). */
 export const POLY_MATCH = "paver & install, -remov, -demo";
+export const POLY_SAND = /poly(mer)?\s*sand/i;
+/** Who sells the polymer sand for each paver brand (David 2026-12-15). */
+export const POLY_SAND_BRANDS = [
+  { word: /phoenix/i, label: "Phoenix Paver", vendor: /no ?limit/i },
+  { word: /belgard/i, label: "Belgard", vendor: /ewing/i },
+];
 export const INFILL_KINDS = [
   { word: /cool ?tech|t-?cool/i, name: "T-Cool infill sand, 50 lb bag", vendor: /turf ?hub/i, vendorName: "TurfHub" },
   { word: /silica/i, name: "Standard silica infill sand, 50 lb bag", vendor: /no ?limit/i, vendorName: "No Limit Turf" },

@@ -15,7 +15,7 @@ import { opsFor } from "./ops-logistics";
 import { applyTownPricing } from "./out-of-town";
 import { ensureBbqDelivery } from "./bbq-delivery";
 import { applyRaise } from "./price-raise";
-import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, fringeSqFt, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, categoryForProduct, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, blockOf, wallBlocks, blocksBought, blockLinePrice, blockNote, isWallInstall, wallColor, stoneGroups, stoneNote, STONE_LINE_NAME, capGroups, CAP_LINE_NAME, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
+import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, fringeSqFt, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, categoryForProduct, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, blockOf, wallBlocks, blocksBought, blockLinePrice, blockNote, isWallInstall, wallColor, isCmuWall, stoneGroups, stoneNote, STONE_LINE_NAME, capGroups, capLineName, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
 import { symbolOf } from "@/components/site-drawing/geometry";
 import { PROPERTY_ORDER } from "@/lib/properties";
 
@@ -51,7 +51,7 @@ export async function drawingLines(raw: unknown, ops?: { id: string; name: strin
       }
       const w = wallBlocks(s.kind === "line" ? mm.measure : mm.perimeter, s.wallH, spec);
       const b = blocks.get(bp.id) ?? { ft: 0, laid: 0, walls: [], colors: [], installId };
-      b.ft += w.ft; b.laid += w.laid; b.walls.push(w); b.colors.push(wallColor(s.wallColor).key); blocks.set(bp.id, b); totals.set(bp.id, b.laid);
+      b.ft += w.ft; b.laid += w.laid; b.walls.push(w); if (!isCmuWall(bp)) b.colors.push(wallColor(s.wallColor).key); blocks.set(bp.id, b); totals.set(bp.id, b.laid);
       for (const it of s.items) {
         if (it === blockIt || isWallInstall(products.find((x) => x.id === it.productId))) continue;
         const pr = products.find((x) => x.id === it.productId), per = perOf(pr, s.kind);
@@ -142,7 +142,7 @@ export async function drawingLines(raw: unknown, ops?: { id: string; name: strin
       order: lines.length, section: g.section, choiceGroup: null, qtyNote: `${g.sqft.toLocaleString("en-US")} sq ft · ${stoneNote(g.walls)}` });
   // Travertine caps on masonry walls (David 2026-12-15): 12" x 12", one per foot of wall
   for (const g of capGroups(data.shapes, (id) => products.find((x) => x.id === id), m))
-    lines.push({ productId: null, name: CAP_LINE_NAME, description: "12\" x 12\" travertine caps on top of the block wall", quantity: g.caps, unit: "LINFT", unitPrice: g.price, unitCost: g.cost,
+    lines.push({ productId: null, name: capLineName(g.color), description: `12" x 12" ${g.color} travertine caps on top of the block wall`, quantity: g.caps, unit: "LINFT", unitPrice: g.price, unitCost: g.cost,
       order: lines.length, section: g.section, choiceGroup: null, qtyNote: `${g.caps.toLocaleString("en-US")} ft of wall · ${g.caps.toLocaleString("en-US")} caps (12" x 12")` });
   for (const [productId, f] of fringe) {
     const p = products.find((x) => x.id === productId);

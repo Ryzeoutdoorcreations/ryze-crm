@@ -75,6 +75,8 @@ export type Shape = {
   stone?: { face: StoneFace; color: string } | null;
   /** Travertine cap on top of a masonry (CMU) wall (David 2026-12-15): 12" x 12" caps, one per foot of wall */
   cap?: boolean;
+  /** The travertine cap's colour (a TRAVERTINE_COLORS key, David 2026-12-15). Unset = Ivory. */
+  capColor?: string | null;
   /** Raised area (David 2026-12-14): a filled area (pavers on top of a block wall, a raised patio…) built up this many inches above
    *  the ground. Only changes View in 3D: the wall around it is priced as its own line, the pavers are priced the same. Unset = ground level. */
   raise?: number | null;
@@ -491,6 +493,7 @@ export function cleanDrawing(raw: unknown): DrawingData {
       ...(typeof s.wallH === "number" && Number.isFinite(s.wallH) && s.wallH > 0 && s.wallH <= 240 ? { wallH: Math.round(s.wallH * 100) / 100 } : {}),
       ...(s.stone && typeof s.stone === "object" && STONE_FACES.includes(s.stone.face) ? { stone: { face: s.stone.face, color: str(s.stone.color, 60) } } : {}),
       ...(s.cap === true && (s.kind === "line" || s.kind === "area") ? { cap: true } : {}),
+      ...(s.cap === true && typeof s.capColor === "string" && TRAVERTINE_COLORS.some((c) => c.key === s.capColor) ? { capColor: s.capColor } : {}),
       ...(s.kind === "area" && typeof s.raise === "number" && Number.isFinite(s.raise) && s.raise > 0 && s.raise <= 120 ? { raise: Math.round(s.raise * 100) / 100 } : {}),
       ...(typeof s.rollTurn === "number" && Number.isFinite(s.rollTurn) && ((s.rollTurn % 360) + 360) % 360 !== 0 ? { rollTurn: Math.round((((s.rollTurn % 360) + 540) % 360 - 180) * 10) / 10 } : {}) }];
   });
@@ -937,6 +940,10 @@ export const STONE_COLORS: { name: string; hex: string; img?: string }[] = [
   { name: "Midnight Eclipse", hex: "#959a9c", img: "/bbq/stone/midnight-eclipse.webp" },
 ];
 const STONE_WORDS = /\bcmu\b|masonry/i;
+/** A poured-grout CMU (8x8x16 concrete block) wall, not a Belgard Easton / Weston one: shows as plain gray block (David 2026-12-15) */
+export const isCmuWall = (p: DrawP) => !!p && STONE_WORDS.test(p.name);
+/** CMU block in 3D: plain gray concrete, 16" long, 8" tall */
+export const CMU_GRAY = "#9b9a96", CMU_L_IN = 16, CMU_H_IN = 8;
 /** Whether a wall item can take stacked stone, and its price / cost per sq ft of facing */
 export function stoneOf(p: DrawP): { price: number; cost: number } | null {
   if (!p || p.unit === "SQFT") return null;
@@ -982,6 +989,9 @@ export const STONE_LINE_NAME = "Stacked stone wall facing";
  *  Priced $20 per linear ft, install and material. */
 export const CAP_IN = 12, CAP_PRICE_DEFAULT = 20;
 export const CAP_LINE_NAME = "Travertine wall cap (12\" x 12\")";
+export const capLineName = (color: string) => `Travertine wall cap (12" x 12", ${color})`;
+/** The cap's travertine colour (Ivory unless picked) */
+export const capColor = (key: string | null | undefined) => TRAVERTINE_COLORS.find((c) => c.key === key) ?? TRAVERTINE_COLORS[0];
 export function capOf(p: DrawP): { price: number; cost: number } | null {
   if (!stoneOf(p)) return null;
   const d = drawOf(p);
@@ -990,13 +1000,13 @@ export function capOf(p: DrawP): { price: number; cost: number } | null {
 export const capsFor = (lengthFt: number) => Math.max(0, Math.ceil((lengthFt * 12) / CAP_IN - 1e-6));
 /** Every capped wall added up into one quote line per price */
 export function capGroups(shapes: Shape[], productOf: (id: string) => DrawP, measured: Map<string, { measure: number; perimeter: number }>) {
-  const out = new Map<string, { price: number; cost: number; caps: number; ft: number; section: string | null }>();
+  const out = new Map<string, { price: number; cost: number; caps: number; ft: number; section: string | null; color: string }>();
   for (const s of shapes) {
     if (!s.cap || (s.kind !== "line" && s.kind !== "area") || isReference(s.category)) continue;
     const pr = s.items.map((it) => productOf(it.productId)).find((x) => capOf(x)), c = capOf(pr), mm = measured.get(s.id);
     if (!pr || !c || !mm) continue;
-    const ft = s.kind === "line" ? mm.measure : mm.perimeter, key = `${c.price}|${c.cost}`;
-    const g = out.get(key) ?? { ...c, caps: 0, ft: 0, section: pr.section ?? null };
+    const color = capColor(s.capColor).name, ft = s.kind === "line" ? mm.measure : mm.perimeter, key = `${color}|${c.price}|${c.cost}`;
+    const g = out.get(key) ?? { ...c, caps: 0, ft: 0, section: pr.section ?? null, color };
     g.caps += capsFor(ft); g.ft += ft; out.set(key, g);
   }
   return [...out.values()].filter((g) => g.caps > 0);

@@ -17,7 +17,7 @@ import { buildPergola, dims as pergolaDims, type Palette } from "@/components/pe
 import { build as buildBbq, bounds as bbqBounds, stoneLook } from "@/components/bbq/bbq-3d";
 import type { PergolaDesign } from "@/lib/pergola-design";
 import type { Accessory, BbqDesign, BbqPalette } from "@/lib/bbq-design";
-import { isPuttingFlag, isPuttName, coversOf, cutOut, BLOCK_H_IN, BLOCK_L_IN, blockOf, wallLayers, wallColor, stoneOf, stoneWallH, STONE_COLORS, type StoneFace, categoryForProduct, layerCategory, topFirst, categoryOf, paverOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
+import { isPuttingFlag, isPuttName, coversOf, cutOut, BLOCK_H_IN, BLOCK_L_IN, blockOf, wallLayers, wallColor, stoneOf, stoneWallH, STONE_COLORS, isCmuWall, capColor, CMU_GRAY, CMU_L_IN, CMU_H_IN, type StoneFace, categoryForProduct, layerCategory, topFirst, categoryOf, paverOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
 import { builtInFill, fillFor, type Fill, type SwatchProduct } from "./textures";
 import { centroid, makeFrame, pointInPoly, polyArea, type XY } from "./geometry";
 import { bbqPieces, boxCenter, modelSpot, pergolaPieces, turnedCenter } from "@/lib/drawing-designs";
@@ -606,15 +606,26 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
           const sp = s.items.map((it) => products.get(it.productId)).find((p) => p && stoneOf({ name: p.name, unit: p.unit, draw: p.draw ?? null }));
           const wc = wallColor(s.wallColor), lenIn = spec?.len ?? BLOCK_L_IN, hIn = spec?.h ?? BLOCK_H_IN;
           const wh = sp && !spec ? stoneWallH(s, { name: sp.name, unit: sp.unit, draw: sp.draw ?? null }) / 12 : wallLayers(s.wallH ?? (spec ? null : 19), hIn) * hIn / 12;
+          // CMU (8x8x16 concrete block) walls are plain gray block, not the Belgard colours (David 2026-12-15)
+          const cmu = isCmuWall(sp ?? bp ? { name: (sp ?? bp)!.name, unit: (sp ?? bp)!.unit } : null);
           const g = band(pts, false, 0.67, wh, 0, () => mat("#fff"));
-          g.children.forEach((m) => { const box = (m as THREE.Mesh).geometry as THREE.BoxGeometry; const { width, height, depth } = box.parameters; (m as THREE.Mesh).material = blockWallMats(spec ? wc.hex : BLOCK_SHADE, lenIn, hIn, aniso, width, height, depth, spec ? wc.photo : undefined); });
+          g.children.forEach((m) => { const box = (m as THREE.Mesh).geometry as THREE.BoxGeometry; const { width, height, depth } = box.parameters; (m as THREE.Mesh).material = cmu ? blockWallMats(CMU_GRAY, CMU_L_IN, CMU_H_IN, aniso, width, height, depth) : blockWallMats(spec ? wc.hex : BLOCK_SHADE, lenIn, hIn, aniso, width, height, depth, spec ? wc.photo : undefined); });
           yard.add(g);
           if (s.stone && sp) {
             const pick = stoneColors.find((c) => c.name === s.stone!.color) ?? stoneColors[0] ?? STONE_COLORS[0];
             yard.add(stoneFacing(pts, 0.67, wh, s.stone.face, pick.hex, pick.img));
           }
           // travertine cap (David 2026-12-15): 12" wide and about 1" thick on top of the wall
-          if (s.cap && sp) yard.add(band(pts, false, 1, 0.1, wh, () => mat(TRAVERTINE, { roughness: 0.85 })));
+          if (s.cap && sp) {
+            const tc = capColor(s.capColor);
+            const cap = band(pts, false, 1, 0.1, wh, () => mat(TRAVERTINE, { roughness: 0.85 }));
+            cap.children.forEach((m) => {
+              const { width } = ((m as THREE.Mesh).geometry as THREE.BoxGeometry).parameters, t = fillTex({ key: `trav:${tc.photo}`, url: tc.photo ?? "", ft: 2 }, aniso).clone();
+              t.repeat.set(width / 2, 0.5); t.needsUpdate = true;
+              (m as THREE.Mesh).material = mat("#ffffff", { map: t, roughness: 0.8 });
+            });
+            yard.add(cap);
+          }
         }
         else if (k === "fence") {
           const col = s.color ?? (/iron|metal|steel|alum/.test(name) ? "#262626" : "#8a6a4a");

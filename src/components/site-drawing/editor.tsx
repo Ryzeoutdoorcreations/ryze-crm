@@ -21,7 +21,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, footprintFt, isOutline, isReference, itemQty, LINE_COLORS, measureAll, ROLL_FT, symbolFt,
-  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, cutOut, turfRollsXY, rollsText, OPS_FALLBACK, surfaceRank, topFirst, layerCategory, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, stoneOf, stoneWallH, stoneSqft, stoneGroups, stoneNote, STONE_LINE_NAME, capOf, capsFor, capGroups, CAP_LINE_NAME, STONE_COLORS, STONE_FACES, STONE_FACE_LABEL, type StoneFace, fringeSqFt, FRINGE_FT_DEFAULT, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type TraceFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
+  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, cutOut, turfRollsXY, rollsText, OPS_FALLBACK, surfaceRank, topFirst, layerCategory, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, stoneOf, stoneWallH, stoneSqft, stoneGroups, stoneNote, STONE_LINE_NAME, capOf, capsFor, capGroups, capLineName, capColor, isCmuWall, STONE_COLORS, STONE_FACES, STONE_FACE_LABEL, type StoneFace, fringeSqFt, FRINGE_FT_DEFAULT, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type TraceFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
 import { findDrawingSpot, saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook, saveDrawingTrace, removeDrawingTrace } from "@/app/(app)/drawings/actions";
@@ -1824,7 +1824,7 @@ export function SiteDrawingEditor(p: Props) {
     for (const g of stoneGroups(shapes, (id) => productById.get(id), measured))
       out.push({ id: `stone-${g.color}`, name: `${STONE_LINE_NAME} (${g.color})`, unit: "SQFT", price: g.price, section: g.section, sku: null, qty: g.sqft, total: g.sqft * g.price, note: stoneNote(g.walls) });
     for (const g of capGroups(shapes, (id) => productById.get(id), measured))
-      out.push({ id: `cap-${g.price}`, name: CAP_LINE_NAME, unit: "LINFT", price: g.price, section: g.section, sku: null, qty: g.caps, total: g.caps * g.price, note: `${g.caps} caps (12" x 12")` });
+      out.push({ id: `cap-${g.color}-${g.price}`, name: capLineName(g.color), unit: "LINFT", price: g.price, section: g.section, sku: null, qty: g.caps, total: g.caps * g.price, note: `${g.caps} caps (12" x 12")` });
     for (const [id, qty] of fringe) { const pr = productById.get(id); if (pr && qty > 0) out.push({ ...pr, id: `fringe-${id}`, name: `${pr.name} - putting green fringe`, qty, total: qty * pr.price }); }
     // Operations & Logistics is added to every drawing quote (the server does the same when the quote is made)
     if ((out.length || shapes.some((x) => x.design)) && !out.some((l) => OPS_ITEM.test(l.name))) {
@@ -2724,7 +2724,7 @@ export function SiteDrawingEditor(p: Props) {
                   {stoneOf(pr) && sel.items.findIndex((x) => stoneOf(productById.get(x.productId))) === k && (sel.kind === "line" || sel.kind === "area") && pr && (
                     <StoneBox pr={pr} lengthFt={sel.kind === "line" ? m.measure : m.perimeter} stone={sel.stone ?? null} heightIn={stoneWallH(sel, pr)} block={!!bw} canEdit={p.canEdit}
                       colors={p.builder?.bbqChoices.stoneColors?.length ? p.builder.bbqChoices.stoneColors : STONE_COLORS}
-                      onStone={(v) => update(sel.id, { stone: v })} onHeight={(h) => update(sel.id, { wallH: h })} cap={!!sel.cap} onCap={(on) => update(sel.id, { cap: on || undefined })} />)}
+                      onStone={(v) => update(sel.id, { stone: v })} onHeight={(h) => update(sel.id, { wallH: h })} cap={!!sel.cap} capKey={sel.capColor ?? null} onCap={(on) => update(sel.id, { cap: on || undefined })} onCapColor={(k) => update(sel.id, { capColor: k })} />)}
                   {bw && <BlockWallBox bw={bw} wallH={sel.wallH ?? null} color={sel.wallColor ?? null} canEdit={p.canEdit} onHeight={(h) => update(sel.id, { wallH: h })} onColor={(c) => update(sel.id, { wallColor: c })} />}
                   {!bw && <><div className="mt-2 grid grid-cols-2 gap-2">
                     <select value={it.basis} disabled={!p.canEdit} onChange={(e) => set({ basis: e.target.value as Basis, factor: e.target.value === "fixed" ? 1 : it.basis === "fixed" ? 1 : it.factor })} className={field} aria-label="Based on">
@@ -3391,8 +3391,8 @@ export function SiteDrawingEditor(p: Props) {
  * Stacked stone facing on a masonry (CMU) wall (David 2026-12-15): on/off, one side or both, the wall's height and the colour.
  * Priced per sq ft of facing (length × height × sides) as its own quote line.
  */
-function StoneBox({ pr, lengthFt, stone, heightIn, block, canEdit, colors, onStone, onHeight, cap, onCap }: {
-  cap: boolean; onCap: (on: boolean) => void;
+function StoneBox({ pr, lengthFt, stone, heightIn, block, canEdit, colors, onStone, onHeight, cap, onCap, capKey, onCapColor }: {
+  cap: boolean; onCap: (on: boolean) => void; capKey: string | null; onCapColor: (key: string) => void;
   pr: DrawProduct; lengthFt: number; stone: { face: StoneFace; color: string } | null; heightIn: number; block: boolean; canEdit: boolean;
   colors: { name: string; hex: string; img?: string }[]; onStone: (v: { face: StoneFace; color: string } | null) => void; onHeight: (inches: number) => void;
 }) {
@@ -3439,6 +3439,16 @@ function StoneBox({ pr, lengthFt, stone, heightIn, block, canEdit, colors, onSto
             Travertine cap <span className="font-normal text-stone-500">12&quot; × 12&quot;, ${cp.price.toFixed(2)}/ft</span></label>
           {cap && <p data-testid="cap-count"><b>{n.toLocaleString()} ft</b> ({n.toLocaleString()} caps) × ${cp.price.toFixed(2)} = <b>{usd(n * cp.price)}</b></p>}
           {cap && !cp.price && <p className="text-amber-700">No cap price set yet (Price book › this item › Design tool).</p>}
+          {cap && <>
+            <p className="pt-1 font-semibold text-stone-900">Travertine colour</p>
+            <div className="flex flex-wrap gap-1.5" data-testid="cap-colors">{TRAVERTINE_COLORS.map((c) => {
+              const on = capColor(capKey).key === c.key;
+              return <button type="button" key={c.key} disabled={!canEdit} onClick={() => onCapColor(c.key)} aria-pressed={on}
+                className={`flex w-[4.5rem] flex-col items-center gap-0.5 rounded-lg p-1 ${on ? "bg-white ring-2 ring-stone-800" : "ring-1 ring-stone-200"}`}>
+                <span className="h-9 w-14 rounded bg-cover bg-center" style={{ backgroundImage: `url(${c.photo})`, backgroundColor: c.line }} aria-hidden />
+                <span className="text-center text-[11px] font-semibold leading-tight">{c.name}</span></button>;
+            })}</div>
+          </>}
         </div>;
       })()}
     </div>);
@@ -3501,14 +3511,14 @@ function BlockWallBox({ bw, wallH, color, canEdit, onHeight, onColor }: {
       </div>
       <p data-testid="block-count"><b>{w.ft.toLocaleString()} ft × {w.layers} layers = {w.laid.toLocaleString()} blocks laid</b>{spec.waste ? <> + {spec.waste}% waste = <b>{bought.toLocaleString()} blocks</b></> : null}</p>
       <p className="text-stone-600">{bought.toLocaleString()} blocks × ${pr.price.toFixed(2)} + {inst ? <>labor {w.laid.toLocaleString()} × ${inst.price.toFixed(2)} ({inst.name === "installation" ? "this item's installed price" : inst.name.trim()})</> : <>no wall installation item, so no labor</>}{spec.footPrice ? <> + footing {w.ft} ft × ${spec.footPrice.toFixed(2)}</> : null} = <b className="text-stone-900">{usd(lp.total)}</b> · <b className="text-stone-900">{usd(lp.perFt)}/ft</b></p>
-      <p className="pt-1 font-semibold text-stone-900">Block colour</p>
+      {!isCmuWall(pr) && <><p className="pt-1 font-semibold text-stone-900">Block colour</p>
       <div className="flex flex-wrap gap-1.5" data-testid="wall-colors">{WALL_COLORS.map((c) => {
         const on = wallColor(color).key === c.key;
         return <button type="button" key={c.key} disabled={!canEdit} onClick={() => onColor(c.key)} aria-pressed={on}
           className={`flex flex-col items-center gap-0.5 rounded-lg p-1 ${on ? "bg-white ring-2 ring-stone-800" : "ring-1 ring-stone-200"}`}>
           <span className="h-9 w-14 rounded" style={{ backgroundImage: `url(${c.photo})`, backgroundSize: "84px 56px" }} aria-hidden />
           <span className="text-[11px] font-semibold">{c.name}</span></button>;
-      })}</div>
+      })}</div></>}
       {!spec.footPrice && <p className="text-amber-700">No footing price set yet (Price book › this item › Design tool).</p>}
     </div>);
 }

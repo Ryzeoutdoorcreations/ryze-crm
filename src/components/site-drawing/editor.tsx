@@ -21,7 +21,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, footprintFt, isOutline, isReference, itemQty, LINE_COLORS, measureAll, ROLL_FT, symbolFt,
-  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, cutOut, turfRollsXY, rollsText, OPS_FALLBACK, surfaceRank, topFirst, layerCategory, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, stoneOf, stoneWallH, stoneSqft, stoneGroups, stoneNote, STONE_LINE_NAME, STONE_COLORS, STONE_FACES, STONE_FACE_LABEL, type StoneFace, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type TraceFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
+  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, cutOut, turfRollsXY, rollsText, OPS_FALLBACK, surfaceRank, topFirst, layerCategory, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, stoneOf, stoneWallH, stoneSqft, stoneGroups, stoneNote, STONE_LINE_NAME, capOf, capsFor, capGroups, CAP_LINE_NAME, STONE_COLORS, STONE_FACES, STONE_FACE_LABEL, type StoneFace, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type TraceFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
 import { findDrawingSpot, saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook, saveDrawingTrace, removeDrawingTrace } from "@/app/(app)/drawings/actions";
@@ -1778,6 +1778,8 @@ export function SiteDrawingEditor(p: Props) {
     // stacked stone on masonry walls: its own line per colour (the server does the same)
     for (const g of stoneGroups(shapes, (id) => productById.get(id), measured))
       out.push({ id: `stone-${g.color}`, name: `${STONE_LINE_NAME} (${g.color})`, unit: "SQFT", price: g.price, section: g.section, sku: null, qty: g.sqft, total: g.sqft * g.price, note: stoneNote(g.walls) });
+    for (const g of capGroups(shapes, (id) => productById.get(id), measured))
+      out.push({ id: `cap-${g.price}`, name: CAP_LINE_NAME, unit: "LINFT", price: g.price, section: g.section, sku: null, qty: g.caps, total: g.caps * g.price, note: `${g.caps} caps (12" x 12")` });
     // Operations & Logistics is added to every drawing quote (the server does the same when the quote is made)
     if ((out.length || shapes.some((x) => x.design)) && !out.some((l) => OPS_ITEM.test(l.name))) {
       const ops = (p.ops ? p.products.find((x) => x.id === p.ops!.id) : undefined) ?? p.products.find((x) => OPS_ITEM.test(x.name));
@@ -2550,7 +2552,7 @@ export function SiteDrawingEditor(p: Props) {
                   {stoneOf(pr) && sel.items.findIndex((x) => stoneOf(productById.get(x.productId))) === k && (sel.kind === "line" || sel.kind === "area") && pr && (
                     <StoneBox pr={pr} lengthFt={sel.kind === "line" ? m.measure : m.perimeter} stone={sel.stone ?? null} heightIn={stoneWallH(sel, pr)} block={!!bw} canEdit={p.canEdit}
                       colors={p.builder?.bbqChoices.stoneColors?.length ? p.builder.bbqChoices.stoneColors : STONE_COLORS}
-                      onStone={(v) => update(sel.id, { stone: v })} onHeight={(h) => update(sel.id, { wallH: h })} />)}
+                      onStone={(v) => update(sel.id, { stone: v })} onHeight={(h) => update(sel.id, { wallH: h })} cap={!!sel.cap} onCap={(on) => update(sel.id, { cap: on || undefined })} />)}
                   {bw && <BlockWallBox bw={bw} wallH={sel.wallH ?? null} color={sel.wallColor ?? null} canEdit={p.canEdit} onHeight={(h) => update(sel.id, { wallH: h })} onColor={(c) => update(sel.id, { wallColor: c })} />}
                   {!bw && <><div className="mt-2 grid grid-cols-2 gap-2">
                     <select value={it.basis} disabled={!p.canEdit} onChange={(e) => set({ basis: e.target.value as Basis, factor: e.target.value === "fixed" ? 1 : it.basis === "fixed" ? 1 : it.factor })} className={field} aria-label="Based on">
@@ -3213,7 +3215,8 @@ export function SiteDrawingEditor(p: Props) {
  * Stacked stone facing on a masonry (CMU) wall (David 2026-12-15): on/off, one side or both, the wall's height and the colour.
  * Priced per sq ft of facing (length × height × sides) as its own quote line.
  */
-function StoneBox({ pr, lengthFt, stone, heightIn, block, canEdit, colors, onStone, onHeight }: {
+function StoneBox({ pr, lengthFt, stone, heightIn, block, canEdit, colors, onStone, onHeight, cap, onCap }: {
+  cap: boolean; onCap: (on: boolean) => void;
   pr: DrawProduct; lengthFt: number; stone: { face: StoneFace; color: string } | null; heightIn: number; block: boolean; canEdit: boolean;
   colors: { name: string; hex: string; img?: string }[]; onStone: (v: { face: StoneFace; color: string } | null) => void; onHeight: (inches: number) => void;
 }) {
@@ -3252,6 +3255,16 @@ function StoneBox({ pr, lengthFt, stone, heightIn, block, canEdit, colors, onSto
             <span className="text-center text-[11px] font-semibold leading-tight">{c.name}</span></button>;
         })}</div>
       </>}
+      {(() => {
+        const cp = capOf(pr)!, n = capsFor(lengthFt);
+        return <div className="space-y-1 border-t border-amber-200 pt-2" data-testid="cap-box">
+          <label className="flex items-center gap-2 text-sm font-semibold text-stone-900">
+            <input type="checkbox" className="h-5 w-5 accent-stone-800" disabled={!canEdit} checked={cap} onChange={(e) => onCap(e.target.checked)} data-testid="cap-on" />
+            Travertine cap <span className="font-normal text-stone-500">12&quot; × 12&quot;, ${cp.price.toFixed(2)}/ft</span></label>
+          {cap && <p data-testid="cap-count"><b>{n.toLocaleString()} ft</b> ({n.toLocaleString()} caps) × ${cp.price.toFixed(2)} = <b>{usd(n * cp.price)}</b></p>}
+          {cap && !cp.price && <p className="text-amber-700">No cap price set yet (Price book › this item › Design tool).</p>}
+        </div>;
+      })()}
     </div>);
 }
 

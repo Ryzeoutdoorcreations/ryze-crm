@@ -68,6 +68,8 @@ export type Shape = {
   /** Stacked stone facing on a masonry (CMU) wall (David 2026-12-15): which face gets stone ("front" = the left side walking
    *  the wall the way it was drawn) and the stone colour's name. Unset = no stone. */
   stone?: { face: StoneFace; color: string } | null;
+  /** Travertine cap on top of a masonry (CMU) wall (David 2026-12-15): 12" x 12" caps, one per foot of wall */
+  cap?: boolean;
   /** Raised area (David 2026-12-14): a filled area (pavers on top of a block wall, a raised patio…) built up this many inches above
    *  the ground. Only changes View in 3D: the wall around it is priced as its own line, the pavers are priced the same. Unset = ground level. */
   raise?: number | null;
@@ -481,6 +483,7 @@ export function cleanDrawing(raw: unknown): DrawingData {
       ...(Array.isArray(s.noPosts) && s.noPosts.length ? { noPosts: [...new Set((s.noPosts as unknown[]).filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n < 1000))].slice(0, 200) } : {}),
       ...(typeof s.wallH === "number" && Number.isFinite(s.wallH) && s.wallH > 0 && s.wallH <= 240 ? { wallH: Math.round(s.wallH * 100) / 100 } : {}),
       ...(s.stone && typeof s.stone === "object" && STONE_FACES.includes(s.stone.face) ? { stone: { face: s.stone.face, color: str(s.stone.color, 60) } } : {}),
+      ...(s.cap === true && (s.kind === "line" || s.kind === "area") ? { cap: true } : {}),
       ...(s.kind === "area" && typeof s.raise === "number" && Number.isFinite(s.raise) && s.raise > 0 && s.raise <= 120 ? { raise: Math.round(s.raise * 100) / 100 } : {}),
       ...(typeof s.rollTurn === "number" && Number.isFinite(s.rollTurn) && ((s.rollTurn % 360) + 360) % 360 !== 0 ? { rollTurn: Math.round((((s.rollTurn % 360) + 540) % 360 - 180) * 10) / 10 } : {}) }];
   });
@@ -728,6 +731,8 @@ export type ProductDraw = {
   /** Stacked stone facing (David 2026-12-15): true offers it on this wall item, false never does; unset = offered when the
    *  name says CMU or masonry. Price / Ryze cost per sq ft of facing; unset = $65 (the BBQ builder's stone price) / $0. */
   stone?: boolean; stonePrice?: number; stoneCost?: number;
+  /** Travertine cap (12" x 12", David 2026-12-15): price / Ryze cost per linear ft of wall (install + material). Unset = $20 / $0. */
+  capPrice?: number; capCost?: number;
 };
 type DrawP = { name: string; unit: string; section?: string | null; draw?: ProductDraw | null; drawing?: unknown } | null | undefined;
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -769,6 +774,9 @@ export function cleanProductDraw(v: unknown): ProductDraw | null {
   const sp = num(r.stonePrice, 0, 10000), sc = num(r.stoneCost, 0, 10000);
   if (sp !== undefined) out.stonePrice = sp;
   if (sc !== undefined) out.stoneCost = sc;
+  const cp = num(r.capPrice, 0, 10000), cc = num(r.capCost, 0, 10000);
+  if (cp !== undefined) out.capPrice = cp;
+  if (cc !== undefined) out.capCost = cc;
   return Object.keys(out).length ? out : null;
 }
 /** A product's design tool settings, whether it came from the browser (`draw`) or the database (`drawing`). */
@@ -948,6 +956,30 @@ export function stoneGroups(shapes: Shape[], productOf: (id: string) => DrawP, m
   return [...out.values()].map((g) => ({ ...g, sqft: Math.ceil(g.sqft - 1e-6) })).filter((g) => g.sqft > 0);
 }
 export const STONE_LINE_NAME = "Stacked stone wall facing";
+
+/** Travertine wall caps (David 2026-12-15): 12" x 12" caps along the top of a masonry wall, so one cap per foot (rounded up).
+ *  Priced $20 per linear ft, install and material. */
+export const CAP_IN = 12, CAP_PRICE_DEFAULT = 20;
+export const CAP_LINE_NAME = "Travertine wall cap (12\" x 12\")";
+export function capOf(p: DrawP): { price: number; cost: number } | null {
+  if (!stoneOf(p)) return null;
+  const d = drawOf(p);
+  return { price: d?.capPrice ?? CAP_PRICE_DEFAULT, cost: d?.capCost ?? 0 };
+}
+export const capsFor = (lengthFt: number) => Math.max(0, Math.ceil((lengthFt * 12) / CAP_IN - 1e-6));
+/** Every capped wall added up into one quote line per price */
+export function capGroups(shapes: Shape[], productOf: (id: string) => DrawP, measured: Map<string, { measure: number; perimeter: number }>) {
+  const out = new Map<string, { price: number; cost: number; caps: number; ft: number; section: string | null }>();
+  for (const s of shapes) {
+    if (!s.cap || (s.kind !== "line" && s.kind !== "area") || isReference(s.category)) continue;
+    const pr = s.items.map((it) => productOf(it.productId)).find((x) => capOf(x)), c = capOf(pr), mm = measured.get(s.id);
+    if (!pr || !c || !mm) continue;
+    const ft = s.kind === "line" ? mm.measure : mm.perimeter, key = `${c.price}|${c.cost}`;
+    const g = out.get(key) ?? { ...c, caps: 0, ft: 0, section: pr.section ?? null };
+    g.caps += capsFor(ft); g.ft += ft; out.set(key, g);
+  }
+  return [...out.values()].filter((g) => g.caps > 0);
+}
 
 /** A short summary of the quantity rule, for lists ("1 ton per 110 sq ft · +5% waste") */
 export function ruleText(p: DrawP, kind?: ShapeKind) {

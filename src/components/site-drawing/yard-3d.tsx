@@ -265,6 +265,8 @@ function feature(x: number, z: number, d: number, rot: number, fire: boolean) {
 // ───────────── textures ─────────────
 /** Easton / Weston block colour until David's swatch photo is in (a warm tan, like "Sierra") */
 const BLOCK_SHADE = "#c9b79c";
+/** Travertine wall caps: warm ivory */
+const TRAVERTINE = "#e4d5bd";
 const texCache = new Map<string, THREE.Texture>();
 function fillTex(f: Fill, aniso: number) {
   let t = texCache.get(f.key);
@@ -562,6 +564,8 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
             const pick = stoneColors.find((c) => c.name === s.stone!.color) ?? stoneColors[0] ?? STONE_COLORS[0];
             yard.add(stoneFacing(pts, 0.67, wh, s.stone.face, pick.hex, pick.img));
           }
+          // travertine cap (David 2026-12-15): 12" wide and about 1" thick on top of the wall
+          if (s.cap && sp) yard.add(band(pts, false, 1, 0.1, wh, () => mat(TRAVERTINE, { roughness: 0.85 })));
         }
         else if (k === "fence") {
           const col = s.color ?? (/iron|metal|steel|alum/.test(name) ? "#262626" : "#8a6a4a");

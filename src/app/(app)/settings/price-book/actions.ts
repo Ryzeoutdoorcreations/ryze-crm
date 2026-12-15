@@ -126,7 +126,7 @@ function drawFields(f: FormData) {
     waste: num("drawWaste"), min: num("drawMin"), installPrice: num("drawInstallPrice"), installCost: num("drawInstallCost"), pallet: num("drawPallet"),
     townUp: num("drawTownUp"), blockL: num("drawBlockL"), blockH: num("drawBlockH"), footPrice: num("drawFootPrice"), footCost: num("drawFootCost"), plant: s(f, "drawPlant") || undefined,
     // stacked stone (David 2026-12-15): on = offered; off on a CMU / masonry item = never; otherwise left unset (the name decides)
-    stone: f.get("drawStone") === "on" ? true : /\bcmu\b|masonry/i.test(s(f, "name")) ? false : undefined, stonePrice: num("drawStonePrice"), stoneCost: num("drawStoneCost") });
+    stone: f.get("drawStone") === "on" ? true : /\bcmu\b|masonry/i.test(s(f, "name")) ? false : undefined, stonePrice: num("drawStonePrice"), stoneCost: num("drawStoneCost"), capPrice: num("drawCapPrice"), capCost: num("drawCapCost") });
   return { drawing: draw ?? P.DbNull };
 }
 

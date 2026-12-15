@@ -30,14 +30,14 @@ import { drawingPicture } from "./picture";
 import { actionErrorText, isServerCrash } from "@/lib/action-error";
 import dynamic from "next/dynamic";
 import type { PieceMove, YardDesigns } from "./yard-3d";
-import { PAVER_COLORS, TRAVERTINE_COLORS, STONE_COLORS, paverOf, wallLayers, BLOCK_H_IN, RAISE_CATS, type ModelSpot, type DesignTag } from "@/lib/site-drawing";
+import { PAVER_COLORS, TRAVERTINE_COLORS, SURFACE_COLORS, paverOf, wallLayers, BLOCK_H_IN, RAISE_CATS, type ModelSpot, type DesignTag } from "@/lib/site-drawing";
 import { EMPTY_DESIGN, MAX_PERGOLAS, allPergolaLines, designComplete, designPalette, resizePergola, type PergolaChoices, type PergolaDesign, type PergolaPrices } from "@/lib/pergola-design";
 import { EMPTY_BBQ, EMPTY_FIREPIT, bbqDeliveryFor, bbqLines, bbqPalette, frontEdge, newFirepit, newIsland, toYard, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices } from "@/lib/bbq-design";
 import { bbqPieces, boxCenter, pergolaPieces, placePieces, sizeAlong, turnDir, turnedCenter } from "@/lib/drawing-designs";
 import { saveDrawingDesign } from "@/app/(app)/drawings/actions";
 import { DOOR_TYPES, doorDef, doorOnWall, nearestWall, type DoorType } from "@/lib/house-doors";
 import { flagGlyph, plantGlyph, plantModel, plantModelOf } from "@/lib/plant-models";
-import { isPuttingFlag } from "@/lib/site-drawing";
+import { isPuttingFlag, isPuttName } from "@/lib/site-drawing";
 import { PlantModelPicker } from "./plant-model-picker";
 
 // The pergola / BBQ builders (three.js) only load when one of the tools is opened
@@ -1553,7 +1553,7 @@ export function SiteDrawingEditor(p: Props) {
   };
   /** Paver colour (David 2026-12-03): areas get that colour's paver pattern, border lines its brick colour */
   const setPaver = (ids: string[], key: string) => {
-    const pc = STONE_COLORS.find((c) => c.key === key); if (!pc) return;
+    const pc = SURFACE_COLORS.find((c) => c.key === key); if (!pc) return;
     commit(shapes.map((x) => !ids.includes(x.id) ? x : x.kind === "area" ? { ...x, fill: `p:${pc.key}` } : x.kind === "line" ? { ...x, color: pc.line, dash: "brick" as const } : x));
     setFlash(`${pc.name} ${pc.key.startsWith("trav_") ? "travertine" : "pavers"}`);
   };
@@ -1725,7 +1725,7 @@ export function SiteDrawingEditor(p: Props) {
   const fringeTurfs = useMemo(() => p.products.filter((x) => isTurfItem(x)), [p.products]);
   /** A putting green: its type, its fill, or a turf area whose name or first item says putting. */
   const isGreen = (s: Shape) => s.category === "putting_green" || s.fill === "p:putting_green"
-    || (s.category === "turf" && /putting/i.test(`${s.label} ${productById.get(s.items.find((x) => !x.fringe)?.productId ?? "")?.name ?? ""}`));
+    || (s.category === "turf" && isPuttName(`${s.label} ${productById.get(s.items.find((x) => !x.fringe)?.productId ?? "")?.name ?? ""}`));
   // Turf's installation (labor) rate: the item on the area, else the price book's turf installation item
   const defaultInstall = useMemo(() => p.products.find((x) => isTurfInstall(x)) ?? null, [p.products]);
   const isTurfShape = (s: Shape) => s.kind === "area" && !isReference(s.category) && s.items.some((x) => x.basis === "measure" && isTurfItem(productById.get(x.productId)));
@@ -3159,7 +3159,7 @@ export function SiteDrawingEditor(p: Props) {
                 <HouseChip on={fillWith === HOUSE_FILL} onClick={() => setFillWith(HOUSE_FILL)} />
                 <PatioChip on={fillWith === PATIO_FILL} onClick={() => setFillWith(PATIO_FILL)} />
                 {(p.fills ?? []).map((f) => <FillChip key={f.id} f={f} on={fillWith === fillKey(f)} onClick={() => setFillWith(fillKey(f))} />)}
-                {STONE_COLORS.filter((pc) => !pc.borderOnly && !(p.fills ?? []).some((f) => f.pattern === pc.key)).map((pc) => (
+                {SURFACE_COLORS.filter((pc) => !pc.borderOnly && !(p.fills ?? []).some((f) => f.pattern === pc.key)).map((pc) => (
                   <FillChip key={pc.key} f={{ id: pc.key, name: `${pc.name} ${pc.key.startsWith("trav_") ? "travertine" : "pavers"}`, pattern: pc.key }} on={fillWith === `p:${pc.key}`} onClick={() => setFillWith(`p:${pc.key}`)} />))}
               </div>)}
             {(tool === "text" || tool === "callout") && (

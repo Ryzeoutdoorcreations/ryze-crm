@@ -412,7 +412,9 @@ export function offsetPoints(points: Pt[], eastFt: number, northFt: number): Pt[
 /** Which shape type a price book item draws as (ArcSite style: pick the product, then draw it): sq ft items are areas,
  *  lin ft items are lines, everything else is a count. The type comes from the item's name and section. */
 /** The putting green cup & flag kit (David 2026-12-06): a black and white checkered flag about 2 ft tall in 3D. */
-export const isPuttingFlag = (name: string) => /flag/i.test(name) || (/\bcups?\b|\bhole\b/i.test(name) && /putting|golf/i.test(name));
+export const isPuttingFlag = (name: string) => /flag/i.test(name) || (/\bcups?\b|\bhole\b/i.test(name) && /putting|\bputt\b|golf/i.test(name));
+/** Names a putting green: "Putting green turf", "Artificial Turf- Happy Putt" (David 2026-12-15), "putts". Not "putty". */
+export const isPuttName = (name: string) => /\bputt(ing|s)?\b/i.test(name);
 export function categoryForProduct(p: DrawP): string {
   if (!p) return "area_other";
   // block wall items are priced per block but drawn as a wall line (David 2026-12-03)
@@ -423,7 +425,7 @@ export function categoryForProduct(p: DrawP): string {
   if (kind === "area" && REMOVAL_WORDS.test(p.name)) return "demo";
   const text = `${p.name} ${p.section ?? ""}`.toLowerCase();
   // "Putting green turf" is a putting green, not main turf (David 2026-12-06)
-  if (kind === "area" && /putting/.test(p.name.toLowerCase())) return "putting_green";
+  if (kind === "area" && isPuttName(p.name)) return "putting_green";
   const hit = CATEGORIES.find((c) => c.kind === kind && c.words.some((w) => text.includes(w)));
   return hit?.key ?? `${kind === "area" ? "area" : kind}_other`;
 }
@@ -607,7 +609,7 @@ export function isTurfItem(p: DrawP) {
   if (rule === "rolls") return true;
   if (rule !== "auto") return false;
   const t = `${p.name} ${p.section ?? ""}`;
-  return /turf|putting green|artificial grass|synthetic grass/i.test(t) && !/install|labor|labour|remov|demo|haul|infill|seam|glue|nail|staple|edging|weed|base|sand|deodor|maint|repair|clean/i.test(p.name);
+  return (/turf|putting green|artificial grass|synthetic grass/i.test(t) || isPuttName(t)) && !/install|labor|labour|remov|demo|haul|infill|seam|glue|nail|staple|edging|weed|base|sand|deodor|maint|repair|clean/i.test(p.name);
 }
 /** The turf installation (labor) item: charged on the installed area, folded into the turf's line. */
 export function isTurfInstall(p: { name: string; unit: string; section?: string | null } | null | undefined) {
@@ -662,13 +664,14 @@ export const TRAVERTINE_COLORS: typeof PAVER_COLORS = [
   { key: "trav_dark_noche", name: "Dark Noche", line: "#a5825f", photo: "/pavers/travertine-dark-noche.jpg" },
 ];
 /** Every stone colour (pavers + travertine) */
-export const STONE_COLORS = [...PAVER_COLORS, ...TRAVERTINE_COLORS];
+/** Every paver + travertine surface colour (named apart from the wall facing STONE_COLORS below, which #323 and #325 both used). */
+export const SURFACE_COLORS = [...PAVER_COLORS, ...TRAVERTINE_COLORS];
 export const isTravertineColor = (key: string | null | undefined) => !!key?.startsWith("trav_");
-export const paverColor = (key: string | null | undefined) => STONE_COLORS.find((c) => c.key === key) ?? null;
+export const paverColor = (key: string | null | undefined) => SURFACE_COLORS.find((c) => c.key === key) ?? null;
 /** The paver/travertine colour a shape shows: its own fill on areas, its line colour on border lines (null = not one) */
 export function paverOf(s: Pick<Shape, "fill" | "color" | "kind">) {
   if (s.fill?.startsWith("p:")) return paverColor(s.fill.slice(2));
-  return s.color ? STONE_COLORS.find((c) => c.line.toLowerCase() === s.color!.toLowerCase()) ?? null : null;
+  return s.color ? SURFACE_COLORS.find((c) => c.line.toLowerCase() === s.color!.toLowerCase()) ?? null : null;
 }
 export const DEFAULT_FILLS: DrawFill[] = [
   { id: "grass", name: "Grass", pattern: "turf" }, { id: "concrete", name: "Concrete", pattern: "concrete" }, { id: "pavers", name: "Pavers", pattern: "pavers" }, { id: "pavers_gray", name: "Gray pavers", pattern: "pavers_gray" },

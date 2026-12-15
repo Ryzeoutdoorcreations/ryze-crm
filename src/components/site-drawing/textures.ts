@@ -3,7 +3,7 @@
  * A shape uses its first price book item's drawing swatch (Settings > Price book > Drawing swatch); otherwise a built-in
  * pattern for its type. Runs in the browser: built-in patterns are drawn once on a small canvas and kept as a data URL.
  */
-import { layerCategory, PAVER_COLORS, STONE_COLORS, surfaceRank, type DrawFill, type ProductDraw, type Shape } from "@/lib/site-drawing";
+import { isPuttName, layerCategory, PAVER_COLORS, SURFACE_COLORS, surfaceRank, type DrawFill, type ProductDraw, type Shape } from "@/lib/site-drawing";
 
 /** A repeating fill: one copy of `url` covers `ft` feet across (and `h` feet down when the picture isn't square). */
 export type Fill = { key: string; url: string; ft: number; h?: number };
@@ -95,7 +95,7 @@ const PAINTERS: Record<string, Painter> = {
 };
 
 /** Built-in patterns that are pictures (the paver and travertine colours made from David's photos), each 12 ft square. */
-const PHOTOS: Record<string, { url: string; ft: number }> = Object.fromEntries(STONE_COLORS.filter((pc) => pc.photo).map((pc) => [pc.key, { url: pc.photo!, ft: 12 }]));
+const PHOTOS: Record<string, { url: string; ft: number }> = Object.fromEntries(SURFACE_COLORS.filter((pc) => pc.photo).map((pc) => [pc.key, { url: pc.photo!, ft: 12 }]));
 
 /** A built-in pattern for a shape type, or null when the type keeps a plain colour. */
 export function builtInFill(category: string): Fill | null {
@@ -167,7 +167,7 @@ export function fillFor(s: Shape, products: Map<string, SwatchProduct>): Fill | 
     if (top > 0 && c && builtInFill(c)) return builtInFill(c);
   }
   // older drawings saved a putting green item as turf: it still gets the putting green look (David 2026-12-06)
-  if (s.category === "turf" && s.items.some((it) => !it.fringe && /putting/i.test(products.get(it.productId)?.name ?? ""))) return builtInFill("putting_green");
+  if (s.category === "turf" && s.items.some((it) => !it.fringe && isPuttName(products.get(it.productId)?.name ?? ""))) return builtInFill("putting_green");
   if (top > 0 && surfaceRank(s.category) < top) return builtInFill(showing[0].c!);
   return builtInFill(s.category);
 }

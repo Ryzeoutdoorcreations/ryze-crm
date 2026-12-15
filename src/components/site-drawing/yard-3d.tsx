@@ -277,6 +277,30 @@ function fillTex(f: Fill, aniso: number) {
 }
 
 /**
+ * Putting green surface in 3D (David 2026-12-15): the 2D striped fill read as plain turf from the 3D camera, so the green gets its
+ * own brighter, smoother tile with bold mowing stripes (two 3 ft bands per 6 ft tile) and a fine, tight speckle instead of blades.
+ */
+const GREEN_TILE_FT = 6;
+function puttingTex(aniso: number) {
+  let t = texCache.get("putting3d");
+  if (t) return t;
+  const px = 256, c = document.createElement("canvas"); c.width = c.height = px;
+  const g = c.getContext("2d")!;
+  let seed = 11; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  g.fillStyle = "#79d14f"; g.fillRect(0, 0, px / 2, px);
+  g.fillStyle = "#5fb93a"; g.fillRect(px / 2, 0, px / 2, px);
+  for (let i = 0; i < 9000; i++) {
+    const light = rnd() < 0.5;
+    g.fillStyle = light ? `rgba(200,245,160,${0.18 + rnd() * 0.15})` : `rgba(40,110,25,${0.15 + rnd() * 0.15})`;
+    g.fillRect(rnd() * px, rnd() * px, 1, 1);
+  }
+  t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = aniso;
+  texCache.set("putting3d", t);
+  return t;
+}
+
+/**
  * Block wall face (David 2026-12-03, Easton / Weston stone): a 1 ft x 1 ft tile of 12" x 4" blocks laid in running bond, 3 layers,
  * each block a little different in shade, with soft tumbled edges and tight dry-stack joints. Swapped for David's photo swatch
  * once it's in (public/walls/…).
@@ -454,13 +478,34 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
     };
     // paver borders take the shape's paver colour (its own fill, or the line's colour)
     const curbM = (s: Shape) => (len: number) => s.dash === "brick" || /paver|brick/.test(nameOf(s, products)) ? brickTex(len, 0.5, paverOf(s)?.key ?? "pavers") : mat(s.color ?? "#cbc3b5");
-    const areaMesh = (pts: XY[], holes: XY[][], k: string, s: Shape | null, fill: Fill | null, color: string) => {
+    const areaMesh = (pts: XY[], holes: XY[][], k: string, s: Shape | null, fill: Fill | null, color: string): THREE.Object3D => {
+      // a putting green however it was set up: its type, its fill, or a turf area whose own name / first item says putting
+      if (k === "putting_green" || fill?.key === "putting_green" || (s && /turf/.test(k) && /putting/i.test(`${s.label} ${products.get(s.items[0]?.productId ?? "")?.name ?? ""}`))) return greenMesh(pts, holes);
       const h = /pavers|concrete/.test(k) ? 0.15 : /turf|putting/.test(k) ? 0.07 : k === "planter" ? 0.05 : 0.03;
       let top: THREE.Material;
       if (fill) { const t = fillTex(fill, aniso); const tt = t.clone(); tt.repeat.set(1 / fill.ft, 1 / (fill.h ?? fill.ft)); top = mat("#ffffff", { map: tt, roughness: k === "turf" ? 1 : 0.9 }); }
       else top = mat(color);
       const m = slab(pts, holes, h, lift(), top, s && /pavers|concrete/.test(k) ? mat("#b5aa98") : sideM);
       return m;
+    };
+    /**
+     * A putting green (David 2026-12-15) so it stands out from the turf around it: a brighter, smoother striped surface sitting a little
+     * above the turf, framed by a darker, slightly taller 1 ft fringe (collar) of turf along every edge, holes included.
+     */
+    const greenMesh = (pts: XY[], holes: XY[][]) => {
+      const g = new THREE.Group();
+      const tt = puttingTex(aniso).clone(); tt.repeat.set(1 / GREEN_TILE_FT, 1 / GREEN_TILE_FT);
+      const top = mat("#ffffff", { map: tt, roughness: 0.55 });
+      g.add(slab(pts, holes, 0.11, lift(), top, mat("#4f9a30")));
+      const turf = builtInFill("turf");
+      const fringeM = (len: number) => {
+        if (!turf) return mat("#3d6e22", { roughness: 1 });
+        const t = fillTex(turf, aniso).clone(); t.repeat.set(len / turf.ft, 1 / turf.ft);
+        return mat("#b4d494", { map: t, roughness: 1 });
+      };
+      const y0 = lift();
+      for (const ring of [pts, ...holes]) if (ring.length > 2) g.add(band(ring, true, 1, 0.14, y0, fringeM));
+      return g;
     };
     /** An area's surface in pieces [outer, ...holes]: cutouts set to subtract from it and the shapes drawn inside / on top of it taken out. */
     const netOf = (s: Shape, pts: XY[]): XY[][][] => {

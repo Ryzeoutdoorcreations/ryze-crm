@@ -30,7 +30,7 @@ import { drawingPicture } from "./picture";
 import { actionErrorText, isServerCrash } from "@/lib/action-error";
 import dynamic from "next/dynamic";
 import type { PieceMove, YardDesigns } from "./yard-3d";
-import { PAVER_COLORS, paverOf, type ModelSpot, type DesignTag } from "@/lib/site-drawing";
+import { PAVER_COLORS, paverOf, wallLayers, BLOCK_H_IN, RAISE_CATS, type ModelSpot, type DesignTag } from "@/lib/site-drawing";
 import { EMPTY_DESIGN, MAX_PERGOLAS, allPergolaLines, designComplete, designPalette, type PergolaChoices, type PergolaDesign, type PergolaPrices } from "@/lib/pergola-design";
 import { EMPTY_BBQ, EMPTY_FIREPIT, bbqDeliveryFor, bbqLines, bbqPalette, frontEdge, newFirepit, newIsland, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices } from "@/lib/bbq-design";
 import { bbqPieces, boxCenter, pergolaPieces, placePieces, turnedCenter } from "@/lib/drawing-designs";
@@ -1524,6 +1524,19 @@ export function SiteDrawingEditor(p: Props) {
     commit(shapes.map((x) => !ids.includes(x.id) ? x : x.kind === "area" ? { ...x, fill: `p:${pc.key}` } : x.kind === "line" ? { ...x, color: pc.line, dash: "brick" as const } : x));
     setFlash(`${pc.name} pavers`);
   };
+  /** Raised areas (David 2026-12-14): how tall the block wall round this area is (inches its blocks reach), or null when
+   *  no wall runs along its edge. "Top of the wall" sets the area's height to it so the pavers sit on top of the wall in 3D. */
+  const wallAround = (a: Shape): number | null => {
+    const pts = ftOf.get(a.id) ?? [];
+    let best: number | null = null;
+    for (const w of shapes) {
+      if (w.kind !== "line" || w.category !== "wall") continue;
+      const wp = ftOf.get(w.id) ?? [];
+      const along = pts.some((q) => wp.some((_, i) => i > 0 && nearestOnSeg(q, wp[i - 1], wp[i]).d <= 1.5));
+      if (along) best = Math.max(best ?? 0, wallLayers(w.wallH ?? (blockFor(w) ? WALL_H_DEFAULT : 19), BLOCK_H_IN) * BLOCK_H_IN /* same height View in 3D builds */);
+    }
+    return best;
+  };
   /** Makes the picked areas the house */
   const patioSel = () => { commit(shapes.map((s) => (selIds.includes(s.id) && s.kind === "area" ? { ...filled(s, "patio"), items: [], fill: null } : s))); setPop(null); setFlash("Set as a covered patio. Pick its roof, then tap 3D."); };
   const houseSel = () => { commit(shapes.map((s) => (selIds.includes(s.id) && s.kind === "area" ? { ...filled(s, "house"), items: [], fill: null } : s))); setPop(null); setFlash("Set as the house. Tap 3D to see it built."); };
@@ -2493,6 +2506,9 @@ export function SiteDrawingEditor(p: Props) {
             <p className="mt-1 text-xs text-slate-500">Shows on the drawing, the quote picture and in 3D.</p>
           </div>)}
 
+        {sel.kind === "area" && (RAISE_CATS.includes(sel.category) || ((sel.category === "outline" || sel.category === "reference") && !!sel.fill)) && (
+          <RaiseBox raise={sel.raise ?? null} wallIn={wallAround(sel)} canEdit={p.canEdit} onRaise={(inches) => update(sel.id, { raise: inches })} />)}
+
         {sel.kind === "area" && sel.category === "patio" && (
           <div className="rounded-xl border border-stone-200 bg-stone-50 p-3" data-testid="patio-roof">
             <h3 className="mb-1 text-sm font-bold text-slate-900">Patio roof</h3>
@@ -3183,6 +3199,31 @@ export function SiteDrawingEditor(p: Props) {
         </div>)}
     </div>
   );
+}
+
+/**
+ * Raised area (David 2026-12-14): build a filled area up (pavers on top of a block wall) so View in 3D shows it raised.
+ * The wall is its own quote line; the area's own items are priced the same at any height.
+ */
+function RaiseBox({ raise, wallIn, canEdit, onRaise }: { raise: number | null; wallIn: number | null; canEdit: boolean; onRaise: (inches: number | null) => void }) {
+  const cur = raise ?? 0;
+  const chip = (on: boolean) => `rounded-full px-3 py-2 text-sm font-semibold ${on ? "bg-stone-800 text-white" : "bg-white text-stone-700 ring-1 ring-stone-300"}`;
+  return (
+    <div className="rounded-xl border border-stone-200 bg-stone-50 p-3" data-testid="raise-box">
+      <h3 className="mb-1 text-sm font-bold text-slate-900">⬆ Raised area</h3>
+      <p className="mb-2 text-xs text-slate-500">Builds this area up so View in 3D shows it raised. Draw the wall round it first (the wall is its own line on the quote); this area&apos;s price stays the same.</p>
+      {wallIn != null && <button type="button" disabled={!canEdit} onClick={() => onRaise(wallIn)} aria-pressed={cur === wallIn} data-testid="raise-match"
+        className={`mb-2 w-full rounded-xl px-3 py-3 text-sm font-semibold ${cur === wallIn ? "bg-stone-800 text-white" : "bg-white text-stone-800 ring-1 ring-stone-300"}`}>
+        {cur === wallIn ? "✓ " : ""}Top of the wall ({wallHeightText(wallIn)})</button>}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button type="button" disabled={!canEdit} onClick={() => onRaise(null)} aria-pressed={!cur} className={chip(!cur)}>Ground</button>
+        {[6, 12, 18, 24, 36].map((h) => <button type="button" key={h} disabled={!canEdit} onClick={() => onRaise(h)} aria-pressed={cur === h} className={chip(cur === h)}>{wallHeightText(h)}</button>)}
+        <label className="flex items-center gap-1 rounded-full bg-white px-3 ring-1 ring-stone-300">
+          <input type="number" inputMode="decimal" min={0} max={120} step="any" disabled={!canEdit} key={cur} defaultValue={cur || ""} placeholder="0"
+            onBlur={(e) => { const v = Number(e.target.value); onRaise(v > 0 ? Math.min(120, v) : null); }}
+            className="w-12 bg-transparent py-2 text-right text-sm outline-none" aria-label="Raised height in inches" data-testid="raise-height" /> in</label>
+      </div>
+    </div>);
 }
 
 /**

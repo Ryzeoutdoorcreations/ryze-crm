@@ -230,6 +230,19 @@ export async function planFromLines(lines: WorkLine[]): Promise<{ drafts: Draft[
       note: [l.changeOrderNumber ? `Change order #${l.changeOrderNumber}` : "", l.picks.join(" · "), l.rolls?.length ? `Cut list: ${rollsText(l.rolls, l.rollW)}` : calc || ovNote].filter(Boolean).join(" · ") || null });
   }
 
+  // Turf named for its infill ("Legacy 110 Cool Tech", "… Silica") with no infill line on the quote: order that infill too,
+  // 1 bag per 25 sq ft of that turf (David 2026-12-15: T-Cool wasn't being ordered for job #2000368).
+  for (const kind of INFILL_KINDS) {
+    if (infillDone.has(kind.name)) continue;
+    const turf = lines.filter((l) => normUnit(l.unit) === "sq ft" && !INFILL.test(l.name) && !/remov|demo/i.test(l.name)
+      && kind.word.test(`${l.name} ${l.description} ${l.picks.join(" ")}`));
+    const area = turf.reduce((n, l) => n + l.quantity, 0);
+    if (!area) continue;
+    const v = vendors.find((x) => kind.vendor.test(x.name));
+    add(v?.id ?? null, { name: kind.name, quantity: Math.max(1, Math.floor(area / INFILL_PER_BAG + 1e-9)), unit: "bag", unitCost: 0, source: "product",
+      note: v ? null : `Add ${kind.vendorName} in Settings › Vendors & materials.` });
+  }
+
   // Polymer sand goes to the paver's own supplier (David 2026-12-15): Phoenix Paver → No Limit Turf, Belgard → Ewing.
   // A line that doesn't name the brand (e.g. "Paver installation") takes the job's only paver brand, else the rule's vendor.
   const lineText = (l: WorkLine) => `${l.name} ${l.description} ${l.section} ${l.picks.join(" ")}`;

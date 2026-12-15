@@ -70,6 +70,11 @@ export type Shape = {
   wallColor?: string | null;
   /** Block walls (David 2026-12-03): how tall the wall is, in inches. Blocks stack 4" a layer, so 24" = 6 layers. Unset = 24". */
   wallH?: number | null;
+  /** Stacked stone facing on a masonry (CMU) wall (David 2026-12-15): which face gets stone ("front" = the left side walking
+   *  the wall the way it was drawn) and the stone colour's name. Unset = no stone. */
+  stone?: { face: StoneFace; color: string } | null;
+  /** Travertine cap on top of a masonry (CMU) wall (David 2026-12-15): 12" x 12" caps, one per foot of wall */
+  cap?: boolean;
   /** Raised area (David 2026-12-14): a filled area (pavers on top of a block wall, a raised patio…) built up this many inches above
    *  the ground. Only changes View in 3D: the wall around it is priced as its own line, the pavers are priced the same. Unset = ground level. */
   raise?: number | null;
@@ -482,6 +487,8 @@ export function cleanDrawing(raw: unknown): DrawingData {
       ...(s.kind === "count" && typeof s.sym === "string" && /^[\w:-]{1,60}$/.test(s.sym) ? { sym: s.sym } : {}),
       ...(Array.isArray(s.noPosts) && s.noPosts.length ? { noPosts: [...new Set((s.noPosts as unknown[]).filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n < 1000))].slice(0, 200) } : {}),
       ...(typeof s.wallH === "number" && Number.isFinite(s.wallH) && s.wallH > 0 && s.wallH <= 240 ? { wallH: Math.round(s.wallH * 100) / 100 } : {}),
+      ...(s.stone && typeof s.stone === "object" && STONE_FACES.includes(s.stone.face) ? { stone: { face: s.stone.face, color: str(s.stone.color, 60) } } : {}),
+      ...(s.cap === true && (s.kind === "line" || s.kind === "area") ? { cap: true } : {}),
       ...(s.kind === "area" && typeof s.raise === "number" && Number.isFinite(s.raise) && s.raise > 0 && s.raise <= 120 ? { raise: Math.round(s.raise * 100) / 100 } : {}),
       ...(typeof s.rollTurn === "number" && Number.isFinite(s.rollTurn) && ((s.rollTurn % 360) + 360) % 360 !== 0 ? { rollTurn: Math.round((((s.rollTurn % 360) + 540) % 360 - 180) * 10) / 10 } : {}) }];
   });
@@ -726,6 +733,11 @@ export type ProductDraw = {
   plant?: PlantModelKey;
   /** Out-of-town extra per unit (David 2026-12-09; per ft of wall for block walls). Unset = Settings' per sq ft / per ft amount; 0 = never goes up. src/lib/out-of-town.ts */
   townUp?: number;
+  /** Stacked stone facing (David 2026-12-15): true offers it on this wall item, false never does; unset = offered when the
+   *  name says CMU or masonry. Price / Ryze cost per sq ft of facing; unset = $65 (the BBQ builder's stone price) / $0. */
+  stone?: boolean; stonePrice?: number; stoneCost?: number;
+  /** Travertine cap (12" x 12", David 2026-12-15): price / Ryze cost per linear ft of wall (install + material). Unset = $20 / $0. */
+  capPrice?: number; capCost?: number;
 };
 type DrawP = { name: string; unit: string; section?: string | null; draw?: ProductDraw | null; drawing?: unknown } | null | undefined;
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -763,6 +775,13 @@ export function cleanProductDraw(v: unknown): ProductDraw | null {
   if (min) out.min = min;
   const tu = num(r.townUp, 0, 100000);
   if (tu !== undefined) out.townUp = tu;
+  if (typeof r.stone === "boolean") out.stone = r.stone;
+  const sp = num(r.stonePrice, 0, 10000), sc = num(r.stoneCost, 0, 10000);
+  if (sp !== undefined) out.stonePrice = sp;
+  if (sc !== undefined) out.stoneCost = sc;
+  const cp = num(r.capPrice, 0, 10000), cc = num(r.capCost, 0, 10000);
+  if (cp !== undefined) out.capPrice = cp;
+  if (cc !== undefined) out.capCost = cc;
   return Object.keys(out).length ? out : null;
 }
 /** A product's design tool settings, whether it came from the browser (`draw`) or the database (`drawing`). */
@@ -881,6 +900,90 @@ export function blockNote(w: { ft: number; laid: number; bought: number; walls: 
   const one = w.walls.length === 1 || w.walls.every((x) => x.layers === w.walls[0].layers);
   const size = one && w.walls[0] ? `${w.ft.toLocaleString("en-US")} ft of wall, ${FT_IN(w.walls[0].heightIn)} tall (${w.walls[0].layers} layers)` : `${w.ft.toLocaleString("en-US")} ft of wall (${w.walls.length} walls)`;
   return `${size} · ${w.bought.toLocaleString("en-US")} blocks${color}`;
+}
+
+/**
+ * Stacked stone facing on masonry walls (David 2026-12-15, "CMU Masonry wall"): the rep turns it on per wall, picks one side
+ * or both and the colour. Priced per sq ft of facing = wall length × height × sides, as its own quote line per colour.
+ * Colours and pictures are the BBQ builder's (Settings › BBQ island designer › stacked stone colours).
+ */
+export type StoneFace = "front" | "back" | "both";
+export const STONE_FACES: StoneFace[] = ["front", "back", "both"];
+export const STONE_FACE_LABEL: Record<StoneFace, string> = { front: "One side", back: "Other side", both: "Both sides" };
+export const STONE_PRICE_DEFAULT = 65;
+export const STONE_WALL_H_DEFAULT = 36;
+/** The BBQ builder's stone colours (same pictures), used when Settings hasn't changed them */
+export const STONE_COLORS: { name: string; hex: string; img?: string }[] = [
+  { name: "Ravenna Beige", hex: "#c8b19b", img: "/bbq/stone/ravenna-beige.webp" },
+  { name: "Sierra Sands", hex: "#998979", img: "/bbq/stone/sierra-sands.webp" },
+  { name: "Jura Slate", hex: "#907961", img: "/bbq/stone/jura-slate.webp" },
+  { name: "Monterey Black", hex: "#4c4e52", img: "/bbq/stone/monterey-black.webp" },
+  { name: "Midnight Eclipse", hex: "#959a9c", img: "/bbq/stone/midnight-eclipse.webp" },
+];
+const STONE_WORDS = /\bcmu\b|masonry/i;
+/** Whether a wall item can take stacked stone, and its price / cost per sq ft of facing */
+export function stoneOf(p: DrawP): { price: number; cost: number } | null {
+  if (!p || p.unit === "SQFT") return null;
+  const d = drawOf(p);
+  if (d?.stone === false || (!d?.stone && !STONE_WORDS.test(p.name))) return null;
+  return { price: d?.stonePrice ?? STONE_PRICE_DEFAULT, cost: d?.stoneCost ?? 0 };
+}
+/** The wall's height in inches for its stone: the height picked on the wall, else the item's name ("3 FT CMU…"), else 3 ft */
+export function stoneWallH(s: Pick<Shape, "wallH">, p: DrawP) {
+  const bl = blockOf(p);
+  if (bl) return wallLayers(s.wallH, bl.h) * bl.h;
+  if (s.wallH) return s.wallH;
+  const m = p?.name.match(/(\d+(?:\.\d+)?)\s*(?:ft|foot|feet|')(?![a-z])/i);
+  const ft = m ? Number(m[1]) : 0;
+  return ft > 0 && ft <= 20 ? ft * 12 : STONE_WALL_H_DEFAULT;
+}
+/** Sq ft of stone on one wall: length (ft) × height × 1 or 2 sides */
+export const stoneSqft = (lengthFt: number, heightIn: number, face: StoneFace) => lengthFt * (heightIn / 12) * (face === "both" ? 2 : 1);
+/** "40 ft of wall × 3 ft tall, both sides" */
+export function stoneNote(walls: { ft: number; heightIn: number; face: StoneFace }[]) {
+  const ft = Math.round(walls.reduce((a, w) => a + w.ft, 0) * 10) / 10;
+  const same = walls.every((w) => w.heightIn === walls[0].heightIn && (w.face === "both") === (walls[0].face === "both"));
+  if (walls.length && same) return `${ft.toLocaleString("en-US")} ft of wall × ${FT_IN(walls[0].heightIn)} tall, ${walls[0].face === "both" ? "both sides" : "one side"}`;
+  return `${ft.toLocaleString("en-US")} ft of wall (${walls.length} walls)`;
+}
+
+/** Every wall with stone on it, added up into one quote line per colour (and price): sq ft rounded up to a whole foot */
+export function stoneGroups(shapes: Shape[], productOf: (id: string) => DrawP, measured: Map<string, { measure: number; perimeter: number }>) {
+  const out = new Map<string, { color: string; price: number; cost: number; sqft: number; section: string | null; walls: { ft: number; heightIn: number; face: StoneFace }[] }>();
+  for (const s of shapes) {
+    if (!s.stone || (s.kind !== "line" && s.kind !== "area") || isReference(s.category)) continue;
+    const pr = s.items.map((it) => productOf(it.productId)).find((x) => stoneOf(x)), st = stoneOf(pr), mm = measured.get(s.id);
+    if (!pr || !st || !mm) continue;
+    const ft = s.kind === "line" ? mm.measure : mm.perimeter, heightIn = stoneWallH(s, pr), color = s.stone.color || STONE_COLORS[0].name;
+    const key = `${color}|${st.price}|${st.cost}`, g = out.get(key) ?? { color, price: st.price, cost: st.cost, sqft: 0, section: pr.section ?? null, walls: [] };
+    g.sqft += stoneSqft(ft, heightIn, s.stone.face); g.walls.push({ ft, heightIn, face: s.stone.face }); out.set(key, g);
+  }
+  return [...out.values()].map((g) => ({ ...g, sqft: Math.ceil(g.sqft - 1e-6) })).filter((g) => g.sqft > 0);
+}
+export const STONE_LINE_NAME = "Stacked stone wall facing";
+
+/** Travertine wall caps (David 2026-12-15): 12" x 12" caps along the top of a masonry wall, so one cap per foot (rounded up).
+ *  Priced $20 per linear ft, install and material. */
+export const CAP_IN = 12, CAP_PRICE_DEFAULT = 20;
+export const CAP_LINE_NAME = "Travertine wall cap (12\" x 12\")";
+export function capOf(p: DrawP): { price: number; cost: number } | null {
+  if (!stoneOf(p)) return null;
+  const d = drawOf(p);
+  return { price: d?.capPrice ?? CAP_PRICE_DEFAULT, cost: d?.capCost ?? 0 };
+}
+export const capsFor = (lengthFt: number) => Math.max(0, Math.ceil((lengthFt * 12) / CAP_IN - 1e-6));
+/** Every capped wall added up into one quote line per price */
+export function capGroups(shapes: Shape[], productOf: (id: string) => DrawP, measured: Map<string, { measure: number; perimeter: number }>) {
+  const out = new Map<string, { price: number; cost: number; caps: number; ft: number; section: string | null }>();
+  for (const s of shapes) {
+    if (!s.cap || (s.kind !== "line" && s.kind !== "area") || isReference(s.category)) continue;
+    const pr = s.items.map((it) => productOf(it.productId)).find((x) => capOf(x)), c = capOf(pr), mm = measured.get(s.id);
+    if (!pr || !c || !mm) continue;
+    const ft = s.kind === "line" ? mm.measure : mm.perimeter, key = `${c.price}|${c.cost}`;
+    const g = out.get(key) ?? { ...c, caps: 0, ft: 0, section: pr.section ?? null };
+    g.caps += capsFor(ft); g.ft += ft; out.set(key, g);
+  }
+  return [...out.values()].filter((g) => g.caps > 0);
 }
 
 /** A short summary of the quantity rule, for lists ("1 ton per 110 sq ft · +5% waste") */

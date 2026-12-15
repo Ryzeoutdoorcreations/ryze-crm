@@ -21,7 +21,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, footprintFt, isOutline, isReference, itemQty, LINE_COLORS, measureAll, ROLL_FT, symbolFt,
-  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, cutOut, turfRollsXY, rollsText, OPS_FALLBACK, surfaceRank, topFirst, layerCategory, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, fringeSqFt, FRINGE_FT_DEFAULT, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type TraceFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
+  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, cutOut, turfRollsXY, rollsText, OPS_FALLBACK, surfaceRank, topFirst, layerCategory, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, stoneOf, stoneWallH, stoneSqft, stoneGroups, stoneNote, STONE_LINE_NAME, capOf, capsFor, capGroups, CAP_LINE_NAME, STONE_COLORS, STONE_FACES, STONE_FACE_LABEL, type StoneFace, fringeSqFt, FRINGE_FT_DEFAULT, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type TraceFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
 import { findDrawingSpot, saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook, saveDrawingTrace, removeDrawingTrace } from "@/app/(app)/drawings/actions";
@@ -30,7 +30,7 @@ import { drawingPicture } from "./picture";
 import { actionErrorText, isServerCrash } from "@/lib/action-error";
 import dynamic from "next/dynamic";
 import type { PieceMove, YardDesigns } from "./yard-3d";
-import { PAVER_COLORS, paverOf, wallLayers, BLOCK_H_IN, RAISE_CATS, type ModelSpot, type DesignTag } from "@/lib/site-drawing";
+import { PAVER_COLORS, TRAVERTINE_COLORS, STONE_COLORS, paverOf, wallLayers, BLOCK_H_IN, RAISE_CATS, type ModelSpot, type DesignTag } from "@/lib/site-drawing";
 import { EMPTY_DESIGN, MAX_PERGOLAS, allPergolaLines, designComplete, designPalette, resizePergola, type PergolaChoices, type PergolaDesign, type PergolaPrices } from "@/lib/pergola-design";
 import { EMPTY_BBQ, EMPTY_FIREPIT, bbqDeliveryFor, bbqLines, bbqPalette, frontEdge, newFirepit, newIsland, toYard, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices } from "@/lib/bbq-design";
 import { bbqPieces, boxCenter, pergolaPieces, placePieces, sizeAlong, turnDir, turnedCenter } from "@/lib/drawing-designs";
@@ -1542,6 +1542,9 @@ export function SiteDrawingEditor(p: Props) {
   };
   /** Fill colour or texture on the picked areas (null takes it off) */
   const fillSel = (fill: string | null) => commit(shapes.map((s) => (selIds.includes(s.id) && s.kind === "area" ? { ...s, fill } : s)));
+  /** Travertine area or border line (David 2026-12-15): gets the travertine colour picker instead of the paver one */
+  const isTravertineShape = (x: Shape) => (x.kind === "area" || x.kind === "line")
+    && (/travertin/i.test(x.items.map((i) => productById.get(i.productId)?.name ?? "").join(" ")) || !!x.fill?.startsWith("p:trav_"));
   /** Is this a paver area or a "Pavers" border line (gets the paver colour picker)? */
   const isPaverShape = (x: Shape) => {
     const names = x.items.map((i) => productById.get(i.productId)?.name ?? "").join(" ");
@@ -1550,9 +1553,9 @@ export function SiteDrawingEditor(p: Props) {
   };
   /** Paver colour (David 2026-12-03): areas get that colour's paver pattern, border lines its brick colour */
   const setPaver = (ids: string[], key: string) => {
-    const pc = PAVER_COLORS.find((c) => c.key === key); if (!pc) return;
+    const pc = STONE_COLORS.find((c) => c.key === key); if (!pc) return;
     commit(shapes.map((x) => !ids.includes(x.id) ? x : x.kind === "area" ? { ...x, fill: `p:${pc.key}` } : x.kind === "line" ? { ...x, color: pc.line, dash: "brick" as const } : x));
-    setFlash(`${pc.name} pavers`);
+    setFlash(`${pc.name} ${pc.key.startsWith("trav_") ? "travertine" : "pavers"}`);
   };
   /** Raised areas (David 2026-12-14): how tall the block wall round this area is (inches its blocks reach), or null when
    *  no wall runs along its edge. "Top of the wall" sets the area's height to it so the pavers sit on top of the wall in 3D. */
@@ -1817,6 +1820,11 @@ export function SiteDrawingEditor(p: Props) {
       if (t) { const { unitPrice } = turfLinePrice(t.installed, t.bought, { price: pr.price, cost: 0 }, t.inst ? { price: t.inst.price, cost: 0 } : null); return [{ ...pr, price: unitPrice, qty, total: qty * unitPrice, turf: { bought: t.bought, inst: t.inst, rate: pr.price, over: t.over, pallet: t.pallet } }]; }
       return [{ ...pr, qty, total: qty * pr.price, tons: perIds.get(id)?.unit }];
     });
+    // stacked stone on masonry walls: its own line per colour (the server does the same)
+    for (const g of stoneGroups(shapes, (id) => productById.get(id), measured))
+      out.push({ id: `stone-${g.color}`, name: `${STONE_LINE_NAME} (${g.color})`, unit: "SQFT", price: g.price, section: g.section, sku: null, qty: g.sqft, total: g.sqft * g.price, note: stoneNote(g.walls) });
+    for (const g of capGroups(shapes, (id) => productById.get(id), measured))
+      out.push({ id: `cap-${g.price}`, name: CAP_LINE_NAME, unit: "LINFT", price: g.price, section: g.section, sku: null, qty: g.caps, total: g.caps * g.price, note: `${g.caps} caps (12" x 12")` });
     for (const [id, qty] of fringe) { const pr = productById.get(id); if (pr && qty > 0) out.push({ ...pr, id: `fringe-${id}`, name: `${pr.name} - putting green fringe`, qty, total: qty * pr.price }); }
     // Operations & Logistics is added to every drawing quote (the server does the same when the quote is made)
     if ((out.length || shapes.some((x) => x.design)) && !out.some((l) => OPS_ITEM.test(l.name))) {
@@ -2622,7 +2630,15 @@ export function SiteDrawingEditor(p: Props) {
                 <span className="h-4 w-4 shrink-0 rounded" style={{ background: swatch(k.key) }} />{k.label}</button>))}</div>
           </div>)}
 
-        {p.canEdit && isPaverShape(sel) && (
+        {p.canEdit && isTravertineShape(sel) && (
+          <div data-testid="travertine-colors">
+            <h3 className="mb-1 text-sm font-bold text-slate-900">Travertine colour</h3>
+            <div className="flex flex-wrap gap-1">{TRAVERTINE_COLORS.map((pc) => (
+              <FillChip key={pc.key} f={{ id: pc.key, name: pc.name, pattern: pc.key }} on={paverOf(sel)?.key === pc.key} onClick={() => setPaver([sel.id], pc.key)} />))}</div>
+            <p className="mt-1 text-xs text-slate-500">Shows on the drawing, the quote picture and in 3D.</p>
+          </div>)}
+
+        {p.canEdit && isPaverShape(sel) && !isTravertineShape(sel) && (
           <div data-testid="paver-colors">
             <h3 className="mb-1 text-sm font-bold text-slate-900">Paver colour</h3>
             <div className="flex flex-wrap gap-1">{PAVER_COLORS.filter((pc) => sel.kind === "line" || !pc.borderOnly).map((pc) => (
@@ -2705,6 +2721,10 @@ export function SiteDrawingEditor(p: Props) {
                     <p className="min-w-0 flex-1 text-sm font-semibold text-slate-900">{it.fringe && <span className="text-lime-700">Fringe · </span>}{pr?.name ?? "Item no longer in the price book"}</p>
                     {p.canEdit && <button onClick={() => commit(shapes.map((x) => (x.id === sel.id ? withoutItem(sel, k) : x)))} className="-m-1 rounded-full p-1.5 text-slate-400 hover:bg-slate-100" aria-label="Remove item">✕</button>}
                   </div>
+                  {stoneOf(pr) && sel.items.findIndex((x) => stoneOf(productById.get(x.productId))) === k && (sel.kind === "line" || sel.kind === "area") && pr && (
+                    <StoneBox pr={pr} lengthFt={sel.kind === "line" ? m.measure : m.perimeter} stone={sel.stone ?? null} heightIn={stoneWallH(sel, pr)} block={!!bw} canEdit={p.canEdit}
+                      colors={p.builder?.bbqChoices.stoneColors?.length ? p.builder.bbqChoices.stoneColors : STONE_COLORS}
+                      onStone={(v) => update(sel.id, { stone: v })} onHeight={(h) => update(sel.id, { wallH: h })} cap={!!sel.cap} onCap={(on) => update(sel.id, { cap: on || undefined })} />)}
                   {bw && <BlockWallBox bw={bw} wallH={sel.wallH ?? null} color={sel.wallColor ?? null} canEdit={p.canEdit} onHeight={(h) => update(sel.id, { wallH: h })} onColor={(c) => update(sel.id, { wallColor: c })} />}
                   {!bw && <><div className="mt-2 grid grid-cols-2 gap-2">
                     <select value={it.basis} disabled={!p.canEdit} onChange={(e) => set({ basis: e.target.value as Basis, factor: e.target.value === "fixed" ? 1 : it.basis === "fixed" ? 1 : it.factor })} className={field} aria-label="Based on">
@@ -3139,8 +3159,8 @@ export function SiteDrawingEditor(p: Props) {
                 <HouseChip on={fillWith === HOUSE_FILL} onClick={() => setFillWith(HOUSE_FILL)} />
                 <PatioChip on={fillWith === PATIO_FILL} onClick={() => setFillWith(PATIO_FILL)} />
                 {(p.fills ?? []).map((f) => <FillChip key={f.id} f={f} on={fillWith === fillKey(f)} onClick={() => setFillWith(fillKey(f))} />)}
-                {PAVER_COLORS.filter((pc) => !pc.borderOnly && !(p.fills ?? []).some((f) => f.pattern === pc.key)).map((pc) => (
-                  <FillChip key={pc.key} f={{ id: pc.key, name: `${pc.name} pavers`, pattern: pc.key }} on={fillWith === `p:${pc.key}`} onClick={() => setFillWith(`p:${pc.key}`)} />))}
+                {STONE_COLORS.filter((pc) => !pc.borderOnly && !(p.fills ?? []).some((f) => f.pattern === pc.key)).map((pc) => (
+                  <FillChip key={pc.key} f={{ id: pc.key, name: `${pc.name} ${pc.key.startsWith("trav_") ? "travertine" : "pavers"}`, pattern: pc.key }} on={fillWith === `p:${pc.key}`} onClick={() => setFillWith(`p:${pc.key}`)} />))}
               </div>)}
             {(tool === "text" || tool === "callout") && (
               <div className="mb-1.5 flex items-center gap-1 border-b border-slate-100 pb-1.5" data-testid="text-size-choices">
@@ -3262,6 +3282,10 @@ export function SiteDrawingEditor(p: Props) {
                   <div className="flex flex-wrap gap-1" data-testid="fill-pop-pavers">
                     {PAVER_COLORS.filter((pc) => !pc.borderOnly).map((pc) => <FillChip key={pc.key} f={{ id: pc.key, name: pc.name, pattern: pc.key }} on={now === `p:${pc.key}`} onClick={() => fillSel(`p:${pc.key}`)} />)}
                   </div>
+                  <p className="px-1 pb-1 pt-2 text-xs text-slate-600">Travertine colour</p>
+                  <div className="flex flex-wrap gap-1" data-testid="fill-pop-travertine">
+                    {TRAVERTINE_COLORS.map((pc) => <FillChip key={pc.key} f={{ id: pc.key, name: pc.name, pattern: pc.key }} on={now === `p:${pc.key}`} onClick={() => fillSel(`p:${pc.key}`)} />)}
+                  </div>
                 </div>);
             })()}
             {pop === "rolls" && (
@@ -3339,6 +3363,7 @@ export function SiteDrawingEditor(p: Props) {
         {!p.canEdit && <p className="absolute bottom-3 left-3 z-[1000] rounded-xl bg-white/95 px-3 py-2 text-xs text-slate-600 shadow">View only</p>}
       </div>
       {show3d && <Yard3DView data={{ center: p.data.center, zoom: p.data.zoom, shapes, origin, models }} products={productById} symbols={symbolById}
+        stoneColors={p.builder?.bbqChoices.stoneColors?.length ? p.builder.bbqChoices.stoneColors : STONE_COLORS}
         designs={yardDesigns} canEdit={p.canEdit} onClose={() => setShow3d(false)}
         onModels={(m) => { setModels(m); later(); }} onPiece={onPiece3d} />}
       {building && p.builder && (
@@ -3360,6 +3385,63 @@ export function SiteDrawingEditor(p: Props) {
         </div>)}
     </div>
   );
+}
+
+/**
+ * Stacked stone facing on a masonry (CMU) wall (David 2026-12-15): on/off, one side or both, the wall's height and the colour.
+ * Priced per sq ft of facing (length × height × sides) as its own quote line.
+ */
+function StoneBox({ pr, lengthFt, stone, heightIn, block, canEdit, colors, onStone, onHeight, cap, onCap }: {
+  cap: boolean; onCap: (on: boolean) => void;
+  pr: DrawProduct; lengthFt: number; stone: { face: StoneFace; color: string } | null; heightIn: number; block: boolean; canEdit: boolean;
+  colors: { name: string; hex: string; img?: string }[]; onStone: (v: { face: StoneFace; color: string } | null) => void; onHeight: (inches: number) => void;
+}) {
+  const st = stoneOf(pr)!, color = stone ? (colors.find((c) => c.name === stone.color) ?? colors[0]) : null;
+  const sqft = stone ? Math.ceil(stoneSqft(lengthFt, heightIn, stone.face) - 1e-6) : 0;
+  return (
+    <div className="mt-2 space-y-2 rounded-lg bg-amber-50/70 p-2.5 text-xs text-stone-800 ring-1 ring-amber-200" data-testid="stone-box">
+      <label className="flex items-center gap-2 text-sm font-semibold text-stone-900">
+        <input type="checkbox" className="h-5 w-5 accent-stone-800" disabled={!canEdit} checked={!!stone} data-testid="stone-on"
+          onChange={(e) => onStone(e.target.checked ? { face: "front", color: colors[0]?.name ?? STONE_COLORS[0].name } : null)} />
+        Stacked stone facing <span className="font-normal text-stone-500">+${st.price.toFixed(2)}/sq ft</span>
+      </label>
+      {stone && <>
+        <div className="flex flex-wrap gap-1" role="group" aria-label="Which sides">{STONE_FACES.map((f) => (
+          <button type="button" key={f} disabled={!canEdit} onClick={() => onStone({ ...stone, face: f })} aria-pressed={stone.face === f} data-testid={`stone-face-${f}`}
+            className={`rounded-full px-3 py-2 font-semibold ${stone.face === f ? "bg-stone-800 text-white" : "bg-white text-stone-700 ring-1 ring-stone-300"}`}>{STONE_FACE_LABEL[f]}</button>))}
+        </div>
+        {stone.face !== "both" && <p className="text-stone-500">Check the side in View in 3D. Tap the other button to flip it.</p>}
+        {!block && <>
+          <p className="pt-1 font-semibold text-stone-900">Wall height</p>
+          <div className="flex flex-wrap gap-1">{[24, 36, 48, 72].map((h) => (
+            <button type="button" key={h} disabled={!canEdit} onClick={() => onHeight(h)} aria-pressed={heightIn === h}
+              className={`rounded-full px-3 py-2 font-semibold ${heightIn === h ? "bg-stone-800 text-white" : "bg-white text-stone-700 ring-1 ring-stone-300"}`}>{wallHeightText(h)}</button>))}
+            <label className="flex items-center gap-1 rounded-full bg-white px-2 ring-1 ring-stone-300">
+              <input type="number" inputMode="decimal" min={1} max={240} step="any" disabled={!canEdit} key={heightIn} defaultValue={heightIn} onBlur={(e) => { const v = Number(e.target.value); if (v > 0) onHeight(Math.min(240, v)); }}
+                className="w-12 bg-transparent py-1.5 text-right outline-none" aria-label="Wall height in inches" data-testid="stone-height" /> in</label>
+          </div>
+        </>}
+        <p data-testid="stone-sqft"><b>{Math.round(lengthFt * 10) / 10} ft × {wallHeightText(heightIn)}{stone.face === "both" ? " × 2 sides" : ""} = {sqft.toLocaleString()} sq ft</b> × ${st.price.toFixed(2)} = <b className="text-stone-900">{usd(sqft * st.price)}</b></p>
+        <p className="pt-1 font-semibold text-stone-900">Stone colour</p>
+        <div className="flex flex-wrap gap-1.5" data-testid="stone-colors">{colors.map((c) => {
+          const on = color?.name === c.name;
+          return <button type="button" key={c.name} disabled={!canEdit} onClick={() => onStone({ ...stone, color: c.name })} aria-pressed={on}
+            className={`flex w-[4.5rem] flex-col items-center gap-0.5 rounded-lg p-1 ${on ? "bg-white ring-2 ring-stone-800" : "ring-1 ring-stone-200"}`}>
+            <span className="h-9 w-14 rounded bg-cover bg-center" style={c.img ? { backgroundImage: `url(${c.img})` } : { background: c.hex }} aria-hidden />
+            <span className="text-center text-[11px] font-semibold leading-tight">{c.name}</span></button>;
+        })}</div>
+      </>}
+      {(() => {
+        const cp = capOf(pr)!, n = capsFor(lengthFt);
+        return <div className="space-y-1 border-t border-amber-200 pt-2" data-testid="cap-box">
+          <label className="flex items-center gap-2 text-sm font-semibold text-stone-900">
+            <input type="checkbox" className="h-5 w-5 accent-stone-800" disabled={!canEdit} checked={cap} onChange={(e) => onCap(e.target.checked)} data-testid="cap-on" />
+            Travertine cap <span className="font-normal text-stone-500">12&quot; × 12&quot;, ${cp.price.toFixed(2)}/ft</span></label>
+          {cap && <p data-testid="cap-count"><b>{n.toLocaleString()} ft</b> ({n.toLocaleString()} caps) × ${cp.price.toFixed(2)} = <b>{usd(n * cp.price)}</b></p>}
+          {cap && !cp.price && <p className="text-amber-700">No cap price set yet (Price book › this item › Design tool).</p>}
+        </div>;
+      })()}
+    </div>);
 }
 
 /**

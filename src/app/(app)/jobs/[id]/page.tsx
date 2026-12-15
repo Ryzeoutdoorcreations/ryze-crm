@@ -54,7 +54,8 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   const { id } = await params;
   const sp = await searchParams;
   const job = await db.job.findUnique({ where: { id }, include: {
-    customer: { select: { id: true, displayName: true, phone: true, email: true, reviewOptOut: true, properties: { orderBy: PROPERTY_ORDER } } }, property: true, stage: true, reviewRequest: true,
+    customer: { select: { id: true, displayName: true, phone: true, email: true, reviewOptOut: true, properties: { orderBy: PROPERTY_ORDER }, assignedTo: { select: { name: true } } } }, property: true,
+    opportunity: { select: { owner: { select: { name: true } } } }, stage: true, reviewRequest: true,
     projectManager: { select: { id: true, name: true } }, quote: { select: { id: true, number: true, title: true, contract: { select: { id: true, number: true } } } },
     visits: { orderBy: { startAt: "asc" }, include: { assignments: { include: { crewMember: { select: { name: true } } } } } },
     invoices: { orderBy: { number: "asc" } }, serviceCall: { select: { id: true } },
@@ -67,6 +68,10 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   const cover = can(perms, "warranty") && !job.serviceCall ? await jobCoverage(job.id) : null;
   const showMoney = can(perms, "financials");
   const editable = can(perms, "production", "edit");
+  // Who sold it (David 2026-12-15): the deal's rep (same one commission pays), else the client's sales rep.
+  // Only roles that can open client profiles get the rep and the profile link (Field Crew / installers see the name only).
+  const seesClient = can(perms, "customers");
+  const soldBy = job.opportunity?.owner?.name ?? job.customer.assignedTo?.name ?? null;
   const [stages, users, toBill, timeline, crews, adj, pm, permits, pendingUps, sentUps, upSettings] = await Promise.all([
     editable ? db.pipelineStage.findMany({ where: { pipeline: "PRODUCTION" }, orderBy: { order: "asc" } }) : [],
     editable ? db.user.findMany({ where: { deletedAt: null, active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [],
@@ -138,13 +143,18 @@ export default async function JobPage({ params, searchParams }: { params: Promis
       <div className="bg-white rounded-xl border border-slate-200 p-5 grid gap-4 sm:grid-cols-2">
         <div className="text-sm space-y-1">
           <p className="text-xs text-slate-500">Customer</p>
-          <Link href={`/customers/${job.customer.id}`} className="font-medium text-slate-900 hover:text-violet-700">{job.customer.displayName}</Link>
+          {seesClient ? (
+            <Link href={`/customers/${job.customer.id}`} className="inline-flex items-center gap-1 py-1 font-semibold text-violet-700 hover:underline">
+              {job.customer.displayName}<span aria-hidden className="text-violet-400">›</span>
+            </Link>
+          ) : <p className="font-medium text-slate-900">{job.customer.displayName}</p>}
           {addr && <p><Directions address={addr} className="text-left text-slate-600 hover:underline">{addr}</Directions></p>}
           <p className="text-slate-600">{[phone(job.customer.phone), job.customer.email].filter(Boolean).join(" · ")}</p>
           {editable && <AddressPicker kind="job" id={job.id} value={job.propertyId} label="Job address" className="pt-2"
             options={job.customer.properties.map((p) => ({ id: p.id, label: addressOption(p) }))} />}
         </div>
         <div className="text-sm space-y-1">
+          {seesClient && <p><span className="text-slate-500">Sold by: </span>{soldBy ?? <span className="text-slate-400">Not set</span>}</p>}
           <p><span className="text-slate-500">Project manager: </span>{job.projectManager?.name ?? "Not set"}</p>
           <p><span className="text-slate-500">Start: </span>{date(job.startAt)} · <span className="text-slate-500">End: </span>{date(job.endAt)}</p>
           {job.quote && <p><span className="text-slate-500">Quote: </span><Link href={`/quotes/${job.quote.id}`} className="text-violet-700 hover:underline">#{job.quote.number} {job.quote.title}</Link></p>}

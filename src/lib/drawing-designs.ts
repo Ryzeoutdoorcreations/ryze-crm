@@ -71,3 +71,15 @@ export function modelSpot(tag: DesignTag, pieces: Piece[], placed: XY[][], deg: 
   const [x, z] = designPoint(own, placed, deg, tag === "pergola" ? [0, 0] : boxCenter(pieces.map((p) => p.pts)));
   return { x, z, rot: deg };
 }
+
+/** Direction `dir` turned `deg` clockwise (seen from above), the same turn placePieces gives. */
+export function turnDir(deg: number, dir: XY = [1, 0]): XY {
+  const r = (deg * Math.PI) / 180, cos = Math.cos(r), sin = Math.sin(r), n = Math.hypot(dir[0], dir[1]) || 1;
+  return [(dir[0] * cos - dir[1] * sin) / n, (dir[0] * sin + dir[1] * cos) / n];
+}
+/** A footprint's size measured along its own sides: w along unit direction `u`, d across it (David 2026-12-15: resizing a
+ *  pergola / fire pit footprint in 2D changes the design). */
+export function sizeAlong(pts: XY[], u: XY): { w: number; d: number } {
+  const a = pts.map(([x, y]) => x * u[0] + y * u[1]), b = pts.map(([x, y]) => -x * u[1] + y * u[0]);
+  return { w: Math.max(...a) - Math.min(...a), d: Math.max(...b) - Math.min(...b) };
+}

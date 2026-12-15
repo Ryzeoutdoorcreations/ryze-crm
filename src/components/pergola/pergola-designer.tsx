@@ -3,7 +3,7 @@ import dynamic from "next/dynamic";
 import { ArButton } from "@/components/ar-button";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { LIMITS, NONE, POST_EDGE, SIDE_LABEL, WALL_LABEL, PREVIEW_SIZE, designChecklist, dropWords, privacySides, designPalette, ft, lightKind, postLayout, type ColorChoice, type PergolaChoices, type PergolaDesign, type Post, type Side, type Spot } from "@/lib/pergola-design";
+import { LIMITS, NONE, POST_EDGE, SIDE_LABEL, WALL_LABEL, PREVIEW_SIZE, designChecklist, dropWords, privacySides, designPalette, ft, lightKind, postLayout, scalePosts, type ColorChoice, type PergolaChoices, type PergolaDesign, type Post, type Side, type Spot } from "@/lib/pergola-design";
 import type { Pergola3DHandle, ViewName } from "./pergola-3d";
 import { PergolaPlan } from "./pergola-plan";
 
@@ -139,8 +139,7 @@ export function PergolaDesigner({ initial, choices, save, readOnly, backHref, ti
   }
   /** Width changed: custom posts keep their place proportionally. */
   function setWidth(v: number | null) {
-    const oldW = W, newW = v ?? PREVIEW_SIZE.width;
-    set({ width: v, ...(d.posts ? { posts: layout.map((p) => ({ row: p.row, x: POST_EDGE + ((p.x - POST_EDGE) * (newW - POST_EDGE * 2)) / Math.max(1, oldW - POST_EDGE * 2) })) } : {}) });
+    set({ width: v, ...(d.posts ? { posts: scalePosts(d, v ?? PREVIEW_SIZE.width) } : {}) });
   }
 
   // Privacy walls: one per side, each with how far down from the top it comes.

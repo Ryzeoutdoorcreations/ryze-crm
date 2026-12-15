@@ -989,6 +989,7 @@ export const STONE_LINE_NAME = "Stacked stone wall facing";
  *  Priced $20 per linear ft, install and material. */
 export const CAP_IN = 12, CAP_PRICE_DEFAULT = 20;
 export const CAP_LINE_NAME = "Travertine wall cap (12\" x 12\")";
+export const capLineName = (color: string) => `Travertine wall cap (12" x 12", ${color})`;
 /** The cap's travertine colour (Ivory unless picked) */
 export const capColor = (key: string | null | undefined) => TRAVERTINE_COLORS.find((c) => c.key === key) ?? TRAVERTINE_COLORS[0];
 export function capOf(p: DrawP): { price: number; cost: number } | null {

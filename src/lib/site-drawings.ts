@@ -15,7 +15,7 @@ import { opsFor } from "./ops-logistics";
 import { applyTownPricing } from "./out-of-town";
 import { ensureBbqDelivery } from "./bbq-delivery";
 import { applyRaise } from "./price-raise";
-import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, fringeSqFt, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, categoryForProduct, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, blockOf, wallBlocks, blocksBought, blockLinePrice, blockNote, isWallInstall, wallColor, isCmuWall, stoneGroups, stoneNote, STONE_LINE_NAME, capGroups, CAP_LINE_NAME, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
+import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, fringeSqFt, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, categoryForProduct, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, blockOf, wallBlocks, blocksBought, blockLinePrice, blockNote, isWallInstall, wallColor, isCmuWall, stoneGroups, stoneNote, STONE_LINE_NAME, capGroups, capLineName, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
 import { symbolOf } from "@/components/site-drawing/geometry";
 import { PROPERTY_ORDER } from "@/lib/properties";
 
@@ -142,7 +142,7 @@ export async function drawingLines(raw: unknown, ops?: { id: string; name: strin
       order: lines.length, section: g.section, choiceGroup: null, qtyNote: `${g.sqft.toLocaleString("en-US")} sq ft · ${stoneNote(g.walls)}` });
   // Travertine caps on masonry walls (David 2026-12-15): 12" x 12", one per foot of wall
   for (const g of capGroups(data.shapes, (id) => products.find((x) => x.id === id), m))
-    lines.push({ productId: null, name: `${CAP_LINE_NAME} (${g.color})`, description: `12" x 12" ${g.color} travertine caps on top of the block wall`, quantity: g.caps, unit: "LINFT", unitPrice: g.price, unitCost: g.cost,
+    lines.push({ productId: null, name: capLineName(g.color), description: `12" x 12" ${g.color} travertine caps on top of the block wall`, quantity: g.caps, unit: "LINFT", unitPrice: g.price, unitCost: g.cost,
       order: lines.length, section: g.section, choiceGroup: null, qtyNote: `${g.caps.toLocaleString("en-US")} ft of wall · ${g.caps.toLocaleString("en-US")} caps (12" x 12")` });
   for (const [productId, f] of fringe) {
     const p = products.find((x) => x.id === productId);

@@ -9,6 +9,7 @@
  */
 import { randomBytes } from "crypto";
 import { db } from "./db";
+import { INFILL_KINDS, INFILL_PER_BAG, POLY_SAND, POLY_SAND_BRANDS } from "./purchasing-defaults";
 import { drawOf, overOf, palletOf, rollSpec, rollsText, withOverage } from "./site-drawing";
 
 export const PO_STATUS = { draft: "Draft", sent: "Sent", received: "Delivered", will_call: "Ready for will call", issue: "Short / damaged", cancelled: "Cancelled" } as const;
@@ -134,7 +135,9 @@ export function baseLines<L extends { name: string; section: string; unit: strin
     const kind = parts.filter((x) => !x.startsWith("install"));
     if (!kind.length) continue;
     // The surface line names the kind ("turf", "paver") in its name or section and isn't a supply or side job.
-    for (const l of sized) if (matches(l, [kind.join(" & "), ...no]) && !NOT_SURFACE.test(l.name)) hit.add(l);
+    // Belgard lines don't always say "paver" (e.g. "Belgard Catalina Grana"), so the brand counts as a paver too.
+    const kindWords = kind.join(" & ") === "paver" ? ["paver", "belgard"] : [kind.join(" & ")];
+    for (const l of sized) if (kindWords.some((k) => matches(l, [k, ...no])) && !NOT_SURFACE.test(l.name)) hit.add(l);
   }
   return [...hit];
 }
@@ -178,7 +181,24 @@ export async function planFromLines(lines: WorkLine[]): Promise<{ drafts: Draft[
   // Turf area on the work order, for infill sand (Cool Tech, silica): bags come from the turf's sq ft (David 2026-12-14).
   const turfSqFt = baseLines(lines, ["turf & install", "-remov", "-demo"], "sq ft").reduce((n, l) => n + l.quantity, 0);
 
+  const infillDone = new Set<string>();
+  // Polymer sand comes from its own rule (bags per paver sq ft), so a polymer sand line on the quote isn't ordered twice.
+  const polyRule = materials.some((m) => POLY_SAND.test(m.name));
   for (const l of lines) {
+    // Infill sand (David 2026-12-15): the line's words pick the kind and vendor, bags come from the turf installed.
+    const text = `${l.name} ${l.description} ${l.picks.join(" ")}`;
+    const kind = (INFILL.test(l.name) || /\binfill\b|t-?cool/i.test(l.name)) ? INFILL_KINDS.find((k) => k.word.test(text)) : undefined;
+    const infillArea = turfSqFt > 0 ? turfSqFt : normUnit(l.unit) === "sq ft" ? l.quantity : 0;
+    if (kind && infillArea > 0) {
+      if (infillDone.has(kind.name)) continue; // two lines of the same infill: one order for the turf area
+      infillDone.add(kind.name);
+      const v = vendors.find((x) => kind.vendor.test(x.name));
+      add(v?.id ?? null, { name: kind.name, quantity: Math.max(1, Math.floor(infillArea / INFILL_PER_BAG + 1e-9)), unit: "bag", unitCost: 0, source: "product",
+        note: [l.changeOrderNumber ? `Change order #${l.changeOrderNumber}` : "",
+          `For ${fmt(infillArea)} sq ft of turf: 1 bag per ${INFILL_PER_BAG} sq ft, rounded down.${v ? "" : ` Add ${kind.vendorName} in Settings › Vendors & materials.`}`].filter(Boolean).join(" · ") });
+      continue;
+    }
+    if (polyRule && /poly(mer)?\s*sand/i.test(l.name)) { notOrdered.push(l); continue; }
     // Only price book items switched to "Order on PO" are ordered (David 2026-11-29: products only, never installation or labor).
     // Vendor: the one picked on the item, else the vendor whose "supplies" words match, else a PO with no vendor yet.
     const item = l.productId ? { vendorId: l.vendorId, onPo: l.onPo, conv: l.conv } : byName.get(l.name.trim().toLowerCase());
@@ -210,10 +230,23 @@ export async function planFromLines(lines: WorkLine[]): Promise<{ drafts: Draft[
       note: [l.changeOrderNumber ? `Change order #${l.changeOrderNumber}` : "", l.picks.join(" · "), l.rolls?.length ? `Cut list: ${rollsText(l.rolls, l.rollW)}` : calc || ovNote].filter(Boolean).join(" · ") || null });
   }
 
+  // Polymer sand goes to the paver's own supplier (David 2026-12-15): Phoenix Paver → No Limit Turf, Belgard → Ewing.
+  // A line that doesn't name the brand (e.g. "Paver installation") takes the job's only paver brand, else the rule's vendor.
+  const lineText = (l: WorkLine) => `${l.name} ${l.description} ${l.section} ${l.picks.join(" ")}`;
+  const brandOf = (l: WorkLine) => POLY_SAND_BRANDS.find((b) => b.word.test(lineText(l)));
+  const jobBrands = [...new Set(lines.map(brandOf).filter(Boolean))];
   for (const m of materials) {
     const ws = words(m.matchText);
     const perUnit = normUnit(m.perUnit);
-    const hit = baseLines(lines, ws, perUnit);
+    const allHit = baseLines(lines, ws, perUnit);
+    const groups = new Map<string | null, { brand: string; hit: WorkLine[] }>();
+    for (const l of allHit) {
+      const b = POLY_SAND.test(m.name) ? brandOf(l) ?? (jobBrands.length === 1 ? jobBrands[0] : undefined) : undefined;
+      const vendorId = b ? vendors.find((v) => b.vendor.test(v.name))?.id ?? m.vendorId : m.vendorId;
+      const g = groups.get(vendorId) ?? { brand: b?.label ?? "", hit: [] };
+      g.hit.push(l); groups.set(vendorId, g);
+    }
+    for (const [vendorId, { brand, hit }] of groups) {
     const size = hit.reduce((s, l) => s + l.quantity, 0);
     if (!size || Number(m.perQty) <= 0) continue;
     const waste = Number(m.wastePercent);
@@ -224,10 +257,11 @@ export async function planFromLines(lines: WorkLine[]): Promise<{ drafts: Draft[
     // Pick the kind off the work order (e.g. silica vs cooling tech infill), from any line's name, description or color picks.
     const variants = (m.variants ?? "").split("\n").map((v) => v.split("=")).filter((v) => v.length === 2 && v[0].trim() && v[1].trim())
       .map(([w, n]) => ({ word: w.trim().toLowerCase(), name: n.trim() }));
-    const variant = variants.find((v) => lines.some((l) => `${l.name} ${l.description} ${l.section} ${l.picks.join(" ")}`.toLowerCase().includes(v.word)));
+    const variant = variants.find((v) => lines.some((l) => lineText(l).toLowerCase().includes(v.word)));
     const kindNote = variants.length && !variant ? ` The work order doesn't say which kind (${variants.map((v) => v.word).join(" or ")}), so check before sending.` : "";
-    add(m.vendorId, { name: variant?.name ?? m.name, quantity: qty, unit: m.orderUnit, unitCost: Number(m.unitCost), source: "material",
+    add(vendorId, { name: `${variant?.name ?? m.name}${brand ? ` (for ${brand})` : ""}`, quantity: qty, unit: m.orderUnit, unitCost: Number(m.unitCost), source: "material",
       note: `For ${fmt(size)} ${perUnit} (${[...new Set(hit.map((h) => h.name))].join(", ")}): ${rule}.${kindNote}` });
+    }
   }
 
   // Vendors in name order, "no vendor" last.

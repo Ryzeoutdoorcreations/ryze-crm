@@ -20,7 +20,7 @@ export function ModCallFields({ people, used, byId, onUsed, onBy }: { people: Mo
         <div><p className="text-sm font-medium text-slate-800">Who took the MOD call?</p>
           <div className="mt-1.5 flex flex-wrap gap-2">
             {people.map((x) => <button key={x.id} type="button" onClick={() => onBy(x.id)} className={pill(byId === x.id)}>{x.name}</button>)}
-            {!people.length && <p className="text-sm text-slate-500">No managers set up yet (Owner, Admin or Sales Manager).</p>}
+            {!people.length && <p className="text-sm text-slate-500">No MOD managers yet. An Owner or Admin can pick them in Settings › Users.</p>}
           </div></div>
       )}
     </div>
@@ -73,7 +73,8 @@ export function ModCallEditor({ opportunityId, title, people, used, byId, byName
           className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-violet-700">{used === null ? "Answer" : "Change"}</button>}
       </div>
       {done && <p className="mt-2 text-sm text-green-800">{done}</p>}
-      {open && <div className="mt-3"><ModCallAsk opportunityId={opportunityId} people={people} initial={{ used, byId }}
+      {open && <div className="mt-3"><ModCallAsk opportunityId={opportunityId}
+        people={byId && byName && !people.some((x) => x.id === byId) ? [...people, { id: byId, name: byName }] : people} initial={{ used, byId }}
         onDone={(m) => { setOpen(false); setDone(m); }} onCancel={() => setOpen(false)} /></div>}
     </div>
   );

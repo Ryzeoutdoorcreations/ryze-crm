@@ -110,6 +110,9 @@ export const SETTING_DEFAULTS = {
   "celebrations.enabled": 1,
   // Link to the RyzeOS iPhone/iPad app (App Store or TestFlight invite) put in new users' login emails. Empty = tell them to add ryzeos.net to their Home Screen. Edit in Settings > Users.
   "users.appLink": "",
+  // MOD managers (David 2026-12-16): who can be picked as "who took the MOD call", JSON ["userId", ...]. Empty = everyone active
+  // with the Owner, Admin or Sales Manager role. Edit in Settings > Users. src/lib/mod-call.ts
+  "mod.managers": "",
   "app.minVersion": "", // iPhone/iPad app versions older than this must update (no "Later" on the popup); "" = just suggest the newest App Store version
   "texts.reminderMinutes": 30, // a customer's text nobody has answered for this long (business hours) reminds office staff once; 0 = off
   "ai.enabled": 1, // 1 = the team's AI assistant is on; 0 = off for everyone (Settings > AI assistant)

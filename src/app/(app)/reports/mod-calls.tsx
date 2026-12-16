@@ -19,7 +19,7 @@ export async function ModCallsSection({ p }: { p: ReportPeriod }) {
         <Stat label="Avg sale with MOD" value={t.mod ? usd(t.modAvg) : "—"} sub={t.noMod ? `Without: ${usd(t.noModAvg)} (${t.noMod} sale${t.noMod === 1 ? "" : "s"})` : "No sales without one yet"} />
         <Stat tone={t.notAnswered ? "amber" : undefined} label="Not answered" value={t.notAnswered} sub={t.notAnswered ? `${usd(t.notAnsweredRevenue)} · reps still owe the answer` : "Every sale has an answer"} />
       </Stats>
-      <Card title="Who took the MOD calls" note="Sales closed with each manager's MOD call.">
+      <Card title="Who took the MOD calls" note="Sales closed with each MOD manager's call. Change who's on the list in Settings › Users › MOD managers.">
         <Table head={["MOD person", "Sales", "Revenue", "Avg sale"]}>
           {r.byPerson.map((x) => <Row key={x.id} cells={[x.name, x.sales, usd(x.revenue), usd(x.avgSale)]} />)}
           {!r.byPerson.length && <Empty cols={4} text="No sales closed with a MOD call in this period." />}

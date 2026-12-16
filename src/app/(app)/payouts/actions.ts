@@ -52,7 +52,11 @@ export async function finalizeSubAction(f: FormData) {
     kind: "sub", jobId, crewMemberId: crewId, expected: row.expected, invoiced, deductions: row.dedTotal, amount, note: str(f, "note") || null, finalizedById: session.user.id,
     details: { sheet: row.crew.sheet, lines: row.lines, deductions: row.deductions } as Prisma.InputJsonValue } });
   await audit(session.user.id, "payout", p.id, "create", { kind: "sub", jobId, crewId, amount });
-  revalidatePath("/payouts");
+  // The sub sent their invoice in the app: it's approved now, and they hear about it.
+  const inv = await db.subInvoice.findUnique({ where: { jobId_crewMemberId: { jobId, crewMemberId: crewId } }, select: { id: true } });
+  if (inv) await db.subInvoice.update({ where: { id: inv.id }, data: { status: "submitted", reviewedAt: new Date(), reviewedById: session.user.id, reviewNote: null } });
+  await tellSub(crewId, { title: `🧾 Invoice approved: ${usd(amount, 2)}`, body: `Job #${row.job.number} · ${row.job.customer}.${row.dedTotal > 0 ? ` ${usd(row.dedTotal, 2)} in deductions came off.` : ""}`, url: `/crew/invoices/${jobId}`, tag: `sub-invoice-${jobId}-${crewId}` });
+  revalidatePath("/payouts"); revalidatePath("/crew/invoices");
   back("sub", `${row.crew.name} on job #${row.job.number} finalized: $${amount.toFixed(2)}.`);
 }
 
@@ -80,7 +84,9 @@ export async function markPaidAction(f: FormData) {
   if (p.kind === "rep" && p.repId) await notify([p.repId], "payment", {
     title: `💵 Commission paid: ${usd(p.amount, 2)}`, body: `Job #${p.job.number} · ${p.job.customer.displayName}. Paid by ${method.toLowerCase()}${str(f, "ref") ? ` (${str(f, "ref")})` : ""}.`,
     url: "/my-commissions", tag: `payout-${p.id}` }, { alert: "commission_paid" }).catch((e) => console.error("paid alert failed", e));
-  revalidatePath("/payouts"); revalidatePath("/my-commissions");
+  if (p.kind === "sub" && p.crewMemberId) await tellSub(p.crewMemberId, { title: `💵 You've been paid: ${usd(p.amount, 2)}`,
+    body: `Job #${p.job.number} · ${p.job.customer.displayName}. Paid by ${method.toLowerCase()}${str(f, "ref") ? ` (${str(f, "ref")})` : ""}.`, url: `/crew/invoices/${p.jobId}`, tag: `payout-${p.id}` });
+  revalidatePath("/payouts"); revalidatePath("/my-commissions"); revalidatePath("/crew/invoices");
   back(p.kind, `Marked paid: ${usd(p.amount, 2)} on job #${p.job.number}.`);
 }
 
@@ -129,4 +135,25 @@ export async function saveCommissionRulesAction(f: FormData) {
   await audit(session.user.id, "setting", "commissions", "update", { rate, cap });
   revalidatePath("/payouts");
   back("rep", "Commission rules saved.");
+}
+
+/** A phone notification to the sub (their crew's login), if they have one. */
+async function tellSub(crewId: string, payload: { title: string; body: string; url: string; tag: string }) {
+  const crew = await db.crewMember.findUnique({ where: { id: crewId }, select: { userId: true } });
+  if (crew?.userId) await notify([crew.userId], "sub_invoice", payload, { alert: "sub_invoice_update" }).catch((e) => console.error("sub alert failed", e));
+}
+
+/** The PM sends a sub's invoice back to fix (wrong amount, missing photo…). The sub gets the reason and can resend. */
+export async function sendBackSubInvoiceAction(f: FormData) {
+  const session = await requireAccess("commissions", "edit");
+  const inv = await db.subInvoice.findUnique({ where: { id: str(f, "id") }, include: { job: { select: { number: true, customer: { select: { displayName: true } } } } } });
+  if (!inv) return back("sub", "That invoice is gone.", false);
+  const reason = str(f, "reason").slice(0, 500);
+  if (!reason) back("sub", "Say what they need to fix.", false);
+  if (await db.payout.findFirst({ where: { kind: "sub", jobId: inv.jobId, crewMemberId: inv.crewMemberId } })) back("sub", "This one is already finalized. Reopen it first.", false);
+  await db.subInvoice.update({ where: { id: inv.id }, data: { status: "returned", reviewNote: reason, reviewedAt: new Date(), reviewedById: session.user.id } });
+  await audit(session.user.id, "job", inv.jobId, "sub_invoice_return", { id: inv.id, reason });
+  await tellSub(inv.crewMemberId, { title: "🧾 Your invoice needs a fix", body: `Job #${inv.job.number} · ${inv.job.customer.displayName}: ${reason}`, url: `/crew/invoices/${inv.jobId}`, tag: `sub-invoice-${inv.id}` });
+  revalidatePath("/payouts"); revalidatePath("/crew/invoices");
+  back("sub", `Sent back to fix. They got a notification.`);
 }

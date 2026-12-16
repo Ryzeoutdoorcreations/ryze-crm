@@ -6,12 +6,13 @@ import { assertCustomer, ownJob } from "@/lib/scope";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { moveProject, productionStage } from "@/lib/sales-flow";
-import { allOrdered, buildPurchaseOrders, normUnit, poEmail, poToken } from "@/lib/purchasing";
+import { allOrdered, buildPurchaseOrders, normUnit, poEmail, poToken, vendorNote } from "@/lib/purchasing";
+import { companyLine, emailReady, renderEmail, sendEmail, siteUrl } from "@/lib/email";
+import { poPdf } from "@/lib/po-pdf";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const num = (v: string) => { const n = Number(v.replace(/[$,\s]/g, "")); return Number.isFinite(n) ? n : NaN; };
 const msg = (path: string, key: "ok" | "error", text: string) => `${path}${path.includes("?") ? "&" : "?"}${key}=${encodeURIComponent(text)}`;
-const site = () => process.env.URL ?? "https://ryzecrm.netlify.app";
 
 function refresh(jobId: string | null, poId?: string) {
   if (jobId) revalidatePath(`/jobs/${jobId}`);
@@ -111,37 +112,80 @@ export async function savePoAction(f: FormData) {
 }
 
 /**
- * "Send to vendor": marks the PO sent and returns the email for the iPad's Mail app. When every PO on the job has
- * been sent, the job moves from Materials Pending to Materials ordered.
+ * "Email PDF to vendor": RyzeOS emails the vendor itself (Resend, same as customer emails) with the PO's PDF attached,
+ * then marks the PO sent. No Mail app, no separate sign-in (David 2026-12-15: the old Mail-app hand-off wrote the order
+ * out instead of attaching it and went out 6 times). One email per tap: a second tap within a minute is refused, and
+ * Resend's idempotency key stops a retried request from sending it again. When every PO on the job has been sent, the
+ * job moves from Materials Pending to Materials ordered.
  */
-export async function sendPoAction(id: string): Promise<{ mailto?: string; error?: string; moved?: boolean }> {
+export async function sendPoAction(id: string): Promise<{ sentTo?: string; error?: string; moved?: boolean }> {
   const session = await requireAccess("purchasing", "edit");
   const po0 = await loadPo(id);
   await ownPo(session, po0);
   const po = await db.purchaseOrder.findUniqueOrThrow({ where: { id }, include: { vendor: true, job: { select: { number: true, stage: { select: { key: true } } } },
     lines: { orderBy: { order: "asc" } } } });
-  if (!po.vendorId) return { error: "Pick the vendor first, then Save." };
+  if (!po.vendorId || !po.vendor) return { error: "Pick the vendor first, then Save." };
   if (!po.lines.length) return { error: "This PO has no items." };
   if (po.status === "cancelled") return { error: "This PO is cancelled." };
+  const to = po.vendor.email?.trim() ?? "";
+  if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(to)) return { error: `${po.vendor.name} has no email address. Add it in Settings › Vendors & materials, or use Save or share PDF.` };
+  if (!(await emailReady())) return { error: "Email isn't connected or is switched off (Settings › Integrations). Use Save or share PDF for now." };
+
+  // Claim the send: only one tap per minute gets through, even if the button is pressed several times.
+  const now = new Date();
+  const claimed = await db.purchaseOrder.updateMany({ where: { id, OR: [{ sentAt: null }, { sentAt: { lt: new Date(now.getTime() - 60_000) } }] }, data: { sentAt: now } });
+  if (!claimed.count) return { error: `This PO was just emailed to ${to}. Wait a minute before sending it again.` };
+
   const token = await poToken(id);
-  const moved = await markSent(po, session.user.id);
+  const link = `${siteUrl()}/po/${token}`;
+  const file = await poPdf(id, { showCost: false, logoUrl: `${siteUrl()}/ryze-logo.png` });
+  const { subject, html, text } = await poVendorEmail(po, link);
+  try {
+    if (!file) throw new Error("The PDF couldn't be made.");
+    await sendEmail({ to, subject, html, text, attachments: [{ filename: file.filename, content: file.bytes }], idempotencyKey: `po-${id}-${now.getTime()}` });
+  } catch (e) {
+    // Nothing went out: put the PO back as it was so it can be sent again right away.
+    await db.purchaseOrder.update({ where: { id }, data: { sentAt: po.sentAt } });
+    return { error: `The email didn't go out: ${(e as Error).message.replace(/^Email: /, "")}` };
+  }
+  if (po.status !== "draft" && po0.customerId) {
+    await db.activity.create({ data: { type: "email", jobId: po.jobId, customerId: po0.customerId, userId: session.user.id,
+      body: `Purchase order #${po.number} emailed again to ${po.vendor.name} (${to})` } });
+  }
+  const moved = await markSent(po, session.user.id, to);
+  await audit(session.user.id, "purchase_order", id, "email", { to });
   refresh(po.jobId, id);
-  const { subject, body } = poEmail(po, `${site()}/po/${token}`);
-  const to = po.vendor!.email ?? "";
-  return { mailto: `mailto:${to.replace(/[^\w.+@-]/g, "")}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`, moved };
+  return { sentTo: to, moved };
 }
+
+/** The vendor's email: the order written out (so it reads on a phone), with the PDF attached. */
+async function poVendorEmail(po: Parameters<typeof poEmail>[0], link: string) {
+  const { subject, body } = poEmail(po, link);
+  const when = po.neededBy ? po.neededBy.toLocaleDateString("en-US", { timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric" }) : "As soon as possible";
+  const first = po.vendor?.contactName?.trim().split(/\s+/)[0];
+  const { html } = renderEmail({
+    greeting: `Hi${first ? ` ${first}` : ""},`,
+    paragraphs: [`Please fill Ryze Outdoor Creations purchase order #${po.number}${po.job ? ` (job #${po.job.number})` : ""}. The PDF is attached.`,
+      ...po.lines.map((l) => `• ${fmtQty(Number(l.quantity))} ${l.unit}  ${l.name}${vendorNote(l.note) ? ` (${vendorNote(l.note)})` : ""}`)],
+    details: [["Needed by", when], ...(po.deliverTo ? [["Deliver to", po.deliverTo] as [string, string]] : [])],
+    after: [...(po.notes ? [po.notes] : []), "Please reply to confirm. Thank you!"],
+    signoff: "Thanks,", footer: await companyLine(),
+  });
+  return { subject, html, text: body.replace("PDF copy of this order:", "The PDF is attached. Online copy:") };
+}
+const fmtQty = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0+$/, "").replace(/\.$/, ""));
 
 /**
  * A draft PO going out: status sent, a note on the job's timeline, and when every PO on the job is out, the job
  * moves from Materials Pending to Materials ordered. Returns true if the job moved.
  */
-async function markSent(po: { id: string; jobId: string | null; number: number; status: string; vendor: { name: string } | null; lines: unknown[] }, userId: string) {
+async function markSent(po: { id: string; jobId: string | null; number: number; status: string; vendor: { name: string } | null; lines: unknown[] }, userId: string, emailedTo?: string) {
   const { customerId } = await loadPo(po.id);
   if (po.status === "draft" && customerId) {
     await db.$transaction([
       db.purchaseOrder.update({ where: { id: po.id }, data: { status: "sent", sentAt: new Date() } }),
       db.activity.create({ data: { type: "job_note", jobId: po.jobId, userId, customerId,
-        body: `Purchase order #${po.number} sent to ${po.vendor?.name ?? "vendor"} (${po.lines.length} item${po.lines.length === 1 ? "" : "s"})` } }),
+        body: `Purchase order #${po.number} ${emailedTo ? "emailed" : "sent"} to ${po.vendor?.name ?? "vendor"}${emailedTo ? ` (${emailedTo})` : ""}, ${po.lines.length} item${po.lines.length === 1 ? "" : "s"}${emailedTo ? ", PDF attached" : ""}` } }),
     ]);
     await audit(userId, "purchase_order", po.id, "send");
   }

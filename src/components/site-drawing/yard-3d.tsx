@@ -14,12 +14,12 @@ import { ArButton } from "@/components/ar-button";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { buildPergola, dims as pergolaDims, type Palette } from "@/components/pergola/pergola-3d";
-import { build as buildBbq, bounds as bbqBounds } from "@/components/bbq/bbq-3d";
+import { build as buildBbq, bounds as bbqBounds, stoneLook } from "@/components/bbq/bbq-3d";
 import type { PergolaDesign } from "@/lib/pergola-design";
 import type { Accessory, BbqDesign, BbqPalette } from "@/lib/bbq-design";
-import { isPuttingFlag, coversOf, cutOut, BLOCK_H_IN, BLOCK_L_IN, blockOf, wallLayers, wallColor, categoryForProduct, topFirst, categoryOf, paverOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
+import { isPuttingFlag, isPuttName, coversOf, cutOut, BLOCK_H_IN, BLOCK_L_IN, blockOf, wallLayers, wallColor, stoneOf, stoneWallH, STONE_COLORS, isCmuWall, capColor, CMU_GRAY, CMU_L_IN, CMU_H_IN, type StoneFace, categoryForProduct, layerCategory, topFirst, categoryOf, paverOf, symbolFt, type DrawingData, type DrawSymbol, type ModelSpot, type ProductDraw, type Shape } from "@/lib/site-drawing";
 import { builtInFill, fillFor, type Fill, type SwatchProduct } from "./textures";
-import { centroid, makeFrame, polyArea, type XY } from "./geometry";
+import { centroid, makeFrame, pointInPoly, polyArea, type XY } from "./geometry";
 import { bbqPieces, boxCenter, modelSpot, pergolaPieces, turnedCenter } from "@/lib/drawing-designs";
 import { plantModelOf } from "@/lib/plant-models";
 import { plantMesh, puttingFlag } from "./plants-3d";
@@ -265,6 +265,8 @@ function feature(x: number, z: number, d: number, rot: number, fire: boolean) {
 // ───────────── textures ─────────────
 /** Easton / Weston block colour until David's swatch photo is in (a warm tan, like "Sierra") */
 const BLOCK_SHADE = "#c9b79c";
+/** Travertine wall caps: warm ivory */
+const TRAVERTINE = "#e4d5bd";
 const texCache = new Map<string, THREE.Texture>();
 function fillTex(f: Fill, aniso: number) {
   let t = texCache.get(f.key);
@@ -273,6 +275,30 @@ function fillTex(f: Fill, aniso: number) {
     t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = aniso;
     texCache.set(f.key, t);
   }
+  return t;
+}
+
+/**
+ * Putting green surface in 3D (David 2026-12-15): the 2D striped fill read as plain turf from the 3D camera, so the green gets its
+ * own brighter, smoother tile with bold mowing stripes (two 3 ft bands per 6 ft tile) and a fine, tight speckle instead of blades.
+ */
+const GREEN_TILE_FT = 6;
+function puttingTex(aniso: number) {
+  let t = texCache.get("putting3d");
+  if (t) return t;
+  const px = 256, c = document.createElement("canvas"); c.width = c.height = px;
+  const g = c.getContext("2d")!;
+  let seed = 11; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  g.fillStyle = "#79d14f"; g.fillRect(0, 0, px / 2, px);
+  g.fillStyle = "#5fb93a"; g.fillRect(px / 2, 0, px / 2, px);
+  for (let i = 0; i < 9000; i++) {
+    const light = rnd() < 0.5;
+    g.fillStyle = light ? `rgba(200,245,160,${0.18 + rnd() * 0.15})` : `rgba(40,110,25,${0.15 + rnd() * 0.15})`;
+    g.fillRect(rnd() * px, rnd() * px, 1, 1);
+  }
+  t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = aniso;
+  texCache.set("putting3d", t);
   return t;
 }
 
@@ -313,6 +339,23 @@ function blockTex(hex: string, lenIn: number, hIn: number, aniso: number) {
   return t;
 }
 /** A block wall's materials for one straight piece (BoxGeometry faces: ends, top, bottom, two faces), textures scaled to feet */
+/** Stacked stone veneer on one or both faces of a wall drawn along `pts` (David 2026-12-15): "front" is the left side walking the wall as drawn */
+function stoneFacing(pts: XY[], wallW: number, h: number, face: StoneFace, hex: string, img?: string) {
+  const g = new THREE.Group(), T = 0.12, plain = mat(hex, { roughness: 0.95 });
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1], dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz);
+    if (L < 0.05) continue;
+    const nx = dz / L, nz = -dx / L, len = L + (i > 0 ? wallW / 2 : 0) + (i < pts.length - 2 ? wallW / 2 : 0), mid = (L + (i < pts.length - 2 ? wallW / 2 : 0) - (i > 0 ? wallW / 2 : 0)) / 2;
+    for (const sg of face === "both" ? [1, -1] : face === "front" ? [1] : [-1]) {
+      const look = stoneLook(hex, img, len / 2, (h + 0.02) / 2);
+      const m = new THREE.Mesh(new THREE.BoxGeometry(len, h + 0.02, T), [plain, plain, plain, plain, look, look]);
+      const off = sg * (wallW / 2 + T / 2);
+      m.position.set(a[0] + (dx / L) * mid + nx * off, (h + 0.02) / 2, a[1] + (dz / L) * mid + nz * off); m.rotation.y = -Math.atan2(dz, dx);
+      g.add(m);
+    }
+  }
+  return shadowed(g);
+}
 function blockWallMats(hex: string, lenIn: number, hIn: number, aniso: number, len: number, h: number, w: number, photo?: string) {
   // David's photo tiles are 3 ft x 2 ft of 12" x 4" blocks (3 blocks x 6 layers); other block sizes use the drawn blocks
   const usePhoto = photo && lenIn === 12 && hIn === 4;
@@ -335,7 +378,8 @@ function kindOf(s: Shape, products: Map<string, YardProduct>) {
   if (!/_other$/.test(s.category) || !s.items[0]) return s.category;
   const catOf = (id: string) => { const p = products.get(id); return p ? categoryForProduct({ name: p.name, unit: p.unit, section: p.section ?? null, draw: p.draw ?? null } as Parameters<typeof categoryForProduct>[0]) : null; };
   // pavers filled over ground prep show as pavers (David 2026-12-11)
-  return catOf(topFirst(s.items, catOf)[0].productId) ?? s.category;
+  const layer = (id: string) => { const p = products.get(id); return p ? layerCategory({ name: p.name, unit: p.unit, section: p.section ?? null, draw: p.draw ?? null } as Parameters<typeof layerCategory>[0]) : null; };
+  return catOf(topFirst(s.items, layer)[0].productId) ?? s.category;
 }
 const nameOf = (s: Shape, products: Map<string, YardProduct>) => `${s.label} ${s.items.map((i) => products.get(i.productId)?.name ?? "").join(" ")}`.toLowerCase();
 const BBQ_WORDS = /bbq|kitchen|island|grill/;
@@ -385,8 +429,10 @@ function autoSpot(kind: Kind, shapes: Shape[], ft: Map<string, XY[]>, products: 
 
 type ViewName = "corner" | "top" | "eye";
 
-export function Yard3DView({ data, products, symbols, designs, canEdit, onModels, onPiece, onClose }: {
+export function Yard3DView({ data, products, symbols, designs, canEdit, onModels, onPiece, onClose, stoneColors = STONE_COLORS }: {
   data: DrawingData; products: Map<string, YardProduct>; symbols: Map<string, DrawSymbol>; designs: YardDesigns; canEdit: boolean;
+  /** Stacked stone colours for stone-faced walls (Settings › BBQ island designer) */
+  stoneColors?: { name: string; hex: string; img?: string }[];
   onModels: (m: ModelSpot[]) => void; onPiece?: (m: PieceMove) => void; onClose: () => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -453,13 +499,45 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
     };
     // paver borders take the shape's paver colour (its own fill, or the line's colour)
     const curbM = (s: Shape) => (len: number) => s.dash === "brick" || /paver|brick/.test(nameOf(s, products)) ? brickTex(len, 0.5, paverOf(s)?.key ?? "pavers") : mat(s.color ?? "#cbc3b5");
-    const areaMesh = (pts: XY[], holes: XY[][], k: string, s: Shape | null, fill: Fill | null, color: string) => {
-      const h = /pavers|concrete/.test(k) ? 0.15 : /turf|putting/.test(k) ? 0.07 : k === "planter" ? 0.05 : 0.03;
+    // raised areas (David 2026-12-14): pavers filled inside a block wall and built up, so the top sits on the wall
+    const raisedFt = (s: Shape | null) => (s && s.kind === "area" && (s.raise ?? 0) > 0 ? s.raise! / 12 : 0);
+    const raisedAreas = shapes.filter((s) => raisedFt(s) > 0 && ft.get(s.id)!.length >= 3).map((s) => ({ pts: ft.get(s.id)!, h: raisedFt(s) + 0.03 }));
+    /** How high the ground is at a spot: the top of the highest raised area it's in, else 0. Plants, lights and models stand on it. */
+    const groundAt = (x: number, z: number) => raisedAreas.reduce((m, r) => (r.h > m && pointInPoly([x, z], r.pts) ? r.h : m), 0);
+    const areaMesh = (pts: XY[], holes: XY[][], k: string, s: Shape | null, fill: Fill | null, color: string): THREE.Object3D => {
+      const up = raisedFt(s);
+      // a putting green however it was set up: its type, its fill, or a turf area whose own name / first item says putting
+      if (!up && (k === "putting_green" || fill?.key === "putting_green" || (s && /turf/.test(k) && isPuttName(`${s.label} ${products.get(s.items[0]?.productId ?? "")?.name ?? ""}`)))) return greenMesh(pts, holes, s);
+      // raised: the top sits just above the wall's top, so it reads flush with the wall in 3D
+      const h = up ? up + 0.03 : /pavers|concrete/.test(k) ? 0.15 : /turf|putting/.test(k) ? 0.07 : k === "planter" ? 0.05 : 0.03;
       let top: THREE.Material;
       if (fill) { const t = fillTex(fill, aniso); const tt = t.clone(); tt.repeat.set(1 / fill.ft, 1 / (fill.h ?? fill.ft)); top = mat("#ffffff", { map: tt, roughness: k === "turf" ? 1 : 0.9 }); }
       else top = mat(color);
-      const m = slab(pts, holes, h, lift(), top, s && /pavers|concrete/.test(k) ? mat("#b5aa98") : sideM);
+      const m = slab(pts, holes, h, lift(), top, up ? mat("#b9ad9b") : s && /pavers|concrete/.test(k) ? mat("#b5aa98") : sideM);
       return m;
+    };
+    /**
+     * A putting green (David 2026-12-15) so it stands out from the turf around it: a brighter, smoother striped surface sitting a little
+     * above the turf, framed by a slightly taller fringe (collar) of turf just outside every edge, holes included. The fringe is the
+     * turf the rep picked for it (its width and look), else a darker 1 ft band of plain turf.
+     */
+    const greenMesh = (pts: XY[], holes: XY[][], s: Shape | null) => {
+      const g = new THREE.Group();
+      const tt = puttingTex(aniso).clone(); tt.repeat.set(1 / GREEN_TILE_FT, 1 / GREEN_TILE_FT);
+      const top = mat("#ffffff", { map: tt, roughness: 0.55 });
+      g.add(slab(pts, holes, 0.11, lift(), top, mat("#4f9a30")));
+      const fi = s?.items.find((x) => x.fringe), w = fi && fi.factor > 0 ? Math.min(10, fi.factor) : 1;
+      const picked = fi ? fillFor({ kind: "area", category: "turf", items: [{ productId: fi.productId, basis: "measure", factor: 1 }] } as unknown as Shape, products) : null;
+      const turf = picked ?? builtInFill("turf");
+      const fringeM = (len: number) => {
+        if (!turf) return mat("#3d6e22", { roughness: 1 });
+        const t = fillTex(turf, aniso).clone(); t.repeat.set(len / turf.ft, w / (turf.h ?? turf.ft));
+        return mat(picked ? "#e2ecd8" : "#b4d494", { map: t, roughness: 1 });
+      };
+      const y0 = lift();
+      // just outside the green: the outline pushed out half the width, each hole pulled in half the width
+      for (const [ring, d] of [[pts, -w / 2] as const, ...holes.map((h) => [h, w / 2] as const)]) if (ring.length > 2) g.add(band(offsetPoly(ring, d), true, w, 0.14, y0, fringeM));
+      return g;
     };
     /** An area's surface in pieces [outer, ...holes]: cutouts set to subtract from it and the shapes drawn inside / on top of it taken out. */
     const netOf = (s: Shape, pts: XY[]): XY[][][] => {
@@ -502,7 +580,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
           yard.add(line); continue;
         }
         for (const [o, ...hs] of netOf(s, pts)) yard.add(areaMesh(o, hs, k, s, fillFor(s, products), categoryOf(k).color));
-        if (s.dash === "brick") yard.add(band(pts, true, 0.5, 0.22, 0, curbM(s)));
+        if (s.dash === "brick") yard.add(band(pts, true, 0.5, 0.22, raisedFt(s), curbM(s)));
         continue;
       }
       if (s.kind === "line") {
@@ -524,10 +602,30 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
           // block walls (Easton / Weston): 8" deep, real 12" x 4" layers, no cap (David 2026-12-03)
           const bp = s.items.map((it) => products.get(it.productId)).find((p) => p && blockOf({ name: p.name, unit: p.unit, draw: p.draw ?? null }));
           const spec = bp ? blockOf({ name: bp.name, unit: bp.unit, draw: bp.draw ?? null }) : null;
-          const wc = wallColor(s.wallColor), lenIn = spec?.len ?? BLOCK_L_IN, hIn = spec?.h ?? BLOCK_H_IN, wh = wallLayers(s.wallH ?? (spec ? null : 19), hIn) * hIn / 12;
+          // masonry (CMU) walls that take stacked stone stand at their picked height (David 2026-12-15)
+          const sp = s.items.map((it) => products.get(it.productId)).find((p) => p && stoneOf({ name: p.name, unit: p.unit, draw: p.draw ?? null }));
+          const wc = wallColor(s.wallColor), lenIn = spec?.len ?? BLOCK_L_IN, hIn = spec?.h ?? BLOCK_H_IN;
+          const wh = sp && !spec ? stoneWallH(s, { name: sp.name, unit: sp.unit, draw: sp.draw ?? null }) / 12 : wallLayers(s.wallH ?? (spec ? null : 19), hIn) * hIn / 12;
+          // CMU (8x8x16 concrete block) walls are plain gray block, not the Belgard colours (David 2026-12-15)
+          const cmu = isCmuWall(sp ?? bp ? { name: (sp ?? bp)!.name, unit: (sp ?? bp)!.unit } : null);
           const g = band(pts, false, 0.67, wh, 0, () => mat("#fff"));
-          g.children.forEach((m) => { const box = (m as THREE.Mesh).geometry as THREE.BoxGeometry; const { width, height, depth } = box.parameters; (m as THREE.Mesh).material = blockWallMats(spec ? wc.hex : BLOCK_SHADE, lenIn, hIn, aniso, width, height, depth, spec ? wc.photo : undefined); });
+          g.children.forEach((m) => { const box = (m as THREE.Mesh).geometry as THREE.BoxGeometry; const { width, height, depth } = box.parameters; (m as THREE.Mesh).material = cmu ? blockWallMats(CMU_GRAY, CMU_L_IN, CMU_H_IN, aniso, width, height, depth) : blockWallMats(spec ? wc.hex : BLOCK_SHADE, lenIn, hIn, aniso, width, height, depth, spec ? wc.photo : undefined); });
           yard.add(g);
+          if (s.stone && sp) {
+            const pick = stoneColors.find((c) => c.name === s.stone!.color) ?? stoneColors[0] ?? STONE_COLORS[0];
+            yard.add(stoneFacing(pts, 0.67, wh, s.stone.face, pick.hex, pick.img));
+          }
+          // travertine cap (David 2026-12-15): 12" wide and about 1" thick on top of the wall
+          if (s.cap && sp) {
+            const tc = capColor(s.capColor);
+            const cap = band(pts, false, 1, 0.1, wh, () => mat(TRAVERTINE, { roughness: 0.85 }));
+            cap.children.forEach((m) => {
+              const { width } = ((m as THREE.Mesh).geometry as THREE.BoxGeometry).parameters, t = fillTex({ key: `trav:${tc.photo}`, url: tc.photo ?? "", ft: 2 }, aniso).clone();
+              t.repeat.set(width / 2, 0.5); t.needsUpdate = true;
+              (m as THREE.Mesh).material = mat("#ffffff", { map: t, roughness: 0.8 });
+            });
+            yard.add(cap);
+          }
         }
         else if (k === "fence") {
           const col = s.color ?? (/iron|metal|steel|alum/.test(name) ? "#262626" : "#8a6a4a");
@@ -545,7 +643,12 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
       if (s.kind === "count") {
         const symId = s.sym ?? (s.items[0] ? products.get(s.items[0].productId)?.symbol : null), sym = symId ? symbols.get(symId) : undefined;
         const d = symbolFt(s);
+        // on a raised area: whatever a point adds stands on top of it (plants are lifted when they're placed)
+        let lifted = () => {};
         for (const [pi, [x, z]] of pts.entries()) {
+          lifted();
+          const from = yard.children.length, gy = groundAt(x, z);
+          lifted = () => { if (gy) for (const o of yard.children.slice(from)) o.position.y += gy; lifted = () => {}; };
           if (sym) {
             const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = (-(s.rot ?? 0) * Math.PI) / 180;
             // a Shapes library object (patio set, car, hot tub…) has its own model (David 2026-12-10); other shapes are raised from their parts
@@ -572,6 +675,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
           else if (k === "feature") yard.add(feature(x, z, d, s.rot ?? 0, /fire/.test(name)));
           else { const b = new THREE.Mesh(new THREE.BoxGeometry(d * 0.6, d * 0.6, d * 0.6), mat(categoryOf(k).color)); b.position.set(x, d * 0.3, z); yard.add(shadowed(b)); }
         }
+        lifted();
       }
     }
 
@@ -592,7 +696,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
       const sz = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3());
       const m = new THREE.Mesh(new THREE.BoxGeometry(sz.x, sz.y, sz.z), hitM); m.position.copy(c); g.add(m);
     };
-    const place = (k: MKey, p: Placed) => { const g = models.get(k); if (!g) return; g.position.set(p.x, 0, p.z); g.rotation.y = (-p.rot * Math.PI) / 180; spots.set(k, p); };
+    const place = (k: MKey, p: Placed) => { const g = models.get(k); if (!g) return; g.position.set(p.x, groundAt(p.x, p.z), p.z); g.rotation.y = (-p.rot * Math.PI) / 180; spots.set(k, p); };
     // fire pits split off a BBQ design go wherever the BBQ goes until they're moved
     const autoFor = (k: Kind) => autoSpot(k === "firepit" && models.has("bbq") && !shapes.some((s) => s.design === "firepit") ? "bbq" : k, shapes, ft, products, designs, houses[0] ?? null);
     const fallback = (k: Kind): Placed => k === "firepit" && spots.has("bbq") ? spots.get("bbq")! : k === "pergola" ? { x: -ext * 0.15, z: ext * 0.15, rot: 0 } : { x: ext * 0.15, z: ext * 0.2, rot: 0 };
@@ -664,7 +768,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
       const W = Math.max(6, Math.min(40, Math.max(...rx) - Math.min(...rx))), D = Math.max(6, Math.min(40, Math.max(...rz) - Math.min(...rz)));
       const g = shadowed(buildPergola({ width: W, depth: D, height: 9, mount: "freestanding", wall: "straight", top: "lattice", postColor: null, rafterColor: null, coverColor: null, ceilingColor: null, fan: null, light: null, fans: [], lights: [], notes: "", posts: null, privacy: [] },
         { post: "#8d8478", rafter: "#8d8478", cover: "#8d8478", ceiling: "#8d8478" }));
-      g.position.set(one.x, 0, one.z); g.rotation.y = -a; yard.add(g); areaPergolas.push(g);
+      g.position.set(one.x, groundAt(one.x, one.z), one.z); g.rotation.y = -a; yard.add(g); areaPergolas.push(g);
     }
     setNotes(missing.map((k) => k === "pergola" ? "No pergola area on the drawing, so the pergola is set beside the yard. Drag it where it goes." : `No BBQ symbol on the drawing, so the ${k === "firepit" ? "fire pit" : "BBQ"} is set beside the yard. Drag it where it goes.`));
     // the stand-ins give way to the real designs once they're added: the plain pergola in its area, the BBQ symbol

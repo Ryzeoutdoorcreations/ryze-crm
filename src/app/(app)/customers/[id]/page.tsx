@@ -44,6 +44,7 @@ import { leadSourceId } from "@/lib/leads";
 import { saveAddressAction, deleteAddressAction } from "./address-actions";
 import { archiveCustomerAction } from "./delete-actions";
 import { canArchiveCustomer, canDeleteCustomer } from "@/lib/customer-delete";
+import { canMergeCustomers, duplicatesOf, whyText } from "@/lib/customer-merge";
 import { canChangeRep, listReps } from "@/lib/reps";
 import { nextFollowUp, followUpLabel, FOLLOW_UP_ICON } from "@/lib/follow-ups";
 import { taskWhen } from "@/lib/tasks";
@@ -181,7 +182,7 @@ const FEW = 3;
 const TABS = ["overview", "texts", "notes", "photos", "details"] as const;
 type Tab = (typeof TABS)[number];
 
-export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; booked?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; voided?: string; qderror?: string; error?: string; n?: string; tab?: string; edit?: string; new?: string; all?: string; work?: string; reviewSent?: string; reviewError?: string; portal?: string; drawing?: string; address?: string; addrError?: string; addrSaved?: string; qualified?: string; archived?: string; followup?: string }> }) {
+export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; booked?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; voided?: string; qderror?: string; error?: string; n?: string; tab?: string; edit?: string; new?: string; all?: string; work?: string; reviewSent?: string; reviewError?: string; portal?: string; drawing?: string; address?: string; addrError?: string; addrSaved?: string; qualified?: string; archived?: string; followup?: string; merged?: string }> }) {
   const session = await requireAccess("customers");
   const { perms } = session;
   const { id } = await params;
@@ -203,6 +204,11 @@ export default async function CustomerPage({ params, searchParams }: { params: P
     },
   });
   if (!c) notFound();
+  // A duplicate that was merged: its old links land on the customer it went into.
+  if (c.mergedIntoId) redirect(`/customers/${c.mergedIntoId}`);
+  // Possible duplicates (same phone, email or name), Ron 2026-12-12.
+  const canMerge = canMergeCustomers(session);
+  const dups = canMerge && !c.isTest ? await duplicatesOf(c.id).catch(() => []) : [];
   const recordings = await db.callRecording.findMany({ where: { customerId: c.id }, orderBy: { createdAt: "desc" }, take: 20, include: { appointment: { select: { startAt: true } } } });
   const notes = await db.activity.findMany({ where: { customerId: c.id, type: "note" }, include: { user: { select: { name: true } } }, orderBy: { occurredAt: "desc" }, take: 100 });
   // Texts with the customer (through GoHighLevel), with ready-made messages to start from.
@@ -385,6 +391,13 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         </div>
       )}
       {sp.qderror && <p className="rounded-md bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-800">{sp.qderror}</p>}
+      {sp.merged && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">Merged {sp.merged}. Everything from the duplicate is on this customer now.</p>}
+      {dups.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <span className="min-w-0 flex-1">⚠ <b>Possible duplicate:</b> {dups[0].displayName} ({whyText(dups[0].why)}){dups.length > 1 ? ` and ${dups.length - 1} more` : ""}</span>
+          <Link href={dups.length > 1 ? `/merge?a=${c.id}` : `/merge?a=${c.id}&b=${dups[0].id}`} className="rounded-lg bg-violet-700 px-3 py-2 font-medium text-white">{dups.length > 1 ? "Review" : "Compare and merge"}</Link>
+        </div>
+      )}
       {sp.deleted === "job" && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">Job{sp.n ? ` #${sp.n}` : ""} deleted. A copy of it is kept in the history.</p>}
       {sp.deleted === "invoice" && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">Invoice{sp.n ? ` #${sp.n}` : ""} deleted. A copy of it is kept in the history.</p>}
 
@@ -481,6 +494,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
               canEdit && { label: "Customer portal", href: `${tabHref("details")}#portal` },
               photoAccess && { label: "Photos", href: tabHref("photos") },
               mayArchive && { label: c.archived ? "Unarchive customer" : "Archive customer", href: `${tabHref("details")}#manage` },
+              canMerge && { label: "Merge with a duplicate", href: `/merge?a=${c.id}` },
               mayDelete && { label: "Delete customer", href: `${base}/delete` },
             ]}
             create={createItems}

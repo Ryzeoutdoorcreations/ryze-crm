@@ -22,9 +22,9 @@ const validEmail = (s: string | null | undefined) => !!s && /^[^\s@<>]+@[^\s@<>]
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-async function resend<T>(path: string, init: RequestInit = {}) {
+async function resend<T>(path: string, init: RequestInit = {}, extraHeaders: Record<string, string> = {}) {
   const res = await fetch(`${API}${path}`, { ...init, signal: AbortSignal.timeout(15_000),
-    headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY!.trim()}`, "Content-Type": "application/json" } });
+    headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY!.trim()}`, "Content-Type": "application/json", ...extraHeaders } });
   const j = await res.json().catch(() => ({})) as { message?: string; name?: string };
   if (!res.ok) throw Object.assign(new Error(`Email: ${j.message ?? `HTTP ${res.status}`}`), { status: res.status, name: j.name });
   return j as T;
@@ -80,7 +80,11 @@ export async function companyLine() {
   return ["Ryze Outdoor Creations", address, phone, roc ? `ROC #${roc}` : ""].filter(Boolean).join(" · ");
 }
 
-export async function sendEmail(m: { to: string; subject: string; html: string; text: string; replyTo?: string | null }) {
+export async function sendEmail(m: { to: string; subject: string; html: string; text: string; replyTo?: string | null;
+  /** Files sent with the email (e.g. a purchase order PDF). */
+  attachments?: { filename: string; content: Uint8Array }[];
+  /** Resend sends only one email per key (for 24 hours), so a double tap or a retry can't send it twice. */
+  idempotencyKey?: string }) {
   if (emailKeysSet() && !(await integrationOn("email"))) throw new Error(switchedOffMessage("email"));
   if (!emailKeysSet()) throw new Error("Email isn't connected yet. Add RESEND_API_KEY and EMAIL_FROM in Netlify (see Settings → Integrations).");
   if (!validEmail(m.to)) throw new Error(`"${m.to}" doesn't look like an email address.`);
@@ -88,7 +92,9 @@ export async function sendEmail(m: { to: string; subject: string; html: string; 
   const replyTo = setting?.toLowerCase() === "rep" ? m.replyTo : setting;
   return resend<{ id: string }>("/emails", { method: "POST", body: JSON.stringify({
     from: emailFrom(), to: [m.to.trim()], subject: m.subject, html: m.html, text: m.text,
-    ...(validEmail(replyTo) ? { reply_to: replyTo } : {}) }) });
+    ...(validEmail(replyTo) ? { reply_to: replyTo } : {}),
+    ...(m.attachments?.length ? { attachments: m.attachments.map((a) => ({ filename: a.filename, content: Buffer.from(a.content).toString("base64") })) } : {}) }) },
+    m.idempotencyKey ? { "Idempotency-Key": m.idempotencyKey } : {});
 }
 
 export type EmailResult = { sent: true; to: string } | { sent: false; reason: string };

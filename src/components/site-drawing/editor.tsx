@@ -21,22 +21,25 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, footprintFt, isOutline, isReference, itemQty, LINE_COLORS, measureAll, ROLL_FT, symbolFt,
-  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, cutOut, turfRollsXY, rollsText, OPS_FALLBACK, surfaceRank, topFirst, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type TraceFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
+  UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, cutOut, turfRollsXY, rollsText, OPS_FALLBACK, surfaceRank, topFirst, layerCategory, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, stoneOf, stoneWallH, stoneSqft, stoneGroups, stoneNote, STONE_LINE_NAME, capOf, capsFor, capGroups, capLineName, capColor, isCmuWall, STONE_COLORS, STONE_FACES, STONE_FACE_LABEL, type StoneFace, fringeSqFt, FRINGE_FT_DEFAULT, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type TraceFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
 import { findDrawingSpot, saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook, saveDrawingTrace, removeDrawingTrace } from "@/app/(app)/drawings/actions";
 import { readTraceFile } from "./trace-image";
 import { drawingPicture } from "./picture";
+import { actionErrorText, isServerCrash } from "@/lib/action-error";
 import dynamic from "next/dynamic";
 import type { PieceMove, YardDesigns } from "./yard-3d";
-import { PAVER_COLORS, paverOf, type ModelSpot, type DesignTag } from "@/lib/site-drawing";
-import { EMPTY_DESIGN, MAX_PERGOLAS, allPergolaLines, designComplete, designPalette, type PergolaChoices, type PergolaDesign, type PergolaPrices } from "@/lib/pergola-design";
-import { EMPTY_BBQ, EMPTY_FIREPIT, bbqDeliveryFor, bbqLines, bbqPalette, frontEdge, newFirepit, newIsland, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices } from "@/lib/bbq-design";
-import { bbqPieces, boxCenter, pergolaPieces, placePieces, turnedCenter } from "@/lib/drawing-designs";
+import type { Pergola3DHandle } from "@/components/pergola/pergola-3d";
+import type { Bbq3DHandle } from "@/components/bbq/bbq-3d";
+import { PAVER_COLORS, TRAVERTINE_COLORS, SURFACE_COLORS, paverOf, wallLayers, BLOCK_H_IN, RAISE_CATS, type ModelSpot, type DesignTag } from "@/lib/site-drawing";
+import { EMPTY_DESIGN, MAX_PERGOLAS, allPergolaLines, designComplete, designPalette, resizePergola, type PergolaChoices, type PergolaDesign, type PergolaPrices } from "@/lib/pergola-design";
+import { EMPTY_BBQ, EMPTY_FIREPIT, bbqDeliveryFor, bbqLines, bbqPalette, frontEdge, newFirepit, newIsland, refitIslandItems, toYard, LIMITS as BBQ_LIMITS, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices } from "@/lib/bbq-design";
+import { bbqPieces, boxCenter, pergolaPieces, placePieces, sizeAlong, turnDir, turnedCenter } from "@/lib/drawing-designs";
 import { saveDrawingDesign } from "@/app/(app)/drawings/actions";
 import { DOOR_TYPES, doorDef, doorOnWall, nearestWall, type DoorType } from "@/lib/house-doors";
 import { flagGlyph, plantGlyph, plantModel, plantModelOf } from "@/lib/plant-models";
-import { isPuttingFlag } from "@/lib/site-drawing";
+import { isPuttingFlag, isPuttName } from "@/lib/site-drawing";
 import { PlantModelPicker } from "./plant-model-picker";
 
 // The pergola / BBQ builders (three.js) only load when one of the tools is opened
@@ -45,12 +48,16 @@ const PergolaDesigner = dynamic(() => import("@/components/pergola/pergola-desig
 const BbqDesigner = dynamic(() => import("@/components/bbq/bbq-designer").then((m) => m.BbqDesigner), { ssr: false,
   loading: () => <div className="grid min-h-[60vh] place-items-center text-sm text-slate-500">Opening the builder…</div> });
 
+// A fresh 3D picture of a design resized on the drawing, taken off screen (David 2026-12-15)
+const Pergola3DShot = dynamic(() => import("@/components/pergola/pergola-3d").then((m) => m.Pergola3D), { ssr: false });
+const Bbq3DShot = dynamic(() => import("@/components/bbq/bbq-3d").then((m) => m.Bbq3D), { ssr: false });
+
 // View in 3D: three.js only loads when it's opened
 const Yard3DView = dynamic(() => import("./yard-3d").then((m) => m.Yard3DView), { ssr: false,
   loading: () => <div className="fixed inset-0 z-[1200] grid place-items-center bg-[#dfe9f3] text-sm text-slate-500">Building 3D…</div> });
 import { builtInFill, fillFor, fillOfChoice, registerFills, type Fill } from "./textures";
 import { add, alignNudge, bbox, centroid, dist, edgeNormal, fmtFt, makeFrame, nearestOnSeg, polyArea, pushEdge, raysToLines, regionAt,
-  rotateAround, setEdgeLength, simplifyLoop, closeStroke, circlePoints, simplifyPath, snapPoint, sub, type Seg, type XY } from "./geometry";
+  rotateAround, setEdgeLength, simplifyLoop, closeStroke, circlePoints, pointInPoly, sidesOf, cornerIdx, bendSide, refitArcs, arcLength, bulgeForLength, type Side, simplifyPath, snapPoint, sub, type Seg, type XY } from "./geometry";
 import { LIB_GROUPS, LIB_OBJECTS, LIB_OUTLINES, libOutlinePts, type LibOutline } from "@/lib/shape-library";
 import { ShapeThumb } from "./shape-thumb";
 
@@ -117,15 +124,16 @@ function PatioChip({ on, onClick }: { on: boolean; onClick: () => void }) {
     <span className="grid h-9 w-9 place-items-center rounded-lg border border-slate-300 bg-stone-200 text-lg">⛱️</span>
     <span className="w-full text-center">Covered patio</span></button>;
 }
-type Tool = "select" | "multi" | "lines" | "pen" | "rect" | "circle" | "wall" | "symbol" | "fill" | "distance" | "text" | "callout" | "roll" | "calibrate" | "door" | "imgcal" | "imgmove";
+type Tool = "select" | "multi" | "lines" | "arc" | "pen" | "rect" | "circle" | "wall" | "symbol" | "fill" | "distance" | "text" | "callout" | "roll" | "calibrate" | "door" | "imgcal" | "imgmove";
 type Group = "draw" | "fill" | "measure" | "annotate" | "multi" | "product";
 type Panel = "none" | "shape" | "list" | "quote" | "import" | "products" | "library";
 /** What the next drawn shape becomes: a price book product's type (ArcSite: pick the product, then draw it), or a measurement. */
 type DrawAs = { category?: string; productId?: string; measure?: boolean };
 type ImportRow = { name: string; closed: boolean; include: boolean; category: string; flat?: [number, number][]; geo?: Pt[] };
-type Dim = { a: XY; b: XY; text: string; color: string; off: number; h?: string };
+/** `apex`: a curved side's length, written just off the middle of the curve (no dimension line) */
+type Dim = { a: XY; b: XY; text: string; color: string; off: number; h?: string; apex?: XY };
 type Live = { preview?: Record<string, XY[]>; size?: Record<string, number>; guides?: Seg[]; dims?: Dim[]; loupe?: XY | null; hover?: XY | null;
-  box?: [XY, XY]; pen?: XY[]; rect?: [XY, XY]; circle?: [XY, number]; closeAt?: XY | null; willClose?: boolean; moveLine?: [XY, XY]; note?: string; rot?: Record<string, number>; lock?: 0 | 1; cal?: [XY, XY] };
+  box?: [XY, XY]; pen?: XY[]; rect?: [XY, XY]; circle?: [XY, number]; closeAt?: XY | null; willClose?: boolean; moveLine?: [XY, XY]; note?: string; arcs?: Record<string, number[]>; arcLine?: [XY, XY]; rot?: Record<string, number>; lock?: 0 | 1; cal?: [XY, XY] };
 type Gesture =
   | { k: "pan"; sx: number; sy: number; cx: number; cy: number; moved: boolean; sid: string | null }
   | { k: "pinch"; d0: number; m0: XY; s0: number; w0: XY }
@@ -138,6 +146,9 @@ type Gesture =
   | { k: "pen"; pts: XY[]; sid: string | null }
   | { k: "rect"; a: XY; sid: string | null }
   | { k: "circle"; c: XY; sid: string | null }
+  /** Arc tool: bending side `side` of a line or outline (or a new arc's only side); `arcDraw` drags out a new arc's ends */
+  | { k: "bend"; id: string; side: number; moved: boolean }
+  | { k: "arcDraw"; a: XY; sid: string | null }
   | { k: "box"; a: XY; sid: string | null; down: XY }
   | { k: "move"; start: XY; ids: string[]; down: XY; moved: boolean; sid: string | null }
   | { k: "vertex"; id: string; i: number }
@@ -163,6 +174,7 @@ const ICON = {
   pen: "M2 14c2-6 4-6 6 0s4 6 6 0 4-6 6 0",
   rect: "M4 6h16v12H4z",
   circle: "M12 4a8 8 0 100 16 8 8 0 000-16zM12 12h8",
+  arc: "M4 19C4 10 10 5 20 5M4 19h.01M20 5h.01",
   symbol: "M12 3a9 9 0 100 18 9 9 0 000-18zM12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4",
   moasure: "M5 4h11a3 3 0 013 3v9l-3 4H5zM9 9v3M12 9v5M15 9v3",
   distance: "M3 12h18M3 8v8M21 8v8M7 10l-4 2 4 2M17 10l4 2-4 2",
@@ -199,6 +211,7 @@ type ToolDef = { key: Tool | "moasure" | "image"; label: string; icon: string; m
 const MENUS: Record<Exclude<Group, "product">, ToolDef[]> = {
   draw: [
     { key: "lines", label: "Continuous Lines", icon: ICON.lines },
+    { key: "arc", label: "Arc", icon: ICON.arc },
     { key: "pen", label: "Freehand Forms", icon: ICON.pen },
     { key: "rect", label: "Rectangle", icon: ICON.rect },
     { key: "circle", label: "Circle", icon: ICON.circle },
@@ -232,6 +245,7 @@ const PRODUCT_TOOLS: Record<ShapeKind, ToolDef[]> = {
   ],
   line: [
     { key: "lines", label: "Draw Continuous Lines", icon: ICON.lines },
+    { key: "arc", label: "Draw Arc", icon: ICON.arc },
     { key: "pen", label: "Draw Freehand", icon: ICON.pen },
   ],
   count: [{ key: "symbol", label: "Place Symbols", icon: ICON.symbol }],
@@ -263,6 +277,7 @@ const HINT: Record<Exclude<Tool, "select">, string> = {
   multi: "Tap shapes to add or take them out, or drag a box. Drag any picked shape to move them all.",
   lines: "Draw without lifting: a corner goes in wherever you turn. Lines snap to whole feet and straight angles. End on the first corner to close it. Tap off the line to stop.",
   wall: "Draw walls without lifting: a corner goes in wherever you turn. Tap off the wall to stop.",
+  arc: "Drag the middle of any side to curve it (drag back to straighten). Or drag on open space from one end to the other, then drag the dot in its middle to bend it. Tap the curve's length to type it.",
   pen: "Draw with your finger or Pencil. Come back to the green dot to close the shape.",
   rect: "Drag from one corner to the opposite corner.",
   circle: "Put your finger or Pencil on the middle and drag out to the edge. Tap the size after to type it exactly.",
@@ -403,6 +418,8 @@ export function SiteDrawingEditor(p: Props) {
   // Fill colours & textures (David 2026-12-03): what the Fill tool fills with when no product is picked, and the next text's size
   useMemo(() => registerFills(p.fills ?? []), [p.fills]);
   const [fillWith, setFillWith] = useState<string | null>(null);
+  /** Arc tool: the arc just drawn, which shows the dot to bend it */
+  const [arcNew, setArcNew] = useState<string | null>(null);
   const [textSize, setTextSize] = useState(1);
   const [drawAs, setDrawAs] = useState<DrawAs>({});
   const [menu, setMenu] = useState<Group | null>(null);
@@ -479,7 +496,16 @@ export function SiteDrawingEditor(p: Props) {
   const ftOf = useMemo(() => new Map(shapes.map((s) => [s.id, s.points.map(frame.toFt)])), [shapes, frame]);
   const sel = selIds.length === 1 ? shapes.find((s) => s.id === selIds[0]) ?? null : null;
   const selected = useMemo(() => shapes.filter((s) => selIds.includes(s.id)), [shapes, selIds]);
-  const ptsOf = useCallback((id: string) => live.preview?.[id] ?? ftOf.get(id) ?? [], [live.preview, ftOf]);
+  const shapeById = useMemo(() => new Map(shapes.map((s) => [s.id, s])), [shapes]);
+  /** Curved sides follow their corners: after a drag, push, typed length, turn or stretch, each one is a true arc again. */
+  const refit = useCallback((id: string, next: XY[], arcs?: number[]) => {
+    const s = shapeById.get(id);
+    if (arcs || !s?.arcPts?.length) return next;
+    return refitArcs(ftOf.get(id) ?? [], next, s.kind === "area", s.arcPts);
+  }, [shapeById, ftOf]);
+  const ptsOf = useCallback((id: string) => { const pv = live.preview?.[id]; return pv ? refit(id, pv, live.arcs?.[id]) : ftOf.get(id) ?? []; }, [live.preview, live.arcs, ftOf, refit]);
+  /** The corner-to-corner sides of a line or outline (a curved side counts as one side) */
+  const sidesFor = useCallback((s: Shape, pts: XY[]): Side[] => sidesOf(pts, s.kind === "area", live.arcs?.[s.id] ?? s.arcPts), [live.arcs]);
   /** The custom shape a symbol is drawn as (its product has one in Settings › Drawing shapes) */
   const symOf = useCallback((s: Shape) => {
     if (s.kind !== "count") return undefined;
@@ -508,14 +534,18 @@ export function SiteDrawingEditor(p: Props) {
 
   // ───── saving ─────
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Everything that gets saved: shapes, satellite fit, 3D models and the trace image (autosave and Make quote both use this). */
+  const currentData = useCallback((): DrawingData => {
+    const { shapes: s, satellite: on, sat: fit, models: ms, trace: tr } = latest.current, v = viewRef.current;
+    const center = frame.toLL([v.cx, v.cy]);
+    const zoom = Math.log2((156543.03392 * Math.cos((center[0] * Math.PI) / 180) * 3.280839895) * v.s);
+    return { center, zoom, shapes: s, satellite: on, origin, sat: fit, ...(ms.length ? { models: ms } : {}), ...(tr && !symbolMode ? { trace: tr } : {}) };
+  }, [frame, origin, symbolMode]);
   const flush = useCallback(async () => {
     if (!p.canEdit) return;
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
     setSave("saving");
-    const { name: n, shapes: s, satellite: on, sat: fit, models: ms, trace: tr } = latest.current, v = viewRef.current;
-    const center = frame.toLL([v.cx, v.cy]);
-    const zoom = Math.log2((156543.03392 * Math.cos((center[0] * Math.PI) / 180) * 3.280839895) * v.s);
-    const data: DrawingData = { center, zoom, shapes: s, satellite: on, origin, sat: fit, ...(ms.length ? { models: ms } : {}), ...(tr && !symbolMode ? { trace: tr } : {}) };
+    const n = latest.current.name, data = currentData();
     try {
       await (symbolMode ? saveSymbol(p.id, n, data) : saveDrawing(p.id, n, data));
       setSave("saved");
@@ -531,7 +561,7 @@ export function SiteDrawingEditor(p: Props) {
       }
       setSave("error");
     }
-  }, [p.id, p.canEdit, p.customer.name, frame, origin, symbolMode]);
+  }, [p.id, p.canEdit, p.customer.name, currentData, symbolMode]);
   // Opened again before the signal came back: carry on from the copy waiting on this phone, not the older server one.
   useEffect(() => {
     if (symbolMode || !p.canEdit) return;
@@ -568,6 +598,7 @@ export function SiteDrawingEditor(p: Props) {
     // doors stay on the house wall when they're dragged (David 2026-12-05)
     const map = { ...map0 };
     for (const s of shapes) if (s.category === "door" && map[s.id]) map[s.id] = resnapDoor(map[s.id], null, map0);
+    for (const id of Object.keys(map)) map[id] = refit(id, map[id], extra?.[id]?.arcPts);
     return commit(shapes.map((s) => (map[s.id] || extra?.[s.id] ? { ...s, ...(map[s.id] ? { points: map[s.id].map(frame.toLL) } : {}), ...(extra?.[s.id] ?? {}) } : s)));
   };
   const forgetGone = (next: Shape[]) => setSelIds((ids) => ids.filter((id) => next.some((s) => s.id === id)));
@@ -677,14 +708,17 @@ export function SiteDrawingEditor(p: Props) {
     }
     // Filled over (David 2026-12-11): pavers or turf filled on top of ground prep both stay priced, and the one you'd see from
     // above becomes what the area is (its look, type, name and legend row). Prep / demo filled over pavers just goes underneath.
-    if (s.kind === "area" && kind === "area" && surfaceRank(cat) > 0) {
-      const tops = topFirst(s.items, itemCat), was = tops[0] ? productById.get(tops[0].productId) : undefined;
-      const wasRank = Math.max(surfaceRank(s.category), tops[0] ? surfaceRank(itemCat(tops[0].productId) ?? "") : 0);
-      if (surfaceRank(cat) >= wasRank) return showOnTop(s, x, item, was);
+    if (s.kind === "area" && kind === "area" && surfaceRank(layerOf(x)) > 0) {
+      const tops = topFirst(s.items, layerCat), was = tops[0] ? productById.get(tops[0].productId) : undefined;
+      const wasRank = tops.length ? surfaceRank(layerCat(tops[0].productId) ?? "") : surfaceRank(s.category);
+      if (surfaceRank(layerOf(x)) >= wasRank) return showOnTop(s, x, item, was);
     }
     return s.items.some((i) => i.productId === x.id) ? s : { ...s, items: [...s.items, item] };
   };
   const itemCat = (id: string) => { const pr = productById.get(id); return pr ? drawCategory(pr) : null; };
+  /** Which fill shows on top: ground prep and removal never do, even when they're in the Turf section (2026-12-14) */
+  const layerOf = (x: DrawProduct) => (x.symbol ? drawCategory(x) : layerCategory(x));
+  const layerCat = (id: string) => { const pr = productById.get(id); return pr ? layerOf(pr) : null; };
   /** `x` goes on top of an area that's already filled: first item, its type, its name (if the name was the old product's) and its look. */
   const showOnTop = (s: Shape, x: DrawProduct, item: ShapeItem, was: DrawProduct | undefined): Shape => {
     const cat = drawCategory(x), old = s.items.find((i) => i.productId === x.id);
@@ -699,7 +733,7 @@ export function SiteDrawingEditor(p: Props) {
   const withoutItem = (s: Shape, k: number): Shape => {
     const items = s.items.filter((_, j) => j !== k), gone = s.items[k];
     if (s.kind !== "area" || !gone || itemCat(gone.productId) !== s.category || !items.length) return { ...s, items };
-    const next = topFirst(items, itemCat)[0], np = productById.get(next.productId);
+    const next = topFirst(items, layerCat)[0], np = productById.get(next.productId);
     if (!np) return { ...s, items };
     const nc = drawCategory(np), gp = productById.get(gone.productId);
     if (categoryOf(nc).kind !== "area") return { ...s, items };
@@ -718,6 +752,34 @@ export function SiteDrawingEditor(p: Props) {
   };
   // ───── Shapes library (David 2026-12-10): ready-made shapes dropped in the middle of the screen at real size ─────
   const nextLabel = (base: string, taken: Shape[] = shapes) => { const n = taken.filter((s) => s.label.startsWith(base)).length; return `${base}${n ? ` ${n + 1}` : ""}`; };
+  /** Covered patio over pavers (David 2026-12-15): the patio is a roof on top, so whatever area is already there (pavers, turf,
+   *  a property outline, a fill colour) stays drawn, in 3D and priced, and the patio is added as its own shape over it. Only a
+   *  bare outline (nothing on it yet) turns into the patio itself. */
+  const asPatio = (list: Shape[], ids: string[]): { list: Shape[]; added: string[] } => {
+    const out: Shape[] = [], added: string[] = [];
+    for (const s of list) {
+      if (!ids.includes(s.id) || s.kind !== "area" || s.category === "patio") { out.push(s); continue; }
+      if (isOutline(s.category) && !s.fill && !s.items.length) { out.push({ ...filled(s, "patio"), items: [], fill: null }); continue; }
+      // already a patio on this exact spot: don't stack another one
+      const twin = list.find((x) => x.category === "patio" && x.kind === "area" && x.points.length === s.points.length && x.points.every((p, i) => p[0] === s.points[i][0] && p[1] === s.points[i][1]));
+      if (twin) continue;
+      const roof: Shape = { id: rid(), kind: "area", category: "patio", label: nextLabel("Covered patio", [...list, ...out]), points: s.points.map((p) => [p[0], p[1]] as Pt), items: [],
+        ...(s.z ? { z: s.z } : {}), ...(s.circle ? { circle: true } : {}), ...(s.arcPts?.length ? { arcPts: [...s.arcPts] } : {}) };
+      out.push(s, roof); added.push(roof.id);
+    }
+    return { list: out, added };
+  };
+  /** A product put on a shape. On a covered patio it goes on a new area under the patio (pavers under the roof), so the patio stays. */
+  const putProduct = (list: Shape[], target: Shape, x: DrawProduct): { list: Shape[]; shape: Shape } => {
+    if (target.kind === "area" && target.category === "patio") {
+      const base: Shape = { id: rid(), kind: "area", category: "outline", label: "Outline", points: target.points.map((p) => [p[0], p[1]] as Pt), items: [],
+        ...(target.z ? { z: target.z } : {}), ...(target.circle ? { circle: true } : {}), ...(target.arcPts?.length ? { arcPts: [...target.arcPts] } : {}) };
+      const under = productOnShape(base, x);
+      return { list: list.flatMap((s) => (s.id === target.id ? [under, s] : [s])), shape: under };
+    }
+    const next = productOnShape(target, x);
+    return { list: next === target ? list : list.map((s) => (s.id === target.id ? next : s)), shape: next };
+  };
   const libPlaced = (added: Shape[], note: string) => {
     if (!added.length) return;
     commit([...shapes, ...added]); cancelDraw(); setLibSize(null); pick(added.map((x) => x.id));
@@ -763,11 +825,14 @@ export function SiteDrawingEditor(p: Props) {
     const region = regionAt(w, segsExcept());
     if (!region) { setFlash("That spot isn't inside a closed shape. Close the outline first, or tap inside it."); return; }
     const ra = polyArea(region), rc = centroid(region);
-    const same = shapes.find((s) => s.kind === "area" && (ftOf.get(s.id)?.length ?? 0) >= 3 && Math.abs(polyArea(ftOf.get(s.id)!) - ra) < Math.max(0.5, ra * 0.01) && dist(centroid(ftOf.get(s.id)!), rc) < 0.5);
+    const sames = shapes.filter((s) => s.kind === "area" && (ftOf.get(s.id)?.length ?? 0) >= 3 && Math.abs(polyArea(ftOf.get(s.id)!) - ra) < Math.max(0.5, ra * 0.01) && dist(centroid(ftOf.get(s.id)!), rc) < 0.5);
     const product = drawAs.productId ? productById.get(drawAs.productId) : undefined;
+    // a covered patio over pavers is two shapes on one spot: a patio fill finds the patio, a product finds what's under it
+    const same = !product && !drawAs.measure && fillWith === PATIO_FILL ? sames.find((s) => s.category === "patio") ?? sames[0]
+      : sames.find((s) => s.category !== "patio") ?? sames[0];
     // House: the area inside the walls becomes the house (not priced)
     if (!product && !drawAs.measure && fillWith === PATIO_FILL) {
-      if (same) commit(shapes.map((s) => (s.id === same.id ? { ...filled(s, "patio"), items: [], fill: null } : s)));
+      if (same) commit(asPatio(shapes, [same.id]).list);
       else if (!finishShape(region, "area", { patio: true })) return;
       setFlash("Covered patio filled. Pick a flat roof or one that matches the house, then tap 3D.");
       return;
@@ -785,8 +850,7 @@ export function SiteDrawingEditor(p: Props) {
       return;
     }
     if (same) {
-      const next = product ? productOnShape(same, product) : drawAs.measure ? same : same;
-      if (next !== same) commit(shapes.map((s) => (s.id === same.id ? next : s)));
+      if (product) { const r = putProduct(shapes, same, product); if (r.list !== shapes) commit(r.list); }
       // with a product picked, keep filling (ArcSite): nothing gets picked, so the next product tap picks the next product
       if (product) setFlash(`${product.name} fills ${Math.round(ra).toLocaleString()} sq ft`);
       else if (drawAs.measure) setFlash(`Measured ${Math.round(ra).toLocaleString()} sq ft`);
@@ -851,6 +915,22 @@ export function SiteDrawingEditor(p: Props) {
   };
   const loupeFor = (e: { pointerType: string }, sp: XY) => (e.pointerType === "mouse" ? null : sp);
 
+  /** Lines and outlines whose sides can be curved (not circles, turf rolls, doors, measurements or builder footprints) */
+  const bendable = (s: Shape) => (s.kind === "line" || s.kind === "area") && !s.circle && !s.lock && !s.design && s.category !== "door" && s.category !== "dimension";
+  /** Arc tool: the side under the finger (a curved side counts as one side) */
+  const sideAt = (w: XY): { id: string; side: number } | null => {
+    let best: { id: string; side: number } | null = null, bd = 24 / view.s;
+    for (const s of shapes) {
+      if (!bendable(s)) continue;
+      const pts = ftOf.get(s.id) ?? [];
+      if (pts.length < 2 || cornerIdx(pts.length, s.arcPts).length > 60) continue;
+      for (const sd of sidesOf(pts, s.kind === "area", s.arcPts)) {
+        const run = [pts[sd.a], ...sd.inner.map((i) => pts[i]), pts[sd.b]];
+        for (let i = 0; i + 1 < run.length; i++) { const d = nearestOnSeg(w, run[i], run[i + 1]).d; if (d < bd) { bd = d; best = { id: s.id, side: sd.k }; } }
+      }
+    }
+    return best;
+  };
   const snapDraw = (raw: XY, last: XY | null, cur: XY[] = draft) => {
     const own = cur.length >= 3 ? [cur[0]] : [];
     return snapPoint(raw, { last, pts: [...cornersExcept(), ...own, ...cur.slice(0, -1)], segs: segsExcept(), tolFt, step });
@@ -872,7 +952,7 @@ export function SiteDrawingEditor(p: Props) {
     if (pointers.current.size === 2) {
       // second finger: whatever the first finger started becomes a pinch (an unfinished drag is dropped)
       if (g.current?.k === "pen" || g.current?.k === "rect" || g.current?.k === "circle" || g.current?.k === "box") setLive({});
-      if (g.current && ["move", "vertex", "edge", "rot", "scale"].includes(g.current.k)) setLive({});
+      if (g.current && ["move", "vertex", "edge", "rot", "scale", "bend", "arcDraw"].includes(g.current.k)) setLive({});
       const [a, b] = [...pointers.current.values()];
       const m0: XY = [(a.x + b.x) / 2, (a.y + b.y) / 2];
       g.current = { k: "pinch", d0: Math.hypot(b.x - a.x, b.y - a.y) || 1, m0, s0: viewRef.current.s, w0: toW(m0[0], m0[1]) };
@@ -885,6 +965,12 @@ export function SiteDrawingEditor(p: Props) {
     const sid = el.closest("[data-sid]")?.getAttribute("data-sid") ?? null;
     const fingerPans = (penSeen.current && e.pointerType === "touch") || (e.pointerType === "mouse" && (e.button === 1 || e.button === 2 || spaceDown.current));
     if ((fingerPans && tool !== "imgmove") || !p.canEdit) { g.current = { k: "pan", sx: sp[0], sy: sp[1], cx: view.cx, cy: view.cy, moved: false, sid: null }; return; }
+    if (h?.startsWith("ab:") && (tool === "select" || tool === "arc")) {
+      const [, id, k] = h.split(":");
+      g.current = { k: "bend", id, side: Number(k), moved: false };
+      setLive({ loupe: loupeFor(e, sp) });
+      return;
+    }
     if (h && (tool === "select" || tool === "multi" || ((tool === "lines" || tool === "wall") && h === "dd"))) {
       if (h.startsWith("v:") && sel) { g.current = { k: "vertex", id: sel.id, i: Number(h.slice(2)) }; return; }
       if (h.startsWith("e:") && sel) { g.current = { k: "edge", id: sel.id, e: Number(h.slice(2)), start: w }; return; }
@@ -932,6 +1018,14 @@ export function SiteDrawingEditor(p: Props) {
         if (!last) { const s0 = snapDraw(w, null); setDraft([s0.p]); setLive({ hover: s0.p, loupe: loupeFor(e, sp), guides: s0.guides }); g.current = { k: "seg", down: sp, moved: false, started: true }; return; }
         const s1 = snapDraw(w, last); segLive(s1.p, loupeFor(e, sp), s1.guides);
         g.current = { k: "seg", down: sp, moved: false, started: false };
+        return;
+      }
+      case "arc": {
+        // on a side: bend it; on open space: drag out a new arc's two ends
+        const hit = sideAt(w);
+        if (hit) { g.current = { k: "bend", id: hit.id, side: hit.side, moved: false }; setLive({ loupe: loupeFor(e, sp) }); return; }
+        const a = snapDraw(w, null, []).p;
+        g.current = { k: "arcDraw", a, sid }; setArcNew(null); setLive({ arcLine: [a, a], loupe: loupeFor(e, sp) });
         return;
       }
       case "pen": g.current = { k: "pen", pts: [w], sid }; setLive({ pen: [w], loupe: loupeFor(e, sp) }); return;
@@ -1064,12 +1158,38 @@ export function SiteDrawingEditor(p: Props) {
         // a callout's bend: dragging the middle of a straight arrow adds the bend point
         const pts = s.kind === "text" && G.i === 2 && (ftOf.get(G.id)?.length ?? 0) === 2 ? [...(ftOf.get(G.id) ?? []), w] : ftOf.get(G.id) ?? [];
         const closed = s.kind === "area", n = pts.length;
-        const prev = G.i > 0 ? pts[G.i - 1] : closed ? pts[n - 1] : n > 1 ? pts[1] : null;
+        // straight-angle snapping is to the corner before it (not to a point along a curve)
+        const cs = cornerIdx(n, s.arcPts), ci = cs.indexOf(G.i), pc = ci > 0 ? cs[ci - 1] : closed ? cs[cs.length - 1] : cs.length > 1 ? cs[1] : -1;
+        const prev = s.arcPts?.length ? (pc >= 0 && pc !== G.i ? pts[pc] : null) : G.i > 0 ? pts[G.i - 1] : closed ? pts[n - 1] : n > 1 ? pts[1] : null;
         const others = [...cornersExcept([G.id]), ...pts.filter((_, j) => j !== G.i)];
         const sn = s.kind === "text" ? { p: w, guides: [] } : s.kind === "count" ? { p: [Math.round(w[0] / step) * step, Math.round(w[1] / step) * step] as XY, guides: [] }
           : snapPoint(w, { last: prev, pts: others, segs: segsExcept([G.id]), tolFt, step });
         const next = pts.map((q, j) => (j === G.i ? sn.p : q));
         setLive({ preview: { [G.id]: next }, guides: sn.guides, loupe: loupeFor(e, sp), dims: s.kind === "count" || s.kind === "text" ? [] : greenGuides([sn.p], segsExcept([G.id])) });
+        return;
+      }
+      case "arcDraw": {
+        const b = snapDraw(w, G.a, []);
+        const L = dist(G.a, b.p);
+        setLive({ arcLine: [G.a, b.p], guides: b.guides, loupe: loupeFor(e, sp), dims: L > 0.05 ? [{ a: G.a, b: b.p, text: fmtFt(L), color: "#2563eb", off: 22 }] : [] });
+        return;
+      }
+      case "bend": {
+        const s = shapeById.get(G.id), pts = ftOf.get(G.id) ?? [];
+        if (!s) return;
+        const sd = sidesOf(pts, s.kind === "area", s.arcPts)[G.side];
+        if (!sd) return;
+        G.moved = true;
+        const A = pts[sd.a], B = pts[sd.b], c = dist(A, B), nr = edgeNormal(A, B), M: XY = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2];
+        // the middle of the curve follows the finger straight out from the side; snaps to whole (or half) feet, and back to straight
+        let h = (w[0] - M[0]) * nr[0] + (w[1] - M[1]) * nr[1];
+        const hs = step >= 1 ? step / 2 : step;
+        h = Math.abs(h) * view.s < 10 ? 0 : Math.round(h / hs) * hs;
+        h = Math.max(-c * 1.5, Math.min(c * 1.5, h));
+        const bent = bendSide(pts, s.kind === "area", s.arcPts, G.side, h), apex: XY = [M[0] + nr[0] * h, M[1] + nr[1] * h];
+        const dims: Dim[] = h ? [{ a: A, b: B, apex, text: `⌒ ${fmtFt(arcLength(c, h))}`, color: "#2563eb", off: Math.sign(h) * 20 }, { a: M, b: apex, text: fmtFt(Math.abs(h)), color: "#16a34a", off: 0 }]
+          : [{ a: A, b: B, text: fmtFt(c), color: "#2563eb", off: 20 }];
+        setLive({ preview: { [G.id]: bent.pts }, arcs: { [G.id]: bent.arcPts }, dims, loupe: loupeFor(e, sp) });
         return;
       }
       case "edge": {
@@ -1177,6 +1297,21 @@ export function SiteDrawingEditor(p: Props) {
           return;
         }
         addCorner(hover, draft);
+        return;
+      }
+      case "arcDraw": {
+        const ln = live.arcLine;
+        setLive({});
+        if (!ln || dist(ln[0], ln[1]) < 0.5) { if (G.sid) { cancelDraw(); pick([G.sid]); } else setFlash("Drag from one end of the arc to the other, or drag the middle of a side to curve it."); return; }
+        const made = finishShape([ln[0], ln[1]], "line");
+        if (made) { setArcNew(made.id); setFlash("Now drag the dot in the middle to bend it."); }
+        return;
+      }
+      case "bend": {
+        const pv = live.preview, arcs = live.arcs;
+        setLive({});
+        if (!G.moved) { if (tool === "arc") setFlash("Drag the side to curve it."); return; }
+        if (pv && arcs) setPts(pv, { [G.id]: { arcPts: arcs[G.id] ?? [] } });
         return;
       }
       case "pen": {
@@ -1309,14 +1444,21 @@ export function SiteDrawingEditor(p: Props) {
   const openSide = (id: string, k: number) => {
     const s = shapes.find((x) => x.id === id), pts = ftOf.get(id);
     if (!s || !pts || pts.length < 2) return;
-    const closed = s.kind === "area", n = closed ? pts.length : pts.length - 1, a = pts[k], b = pts[(k + 1) % pts.length];
-    if (!a || !b) return;
+    const closed = s.kind === "area", sides = sidesOf(pts, closed, s.arcPts), n = sides.length, sd = sides[k];
+    if (!sd) return;
+    const a = pts[sd.a], b = pts[sd.b];
     // the next side that can change: not a turf roll's fixed width
     let nk = -1;
     for (let j = 1; j < n; j++) { const c = (k + j) % n; if (!closed && c <= k) break; if (!(s.lock && c % 2 === s.lock.e)) { nk = c; break; } }
-    const apply = (v: number) => setPts({ [id]: setEdgeLength(pts, k, closed, v) });
-    setPad({ title: `Side ${k + 1} of ${n} (${s.label || categoryOf(s.category).label})`, value: dist(a, b), apply,
-      ...(nk >= 0 ? { next: (v: number) => { apply(v); setTimeout(() => openSideRef.current(id, nk), 0); } } : {}) });
+    const curved = sd.inner.length > 0, c = dist(a, b);
+    // a curved side: type how long the curve is; its ends stay put and it bows more or less (shorter than straight = straight)
+    const apply = curved
+      ? (v: number) => { const bent = bendSide(pts, closed, s.arcPts, k, (Math.sign(sd.h) || 1) * bulgeForLength(c, v)); setPts({ [id]: bent.pts }, { [id]: { arcPts: bent.arcPts } }); }
+      : (v: number) => setPts({ [id]: setEdgeLength(pts, sd.a, closed, v) });
+    const next = nk >= 0 ? { next: (v: number) => { apply(v); setTimeout(() => openSideRef.current(id, nk), 0); } } : {};
+    const name = s.label || categoryOf(s.category).label;
+    if (curved) { setPad({ title: `Curve, side ${k + 1} of ${n} (${name})`, value: sd.len, apply, ...next }); return; }
+    setPad({ title: `Side ${k + 1} of ${n} (${name})`, value: c, apply, ...next });
   };
   const openSideRef = useRef(openSide); openSideRef.current = openSide;
 
@@ -1406,6 +1548,9 @@ export function SiteDrawingEditor(p: Props) {
   };
   /** Fill colour or texture on the picked areas (null takes it off) */
   const fillSel = (fill: string | null) => commit(shapes.map((s) => (selIds.includes(s.id) && s.kind === "area" ? { ...s, fill } : s)));
+  /** Travertine area or border line (David 2026-12-15): gets the travertine colour picker instead of the paver one */
+  const isTravertineShape = (x: Shape) => (x.kind === "area" || x.kind === "line")
+    && (/travertin/i.test(x.items.map((i) => productById.get(i.productId)?.name ?? "").join(" ")) || !!x.fill?.startsWith("p:trav_"));
   /** Is this a paver area or a "Pavers" border line (gets the paver colour picker)? */
   const isPaverShape = (x: Shape) => {
     const names = x.items.map((i) => productById.get(i.productId)?.name ?? "").join(" ");
@@ -1414,12 +1559,29 @@ export function SiteDrawingEditor(p: Props) {
   };
   /** Paver colour (David 2026-12-03): areas get that colour's paver pattern, border lines its brick colour */
   const setPaver = (ids: string[], key: string) => {
-    const pc = PAVER_COLORS.find((c) => c.key === key); if (!pc) return;
+    const pc = SURFACE_COLORS.find((c) => c.key === key); if (!pc) return;
     commit(shapes.map((x) => !ids.includes(x.id) ? x : x.kind === "area" ? { ...x, fill: `p:${pc.key}` } : x.kind === "line" ? { ...x, color: pc.line, dash: "brick" as const } : x));
-    setFlash(`${pc.name} pavers`);
+    setFlash(`${pc.name} ${pc.key.startsWith("trav_") ? "travertine" : "pavers"}`);
+  };
+  /** Raised areas (David 2026-12-14): how tall the block wall round this area is (inches its blocks reach), or null when
+   *  no wall runs along its edge. "Top of the wall" sets the area's height to it so the pavers sit on top of the wall in 3D. */
+  const wallAround = (a: Shape): number | null => {
+    const pts = ftOf.get(a.id) ?? [];
+    let best: number | null = null;
+    for (const w of shapes) {
+      if (w.kind !== "line" || w.category !== "wall") continue;
+      const wp = ftOf.get(w.id) ?? [];
+      const along = pts.some((q) => wp.some((_, i) => i > 0 && nearestOnSeg(q, wp[i - 1], wp[i]).d <= 1.5));
+      if (along) best = Math.max(best ?? 0, wallLayers(w.wallH ?? (blockFor(w) ? WALL_H_DEFAULT : 19), BLOCK_H_IN) * BLOCK_H_IN /* same height View in 3D builds */);
+    }
+    return best;
   };
   /** Makes the picked areas the house */
-  const patioSel = () => { commit(shapes.map((s) => (selIds.includes(s.id) && s.kind === "area" ? { ...filled(s, "patio"), items: [], fill: null } : s))); setPop(null); setFlash("Set as a covered patio. Pick its roof, then tap 3D."); };
+  const patioSel = () => {
+    const r = asPatio(shapes, selIds); commit(r.list); setPop(null);
+    if (r.added.length) { pick(r.added, "shape"); setFlash("Covered patio added on top. What's under it stays drawn and priced. Pick its roof, then tap 3D."); }
+    else setFlash("Set as a covered patio. Pick its roof, then tap 3D.");
+  };
   const houseSel = () => { commit(shapes.map((s) => (selIds.includes(s.id) && s.kind === "area" ? { ...filled(s, "house"), items: [], fill: null } : s))); setPop(null); setFlash("Set as the house. Tap 3D to see it built."); };
   /** Line look: dashes and colour on the picked lines and outlines */
   const styleSel = (patch: Pick<Shape, "color"> | Pick<Shape, "dash">) =>
@@ -1495,7 +1657,7 @@ export function SiteDrawingEditor(p: Props) {
       traceFit({ v: r.v, w: img.w, h: img.h, x: view.cx, y: view.cy, ftPerPx: fpp, rot: 0, opacity: trace?.opacity ?? 0.6 });
       setTool("imgcal"); setFlash(null);
     } catch (e) {
-      setProblem(isNetworkError(e) ? "No signal. Add the image again once you're back online." : (e as Error).message || "Couldn't read that file. Try a PNG or JPG screenshot.");
+      setProblem(isNetworkError(e) ? "No signal. Add the image again once you're back online." : actionErrorText(e, "Couldn't add that image. Try a smaller PNG or JPG screenshot."));
     } finally { setBusy(null); }
   };
   const removeTrace = async () => {
@@ -1517,9 +1679,9 @@ export function SiteDrawingEditor(p: Props) {
     pushRecent(x.id);
     const cat = drawCategory(x), kind = categoryOf(cat).kind;
     if (sel && sel.kind !== "text") {
-      const next = productOnShape(sel, x);
-      if (next !== sel) commit(shapes.map((s) => (s.id === sel.id ? next : s)));
-      setFlash(`${x.name} is on ${next.label}`);
+      const r = putProduct(shapes, sel, x);
+      if (r.list !== shapes) commit(r.list);
+      setFlash(sel.category === "patio" && sel.kind === "area" ? `${x.name} added under ${sel.label}` : `${x.name} is on ${r.shape.label}`);
       return;
     }
     setDrawAs({ category: cat, productId: x.id }); setDraft([]); setMenu(null); setSelIds([]); symbolShape.current = null;
@@ -1565,6 +1727,11 @@ export function SiteDrawingEditor(p: Props) {
     return { rows, pts: placeFlat(rows.map((r) => ({ points: r.flat! })), frame.toLL([view.cx, view.cy]), placing.deg, UNIT_FT[imp.unit]) };
   }, [placing, imp, view.cx, view.cy, frame]);
 
+  /** Turf items a putting green's fringe can be (David 2026-12-15): every turf (rolls rule) in the price book. */
+  const fringeTurfs = useMemo(() => p.products.filter((x) => isTurfItem(x)), [p.products]);
+  /** A putting green: its type, its fill, or a turf area whose name or first item says putting. */
+  const isGreen = (s: Shape) => s.category === "putting_green" || s.fill === "p:putting_green"
+    || (s.category === "turf" && isPuttName(`${s.label} ${productById.get(s.items.find((x) => !x.fringe)?.productId ?? "")?.name ?? ""}`));
   // Turf's installation (labor) rate: the item on the area, else the price book's turf installation item
   const defaultInstall = useMemo(() => p.products.find((x) => isTurfInstall(x)) ?? null, [p.products]);
   const isTurfShape = (s: Shape) => s.kind === "area" && !isReference(s.category) && s.items.some((x) => x.basis === "measure" && isTurfItem(productById.get(x.productId)));
@@ -1602,6 +1769,7 @@ export function SiteDrawingEditor(p: Props) {
   const lines = useMemo(() => {
     const blocks = new Map<string, { ft: number; laid: number; inst: DrawProduct | null }>();
     const totals = new Map<string, number>(), perIds = new Map<string, ReturnType<typeof perOf>>(), turf = new Map<string, { installed: number; bought: number; inst: DrawProduct | null; over?: number; pallet?: number | null }>();
+    const fringe = new Map<string, number>();
     for (const s of shapes) if (!isReference(s.category)) {
       // block walls: one line, blocks bought (+ waste) with labor per block laid and the footing per ft (the server does the same)
       const bw = blockFor(s);
@@ -1639,6 +1807,8 @@ export function SiteDrawingEditor(p: Props) {
       }
       for (const it of s.items) {
         if (t && (it === t.it || isTurfInstall(productById.get(it.productId)))) continue;
+        // putting green fringe: its own line, the green's edge × the fringe width (the server does the same)
+        if (it.fringe) { fringe.set(it.productId, (fringe.get(it.productId) ?? 0) + fringeSqFt(it, measured.get(s.id)!)); continue; }
         const per = perOf(productById.get(it.productId), s.kind);
         if (per) perIds.set(it.productId, per);
         const q = itemQty(it, measured.get(s.id)!, per?.per ?? false);
@@ -1656,6 +1826,12 @@ export function SiteDrawingEditor(p: Props) {
       if (t) { const { unitPrice } = turfLinePrice(t.installed, t.bought, { price: pr.price, cost: 0 }, t.inst ? { price: t.inst.price, cost: 0 } : null); return [{ ...pr, price: unitPrice, qty, total: qty * unitPrice, turf: { bought: t.bought, inst: t.inst, rate: pr.price, over: t.over, pallet: t.pallet } }]; }
       return [{ ...pr, qty, total: qty * pr.price, tons: perIds.get(id)?.unit }];
     });
+    // stacked stone on masonry walls: its own line per colour (the server does the same)
+    for (const g of stoneGroups(shapes, (id) => productById.get(id), measured))
+      out.push({ id: `stone-${g.color}`, name: `${STONE_LINE_NAME} (${g.color})`, unit: "SQFT", price: g.price, section: g.section, sku: null, qty: g.sqft, total: g.sqft * g.price, note: stoneNote(g.walls) });
+    for (const g of capGroups(shapes, (id) => productById.get(id), measured))
+      out.push({ id: `cap-${g.color}-${g.price}`, name: capLineName(g.color), unit: "LINFT", price: g.price, section: g.section, sku: null, qty: g.caps, total: g.caps * g.price, note: `${g.caps} caps (12" x 12")` });
+    for (const [id, qty] of fringe) { const pr = productById.get(id); if (pr && qty > 0) out.push({ ...pr, id: `fringe-${id}`, name: `${pr.name} - putting green fringe`, qty, total: qty * pr.price }); }
     // Operations & Logistics is added to every drawing quote (the server does the same when the quote is made)
     if ((out.length || shapes.some((x) => x.design)) && !out.some((l) => OPS_ITEM.test(l.name))) {
       const ops = (p.ops ? p.products.find((x) => x.id === p.ops!.id) : undefined) ?? p.products.find((x) => OPS_ITEM.test(x.name));
@@ -1787,6 +1963,121 @@ export function SiteDrawingEditor(p: Props) {
     else if (kind === "pergola") setFlash("Pick the pergola's size in the builder to put it on the drawing.");
   };
 
+  /*
+   * Resizing a builder footprint in 2D (David 2026-12-15): a pergola or fire pit dragged bigger or smaller on the drawing
+   * changes the design itself (size, posts, quote lines, View in 3D), as if the rep had typed the size in the builder.
+   * The footprint then squares up to the new size. Outdoor kitchens too: the run's length (whole feet) and an L's leg follow,
+   * the depth stays 3 ft, and the counter items keep their spots where they still fit. Only a change the rep makes counts: a footprint seen for
+   * the first time (drawing opened, builder saved) is just remembered, so a design changed on the quote isn't undone.
+   */
+  const footSeen = useRef(new Map<string, { w: number; d: number }>());
+  const designTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  type ShotJob = { key: string; kind: "pergola"; design: PergolaDesign; index: number } | { key: string; kind: "bbq"; design: BbqDesign; index: 0 };
+  const [shotJob, setShotJob] = useState<ShotJob | null>(null);
+  const shotQueue = useRef<ShotJob[]>([]), shotBusy = useRef(false);
+  const pergolaShot = useRef<Pergola3DHandle>(null), bbqShot = useRef<Bbq3DHandle>(null);
+  const saveDesignSoon = useCallback((key: string, kind: "pergola" | "bbq", design: PergolaDesign | BbqDesign, index = 0) => {
+    const t = designTimers.current;
+    const old = t.get(key);
+    if (old) clearTimeout(old);
+    t.set(key, setTimeout(() => {
+      t.delete(key);
+      const job = (kind === "pergola" ? { key, kind, design: design as PergolaDesign, index } : { key, kind, design: design as BbqDesign, index: 0 }) as ShotJob;
+      shotQueue.current = [...shotQueue.current.filter((j) => j.key !== key), job];
+      if (!shotBusy.current) { shotBusy.current = true; setShotJob(shotQueue.current.shift() ?? null); }
+    }, 700));
+  }, []);
+  // each resized design: drawn off screen, its picture taken, then saved with it (quote lines, proposal picture)
+  useEffect(() => {
+    if (!shotJob) return;
+    let tries = 0, gone = false;
+    const take = () => {
+      if (gone) return;
+      const h = shotJob.kind === "pergola" ? pergolaShot.current : bbqShot.current;
+      if (!h && tries++ < 40) { setTimeout(take, 150); return; }
+      let shot: string | null = null;
+      try { shot = h?.snapshot() ?? null; } catch { shot = null; }
+      saveDrawingDesign(p.id, shotJob.kind, JSON.stringify(shotJob.design), shot, shotJob.index)
+        .then((r) => { if (!r.ok) setProblem(r.error ?? "Couldn't save the new size."); })
+        .catch(() => setProblem("Couldn't save the new size. Check the connection and try again."))
+        .finally(() => { const next = shotQueue.current.shift() ?? null; shotBusy.current = !!next; setShotJob(next); });
+    };
+    const t = setTimeout(take, 400);
+    return () => { gone = true; clearTimeout(t); };
+  }, [shotJob, p.id]);
+  useEffect(() => {
+    const seen = footSeen.current, fixes = new Map<string, Partial<Shape>>();
+    const pits = shapes.filter((x) => x.design === "firepit"), islands = shapes.filter((x) => x.design === "bbq");
+    let pergolas = built.pergolas, bbq = built.bbq, bbqChanged = false, kitchenChanged = false;
+    const pergolaChanged = new Set<number>();
+    const same = (a: { w: number; d: number }, b: { w: number; d: number }) => Math.abs(a.w - b.w) < 0.02 && Math.abs(a.d - b.d) < 0.02;
+    for (const s of shapes) {
+      if (!s.design) continue;
+      const pts = ftOf.get(s.id) ?? [];
+      if (pts.length < 3) continue;
+      const rot = s.rot ?? 0;
+      let u = turnDir(rot), idx = 0;
+      if (s.design === "firepit") {
+        idx = pits.indexOf(s);
+        const fp = bbq?.firepits[idx];
+        if (!fp) continue;
+        const a = toYard(fp, { x: 1, z: 0 }), o = toYard(fp, { x: 0, z: 0 });
+        u = turnDir(rot, [a.x - o.x, a.z - o.z]);
+      } else if (s.design === "bbq") {
+        idx = islands.indexOf(s);
+        const isl = bbq?.islands[idx];
+        if (!isl) continue;
+        // the main run's direction (an L's leg comes forward, across it)
+        const a = toYard(isl, { x: 1, z: 0 }), o = toYard(isl, { x: 0, z: 0 });
+        u = turnDir(rot, [a.x - o.x, a.z - o.z]);
+      }
+      else { idx = s.designIdx ?? 0; if (!pergolas[idx]?.width) continue; }
+      const size = sizeAlong(pts, u), prev = seen.get(s.id);
+      seen.set(s.id, size);
+      if (!prev || same(prev, size) || !p.canEdit || !p.builder) continue;
+      // the rep resized it
+      let piece: XY[] | undefined, label = s.label;
+      if (s.design === "pergola") {
+        const nd = resizePergola(pergolas[idx], size.w, size.d);
+        if (nd !== pergolas[idx]) { pergolas = pergolas.map((x, k) => (k === idx ? nd : x)); pergolaChanged.add(idx); }
+        const pc = pergolaPieces(nd, idx)[0];
+        piece = pc?.pts; label = pc?.label ?? label;
+      } else if (s.design === "firepit" && bbq) {
+        const fp = bbq.firepits[idx], fit = (n: number) => Math.min(12, Math.max(3, Math.round(n)));
+        const length = fit(size.w), width = fit(size.d);
+        if (length !== fp.length || width !== (fp.style === "square" ? fp.length : fp.width)) {
+          // a square pit pulled longer one way becomes a rectangle (and the other way round)
+          const style = fp.style && (length === width ? "square" : "rect");
+          bbq = { ...bbq, firepits: bbq.firepits.map((x, k) => (k === idx ? { ...x, length, width, style } : x)) };
+          bbqChanged = true;
+        }
+        const pc = bbqPieces(bbq).filter((x) => x.tag === "firepit")[idx];
+        piece = pc?.pts; label = pc?.label ?? label;
+      } else if (bbq) {
+        const isl = bbq.islands[idx], L = Math.min(BBQ_LIMITS.maxLength, Math.max(BBQ_LIMITS.minLength, Math.round(size.w)));
+        const leg = Math.min(BBQ_LIMITS.maxLeg, Math.max(BBQ_LIMITS.minLeg, Math.round(size.d)));
+        if (L !== isl.length || (isl.shape === "L" && leg !== isl.legLength)) {
+          const next = { ...bbq, islands: bbq.islands.map((x, k) => (k === idx ? { ...x, length: L, ...(x.shape === "L" ? { legLength: leg } : {}) } : x)) };
+          bbq = refitIslandItems(next, new Map(p.builder.accessories.map((a) => [a.id, a])), idx);
+          bbqChanged = true; kitchenChanged = true;
+        }
+        const pc = bbqPieces(bbq).filter((x) => x.tag === "bbq")[idx];
+        piece = pc?.pts; label = pc?.label ?? label;
+      }
+      if (!piece) continue;
+      const fixed = placePieces([piece], boxCenter([piece]), turnedCenter([pts], rot), rot)[0];
+      fixes.set(s.id, { points: fixed.map(frame.toLL), label });
+      seen.set(s.id, sizeAlong(fixed, u));
+    }
+    if (fixes.size) { setShapes((cur) => cur.map((x) => (fixes.has(x.id) ? { ...x, ...fixes.get(x.id) } : x))); later(); }
+    if (pergolaChanged.size || bbqChanged) setBuilt({ pergolas, bbq });
+    for (const n of pergolaChanged) saveDesignSoon(`pergola${n}`, "pergola", pergolas[n], n);
+    if (bbqChanged && bbq) saveDesignSoon("bbq", "bbq", bbq);
+    if (pergolaChanged.size === 1) { const d = pergolas[[...pergolaChanged][0]]; setFlash(`Pergola is now ${d.width} × ${d.depth} ft. The price on the quote changed with it.`); }
+    else if (kitchenChanged && bbq) setFlash(`Outdoor kitchen is now ${bbq.islands.map((i) => i.shape === "L" ? `${i.length} ft with a ${i.legLength} ft leg` : `${i.length} ft`).join(" and ")}. The price on the quote changed with it.`);
+    else if (bbqChanged) setFlash("Fire pit size changed. The price on the quote changed with it.");
+  }, [shapes, ftOf, frame, built, p.canEdit, p.builder, later, saveDesignSoon]);
+
   /** The builder's own quote lines, shown with the drawing's so the total matches the quote */
   const builderLines = useMemo(() => {
     const out: { key: string; name: string; total: number }[] = [];
@@ -1815,18 +2106,25 @@ export function SiteDrawingEditor(p: Props) {
 
   const makeQuote = async () => {
     setBusy("Making the drawing picture…"); setProblem(null);
+    if (timer.current) { clearTimeout(timer.current); timer.current = null; }
     try {
-      const v = viewRef.current, center = frame.toLL([v.cx, v.cy]);
-      const data: DrawingData = { center, zoom: 20, shapes, satellite, origin, sat };
-      const pic = await drawingPicture(data, name, `${p.customer.name}${p.customer.address ? ` · ${p.customer.address}` : ""} · ${new Date().toLocaleDateString("en-US")}`, p.provider === "google" ? 21 : 19, productById, symbolById);
+      // the full drawing (3D models and trace image too), so making a quote never drops them from the saved drawing
+      const data = currentData();
+      const pic = await drawingPicture({ ...data, zoom: 20 }, name, `${p.customer.name}${p.customer.address ? ` · ${p.customer.address}` : ""} · ${new Date().toLocaleDateString("en-US")}`, p.provider === "google" ? 21 : 19, productById, symbolById).catch(() => null);
       setBusy("Filling in the quote…");
-      const r = await makeQuoteFromDrawing(p.id, name, data, target, pic);
+      let r;
+      try { r = await makeQuoteFromDrawing(p.id, name, data, target, pic); }
+      catch (e) {
+        // The server turned the request down before it started (e.g. the picture was too big to send): once more without it.
+        if (!pic || !isServerCrash(e)) throw e;
+        r = await makeQuoteFromDrawing(p.id, name, data, target, null);
+      }
       if (!r.ok) { setProblem(r.error); setBusy(null); return; }
       setSave("saved");
       router.push(`/quotes/${r.quoteId}?option=${r.optionId}`);
     } catch (e) {
       setProblem(isNetworkError(e) ? "Making a quote needs signal. Your drawing is saved on this phone; try again when you're back in signal."
-        : (e as Error).message || "Something went wrong. Try again.");
+        : actionErrorText(e, "Couldn't make the quote: something went wrong on the server. Your drawing is saved. Try again in a minute; if it keeps happening, tap Report a bug."));
       setBusy(null);
     }
   };
@@ -1880,7 +2178,9 @@ export function SiteDrawingEditor(p: Props) {
 
   /** Drawing order, bottom to top: the layer (Bring to Front / Send to Back), then areas under lines under symbols, bigger areas first. */
   const drawOrder = useMemo(() => shapes.filter((s) => s.kind !== "text").map((s) => ({ s, a: s.kind === "area" ? polyArea(ftOf.get(s.id) ?? []) : 0 }))
-    .sort((x, y) => (x.s.z ?? 0) - (y.s.z ?? 0) || KIND_RANK[x.s.kind] - KIND_RANK[y.s.kind] || y.a - x.a).map((x) => x.s), [shapes, ftOf]);
+    .sort((x, y) => (x.s.z ?? 0) - (y.s.z ?? 0) || KIND_RANK[x.s.kind] - KIND_RANK[y.s.kind]
+      // a covered patio is a roof: it sits over the pavers / turf under it, whatever size they are (David 2026-12-15)
+      || (x.s.category === "patio" ? 1 : 0) - (y.s.category === "patio" ? 1 : 0) || y.a - x.a).map((x) => x.s), [shapes, ftOf]);
   const hit = (s: string) => ({ "data-sid": s, style: { pointerEvents: drawing ? "none" : "stroke" } as React.CSSProperties });
 
   /** One custom shape (Settings › Drawing shapes) at a spot, turned, in feet. */
@@ -1910,7 +2210,7 @@ export function SiteDrawingEditor(p: Props) {
       const col = s.color ?? (f ? (satellite ? "#ffffff" : "#1f2937") : s.category === "cutout" ? "#0284c7" : ink);
       const wpx = s.color || s.dash ? 3 : f ? 1.6 : 2.4, da = s.dash ? dashArray(s.dash, wpx) : s.category === "reference" ? [8, 6] : null;
       return <g key={s.id}>
-        <path data-sid={s.id} d={fillD(s.id, pts)} fillRule="evenodd" fill={fillAttr} stroke="none" style={{ pointerEvents: drawing ? "none" : "visiblePainted" }} />
+        <path data-sid={s.id} d={fillD(s.id, pts)} fillRule="evenodd" fill={fillAttr} fillOpacity={s.category === "patio" ? 0.55 : undefined} stroke="none" style={{ pointerEvents: drawing ? "none" : "visiblePainted" }} />
         {s.dash === "brick" ? <BrickPath d={pathD(pts, true) + "Z"} color={s.color ?? "#7c2d12"} w={wpx} />
           : <path d={pathD(pts, true)} fill="none" stroke={col} strokeWidth={wpx} strokeDasharray={da?.join(" ")} strokeLinecap={s.dash === "dotted" ? "round" : "butt"} strokeLinejoin="round" vectorEffect="non-scaling-stroke" style={{ pointerEvents: "none" }} />}
         <path {...hit(s.id)} d={pathD(pts, true)} fill="none" stroke="transparent" strokeWidth={14} vectorEffect="non-scaling-stroke" />
@@ -1983,6 +2283,17 @@ export function SiteDrawingEditor(p: Props) {
 
   /** A dimension line in screen space: extension ticks, arrows, the length in a box (tap it to type a length when it has `h`). */
   const dimEl = (d: Dim, key: string) => {
+    if (d.apex) {
+      // a curve's length: the number just off the middle of the curve, turned to run along it
+      const A = toS(d.a), B = toS(d.b), P = toS(d.apex), L = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1, ux = (B[0] - A[0]) / L, uy = (B[1] - A[1]) / L;
+      const m: XY = [P[0] - uy * d.off, P[1] + ux * d.off], tw = d.text.length * 7.6 + 10;
+      let ang = (Math.atan2(uy, ux) * 180) / Math.PI;
+      if (ang > 90) ang -= 180; if (ang < -90) ang += 180;
+      return <g key={key} transform={`translate(${m[0]} ${m[1]}) rotate(${ang})`} data-h={d.h} style={{ cursor: d.h ? "pointer" : undefined, pointerEvents: d.h ? "all" : "none" }}>
+        {d.h && <rect x={-tw / 2 - 10} y={-18} width={tw + 20} height={36} fill="transparent" />}
+        <text y={4.5} textAnchor="middle" fontSize={13.5} fontWeight={500} fill={d.color} stroke={satellite ? "rgba(15,23,42,.85)" : "#fbfaf7"} strokeWidth={3.5} paintOrder="stroke" strokeLinejoin="round" fontFamily="system-ui,-apple-system,sans-serif">{d.text}</text>
+      </g>;
+    }
     const A = toS(d.a), B = toS(d.b), L = Math.hypot(B[0] - A[0], B[1] - A[1]);
     if (L < 4) return null;
     const ux = (B[0] - A[0]) / L, uy = (B[1] - A[1]) / L, nx = -uy * d.off, ny = ux * d.off;
@@ -2009,14 +2320,21 @@ export function SiteDrawingEditor(p: Props) {
       const b = bbox(pts), c: XY = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2], r = (b.x1 - b.x0) / 2;
       return [{ a: [c[0] - r, b.y0], b: [c[0] + r, b.y0], text: `⌀ ${fmtFt(r * 2)}`, color, off: -22, h: tappable ? `dia:${s.id}` : undefined }];
     }
-    if (pts.length > 12) return []; // freehand curves: no side lengths (ArcSite doesn't either)
-    const closed = s.kind === "area", n = pts.length, c = closed ? centroid(pts) : null, out: Dim[] = [];
-    for (let k = 0; k < (closed ? n : n - 1); k++) {
-      const a = pts[k], b = pts[(k + 1) % n], L = dist(a, b);
+    const sides = sidesFor(s, pts);
+    if (sides.length > 12) return []; // freehand curves: no side lengths (ArcSite doesn't either)
+    const closed = s.kind === "area", c = closed ? centroid(pts) : null, out: Dim[] = [];
+    for (const sd of sides) {
+      const a = pts[sd.a], b = pts[sd.b], L = dist(a, b);
+      if (sd.inner.length) {
+        // a curved side: its length along the curve, by the middle of the curve (tap it to type the curve's length)
+        if (sd.len * view.s < 34) continue;
+        out.push({ a, b, apex: sd.apex, text: `⌒ ${fmtFt(sd.len)}`, color, off: (Math.sign(sd.h) || 1) * 26, h: tappable ? `dim:${s.id}:${sd.k}` : undefined });
+        continue;
+      }
       if (L < 0.5 || L * view.s < 34) continue;
       let off = 20;
       if (c) { const nrm = edgeNormal(a, b), mid: XY = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; if ((c[0] - mid[0]) * nrm[0] + (c[1] - mid[1]) * nrm[1] > 0) off = -20; }
-      out.push({ a, b, text: fmtFt(L), color, off, h: tappable ? `dim:${s.id}:${k}` : undefined });
+      out.push({ a, b, text: fmtFt(L), color, off, h: tappable ? `dim:${s.id}:${sd.k}` : undefined });
     }
     return out;
   };
@@ -2064,7 +2382,7 @@ export function SiteDrawingEditor(p: Props) {
     // Turf: where the 15 ft rolls go (seams, on every turf area) and which way they run (arrows and sizes, on picked ones)
     for (const sel of drawing ? [] : shapes.filter(isTurfShape)) {
       const on = selIds.includes(sel.id) && tool === "select";
-      const tp = sel.items.map((x) => productById.get(x.productId)).find((x) => isTurfItem(x));
+      const tp = sel.items.filter((x) => !x.fringe).map((x) => productById.get(x.productId)).find((x) => isTurfItem(x));
       const pts = ptsOf(sel.id), tr = turfRollsXY(pts.map(([x, y]) => [x, -y]), sel.rollTurn ?? 0, rollSpec(tp),
         sel.override == null ? coversOf(sel, shapes).map((c) => ptsOf(c.id).map(([x, y]) => [x, -y] as [number, number])) : []);
       if (tr) {
@@ -2105,17 +2423,26 @@ export function SiteDrawingEditor(p: Props) {
         if (single && (single.kind === "area" || single.kind === "line") && single.category !== "dimension") {
           const pts = ptsOf(single.id);
           if (!g.current || g.current.k !== "move") sideDims(single, pts, "#2563eb", true).forEach((d, i) => els.push(dimEl(d, `sel${i}`)));
-          if (pts.length <= 12) for (let k = 0; k < (single.kind === "area" ? pts.length : pts.length - 1); k++) {
+          const sides = sidesFor(single, pts), corners = cornerIdx(pts.length, live.arcs?.[single.id] ?? single.arcPts);
+          if (sides.length <= 12) for (const sd of sides) {
+            const k = sd.a;
             // a turf roll: only its short ends move (that changes the length); the 15 ft width stays
             if (single.lock && k % 2 !== single.lock.e) continue;
-            const a = toS(pts[k]), c2 = toS(pts[(k + 1) % pts.length]);
+            const a = toS(pts[sd.a]), c2 = toS(pts[sd.b]);
+            if (sd.inner.length) {
+              // a curved side: a round handle on the middle of the curve bends it more or less (drag it back to straighten)
+              const P = toS(sd.apex);
+              els.push(<g key={`ab${sd.k}`} data-h={`ab:${single.id}:${sd.k}`} style={{ cursor: "move" }} aria-label="Bend this curve"><circle cx={P[0]} cy={P[1]} r={18} fill="transparent" />
+                <circle cx={P[0]} cy={P[1]} r={7} fill="#fff" stroke="#2563eb" strokeWidth={2.2} /><circle cx={P[0]} cy={P[1]} r={2.4} fill="#2563eb" /></g>);
+              continue;
+            }
             if (Math.hypot(c2[0] - a[0], c2[1] - a[1]) < 70) continue;
             const m: XY = [(a[0] + c2[0]) / 2, (a[1] + c2[1]) / 2];
             els.push(<g key={`e${k}`} data-h={`e:${k}`} style={{ cursor: "move" }}><circle cx={m[0]} cy={m[1]} r={16} fill="transparent" />
               <rect x={m[0] - 6} y={m[1] - 6} width={12} height={12} transform={`rotate(45 ${m[0]} ${m[1]})`} fill="#fff" stroke="#ef4444" strokeWidth={1.6} /></g>);
           }
-          if (pts.length <= 16 && !single.lock) pts.forEach((q, i) => {
-            const P = toS(q);
+          if (corners.length <= 16 && !single.lock) corners.forEach((i) => {
+            const q = pts[i], P = toS(q);
             els.push(<g key={`v${i}`} data-h={`v:${i}`} style={{ cursor: "crosshair" }}><circle cx={P[0]} cy={P[1]} r={17} fill="transparent" />
               <rect x={P[0] - 5.5} y={P[1] - 5.5} width={11} height={11} fill="#fff" stroke="#ea580c" strokeWidth={2} /></g>);
           });
@@ -2177,6 +2504,20 @@ export function SiteDrawingEditor(p: Props) {
       els.push(<circle key="lc" cx={C[0]} cy={C[1]} r={r} fill={drawAs.productId ? "rgba(34,197,94,.18)" : "rgba(37,99,235,.06)"} stroke={satellite ? "#fff" : "#111827"} strokeWidth={2.4} style={{ pointerEvents: "none" }} />);
       els.push(<circle key="lcc" cx={C[0]} cy={C[1]} r={3.5} fill="#2563eb" style={{ pointerEvents: "none" }} />);
       if (live.note) els.push(<text key="lcn" x={C[0]} y={C[1] + Math.max(24, r + 22)} textAnchor="middle" fontSize={14} fontWeight={600} fill="#0f172a" stroke="#fff" strokeWidth={3} paintOrder="stroke" style={{ pointerEvents: "none" }}>{live.note}</text>);
+    }
+    if (live.arcLine && dist(live.arcLine[0], live.arcLine[1]) > 0.05) {
+      const A = toS(live.arcLine[0]), B = toS(live.arcLine[1]);
+      els.push(<path key="arcl" d={`M${A[0]},${A[1]}L${B[0]},${B[1]}`} stroke={satellite ? "#fff" : "#111827"} strokeWidth={2.4} strokeDasharray="8 5" style={{ pointerEvents: "none" }} />);
+      [A, B].forEach((P, k) => els.push(<circle key={`arce${k}`} cx={P[0]} cy={P[1]} r={4} fill="#fff" stroke="#2563eb" strokeWidth={2} style={{ pointerEvents: "none" }} />));
+    }
+    // Arc tool: the arc just drawn (or the shape picked when Curve was tapped) shows a dot on the middle of each side to bend it
+    if (tool === "arc" && arcNew && !g.current) {
+      const s = shapeById.get(arcNew), pts = s ? ptsOf(s.id) : [];
+      if (s && bendable(s)) for (const sd of sidesFor(s, pts)) {
+        const P = toS(sd.inner.length ? sd.apex : [(pts[sd.a][0] + pts[sd.b][0]) / 2, (pts[sd.a][1] + pts[sd.b][1]) / 2]);
+        els.push(<g key={`an${sd.k}`} data-h={`ab:${s.id}:${sd.k}`} style={{ cursor: "move" }} aria-label="Bend this side" data-testid="arc-bend-dot"><circle cx={P[0]} cy={P[1]} r={20} fill="transparent" />
+          <circle cx={P[0]} cy={P[1]} r={9} fill="#2563eb" stroke="#fff" strokeWidth={2.5} /></g>);
+      }
     }
     if (live.rect) {
       const [a, b] = live.rect, A = toS(a), B = toS(b);
@@ -2312,7 +2653,7 @@ export function SiteDrawingEditor(p: Props) {
         {sel.design ? (
           <div className="rounded-xl border border-violet-200 bg-violet-50 p-3 text-sm text-violet-900" data-testid="design-shape">
             <p className="font-semibold">Built in 3D</p>
-            <p className="mt-0.5 text-violet-800">Priced by the {sel.design === "pergola" ? "pergola" : "outdoor kitchen & fire pit"} builder, so the quote gets the same lines as the builder. Move or turn it here; change its size and options in the builder. Deleting it here only takes it off the drawing.</p>
+            <p className="mt-0.5 text-violet-800">Priced by the {sel.design === "pergola" ? "pergola" : "outdoor kitchen & fire pit"} builder, so the quote gets the same lines as the builder. Move, turn or resize it here (drag its corners or sides) and the 3D design and price follow; change its options in the builder. Deleting it here only takes it off the drawing.</p>
             {p.builder && <button onClick={() => openBuilder(sel.design === "pergola" ? "pergola" : sel.design === "firepit" ? "firepit" : "kitchen", null, sel.designIdx ?? 0)} className={`${btn} mt-2 w-full bg-violet-700 text-white`}>Edit in 3D</button>}
           </div>
         ) : foot && (
@@ -2331,13 +2672,24 @@ export function SiteDrawingEditor(p: Props) {
                 <span className="h-4 w-4 shrink-0 rounded" style={{ background: swatch(k.key) }} />{k.label}</button>))}</div>
           </div>)}
 
-        {p.canEdit && isPaverShape(sel) && (
+        {p.canEdit && isTravertineShape(sel) && (
+          <div data-testid="travertine-colors">
+            <h3 className="mb-1 text-sm font-bold text-slate-900">Travertine colour</h3>
+            <div className="flex flex-wrap gap-1">{TRAVERTINE_COLORS.map((pc) => (
+              <FillChip key={pc.key} f={{ id: pc.key, name: pc.name, pattern: pc.key }} on={paverOf(sel)?.key === pc.key} onClick={() => setPaver([sel.id], pc.key)} />))}</div>
+            <p className="mt-1 text-xs text-slate-500">Shows on the drawing, the quote picture and in 3D.</p>
+          </div>)}
+
+        {p.canEdit && isPaverShape(sel) && !isTravertineShape(sel) && (
           <div data-testid="paver-colors">
             <h3 className="mb-1 text-sm font-bold text-slate-900">Paver colour</h3>
             <div className="flex flex-wrap gap-1">{PAVER_COLORS.filter((pc) => sel.kind === "line" || !pc.borderOnly).map((pc) => (
               <FillChip key={pc.key} f={{ id: pc.key, name: pc.name, pattern: pc.key }} on={(paverOf(sel)?.key ?? (sel.kind === "area" && !sel.fill ? "pavers" : null)) === pc.key} onClick={() => setPaver([sel.id], pc.key)} />))}</div>
             <p className="mt-1 text-xs text-slate-500">Shows on the drawing, the quote picture and in 3D.</p>
           </div>)}
+
+        {sel.kind === "area" && (RAISE_CATS.includes(sel.category) || ((sel.category === "outline" || sel.category === "reference") && !!sel.fill)) && (
+          <RaiseBox raise={sel.raise ?? null} wallIn={wallAround(sel)} canEdit={p.canEdit} onRaise={(inches) => update(sel.id, { raise: inches })} />)}
 
         {sel.kind === "area" && sel.category === "patio" && (
           <div className="rounded-xl border border-stone-200 bg-stone-50 p-3" data-testid="patio-roof">
@@ -2349,6 +2701,18 @@ export function SiteDrawingEditor(p: Props) {
             {(sel.noPosts?.length ?? 0) > 0 && <button type="button" disabled={!p.canEdit} onClick={() => update(sel.id, { noPosts: null })} className="mt-2 w-full rounded-xl bg-white px-3 py-2.5 text-sm font-semibold text-stone-700 ring-1 ring-stone-300" data-testid="posts-back">
               Put posts back ({sel.noPosts!.length} taken out)</button>}
             <p className="mt-2 text-xs text-slate-500">To take a post out, open 3D, tap the post and tap Delete.</p>
+            {(() => {
+              // what's under the roof stays drawn and priced (David 2026-12-15); tap one to pick it, since the patio sits on top
+              const roof = ftOf.get(sel.id) ?? [];
+              const under = roof.length >= 3 ? shapes.filter((x) => x.kind === "area" && x.id !== sel.id && x.category !== "patio" && !isOutline(x.category) && x.category !== "reference"
+                && (ftOf.get(x.id)?.length ?? 0) >= 3 && pointInPoly(centroid(ftOf.get(x.id)!), roof)) : [];
+              return <div className="mt-3 border-t border-stone-200 pt-2" data-testid="patio-under">
+                <h4 className="text-xs font-bold uppercase tracking-wide text-slate-500">Under this patio</h4>
+                {under.length ? <div className="mt-1 flex flex-wrap gap-1.5">{under.map((x) => (
+                  <button key={x.id} type="button" onClick={() => pick([x.id], "shape")} className="rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 ring-1 ring-stone-300">{x.label}</button>))}</div>
+                  : <p className="mt-1 text-xs text-slate-500">Nothing yet. To put pavers under the roof, keep the patio picked and tap the pavers in Products. The patio stays.</p>}
+              </div>;
+            })()}
           </div>)}
 
         {sel.kind === "count" && sel.category === "tree" && (() => {
@@ -2358,6 +2722,31 @@ export function SiteDrawingEditor(p: Props) {
             <p className="my-2 text-xs text-slate-500">How {sel.points.length > 1 ? "these plants show" : "this plant shows"} in View in 3D and on the drawing. Automatic uses the price book item&apos;s look.</p>
             <PlantModelPicker value={sel.plant ?? null} auto={plantModelOf({}, pr, sel.label, symbolFt(sel))} disabled={!p.canEdit} autoLabel={pr?.draw?.plant ? "Same as the price book" : "Automatic"} onPick={(k) => update(sel.id, { plant: k })} />
           </details>;
+        })()}
+
+        {sel.kind === "area" && isGreen(sel) && (() => {
+          // putting green fringe (David 2026-12-15): the rep picks the customer's turf for the fringe; quoted on the green's edge × the width
+          const k = sel.items.findIndex((x) => x.fringe), it = k >= 0 ? sel.items[k] : null, w = it?.factor ?? FRINGE_FT_DEFAULT;
+          const setFringe = (productId: string | null, width = w) => update(sel.id, { items: productId
+            ? (it ? sel.items.map((x, j) => (j === k ? { ...x, productId, factor: width } : x)) : [...sel.items, { productId, basis: "perimeter", factor: width, fringe: true }])
+            : sel.items.filter((x) => !x.fringe) });
+          const sq = it ? fringeSqFt(it, m) : 0, pr = it ? productById.get(it.productId) : undefined;
+          return <div className="rounded-xl border border-lime-300 bg-lime-50 p-3" data-testid="green-fringe">
+            <h3 className="mb-1 text-sm font-bold text-slate-900">⛳ Fringe</h3>
+            <p className="mb-2 text-xs text-slate-500">The turf around the green. Pick the customer&apos;s turf. It goes on the quote and purchase order as its own line.</p>
+            <div className="grid grid-cols-[1fr_6.5rem] gap-2">
+              <select value={it?.productId ?? ""} disabled={!p.canEdit} onChange={(e) => setFringe(e.target.value || null)} className={field} aria-label="Fringe turf">
+                <option value="">No fringe</option>
+                {fringeTurfs.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+              </select>
+              <label className="relative block">
+                <input type="number" inputMode="decimal" step="any" min={0.25} disabled={!p.canEdit || !it} defaultValue={w} key={`fw-${w}`}
+                  onBlur={(e) => { const v = Number(e.target.value); if (it && v > 0 && v !== w) setFringe(it.productId, Math.min(10, v)); }} className={`${field} pr-9`} aria-label="Fringe width in feet" />
+                <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-slate-400">ft</span>
+              </label>
+            </div>
+            {it && <p className="mt-1.5 text-xs text-slate-600">{Math.round(m.perimeter).toLocaleString()} ft of edge × {w} ft wide = <b className="text-slate-800">{sq.toLocaleString()} sq ft</b>{pr && <> · {usd(sq * pr.price)}</>}</p>}
+          </div>;
         })()}
 
         {!ref && <div>
@@ -2371,9 +2760,13 @@ export function SiteDrawingEditor(p: Props) {
               return (
                 <li key={`${it.productId}-${k}`} className="rounded-xl border border-slate-200 p-3">
                   <div className="flex items-start gap-2">
-                    <p className="min-w-0 flex-1 text-sm font-semibold text-slate-900">{pr?.name ?? "Item no longer in the price book"}</p>
+                    <p className="min-w-0 flex-1 text-sm font-semibold text-slate-900">{it.fringe && <span className="text-lime-700">Fringe · </span>}{pr?.name ?? "Item no longer in the price book"}</p>
                     {p.canEdit && <button onClick={() => commit(shapes.map((x) => (x.id === sel.id ? withoutItem(sel, k) : x)))} className="-m-1 rounded-full p-1.5 text-slate-400 hover:bg-slate-100" aria-label="Remove item">✕</button>}
                   </div>
+                  {stoneOf(pr) && sel.items.findIndex((x) => stoneOf(productById.get(x.productId))) === k && (sel.kind === "line" || sel.kind === "area") && pr && (
+                    <StoneBox pr={pr} lengthFt={sel.kind === "line" ? m.measure : m.perimeter} stone={sel.stone ?? null} heightIn={stoneWallH(sel, pr)} block={!!bw} canEdit={p.canEdit}
+                      colors={p.builder?.bbqChoices.stoneColors?.length ? p.builder.bbqChoices.stoneColors : STONE_COLORS}
+                      onStone={(v) => update(sel.id, { stone: v })} onHeight={(h) => update(sel.id, { wallH: h })} cap={!!sel.cap} capKey={sel.capColor ?? null} onCap={(on) => update(sel.id, { cap: on || undefined })} onCapColor={(k) => update(sel.id, { capColor: k })} />)}
                   {bw && <BlockWallBox bw={bw} wallH={sel.wallH ?? null} color={sel.wallColor ?? null} canEdit={p.canEdit} onHeight={(h) => update(sel.id, { wallH: h })} onColor={(c) => update(sel.id, { wallColor: c })} />}
                   {!bw && <><div className="mt-2 grid grid-cols-2 gap-2">
                     <select value={it.basis} disabled={!p.canEdit} onChange={(e) => set({ basis: e.target.value as Basis, factor: e.target.value === "fixed" ? 1 : it.basis === "fixed" ? 1 : it.factor })} className={field} aria-label="Based on">
@@ -2684,7 +3077,7 @@ export function SiteDrawingEditor(p: Props) {
         <span className={`${save === "phone" ? "inline" : "hidden lg:inline"} text-xs text-slate-500`} aria-live="polite">{save === "saved" ? "Saved" : save === "phone" ? <span className="font-medium text-amber-700">⬆ Saved on phone</span> : save === "error" ? <span className="text-red-600">Not saved, retrying…</span> : "Saving…"}</span>
         {!symbolMode && <button onClick={() => { setSelIds([]); setShow3d(true); }} aria-label="View in 3D" className={`${btn} border border-slate-300 text-slate-800`} data-testid="view-3d">3D<span className="hidden sm:inline"> View</span></button>}
         <button onClick={() => setPanel(panel === "list" ? "none" : "list")} aria-label="Shapes" className={`${btn} border border-slate-300 text-slate-800`}>☰<span className="hidden sm:inline"> Shapes</span></button>
-        {!symbolMode && <button onClick={() => { const open = panel === "quote" ? "none" : "quote"; pick([], open); }} aria-label="Quote" data-tour="drawing-quote" className={`${btn} bg-violet-700 text-white`}>$<span className="hidden sm:inline"> Quote</span>{lines.length > 0 && <span className="ml-0.5 tabular-nums">{usd(total)}</span>}</button>}
+        {!symbolMode && <button onClick={() => { const open = panel === "quote" ? "none" : "quote"; pick([], open); }} aria-label="Quote" data-tour="drawing-quote" className={`${btn} bg-violet-700 text-white`}>$<span className="hidden sm:inline"> Quote</span></button>}
       </header>
 
       <div className="relative min-h-0 flex-1">
@@ -2808,8 +3201,8 @@ export function SiteDrawingEditor(p: Props) {
                 <HouseChip on={fillWith === HOUSE_FILL} onClick={() => setFillWith(HOUSE_FILL)} />
                 <PatioChip on={fillWith === PATIO_FILL} onClick={() => setFillWith(PATIO_FILL)} />
                 {(p.fills ?? []).map((f) => <FillChip key={f.id} f={f} on={fillWith === fillKey(f)} onClick={() => setFillWith(fillKey(f))} />)}
-                {PAVER_COLORS.filter((pc) => !pc.borderOnly && !(p.fills ?? []).some((f) => f.pattern === pc.key)).map((pc) => (
-                  <FillChip key={pc.key} f={{ id: pc.key, name: `${pc.name} pavers`, pattern: pc.key }} on={fillWith === `p:${pc.key}`} onClick={() => setFillWith(`p:${pc.key}`)} />))}
+                {SURFACE_COLORS.filter((pc) => !pc.borderOnly && !(p.fills ?? []).some((f) => f.pattern === pc.key)).map((pc) => (
+                  <FillChip key={pc.key} f={{ id: pc.key, name: `${pc.name} ${pc.key.startsWith("trav_") ? "travertine" : "pavers"}`, pattern: pc.key }} on={fillWith === `p:${pc.key}`} onClick={() => setFillWith(`p:${pc.key}`)} />))}
               </div>)}
             {(tool === "text" || tool === "callout") && (
               <div className="mb-1.5 flex items-center gap-1 border-b border-slate-100 pb-1.5" data-testid="text-size-choices">
@@ -2931,6 +3324,10 @@ export function SiteDrawingEditor(p: Props) {
                   <div className="flex flex-wrap gap-1" data-testid="fill-pop-pavers">
                     {PAVER_COLORS.filter((pc) => !pc.borderOnly).map((pc) => <FillChip key={pc.key} f={{ id: pc.key, name: pc.name, pattern: pc.key }} on={now === `p:${pc.key}`} onClick={() => fillSel(`p:${pc.key}`)} />)}
                   </div>
+                  <p className="px-1 pb-1 pt-2 text-xs text-slate-600">Travertine colour</p>
+                  <div className="flex flex-wrap gap-1" data-testid="fill-pop-travertine">
+                    {TRAVERTINE_COLORS.map((pc) => <FillChip key={pc.key} f={{ id: pc.key, name: pc.name, pattern: pc.key }} on={now === `p:${pc.key}`} onClick={() => fillSel(`p:${pc.key}`)} />)}
+                  </div>
                 </div>);
             })()}
             {pop === "rolls" && (
@@ -2953,6 +3350,7 @@ export function SiteDrawingEditor(p: Props) {
               {barAction("move", "Move", ICON.move, () => setFlash("Drag the shape, or the ✥ in its middle, to move it."))}
               {!(sel?.kind === "text") && barAction("rotate", "Rotate", ICON.rotate, () => setPop(pop === "turn" ? null : "turn"), pop === "turn" ? "text-orange-600" : "text-slate-700")}
               {selected.some((s) => s.kind === "area") && barAction("fillpick", "Fill", ICON.fill, () => setPop(pop === "fillpick" ? null : "fillpick"), pop === "fillpick" ? "text-orange-600" : "text-slate-700")}
+              {sel && bendable(sel) && barAction("curve", "Curve", ICON.arc, () => { setArcNew(sel.id); pick([]); setDrawAs({}); setDraft([]); setLive({}); setTool("arc"); setFlash("Drag the blue dot on any side to curve it."); })}
               {selected.some(styleable) && barAction("line", "Line", ICON.lineStyle, () => setPop(pop === "style" ? null : "style"), pop === "style" ? "text-orange-600" : "text-slate-700")}
               {selected.some(isTurfShape) && barAction("rolls", "Rolls", ICON.roll, () => setPop(pop === "rolls" ? null : "rolls"), pop === "rolls" ? "text-orange-600" : "text-slate-700")}
               {!(sel?.kind === "text") && barAction("layer", "Layer", ICON.front, () => setPop(pop === "layer" ? null : "layer"), pop === "layer" ? "text-orange-600" : "text-slate-700")}
@@ -3007,8 +3405,17 @@ export function SiteDrawingEditor(p: Props) {
         {!p.canEdit && <p className="absolute bottom-3 left-3 z-[1000] rounded-xl bg-white/95 px-3 py-2 text-xs text-slate-600 shadow">View only</p>}
       </div>
       {show3d && <Yard3DView data={{ center: p.data.center, zoom: p.data.zoom, shapes, origin, models }} products={productById} symbols={symbolById}
+        stoneColors={p.builder?.bbqChoices.stoneColors?.length ? p.builder.bbqChoices.stoneColors : STONE_COLORS}
         designs={yardDesigns} canEdit={p.canEdit} onClose={() => setShow3d(false)}
         onModels={(m) => { setModels(m); later(); }} onPiece={onPiece3d} />}
+      {shotJob && p.builder && (
+        <div aria-hidden className="pointer-events-none fixed" style={{ left: -10000, top: 0, width: 800, height: 500 }}>
+          {shotJob.kind === "pergola"
+            ? <Pergola3DShot ref={pergolaShot} design={shotJob.design} palette={designPalette(shotJob.design, p.builder.pergolaChoices)} className="h-full w-full" />
+            : <Bbq3DShot ref={bbqShot} design={shotJob.design} palette={bbqPalette(shotJob.design, p.builder.bbqChoices)} className="h-full w-full"
+                accessories={p.builder.accessories.map((a) => ({ ...a, price: 0, cost: 0, description: null }))} />}
+        </div>
+      )}
       {building && p.builder && (
         <div className="fixed inset-0 z-[1300] overflow-y-auto overscroll-contain bg-slate-50 text-slate-800" data-testid="drawing-builder" role="dialog" aria-label={building.kind === "pergola" ? "Pergola builder" : "Outdoor kitchen and fire pit builder"}>
           <div className="sticky top-0 z-20 flex h-[calc(3rem+max(0.625rem,env(safe-area-inset-top)))] items-end bg-white/95 px-4 pb-2.5 shadow-sm backdrop-blur">
@@ -3028,6 +3435,98 @@ export function SiteDrawingEditor(p: Props) {
         </div>)}
     </div>
   );
+}
+
+/**
+ * Stacked stone facing on a masonry (CMU) wall (David 2026-12-15): on/off, one side or both, the wall's height and the colour.
+ * Priced per sq ft of facing (length × height × sides) as its own quote line.
+ */
+function StoneBox({ pr, lengthFt, stone, heightIn, block, canEdit, colors, onStone, onHeight, cap, onCap, capKey, onCapColor }: {
+  cap: boolean; onCap: (on: boolean) => void; capKey: string | null; onCapColor: (key: string) => void;
+  pr: DrawProduct; lengthFt: number; stone: { face: StoneFace; color: string } | null; heightIn: number; block: boolean; canEdit: boolean;
+  colors: { name: string; hex: string; img?: string }[]; onStone: (v: { face: StoneFace; color: string } | null) => void; onHeight: (inches: number) => void;
+}) {
+  const st = stoneOf(pr)!, color = stone ? (colors.find((c) => c.name === stone.color) ?? colors[0]) : null;
+  const sqft = stone ? Math.ceil(stoneSqft(lengthFt, heightIn, stone.face) - 1e-6) : 0;
+  return (
+    <div className="mt-2 space-y-2 rounded-lg bg-amber-50/70 p-2.5 text-xs text-stone-800 ring-1 ring-amber-200" data-testid="stone-box">
+      <label className="flex items-center gap-2 text-sm font-semibold text-stone-900">
+        <input type="checkbox" className="h-5 w-5 accent-stone-800" disabled={!canEdit} checked={!!stone} data-testid="stone-on"
+          onChange={(e) => onStone(e.target.checked ? { face: "front", color: colors[0]?.name ?? STONE_COLORS[0].name } : null)} />
+        Stacked stone facing <span className="font-normal text-stone-500">+${st.price.toFixed(2)}/sq ft</span>
+      </label>
+      {stone && <>
+        <div className="flex flex-wrap gap-1" role="group" aria-label="Which sides">{STONE_FACES.map((f) => (
+          <button type="button" key={f} disabled={!canEdit} onClick={() => onStone({ ...stone, face: f })} aria-pressed={stone.face === f} data-testid={`stone-face-${f}`}
+            className={`rounded-full px-3 py-2 font-semibold ${stone.face === f ? "bg-stone-800 text-white" : "bg-white text-stone-700 ring-1 ring-stone-300"}`}>{STONE_FACE_LABEL[f]}</button>))}
+        </div>
+        {stone.face !== "both" && <p className="text-stone-500">Check the side in View in 3D. Tap the other button to flip it.</p>}
+        {!block && <>
+          <p className="pt-1 font-semibold text-stone-900">Wall height</p>
+          <div className="flex flex-wrap gap-1">{[24, 36, 48, 72].map((h) => (
+            <button type="button" key={h} disabled={!canEdit} onClick={() => onHeight(h)} aria-pressed={heightIn === h}
+              className={`rounded-full px-3 py-2 font-semibold ${heightIn === h ? "bg-stone-800 text-white" : "bg-white text-stone-700 ring-1 ring-stone-300"}`}>{wallHeightText(h)}</button>))}
+            <label className="flex items-center gap-1 rounded-full bg-white px-2 ring-1 ring-stone-300">
+              <input type="number" inputMode="decimal" min={1} max={240} step="any" disabled={!canEdit} key={heightIn} defaultValue={heightIn} onBlur={(e) => { const v = Number(e.target.value); if (v > 0) onHeight(Math.min(240, v)); }}
+                className="w-12 bg-transparent py-1.5 text-right outline-none" aria-label="Wall height in inches" data-testid="stone-height" /> in</label>
+          </div>
+        </>}
+        <p data-testid="stone-sqft"><b>{Math.round(lengthFt * 10) / 10} ft × {wallHeightText(heightIn)}{stone.face === "both" ? " × 2 sides" : ""} = {sqft.toLocaleString()} sq ft</b> × ${st.price.toFixed(2)} = <b className="text-stone-900">{usd(sqft * st.price)}</b></p>
+        <p className="pt-1 font-semibold text-stone-900">Stone colour</p>
+        <div className="flex flex-wrap gap-1.5" data-testid="stone-colors">{colors.map((c) => {
+          const on = color?.name === c.name;
+          return <button type="button" key={c.name} disabled={!canEdit} onClick={() => onStone({ ...stone, color: c.name })} aria-pressed={on}
+            className={`flex w-[4.5rem] flex-col items-center gap-0.5 rounded-lg p-1 ${on ? "bg-white ring-2 ring-stone-800" : "ring-1 ring-stone-200"}`}>
+            <span className="h-9 w-14 rounded bg-cover bg-center" style={c.img ? { backgroundImage: `url(${c.img})` } : { background: c.hex }} aria-hidden />
+            <span className="text-center text-[11px] font-semibold leading-tight">{c.name}</span></button>;
+        })}</div>
+      </>}
+      {(() => {
+        const cp = capOf(pr)!, n = capsFor(lengthFt);
+        return <div className="space-y-1 border-t border-amber-200 pt-2" data-testid="cap-box">
+          <label className="flex items-center gap-2 text-sm font-semibold text-stone-900">
+            <input type="checkbox" className="h-5 w-5 accent-stone-800" disabled={!canEdit} checked={cap} onChange={(e) => onCap(e.target.checked)} data-testid="cap-on" />
+            Travertine cap <span className="font-normal text-stone-500">12&quot; × 12&quot;, ${cp.price.toFixed(2)}/ft</span></label>
+          {cap && <p data-testid="cap-count"><b>{n.toLocaleString()} ft</b> ({n.toLocaleString()} caps) × ${cp.price.toFixed(2)} = <b>{usd(n * cp.price)}</b></p>}
+          {cap && !cp.price && <p className="text-amber-700">No cap price set yet (Price book › this item › Design tool).</p>}
+          {cap && <>
+            <p className="pt-1 font-semibold text-stone-900">Travertine colour</p>
+            <div className="flex flex-wrap gap-1.5" data-testid="cap-colors">{TRAVERTINE_COLORS.map((c) => {
+              const on = capColor(capKey).key === c.key;
+              return <button type="button" key={c.key} disabled={!canEdit} onClick={() => onCapColor(c.key)} aria-pressed={on}
+                className={`flex w-[4.5rem] flex-col items-center gap-0.5 rounded-lg p-1 ${on ? "bg-white ring-2 ring-stone-800" : "ring-1 ring-stone-200"}`}>
+                <span className="h-9 w-14 rounded bg-cover bg-center" style={{ backgroundImage: `url(${c.photo})`, backgroundColor: c.line }} aria-hidden />
+                <span className="text-center text-[11px] font-semibold leading-tight">{c.name}</span></button>;
+            })}</div>
+          </>}
+        </div>;
+      })()}
+    </div>);
+}
+
+/**
+ * Raised area (David 2026-12-14): build a filled area up (pavers on top of a block wall) so View in 3D shows it raised.
+ * The wall is its own quote line; the area's own items are priced the same at any height.
+ */
+function RaiseBox({ raise, wallIn, canEdit, onRaise }: { raise: number | null; wallIn: number | null; canEdit: boolean; onRaise: (inches: number | null) => void }) {
+  const cur = raise ?? 0;
+  const chip = (on: boolean) => `rounded-full px-3 py-2 text-sm font-semibold ${on ? "bg-stone-800 text-white" : "bg-white text-stone-700 ring-1 ring-stone-300"}`;
+  return (
+    <div className="rounded-xl border border-stone-200 bg-stone-50 p-3" data-testid="raise-box">
+      <h3 className="mb-1 text-sm font-bold text-slate-900">⬆ Raised area</h3>
+      <p className="mb-2 text-xs text-slate-500">Builds this area up so View in 3D shows it raised. Draw the wall round it first (the wall is its own line on the quote); this area&apos;s price stays the same.</p>
+      {wallIn != null && <button type="button" disabled={!canEdit} onClick={() => onRaise(wallIn)} aria-pressed={cur === wallIn} data-testid="raise-match"
+        className={`mb-2 w-full rounded-xl px-3 py-3 text-sm font-semibold ${cur === wallIn ? "bg-stone-800 text-white" : "bg-white text-stone-800 ring-1 ring-stone-300"}`}>
+        {cur === wallIn ? "✓ " : ""}Top of the wall ({wallHeightText(wallIn)})</button>}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button type="button" disabled={!canEdit} onClick={() => onRaise(null)} aria-pressed={!cur} className={chip(!cur)}>Ground</button>
+        {[6, 12, 18, 24, 36].map((h) => <button type="button" key={h} disabled={!canEdit} onClick={() => onRaise(h)} aria-pressed={cur === h} className={chip(cur === h)}>{wallHeightText(h)}</button>)}
+        <label className="flex items-center gap-1 rounded-full bg-white px-3 ring-1 ring-stone-300">
+          <input type="number" inputMode="decimal" min={0} max={120} step="any" disabled={!canEdit} key={cur} defaultValue={cur || ""} placeholder="0"
+            onBlur={(e) => { const v = Number(e.target.value); onRaise(v > 0 ? Math.min(120, v) : null); }}
+            className="w-12 bg-transparent py-2 text-right text-sm outline-none" aria-label="Raised height in inches" data-testid="raise-height" /> in</label>
+      </div>
+    </div>);
 }
 
 /**
@@ -3062,14 +3561,14 @@ function BlockWallBox({ bw, wallH, color, canEdit, onHeight, onColor }: {
       </div>
       <p data-testid="block-count"><b>{w.ft.toLocaleString()} ft × {w.layers} layers = {w.laid.toLocaleString()} blocks laid</b>{spec.waste ? <> + {spec.waste}% waste = <b>{bought.toLocaleString()} blocks</b></> : null}</p>
       <p className="text-stone-600">{bought.toLocaleString()} blocks × ${pr.price.toFixed(2)} + {inst ? <>labor {w.laid.toLocaleString()} × ${inst.price.toFixed(2)} ({inst.name === "installation" ? "this item's installed price" : inst.name.trim()})</> : <>no wall installation item, so no labor</>}{spec.footPrice ? <> + footing {w.ft} ft × ${spec.footPrice.toFixed(2)}</> : null} = <b className="text-stone-900">{usd(lp.total)}</b> · <b className="text-stone-900">{usd(lp.perFt)}/ft</b></p>
-      <p className="pt-1 font-semibold text-stone-900">Block colour</p>
+      {!isCmuWall(pr) && <><p className="pt-1 font-semibold text-stone-900">Block colour</p>
       <div className="flex flex-wrap gap-1.5" data-testid="wall-colors">{WALL_COLORS.map((c) => {
         const on = wallColor(color).key === c.key;
         return <button type="button" key={c.key} disabled={!canEdit} onClick={() => onColor(c.key)} aria-pressed={on}
           className={`flex flex-col items-center gap-0.5 rounded-lg p-1 ${on ? "bg-white ring-2 ring-stone-800" : "ring-1 ring-stone-200"}`}>
           <span className="h-9 w-14 rounded" style={{ backgroundImage: `url(${c.photo})`, backgroundSize: "84px 56px" }} aria-hidden />
           <span className="text-[11px] font-semibold">{c.name}</span></button>;
-      })}</div>
+      })}</div></>}
       {!spec.footPrice && <p className="text-amber-700">No footing price set yet (Price book › this item › Design tool).</p>}
     </div>);
 }

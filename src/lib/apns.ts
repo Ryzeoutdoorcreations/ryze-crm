@@ -62,7 +62,9 @@ export async function sendApns(tokens: string[], msg: (token: string) => ApnsMes
   try {
     return await Promise.all(tokens.map((token) => new Promise<ApnsResult>((resolve) => {
       const m = msg(token);
-      const body = JSON.stringify({
+      // No title = a badge-only update: just sets the red number on the app icon, silently (no banner, no sound).
+      const quiet = !m.title && typeof m.badge === "number";
+      const body = JSON.stringify(quiet ? { aps: { badge: m.badge } } : {
         aps: { alert: { title: m.title, body: m.body }, sound: "default", ...(typeof m.badge === "number" ? { badge: m.badge } : {}), ...(m.tag ? { "thread-id": m.tag } : {}) },
         url: m.url ?? "/",
       });
@@ -70,7 +72,7 @@ export async function sendApns(tokens: string[], msg: (token: string) => ApnsMes
       // on the lock screen instead of buzzing again (DM alerts "not coming", 2026-12-08). thread-id still groups them.
       const req = client.request({
         ":method": "POST", ":path": `/3/device/${token}`, authorization: `bearer ${auth}`,
-        "apns-topic": topic, "apns-push-type": "alert", "apns-priority": "10", "apns-expiration": String(Math.floor(Date.now() / 1000) + 86_400),
+        "apns-topic": topic, "apns-push-type": "alert", "apns-priority": quiet ? "5" : "10", "apns-expiration": String(Math.floor(Date.now() / 1000) + 86_400),
       });
       let status = 0, data = "";
       const timer = setTimeout(() => { req.close(); resolve({ token, ok: false, gone: false, reason: "timeout" }); }, 8000);

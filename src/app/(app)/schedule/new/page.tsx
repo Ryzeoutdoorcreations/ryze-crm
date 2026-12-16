@@ -158,6 +158,7 @@ export default async function NewCalendarItem({ searchParams }: { searchParams: 
           <form action={scheduleFollowUpAction} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4">
             <input type="hidden" name="back" value={self} />
             {fromCustomer && <input type="hidden" name="from" value="customer" />}
+            {sp.from === "leads" && <input type="hidden" name="from" value="leads" />}
             {sp.appt && <input type="hidden" name="appointmentId" value={sp.appt} />}
             <div className="space-y-1"><p className="text-sm font-medium text-slate-700">Client</p><CustomerField initial={asHit(preCustomer)} required /></div>
             <fieldset className="space-y-1.5">

@@ -17,8 +17,7 @@ async function session() {
 export async function briefSummaryAction(refresh = false): Promise<{ text?: string; error?: string }> {
   const s = await session();
   if (!can(s.perms, "ai")) return { error: "Onyx isn't turned on for your role." };
-  const text = await briefSummary(await buildBrief(), s.user.id, { refresh });
-  return text ? { text } : { error: "Onyx couldn't write the summary (AI off, over this month's budget, or busy). The numbers below are all there." };
+  return briefSummary(await buildBrief(), s.user.id, { refresh });
 }
 
 /** Time and on/off for the 7 AM alert. Owners/Admins (Settings access) only. */

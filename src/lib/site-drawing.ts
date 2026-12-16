@@ -18,7 +18,12 @@ export type Pt = [number, number]; // [lat, lng]
 export type ShapeKind = "area" | "line" | "count" | "text";
 /** What an item's quantity is based on: the shape's main measurement, an area's perimeter, or a fixed number. */
 export type Basis = "measure" | "perimeter" | "fixed";
-export type ShapeItem = { productId: string; basis: Basis; factor: number };
+/** `fringe` (David 2026-12-15): the turf the rep picked for a putting green's fringe, quoted on the green's edge × `factor` ft wide. */
+export type ShapeItem = { productId: string; basis: Basis; factor: number; fringe?: boolean };
+/** How wide a putting green's fringe is when the rep hasn't changed it, in feet. */
+export const FRINGE_FT_DEFAULT = 1;
+/** The fringe square feet of a fringe item: the green's edge (perimeter) × the fringe width, rounded up. */
+export const fringeSqFt = (it: ShapeItem, m: Measured) => Math.max(0, Math.ceil(m.perimeter * (Number.isFinite(it.factor) ? it.factor : FRINGE_FT_DEFAULT) - 1e-6));
 export type Shape = {
   id: string;
   kind: ShapeKind;
@@ -65,6 +70,16 @@ export type Shape = {
   wallColor?: string | null;
   /** Block walls (David 2026-12-03): how tall the wall is, in inches. Blocks stack 4" a layer, so 24" = 6 layers. Unset = 24". */
   wallH?: number | null;
+  /** Stacked stone facing on a masonry (CMU) wall (David 2026-12-15): which face gets stone ("front" = the left side walking
+   *  the wall the way it was drawn) and the stone colour's name. Unset = no stone. */
+  stone?: { face: StoneFace; color: string } | null;
+  /** Travertine cap on top of a masonry (CMU) wall (David 2026-12-15): 12" x 12" caps, one per foot of wall */
+  cap?: boolean;
+  /** The travertine cap's colour (a TRAVERTINE_COLORS key, David 2026-12-15). Unset = Ivory. */
+  capColor?: string | null;
+  /** Raised area (David 2026-12-14): a filled area (pavers on top of a block wall, a raised patio…) built up this many inches above
+   *  the ground. Only changes View in 3D: the wall around it is priced as its own line, the pavers are priced the same. Unset = ground level. */
+  raise?: number | null;
   /** Doors on the house (David 2026-12-05): which door this is (a DOOR_TYPES key). Only on category "door" lines. */
   doorType?: DoorType | null;
   /** Trees / plants (David 2026-12-06): this plant's own 3D look, over its price book item's. Unset = the item's. */
@@ -75,7 +90,12 @@ export type Shape = {
   noPosts?: number[] | null;
   /** Drawn with the Circle tool (David 2026-12-09): stays round when resized, and its diameter can be typed */
   circle?: boolean;
+  /** Curved sides (Arc tool, David 2026-12-15): the point numbers that sit along a curve between two corners. The curve
+   *  is saved as real points, so every measurement uses it; this only says which points are corners and which aren't. */
+  arcPts?: number[];
 };
+/** Filled areas that can be raised (Shape.raise); outlines given a fill colour can be too. */
+export const RAISE_CATS = ["turf", "putting_green", "pavers", "concrete", "gravel", "planter", "area_other"];
 /** The satellite picture lined up under the drawing: turned `rot` degrees, scaled by `scale`, then moved dx/dy feet (calibration). */
 export type SatFit = { rot: number; scale: number; dx: number; dy: number };
 /** `origin` is the fixed spot the grid is measured from, so the 1-foot grid lines stay put between visits. */
@@ -394,16 +414,20 @@ export function offsetPoints(points: Pt[], eastFt: number, northFt: number): Pt[
 /** Which shape type a price book item draws as (ArcSite style: pick the product, then draw it): sq ft items are areas,
  *  lin ft items are lines, everything else is a count. The type comes from the item's name and section. */
 /** The putting green cup & flag kit (David 2026-12-06): a black and white checkered flag about 2 ft tall in 3D. */
-export const isPuttingFlag = (name: string) => /flag/i.test(name) || (/\bcups?\b|\bhole\b/i.test(name) && /putting|golf/i.test(name));
+export const isPuttingFlag = (name: string) => /flag/i.test(name) || (/\bcups?\b|\bhole\b/i.test(name) && /putting|\bputt\b|golf/i.test(name));
+/** Names a putting green: "Putting green turf", "Artificial Turf- Happy Putt" (David 2026-12-15), "putts". Not "putty". */
+export const isPuttName = (name: string) => /\bputt(ing|s)?\b/i.test(name);
 export function categoryForProduct(p: DrawP): string {
   if (!p) return "area_other";
   // block wall items are priced per block but drawn as a wall line (David 2026-12-03)
   const kind: ShapeKind = drawOf(p)?.rule === "blocks" ? "line" : p.unit === "SQFT" ? "area" : p.unit === "LINFT" ? "line" : "count";
   const as = drawOf(p)?.as;
   if (as && CATEGORIES.some((c) => c.key === as && c.kind === kind)) return as;
+  // "Turf removal", "Grass haul off", "Paver demo": removal work, not the surface itself, even though the name says turf (David 2026-12-14)
+  if (kind === "area" && REMOVAL_WORDS.test(p.name)) return "demo";
   const text = `${p.name} ${p.section ?? ""}`.toLowerCase();
   // "Putting green turf" is a putting green, not main turf (David 2026-12-06)
-  if (kind === "area" && /putting/.test(p.name.toLowerCase())) return "putting_green";
+  if (kind === "area" && isPuttName(p.name)) return "putting_green";
   const hit = CATEGORIES.find((c) => c.kind === kind && c.words.some((w) => text.includes(w)));
   return hit?.key ?? `${kind === "area" ? "area" : kind}_other`;
 }
@@ -415,6 +439,17 @@ export function categoryForProduct(p: DrawP): string {
  */
 const SURFACE_RANK: Record<string, number> = { turf: 3, putting_green: 3, pavers: 3, concrete: 3, planter: 2, gravel: 1 };
 export const surfaceRank = (category: string) => SURFACE_RANK[category] ?? 0;
+const REMOVAL_WORDS = /demo|remov|haul|tear.?out|rip.?out/i;
+/** Work done to the ground before the surface goes in: it always goes under, whatever section it's in ("Turf ground prep"). */
+const PREP_WORDS = /prep|excavat|grading|compact|sub.?base|weed barrier/i;
+/**
+ * The type an item counts as when deciding which fill shows on top. Same as categoryForProduct, except ground prep is "prep"
+ * (never on top) unless the price book says what it draws as. Fixes turf filled with ground prep or removal showing red hatch (2026-12-14).
+ */
+export function layerCategory(p: DrawP): string {
+  if (p && !drawOf(p)?.as && PREP_WORDS.test(p.name)) return "prep";
+  return categoryForProduct(p);
+}
 /** An area's items, the ones that show on top first (keeps the order inside each rank). `catOf` = the item's category, or null when unknown. */
 export function topFirst<T extends { productId: string }>(items: T[], catOf: (productId: string) => string | null): T[] {
   const r = (it: T) => { const c = catOf(it.productId); return c ? surfaceRank(c) : 0; };
@@ -431,7 +466,7 @@ export function cleanDrawing(raw: unknown): DrawingData {
     if (!s || typeof s !== "object" || !["area", "line", "count", "text"].includes(s.kind)) return [];
     const points = (Array.isArray(s.points) ? s.points : []).slice(0, 500).map(pt).filter(Boolean) as Pt[];
     const items = (Array.isArray(s.items) ? s.items : []).slice(0, 30).flatMap((i): ShapeItem[] =>
-      i && typeof i.productId === "string" && i.productId ? [{ productId: i.productId.slice(0, 40), basis: (["measure", "perimeter", "fixed"].includes(i.basis) ? i.basis : "measure") as Basis, factor: num(i.factor, 1) }] : []);
+      i && typeof i.productId === "string" && i.productId ? [{ productId: i.productId.slice(0, 40), basis: (["measure", "perimeter", "fixed"].includes(i.basis) ? i.basis : "measure") as Basis, factor: num(i.factor, 1), ...(i.fringe === true ? { fringe: true } : {}) }] : []);
     return [{ id: str(s.id, 40) || Math.random().toString(36).slice(2, 10), kind: s.kind, category: s.kind === "text" ? "text" : str(s.category, 40) || `${s.kind}_other`, label: str(s.label, s.kind === "text" ? 300 : 80),
       points, items, override: typeof s.override === "number" && Number.isFinite(s.override) && s.override >= 0 ? s.override : null,
       subtractFrom: typeof s.subtractFrom === "string" && s.subtractFrom ? s.subtractFrom.slice(0, 40) : null,
@@ -449,9 +484,17 @@ export function cleanDrawing(raw: unknown): DrawingData {
       ...(s.kind === "count" && isPlantModel(s.plant) ? { plant: s.plant } : {}),
       ...(s.roof === "flat" || s.roof === "pitch" ? { roof: s.roof } : {}),
       ...(s.circle === true && s.kind === "area" ? { circle: true } : {}),
+      ...((s.kind === "line" || s.kind === "area") && Array.isArray(s.arcPts) && s.arcPts.length ? (() => {
+        const a = [...new Set((s.arcPts as unknown[]).filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n > 0 && n < points.length))].sort((x, y) => x - y);
+        return a.length ? { arcPts: a } : {};
+      })() : {}),
       ...(s.kind === "count" && typeof s.sym === "string" && /^[\w:-]{1,60}$/.test(s.sym) ? { sym: s.sym } : {}),
       ...(Array.isArray(s.noPosts) && s.noPosts.length ? { noPosts: [...new Set((s.noPosts as unknown[]).filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n < 1000))].slice(0, 200) } : {}),
       ...(typeof s.wallH === "number" && Number.isFinite(s.wallH) && s.wallH > 0 && s.wallH <= 240 ? { wallH: Math.round(s.wallH * 100) / 100 } : {}),
+      ...(s.stone && typeof s.stone === "object" && STONE_FACES.includes(s.stone.face) ? { stone: { face: s.stone.face, color: str(s.stone.color, 60) } } : {}),
+      ...(s.cap === true && (s.kind === "line" || s.kind === "area") ? { cap: true } : {}),
+      ...(s.cap === true && typeof s.capColor === "string" && TRAVERTINE_COLORS.some((c) => c.key === s.capColor) ? { capColor: s.capColor } : {}),
+      ...(s.kind === "area" && typeof s.raise === "number" && Number.isFinite(s.raise) && s.raise > 0 && s.raise <= 120 ? { raise: Math.round(s.raise * 100) / 100 } : {}),
       ...(typeof s.rollTurn === "number" && Number.isFinite(s.rollTurn) && ((s.rollTurn % 360) + 360) % 360 !== 0 ? { rollTurn: Math.round((((s.rollTurn % 360) + 540) % 360 - 180) * 10) / 10 } : {}) }];
   });
   const models = (Array.isArray(r.models) ? r.models : []).flatMap((m): ModelSpot[] => {
@@ -569,7 +612,7 @@ export function isTurfItem(p: DrawP) {
   if (rule === "rolls") return true;
   if (rule !== "auto") return false;
   const t = `${p.name} ${p.section ?? ""}`;
-  return /turf|putting green|artificial grass|synthetic grass/i.test(t) && !/install|labor|labour|remov|demo|haul|infill|seam|glue|nail|staple|edging|weed|base|sand|deodor|maint|repair|clean/i.test(p.name);
+  return (/turf|putting green|artificial grass|synthetic grass/i.test(t) || isPuttName(t)) && !/install|labor|labour|remov|demo|haul|infill|seam|glue|nail|staple|edging|weed|base|sand|deodor|maint|repair|clean/i.test(p.name);
 }
 /** The turf installation (labor) item: charged on the installed area, folded into the turf's line. */
 export function isTurfInstall(p: { name: string; unit: string; section?: string | null } | null | undefined) {
@@ -614,11 +657,24 @@ export const PAVER_COLORS: { key: string; name: string; line: string; photo?: st
   { key: "pavers_native", name: "Native", line: "#7f1d1d", photo: "/pavers/pavers-native.jpg" },
   { key: "pavers_black", name: "Black", line: "#111827", photo: "/pavers/pavers-black.jpg", borderOnly: true },
 ];
-export const paverColor = (key: string | null | undefined) => PAVER_COLORS.find((c) => c.key === key) ?? null;
-/** The paver colour a shape shows: its own fill on areas, its line colour on "Pavers" lines (null = not a paver colour) */
+/** Travertine colours (David 2026-12-15) for "Premium travertine install": Ivory, Silver, Walnut and Dark Noche, each a
+ *  12 ft seamless French-pattern tile (public/pavers/travertine-*.jpg) cut from David's photos of the real stone.
+ *  Same use as the paver colours: "p:<key>" fill on areas (drawing, quote picture, 3D), line colour on border lines. */
+export const TRAVERTINE_COLORS: typeof PAVER_COLORS = [
+  { key: "trav_ivory", name: "Ivory", line: "#d8cdbd", photo: "/pavers/travertine-ivory.jpg" },
+  { key: "trav_silver", name: "Silver", line: "#9ca3af", photo: "/pavers/travertine-silver.jpg" },
+  { key: "trav_walnut", name: "Walnut", line: "#8b7765", photo: "/pavers/travertine-walnut.jpg" },
+  { key: "trav_dark_noche", name: "Dark Noche", line: "#a5825f", photo: "/pavers/travertine-dark-noche.jpg" },
+];
+/** Every stone colour (pavers + travertine) */
+/** Every paver + travertine surface colour (named apart from the wall facing STONE_COLORS below, which #323 and #325 both used). */
+export const SURFACE_COLORS = [...PAVER_COLORS, ...TRAVERTINE_COLORS];
+export const isTravertineColor = (key: string | null | undefined) => !!key?.startsWith("trav_");
+export const paverColor = (key: string | null | undefined) => SURFACE_COLORS.find((c) => c.key === key) ?? null;
+/** The paver/travertine colour a shape shows: its own fill on areas, its line colour on border lines (null = not one) */
 export function paverOf(s: Pick<Shape, "fill" | "color" | "kind">) {
   if (s.fill?.startsWith("p:")) return paverColor(s.fill.slice(2));
-  return s.color ? PAVER_COLORS.find((c) => c.line.toLowerCase() === s.color!.toLowerCase()) ?? null : null;
+  return s.color ? SURFACE_COLORS.find((c) => c.line.toLowerCase() === s.color!.toLowerCase()) ?? null : null;
 }
 export const DEFAULT_FILLS: DrawFill[] = [
   { id: "grass", name: "Grass", pattern: "turf" }, { id: "concrete", name: "Concrete", pattern: "concrete" }, { id: "pavers", name: "Pavers", pattern: "pavers" }, { id: "pavers_gray", name: "Gray pavers", pattern: "pavers_gray" },
@@ -647,6 +703,7 @@ export function cleanFills(v: unknown): DrawFill[] {
 export const PATTERNS: { key: string; label: string }[] = [
   { key: "turf", label: "Turf" }, { key: "putting_green", label: "Putting green" }, { key: "pavers", label: "Pavers" }, { key: "concrete", label: "Concrete" },
   { key: "gravel", label: "Rock / gravel" }, { key: "planter", label: "Planter / mulch" }, { key: "pergola", label: "Pergola" }, { key: "demo", label: "Demo (red hatch)" },
+  ...TRAVERTINE_COLORS.map((t) => ({ key: t.key, label: `${t.name} travertine` })),
 ];
 export type QtyRule = "auto" | "measure" | "rolls" | "per" | "overage" | "blocks";
 /** The drawing tools a product can open with when it's picked (David 2026-12-03) */
@@ -656,6 +713,7 @@ export const START_TOOLS = [
   { key: "circle", label: "Draw Area - Circle", kinds: ["area"] },
   { key: "lines", label: "Draw Polygon / Continuous Lines", kinds: ["area", "line"] },
   { key: "pen", label: "Draw Freehand", kinds: ["area", "line"] },
+  { key: "arc", label: "Draw Arc", kinds: ["line"] },
   { key: "roll", label: "Turf - one 15 ft roll", kinds: ["area"] },
 ] as const;
 export type StartTool = (typeof START_TOOLS)[number]["key"];
@@ -694,6 +752,11 @@ export type ProductDraw = {
   plant?: PlantModelKey;
   /** Out-of-town extra per unit (David 2026-12-09; per ft of wall for block walls). Unset = Settings' per sq ft / per ft amount; 0 = never goes up. src/lib/out-of-town.ts */
   townUp?: number;
+  /** Stacked stone facing (David 2026-12-15): true offers it on this wall item, false never does; unset = offered when the
+   *  name says CMU or masonry. Price / Ryze cost per sq ft of facing; unset = $65 (the BBQ builder's stone price) / $0. */
+  stone?: boolean; stonePrice?: number; stoneCost?: number;
+  /** Travertine cap (12" x 12", David 2026-12-15): price / Ryze cost per linear ft of wall (install + material). Unset = $20 / $0. */
+  capPrice?: number; capCost?: number;
 };
 type DrawP = { name: string; unit: string; section?: string | null; draw?: ProductDraw | null; drawing?: unknown } | null | undefined;
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -731,6 +794,13 @@ export function cleanProductDraw(v: unknown): ProductDraw | null {
   if (min) out.min = min;
   const tu = num(r.townUp, 0, 100000);
   if (tu !== undefined) out.townUp = tu;
+  if (typeof r.stone === "boolean") out.stone = r.stone;
+  const sp = num(r.stonePrice, 0, 10000), sc = num(r.stoneCost, 0, 10000);
+  if (sp !== undefined) out.stonePrice = sp;
+  if (sc !== undefined) out.stoneCost = sc;
+  const cp = num(r.capPrice, 0, 10000), cc = num(r.capCost, 0, 10000);
+  if (cp !== undefined) out.capPrice = cp;
+  if (cc !== undefined) out.capCost = cc;
   return Object.keys(out).length ? out : null;
 }
 /** A product's design tool settings, whether it came from the browser (`draw`) or the database (`drawing`). */
@@ -849,6 +919,97 @@ export function blockNote(w: { ft: number; laid: number; bought: number; walls: 
   const one = w.walls.length === 1 || w.walls.every((x) => x.layers === w.walls[0].layers);
   const size = one && w.walls[0] ? `${w.ft.toLocaleString("en-US")} ft of wall, ${FT_IN(w.walls[0].heightIn)} tall (${w.walls[0].layers} layers)` : `${w.ft.toLocaleString("en-US")} ft of wall (${w.walls.length} walls)`;
   return `${size} · ${w.bought.toLocaleString("en-US")} blocks${color}`;
+}
+
+/**
+ * Stacked stone facing on masonry walls (David 2026-12-15, "CMU Masonry wall"): the rep turns it on per wall, picks one side
+ * or both and the colour. Priced per sq ft of facing = wall length × height × sides, as its own quote line per colour.
+ * Colours and pictures are the BBQ builder's (Settings › BBQ island designer › stacked stone colours).
+ */
+export type StoneFace = "front" | "back" | "both";
+export const STONE_FACES: StoneFace[] = ["front", "back", "both"];
+export const STONE_FACE_LABEL: Record<StoneFace, string> = { front: "One side", back: "Other side", both: "Both sides" };
+export const STONE_PRICE_DEFAULT = 65;
+export const STONE_WALL_H_DEFAULT = 36;
+/** The BBQ builder's stone colours (same pictures), used when Settings hasn't changed them */
+export const STONE_COLORS: { name: string; hex: string; img?: string }[] = [
+  { name: "Ravenna Beige", hex: "#c8b19b", img: "/bbq/stone/ravenna-beige.webp" },
+  { name: "Sierra Sands", hex: "#998979", img: "/bbq/stone/sierra-sands.webp" },
+  { name: "Jura Slate", hex: "#907961", img: "/bbq/stone/jura-slate.webp" },
+  { name: "Monterey Black", hex: "#4c4e52", img: "/bbq/stone/monterey-black.webp" },
+  { name: "Midnight Eclipse", hex: "#959a9c", img: "/bbq/stone/midnight-eclipse.webp" },
+];
+const STONE_WORDS = /\bcmu\b|masonry/i;
+/** A poured-grout CMU (8x8x16 concrete block) wall, not a Belgard Easton / Weston one: shows as plain gray block (David 2026-12-15) */
+export const isCmuWall = (p: DrawP) => !!p && STONE_WORDS.test(p.name);
+/** CMU block in 3D: plain gray concrete, 16" long, 8" tall */
+export const CMU_GRAY = "#9b9a96", CMU_L_IN = 16, CMU_H_IN = 8;
+/** Whether a wall item can take stacked stone, and its price / cost per sq ft of facing */
+export function stoneOf(p: DrawP): { price: number; cost: number } | null {
+  if (!p || p.unit === "SQFT") return null;
+  const d = drawOf(p);
+  if (d?.stone === false || (!d?.stone && !STONE_WORDS.test(p.name))) return null;
+  return { price: d?.stonePrice ?? STONE_PRICE_DEFAULT, cost: d?.stoneCost ?? 0 };
+}
+/** The wall's height in inches for its stone: the height picked on the wall, else the item's name ("3 FT CMU…"), else 3 ft */
+export function stoneWallH(s: Pick<Shape, "wallH">, p: DrawP) {
+  const bl = blockOf(p);
+  if (bl) return wallLayers(s.wallH, bl.h) * bl.h;
+  if (s.wallH) return s.wallH;
+  const m = p?.name.match(/(\d+(?:\.\d+)?)\s*(?:ft|foot|feet|')(?![a-z])/i);
+  const ft = m ? Number(m[1]) : 0;
+  return ft > 0 && ft <= 20 ? ft * 12 : STONE_WALL_H_DEFAULT;
+}
+/** Sq ft of stone on one wall: length (ft) × height × 1 or 2 sides */
+export const stoneSqft = (lengthFt: number, heightIn: number, face: StoneFace) => lengthFt * (heightIn / 12) * (face === "both" ? 2 : 1);
+/** "40 ft of wall × 3 ft tall, both sides" */
+export function stoneNote(walls: { ft: number; heightIn: number; face: StoneFace }[]) {
+  const ft = Math.round(walls.reduce((a, w) => a + w.ft, 0) * 10) / 10;
+  const same = walls.every((w) => w.heightIn === walls[0].heightIn && (w.face === "both") === (walls[0].face === "both"));
+  if (walls.length && same) return `${ft.toLocaleString("en-US")} ft of wall × ${FT_IN(walls[0].heightIn)} tall, ${walls[0].face === "both" ? "both sides" : "one side"}`;
+  return `${ft.toLocaleString("en-US")} ft of wall (${walls.length} walls)`;
+}
+
+/** Every wall with stone on it, added up into one quote line per colour (and price): sq ft rounded up to a whole foot */
+export function stoneGroups(shapes: Shape[], productOf: (id: string) => DrawP, measured: Map<string, { measure: number; perimeter: number }>) {
+  const out = new Map<string, { color: string; price: number; cost: number; sqft: number; section: string | null; walls: { ft: number; heightIn: number; face: StoneFace }[] }>();
+  for (const s of shapes) {
+    if (!s.stone || (s.kind !== "line" && s.kind !== "area") || isReference(s.category)) continue;
+    const pr = s.items.map((it) => productOf(it.productId)).find((x) => stoneOf(x)), st = stoneOf(pr), mm = measured.get(s.id);
+    if (!pr || !st || !mm) continue;
+    const ft = s.kind === "line" ? mm.measure : mm.perimeter, heightIn = stoneWallH(s, pr), color = s.stone.color || STONE_COLORS[0].name;
+    const key = `${color}|${st.price}|${st.cost}`, g = out.get(key) ?? { color, price: st.price, cost: st.cost, sqft: 0, section: pr.section ?? null, walls: [] };
+    g.sqft += stoneSqft(ft, heightIn, s.stone.face); g.walls.push({ ft, heightIn, face: s.stone.face }); out.set(key, g);
+  }
+  return [...out.values()].map((g) => ({ ...g, sqft: Math.ceil(g.sqft - 1e-6) })).filter((g) => g.sqft > 0);
+}
+export const STONE_LINE_NAME = "Stacked stone wall facing";
+
+/** Travertine wall caps (David 2026-12-15): 12" x 12" caps along the top of a masonry wall, so one cap per foot (rounded up).
+ *  Priced $20 per linear ft, install and material. */
+export const CAP_IN = 12, CAP_PRICE_DEFAULT = 20;
+export const CAP_LINE_NAME = "Travertine wall cap (12\" x 12\")";
+export const capLineName = (color: string) => `Travertine wall cap (12" x 12", ${color})`;
+/** The cap's travertine colour (Ivory unless picked) */
+export const capColor = (key: string | null | undefined) => TRAVERTINE_COLORS.find((c) => c.key === key) ?? TRAVERTINE_COLORS[0];
+export function capOf(p: DrawP): { price: number; cost: number } | null {
+  if (!stoneOf(p)) return null;
+  const d = drawOf(p);
+  return { price: d?.capPrice ?? CAP_PRICE_DEFAULT, cost: d?.capCost ?? 0 };
+}
+export const capsFor = (lengthFt: number) => Math.max(0, Math.ceil((lengthFt * 12) / CAP_IN - 1e-6));
+/** Every capped wall added up into one quote line per price */
+export function capGroups(shapes: Shape[], productOf: (id: string) => DrawP, measured: Map<string, { measure: number; perimeter: number }>) {
+  const out = new Map<string, { price: number; cost: number; caps: number; ft: number; section: string | null; color: string }>();
+  for (const s of shapes) {
+    if (!s.cap || (s.kind !== "line" && s.kind !== "area") || isReference(s.category)) continue;
+    const pr = s.items.map((it) => productOf(it.productId)).find((x) => capOf(x)), c = capOf(pr), mm = measured.get(s.id);
+    if (!pr || !c || !mm) continue;
+    const color = capColor(s.capColor).name, ft = s.kind === "line" ? mm.measure : mm.perimeter, key = `${color}|${c.price}|${c.cost}`;
+    const g = out.get(key) ?? { ...c, caps: 0, ft: 0, section: pr.section ?? null, color };
+    g.caps += capsFor(ft); g.ft += ft; out.set(key, g);
+  }
+  return [...out.values()].filter((g) => g.caps > 0);
 }
 
 /** A short summary of the quantity rule, for lists ("1 ton per 110 sq ft · +5% waste") */

@@ -125,25 +125,9 @@ export const openEntry = (userId: string) => db.timeEntry.findFirst({ where: { u
 
 type Pos = { lat: number; lng: number; accuracy: number } | null;
 
-const feetOrMiles = (ft: number) => ft >= 5280 ? `${(ft / 5280).toFixed(1)} miles` : `${ft.toLocaleString()} ft`;
-/** Phones with Precise Location off (iPhone) only share a spot to within a few miles, fuzzed on purpose. */
-export const ROUGH_FIX_FT = 1500;
-
-/** Why a clock-in was refused, worded so the rep knows what to fix: their phone's location, or the event's map pin. */
-export function clockInTooFar(distance: number, accuracyFt: number, event: { name: string; venue: string | null }) {
-  const where = event.venue || event.name;
-  if (accuracyFt > ROUGH_FIX_FT) {
-    return `Your phone is only sharing a rough location (within about ${feetOrMiles(accuracyFt)}), so RyzeOS can't tell you're at ${where}. ` +
-      "Turn on Precise Location: iPhone Settings → Privacy & Security → Location Services → RyzeOS (or Safari Websites) → Precise Location on. " +
-      "Then step outside or away from the building for a moment and try again.";
-  }
-  return `RyzeOS has you about ${feetOrMiles(distance)} from ${where}'s map pin. If you're not there yet, clock in when you arrive. ` +
-    "If you're already at the booth, the pin is in the wrong place: ask your events manager to open the event and tap \"Move the spot to where I am\".";
-}
-
 /**
- * Clock in at an event. Only at the booth (David, 2026-12-08: "block them from clocking in if they aren't at the event"):
- * the phone must share its location, the event must have an exact map spot, and they must be within its radius.
+ * Clock in at an event. Always allowed while the event is running today (David 2026-12-12 replaced the 2026-12-08
+ * "only at the booth" rule); the phone's spot is saved as the clock-in pin.
  */
 export async function clockIn(userId: string, eventId: string, pos: Pos) {
   if (await db.timeEntry.findFirst({ where: { userId, clockOutAt: null } })) throw new Error("You're already clocked in.");
@@ -151,17 +135,13 @@ export async function clockIn(userId: string, eventId: string, pos: Pos) {
   if (!event) throw new Error("That event isn't running today.");
   const now = new Date(), day = todayAz(now);
   if (now >= new Date(azAt(day, event.closesAt).getTime())) throw new Error(`${event.name} closed at ${hhmmLabel(event.closesAt)} today.`);
-  if (!hasFence(event)) throw new Error(`${event.name} doesn't have its exact spot on the map yet, so clock-in is locked. Ask your events manager to fix the address, or to tap "Use my location here" on the event at the booth.`);
-  if (!pos) throw new Error("RyzeOS needs your location to clock you in. Turn on Location for RyzeOS (iPhone: Settings → RyzeOS → Location → While Using; Android: tap the lock icon by ryzeos.net → Location → Allow), then try again at the booth.");
-  const distance = feetBetween(pos, { lat: event.latitude!, lng: event.longitude! });
-  const accuracyFt = Math.round(pos.accuracy * 3.28);
-  if (distance - Math.min(accuracyFt, 1500) > event.radiusFeet) {
-    await audit(userId, "event", eventId, "clock_in_blocked", { distance, accuracyFt, lat: pos.lat, lng: pos.lng, spot: event.locationSource });
-    throw new Error(clockInTooFar(distance, accuracyFt, event));
-  }
+  // No distance check (David 2026-12-12: "instead of having it mandatory that they're in the area ... it creates a pinpoint on
+  // a map that we can see"). Clock-in always works; where the phone was is saved so managers can see it on the map.
+  const distance = pos && event.latitude != null && event.longitude != null ? feetBetween(pos, { lat: event.latitude, lng: event.longitude }) : null;
   const staff = await db.eventStaff.findUnique({ where: { userId }, omit: HOME_OMIT });
   const entry = await db.timeEntry.create({ data: { userId, eventId, clockInAt: now, hourlyRate: staff?.hourlyRate ?? 0,
-    inLat: pos.lat, inLng: pos.lng, inDistanceFt: distance, lastSeenAt: now, lastSeenInsideAt: now } });
+    inLat: pos?.lat ?? null, inLng: pos?.lng ?? null, inDistanceFt: distance, lastSeenAt: now, lastSeenInsideAt: now,
+    flag: pos ? null : "The phone didn't share a location at clock-in, so there's no pin." } });
   await db.eventShift.upsert({ where: { eventId_userId: { eventId, userId } }, update: {}, create: { eventId, userId } });
   await audit(userId, "time_entry", entry.id, "clock_in", { eventId, distance });
   return entry;
@@ -179,9 +159,6 @@ export async function clockOut(entryId: string, by: string | null, reason: keyof
 }
 
 /** After this long without hearing from the phone, we can't say when they left. */
-const LOST_TRACK_MINUTES = 15;
-/** How long the phone must keep reporting them away from the booth before the geofence clocks them out. */
-const LEAVE_MINUTES = 5;
 
 /**
  * The phone reports where it is while the app is open. Inside the geofence: remember it. Outside: clock them out.
@@ -202,36 +179,9 @@ export async function ping(userId: string, entryId: string, pos: { lat: number; 
       return { clockedOut: true as const, why: `${ev.name} closed, and the ${graceMinutes} minutes to break down the booth are up, so you were clocked out at ${timeLabel(done)}.` };
     }
   }
-  if (!ev || !hasFence(ev)) { await db.timeEntry.update({ where: { id: entryId }, data: { lastSeenAt: now } }); return { clockedOut: false as const, distance: null }; }
-  // "Inside" = near the event's map pin, or near where they clocked in. Clock-in already checked they were at the booth,
-  // so if the pin is a little off (a big park or ballpark), standing still where they clocked in never counts as leaving.
-  const pin = feetBetween(pos, { lat: ev.latitude!, lng: ev.longitude! });
-  const fromClockIn = entry.inLat != null && entry.inLng != null ? feetBetween(pos, { lat: entry.inLat, lng: entry.inLng }) : Infinity;
-  const distance = Math.min(pin, fromClockIn);
-  // Phone locations wobble, so a reading only counts as "gone" when even its error margin is outside the fence.
-  const slack = Math.min(Math.max(pos.accuracy * 3.28, 150), 1500);
-  const inside = distance <= ev.radiusFeet + slack;
-  if (inside || pos.accuracy > 2000) {
-    await db.timeEntry.update({ where: { id: entryId }, data: { lastSeenAt: now, ...(inside && pos.accuracy <= 2000 ? { lastSeenInsideAt: now } : {}) } });
-    return { clockedOut: false as const, distance };
-  }
-  // One stray reading never clocks anyone out (David 2026-12-09: a brand ambassador was clocked out right after clocking
-  // in without moving). They must have been away for LEAVE_MINUTES, i.e. several readings in a row, first.
-  if (now.getTime() - (entry.lastSeenInsideAt ?? entry.clockInAt).getTime() < LEAVE_MINUTES * 60_000) {
-    await db.timeEntry.update({ where: { id: entryId }, data: { lastSeenAt: now } });
-    return { clockedOut: false as const, distance };
-  }
-  const lastInside = entry.lastSeenInsideAt ?? entry.clockInAt;
-  // Paid no later than the end of breakdown time (closing + Settings › Events minutes).
-  const close = new Date(azAt(todayAz(entry.clockInAt), ev.closesAt).getTime() + (await eventConfig()).graceMinutes * 60_000);
-  const gapMin = (now.getTime() - lastInside.getTime()) / 60_000;
-  // Paid until the last time they were seen at the booth (the wait above shouldn't add minutes), unless the app lost track.
-  const left = gapMin <= LOST_TRACK_MINUTES ? lastInside : now;
-  const at = left < close ? left : close;
-  const flag = gapMin > LOST_TRACK_MINUTES
-    ? `The app last saw them at the event at ${timeLabel(lastInside)} and next saw them away at ${timeLabel(now)}. Check when they really left.` : null;
-  await clockOut(entryId, null, "left_area", { at, pos, flag });
-  return { clockedOut: true as const, why: `You left ${ev.venue || ev.name}, so you were clocked out at ${timeLabel(at)}.` };
+  // Leaving the area no longer clocks anyone out (David 2026-12-12): pings only keep "last seen" and catch closing time above.
+  await db.timeEntry.update({ where: { id: entryId }, data: { lastSeenAt: now } });
+  return { clockedOut: false as const, distance: null };
 }
 
 /** Anyone still on the clock 15 minutes (Settings › Events) after closing is clocked out then; that time is paid for breaking down the booth. */
@@ -346,7 +296,7 @@ export async function payReport(period: { from: string; to: string }, opts: { us
   const staff = await db.eventStaff.findMany({ where: opts.userId ? { userId: opts.userId } : {}, include: { user: { select: { id: true, name: true, active: true, deletedAt: true } } } });
   const ids = staff.map((s) => s.userId);
   const [entries, deals] = await Promise.all([
-    db.timeEntry.findMany({ where: { userId: { in: ids }, clockInAt: { gte: start, lt: end } }, orderBy: { clockInAt: "asc" }, include: { event: { select: { id: true, name: true } } } }),
+    db.timeEntry.findMany({ where: { userId: { in: ids }, clockInAt: { gte: start, lt: end } }, orderBy: { clockInAt: "asc" }, include: { event: { select: { id: true, name: true, latitude: true, longitude: true } } } }),
     eventDeals({ OR: [{ eventWorkerId: { in: ids } }, { eventWorker2Id: { in: ids } }] }, now),
   ]);
   const inP = (d: Date | null) => !!d && d >= start && d < end;
@@ -411,7 +361,7 @@ export async function clockCardFor(userId: string) {
   const open = events.filter((e) => now < azAt(day, e.closesAt));
   const mine = open.length ? await db.eventShift.findFirst({ where: { userId, eventId: { in: open.map((e) => e.id) } } }) : null;
   return {
-    entry: entry ? { id: entry.id, eventName: entry.event?.name ?? "Event", since: entry.clockInAt.toISOString(), sinceLabel: timeLabel(entry.clockInAt), fenced: !!entry.event && hasFence(entry.event) } : null,
+    entry: entry ? { id: entry.id, eventName: entry.event?.name ?? "Event", since: entry.clockInAt.toISOString(), sinceLabel: timeLabel(entry.clockInAt), fenced: false } : null,
     events: open.map((e) => ({ id: e.id, name: e.name, venue: e.venue, hours: `${hhmmLabel(e.opensAt)}–${hhmmLabel(e.closesAt)}` })),
     defaultEventId: mine?.eventId ?? null,
   };

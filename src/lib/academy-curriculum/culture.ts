@@ -34,7 +34,6 @@ export const CULTURE_COURSES: AsmCourse[] = [
     "events_manager",
     "event_staff",
     "marketing_manager",
-    "installer",
     "pergola_installer"
    ],
    "dueDays": 30
@@ -338,7 +337,6 @@ export const CULTURE_COURSES: AsmCourse[] = [
     "events_manager",
     "event_staff",
     "marketing_manager",
-    "installer",
     "pergola_installer"
    ],
    "dueDays": 30
@@ -704,7 +702,6 @@ export const CULTURE_COURSES: AsmCourse[] = [
     "events_manager",
     "event_staff",
     "marketing_manager",
-    "installer",
     "pergola_installer"
    ],
    "dueDays": 30
@@ -1136,7 +1133,6 @@ export const CULTURE_COURSES: AsmCourse[] = [
     "events_manager",
     "event_staff",
     "marketing_manager",
-    "installer",
     "pergola_installer"
    ],
    "dueDays": 30
@@ -1436,7 +1432,6 @@ export const CULTURE_COURSES: AsmCourse[] = [
     "events_manager",
     "event_staff",
     "marketing_manager",
-    "installer",
     "pergola_installer"
    ],
    "dueDays": 30
@@ -1879,7 +1874,6 @@ export const CULTURE_COURSES: AsmCourse[] = [
     "events_manager",
     "event_staff",
     "marketing_manager",
-    "installer",
     "pergola_installer"
    ],
    "dueDays": 30
@@ -2311,7 +2305,6 @@ export const CULTURE_COURSES: AsmCourse[] = [
     "events_manager",
     "event_staff",
     "marketing_manager",
-    "installer",
     "pergola_installer"
    ],
    "dueDays": 30
@@ -2677,7 +2670,6 @@ export const CULTURE_COURSES: AsmCourse[] = [
     "events_manager",
     "event_staff",
     "marketing_manager",
-    "installer",
     "pergola_installer"
    ],
    "dueDays": 30
@@ -3043,7 +3035,6 @@ export const CULTURE_COURSES: AsmCourse[] = [
     "events_manager",
     "event_staff",
     "marketing_manager",
-    "installer",
     "pergola_installer"
    ],
    "dueDays": 30

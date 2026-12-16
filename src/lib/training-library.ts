@@ -148,7 +148,7 @@ export const LESSONS: Lesson[] = [
       { title: "Fill it with a product", shot: "drawing-fill",
         body: "Tap **Products**, tap the product (a turf, a paver, gravel…), then tap inside the area. It fills with that product and tells you the square feet.\n\nTurf always draws in **15 ft wide rolls** so the quote charges full rolls, the way we buy it." },
       { title: "Make the quote", shot: "drawing-quote",
-        body: "The purple **Quote** button at the top keeps a running total. Tap it to see every line, pick **A new quote** (or one of their open quotes) and tap **Make quote**.\n\nEvery drawing quote adds **Operations & Logistics** automatically, and the drawing's picture goes on the quote, the proposal and the crew's work order." },
+        body: "The purple **Quote** button at the top never shows a price, so the customer can watch you draw. Tap it to see every line and the total, pick **A new quote** (or one of their open quotes) and tap **Make quote**.\n\nEvery drawing quote adds **Operations & Logistics** automatically, and the drawing's picture goes on the quote, the proposal and the crew's work order." },
       { title: "Show it in 3D",
         body: "Tap **3D View** to walk the customer around their yard, with their pergola or BBQ design placed in it." },
     ],
@@ -488,7 +488,7 @@ export const LESSONS: Lesson[] = [
     summary: "Move one appointment to another rep.",
     steps: [
       { title: "Change rep", shot: "of-changerep",
-        body: "On the customer page, on the appointment card, tap **✏️ Change rep**, pick the rep (it shows who's busy or off) and tap **Save**. Only Sales Reps are listed. The new rep is alerted and the customer is told who's coming." },
+        body: "On the customer page, on the appointment card, tap **✏️ Change rep**, pick the rep (it shows who's off, and who already has an appointment then; you can still pick them) and tap **Save**. Only Sales Reps are listed. The new rep is alerted and the customer is told who's coming." },
     ],
   },
   {

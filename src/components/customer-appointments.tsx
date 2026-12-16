@@ -157,7 +157,7 @@ async function whoConfirmed(ids: string[]): Promise<Record<string, string>> {
   return out;
 }
 
-/** For each appointment, the reps who are already booked (or off) at that time, with a short reason. */
+/** For each appointment, the reps who are off then (can't pick) or already booked then (can still pick, heads-up only), with a short reason. */
 async function busyReps(appts: { id: string; startAt: Date; endAt: Date }[]) {
   const out: Record<string, Record<string, string>> = {};
   if (!appts.length) return out;
@@ -171,7 +171,7 @@ async function busyReps(appts: { id: string; startAt: Date; endAt: Date }[]) {
     const m: Record<string, string> = (out[a.id] = {});
     const overlaps = (x: { startAt: Date; endAt: Date }) => x.startAt < a.endAt && x.endAt > a.startAt;
     for (const t of off) if (overlaps(t) && (!m[t.userId] || !t.source)) m[t.userId] = t.source === "google" ? "Busy (Google Calendar)" : "Time off";
-    for (const o of others) if (overlaps(o)) for (const id of [o.assignedToId, ...o.shadows.map((s) => s.id)]) if (id && !m[id]) m[id] = `Busy: ${o.customer.displayName}`;
+    for (const o of others) if (overlaps(o)) for (const id of [o.assignedToId, ...o.shadows.map((s) => s.id)]) if (id && !m[id]) m[id] = `Also has ${o.customer.displayName}`;
   }
   return out;
 }

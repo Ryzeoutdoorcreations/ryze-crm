@@ -340,3 +340,101 @@ export function closeStroke(pts: XY[], tol: number): XY[] | null {
 export function circlePoints(c: XY, r: number, n = 48): XY[] {
   return Array.from({ length: n }, (_, i) => { const t = (i / n) * Math.PI * 2; return [c[0] + r * Math.sin(t), c[1] - r * Math.cos(t)] as XY; });
 }
+
+// ───── Arcs (David 2026-12-15) ─────
+// A curved side is saved as real points along a circle (one every 3°, at least 12), so every measurement, fill, hole, turf roll,
+// quote picture and 3D model uses the true curve without knowing about arcs. Shape.arcPts lists which point numbers are
+// those in-between points; the rest are the corners. `h` is how far the curve's middle stands off the straight line
+// between its two corners (feet; + is to the left of corner a → b on screen, i.e. along edgeNormal(a, b)).
+
+/** The points strictly between corners a and b on a circular arc that bulges `h` feet from the straight side. */
+export function arcPoints(a: XY, b: XY, h: number): XY[] {
+  const c = dist(a, b);
+  if (c < 1e-6 || Math.abs(h) < 1e-3) return [];
+  const phi = 2 * Math.atan((2 * h) / c), R = (c * c / 4 + h * h) / (2 * h);
+  const n = Math.max(12, Math.min(72, Math.ceil(Math.abs(2 * phi) / (Math.PI / 60))));
+  const u: XY = [(b[0] - a[0]) / c, (b[1] - a[1]) / c], nr = edgeNormal(a, b), M: XY = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const C: XY = [M[0] + nr[0] * (h - R), M[1] + nr[1] * (h - R)], out: XY[] = [];
+  for (let i = 1; i < n; i++) {
+    const t = -phi + (2 * phi * i) / n, cs = R * Math.cos(t), sn = R * Math.sin(t);
+    out.push([C[0] + nr[0] * cs + u[0] * sn, C[1] + nr[1] * cs + u[1] * sn]);
+  }
+  return out;
+}
+/** How long the curve is (the arc, not the straight line under it). */
+export function arcLength(c: number, h: number) {
+  if (c < 1e-9) return 0;
+  if (Math.abs(h) < 1e-6) return c;
+  const phi = 2 * Math.atan((2 * Math.abs(h)) / c), R = (c * c / 4 + h * h) / (2 * Math.abs(h));
+  return 2 * R * phi;
+}
+/** The bulge that gives a curve of length L over a straight side c (L ≤ c is straight). Up to a half circle and beyond. */
+export function bulgeForLength(c: number, L: number) {
+  if (L <= c + 1e-6) return 0;
+  let lo = 0, hi = c / 2;
+  while (arcLength(c, hi) < L && hi < c * 50) hi *= 2;
+  for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (arcLength(c, m) < L) lo = m; else hi = m; }
+  return (lo + hi) / 2;
+}
+/** Which point numbers are corners (everything not in arcPts). */
+export function cornerIdx(n: number, arcPts?: number[] | null): number[] {
+  if (!arcPts?.length) return Array.from({ length: n }, (_, i) => i);
+  const set = new Set(arcPts);
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) if (!set.has(i)) out.push(i);
+  return out;
+}
+export type Side = { k: number; a: number; b: number; inner: number[]; h: number; len: number; apex: XY };
+/** The signed bulge of a curved side, read off its in-between points (the furthest one from the straight side). */
+function bulgeOf(A: XY, B: XY, inner: XY[]) {
+  const nr = edgeNormal(A, B);
+  let h = 0;
+  for (const q of inner) { const d = (q[0] - A[0]) * nr[0] + (q[1] - A[1]) * nr[1]; if (Math.abs(d) > Math.abs(h)) h = d; }
+  return h;
+}
+/** The sides of a line or outline, corner to corner: straight ones and curved ones (with their length and middle). */
+export function sidesOf(pts: XY[], closed: boolean, arcPts?: number[] | null): Side[] {
+  const n = pts.length, cs = cornerIdx(n, arcPts), out: Side[] = [];
+  if (cs.length < 1 || n < 2) return out;
+  const count = closed && cs.length >= 2 ? cs.length : cs.length - 1;
+  for (let k = 0; k < count; k++) {
+    const a = cs[k], b = cs[(k + 1) % cs.length];
+    const inner: number[] = [];
+    for (let i = a + 1; i !== (b === 0 ? n : b) && i < n; i++) inner.push(i);
+    const A = pts[a], B = pts[b], c = dist(A, B), h = inner.length ? bulgeOf(A, B, inner.map((i) => pts[i])) : 0, nr = edgeNormal(A, B);
+    out.push({ k, a, b, inner, h, len: inner.length ? arcLength(c, h) : c, apex: [(A[0] + B[0]) / 2 + nr[0] * h, (A[1] + B[1]) / 2 + nr[1] * h] });
+  }
+  return out;
+}
+/** Rebuilds a line from its corners, with side k bent by h (others keep their curves). Returns the points and arcPts. */
+export function bendSide(pts: XY[], closed: boolean, arcPts: number[] | null | undefined, k: number, h: number): { pts: XY[]; arcPts: number[] } {
+  const sides = sidesOf(pts, closed, arcPts), cs = cornerIdx(pts.length, arcPts), out: XY[] = [], arcs: number[] = [];
+  cs.forEach((ci, j) => {
+    out.push(pts[ci]);
+    const s = sides[j];
+    if (!s) return;
+    const mid = s.k === k ? arcPoints(pts[s.a], pts[s.b], h) : s.inner.map((i) => pts[i]);
+    for (const q of mid) { arcs.push(out.length); out.push(q); }
+  });
+  return { pts: out, arcPts: arcs };
+}
+/**
+ * After corners move (a corner dragged, a side pushed or typed, the shape turned, stretched or flipped), every curved
+ * side is redrawn as a true arc through its corners. It keeps its old bend for its size; the in-between points only
+ * say which way it now bows (so a flipped shape bows the flipped way).
+ */
+export function refitArcs(before: XY[], after: XY[], closed: boolean, arcPts?: number[] | null): XY[] {
+  if (!arcPts?.length || before.length !== after.length) return after;
+  const out = after.slice();
+  for (const s of sidesOf(before, closed, arcPts)) {
+    if (!s.inner.length) continue;
+    const A0 = before[s.a], B0 = before[s.b], A = after[s.a], B = after[s.b], c0 = dist(A0, B0), c = dist(A, B);
+    if (c0 < 1e-9 || c < 1e-9) continue;
+    const same = s.inner.every((i) => before[i][0] === after[i][0] && before[i][1] === after[i][1]);
+    const sign = same ? Math.sign(s.h) : Math.sign(bulgeOf(A, B, s.inner.map((i) => after[i]))) || Math.sign(s.h);
+    const mid = arcPoints(A, B, sign * Math.abs(s.h) * (c / c0));
+    if (mid.length !== s.inner.length) continue;
+    s.inner.forEach((i, j) => { out[i] = mid[j]; });
+  }
+  return out;
+}

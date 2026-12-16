@@ -25,6 +25,7 @@ import { applyDiscount, optionTotals } from "./quote-math";
 import { designComplete, missingItems, parseColors, parseList, allPergolaLines, pergolasOf, pergolaImageSource, type PergolaChoices, type PergolaCosts, type PergolaDesign, type PergolaPrices } from "./pergola-design";
 import { jobAddress, planFromLines, quoteWorkLines, type DraftLine, type WorkLine } from "./purchasing";
 import { PROPERTY_ORDER } from "@/lib/properties";
+import { chosenOption } from "./option-designs";
 
 export const PERGOLA_STAGES = [
   { key: "site_visit", name: "Site visit needed", hint: "Contact the client to set up a site visit", color: "#d97706" },
@@ -239,26 +240,43 @@ export async function quoteHasPergola(quoteId: string) {
   return lines.some((l) => isPergolaLine(l, styles));
 }
 
-/** Why a pergola quote can't go to the client yet, or null when it can (no pergola, or the 3D design is complete). */
-export async function pergolaSendBlock(quoteId: string) {
-  const q = await db.quote.findUnique({ where: { id: quoteId }, select: { pergolaDesign: true } });
-  const list = pergolasOf(q?.pergolaDesign);
-  const open = (list.length ? list : [null]).map((d, n) => ({ n, d })).find((x) => !designComplete(x.d));
-  if (!open || !(await quoteHasPergola(quoteId))) return null;
-  return `This quote has a pergola. Finish the 3D pergola design${list.length > 1 ? ` for pergola ${open.n + 1}` : ""} first (still needed: ${missingItems(open.d).join(", ")}).`;
+/** Does this option have a pergola line? */
+export async function optionHasPergola(optionId: string) {
+  const [styles, lines] = await Promise.all([galleryStyles(), db.quoteLineItem.findMany({ where: { optionId }, select: { name: true, section: true } })]);
+  return lines.some((l) => isPergolaLine(l, styles));
 }
 
-/** The pergola design for an install's contract, for the installer's work order. */
+/**
+ * Why a pergola quote can't go to the client yet, or null when it can. Every option with a pergola line (or a started
+ * design) needs its own finished 3D design (each option has its own, David 2026-12-15).
+ */
+export async function pergolaSendBlock(quoteId: string) {
+  const [styles, options] = await Promise.all([galleryStyles(), db.quoteOption.findMany({ where: { quoteId }, orderBy: { order: "asc" },
+    select: { name: true, pergolaDesign: true, lineItems: { select: { name: true, section: true } } } })]);
+  for (const o of options) {
+    const list = pergolasOf(o.pergolaDesign);
+    if (!list.length && !o.lineItems.some((l) => isPergolaLine(l, styles))) continue;
+    const open = (list.length ? list : [null]).map((d, n) => ({ n, d })).find((x) => !designComplete(x.d));
+    if (!open) continue;
+    const where = options.length > 1 ? ` on ${o.name}` : "";
+    return `This quote has a pergola${where}. Finish the 3D pergola design${list.length > 1 ? ` for pergola ${open.n + 1}` : ""}${where} first (still needed: ${missingItems(open.d).join(", ")}).`;
+  }
+  return null;
+}
+
+/** The pergola design for an install's contract (the option the customer approved), for the installer's work order. */
 export async function pergolaDesignFor(contractId: string | null) {
   if (!contractId) return null;
-  const c = await db.contract.findUnique({ where: { id: contractId }, select: { quote: { select: { id: true, pergolaDesign: true,
-    images: { where: { source: { startsWith: "pergola3d" } }, select: { id: true, source: true, createdAt: true }, orderBy: { createdAt: "desc" } } } } } });
-  if (!c?.quote?.pergolaDesign) return null;
-  const imgs = c.quote.images;
-  // every pergola on the quote (David 2026-12-05: more than one); `design` / `imageId` stay pergola 1's
-  const all = pergolasOf(c.quote.pergolaDesign).map((design, n) => { const im = imgs.find((x) => x.source === pergolaImageSource(n));
+  const c = await db.contract.findUnique({ where: { id: contractId }, select: { quote: { select: { id: true, approvedOptionId: true,
+    options: { orderBy: { order: "asc" }, select: { id: true, selected: true, pergolaDesign: true } },
+    images: { where: { source: { startsWith: "pergola3d" } }, select: { id: true, source: true, optionId: true, createdAt: true }, orderBy: { createdAt: "desc" } } } } } });
+  const opt = c?.quote ? chosenOption(c.quote.options, c.quote.approvedOptionId, "pergola") : null;
+  if (!c?.quote || !opt?.pergolaDesign) return null;
+  const imgs = c.quote.images.filter((x) => x.optionId === opt.id);
+  // every pergola on the option (David 2026-12-05: more than one); `design` / `imageId` stay pergola 1's
+  const all = pergolasOf(opt.pergolaDesign).map((design, n) => { const im = imgs.find((x) => x.source === pergolaImageSource(n));
     return { design, imageId: im?.id ?? null, imageAt: im?.createdAt.getTime() ?? 0 }; });
-  return { ...all[0], all };
+  return { ...all[0], all, optionId: opt.id };
 }
 
 // ───────────── Pergola prices on the quote (David, 2026-12-03) ─────────────
@@ -274,22 +292,18 @@ export async function pergolaCosts(): Promise<PergolaCosts> {
 }
 
 /**
- * Writes the design's lines onto the quote so the rep doesn't type anything: pergola by the sq ft, attached charge, posts,
- * fans, lights, privacy wall, and the permit choice. They go on the option that already has them (else the first option)
- * and are rebuilt on every design save; the rep's other lines are left alone.
+ * Writes the design's lines onto its option so the rep doesn't type anything: pergola by the sq ft, attached charge, posts,
+ * fans, lights, privacy wall, and the permit choice. They're rebuilt on every design save; the rep's other lines are left
+ * alone, and other options (each with their own design) aren't touched.
  */
-/** `prefer`: the option the lines go in (the site drawing's own option when built inside the drawing). */
-export async function syncPergolaLines(quoteId: string, design: PergolaDesign | PergolaDesign[], prefer?: string | null) {
+export async function syncPergolaLines(quoteId: string, design: PergolaDesign | PergolaDesign[], optionId: string) {
   const [prices, costs] = await Promise.all([pergolaPrices(), pergolaCosts()]);
   const lines = allPergolaLines(Array.isArray(design) ? design : [design], prices, costs);
-  const options = await db.quoteOption.findMany({ where: { quoteId }, orderBy: { order: "asc" }, select: { id: true, lineItems: { where: { designKey: DESIGN_KEY }, select: { id: true }, take: 1 } } });
-  let optionId = (prefer && options.some((o) => o.id === prefer) ? prefer : null) ?? options.find((o) => o.lineItems.length)?.id ?? options[0]?.id;
-  if (!optionId) optionId = (await db.quoteOption.create({ data: { quoteId, name: "Option A", order: 0, selected: true } })).id;
   const base = await db.quoteLineItem.aggregate({ where: { optionId, designKey: null }, _max: { order: true } });
   const start = (base._max.order ?? -1) + 1;
   await db.$transaction([
-    db.quoteLineItem.deleteMany({ where: { option: { quoteId }, designKey: DESIGN_KEY } }),
-    db.quoteLineItem.createMany({ data: lines.map((l) => ({ ...l, order: start + l.order, optionId: optionId!, designKey: DESIGN_KEY })) }),
+    db.quoteLineItem.deleteMany({ where: { optionId, designKey: DESIGN_KEY } }),
+    db.quoteLineItem.createMany({ data: lines.map((l) => ({ ...l, order: start + l.order, optionId, designKey: DESIGN_KEY })) }),
   ]);
   // Operations & Logistics once per quote, in-town or out-of-town (David 2026-12-09: designer-only quotes had none)
   await ensureOps(quoteId).catch((e) => console.error("ops line", e));

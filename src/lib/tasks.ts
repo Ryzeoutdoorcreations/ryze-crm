@@ -71,7 +71,9 @@ export async function tasksByDay(s: { user: { id: string; role: { ownRecordsOnly
   const scope = everyone && !s.user.role.ownRecordsOnly ? {} : mineWhere(s.user.id);
   const showsToday = today >= from && today < addDays(from, count);
   const tasks = await db.task.findMany({
-    where: { ...scope, OR: [{ dueAt: { gte: start, lt: end } }, ...(showsToday ? [{ completedAt: null, dueAt: { lt: start } }] : [])] },
+    // AND, not a spread: "mine" is itself an OR, and a second OR key in the same object silently replaced it,
+    // so everyone's tasks and follow-ups showed on every person's calendar (Matt, 2026-12-14).
+    where: { AND: [scope, { OR: [{ dueAt: { gte: start, lt: end } }, ...(showsToday ? [{ completedAt: null, dueAt: { lt: start } }] : [])] }] },
     orderBy: [{ hasTime: "desc" }, { dueAt: "asc" }], take: 500,
     include: { customer: { select: { id: true, displayName: true } }, createdBy: { select: { id: true, name: true } }, assignees: { include: { user: { select: { id: true, name: true } } } } } });
   const map = new Map<string, typeof tasks>();

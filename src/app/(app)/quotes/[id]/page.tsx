@@ -15,10 +15,11 @@ import { goodleapPlans, concession } from "@/lib/goodleap-plans";
 import { addLine, addOption, approveDiscount, copyQuote, deleteLine, deleteQuote, deleteOption, approveIncentive, presentQuote, renameOption, sendQuote, setDiscount, setGoodleapPlan, setIncentive, setLineSelection, setOutOfTown, setRaise, setWorkDescription, updateLine, uploadYardPhoto } from "../actions";
 import { townRates } from "@/lib/out-of-town";
 import { selectionsForLines, type LineSelectionView } from "@/lib/selections";
-import { quoteHasPergola } from "@/lib/pergola";
+import { optionHasPergola, pergolaSendBlock } from "@/lib/pergola";
+import { createDrawing } from "@/app/(app)/drawings/actions";
 import { designChecklist, MAX_PERGOLAS, pergolaImageSource, pergolasOf } from "@/lib/pergola-design";
 import { removePergolaDesign } from "./pergola/actions";
-import { accessoryMap, kitchenProducts } from "@/lib/bbq";
+import { accessoryMap, bbqSendBlock, kitchenProducts } from "@/lib/bbq";
 import { bbqChecklist, cleanBbq } from "@/lib/bbq-design";
 import { AddressPicker } from "@/components/address-picker";
 import { PROPERTY_ORDER, addressOption } from "@/lib/properties";
@@ -94,22 +95,27 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
   const conc = q.dealerFeePercent !== null ? concession(offPct, Number(q.dealerFeePercent), capPct) : null;
   const publicUrl = q.publicToken ? `/q/${q.publicToken}` : null;
   // 3D pergola designer (2026-12-03): a quote with a pergola can't go out until its design checklist is done.
-  const [hasPergola, pergolaPics] = await Promise.all([quoteHasPergola(q.id),
-    db.quoteImage.findMany({ where: { quoteId: q.id, source: { startsWith: "pergola3d" } }, select: { id: true, source: true }, orderBy: { createdAt: "desc" } })]);
-  // a quote can have more than one pergola (David 2026-12-05)
-  const pergolaList = pergolasOf(q.pergolaDesign);
+  // Each option has its own designs (David 2026-12-15: a copied quote or Option B gets its own to change); this shows the option on screen.
+  const [hasPergola, designPics] = await Promise.all([optionHasPergola(opt.id),
+    db.quoteImage.findMany({ where: { quoteId: q.id, optionId: opt.id, OR: [{ source: { startsWith: "pergola3d" } }, { source: "bbq3d" }] }, select: { id: true, source: true }, orderBy: { createdAt: "desc" } })]);
+  const optQs = `?option=${opt.id}`, manyOpts = q.options.length > 1, onOpt = manyOpts ? ` · ${opt.name}` : "";
+  // an option can have more than one pergola (David 2026-12-05)
+  const pergolaList = pergolasOf(opt.pergolaDesign);
   const pergolas = (pergolaList.length ? pergolaList : [null]).map((d, n) => {
     const checks = designChecklist(d);
-    return { n, d, checks, left: checks.filter((c) => !c.done), pic: pergolaPics.find((x) => x.source === pergolaImageSource(n)) ?? null };
+    return { n, d, checks, left: checks.filter((c) => !c.done), pic: designPics.find((x) => x.source === pergolaImageSource(n)) ?? null };
   });
   const pergolaLocked = ["approved", "converted", "archived"].includes(q.status);
   // 3D BBQ island & fire pit builder (2026-12-03): same idea, shown once a design is started.
-  const [bbqPic, bbqChecks] = q.bbqDesign ? await Promise.all([
-    db.quoteImage.findFirst({ where: { quoteId: q.id, source: "bbq3d" }, select: { id: true }, orderBy: { createdAt: "desc" } }),
-    kitchenProducts(false).then((k) => bbqChecklist(cleanBbq(q.bbqDesign), accessoryMap(k.accessories)))]) : [null, []];
+  const bbqPic = opt.bbqDesign ? designPics.find((x) => x.source === "bbq3d") ?? null : null;
+  const bbqChecks = opt.bbqDesign ? await kitchenProducts(false).then((k) => bbqChecklist(cleanBbq(opt.bbqDesign), accessoryMap(k.accessories))) : [];
   const bbqLeft = bbqChecks.filter((c) => !c.done);
-  // Present and Send stay blocked until every 3D design checklist is done (the training run waits on this too).
-  const designsReady = !((hasPergola || q.pergolaDesign) && pergolas.some((p) => p.left.length)) && !bbqLeft.length;
+  // Present and Send stay blocked until every option's 3D design checklists are done (the training run waits on this too).
+  const [pergolaBlock, bbqBlock] = await Promise.all([pergolaSendBlock(q.id), bbqSendBlock(q.id)]);
+  const designsReady = !pergolaBlock && !bbqBlock;
+  const thisOptReady = !((hasPergola || opt.pergolaDesign) && pergolas.some((p) => p.left.length)) && !bbqLeft.length;
+  // The site drawing button for an option with no drawing yet (a blank new option, David 2026-12-15)
+  const canDraw = edit && q.status === "draft" && !siteDrawing && !drawing && !drawingPdf && !q.arcsiteProjectId;
 
   return (
     <div className="space-y-4 max-w-6xl">
@@ -144,6 +150,10 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
           {edit && !["converted", "archived"].includes(q.status) && (
             <form action={sendQuote}><input type="hidden" name="quoteId" value={q.id} />
               <button disabled={q.discountStatus === "pending"} className={`${btn} bg-violet-700 text-white disabled:opacity-40`}>{emailOn && q.customer.email ? (q.publicToken ? "Email again" : "Email to customer") : q.publicToken ? "Re-share link" : "Send to customer"}</button></form>)}
+          {/* Copy quote (David 2026-12-15): a new draft with every option, line and design copied, each design its own to change */}
+          {can(perms, "quotes", "create") && !(q.contract && q.contract.status !== "void") && (
+            <form action={copyQuote}><input type="hidden" name="quoteId" value={q.id} />
+              <button className={`${btn} border border-slate-300`}>⧉ Copy quote</button></form>)}
           {canDeleteQuote(perms, q) && (
             <details className="confirm-pop">
               <summary className={`${btn} cursor-pointer border border-red-200 text-red-700`}>🗑 Delete</summary>
@@ -230,49 +240,50 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
         </>}
       </nav>
 
-      {(hasPergola || q.pergolaDesign) && <div className="space-y-2">{pergolas.map(({ n, d, checks, left, pic }) => {
-        const href = `/quotes/${q.id}/pergola${n ? `?n=${n + 1}` : ""}`, many = pergolas.length > 1;
+      {!thisOptReady || designsReady ? null : <p className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">{pergolaBlock ?? bbqBlock}</p>}
+      {(hasPergola || !!opt.pergolaDesign) && <div className="space-y-2">{pergolas.map(({ n, d, checks, left, pic }) => {
+        const href = `/quotes/${q.id}/pergola${optQs}${n ? `&n=${n + 1}` : ""}`, many = pergolas.length > 1;
         return (
         <section key={n} data-tour={left.length ? "design-todo" : undefined} className={`rounded-xl border p-4 ${left.length ? "border-amber-300 bg-amber-50" : "border-green-200 bg-green-50"}`}>
           <div className="flex flex-wrap items-center gap-4">
             {pic && <Link href={href} className="shrink-0"><img src={`/quotes/${q.id}/image/${pic.id}`} alt={`3D pergola design${many ? ` ${n + 1}` : ""}`} className="h-24 w-40 rounded-lg border border-white object-cover shadow-sm" /></Link>}
             <div className="min-w-0 flex-1">
-              <h2 className="font-semibold text-slate-900">🏗️ Pergola{many ? ` ${n + 1}` : ""} design {left.length ? <span className="text-sm font-medium text-amber-900">· {checks.length - left.length} of {checks.length} done</span> : <span className="text-sm font-medium text-green-800">· complete ✓</span>}</h2>
+              <h2 className="font-semibold text-slate-900">🏗️ Pergola{many ? ` ${n + 1}` : ""} design{onOpt} {left.length ? <span className="text-sm font-medium text-amber-900">· {checks.length - left.length} of {checks.length} done</span> : <span className="text-sm font-medium text-green-800">· complete ✓</span>}</h2>
               <p className="text-sm text-slate-700">{left.length
                 ? <>Build it in 3D with the client. Still needed before this quote can be sent or presented: <b>{left.map((c) => c.label.replace(/ \(.*\)$/, "").toLowerCase()).join(", ")}</b>.</>
                 : checks.filter((c) => c.value).map((c) => PERGOLA_PREFIX[c.key] ? `${PERGOLA_PREFIX[c.key]}: ${c.value}` : c.value).join(" · ")}</p>
             </div>
             <Link href={href} data-tour={n === 0 ? "pergola-designer" : undefined} className={`${btn} min-h-11 grid place-items-center ${left.length ? "bg-violet-700 text-white" : "border border-violet-300 bg-white text-violet-800"}`}>
               {d ? (edit && !pergolaLocked ? "Open 3D designer" : "View 3D design") : "Start 3D design"}</Link>
-            {n === 0 && !!q.pergolaDesign && <Link href={`/quotes/${q.id}/pergola/plan`} className={`${btn} min-h-11 grid place-items-center border border-violet-300 bg-white text-violet-800`}>📐 Installer plan</Link>}
+            {n === 0 && !!opt.pergolaDesign && <Link href={`/quotes/${q.id}/pergola/plan${optQs}`} className={`${btn} min-h-11 grid place-items-center border border-violet-300 bg-white text-violet-800`}>📐 Installer plan</Link>}
             {many && edit && !pergolaLocked && (
               <details className="confirm-pop">
                 <summary className={`${btn} min-h-11 grid cursor-pointer place-items-center border border-red-200 bg-white text-red-700`}>Remove</summary>
                 <div className="confirm-pop-panel rounded-2xl border border-slate-200 bg-white p-5 text-sm shadow-xl">
-                  <p className="font-medium text-slate-900">Take pergola {n + 1} off this quote?</p>
+                  <p className="font-medium text-slate-900">Take pergola {n + 1} off {manyOpts ? opt.name : "this quote"}?</p>
                   <p className="mt-1 text-slate-500">Its design, picture and quote lines go. The other pergolas stay.</p>
-                  <form action={async () => { "use server"; await removePergolaDesign(q.id, n); }}><button className={`${btn} mt-3 w-full bg-red-600 text-white`}>Yes, remove it</button></form>
+                  <form action={async () => { "use server"; await removePergolaDesign(q.id, opt.id, n); }}><button className={`${btn} mt-3 w-full bg-red-600 text-white`}>Yes, remove it</button></form>
                 </div>
               </details>)}
           </div>
         </section>); })}
-        {edit && !pergolaLocked && !!q.pergolaDesign && pergolas.length < MAX_PERGOLAS && (
-          <Link href={`/quotes/${q.id}/pergola?n=${pergolas.length + 1}`} className="block rounded-xl border border-dashed border-violet-300 bg-white px-4 py-3 text-sm font-semibold text-violet-700">＋ Another pergola</Link>)}
+        {edit && !pergolaLocked && !!opt.pergolaDesign && pergolas.length < MAX_PERGOLAS && (
+          <Link href={`/quotes/${q.id}/pergola${optQs}&n=${pergolas.length + 1}`} className="block rounded-xl border border-dashed border-violet-300 bg-white px-4 py-3 text-sm font-semibold text-violet-700">＋ Another pergola</Link>)}
       </div>}
 
-      {!!q.bbqDesign && (
+      {!!opt.bbqDesign && (
         <section data-tour={bbqLeft.length ? "design-todo" : undefined} className={`rounded-xl border p-4 ${bbqLeft.length ? "border-amber-300 bg-amber-50" : "border-green-200 bg-green-50"}`}>
           <div className="flex flex-wrap items-center gap-4">
-            {bbqPic && <Link href={`/quotes/${q.id}/bbq`} className="shrink-0"><img src={`/quotes/${q.id}/image/${bbqPic.id}`} alt="3D BBQ island design" className="h-24 w-40 rounded-lg border border-white object-cover shadow-sm" /></Link>}
+            {bbqPic && <Link href={`/quotes/${q.id}/bbq${optQs}`} className="shrink-0"><img src={`/quotes/${q.id}/image/${bbqPic.id}`} alt="3D BBQ island design" className="h-24 w-40 rounded-lg border border-white object-cover shadow-sm" /></Link>}
             <div className="min-w-0 flex-1">
-              <h2 className="font-semibold text-slate-900">🍖 BBQ island &amp; fire pit design {bbqLeft.length ? <span className="text-sm font-medium text-amber-900">· {bbqChecks.length - bbqLeft.length} of {bbqChecks.length} done</span> : <span className="text-sm font-medium text-green-800">· complete ✓</span>}</h2>
+              <h2 className="font-semibold text-slate-900">🍖 BBQ island &amp; fire pit design{onOpt} {bbqLeft.length ? <span className="text-sm font-medium text-amber-900">· {bbqChecks.length - bbqLeft.length} of {bbqChecks.length} done</span> : <span className="text-sm font-medium text-green-800">· complete ✓</span>}</h2>
               <p className="text-sm text-slate-700">{bbqLeft.length
                 ? <>Still needed before this quote can be sent or presented: <b>{bbqLeft.map((c) => c.label.toLowerCase()).join(", ")}</b>.</>
                 : bbqChecks.filter((c) => c.value).map((c) => c.value).join(" · ")}</p>
             </div>
-            <Link href={`/quotes/${q.id}/bbq`} className={`${btn} min-h-11 grid place-items-center ${bbqLeft.length ? "bg-violet-700 text-white" : "border border-violet-300 bg-white text-violet-800"}`}>
+            <Link href={`/quotes/${q.id}/bbq${optQs}`} className={`${btn} min-h-11 grid place-items-center ${bbqLeft.length ? "bg-violet-700 text-white" : "border border-violet-300 bg-white text-violet-800"}`}>
               {edit && !["approved", "converted", "archived"].includes(q.status) ? "Open 3D builder" : "View 3D design"}</Link>
-            {!bbqLeft.length && <Link href={`/quotes/${q.id}/bbq/build`} className={`${btn} min-h-11 grid place-items-center border border-violet-300 bg-white text-violet-800`}>📐 Builder drawing</Link>}
+            {!bbqLeft.length && <Link href={`/quotes/${q.id}/bbq/build${optQs}`} className={`${btn} min-h-11 grid place-items-center border border-violet-300 bg-white text-violet-800`}>📐 Builder drawing</Link>}
           </div>
         </section>
       )}
@@ -409,10 +420,14 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
         </section>
 
         <aside className="space-y-4">
-          {!hasPergola && !q.pergolaDesign && edit && <Link href={`/quotes/${q.id}/pergola`} data-tour="pergola-designer" className="block rounded-xl border border-dashed border-slate-300 bg-white px-4 py-3 text-sm font-medium text-violet-700">🏗️ 3D pergola designer</Link>}
-          {!q.bbqDesign && edit && !["approved", "converted", "archived"].includes(q.status) && <div className="grid grid-cols-2 gap-2">
-            <Link href={`/quotes/${q.id}/bbq`} className="block rounded-xl border border-dashed border-slate-300 bg-white px-3 py-3 text-sm font-medium text-violet-700">🍖 3D BBQ island builder</Link>
-            <Link href={`/quotes/${q.id}/bbq?start=firepit`} className="block rounded-xl border border-dashed border-slate-300 bg-white px-3 py-3 text-sm font-medium text-violet-700">🔥 3D fire pit builder</Link></div>}
+          {(!hasPergola && !opt.pergolaDesign && edit || !opt.bbqDesign && edit && !pergolaLocked || canDraw) && manyOpts && <p className="px-1 text-xs font-medium text-slate-500">Designs for {opt.name}</p>}
+          {canDraw && <form action={createDrawing}><input type="hidden" name="customerId" value={q.customerId} /><input type="hidden" name="quoteId" value={q.id} /><input type="hidden" name="optionId" value={opt.id} />
+            {q.propertyId && <input type="hidden" name="propertyId" value={q.propertyId} />}<input type="hidden" name="name" value={opt.name} />
+            <button className="block w-full rounded-xl border border-dashed border-slate-300 bg-white px-4 py-3 text-left text-sm font-medium text-violet-700">✏️ Site drawing{manyOpts ? ` for ${opt.name}` : ""}</button></form>}
+          {!hasPergola && !opt.pergolaDesign && edit && <Link href={`/quotes/${q.id}/pergola${optQs}`} data-tour="pergola-designer" className="block rounded-xl border border-dashed border-slate-300 bg-white px-4 py-3 text-sm font-medium text-violet-700">🏗️ 3D pergola designer</Link>}
+          {!opt.bbqDesign && edit && !pergolaLocked && <div className="grid grid-cols-2 gap-2">
+            <Link href={`/quotes/${q.id}/bbq${optQs}`} className="block rounded-xl border border-dashed border-slate-300 bg-white px-3 py-3 text-sm font-medium text-violet-700">🍖 3D BBQ island builder</Link>
+            <Link href={`/quotes/${q.id}/bbq${optQs}&start=firepit`} className="block rounded-xl border border-dashed border-slate-300 bg-white px-3 py-3 text-sm font-medium text-violet-700">🔥 3D fire pit builder</Link></div>}
           <div className="bg-white rounded-xl border border-slate-200 p-4 text-sm space-y-1.5">
             <h2 className="font-semibold text-slate-900 mb-2">{opt.name}</h2>
             <div className="flex justify-between"><span>Price</span><span className="tabular-nums">{usd(t.price, 2)}</span></div>

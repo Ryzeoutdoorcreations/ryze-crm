@@ -89,6 +89,8 @@ const stoneBump = (hex: string) => canvasTex(`stoneb${hex}`, 512, (g) => {
  * A photo of the real material (the stacked stone pictures in Settings) made into a repeating texture: the edges are
  * cross-faded into each other so there's no seam where it repeats. Shows the flat color until the picture loads. One tile = 2 ft.
  */
+/** Copies of a photo texture (stoneLook), so they upload again when the photo arrives */
+const texCopies = new WeakMap<THREE.Texture, THREE.Texture[]>();
 function photoTex(url: string, hex: string, seamless = true, repeat = 1, tint = 0) {
   const key = `img${url}${seamless}${repeat}${tint ? hex + tint : ""}`;
   const hit = texCache.get(key); if (hit) return hit;
@@ -124,10 +126,19 @@ function photoTex(url: string, hex: string, seamless = true, repeat = 1, tint = 
       g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
     } else g.drawImage(src, 0, 0, S, S);
     t.needsUpdate = true;
+    // copies made for walls of their own size (stoneLook) upload again too
+    for (const c of texCopies.get(t) ?? []) c.needsUpdate = true;
     finish();
   };
   img.src = url;
   return t;
+}
+/** The stacked stone look (photo when there is one), for stone facing outside the BBQ builder (site drawing walls). A copy of
+ *  the picture per call so each wall can scale it: `repeatU` × `repeatV` tiles of 2 ft. */
+export function stoneLook(hex: string, img: string | null | undefined, repeatU: number, repeatV: number) {
+  const copy = (t: THREE.Texture) => { const c = t.clone(); c.repeat.set(repeatU, repeatV); c.needsUpdate = true; texCopies.set(t, [...(texCopies.get(t) ?? []), c]); return c; };
+  const map = copy(img ? photoTex(img, hex) : stoneTex(hex)), bump = copy(img ? photoTex(img, hex) : stoneBump(hex));
+  return new THREE.MeshStandardMaterial({ map, bumpMap: bump, bumpScale: img ? 1.6 : 2.2, roughness: 0.9, metalness: 0 });
 }
 /** Countertop: plain porcelain/quartz, marble veining for marble-look colors, speckles for granite, mottled for concrete, grain for wood. One tile = 4 ft. */
 const counterTex = (hex: string, colorName: string, style: string) => canvasTex(`ct${hex}${colorName}${style}`, 1024, (g, s) => {

@@ -8,6 +8,7 @@ import { markReadForPath, unreadCount } from "@/lib/notifications";
 import { chatAccess, unreadTotal } from "@/lib/chat";
 import { after } from "next/server";
 import { syncTextsSoon, unreadTexts } from "@/lib/customer-texts";
+import { syncAppBadge } from "@/lib/push";
 
 export const dynamic = "force-dynamic";
 
@@ -24,5 +25,7 @@ export async function GET(req: Request) {
     want.has("messages") ? chatAccess(s).then((a) => (a.allowed ? unreadTotal(s, a) : 0)) : 0,
     want.has("texts") ? unreadTexts(s) : 0,
   ]);
+  // The app icon's red number is unread team messages (same as message alerts set it): bring it in line once they're read.
+  after(() => syncAppBadge(s.user.id, messages).catch(() => {}));
   return Response.json({ notifications, messages, texts }, { headers: { "Cache-Control": "no-store" } });
 }

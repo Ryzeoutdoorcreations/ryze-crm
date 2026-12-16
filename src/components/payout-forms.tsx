@@ -55,9 +55,10 @@ export function RepFinalizeForm({ payDate, jobId, commission, dedTotal, discount
 }
 
 /** Sub pay: type the sub's invoice total, compare to the rate sheet, take off deductions, finalize. */
-export function SubFinalizeForm({ jobId, crewId, expected, dedTotal }: { jobId: string; crewId: string; expected: number; dedTotal: number }) {
-  const [inv, setInv] = useState("");
-  const [amt, setAmt] = useState(r2(Math.max(0, expected - dedTotal)).toFixed(2));
+export function SubFinalizeForm({ jobId, crewId, expected, dedTotal, invoiceTotal = null }: { jobId: string; crewId: string; expected: number; dedTotal: number; invoiceTotal?: number | null }) {
+  // Sent from the app: the invoice is already filled in, and the pay starts at its total (extras included) minus deductions.
+  const [inv, setInv] = useState(invoiceTotal !== null ? invoiceTotal.toFixed(2) : "");
+  const [amt, setAmt] = useState(r2(Math.max(0, (invoiceTotal ?? expected) - dedTotal)).toFixed(2));
   const [touched, setTouched] = useState(false);
   const diff = inv ? r2(n(inv) - expected) : 0;
   return (
@@ -73,13 +74,13 @@ export function SubFinalizeForm({ jobId, crewId, expected, dedTotal }: { jobId: 
       </div>
       {inv && (
         <p className={`rounded-md px-3 py-2 text-sm ${Math.abs(diff) < 0.01 ? "bg-green-50 text-green-900" : diff > 0 ? "bg-red-50 text-red-800" : "bg-amber-50 text-amber-900"}`}>
-          {Math.abs(diff) < 0.01 ? "Invoice matches the rate sheet." : diff > 0 ? `Invoice is ${usd(diff)} MORE than the rate sheet says. Check their quantities, or log a rep error on the job.` : `Invoice is ${usd(-diff)} less than the rate sheet.`}
+          {Math.abs(diff) < 0.01 ? "Invoice matches the rate sheet." : diff > 0 ? `Invoice is ${usd(diff)} MORE than the rate sheet says. ${invoiceTotal !== null ? "That's their extras: check the photos above." : "Check their quantities, or log a rep error on the job."}` : `Invoice is ${usd(-diff)} less than the rate sheet.`}
         </p>
       )}
       <label className="block text-xs text-slate-600">Note (optional)<input name="note" placeholder="e.g. Invoice #1042, paid by check" className={input} /></label>
       <div className="flex flex-wrap items-center gap-3">
-        <button className="rounded-md bg-violet-700 px-4 py-2.5 font-medium text-white">Finalize {usd(n(amt))}</button>
-        <span className="text-xs text-slate-500">Starts at the lower of the invoice and the rate sheet, minus {usd(dedTotal)} deductions. Change it if needed.</span>
+        <button className="rounded-md bg-violet-700 px-4 py-2.5 font-medium text-white">{invoiceTotal !== null ? "Approve & finalize" : "Finalize"} {usd(n(amt))}</button>
+        <span className="text-xs text-slate-500">{invoiceTotal !== null ? `Their invoice minus ${usd(dedTotal)} deductions. Change it if you don't approve an extra.` : `Starts at the lower of the invoice and the rate sheet, minus ${usd(dedTotal)} deductions. Change it if needed.`}</span>
       </div>
     </form>
   );

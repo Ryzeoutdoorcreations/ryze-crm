@@ -9,7 +9,8 @@
  */
 import { randomBytes } from "crypto";
 import { db } from "./db";
-import { overOf, palletOf, rollSpec, rollsText, withOverage } from "./site-drawing";
+import { INFILL_KINDS, INFILL_PER_BAG, POLY_SAND, POLY_SAND_BRANDS } from "./purchasing-defaults";
+import { drawOf, overOf, palletOf, rollSpec, rollsText, withOverage } from "./site-drawing";
 
 export const PO_STATUS = { draft: "Draft", sent: "Sent", received: "Delivered", will_call: "Ready for will call", issue: "Short / damaged", cancelled: "Cancelled" } as const;
 /** Ordered (sent or further along), and materials in hand. */
@@ -42,7 +43,9 @@ export type WorkLine = { id: string; name: string; description: string; section:
   /** Turf from a site drawing: the 15 ft wide roll lengths to cut */
   rolls?: number[]; rollW?: number;
   /** Pavers (installed + overage): % extra product ordered on top of the installed sq ft */
-  over?: number; pallet?: number | null };
+  over?: number; pallet?: number | null;
+  /** The drawing already turned the area into order units ("1 bag per 25 sq ft" in the Design tool), so the quantity isn't sq ft */
+  perRule?: boolean };
 /** "Order as" on the price book item: 1 `unit` for every `per` of the quote's unit. */
 export type Conversion = { unit: string; per: number; op: string; rounding: string } | null;
 const toConv = (p: { poUnit: string | null; poPer: unknown; poOp: string; poRounding: string } | null | undefined): Conversion =>
@@ -80,6 +83,7 @@ export async function quoteWorkLines(quoteId: string | null | undefined): Promis
       picks: l.selections.filter((s) => s.option).map((s) => `${s.group.name}: ${s.option!.name}`),
       service: l.product?.category === "service" || l.unit === "HOUR",
       ...(l.unit === "SQFT" && overOf({ name: l.name, unit: "SQFT", drawing: l.product?.drawing ?? null }) !== null ? { over: overOf({ name: l.name, unit: "SQFT", drawing: l.product?.drawing ?? null })!, pallet: palletOf({ name: l.name, unit: "SQFT", drawing: l.product?.drawing ?? null }) } : {}),
+      ...(drawOf({ name: l.name, unit: l.unit, drawing: l.product?.drawing ?? null })?.rule === "per" ? { perRule: true } : {}),
       ...(l.turfRolls.length ? { rolls: l.turfRolls, rollW: rollSpec({ name: l.name, unit: "SQFT", drawing: l.product?.drawing ?? null }).w } : {}),
     };
   });
@@ -108,6 +112,38 @@ export const matches = (line: { name: string; section: string }, ws: string[]) =
   const no = ws.filter((w) => w.startsWith("-")).map((w) => w.slice(1).trim()).filter(Boolean);
   return ws.some((w) => !w.startsWith("-") && has(w)) && !no.some((w) => has(w));
 };
+
+/** Not the surface itself: supplies and side work quoted by the sq ft next to turf or pavers (infill, sealer, removal…). */
+const NOT_SURFACE = /remov|demo|haul|infill|sand|seal|seam|glue|nail|staple|tape|edging|border|weed|base|deodor|maint|repair|clean|prep|grading|excavat|compact|cup|flag|kit|tool|delivery|permit|logistic|wall|step|curb|cap\b|coping/i;
+
+/**
+ * Lines a base material is worked out from. "turf & install" takes the turf installation lines; when the work order has
+ * none, it takes the turf lines themselves. Quotes made from a site drawing fold the install labor into one turf line
+ * ("Synthetic Turf - Pet Turf", installed sq ft) and one paver line ("Phoenix Paver - Holland"), so there's no
+ * "installation" line to match (David 2026-12-14: base wasn't being added to POs for those).
+ */
+export function baseLines<L extends { name: string; section: string; unit: string; quantity: number }>(lines: L[], ws: string[], perUnit: string): L[] {
+  // Items carried over from Jobber are "each" with the square feet typed as the quantity ("Artificial Turf Installation - 1" × 600),
+  // so a sq ft rule also counts an "each" line of 25 or more.
+  const sized = lines.filter((l) => l.unit === perUnit || (perUnit === "sq ft" && l.unit === "ea" && l.quantity >= 25));
+  const no = ws.filter((w) => w.startsWith("-"));
+  const hit = new Set(sized.filter((l) => matches(l, ws)));
+  for (const w of ws.filter((x) => !x.startsWith("-"))) {
+    const parts = w.split("&").map((x) => x.trim()).filter(Boolean);
+    if (!parts.some((x) => x.startsWith("install"))) continue;
+    if (sized.some((l) => matches(l, [w, ...no]))) continue;
+    const kind = parts.filter((x) => !x.startsWith("install"));
+    if (!kind.length) continue;
+    // The surface line names the kind ("turf", "paver") in its name or section and isn't a supply or side job.
+    // Belgard lines don't always say "paver" (e.g. "Belgard Catalina Grana"), so the brand counts as a paver too.
+    const kindWords = kind.join(" & ") === "paver" ? ["paver", "belgard"] : [kind.join(" & ")];
+    for (const l of sized) if (kindWords.some((k) => matches(l, [k, ...no])) && !NOT_SURFACE.test(l.name)) hit.add(l);
+  }
+  return [...hit];
+}
+
+/** Infill sand lines (Cool Tech, silica, Camofill), bought by the bag from the turf area. */
+const INFILL = /infill|camofill|envirofill|zeofill|durafill|(silica|cool ?tech)[^,]*sand/i; // not turf named "… Cool Tech"
 
 /** Round an order quantity up to a whole unit (you can't order 2.3 bags). */
 const roundUp = (n: number) => Math.ceil(n - 1e-9);
@@ -142,8 +178,27 @@ export async function planFromLines(lines: WorkLine[]): Promise<{ drafts: Draft[
   const byVendor = new Map<string | null, DraftLine[]>();
   const add = (v: string | null, l: DraftLine) => byVendor.set(v, [...(byVendor.get(v) ?? []), l]);
   const notOrdered: WorkLine[] = [];
+  // Turf area on the work order, for infill sand (Cool Tech, silica): bags come from the turf's sq ft (David 2026-12-14).
+  const turfSqFt = baseLines(lines, ["turf & install", "-remov", "-demo"], "sq ft").reduce((n, l) => n + l.quantity, 0);
 
+  const infillDone = new Set<string>();
+  // Polymer sand comes from its own rule (bags per paver sq ft), so a polymer sand line on the quote isn't ordered twice.
+  const polyRule = materials.some((m) => POLY_SAND.test(m.name));
   for (const l of lines) {
+    // Infill sand (David 2026-12-15): the line's words pick the kind and vendor, bags come from the turf installed.
+    const text = `${l.name} ${l.description} ${l.picks.join(" ")}`;
+    const kind = (INFILL.test(l.name) || /\binfill\b|t-?cool/i.test(l.name)) ? INFILL_KINDS.find((k) => k.word.test(text)) : undefined;
+    const infillArea = turfSqFt > 0 ? turfSqFt : normUnit(l.unit) === "sq ft" ? l.quantity : 0;
+    if (kind && infillArea > 0) {
+      if (infillDone.has(kind.name)) continue; // two lines of the same infill: one order for the turf area
+      infillDone.add(kind.name);
+      const v = vendors.find((x) => kind.vendor.test(x.name));
+      add(v?.id ?? null, { name: kind.name, quantity: Math.max(1, Math.floor(infillArea / INFILL_PER_BAG + 1e-9)), unit: "bag", unitCost: 0, source: "product",
+        note: [l.changeOrderNumber ? `Change order #${l.changeOrderNumber}` : "",
+          v ? "" : `Add ${kind.vendorName} in Settings › Vendors & materials.`].filter(Boolean).join(" · ") || null });
+      continue;
+    }
+    if (polyRule && /poly(mer)?\s*sand/i.test(l.name)) { notOrdered.push(l); continue; }
     // Only price book items switched to "Order on PO" are ordered (David 2026-11-29: products only, never installation or labor).
     // Vendor: the one picked on the item, else the vendor whose "supplies" words match, else a PO with no vendor yet.
     const item = l.productId ? { vendorId: l.vendorId, onPo: l.onPo, conv: l.conv } : byName.get(l.name.trim().toLowerCase());
@@ -152,33 +207,74 @@ export async function planFromLines(lines: WorkLine[]): Promise<{ drafts: Draft[
     // Sold differently than quoted (infill: quoted by the sq ft, bought by the bag): convert, and keep the working-out in the note.
     const c = item.conv;
     // pavers: order the installed area plus the overage
-    const base = l.over !== undefined ? withOverage(l.quantity, l.over, l.pallet) : l.quantity;
+    // Infill quoted as 1 each, or already in bags from the drawing tool: work the bags out from the turf area instead,
+    // so it isn't divided twice (25 bags ÷ 25 = 1) or ordered as a single bag.
+    const fromTurf = !!c && c.op !== "multiply" && INFILL.test(l.name) && turfSqFt > 0 && (l.unit !== "sq ft" || !!l.perRule);
+    const base = fromTurf ? turfSqFt : l.over !== undefined ? withOverage(l.quantity, l.over, l.pallet) : l.quantity;
+    const baseUnit = fromTurf ? "sq ft of turf" : l.unit;
     const exact = !c ? base : c.op === "multiply" ? base * c.per : base / c.per;
-    const qty = !c ? Math.round(base * 100) / 100 : Math.max(1, c.rounding === "down" ? Math.floor(exact + 1e-9) : c.rounding === "nearest" ? Math.round(exact) : roundUp(exact));
+    let qty = !c ? Math.round(base * 100) / 100 : Math.max(1, c.rounding === "down" ? Math.floor(exact + 1e-9) : c.rounding === "nearest" ? Math.round(exact) : roundUp(exact));
+    // Turf from a site drawing comes with a cut list: order what's cut (12 ft off a 15 ft roll), not installed sq ft ÷ 15
+    // (David 2026-12-14: 120 sq ft installed ordered 8 lin ft while the cut list said 12 ft). Lin ft = the roll lengths added up.
+    let unit = c ? c.unit : l.unit;
+    if (l.rolls?.length) {
+      const linFt = l.rolls.reduce((n, r) => n + r, 0), rollSqFt = linFt * (l.rollW ?? 15);
+      const u = normUnit(unit);
+      if (u === "lin ft") qty = linFt;
+      else if (/^rolls?$/i.test(u)) qty = l.rolls.length;
+      else if (u === "sq ft" || !c) { qty = rollSqFt; unit = "sq ft"; }
+    }
     const ovNote = l.over !== undefined && (l.over || l.pallet) ? `${fmt(l.quantity)} ${l.unit} installed${l.over ? ` + ${l.over}%` : ""}${l.pallet ? `, in ${l.pallet} ${l.unit} pallets` : ""} = ${fmt(base)} ${l.unit}${l.pallet ? ` (${fmt(base / l.pallet)} pallet${base / l.pallet === 1 ? "" : "s"})` : ""}` : "";
-    const calc = c ? `${ovNote ? `${ovNote}. ` : ""}For ${fmt(base)} ${l.unit}: ${fmt(base)} ${c.op === "multiply" ? "×" : "÷"} ${fmt(c.per)} = ${fmt(exact)} ${c.unit}, rounded ${c.rounding === "nearest" ? "to nearest" : c.rounding}.` : "";
-    add(vendor?.id ?? null, { name: l.name, quantity: qty, unit: c ? c.unit : l.unit, unitCost: 0, source: "product",
+    const calc = c ? `${ovNote ? `${ovNote}. ` : ""}For ${fmt(base)} ${baseUnit}: ${fmt(base)} ${c.op === "multiply" ? "×" : "÷"} ${fmt(c.per)} = ${fmt(exact)} ${c.unit}, rounded ${c.rounding === "nearest" ? "to nearest" : c.rounding}.` : "";
+    add(vendor?.id ?? null, { name: l.name, quantity: qty, unit, unitCost: 0, source: "product",
       note: [l.changeOrderNumber ? `Change order #${l.changeOrderNumber}` : "", l.picks.join(" · "), l.rolls?.length ? `Cut list: ${rollsText(l.rolls, l.rollW)}` : calc || ovNote].filter(Boolean).join(" · ") || null });
   }
 
+  // Turf named for its infill ("Legacy 110 Cool Tech", "… Silica") with no infill line on the quote: order that infill too,
+  // 1 bag per 25 sq ft of that turf (David 2026-12-15: T-Cool wasn't being ordered for job #2000368).
+  for (const kind of INFILL_KINDS) {
+    if (infillDone.has(kind.name)) continue;
+    const turf = lines.filter((l) => normUnit(l.unit) === "sq ft" && !INFILL.test(l.name) && !/remov|demo/i.test(l.name)
+      && kind.word.test(`${l.name} ${l.description} ${l.picks.join(" ")}`));
+    const area = turf.reduce((n, l) => n + l.quantity, 0);
+    if (!area) continue;
+    const v = vendors.find((x) => kind.vendor.test(x.name));
+    add(v?.id ?? null, { name: kind.name, quantity: Math.max(1, Math.floor(area / INFILL_PER_BAG + 1e-9)), unit: "bag", unitCost: 0, source: "product",
+      note: v ? null : `Add ${kind.vendorName} in Settings › Vendors & materials.` });
+  }
+
+  // Polymer sand goes to the paver's own supplier (David 2026-12-15): Phoenix Paver → No Limit Turf, Belgard → Ewing.
+  // A line that doesn't name the brand (e.g. "Paver installation") takes the job's only paver brand, else the rule's vendor.
+  const lineText = (l: WorkLine) => `${l.name} ${l.description} ${l.section} ${l.picks.join(" ")}`;
+  const brandOf = (l: WorkLine) => POLY_SAND_BRANDS.find((b) => b.word.test(lineText(l)));
+  const jobBrands = [...new Set(lines.map(brandOf).filter(Boolean))];
   for (const m of materials) {
     const ws = words(m.matchText);
     const perUnit = normUnit(m.perUnit);
-    const hit = lines.filter((l) => matches(l, ws) && l.unit === perUnit);
+    const allHit = baseLines(lines, ws, perUnit);
+    const groups = new Map<string | null, { hit: WorkLine[] }>();
+    for (const l of allHit) {
+      const b = POLY_SAND.test(m.name) ? brandOf(l) ?? (jobBrands.length === 1 ? jobBrands[0] : undefined) : undefined;
+      const vendorId = b ? vendors.find((v) => b.vendor.test(v.name))?.id ?? m.vendorId : m.vendorId;
+      const g = groups.get(vendorId) ?? { hit: [] };
+      g.hit.push(l); groups.set(vendorId, g);
+    }
+    for (const [vendorId, { hit }] of groups) {
     const size = hit.reduce((s, l) => s + l.quantity, 0);
     if (!size || Number(m.perQty) <= 0) continue;
     const waste = Number(m.wastePercent);
     const exact = (size / Number(m.perQty)) * Number(m.amount) * (1 + waste / 100);
     // Rounding down can't go below 1 (a small turf job still needs a bag of infill).
     const qty = m.rounding === "down" ? Math.max(1, Math.floor(exact + 1e-9)) : m.rounding === "nearest" ? Math.max(1, Math.round(exact)) : roundUp(exact);
-    const rule = `${fmt(Number(m.amount))} ${m.orderUnit} per ${fmt(Number(m.perQty))} ${perUnit}${waste ? ` + ${fmt(waste)}% waste` : ""}, rounded ${m.rounding === "down" ? "down" : m.rounding === "nearest" ? "to nearest" : "up"}`;
     // Pick the kind off the work order (e.g. silica vs cooling tech infill), from any line's name, description or color picks.
     const variants = (m.variants ?? "").split("\n").map((v) => v.split("=")).filter((v) => v.length === 2 && v[0].trim() && v[1].trim())
       .map(([w, n]) => ({ word: w.trim().toLowerCase(), name: n.trim() }));
-    const variant = variants.find((v) => lines.some((l) => `${l.name} ${l.description} ${l.section} ${l.picks.join(" ")}`.toLowerCase().includes(v.word)));
+    const variant = variants.find((v) => lines.some((l) => lineText(l).toLowerCase().includes(v.word)));
     const kindNote = variants.length && !variant ? ` The work order doesn't say which kind (${variants.map((v) => v.word).join(" or ")}), so check before sending.` : "";
-    add(m.vendorId, { name: variant?.name ?? m.name, quantity: qty, unit: m.orderUnit, unitCost: Number(m.unitCost), source: "material",
-      note: `For ${fmt(size)} ${perUnit} (${[...new Set(hit.map((h) => h.name))].join(", ")}): ${rule}.${kindNote}` });
+    add(vendorId, { name: variant?.name ?? m.name, quantity: qty, unit: m.orderUnit, unitCost: Number(m.unitCost), source: "material",
+      // David 2026-12-15: base and sand lines show just the item and quantity, no working-out.
+      note: kindNote.trim() || null });
+    }
   }
 
   // Vendors in name order, "no vendor" last.
@@ -265,7 +361,7 @@ export const poTotal = (lines: { quantity: unknown; unitCost: unknown }[]) =>
 /** The note as the vendor sees it: color picks and the PM's notes, without Ryze's working-out ("For 500 sq ft: …"). */
 export const vendorNote = (note: string | null) => note?.replace(/(^|\s·\s)For [^·]*$/, "").trim() || null;
 
-/** The email to the vendor, for the Mail app (mailto:). */
+/** The email to the vendor as plain text (the emailed PO and the share sheet). */
 export function poEmail(po: { number: number; neededBy: Date | null; deliverTo: string | null; notes: string | null;
   vendor: { contactName: string | null } | null; job: { number: number } | null;
   lines: { name: string; quantity: unknown; unit: string; note: string | null }[] }, link: string) {

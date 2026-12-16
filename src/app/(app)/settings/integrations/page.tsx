@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { requireAccess } from "@/lib/auth";
 import { redirect } from "next/navigation";
-import { ghlAddLeadsAction, arcsiteOwnerAction, arcsitePullAction, goodleapCategoryAction, goodleapSubmitterAction, integrationSwitchAction, quickbooksConfigAction, quickbooksDisconnectAction, quickbooksSyncAction, siroPushUpcomingAction, testEmailAction, testTextAction } from "./actions";
+import { ghlAddLeadsAction, arcsiteOwnerAction, arcsitePullAction, goodleapCategoryAction, integrationSwitchAction, quickbooksConfigAction, quickbooksDisconnectAction, quickbooksSyncAction, siroPushUpcomingAction, testEmailAction, testTextAction } from "./actions";
 import { qboStatus } from "@/lib/quickbooks";
 import { gcalConnections, gcalKeysSet, gcalRedirectUri } from "@/lib/google-calendar";
 import { emailStatus } from "@/lib/email";
@@ -106,9 +106,9 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   const states = await integrationStates();
   // A switched-off or removed integration isn't checked with its service (faster, and nothing is sent to it).
   const live = <T,>(id: IntegrationId, f: () => Promise<T>) => (states[id] ? Promise.resolve(null) : f());
-  const [ghl, arc, siro, recCount, lastRec, gl, glCategory, glSubmitter, arcOwner, mail, st, hy, h] = await Promise.all([live("highlevel", ghlStatus), live("arcsite", arcsiteStatus), live("siro", siroStatus),
+  const [ghl, arc, siro, recCount, lastRec, gl, glCategory, , arcOwner, mail, st, hy, h] = await Promise.all([live("highlevel", ghlStatus), live("arcsite", arcsiteStatus), live("siro", siroStatus),
     db.callRecording.count(), db.callRecording.findFirst({ orderBy: { createdAt: "desc" }, select: { createdAt: true } }),
-    live("goodleap", goodleapStatus), getSetting("goodleap.categoryId"), getSetting("goodleap.submitterEmail"), getSetting("arcsite.projectOwner"),
+    live("goodleap", goodleapStatus), getSetting("goodleap.categoryId"), Promise.resolve(""), getSetting("arcsite.projectOwner"),
     live("email", emailStatus), live("stripe", stripeStatus), live("patriot", patriotStatus), headers()]);
   const qb = await live("quickbooks", qboStatus);
   // Leads from HighLevel: when the last one came in, and (on request) recent HighLevel contacts that never reached RyzeOS.
@@ -183,14 +183,6 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
             <button className="rounded-md bg-violet-700 px-4 py-1.5 text-sm font-medium text-white">Save</button>
             {glCategory && !g.categories.some((c) => c.id === glCategory) && <span className="text-xs text-amber-800">The saved category isn&apos;t in GoodLeap&apos;s list anymore (test and live keys use different ones). Pick it again and save.</span>}
             {!glCategory && <span className="text-xs text-amber-800">Pick one so quotes can show payment options (usually Home Improvement).</span>}
-          </form>
-        )}
-        {g.ok && (
-          <form action={goodleapSubmitterAction} className="flex flex-wrap items-end gap-2 border-t border-slate-100 pt-3">
-            <label className="text-xs text-slate-600">Fallback GoodLeap user (email)
-              <input name="email" type="email" defaultValue={glSubmitter} placeholder="you@ryzeoutdoorcreations.com" className="block w-72 rounded-md border border-slate-300 px-2 py-1.5 text-sm" /></label>
-            <button className="rounded-md bg-violet-700 px-4 py-1.5 text-sm font-medium text-white">Save</button>
-            <span className="basis-full text-xs text-slate-500">GoodLeap only sends applications from a sales rep who has a GoodLeap user. RyzeOS tries the rep who clicks Send first (by their RyzeOS email), then this person. Use an email that has a login in GoodLeap&apos;s Origin portal.</span>
           </form>
         )}
       </>; }}</IntegrationCard>

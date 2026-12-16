@@ -407,6 +407,8 @@ model Appointment {
   noSale        NoSaleReport?
   /// When the rep got the "How did it go?" phone alert after this sales appointment ended (src/lib/no-sale.ts), so it goes once.
   checkinAlertAt DateTime?
+  /// When the rep used their one "remind me in 30 min" on the debrief pop-up (David 2026-12-16: one snooze, then it must be done)
+  checkinSnoozedAt DateTime?
   /// When the rep tapped "Start appointment" at the house (David 2026-12-16: "so we can check if they were on time"). Set once by
   /// the assigned rep and never editable by them (src/lib/appointment-start.ts); managers compare it to startAt.
   startedAt      DateTime?

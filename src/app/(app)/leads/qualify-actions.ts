@@ -6,7 +6,7 @@ import { db } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { ownAppointment, ownOpportunity } from "@/lib/scope";
 import { qualifyingFromForm, qualifyingLine } from "@/lib/qualify";
-import { saveCheckin, type NoSaleInput } from "@/lib/no-sale";
+import { saveCheckin, snoozeCheckin, type NoSaleInput } from "@/lib/no-sale";
 import { audit } from "@/lib/audit";
 import { syncQualifyingNotes } from "@/lib/leads";
 import { saveModCall } from "@/lib/mod-call";
@@ -52,5 +52,13 @@ export async function saveModCallAction(opportunityId: string, used: boolean, by
   const o = await db.opportunity.findUnique({ where: { id: opportunityId }, select: { customerId: true } });
   if (o) revalidatePath(`/customers/${o.customerId}`);
   revalidatePath("/"); revalidatePath("/reports");
+  return { ok: true };
+}
+
+/** The one "remind me in 30 min" on the debrief pop-up (David 2026-12-16). */
+export async function snoozeCheckinAction(appointmentId: string) {
+  const session = await requireAccess("scheduling", "edit");
+  await ownAppointment(session, appointmentId, { running: true });
+  try { await snoozeCheckin(appointmentId); } catch (e) { return { error: (e as Error).message }; }
   return { ok: true };
 }

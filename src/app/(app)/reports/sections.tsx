@@ -323,13 +323,13 @@ export async function LeadQualitySection({ p }: { p: ReportPeriod }) {
         <Stat tone="dark" label="No-sale check-ins" value={c.noSale} sub={`of ${c.ran} appointments that ran`} />
         <Stat label="Both decision makers there" value={c.noSale ? pc(Math.round((c.bothThere / c.noSale) * 1000) / 10) : "—"} sub={`${c.notBoth} without both`} />
         <Stat label="Follow-up scheduled" value={c.noSale ? pc(Math.round((c.followUps / c.noSale) * 1000) / 10) : "—"} sub={c.avgLikelihood !== null ? `Avg ${c.avgLikelihood}/5 likely to close` : undefined} />
-        <Stat tone={c.missing ? "amber" : undefined} label="Check-ins missing" value={c.missing} sub={c.avgQuoted !== null ? `Avg quoted ${usd(c.avgQuoted)}` : "Ran, not signed, no check-in"} />
+        <Stat tone={c.missing ? "amber" : undefined} label="Check-ins missing" value={c.missing} sub={c.unmarked ? `${c.unmarked} never marked Ran or No-show` : c.avgQuoted !== null ? `Avg quoted ${usd(c.avgQuoted)}` : "Over, not signed, no check-in"} />
       </Stats>
       <Card title="Top objections">
         {c.objections.length ? <Bars labelWidth="13rem" rows={c.objections.map((o) => ({ label: o.label, value: o.count, sub: pc(Math.round((o.count / c.noSale) * 1000) / 10) }))} format={(n) => String(n)} />
           : <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-500">No no-sale check-ins in this period yet.</p>}
       </Card>
-      <Card title="By rep" note="Ran = sales appointments marked Ran. Sold = signed, or the rep checked in as sold.">
+      <Card title="By rep" note="Ran = sales appointments marked Ran. Sold = signed, or the rep checked in as sold. Missing = over and not signed, with no check-in (never marked Ran counts too).">
         <Table head={["Rep", "Ran", "Sold", "No sale", "Missing", "Both DMs there", "Follow-ups"]}>
           {c.reps.map((r) => <Row key={r.id} cells={[r.name, r.ran, r.sold, r.noSale, r.missing ? <span key="m" className="font-semibold text-amber-700">{r.missing}</span> : 0,
             r.noSale ? `${r.bothThere} of ${r.noSale}` : "—", r.noSale ? `${r.followUps} of ${r.noSale}` : "—"]} />)}
@@ -346,9 +346,10 @@ export async function LeadQualitySection({ p }: { p: ReportPeriod }) {
         </Table>
       </Card>
       {c.missingList.length > 0 && (
-        <Card title="Still waiting on a check-in" note="Ran, didn't sign, and the rep hasn't said how it went. Reps see these on their home screen.">
-          <Table head={["Customer", "Rep", "Ran"]}>
-            {c.missingList.map((x) => <Row key={x.id} cells={[<Link key="c" href={`/customers/${x.customerId}`} className="font-medium text-violet-700 hover:underline">{x.customer}</Link>, x.rep, azShort(x.ranAt)]} />)}
+        <Card title="Still waiting on a check-in" note="The appointment is over, it didn't sign, and the rep hasn't said how it went. Their RyzeOS stays locked on the debrief until they do.">
+          <Table head={["Customer", "Rep", "Appointment", "Marked"]}>
+            {c.missingList.map((x) => <Row key={x.id} cells={[<Link key="c" href={`/customers/${x.customerId}`} className="font-medium text-violet-700 hover:underline">{x.customer}</Link>, x.rep, azShort(x.ranAt),
+              x.marked ? "Ran" : <span key="m" className="font-semibold text-amber-700">Never marked</span>]} />)}
           </Table>
         </Card>
       )}

@@ -5,7 +5,9 @@
  */
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { payableNow, startCheckout, stripeSite } from "@/lib/stripe";
+import { payableChosen, payableNow, startCheckout, stripeSite } from "@/lib/stripe";
+import { getSession } from "@/lib/auth";
+import { maySetAmount, parseMoney, signAmount } from "@/lib/pay-amount";
 import { patriotReady } from "@/lib/patriot";
 import { ensureContractInvoice } from "@/lib/contracts";
 
@@ -25,10 +27,22 @@ export async function POST(req: Request) {
   if (!invoiceId) return NextResponse.redirect(`${site}${back}`, 303);
   try {
     if ((await patriotReady())) {
-      const { amount } = await payableNow(invoiceId);
-      const i = await db.invoice.findUnique({ where: { id: invoiceId }, select: { publicToken: true } });
-      if (!(amount > 0) || !i?.publicToken) throw new Error("There's nothing to pay online on this invoice right now.");
-      return NextResponse.redirect(`${site}/pay/${i.publicToken}?back=${encodeURIComponent(back)}`, 303);
+      // A rep or the office can type a different amount (David 2026-12-16). Only signed-in staff who may take payments on
+      // this customer; anyone else's typed amount is ignored and the standard amount is used.
+      const typed = parseMoney(f.get("amount"));
+      const s = Number.isFinite(typed) ? await getSession() : null;
+      const pick = s && await maySetAmount(s, invoiceId) ? await payableChosen(invoiceId, typed) : null;
+      const owed = pick ?? await payableNow(invoiceId);
+      const i = await db.invoice.findUnique({ where: { id: invoiceId }, select: { publicToken: true, number: true, customerId: true, jobId: true } });
+      if (!(owed.amount > 0) || !i?.publicToken) throw new Error("There's nothing to pay online on this invoice right now.");
+      let q = `back=${encodeURIComponent(back)}`;
+      if (pick && Math.abs(pick.amount - pick.standard) >= 0.005) {
+        const sig = signAmount(invoiceId, pick.amount);
+        q += `&amt=${sig.amt}&exp=${sig.exp}&sig=${sig.sig}`;
+        await db.activity.create({ data: { type: "payment_amount_changed", customerId: i.customerId, jobId: i.jobId,
+          body: `${s!.user.name} set the online card payment on invoice #${i.number} to $${pick.amount.toFixed(2)}${pick.standard > 0 ? ` (${pick.label.toLowerCase()} due was $${pick.standard.toFixed(2)})` : ""}` } });
+      }
+      return NextResponse.redirect(`${site}/pay/${i.publicToken}?${q}`, 303);
     }
     return NextResponse.redirect(await startCheckout(invoiceId, back, site), 303);
   } catch (e) {

@@ -52,7 +52,9 @@ const why = (e: unknown) => {
   return (e as Error)?.message || "Please check the card details.";
 };
 
-export function CardPayForm({ token, back, amount, name, publicKey, script }: { token: string; back: string; amount: number; name: string; publicKey: string; script: string }) {
+export function CardPayForm({ token, back, amount, chosen, name, publicKey, script }: { token: string; back: string; amount: number; name: string; publicKey: string; script: string;
+  /** A different amount the rep/office picked, signed by our server. */
+  chosen?: { amt: string; exp: string; sig: string } | null }) {
   const boxEl = useRef<HTMLDivElement>(null);
   const ht = useRef<HT | null>(null);
   const [ready, setReady] = useState(false);
@@ -96,7 +98,7 @@ export function CardPayForm({ token, back, amount, name, publicKey, script }: { 
       const card = await h.getNonceToken();
       const zip = card.avsZip ?? (await h.getData().catch(() => ({ result: undefined }))).result?.avsZip;
       const res = await fetch("/api/public/pay/charge", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ invoice: token, nonce: card.nonce, expiryMonth: card.expiryMonth, expiryYear: card.expiryYear, zip, name: f.get("name") }) });
+        body: JSON.stringify({ invoice: token, nonce: card.nonce, expiryMonth: card.expiryMonth, expiryYear: card.expiryYear, zip, name: f.get("name"), ...(chosen ?? {}) }) });
       const j = await res.json().catch(() => ({})) as { ok?: boolean; error?: string };
       if (!j.ok) throw new Error(j.error || "Your card wasn't charged. Please try again.");
       location.href = `${back}${back.includes("?") ? "&" : "?"}paid=1`;

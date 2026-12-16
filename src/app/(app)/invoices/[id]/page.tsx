@@ -14,7 +14,8 @@ import { CopyLink } from "@/components/copy-link";
 import { billJobberRestAction, deleteInvoiceAction, deletePaymentAction, emailInvoiceAction, recordPaymentAction, chargeSavedCardAction, refundCardPaymentAction, removeSavedCardAction, restoreInvoiceAction, sendInvoiceAction, voidInvoiceAction } from "../actions";
 import { emailReady } from "@/lib/email";
 import { payableNow } from "@/lib/stripe";
-import { onlinePayReady } from "@/lib/online-pay";
+import { onlinePayReady, onlineProvider } from "@/lib/online-pay";
+import { PayAmountField } from "@/components/pay-amount-field";
 import { patriotReady, cardsOnFile } from "@/lib/patriot";
 import { explainDecline, rawDecline } from "@/lib/card-declines";
 
@@ -50,6 +51,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const declines = await db.cardDecline.findMany({ where: { invoiceId: inv.id }, orderBy: { createdAt: "desc" }, take: 10 });
   const lineItems = await db.invoiceLineItem.findMany({ where: { invoiceId: inv.id, total: { gt: 0 } }, orderBy: { order: "asc" }, select: { id: true, name: true, total: true } });
   const mayCharge = can(perms, "financials", "create");
+  const provider = online ? await onlineProvider() : null;
   // Card payments taken through RyzeOS that can still be refunded to the card from here: payment id -> amount left.
   const refundable = new Map<string, number>();
   if (mayDelete && (await patriotReady())) for (const p of inv.payments) {
@@ -135,7 +137,10 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
         {online && online.amount > 0 && (
           <form action="/api/public/pay" method="post" className="space-y-1 rounded-lg border border-violet-200 bg-violet-50 p-3">
             <input type="hidden" name="invoice" value={token!} />
-            <button className="w-full rounded-lg bg-violet-700 px-4 py-3 text-base font-semibold text-white sm:w-auto">Take card payment online: {usd(online.amount, 2)}</button>
+            {mayCharge && provider === "patriot"
+              ? <PayAmountField standard={online.amount} max={Math.max(Number(inv.balance), 0)} label={online.label} deposit={online.label === "Deposit"}
+                  buttonText="Take card payment online: {amount}" buttonClass="w-full rounded-lg bg-violet-700 px-4 py-3 text-base font-semibold text-white disabled:opacity-50 sm:w-auto" />
+              : <button className="w-full rounded-lg bg-violet-700 px-4 py-3 text-base font-semibold text-white sm:w-auto">Take card payment online: {usd(online.amount, 2)}</button>}
             <p className="text-xs text-slate-600">Opens the secure card payment page for the {online.label.toLowerCase()} on this device. Hand it to the customer, or send them the invoice link (Copy link above): it has the same Pay button. The payment is recorded here by itself.</p>
           </form>
         )}
@@ -157,13 +162,14 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
                   <div className="flex flex-wrap items-center gap-2">
                     {cardOwed && cardOwed.amount > 0 ? (
                       <details className="confirm-pop">
-                        <summary className="cursor-pointer rounded-lg bg-green-700 px-4 py-2.5 text-sm font-semibold text-white">Charge {usd(cardOwed.amount, 2)}</summary>
+                        <summary className="cursor-pointer rounded-lg bg-green-700 px-4 py-2.5 text-sm font-semibold text-white">Charge card</summary>
                         <div className="confirm-pop-panel space-y-3 rounded-2xl bg-white p-5 shadow-xl">
-                          <p className="font-semibold text-slate-900">Charge {usd(cardOwed.amount, 2)} to {card.brand ?? "the card"} ending {card.last4 ?? "????"}?</p>
+                          <p className="font-semibold text-slate-900">Charge {card.brand ?? "the card"} ending {card.last4 ?? "????"}?</p>
                           <p className="text-sm text-slate-600">This is the {cardOwed.label.toLowerCase()} on invoice #{inv.number}.{card.notice ? <> When they saved the card the customer was told: &ldquo;{card.notice}&rdquo;</> : " Only charge it if the customer agreed to this payment."}</p>
                           <form action={chargeSavedCardAction}>
                             <input type="hidden" name="invoiceId" value={inv.id} /><input type="hidden" name="cardKey" value={card.key} />
-                            <button className="w-full rounded-xl bg-green-700 px-5 py-3 text-sm font-semibold text-white">Charge {usd(cardOwed.amount, 2)}</button>
+                            <PayAmountField standard={cardOwed.amount} max={Math.max(Number(inv.balance), 0)} label={cardOwed.label} deposit={cardOwed.label === "Deposit"}
+                              buttonText={`Charge {amount} to ${card.brand ?? "card"} ${card.last4 ?? ""}`.trim()} buttonClass="w-full rounded-xl bg-green-700 px-5 py-3 text-sm font-semibold text-white disabled:opacity-50" />
                           </form>
                         </div>
                       </details>

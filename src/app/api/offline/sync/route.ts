@@ -15,6 +15,7 @@ import { setStep } from "@/lib/projects";
 import { autoSendUpdates } from "@/lib/customer-updates";
 import { cleanDrawing } from "@/lib/site-drawing";
 import { startAppointment, StartError } from "@/lib/appointment-start";
+import { syncDrawingQuote } from "@/lib/site-drawings";
 
 const WEEK = 7 * 86_400_000;
 const text = (v: unknown, max = 8000) => (typeof v === "string" ? v.trim().slice(0, max) : "");
@@ -86,10 +87,13 @@ export async function POST(req: Request) {
     } else if (kind === "drawing") {
       need("quotes", "create");
       const drawingId = text(p.drawingId, 40);
-      const d = await db.siteDrawing.findUnique({ where: { id: drawingId }, select: { customerId: true } });
+      const d = await db.siteDrawing.findUnique({ where: { id: drawingId }, select: { customerId: true, data: true } });
       if (!d) throw new Refused("That drawing was deleted.", 404);
       await assertCustomer(s, d.customerId);
       await db.siteDrawing.update({ where: { id: drawingId }, data: { name: text(p.name, 80) || "Design", data: cleanDrawing(p.data), updatedById: s.user.id } });
+      // its draft quote follows the edit, the same as a save with signal
+      await syncDrawingQuote(drawingId, d.data, s.user.id).then((n) => { if (n !== null) revalidatePath("/quotes", "layout"); })
+        .catch((e) => console.error(`[offline drawing ${drawingId}] quote sync failed`, e));
       revalidatePath(`/drawings/${drawingId}`);
     } else {
       throw new Refused("This app is out of date. Close and reopen it.");

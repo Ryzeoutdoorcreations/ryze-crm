@@ -438,3 +438,62 @@ export function refitArcs(before: XY[], after: XY[], closed: boolean, arcPts?: n
   }
   return out;
 }
+
+/** Where two segments cross: the share along each (both 0..1), or null */
+export function segCross(a: XY, b: XY, c: XY, d: XY): { t: number; u: number } | null {
+  const r = sub(b, a), s = sub(d, c), den = r[0] * s[1] - r[1] * s[0];
+  if (Math.abs(den) < 1e-12) return null;
+  const q = sub(c, a), t = (q[0] * s[1] - q[1] * s[0]) / den, u = (q[0] * r[1] - q[1] * r[0]) / den;
+  const e = 1e-7;
+  return t >= -e && t <= 1 + e && u >= -e && u <= 1 + e ? { t: Math.min(1, Math.max(0, t)), u: Math.min(1, Math.max(0, u)) } : null;
+}
+/** What the Cut tool takes off: `gone` is the piece (red while the finger is down), `keep` the pieces left (each with its curved points). */
+export type TrimCut = { gone: XY[]; keep: { pts: XY[]; arcPts: number[] }[]; whole: boolean };
+/**
+ * Cut tool (rep request 2026-12-15, like ArcSite's Trim): the piece of a line or outline under the finger, out to the
+ * nearest place another line crosses it (or it crosses itself) or the nearest corner, on each side. A side with
+ * nothing crossing it comes off corner to corner; an overshoot past a crossing comes off from the crossing to its end.
+ * A closed outline that loses a piece becomes an open line. `seg`/`t`: the segment tapped and how far along it.
+ */
+export function trimAt(pts: XY[], closed: boolean, arcPts: number[] | null | undefined, seg: number, t: number, others: Seg[], noCorners = false): TrimCut | null {
+  const n = pts.length, N = closed ? n : n - 1;
+  if (n < 2 || N < 1) return null;
+  const P = (i: number) => pts[((i % n) + n) % n];
+  const breaks: number[] = [];
+  // corners (curved sides' in-between points aren't corners; a circle has none)
+  if (!noCorners) for (const c of cornerIdx(n, arcPts)) if (closed || (c > 0 && c < n - 1)) breaks.push(c);
+  for (let i = 0; i < N; i++) {
+    const a = P(i), b = P(i + 1);
+    for (const [c, d] of others) { const x = segCross(a, b, c, d); if (x) breaks.push(i + x.t); }
+    // the line crossing itself (not where neighbouring segments meet)
+    for (let j = 0; j < N; j++) {
+      if (Math.abs(i - j) <= 1 || (closed && Math.abs(i - j) === N - 1)) continue;
+      const x = segCross(a, b, P(j), P(j + 1)); if (x && x.t > 1e-6 && x.t < 1 - 1e-6) breaks.push(i + x.t);
+    }
+  }
+  const at = (u: number): XY => { const w = closed ? ((u % N) + N) % N : Math.min(N, Math.max(0, u)), i = Math.min(Math.floor(w), N - 1), f = w - i, a = P(i), b = P(i + 1); return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]; };
+  const arcs = new Set(arcPts ?? []);
+  /** The path from u0 to u1 (u1 > u0; past N wraps round a closed outline) */
+  const run = (u0: number, u1: number) => {
+    const out: XY[] = [at(u0)], arc: number[] = [];
+    for (let k = Math.floor(u0) + 1; k < u1 - 1e-6; k++) { if (k <= u0 + 1e-6) continue; if (arcs.has(((k % n) + n) % n)) arc.push(out.length); out.push(P(k)); }
+    const end = at(u1); if (dist(end, out[out.length - 1]) > 1e-9 || out.length === 1) out.push(end);
+    return { pts: out, arcPts: arc };
+  };
+  const len = (q: XY[]) => q.reduce((s, p, i) => (i ? s + dist(q[i - 1], p) : 0), 0);
+  const u = seg + Math.min(1, Math.max(0, t)), e = 1e-6;
+  const uniq = [...new Set(breaks.map((b) => Math.round(b * 1e7) / 1e7))].sort((x, y) => x - y);
+  if (!closed) {
+    const inner = uniq.filter((b) => b > e && b < N - e);
+    const lo = Math.max(0, ...inner.filter((b) => b < u - e)), hi = Math.min(N, ...inner.filter((b) => b > u + e));
+    if (lo <= e && hi >= N - e) return { gone: pts.slice(), keep: [], whole: true };
+    const keep = [lo > e ? run(0, lo) : null, hi < N - e ? run(hi, N) : null].filter((k): k is { pts: XY[]; arcPts: number[] } => !!k && len(k.pts) > 0.05);
+    return { gone: run(lo, hi).pts, keep, whole: !keep.length };
+  }
+  const cyc = uniq.map((b) => (b >= N - e ? 0 : b)).filter((b, i, a) => a.indexOf(b) === i);
+  if (cyc.length < 2) return { gone: [...pts, pts[0]], keep: [], whole: true };
+  const below = cyc.filter((b) => b < u - e), above = cyc.filter((b) => b > u + e);
+  const lo = below.length ? Math.max(...below) : Math.max(...cyc) - N, hi = above.length ? Math.min(...above) : Math.min(...cyc) + N;
+  const keep = run(hi, lo + N);
+  return { gone: run(lo, hi).pts, keep: len(keep.pts) > 0.05 ? [keep] : [], whole: len(keep.pts) <= 0.05 };
+}

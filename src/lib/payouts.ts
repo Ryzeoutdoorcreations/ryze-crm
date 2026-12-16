@@ -13,7 +13,7 @@ import type { Scope } from "./contracts";
 import { offOriginal } from "./quote-math";
 import { goodleapPlans } from "./goodleap-plans";
 import { planFromLoan } from "./goodleap";
-import { isOutOfTown, loadLinks, rateFor, toRateRow, type Links, type RateRow } from "./install-rates";
+import { isOutOfTown, linkedService, loadLinks, rateFor, serviceName, toRateRow, type Links, type RateRow } from "./install-rates";
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 const key = (s: string) => s.trim().toLowerCase();
@@ -112,8 +112,19 @@ export function repPay(row: Pick<RepRow, "commission" | "dedTotal" | "discountPc
   return { overPct, overAmount, amount };
 }
 
-type SubLine = AdjustLine & { rate: number | null; expected: number; service: string | null; outOfTown: boolean };
+/** Why a contract line pays the sub nothing, in plain words for the job page and /payouts. */
+function unpaidWhy(line: { name: string; productId: string | null }, rows: RateRow[], allServices: Set<string>, links: Links, hasSheet: boolean) {
+  if (!hasSheet) return "crew isn't on a pay tier";
+  const linked = linkedService(links, line);
+  if (linked === "none") return "set as not sub work";
+  if (linked && !allServices.has(linked.toLowerCase())) return `linked to "${linked}", which isn't on the rate sheets any more`;
+  if (linked) return `linked to "${linked}", which isn't on this crew's tier`;
+  return rows.length ? "no rate matches it" : "the tier has no rates";
+}
+
+type SubLine = AdjustLine & { rate: number | null; expected: number; service: string | null; outOfTown: boolean; why: string | null };
 function subLinesFor(j: LoadedJob, rates: Map<string, RateRow[]>, sheet: { id: string; outOfTownCities: string } | null, links: Links) {
+  const allServices = new Set([...rates.values()].flat().map((r) => serviceName(r).toLowerCase()));
   const coLines = j.changeOrders.flatMap((co) => co.lines);
   const lines = [...scopeLines(j.quote?.contract?.scope), ...changeOrderAdjustLines(coLines)];
   const opt = j.quote?.options.find((o) => o.id === j.quote?.approvedOptionId) ?? j.quote?.options.find((o) => o.selected);
@@ -121,8 +132,10 @@ function subLinesFor(j: LoadedJob, rates: Map<string, RateRow[]>, sheet: { id: s
   const rows = sheet ? rates.get(sheet.id) ?? [] : [];
   const away = sheet ? isOutOfTown(sheet.outOfTownCities, j.property?.city) : false;
   return lines.map((l): SubLine => {
-    const hit = rateFor(rows, { name: l.name, productId: productOf.get(key(l.name)) ?? null, quantity: l.quantity }, away, links);
-    return { ...l, rate: hit ? hit.rate : null, expected: hit ? r2(l.quantity * hit.rate) : 0, service: hit?.row.name ?? null, outOfTown: !!hit?.outOfTown };
+    const productId = productOf.get(key(l.name)) ?? null;
+    const hit = rateFor(rows, { name: l.name, productId, quantity: l.quantity }, away, links);
+    return { ...l, rate: hit ? hit.rate : null, expected: hit ? r2(l.quantity * hit.rate) : 0, service: hit?.row.name ?? null, outOfTown: !!hit?.outOfTown,
+      why: hit ? null : unpaidWhy({ name: l.name, productId }, rows, allServices, links, !!sheet) };
   });
 }
 
@@ -146,7 +159,8 @@ export async function subRows(jobIds?: string[]) {
       const payout = j.payouts.find((p) => p.kind === "sub" && p.crewMemberId === crew.id) ?? null;
       return {
         job: jobInfo(j), crew: { id: crew.id, name: crew.name, sheet: crew.rateSheetId ? sheetName.get(crew.rateSheetId) ?? null : null },
-        lines: priced, unpriced: lines.filter((l) => l.rate === null).map((l) => l.name), expected,
+        lines: priced, unpriced: lines.filter((l) => l.rate === null).map((l) => l.name),
+        unpaid: lines.filter((l) => l.rate === null).map((l) => ({ name: l.name, quantity: l.quantity, unit: l.unit, why: l.why ?? "" })), expected,
         deductions: deductions.map(dedInfo), dedTotal,
         status: payout ? (payout.paidAt ? ("paid" as const) : ("finalized" as const)) : j.completedAt ? ("ready" as const) : ("waiting" as const), payout,
       };

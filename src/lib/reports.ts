@@ -321,6 +321,10 @@ export type ProfitRow = {
   materials: number; poCount: number; materialsFinal: boolean; billed: number; billCount: number;
   crewPay: number; crewFinal: boolean; commission: number; commissionFinal: boolean;
   feePct: number | null; fee: number; financed: boolean; cost: number; profit: number; margin: number; notes: string[];
+  /** How each sub crew's pay is worked out (the job page's Profit card shows it). */
+  subs: { crew: { id: string; name: string; sheet: string | null }; expected: number; dedTotal: number; paid: number | null;
+    lines: { name: string; quantity: number; unit: string; rate: number; expected: number; service: string | null }[];
+    unpaid: { name: string; quantity: number; unit: string; why: string }[] }[];
 };
 
 export const profitSelect = { id: true, number: true, title: true, completedAt: true, customer: { select: { displayName: true } },
@@ -369,7 +373,9 @@ export async function profitRows(jobs: Prisma.JobGetPayload<{ select: typeof pro
     if (financed && feePct === null) notes.push("GoodLeap plan not picked, so no fee counted");
     const cost = r2(materials + crewPay + commission + fee);
     return { id: j.id, number: j.number, customer: j.customer.displayName, title: j.title, completedAt: j.completedAt, price, materials, poCount: m.poCount, materialsFinal,
-      billed: m.billed, billCount: m.billCount, crewPay, crewFinal, commission, commissionFinal, feePct, fee, financed, cost, profit: r2(price - cost), margin: pct(price - cost, price), notes };
+      billed: m.billed, billCount: m.billCount, crewPay, crewFinal,
+      subs: mySubs.map((s) => ({ crew: s.crew, expected: s.expected, dedTotal: s.dedTotal, paid: s.payout ? Number(s.payout.amount) : null, unpaid: s.unpaid,
+        lines: s.lines.map((l) => ({ name: l.name, quantity: l.quantity, unit: l.unit, rate: l.rate ?? 0, expected: l.expected, service: l.service })) })), commission, commissionFinal, feePct, fee, financed, cost, profit: r2(price - cost), margin: pct(price - cost, price), notes };
   });
 }
 

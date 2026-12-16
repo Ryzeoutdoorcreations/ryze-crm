@@ -87,6 +87,7 @@ model User {
   notifications      Notification[]
   bugReports         BugReport[]
   aiUsage            AiUsage[]
+  onyxMemories       OnyxMemory[]
   checklistTicks     JobChecklistItem[]
   jobPhotos          JobPhoto[]
   jobCheckIns        JobCheckIn[]
@@ -3326,4 +3327,19 @@ model BugReport {
 
   @@index([status, createdAt])
   @@index([userId, createdAt])
+}
+
+/// Onyx memory (David 2026-12-15): things a person tells Onyx to remember ("remember…", "from now on…"). Saved as they
+/// talk, put into every later chat and voice session. forEveryone (Owner/Admin only) = a standing instruction for the whole team.
+model OnyxMemory {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  text        String
+  forEveryone Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([userId])
+  @@index([forEveryone])
 }

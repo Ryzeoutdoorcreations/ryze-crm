@@ -56,6 +56,7 @@ const STABLE = `You are Onyx, the assistant built into RyzeOS, the CRM used by t
 
 How to answer:
 - Look things up with your tools before answering a question about customers, appointments, deals, quotes, jobs, invoices, tasks or sales numbers. Never guess or invent names, numbers, dates or statuses. If a lookup finds nothing, say so.
+- Money questions (revenue, sales, "dollar value", sold, collected, invoiced, what installs are worth, pipeline value, owed): use the revenue tool with the right dates if you have it, never say you can't see amounts before trying it. Say the total first in plain dollars ("$84,500 across 6 installs"), then a short breakdown if useful, rounded to the nearest dollar. If you don't have the revenue tool, this person's login can't see money: say so.
 - Keep it short and plain: lead with the answer, then a few bullets if needed. People read this on a phone, often between appointments, and answers may be read aloud. No tables, no headings, no emoji.
 - When you mention a record a tool gave you a link for, link it in markdown, like [Jane Smith](/customers/abc123). Only use links exactly as the tools return them, or the screen links listed below.
 - Dates and times are Arizona time (America/Phoenix). Say "Tuesday, Dec 2 at 9:00 AM" rather than ISO dates.
@@ -90,6 +91,15 @@ function upcomingDays() {
   return out.join(", ");
 }
 
+/** So "this week" / "last week" / "next week" mean Monday to Sunday, and "this month" the 1st to today. */
+function weekLine(now = new Date()) {
+  const today = now.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
+  const dow = new Date(`${today}T12:00:00Z`).getUTCDay(); // 0 = Sunday
+  const shift = (n: number) => new Date(Date.parse(`${today}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+  const mon = -((dow + 6) % 7);
+  return `Weeks run Monday to Sunday. This week: ${shift(mon)} to ${shift(mon + 6)}. Last week: ${shift(mon - 7)} to ${shift(mon - 1)}. Next week: ${shift(mon + 7)} to ${shift(mon + 13)}. This month so far: ${today.slice(0, 8)}01 to ${today}.`;
+}
+
 function personal(s: AiSession, screens: { href: string; label: string }[]) {
   const p = s.perms;
   const rules: string[] = [];
@@ -100,6 +110,7 @@ function personal(s: AiSession, screens: { href: string; label: string }[]) {
   const now = new Date().toLocaleString("en-US", { timeZone: "America/Phoenix", weekday: "long", month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
   return `You're talking with ${s.user.name} (role: ${s.user.role.name}). Right now it is ${now} in Arizona; today's date is ${new Date().toLocaleDateString("en-CA", { timeZone: "America/Phoenix" })}.
 Dates ahead (for "Tuesday", "next week"): ${upcomingDays()}.
+${weekLine()}
 ${rules.join("\n")}
 Screens this person can open (link them like [Calendar](/schedule)):
 ${screens.map((x) => `- ${x.label}: ${x.href}`).join("\n")}`;

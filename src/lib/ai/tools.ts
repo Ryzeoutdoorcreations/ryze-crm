@@ -19,6 +19,7 @@ import { PROPERTY_ORDER } from "@/lib/properties";
 import { logMiss, searchKnowledge } from "@/lib/onyx-knowledge";
 import { canManageAcademy } from "@/lib/academy-server";
 import { OBJECTIONS } from "@/lib/qualify";
+import { REVENUE_PARTS, revenueLookup, revenuePartsFor, type RevenuePart } from "./revenue";
 import { actionSchema, prepare, reason, findRep, findUser, type ActionCard } from "./actions";
 
 export type AiSession = NonNullable<Awaited<ReturnType<typeof getSession>>>;
@@ -271,7 +272,7 @@ const TOOLS: Tool[] = [
 
   tool({
     name: "install_schedule",
-    description: "Install and crew visits between two dates (Arizona time): who is going where, and the work order (items and quantities, colors picked). Field crew only ever see their own visits.",
+    description: "Install and crew visits between two dates (Arizona time): who is going where, and the work order (items and quantities, colors picked). Field crew only ever see their own visits. For dollar values of installs use the revenue tool.",
     schema: { properties: { from: { type: "string", description: "YYYY-MM-DD" }, to: { type: "string", description: "YYYY-MM-DD (inclusive)" }, crewName: { type: "string" }, includeWorkOrder: { type: "boolean" } }, required: ["from", "to"] },
     input: z.object({ from: dateStr, to: dateStr, crewName: z.string().max(60).optional(), includeWorkOrder: z.boolean().optional() }),
     allowed: (s) => can(s.perms, "production") || (can(s.perms, "projects") && !!s.user.crewMember),
@@ -329,6 +330,21 @@ const TOOLS: Tool[] = [
       ...(can(s.perms, "sales_performance") ? { leaderboard: (await leaderboard(period)).map((r, i) => ({ rank: i + 1, rep: r.name, sits: r.sits, sales: r.sales, closeRatePercent: r.closeRate, revenue: r.revenue, avgSale: Math.round(r.avgSale) })) } : {}),
       ...(can(s.perms, "dashboard") ? { company: await companyTotals(period) } : {}),
     }),
+  }),
+
+  tool({
+    name: "revenue",
+    description: "Dollar answers for any date range (Arizona time). Use it for every money question: \"what's the dollar value of installs this week\", \"how much did we sell this month\", \"how much did we collect today\", \"what's Mike sold this year\", \"how much is in the pipeline\", \"how much are we owed\". " +
+      "Parts: installs (jobs with a crew visit in the range, each job once at its contract value, plus jobs whose install date is in the range with no crew visit yet), sold (signed contracts, by rep), collected (payments received, by method), invoiced, finished (jobs completed), " +
+      "pipeline (open deal value today) and owed (unpaid balances today). Leave parts out to get everything this person can see. \"This week\" is Monday to Sunday; \"today\" is from and to the same day; \"this month\" is the 1st to today.",
+    schema: { properties: {
+      from: { type: "string", description: "First day, YYYY-MM-DD" }, to: { type: "string", description: "Last day, YYYY-MM-DD (inclusive)" },
+      repName: { type: "string", description: "Only this sales rep's deals (part of their name is fine)" },
+      parts: { type: "array", items: { type: "string", enum: [...REVENUE_PARTS] }, description: "Only these parts (faster). Leave out for all." },
+    }, required: ["from", "to"] },
+    input: z.object({ from: dateStr, to: dateStr, repName: z.string().max(60).optional(), parts: z.array(z.enum(REVENUE_PARTS as unknown as [RevenuePart, ...RevenuePart[]])).max(7).optional() }),
+    allowed: (s) => revenuePartsFor(s).length > 0,
+    run: (s, i) => revenueLookup(s, i),
   }),
 
   tool({
@@ -488,7 +504,7 @@ export async function runTool(s: AiSession, name: string, input: unknown): Promi
 export const TOOL_LABELS: Record<string, string> = {
   search_customers: "Searching customers", get_customer: "Opening the customer", list_appointments: "Checking the calendar",
   sales_pipeline: "Checking the sales pipeline", list_quotes: "Looking at quotes", production_jobs: "Checking production",
-  install_schedule: "Checking the install schedule", list_invoices: "Looking at invoices", sales_numbers: "Pulling sales numbers", my_tasks: "Checking your tasks", knowledge: "Checking what I know", report_gap: "Making a note", propose_teach: "Getting it ready to save",
+  install_schedule: "Checking the install schedule", list_invoices: "Looking at invoices", sales_numbers: "Pulling sales numbers", revenue: "Adding up the money", my_tasks: "Checking your tasks", knowledge: "Checking what I know", report_gap: "Making a note", propose_teach: "Getting it ready to save",
   propose_book_appointment: "Getting the booking ready", propose_move_appointment: "Getting the change ready", propose_appointment_result: "Getting it ready",
   propose_task: "Getting the task ready", propose_note: "Getting the note ready", propose_on_my_way: "Getting the message ready",
 };

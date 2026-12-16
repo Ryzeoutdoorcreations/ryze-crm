@@ -6,6 +6,7 @@
 import { db } from "./db";
 import { counted } from "./leaderboard";
 import type { ReportPeriod } from "./reports";
+import { modPeople } from "./mod-call";
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : 0);
@@ -14,14 +15,15 @@ export type ModRow = { id: string; name: string; sales: number; revenue: number;
 export type ModRepRow = { id: string; name: string; sales: number; mod: number; modRevenue: number; modShare: number; notAnswered: number };
 
 export async function modCallReport(p: ReportPeriod) {
-  const contracts = await db.contract.findMany({ where: counted(p.span), orderBy: { signedAt: "desc" },
+  const [contracts, managers] = await Promise.all([db.contract.findMany({ where: counted(p.span), orderBy: { signedAt: "desc" },
     select: { id: true, total: true, signedAt: true, customerId: true, customer: { select: { displayName: true } },
-      opportunity: { select: { id: true, modCall: true, modCallBy: { select: { id: true, name: true } }, owner: { select: { id: true, name: true } } } } } });
+      opportunity: { select: { id: true, modCall: true, modCallBy: { select: { id: true, name: true } }, owner: { select: { id: true, name: true } } } } } }), modPeople()]);
   const all = contracts.map((c) => ({ ...c, total: Number(c.total), mod: c.opportunity?.modCall ?? null }));
   const withMod = all.filter((c) => c.mod === true), without = all.filter((c) => c.mod === false), blank = all.filter((c) => c.mod === null);
   const rev = (xs: typeof all) => r2(xs.reduce((a, c) => a + c.total, 0));
 
-  const people = new Map<string, ModRow>();
+  // Every MOD manager gets a row, even with no MOD calls in the period (David 2026-12-16).
+  const people = new Map<string, ModRow>(managers.map((m) => [m.id, { id: m.id, name: m.name, sales: 0, revenue: 0, avgSale: 0 }]));
   for (const c of withMod) {
     const by = c.opportunity?.modCallBy;
     const key = by?.id ?? "none";

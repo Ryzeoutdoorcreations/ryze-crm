@@ -6,7 +6,8 @@ import { can } from "@/lib/permissions";
 import { getSetting } from "@/lib/settings";
 import { emailReady } from "@/lib/email";
 import type { WelcomeResult } from "@/lib/welcome-email";
-import { addUser, deleteUser, saveAppLink, saveMinAppVersion, updateUser } from "./actions";
+import { addUser, deleteUser, saveAppLink, saveMinAppVersion, saveModManagers, updateUser } from "./actions";
+import { modPeople, pickedModIds } from "@/lib/mod-call";
 import { appStoreVersion } from "@/lib/app-store";
 import { RepProfileForm } from "@/components/rep-profile-form";
 import { BIO_MAX, DEFAULT_TITLE, TITLE_MAX, repPhotoUrl } from "@/lib/rep-profile";
@@ -25,14 +26,18 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
   const canEditUsers = can(perms, "settings", "edit");
   const canDelete = can(perms, "settings", "delete");
   const sp = await searchParams;
-  const [users, roles, crew, appLink, minAppVersion, storeVersion] = await Promise.all([
+  const canPickMod = ["owner", "general_manager"].includes(me.role.key);
+  const [users, roles, crew, appLink, minAppVersion, storeVersion, modNow, modPicked] = await Promise.all([
     db.user.findMany({ where: { deletedAt: null }, orderBy: [{ active: "desc" }, { name: "asc" }], include: { role: true, crewMember: { select: { id: true } } } }),
     db.role.findMany({ orderBy: { name: "asc" } }),
     db.crewMember.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true, userId: true } }),
     getSetting("users.appLink"),
     getSetting("app.minVersion"),
     appStoreVersion(),
+    modPeople(),
+    pickedModIds(),
   ]);
+  const modByName = modPicked.length > 0 && modNow.some((p) => modPicked.includes(p.id));
   const canEmail = (await emailReady());
   // Role tabs: All, then one per role that has people in it (with a count).
   const roleTabs = roles.map((r) => ({ key: r.key, name: r.name, count: users.filter((u) => u.roleId === r.id).length }))
@@ -189,6 +194,31 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
           </li>
         ))}
       </ul>
+
+      {canPickMod && (
+        <section id="mod-managers" className="scroll-mt-20 bg-white rounded-xl border border-slate-200 p-4 space-y-2">
+          <p className="font-semibold text-slate-900">📞 MOD managers</p>
+          <p className="text-sm text-slate-700">Reps pick one of these as &ldquo;who took the MOD call&rdquo; after a sale:{" "}
+            <b>{modNow.length ? modNow.map((p) => p.name).join(", ") : "nobody yet"}</b></p>
+          <p className="text-xs text-slate-500">{modByName ? "Picked by name below." : "Nobody picked by name yet, so everyone with the Owner, Admin or Sales Manager role shows."}</p>
+          <details className="text-sm">
+            <summary className="cursor-pointer font-medium text-violet-700">Choose MOD managers</summary>
+            <form action={saveModManagers} className="mt-3 space-y-3">
+              <div className="grid gap-1 sm:grid-cols-2">
+                {users.filter((u) => u.active && u.email !== "appreview@ryzeos.net").map((u) => (
+                  <label key={u.id} className="flex min-h-11 items-center gap-3 rounded-lg border border-slate-200 px-3 py-2 has-[:checked]:border-violet-400 has-[:checked]:bg-violet-50">
+                    <input type="checkbox" name="modIds" value={u.id} defaultChecked={modNow.some((p) => p.id === u.id)} className="h-5 w-5 accent-violet-700" />
+                    <span className="min-w-0"><span className="block truncate font-medium text-slate-900">{u.name}</span>
+                      <span className="block text-xs text-slate-500">{u.role.name}</span></span>
+                  </label>
+                ))}
+              </div>
+              <p className="text-xs text-slate-500">Untick everyone and save to go back to the Owner, Admin and Sales Manager roles. Past MOD calls keep the name they were saved with.</p>
+              <button className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white">Save MOD managers</button>
+            </form>
+          </details>
+        </section>
+      )}
 
       <form action={saveAppLink} className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
         <p className="font-semibold text-slate-900">iPhone / iPad app link in login emails</p>

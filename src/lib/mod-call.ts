@@ -6,23 +6,39 @@
 import type { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { audit } from "./audit";
+import { getSetting } from "./settings";
 
 /** Roles whose people can take a MOD call: Owner, Admin and Sales Manager. */
 export const MOD_ROLES = ["owner", "general_manager", "sales_manager"];
 
 export type ModPerson = { id: string; name: string };
 
-/** Everyone who can take a MOD call, by name. */
-export const modPeople = (): Promise<ModPerson[]> => db.user.findMany({
-  where: { active: true, deletedAt: null, role: { key: { in: MOD_ROLES } }, email: { not: "appreview@ryzeos.net" } },
-  orderBy: { name: "asc" }, select: { id: true, name: true } });
+/** The people picked by name in Settings › Users (David 2026-12-16). [] = none picked: the role list is used. */
+export async function pickedModIds(): Promise<string[]> {
+  try {
+    const v = JSON.parse((await getSetting("mod.managers")) || "[]");
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch { return []; }
+}
+
+/** Everyone who can take a MOD call, by name: the MOD managers picked in Settings › Users, or (none picked) every Owner, Admin and Sales Manager. */
+export async function modPeople(): Promise<ModPerson[]> {
+  const ids = await pickedModIds();
+  const people = ids.length ? await db.user.findMany({ where: { id: { in: ids }, active: true, deletedAt: null }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [];
+  if (people.length) return people;
+  return db.user.findMany({
+    where: { active: true, deletedAt: null, role: { key: { in: MOD_ROLES } }, email: { not: "appreview@ryzeos.net" } },
+    orderBy: { name: "asc" }, select: { id: true, name: true } });
+}
 
 /** Saves the answer on the deal (it can be changed later), logs it on the customer's timeline. */
 export async function saveModCall(opportunityId: string, used: boolean, byId: string | null, userId: string | null) {
   let byName: string | null = null;
   if (used) {
     if (!byId) throw new Error("Who took the MOD call?");
-    const by = await db.user.findFirst({ where: { id: byId, deletedAt: null, role: { key: { in: MOD_ROLES } } }, select: { name: true } });
+    // A MOD manager now, or the person already saved on this deal (they may have been taken off the list since).
+    const [people, opp] = await Promise.all([modPeople(), db.opportunity.findUnique({ where: { id: opportunityId }, select: { modCallById: true } })]);
+    const by = people.find((x) => x.id === byId) ?? (opp?.modCallById === byId ? await db.user.findUnique({ where: { id: byId }, select: { id: true, name: true } }) : null);
     if (!by) throw new Error("Pick who took the MOD call.");
     byName = by.name;
   }

@@ -429,6 +429,21 @@ async function main() {
     if (existsSync(file)) await db.onboardingPacket.updateMany({ where: { name: "Independent Sales Rep", roleKeys: { has: "sales_rep" } }, data: { layout: JSON.parse(readFileSync(file, "utf8")) } });
     await db.setting.create({ data: { key: "onboarding.salesRepEin2026-12-03", value: true } });
   }
+  // David's Subcontractor Agreement + W-9 + direct deposit (ACH) packet (2026-12-16): sub crews sign it before RyzeOS opens.
+  // Production deploys only, so a deploy preview doesn't turn it on before David merges.
+  if (process.env.CONTEXT === "production" && !(await db.setting.findUnique({ where: { key: "onboarding.subcontractor2026-12-16" } }))) {
+    const dir = join(__dirname, "onboarding", "subcontractor");
+    if (existsSync(join(dir, "packet.pdf")) && !(await db.onboardingPacket.findFirst({ where: { name: "Subcontractor Agreement" } }))) {
+      const pdf = readFileSync(join(dir, "packet.pdf"));
+      const layout = JSON.parse(readFileSync(join(dir, "layout.json"), "utf8"));
+      const sizes = JSON.parse(readFileSync(join(dir, "sizes.json"), "utf8")) as [number, number][];
+      await db.onboardingPacket.create({ data: {
+        name: "Subcontractor Agreement", roleKeys: ["installer"], pdf, pdfSha256: createHash("sha256").update(pdf).digest("hex"),
+        pageCount: sizes.length, pageSizes: sizes, layout,
+        pages: { create: sizes.map((_, i) => ({ page: i + 1, mime: "image/jpeg", data: readFileSync(join(dir, `page-${String(i + 1).padStart(2, "0")}.jpg`)) })) } } });
+    }
+    await db.setting.create({ data: { key: "onboarding.subcontractor2026-12-16", value: true } });
+  }
   // David's December 2026 events list (2026-12-03, the corrected one), with costs for cost per lead. Production deploys only, so a deploy
   // preview doesn't add them before David merges. Skips any event already on that day with the same name.
   // Booth breakdown (David 2026-12-10): 15 minutes after closing, then auto clock-out. Applied once; Settings › Events after that.

@@ -7,7 +7,7 @@ import { notify } from "@/lib/notifications";
 import { emailReady, renderEmail, sendEmail, siteUrl } from "@/lib/email";
 import { companyInfo, loadPacket, PAPERWORK_ROLES, seal, sha256 } from "@/lib/onboarding";
 import { buildSignedPdf } from "@/lib/onboarding-pdf";
-import { autoValues, finalValues, isSensitive, isSign, problems, type Answers } from "@/lib/onboarding-layout";
+import { autoValues, finalValues, isFile, isSensitive, isSign, okFile, problems, type Answers, type Layout } from "@/lib/onboarding-layout";
 
 type Progress = { answers: Answers; signature: string | null; signedFields: Record<string, string>; step: number; consent: boolean };
 
@@ -15,6 +15,13 @@ const okSig = (s: string | null) => (s && s.startsWith("data:image/png;base64,")
 const strings = (o: unknown): Record<string, string> => {
   const out: Record<string, string> = {};
   if (o && typeof o === "object") for (const [k, v] of Object.entries(o)) if (typeof v === "string" && k.length < 80) out[k] = v.slice(0, 4000);
+  return out;
+};
+/** Answers, with uploads (photos/PDFs) taken whole instead of cut at 4,000 characters. Bad uploads are dropped. */
+const answersOf = (o: unknown, layout: Layout): Answers => {
+  const out = strings(o);
+  const raw = (o && typeof o === "object" ? o : {}) as Record<string, unknown>;
+  for (const f of layout.fields) if (isFile(f)) { const v = raw[f.id]; if (typeof v === "string" && okFile(v)) out[f.id] = v; else delete out[f.id]; }
   return out;
 };
 
@@ -32,7 +39,8 @@ export async function saveProgress(p: Progress) {
   const packet = await loadPacket(m.sub.packetId);
   if (!packet) return { ok: false };
   const answers = strings(p.answers);
-  for (const f of packet.layout.fields) if (isSensitive(f)) delete answers[f.id];
+  // Uploads are too big to save on every step; they're sent once, when they finish.
+  for (const f of packet.layout.fields) if (isSensitive(f) || isFile(f)) delete answers[f.id];
   const h = await headers();
   await db.onboardingSubmission.update({ where: { id: m.sub.id }, data: {
     answers, signature: okSig(p.signature), signedFields: strings(p.signedFields), step: Math.max(0, Math.min(999, p.step | 0)),
@@ -57,7 +65,7 @@ export async function submitPaperwork(p: Progress): Promise<{ ok: true; id: stri
   if (!p.consent) return { ok: false, error: "Agree to sign electronically first.", step: 0 };
   const signature = okSig(p.signature);
   if (!signature) return { ok: false, error: "Draw your signature on the first step.", step: 0 };
-  const answers = strings(p.answers), signedFields = strings(p.signedFields);
+  const answers = answersOf(p.answers, packet.layout), signedFields = strings(p.signedFields);
   const bad = problems(packet.layout.fields, answers, signedFields);
   const firstBad = packet.layout.fields.find((f) => bad[f.id]);
   if (firstBad) {
@@ -86,7 +94,7 @@ export async function submitPaperwork(p: Progress): Promise<{ ok: true; id: stri
   }
   // Keep the everyday answers (birthday, emergency contact, favorites) for the team; SSN and bank numbers live only in the locked PDF.
   const keep: Answers = {};
-  for (const f of packet.layout.fields) if (!isSensitive(f) && !isSign(f) && f.fill === "hire" && answers[f.id]) keep[f.id] = answers[f.id];
+  for (const f of packet.layout.fields) if (!isSensitive(f) && !isSign(f) && !isFile(f) && f.fill === "hire" && answers[f.id]) keep[f.id] = answers[f.id];
   await db.onboardingSubmission.update({ where: { id: sub.id }, data: {
     status: "done", completedAt: now, answers: keep, signature: null, signedFields: signedOnly,
     pdf: seal(pdf), pdfSha256: sha256(pdf), ip: clientIp(h) ?? sub.ip, userAgent: h.get("user-agent")?.slice(0, 400) ?? sub.userAgent,
@@ -103,7 +111,7 @@ export async function submitPaperwork(p: Progress): Promise<{ ok: true; id: stri
       const { html, text } = renderEmail({
         greeting: `Hi ${o.name.split(" ")[0] || "there"},`,
         paragraphs: [`${session.user.name} finished and e-signed their onboarding paperwork (${packet.name}). They now have full access to RyzeOS.`,
-          "The signed copy has their SSN and bank details, so it isn't attached to this email. Open it in RyzeOS:"],
+          "The signed copy has their tax number and bank details, so it isn't attached to this email. Open it in RyzeOS:"],
         details: [["Signed", now.toLocaleString("en-US", { timeZone: "America/Phoenix", dateStyle: "medium", timeStyle: "short" })], ["Email", session.user.email]],
         button: { label: "Open the signed copy", url: `${siteUrl()}${url}` },
       });

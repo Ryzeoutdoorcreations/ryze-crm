@@ -16,7 +16,7 @@ import { startPaperwork } from "@/lib/onboarding";
 import { hideGoogleEvent } from "@/lib/events-google";
 import { alertEventChange, alertEventTeam } from "@/lib/event-alerts";
 import { fillMiles, geocodeHome } from "@/lib/event-miles";
-import { eventToRepeat, EVENT_STATUS, todayAz, azAt, clockIn, clockOut, eventConfig, geocodeEvent, hasFence, HOME_OMIT, ping } from "@/lib/events";
+import { eventToRepeat, EVENT_STATUS, todayAz, azAt, clockIn, clockOut, eventConfig, geocodeEvent, hasFence, HOME_OMIT, isDay, ping } from "@/lib/events";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const money = (v: string) => { const n = Number(v.replace(/[$,\s]/g, "")); return v === "" || !Number.isFinite(n) || n < 0 ? null : Math.round(n * 100) / 100; };
@@ -339,6 +339,8 @@ export async function saveEventSettingsAction(f: FormData) {
   await setSetting("events.ranBonus", money(str(f, "ranBonus")) ?? cur.ranBonus, user.id);
   await setSetting("events.soldBonus", money(str(f, "soldBonus")) ?? cur.soldBonus, user.id);
   await setSetting("events.payPeriod", str(f, "payPeriod") === "biweekly" ? "biweekly" : "weekly", user.id);
+  const start = str(f, "payPeriodStart");
+  await setSetting("events.payPeriodStart", isDay(start) ? start : cur.payPeriodStart, user.id);
   await setSetting("events.closeGraceMinutes", Math.min(240, Math.max(0, Math.round(Number(str(f, "graceMinutes")) || 0))), user.id);
   const rate = Number(str(f, "mileageRate"));
   await setSetting("events.mileageRate", Number.isFinite(rate) && rate >= 0 && str(f, "mileageRate") !== "" ? Math.round(rate * 1000) / 1000 : cur.mileageRate, user.id);

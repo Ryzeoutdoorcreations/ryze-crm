@@ -11,7 +11,7 @@ export default async function MyHoursPage({ searchParams }: { searchParams: Prom
   const { perms, user } = await requireAccess("events");
   const sp = await searchParams;
   const [staff, cfg, clock] = await Promise.all([db.eventStaff.findUnique({ where: { userId: user.id }, omit: HOME_OMIT }), eventConfig(), clockCardFor(user.id)]);
-  const period = payPeriod(cfg.payPeriod, Math.min(0, Math.round(Number(sp.p) || 0)));
+  const period = payPeriod(cfg.payPeriod, Math.min(0, Math.round(Number(sp.p) || 0)), new Date(), cfg.payPeriodStart);
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       <h1 className="text-2xl font-bold text-slate-900">My hours</h1>

@@ -21,7 +21,7 @@ export default async function TeamMemberPage({ params, searchParams }: { params:
   if (!staff) notFound();
   const pay = can(perms, "events", "approve");
   const cfg = await eventConfig();
-  const period = payPeriod(cfg.payPeriod, Math.min(0, Math.round(Number(sp.p) || 0)));
+  const period = payPeriod(cfg.payPeriod, Math.min(0, Math.round(Number(sp.p) || 0)), new Date(), cfg.payPeriodStart);
   const events = await db.event.findMany({ where: { startDay: { lte: period.to }, endDay: { gte: addDay(period.from, -7) } }, orderBy: { startDay: "asc" }, select: { id: true, name: true } });
   const back = `/events/team/${userId}${period.offset ? `?p=${period.offset}` : ""}`;
   return (

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { requireAccess } from "@/lib/auth";
-import { eventConfig } from "@/lib/events";
+import { eventConfig, payPeriod, periodLabel } from "@/lib/events";
 import { usd } from "@/lib/format";
 import { saveEventSettingsAction } from "@/app/(app)/events/actions";
 
@@ -11,6 +11,7 @@ export default async function EventSettingsPage({ searchParams }: { searchParams
   await requireAccess("events", "approve");
   const sp = await searchParams;
   const c = await eventConfig();
+  const now = payPeriod(c.payPeriod, 0, new Date(), c.payPeriodStart), next = payPeriod(c.payPeriod, 1, new Date(), c.payPeriodStart);
   return (
     <div className="max-w-2xl space-y-4">
       <div>
@@ -38,7 +39,10 @@ export default async function EventSettingsPage({ searchParams }: { searchParams
         <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
           <h2 className="font-semibold text-slate-900">Pay period and clocking out</h2>
           <label className="block text-sm text-slate-700">Pay period<select name="payPeriod" defaultValue={c.payPeriod} className={input}>
-            <option value="biweekly">Every two weeks (Monday to Sunday)</option><option value="weekly">Every week (Monday to Sunday)</option></select></label>
+            <option value="biweekly">Every two weeks</option><option value="weekly">Every week</option></select></label>
+          <label className="block text-sm text-slate-700">First day of a pay period<input name="payPeriodStart" type="date" defaultValue={c.payPeriodStart} className={input} /></label>
+          <p className="rounded-lg bg-violet-50 px-3 py-2 text-sm text-violet-900">This pay period: <b>{periodLabel(now)}</b>. Next one: <b>{periodLabel(next)}</b>.</p>
+          <p className="text-xs text-slate-500">Pick the first day of the current pay period (or any past or future one). Periods then repeat on their own every {c.payPeriod === "weekly" ? "week" : "two weeks"} from that day, on the same weekday.</p>
           <label className="block text-sm text-slate-700">Minutes after an event closes to break down the booth (then they&apos;re clocked out)<input name="graceMinutes" type="number" min={0} max={240} defaultValue={c.graceMinutes} className={input} /></label>
           <label className="block text-sm text-slate-700">Auto clock-out distance for new events (feet)<input name="radiusFeet" type="number" min={200} max={10000} step={100} defaultValue={c.radiusFeet} className={input} /></label>
           <p className="text-xs text-slate-500">Anyone who hasn&apos;t clocked out is clocked out this many minutes after closing, and paid through then.</p>

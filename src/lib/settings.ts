@@ -130,7 +130,8 @@ export const SETTING_DEFAULTS = {
   // David 2026-11-29: one or the other per lead: $40 when the appointment ran (demo), or $100 when it sold.
   "events.ranBonus": 40,
   "events.soldBonus": 100,
-  "events.payPeriod": "biweekly", // David 2026-11-29: every two weeks. "weekly" (Monday to Sunday) or "biweekly" (every other Monday from 2026-11-30)
+  "events.payPeriod": "biweekly", // David 2026-11-29: every two weeks. "weekly" or "biweekly", lined up with events.payPeriodStart
+  "events.payPeriodStart": "2026-12-07", // first day of any pay period (YYYY-MM-DD); periods repeat every 14 (or 7) days from it. Settings › Events (David 2026-12-16)
   // David 2026-11-29: mileage is home → event → home, minus 12 miles, at $0.655 a mile (so the 12 miles take off $7.86). Per day worked.
   "events.mileageRate": 0.655,
   "events.mileageDeductMiles": 12,

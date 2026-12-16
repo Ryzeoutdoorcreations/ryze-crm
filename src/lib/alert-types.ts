@@ -38,6 +38,7 @@ export const ALERTS = [
   { key: "appt_morning", group: "Leads & appointments", label: "☀️ Morning summary of your appointments", who: "Everyone with appointments that day", mode: "personal", roles: [] },
   { key: "appt_customer", group: "Leads & appointments", label: "📞 Customer rescheduled or asked for a new time", who: "The rep, plus Setters, Office Staff, Owner, Admins and Sales Managers", mode: "both", roles: ["setter", "office", "owner", "general_manager", "sales_manager"] },
   { key: "appt_checkin", group: "Leads & appointments", label: "📝 \"How did it go?\" after an appointment", who: "The rep who ran it", mode: "personal", roles: [] },
+  { key: "checkin_missing", group: "Leads & appointments", label: "📝 Reps' missing debriefs from today (9 PM)", who: "Owner, Admins and Sales Managers", mode: "team", roles: ["owner", "general_manager", "sales_manager"] },
   { key: "client_assigned", group: "Leads & appointments", label: "👤 New client assigned to you", who: "The rep", mode: "personal", roles: [] },
   // Production
   { key: "job_complete", group: "Production", label: "🏁 Crew marked a job complete", who: "The job's project manager (all Production Managers if none is set)", mode: "both", roles: [] },

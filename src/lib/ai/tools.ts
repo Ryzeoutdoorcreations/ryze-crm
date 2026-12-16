@@ -20,6 +20,7 @@ import { logMiss, searchKnowledge } from "@/lib/onyx-knowledge";
 import { canManageAcademy } from "@/lib/academy-server";
 import { OBJECTIONS } from "@/lib/qualify";
 import { REVENUE_PARTS, revenueLookup, revenuePartsFor, type RevenuePart } from "./revenue";
+import { canSaveForEveryone, forgetMemory, MEMORY_MAX, saveMemory } from "./memory";
 import { actionSchema, prepare, reason, findRep, findUser, type ActionCard } from "./actions";
 
 export type AiSession = NonNullable<Awaited<ReturnType<typeof getSession>>>;
@@ -348,6 +349,33 @@ const TOOLS: Tool[] = [
   }),
 
   tool({
+    name: "remember",
+    description: "Save something this person wants you to remember in every future chat and voice session: a preference, a fact about them or the business, or how you should act from now on (\"remember…\", \"from now on…\", \"always…\", \"never…\", \"don't forget…\", \"keep in mind…\"). " +
+      "Saves right away, no confirm card. Write it as one clear standalone sentence in their words, e.g. \"David wants revenue answers rounded to the nearest thousand.\" " +
+      "If it replaces something already in memory, pass that memory's id in replaces. forEveryone (Owner/Admin only) makes it a standing instruction for the whole team's Onyx.",
+    schema: { properties: { text: { type: "string" }, replaces: { type: "string", description: "Id of an older memory this one replaces (it gets deleted)" }, forEveryone: { type: "boolean" } }, required: ["text"] },
+    input: z.object({ text: z.string().min(2).max(MEMORY_MAX), replaces: z.string().max(40).optional(), forEveryone: z.boolean().optional() }),
+    allowed: () => true,
+    run: async (s, { text, replaces, forEveryone }) => {
+      if (forEveryone && !canSaveForEveryone(s)) return { error: "Only the Owner or an Admin can save something for everyone. Offer to remember it just for them." };
+      const m = await saveMemory(s, text, !!forEveryone);
+      if (replaces && replaces !== m.id) await forgetMemory(s, replaces);
+      return { saved: true, id: m.id, forEveryone: m.forEveryone, next: "Tell them in a few words that you'll remember it. They can see or delete memories at /assistant/memory." };
+    },
+  }),
+  tool({
+    name: "forget",
+    description: "Delete something from your memory when this person asks you to forget it or says it's no longer true. Pass the id shown next to it in your memory list.",
+    schema: { properties: { id: { type: "string" } }, required: ["id"] },
+    input: z.object({ id: z.string().min(1).max(40) }),
+    allowed: () => true,
+    run: async (s, { id }) => {
+      const gone = await forgetMemory(s, id);
+      return gone ? { forgotten: gone } : { error: "That isn't one of this person's memories (only the Owner or an Admin can remove a for-everyone one)." };
+    },
+  }),
+
+  tool({
     name: "my_tasks",
     description: "This person's open tasks (to-dos), including overdue ones, with the customer each is about.",
     schema: { properties: {} },
@@ -504,7 +532,7 @@ export async function runTool(s: AiSession, name: string, input: unknown): Promi
 export const TOOL_LABELS: Record<string, string> = {
   search_customers: "Searching customers", get_customer: "Opening the customer", list_appointments: "Checking the calendar",
   sales_pipeline: "Checking the sales pipeline", list_quotes: "Looking at quotes", production_jobs: "Checking production",
-  install_schedule: "Checking the install schedule", list_invoices: "Looking at invoices", sales_numbers: "Pulling sales numbers", revenue: "Adding up the money", my_tasks: "Checking your tasks", knowledge: "Checking what I know", report_gap: "Making a note", propose_teach: "Getting it ready to save",
+  install_schedule: "Checking the install schedule", list_invoices: "Looking at invoices", sales_numbers: "Pulling sales numbers", revenue: "Adding up the money", remember: "Saving that to memory", forget: "Forgetting that", my_tasks: "Checking your tasks", knowledge: "Checking what I know", report_gap: "Making a note", propose_teach: "Getting it ready to save",
   propose_book_appointment: "Getting the booking ready", propose_move_appointment: "Getting the change ready", propose_appointment_result: "Getting it ready",
   propose_task: "Getting the task ready", propose_note: "Getting the note ready", propose_on_my_way: "Getting the message ready",
 };

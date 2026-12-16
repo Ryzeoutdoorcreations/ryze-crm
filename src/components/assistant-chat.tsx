@@ -654,6 +654,8 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
                 <Icon d={I.newChat} /> New chat</button>
               <button type="button" onClick={() => setShowHistory(false)} aria-label="Close" className={iconBtn}><Icon d={I.close} /></button>
             </div>
+            <Link href="/assistant/memory" className="mx-2 mt-2 flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-medium text-violet-800 active:bg-violet-50 hover:bg-violet-50">
+              <span aria-hidden>🧠</span> What Onyx remembers</Link>
             <div className="flex-1 overflow-y-auto px-2 pb-[calc(1rem+env(safe-area-inset-bottom))]">
               {!chats.length && <p className="p-4 text-sm text-slate-500">Your chats will show up here. They&apos;re saved on this device only.</p>}
               {groups.map((g) => (

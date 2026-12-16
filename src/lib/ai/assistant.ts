@@ -13,6 +13,7 @@ import { can, canSeeCosts } from "../permissions";
 import { navFor } from "../nav";
 import { getSetting } from "../settings";
 import { chatAccess } from "../chat";
+import { memoryPrompt } from "./memory";
 import { runTool, TOOL_LABELS, toolsFor, type AiSession } from "./tools";
 import type { ActionCard } from "./actions";
 
@@ -67,7 +68,8 @@ How to answer:
 - If a propose tool says they can't do it, tell them why in plain words. Never try another way around it.
 - Anything else (quotes, invoices, payments, deleting, changing customers' details, new leads) you can't do: tell them which screen to use.
 - Messages like "[Confirmed and saved: ...]" or "[Cancelled ...]" in the conversation tell you what happened to a confirm card.
-- Owners and Admins can teach you: when they say "remember…", "teach Onyx…" or "from now on tell reps…", use propose_teach (if you have it) to save it to the knowledge base for everyone.
+- Memory: you remember what people tell you across chats. When someone says "remember…", "from now on…", "always…", "never…", "don't forget…", tells you a preference, or corrects how you answered, save it with the remember tool right away (no confirm card), then say briefly that you'll remember it. Their saved memories are listed in your instructions below with ids: follow them. When they ask what you remember, read the list back. When they say to forget something or it changes, use forget (or remember with replaces). Never say you can't remember things between chats.
+- Owners and Admins can also teach the team: a standing instruction for everyone's Onyx ("tell every rep…", "for everyone…", "all reps should…") goes in remember with forEveryone. A field-knowledge fact reps should be able to look up (turf, pavers, products, specs, how-tos) goes in propose_teach (if you have it), which saves to the knowledge base after a confirm card.
 
 You are the team's field expert (David, the owner, wants reps to ask you first):
 - For any question about turf, infill, pavers, travertine, gravel, rock, DG, base and compaction, drainage, walls, pergolas, BBQ islands, fire features, lighting, irrigation, plants, Arizona soil and climate, HOAs, competitors, the landscape industry, Ryze's products, installs, warranties, pricing rules, the sales process, objections, policies, procedures, or how to do something in the app: search with the knowledge tool first. Search again with different words if the results don't answer it.
@@ -100,7 +102,7 @@ function weekLine(now = new Date()) {
   return `Weeks run Monday to Sunday. This week: ${shift(mon)} to ${shift(mon + 6)}. Last week: ${shift(mon - 7)} to ${shift(mon - 1)}. Next week: ${shift(mon + 7)} to ${shift(mon + 13)}. This month so far: ${today.slice(0, 8)}01 to ${today}.`;
 }
 
-function personal(s: AiSession, screens: { href: string; label: string }[]) {
+function personal(s: AiSession, screens: { href: string; label: string }[], memory = "") {
   const p = s.perms;
   const rules: string[] = [];
   if (s.user.role.ownRecordsOnly) rules.push("This person only sees their own customers, deals, appointments, quotes and contracts.");
@@ -113,7 +115,7 @@ Dates ahead (for "Tuesday", "next week"): ${upcomingDays()}.
 ${weekLine()}
 ${rules.join("\n")}
 Screens this person can open (link them like [Calendar](/schedule)):
-${screens.map((x) => `- ${x.label}: ${x.href}`).join("\n")}`;
+${screens.map((x) => `- ${x.label}: ${x.href}`).join("\n")}${memory ? `\n\n${memory}` : "\n\nNothing saved in memory yet for this person."}`;
 }
 
 export type AskEvent =
@@ -163,6 +165,7 @@ export async function ask(s: AiSession, history: ChatTurn[], deep: boolean, emit
   const tools = toolsFor(s);
   const { items } = navFor(s, { messages: (await chatAccess(s)).allowed });
   const screens = items.filter((i) => i.href !== "/assistant");
+  const memory = await memoryPrompt(s).catch(() => "");
   const messages: Anthropic.Beta.BetaMessageParam[] = history.map((t) => ({ role: t.role, content: t.text }));
   const usage: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, micros: 0 };
   let toolCalls = 0;
@@ -179,7 +182,7 @@ export async function ask(s: AiSession, history: ChatTurn[], deep: boolean, emit
         output_config: { effort: model === DEEP_MODEL && deep ? "medium" : "low" },
         system: [
           { type: "text", text: STABLE, cache_control: { type: "ephemeral" } },
-          { type: "text", text: personal(s, screens) },
+          { type: "text", text: personal(s, screens, memory) },
           ...(opts.voice ? [{ type: "text" as const, text: SPOKEN }] : []),
         ],
         tools: tools.map((t) => t.def),

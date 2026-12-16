@@ -6,6 +6,8 @@ import {
   reviewsReport, salesReport, setterReport, type ReportTab,
 } from "@/lib/reports";
 import { leadQualityReport } from "@/lib/qualify-report";
+import { onTimeReport } from "@/lib/on-time-report";
+import { lateWords } from "@/lib/appointment-start";
 
 export const dynamic = "force-dynamic";
 
@@ -48,6 +50,15 @@ async function build(tab: ReportTab, p: ReturnType<typeof reportPeriod>, me: { i
     return [["Setter", "Set", "Sat", "Sit rate (%)", "No-show", "Cancelled", "Upcoming", "Sold", "Close rate (%)", "Revenue ($)"],
       ...r.rows.map((x) => [x.name, x.set, x.sat, x.sitRate, x.noShow, x.cancelled, x.upcoming, x.sold, x.closeRate, x.revenue]),
       ["Everyone", r.total.set, r.total.sat, r.total.sitRate, r.total.noShow, r.total.cancelled, r.total.upcoming, r.total.sold, r.total.closeRate, r.total.revenue]];
+  }
+  if (tab === "ontime") {
+    const r = await onTimeReport(p);
+    if (!r) return [["No start times yet"]];
+    const t = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoenix", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+    return [["Rep", "Appointments", "Started", "On time", "Late", "Avg minutes late", "Most minutes late", "Not started"],
+      ...r.rows.map((x) => [x.name, x.appts, x.started, x.onTime, x.late, x.avgLate, x.worst, x.notStarted]), blank,
+      ["Customer", "Rep", "Booked", "Started", "Result", "Saved with no signal", "Miles from address"],
+      ...r.list.map((x) => [x.customer, x.rep, t(x.startAt), x.startedAt ? t(x.startedAt) : null, x.startedAt ? lateWords(x.startAt, x.startedAt) : "Not started", x.offline ? "Yes" : null, x.miles])];
   }
   if (tab === "quality") {
     const { leads: l, checkins: c } = await leadQualityReport(p);

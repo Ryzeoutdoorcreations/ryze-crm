@@ -24,6 +24,7 @@ import { advanceDeal } from "@/lib/sales-flow";
 import { markRanFromQuote } from "@/lib/leads";
 import { emailCustomer, siteUrl as site } from "@/lib/email";
 import { applyPick, offerGroup, removeGroup } from "@/lib/selections";
+import { sendCustomerText } from "@/lib/customer-texts";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const num = (f: FormData, k: string) => Number(str(f, k).replace(/[$,]/g, "")) || 0;
@@ -265,28 +266,61 @@ export async function setLineSelection(formData: FormData) {
   await recalc(line.option.quoteId);
 }
 
-export async function sendQuote(formData: FormData) {
-  const session = await requireAccess("quotes", "edit");
+/**
+ * Everything "sending" a quote does no matter how it goes out (email or Ryze's text line): checks it's
+ * ready, makes the customer link, marks it sent (expiry starts on the first send), moves the deal and logs it.
+ */
+async function markQuoteSent(session: Awaited<ReturnType<typeof requireAccess>>, quoteId: string, how: string) {
   const { user } = session;
-  const quoteId = str(formData, "quoteId");
   await ownQuote(session, quoteId);
   const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });
-  if (q.discountStatus === "pending") throw new Error("Discount is waiting for manager approval");
-  if (!q.options.some((o) => o.lineItems.length)) throw new Error("Add at least one line item before sending");
-  const pergola = (await pergolaSendBlock(quoteId)) ?? (await bbqSendBlock(quoteId));
-  if (pergola) redirect(`/quotes/${quoteId}?senderror=${encodeURIComponent(pergola)}`);
+  if (q.discountStatus === "pending") return { error: "The discount is waiting for manager approval, so the quote can't go out yet." } as const;
+  if (!q.options.some((o) => o.lineItems.length)) return { error: "Add at least one line item before sending." } as const;
+  const block = (await pergolaSendBlock(quoteId)) ?? (await bbqSendBlock(quoteId));
+  if (block) return { error: block } as const;
 
   const token = q.publicToken ?? randomBytes(18).toString("base64url");
   await db.quote.update({ where: { id: quoteId }, data: { publicToken: token, status: q.status === "draft" ? "sent" : q.status, sentAt: q.sentAt ?? new Date(), ...(q.sentAt ? {} : { expiresAt: new Date(Date.now() + (await getSetting("quotes.expiryDays")) * 86_400_000) }) } });
   await advanceDeal(q.opportunityId, "quote_presented", `quote #${q.number} sent`, user.id);
-  await db.activity.create({ data: { type: "quote_sent", body: `Quote #${q.number} sent`, customerId: q.customerId, opportunityId: q.opportunityId, userId: user.id } });
-  await audit(user.id, "quote", quoteId, "send");
-  const r = await emailCustomer({ customerId: q.customerId, userId: user.id, opportunityId: q.opportunityId,
+  await db.activity.create({ data: { type: "quote_sent", body: `Quote #${q.number} sent${how ? ` ${how}` : ""}`, customerId: q.customerId, opportunityId: q.opportunityId, userId: user.id } });
+  await audit(user.id, "quote", quoteId, "send", how ? { how } : undefined);
+  return { q, url: `${site()}/q/${token}` } as const;
+}
+
+export async function sendQuote(formData: FormData) {
+  const session = await requireAccess("quotes", "edit");
+  const quoteId = str(formData, "quoteId");
+  const m = await markQuoteSent(session, quoteId, "by email");
+  if ("error" in m) redirect(`/quotes/${quoteId}?senderror=${encodeURIComponent(m.error!)}`);
+  const { q, url } = m;
+  const r = await emailCustomer({ customerId: q.customerId, userId: session.user.id, opportunityId: q.opportunityId,
     subject: `Your Ryze Outdoor Creations proposal${q.title ? `: ${q.title}` : ""}`,
     paragraphs: ["Thank you for meeting with us. Your proposal is ready to view.", "You can look over your options, pick colors and materials, and approve it right from the link below."],
-    button: { label: "View my proposal", url: `${site()}/q/${token}` }, log: `quote #${q.number}` });
+    button: { label: "View my proposal", url }, log: `quote #${q.number}` });
   revalidatePath(`/quotes/${quoteId}`);
   redirect(`/quotes/${quoteId}?${r.sent ? `sendok=${encodeURIComponent(`Emailed to ${r.to}.`)}` : `senderror=${encodeURIComponent(r.reason)}`}`);
+}
+
+/** The text that goes to the customer: the rep's message, then the proposal link on its own line. */
+const quoteTextBody = (message: string, url: string) => `${message.trim().slice(0, 600)}${message.trim() ? "\n" : ""}${url}`;
+
+/** Send by text from Ryze's texting line (GoHighLevel), so it shows in the customer's text conversation in RyzeOS. */
+export async function textQuote(formData: FormData) {
+  const session = await requireAccess("quotes", "edit");
+  const quoteId = str(formData, "quoteId");
+  await ownQuote(session, quoteId);
+  const q0 = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, select: { customer: { select: { phone: true, textOptOut: true, displayName: true, isTest: true } } } });
+  const c = q0.customer;
+  const pre = c.isTest ? "This is a practice customer, so no text was sent." : !c.phone ? "This customer has no phone number on file. Add one on their page first."
+    : c.textOptOut ? `${c.displayName} texted STOP, so texts from Ryze's line are blocked. Email the quote instead.` : null;
+  if (pre) redirect(`/quotes/${quoteId}?senderror=${encodeURIComponent(pre)}`);
+  const m = await markQuoteSent(session, quoteId, "by text");
+  if ("error" in m) redirect(`/quotes/${quoteId}?senderror=${encodeURIComponent(m.error!)}`);
+  let error: string | null = null;
+  try { await sendCustomerText(m.q.customerId, quoteTextBody(str(formData, "message"), m.url), session.user.id); }
+  catch (e) { error = `The text didn't go out: ${(e as Error).message}`; }
+  revalidatePath(`/quotes/${quoteId}`);
+  redirect(`/quotes/${quoteId}?${error ? `senderror=${encodeURIComponent(error)}` : `sendok=${encodeURIComponent(`Texted to ${c.phone}. It's in their text conversation too.`)}`}`);
 }
 
 /** "Sign today" offer: an extra amount off if they sign before it ends. Over the discount limit (with the discount) it needs a manager. */

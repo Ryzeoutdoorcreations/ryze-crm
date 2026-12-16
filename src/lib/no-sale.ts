@@ -6,6 +6,7 @@ import type { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { audit } from "./audit";
 import { OBJECTIONS, type Objection } from "./qualify";
+import { modCallsDue, modPeople, saveModCall } from "./mod-call";
 
 /** How far back a ran appointment still asks for a check-in. */
 export const CHECKIN_DAYS = 30;
@@ -26,6 +27,8 @@ export type NoSaleInput = {
   outcome: "sold" | "no_sale";
   decisionMakers?: boolean | null; objection?: string | null; objectionNote?: string | null;
   followUpDay?: string | null; followUpTime?: string | null; priceQuoted?: number | null; likelihood?: number | null;
+  /** Sold: closed with a MOD call? (src/lib/mod-call.ts) */
+  modCall?: boolean | null; modCallById?: string | null;
 };
 
 const azWhen = (d: Date, hasTime: boolean) => d.toLocaleString("en-US", { timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric", ...(hasTime ? { hour: "numeric", minute: "2-digit" } : {}) });
@@ -35,6 +38,9 @@ export async function saveCheckin(appointmentId: string, p: NoSaleInput, userId:
   if (a.noSale) throw new Error("This appointment's check-in is already in.");
   const repId = a.assignedToId ?? userId;
   if (p.outcome === "sold") {
+    if (typeof p.modCall === "boolean" && !a.opportunityId) throw new Error("This appointment has no deal to save the MOD call on.");
+    if (p.modCall && !p.modCallById) throw new Error("Who took the MOD call?");
+    if (typeof p.modCall === "boolean" && a.opportunityId) await saveModCall(a.opportunityId, p.modCall, p.modCallById ?? null, userId);
     await db.noSaleReport.create({ data: { appointmentId, opportunityId: a.opportunityId, repId, outcome: "sold", createdById: userId } });
     await audit(userId, "appointment", appointmentId, "checkin", { outcome: "sold" });
     return;
@@ -92,7 +98,10 @@ export async function afterAppointmentPopup(repId: string, now = new Date()) {
     db.appointment.findFirst({ where: { ...base, status: { in: ["scheduled", "confirmed", "ran"] }, endAt: { gt: now, lte: new Date(now.getTime() + 14 * 3_600_000) } },
       orderBy: { endAt: "asc" }, select: { endAt: true } }),
   ]);
+  // Signed in the last 3 days, MOD call not answered yet (David 2026-12-16): the pop-up asks that on its own.
+  const [mod, people] = await Promise.all([modCallsDue(repId, now), modPeople()]);
   return {
+    mod, people,
     items: due.map((a) => ({ id: a.id, ran: a.status === "ran", over: a.endAt <= now, customerId: a.customerId, customer: a.customer.displayName,
       when: `${a.startAt.toLocaleTimeString("en-US", { timeZone: "America/Phoenix", hour: "numeric", minute: "2-digit" })} – ${a.endAt.toLocaleTimeString("en-US", { timeZone: "America/Phoenix", hour: "numeric", minute: "2-digit" })}`,
       price: a.opportunity?.quotes[0] ? Number(a.opportunity.quotes[0].total) : null })),

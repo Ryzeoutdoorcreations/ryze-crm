@@ -70,8 +70,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       {/* No signal: today's screens stay on the phone, saves wait and upload later (src/lib/offline). */}
       <OfflineStatus userId={session.user.id} />
       <Suspense><Coach tour={tour} run={run ? { id: run.id, status: run.status === "active" ? "active" : "assigned", step: run.step, tour: run.tour, customerId: run.practiceCustomerIds[0] ?? null } : null} /></Suspense>
-      {checkin && (checkin.items.length > 0 || checkin.nextEndAt) && (
-        <AfterAppointmentPopup items={checkin.items} nextEndAt={checkin.nextEndAt} tomorrow={new Date(Date.now() + 86_400_000).toLocaleDateString("en-CA", { timeZone: "America/Phoenix" })} />)}
+      {/* Always mounted when there's a check-in to work out, so "Check-in saved" stays up after the day's last one. */}
+      {checkin && (
+        <AfterAppointmentPopup items={checkin.items} nextEndAt={checkin.nextEndAt} mod={checkin.mod} people={checkin.people} tomorrow={new Date(Date.now() + 86_400_000).toLocaleDateString("en-CA", { timeZone: "America/Phoenix" })} />)}
       <main className="min-w-0 px-4 pt-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:px-8 md:pt-6">{children}</main>
     </div>
   );

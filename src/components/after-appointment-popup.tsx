@@ -3,8 +3,11 @@ import { useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { NoSaleCheckin } from "./no-sale-checkin";
 import { saveOrQueue } from "@/lib/offline/sync";
+import { ModCallAsk, type ModPerson } from "./mod-call";
 
 export type PopupItem = { id: string; ran: boolean; over: boolean; customerId: string; customer: string; when: string; price: number | null };
+/** A deal the rep signed in the last few days without saying whether a MOD call closed it. */
+export type ModItem = { opportunityId: string; customerId: string; customer: string; total: number | null };
 
 /** "Remind me later" hides an appointment's pop-up for this long. */
 const SNOOZE_MS = 30 * 60_000;
@@ -19,7 +22,8 @@ const ranNow = (id: string) => { try { return sessionStorage.getItem(`ran-now:${
  * done). It opens on any screen once the appointment's booked end time passes, or right away when the rep taps Ran.
  * Not marked yet: "Did it run?" first (Ran / No-show / still there). Then the same check-in as the customer page.
  */
-export function AfterAppointmentPopup({ items, nextEndAt, tomorrow }: { items: PopupItem[]; nextEndAt: string | null; tomorrow: string }) {
+export function AfterAppointmentPopup({ items, nextEndAt, tomorrow, mod = [], people = [] }: { items: PopupItem[]; nextEndAt: string | null; tomorrow: string;
+  mod?: ModItem[]; people?: ModPerson[] }) {
   const router = useRouter();
   const path = usePathname();
   const [tick, setTick] = useState(0);
@@ -54,7 +58,25 @@ export function AfterAppointmentPopup({ items, nextEndAt, tomorrow }: { items: P
       <button type="button" autoFocus onClick={() => setSaved(null)} className="mt-4 w-full rounded-lg bg-violet-700 px-4 py-3 text-base font-semibold text-white">Done</button>
     </Shell>
   );
-  if (!current || QUIET.some((r) => r.test(path))) return null;
+  if (QUIET.some((r) => r.test(path))) return null;
+  // No check-in waiting: ask about a signed deal's MOD call instead.
+  const modNext = !current && mounted ? mod.find((m) => !hidden.includes(`mod:${m.opportunityId}`) && snoozedUntil(`mod:${m.opportunityId}`) <= Date.now()) : null;
+  if (!current && modNext) return (
+    <Shell>
+      <div className="space-y-4">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wide text-green-700">🎉 Signed</p>
+          <p className="text-lg font-semibold text-slate-900">{modNext.customer}</p>
+          {modNext.total != null && <p className="text-sm text-slate-600">Contract ${Math.round(modNext.total).toLocaleString("en-US")}</p>}
+        </div>
+        <ModCallAsk key={modNext.opportunityId} opportunityId={modNext.opportunityId} people={people}
+          onDone={(message) => { setHidden((h) => [...h, `mod:${modNext.opportunityId}`]); setSaved({ customer: modNext.customer, message }); }} />
+        <button type="button" onClick={() => { try { localStorage.setItem(`checkin-snooze:mod:${modNext.opportunityId}`, String(Date.now() + SNOOZE_MS)); } catch {} setHidden((h) => [...h, `mod:${modNext.opportunityId}`]); }}
+          className="w-full rounded-lg px-4 py-2 text-sm text-slate-500 underline-offset-2 hover:underline">Remind me in 30 min</button>
+      </div>
+    </Shell>
+  );
+  if (!current) return null;
 
   const later = () => {
     try { localStorage.setItem(`checkin-snooze:${current.id}`, String(Date.now() + SNOOZE_MS)); } catch {}
@@ -91,7 +113,7 @@ export function AfterAppointmentPopup({ items, nextEndAt, tomorrow }: { items: P
         </div>
       ) : (
         <div className="space-y-3">
-          <NoSaleCheckin key={current.id} plain appointmentId={current.id} title={current.customer} price={current.price} tomorrow={tomorrow} when={`Sales appointment ${current.when}`}
+          <NoSaleCheckin key={current.id} plain modPeople={people} appointmentId={current.id} title={current.customer} price={current.price} tomorrow={tomorrow} when={`Sales appointment ${current.when}`}
             onDone={(message) => { setHidden((h) => [...h, current.id]); setSaved({ customer: current.customer, message }); }} />
           <button type="button" onClick={later} className="w-full rounded-lg px-4 py-2 text-sm text-slate-500 underline-offset-2 hover:underline">Remind me in 30 min</button>
         </div>

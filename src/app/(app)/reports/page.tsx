@@ -5,6 +5,7 @@ import { getSession, requireAccess } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { REPORT_PERIODS, REPORT_TABS, rangeText, reportPeriod, reportTabsFor, type ReportTab } from "@/lib/reports";
 import { OnTimeSection } from "./on-time";
+import { ModCallsSection } from "./mod-calls";
 import { LeadQualitySection, MoneySection, ProductionSection, ProfitSection, ReviewsSection, SalesSection, SettersSection, SourcesSection } from "./sections";
 import { db } from "@/lib/db";
 
@@ -65,6 +66,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
       {tab === "sources" && <SourcesSection p={p} canEdit={can(session.perms, "reports", "edit")} />}
       {tab === "quality" && <LeadQualitySection p={p} />}
       {tab === "ontime" && <OnTimeSection p={p} />}
+      {tab === "mod" && <ModCallsSection p={p} />}
       {tab === "money" && <MoneySection p={p} />}
       {tab === "production" && <ProductionSection p={p} />}
       {tab === "profit" && <ProfitSection p={p} />}

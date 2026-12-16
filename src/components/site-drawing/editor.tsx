@@ -24,7 +24,7 @@ import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, foot
   UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, cutOut, turfRollsXY, rollsText, OPS_FALLBACK, surfaceRank, topFirst, layerCategory, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, stoneOf, stoneWallH, stoneSqft, stoneGroups, stoneNote, STONE_LINE_NAME, capOf, capsFor, capGroups, capLineName, capColor, isCmuWall, STONE_COLORS, STONE_FACES, STONE_FACE_LABEL, type StoneFace, fringeSqFt, FRINGE_FT_DEFAULT, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type TraceFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
-import { findDrawingSpot, saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook, saveDrawingTrace, removeDrawingTrace } from "@/app/(app)/drawings/actions";
+import { findDrawingSpot, saveDrawing, saveDrawingPicture, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook, saveDrawingTrace, removeDrawingTrace } from "@/app/(app)/drawings/actions";
 import { readTraceFile } from "./trace-image";
 import { drawingPicture } from "./picture";
 import { actionErrorText, isServerCrash } from "@/lib/action-error";
@@ -541,14 +541,30 @@ export function SiteDrawingEditor(p: Props) {
     const zoom = Math.log2((156543.03392 * Math.cos((center[0] * Math.PI) / 180) * 3.280839895) * v.s);
     return { center, zoom, shapes: s, satellite: on, origin, sat: fit, ...(ms.length ? { models: ms } : {}), ...(tr && !symbolMode ? { trace: tr } : {}) };
   }, [frame, origin, symbolMode]);
+  // The quote's drawing picture after the quote lines followed an edit: drawn on the phone a few seconds after the last change
+  const [synced, setSynced] = useState<number | null>(null);
+  const picTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const picArgs = useRef<{ name: string; sub: string; native: number; products: typeof productById; symbols: typeof symbolById } | null>(null);
+  const quotePicLater = useCallback(() => {
+    if (picTimer.current) clearTimeout(picTimer.current);
+    picTimer.current = setTimeout(async () => {
+      picTimer.current = null;
+      const a = picArgs.current;
+      if (!a) return;
+      const pic = await drawingPicture({ ...currentData(), zoom: 20 }, a.name, a.sub, a.native, a.products, a.symbols).catch(() => null);
+      if (pic) await saveDrawingPicture(p.id, pic).catch(() => {});
+    }, 2500);
+  }, [currentData, p.id]);
   const flush = useCallback(async () => {
     if (!p.canEdit) return;
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
     setSave("saving");
     const n = latest.current.name, data = currentData();
     try {
-      await (symbolMode ? saveSymbol(p.id, n, data) : saveDrawing(p.id, n, data));
+      const r = await (symbolMode ? saveSymbol(p.id, n, data) : saveDrawing(p.id, n, data));
       setSave("saved");
+      // the draft quote followed the edit (David 2026-12-16): say so, and redraw its picture once drawing stops
+      if (!symbolMode && r && "quote" in r && typeof r.quote === "number") { setSynced(r.quote); quotePicLater(); }
       // an older copy still waiting on the phone must not land on top of this newer one
       if (!symbolMode) { const old = await findQueued(`drawing:${p.id}`).catch(() => null); if (old) await removeOutbox(old.id).catch(() => {}); }
     } catch (e) {
@@ -561,7 +577,7 @@ export function SiteDrawingEditor(p: Props) {
       }
       setSave("error");
     }
-  }, [p.id, p.canEdit, p.customer.name, currentData, symbolMode]);
+  }, [p.id, p.canEdit, p.customer.name, currentData, symbolMode, quotePicLater]);
   // Opened again before the signal came back: carry on from the copy waiting on this phone, not the older server one.
   useEffect(() => {
     if (symbolMode || !p.canEdit) return;
@@ -2104,9 +2120,15 @@ export function SiteDrawingEditor(p: Props) {
     };
   }, [built, p.builder, p.designs]);
 
+  useEffect(() => {
+    picArgs.current = { name, sub: `${p.customer.name}${p.customer.address ? ` · ${p.customer.address}` : ""} · ${new Date().toLocaleDateString("en-US")}`,
+      native: p.provider === "google" ? 21 : 19, products: productById, symbols: symbolById };
+  }, [name, p.customer.name, p.customer.address, p.provider, productById, symbolById]);
+
   const makeQuote = async () => {
     setBusy("Making the drawing picture…"); setProblem(null);
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+    if (picTimer.current) { clearTimeout(picTimer.current); picTimer.current = null; }
     try {
       // the full drawing (3D models and trace image too), so making a quote never drops them from the saved drawing
       const data = currentData();
@@ -2961,6 +2983,7 @@ export function SiteDrawingEditor(p: Props) {
             {p.quotes.filter((q) => q.id !== (p.linked?.status === "draft" ? p.linked.id : "")).map((q) => <option key={q.id} value={q.id}>Quote #{q.number}{q.title ? ` ${q.title}` : ""}: add as another option</option>)}
           </select></label>
         {p.linked && p.linked.status !== "draft" && <p className="text-xs text-slate-500">Quote #{p.linked.number} was already sent, so it stays as it is.</p>}
+        {p.linked?.status === "draft" && <p className="text-xs text-slate-500">Quote #{p.linked.number} keeps up with this drawing by itself: anything you add, change or take off here changes on the quote too.</p>}
         <button onClick={makeQuote} disabled={!lines.length || !!busy} data-tour="make-quote" className={`${btn} w-full bg-violet-700 py-3.5 text-base text-white`}>{busy ?? (target === "auto" ? `Update quote #${p.linked?.number}` : "Make quote")}</button>
         <p className="text-xs text-slate-500">The drawing&apos;s picture goes on the quote, the customer&apos;s proposal and the crew&apos;s work order.</p>
       </>}
@@ -3069,12 +3092,17 @@ export function SiteDrawingEditor(p: Props) {
       data-island={!building && built.bbq?.islands.length ? 1 : 0} data-firepit={!building && built.bbq?.firepits.length ? 1 : 0}>
       {/* Top bar */}
       <header className="flex items-center gap-1.5 bg-white px-2 pb-2 pt-[calc(0.5rem+env(safe-area-inset-top))] shadow-sm sm:gap-2 sm:px-3">
-        <Link href={p.backHref ?? `/customers/${p.customer.id}#drawings`} onClick={() => { if (save !== "saved") void flush(); }} className="rounded-xl px-2.5 py-2 text-sm font-semibold text-violet-700 hover:bg-violet-50" aria-label={`Back to ${p.customer.name}`}>‹<span className="hidden sm:inline"> {p.customer.name}</span></Link>
+        <Link href={p.backHref ?? `/customers/${p.customer.id}#drawings`} onClick={(e) => {
+          // wait for the save, so the quote it goes back to already shows the change (David 2026-12-16)
+          if (save === "saved" || save === "phone") return;
+          e.preventDefault(); const to = e.currentTarget.getAttribute("href") ?? "/";
+          void flush().finally(() => router.push(to));
+        }} className="rounded-xl px-2.5 py-2 text-sm font-semibold text-violet-700 hover:bg-violet-50" aria-label={`Back to ${p.customer.name}`}>‹<span className="hidden sm:inline"> {p.customer.name}</span></Link>
         {p.canEdit && <button onClick={undo} disabled={!history.length && !draft.length} className="rounded-xl p-2 text-violet-700 hover:bg-violet-50 disabled:text-slate-300" aria-label="Undo">{svg(ICON.undo)}</button>}
         {p.canEdit && <button onClick={redo} disabled={!future.length} className="rounded-xl p-2 text-violet-700 hover:bg-violet-50 disabled:text-slate-300" aria-label="Redo">{svg(ICON.redo)}</button>}
         <input value={name} disabled={!p.canEdit} onChange={(e) => { setName(e.target.value); later(); }} aria-label="Drawing name"
           className="min-w-0 flex-1 rounded-lg border border-transparent px-2 py-1.5 text-center text-base font-bold text-slate-900 hover:border-slate-200 focus:border-violet-400 focus:outline-none" />
-        <span className={`${save === "phone" ? "inline" : "hidden lg:inline"} text-xs text-slate-500`} aria-live="polite">{save === "saved" ? "Saved" : save === "phone" ? <span className="font-medium text-amber-700">⬆ Saved on phone</span> : save === "error" ? <span className="text-red-600">Not saved, retrying…</span> : "Saving…"}</span>
+        <span className={`${save === "phone" ? "inline" : "hidden lg:inline"} text-xs text-slate-500`} aria-live="polite">{save === "saved" ? (synced !== null ? `Saved · Quote #${synced} updated` : "Saved") : save === "phone" ? <span className="font-medium text-amber-700">⬆ Saved on phone</span> : save === "error" ? <span className="text-red-600">Not saved, retrying…</span> : "Saving…"}</span>
         {!symbolMode && <button onClick={() => { setSelIds([]); setShow3d(true); }} aria-label="View in 3D" className={`${btn} border border-slate-300 text-slate-800`} data-testid="view-3d">3D<span className="hidden sm:inline"> View</span></button>}
         <button onClick={() => setPanel(panel === "list" ? "none" : "list")} aria-label="Shapes" className={`${btn} border border-slate-300 text-slate-800`}>☰<span className="hidden sm:inline"> Shapes</span></button>
         {!symbolMode && <button onClick={() => { const open = panel === "quote" ? "none" : "quote"; pick([], open); }} aria-label="Quote" data-tour="drawing-quote" className={`${btn} bg-violet-700 text-white`}>$<span className="hidden sm:inline"> Quote</span></button>}

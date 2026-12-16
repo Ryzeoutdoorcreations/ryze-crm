@@ -96,6 +96,7 @@ async function tokenRequest(body: Record<string, string>) {
   const res = await fetch(JOBBER_TOKEN, {
     method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
     body: new URLSearchParams({ client_id: process.env.JOBBER_CLIENT_ID ?? "", client_secret: process.env.JOBBER_CLIENT_SECRET ?? "", ...body }),
+    signal: AbortSignal.timeout(5000),
   });
   const text = await res.text();
   let json: Record<string, unknown> = {};
@@ -162,6 +163,8 @@ async function waitForPoints(cost: number, deadline: number) {
 }
 
 export class QueryTooCostly extends Error {}
+/** Jobber didn't answer within the step's time (a page that big is too slow); also an OutOfTime, so the run carries on. */
+export class QueryTooSlow extends OutOfTime {}
 
 /**
  * Sends one read-only query. `expectCost` (from the last page of the same kind) lets us wait for the bucket
@@ -191,7 +194,10 @@ export async function gql<T>(query: string, variables: Record<string, unknown> =
         signal: AbortSignal.timeout(Math.max(2000, Math.min(25_000, deadline - Date.now() - 500))),
       });
     } catch (e) {
+      // Too slow for this step: don't send the same heavy query again; the caller asks for fewer records.
+      if ((e as Error)?.name === "TimeoutError") throw new QueryTooSlow("Jobber was slow to answer");
       if (++attempt > 3) throw new Error(`Couldn't reach Jobber: ${(e as Error).message}`);
+      if (Date.now() + 500 * 2 ** attempt > deadline - 1500) throw new OutOfTime("Jobber was slow to answer");
       await sleep(500 * 2 ** attempt);
       continue;
     }
@@ -206,6 +212,7 @@ export async function gql<T>(query: string, variables: Record<string, unknown> =
     }
     if (res.status >= 500) {
       if (++attempt > 3) throw new Error(`Jobber had a problem (${res.status}). Try again in a few minutes.`);
+      if (Date.now() + 1000 * 2 ** attempt > deadline - 1500) throw new Error(`Jobber had a problem (${res.status})`);
       await sleep(1000 * 2 ** attempt);
       continue;
     }

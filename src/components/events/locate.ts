@@ -16,7 +16,11 @@ export function getPos(timeoutMs = 15_000, goodEnoughM = 35): Promise<Pos | null
       done = true;
       if (id != null) navigator.geolocation.clearWatch(id);
       clearTimeout(timer);
-      resolve(best);
+      if (best) return resolve(best);
+      // No fresh reading in time: settle for the phone's last known spot (up to 2 minutes old) rather than no pin at all.
+      navigator.geolocation.getCurrentPosition(
+        (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy }),
+        () => resolve(null), { enableHighAccuracy: false, timeout: 3000, maximumAge: 120_000 });
     };
     // After the first reading, wait at most this long for a better one.
     let settle: ReturnType<typeof setTimeout> | null = null;

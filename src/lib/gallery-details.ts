@@ -62,7 +62,7 @@ export function jobDetails(p: { lines: DetailLine[]; drawings: unknown[]; pergol
     if (!Array.isArray(shapes)) continue;
     for (const s of shapes) {
       const c = s && typeof s === "object" ? paverOf(s) : null;
-      if (c && !c.borderOnly) add(pavers, "Paver color", c.name);
+      if (c && !c.borderOnly) add(pavers, c.key.startsWith("trav_") ? "Travertine color" : "Paver color", c.name);
     }
   }
 

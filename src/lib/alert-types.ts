@@ -47,6 +47,8 @@ export const ALERTS = [
   { key: "pergola_assigned", group: "Production", label: "🏗️ Pergola install assigned to you", who: "The installer", mode: "personal", roles: [] },
   // Money
   { key: "card_declined", group: "Money", label: "⚠️ Serious card decline", who: "The customer's rep, plus Owner, Admins and Office Staff", mode: "both", roles: ["owner", "general_manager", "office"] },
+  { key: "sub_invoice", group: "Money", label: "🧾 A sub sent an invoice for a job", who: "The job's project manager (all Production Managers if none is set)", mode: "both", roles: [] },
+  { key: "sub_invoice_update", group: "Money", label: "🧾 Your invoice was approved, sent back or paid", who: "The sub", mode: "personal", roles: [] },
   { key: "commission_paid", group: "Money", label: "💵 Your commission was paid", who: "The rep", mode: "personal", roles: [] },
   // Tasks & calendar
   { key: "task_assigned", group: "Tasks & calendar", label: "✅ Added to a task, or a task moved", who: "People on the task", mode: "personal", roles: [] },
@@ -57,6 +59,10 @@ export const ALERTS = [
   { key: "paperwork_signed", group: "Team", label: "📝 New hire signed their paperwork", who: "Owner and Admins", mode: "team", roles: ["owner", "general_manager"] },
   { key: "message_report", group: "Team", label: "🚩 Someone reported a chat message", who: "Owner, Admins and Sales Managers", mode: "team", roles: ["owner", "general_manager", "sales_manager"] },
   { key: "text_unanswered", group: "Team", label: "⏰ Customer text not answered yet", who: "Office Staff. If there are none, the Owner", mode: "team", roles: ["office", "owner"] },
+  // Report a bug (David 2026-12-07, src/lib/bug-reports.ts)
+  { key: "bug_report", group: "Team", label: "🐞 Someone reported a bug", who: "Owner and Admins", mode: "team", roles: ["owner", "general_manager"] },
+  { key: "bug_update", group: "Team", label: "🐞 Bug fix ready to approve, or a bug needs a person", who: "Owner and Admins", mode: "team", roles: ["owner", "general_manager"] },
+  { key: "bug_fixed", group: "Team", label: "🐞 Your bug report was fixed", who: "Whoever reported it", mode: "personal", roles: [] },
   { key: "social_failed", group: "Team", label: "📸 Instagram post didn't go out", who: "Whoever made the post", mode: "personal", roles: [] },
 ] as const satisfies readonly { key: string; group: (typeof ALERT_GROUPS)[number]; label: string; who: string; mode: AlertMode; roles: readonly string[] }[];
 

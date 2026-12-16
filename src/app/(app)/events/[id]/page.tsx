@@ -9,6 +9,7 @@ import { Directions } from "@/components/directions";
 import { shortDate } from "@/components/simple-list";
 import { EventForm } from "@/components/events/event-form";
 import { SpotButton } from "@/components/events/spot-button";
+import { ClockPinsMap, type ClockPin } from "@/components/events/clock-pins-map";
 import { EVENT_STATUS, OUT_REASON, addDay, eventConfig, eventDays, eventStats, eventTeam, hasFence, hhmmLabel, hoursLabel, hoursOf, timeLabel, todayAz, type EventStatus } from "@/lib/events";
 import { deleteContactAction, deleteEventAction, saveContactAction, saveShiftsAction, setCreditAction, setEventStatusAction, relocateEventAction } from "../actions";
 
@@ -66,6 +67,14 @@ export default async function EventPage({ params, searchParams }: { params: Prom
   const st = EVENT_STATUS[ev.status as EventStatus] ?? EVENT_STATUS.planned;
   const addr = [ev.street, ev.city, ev.state, ev.zip].filter(Boolean).join(", ");
   const working = new Set(ev.shifts.map((x) => x.userId));
+  // Every clock-in / clock-out spot on one map with the event's address pin (David 2026-12-12).
+  const pins: ClockPin[] = !edit ? [] : [
+    ...(ev.latitude != null && ev.longitude != null ? [{ lat: ev.latitude, lng: ev.longitude, kind: "event" as const, title: ev.venue || ev.name }] : []),
+    ...entries.flatMap((e) => [
+      ...(e.inLat != null && e.inLng != null ? [{ lat: e.inLat, lng: e.inLng, kind: "in" as const, title: `${e.user.name} clocked in ${shortDate(e.clockInAt)} ${timeLabel(e.clockInAt)}` }] : []),
+      ...(e.outLat != null && e.outLng != null && e.clockOutAt ? [{ lat: e.outLat, lng: e.outLng, kind: "out" as const, title: `${e.user.name} clocked out ${timeLabel(e.clockOutAt)}` }] : []),
+    ]),
+  ];
   const onNow = new Set(entries.filter((e) => !e.clockOutAt).map((e) => e.userId));
   const hours = entries.reduce((a, e) => a + hoursOf(e), 0);
   const wages = entries.reduce((a, e) => a + hoursOf(e) * Number(e.hourlyRate), 0);
@@ -136,18 +145,17 @@ export default async function EventPage({ params, searchParams }: { params: Prom
       {ev.notes && <section className={card}><h2 className="font-semibold text-slate-900">Notes for the team</h2><p className="mt-1 whitespace-pre-wrap text-slate-800">{ev.notes}</p></section>}
 
       <section className={card}>
-        <h2 className="font-semibold text-slate-900">Auto clock-out</h2>
-        {hasFence(ev)
-          ? <p className="mt-1 text-sm text-slate-700">On. Brand ambassadors more than <b>{ev.radiusFeet.toLocaleString()} ft</b> from the booth are clocked out{ev.locationSource === "device" ? " (spot set at the venue)" : ""}. Anyone still clocked in {cfg.graceMinutes} minutes after closing is clocked out at {hhmmLabel(ev.closesAt)}.</p>
-          : <p className="mt-1 text-sm text-amber-800"><b>Clock-in is locked</b>: the map couldn&apos;t find this address exactly, and brand ambassadors can only clock in at the booth. {placesReady() ? "Tap Look up the address again, or at the venue tap Use my location here." : "At the venue, tap the button below to fix it."}</p>}
-        {ev.latitude != null && ev.longitude != null && (
-          <p className="mt-1 text-sm text-slate-600">Clock-in pin: <a href={`https://www.google.com/maps/search/?api=1&query=${ev.latitude},${ev.longitude}`} target="_blank" rel="noreferrer" className="font-medium text-violet-700 hover:underline">see it on the map</a>
-            {" "}<span className="text-slate-500">({PIN_FROM[ev.locationSource ?? ""] ?? "from the address"}). If it isn&apos;t where the booth is, brand ambassadors there can&apos;t clock in.</span></p>)}
+        <h2 className="font-semibold text-slate-900">Clock-in and auto clock-out</h2>
+        <p className="mt-1 text-sm text-slate-700">Brand ambassadors can clock in from anywhere; their phone&apos;s spot is saved as a pin at clock-in and clock-out (see the map under Hours at this event). Anyone still clocked in {cfg.graceMinutes} minutes after closing is clocked out then ({hhmmLabel(ev.closesAt)} close).</p>
+        {ev.latitude != null && ev.longitude != null ? (
+          <p className="mt-1 text-sm text-slate-600">Event address pin: <a href={`https://www.google.com/maps/search/?api=1&query=${ev.latitude},${ev.longitude}`} target="_blank" rel="noreferrer" className="font-medium text-violet-700 hover:underline">see it on the map</a>
+            {" "}<span className="text-slate-500">({PIN_FROM[ev.locationSource ?? ""] ?? "from the address"}). Used to show how far each clock-in was from the event.</span></p>)
+          : <p className="mt-1 text-sm text-slate-500">The map couldn&apos;t find this address yet, so clock-in pins can&apos;t show how far they were from the event.</p>}
         {edit && <div className="mt-2 flex flex-wrap gap-2">
           {ev.locationSource !== "device" && placesReady() && (ev.street || ev.venue) && (
             <form action={relocateEventAction}><input type="hidden" name="id" value={ev.id} />
               <button className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-violet-700">🔎 Look up the address again</button></form>)}
-          <SpotButton eventId={ev.id} label={hasFence(ev) ? "Move the spot to where I am" : "Use my location here"} />
+          <SpotButton eventId={ev.id} label={hasFence(ev) ? "Move the event pin to where I am" : "Set the event pin to where I am"} />
         </div>}
       </section>
 
@@ -171,6 +179,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
       {edit && (
         <section className={card}>
           <h2 className="font-semibold text-slate-900">Hours at this event <span className="font-normal text-slate-400">{hoursLabel(hours)}</span></h2>
+          {pins.length > 0 && <div className="mt-2"><ClockPinsMap pins={pins} /></div>}
           {!entries.length ? <p className="mt-1 text-sm text-slate-500">Nobody has clocked in yet.</p> : (
             <ul className="mt-1 divide-y divide-slate-100 text-sm">{entries.map((e) => (
               <li key={e.id} className="flex items-center gap-3 py-2">

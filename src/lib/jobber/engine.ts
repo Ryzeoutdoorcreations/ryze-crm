@@ -11,7 +11,7 @@ import "server-only";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { createHash } from "node:crypto";
 import { db } from "../db";
-import { clearSchemaCache, gql, loadSchema, nodeType, OutOfTime, QueryTooCostly, rootField, SchemaChanged, select, updatedFilter, type Cost, type SchemaMap, type Spec } from "./api";
+import { clearSchemaCache, gql, loadSchema, nodeType, OutOfTime, QueryTooCostly, QueryTooSlow, rootField, SchemaChanged, select, updatedFilter, type Cost, type SchemaMap, type Spec } from "./api";
 import { PHASES, SINGULAR, VISIT, type Phase } from "./entities";
 import { deleteFile, putFile } from "./storage";
 import { deleteParts, putParts } from "../photos";
@@ -25,7 +25,10 @@ export type EntityStats = { fetched: number; created: number; updated: number; u
   skippedPhase?: boolean };
 export type Cursor = { phase: number; after: string | null; pageSize: number; failures: number; lastCost?: number; rawAfter?: string | null; rollback?: boolean; notes?: string[];
   /** Why the last step stopped early without an error (e.g. waiting for Jobber's rate limit), and when */
-  wait?: { why: string; at: string } };
+  wait?: { why: string; at: string };
+  /** The last few steps (newest first), shown under "Recent steps" so a slow run can be diagnosed from a screenshot */
+  log?: StepLog[] };
+export type StepLog = { at: string; ms: number; phase: string; size: number; read: number; note: string };
 
 const ACTIVE = ["running", "rolling_back"];
 const SAMPLE = 15; // dry-run previews kept per entity
@@ -66,6 +69,8 @@ export class Ctx {
   maps: Partial<Record<Kind, Map<string, string>>> = {};
   stageIds: Record<string, string> | null = null;
   samples: Record<string, number> = {};
+  /** What the step is doing right now, for the watchdog's message */
+  where = "starting";
   constructor(public run: { id: string; mode: Mode }, public stats: Record<string, EntityStats>, public notes: string[]) {}
   get dry() { return this.run.mode === "dry_run"; }
   s(entity: string) { return (this.stats[entity] ??= emptyStats()); }
@@ -86,19 +91,20 @@ export class Ctx {
     await this.item(entity, jobberId, "failed", { error });
   }
 
+  /** Jobber id → RyzeOS id, filled one lookup at a time. (Loading every customer and property up front took seconds
+   *  on each short step, which pushed steps past Netlify's time limit once there were ~30,000 of them.) */
   private async map(kind: Kind) {
-    if (!this.maps[kind]) {
-      const rows = await delegate(KIND_MODEL[kind]).findMany({ where: { jobberId: { not: null } }, select: { id: true, jobberId: true } });
-      this.maps[kind] = new Map(rows.map((r) => [r.jobberId as string, r.id as string]));
-    }
-    return this.maps[kind]!;
+    return (this.maps[kind] ??= new Map<string, string>());
   }
 
   /** RyzeOS id for a Jobber id. In a dry run a record that would be created resolves to a placeholder. */
   async resolve(kind: Kind, jobberId?: string | null): Promise<string | null> {
     if (!jobberId) return null;
-    const hit = (await this.map(kind)).get(jobberId);
+    const cache = await this.map(kind);
+    const hit = cache.get(jobberId);
     if (hit) return hit;
+    const row = await delegate(KIND_MODEL[kind]).findUnique({ where: { jobberId }, select: { id: true } });
+    if (row) { cache.set(jobberId, row.id as string); return row.id as string; }
     if (this.dry && (await db.jobberRaw.findUnique({ where: { entity_jobberId: { entity: KIND_ENTITY[kind], jobberId } }, select: { id: true } }))) return `dry:${jobberId}`;
     return null;
   }
@@ -257,12 +263,28 @@ export async function step(budgetMs = 7000): Promise<{ active: boolean; runId?: 
   if (!found) return { active: false };
   const run = found;
   if (!(await lease(run.id, budgetMs))) return { active: true, runId: run.id };
-  const deadline = Date.now() + budgetMs;
+  const t0 = Date.now();
+  const deadline = t0 + budgetMs;
   const cursor = { ...(run.cursor as Cursor) };
   const stats = { ...((run.stats ?? {}) as Record<string, EntityStats>) };
   cursor.notes ??= [];
   const ctx = new Ctx({ id: run.id, mode: run.mode as Mode }, stats, cursor.notes);
   let status = run.status, error: string | null = null, reconciliation: Prisma.InputJsonValue | undefined;
+  // Watchdog: Netlify cuts a request off at about 10 s and a cut-off step saves nothing, so a page that always runs long
+  // would repeat forever with no message. Shortly after the budget, say what it was doing and try a smaller page next.
+  const start = { ...(run.cursor as Cursor) };
+  let ended = false;
+  const watchdog = setTimeout(() => {
+    if (ended) return;
+    const smaller: Cursor = { ...start, pageSize: Math.max(1, Math.floor((start.pageSize || 2) / 2)), lastCost: undefined, failures: (start.failures ?? 0) + 1 };
+    smaller.log = [{ at: new Date(t0).toISOString(), ms: Date.now() - t0, phase: PHASES[start.phase]?.label ?? "", size: start.pageSize, read: 0, note: `ran long: ${ctx.where}` }, ...(start.log ?? [])].slice(0, 8);
+    console.error("Jobber migration step ran long", run.id, ctx.where);
+    db.jobberRun.updateMany({ where: { id: run.id, status: { in: ACTIVE } }, data: {
+      cursor: smaller as Prisma.InputJsonValue, lockedUntil: null,
+      error: `A step ran too long (${ctx.where}). Trying ${smaller.pageSize} at a time.`,
+      ...(smaller.failures >= 12 ? { status: "paused" } : {}),
+    } }).catch(() => {});
+  }, budgetMs + 1800);
   try {
     if (cursor.rollback) { if (await rollbackStep(run, deadline)) status = "rolled_back"; }
     else {
@@ -277,6 +299,7 @@ export async function step(budgetMs = 7000): Promise<{ active: boolean; runId?: 
           await save();
         }
       }
+      ctx.where = "loading Jobber's field list";
       const schema = await loadSchema(deadline);
       while (Date.now() < deadline - 1500 && cursor.phase < PHASES.length) {
         const phase = PHASES[cursor.phase];
@@ -300,6 +323,11 @@ export async function step(budgetMs = 7000): Promise<{ active: boolean; runId?: 
       if (cursor.failures >= 5) status = "paused";
     }
   }
+  ended = true;
+  clearTimeout(watchdog);
+  const readNow = Object.values(stats).reduce((a, x) => a + (x.fetched ?? 0), 0), readBefore = Object.values((run.stats ?? {}) as Record<string, EntityStats>).reduce((a, x) => a + (x.fetched ?? 0), 0);
+  cursor.log = [{ at: new Date(t0).toISOString(), ms: Date.now() - t0, phase: PHASES[start.phase]?.label ?? "", size: start.pageSize, read: readNow - readBefore,
+    note: error ?? cursor.wait?.why ?? "" }, ...(cursor.log ?? [])].slice(0, 8);
   await save(true);
   return { active: ACTIVE.includes(status), runId: run.id };
 
@@ -324,10 +352,15 @@ async function pageStep(ctx: Ctx, run: RunRow, phase: Phase, cursor: Cursor, dea
   const conn = schema?.types[schema.types[schema.queryType]?.fields[root]?.type ?? ""];
   const query = `query { ${root}(${args}) { nodes { ${select(schema, nodeT, spec)} } pageInfo { hasNextPage endCursor }${!conn || conn.fields.totalCount ? " totalCount" : ""} } }`;
   let res: { data: Any; cost?: Cost };
+  ctx.where = `asking Jobber for ${cursor.pageSize} ${phase.label.toLowerCase()}`;
   try {
     res = await gql<Any>(query, {}, { deadline, expectCost: cursor.lastCost });
   } catch (e) {
-    if (e instanceof QueryTooCostly && cursor.pageSize > 1) { cursor.pageSize = Math.max(1, Math.floor(cursor.pageSize / 2)); return false; }
+    if ((e instanceof QueryTooCostly || e instanceof QueryTooSlow) && cursor.pageSize > 1) {
+      cursor.pageSize = Math.max(1, Math.floor(cursor.pageSize / 2));
+      cursor.wait = { why: `${e.message}; asking for ${cursor.pageSize} at a time`, at: new Date().toISOString() };
+      return false;
+    }
     throw e;
   }
   cursor.lastCost = res.cost?.requestedQueryCost;
@@ -335,11 +368,13 @@ async function pageStep(ctx: Ctx, run: RunRow, phase: Phase, cursor: Cursor, dea
   if (!cursor.after && page.totalCount != null && phase.kind !== "notes") st.total = page.totalCount;
   for (const node of page.nodes ?? []) {
     // Over time: stop mid-page (Netlify cuts a request off at about 10 s). Records already mapped are skipped quickly when the page is re-fetched.
-    if (Date.now() > deadline + 1000) throw new OutOfTime();
+    if (Date.now() > deadline) throw new OutOfTime();
     // Already handled in this run (mapped or failed): the page was cut short and fetched again. Skip it before
     // fetching the rest of its line items, or a page of big quotes is redone every step and never finishes.
     if (node?.id && (await ctx.seenThisRun(phase.key, node.id))) continue;
+    ctx.where = `reading the rest of a record's lists from Jobber (${phase.label.toLowerCase()})`;
     await drain(phase, node, spec, schema, nodeT, deadline);
+    ctx.where = `saving ${phase.label.toLowerCase()} into RyzeOS`;
     const r = await ctx.raw(phase.key, node);
     st.fetched++;
     if (r && !ctx.dry && r.mappedHash === r.hash) { if (phase.kind !== "notes") st.unchanged++; continue; }
@@ -367,9 +402,9 @@ async function drain(phase: Phase, node: Any, spec: Spec, schema: SchemaMap | nu
     let conn = node[name] as { nodes: Any[]; pageInfo?: { hasNextPage: boolean; endCursor: string | null } } | undefined;
     for (let i = 0; conn?.pageInfo?.hasNextPage && i < 40; i++) {
       // Netlify cuts a step off at about 10 s, and a cut-off step saves nothing: stop in time instead (the record is redone next step).
-      if (Date.now() > deadline + 1000) throw new OutOfTime();
+      if (Date.now() > deadline) throw new OutOfTime();
       const q = `query { ${singular}(id: ${JSON.stringify(node.id)}) { ${select(schema, nodeT, [[name, sub, { first: 50, after: conn.pageInfo.endCursor }]])} } }`;
-      const r = await gql<Any>(q, {}, { deadline: deadline + 1500 });
+      const r = await gql<Any>(q, {}, { deadline: deadline + 500 });
       const more = r.data[singular]?.[name];
       if (!more) break;
       node[name] = { nodes: [...conn.nodes, ...(more.nodes ?? [])], pageInfo: more.pageInfo };

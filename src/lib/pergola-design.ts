@@ -1,7 +1,7 @@
 /**
  * 3D pergola designer (David, 2026-12-03). Reps build the pergola with the client on the iPad while quoting: size, main post
  * color, rafter color, top cover and ceiling colors, fan and light options and where they go, and a lattice or solid top. The design is
- * saved on the quote (Quote.pergolaDesign, plus a picture in QuoteImage source "pergola3d"), shown on the customer proposal,
+ * saved on the quote option (QuoteOption.pergolaDesign, plus a picture in QuoteImage source "pergola3d" with that option's id), shown on the customer proposal,
  * and handed to the pergola installer on the pergola work order.
  *
  * A quote with a pergola on it can't be sent or presented until every item on the checklist below is done.
@@ -80,6 +80,20 @@ export function postLayout(d: PergolaDesign): (Post & { id: string })[] {
   return list.map((p) => ({ row: p.row, x: clampPost(p.x, W) })).sort((a, b) => (a.row === b.row ? a.x - b.x : a.row === "f" ? -1 : 1))
     .map((p, i) => ({ ...p, id: `${p.row}${i}` }));
 }
+/** Width changed: custom posts keep their place proportionally (standard posts re-lay themselves), still 1 ft from the ends. */
+export function scalePosts(d: PergolaDesign, newW: number): Post[] | null {
+  if (!d.posts) return null;
+  const oldW = d.width ?? PREVIEW_SIZE.width;
+  return postLayout(d).map((p) => ({ row: p.row, x: POST_EDGE + ((p.x - POST_EDGE) * (newW - POST_EDGE * 2)) / Math.max(1, oldW - POST_EDGE * 2) }));
+}
+/** A new roof size (feet), e.g. from resizing the pergola's footprint on the site drawing (David 2026-12-15): rounded to
+ *  the half foot and kept in the limits like the designer does, with custom posts moved along. */
+export function resizePergola(d: PergolaDesign, width: number, depth: number): PergolaDesign {
+  const fit = (n: number) => Math.min(LIMITS.max, Math.max(LIMITS.min, Math.round(n * 2) / 2));
+  const W = fit(width), D = fit(depth);
+  if (W === d.width && D === d.depth) return d;
+  return { ...d, width: W, depth: D, posts: scalePosts(d, W) };
+}
 export function postSummary(d: PergolaDesign) {
   const all = postLayout(d);
   const front = all.filter((p) => p.row === "f").length, back = all.length - front;
@@ -127,7 +141,7 @@ export const lightKind = (name: string | null) => !name || name === NONE ? "none
 const SIDES: unknown[] = ["front", "back", "left", "right"];
 /** Makes whatever was saved (or posted) into a clean design. */
 /*
- * More than one pergola on a quote (David 2026-12-05). Quote.pergolaDesign holds one design (as before) or
+ * More than one pergola on a quote (David 2026-12-05). QuoteOption.pergolaDesign holds one design (as before) or
  * { pergolas: [design, design, …] } once a second one is added. cleanDesign() on either gives pergola 1, so screens that
  * only know one pergola keep working; pergolasOf() gives them all.
  */
@@ -137,7 +151,7 @@ export function pergolasOf(raw: unknown): PergolaDesign[] {
   const list = (raw as { pergolas?: unknown }).pergolas;
   return Array.isArray(list) ? list.slice(0, MAX_PERGOLAS).map((x) => cleanDesign(x)) : [cleanDesign(raw)];
 }
-/** What goes in Quote.pergolaDesign: one design as it always was, or the list. */
+/** What goes in QuoteOption.pergolaDesign: one design as it always was, or the list. */
 export const packPergolas = (list: PergolaDesign[]): PergolaDesign | { pergolas: PergolaDesign[] } | null =>
   list.length === 0 ? null : list.length === 1 ? list[0] : { pergolas: list.slice(0, MAX_PERGOLAS) };
 /** Picture source on QuoteImage for pergola n (0 = the first, "pergola3d" as before). */

@@ -85,6 +85,7 @@ model User {
   deviceTokens       DeviceToken[]
   faceIdKeys         FaceIdKey[]
   notifications      Notification[]
+  bugReports         BugReport[]
   aiUsage            AiUsage[]
   checklistTicks     JobChecklistItem[]
   jobPhotos          JobPhoto[]
@@ -159,8 +160,10 @@ model Customer {
   referrals         Customer[]        @relation("Referral")
   assignedToId      String?
   assignedTo        User?             @relation(fields: [assignedToId], references: [id])
-  /// When duplicates are merged the loser points at the survivor
+  /// When duplicates are merged the loser points at the survivor (src/lib/customer-merge.ts); it stays as an archived record
   mergedIntoId      String?
+  /// Customers someone marked "Not a duplicate" of this one, so the pair isn't suggested again
+  notDuplicateOf    String[]          @default([])
   /// The matching contact in GoHighLevel (texting and leads)
   ghlContactId      String?           @unique
   /// The matching customer record in the card gateway (Tricera/Patriot), made the first time they pay by card; customer_number there = this id
@@ -587,13 +590,13 @@ model Quote {
   jobberStatus         String?
   jobberSalesperson    String?
   customFields         Json?
-  /// 3D pergola designer (src/lib/pergola-design.ts): size, colors, fans/lights and where they go, top style. Its picture is QuoteImage source "pergola3d".
   /// Out-of-town prices on (true) or off (false); null = not worked out yet (src/lib/out-of-town.ts)
   outOfTown            Boolean?
   /// Price raise (David 2026-12-09): the rep's % markup on every line, folded into each line's price (QuoteLineItem.raiseUp). null/0 = none. src/lib/price-raise.ts
   raisePercent         Decimal?     @db.Decimal(5, 2)
+  /// OLD (before 2026-12-15): designs now live on each option (QuoteOption.pergolaDesign / bbqDesign). Kept only so the
+  /// data isn't lost; nothing reads or writes these any more.
   pergolaDesign        Json?
-  /// 3D BBQ island & fire pit design (src/lib/bbq-design.ts), picture in QuoteImage source "bbq3d"
   bbqDesign            Json?
   images               QuoteImage[]
   createdAt            DateTime     @default(now())
@@ -618,6 +621,11 @@ model QuoteOption {
   selected         Boolean         @default(false)
   /// The ArcSite drawing this option was built from
   arcsiteDrawingId String?
+  /// 3D pergola designer (src/lib/pergola-design.ts): one design or { pergolas: [...] }. Each option has its own (David 2026-12-15:
+  /// a copied quote or Option B gets its own design to change). Pictures: QuoteImage source "pergola3d", "pergola3d:2"… with this optionId.
+  pergolaDesign    Json?
+  /// 3D BBQ island & fire pit design (src/lib/bbq-design.ts), picture QuoteImage source "bbq3d" with this optionId
+  bbqDesign        Json?
   lineItems        QuoteLineItem[]
 
   @@index([quoteId])
@@ -707,6 +715,7 @@ model Job {
   activities        Activity[]
   adjustments       JobAdjustment[]
   payouts           Payout[]
+  subInvoices       SubInvoice[]
   purchaseOrders    PurchaseOrder[]
   vendorBills       VendorBill[]
   checklist         JobChecklistItem[]
@@ -774,6 +783,7 @@ model CrewMember {
   rateSheetId String?
   rateSheet   RateSheet?        @relation(fields: [rateSheetId], references: [id])
   assignments VisitAssignment[]
+  subInvoices SubInvoice[]
 }
 
 /// A subcontractor install rate sheet (Ryze has two; each sub is on one). What a sub should bill per unit of each item.
@@ -854,6 +864,39 @@ model Payout {
 
   @@index([jobId])
   @@index([kind, createdAt])
+}
+
+/// A subcontractor's invoice for a job, sent from the app once their work is done (David 2026-12-15).
+/// Lines are the sub's own rate-sheet pay (never customer prices); extras are work they add with a note and photos.
+/// The PM reviews it on Payouts: Send back (status "returned", with a reason) or Finalize the sub payout (approved).
+model SubInvoice {
+  id            String     @id @default(cuid())
+  jobId         String
+  job           Job        @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  crewMemberId  String
+  crewMember    CrewMember @relation(fields: [crewMemberId], references: [id], onDelete: Cascade)
+  submittedById String
+  /// submitted or returned (sent back to fix). Approved / paid come from the job's sub Payout.
+  status        String     @default("submitted")
+  /// The sub's own invoice number, if they use one
+  refNumber     String?
+  /// [{ name, service, quantity, unit, rate, amount }] from their rate sheet when sent
+  lines         Json
+  /// [{ description, amount, photoIds }]
+  extras        Json
+  lineTotal     Decimal    @db.Decimal(12, 2)
+  extraTotal    Decimal    @db.Decimal(12, 2)
+  total         Decimal    @db.Decimal(12, 2)
+  note          String?
+  submittedAt   DateTime   @default(now())
+  reviewedAt    DateTime?
+  reviewedById  String?
+  reviewNote    String?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  @@unique([jobId, crewMemberId])
+  @@index([status, submittedAt])
 }
 
 model Visit {
@@ -1441,6 +1484,8 @@ model DeviceToken {
   platform   String   @default("ios")
   createdAt  DateTime @default(now())
   lastUsedAt DateTime @default(now())
+  /// The red number last put on the app icon (null = not known yet). src/lib/push.ts syncAppBadge.
+  badge      Int?
 
   @@index([userId])
 }
@@ -3300,4 +3345,35 @@ model MailerHome {
 
   @@index([listId])
   @@index([addressKey])
+}
+
+/// In-app "Report a bug" (David 2026-12-07): note + screenshot + context. Each one opens a GitHub issue that the
+/// "Bug auto-fix" workflow (.github/workflows/bug-autofix.yml) tries to fix with a pull request. Nothing goes live until it's merged.
+model BugReport {
+  id          String    @id @default(cuid())
+  number      Int       @default(autoincrement())
+  userId      String?
+  user        User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  note        String
+  /// JPEG of the screen (captured and/or drawn on), small enough for the database
+  shot        Bytes?
+  /// Where it happened and on what: { url, title, userAgent, screen, appVersion, inApp, online, theme, role }
+  context     Json?
+  /// Recent console errors and failed requests on that phone: [{ at, kind, text }]
+  logs        Json?
+  /// new, fixing, fix_ready, fixed, needs_review, closed
+  status      String    @default("new")
+  issueNumber Int?
+  issueUrl    String?
+  prNumber    Int?
+  prUrl       String?
+  /// Last thing the auto-fix said (or why the issue couldn't be opened)
+  statusNote  String?
+  fixedAt     DateTime?
+  checkedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
 }

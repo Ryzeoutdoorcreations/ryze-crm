@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { connectionInfo, forgetTokens, jobberConfigured, loadSchema, nodeType, rootField, typeFields, type Spec } from "@/lib/jobber/api";
-import { activeRun, cancelRun, pauseRun, requestSkip, resumeRun, startRollback, startRun, step, undoableRunId, type Cursor, type EntityStats, type Mode } from "@/lib/jobber/engine";
+import { activeRun, cancelRun, pauseRun, requestSkip, resumeRun, startRollback, startRun, step, undoableRunId, type Cursor, type EntityStats, type Mode, type StepLog } from "@/lib/jobber/engine";
 import { PHASES } from "@/lib/jobber/entities";
 import { kickBackground, ownerSession } from "@/lib/jobber/access";
 import { storageKind } from "@/lib/jobber/storage";
@@ -21,7 +21,7 @@ export type RunView = {
   phase: number; phaseLabel: string; progress: number; since: string | null;
   rows: { key: string; label: string; s: EntityStats | null; state: "done" | "now" | "todo" }[];
   notes: string[]; reconciliation: Record<string, unknown> | null;
-  wait: { why: string; at: string } | null; lastStepAt: string | null; skippable: boolean;
+  wait: { why: string; at: string } | null; lastStepAt: string | null; skippable: boolean; log: StepLog[];
 };
 
 export type JobberView = {
@@ -43,7 +43,7 @@ function runView(r: NonNullable<Awaited<ReturnType<typeof db.jobberRun.findFirst
     phase: cur, phaseLabel: r.status === "rolled_back" ? "Undone: changes from this run were removed" : c.rollback ? "Undoing changes" : r.status === "cancelled" ? "Cancelled" : curPhase?.label ?? "Finished", since: r.since?.toISOString() ?? null,
     progress: r.status === "done" ? 1 : Math.min(0.99, (cur + within) / PHASES.length),
     rows: PHASES.filter((p) => p.kind !== "reconcile").map((p, i) => ({ key: p.key, label: p.label, s: stats[p.key] ?? null, state: i < cur || r.status === "done" ? "done" : i === cur ? "now" : "todo" })),
-    notes: c.notes ?? [], wait: c.wait ?? null, skippable: !!curPhase && curPhase.kind !== "files" && curPhase.kind !== "reconcile", lastStepAt: r.lastStepAt?.toISOString() ?? null, reconciliation: (r.reconciliation as Record<string, unknown> | null) ?? null,
+    notes: c.notes ?? [], wait: c.wait ?? null, log: c.log ?? [], skippable: !!curPhase && curPhase.kind !== "files" && curPhase.kind !== "reconcile", lastStepAt: r.lastStepAt?.toISOString() ?? null, reconciliation: (r.reconciliation as Record<string, unknown> | null) ?? null,
   };
 }
 

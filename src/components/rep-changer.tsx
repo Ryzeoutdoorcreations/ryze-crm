@@ -6,7 +6,7 @@ import { changeRepAction } from "@/app/(app)/leads/actions";
 type Rep = { id: string; name: string; busy?: string | null };
 
 /**
- * "Change rep" on a customer's appointment card. Opens a .confirm-pop sheet listing the reps (busy ones say why),
+ * "Change rep" on a customer's appointment card. Opens a .confirm-pop sheet listing the reps (off or already-booked ones say why; booked ones can still be picked),
  * and saves through the same assign step as the calendar, so the new rep gets their phone alert and the
  * customer gets the "meet your rep" intro.
  */

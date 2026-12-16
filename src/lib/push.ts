@@ -100,7 +100,13 @@ async function pushToApp(userIds: string[], payload: (userId: string) => PushPay
   }
   for (const r of results) {
     note(report, owner.get(r.token)!, r.ok ? "iPhone app ✓ Apple accepted" : `iPhone app ✗ ${r.reason ?? "error"}${r.gone ? " (old phone address removed)" : ""}`);
-    if (r.ok) { report.appSent++; await db.deviceToken.update({ where: { token: r.token }, data: { lastUsedAt: new Date() } }).catch(() => {}); continue; }
+    if (r.ok) {
+      report.appSent++;
+      // Remember the number now on the app icon, so syncAppBadge can take it down once the messages are read.
+      const badge = payload(owner.get(r.token)!).badge;
+      await db.deviceToken.update({ where: { token: r.token }, data: { lastUsedAt: new Date(), ...(typeof badge === "number" ? { badge } : {}) } }).catch(() => {});
+      continue;
+    }
     report.appFailed.push(r.reason ?? "error");
     if (r.gone) await db.deviceToken.delete({ where: { token: r.token } }).catch(() => {});
     else console.error("app push failed", r.reason);
@@ -131,4 +137,21 @@ async function pushToWeb(userIds: string[], payload: (userId: string) => PushPay
       else console.error("push failed", code, (e as Error).message);
     }
   }));
+}
+
+/**
+ * Keeps the red number on the iPhone app icon honest (Matt 2026-12-14: it said 8 with nothing unread). The icon number
+ * is only ever set by a message alert, and nothing took it down after the messages were read in the app. The top bar
+ * asks for its counts every 30 seconds; when the icon shows a different number than what's really unread, this sends
+ * Apple a silent badge-only update. badge null = phone signed up before this was tracked: fix it once.
+ */
+export async function syncAppBadge(userId: string, count: number) {
+  if (!apnsReady()) return;
+  const devices = await db.deviceToken.findMany({ where: { userId, OR: [{ badge: null }, { badge: { not: count } }] }, select: { token: true } });
+  if (!devices.length) return;
+  const results = await sendApns(devices.map((d) => d.token), () => ({ title: "", body: "", badge: count })).catch(() => []);
+  for (const r of results) {
+    if (r.ok) await db.deviceToken.update({ where: { token: r.token }, data: { badge: count } }).catch(() => {});
+    else if (r.gone) await db.deviceToken.delete({ where: { token: r.token } }).catch(() => {});
+  }
 }

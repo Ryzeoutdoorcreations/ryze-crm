@@ -24,6 +24,8 @@ import { bbqChecklist, cleanBbq } from "@/lib/bbq-design";
 import { AddressPicker } from "@/components/address-picker";
 import { PROPERTY_ORDER, addressOption } from "@/lib/properties";
 import { WORK_DESC_LOCKED } from "@/lib/work-description";
+import { ghlReady } from "@/lib/highlevel";
+import { QuoteTextButton } from "@/components/quote-text-button";
 
 const PERGOLA_PREFIX: Record<string, string> = { postColor: "Posts", rafterColor: "Rafters", ceilingColor: "Ceiling", fanSpots: "Fans", lightSpots: "Lights" };
 const UNIT: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hour" };
@@ -52,7 +54,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
   const { perms } = session;
   const { id } = await params;
   const { option: optionParam, finok, finerror, delerror, sendok, senderror } = await searchParams;
-  const emailOn = (await emailReady());
+  const [emailOn, ryzeLine] = await Promise.all([emailReady(), ghlReady()]);
   const q = await db.quote.findUnique({ where: { id }, include: { customer: { include: { properties: { orderBy: PROPERTY_ORDER } } }, property: true, contract: { select: { id: true, number: true, status: true } },
     options: { orderBy: { order: "asc" }, include: { lineItems: { orderBy: { order: "asc" } } } } } });
   if (!q) notFound();
@@ -150,6 +152,11 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
           {edit && !["converted", "archived"].includes(q.status) && (
             <form action={sendQuote}><input type="hidden" name="quoteId" value={q.id} />
               <button disabled={q.discountStatus === "pending"} className={`${btn} bg-violet-700 text-white disabled:opacity-40`}>{emailOn && q.customer.email ? (q.publicToken ? "Email again" : "Email to customer") : q.publicToken ? "Re-share link" : "Send to customer"}</button></form>)}
+          {/* Send by text (David 2026-12-16): Ryze's GoHighLevel line, or the rep's own Messages app */}
+          {edit && !["converted", "archived"].includes(q.status) && q.discountStatus !== "pending" && (
+            <QuoteTextButton quoteId={q.id} phone={q.customer.phone} ryzeLine={ryzeLine} optedOut={q.customer.textOptOut}
+              label={q.sentAt ? "Text again" : "Text to customer"} className={`${btn} border border-violet-300 bg-white text-violet-800`}
+              defaultMessage={`Hi ${q.customer.firstName?.trim() || q.customer.displayName.split(/\s+/)[0]}, this is ${session.user.name?.split(/\s+/)[0] ?? "your rep"} with Ryze Outdoor Creations. Your proposal is ready. You can look over your options, pick colors and approve it here:`} />)}
           {/* Copy quote (David 2026-12-15): a new draft with every option, line and design copied, each design its own to change */}
           {can(perms, "quotes", "create") && !(q.contract && q.contract.status !== "void") && (
             <form action={copyQuote}><input type="hidden" name="quoteId" value={q.id} />
@@ -173,7 +180,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
           )}
         </div>
       </div>
-      {sendok && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">✉️ {sendok}</p>}
+      {sendok && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">{sendok.startsWith("Texted") ? "💬" : "✉️"} {sendok}</p>}
       {senderror && <p className="rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-900">{senderror}{publicUrl && <> Link: <span className="font-mono break-all select-all">{`${siteUrl()}${publicUrl}`}</span></>}</p>}
       {delerror && <p className="rounded-md bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-800">{delerror}</p>}
 

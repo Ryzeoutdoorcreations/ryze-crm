@@ -98,6 +98,7 @@ model User {
   timeEntries        TimeEntry[]               @relation("TimeEntryWorker")
   eventLeads         Opportunity[]             @relation("OpportunityEventWorker")
   eventLeads2        Opportunity[]             @relation("OpportunityEventWorker2")
+  modCalls           Opportunity[]             @relation("OpportunityModCall")
   noSaleReports      NoSaleReport[]            @relation("NoSaleRep")
   textsSent          TextMessage[]
   photo              UserPhoto?
@@ -333,6 +334,12 @@ model Opportunity {
   qualHomeowner      Boolean?
   /// cash, financing or unsure
   qualFinancing      String?
+  /// Closed with a MOD (manager on duty) call? Rep answers after the sale (David 2026-12-16; src/lib/mod-call.ts). null = not answered
+  modCall            Boolean?
+  /// Who took the MOD call
+  modCallById        String?
+  modCallBy          User?         @relation("OpportunityModCall", fields: [modCallById], references: [id], onDelete: SetNull)
+  modCallAt          DateTime?
   createdAt          DateTime      @default(now())
   updatedAt          DateTime      @updatedAt
 

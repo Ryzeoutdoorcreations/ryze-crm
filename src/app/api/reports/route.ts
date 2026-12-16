@@ -6,6 +6,7 @@ import {
   reviewsReport, salesReport, setterReport, type ReportTab,
 } from "@/lib/reports";
 import { leadQualityReport } from "@/lib/qualify-report";
+import { modCallReport } from "@/lib/mod-report";
 import { onTimeReport } from "@/lib/on-time-report";
 import { lateWords } from "@/lib/appointment-start";
 
@@ -50,6 +51,15 @@ async function build(tab: ReportTab, p: ReturnType<typeof reportPeriod>, me: { i
     return [["Setter", "Set", "Sat", "Sit rate (%)", "No-show", "Cancelled", "Upcoming", "Sold", "Close rate (%)", "Revenue ($)"],
       ...r.rows.map((x) => [x.name, x.set, x.sat, x.sitRate, x.noShow, x.cancelled, x.upcoming, x.sold, x.closeRate, x.revenue]),
       ["Everyone", r.total.set, r.total.sat, r.total.sitRate, r.total.noShow, r.total.cancelled, r.total.upcoming, r.total.sold, r.total.closeRate, r.total.revenue]];
+  }
+  if (tab === "mod") {
+    const r = await modCallReport(p);
+    const t = r.total;
+    const d = (x: Date) => x.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
+    return [["", "Sales", "Revenue ($)"], ["With a MOD call", t.mod, t.modRevenue], ["Without", t.noMod, t.noModRevenue], ["Not answered", t.notAnswered, t.notAnsweredRevenue], ["All sales", t.sales, t.revenue], blank,
+      ["MOD person", "Sales", "Revenue ($)", "Avg sale ($)"], ...r.byPerson.map((x) => [x.name, x.sales, x.revenue, x.avgSale]), blank,
+      ["Rep", "Sales", "With MOD", "MOD share (%)", "MOD revenue ($)", "Not answered"], ...r.byRep.map((x) => [x.name, x.sales, x.mod, x.modShare, x.modRevenue, x.notAnswered]), blank,
+      ["Customer", "Signed", "Rep", "Total ($)", "MOD call", "MOD person"], ...r.list.map((x) => [x.customer, d(x.signedAt), x.rep, x.total, x.mod === null ? "Not answered" : x.mod ? "Yes" : "No", x.modBy])];
   }
   if (tab === "ontime") {
     const r = await onTimeReport(p);

@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Image from "next/image";
 import { loadInvoice } from "@/lib/invoice-view";
-import { payableNow } from "@/lib/stripe";
+import { payableChosen, payableNow } from "@/lib/stripe";
+import { checkAmount } from "@/lib/pay-amount";
 import { patriotPublicKey, patriotReady, patriotScript } from "@/lib/patriot";
 import { usd } from "@/lib/format";
 import { CardPayForm } from "@/components/card-pay-form";
@@ -18,12 +19,17 @@ const safeBack = (b: string | undefined, token: string) => (b && /^\/(i|c)\/[A-Z
  * Hosted Tokenization, so the card number goes from the customer's browser straight to the gateway. The amount is what's
  * owed right now, worked out on our server.
  */
-export default async function PayPage({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ back?: string }> }) {
+export default async function PayPage({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ back?: string; amt?: string; exp?: string; sig?: string }> }) {
   const { token } = await params;
-  const back = safeBack((await searchParams).back, token);
+  const sp = await searchParams;
+  const back = safeBack(sp.back, token);
   const inv = await loadInvoice({ publicToken: token });
   if (!inv || inv.status === "draft") notFound();
-  const owed = (await patriotReady()) ? await payableNow(inv.id) : null;
+  // An amount the rep/office picked (signed by our server; see lib/pay-amount). Expired or changed: back to the standard amount.
+  const signed = sp.amt ? checkAmount(inv.id, sp) : null;
+  const ready = await patriotReady();
+  const owed = !ready ? null : signed != null ? await payableChosen(inv.id, signed).catch(() => null) ?? await payableNow(inv.id) : await payableNow(inv.id);
+  const chosen = signed != null && owed?.amount === signed ? { amt: sp.amt!, exp: sp.exp!, sig: sp.sig! } : null;
   const { amount, label } = owed ?? { amount: 0, label: "" };
   return (
     <main className="min-h-screen bg-[#ecebe7] px-4 py-6">
@@ -39,7 +45,7 @@ export default async function PayPage({ params, searchParams }: { params: Promis
           <div className="rounded-2xl bg-white p-5 shadow-sm">
             <p className="text-sm text-slate-500">{label} due now</p>
             <p className="text-3xl font-bold tabular-nums text-slate-900">{usd(amount, 2)}</p>
-            <CardPayForm token={token} back={back} amount={amount} name={inv.customer.displayName ?? ""} publicKey={patriotPublicKey()} script={patriotScript()} />
+            <CardPayForm token={token} back={back} amount={amount} chosen={chosen} name={inv.customer.displayName ?? ""} publicKey={patriotPublicKey()} script={patriotScript()} />
           </div>
         ) : (
           <div className="rounded-2xl bg-white p-5 text-slate-700 shadow-sm">

@@ -5,16 +5,20 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { chargePatriot, PayDeclined, patriotReady } from "@/lib/patriot";
+import { checkAmount } from "@/lib/pay-amount";
 
 export const maxDuration = 26;
 
 export async function POST(req: Request) {
-  const b = await req.json().catch(() => ({})) as { invoice?: string; nonce?: string; expiryMonth?: number; expiryYear?: number; name?: string; zip?: string };
+  const b = await req.json().catch(() => ({})) as { invoice?: string; nonce?: string; expiryMonth?: number; expiryYear?: number; name?: string; zip?: string; amt?: string; exp?: string; sig?: string };
   const inv = b.invoice ? await db.invoice.findUnique({ where: { publicToken: String(b.invoice) }, select: { id: true, number: true, customerId: true, jobId: true } }) : null;
   if (!inv || !(await patriotReady())) return NextResponse.json({ error: "Online payment isn't available right now. Please call our office at (480) 431-6497." }, { status: 400 });
   const ip = (req.headers.get("x-nf-client-connection-ip") ?? req.headers.get("x-forwarded-for")?.split(",")[0] ?? "").trim() || undefined;
+  // A different amount the rep/office picked (signed by our server, so the customer can't change it).
+  const signed = b.amt ? checkAmount(inv.id, { amt: b.amt, exp: b.exp, sig: b.sig }) : null;
+  if (b.amt && signed == null) return NextResponse.json({ error: "This payment page has expired. Please go back and open it again." }, { status: 400 });
   try {
-    const r = await chargePatriot(inv.id, { nonce: String(b.nonce ?? ""), expiryMonth: Number(b.expiryMonth), expiryYear: Number(b.expiryYear),
+    const r = await chargePatriot(inv.id, { want: signed, nonce: String(b.nonce ?? ""), expiryMonth: Number(b.expiryMonth), expiryYear: Number(b.expiryYear),
       name: String(b.name ?? "").trim(), zip: String(b.zip ?? "").trim() || undefined, ip });
     return NextResponse.json({ ok: true, amount: r.amount });
   } catch (e) {

@@ -101,6 +101,22 @@ export async function payableNow(invoiceId: string) {
   return r.amount >= 0.5 ? r : { ...r, amount: 0 };
 }
 
+/**
+ * A different amount a rep or the office picked to charge (David 2026-12-16: reps can change the deposit when collecting
+ * online). Anything from $1 up to the whole balance left. `standard` is what payableNow would have asked for. Throws with
+ * a message to show when the amount can't be taken.
+ */
+export async function payableChosen(invoiceId: string, want: number) {
+  const r = await owedNow(invoiceId);
+  const inv = r.inv;
+  if (!inv || inv.status === "void" || inv.status === "draft" || inv.jobberId || inv.customer.isTest) return { ...r, amount: 0, standard: 0 };
+  const balance = r2(Math.max(Number(inv.balance), 0));
+  const amount = r2(want);
+  if (!(amount >= 1)) throw new Error("Type an amount of at least $1.00.");
+  if (amount > balance + 0.005) throw new Error(`That's more than the $${balance.toFixed(2)} left on invoice #${inv.number}.`);
+  return { inv, amount, label: r.label || "Payment", standard: r.amount };
+}
+
 async function owedNow(invoiceId: string) {
   const inv = await loadInvoice({ id: invoiceId });
   // Jobber invoices are collected in Jobber, never paid or charged from RyzeOS.

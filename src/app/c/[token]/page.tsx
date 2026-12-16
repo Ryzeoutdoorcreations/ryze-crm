@@ -129,6 +129,8 @@ export default async function PublicContract({ params, searchParams }: { params:
   if (!c || c.status === "draft") notFound();
   const session = sp.present ? await getSession() : null;
   const rep = !!session && can(session.perms, "contracts", "edit");
+  // Reps who can take payments can change the deposit amount before the card page opens (David 2026-12-16).
+  const s2Pay = rep && can(session!.perms, "financials", "create");
   if (!c.viewedAt && !rep) {
     await db.contract.update({ where: { id: c.id }, data: { viewedAt: new Date(), status: c.status === "sent" ? "viewed" : c.status } });
     await db.activity.create({ data: { type: "contract_viewed", body: `Customer opened contract #${c.number}`, customerId: c.customerId, opportunityId: c.opportunityId } });
@@ -284,7 +286,7 @@ export default async function PublicContract({ params, searchParams }: { params:
               <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">{rep ? "Waiting for a manager to approve going ahead without a deposit. This screen moves on once they approve." : "Our office is reviewing your deposit. We'll be in touch."}</p>
             ) : rep ? (<>
               {online && online.amount > 0 && (<>
-                <PayOnline amount={online.amount} label="Deposit" contract={token} present result={paidOnline} provider={(await onlineProvider())} cancelled={sp.stripe === "cancelled"} error={sp.payerror} />
+                <PayOnline amount={online.amount} label="Deposit" contract={token} present editMax={s2Pay ? Math.max(Number(online.inv?.balance ?? 0), 0) : undefined} result={paidOnline} provider={(await onlineProvider())} cancelled={sp.stripe === "cancelled"} error={sp.payerror} />
                 <p className="text-center text-xs text-slate-500">Hand the iPad to the customer to pay on the secure card page, or record a check or card-reader payment below.{" "}
                   <a href={`/c/${token}?present=1#top`} className="underline">Paid already? Refresh</a></p>
               </>)}
@@ -297,7 +299,7 @@ export default async function PublicContract({ params, searchParams }: { params:
                 <button className={`${btn} sm:col-span-3`}>Record deposit and continue</button>
               </form>
               <details className="text-sm">
-                <summary className="cursor-pointer text-slate-600">No deposit today? Ask a manager</summary>
+                <summary className="cursor-pointer text-slate-600">{r.depositPaid > 0 ? "Rest of the deposit later? Ask a manager" : "No deposit today? Ask a manager"}</summary>
                 <form action={askNoDeposit} className="mt-3 flex flex-wrap items-end gap-3">
                   {hidden}
                   <label className="flex-1 text-sm">Why no deposit?<input name="reason" required placeholder="e.g. Customer pays by check on Monday" className={field} /></label>

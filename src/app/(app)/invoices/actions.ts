@@ -165,7 +165,10 @@ export async function chargeSavedCardAction(f: FormData) {
   let msg = "";
   try {
     const { chargeSavedCard } = await import("@/lib/patriot");
-    const r = await chargeSavedCard(id, str(f, "cardKey"), session.user.name);
+    const { parseMoney } = await import("@/lib/pay-amount");
+    // The amount box (David 2026-12-16): empty or unchanged = what's owed now.
+    const typed = parseMoney(f.get("amount"));
+    const r = await chargeSavedCard(id, str(f, "cardKey"), session.user.name, Number.isFinite(typed) ? typed : null);
     msg = `Charged ${usd(r.amount, 2)} to the card on file.`;
   } catch (e) { fail(`/invoices/${id}`, e); }
   refresh(id);

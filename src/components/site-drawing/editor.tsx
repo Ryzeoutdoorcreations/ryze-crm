@@ -443,6 +443,10 @@ export function SiteDrawingEditor(p: Props) {
   const [symbolCat, setSymbolCat] = useState<string>("tree");
   const [draft, setDraft] = useState<XY[]>([]);
   const [selIds, setSelIds] = useState<string[]>([]);
+  /** Show in design (David 2026-12-16): a quote line tapped in the Quote panel, the shapes that make it, and which one is in view (-1 = all) */
+  const [spot, setSpot] = useState<{ key: string; name: string; ids: string[]; at: number } | null>(null);
+  /** The quote line opened in the Quote panel (its "Show in design" button) */
+  const [openLine, setOpenLine] = useState<string | null>(null);
   /** Which pop-up sits above the bottom bar: Rotate's angles, Line's styles and colours, or Layer's front/back */
   const [pop, setPop] = useState<"turn" | "style" | "layer" | "rolls" | "fillpick" | null>(null);
   const [sat, setSat] = useState<SatFit>(p.data.sat ?? { rot: 0, scale: 1, dx: 0, dy: 0 });
@@ -2204,6 +2208,41 @@ export function SiteDrawingEditor(p: Props) {
     return out;
   }, [built.bbq, built.pergolas, p.builder]);
 
+  /** Show in design (David 2026-12-16): every shape on the drawing that makes a quote line, by the line's id (the same rules as `lines`) */
+  const shapesForLine = useCallback((key: string): string[] => {
+    const priced = shapes.filter((s) => !isReference(s.category) || s.design);
+    if (key === "pergola3d") return priced.filter((s) => s.design === "pergola").map((s) => s.id);
+    if (key === "bbq3d") return priced.filter((s) => s.design === "bbq" || s.design === "firepit").map((s) => s.id);
+    const plain = priced.filter((s) => !isReference(s.category));
+    if (key.startsWith("fringe-")) { const id = key.slice(7); return plain.filter((s) => s.items.some((it) => it.fringe && it.productId === id)).map((s) => s.id); }
+    if (key.startsWith("stone-")) {
+      const color = key.slice(6);
+      return plain.filter((s) => s.stone && (s.kind === "line" || s.kind === "area") && (s.stone.color || STONE_COLORS[0].name) === color && s.items.some((it) => stoneOf(productById.get(it.productId)))).map((s) => s.id);
+    }
+    if (key.startsWith("cap-")) {
+      return plain.filter((s) => s.cap && (s.kind === "line" || s.kind === "area") && key.startsWith(`cap-${capColor(s.capColor).name}-`) && s.items.some((it) => capOf(productById.get(it.productId)))).map((s) => s.id);
+    }
+    return plain.filter((s) => s.items.some((it) => !it.fringe && it.productId === key)).map((s) => s.id);
+  }, [shapes, productById]);
+  /** Zooms to the shapes of a quote line (all of them, or one: `at`) and lights them up */
+  const showInDesign = (key: string, name: string, at = -1) => {
+    const ids = shapesForLine(key);
+    if (!ids.length) return;
+    pick([]); setSpot({ key, name, ids, at });
+    const byId = new Map(shapes.map((s) => [s.id, s]));
+    fitTo((at < 0 ? ids : [ids[at]]).flatMap((id) => {
+      const s = byId.get(id), q = ftOf.get(id) ?? [], r = s?.kind === "count" ? symbolFt(s) / 2 + 2 : 0;
+      return r ? q.flatMap(([x, y]) => [[x - r, y - r], [x + r, y + r]] as XY[]) : q;
+    }));
+  };
+  // the lit-up shapes keep up with the drawing (a deleted one drops out); drawing tools turn it off
+  useEffect(() => {
+    if (!spot) return;
+    const ids = spot.ids.filter((id) => shapes.some((s) => s.id === id));
+    if (!ids.length || tool !== "select") setSpot(null);
+    else if (ids.length !== spot.ids.length) setSpot({ ...spot, ids, at: spot.at >= ids.length ? -1 : spot.at });
+  }, [shapes, tool, spot]);
+
   /** View in 3D: the designs built in this drawing win over ones found on the client's other quotes */
   const yardDesigns = useMemo((): YardDesigns => {
     const pb = p.builder, fallback = p.designs ?? { pergola: null, bbq: null };
@@ -2517,6 +2556,28 @@ export function SiteDrawingEditor(p: Props) {
         });
       }
     }
+    // Show in design: the quote line's shapes glow orange (a pulsing halo + solid edge), numbered when there's more than one
+    if (spot) spot.ids.forEach((id, k) => {
+      const s = shapes.find((x) => x.id === id), pts = ptsOf(id);
+      if (!s || !pts.length) return;
+      // symbols (plants, lights…) are a dot in the data: light up the whole symbol, its real size
+      const r = s.kind === "count" ? symbolFt(s) / 2 : 0;
+      const sp = (r ? pts.flatMap(([x, y]) => [[x - r, y - r], [x + r, y + r]] as XY[]) : pts).map(toS), one = spot.at === k || spot.at < 0;
+      const path = (s.kind === "area" || s.kind === "line") && pts.length >= 2;
+      const q = bbox(sp), pad = 8;
+      els.push(<g key={`find${id}`} style={{ pointerEvents: "none" }} opacity={one ? 1 : 0.45} data-testid="find-glow">
+        {path ? <>
+          <path d={pathD(sp, s.kind === "area")} fill="none" stroke="#f97316" strokeWidth={16} strokeOpacity={0.35} strokeLinejoin="round" strokeLinecap="round" className="find-pulse" />
+          <path d={pathD(sp, s.kind === "area")} fill={s.kind === "area" ? "rgba(249,115,22,.18)" : "none"} stroke="#ea580c" strokeWidth={3.5} strokeLinejoin="round" strokeLinecap="round" />
+        </> : <>
+          <rect x={q.x0 - pad - 6} y={q.y0 - pad - 6} width={q.x1 - q.x0 + (pad + 6) * 2} height={q.y1 - q.y0 + (pad + 6) * 2} rx={14} fill="none" stroke="#f97316" strokeWidth={12} strokeOpacity={0.35} className="find-pulse" />
+          <rect x={q.x0 - pad} y={q.y0 - pad} width={q.x1 - q.x0 + pad * 2} height={q.y1 - q.y0 + pad * 2} rx={10} fill="rgba(249,115,22,.14)" stroke="#ea580c" strokeWidth={3} />
+        </>}
+        {spot.ids.length > 1 && <g transform={`translate(${(q.x0 + q.x1) / 2},${q.y0 - (path ? 16 : pad + 18)})`}>
+          <circle r={12} fill="#ea580c" stroke="#fff" strokeWidth={2.5} />
+          <text y={4.5} textAnchor="middle" fontSize={13} fontWeight={700} fill="#fff" fontFamily="system-ui,-apple-system,sans-serif">{k + 1}</text></g>}
+      </g>);
+    });
     // Multi-Select: every picked shape is outlined in blue (no handles, so taps keep adding and taking out)
     if (selIds.length && tool === "multi") {
       for (const s of selected) {
@@ -3056,18 +3117,32 @@ export function SiteDrawingEditor(p: Props) {
     </SidePanel>
   );
 
+  /** Under an opened quote line: "Show in design" (zooms to and lights up its shapes), or why it has none */
+  const lineFinder = (key: string, name: string) => {
+    const n = shapesForLine(key).length;
+    return <div className="bg-violet-50 px-3 pb-3">
+      {n ? <button type="button" onClick={() => { setPanel("none"); showInDesign(key, name); }} data-testid="show-in-design"
+        className={`${btn} w-full bg-violet-700 text-white`}><span aria-hidden>📍</span>Show in design{n > 1 ? ` (${n} places)` : ""}</button>
+        : <p className="text-xs text-slate-600">{OPS_ITEM.test(name) || key === "ops" ? "Added to every quote made from a drawing, so it isn't on one spot." : "Not on one spot of the drawing."}</p>}
+    </div>;
+  };
   const total = lines.reduce((t, l) => t + l.total, 0) + builderLines.reduce((t, l) => t + l.total, 0);
   const quotePanel = (
     <SidePanel title="Quote from this drawing" onClose={() => setPanel("none")}>
       {lines.length ? <>
-        <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 text-sm">{lines.map((l) => (
-          <li key={l.id} className="flex gap-3 px-3 py-2.5"><span className="min-w-0 flex-1"><span className="block font-medium text-slate-900">{l.name}</span>
+        <p className="text-xs text-slate-500">Tap a line to find it on the drawing.</p>
+        <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 text-sm">{lines.map((l) => (
+          <li key={l.id} data-testid={`qline-${l.id}`}><button type="button" onClick={() => setOpenLine(openLine === l.id ? null : l.id)} aria-expanded={openLine === l.id}
+            className={`flex w-full gap-3 px-3 py-2.5 text-left active:bg-violet-50 ${openLine === l.id ? "bg-violet-50" : "hover:bg-slate-50"}`}><span className="min-w-0 flex-1"><span className="block font-medium text-slate-900">{l.name}</span>
             <span className="text-xs text-slate-500">{l.turf ? <>{l.qty.toLocaleString()} sq ft installed{l.turf.inst ? ` × $${l.turf.inst.price.toFixed(2)}` : ""} + {l.turf.bought.toLocaleString()} sq ft {l.turf.over !== undefined ? `of product${l.turf.pallet ? ` (${l.turf.bought / l.turf.pallet} × ${l.turf.pallet} sq ft pallets)` : ""}` : "of turf (full rolls)"} × ${l.turf.rate.toFixed(2)}</> : <>{l.qty.toLocaleString()} {l.tons ? (l.qty === 1 ? l.tons : `${l.tons}s`) : UNIT_LABEL[l.unit]} × ${l.price.toFixed(2)}{l.note ? ` · ${l.note}` : ""}</>}</span></span>
-            <span className="shrink-0 tabular-nums text-slate-800">{usd(l.total)}</span></li>))}
+            <span className="shrink-0 tabular-nums text-slate-800">{usd(l.total)}</span></button>
+            {openLine === l.id && lineFinder(l.id, l.name)}</li>))}
           {builderLines.map((l) => (
-            <li key={l.key} className="flex gap-3 px-3 py-2.5" data-testid={`quote-${l.key}`}><span className="min-w-0 flex-1"><span className="block font-medium text-slate-900">{l.name}</span>
+            <li key={l.key} data-testid={`quote-${l.key}`}><button type="button" onClick={() => setOpenLine(openLine === l.key ? null : l.key)} aria-expanded={openLine === l.key}
+              className={`flex w-full gap-3 px-3 py-2.5 text-left active:bg-violet-50 ${openLine === l.key ? "bg-violet-50" : "hover:bg-slate-50"}`}><span className="min-w-0 flex-1"><span className="block font-medium text-slate-900">{l.name}</span>
               <span className="text-xs text-slate-500">Priced by the builder, the same lines as on the quote</span></span>
-              <span className="shrink-0 tabular-nums text-slate-800">{usd(l.total)}</span></li>))}
+              <span className="shrink-0 tabular-nums text-slate-800">{usd(l.total)}</span></button>
+              {openLine === l.key && lineFinder(l.key, l.name)}</li>))}
           <li className="flex px-3 py-2.5 font-bold text-slate-900"><span className="flex-1">Estimated total</span><span className="tabular-nums">{usd(total)}</span></li>
         </ul>
         <p className="text-xs text-slate-500">Price book prices. Change prices, add other items and discounts on the quote. Turf and paver choices from the price book come along as options for the customer.</p>
@@ -3307,6 +3382,19 @@ export function SiteDrawingEditor(p: Props) {
             <span className="truncate text-sm font-semibold text-slate-900">{chipProduct?.name ?? (sel.label || categoryOf(sel.category).label)}</span>
             <span className="truncate text-[11px] text-slate-500">{baseName(sel.category)} · {fmtMeasure(measured.get(sel.id)?.measure ?? 0, sel.kind) || "note"}</span></button>
         ) : null}
+        {spot && !activeDef && !sel && (
+          <div className="absolute inset-x-2 bottom-[calc(4.8rem+env(safe-area-inset-bottom))] z-[1002] mx-auto flex max-w-md md:inset-x-3 md:bottom-[calc(0.75rem+env(safe-area-inset-bottom))] items-center gap-1 rounded-2xl bg-white p-1.5 pl-3 shadow-2xl ring-2 ring-orange-500 md:right-[6.25rem]" data-testid="find-bar" role="status">
+            <span className="h-3 w-3 shrink-0 rounded-full bg-orange-500" aria-hidden />
+            <span className="min-w-0 flex-1 pl-1"><span className="block truncate text-sm font-semibold text-slate-900">{spot.name}</span>
+              <span className="block text-[11px] text-slate-500">{spot.ids.length === 1 ? "On the drawing" : spot.at < 0 ? `${spot.ids.length} places` : `Place ${spot.at + 1} of ${spot.ids.length}`}</span></span>
+            {spot.ids.length > 1 && <>
+              <button onClick={() => showInDesign(spot.key, spot.name, spot.at <= 0 ? spot.ids.length - 1 : spot.at - 1)} className="h-11 w-9 shrink-0 rounded-xl text-xl font-bold text-slate-700 active:bg-slate-100" aria-label="Previous place">‹</button>
+              <button onClick={() => showInDesign(spot.key, spot.name, spot.at < 0 || spot.at >= spot.ids.length - 1 ? 0 : spot.at + 1)} className="h-11 w-9 shrink-0 rounded-xl text-xl font-bold text-slate-700 active:bg-slate-100" aria-label="Next place">›</button>
+              {spot.at >= 0 && <button onClick={() => showInDesign(spot.key, spot.name)} className="h-11 shrink-0 rounded-xl px-2 text-xs font-semibold text-slate-700 active:bg-slate-100">All</button>}
+            </>}
+            <button onClick={() => { const k = spot.key; setSpot(null); setOpenLine(k); pick([], "quote"); }} className="h-11 shrink-0 rounded-xl bg-violet-700 px-3 text-xs font-semibold text-white" data-testid="find-back">$ Quote</button>
+            <button onClick={() => setSpot(null)} className="h-11 w-9 shrink-0 rounded-xl text-slate-500 active:bg-slate-100" aria-label="Stop showing">✕</button>
+          </div>)}
         {zoomNote && <p className="pointer-events-none absolute left-1/2 top-[4.6rem] z-[1001] -translate-x-1/2 rounded-lg bg-white/90 px-2 py-1 text-xs text-slate-600 shadow md:-ml-[2.9rem]">Zoom: {zoomPct}%</p>}
 
         {/* Picking which symbol */}

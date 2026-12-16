@@ -29,7 +29,10 @@ async function giveLogin(crewId: string, name: string, email: string, phone: str
   const u = await db.user.create({ data: { name, email, phone, roleId: role!.id, passwordHash: await bcrypt.hash(password, 10), mustChangePassword: true } });
   await db.crewMember.update({ where: { id: crewId }, data: { userId: u.id } });
   await audit(byUserId, "user", u.id, "create", { role: "installer", crewMemberId: crewId });
-  await startPaperwork(u.id, byUserId);
+  // Subcontractors sign the Subcontractor Agreement, W-9 and direct deposit form first (Settings › Onboarding paperwork).
+  // In-house crew aren't subs, so they skip it.
+  const crew = await db.crewMember.findUnique({ where: { id: crewId }, select: { kind: true } });
+  if (crew?.kind === "subcontractor") await startPaperwork(u.id, byUserId);
   const sent = await sendWelcomeEmail(u.id, password, byUserId);
   (await cookies()).set("ryze_crewpw", JSON.stringify({ userId: u.id, password, email: sent }), { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "strict", path: "/settings/crews", maxAge: 300 });
 }

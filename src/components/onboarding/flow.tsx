@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { saveProgress, submitPaperwork } from "@/app/onboarding/actions";
-import { checkAnswer, isSensitive, isSign, parseText, shown, usDate, type Answers, type Field, type Layout, type Section } from "@/lib/onboarding-layout";
+import { checkAnswer, FILE_MAX_CHARS, isFile, isSensitive, isSign, parseText, shown, usDate, type Answers, type Field, type Layout, type Section } from "@/lib/onboarding-layout";
 
 type Initial = { answers: Answers; signature: string | null; signedFields: Record<string, string>; step: number; consent: boolean };
 type Packet = { id: string; name: string; layout: Layout; pageCount: number; pageSizes: [number, number][]; v: number };
@@ -34,6 +34,7 @@ export function OnboardingFlow({ packet, firstName, initial, preview, logout }: 
 
   // Sensitive answers are never saved until the end; if they come back later, those boxes are empty again.
   const hasSensitive = fields.some(isSensitive);
+  const askSsn = fields.some((f) => f.type === "ssn"), askEin = fields.some((f) => f.type === "ein"), askBank = fields.some((f) => f.type === "routing");
 
   useEffect(() => { window.scrollTo({ top: 0 }); }, [step]);
 
@@ -110,7 +111,7 @@ export function OnboardingFlow({ packet, firstName, initial, preview, logout }: 
 
         {step === 0 && (
           <Start firstName={firstName} name={packet.name} steps={sections} consent={consent} setConsent={(v) => { setConsent(v); setErrors((e) => ({ ...e, _consent: "" })); }}
-            signature={signature} setSignature={(s) => { setSignature(s); if (!s) setSigned({}); setErrors((e) => ({ ...e, _signature: "" })); }} errors={errors} hasSensitive={hasSensitive} />
+            signature={signature} setSignature={(s) => { setSignature(s); if (!s) setSigned({}); setErrors((e) => ({ ...e, _signature: "" })); }} errors={errors} hasSensitive={hasSensitive} have={[askSsn && askEin ? "your Social Security number or business EIN" : askSsn ? "your Social Security number" : askEin ? "your business EIN" : "", askBank ? "your bank's routing and account numbers for direct deposit" : ""].filter(Boolean).join(" and ")} />
         )}
 
         {sec && (
@@ -134,16 +135,16 @@ export function OnboardingFlow({ packet, firstName, initial, preview, logout }: 
   );
 }
 
-function Start({ firstName, name, steps, consent, setConsent, signature, setSignature, errors, hasSensitive }: {
+function Start({ firstName, name, steps, consent, setConsent, signature, setSignature, errors, hasSensitive, have }: {
   firstName: string; name: string; steps: Section[]; consent: boolean; setConsent: (v: boolean) => void;
-  signature: string | null; setSignature: (s: string | null) => void; errors: Record<string, string>; hasSensitive: boolean;
+  signature: string | null; setSignature: (s: string | null) => void; errors: Record<string, string>; hasSensitive: boolean; have: string;
 }) {
   return (
     <>
       <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6">
         <h1 className="text-2xl font-bold text-slate-900">Welcome to Ryze, {firstName}!</h1>
         <p className="mt-2 text-slate-600">Before RyzeOS opens up, fill out and sign your {name} paperwork. It takes about 15 minutes, and you can stop and come back; your answers are saved as you go.</p>
-        {hasSensitive && <p className="mt-3 rounded-xl bg-violet-50 px-3 py-2 text-sm text-violet-900">Have handy: your Social Security number and your bank&apos;s routing and account numbers for direct deposit. For your safety those are only saved when you finish.</p>}
+        {hasSensitive && <p className="mt-3 rounded-xl bg-violet-50 px-3 py-2 text-sm text-violet-900">Have handy: {have || "your tax and bank details"}. For your safety those are only saved when you finish.</p>}
         <ol className="mt-4 space-y-1 text-sm text-slate-600">
           {steps.map((s, i) => <li key={s.id} className="flex gap-2"><span className="w-5 shrink-0 text-right text-slate-400">{i + 1}.</span>{s.title}</li>)}
         </ol>
@@ -241,6 +242,8 @@ function Question({ f, value, set, error }: { f: Field; value: string; set: (v: 
       </div>);
   } else if (f.type === "check") {
     control = <label className="mt-2 flex items-center gap-3"><input id={id} type="checkbox" checked={/^yes$/i.test(value)} onChange={(e) => set(e.target.checked ? "yes" : "")} className="h-6 w-6 accent-violet-700" /><span className="text-slate-700">Yes</span></label>;
+  } else if (isFile(f)) {
+    control = <FileInput id={id} value={value} set={set} error={!!error} />;
   } else if (f.type === "long") {
     control = <textarea id={id} value={value} onChange={(e) => set(e.target.value)} rows={2} className={cls} />;
   } else {
@@ -256,10 +259,72 @@ function Question({ f, value, set, error }: { f: Field; value: string; set: (v: 
   return <div data-error={error ? "1" : undefined}>{label}{help}{control}{err}</div>;
 }
 
+/** Take a photo or pick a photo/PDF. Photos are shrunk on the phone so they upload fast; PDFs must be under 2 MB. */
+function FileInput({ id, value, set, error }: { id: string; value: string; set: (v: string) => void; error: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  async function pick(file: File | undefined) {
+    if (!file) return;
+    setMsg(null); setBusy(true);
+    try {
+      if (file.type === "application/pdf") {
+        const url = await readAsDataUrl(file);
+        if (url.length > FILE_MAX_CHARS) setMsg("That PDF is too big (2 MB max). Take a photo of it instead.");
+        else set(url);
+      } else {
+        set(await shrinkPhoto(file));
+      }
+    } catch { setMsg("That file didn't work. Try a photo or a PDF."); }
+    setBusy(false);
+  }
+  const isPdf = value.startsWith("data:application/pdf");
+  return (
+    <div className="mt-2">
+      {value ? (
+        <div className={`flex items-center gap-3 rounded-xl border p-2 ${error ? "border-red-400 bg-red-50" : "border-slate-300 bg-white"}`}>
+          {isPdf ? <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-2xl">📄</span>
+            // eslint-disable-next-line @next/next/no-img-element
+            : <img src={value} alt="" className="h-16 w-16 shrink-0 rounded-lg object-cover" />}
+          <span className="min-w-0 flex-1 text-sm text-slate-700">{isPdf ? "PDF added" : "Photo added"}<br /><span className="text-xs text-slate-500">It goes into your signed copy when you finish.</span></span>
+          <button type="button" onClick={() => set("")} className="shrink-0 rounded-lg px-3 py-2 text-sm font-medium text-red-700 active:bg-red-50">Remove</button>
+        </div>
+      ) : (
+        <label htmlFor={id} className={`flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed py-4 font-medium ${error ? "border-red-400 bg-red-50 text-red-800" : "border-slate-300 bg-white text-slate-700 active:bg-slate-50"}`}>
+          {busy ? "Adding…" : "📷 Take a photo or choose a file"}
+        </label>
+      )}
+      <input id={id} type="file" accept="image/*,application/pdf" className="sr-only" onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ""; }} />
+      {msg && <p className="mt-1 text-sm text-red-700">{msg}</p>}
+    </div>
+  );
+}
+
+function readAsDataUrl(file: Blob) {
+  return new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => no(r.error); r.readAsDataURL(file); });
+}
+
+/** Phone photos are 3-10 MB: redraw at most 1600 px on the long side as a JPEG. */
+async function shrinkPhoto(file: File) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
+    const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    const x = c.getContext("2d")!;
+    x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height);
+    x.drawImage(img, 0, 0, c.width, c.height);
+    let q = 0.82, out = c.toDataURL("image/jpeg", q);
+    while (out.length > FILE_MAX_CHARS && q > 0.4) { q -= 0.15; out = c.toDataURL("image/jpeg", q); }
+    return out;
+  } finally { URL.revokeObjectURL(url); }
+}
+
 function Review({ sections, bySection, answers, signed, jump }: { sections: Section[]; bySection: Record<string, Field[]>; answers: Answers; signed: Record<string, string>; jump: (s: number) => void }) {
   const show = (f: Field) => {
     const v = (answers[f.id] ?? "").trim();
     if (!v) return "—";
+    if (isFile(f)) return v.startsWith("data:application/pdf") ? "📄 PDF added" : "📷 Photo added";
     if (isSensitive(f)) return "•••• " + v.replace(/\D/g, "").slice(-4);
     return f.type === "date" ? usDate(v) : v;
   };

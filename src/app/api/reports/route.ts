@@ -8,6 +8,7 @@ import {
 import { leadQualityReport } from "@/lib/qualify-report";
 import { modCallReport } from "@/lib/mod-report";
 import { onTimeReport } from "@/lib/on-time-report";
+import { productsSoldReport } from "@/lib/products-report";
 import { lateWords } from "@/lib/appointment-start";
 
 export const dynamic = "force-dynamic";
@@ -22,8 +23,14 @@ function cell(v: Cell): string {
 }
 const csv = (rows: Cell[][]) => rows.map((r) => r.map(cell).join(",")).join("\r\n") + "\r\n";
 
-async function build(tab: ReportTab, p: ReturnType<typeof reportPeriod>, me: { id: string; roleKey: string }): Promise<Cell[][]> {
+async function build(tab: ReportTab, p: ReturnType<typeof reportPeriod>, me: { id: string; roleKey: string }, rep?: string): Promise<Cell[][]> {
   const blank: Cell[] = [];
+  const productRows = async (repId?: string): Promise<Cell[][]> => {
+    const r = await productsSoldReport(p, repId);
+    return [["Product", "Section", "Quantity sold", "Unit", "Sales", "In price book"],
+      ...[...r.linked, ...r.unlinked].map((x) => [x.name, x.section, x.quantity, x.unit, x.sales, x.id ? "Yes" : "No"])];
+  };
+  if (tab === "products") return productRows(rep || undefined);
   if (tab === "sales" || tab === "mine") {
     const out: Cell[][] = [];
     if (tab === "sales" || me.roleKey === "sales_rep") {
@@ -37,6 +44,7 @@ async function build(tab: ReportTab, p: ReturnType<typeof reportPeriod>, me: { i
       out.push(["Appointments set", "Sat", "Sit rate (%)", "No-show", "Cancelled", "Upcoming", "Sold", "Close rate (%)", "Revenue ($)"],
         [r.total.set, r.total.sat, r.total.sitRate, r.total.noShow, r.total.cancelled, r.total.upcoming, r.total.sold, r.total.closeRate, r.total.revenue]);
     }
+    if (tab === "mine" && me.roleKey === "sales_rep") out.push(blank, ...(await productRows(me.id)));
     return out;
   }
   if (tab === "reviews") {
@@ -118,7 +126,7 @@ export async function GET(req: Request) {
   const tab = url.searchParams.get("tab") as ReportTab;
   if (!tabs.includes(tab)) return new Response("Not found", { status: 404 });
   const p = reportPeriod(url.searchParams.get("period") ?? undefined, url.searchParams.get("from") ?? undefined, url.searchParams.get("to") ?? undefined);
-  const rows = await build(tab, p, { id: s.user.id, roleKey: s.user.role.key });
+  const rows = await build(tab, p, { id: s.user.id, roleKey: s.user.role.key }, url.searchParams.get("rep") ?? undefined);
   await audit(s.user.id, "Report", tab, "download", { period: p.label }).catch(() => {});
   const name = `ryzeos-${REPORT_TABS[tab].toLowerCase().replace(/[^a-z]+/g, "-")}-${p.fromDay ?? "all"}-to-${p.toDay}.csv`;
   return new Response("﻿" + csv([[`${REPORT_TABS[tab]} · ${p.label} · Arizona time · RyzeOS records only (Jobber history not counted)`], [], ...rows]),

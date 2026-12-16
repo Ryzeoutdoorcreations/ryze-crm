@@ -25,7 +25,6 @@ import { markRanFromQuote } from "@/lib/leads";
 import { emailCustomer, siteUrl as site } from "@/lib/email";
 import { applyPick, offerGroup, removeGroup } from "@/lib/selections";
 import { sendCustomerText } from "@/lib/customer-texts";
-import { e164 } from "@/lib/phone";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const num = (f: FormData, k: string) => Number(str(f, k).replace(/[$,]/g, "")) || 0;
@@ -268,7 +267,7 @@ export async function setLineSelection(formData: FormData) {
 }
 
 /**
- * Everything "sending" a quote does no matter how it goes out (email, Ryze's text line or the rep's own phone): checks it's
+ * Everything "sending" a quote does no matter how it goes out (email or Ryze's text line): checks it's
  * ready, makes the customer link, marks it sent (expiry starts on the first send), moves the deal and logs it.
  */
 async function markQuoteSent(session: Awaited<ReturnType<typeof requireAccess>>, quoteId: string, how: string) {
@@ -313,7 +312,7 @@ export async function textQuote(formData: FormData) {
   const q0 = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, select: { customer: { select: { phone: true, textOptOut: true, displayName: true, isTest: true } } } });
   const c = q0.customer;
   const pre = c.isTest ? "This is a practice customer, so no text was sent." : !c.phone ? "This customer has no phone number on file. Add one on their page first."
-    : c.textOptOut ? `${c.displayName} texted STOP, so texts from Ryze's line are blocked. Use "Text from my phone" or email instead.` : null;
+    : c.textOptOut ? `${c.displayName} texted STOP, so texts from Ryze's line are blocked. Email the quote instead.` : null;
   if (pre) redirect(`/quotes/${quoteId}?senderror=${encodeURIComponent(pre)}`);
   const m = await markQuoteSent(session, quoteId, "by text");
   if ("error" in m) redirect(`/quotes/${quoteId}?senderror=${encodeURIComponent(m.error!)}`);
@@ -322,21 +321,6 @@ export async function textQuote(formData: FormData) {
   catch (e) { error = `The text didn't go out: ${(e as Error).message}`; }
   revalidatePath(`/quotes/${quoteId}`);
   redirect(`/quotes/${quoteId}?${error ? `senderror=${encodeURIComponent(error)}` : `sendok=${encodeURIComponent(`Texted to ${c.phone}. It's in their text conversation too.`)}`}`);
-}
-
-/**
- * "Text from my phone": marks the quote sent and hands back the text for the rep's own Messages app to open, the same
- * way the Call buttons use the rep's own phone. Nothing is sent by RyzeOS.
- */
-export async function prepareQuoteText(quoteId: string, message: string): Promise<{ phone: string; body: string } | { error: string }> {
-  const session = await requireAccess("quotes", "edit");
-  const m = await markQuoteSent(session, quoteId, "by text from the rep's phone");
-  if ("error" in m) return { error: m.error! };
-  const c = await db.customer.findUniqueOrThrow({ where: { id: m.q.customerId }, select: { phone: true } });
-  const body = quoteTextBody(message, m.url);
-  await db.activity.create({ data: { type: "text", body: `Opened a text from their phone with the link to quote #${m.q.number}`, customerId: m.q.customerId, opportunityId: m.q.opportunityId, userId: session.user.id } });
-  revalidatePath(`/quotes/${quoteId}`);
-  return { phone: e164(c.phone) ?? c.phone ?? "", body };
 }
 
 /** "Sign today" offer: an extra amount off if they sign before it ends. Over the discount limit (with the discount) it needs a manager. */

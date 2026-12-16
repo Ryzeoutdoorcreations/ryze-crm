@@ -33,11 +33,12 @@ export const OUT_REASON: Record<string, string> = {
 };
 
 export async function eventConfig() {
-  const [ranBonus, soldBonus, payPeriod, graceMinutes, radiusFeet, mileageRate, deductMiles] = await Promise.all([
+  const [ranBonus, soldBonus, payPeriod, graceMinutes, radiusFeet, mileageRate, deductMiles, payPeriodStart] = await Promise.all([
     getSetting("events.ranBonus"), getSetting("events.soldBonus"), getSetting("events.payPeriod"), getSetting("events.closeGraceMinutes"), getSetting("events.radiusFeet"),
-    getSetting("events.mileageRate"), getSetting("events.mileageDeductMiles"),
+    getSetting("events.mileageRate"), getSetting("events.mileageDeductMiles"), getSetting("events.payPeriodStart"),
   ]);
   return { ranBonus: Number(ranBonus) || 0, soldBonus: Number(soldBonus) || 0, payPeriod: payPeriod === "weekly" ? "weekly" as const : "biweekly" as const,
+    payPeriodStart: isDay(payPeriodStart) ? payPeriodStart : PAY_PERIOD_START,
     graceMinutes: Math.max(0, Number(graceMinutes) || 0), radiusFeet: Math.max(100, Number(radiusFeet) || 1000),
     mileageRate: Math.max(0, Number(mileageRate) || 0), deductMiles: Math.max(0, Number(deductMiles) || 0) };
 }
@@ -202,20 +203,21 @@ export async function closeOverdueClocks(now = new Date()) {
 
 // ───────────── Pay periods ─────────────
 
-/** Biweekly periods count from this Monday. */
-const BIWEEKLY_ANCHOR = "2026-11-30";
+/** Fallback first day of a pay period, used until one is saved in Settings › Events. */
+export const PAY_PERIOD_START = "2026-12-07"; // David 2026-12-16: payroll runs Dec 7 – 20, Dec 21 – Jan 3, ...
+export const isDay = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(azAt(v, "12:00").getTime());
 
 export type PayPeriod = { from: string; to: string; label: string; offset: number };
-/** offset 0 = the current period, -1 = the one before... `to` is the last day (inclusive). */
-export function payPeriod(kind: "weekly" | "biweekly", offset = 0, now = new Date()): PayPeriod {
+/**
+ * offset 0 = the current period, -1 = the one before... `to` is the last day (inclusive).
+ * Periods run back to back, 14 days (or 7) long, lined up with `anchor`: the first day of any pay period, past or future.
+ * The weekday comes from the anchor, so a period can start on any day (David 2026-12-16).
+ */
+export function payPeriod(kind: "weekly" | "biweekly", offset = 0, now = new Date(), anchor = PAY_PERIOD_START): PayPeriod {
   const today = todayAz(now);
-  const dow = (azAt(today, "12:00").getUTCDay() + 6) % 7; // Monday = 0
-  let start = addDay(today, -dow);
   const len = kind === "biweekly" ? 14 : 7;
-  if (kind === "biweekly") {
-    const weeks = Math.round((azAt(start, "12:00").getTime() - azAt(BIWEEKLY_ANCHOR, "12:00").getTime()) / (7 * 86_400_000));
-    if (((weeks % 2) + 2) % 2 === 1) start = addDay(start, -7);
-  }
+  const days = Math.round((azAt(today, "12:00").getTime() - azAt(isDay(anchor) ? anchor : PAY_PERIOD_START, "12:00").getTime()) / 86_400_000);
+  const start = addDay(today, -(((days % len) + len) % len));
   const from = addDay(start, offset * len), to = addDay(from, len - 1);
   return { from, to, offset, label: offset === 0 ? "This pay period" : offset === -1 ? "Last pay period" : eventDays({ startDay: from, endDay: to }) };
 }

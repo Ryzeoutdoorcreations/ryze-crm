@@ -400,6 +400,14 @@ model Appointment {
   noSale        NoSaleReport?
   /// When the rep got the "How did it go?" phone alert after this sales appointment ended (src/lib/no-sale.ts), so it goes once.
   checkinAlertAt DateTime?
+  /// When the rep tapped "Start appointment" at the house (David 2026-12-16: "so we can check if they were on time"). Set once by
+  /// the assigned rep and never editable by them (src/lib/appointment-start.ts); managers compare it to startAt.
+  startedAt      DateTime?
+  /// Where the phone was when they tapped Start (null if location was off or blocked)
+  startedLat     Float?
+  startedLng     Float?
+  /// The tap was saved on the phone with no signal and uploaded later, so the time is the phone's clock
+  startedOffline Boolean   @default(false)
 
   @@index([startAt])
   @@index([customerId])

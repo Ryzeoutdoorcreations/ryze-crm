@@ -5,6 +5,8 @@ import { PROPERTY_ORDER, addressOption } from "@/lib/properties";
 import { ShadowPicker } from "./shadow-picker";
 import { RepChanger } from "./rep-changer";
 import { OnMyWay } from "./on-my-way";
+import { StartAppointment } from "./start-appointment";
+import { canStartNow, lateTone, lateWords, mapLink, milesFromHouse } from "@/lib/appointment-start";
 import { messageSettings, onMyWayOpen, onMyWaySent } from "@/lib/customer-messages";
 import { textingReady } from "@/lib/texting";
 import { db } from "@/lib/db";
@@ -40,7 +42,7 @@ export async function CustomerAppointments({ followHref, customerId, focusId, ca
     db.appointment.findMany({
       where: { customerId, OR: [{ status: { in: ["scheduled", "confirmed"] } }, ...(focusId ? [{ id: focusId }] : [])] },
       orderBy: { startAt: "asc" }, take: 5,
-      include: { assignedTo: { select: { name: true } }, shadows: { select: { id: true, name: true }, orderBy: { name: "asc" } }, opportunity: { select: { id: true, propertyId: true, stage: { select: { name: true } }, property: { select: { street1: true, city: true } } } },
+      include: { assignedTo: { select: { name: true } }, shadows: { select: { id: true, name: true }, orderBy: { name: "asc" } }, opportunity: { select: { id: true, propertyId: true, stage: { select: { name: true } }, property: { select: { street1: true, city: true, latitude: true, longitude: true } } } },
         customer: { select: { displayName: true, billingStreet1: true, billingCity: true, properties: { orderBy: PROPERTY_ORDER, select: { id: true, name: true, street1: true, city: true } } } } },
     }),
     canEditAny ? listReps() : Promise.resolve([]),
@@ -97,8 +99,22 @@ export async function CustomerAppointments({ followHref, customerId, focusId, ca
               <div className="flex flex-wrap items-center gap-2 text-sm"><span className="text-slate-500">Shadowing:</span>
                 <ShadowPicker appointmentId={a.id} primaryId={a.assignedToId} shadows={a.shadows} reps={reps} /></div>
             )}
-            {canEdit && omwChannel !== "off" && onMyWayOpen(a) ? <OnMyWay appointmentId={a.id} last={sentLine} note={omwNote} />
+            {canEdit && omwChannel !== "off" && onMyWayOpen(a) && !a.startedAt ? <OnMyWay appointmentId={a.id} last={sentLine} note={omwNote} />
               : sentLine && <p className="text-sm text-slate-600">🚗 {sentLine}</p>}
+            {a.startedAt ? (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-slate-50 px-3 py-2 text-sm">
+                <span className="font-medium text-slate-900">▶ Started {a.startedAt.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" })}</span>
+                <span className={`rounded px-2 py-0.5 text-xs font-semibold ${lateTone(a.startAt, a.startedAt)}`}>{lateWords(a.startAt, a.startedAt)}</span>
+                {a.startedOffline && <span className="text-xs text-slate-500">saved with no signal (phone&apos;s time)</span>}
+                {canPickRep && (a.startedLat != null && a.startedLng != null ? (() => {
+                  const mi = milesFromHouse(a, a.opportunity?.property);
+                  return <a href={mapLink(a.startedLat, a.startedLng)} target="_blank" rel="noreferrer" className="text-xs text-violet-700 underline">
+                    📍 {mi == null ? "Where they started" : mi < 0.1 ? "At the house" : `${mi.toFixed(1)} mi from the house`}</a>;
+                })() : <span className="text-xs text-slate-500">no location (phone location was off)</span>)}
+              </div>
+            ) : canEdit && a.assignedToId === userId && canStartNow(a) ? (
+              <StartAppointment appointmentId={a.id} customer={a.customer.displayName} booked={a.startAt.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" })} />
+            ) : canPickRep && a.status === "ran" ? <p className="text-sm text-slate-500">▶ The rep didn&apos;t tap Start appointment on this one.</p> : null}
             {siroOn && (a.status === "scheduled" || a.status === "confirmed") && (
               <a href={`siro://record?${new URLSearchParams({ appointmentId: a.id, ...(a.opportunityId ? { opportunityId: a.opportunityId } : {}) })}`}
                 className="flex w-full items-center justify-center gap-2 rounded-lg bg-red-600 px-4 py-3 text-base font-semibold text-white shadow-sm hover:bg-red-700 sm:w-auto sm:inline-flex">

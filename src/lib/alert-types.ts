@@ -47,6 +47,8 @@ export const ALERTS = [
   { key: "pergola_assigned", group: "Production", label: "🏗️ Pergola install assigned to you", who: "The installer", mode: "personal", roles: [] },
   // Money
   { key: "card_declined", group: "Money", label: "⚠️ Serious card decline", who: "The customer's rep, plus Owner, Admins and Office Staff", mode: "both", roles: ["owner", "general_manager", "office"] },
+  { key: "sub_invoice", group: "Money", label: "🧾 A sub sent an invoice for a job", who: "The job's project manager (all Production Managers if none is set)", mode: "both", roles: [] },
+  { key: "sub_invoice_update", group: "Money", label: "🧾 Your invoice was approved, sent back or paid", who: "The sub", mode: "personal", roles: [] },
   { key: "commission_paid", group: "Money", label: "💵 Your commission was paid", who: "The rep", mode: "personal", roles: [] },
   // Tasks & calendar
   { key: "task_assigned", group: "Tasks & calendar", label: "✅ Added to a task, or a task moved", who: "People on the task", mode: "personal", roles: [] },

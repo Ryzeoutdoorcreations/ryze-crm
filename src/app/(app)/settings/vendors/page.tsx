@@ -89,7 +89,7 @@ function MaterialForm({ m, vendors }: { m?: Material; vendors: Vendor[] }) {
       <form action={saveMaterialAction} className="space-y-2">
         {m && <input type="hidden" name="id" value={m.id} />}
         <div className="grid gap-2 sm:grid-cols-2">
-          <label className="text-xs text-slate-600">Material<input name="name" defaultValue={m?.name} required className={`${input} block w-full font-semibold`} placeholder="1/4 minus (base)" /></label>
+          <label className="text-xs text-slate-600">Material<input name="name" defaultValue={m?.name} required className={`${input} block w-full font-semibold`} placeholder="1/4 minus base" /></label>
           <label className="text-xs text-slate-600">Vendor<select name="vendorId" defaultValue={m?.vendorId ?? ""} className={`${input} block w-full`}>
             <option value="">Pick on each PO</option>{vendors.filter((v) => v.active || v.id === m?.vendorId).map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</select></label>
         </div>

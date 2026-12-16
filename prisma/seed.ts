@@ -2,7 +2,7 @@ import { PrismaClient, PipelineKind } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { DEFAULT_ROLES } from "../src/lib/permissions";
 import { RATE_SHEETS, TIER1_ID, TIER1_NAME, TIER1_ROWS, TIER2_ID, TIER2_NAME, TIER2_ROWS, serviceOf } from "../src/lib/rate-sheet-data";
-import { BASE_MATCH, DEFAULT_MATERIALS, DEFAULT_VENDORS } from "../src/lib/purchasing-defaults";
+import { BASE_MATCH, DEFAULT_MATERIALS, DEFAULT_VENDORS, POLY_MATCH } from "../src/lib/purchasing-defaults";
 import { APP_REVIEW_EMAIL } from "../src/lib/app-review";
 import { withQualifyingNote } from "../src/lib/qualify";
 import { readFileSync, existsSync } from "node:fs";
@@ -358,6 +358,33 @@ async function main() {
   if (!(await db.setting.findUnique({ where: { key: "purchasing.misc2026-11-29" } }))) {
     await db.vendor.upsert({ where: { name: "Misc." }, update: {}, create: { name: "Misc.", notes: "Anything bought from other suppliers" } });
     await db.setting.create({ data: { key: "purchasing.misc2026-11-29", value: true } });
+  }
+  // David 2026-12-15: 1 ton of 1/4 minus (from Ewing) per 100 sq ft of turf/paver install; infill comes from TurfHub (T-Cool)
+  // and No Limit Turf (silica), which is added if it isn't in the vendor list yet. Once only, so later edits in Settings stay.
+  if (!(await db.setting.findUnique({ where: { key: "purchasing.baseInfill2026-12-15" } }))) {
+    const findOrMake = async (word: string, name: string) =>
+      (await db.vendor.findFirst({ where: { name: { contains: word, mode: "insensitive" } }, orderBy: { active: "desc" } }))
+      ?? (await db.vendor.create({ data: { name } }));
+    const ewing = await findOrMake("ewing", "Ewing Landscape Products");
+    await findOrMake("no limit", "No Limit Turf");
+    if (!(await db.vendor.findFirst({ where: { name: { contains: "turfhub", mode: "insensitive" } } })) && !(await db.vendor.findFirst({ where: { name: { contains: "turf hub", mode: "insensitive" } } })))
+      await db.vendor.create({ data: { name: "TurfHub" } });
+    const base = await db.baseMaterial.updateMany({ where: { name: { contains: "1/4 minus", mode: "insensitive" } },
+      data: { amount: 1, perQty: 100, perUnit: "sq ft", orderUnit: "ton", rounding: "up", vendorId: ewing.id, active: true } });
+    if (!base.count) {
+      const { vendor: _v, ...m } = DEFAULT_MATERIALS[0];
+      await db.baseMaterial.create({ data: { ...m, vendorId: ewing.id } });
+    }
+    // Pavers: 1 bag of gray polymer sand per 110 sq ft of paver install, rounded up (David 2026-12-15). Vendor: Ewing for now.
+    const poly = { name: "Gray polymer sand", matchText: POLY_MATCH, amount: 1, orderUnit: "bag", perQty: 110, perUnit: "sq ft", rounding: "up", vendorId: ewing.id, active: true, variants: null };
+    const hadPoly = await db.baseMaterial.updateMany({ where: { name: { contains: "polymer sand", mode: "insensitive" } }, data: poly });
+    if (!hadPoly.count) await db.baseMaterial.create({ data: { ...poly, order: 1 } });
+    await db.setting.create({ data: { key: "purchasing.baseInfill2026-12-15", value: true } });
+  }
+  // David 2026-12-15: the PO says just "1/4 minus base".
+  if (!(await db.setting.findUnique({ where: { key: "purchasing.baseName2026-12-15" } }))) {
+    await db.baseMaterial.updateMany({ where: { name: "1/4 minus (base)" }, data: { name: "1/4 minus base" } });
+    await db.setting.create({ data: { key: "purchasing.baseName2026-12-15", value: true } });
   }
   // David 2026-11-29: service calls replace the Repairs column. Rename it, and turn the repairs already there into service calls.
   if (!(await db.setting.findUnique({ where: { key: "warranty.serviceCalls2026-11-29" } }))) {

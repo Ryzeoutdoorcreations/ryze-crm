@@ -4,12 +4,15 @@ import { redirect } from "next/navigation";
 import { getSession, requireAccess } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { REPORT_PERIODS, REPORT_TABS, rangeText, reportPeriod, reportTabsFor, type ReportTab } from "@/lib/reports";
+import { OnTimeSection } from "./on-time";
+import { ModCallsSection } from "./mod-calls";
+import { ProductsSoldSection } from "./products-sold";
 import { LeadQualitySection, MoneySection, ProductionSection, ProfitSection, ReviewsSection, SalesSection, SettersSection, SourcesSection } from "./sections";
 import { db } from "@/lib/db";
 
 export const metadata: Metadata = { title: "Reports" };
 
-type SP = { tab?: string; period?: string; from?: string; to?: string };
+type SP = { tab?: string; period?: string; from?: string; to?: string; rep?: string };
 
 export default async function ReportsPage({ searchParams }: { searchParams: Promise<SP> }) {
   const session = await getSession();
@@ -22,6 +25,8 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
   const q = (over: Partial<SP>) => {
     const o = new URLSearchParams({ tab, period: p.key, ...(p.key === "custom" ? { from: p.fromDay ?? "", to: p.toDay } : {}), ...over } as Record<string, string>);
     if (o.get("period") !== "custom") { o.delete("from"); o.delete("to"); }
+    // Products sold keeps the rep picked while the period changes.
+    if (o.get("tab") === "products" && sp.rep && !("rep" in over)) o.set("rep", sp.rep);
     return `?${o}`;
   };
   const me = session.user;
@@ -60,9 +65,13 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
       </div>
 
       {tab === "sales" && <SalesSection p={p} meId={me.id} />}
+      {tab === "products" && <ProductsSoldSection p={p} pickRep repId={sp.rep || undefined}
+        query={{ tab, period: p.key, ...(p.key === "custom" ? { from: p.fromDay ?? "", to: p.toDay } : {}) }} />}
       {tab === "setters" && <SettersSection p={p} />}
       {tab === "sources" && <SourcesSection p={p} canEdit={can(session.perms, "reports", "edit")} />}
       {tab === "quality" && <LeadQualitySection p={p} />}
+      {tab === "ontime" && <OnTimeSection p={p} />}
+      {tab === "mod" && <ModCallsSection p={p} />}
       {tab === "money" && <MoneySection p={p} />}
       {tab === "production" && <ProductionSection p={p} />}
       {tab === "profit" && <ProfitSection p={p} />}
@@ -70,6 +79,8 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
       {tab === "mine" && (
         <div className="space-y-8">
           {mineSales && <div className="space-y-3"><h2 className="text-lg font-semibold text-slate-900">My sales</h2><SalesSection p={p} meId={me.id} repId={me.id} /></div>}
+          {mineSales && <div className="space-y-3"><h2 className="text-lg font-semibold text-slate-900">My start times</h2><OnTimeSection p={p} repId={me.id} /></div>}
+          {mineSales && <div className="space-y-3"><h2 className="text-lg font-semibold text-slate-900">My products sold</h2><ProductsSoldSection p={p} repId={me.id} /></div>}
           {mineSet && <div className="space-y-3"><h2 className="text-lg font-semibold text-slate-900">Appointments I set</h2><SettersSection p={p} setterId={me.id} /></div>}
           {!mineSales && !mineSet && <p className="rounded-xl bg-white p-6 text-center text-slate-500 ring-1 ring-slate-200">Nothing to show yet. Your sales and the appointments you set will show here.</p>}
         </div>

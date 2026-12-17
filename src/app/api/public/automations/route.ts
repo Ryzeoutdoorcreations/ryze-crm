@@ -9,7 +9,7 @@ import { sweepMorningAlerts } from "@/lib/rep-alerts";
 import { sweepTaskReminders } from "@/lib/task-alerts";
 import { sweepEventReminders } from "@/lib/event-alerts";
 import { sweepCalendarEventReminders } from "@/lib/calendar-event-alerts";
-import { sweepCheckinAlerts } from "@/lib/no-sale";
+import { sweepCheckinAlerts, sweepMissingCheckins } from "@/lib/no-sale";
 import { endStaleRuns } from "@/lib/tutorial-runs";
 import { closeOverdueClocks } from "@/lib/events";
 import { sweepDailyBrief } from "@/lib/daily-brief";
@@ -25,7 +25,9 @@ export async function POST(req: Request) {
       sweepCheckinAlerts().catch((e) => { console.error("check-in alerts", e); return 0; })]).then(([c, ...rest]) => [...rest, c] as const);
     // The 7 AM daily brief for owners and managers (src/lib/daily-brief.ts).
     const brief = await sweepDailyBrief().catch((e) => { console.error("daily brief", e); return 0; });
-    return NextResponse.json({ ok: true, sent, morning, tasks, events, calendarEvents, checkins, clocks, brief });
+    // 9 PM: managers hear which of today's appointments still have no debrief.
+    const missingCheckins = await sweepMissingCheckins().catch((e) => { console.error("missing check-ins alert", e); return 0; });
+    return NextResponse.json({ ok: true, sent, morning, tasks, events, calendarEvents, checkins, clocks, brief, missingCheckins });
   }
   // Training practice runs left open for a day: closed, and their practice customers removed.
   const staleTraining = await endStaleRuns().catch((e) => { console.error("training cleanup", e); return 0; });

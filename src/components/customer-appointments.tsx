@@ -5,6 +5,8 @@ import { PROPERTY_ORDER, addressOption } from "@/lib/properties";
 import { ShadowPicker } from "./shadow-picker";
 import { RepChanger } from "./rep-changer";
 import { OnMyWay } from "./on-my-way";
+import { StartAppointment } from "./start-appointment";
+import { canStartNow, lateTone, lateWords, mapLink, milesFromHouse } from "@/lib/appointment-start";
 import { messageSettings, onMyWayOpen, onMyWaySent } from "@/lib/customer-messages";
 import { textingReady } from "@/lib/texting";
 import { db } from "@/lib/db";
@@ -13,7 +15,7 @@ import { listReps } from "@/lib/reps";
 import { pickableReps } from "@/lib/rep-pick";
 import { regionOf } from "@/lib/geo";
 import { STATUS_WORDS, UNCONFIRMED_PILL, statusWords } from "@/lib/leads";
-import { updateAppointmentAction } from "@/app/(app)/leads/actions";
+import { updateAppointmentAction, updateAppointmentNotesAction } from "@/app/(app)/leads/actions";
 import { AppointmentStatusButtons } from "@/components/offline/appointment-status-buttons";
 import { splitQualifyingNote, withoutQualifyingNote } from "@/lib/qualify";
 import { CONFIRM_STATUSES } from "@/lib/permissions";
@@ -40,7 +42,7 @@ export async function CustomerAppointments({ followHref, customerId, focusId, ca
     db.appointment.findMany({
       where: { customerId, OR: [{ status: { in: ["scheduled", "confirmed"] } }, ...(focusId ? [{ id: focusId }] : [])] },
       orderBy: { startAt: "asc" }, take: 5,
-      include: { assignedTo: { select: { name: true } }, shadows: { select: { id: true, name: true }, orderBy: { name: "asc" } }, opportunity: { select: { id: true, propertyId: true, stage: { select: { name: true } }, property: { select: { street1: true, city: true } } } },
+      include: { assignedTo: { select: { name: true } }, shadows: { select: { id: true, name: true }, orderBy: { name: "asc" } }, opportunity: { select: { id: true, propertyId: true, stage: { select: { name: true } }, property: { select: { street1: true, city: true, latitude: true, longitude: true } } } },
         customer: { select: { displayName: true, billingStreet1: true, billingCity: true, properties: { orderBy: PROPERTY_ORDER, select: { id: true, name: true, street1: true, city: true } } } } },
     }),
     canEditAny ? listReps() : Promise.resolve([]),
@@ -88,8 +90,27 @@ export async function CustomerAppointments({ followHref, customerId, focusId, ca
               {confirmedBy[a.id] && <div className="sm:col-span-2 text-xs text-slate-500">{a.unconfirmedIssued ? "Issued unconfirmed" : "Confirmed"} by {confirmedBy[a.id]}</div>}
               {a.opportunity && <div><dt className="inline text-slate-500">Deal: </dt><dd className="inline">{a.opportunity.stage.name}</dd></div>}
               {splitQualifyingNote(a.notes).qualifying && <div className="sm:col-span-2 rounded-md bg-violet-50 px-2 py-1"><dt className="inline font-medium text-violet-800">Qualifying: </dt><dd className="inline text-violet-950">{splitQualifyingNote(a.notes).qualifying}</dd></div>}
-              {splitQualifyingNote(a.notes).rest && <div className="sm:col-span-2"><dt className="inline text-slate-500">Notes: </dt><dd className="inline whitespace-pre-wrap">{splitQualifyingNote(a.notes).rest}</dd></div>}
+              {splitQualifyingNote(a.notes).rest && !canEdit && <div className="sm:col-span-2"><dt className="inline text-slate-500">Notes: </dt><dd className="inline whitespace-pre-wrap">{splitQualifyingNote(a.notes).rest}</dd></div>}
             </dl>
+            {/* Notes edit in place (Ron 2026-12-16), no re-booking. The rep sees them here, on the Calendar and in their alerts. */}
+            {canEdit && (
+              <details className="group rounded-lg bg-slate-50 px-3 py-2 text-sm">
+                <summary className="flex cursor-pointer list-none items-start gap-2 [&::-webkit-details-marker]:hidden">
+                  <span className="min-w-0 flex-1">
+                    <span className="text-slate-500">Appointment notes: </span>
+                    {splitQualifyingNote(a.notes).rest ? <span className="whitespace-pre-wrap text-slate-900">{splitQualifyingNote(a.notes).rest}</span> : <span className="text-slate-400">None yet</span>}
+                  </span>
+                  <span className="shrink-0 rounded-md border border-violet-200 bg-white px-2.5 py-1 text-xs font-medium text-violet-700 group-open:hidden">✏️ {splitQualifyingNote(a.notes).rest ? "Edit" : "Add"}</span>
+                </summary>
+                <form action={updateAppointmentNotesAction} className="mt-2 space-y-2">
+                  <input type="hidden" name="appointmentId" value={a.id} /><input type="hidden" name="back" value={back} />
+                  <textarea name="notes" rows={3} defaultValue={withoutQualifyingNote(a.notes) ?? ""} placeholder="Gate code, text when 30 min away, what they want…"
+                    className="block w-full rounded-md border border-slate-300 px-3 py-2 text-base sm:text-sm" />
+                  {splitQualifyingNote(a.notes).qualifying && <p className="text-xs text-slate-500">The qualifying answers stay on top by themselves. Change them in the Qualifying card.</p>}
+                  <button className="w-full rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white sm:w-auto">Save notes</button>
+                </form>
+              </details>
+            )}
             {editable && a.opportunity && (
               <AddressPicker kind="opportunity" id={a.opportunity.id} value={a.opportunity.propertyId} label="Which address is this appointment at?" className="max-w-md"
                 options={a.customer.properties.map((p) => ({ id: p.id, label: addressOption(p) }))} />)}
@@ -97,8 +118,22 @@ export async function CustomerAppointments({ followHref, customerId, focusId, ca
               <div className="flex flex-wrap items-center gap-2 text-sm"><span className="text-slate-500">Shadowing:</span>
                 <ShadowPicker appointmentId={a.id} primaryId={a.assignedToId} shadows={a.shadows} reps={reps} /></div>
             )}
-            {canEdit && omwChannel !== "off" && onMyWayOpen(a) ? <OnMyWay appointmentId={a.id} last={sentLine} note={omwNote} />
+            {canEdit && omwChannel !== "off" && onMyWayOpen(a) && !a.startedAt ? <OnMyWay appointmentId={a.id} last={sentLine} note={omwNote} />
               : sentLine && <p className="text-sm text-slate-600">🚗 {sentLine}</p>}
+            {a.startedAt ? (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-slate-50 px-3 py-2 text-sm">
+                <span className="font-medium text-slate-900">▶ Started {a.startedAt.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" })}</span>
+                <span className={`rounded px-2 py-0.5 text-xs font-semibold ${lateTone(a.startAt, a.startedAt)}`}>{lateWords(a.startAt, a.startedAt)}</span>
+                {a.startedOffline && <span className="text-xs text-slate-500">saved with no signal (phone&apos;s time)</span>}
+                {canPickRep && (a.startedLat != null && a.startedLng != null ? (() => {
+                  const mi = milesFromHouse(a, a.opportunity?.property);
+                  return <a href={mapLink(a.startedLat, a.startedLng)} target="_blank" rel="noreferrer" className="text-xs text-violet-700 underline">
+                    📍 {mi == null ? "Where they started" : mi < 0.1 ? "At the house" : `${mi.toFixed(1)} mi from the house`}</a>;
+                })() : <span className="text-xs text-slate-500">no location (phone location was off)</span>)}
+              </div>
+            ) : canEdit && a.assignedToId === userId && canStartNow(a) ? (
+              <StartAppointment appointmentId={a.id} customer={a.customer.displayName} booked={a.startAt.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" })} />
+            ) : canPickRep && a.status === "ran" ? <p className="text-sm text-slate-500">▶ The rep didn&apos;t tap Start appointment on this one.</p> : null}
             {siroOn && (a.status === "scheduled" || a.status === "confirmed") && (
               <a href={`siro://record?${new URLSearchParams({ appointmentId: a.id, ...(a.opportunityId ? { opportunityId: a.opportunityId } : {}) })}`}
                 className="flex w-full items-center justify-center gap-2 rounded-lg bg-red-600 px-4 py-3 text-base font-semibold text-white shadow-sm hover:bg-red-700 sm:w-auto sm:inline-flex">
@@ -127,8 +162,6 @@ export async function CustomerAppointments({ followHref, customerId, focusId, ca
                     <label className="text-xs text-slate-600">Rep<select name="repId" defaultValue={a.assignedToId ?? ""} className={input}>
                       <option value="">No rep yet</option>{pickableReps(reps, a.assignedToId).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
                   )}
-                  <label className="text-xs text-slate-600 basis-full">Notes<textarea name="notes" rows={2} defaultValue={withoutQualifyingNote(a.notes) ?? ""} className={`${input} w-full`} />
-                    {splitQualifyingNote(a.notes).qualifying && <span className="block text-slate-500">The qualifying answers stay on top by themselves. Change them in the Qualifying card.</span>}</label>
                   <button className="rounded-md bg-violet-700 px-3 py-1.5 text-sm font-medium text-white">Save</button>
                 </form>
               </details>

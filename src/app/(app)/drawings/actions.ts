@@ -7,7 +7,7 @@ import { assertCustomer } from "@/lib/scope";
 import { audit } from "@/lib/audit";
 import { setSetting } from "@/lib/settings";
 import { cleanDrawing, cleanFills, cleanLook, CATEGORIES, type ShapeItem } from "@/lib/site-drawing";
-import { drawingKits, drawingLineLooks, drawingSymbols, quoteFromDrawing, type StoredSymbol } from "@/lib/site-drawings";
+import { drawingKits, drawingLineLooks, drawingSymbols, quoteFromDrawing, syncDrawingQuote, storeDrawingPicture, type StoredSymbol } from "@/lib/site-drawings";
 import { censusSearch, locate } from "@/lib/geo";
 import { searchPlaces } from "@/lib/places";
 import { storeDrawingDesign } from "@/lib/drawing-design-store";
@@ -53,11 +53,29 @@ export async function createDrawing(formData: FormData) {
 }
 
 /** Autosave from the drawing screen. */
-export async function saveDrawing(drawingId: string, name: string, raw: unknown) {
+export async function saveDrawing(drawingId: string, name: string, raw: unknown, opts: { sync?: boolean } = {}) {
   const { session } = await ownDrawing(drawingId);
   const data = cleanDrawing(raw);
+  const before = opts.sync === false ? null : (await db.siteDrawing.findUnique({ where: { id: drawingId }, select: { data: true } }))?.data;
   await db.siteDrawing.update({ where: { id: drawingId }, data: { name: name.trim().slice(0, 80) || "Design", data, updatedById: session.user.id } });
-  return { ok: true as const, savedAt: Date.now() };
+  // the drawing's draft quote follows the edit (a shape taken off comes off the quote too, David 2026-12-16)
+  let quote: number | null = null;
+  if (opts.sync !== false) {
+    try { quote = await syncDrawingQuote(drawingId, before, session.user.id); }
+    catch (e) { console.error(`[drawing ${drawingId}] quote sync failed`, e); }
+    if (quote !== null) revalidatePath("/quotes", "layout");
+  }
+  return { ok: true as const, savedAt: Date.now(), quote };
+}
+
+/** The drawing picture on its draft quote, after the quote lines followed an edit (the picture is drawn on the phone). */
+export async function saveDrawingPicture(drawingId: string, image: string) {
+  await ownDrawing(drawingId);
+  const m = image.match(/^data:(image\/(?:png|jpeg));base64,(.+)$/);
+  if (!m) return { ok: false as const };
+  const data = Buffer.from(m[2], "base64");
+  if (data.length >= 5_000_000) return { ok: false as const };
+  return { ok: await storeDrawingPicture(drawingId, { mime: m[1], data }) };
 }
 
 /**
@@ -108,7 +126,7 @@ export async function makeQuoteFromDrawing(drawingId: string, name: string, raw:
   try {
     const { session } = await ownDrawing(drawingId, "create");
     step = "saving the drawing";
-    await saveDrawing(drawingId, name, raw);
+    await saveDrawing(drawingId, name, raw, { sync: false });
     let pic: { mime: string; data: Buffer } | null = null;
     const m = image?.match(/^data:(image\/(?:png|jpeg));base64,(.+)$/);
     if (m) { const data = Buffer.from(m[2], "base64"); if (data.length < 5_000_000) pic = { mime: m[1], data }; }

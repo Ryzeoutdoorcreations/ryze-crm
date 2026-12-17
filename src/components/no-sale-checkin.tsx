@@ -3,6 +3,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { LIKELIHOOD, OBJECTIONS } from "@/lib/qualify";
 import { saveCheckinAction } from "@/app/(app)/leads/qualify-actions";
+import { ModCallFields, type ModPerson } from "./mod-call";
 
 const pill = (on: boolean) => `rounded-full border px-3.5 py-2 text-sm transition ${on ? "border-violet-700 bg-violet-700 text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`;
 const q = "text-sm font-medium text-slate-800";
@@ -11,10 +12,13 @@ const q = "text-sm font-medium text-slate-800";
  * "How did it go?" after a sales appointment ran (David, 2026-12-05). Sold just closes the card;
  * No sale asks: both decision makers there, the objection, follow-up scheduled (with date), price quoted, how likely.
  */
-export function NoSaleCheckin({ appointmentId, title, when, price, tomorrow, onDone, plain }: { appointmentId: string; title: string; when: string; price?: number | null; tomorrow: string;
+export function NoSaleCheckin({ appointmentId, title, when, price, tomorrow, onDone, plain, modPeople }: { appointmentId: string; title: string; when: string; price?: number | null; tomorrow: string;
+  /** Sold asks "closed with a MOD call?" and who took it (David 2026-12-16). */ modPeople?: ModPerson[];
   /** The pop-up shows its own "saved" screen instead of the card's. */ onDone?: (message: string) => void; /** No card border (inside the pop-up). */ plain?: boolean }) {
   const router = useRouter();
-  const [mode, setMode] = useState<"ask" | "no_sale">("ask");
+  const [mode, setMode] = useState<"ask" | "no_sale" | "sold">("ask");
+  const [mod, setMod] = useState<boolean | null>(null);
+  const [modBy, setModBy] = useState("");
   const [dm, setDm] = useState<boolean | null>(null);
   const [objection, setObjection] = useState("");
   const [note, setNote] = useState("");
@@ -30,7 +34,11 @@ export function NoSaleCheckin({ appointmentId, title, when, price, tomorrow, onD
   const send = (outcome: "sold" | "no_sale") => start(async () => {
     setError("");
     const amount = Number(quoted.replace(/[$,\s]/g, ""));
-    const r = await saveCheckinAction(appointmentId, outcome === "sold" ? { outcome } : {
+    if (outcome === "sold" && modPeople) {
+      if (mod === null) { setError("Did you close it with a MOD call?"); return; }
+      if (mod && !modBy) { setError("Who took the MOD call?"); return; }
+    }
+    const r = await saveCheckinAction(appointmentId, outcome === "sold" ? { outcome, ...(modPeople ? { modCall: mod, modCallById: mod ? modBy : null } : {}) } : {
       outcome, decisionMakers: dm, objection: objection || null, objectionNote: note || null,
       followUpDay: follow === null ? undefined : follow ? day : null, followUpTime: follow ? time || null : null,
       priceQuoted: amount > 0 ? amount : null, likelihood: likely });
@@ -50,8 +58,18 @@ export function NoSaleCheckin({ appointmentId, title, when, price, tomorrow, onD
       </div>
       {mode === "ask" ? (
         <div className="grid grid-cols-2 gap-2">
-          <button type="button" disabled={pending} onClick={() => send("sold")} className="rounded-lg bg-green-600 px-3 py-3 text-base font-semibold text-white disabled:opacity-60">✅ Sold</button>
+          <button type="button" disabled={pending} onClick={() => (modPeople ? setMode("sold") : send("sold"))} className="rounded-lg bg-green-600 px-3 py-3 text-base font-semibold text-white disabled:opacity-60">✅ Sold</button>
           <button type="button" disabled={pending} onClick={() => setMode("no_sale")} className="rounded-lg bg-slate-800 px-3 py-3 text-base font-semibold text-white disabled:opacity-60">No sale</button>
+        </div>
+      ) : mode === "sold" ? (
+        <div className="space-y-4">
+          <p className="rounded-lg bg-green-50 px-3 py-2 text-sm font-medium text-green-900">🎉 Sold! One more question.</p>
+          <ModCallFields people={modPeople ?? []} used={mod} byId={modBy} onUsed={(v) => { setMod(v); setError(""); }} onBy={(id) => { setModBy(id); setError(""); }} />
+          {error && <p className="text-sm text-red-700">{error}</p>}
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={pending} onClick={() => send("sold")} className="rounded-lg bg-green-600 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60">{pending ? "Saving…" : "Save sale"}</button>
+            <button type="button" disabled={pending} onClick={() => { setMode("ask"); setError(""); }} className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm text-slate-700">Back</button>
+          </div>
         </div>
       ) : (
         <div className="space-y-4">

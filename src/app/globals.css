@@ -45,3 +45,12 @@ body:has(.theme-light-page) { background: #f8fafc; color-scheme: light; }
     padding-bottom: 1.25rem !important; animation: confirm-pop-in 0.15s ease-out;
   }
 }
+
+/* While a finger is hard-pressing a chat message, nothing on screen can be text-selected
+   (iPhone otherwise highlights the menu or the whole page). Added by useLongPress. */
+html.no-select, html.no-select * { -webkit-user-select: none !important; user-select: none !important; -webkit-touch-callout: none !important; }
+
+/* Site drawing › Show in design: the found shapes' halo breathes so it catches the eye */
+@keyframes find-pulse { 0%, 100% { stroke-opacity: .15; } 50% { stroke-opacity: .55; } }
+.find-pulse { animation: find-pulse 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .find-pulse { animation: none; } }

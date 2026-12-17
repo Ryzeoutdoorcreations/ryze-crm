@@ -28,6 +28,32 @@ const GROUPS: { name: string; list: string[] }[] = [
   { name: "Work & fun", list: ["🎉", "🎊", "🥂", "🍾", "🍻", "☕", "🍕", "🌮", "🍔", "🎂", "💰", "💵", "💸", "🤑", "📈", "📉", "📅", "⏰", "⏳", "📞", "📸", "📍", "🏠", "🏡", "🌳", "🌴", "🌵", "🌱", "🌞", "🌧️", "🔨", "🛠️", "🧱", "🚚", "🚗", "🚀", "🏁", "🧠"] },
 ];
 
+/**
+ * iPhone keeps the same hard-press going after our menu opens, so it starts selecting text
+ * in whatever is under the finger (the menu's preview, or the whole screen). Block text
+ * selection everywhere until that finger lifts (David 2026-12-16).
+ */
+function blockSelectionUntilLift() {
+  if (typeof document === "undefined") return;
+  const stop = (e: Event) => e.preventDefault();
+  const root = document.documentElement;
+  root.classList.add("no-select");
+  document.addEventListener("selectstart", stop, true);
+  const done = () => {
+    document.removeEventListener("selectstart", stop, true);
+    window.removeEventListener("pointerup", done, true);
+    window.removeEventListener("pointercancel", done, true);
+    window.removeEventListener("touchend", done, true);
+    window.removeEventListener("touchcancel", done, true);
+    // Let iOS finish the gesture before text can be selected again.
+    setTimeout(() => { root.classList.remove("no-select"); window.getSelection()?.removeAllRanges(); }, 50);
+  };
+  window.addEventListener("pointerup", done, true);
+  window.addEventListener("pointercancel", done, true);
+  window.addEventListener("touchend", done, true);
+  window.addEventListener("touchcancel", done, true);
+}
+
 /** Hold for about half a second (finger or mouse). Moving the finger (scrolling) cancels it. */
 export function useLongPress(onLong: () => void, ms = 450) {
   const t = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -42,7 +68,8 @@ export function useLongPress(onLong: () => void, ms = 450) {
         if (e.pointerType === "mouse" && e.button !== 0) return;
         fired.current = false;
         start.current = { x: e.clientX, y: e.clientY };
-        t.current = setTimeout(() => { fired.current = true; clear(); navigator.vibrate?.(10); onLong(); }, ms);
+        if (e.pointerType !== "mouse") blockSelectionUntilLift();
+        t.current = setTimeout(() => { fired.current = true; clear(); window.getSelection()?.removeAllRanges(); navigator.vibrate?.(10); onLong(); }, ms);
       },
       onPointerMove: (e: React.PointerEvent) => { const s = start.current; if (s && Math.hypot(e.clientX - s.x, e.clientY - s.y) > 10) clear(); },
       onPointerUp: clear, onPointerCancel: clear, onPointerLeave: clear,
@@ -108,7 +135,7 @@ export function Sheet({ label, onClose, children }: { label: string; onClose: ()
   return (
     <>
       <div className="fixed inset-0 z-[60] bg-slate-900/55" onClick={onClose} aria-hidden="true" />
-      <div role="dialog" aria-modal="true" aria-label={label} className="confirm-pop-panel rounded-2xl bg-white p-4 text-slate-900 shadow-xl">{children}</div>
+      <div role="dialog" aria-modal="true" aria-label={label} className="confirm-pop-panel select-none rounded-2xl [-webkit-touch-callout:none] bg-white p-4 text-slate-900 shadow-xl">{children}</div>
     </>
   );
 }

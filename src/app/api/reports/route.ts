@@ -6,6 +6,10 @@ import {
   reviewsReport, salesReport, setterReport, type ReportTab,
 } from "@/lib/reports";
 import { leadQualityReport } from "@/lib/qualify-report";
+import { modCallReport } from "@/lib/mod-report";
+import { onTimeReport } from "@/lib/on-time-report";
+import { productsSoldReport } from "@/lib/products-report";
+import { lateWords } from "@/lib/appointment-start";
 
 export const dynamic = "force-dynamic";
 
@@ -19,8 +23,14 @@ function cell(v: Cell): string {
 }
 const csv = (rows: Cell[][]) => rows.map((r) => r.map(cell).join(",")).join("\r\n") + "\r\n";
 
-async function build(tab: ReportTab, p: ReturnType<typeof reportPeriod>, me: { id: string; roleKey: string }): Promise<Cell[][]> {
+async function build(tab: ReportTab, p: ReturnType<typeof reportPeriod>, me: { id: string; roleKey: string }, rep?: string): Promise<Cell[][]> {
   const blank: Cell[] = [];
+  const productRows = async (repId?: string): Promise<Cell[][]> => {
+    const r = await productsSoldReport(p, repId);
+    return [["Product", "Section", "Quantity sold", "Unit", "Sales", "In price book"],
+      ...[...r.linked, ...r.unlinked].map((x) => [x.name, x.section, x.quantity, x.unit, x.sales, x.id ? "Yes" : "No"])];
+  };
+  if (tab === "products") return productRows(rep || undefined);
   if (tab === "sales" || tab === "mine") {
     const out: Cell[][] = [];
     if (tab === "sales" || me.roleKey === "sales_rep") {
@@ -34,6 +44,7 @@ async function build(tab: ReportTab, p: ReturnType<typeof reportPeriod>, me: { i
       out.push(["Appointments set", "Sat", "Sit rate (%)", "No-show", "Cancelled", "Upcoming", "Sold", "Close rate (%)", "Revenue ($)"],
         [r.total.set, r.total.sat, r.total.sitRate, r.total.noShow, r.total.cancelled, r.total.upcoming, r.total.sold, r.total.closeRate, r.total.revenue]);
     }
+    if (tab === "mine" && me.roleKey === "sales_rep") out.push(blank, ...(await productRows(me.id)));
     return out;
   }
   if (tab === "reviews") {
@@ -48,6 +59,24 @@ async function build(tab: ReportTab, p: ReturnType<typeof reportPeriod>, me: { i
     return [["Setter", "Set", "Sat", "Sit rate (%)", "No-show", "Cancelled", "Upcoming", "Sold", "Close rate (%)", "Revenue ($)"],
       ...r.rows.map((x) => [x.name, x.set, x.sat, x.sitRate, x.noShow, x.cancelled, x.upcoming, x.sold, x.closeRate, x.revenue]),
       ["Everyone", r.total.set, r.total.sat, r.total.sitRate, r.total.noShow, r.total.cancelled, r.total.upcoming, r.total.sold, r.total.closeRate, r.total.revenue]];
+  }
+  if (tab === "mod") {
+    const r = await modCallReport(p);
+    const t = r.total;
+    const d = (x: Date) => x.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
+    return [["", "Sales", "Revenue ($)"], ["With a MOD call", t.mod, t.modRevenue], ["Without", t.noMod, t.noModRevenue], ["Not answered", t.notAnswered, t.notAnsweredRevenue], ["All sales", t.sales, t.revenue], blank,
+      ["MOD person", "Sales", "Revenue ($)", "Avg sale ($)"], ...r.byPerson.map((x) => [x.name, x.sales, x.revenue, x.avgSale]), blank,
+      ["Rep", "Sales", "With MOD", "MOD share (%)", "MOD revenue ($)", "Not answered"], ...r.byRep.map((x) => [x.name, x.sales, x.mod, x.modShare, x.modRevenue, x.notAnswered]), blank,
+      ["Customer", "Signed", "Rep", "Total ($)", "MOD call", "MOD person"], ...r.list.map((x) => [x.customer, d(x.signedAt), x.rep, x.total, x.mod === null ? "Not answered" : x.mod ? "Yes" : "No", x.modBy])];
+  }
+  if (tab === "ontime") {
+    const r = await onTimeReport(p);
+    if (!r) return [["No start times yet"]];
+    const t = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoenix", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+    return [["Rep", "Appointments", "Started", "On time", "Late", "Avg minutes late", "Most minutes late", "Not started"],
+      ...r.rows.map((x) => [x.name, x.appts, x.started, x.onTime, x.late, x.avgLate, x.worst, x.notStarted]), blank,
+      ["Customer", "Rep", "Booked", "Started", "Result", "Saved with no signal", "Miles from address"],
+      ...r.list.map((x) => [x.customer, x.rep, t(x.startAt), x.startedAt ? t(x.startedAt) : null, x.startedAt ? lateWords(x.startAt, x.startedAt) : "Not started", x.offline ? "Yes" : null, x.miles])];
   }
   if (tab === "quality") {
     const { leads: l, checkins: c } = await leadQualityReport(p);
@@ -97,7 +126,7 @@ export async function GET(req: Request) {
   const tab = url.searchParams.get("tab") as ReportTab;
   if (!tabs.includes(tab)) return new Response("Not found", { status: 404 });
   const p = reportPeriod(url.searchParams.get("period") ?? undefined, url.searchParams.get("from") ?? undefined, url.searchParams.get("to") ?? undefined);
-  const rows = await build(tab, p, { id: s.user.id, roleKey: s.user.role.key });
+  const rows = await build(tab, p, { id: s.user.id, roleKey: s.user.role.key }, url.searchParams.get("rep") ?? undefined);
   await audit(s.user.id, "Report", tab, "download", { period: p.label }).catch(() => {});
   const name = `ryzeos-${REPORT_TABS[tab].toLowerCase().replace(/[^a-z]+/g, "-")}-${p.fromDay ?? "all"}-to-${p.toDay}.csv`;
   return new Response("﻿" + csv([[`${REPORT_TABS[tab]} · ${p.label} · Arizona time · RyzeOS records only (Jobber history not counted)`], [], ...rows]),

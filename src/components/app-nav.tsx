@@ -118,6 +118,11 @@ export function AppNav({ items, tabs, user, role, logout, messages, texts, theme
               {items.map((n) => link(n, "flex flex-col items-center gap-1 rounded-2xl bg-slate-50 px-2 py-3 text-center text-xs text-slate-700 aria-[current=page]:bg-violet-100 aria-[current=page]:text-violet-800"))}
             </div>
             <div className="mt-4"><ThemePicker theme={theme} compact /></div>
+            {/* Report a bug (David 2026-12-07): closes the menu, takes a screenshot of the screen behind it, opens the reporter. */}
+            <button type="button" data-tour-nav="report-bug" onClick={() => { setOpen(false); window.dispatchEvent(new CustomEvent("ryze:report-bug")); }}
+              className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-4 text-sm font-medium text-slate-700">
+              <span aria-hidden>🐞</span> Report a bug
+            </button>
             {signOutNote && <p className="mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
               {waiting} save{waiting === 1 ? " is" : "s are"} still waiting to upload from this phone. Best to sign out once you have signal and they&apos;re sent. If you sign out now, they wait here and upload the next time you sign in on this phone. Tap Sign out again to go ahead.</p>}
             <form action={logout} className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3 text-sm"

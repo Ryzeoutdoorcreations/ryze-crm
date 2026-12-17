@@ -38,6 +38,7 @@ export const ALERTS = [
   { key: "appt_morning", group: "Leads & appointments", label: "☀️ Morning summary of your appointments", who: "Everyone with appointments that day", mode: "personal", roles: [] },
   { key: "appt_customer", group: "Leads & appointments", label: "📞 Customer rescheduled or asked for a new time", who: "The rep, plus Setters, Office Staff, Owner, Admins and Sales Managers", mode: "both", roles: ["setter", "office", "owner", "general_manager", "sales_manager"] },
   { key: "appt_checkin", group: "Leads & appointments", label: "📝 \"How did it go?\" after an appointment", who: "The rep who ran it", mode: "personal", roles: [] },
+  { key: "checkin_missing", group: "Leads & appointments", label: "📝 Reps' missing debriefs from today (9 PM)", who: "Owner, Admins and Sales Managers", mode: "team", roles: ["owner", "general_manager", "sales_manager"] },
   { key: "client_assigned", group: "Leads & appointments", label: "👤 New client assigned to you", who: "The rep", mode: "personal", roles: [] },
   // Production
   { key: "job_complete", group: "Production", label: "🏁 Crew marked a job complete", who: "The job's project manager (all Production Managers if none is set)", mode: "both", roles: [] },
@@ -47,6 +48,8 @@ export const ALERTS = [
   { key: "pergola_assigned", group: "Production", label: "🏗️ Pergola install assigned to you", who: "The installer", mode: "personal", roles: [] },
   // Money
   { key: "card_declined", group: "Money", label: "⚠️ Serious card decline", who: "The customer's rep, plus Owner, Admins and Office Staff", mode: "both", roles: ["owner", "general_manager", "office"] },
+  { key: "sub_invoice", group: "Money", label: "🧾 A sub sent an invoice for a job", who: "The job's project manager (all Production Managers if none is set)", mode: "both", roles: [] },
+  { key: "sub_invoice_update", group: "Money", label: "🧾 Your invoice was approved, sent back or paid", who: "The sub", mode: "personal", roles: [] },
   { key: "commission_paid", group: "Money", label: "💵 Your commission was paid", who: "The rep", mode: "personal", roles: [] },
   // Tasks & calendar
   { key: "task_assigned", group: "Tasks & calendar", label: "✅ Added to a task, or a task moved", who: "People on the task", mode: "personal", roles: [] },
@@ -57,6 +60,10 @@ export const ALERTS = [
   { key: "paperwork_signed", group: "Team", label: "📝 New hire signed their paperwork", who: "Owner and Admins", mode: "team", roles: ["owner", "general_manager"] },
   { key: "message_report", group: "Team", label: "🚩 Someone reported a chat message", who: "Owner, Admins and Sales Managers", mode: "team", roles: ["owner", "general_manager", "sales_manager"] },
   { key: "text_unanswered", group: "Team", label: "⏰ Customer text not answered yet", who: "Office Staff. If there are none, the Owner", mode: "team", roles: ["office", "owner"] },
+  // Report a bug (David 2026-12-07, src/lib/bug-reports.ts)
+  { key: "bug_report", group: "Team", label: "🐞 Someone reported a bug", who: "Owner and Admins", mode: "team", roles: ["owner", "general_manager"] },
+  { key: "bug_update", group: "Team", label: "🐞 Bug fix ready to approve, or a bug needs a person", who: "Owner and Admins", mode: "team", roles: ["owner", "general_manager"] },
+  { key: "bug_fixed", group: "Team", label: "🐞 Your bug report was fixed", who: "Whoever reported it", mode: "personal", roles: [] },
   { key: "social_failed", group: "Team", label: "📸 Instagram post didn't go out", who: "Whoever made the post", mode: "personal", roles: [] },
 ] as const satisfies readonly { key: string; group: (typeof ALERT_GROUPS)[number]; label: string; who: string; mode: AlertMode; roles: readonly string[] }[];
 

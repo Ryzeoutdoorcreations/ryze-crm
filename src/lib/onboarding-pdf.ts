@@ -5,7 +5,7 @@
  */
 import "server-only";
 import { PDFDocument, PDFName, PDFArray, PDFDict, StandardFonts, rgb, type PDFFont, type PDFImage } from "pdf-lib";
-import { isSign, targetText, type Answers, type Layout } from "./onboarding-layout";
+import { isFile, isSign, okFile, targetText, type Answers, type Layout } from "./onboarding-layout";
 
 const clean = (s: string) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, "-").replace(/[^\x20-\x7E]/g, "");
 const stamp = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoenix", dateStyle: "medium", timeStyle: "medium" }) + " Arizona time";
@@ -40,9 +40,11 @@ export async function buildSignedPdf(original: Uint8Array, layout: Layout, value
       if (isSign(f)) {
         if (!sigImg || !info.signedFields[f.id]) continue;
         // Some forms give a signature only a thin line: let it rise above the box like ink would.
-        const boxH = Math.max(h, 26), boxW = Math.max(w, 90);
+        // part "fit": stay inside the box (lines packed close together, like the Subcontractor Agreement's signature block).
+        const fit = t.part === "fit";
+        const boxH = fit ? h : Math.max(h, 26), boxW = fit ? w : Math.max(w, 90);
         const s = Math.min(boxW / sigImg.width, boxH / sigImg.height);
-        page.drawImage(sigImg, { x: x0 + 2, y: y0 + (h < 20 ? 1 : (h - sigImg.height * s) / 2), width: sigImg.width * s, height: sigImg.height * s });
+        page.drawImage(sigImg, { x: x0 + 2, y: y0 + (h < 20 && !fit ? 1 : (h - sigImg.height * s) / 2), width: sigImg.width * s, height: sigImg.height * s });
         continue;
       }
       const text = clean(targetText(f, v, t));
@@ -70,6 +72,37 @@ export async function buildSignedPdf(original: Uint8Array, layout: Layout, value
   }
   pdf.catalog.delete(PDFName.of("AcroForm"));
 
+  // Uploads (voided check, insurance certificate): each photo gets its own page; a PDF's pages are added as they are.
+  const attached: string[] = [];
+  for (const f of layout.fields.filter(isFile)) {
+    const v = values[f.id] ?? "";
+    if (!okFile(v)) continue;
+    const title = clean(f.label.replace(/\s*\((optional|photo or PDF)\)/gi, ""));
+    const bytes = Buffer.from(v.split(",")[1], "base64");
+    try {
+      if (v.startsWith("data:application/pdf")) {
+        const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
+        const copied = await pdf.copyPages(src, src.getPageIndices().slice(0, 10));
+        for (const pg of copied) {
+          pdf.addPage(pg);
+          pg.drawText(clean(`Attachment: ${title}`).slice(0, 90), { x: 18, y: 8, size: 7, font, color: rgb(0.4, 0.45, 0.55) });
+        }
+      } else {
+        const img = v.startsWith("data:image/png") ? await pdf.embedPng(bytes) : await pdf.embedJpg(bytes);
+        const pg = pdf.addPage([612, 792]);
+        pg.drawText(clean(`Attachment: ${title}`).slice(0, 80), { x: 54, y: 792 - 54, size: 14, font: bold, color: rgb(0.06, 0.09, 0.16) });
+        const s = Math.min((612 - 108) / img.width, (792 - 140) / img.height, 1.5);
+        pg.drawImage(img, { x: (612 - img.width * s) / 2, y: 792 - 80 - img.height * s, width: img.width * s, height: img.height * s });
+      }
+      attached.push(title);
+    } catch (e) {
+      console.error("onboarding attachment failed", f.id, e);
+      const pg = pdf.addPage([612, 792]);
+      pg.drawText(clean(`Attachment: ${title}`).slice(0, 80), { x: 54, y: 792 - 54, size: 14, font: bold, color: rgb(0.06, 0.09, 0.16) });
+      pg.drawText("This file couldn't be added. Ask them to send it to the office.", { x: 54, y: 792 - 80, size: 10, font, color: rgb(0.6, 0.1, 0.1) });
+    }
+  }
+
   // Signing certificate.
   const [W, H] = [612, 792], M = 54;
   const cert = pdf.addPage([W, H]);
@@ -89,6 +122,7 @@ export async function buildSignedPdf(original: Uint8Array, layout: Layout, value
   line("IP address", info.ip ?? "unknown");
   line("Device", info.userAgent ?? "unknown");
   line("Original document SHA-256", info.originalSha256);
+  if (attached.length) line("Attached by the signer", attached.join("; "));
   y -= 6;
   cert.drawText("Signatures", { x: M, y, size: 12, font: bold, color: rgb(0.06, 0.09, 0.16) }); y -= 18;
   for (const f of layout.fields.filter((x) => isSign(x) && info.signedFields[x.id])) {

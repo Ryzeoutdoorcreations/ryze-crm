@@ -14,6 +14,8 @@ export const SETTING_DEFAULTS = {
   "proposal.timeline": "Sign & deposit | Today | Your rep picks your install date with you.\nWelcome call | Within 2 days | Our project team calls to introduce themselves and go over next steps.\nPre-production | Before install | Your materials are ordered and sent to your home, typically the day before install (sometimes up to 2 days before).\nInstall | Your install date | Our crew builds your project.\nFinalized project | Install complete | Our crew walks your project with you to make sure everything is perfect.", // David's wording, 2026-11-28
   // Home page "quote of the day": one per line, "quote | who said it". Empty = the built-in list.
   "home.quotes": "",
+  // Report a bug (David 2026-12-07): 1 = each new report starts the GitHub auto-fix right away; 0 = an Owner/Admin taps Fix it.
+  "bugs.autoFix": 1,
   // Banner at the top of every customer proposal (David 2026-12-02: the same for every client, never the job's drawing).
   // 0 = no photo uploaded yet: the Ryze brand gradient shows. Otherwise the upload's version stamp (the photo itself is in Setting "proposal.bannerImage").
   "proposal.bannerVersion": 0,
@@ -108,6 +110,9 @@ export const SETTING_DEFAULTS = {
   "celebrations.enabled": 1,
   // Link to the RyzeOS iPhone/iPad app (App Store or TestFlight invite) put in new users' login emails. Empty = tell them to add ryzeos.net to their Home Screen. Edit in Settings > Users.
   "users.appLink": "",
+  // MOD managers (David 2026-12-16): who can be picked as "who took the MOD call", JSON ["userId", ...]. Empty = everyone active
+  // with the Owner, Admin or Sales Manager role. Edit in Settings > Users. src/lib/mod-call.ts
+  "mod.managers": "",
   "app.minVersion": "", // iPhone/iPad app versions older than this must update (no "Later" on the popup); "" = just suggest the newest App Store version
   "texts.reminderMinutes": 30, // a customer's text nobody has answered for this long (business hours) reminds office staff once; 0 = off
   "ai.enabled": 1, // 1 = the team's AI assistant is on; 0 = off for everyone (Settings > AI assistant)
@@ -128,7 +133,8 @@ export const SETTING_DEFAULTS = {
   // David 2026-11-29: one or the other per lead: $40 when the appointment ran (demo), or $100 when it sold.
   "events.ranBonus": 40,
   "events.soldBonus": 100,
-  "events.payPeriod": "biweekly", // David 2026-11-29: every two weeks. "weekly" (Monday to Sunday) or "biweekly" (every other Monday from 2026-11-30)
+  "events.payPeriod": "biweekly", // David 2026-11-29: every two weeks. "weekly" or "biweekly", lined up with events.payPeriodStart
+  "events.payPeriodStart": "2026-12-07", // first day of any pay period (YYYY-MM-DD); periods repeat every 14 (or 7) days from it. Settings › Events (David 2026-12-16)
   // David 2026-11-29: mileage is home → event → home, minus 12 miles, at $0.655 a mile (so the 12 miles take off $7.86). Per day worked.
   "events.mileageRate": 0.655,
   "events.mileageDeductMiles": 12,

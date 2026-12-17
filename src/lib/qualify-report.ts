@@ -55,15 +55,18 @@ export async function leadQualityReport(p: ReportPeriod) {
   };
 
   // Check-ins: sales appointments that ran in the period (up to now).
-  const ran = await db.appointment.findMany({
-    where: { type: "sales", status: "ran", startAt: { ...p.span, lt: new Date(Math.min(p.span.lt.getTime(), now.getTime())) }, customer: { isTest: false } },
-    select: { id: true, startAt: true, assignedToId: true, assignedTo: { select: { name: true } }, customerId: true, customer: { select: { displayName: true } },
+  // Appointments that are over but the rep never marked Ran or No-show count as missing too (David 2026-12-16).
+  const over = await db.appointment.findMany({
+    where: { type: "sales", status: { in: ["ran", "scheduled", "confirmed"] }, startAt: { ...p.span, lt: new Date(Math.min(p.span.lt.getTime(), now.getTime())) }, endAt: { lte: now }, customer: { isTest: false } },
+    select: { id: true, status: true, startAt: true, assignedToId: true, assignedTo: { select: { name: true } }, customerId: true, customer: { select: { displayName: true } },
       opportunity: { select: { id: true, contracts: { where: { signedAt: { not: null }, status: { not: "void" } }, select: { id: true }, take: 1 } } },
       noSale: true },
   });
-  const signed = (a: (typeof ran)[number]) => !!a.opportunity?.contracts.length;
+  const signed = (a: (typeof over)[number]) => !!a.opportunity?.contracts.length;
+  const ran = over.filter((a) => a.status === "ran");
+  const unmarked = over.filter((a) => a.status !== "ran" && !a.noSale && !signed(a));
   const noSales = ran.filter((a) => a.noSale?.outcome === "no_sale").map((a) => ({ ...a, r: a.noSale! }));
-  const missing = ran.filter((a) => !a.noSale && !signed(a));
+  const missing = [...ran.filter((a) => !a.noSale && !signed(a)), ...unmarked].sort((a, b) => +b.startAt - +a.startAt);
   const objections = (Object.keys(OBJECTIONS) as Objection[]).map((k) => ({ key: k, label: OBJECTIONS[k], count: noSales.filter((a) => a.r.objection === k).length }))
     .filter((o) => o.count).sort((a, b) => b.count - a.count);
   const reps = new Map<string, CheckinRepRow>();
@@ -76,9 +79,15 @@ export async function leadQualityReport(p: ReportPeriod) {
     else r.missing++;
     reps.set(id, r);
   }
+  for (const a of unmarked) {
+    const id = a.assignedToId ?? "none";
+    const r = reps.get(id) ?? { id, name: a.assignedTo?.name ?? "No rep", ran: 0, sold: 0, noSale: 0, missing: 0, bothThere: 0, followUps: 0 };
+    r.missing++;
+    reps.set(id, r);
+  }
   const liked = noSales.filter((a) => a.r.likelihood), quoted = noSales.filter((a) => a.r.priceQuoted && Number(a.r.priceQuoted) > 0);
   const checkins = {
-    ran: ran.length, noSale: noSales.length, missing: missing.length,
+    ran: ran.length, noSale: noSales.length, missing: missing.length, unmarked: unmarked.length,
     bothThere: noSales.filter((a) => a.r.decisionMakers).length,
     notBoth: noSales.filter((a) => a.r.decisionMakers === false).length,
     followUps: noSales.filter((a) => a.r.followUpAt).length,
@@ -93,7 +102,7 @@ export async function leadQualityReport(p: ReportPeriod) {
       objection: a.r.objection === "other" ? a.r.objectionNote ?? "Other" : OBJECTIONS[a.r.objection as Objection] ?? a.r.objection ?? "",
       note: a.r.objection === "other" ? null : a.r.objectionNote, bothThere: a.r.decisionMakers, followUpAt: a.r.followUpAt,
       quoted: a.r.priceQuoted ? Number(a.r.priceQuoted) : null, likelihood: a.r.likelihood })),
-    missingList: missing.map((a) => ({ id: a.id, customerId: a.customerId, customer: a.customer.displayName, rep: a.assignedTo?.name ?? "No rep", ranAt: a.startAt })),
+    missingList: missing.map((a) => ({ id: a.id, customerId: a.customerId, customer: a.customer.displayName, rep: a.assignedTo?.name ?? "No rep", ranAt: a.startAt, marked: a.status === "ran" })),
   };
   return { leads, checkins };
 }

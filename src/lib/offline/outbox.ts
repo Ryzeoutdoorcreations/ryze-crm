@@ -5,7 +5,7 @@
  * src/lib/offline/sync.ts sends them; src/components/offline/offline-status.tsx shows "Waiting to upload (N)".
  */
 
-export type OutboxKind = "note" | "job_note" | "appt_status" | "step" | "drawing" | "media";
+export type OutboxKind = "note" | "job_note" | "appt_status" | "appt_start" | "step" | "drawing" | "media";
 export type OutboxFile = { name: string; type: string; lastModified: number; blob: Blob };
 export type OutboxItem = {
   /** Also the upload's receipt id, so a save that reached the server but lost its answer isn't saved twice */

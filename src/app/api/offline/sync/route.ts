@@ -14,6 +14,8 @@ import { setAppointmentStatusOrIssue, STATUS_WORDS } from "@/lib/leads";
 import { setStep } from "@/lib/projects";
 import { autoSendUpdates } from "@/lib/customer-updates";
 import { cleanDrawing } from "@/lib/site-drawing";
+import { startAppointment, StartError } from "@/lib/appointment-start";
+import { syncDrawingQuote } from "@/lib/site-drawings";
 
 const WEEK = 7 * 86_400_000;
 const text = (v: unknown, max = 8000) => (typeof v === "string" ? v.trim().slice(0, max) : "");
@@ -65,6 +67,17 @@ export async function POST(req: Request) {
       await setAppointmentStatusOrIssue(appointmentId, status, s.user.id);
       for (const path of ["/leads", "/new-leads", "/pipeline", "/calendar", "/schedule"]) revalidatePath(path);
       revalidatePath("/customers", "layout");
+    } else if (kind === "appt_start") {
+      need("scheduling", "edit");
+      const appointmentId = text(p.appointmentId, 40);
+      // Sent right away: the server's clock, so a phone set to the wrong time can't change it. Saved with no signal and
+      // uploaded later: when it was tapped on the phone, marked as such for managers.
+      const late = Date.now() - at.getTime() > 120_000;
+      const pos = typeof p.lat === "number" && typeof p.lng === "number" ? { lat: p.lat, lng: p.lng } : null;
+      try { out = { ...(await startAppointment(appointmentId, s.user.id, late ? at : new Date(), late, pos)) }; }
+      catch (e) { if (e instanceof StartError) throw new Refused(e.message); throw e; }
+      for (const path of ["/schedule", "/calendar", "/reports"]) revalidatePath(path);
+      revalidatePath("/customers", "layout");
     } else if (kind === "step") {
       const jobId = text(p.jobId, 40), stepId = text(p.stepId, 40), done = p.done === true;
       const moved = await setStep(s, jobId, stepId, done);
@@ -74,10 +87,13 @@ export async function POST(req: Request) {
     } else if (kind === "drawing") {
       need("quotes", "create");
       const drawingId = text(p.drawingId, 40);
-      const d = await db.siteDrawing.findUnique({ where: { id: drawingId }, select: { customerId: true } });
+      const d = await db.siteDrawing.findUnique({ where: { id: drawingId }, select: { customerId: true, data: true } });
       if (!d) throw new Refused("That drawing was deleted.", 404);
       await assertCustomer(s, d.customerId);
       await db.siteDrawing.update({ where: { id: drawingId }, data: { name: text(p.name, 80) || "Design", data: cleanDrawing(p.data), updatedById: s.user.id } });
+      // its draft quote follows the edit, the same as a save with signal
+      await syncDrawingQuote(drawingId, d.data, s.user.id).then((n) => { if (n !== null) revalidatePath("/quotes", "layout"); })
+        .catch((e) => console.error(`[offline drawing ${drawingId}] quote sync failed`, e));
       revalidatePath(`/drawings/${drawingId}`);
     } else {
       throw new Refused("This app is out of date. Close and reopen it.");

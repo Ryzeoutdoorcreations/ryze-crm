@@ -24,7 +24,7 @@ import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, foot
   UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, cutOut, turfRollsXY, rollsText, OPS_FALLBACK, surfaceRank, topFirst, layerCategory, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, stoneOf, stoneWallH, stoneSqft, stoneGroups, stoneNote, STONE_LINE_NAME, capOf, capsFor, capGroups, capLineName, capColor, isCmuWall, isFillItem, fillAmount, FILL_IN_DEFAULT, STONE_COLORS, STONE_FACES, STONE_FACE_LABEL, type StoneFace, fringeSqFt, FRINGE_FT_DEFAULT, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type TraceFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
 import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
-import { findDrawingSpot, saveDrawing, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook, saveDrawingTrace, removeDrawingTrace } from "@/app/(app)/drawings/actions";
+import { findDrawingSpot, saveDrawing, saveDrawingPicture, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook, saveDrawingTrace, removeDrawingTrace } from "@/app/(app)/drawings/actions";
 import { readTraceFile } from "./trace-image";
 import { drawingPicture } from "./picture";
 import { actionErrorText, isServerCrash } from "@/lib/action-error";
@@ -57,7 +57,7 @@ const Yard3DView = dynamic(() => import("./yard-3d").then((m) => m.Yard3DView), 
   loading: () => <div className="fixed inset-0 z-[1200] grid place-items-center bg-[#dfe9f3] text-sm text-slate-500">Building 3D…</div> });
 import { builtInFill, fillFor, fillOfChoice, registerFills, type Fill } from "./textures";
 import { add, alignNudge, bbox, centroid, dist, edgeNormal, fmtFt, makeFrame, nearestOnSeg, polyArea, pushEdge, raysToLines, regionAt,
-  rotateAround, setEdgeLength, simplifyLoop, closeStroke, circlePoints, pointInPoly, sidesOf, cornerIdx, bendSide, refitArcs, arcLength, bulgeForLength, type Side, simplifyPath, snapPoint, sub, type Seg, type XY } from "./geometry";
+  rotateAround, setEdgeLength, simplifyLoop, trimAt, type TrimCut, closeStroke, circlePoints, pointInPoly, sidesOf, cornerIdx, bendSide, refitArcs, arcLength, bulgeForLength, type Side, simplifyPath, snapPoint, sub, type Seg, type XY } from "./geometry";
 import { LIB_GROUPS, LIB_OBJECTS, LIB_OUTLINES, libOutlinePts, type LibOutline } from "@/lib/shape-library";
 import { ShapeThumb } from "./shape-thumb";
 
@@ -124,8 +124,8 @@ function PatioChip({ on, onClick }: { on: boolean; onClick: () => void }) {
     <span className="grid h-9 w-9 place-items-center rounded-lg border border-slate-300 bg-stone-200 text-lg">⛱️</span>
     <span className="w-full text-center">Covered patio</span></button>;
 }
-type Tool = "select" | "multi" | "lines" | "arc" | "pen" | "rect" | "circle" | "wall" | "symbol" | "fill" | "distance" | "text" | "callout" | "roll" | "calibrate" | "door" | "imgcal" | "imgmove";
-type Group = "draw" | "fill" | "measure" | "annotate" | "multi" | "product";
+type Tool = "select" | "multi" | "erase" | "trim" | "lines" | "arc" | "pen" | "rect" | "circle" | "wall" | "symbol" | "fill" | "distance" | "text" | "callout" | "roll" | "calibrate" | "door" | "imgcal" | "imgmove";
+type Group = "draw" | "fill" | "measure" | "annotate" | "multi" | "edit" | "product";
 type Panel = "none" | "shape" | "list" | "quote" | "import" | "products" | "library";
 /** What the next drawn shape becomes: a price book product's type (ArcSite: pick the product, then draw it), or a measurement. */
 type DrawAs = { category?: string; productId?: string; measure?: boolean };
@@ -133,7 +133,9 @@ type ImportRow = { name: string; closed: boolean; include: boolean; category: st
 /** `apex`: a curved side's length, written just off the middle of the curve (no dimension line) */
 type Dim = { a: XY; b: XY; text: string; color: string; off: number; h?: string; apex?: XY };
 type Live = { preview?: Record<string, XY[]>; size?: Record<string, number>; guides?: Seg[]; dims?: Dim[]; loupe?: XY | null; hover?: XY | null;
-  box?: [XY, XY]; pen?: XY[]; rect?: [XY, XY]; circle?: [XY, number]; closeAt?: XY | null; willClose?: boolean; moveLine?: [XY, XY]; note?: string; arcs?: Record<string, number[]>; arcLine?: [XY, XY]; rot?: Record<string, number>; lock?: 0 | 1; cal?: [XY, XY] };
+  box?: [XY, XY]; pen?: XY[]; rect?: [XY, XY]; circle?: [XY, number]; closeAt?: XY | null; willClose?: boolean; moveLine?: [XY, XY]; note?: string; arcs?: Record<string, number[]>; arcLine?: [XY, XY]; rot?: Record<string, number>; lock?: 0 | 1; cal?: [XY, XY];
+  /** Delete / Cut tools: what comes off when the finger lifts, in red */
+  gone?: { pts: XY[]; closed: boolean }[]; goneDot?: XY };
 type Gesture =
   | { k: "pan"; sx: number; sy: number; cx: number; cy: number; moved: boolean; sid: string | null }
   | { k: "pinch"; d0: number; m0: XY; s0: number; w0: XY }
@@ -155,7 +157,12 @@ type Gesture =
   | { k: "edge"; id: string; e: number; start: XY }
   | { k: "rot"; c: XY; a0: number; ids: string[] }
   | { k: "scale"; ids: string[]; anchor: XY; corner: XY }
-  | { k: "tap"; h: string; down: XY; moved: boolean };
+  | { k: "tap"; h: string; down: XY; moved: boolean }
+  /** Delete tool: the shape (or one symbol of a group) under the finger; Cut tool: the piece under the finger */
+  | { k: "erase"; hit: EraseHit | null }
+  | { k: "trim"; hit: TrimHit | null };
+type EraseHit = { id: string; dot?: number };
+type TrimHit = { id: string; cut: TrimCut | null; why?: string };
 /** `next`: Tab from the inches saves this length and moves on to the next side's (ArcSite; David 2026-12-09) */
 type Keypad = { title: string; value: number; apply: (ft: number) => void; next?: (ft: number) => void };
 
@@ -206,6 +213,8 @@ const ICON = {
   front: "M8 8h12v12H8zM4 4h10v3M4 4v10h3",
   calibrate: "M3 17L17 3l4 4L7 21zM7 13l2 2M10 10l2 2M13 7l2 2",
   search: "M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l5 5",
+  erase: "M7 21h10M5.5 15.5l8.5-8.5 5 5-6 6H8zM9.5 11.5l5 5",
+  cut: "M6 5a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM6 14a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM8.2 8.8L20 17M8.2 15.2L20 7",
 };
 type ToolDef = { key: Tool | "moasure" | "image"; label: string; icon: string; measure?: boolean };
 const MENUS: Record<Exclude<Group, "product">, ToolDef[]> = {
@@ -232,8 +241,13 @@ const MENUS: Record<Exclude<Group, "product">, ToolDef[]> = {
     { key: "callout", label: "Callout", icon: ICON.callout },
   ],
   multi: [{ key: "multi", label: "Tap or Box Select", icon: ICON.multi }],
+  // a rep asked for a delete tool and a cut tool for lines (2026-12-15)
+  edit: [
+    { key: "erase", label: "Delete (tap a shape)", icon: ICON.trash },
+    { key: "trim", label: "Cut (trim a piece of line)", icon: ICON.cut },
+  ],
 };
-const GROUP_NAME: Record<Group, string> = { draw: "Draw", fill: "Fill Area", measure: "Measure", annotate: "Annotate", multi: "Multi-Select", product: "Products" };
+const GROUP_NAME: Record<Group, string> = { draw: "Draw", fill: "Fill Area", measure: "Measure", annotate: "Annotate", multi: "Multi-Select", edit: "Erase", product: "Products" };
 /** The ways to draw a product, by what it is (ArcSite's product menu). */
 const PRODUCT_TOOLS: Record<ShapeKind, ToolDef[]> = {
   area: [
@@ -275,6 +289,8 @@ function productTools(x: DrawProduct, manager: boolean): ToolDef[] {
 }
 const HINT: Record<Exclude<Tool, "select">, string> = {
   multi: "Tap shapes to add or take them out, or drag a box. Drag any picked shape to move them all.",
+  erase: "Tap anything to delete it (it turns red under your finger; slide off it to change your mind). Undo brings it back.",
+  trim: "Tap a piece of line to cut it off, up to the nearest crossing line or corner. Slide along to pick the piece; it turns red.",
   lines: "Draw without lifting: a corner goes in wherever you turn. Lines snap to whole feet and straight angles. End on the first corner to close it. Tap off the line to stop.",
   wall: "Draw walls without lifting: a corner goes in wherever you turn. Tap off the wall to stop.",
   arc: "Drag the middle of any side to curve it (drag back to straighten). Or drag on open space from one end to the other, then drag the dot in its middle to bend it. Tap the curve's length to type it.",
@@ -429,6 +445,10 @@ export function SiteDrawingEditor(p: Props) {
   const [symbolCat, setSymbolCat] = useState<string>("tree");
   const [draft, setDraft] = useState<XY[]>([]);
   const [selIds, setSelIds] = useState<string[]>([]);
+  /** Show in design (David 2026-12-16): a quote line tapped in the Quote panel, the shapes that make it, and which one is in view (-1 = all) */
+  const [spot, setSpot] = useState<{ key: string; name: string; ids: string[]; at: number } | null>(null);
+  /** The quote line opened in the Quote panel (its "Show in design" button) */
+  const [openLine, setOpenLine] = useState<string | null>(null);
   /** Which pop-up sits above the bottom bar: Rotate's angles, Line's styles and colours, or Layer's front/back */
   const [pop, setPop] = useState<"turn" | "style" | "layer" | "rolls" | "fillpick" | null>(null);
   const [sat, setSat] = useState<SatFit>(p.data.sat ?? { rot: 0, scale: 1, dx: 0, dy: 0 });
@@ -543,14 +563,30 @@ export function SiteDrawingEditor(p: Props) {
     const zoom = Math.log2((156543.03392 * Math.cos((center[0] * Math.PI) / 180) * 3.280839895) * v.s);
     return { center, zoom, shapes: s, satellite: on, origin, sat: fit, ...(ms.length ? { models: ms } : {}), ...(tr && !symbolMode ? { trace: tr } : {}) };
   }, [frame, origin, symbolMode]);
+  // The quote's drawing picture after the quote lines followed an edit: drawn on the phone a few seconds after the last change
+  const [synced, setSynced] = useState<number | null>(null);
+  const picTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const picArgs = useRef<{ name: string; sub: string; native: number; products: typeof productById; symbols: typeof symbolById } | null>(null);
+  const quotePicLater = useCallback(() => {
+    if (picTimer.current) clearTimeout(picTimer.current);
+    picTimer.current = setTimeout(async () => {
+      picTimer.current = null;
+      const a = picArgs.current;
+      if (!a) return;
+      const pic = await drawingPicture({ ...currentData(), zoom: 20 }, a.name, a.sub, a.native, a.products, a.symbols).catch(() => null);
+      if (pic) await saveDrawingPicture(p.id, pic).catch(() => {});
+    }, 2500);
+  }, [currentData, p.id]);
   const flush = useCallback(async () => {
     if (!p.canEdit) return;
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
     setSave("saving");
     const n = latest.current.name, data = currentData();
     try {
-      await (symbolMode ? saveSymbol(p.id, n, data) : saveDrawing(p.id, n, data));
+      const r = await (symbolMode ? saveSymbol(p.id, n, data) : saveDrawing(p.id, n, data));
       setSave("saved");
+      // the draft quote followed the edit (David 2026-12-16): say so, and redraw its picture once drawing stops
+      if (!symbolMode && r && "quote" in r && typeof r.quote === "number") { setSynced(r.quote); quotePicLater(); }
       // an older copy still waiting on the phone must not land on top of this newer one
       if (!symbolMode) { const old = await findQueued(`drawing:${p.id}`).catch(() => null); if (old) await removeOutbox(old.id).catch(() => {}); }
     } catch (e) {
@@ -563,7 +599,7 @@ export function SiteDrawingEditor(p: Props) {
       }
       setSave("error");
     }
-  }, [p.id, p.canEdit, p.customer.name, currentData, symbolMode]);
+  }, [p.id, p.canEdit, p.customer.name, currentData, symbolMode, quotePicLater]);
   // Opened again before the signal came back: carry on from the copy waiting on this phone, not the older server one.
   useEffect(() => {
     if (symbolMode || !p.canEdit) return;
@@ -933,6 +969,66 @@ export function SiteDrawingEditor(p: Props) {
     }
     return best;
   };
+  /** The line or outline side nearest the finger, within reach: the shape, which segment and how far along it */
+  const segAt = (w: XY, ok: (s: Shape) => boolean = () => true) => {
+    let best: { s: Shape; i: number; t: number } | null = null, bd = 22 / view.s;
+    for (const s of shapes) {
+      if ((s.kind !== "line" && s.kind !== "area") || !ok(s)) continue;
+      const pts = ftOf.get(s.id) ?? [], N = s.kind === "area" ? pts.length : pts.length - 1;
+      for (let i = 0; i < N; i++) { const r = nearestOnSeg(w, pts[i], pts[(i + 1) % pts.length]); if (r.d < bd) { bd = r.d; best = { s, i, t: r.t }; } }
+    }
+    return best;
+  };
+  /** Delete tool: what's under the finger. Symbols and text first, then the nearest line or outline side, then a filled area
+   *  tapped inside (tapping inside an empty outline or the property outline doesn't delete it: tap its line). */
+  const eraseAt = (w: XY, el: Element | null): EraseHit | null => {
+    const sid = el?.closest("[data-sid]")?.getAttribute("data-sid") ?? null, under = sid ? shapeById.get(sid) : undefined;
+    let s: Shape | undefined = under && (under.kind === "count" || under.kind === "text") ? under : undefined;
+    if (!s) s = segAt(w)?.s;
+    if (!s && under && under.kind === "area" && !isOutline(under.category) && under.category !== "reference") s = under;
+    if (!s) return null;
+    if (s.kind === "count" && s.points.length > 1) {
+      // a group of symbols (trees placed one after another): just the one under the finger
+      const pts = ftOf.get(s.id) ?? [];
+      let dot = 0; pts.forEach((q, i) => { if (dist(q, w) < dist(pts[dot], w)) dot = i; });
+      return { id: s.id, dot };
+    }
+    return { id: s.id };
+  };
+  const erasePreview = (h: EraseHit | null): Partial<Live> => {
+    const s = h ? shapeById.get(h.id) : undefined;
+    if (!h || !s) return {};
+    const pts = ftOf.get(s.id) ?? [];
+    if (s.kind === "count" || s.kind === "text") return { goneDot: pts[h.dot ?? 0] };
+    return { gone: [{ pts, closed: s.kind === "area" }] };
+  };
+  /** Cut tool: the piece of line under the finger, or why that shape can't be cut */
+  const trimAtW = (w: XY): TrimHit | null => {
+    const b = segAt(w);
+    if (!b) return null;
+    const s = b.s;
+    if (s.lock || s.design || s.category === "door") return { id: s.id, cut: null, why: "That one can't be cut. Use Delete to take it off." };
+    if (s.kind === "area" && !isOutline(s.category) && s.category !== "reference") return { id: s.id, cut: null, why: "Cut works on lines and outlines that aren't filled. Use Delete to take this one off." };
+    const pts = ftOf.get(s.id) ?? [];
+    return { id: s.id, cut: trimAt(pts, s.kind === "area", s.arcPts, b.i, b.t, segsExcept([s.id]), !!s.circle) };
+  };
+  const applyTrim = (h: TrimHit) => {
+    const s = shapeById.get(h.id);
+    if (!s) return;
+    if (!h.cut) { if (h.why) setFlash(h.why); return; }
+    const cutFt = fmtFt(h.cut.gone.reduce((t, q, i) => (i ? t + dist(h.cut!.gone[i - 1], q) : 0), 0));
+    if (h.cut.whole) { removeIds([s.id], true); setFlash("Nothing crossed it, so the whole line came off. Undo brings it back."); return; }
+    // an outline that loses a piece is an open line now
+    const cat = s.kind === "area" ? (s.category === "outline" ? "line_outline" : s.category === "reference" ? "reference_line" : s.category) : s.category;
+    const pieces = h.cut.keep.map((k, j): Shape => {
+      const { circle: _c, arcPts: _a, subtractFrom: _f, ...rest } = s; void _c; void _a; void _f;
+      // a priced line keeps its product on every piece (each priced by its own length); a set number stays on the first piece only
+      return { ...rest, id: j ? rid() : s.id, kind: "line", category: cat, points: k.pts.map(frame.toLL), ...(k.arcPts.length ? { arcPts: k.arcPts } : {}),
+        items: j ? s.items.filter((it) => it.basis !== "fixed") : s.items };
+    });
+    commit(shapes.flatMap((x) => (x.id === s.id ? pieces : [x.subtractFrom === s.id ? { ...x, subtractFrom: null } : x])));
+    setFlash(`Cut off ${cutFt}.`);
+  };
   const snapDraw = (raw: XY, last: XY | null, cur: XY[] = draft) => {
     const own = cur.length >= 3 ? [cur[0]] : [];
     return snapPoint(raw, { last, pts: [...cornersExcept(), ...own, ...cur.slice(0, -1)], segs: segsExcept(), tolFt, step });
@@ -1033,6 +1129,8 @@ export function SiteDrawingEditor(p: Props) {
       case "pen": g.current = { k: "pen", pts: [w], sid }; setLive({ pen: [w], loupe: loupeFor(e, sp) }); return;
       case "rect": { const a = snapPoint(w, { pts: cornersExcept(), segs: segsExcept(), tolFt, step }).p; g.current = { k: "rect", a, sid }; setLive({ rect: [a, a], loupe: loupeFor(e, sp) }); return; }
       case "circle": { const c = snapPoint(w, { pts: cornersExcept(), segs: segsExcept(), tolFt, step }).p; g.current = { k: "circle", c, sid }; setLive({ circle: [c, 0], loupe: loupeFor(e, sp) }); return; }
+      case "erase": { const hit = eraseAt(w, el); g.current = { k: "erase", hit }; setLive({ ...erasePreview(hit), loupe: loupeFor(e, sp) }); return; }
+      case "trim": { const hit = trimAtW(w); g.current = { k: "trim", hit }; setLive({ gone: hit?.cut ? [{ pts: hit.cut.gone, closed: false }] : [], loupe: loupeFor(e, sp) }); return; }
       default: g.current = { k: "tap", h: `tool:${tool}`, down: sp, moved: false };
     }
   };
@@ -1134,6 +1232,9 @@ export function SiteDrawingEditor(p: Props) {
       }
       case "box": setLive({ box: [G.a, w] }); return;
       case "tap": if (Math.hypot(sp[0] - G.down[0], sp[1] - G.down[1]) > 8) G.moved = true; return;
+      // Delete / Cut: slide to pick what comes off; lifting off nothing takes nothing
+      case "erase": G.hit = eraseAt(w, document.elementFromPoint(e.clientX, e.clientY)); setLive({ ...erasePreview(G.hit), loupe: loupeFor(e, sp) }); return;
+      case "trim": G.hit = trimAtW(w); setLive({ gone: G.hit?.cut ? [{ pts: G.hit.cut.gone, closed: false }] : [], loupe: loupeFor(e, sp) }); return;
       case "move": {
         if (!G.moved && Math.hypot(sp[0] - G.down[0], sp[1] - G.down[1]) < 6) return;
         G.moved = true;
@@ -1389,6 +1490,13 @@ export function SiteDrawingEditor(p: Props) {
         onTap(G.h, w);
         return;
       }
+      case "erase": case "trim": {
+        setLive({});
+        if (e.type === "pointercancel") return;
+        if (!G.hit) { setFlash(G.k === "erase" ? "Nothing there. Tap right on a line or shape." : "No line there. Tap right on the piece to cut off."); return; }
+        if (G.k === "erase") applyErase(G.hit); else applyTrim(G.hit);
+        return;
+      }
     }
   };
 
@@ -1524,15 +1632,23 @@ export function SiteDrawingEditor(p: Props) {
   };
   const chooseSymbol = (cat: string) => { setSymbolCat(cat); setDrawAs({ category: cat }); setTool("symbol"); setPickCount(false); symbolShape.current = null; };
   /** Delete. A filled outline only loses its product: the lines drawn before filling stay (David 2026-12-03). Delete again to remove those. */
-  const removeSel = () => {
-    const picked = new Set(selIds), back = shapes.filter((s) => picked.has(s.id) && s.from), gone = new Set(selIds.filter((id) => !back.some((b) => b.id === id)));
+  const removeSel = () => removeIds(selIds);
+  /** `stay`: the Delete / Cut tools stay on (nothing gets picked after) */
+  const removeIds = (ids: string[], stay = false) => {
+    const picked = new Set(ids), back = shapes.filter((s) => picked.has(s.id) && s.from), gone = new Set(ids.filter((id) => !back.some((b) => b.id === id)));
     commit(shapes.filter((s) => !gone.has(s.id)).map((s) => {
       if (s.from && picked.has(s.id)) { const { from, rollTurn: _r, lock: _l, ...rest } = s; void _r; void _l; return { ...rest, category: from.category, label: from.label, items: [], color: null, dash: null }; }
       return s.subtractFrom && gone.has(s.subtractFrom) ? { ...s, subtractFrom: null } : s;
     }));
     if (typeof document !== "undefined") document.querySelectorAll("details.confirm-pop[open]").forEach((d) => d.removeAttribute("open"));
-    if (back.length) { pick(back.map((b) => b.id)); setFlash(back.length === gone.size + back.length ? "Product removed. The outline stays; delete again to remove it." : "Removed. Filled outlines kept their lines."); }
-    else pick([]);
+    if (back.length) { if (!stay) pick(back.map((b) => b.id)); setFlash(back.length === gone.size + back.length ? "Product removed. The outline stays; delete again to remove it." : "Removed. Filled outlines kept their lines."); }
+    else if (!stay) pick([]);
+  };
+  const applyErase = (h: EraseHit) => {
+    const s = shapeById.get(h.id);
+    if (!s) return;
+    if (h.dot != null && s.kind === "count" && s.points.length > 1) { update(s.id, { points: s.points.filter((_, i) => i !== h.dot) }); return; }
+    removeIds([s.id], true);
   };
   const duplicateSel = () => {
     const copies = selected.map((s): Shape => ({ ...s, id: rid(), points: (ftOf.get(s.id) ?? []).map((q) => frame.toLL(add(q, [3, 3]))), label: s.kind === "text" ? s.label : `${s.label} copy`, pergolaDesignId: null }));
@@ -2094,6 +2210,41 @@ export function SiteDrawingEditor(p: Props) {
     return out;
   }, [built.bbq, built.pergolas, p.builder]);
 
+  /** Show in design (David 2026-12-16): every shape on the drawing that makes a quote line, by the line's id (the same rules as `lines`) */
+  const shapesForLine = useCallback((key: string): string[] => {
+    const priced = shapes.filter((s) => !isReference(s.category) || s.design);
+    if (key === "pergola3d") return priced.filter((s) => s.design === "pergola").map((s) => s.id);
+    if (key === "bbq3d") return priced.filter((s) => s.design === "bbq" || s.design === "firepit").map((s) => s.id);
+    const plain = priced.filter((s) => !isReference(s.category));
+    if (key.startsWith("fringe-")) { const id = key.slice(7); return plain.filter((s) => s.items.some((it) => it.fringe && it.productId === id)).map((s) => s.id); }
+    if (key.startsWith("stone-")) {
+      const color = key.slice(6);
+      return plain.filter((s) => s.stone && (s.kind === "line" || s.kind === "area") && (s.stone.color || STONE_COLORS[0].name) === color && s.items.some((it) => stoneOf(productById.get(it.productId)))).map((s) => s.id);
+    }
+    if (key.startsWith("cap-")) {
+      return plain.filter((s) => s.cap && (s.kind === "line" || s.kind === "area") && key.startsWith(`cap-${capColor(s.capColor).name}-`) && s.items.some((it) => capOf(productById.get(it.productId)))).map((s) => s.id);
+    }
+    return plain.filter((s) => s.items.some((it) => !it.fringe && it.productId === key)).map((s) => s.id);
+  }, [shapes, productById]);
+  /** Zooms to the shapes of a quote line (all of them, or one: `at`) and lights them up */
+  const showInDesign = (key: string, name: string, at = -1) => {
+    const ids = shapesForLine(key);
+    if (!ids.length) return;
+    pick([]); setSpot({ key, name, ids, at });
+    const byId = new Map(shapes.map((s) => [s.id, s]));
+    fitTo((at < 0 ? ids : [ids[at]]).flatMap((id) => {
+      const s = byId.get(id), q = ftOf.get(id) ?? [], r = s?.kind === "count" ? symbolFt(s) / 2 + 2 : 0;
+      return r ? q.flatMap(([x, y]) => [[x - r, y - r], [x + r, y + r]] as XY[]) : q;
+    }));
+  };
+  // the lit-up shapes keep up with the drawing (a deleted one drops out); drawing tools turn it off
+  useEffect(() => {
+    if (!spot) return;
+    const ids = spot.ids.filter((id) => shapes.some((s) => s.id === id));
+    if (!ids.length || tool !== "select") setSpot(null);
+    else if (ids.length !== spot.ids.length) setSpot({ ...spot, ids, at: spot.at >= ids.length ? -1 : spot.at });
+  }, [shapes, tool, spot]);
+
   /** View in 3D: the designs built in this drawing win over ones found on the client's other quotes */
   const yardDesigns = useMemo((): YardDesigns => {
     const pb = p.builder, fallback = p.designs ?? { pergola: null, bbq: null };
@@ -2106,9 +2257,15 @@ export function SiteDrawingEditor(p: Props) {
     };
   }, [built, p.builder, p.designs]);
 
+  useEffect(() => {
+    picArgs.current = { name, sub: `${p.customer.name}${p.customer.address ? ` · ${p.customer.address}` : ""} · ${new Date().toLocaleDateString("en-US")}`,
+      native: p.provider === "google" ? 21 : 19, products: productById, symbols: symbolById };
+  }, [name, p.customer.name, p.customer.address, p.provider, productById, symbolById]);
+
   const makeQuote = async () => {
     setBusy("Making the drawing picture…"); setProblem(null);
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+    if (picTimer.current) { clearTimeout(picTimer.current); picTimer.current = null; }
     try {
       // the full drawing (3D models and trace image too), so making a quote never drops them from the saved drawing
       const data = currentData();
@@ -2160,7 +2317,7 @@ export function SiteDrawingEditor(p: Props) {
     return out;
   }, [satellite, W, H, view, frame, origin, p.provider, sat]);
 
-  const drawing = (tool !== "select" && tool !== "multi") || !!placing;
+  const drawing = (tool !== "select" && tool !== "multi" && tool !== "erase") || !!placing;
   const areaOrder = useMemo(() => shapes.filter((s) => s.kind === "area").sort((a, b) => polyArea(ftOf.get(b.id) ?? []) - polyArea(ftOf.get(a.id) ?? [])), [shapes, ftOf]);
   /** The areas each area goes around (shapes drawn inside or on top of it): its fill leaves them empty. */
   const coverIds = useMemo(() => new Map(shapes.filter((s) => s.kind === "area" && s.override == null).map((s) => [s.id, coversOf(s, shapes).map((c) => c.id)] as const).filter(([, l]) => l.length)), [shapes]);
@@ -2401,6 +2558,28 @@ export function SiteDrawingEditor(p: Props) {
         });
       }
     }
+    // Show in design: the quote line's shapes glow orange (a pulsing halo + solid edge), numbered when there's more than one
+    if (spot) spot.ids.forEach((id, k) => {
+      const s = shapes.find((x) => x.id === id), pts = ptsOf(id);
+      if (!s || !pts.length) return;
+      // symbols (plants, lights…) are a dot in the data: light up the whole symbol, its real size
+      const r = s.kind === "count" ? symbolFt(s) / 2 : 0;
+      const sp = (r ? pts.flatMap(([x, y]) => [[x - r, y - r], [x + r, y + r]] as XY[]) : pts).map(toS), one = spot.at === k || spot.at < 0;
+      const path = (s.kind === "area" || s.kind === "line") && pts.length >= 2;
+      const q = bbox(sp), pad = 8;
+      els.push(<g key={`find${id}`} style={{ pointerEvents: "none" }} opacity={one ? 1 : 0.45} data-testid="find-glow">
+        {path ? <>
+          <path d={pathD(sp, s.kind === "area")} fill="none" stroke="#f97316" strokeWidth={16} strokeOpacity={0.35} strokeLinejoin="round" strokeLinecap="round" className="find-pulse" />
+          <path d={pathD(sp, s.kind === "area")} fill={s.kind === "area" ? "rgba(249,115,22,.18)" : "none"} stroke="#ea580c" strokeWidth={3.5} strokeLinejoin="round" strokeLinecap="round" />
+        </> : <>
+          <rect x={q.x0 - pad - 6} y={q.y0 - pad - 6} width={q.x1 - q.x0 + (pad + 6) * 2} height={q.y1 - q.y0 + (pad + 6) * 2} rx={14} fill="none" stroke="#f97316" strokeWidth={12} strokeOpacity={0.35} className="find-pulse" />
+          <rect x={q.x0 - pad} y={q.y0 - pad} width={q.x1 - q.x0 + pad * 2} height={q.y1 - q.y0 + pad * 2} rx={10} fill="rgba(249,115,22,.14)" stroke="#ea580c" strokeWidth={3} />
+        </>}
+        {spot.ids.length > 1 && <g transform={`translate(${(q.x0 + q.x1) / 2},${q.y0 - (path ? 16 : pad + 18)})`}>
+          <circle r={12} fill="#ea580c" stroke="#fff" strokeWidth={2.5} />
+          <text y={4.5} textAnchor="middle" fontSize={13} fontWeight={700} fill="#fff" fontFamily="system-ui,-apple-system,sans-serif">{k + 1}</text></g>}
+      </g>);
+    });
     // Multi-Select: every picked shape is outlined in blue (no handles, so taps keep adding and taking out)
     if (selIds.length && tool === "multi") {
       for (const s of selected) {
@@ -2507,6 +2686,9 @@ export function SiteDrawingEditor(p: Props) {
       els.push(<circle key="lcc" cx={C[0]} cy={C[1]} r={3.5} fill="#2563eb" style={{ pointerEvents: "none" }} />);
       if (live.note) els.push(<text key="lcn" x={C[0]} y={C[1] + Math.max(24, r + 22)} textAnchor="middle" fontSize={14} fontWeight={600} fill="#0f172a" stroke="#fff" strokeWidth={3} paintOrder="stroke" style={{ pointerEvents: "none" }}>{live.note}</text>);
     }
+    // Delete / Cut: what comes off when the finger lifts
+    (live.gone ?? []).forEach((r, i) => { if (r.pts.length > 1) els.push(<path key={`gone${i}`} d={pathD(r.pts.map(toS), r.closed)} fill={r.closed ? "rgba(239,68,68,.12)" : "none"} stroke="#ef4444" strokeWidth={6} strokeLinecap="round" strokeLinejoin="round" opacity={0.85} style={{ pointerEvents: "none" }} data-testid="gone-preview" />); });
+    if (live.goneDot) { const P = toS(live.goneDot); els.push(<circle key="goned" cx={P[0]} cy={P[1]} r={18} fill="rgba(239,68,68,.15)" stroke="#ef4444" strokeWidth={3} style={{ pointerEvents: "none" }} />); }
     if (live.arcLine && dist(live.arcLine[0], live.arcLine[1]) > 0.05) {
       const A = toS(live.arcLine[0]), B = toS(live.arcLine[1]);
       els.push(<path key="arcl" d={`M${A[0]},${A[1]}L${B[0]},${B[1]}`} stroke={satellite ? "#fff" : "#111827"} strokeWidth={2.4} strokeDasharray="8 5" style={{ pointerEvents: "none" }} />);
@@ -2943,18 +3125,32 @@ export function SiteDrawingEditor(p: Props) {
     </SidePanel>
   );
 
+  /** Under an opened quote line: "Show in design" (zooms to and lights up its shapes), or why it has none */
+  const lineFinder = (key: string, name: string) => {
+    const n = shapesForLine(key).length;
+    return <div className="bg-violet-50 px-3 pb-3">
+      {n ? <button type="button" onClick={() => { setPanel("none"); showInDesign(key, name); }} data-testid="show-in-design"
+        className={`${btn} w-full bg-violet-700 text-white`}><span aria-hidden>📍</span>Show in design{n > 1 ? ` (${n} places)` : ""}</button>
+        : <p className="text-xs text-slate-600">{OPS_ITEM.test(name) || key === "ops" ? "Added to every quote made from a drawing, so it isn't on one spot." : "Not on one spot of the drawing."}</p>}
+    </div>;
+  };
   const total = lines.reduce((t, l) => t + l.total, 0) + builderLines.reduce((t, l) => t + l.total, 0);
   const quotePanel = (
     <SidePanel title="Quote from this drawing" onClose={() => setPanel("none")}>
       {lines.length ? <>
-        <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 text-sm">{lines.map((l) => (
-          <li key={l.id} className="flex gap-3 px-3 py-2.5"><span className="min-w-0 flex-1"><span className="block font-medium text-slate-900">{l.name}</span>
+        <p className="text-xs text-slate-500">Tap a line to find it on the drawing.</p>
+        <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 text-sm">{lines.map((l) => (
+          <li key={l.id} data-testid={`qline-${l.id}`}><button type="button" onClick={() => setOpenLine(openLine === l.id ? null : l.id)} aria-expanded={openLine === l.id}
+            className={`flex w-full gap-3 px-3 py-2.5 text-left active:bg-violet-50 ${openLine === l.id ? "bg-violet-50" : "hover:bg-slate-50"}`}><span className="min-w-0 flex-1"><span className="block font-medium text-slate-900">{l.name}</span>
             <span className="text-xs text-slate-500">{l.turf ? <>{l.qty.toLocaleString()} sq ft installed{l.turf.inst ? ` × $${l.turf.inst.price.toFixed(2)}` : ""} + {l.turf.bought.toLocaleString()} sq ft {l.turf.over !== undefined ? `of product${l.turf.pallet ? ` (${l.turf.bought / l.turf.pallet} × ${l.turf.pallet} sq ft pallets)` : ""}` : "of turf (full rolls)"} × ${l.turf.rate.toFixed(2)}</> : <>{l.qty.toLocaleString()} {l.tons ? (l.qty === 1 ? l.tons : `${l.tons}s`) : UNIT_LABEL[l.unit]} × ${l.price.toFixed(2)}{l.note ? ` · ${l.note}` : ""}</>}</span></span>
-            <span className="shrink-0 tabular-nums text-slate-800">{usd(l.total)}</span></li>))}
+            <span className="shrink-0 tabular-nums text-slate-800">{usd(l.total)}</span></button>
+            {openLine === l.id && lineFinder(l.id, l.name)}</li>))}
           {builderLines.map((l) => (
-            <li key={l.key} className="flex gap-3 px-3 py-2.5" data-testid={`quote-${l.key}`}><span className="min-w-0 flex-1"><span className="block font-medium text-slate-900">{l.name}</span>
+            <li key={l.key} data-testid={`quote-${l.key}`}><button type="button" onClick={() => setOpenLine(openLine === l.key ? null : l.key)} aria-expanded={openLine === l.key}
+              className={`flex w-full gap-3 px-3 py-2.5 text-left active:bg-violet-50 ${openLine === l.key ? "bg-violet-50" : "hover:bg-slate-50"}`}><span className="min-w-0 flex-1"><span className="block font-medium text-slate-900">{l.name}</span>
               <span className="text-xs text-slate-500">Priced by the builder, the same lines as on the quote</span></span>
-              <span className="shrink-0 tabular-nums text-slate-800">{usd(l.total)}</span></li>))}
+              <span className="shrink-0 tabular-nums text-slate-800">{usd(l.total)}</span></button>
+              {openLine === l.key && lineFinder(l.key, l.name)}</li>))}
           <li className="flex px-3 py-2.5 font-bold text-slate-900"><span className="flex-1">Estimated total</span><span className="tabular-nums">{usd(total)}</span></li>
         </ul>
         <p className="text-xs text-slate-500">Price book prices. Change prices, add other items and discounts on the quote. Turf and paver choices from the price book come along as options for the customer.</p>
@@ -2969,6 +3165,7 @@ export function SiteDrawingEditor(p: Props) {
             {p.quotes.filter((q) => q.id !== (p.linked?.status === "draft" ? p.linked.id : "")).map((q) => <option key={q.id} value={q.id}>Quote #{q.number}{q.title ? ` ${q.title}` : ""}: add as another option</option>)}
           </select></label>
         {p.linked && p.linked.status !== "draft" && <p className="text-xs text-slate-500">Quote #{p.linked.number} was already sent, so it stays as it is.</p>}
+        {p.linked?.status === "draft" && <p className="text-xs text-slate-500">Quote #{p.linked.number} keeps up with this drawing by itself: anything you add, change or take off here changes on the quote too.</p>}
         <button onClick={makeQuote} disabled={!lines.length || !!busy} data-tour="make-quote" className={`${btn} w-full bg-violet-700 py-3.5 text-base text-white`}>{busy ?? (target === "auto" ? `Update quote #${p.linked?.number}` : "Make quote")}</button>
         <p className="text-xs text-slate-500">The drawing&apos;s picture goes on the quote, the customer&apos;s proposal and the crew&apos;s work order.</p>
       </>}
@@ -3019,7 +3216,7 @@ export function SiteDrawingEditor(p: Props) {
       return d ? { group: "product" as Group, def: d } : null;
     }
     if (tool === "wall") return { group: "draw" as Group, def: { key: "wall" as Tool, label: "Wall", icon: ICON.wall } };
-    const g2 = (["draw", "fill", "measure", "annotate", "multi"] as const).find((k) => MENUS[k].some((d) => d.key === tool && !!d.measure === !!drawAs.measure));
+    const g2 = (["draw", "fill", "measure", "annotate", "multi", "edit"] as const).find((k) => MENUS[k].some((d) => d.key === tool && !!d.measure === !!drawAs.measure));
     const d = g2 ? MENUS[g2].find((x) => x.key === tool && !!x.measure === !!drawAs.measure) : null;
     return g2 && d ? { group: g2 as Group, def: d } : null;
   })();
@@ -3047,6 +3244,7 @@ export function SiteDrawingEditor(p: Props) {
       {railBtn("fill", "Fill", ICON.fill, menu === "fill" || activeDef?.group === "fill", () => startTool(MENUS.fill[0]))}
       {railBtn("measure", "Measure", ICON.measure, menu === "measure" || activeDef?.group === "measure", () => openGroup("measure"))}
       {railBtn("annotate", "Annotate", ICON.annotate, menu === "annotate" || activeDef?.group === "annotate", () => openGroup("annotate"))}
+      {railBtn("edit", "Erase", ICON.erase, menu === "edit" || activeDef?.group === "edit", () => openGroup("edit"))}
     </nav>);
   const menuDefs = (menu === "product" ? (product ? productTools(product, p.canKits) : []) : menu ? MENUS[menu] : []).filter((d) => !(symbolMode && d.key === "moasure"));
   const flyout = menu && (
@@ -3077,12 +3275,17 @@ export function SiteDrawingEditor(p: Props) {
       data-island={!building && built.bbq?.islands.length ? 1 : 0} data-firepit={!building && built.bbq?.firepits.length ? 1 : 0}>
       {/* Top bar */}
       <header className="flex items-center gap-1.5 bg-white px-2 pb-2 pt-[calc(0.5rem+env(safe-area-inset-top))] shadow-sm sm:gap-2 sm:px-3">
-        <Link href={p.backHref ?? `/customers/${p.customer.id}#drawings`} onClick={() => { if (save !== "saved") void flush(); }} className="rounded-xl px-2.5 py-2 text-sm font-semibold text-violet-700 hover:bg-violet-50" aria-label={`Back to ${p.customer.name}`}>‹<span className="hidden sm:inline"> {p.customer.name}</span></Link>
+        <Link href={p.backHref ?? `/customers/${p.customer.id}#drawings`} onClick={(e) => {
+          // wait for the save, so the quote it goes back to already shows the change (David 2026-12-16)
+          if (save === "saved" || save === "phone") return;
+          e.preventDefault(); const to = e.currentTarget.getAttribute("href") ?? "/";
+          void flush().finally(() => router.push(to));
+        }} className="rounded-xl px-2.5 py-2 text-sm font-semibold text-violet-700 hover:bg-violet-50" aria-label={`Back to ${p.customer.name}`}>‹<span className="hidden sm:inline"> {p.customer.name}</span></Link>
         {p.canEdit && <button onClick={undo} disabled={!history.length && !draft.length} className="rounded-xl p-2 text-violet-700 hover:bg-violet-50 disabled:text-slate-300" aria-label="Undo">{svg(ICON.undo)}</button>}
         {p.canEdit && <button onClick={redo} disabled={!future.length} className="rounded-xl p-2 text-violet-700 hover:bg-violet-50 disabled:text-slate-300" aria-label="Redo">{svg(ICON.redo)}</button>}
         <input value={name} disabled={!p.canEdit} onChange={(e) => { setName(e.target.value); later(); }} aria-label="Drawing name"
           className="min-w-0 flex-1 rounded-lg border border-transparent px-2 py-1.5 text-center text-base font-bold text-slate-900 hover:border-slate-200 focus:border-violet-400 focus:outline-none" />
-        <span className={`${save === "phone" ? "inline" : "hidden lg:inline"} text-xs text-slate-500`} aria-live="polite">{save === "saved" ? "Saved" : save === "phone" ? <span className="font-medium text-amber-700">⬆ Saved on phone</span> : save === "error" ? <span className="text-red-600">Not saved, retrying…</span> : "Saving…"}</span>
+        <span className={`${save === "phone" ? "inline" : "hidden lg:inline"} text-xs text-slate-500`} aria-live="polite">{save === "saved" ? (synced !== null ? `Saved · Quote #${synced} updated` : "Saved") : save === "phone" ? <span className="font-medium text-amber-700">⬆ Saved on phone</span> : save === "error" ? <span className="text-red-600">Not saved, retrying…</span> : "Saving…"}</span>
         {!symbolMode && <button onClick={() => { setSelIds([]); setShow3d(true); }} aria-label="View in 3D" className={`${btn} border border-slate-300 text-slate-800`} data-testid="view-3d">3D<span className="hidden sm:inline"> View</span></button>}
         <button onClick={() => setPanel(panel === "list" ? "none" : "list")} aria-label="Shapes" className={`${btn} border border-slate-300 text-slate-800`}>☰<span className="hidden sm:inline"> Shapes</span></button>
         {!symbolMode && <button onClick={() => { const open = panel === "quote" ? "none" : "quote"; pick([], open); }} aria-label="Quote" data-tour="drawing-quote" className={`${btn} bg-violet-700 text-white`}>$<span className="hidden sm:inline"> Quote</span></button>}
@@ -3187,6 +3390,19 @@ export function SiteDrawingEditor(p: Props) {
             <span className="truncate text-sm font-semibold text-slate-900">{chipProduct?.name ?? (sel.label || categoryOf(sel.category).label)}</span>
             <span className="truncate text-[11px] text-slate-500">{baseName(sel.category)} · {fmtMeasure(measured.get(sel.id)?.measure ?? 0, sel.kind) || "note"}</span></button>
         ) : null}
+        {spot && !activeDef && !sel && (
+          <div className="absolute inset-x-2 bottom-[calc(4.8rem+env(safe-area-inset-bottom))] z-[1002] mx-auto flex max-w-md md:inset-x-3 md:bottom-[calc(0.75rem+env(safe-area-inset-bottom))] items-center gap-1 rounded-2xl bg-white p-1.5 pl-3 shadow-2xl ring-2 ring-orange-500 md:right-[6.25rem]" data-testid="find-bar" role="status">
+            <span className="h-3 w-3 shrink-0 rounded-full bg-orange-500" aria-hidden />
+            <span className="min-w-0 flex-1 pl-1"><span className="block truncate text-sm font-semibold text-slate-900">{spot.name}</span>
+              <span className="block text-[11px] text-slate-500">{spot.ids.length === 1 ? "On the drawing" : spot.at < 0 ? `${spot.ids.length} places` : `Place ${spot.at + 1} of ${spot.ids.length}`}</span></span>
+            {spot.ids.length > 1 && <>
+              <button onClick={() => showInDesign(spot.key, spot.name, spot.at <= 0 ? spot.ids.length - 1 : spot.at - 1)} className="h-11 w-9 shrink-0 rounded-xl text-xl font-bold text-slate-700 active:bg-slate-100" aria-label="Previous place">‹</button>
+              <button onClick={() => showInDesign(spot.key, spot.name, spot.at < 0 || spot.at >= spot.ids.length - 1 ? 0 : spot.at + 1)} className="h-11 w-9 shrink-0 rounded-xl text-xl font-bold text-slate-700 active:bg-slate-100" aria-label="Next place">›</button>
+              {spot.at >= 0 && <button onClick={() => showInDesign(spot.key, spot.name)} className="h-11 shrink-0 rounded-xl px-2 text-xs font-semibold text-slate-700 active:bg-slate-100">All</button>}
+            </>}
+            <button onClick={() => { const k = spot.key; setSpot(null); setOpenLine(k); pick([], "quote"); }} className="h-11 shrink-0 rounded-xl bg-violet-700 px-3 text-xs font-semibold text-white" data-testid="find-back">$ Quote</button>
+            <button onClick={() => setSpot(null)} className="h-11 w-9 shrink-0 rounded-xl text-slate-500 active:bg-slate-100" aria-label="Stop showing">✕</button>
+          </div>)}
         {zoomNote && <p className="pointer-events-none absolute left-1/2 top-[4.6rem] z-[1001] -translate-x-1/2 rounded-lg bg-white/90 px-2 py-1 text-xs text-slate-600 shadow md:-ml-[2.9rem]">Zoom: {zoomPct}%</p>}
 
         {/* Picking which symbol */}

@@ -17,7 +17,7 @@ export default async function EventsTeamPage({ searchParams }: { searchParams: P
   const sp = await searchParams;
   const pay = can(perms, "events", "approve");
   const cfg = await eventConfig();
-  const period = payPeriod(cfg.payPeriod, Math.min(0, Math.round(Number(sp.p) || 0)));
+  const period = payPeriod(cfg.payPeriod, Math.min(0, Math.round(Number(sp.p) || 0)), new Date(), cfg.payPeriodStart);
   await addNewAmbassadors().catch(() => {});
   const [{ rows }, others, me] = await Promise.all([
     payReport(period),

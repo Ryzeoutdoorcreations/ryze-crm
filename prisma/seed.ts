@@ -381,6 +381,11 @@ async function main() {
     if (!hadPoly.count) await db.baseMaterial.create({ data: { ...poly, order: 1 } });
     await db.setting.create({ data: { key: "purchasing.baseInfill2026-12-15", value: true } });
   }
+  // David 2026-12-15: the PO says just "1/4 minus base".
+  if (!(await db.setting.findUnique({ where: { key: "purchasing.baseName2026-12-15" } }))) {
+    await db.baseMaterial.updateMany({ where: { name: "1/4 minus (base)" }, data: { name: "1/4 minus base" } });
+    await db.setting.create({ data: { key: "purchasing.baseName2026-12-15", value: true } });
+  }
   // David 2026-11-29: service calls replace the Repairs column. Rename it, and turn the repairs already there into service calls.
   if (!(await db.setting.findUnique({ where: { key: "warranty.serviceCalls2026-11-29" } }))) {
     const stage = await db.pipelineStage.findUnique({ where: { pipeline_key: { pipeline: PipelineKind.PRODUCTION, key: "repairs" } } });
@@ -423,6 +428,21 @@ async function main() {
     const file = join(__dirname, "onboarding", "sales-rep", "layout.json");
     if (existsSync(file)) await db.onboardingPacket.updateMany({ where: { name: "Independent Sales Rep", roleKeys: { has: "sales_rep" } }, data: { layout: JSON.parse(readFileSync(file, "utf8")) } });
     await db.setting.create({ data: { key: "onboarding.salesRepEin2026-12-03", value: true } });
+  }
+  // David's Subcontractor Agreement + W-9 + direct deposit (ACH) packet (2026-12-16): sub crews sign it before RyzeOS opens.
+  // Production deploys only, so a deploy preview doesn't turn it on before David merges.
+  if (process.env.CONTEXT === "production" && !(await db.setting.findUnique({ where: { key: "onboarding.subcontractor2026-12-16" } }))) {
+    const dir = join(__dirname, "onboarding", "subcontractor");
+    if (existsSync(join(dir, "packet.pdf")) && !(await db.onboardingPacket.findFirst({ where: { name: "Subcontractor Agreement" } }))) {
+      const pdf = readFileSync(join(dir, "packet.pdf"));
+      const layout = JSON.parse(readFileSync(join(dir, "layout.json"), "utf8"));
+      const sizes = JSON.parse(readFileSync(join(dir, "sizes.json"), "utf8")) as [number, number][];
+      await db.onboardingPacket.create({ data: {
+        name: "Subcontractor Agreement", roleKeys: ["installer"], pdf, pdfSha256: createHash("sha256").update(pdf).digest("hex"),
+        pageCount: sizes.length, pageSizes: sizes, layout,
+        pages: { create: sizes.map((_, i) => ({ page: i + 1, mime: "image/jpeg", data: readFileSync(join(dir, `page-${String(i + 1).padStart(2, "0")}.jpg`)) })) } } });
+    }
+    await db.setting.create({ data: { key: "onboarding.subcontractor2026-12-16", value: true } });
   }
   // David's December 2026 events list (2026-12-03, the corrected one), with costs for cost per lead. Production deploys only, so a deploy
   // preview doesn't add them before David merges. Skips any event already on that day with the same name.

@@ -13,7 +13,7 @@
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { db } from "./db";
-import { payableNow } from "./stripe";
+import { payableChosen, payableNow } from "./stripe";
 import { recordOnline, recordRefund } from "./online-record";
 import { SAVE_CARD_NOTICE } from "./save-card-notice";
 import { integrationOn, switchedOffMessage } from "./integration-switch";
@@ -213,11 +213,14 @@ const declineIn = (e: unknown): ChargeRes | null => {
 };
 
 /** One charge for what's owed now on the invoice, from `source`, recorded on the invoice. One at a time per invoice. */
-async function charge(invoiceId: string, source: Record<string, unknown>, opts: { customer: boolean; saveCard?: boolean; who: string; gwId?: number | null },
+async function charge(invoiceId: string, source: Record<string, unknown>, opts: { customer: boolean; saveCard?: boolean; who: string; gwId?: number | null; want?: number | null },
   after?: (inv: NonNullable<Owed["inv"]>, res: ChargeRes) => Promise<void>) {
   return db.$transaction(async (tx) => {
     await tx.$executeRaw`select pg_advisory_xact_lock(hashtext(${"ryze-pay:" + invoiceId}))`;
-    const { inv, amount, label } = await payableNow(invoiceId);
+    // A rep/office can pick a different amount (David 2026-12-16); it's checked again here against what's left right now.
+    const { inv, amount, label } = opts.want != null
+      ? await payableChosen(invoiceId, opts.want).catch((e) => { throw new PayDeclined((e as Error).message); })
+      : await payableNow(invoiceId);
     if (!inv || !(amount > 0)) throw new PayDeclined("There's nothing left to pay online on this invoice. Thank you!");
     const c = inv.customer;
     let res: ChargeRes;
@@ -265,7 +268,7 @@ async function charge(invoiceId: string, source: Record<string, unknown>, opts: 
  * gateway wallet and is stored as their card on file (they were shown SAVE_CARD_NOTICE by the Pay button).
  */
 export async function chargePatriot(invoiceId: string, p: { nonce: string; expiryMonth: number; expiryYear: number; zip?: string; name: string;
-  ip?: string }) {
+  ip?: string; want?: number | null }) {
   // The card box's one-time nonce (good for 15 minutes); the gateway wants it as "nonce-…", 26 characters at most.
   if (!/^[A-Za-z0-9]{4,20}$/.test(p.nonce) || !(p.expiryMonth >= 1 && p.expiryMonth <= 12) || !(p.expiryYear >= 2020))
     throw new PayDeclined("The card details didn't come through. Please enter them again.");
@@ -279,7 +282,7 @@ export async function chargePatriot(invoiceId: string, p: { nonce: string; expir
     avs_zip: p.zip?.slice(0, 50) || undefined,
     name: p.name.slice(0, 255) || undefined,
     billing_info: { first_name: first || undefined, last_name: rest.join(" ") || undefined, zip: p.zip || undefined },
-  }, { customer: true, saveCard: true, who: "customer online", gwId }, async (inv, res) => {
+  }, { customer: true, saveCard: true, who: "customer online", gwId, want: p.want }, async (inv, res) => {
     const ref = res.card_ref && /^[A-Za-z0-9]{1,22}$/.test(res.card_ref) ? res.card_ref : null;
     const exp = { expMonth: Math.trunc(p.expiryMonth), expYear: Math.trunc(p.expiryYear) };
     let pmId: number | null = null, walletError: string | null = null;
@@ -332,7 +335,7 @@ export async function cardsOnFile(customerId: string): Promise<{ cards: CardOnFi
 }
 
 /** The office charges one of the customer's cards on file for what's owed now on the invoice. `key` from cardsOnFile. */
-export async function chargeSavedCard(invoiceId: string, key: string, userName: string) {
+export async function chargeSavedCard(invoiceId: string, key: string, userName: string, want?: number | null) {
   const inv = await db.invoice.findUnique({ where: { id: invoiceId }, select: { customerId: true, number: true, jobId: true } });
   if (!inv) throw new PayDeclined("That invoice isn't there anymore.");
   const gwId = await gatewayCustomerId(inv.customerId);
@@ -350,7 +353,7 @@ export async function chargeSavedCard(invoiceId: string, key: string, userName: 
     source = card.paymentMethodId ? { source: `pm-${card.paymentMethodId}` } : { source: `tkn-${card.cardRef}`, expiry_month: card.expMonth, expiry_year: card.expYear, name: card.consentName };
     label = `${card.brand ?? "card"} ending ${card.last4 ?? "?"}`;
   }
-  const r = await charge(invoiceId, source, { customer: false, who: `card on file (${label}), by ${userName}`, gwId });
+  const r = await charge(invoiceId, source, { customer: false, who: `card on file (${label}), by ${userName}`, gwId, want });
   await db.activity.create({ data: { type: "card_on_file_charged", body: `${userName} charged the card on file (${label}) $${r.amount.toFixed(2)} for invoice #${inv.number}`, customerId: inv.customerId, jobId: inv.jobId } });
   return r;
 }

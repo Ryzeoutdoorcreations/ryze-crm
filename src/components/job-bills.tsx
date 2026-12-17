@@ -130,6 +130,7 @@ export async function JobProfitCard({ jobId }: { jobId: string }) {
         <div className="flex items-baseline justify-between gap-3 py-1.5"><span className="text-slate-600">Contract price</span><span className="font-medium tabular-nums">{usd(p.price, 2)}</span></div>
         {row("Materials", p.materials, p.materialsFinal, p.billCount ? `${p.billCount} approved bill${p.billCount === 1 ? "" : "s"} (${usd(p.billed, 2)})${p.materialsFinal ? "" : " + PO estimates"}` : p.poCount ? "From the purchase orders until bills are approved" : undefined)}
         {row("Crew / sub pay", p.crewPay, p.crewFinal)}
+        {p.subs.length > 0 && <SubPayBreakdown subs={p.subs} />}
         {row("Rep commission", p.commission, p.commissionFinal)}
         {p.financed && row("GoodLeap dealer fee", p.fee, p.feePct !== null, p.feePct !== null ? `${p.feePct}% of the amount financed` : "Plan not picked yet")}
         <div className="flex items-baseline justify-between gap-3 pt-2">
@@ -139,5 +140,46 @@ export async function JobProfitCard({ jobId }: { jobId: string }) {
       </div>
       {p.notes.length > 0 && <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">Not final yet: {p.notes.join(" · ")}. Amber numbers are estimates.</p>}
     </section>
+  );
+}
+
+const qty = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+
+/**
+ * How each sub's pay on this job is worked out (David 2026-12-15, a big job showed only $240): every contract line × the
+ * crew's pay-tier rate, and the lines that pay nothing with the reason, so a missing price book link is easy to spot and fix.
+ */
+function SubPayBreakdown({ subs }: { subs: NonNullable<Awaited<ReturnType<typeof jobProfit>>>["subs"] }) {
+  const missing = subs.some((s) => s.unpaid.some((u) => u.why !== "set as not sub work"));
+  return (
+    <details className="py-1.5" data-testid="sub-pay-breakdown" open={missing || undefined}>
+      <summary className="cursor-pointer text-xs font-medium text-violet-700">How the sub pay is worked out</summary>
+      <div className="mt-2 space-y-3">
+        {subs.map((s) => (
+          <div key={s.crew.id} className="rounded-lg bg-slate-50 p-3 text-xs text-slate-700">
+            <p className="font-semibold text-slate-900">{s.crew.name} <span className="font-normal text-slate-500">· {s.crew.sheet ?? "no pay tier picked"}</span></p>
+            {s.lines.length > 0 ? (
+              <ul className="mt-1 divide-y divide-slate-200">{s.lines.map((l, i) => (
+                <li key={i} className="flex items-baseline justify-between gap-3 py-1">
+                  <span className="min-w-0">{l.name}<span className="block text-slate-500">{qty(l.quantity)} {l.unit} × {usd(l.rate, 2)}{l.service ? ` (${l.service})` : ""}</span></span>
+                  <span className="whitespace-nowrap tabular-nums">{usd(l.expected, 2)}</span>
+                </li>))}</ul>
+            ) : <p className="mt-1 text-slate-500">No line on this job has a rate on the crew&apos;s tier.</p>}
+            <p className="mt-1 flex justify-between border-t border-slate-200 pt-1 font-medium text-slate-900"><span>Rate sheet total</span><span className="tabular-nums">{usd(s.expected, 2)}</span></p>
+            {s.dedTotal > 0 && <p className="flex justify-between text-slate-600"><span>Deductions</span><span className="tabular-nums">−{usd(s.dedTotal, 2)}</span></p>}
+            {s.paid !== null && <p className="flex justify-between text-slate-600"><span>Finalized pay</span><span className="tabular-nums">{usd(s.paid, 2)}</span></p>}
+            {s.unpaid.length > 0 && (
+              <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 p-2 text-amber-900">
+                <p className="font-medium">Paying $0 on:</p>
+                <ul className="mt-0.5 list-disc pl-4">{s.unpaid.map((u, i) => <li key={i}>{u.name} ({qty(u.quantity)} {u.unit}): {u.why}</li>)}</ul>
+                {s.crew.sheet
+                  ? <p className="mt-1">If the sub installs any of these, pick what it pays on <a href="/settings/crews/rates/links?show=unlinked" className="font-medium underline">Link quote items</a> (or the item&apos;s Install labor box in the price book).</p>
+                  : <p className="mt-1">Pick this crew&apos;s pay tier on <a href="/settings/crews" className="font-medium underline">Settings › Crews</a>.</p>}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </details>
   );
 }

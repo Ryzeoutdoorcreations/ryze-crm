@@ -12,7 +12,9 @@ export type FieldType =
   | "text" | "long" | "date" | "phone" | "email" | "number"
   | "ssn" | "ein" | "routing" | "account"
   | "choice" | "check"
-  | "signature" | "initials";
+  | "signature" | "initials"
+  /** A photo or PDF they add (voided check, insurance certificate). It's added to the signed copy as extra pages. */
+  | "file";
 
 /** Filled in by RyzeOS rather than typed: the hire's details, today's date, or the company's. */
 export type Auto = "name" | "firstName" | "lastName" | "email" | "phone" | "today" | "company" | "companyAddress";
@@ -25,7 +27,7 @@ export type Target = {
   /**
    * Which part of the answer goes here:
    * digits:0-3 (that slice of the digits, e.g. SSN boxes) · eq:<option> (an X when the answer is that option;
-   * "eq:yes" for a checkbox) · month / day / year / year2 (of a date) · first / last / middle (of a name)
+   * "eq:yes" for a checkbox) · fit (a signature that must stay inside its box) · month / day / year / year2 (of a date) · first / last / middle (of a name)
    */
   part?: string;
   /** Original PDF field name, when it came from a fillable PDF */
@@ -75,11 +77,16 @@ export type Answers = Record<string, string>;
 export const SENSITIVE_TYPES: FieldType[] = ["ssn", "ein", "routing", "account"];
 export const isSensitive = (f: Field) => !!f.sensitive || SENSITIVE_TYPES.includes(f.type);
 export const isSign = (f: Field) => f.type === "signature" || f.type === "initials";
+export const isFile = (f: Field) => f.type === "file";
+
+/** Uploads travel as data URLs: JPEG/PNG photos (shrunk on the phone first) or a PDF. */
+export const FILE_MAX_CHARS = 2_800_000; // about 2 MB of file
+export const okFile = (v: string) => /^data:(image\/(jpeg|png)|application\/pdf);base64,[A-Za-z0-9+/=]+$/.test(v) && v.length <= FILE_MAX_CHARS;
 
 export const TYPE_LABELS: Record<FieldType, string> = {
   text: "Short answer", long: "Long answer", date: "Date", phone: "Phone", email: "Email", number: "Number",
   ssn: "Social Security number", ein: "EIN", routing: "Bank routing number", account: "Bank account number",
-  choice: "Pick one", check: "Checkbox", signature: "Signature", initials: "Initials",
+  choice: "Pick one", check: "Checkbox", signature: "Signature", initials: "Initials", file: "Photo or PDF upload",
 };
 export const AUTO_LABELS: Record<Auto, string> = {
   name: "Their full name", firstName: "Their first name", lastName: "Their last name", email: "Their email", phone: "Their phone",
@@ -98,7 +105,8 @@ const digits = (s: string) => s.replace(/\D/g, "");
 export function checkAnswer(f: Field, raw: string | undefined, signed: boolean): string | null {
   const v = (raw ?? "").trim();
   if (isSign(f)) return f.required !== false && !signed ? "Tap to sign" : null;
-  if (!v) return f.required ? "Required" : null;
+  if (!v) return f.required ? (isFile(f) ? "Add a photo or PDF" : "Required") : null;
+  if (isFile(f)) return okFile(v) ? null : "That file didn't work. Try a photo, or a PDF under 2 MB.";
   switch (f.type) {
     case "email": return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v) ? null : "Check the email";
     case "phone": return digits(v).length >= 10 ? null : "Enter a 10-digit phone number";
@@ -145,7 +153,7 @@ export { pad };
 /** The text one target gets from an answer. "" = draw nothing. Signatures are drawn separately. */
 export function targetText(f: Field, value: string, t: Target): string {
   const v = (value ?? "").trim();
-  if (!v) return "";
+  if (!v || f.type === "file") return "";
   const part = t.part ?? "";
   if (part.startsWith("eq:")) return v.toLowerCase() === part.slice(3).toLowerCase() ? "X" : "";
   if (part.startsWith("digits:")) {

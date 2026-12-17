@@ -4,6 +4,8 @@ import { checkinsDueWhere } from "@/lib/no-sale";
 import { QualifyFields } from "./qualify-fields";
 import { NoSaleCheckin } from "./no-sale-checkin";
 import { saveQualifyingAction } from "@/app/(app)/leads/qualify-actions";
+import { modPeople } from "@/lib/mod-call";
+import { ModCallEditor } from "./mod-call";
 
 const TZ = "America/Phoenix";
 
@@ -18,7 +20,7 @@ export const QualifiedBadge = ({ small }: { small?: boolean }) => (
  */
 export async function LeadQualifyCard({ customerId, canEdit, canCheckin, userId, repOnly, saved }:
   { customerId: string; canEdit: boolean; canCheckin: boolean; userId: string; repOnly: boolean; saved?: boolean }) {
-  const [opp, due, justSaved] = await Promise.all([
+  const [opp, due, justSaved, signed, people] = await Promise.all([
     db.opportunity.findFirst({ where: { customerId, stage: { isWon: false, isLost: false } }, orderBy: { updatedAt: "desc" },
       select: { id: true, qualTimeline: true, qualBudget: true, qualDecisionMakers: true, qualProjects: true, qualHomeowner: true, qualFinancing: true } }),
     canCheckin ? db.appointment.findMany({ where: { ...checkinsDueWhere(repOnly ? userId : undefined), customerId }, orderBy: { startAt: "desc" }, take: 3,
@@ -27,8 +29,12 @@ export async function LeadQualifyCard({ customerId, canEdit, canCheckin, userId,
     // A check-in this person just sent shows as done for a few minutes, so the card doesn't just vanish after Save.
     canCheckin ? db.noSaleReport.findMany({ where: { createdById: userId, createdAt: { gte: new Date(Date.now() - 10 * 60_000) }, appointment: { customerId } },
       select: { id: true, outcome: true, followUpAt: true } }) : [],
+    // Signed deals: closed with a MOD call? (David 2026-12-16)
+    db.opportunity.findMany({ where: { customerId, stage: { isLost: false }, contracts: { some: { status: "signed", signedAt: { not: null } } } },
+      orderBy: { updatedAt: "desc" }, take: 3, select: { id: true, title: true, modCall: true, modCallById: true, modCallBy: { select: { name: true } } } }),
+    modPeople(),
   ]);
-  if (!opp && !due.length && !justSaved.length) return null;
+  if (!opp && !due.length && !justSaved.length && !signed.length) return null;
   const tomorrow = new Date(Date.now() + 86_400_000).toLocaleDateString("en-CA", { timeZone: TZ });
   const line = opp ? qualifyingLine(opp) : "";
   return (
@@ -38,9 +44,12 @@ export async function LeadQualifyCard({ customerId, canEdit, canCheckin, userId,
           {r.outcome === "sold" ? "🎉 Check-in saved: sold. Nice work!" : `✓ Check-in saved.${r.followUpAt ? ` Follow-up ${r.followUpAt.toLocaleString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric" })} is on your to-dos.` : ""}`}</p>
       ))}
       {due.map((a) => (
-        <NoSaleCheckin key={a.id} appointmentId={a.id} title={a.customer.displayName} tomorrow={tomorrow}
+        <NoSaleCheckin key={a.id} modPeople={people} appointmentId={a.id} title={a.customer.displayName} tomorrow={tomorrow}
           price={a.opportunity?.quotes[0] ? Number(a.opportunity.quotes[0].total) : null}
           when={`Sales appointment ${a.startAt.toLocaleString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}${a.assignedTo ? ` · ${a.assignedTo.name}` : ""}`} />
+      ))}
+      {signed.map((o) => (
+        <ModCallEditor key={o.id} opportunityId={o.id} title={o.title} people={people} used={o.modCall} byId={o.modCallById} byName={o.modCallBy?.name ?? null} canEdit={canCheckin || canEdit} />
       ))}
       {opp && (
         <section id="qualifying" className="scroll-mt-20 rounded-xl border border-slate-200 bg-white p-4">

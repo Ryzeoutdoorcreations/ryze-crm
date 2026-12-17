@@ -192,12 +192,8 @@ export function shapesWithoutItems(raw: unknown) {
  */
 export async function quoteFromDrawing(drawingId: string, userId: string, target: string, image: { mime: string; data: Buffer } | null) {
   const d = await db.siteDrawing.findUniqueOrThrow({ where: { id: drawingId }, include: { customer: { include: { properties: { orderBy: PROPERTY_ORDER } } } } });
-  // which Operations & Logistics item: by the client's distance from the office (David 2026-12-03)
-  const prop = d.customer.properties.find((x) => x.id === d.propertyId) ?? d.customer.properties[0];
-  const addr = prop?.street1 ? { street: prop.street1, city: prop.city, state: prop.state, zip: prop.zip } : { street: d.customer.billingStreet1, city: d.customer.billingCity, state: d.customer.billingState, zip: d.customer.billingZip };
-  const ops = await opsFor(addr, cleanDrawing(d.data).center);
-  const designed = cleanDrawing(d.data).shapes.some((s) => s.design);
-  const lines = await drawingLines(d.data, ops.product, designed);
+  const ops = await drawingOps(d);
+  const lines = await drawingLines(d.data, ops.product, cleanDrawing(d.data).shapes.some((s) => s.design));
   if (!lines.length) throw new Error("Nothing to quote yet. Tap a shape and add price book items to it first.");
 
   const prior = d.optionId ? await db.quoteOption.findUnique({ where: { id: d.optionId }, include: { quote: { select: { id: true, status: true, customerId: true } } } }) : null;
@@ -251,9 +247,26 @@ export async function quoteFromDrawing(drawingId: string, userId: string, target
   ]);
   // designs built with the drawing's Pergola / Outdoor kitchen / Fire pit tools before it had a quote
   await pushDrawingDesigns(d.id, quoteId, optionId);
+  const { q, total } = await finishDrawingQuote(quoteId, ops.far);
+  await audit(userId, "site_drawing", d.id, "quote", { quoteId, optionId, lines: lines.length, total });
+  return { quoteId, optionId, number: q.number };
+}
+
+type DrawingWithCustomer = { data: unknown; propertyId: string | null; customer: { billingStreet1: string | null; billingCity: string | null; billingState: string | null; billingZip: string | null;
+  properties: { id: string; street1: string | null; city: string | null; state: string | null; zip: string | null }[] } };
+
+/** Which Operations & Logistics item: by the client's distance from the office (David 2026-12-03) */
+async function drawingOps(d: DrawingWithCustomer) {
+  const prop = d.customer.properties.find((x) => x.id === d.propertyId) ?? d.customer.properties[0];
+  const addr = prop?.street1 ? { street: prop.street1, city: prop.city, state: prop.state, zip: prop.zip } : { street: d.customer.billingStreet1, city: d.customer.billingCity, state: d.customer.billingState, zip: d.customer.billingZip };
+  return opsFor(addr, cleanDrawing(d.data).center);
+}
+
+/** After the drawing's lines change on a quote: out-of-town pricing, BBQ delivery, price raise, then the quote and deal totals. */
+async function finishDrawingQuote(quoteId: string, far: boolean) {
   // out-of-town jobs: every price book line goes up (David 2026-12-09). The quote's own choice wins once a rep set it.
   const saved = (await db.quote.findUniqueOrThrow({ where: { id: quoteId }, select: { outOfTown: true } })).outOfTown;
-  await applyTownPricing(quoteId, saved ?? ops.far);
+  await applyTownPricing(quoteId, saved ?? far);
   // BBQ island delivery fee once per option with an island (David 2026-12-09)
   await ensureBbqDelivery(quoteId).catch((e) => console.error("bbq delivery line", e));
   // the rep's price raise covers the drawing's lines too (src/lib/price-raise.ts)
@@ -263,8 +276,59 @@ export async function quoteFromDrawing(drawingId: string, userId: string, target
   const { total } = applyDiscount(best, Number(q.discount));
   await db.quote.update({ where: { id: q.id }, data: { total } });
   if (q.opportunityId) await db.opportunity.update({ where: { id: q.opportunityId }, data: { value: total } });
-  await audit(userId, "site_drawing", d.id, "quote", { quoteId, optionId, lines: lines.length, total });
-  return { quoteId, optionId, number: q.number };
+  return { q, total };
+}
+
+const lineKey = (l: { productId: string | null; name: string }) => `${l.productId ?? ""}|${l.name}`;
+const lineSig = (ls: QuoteLineDraft[]) => JSON.stringify(ls.map((l) => [lineKey(l), l.quantity, l.unitPrice, l.unitCost, l.qtyNote ?? null, l.turfRolls ?? [], l.choiceGroup]));
+
+/**
+ * Keeps the drawing's quote in step while the drawing is edited (David 2026-12-16: a paver border taken off the drawing
+ * stayed on the quote at the same price). Runs on every drawing save, but only does anything when the drawing already
+ * filled in a quote option that is still a draft and the drawing's quote lines actually changed (panning or renaming
+ * leaves the quote alone). The lines the drawing made before are swapped for the new ones; lines the rep added by
+ * hand on the quote, and the 3D builders' lines, stay. Returns the quote number when it changed.
+ */
+export async function syncDrawingQuote(drawingId: string, before: unknown, userId: string): Promise<number | null> {
+  const d = await db.siteDrawing.findUnique({ where: { id: drawingId }, include: { customer: { include: { properties: { orderBy: PROPERTY_ORDER } } } } });
+  if (!d?.quoteId || !d.optionId) return null;
+  const opt = await db.quoteOption.findUnique({ where: { id: d.optionId }, select: { id: true, quote: { select: { id: true, number: true, status: true } } } });
+  if (!opt || opt.quote.id !== d.quoteId || opt.quote.status !== "draft") return null;
+  const designedNow = cleanDrawing(d.data).shapes.some((s) => s.design), designedBefore = cleanDrawing(before).shapes.some((s) => s.design);
+  // cheap check first (no address lookup): did the drawing's lines change at all?
+  const was = await drawingLines(before, null, designedBefore);
+  if (lineSig(await drawingLines(d.data, null, designedNow)) === lineSig(was)) return null;
+  const ops = await drawingOps(d);
+  const now = await drawingLines(d.data, ops.product, designedNow);
+  // the drawing's own lines: what it made last time and what it makes now (so a line never ends up on the quote twice)
+  const ours = new Set([...was, ...now].map(lineKey)), opsBefore = was.some((l) => OPS_ITEM.test(l.name));
+  const have = await db.quoteLineItem.findMany({ where: { optionId: opt.id, designKey: null }, select: { id: true, productId: true, name: true, order: true } });
+  const gone = have.filter((l) => ours.has(lineKey(l)) || (opsBefore && OPS_ITEM.test(l.name)));
+  const kept = have.filter((l) => !gone.includes(l));
+  // hand-added lines keep their place after the drawing's lines
+  await db.$transaction([
+    db.quoteLineItem.deleteMany({ where: { id: { in: gone.map((l) => l.id) } } }),
+    db.quoteLineItem.createMany({ data: now.map((l) => ({ ...l, optionId: opt.id })) }),
+    ...kept.sort((a, b) => a.order - b.order).map((l, i) => db.quoteLineItem.update({ where: { id: l.id }, data: { order: now.length + i } })),
+    db.siteDrawing.update({ where: { id: d.id }, data: { updatedById: userId } }),
+  ]);
+  const { total } = await finishDrawingQuote(opt.quote.id, ops.far);
+  await audit(userId, "site_drawing", d.id, "quote_sync", { quoteId: opt.quote.id, optionId: opt.id, lines: now.length, total });
+  return opt.quote.number;
+}
+
+/** The new drawing picture on its quote (sent by the drawing screen after the quote lines followed an edit). */
+export async function storeDrawingPicture(drawingId: string, image: { mime: string; data: Buffer }) {
+  const d = await db.siteDrawing.findUnique({ where: { id: drawingId }, select: { id: true, quoteId: true, optionId: true } });
+  if (!d?.quoteId) return false;
+  const q = await db.quote.findUnique({ where: { id: d.quoteId }, select: { status: true } });
+  if (q?.status !== "draft") return false;
+  await db.$transaction([
+    db.siteDrawing.update({ where: { id: d.id }, data: { imageMime: image.mime, imageData: image.data } }),
+    db.quoteImage.deleteMany({ where: { quoteId: d.quoteId, source: `sitemap:${d.id}` } }),
+    db.quoteImage.create({ data: { quoteId: d.quoteId, optionId: d.optionId, source: `sitemap:${d.id}`, mime: image.mime, data: image.data } }),
+  ]);
+  return true;
 }
 
 /** Default price book items per shape type ("Save as the default for Turf"), Setting drawings.kits. */

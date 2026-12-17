@@ -6,6 +6,7 @@ import type { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { audit } from "./audit";
 import { OBJECTIONS, type Objection } from "./qualify";
+import { modCallsDue, modPeople, saveModCall } from "./mod-call";
 
 /** How far back a ran appointment still asks for a check-in. */
 export const CHECKIN_DAYS = 30;
@@ -26,6 +27,8 @@ export type NoSaleInput = {
   outcome: "sold" | "no_sale";
   decisionMakers?: boolean | null; objection?: string | null; objectionNote?: string | null;
   followUpDay?: string | null; followUpTime?: string | null; priceQuoted?: number | null; likelihood?: number | null;
+  /** Sold: closed with a MOD call? (src/lib/mod-call.ts) */
+  modCall?: boolean | null; modCallById?: string | null;
 };
 
 const azWhen = (d: Date, hasTime: boolean) => d.toLocaleString("en-US", { timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric", ...(hasTime ? { hour: "numeric", minute: "2-digit" } : {}) });
@@ -35,6 +38,9 @@ export async function saveCheckin(appointmentId: string, p: NoSaleInput, userId:
   if (a.noSale) throw new Error("This appointment's check-in is already in.");
   const repId = a.assignedToId ?? userId;
   if (p.outcome === "sold") {
+    if (typeof p.modCall === "boolean" && !a.opportunityId) throw new Error("This appointment has no deal to save the MOD call on.");
+    if (p.modCall && !p.modCallById) throw new Error("Who took the MOD call?");
+    if (typeof p.modCall === "boolean" && a.opportunityId) await saveModCall(a.opportunityId, p.modCall, p.modCallById ?? null, userId);
     await db.noSaleReport.create({ data: { appointmentId, opportunityId: a.opportunityId, repId, outcome: "sold", createdById: userId } });
     await audit(userId, "appointment", appointmentId, "checkin", { outcome: "sold" });
     return;
@@ -70,8 +76,13 @@ export async function saveCheckin(appointmentId: string, p: NoSaleInput, userId:
   await audit(userId, "appointment", appointmentId, "checkin", { outcome: "no_sale", objection: p.objection });
 }
 
-/** The pop-up and phone alert only ask about appointments from roughly the last day; older ones wait on the home screen list. */
-const POPUP_HOURS = 18;
+/**
+ * How far back the pop-up still asks (David 2026-12-16: reps were snoozing it until it went away, so it now keeps asking
+ * until the debrief is done; a week back covers a rep who was off for a few days).
+ */
+const POPUP_HOURS = 7 * 24;
+/** "Remind me in 30 min" works once per appointment; after that the pop-up can't be put off (David 2026-12-16). */
+export const SNOOZE_MIN = 30;
 
 /** Not signed yet: a signed contract answers "did it close" on its own. */
 const notSigned: Prisma.AppointmentWhereInput = { opportunity: { stage: { isWon: false }, contracts: { none: { signedAt: { not: null }, status: { not: "void" } } } } };
@@ -87,14 +98,18 @@ export async function afterAppointmentPopup(repId: string, now = new Date()) {
   const [due, next] = await Promise.all([
     db.appointment.findMany({ where: { ...base, status: { in: ["scheduled", "confirmed", "ran"] }, startAt: { gte: new Date(now.getTime() - POPUP_HOURS * 3_600_000), lte: now } },
       orderBy: { startAt: "asc" }, take: 5,
-      select: { id: true, status: true, startAt: true, endAt: true, customerId: true, customer: { select: { displayName: true } },
+      select: { id: true, status: true, startAt: true, endAt: true, checkinSnoozedAt: true, customerId: true, customer: { select: { displayName: true } },
         opportunity: { select: { quotes: { where: { status: { notIn: ["archived", "lost"] } }, orderBy: { updatedAt: "desc" }, take: 1, select: { total: true } } } } } }),
     db.appointment.findFirst({ where: { ...base, status: { in: ["scheduled", "confirmed", "ran"] }, endAt: { gt: now, lte: new Date(now.getTime() + 14 * 3_600_000) } },
       orderBy: { endAt: "asc" }, select: { endAt: true } }),
   ]);
+  // Signed in the last 3 days, MOD call not answered yet (David 2026-12-16): the pop-up asks that on its own.
+  const [mod, people] = await Promise.all([modCallsDue(repId, now), modPeople()]);
   return {
-    items: due.map((a) => ({ id: a.id, ran: a.status === "ran", over: a.endAt <= now, customerId: a.customerId, customer: a.customer.displayName,
-      when: `${a.startAt.toLocaleTimeString("en-US", { timeZone: "America/Phoenix", hour: "numeric", minute: "2-digit" })} – ${a.endAt.toLocaleTimeString("en-US", { timeZone: "America/Phoenix", hour: "numeric", minute: "2-digit" })}`,
+    mod, people,
+    items: due.map((a) => ({ id: a.id, ran: a.status === "ran", over: a.endAt <= now,
+      snoozedUntil: a.checkinSnoozedAt ? new Date(a.checkinSnoozedAt.getTime() + SNOOZE_MIN * 60_000).toISOString() : null, customerId: a.customerId, customer: a.customer.displayName,
+      when: `${a.startAt.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }) === now.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }) ? "" : `${a.startAt.toLocaleDateString("en-US", { timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric" })}, `}${a.startAt.toLocaleTimeString("en-US", { timeZone: "America/Phoenix", hour: "numeric", minute: "2-digit" })} – ${a.endAt.toLocaleTimeString("en-US", { timeZone: "America/Phoenix", hour: "numeric", minute: "2-digit" })}`,
       price: a.opportunity?.quotes[0] ? Number(a.opportunity.quotes[0].total) : null })),
     nextEndAt: next?.endAt.toISOString() ?? null,
   };
@@ -122,4 +137,38 @@ export async function sweepCheckinAlerts(now = new Date()) {
     sent++;
   }
   return sent;
+}
+
+/** The rep's one "remind me in 30 min" on an appointment's debrief. A second one is refused. */
+export async function snoozeCheckin(appointmentId: string) {
+  const r = await db.appointment.updateMany({ where: { id: appointmentId, checkinSnoozedAt: null }, data: { checkinSnoozedAt: new Date() } });
+  if (!r.count) throw new Error("You already used your 30-minute reminder. Please finish the debrief now.");
+}
+
+/**
+ * 9 PM (Arizona) alert to Owner, Admins and Sales Managers listing today's sales appointments that are over with no debrief
+ * (David 2026-12-16). Once a day: the day is claimed with a Setting row first.
+ */
+export async function sweepMissingCheckins(now = new Date()) {
+  const TZ = "America/Phoenix";
+  const hhmm = now.toLocaleTimeString("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hour12: false });
+  if (hhmm < "21:00") return 0;
+  const day = now.toLocaleDateString("en-CA", { timeZone: TZ });
+  const start = new Date(`${day}T00:00:00-07:00`);
+  const appts = await db.appointment.findMany({
+    where: { type: "sales", noSale: null, status: { in: ["scheduled", "confirmed", "ran"] }, startAt: { gte: start }, endAt: { lte: now }, assignedToId: { not: null }, customer: { isTest: false }, ...notSigned },
+    orderBy: { startAt: "asc" }, select: { assignedTo: { select: { name: true } }, customer: { select: { displayName: true } } } });
+  if (!appts.length) return 0;
+  const claimed = await db.setting.create({ data: { key: `checkins.missingSent:${day}`, value: { at: now.toISOString() } } }).then(() => true, () => false);
+  if (!claimed) return 0;
+  const byRep = new Map<string, string[]>();
+  for (const a of appts) byRep.set(a.assignedTo!.name, [...(byRep.get(a.assignedTo!.name) ?? []), a.customer.displayName]);
+  const managers = await db.user.findMany({ where: { active: true, deletedAt: null, role: { key: { in: ["owner", "general_manager", "sales_manager"] } } }, select: { id: true } });
+  const { notify } = await import("./notifications");
+  await notify(managers.map((m) => m.id), "appointment", {
+    title: `📝 ${appts.length} debrief${appts.length === 1 ? "" : "s"} missing from today`,
+    body: [...byRep].map(([rep, cs]) => `${rep}: ${cs.join(", ")}`).join("\n"),
+    url: "/reports?tab=quality", tag: `checkins-missing-${day}`,
+  }, { alert: "checkin_missing" }).catch((e) => console.error("missing check-in alert failed", e));
+  return appts.length;
 }

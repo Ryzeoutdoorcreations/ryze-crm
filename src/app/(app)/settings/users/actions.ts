@@ -125,3 +125,15 @@ export async function saveMinAppVersion(f: FormData) {
   revalidatePath("/settings/users");
   await back(v ? `Saved. Anyone on an app older than ${v} must update before using RyzeOS.` : "Saved. The app will only suggest updates (with a Later button).", true);
 }
+
+/** MOD managers (David 2026-12-16): the people a rep can pick as "who took the MOD call". None ticked = Owner, Admin and Sales Manager roles. */
+export async function saveModManagers(f: FormData) {
+  const { user } = await requireAccess("settings", "edit");
+  if (!["owner", "general_manager"].includes(user.role.key)) await back("Only an Owner or Admin can pick MOD managers.");
+  const picked = [...new Set(f.getAll("modIds").map(String))];
+  const ids = picked.length ? (await db.user.findMany({ where: { id: { in: picked }, deletedAt: null, active: true }, select: { id: true } })).map((u) => u.id) : [];
+  await setSetting("mod.managers", ids.length ? JSON.stringify(ids) : "", user.id);
+  await audit(user.id, "setting", "mod.managers", "update", { ids });
+  revalidatePath("/", "layout");
+  await back(ids.length ? `Saved. ${ids.length} MOD manager${ids.length === 1 ? "" : "s"} can be picked on MOD calls.` : "Saved. Nobody ticked, so every Owner, Admin and Sales Manager can be picked.", true);
+}

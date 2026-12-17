@@ -176,6 +176,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
             {(a.type !== "sales" || a.status !== "scheduled") && <span className="block text-xs leading-snug text-slate-600">{[a.type !== "sales" ? TYPE_LABEL[a.type] ?? a.type : "", a.status !== "scheduled" ? (a.status === "confirmed" && a.unconfirmedIssued ? "⚠ Unconfirmed issued" : STATUS_LABEL[a.status] ?? a.status) : ""].filter(Boolean).join(" · ")}</span>}
             {address(a) && <span className="block text-xs leading-snug text-slate-600 line-clamp-2">{address(a)}{a.customer.billingCity ? ` · ${regionOf(a.customer.billingCity)}` : ""}</span>}
             {splitQualifyingNote(a.notes).qualifying && <span className="block text-xs leading-snug text-violet-800 line-clamp-2">{splitQualifyingNote(a.notes).qualifying}</span>}
+            {splitQualifyingNote(a.notes).rest && <span className="block text-xs italic leading-snug text-slate-700 line-clamp-2">📝 {splitQualifyingNote(a.notes).rest}</span>}
             {withRep && (
               <span className={`flex items-center gap-1.5 text-sm ${a.assignedTo ? "text-slate-700" : "font-medium text-amber-700"}`}>
                 <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: color(a.assignedToId) }} />{a.assignedTo?.name ?? "No rep yet"}{shadowNote(a)}

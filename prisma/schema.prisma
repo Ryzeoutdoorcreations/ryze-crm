@@ -3343,3 +3343,60 @@ model OnyxMemory {
   @@index([userId])
   @@index([forEveryone])
 }
+
+/// Google Ads spend for one campaign on one day (account time zone), pulled read-only from the Google Ads API every night
+/// (src/lib/google-ads.ts, David 2026-12-16). The last 30 days are pulled again each night because Google keeps adjusting them.
+model AdSpendDay {
+  id            String   @id @default(cuid())
+  /// "google_ads" (Meta comes later)
+  platform      String
+  /// Google Ads customer ID, digits only
+  accountId     String
+  /// YYYY-MM-DD in the ad account's own time zone
+  date          String
+  campaignId    String
+  campaignName  String
+  /// Google's advertising_channel_type, e.g. SEARCH, PERFORMANCE_MAX, LOCAL_SERVICES
+  channel       String?
+  /// "Google LSA" for pay-per-lead (Local Services) campaigns, else "Google Ads"
+  sourceName    String
+  cost          Decimal  @db.Decimal(12, 2)
+  clicks        Int      @default(0)
+  impressions   Int      @default(0)
+  conversions   Decimal  @default(0) @db.Decimal(12, 2)
+  syncedAt      DateTime @default(now())
+
+  @@unique([platform, accountId, date, campaignId])
+  @@index([date])
+}
+
+/// One Google Local Services (LSA) lead as Google records it: whether Ryze was charged and whether Google credited it back.
+/// Pulled read-only every night; matched to a RyzeOS customer by phone number when one exists.
+model LsaLead {
+  id               String    @id @default(cuid())
+  /// Google's local_services_lead.id
+  googleId         String    @unique
+  accountId        String
+  campaignId       String?
+  /// PHONE_CALL, MESSAGE, BOOKING…
+  leadType         String?
+  /// NEW, ACTIVE, BOOKED, DECLINED, EXPIRED, WIPED_OUT…
+  leadStatus       String?
+  charged          Boolean   @default(false)
+  /// CREDITED, PENDING (Google reviewing) or null
+  creditState      String?
+  creditUpdatedAt  DateTime?
+  /// When the lead came in (Google's creation_date_time, account time zone, stored as UTC)
+  receivedAt       DateTime
+  name             String?
+  phone            String?
+  email            String?
+  categoryId       String?
+  serviceId        String?
+  /// RyzeOS customer with the same phone number (last 10 digits), if any
+  customerId       String?
+  syncedAt         DateTime  @default(now())
+
+  @@index([receivedAt])
+  @@index([phone])
+}

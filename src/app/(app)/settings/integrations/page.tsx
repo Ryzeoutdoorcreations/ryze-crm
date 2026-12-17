@@ -1,9 +1,11 @@
 import type { ReactNode } from "react";
 import { requireAccess } from "@/lib/auth";
 import { redirect } from "next/navigation";
-import { ghlAddLeadsAction, arcsiteOwnerAction, arcsitePullAction, goodleapCategoryAction, integrationSwitchAction, quickbooksConfigAction, quickbooksDisconnectAction, quickbooksSyncAction, siroPushUpcomingAction, testEmailAction, testTextAction } from "./actions";
+import { ghlAddLeadsAction, arcsiteOwnerAction, arcsitePullAction, goodleapCategoryAction, googleAdsAccountAction, googleAdsDisconnectAction, googleAdsSyncAction, integrationSwitchAction, quickbooksConfigAction, quickbooksDisconnectAction, quickbooksSyncAction, siroPushUpcomingAction, testEmailAction, testTextAction } from "./actions";
 import { qboStatus } from "@/lib/quickbooks";
 import { gcalConnections, gcalKeysSet, gcalRedirectUri } from "@/lib/google-calendar";
+import { adsRedirectUri, adsStatus } from "@/lib/google-ads";
+import { showCustomerId } from "@/lib/google-ads-core";
 import { emailStatus } from "@/lib/email";
 import { goodleapStatus } from "@/lib/goodleap";
 import { stripeSite, stripeStatus } from "@/lib/stripe";
@@ -38,6 +40,7 @@ const OFF_NOTES: Record<IntegrationId, string> = {
   siro: "Appointments stop going to Siro, the Start recording button is hidden, and new recordings from Siro are ignored. Old recordings stay.",
   quickbooks: "Nothing new is sent to QuickBooks until it's back on. Everything already in QuickBooks stays as it is. When it's switched back on, whatever was missed is sent then.",
   googlecalendar: "Staff Google Calendars stop syncing: nothing new goes to Google, and Google busy times stop blocking RyzeOS. Everyone stays connected, and it catches up when it's back on.",
+  googleads: "RyzeOS stops reading Google Ads spend and LSA leads each night. You stay connected, the numbers already pulled stay, and it catches up on the last 30 days when it's back on.",
   highlevel: "RyzeOS stops sending and reading texts through HighLevel. New leads from the HighLevel lead link still come in, so no leads are lost. Replies that come in while it's off show up once it's back on.",
 };
 
@@ -111,6 +114,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
     live("goodleap", goodleapStatus), getSetting("goodleap.categoryId"), Promise.resolve(""), getSetting("arcsite.projectOwner"),
     live("email", emailStatus), live("stripe", stripeStatus), live("patriot", patriotStatus), headers()]);
   const qb = await live("quickbooks", qboStatus);
+  const ads = await live("googleads", adsStatus);
   // Leads from HighLevel: when the last one came in, and (on request) recent HighLevel contacts that never reached RyzeOS.
   const lastLead = states.highlevel ? null : await lastGhlLead();
   const texts = states.highlevel ? null : await textSyncStatus();
@@ -351,6 +355,54 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
                   <p className="text-base font-semibold text-slate-900">Disconnect QuickBooks?</p>
                   <p className="text-slate-600">RyzeOS stops sending to QuickBooks and forgets the sign-in. Nothing already in QuickBooks is changed. Connect again any time; records already sent won&apos;t be sent twice.</p>
                   <form action={quickbooksDisconnectAction}><button className="w-full rounded-xl bg-red-600 px-4 py-3 font-semibold text-white">Yes, disconnect</button></form>
+                </div></details>}
+            </div>
+          </div>
+        )}
+      </>; }}</IntegrationCard>
+
+      <IntegrationCard id="googleads" title="Google Ads + LSA (ad spend and LSA leads, read only)" state={states.googleads} owner={owner}
+        status={() => <>{dot(ads!.connected ? (ads!.lastRun ? ads!.lastRun.ok : null) : null)}{ads!.connected ? (ads!.config.customerId ? `Connected · ${ads!.config.accountName ?? showCustomerId(ads!.config.customerId)}` : "Connected, pick an account") : ads!.keys.GOOGLE_ADS_CLIENT_ID && ads!.keys.GOOGLE_ADS_CLIENT_SECRET ? "Keys set, not connected yet" : "Not connected"}</>}>{() => { const a = ads!; const money = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; return <>
+        {keyList(a.keys, ["GOOGLE_ADS_DEVELOPER_TOKEN"])}
+        <p className="text-sm text-slate-600">Reads what Google Ads charges you, so cost per lead doesn&apos;t have to be typed in: spend per campaign per day, and every Local Services (LSA) lead with whether you were charged and whether Google credited it back. LSA leads are matched to RyzeOS customers by phone number. Every night it reads the last 30 days again, because Google keeps adjusting recent spend and credits. RyzeOS only reads; it never changes anything in Google Ads.</p>
+        <div className="space-y-2 border-t border-slate-100 pt-3 text-sm text-slate-600">
+          <p>Authorized redirect URI for the Google Cloud OAuth client (type <b>Web application</b>), copy it exactly:</p>
+          <div className="flex flex-wrap items-center gap-2"><code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs select-all break-all" data-testid="gads-redirect">{adsRedirectUri()}</code><CopyLink text={adsRedirectUri()} label="Copy" className="rounded-md bg-violet-700 px-3 py-1 text-sm font-medium text-white" /></div>
+          {!a.connected && (owner && a.keys.GOOGLE_ADS_CLIENT_ID && a.keys.GOOGLE_ADS_CLIENT_SECRET
+            ? <a href="/api/google-ads/connect" className="inline-block rounded-xl bg-[#1a73e8] px-5 py-3 font-semibold text-white" data-testid="gads-connect">Connect Google Ads</a>
+            : <p className="text-xs text-slate-500">Add GOOGLE_ADS_CLIENT_ID and GOOGLE_ADS_CLIENT_SECRET in Netlify, then the Connect Google Ads button shows here. Connect on a computer where you&apos;re signed in to RyzeOS.</p>)}
+        </div>
+        {a.connected && (
+          <form action={googleAdsAccountAction} className="space-y-3 border-t border-slate-100 pt-3" data-testid="gads-account">
+            <p className="text-sm text-slate-600">Signed in{a.googleEmail ? <> as <b>{a.googleEmail}</b></> : ""}.{a.accessible.length ? ` This login can open ${a.accessible.length} Google Ads account${a.accessible.length === 1 ? "" : "s"}.` : ""}</p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="text-xs text-slate-600">Google Ads account to read (customer ID, top right in Google Ads)
+                {a.accessible.length > 0
+                  ? <select name="customerId" defaultValue={a.config.customerId} className="mt-1 block w-full rounded-md border border-slate-300 px-2 py-2 text-sm"><option value="">Pick one…</option>{[...new Set([...a.accessible, ...(a.config.customerId ? [a.config.customerId] : [])])].map((id) => <option key={id} value={id}>{showCustomerId(id)}{id === a.config.customerId && a.config.accountName ? ` · ${a.config.accountName}` : ""}</option>)}</select>
+                  : <input name="customerId" defaultValue={a.config.customerId ? showCustomerId(a.config.customerId) : ""} placeholder="123-456-7890" inputMode="numeric" className="mt-1 block w-full rounded-md border border-slate-300 px-2 py-2 text-sm" />}</label>
+              <label className="text-xs text-slate-600">Manager account ID (only if your access comes through one)
+                <input name="loginCustomerId" defaultValue={a.config.loginCustomerId ? showCustomerId(a.config.loginCustomerId) : ""} placeholder="Leave blank if none" inputMode="numeric" className="mt-1 block w-full rounded-md border border-slate-300 px-2 py-2 text-sm" /></label>
+            </div>
+            {owner && <button className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white">Save and pull</button>}
+          </form>
+        )}
+        {a.connected && (
+          <div className="space-y-2 border-t border-slate-100 pt-3 text-sm" data-testid="gads-summary">
+            {a.config.customerId && <>
+              <p className="font-medium text-slate-800">Last 30 days</p>
+              <ul className="space-y-1 text-slate-600">
+                {a.spend.length ? a.spend.map((r) => <li key={r.source}><b>{r.source}</b>: {money(r.cost)} spend{r.clicks ? ` · ${r.clicks.toLocaleString("en-US")} clicks` : ""}</li>) : <li>No spend pulled yet.</li>}
+                <li><b>LSA leads</b>: {a.lsa.total} from Google · {a.lsa.charged} charged · {a.lsa.credited} credited back{a.lsa.pending ? ` · ${a.lsa.pending} under review` : ""} · {a.lsa.matched} matched to a RyzeOS customer</li>
+              </ul></>}
+            {a.lastRun && <p className="text-slate-600">Last pull {new Date(a.lastRun.at).toLocaleString("en-US", { timeZone: "America/Phoenix", dateStyle: "medium", timeStyle: "short" })}: {a.lastRun.error ? <span className="text-red-700">{a.lastRun.error}</span> : `${a.lastRun.from} to ${a.lastRun.to}, ${a.lastRun.spendRows} campaign-days, ${a.lastRun.lsaLeads} LSA leads`}{a.lastRun.lsaError ? <span className="block text-amber-800">LSA leads couldn&apos;t be read: {a.lastRun.lsaError}</span> : null}</p>}
+            <div className="flex flex-wrap items-center gap-3">
+              <form action={googleAdsSyncAction}><button className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white" data-testid="gads-sync">Sync now</button></form>
+              {owner && <details className="confirm-pop">
+                <summary className="cursor-pointer text-xs font-medium text-red-700 hover:underline">Disconnect</summary>
+                <div className="confirm-pop-panel space-y-3 rounded-2xl border border-slate-200 bg-white p-5 text-sm shadow-xl">
+                  <p className="text-base font-semibold text-slate-900">Disconnect Google Ads?</p>
+                  <p className="text-slate-600">RyzeOS stops reading Google Ads and cancels its sign-in at Google. Nothing in Google Ads changes, and the spend and LSA leads already pulled stay in RyzeOS. Connect again any time.</p>
+                  <form action={googleAdsDisconnectAction}><button className="w-full rounded-xl bg-red-600 px-4 py-3 font-semibold text-white">Yes, disconnect</button></form>
                 </div></details>}
             </div>
           </div>

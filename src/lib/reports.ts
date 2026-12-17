@@ -11,6 +11,8 @@ import { db } from "./db";
 import { carryover, counted, leaderboardFor, type Span } from "./leaderboard";
 import { repRows, subRows } from "./payouts";
 import { jobMaterials } from "./vendor-bills";
+import { syncedSpend, lsaLeadsForCustomers } from "./ad-spend";
+import { BASIS_LABEL, campaignMatches, leadCost, type CostBasis } from "./ad-spend-core";
 
 const DAY = 86_400_000;
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -179,12 +181,19 @@ export async function unconfirmedReport(p: ReportPeriod) {
 
 // ───────────── Lead sources ─────────────
 
-export type SourceRow = { id: string | null; name: string; leads: number; sat: number; sold: number; revenue: number; spend: number; typedSpend: number; boothFees: number; costPerLead: number | null; costPerSale: number | null; roi: number | null; closeRate: number };
+export type SourceRow = { id: string | null; name: string; leads: number; sat: number; sold: number; revenue: number; spend: number; typedSpend: number; boothFees: number;
+  /** Spend pulled from Google Ads for the months it covers (LSA after estimated credits) */
+  syncedSpend: number;
+  /** Typed spend left out because Google's numbers cover that month (so it isn't counted twice) */
+  typedIgnored: number;
+  costPerLead: number | null; costPerSale: number | null; roi: number | null; closeRate: number };
 
 /**
  * Leads that came in during the period, by lead source, and what came of them (sat = had a sales appointment that
  * happened; sold = has a sale that still counts, whenever it signed). Spend = what the office typed for each month
  * the period touches, plus booth fees from the Events page for events in the period (Events source).
+ * Google LSA / Google Ads: months RyzeOS has fully synced from Google Ads use Google's spend for the period's days
+ * instead of the typed amount (LSA after estimated credits; src/lib/ad-spend.ts). Other months still use the typed box.
  */
 export async function leadSourceReport(p: ReportPeriod) {
   const months = monthsIn(p, (await db.opportunity.findFirst({ where: realOpp, orderBy: { createdAt: "asc" }, select: { createdAt: true } }))?.createdAt);
@@ -201,13 +210,23 @@ export async function leadSourceReport(p: ReportPeriod) {
   for (const c of sales) soldBy.set(c.opportunityId!, (soldBy.get(c.opportunityId!) ?? 0) + Number(c.total));
   const eventsSource = sources.find((s) => s.channel === "events")?.id ?? null;
   const booth = sum(events, (e) => Number(e.cost));
-  const all = [...sources.map((s) => ({ id: s.id as string | null, name: s.name, active: s.active })), { id: null, name: "No source picked", active: true }].map((s) => {
+  const synced = await syncedSpend(months, p.fromDay, p.toDay);
+  // Google spend for a source with no matching lead source still shows, as its own row with no leads.
+  const syncedNames = [...synced.spend.keys()];
+  const extra = syncedNames.filter((n) => !sources.some((s) => s.name.toLowerCase() === n.toLowerCase())).map((n) => ({ id: `google:${n}` as string | null, name: n, active: true }));
+  const all = [...sources.map((s) => ({ id: s.id as string | null, name: s.name, active: s.active })), ...extra, { id: null, name: "No source picked", active: true }].map((s) => {
     const mine = opps.filter((o) => (o.leadSourceId ?? o.customer.leadSourceId ?? null) === s.id);
     const sold = mine.filter((o) => soldBy.has(o.id));
-    const typedSpend = s.id ? sum(spend.filter((x) => x.leadSourceId === s.id), (x) => Number(x.amount)) : 0;
+    const fromGoogle = synced.spend.get(syncedNames.find((n) => n.toLowerCase() === s.name.toLowerCase()) ?? "");
+    const typedRows = s.id ? spend.filter((x) => x.leadSourceId === s.id) : [];
+    // A month Google covers for this source uses Google's number; the typed one is left out so it isn't counted twice.
+    const usesGoogle = (month: string) => !!fromGoogle && synced.coveredMonths.has(month);
+    const typedSpend = sum(typedRows.filter((x) => !usesGoogle(x.month)), (x) => Number(x.amount));
+    const typedIgnored = sum(typedRows.filter((x) => usesGoogle(x.month)), (x) => Number(x.amount));
+    const syncedTotal = fromGoogle ? r2([...fromGoogle.values()].reduce((a, v) => a + v, 0)) : 0;
     const boothFees = s.id && s.id === eventsSource ? booth : 0;
-    const total = r2(typedSpend + boothFees), revenue = r2(sold.reduce((a, o) => a + (soldBy.get(o.id) ?? 0), 0));
-    return { id: s.id, name: s.name, leads: mine.length, sat: mine.filter((o) => o.appointments.length).length, sold: sold.length, revenue, spend: total, typedSpend, boothFees,
+    const total = r2(typedSpend + syncedTotal + boothFees), revenue = r2(sold.reduce((a, o) => a + (soldBy.get(o.id) ?? 0), 0));
+    return { id: s.id, name: s.name, leads: mine.length, sat: mine.filter((o) => o.appointments.length).length, sold: sold.length, revenue, spend: total, typedSpend, boothFees, syncedSpend: syncedTotal, typedIgnored,
       costPerLead: total && mine.length ? total / mine.length : null, costPerSale: total && sold.length ? total / sold.length : null,
       roi: total ? revenue / total : null, closeRate: pct(sold.length, mine.filter((o) => o.appointments.length).length), active: s.active };
   });
@@ -216,7 +235,57 @@ export async function leadSourceReport(p: ReportPeriod) {
     .map(({ active, ...r }) => (void active, r))
     .sort((a, b) => b.revenue - a.revenue || b.leads - a.leads);
   const t = rows.reduce((a, r) => ({ leads: a.leads + r.leads, sat: a.sat + r.sat, sold: a.sold + r.sold, revenue: r2(a.revenue + r.revenue), spend: r2(a.spend + r.spend) }), { leads: 0, sat: 0, sold: 0, revenue: 0, spend: 0 });
-  return { rows, months, total: { ...t, costPerLead: t.spend && t.leads ? t.spend / t.leads : null, costPerSale: t.spend && t.sold ? t.spend / t.sold : null, roi: t.spend ? t.revenue / t.spend : null, closeRate: pct(t.sold, t.sat) } };
+  return { rows, months, google: { coveredFrom: synced.coveredFrom, coveredMonths: [...synced.coveredMonths], lsaCredits: synced.lsaCredits, lsa: [...synced.lsa].map(([month, v]) => ({ month, ...v })) },
+    total: { ...t, costPerLead: t.spend && t.leads ? t.spend / t.leads : null, costPerSale: t.spend && t.sold ? t.spend / t.sold : null, roi: t.spend ? t.revenue / t.spend : null, closeRate: pct(t.sold, t.sat) } };
+}
+
+// ───────────── Lead costs (lead by lead) ─────────────
+
+export type LeadCostRow = { oppId: string; customerId: string; customer: string; day: string; source: string; campaign: string | null; cost: number | null; basis: CostBasis; basisLabel: string;
+  lsaType: string | null; sat: boolean; sold: boolean; revenue: number };
+
+/**
+ * Every lead that came in during the period, one row each, with what it cost (David 2026-12-16, build 4 of the cost
+ * per lead plan). LSA cost is always the month's average (Google gives no per-lead price); see leadCost() for the order.
+ * Also lists LSA leads Google logged in the period that never matched a RyzeOS customer (by phone).
+ */
+export async function leadCostReport(p: ReportPeriod) {
+  const src = await leadSourceReport(p);
+  const months = src.months;
+  const synced = await syncedSpend(months, p.fromDay, p.toDay);
+  const opps = await db.opportunity.findMany({ where: { ...realOpp, createdAt: p.span }, orderBy: { createdAt: "desc" },
+    select: { id: true, createdAt: true, campaign: true, leadSourceId: true, customer: { select: { id: true, displayName: true, leadSourceId: true } },
+      appointments: { where: { type: "sales", status: { notIn: ["cancelled", "no_show"] }, startAt: { lt: new Date() } }, select: { id: true }, take: 1 } } });
+  const sales = await db.contract.findMany({ where: { ...counted({ lt: new Date() }), opportunityId: { in: opps.map((o) => o.id) } }, select: { opportunityId: true, total: true } });
+  const soldBy = new Map<string, number>();
+  for (const c of sales) soldBy.set(c.opportunityId!, (soldBy.get(c.opportunityId!) ?? 0) + Number(c.total));
+  const sourceById = new Map(src.rows.map((r) => [r.id, r]));
+  const names = new Map((await db.leadSource.findMany({ select: { id: true, name: true } })).map((s) => [s.id, s.name]));
+  const lsaLeads = await lsaLeadsForCustomers([...new Set(opps.map((o) => o.customer.id))]);
+  const azDay = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
+  // A campaign's RyzeOS leads per month, for its average (only synced, non-LSA campaigns).
+  const campaignLeads = new Map<string, number>();
+  const matchFor = (o: (typeof opps)[number]) => {
+    const month = azDay(o.createdAt).slice(0, 7);
+    return synced.campaigns.find((c) => c.month === month && campaignMatches(o.campaign, c.name)) ?? null;
+  };
+  for (const o of opps) { const c = matchFor(o); if (c) campaignLeads.set(`${c.month}\u0000${c.name}`, (campaignLeads.get(`${c.month}\u0000${c.name}`) ?? 0) + 1); }
+  const rows: LeadCostRow[] = opps.map((o) => {
+    const sourceId = o.leadSourceId ?? o.customer.leadSourceId ?? null;
+    // The LSA lead Google logged for this customer closest to when the deal came in (within 14 days).
+    const lsa = lsaLeads.filter((l) => l.customerId === o.customer.id && Math.abs(l.receivedAt.getTime() - o.createdAt.getTime()) < 14 * 86_400_000)
+      .sort((a, b) => Math.abs(a.receivedAt.getTime() - o.createdAt.getTime()) - Math.abs(b.receivedAt.getTime() - o.createdAt.getTime()))[0] ?? null;
+    const lsaMonth = lsa ? synced.lsa.get(azDay(lsa.receivedAt).slice(0, 7)) : undefined;
+    const c = matchFor(o);
+    const { cost, basis } = leadCost({ lsa, lsaAvg: lsaMonth?.avg ?? null, campaign: c ? { spend: c.spend, leads: campaignLeads.get(`${c.month}\u0000${c.name}`) ?? 0 } : null, sourceAvg: sourceById.get(sourceId)?.costPerLead ?? null });
+    return { oppId: o.id, customerId: o.customer.id, customer: o.customer.displayName, day: azDay(o.createdAt), source: sourceId ? names.get(sourceId) ?? "?" : "No source picked",
+      campaign: o.campaign, cost, basis, basisLabel: BASIS_LABEL[basis], lsaType: lsa?.leadType ?? null, sat: o.appointments.length > 0, sold: soldBy.has(o.id), revenue: r2(soldBy.get(o.id) ?? 0) };
+  });
+  // LSA leads Google logged in the period that never matched a RyzeOS customer by phone.
+  const unmatched = synced.accountId ? await db.lsaLead.findMany({ where: { accountId: synced.accountId, customerId: null, receivedAt: p.span }, orderBy: { receivedAt: "desc" },
+    select: { googleId: true, receivedAt: true, leadType: true, charged: true, creditState: true, name: true, phone: true } }) : [];
+  const costed = rows.filter((r) => r.cost !== null);
+  return { rows, unmatched, google: src.google, total: { leads: rows.length, costed: costed.length, cost: sum(costed, (r) => r.cost ?? 0), sat: rows.filter((r) => r.sat).length, sold: rows.filter((r) => r.sold).length } };
 }
 
 /** The spend grid: each lead source × month, for the office to fill in. */

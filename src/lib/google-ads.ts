@@ -43,7 +43,8 @@ const site = () => (process.env.URL || "https://ryzeos.net").replace(/\/$/, "");
 export const adsRedirectUri = () => process.env.GOOGLE_ADS_REDIRECT_URI?.trim() || `${site()}/api/public/google-ads/callback`;
 
 type Tokens = { refreshTokenEnc: string; accessToken: string; accessExpires: number; googleEmail: string | null; accessible: string[]; connectedAt: string; connectedById: string };
-export type AdsConfig = { customerId: string; loginCustomerId: string; accountName?: string; timeZone?: string; currency?: string };
+/** coveredFrom: the first day of spend RyzeOS has fully synced for this account (YYYY-MM-DD); reports use synced spend for months from then on. */
+export type AdsConfig = { customerId: string; loginCustomerId: string; accountName?: string; timeZone?: string; currency?: string; coveredFrom?: string };
 export type AdsRun = { at: string; ok: boolean; error?: string | null; lsaError?: string | null; from?: string; to?: string; spendRows?: number; spendTotal?: number; lsaLeads?: number; matched?: number };
 
 async function readJson<T>(key: string): Promise<T | null> {
@@ -243,6 +244,9 @@ export async function syncGoogleAds(now = new Date()): Promise<AdsRun> {
       db.adSpendDay.createMany({ data: spend.map((r) => ({ ...r, platform: "google_ads", accountId: cfg.customerId, syncedAt: now })) }),
     ]);
     const spendTotal = Math.round(spend.reduce((a, r) => a + r.cost, 0) * 100) / 100;
+    // Remember how far back spend is synced, so reports know which months to take from Google instead of the typed box.
+    const latest = await getAdsConfig();
+    if (latest.customerId === cfg.customerId && (!latest.coveredFrom || from < latest.coveredFrom)) await writeJson("googleads.config", { ...latest, coveredFrom: from });
     return done({ ...run, ok: true, from, to, spendRows: spend.length, spendTotal, lsaLeads, matched, lsaError });
   } catch (e) {
     return done({ ...run, error: (e as Error).message });

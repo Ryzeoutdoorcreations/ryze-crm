@@ -10,7 +10,7 @@
 import { randomBytes } from "crypto";
 import { db } from "./db";
 import { INFILL_KINDS, INFILL_PER_BAG, POLY_SAND, POLY_SAND_BRANDS } from "./purchasing-defaults";
-import { drawOf, overOf, palletOf, rollSpec, rollsText, withOverage } from "./site-drawing";
+import { drawOf, isFillItem, overOf, palletOf, rollSpec, rollsText, withOverage } from "./site-drawing";
 
 export const PO_STATUS = { draft: "Draft", sent: "Sent", received: "Delivered", will_call: "Ready for will call", issue: "Short / damaged", cancelled: "Cancelled" } as const;
 /** Ordered (sent or further along), and materials in hand. */
@@ -45,7 +45,9 @@ export type WorkLine = { id: string; name: string; description: string; section:
   /** Pavers (installed + overage): % extra product ordered on top of the installed sq ft */
   over?: number; pallet?: number | null;
   /** The drawing already turned the area into order units ("1 bag per 25 sq ft" in the Design tool), so the quantity isn't sq ft */
-  perRule?: boolean };
+  perRule?: boolean;
+  /** Fill dirt from a site drawing: how the tons were worked out (sq ft × height → cu yd → tons), for the PO note */
+  fillNote?: string };
 /** "Order as" on the price book item: 1 `unit` for every `per` of the quote's unit. */
 export type Conversion = { unit: string; per: number; op: string; rounding: string } | null;
 const toConv = (p: { poUnit: string | null; poPer: unknown; poOp: string; poRounding: string } | null | undefined): Conversion =>
@@ -75,15 +77,18 @@ export async function quoteWorkLines(quoteId: string | null | undefined): Promis
   const main = (option?.lineItems ?? []).map((l) => {
     const m = l.qtyNote?.match(/([\d,]*\.?\d+)\s*(.*)/);
     const noteQty = m ? Number(m[1].replace(/,/g, "")) : 0;
-    const fromNote = noteQty > 0 && Number(l.quantity) === 1;
+    // fill dirt from a site drawing (David 2026-12-15): the quantity is already tons, the note only shows the working-out
+    const fill = isFillItem({ name: l.name, unit: l.unit, drawing: l.product?.drawing ?? null });
+    const fromNote = !fill && noteQty > 0 && Number(l.quantity) === 1;
     return {
       id: l.id, name: l.name, description: l.description ?? "", section: l.section ?? "", productId: l.productId, vendorId: l.product?.vendorId ?? null, onPo: l.product?.onPo ?? false, conv: toConv(l.product),
       quantity: fromNote ? noteQty : Number(l.quantity),
-      unit: normUnit(fromNote ? (m![2] || ENUM_UNIT[l.unit]) : ENUM_UNIT[l.unit] ?? l.unit),
+      unit: fill ? "ton" : normUnit(fromNote ? (m![2] || ENUM_UNIT[l.unit]) : ENUM_UNIT[l.unit] ?? l.unit),
       picks: l.selections.filter((s) => s.option).map((s) => `${s.group.name}: ${s.option!.name}`),
       service: l.product?.category === "service" || l.unit === "HOUR",
       ...(l.unit === "SQFT" && overOf({ name: l.name, unit: "SQFT", drawing: l.product?.drawing ?? null }) !== null ? { over: overOf({ name: l.name, unit: "SQFT", drawing: l.product?.drawing ?? null })!, pallet: palletOf({ name: l.name, unit: "SQFT", drawing: l.product?.drawing ?? null }) } : {}),
       ...(drawOf({ name: l.name, unit: l.unit, drawing: l.product?.drawing ?? null })?.rule === "per" ? { perRule: true } : {}),
+      ...(fill && l.qtyNote ? { fillNote: l.qtyNote.replace(/^[\d,.]+\s*tons?\s*·\s*/, "") } : {}),
       ...(l.turfRolls.length ? { rolls: l.turfRolls, rollW: rollSpec({ name: l.name, unit: "SQFT", drawing: l.product?.drawing ?? null }).w } : {}),
     };
   });
@@ -227,7 +232,7 @@ export async function planFromLines(lines: WorkLine[]): Promise<{ drafts: Draft[
     const ovNote = l.over !== undefined && (l.over || l.pallet) ? `${fmt(l.quantity)} ${l.unit} installed${l.over ? ` + ${l.over}%` : ""}${l.pallet ? `, in ${l.pallet} ${l.unit} pallets` : ""} = ${fmt(base)} ${l.unit}${l.pallet ? ` (${fmt(base / l.pallet)} pallet${base / l.pallet === 1 ? "" : "s"})` : ""}` : "";
     const calc = c ? `${ovNote ? `${ovNote}. ` : ""}For ${fmt(base)} ${baseUnit}: ${fmt(base)} ${c.op === "multiply" ? "×" : "÷"} ${fmt(c.per)} = ${fmt(exact)} ${c.unit}, rounded ${c.rounding === "nearest" ? "to nearest" : c.rounding}.` : "";
     add(vendor?.id ?? null, { name: l.name, quantity: qty, unit, unitCost: 0, source: "product",
-      note: [l.changeOrderNumber ? `Change order #${l.changeOrderNumber}` : "", l.picks.join(" · "), l.rolls?.length ? `Cut list: ${rollsText(l.rolls, l.rollW)}` : calc || ovNote].filter(Boolean).join(" · ") || null });
+      note: [l.changeOrderNumber ? `Change order #${l.changeOrderNumber}` : "", l.picks.join(" · "), l.rolls?.length ? `Cut list: ${rollsText(l.rolls, l.rollW)}` : l.fillNote || calc || ovNote].filter(Boolean).join(" · ") || null });
   }
 
   // Turf named for its infill ("Legacy 110 Cool Tech", "… Silica") with no infill line on the quote: order that infill too,

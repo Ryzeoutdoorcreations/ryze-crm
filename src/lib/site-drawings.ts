@@ -15,7 +15,7 @@ import { opsFor } from "./ops-logistics";
 import { applyTownPricing } from "./out-of-town";
 import { ensureBbqDelivery } from "./bbq-delivery";
 import { applyRaise } from "./price-raise";
-import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, fringeSqFt, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, categoryForProduct, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, blockOf, wallBlocks, blocksBought, blockLinePrice, blockNote, isWallInstall, wallColor, isCmuWall, stoneGroups, stoneNote, STONE_LINE_NAME, capGroups, capLineName, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
+import { cleanDrawing, cleanFills, DEFAULT_FILLS, type DrawFill, cleanLook, measureAll, itemQty, fringeSqFt, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, categoryForProduct, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, categoryOf, isReference, blockOf, wallBlocks, blocksBought, blockLinePrice, blockNote, isWallInstall, wallColor, isCmuWall, stoneGroups, stoneNote, STONE_LINE_NAME, capGroups, capLineName, fillAmount, fillNote, OPS_ITEM, OPS_FALLBACK, type LineLook, type DrawingData, type DrawSymbol, type ShapeItem } from "./site-drawing";
 import { symbolOf } from "@/components/site-drawing/geometry";
 import { PROPERTY_ORDER } from "@/lib/properties";
 
@@ -39,6 +39,13 @@ export async function drawingLines(raw: unknown, ops?: { id: string; name: strin
   const blocks = new Map<string, { ft: number; laid: number; walls: { ft: number; layers: number; heightIn: number }[]; colors: string[]; installId: string | null }>();
   let wallInstall: (typeof products)[number] | null | undefined;
   const fringe = new Map<string, { sqft: number; edge: number; widths: Set<number> }>();
+  // Fill dirt (David 2026-12-15): sq ft × each area's height → cu yd → tons, for the line's note
+  const fills = new Map<string, { sqft: number; cuYd: number; tons: number; depths: number[]; tonsPerYd: number }>();
+  const addFill = (productId: string, sqft: number, per: ReturnType<typeof perOf>) => {
+    if (!per?.fill || sqft <= 0) return;
+    const f = fills.get(productId) ?? { sqft: 0, cuYd: 0, tons: 0, depths: [], tonsPerYd: per.fill.tonsPerYd }, a = fillAmount(sqft, per.fill.depthIn, per.fill.tonsPerYd);
+    f.sqft += sqft; f.cuYd += a.cuYd; f.tons += a.tons; f.depths.push(per.fill.depthIn); fills.set(productId, f);
+  };
   for (const s of data.shapes) {
     if (isReference(s.category)) continue;
     const blockIt = s.kind === "line" || s.kind === "area" ? s.items.find((it) => blockOf(products.find((x) => x.id === it.productId))) : undefined;
@@ -54,9 +61,10 @@ export async function drawingLines(raw: unknown, ops?: { id: string; name: strin
       b.ft += w.ft; b.laid += w.laid; b.walls.push(w); if (!isCmuWall(bp)) b.colors.push(wallColor(s.wallColor).key); blocks.set(bp.id, b); totals.set(bp.id, b.laid);
       for (const it of s.items) {
         if (it === blockIt || isWallInstall(products.find((x) => x.id === it.productId))) continue;
-        const pr = products.find((x) => x.id === it.productId), per = perOf(pr, s.kind);
+        const pr = products.find((x) => x.id === it.productId), per = perOf(pr, s.kind, s);
         if (per) perIds.set(it.productId, per);
         const q = itemQty(it, mm, per?.per ?? false);
+        if (it.basis !== "fixed") addFill(it.productId, itemQty(it, mm), per);
         if (q > 0) totals.set(it.productId, (totals.get(it.productId) ?? 0) + q);
       }
       continue;
@@ -66,7 +74,7 @@ export async function drawingLines(raw: unknown, ops?: { id: string; name: strin
     const ovIt = s.kind === "area" ? s.items.find((it) => it.basis === "measure" && overOf(products.find((x) => x.id === it.productId)) !== null) : undefined;
     const ovPr = ovIt ? products.find((x) => x.id === ovIt.productId) : undefined;
     for (const it of s.items) {
-      const pr = products.find((x) => x.id === it.productId), per = perOf(pr, s.kind);
+      const pr = products.find((x) => x.id === it.productId), per = perOf(pr, s.kind, s);
       // putting green fringe (David 2026-12-15): its own line, the green's edge × the fringe width
       if (it.fringe) {
         const f = fringe.get(it.productId) ?? { sqft: 0, edge: 0, widths: new Set<number>() }, mm = m.get(s.id)!;
@@ -101,6 +109,7 @@ export async function drawingLines(raw: unknown, ops?: { id: string; name: strin
       if (tr && isTurfInstall(pr)) continue;
       if (per) perIds.set(it.productId, per);
       const q = itemQty(it, m.get(s.id)!, per?.per ?? false);
+      if (it.basis !== "fixed") addFill(it.productId, itemQty(it, m.get(s.id)!), per);
       if (q > 0) totals.set(it.productId, (totals.get(it.productId) ?? 0) + q);
     }
   }
@@ -131,9 +140,10 @@ export async function drawingLines(raw: unknown, ops?: { id: string; name: strin
           note: `${Math.round(o.installed).toLocaleString("en-US")} sq ft installed · ${bought.toLocaleString("en-US")} sq ft of ${noun}${o.pallet ? ` (${bought / o.pallet} pallet${bought / o.pallet === 1 ? "" : "s"} of ${o.pallet} sq ft)` : ""}` } });
       continue;
     }
-    const t = turf.get(p.id), inst = t?.installId ? products.find((x) => x.id === t.installId) : null;
+    const t = turf.get(p.id), inst = t?.installId ? products.find((x) => x.id === t.installId) : null, fl = fills.get(p.id);
     lines.push({ productId: p.id, name: p.name, description: p.description, quantity: Math.round(qty * 100) / 100, unit: p.unit, unitPrice: Number(p.price),
       unitCost: Number(p.materialCost) + Number(p.laborCost), order: lines.length, section: p.section, choiceGroup: p.choiceGroup,
+      ...(fl ? { qtyNote: fillNote(fl, Math.round(qty * 100) / 100) } : {}),
       ...(t ? { turfRolls: rolls.get(p.id), turfMeta: { installed: t.installed, bought: t.bought, install: ownInstall(p) ?? (inst ? { price: Number(inst.price), cost: Number(inst.materialCost) + Number(inst.laborCost) } : null) } } : {}) });
   }
   // Stacked stone on masonry walls (David 2026-12-15): its own line per colour, per sq ft of facing

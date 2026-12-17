@@ -182,7 +182,7 @@ export async function unconfirmedReport(p: ReportPeriod) {
 // ───────────── Lead sources ─────────────
 
 export type SourceRow = { id: string | null; name: string; leads: number; sat: number; sold: number; revenue: number; spend: number; typedSpend: number; boothFees: number;
-  /** Spend pulled from Google Ads for the months it covers (LSA after estimated credits) */
+  /** Spend pulled from Google Ads for the months it covers, as Google reports it (credits not subtracted) */
   syncedSpend: number;
   /** Typed spend left out because Google's numbers cover that month (so it isn't counted twice) */
   typedIgnored: number;
@@ -193,7 +193,8 @@ export type SourceRow = { id: string | null; name: string; leads: number; sat: n
  * happened; sold = has a sale that still counts, whenever it signed). Spend = what the office typed for each month
  * the period touches, plus booth fees from the Events page for events in the period (Events source).
  * Google LSA / Google Ads: months RyzeOS has fully synced from Google Ads use Google's spend for the period's days
- * instead of the typed amount (LSA after estimated credits; src/lib/ad-spend.ts). Other months still use the typed box.
+ * instead of the typed amount, exactly as Google reports it (src/lib/ad-spend.ts). Other months still use the typed box.
+ * LSA credits are never subtracted (Google doesn't document whether its cost already nets them); they're shown as an estimate.
  */
 export async function leadSourceReport(p: ReportPeriod) {
   const months = monthsIn(p, (await db.opportunity.findFirst({ where: realOpp, orderBy: { createdAt: "asc" }, select: { createdAt: true } }))?.createdAt);
@@ -235,7 +236,7 @@ export async function leadSourceReport(p: ReportPeriod) {
     .map(({ active, ...r }) => (void active, r))
     .sort((a, b) => b.revenue - a.revenue || b.leads - a.leads);
   const t = rows.reduce((a, r) => ({ leads: a.leads + r.leads, sat: a.sat + r.sat, sold: a.sold + r.sold, revenue: r2(a.revenue + r.revenue), spend: r2(a.spend + r.spend) }), { leads: 0, sat: 0, sold: 0, revenue: 0, spend: 0 });
-  return { rows, months, google: { coveredFrom: synced.coveredFrom, coveredMonths: [...synced.coveredMonths], lsaCredits: synced.lsaCredits, lsa: [...synced.lsa].map(([month, v]) => ({ month, ...v })) },
+  return { rows, months, google: { coveredFrom: synced.coveredFrom, coveredMonths: [...synced.coveredMonths], lsaCredited: synced.lsaCredited, lsaEstCredits: synced.lsaEstCredits, lsa: [...synced.lsa].map(([month, v]) => ({ month, ...v })) },
     total: { ...t, costPerLead: t.spend && t.leads ? t.spend / t.leads : null, costPerSale: t.spend && t.sold ? t.spend / t.sold : null, roi: t.spend ? t.revenue / t.spend : null, closeRate: pct(t.sold, t.sat) } };
 }
 

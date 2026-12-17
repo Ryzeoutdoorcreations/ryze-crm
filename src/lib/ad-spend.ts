@@ -22,12 +22,13 @@ export type SyncedSpend = {
   coveredFrom: string | null;
   /** Months in the report that use synced spend (instead of the typed box). */
   coveredMonths: Set<string>;
-  /** sourceName ("Google LSA" / "Google Ads") → month → spend inside the report's days (LSA after estimated credits). */
+  /** sourceName ("Google LSA" / "Google Ads") → month → Google's spend inside the report's days (exactly as Google reports it). */
   spend: Map<string, Map<string, number>>;
   /** LSA per month (whole month, for the average). */
   lsa: Map<string, LsaMonth>;
-  /** Estimated LSA credits inside the report's days. */
-  lsaCredits: number;
+  /** LSA leads credited back inside the report's days, and their ESTIMATED value (count × month average). Not subtracted from spend. */
+  lsaCredited: number;
+  lsaEstCredits: number;
   /** Non-LSA campaign spend per month inside the report's days. */
   campaigns: { month: string; name: string; spend: number }[];
   timeZone: string;
@@ -38,7 +39,7 @@ export type SyncedSpend = {
  * Only months fully synced (coveredFrom on or before the 1st) are included.
  */
 export async function syncedSpend(months: string[], fromDay: string | null, toDay: string): Promise<SyncedSpend> {
-  const empty: SyncedSpend = { accountId: null, coveredFrom: null, coveredMonths: new Set(), spend: new Map(), lsa: new Map(), lsaCredits: 0, campaigns: [], timeZone: "America/Phoenix" };
+  const empty: SyncedSpend = { accountId: null, coveredFrom: null, coveredMonths: new Set(), spend: new Map(), lsa: new Map(), lsaCredited: 0, lsaEstCredits: 0, campaigns: [], timeZone: "America/Phoenix" };
   const cfg = await getAdsConfig().catch(() => null);
   if (!cfg?.customerId) return empty;
   // Accounts connected before coverage was tracked: the first successful pull's window.
@@ -76,20 +77,17 @@ export async function syncedSpend(months: string[], fromDay: string | null, toDa
     add(d.sourceName, month, Number(d.cost));
     if (d.sourceName !== LSA_SOURCE) campaignMap.set(`${month}\u0000${d.campaignName}`, (campaignMap.get(`${month}\u0000${d.campaignName}`) ?? 0) + Number(d.cost));
   }
-  // LSA leads credited back inside the report's days come off at the month's average.
-  let lsaCredits = 0;
+  // LSA leads credited back inside the report's days, valued at the month's average. Shown as an estimate only:
+  // Google doesn't document whether its cost figure already takes credits out, so spend is never reduced by this.
+  let lsaCredited = 0, lsaEstCredits = 0;
   for (const m of covered) {
-    const avg = lsa.get(m)?.avg;
-    if (avg === null || avg === undefined) continue;
     const credited = leadDays.filter((l) => l.day.startsWith(m) && inDays(l.day) && l.charged && l.creditState === "CREDITED").length;
-    if (!credited) continue;
-    const cur = spend.get(LSA_SOURCE)?.get(m) ?? 0;
-    const off = r2(Math.min(cur, credited * avg));
-    lsaCredits = r2(lsaCredits + off);
-    add(LSA_SOURCE, m, -off);
+    lsaCredited += credited;
+    const avg = lsa.get(m)?.avg;
+    if (credited && avg !== null && avg !== undefined) lsaEstCredits = r2(lsaEstCredits + credited * avg);
   }
   const campaigns = [...campaignMap].map(([k, v]) => { const [month, name] = k.split("\u0000"); return { month, name, spend: r2(v) }; });
-  return { accountId: cfg.customerId, coveredFrom, coveredMonths: coveredSet, spend, lsa, lsaCredits, campaigns, timeZone: tz };
+  return { accountId: cfg.customerId, coveredFrom, coveredMonths: coveredSet, spend, lsa, lsaCredited, lsaEstCredits, campaigns, timeZone: tz };
 }
 
 /** The LSA lead in Google's records for each of these customers (matched by phone during the nightly pull). */

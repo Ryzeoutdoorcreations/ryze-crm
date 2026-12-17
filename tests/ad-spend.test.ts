@@ -11,14 +11,15 @@ test("a month uses Google's numbers only once it is synced from its 1st", () => 
   assert.equal(monthCovered(null, "2026-12"), false);
 });
 
-test("LSA average = spend ÷ charged leads; credited leads come off at that average", () => {
+test("LSA average = spend ÷ charged leads; credits are an estimate and never reduce spend", () => {
   const m = lsaMonth(175, [{ charged: true, creditState: null }, { charged: true, creditState: "CREDITED" }, { charged: false, creditState: null }]);
-  assert.deepEqual(m, { cost: 175, charged: 2, credited: 1, avg: 87.5, credits: 87.5, net: 87.5 });
+  assert.deepEqual(m, { cost: 175, charged: 2, credited: 1, avg: 87.5, estCredits: 87.5 });
+  assert.equal(m.cost, 175, "Google's spend stays exactly as reported");
+  assert.equal("net" in m, false, "no 'after credits' spend is produced");
   assert.equal(lsaMonth(100, []).avg, null);
-  assert.equal(lsaMonth(100, []).net, 100);
-  assert.equal(lsaMonth(0, [{ charged: true, creditState: "CREDITED" }]).net, 0);
-  // Pending review isn't a credit yet.
-  assert.equal(lsaMonth(90, [{ charged: true, creditState: "PENDING" }, { charged: true, creditState: null }]).credits, 0);
+  assert.equal(lsaMonth(0, [{ charged: true, creditState: "CREDITED" }]).estCredits, 0);
+  // Pending review isn't a credit.
+  assert.equal(lsaMonth(90, [{ charged: true, creditState: "PENDING" }, { charged: true, creditState: null }]).estCredits, 0);
 });
 
 test("lead cost: LSA is always the month's average, never a per-lead price", () => {

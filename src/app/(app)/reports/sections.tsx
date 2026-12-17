@@ -119,10 +119,15 @@ export async function SourcesSection({ p, canEdit }: { p: ReportPeriod; canEdit:
       </Note>
       {r.google.coveredMonths.length > 0 && (
         <Note>
-          <b>From Google Ads:</b> for {r.google.coveredMonths.map(monthLabel).join(", ")}, Google LSA and Google Ads spend comes straight from Google Ads (synced every night, for
-          the exact days of this period) instead of the typed box, so it isn&apos;t counted twice. LSA spend is after leads Google credited back
-          {r.google.lsaCredits > 0 ? <> (about {usd(r.google.lsaCredits, 2)} this period)</> : null}. Google doesn&apos;t give the price of each LSA lead, so credits are estimated at
-          the month&apos;s LSA average: {r.google.lsa.map((m) => `${monthLabel(m.month)} ${m.avg !== null ? `${usd(m.avg, 2)} per charged lead (${m.charged} charged, ${m.credited} credited)` : "no charged leads yet"}`).join("; ")}.
+          <b>From Google Ads:</b> for {r.google.coveredMonths.map(monthLabel).join(", ")}, Google LSA and Google Ads spend is Google&apos;s own number (synced every night,
+          for the exact days of this period) instead of the typed box, so it isn&apos;t counted twice. LSA average per charged lead:{" "}
+          {r.google.lsa.map((m) => `${monthLabel(m.month)} ${m.avg !== null ? `${usd(m.avg, 2)} (${m.charged} charged, ${m.credited} credited back)` : "no charged leads yet"}`).join("; ")}.
+          {r.google.lsaCredited > 0 && (
+            <span className="mt-1 block rounded-md bg-amber-50 px-2 py-1 text-amber-900" data-testid="lsa-credit-flag">
+              ⚠ {r.google.lsaCredited} LSA lead{r.google.lsaCredited === 1 ? " was" : "s were"} credited back this period (an <b>estimated</b> {usd(r.google.lsaEstCredits, 2)} at the
+              month&apos;s average; Google doesn&apos;t give exact per-lead prices). Google doesn&apos;t say whether its spend number already takes credits out, so RyzeOS
+              does <b>not</b> subtract them: the spend above is exactly what Google reports. Check Google&apos;s billing for the credit amounts.
+            </span>)}
         </Note>
       )}
     </div>
@@ -406,7 +411,8 @@ export async function LeadCostsSection({ p }: { p: ReportPeriod }) {
       )}
       <Note>
         One row per lead that came in during this period. <b>Google LSA</b>: Google doesn&apos;t give the price of each LSA lead, so a charged LSA lead shows the
-        month&apos;s <b>average</b> (LSA spend that month ÷ leads Google charged); a lead Google didn&apos;t charge or credited back shows $0. LSA leads are matched to
+        month&apos;s <b>average</b> (LSA spend that month ÷ leads Google charged); a lead Google didn&apos;t charge shows $0, and one Google credited back shows $0 with
+        &ldquo;Credited back&rdquo; (the month&apos;s spend isn&apos;t reduced for it, so these rows can add up to less than the spend). LSA leads are matched to
         Google&apos;s records by phone number. <b>Google Ads</b>: when the deal&apos;s campaign matches a Google Ads campaign, it&apos;s that campaign&apos;s spend
         that month ÷ its leads. Anything else shows its source&apos;s average for the period (the &ldquo;Per lead&rdquo; on Lead sources), or — when no spend was entered.
       </Note>

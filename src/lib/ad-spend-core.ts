@@ -5,8 +5,10 @@
  * - A month uses the synced Google spend for a source once RyzeOS has synced that whole month (from its first day);
  *   until then it uses what the office typed. Never both, so nothing is counted twice.
  * - LSA cost is always an AVERAGE: Google doesn't give the price of each LSA lead (only whether it was charged and
- *   whether it was credited back). Average = LSA spend in the month ÷ leads Google charged that month. Leads Google
- *   credited back count $0, and their estimated cost (that average) comes off the month's LSA spend.
+ *   whether it was credited back). Average = LSA spend in the month ÷ leads Google charged that month.
+ * - Spend totals are Google's own number (metrics.cost_micros) and are never reduced by credits. Google's docs don't say
+ *   whether that number already takes out credited leads (David asked 2026-12-17 to check; checked, not documented), so
+ *   credits are shown apart as an ESTIMATE (credited leads × the month's average), never subtracted from spend.
  */
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -14,18 +16,18 @@ const r2 = (v: number) => Math.round(v * 100) / 100;
 /** "2026-12" is covered when synced data starts on or before "2026-12-01". */
 export const monthCovered = (coveredFrom: string | null | undefined, month: string) => !!coveredFrom && coveredFrom <= `${month}-01`;
 
-export type LsaMonth = { cost: number; charged: number; credited: number; avg: number | null; credits: number; net: number };
+export type LsaMonth = { cost: number; charged: number; credited: number; avg: number | null; estCredits: number };
 
 /**
  * One month of LSA: Google's spend for it and the LSA leads it charged / credited (by the day the lead came in).
- * avg = cost ÷ charged; credits = credited × avg (estimated); net = cost − credits.
+ * avg = cost ÷ charged. estCredits = credited × avg, an estimate for display only: it is never taken off cost.
  */
 export function lsaMonth(cost: number, leads: { charged: boolean; creditState: string | null }[]): LsaMonth {
   const charged = leads.filter((l) => l.charged).length;
   const credited = leads.filter((l) => l.charged && l.creditState === "CREDITED").length;
   const avg = charged ? r2(cost / charged) : null;
-  const credits = avg !== null ? r2(Math.min(cost, credited * avg)) : 0;
-  return { cost: r2(cost), charged, credited, avg, credits, net: r2(cost - credits) };
+  const estCredits = avg !== null ? r2(Math.min(cost, credited * avg)) : 0;
+  return { cost: r2(cost), charged, credited, avg, estCredits };
 }
 
 export type CostBasis = "lsa_avg" | "lsa_credited" | "lsa_not_charged" | "campaign_avg" | "source_avg" | "none";

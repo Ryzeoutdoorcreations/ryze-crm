@@ -1,0 +1,16 @@
+{
+  "_comment": "Made-up Google Ads REST search rows for local_services_lead (not real leads). 555-01xx numbers are reserved for fiction.",
+  "results": [
+    { "localServicesLead": { "resourceName": "customers/1234567890/localServicesLeads/9001", "id": "9001", "categoryId": "xcat:service_area_business_landscaper", "serviceId": "artificial_turf_installation", "leadType": "PHONE_CALL", "leadStatus": "NEW", "creationDateTime": "2026-12-16 09:15:00", "locale": "en", "leadCharged": true, "creditDetails": { "creditState": "UNKNOWN" },
+      "contactDetails": { "consumerName": "JANE q. tester", "phoneNumber": "(480) 555-0101" } } },
+    { "localServicesLead": { "resourceName": "customers/1234567890/localServicesLeads/9002", "id": "9002", "categoryId": "xcat:service_area_business_landscaper", "serviceId": "pavers", "leadType": "MESSAGE", "leadStatus": "ACTIVE", "creationDateTime": "2026-12-16 10:02:11", "locale": "en", "leadCharged": false,
+      "contactDetails": { "consumerName": "", "email": "sample.lead@example.com" } } },
+    { "localServicesLead": { "resourceName": "customers/1234567890/localServicesLeads/9003", "id": "9003", "leadType": "PHONE_CALL", "leadStatus": "WIPED_OUT", "creationDateTime": "2026-12-16 11:00:00", "leadCharged": true } },
+    { "localServicesLead": { "resourceName": "customers/1234567890/localServicesLeads/9004", "id": "9004", "leadType": "BOOKING", "leadStatus": "BOOKED", "creationDateTime": "2026-12-16 12:30:00", "leadCharged": true, "creditDetails": { "creditState": "CREDITED", "creditStateLastUpdateDateTime": "2026-12-16 18:00:00" },
+      "contactDetails": { "consumerName": "Sam O'Brien-Lee", "phoneNumber": "+14805550104", "email": "sam@example.com" } } },
+    { "localServicesLead": { "resourceName": "customers/1234567890/localServicesLeads/9005", "id": "9005", "leadType": "PHONE_CALL", "leadStatus": "NEW", "creationDateTime": "2026-12-16 13:00:00", "leadCharged": false,
+      "contactDetails": { "consumerName": "No Contact" } } },
+    { "localServicesLead": { "resourceName": "customers/1234567890/localServicesLeads/9006", "id": "9006", "leadType": "PHONE_CALL", "leadStatus": "DISABLED", "creationDateTime": "2026-12-16 14:00:00",
+      "contactDetails": { "consumerName": "Disabled Lead", "phoneNumber": "4805550106" } } }
+  ]
+}

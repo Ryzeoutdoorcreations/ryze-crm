@@ -11,7 +11,7 @@ import { canChangeRep } from "@/lib/reps";
 import { onMyWayMessage } from "@/lib/customer-messages";
 import { activeRun, notePracticeCustomer } from "@/lib/tutorial-runs";
 import { qualifyingFromForm } from "@/lib/qualify";
-import { assignAppointmentRep, setAppointmentShadows, rescheduleAppointment, setAppointmentNotes, bookAppointment, createLead, logContact, markLeadLost, moveLeadByHand, setAppointmentStatus, setAppointmentStatusOrIssue, issueUnconfirmed, setCallOutcome, markBadData, sendLeadToSales, CONTACT_OUTCOMES, type ContactOutcome } from "@/lib/leads";
+import { assignAppointmentRep, setAppointmentShadows, rescheduleAppointment, setAppointmentNotes, bookAppointment, createLead, logContact, markLeadLost, moveLeadByHand, setAppointmentStatus, setAppointmentStatusOrIssue, deleteAppointment, canDeleteAppointment, issueUnconfirmed, setCallOutcome, markBadData, sendLeadToSales, CONTACT_OUTCOMES, type ContactOutcome } from "@/lib/leads";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const refresh = () => { revalidatePath("/leads"); revalidatePath("/new-leads"); revalidatePath("/pipeline"); revalidatePath("/calendar"); revalidatePath("/schedule"); revalidatePath("/customers", "layout"); };
@@ -310,6 +310,16 @@ export async function updateAppointmentNotesAction(formData: FormData) {
   await setAppointmentNotes(id, str(formData, "notes") || null, session.user.id);
   refresh();
   redirect(`${back}${sep}apptSaved=1#appointments`);
+}
+
+/** 🗑 Delete appointment on the customer page (David 2026-12-16): Owner/Admin, the customer stays. */
+export async function deleteAppointmentAction(formData: FormData) {
+  const session = await requireAccess("scheduling", "edit");
+  const id = str(formData, "appointmentId");
+  if (!canDeleteAppointment(session.user.role.key)) throw new Error("Only the Owner or an Admin can delete an appointment.");
+  const a = await deleteAppointment(id, session.user.id);
+  refresh();
+  redirect(`/customers/${a.customerId}?apptDeleted=1#appointments`);
 }
 
 /** Lead pipeline board: a card dragged to Attempting, Follow up or Not interested. Booked opens the booking form instead. */

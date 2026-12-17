@@ -474,6 +474,32 @@ export async function sendLeadToSales(opportunityId: string, stageKey: string, r
   return stage;
 }
 
+/** Delete one appointment for good, keeping the customer (David 2026-12-16): Owner and Admin only. */
+export const canDeleteAppointment = (roleKey: string | null | undefined) => roleKey === "owner" || roleKey === "general_manager";
+
+/**
+ * Deletes one appointment and keeps the customer and their deal (David 2026-12-16). Nothing goes to the customer. Siro
+ * hears it as cancelled first, any Siro recording stays (unlinked), a copy goes to the audit log, the customer's timeline
+ * says it was deleted, and the lead goes back to Follow up like a cancel when it has no other upcoming appointment.
+ */
+export async function deleteAppointment(appointmentId: string, userId: string) {
+  const a = await db.appointment.findUniqueOrThrow({ where: { id: appointmentId }, include: { assignedTo: { select: { name: true } }, shadows: { select: { id: true } } } });
+  if (a.status !== "cancelled") {
+    await db.appointment.update({ where: { id: a.id }, data: { status: "cancelled" } });
+    await pushAppointmentToSiroQuietly(a.id);
+  }
+  const when = a.startAt.toLocaleString("en-US", { timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  await db.$transaction([
+    db.callRecording.updateMany({ where: { appointmentId: a.id }, data: { appointmentId: null } }),
+    db.appointment.delete({ where: { id: a.id } }),
+    db.activity.create({ data: { type: "appointment", body: `Appointment deleted (was ${when}${a.assignedTo ? `, ${a.assignedTo.name}` : ""})`, customerId: a.customerId, opportunityId: a.opportunityId, userId } }),
+  ]);
+  const { assignedTo: _rep, ...copy } = a;
+  await audit(userId, "appointment", a.id, "delete", { ...copy, repName: _rep?.name ?? null, shadows: a.shadows.map((s) => s.id) });
+  if (a.opportunityId) await backToFollowUpIfNoAppointment(a.opportunityId, "Appointment deleted", userId);
+  return a;
+}
+
 /** Cancels an appointment without the automatic move to Follow up (the caller decides where the lead goes). */
 async function setAppointmentStatusQuiet(appointmentId: string, userId: string, note: string) {
   const a = await db.appointment.update({ where: { id: appointmentId }, data: { status: "cancelled" } });

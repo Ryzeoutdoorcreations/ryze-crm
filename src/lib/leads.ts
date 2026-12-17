@@ -483,6 +483,22 @@ async function setAppointmentStatusQuiet(appointmentId: string, userId: string, 
 }
 
 /**
+ * Changes only an appointment's notes, in place (Ron 2026-12-16: "we need a way to edit appt notes without having to create the appt
+ * again"). Any status, so the office can fix notes on a ran appointment too. The "Qualifying:" line stays on top by itself.
+ */
+export async function setAppointmentNotes(appointmentId: string, notes: string | null, userId: string | null) {
+  const a = await db.appointment.findUniqueOrThrow({ where: { id: appointmentId }, select: { id: true, type: true, opportunityId: true, notes: true } });
+  let next = notes?.trim() || null;
+  if (a.type === "sales" && a.opportunityId) {
+    const q = await db.opportunity.findUnique({ where: { id: a.opportunityId }, select: QUAL_SELECT });
+    if (q) next = withQualifyingNote(next, q);
+  }
+  if ((next ?? null) === (a.notes ?? null)) return;
+  await db.appointment.update({ where: { id: a.id }, data: { notes: next } });
+  await audit(userId, "appointment", a.id, "notes", { from: a.notes, to: next });
+}
+
+/**
  * Moves an appointment to a new start time (same length), and optionally to another rep (`repId`: a user id,
  * or null for "No rep yet"; undefined keeps the rep). Used by drag and drop on the calendar.
  */

@@ -11,7 +11,7 @@ import { canChangeRep } from "@/lib/reps";
 import { onMyWayMessage } from "@/lib/customer-messages";
 import { activeRun, notePracticeCustomer } from "@/lib/tutorial-runs";
 import { qualifyingFromForm } from "@/lib/qualify";
-import { assignAppointmentRep, setAppointmentShadows, rescheduleAppointment, bookAppointment, createLead, logContact, markLeadLost, moveLeadByHand, setAppointmentStatus, setAppointmentStatusOrIssue, issueUnconfirmed, setCallOutcome, markBadData, sendLeadToSales, CONTACT_OUTCOMES, type ContactOutcome } from "@/lib/leads";
+import { assignAppointmentRep, setAppointmentShadows, rescheduleAppointment, setAppointmentNotes, bookAppointment, createLead, logContact, markLeadLost, moveLeadByHand, setAppointmentStatus, setAppointmentStatusOrIssue, issueUnconfirmed, setCallOutcome, markBadData, sendLeadToSales, CONTACT_OUTCOMES, type ContactOutcome } from "@/lib/leads";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const refresh = () => { revalidatePath("/leads"); revalidatePath("/new-leads"); revalidatePath("/pipeline"); revalidatePath("/calendar"); revalidatePath("/schedule"); revalidatePath("/customers", "layout"); };
@@ -293,12 +293,23 @@ export async function updateAppointmentAction(formData: FormData) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) throw new Error("Pick a date and time.");
     const rep = session.user.role.ownRecordsOnly || !formData.has("repId") ? undefined : str(formData, "repId") || null;
     await rescheduleAppointment(id, new Date(`${date}T${time}:00-07:00`), rep, session.user.id,
-      { minutes: Number(str(formData, "minutes")) || undefined, notes: str(formData, "notes") || null });
+      { minutes: Number(str(formData, "minutes")) || undefined, notes: formData.has("notes") ? str(formData, "notes") || null : undefined });
   } catch (e) {
     redirect(`${back}${sep}apptError=${encodeURIComponent((e as Error).message)}`);
   }
   refresh();
   redirect(`${back}${sep}apptSaved=1`);
+}
+
+/** Customer page appointment card: ✏️ Edit notes. Saves only the notes, so nothing else about the appointment changes. */
+export async function updateAppointmentNotesAction(formData: FormData) {
+  const session = await requireAccess("scheduling", "edit");
+  const id = str(formData, "appointmentId"), back = str(formData, "back") || "/schedule";
+  await ownAppointment(session, id, { running: true });
+  const sep = back.includes("?") ? "&" : "?";
+  await setAppointmentNotes(id, str(formData, "notes") || null, session.user.id);
+  refresh();
+  redirect(`${back}${sep}apptSaved=1#appointments`);
 }
 
 /** Lead pipeline board: a card dragged to Attempting, Follow up or Not interested. Booked opens the booking form instead. */

@@ -429,11 +429,13 @@ function autoSpot(kind: Kind, shapes: Shape[], ft: Map<string, XY[]>, products: 
 
 type ViewName = "corner" | "top" | "eye";
 
-export function Yard3DView({ data, products, symbols, designs, canEdit, onModels, onPiece, onClose, stoneColors = STONE_COLORS }: {
+export function Yard3DView({ data, products, symbols, designs, canEdit, onModels, onPiece, onClose, stoneColors = STONE_COLORS, backLabel = "Drawing" }: {
   data: DrawingData; products: Map<string, YardProduct>; symbols: Map<string, DrawSymbol>; designs: YardDesigns; canEdit: boolean;
   /** Stacked stone colours for stone-faced walls (Settings › BBQ island designer) */
   stoneColors?: { name: string; hex: string; img?: string }[];
   onModels: (m: ModelSpot[]) => void; onPiece?: (m: PieceMove) => void; onClose: () => void;
+  /** The close button's words (the customer portal says "My Design") */
+  backLabel?: string;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const api = useRef<{ view: (v: ViewName) => void; turn: (deg: number) => void; reset: () => void; remove: () => void; restore: (k: Kind) => void; picture: () => string | null; yard: () => THREE.Object3D } | null>(null);
@@ -917,7 +919,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
   return (
     <div className="fixed inset-0 z-[1200] flex flex-col bg-[#dfe9f3]" data-testid="yard-3d">
       <header className="flex items-center gap-2 bg-white px-2 pb-2 pt-[calc(0.5rem+env(safe-area-inset-top))] shadow-sm sm:px-3">
-        <button onClick={onClose} className="rounded-xl px-3 py-2 text-sm font-semibold text-violet-700 hover:bg-violet-50">‹ Drawing</button>
+        <button onClick={onClose} className="rounded-xl px-3 py-2 text-sm font-semibold text-violet-700 hover:bg-violet-50">‹ {backLabel}</button>
         <h2 className="min-w-0 flex-1 truncate text-center text-base font-bold text-slate-900">3D view</h2>
         <ArButton name="Yard design" label="📱 In your yard" getModel={() => api.current?.yard() ?? null}
           className={`${btn} bg-violet-700 text-white disabled:opacity-60`} />
@@ -951,7 +953,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
             </div>
           ) : (
             <p className="pointer-events-none rounded-full bg-white/85 px-4 py-1.5 text-center text-xs font-medium text-slate-700 shadow">
-              Drag to turn · pinch to zoom{designs.pergola || designs.bbq || hasPlants ? " · tap one to move or delete it" : ""}</p>
+              Drag to turn · pinch to zoom{canEdit && (designs.pergola || designs.bbq || hasPlants) ? " · tap one to move or delete it" : ""}</p>
           )}
         </div>
       </div>

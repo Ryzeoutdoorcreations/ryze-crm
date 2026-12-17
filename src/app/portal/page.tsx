@@ -6,17 +6,21 @@ import { portalCustomerId } from "@/lib/portal";
 import { getSession } from "@/lib/auth";
 import { loadPortal, PORTAL_STEPS, QUOTE_STATUS, CONTRACT_STATUS, TZ, type PortalData } from "@/lib/portal-view";
 import { PublicGallery } from "@/components/photos/public-gallery";
+import { PortalYard3D } from "@/components/portal-yard-3d";
+import { PergolaShowcase } from "@/components/pergola/pergola-showcase";
+import { BbqShowcase } from "@/components/bbq/bbq-showcase";
 import { requestLinkAction, requestServiceAction, sendPortalMessageAction, signOutAction } from "./actions";
 
 /*
  * The customer portal (David 2026-12-01). Signed out: the "send me a link" form. Signed in: one page with five tabs,
- * Home / Documents / Photos / Warranty / Messages (?tab=). Phone first, always light, Ryze purple.
+ * Home / My Design / Documents / Photos / Warranty / Messages (?tab=). Phone first, always light, Ryze purple.
  */
 
-const TABS = { home: "Home", docs: "Documents", photos: "Photos", warranty: "Warranty", messages: "Messages" } as const;
+const TABS = { home: "Home", design: "My Design", docs: "Documents", photos: "Photos", warranty: "Warranty", messages: "Messages" } as const;
 type Tab = keyof typeof TABS;
 const ICONS: Record<Tab, string> = {
   home: "M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",
+  design: "M4 20l4-1 11-11-3-3L5 16zM14 7l3 3M3 21h18",
   docs: "M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm7 0v5h5M9 13h6M9 17h6",
   photos: "M4 6h3l2-2h6l2 2h3a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zm8 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
   warranty: "M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6zm-3.5 9 2.5 2.5 5-5",
@@ -68,6 +72,7 @@ export default async function Portal({ searchParams }: { searchParams: Promise<S
         {sp.ok && <p className="rounded-xl bg-green-50 p-4 text-green-800 ring-1 ring-green-200">{sp.ok === "sent" ? "Message sent. We'll get back to you soon." : sp.ok}</p>}
         {sp.error && <p className="rounded-xl bg-red-50 p-4 text-red-800 ring-1 ring-red-200">{sp.error}</p>}
         {tab === "home" && <Home d={d} />}
+        {tab === "design" && <Design d={d} />}
         {tab === "docs" && <Documents d={d} />}
         {tab === "photos" && <Photos d={d} />}
         {tab === "warranty" && <Warranty d={d} phone={coPhone ? fmtPhone(String(coPhone)) : null} />}
@@ -76,10 +81,10 @@ export default async function Portal({ searchParams }: { searchParams: Promise<S
       </div>
 
       <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] sm:hidden" aria-label="Portal">
-        <ul className="grid grid-cols-5">
+        <ul className="grid grid-cols-6">
           {(Object.keys(TABS) as Tab[]).map((t) => (
             <li key={t}><Link href={t === "home" ? "/portal" : `/portal?tab=${t}`} className={`flex flex-col items-center gap-0.5 py-2 text-[11px] font-medium ${t === tab ? "text-violet-700" : "text-slate-500"}`}>
-              <Icon d={ICONS[t]} />{TABS[t]}</Link></li>))}
+              <Icon d={ICONS[t]} /><span className="truncate">{TABS[t]}</span></Link></li>))}
         </ul>
       </nav>
     </main>
@@ -172,6 +177,7 @@ function Home({ d }: { d: PortalData }) {
     </section>
 
     <section className="grid grid-cols-2 gap-3">
+      <Tile href="/portal?tab=design" icon={ICONS.design} title="My Design" sub={designCount(d) ? "2D, 3D & measurements" : "Coming soon"} />
       <Tile href="/portal?tab=docs" icon={ICONS.docs} title="Documents" sub={`${d.contracts.length + d.quotes.length + d.invoices.length} on file`} />
       <Tile href="/portal?tab=photos" icon={ICONS.photos} title="Photos" sub={d.photos.length ? `${d.photos.length} from your project` : "Coming soon"} />
       <Tile href="/portal?tab=warranty" icon={ICONS.warranty} title="Warranty" sub={d.finished.length ? "Coverage & service" : "Starts when we finish"} />
@@ -268,6 +274,63 @@ function Documents({ d }: { d: PortalData }) {
   </>);
 }
 
+// ── My Design ──────────────────────────────────────────────────
+
+function Design({ d }: { d: PortalData }) {
+  const many = d.designs.length > 1;
+  const count = designCount(d);
+  return (<>
+    <h1 className="text-2xl font-bold text-slate-900">My Design</h1>
+    {count ? (<>
+      <p className="-mt-3 text-sm text-slate-500">The design for your new outdoor space. Turn it around in 3D and check the measurements.</p>
+      {d.designs.map((q) => (
+        <div key={q.quoteId} className="space-y-5">
+          {many && <h2 className="px-1 text-lg font-semibold text-slate-900">{q.title}</h2>}
+          {q.drawings.map((g) => (
+            <section key={g.id} className={card}>
+              <p className="text-xs font-semibold uppercase tracking-wide text-violet-700">Site plan</p>
+              <h3 className="mt-0.5 text-lg font-semibold text-slate-900">{g.name}</h3>
+              <a href={g.imageUrl} target="_blank" rel="noopener" className="mt-3 block overflow-hidden rounded-xl bg-slate-50 ring-1 ring-slate-200">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={g.imageUrl} alt={`${g.name} (2D plan with measurements)`} loading="lazy" className="max-h-[70vh] w-full object-contain" />
+              </a>
+              <p className="mt-1.5 text-xs text-slate-500">2D plan · tap to see it full size</p>
+              <div className="mt-3"><PortalYard3D data={g.data} products={g.products} symbols={g.symbols} designs={g.designs} /></div>
+              {g.measurements.length > 0 && (<div className="mt-4">
+                <h4 className="font-semibold text-slate-900">Measurements</h4>
+                <ul className="mt-2 divide-y divide-slate-100 rounded-xl ring-1 ring-slate-200">
+                  {g.measurements.map((m) => <li key={m.name} className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm">
+                    <span className="min-w-0 text-slate-700">{m.name}</span><span className="shrink-0 font-semibold text-slate-900">{m.value}</span></li>)}
+                </ul>
+                <p className="mt-1.5 text-xs text-slate-500">Measured from the design. Final numbers are confirmed on site.</p>
+              </div>)}
+            </section>))}
+          {q.pergolas.map((p, n) => (
+            <section key={`p${n}`} className={card}>
+              <p className="text-xs font-semibold uppercase tracking-wide text-violet-700">Pergola{q.pergolas.length > 1 ? ` ${n + 1}` : ""}</p>
+              <div className="mt-2"><PergolaShowcase design={p.design} palette={p.palette} imageUrl={p.imageUrl} brand="#6d28d9" /></div>
+            </section>))}
+          {q.bbq && (
+            <section className={card}>
+              <p className="text-xs font-semibold uppercase tracking-wide text-violet-700">Outdoor kitchen & fire pit</p>
+              <div className="mt-2"><BbqShowcase design={q.bbq.design} palette={q.bbq.palette} accessories={q.bbq.accessories} imageUrl={q.bbq.imageUrl} brand="#6d28d9" /></div>
+            </section>)}
+          {q.pictures.map((g) => (
+            <section key={g.id} className={card}>
+              <p className="text-xs font-semibold uppercase tracking-wide text-violet-700">{g.label}</p>
+              <a href={g.url} target="_blank" rel="noopener" className="mt-3 block overflow-hidden rounded-xl bg-slate-50 ring-1 ring-slate-200">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={g.url} alt={g.label} loading="lazy" className="max-h-[70vh] w-full object-contain" />
+              </a>
+            </section>))}
+        </div>))}
+      {d.photos.length > 0 && <Link href="/portal?tab=photos" className="block text-center font-semibold text-violet-700">See your yard photos ›</Link>}
+    </>) : <p className={`${card} text-center text-slate-600`}>Your design will show up here once your sales rep builds it with you.</p>}
+  </>);
+}
+
+const designCount = (d: PortalData) => d.designs.reduce((t, q) => t + q.drawings.length + q.pergolas.length + (q.bbq ? 1 : 0) + q.pictures.length, 0);
+
 // ── Photos ─────────────────────────────────────────────────────────────────────
 
 const PHASE_ORDER = ["after", "during", "before", "site_survey", "issue"];
@@ -284,7 +347,7 @@ function Photos({ d }: { d: PortalData }) {
     {d.photos.length ? (<>
       <p className="-mt-3 text-sm text-slate-500">Tap a photo to see it full size.</p>
       <div className="-mt-4"><PublicGallery token="" base="/portal/photo" groups={[...groups].map(([title, list]) => ({ title, items: list.map((p) => ({ id: p.id, video: p.kind === "video", caption: p.caption ?? p.requirement?.name ?? null, v: p.markedUp ? 2 : 1 })) }))} /></div>
-    </>) : <p className={`${card} text-center text-slate-600`}>Your project photos will show up here. Our crew shares the best before, during and after shots.</p>}
+    </>) : <p className={`${card} text-center text-slate-600`}>Your project photos will show up here. Your sales rep&apos;s yard photos show up here, then our crew&apos;s before, during and after shots.</p>}
   </>);
 }
 

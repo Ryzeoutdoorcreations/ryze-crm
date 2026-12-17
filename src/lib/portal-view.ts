@@ -6,6 +6,7 @@
 import "server-only";
 import { db } from "./db";
 import { READY } from "./photos";
+import { portalDesigns } from "./portal-designs";
 import { invoiceToken, loadInvoice } from "./invoice-view";
 import { jobCoverage, warrantyConfig, warrantyStart, serviceState } from "./warranty";
 
@@ -28,9 +29,12 @@ const STAGE_STEP: Record<string, { step: number; say: string }> = {
 export const stageForCustomer = (key: string | null | undefined) => STAGE_STEP[key ?? ""] ?? { step: 1, say: "Your project is booked. We'll keep you posted here." };
 
 const APPT_NAMES: Record<string, string> = { sales: "Design appointment", measure: "Measure visit", install: "Install", service: "Service visit" };
-const QUOTE_SHOWN = ["sent", "viewed", "changes_requested", "approved", "converted"];
+export const QUOTE_SHOWN = ["sent", "viewed", "changes_requested", "approved", "converted"];
 export const QUOTE_STATUS: Record<string, string> = { sent: "Ready for you", viewed: "Ready for you", changes_requested: "Changes requested", approved: "Approved", converted: "Approved" };
 export const CONTRACT_STATUS: Record<string, string> = { sent: "Ready to sign", viewed: "Ready to sign", signed: "Signed" };
+
+/** Photos the customer can see: the rep's site survey photos (not punch list ones) plus any photo the team shared. */
+export const PORTAL_PHOTOS = { AND: [{ OR: [{ shared: true }, { phase: "site_survey", punchItemId: null }] }] };
 
 export type Upcoming = { at: Date; allDay: boolean; title: string; detail: string | null };
 
@@ -52,7 +56,9 @@ export async function loadPortal(customerId: string) {
       select: { type: true, startAt: true, assignedTo: { select: { name: true } } } }),
     db.serviceCall.findMany({ where: { customerId }, orderBy: { createdAt: "desc" }, select: { id: true, number: true, issue: true, status: true, createdAt: true,
       job: { select: { visits: { select: { startAt: true, completedAt: true, allDay: true } } } } } }),
-    db.jobPhoto.findMany({ where: { customerId, shared: true, ...READY }, orderBy: [{ takenAt: "asc" }, { createdAt: "asc" }],
+    // David (2026-12-16): the sales rep's install photos (Site survey tag, e.g. the yard photos taken at Pick install date) show
+    // automatically. Every other photo (crew before/during/after, Issue) still shows only when the team shares it.
+    db.jobPhoto.findMany({ where: { customerId, ...PORTAL_PHOTOS, ...READY }, orderBy: [{ takenAt: "asc" }, { createdAt: "asc" }],
       select: { id: true, phase: true, caption: true, kind: true, markedUp: true, requirement: { select: { name: true } } } }),
     db.textMessage.findMany({ where: { customerId }, orderBy: { sentAt: "desc" }, take: 60, select: { id: true, direction: true, body: true, mediaUrls: true, sentAt: true, status: true } }),
   ]);
@@ -86,6 +92,9 @@ export async function loadPortal(customerId: string) {
   }
   upcoming.sort((a, b) => +a.at - +b.at);
 
+  // My Design tab (David, 2026-12-16): the design in 2D and 3D with measurements (src/lib/portal-designs.ts).
+  const designs = await portalDesigns(customerId, quotes).catch((e) => { console.error("portal designs", e); return []; });
+
   // Warranty: each finished project's coverage, by category.
   const cfg = await warrantyConfig();
   const warranty = [];
@@ -102,7 +111,7 @@ export async function loadPortal(customerId: string) {
     finished: finished.map((j) => ({ id: j.id, number: j.number, title: j.title ?? `Project #${j.number}`, completedAt: warrantyStart(j) })),
     quotes, contracts, invoices, upcoming,
     serviceCalls: serviceCalls.map((s) => ({ id: s.id, number: s.number, issue: s.issue, createdAt: s.createdAt, state: serviceState(s) })),
-    photos, texts: texts.reverse(), warranty, warrantyCfg: { exclusions: cfg.exclusions, fee: cfg.assessmentFee },
+    photos, designs, texts: texts.reverse(), warranty, warrantyCfg: { exclusions: cfg.exclusions, fee: cfg.assessmentFee },
     owed: invoices.reduce((s, i) => s + i.owed, 0),
   };
 }

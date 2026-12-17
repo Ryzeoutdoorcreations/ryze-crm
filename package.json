@@ -10,7 +10,8 @@
     "seed": "tsx prisma/seed.ts",
     "import:jobber": "tsx scripts/import-jobber.ts",
     "postinstall": "prisma generate",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "test:lsa": "tsx --test src/lib/lsa-ghl/__tests__/*.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",

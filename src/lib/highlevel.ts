@@ -103,3 +103,17 @@ export async function ghlStatus() {
     return { keys, ok: true, error: null, readTexts: read === null, readError: read };
   } catch (e) { return { keys, ok: false, error: (e as Error).message, readTexts: false, readError: null }; }
 }
+
+// ── Used only by the LSA → GoHighLevel sync (src/lib/lsa-ghl), which is off by default. Needs the token's
+// contacts.write scope (upsert + notes) and opportunities.write only if a pipeline + stage are set for it.
+/** POST /contacts/upsert with a full body (GoHighLevel matches on phone/email). `isNew` is GoHighLevel's "new" flag. */
+export async function ghlUpsertContact(body: Record<string, unknown>) {
+  const r = await call<{ contact?: { id?: string }; new?: boolean }>("/contacts/upsert", { method: "POST", body: JSON.stringify(body) });
+  return { contactId: r.contact?.id ?? "", isNew: r.new === true };
+}
+export async function ghlAddNote(contactId: string, body: string) {
+  await call(`/contacts/${encodeURIComponent(contactId)}/notes`, { method: "POST", body: JSON.stringify({ body }) });
+}
+export async function ghlCreateOpportunity(body: Record<string, unknown>) {
+  await call("/opportunities/", { method: "POST", body: JSON.stringify(body) });
+}

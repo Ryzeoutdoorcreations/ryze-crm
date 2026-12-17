@@ -1,10 +1,11 @@
 import type { ReactNode } from "react";
 import { requireAccess } from "@/lib/auth";
 import { redirect } from "next/navigation";
-import { ghlAddLeadsAction, arcsiteOwnerAction, arcsitePullAction, goodleapCategoryAction, googleAdsAccountAction, googleAdsDisconnectAction, googleAdsSyncAction, integrationSwitchAction, quickbooksConfigAction, quickbooksDisconnectAction, quickbooksSyncAction, siroPushUpcomingAction, testEmailAction, testTextAction } from "./actions";
+import { ghlAddLeadsAction, arcsiteOwnerAction, arcsitePullAction, goodleapCategoryAction, googleAdsAccountAction, googleAdsDisconnectAction, googleAdsSyncAction, integrationSwitchAction, lsaGhlConfigAction, lsaGhlPreviewAction, quickbooksConfigAction, quickbooksDisconnectAction, quickbooksSyncAction, siroPushUpcomingAction, testEmailAction, testTextAction } from "./actions";
 import { qboStatus } from "@/lib/quickbooks";
 import { gcalConnections, gcalKeysSet, gcalRedirectUri } from "@/lib/google-calendar";
 import { adsRedirectUri, adsStatus } from "@/lib/google-ads";
+import { lsaGhlStatus } from "@/lib/lsa-ghl/server";
 import { showCustomerId } from "@/lib/google-ads-core";
 import { emailStatus } from "@/lib/email";
 import { goodleapStatus } from "@/lib/goodleap";
@@ -100,6 +101,30 @@ function IntegrationCard({ id, title, state, owner, status, children }: { id: In
     </section>);
 }
 
+/** LSA leads → GoHighLevel (Nico's sync, ported). Off by default; shows exactly what's needed before it can send anything. */
+function LsaGhlSection({ s }: { s: Awaited<ReturnType<typeof lsaGhlStatus>> }) {
+  const az = (d: string) => new Date(d).toLocaleString("en-US", { timeZone: "America/Phoenix", dateStyle: "medium", timeStyle: "short" });
+  return (
+    <div className="space-y-3 border-t border-slate-100 pt-3 text-sm" id="lsaghl" data-testid="lsaghl">
+      <p className="font-medium text-slate-800">LSA leads → GoHighLevel <span className={`ml-1 rounded-full px-2 py-0.5 text-xs ${s.live ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-600"}`}>{s.live ? "On" : "Off"}</span></p>
+      <p className="text-slate-600">Puts each new Google LSA lead into GoHighLevel as a contact (source &quot;Google LSA&quot;, tags <code>lsa lead</code>, <code>google lsa</code>, <code>ryze</code> + <code>lsa phone call</code> / <code>lsa message</code> / <code>lsa booking</code>) with a note: lead type, time, charged by Google yes/no, credit, call length + recording, message text. Your GoHighLevel workflow then sends it to RyzeOS like any other lead, so it isn&apos;t added twice. Each LSA lead is sent once. Nothing runs on a schedule yet.</p>
+      {!s.live && <p className="text-amber-800">Still needed before it sends anything: {s.missing.join(" · ")}.</p>}
+      <form action={lsaGhlConfigAction} className="space-y-2">
+        <label className="flex items-center gap-2"><input type="checkbox" name="enabled" defaultChecked={s.cfg.enabled} className="h-5 w-5" /> <span>Send LSA leads to GoHighLevel</span></label>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="text-xs text-slate-600">GoHighLevel pipeline ID (optional, makes an opportunity for new contacts)
+            <input name="pipelineId" defaultValue={s.cfg.pipelineId} placeholder="Leave blank for none" className="mt-1 block w-full rounded-md border border-slate-300 px-2 py-2 text-sm" /></label>
+          <label className="text-xs text-slate-600">Pipeline stage ID (needed with a pipeline)
+            <input name="stageId" defaultValue={s.cfg.stageId} placeholder="Leave blank for none" className="mt-1 block w-full rounded-md border border-slate-300 px-2 py-2 text-sm" /></label>
+        </div>
+        <button className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white">Save</button>
+      </form>
+      {s.adsReady && <form action={lsaGhlPreviewAction}><button className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700" data-testid="lsaghl-preview">Preview last 7 days (sends nothing)</button></form>}
+      <p className="text-xs text-slate-500">{["synced", "skipped", "failed"].map((k) => `${s.counts[k] ?? 0} ${k}`).join(" · ")}{s.last ? ` · last ${s.last.dryRun ? "preview" : "run"} ${az(s.last.at)}${s.last.error ? `: ${s.last.error}` : ""}` : ""}</p>
+    </div>
+  );
+}
+
 export default async function IntegrationsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string; ghlcheck?: string }> }) {
   const session = await requireAccess("settings");
   // Webhook links and keys are shown in full here: Owner only (CFO review, 2026-12-04).
@@ -115,6 +140,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
     live("email", emailStatus), live("stripe", stripeStatus), live("patriot", patriotStatus), headers()]);
   const qb = await live("quickbooks", qboStatus);
   const ads = await live("googleads", adsStatus);
+  const lsaGhl = states.googleads ? null : await lsaGhlStatus();
   // Leads from HighLevel: when the last one came in, and (on request) recent HighLevel contacts that never reached RyzeOS.
   const lastLead = states.highlevel ? null : await lastGhlLead();
   const texts = states.highlevel ? null : await textSyncStatus();
@@ -407,6 +433,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
             </div>
           </div>
         )}
+        {lsaGhl && <LsaGhlSection s={lsaGhl} />}
       </>; }}</IntegrationCard>
 
       <IntegrationCard id="googlecalendar" title="Google Calendar (staff calendars)" state={states.googlecalendar} owner={owner}

@@ -40,7 +40,7 @@ import { canEditChangeOrders, canSeeChangeOrders } from "@/lib/change-order-acce
 import { PhoneLabelList } from "@/components/phone-label-list";
 import { NoteForm } from "@/components/offline/note-form";
 import { PROPERTY_ORDER, fullAddress as addressOf } from "@/lib/properties";
-import { leadSourceId } from "@/lib/leads";
+import { canDeleteAppointment, leadSourceId } from "@/lib/leads";
 import { saveAddressAction, deleteAddressAction } from "./address-actions";
 import { archiveCustomerAction } from "./delete-actions";
 import { canArchiveCustomer, canDeleteCustomer } from "@/lib/customer-delete";
@@ -182,7 +182,7 @@ const FEW = 3;
 const TABS = ["overview", "texts", "notes", "photos", "details"] as const;
 type Tab = (typeof TABS)[number];
 
-export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; booked?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; voided?: string; qderror?: string; error?: string; n?: string; tab?: string; edit?: string; new?: string; all?: string; work?: string; reviewSent?: string; reviewError?: string; portal?: string; drawing?: string; address?: string; addrError?: string; addrSaved?: string; qualified?: string; archived?: string; followup?: string; merged?: string }> }) {
+export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptDeleted?: string; booked?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; voided?: string; qderror?: string; error?: string; n?: string; tab?: string; edit?: string; new?: string; all?: string; work?: string; reviewSent?: string; reviewError?: string; portal?: string; drawing?: string; address?: string; addrError?: string; addrSaved?: string; qualified?: string; archived?: string; followup?: string; merged?: string }> }) {
   const session = await requireAccess("customers");
   const { perms } = session;
   const { id } = await params;
@@ -626,8 +626,8 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           </section>
         )}
         {can(perms, "scheduling") && (
-          <CustomerAppointments followHref={followHref} customerId={c.id} focusId={sp.appt} canEdit={can(perms, "scheduling", "edit")} canConfirm={canConfirmAppointments(perms, session.user.role.key)} canPickRep={!session.user.role.ownRecordsOnly} canChangeRep={canChangeRep(session.user.role.key)} userId={session.user.id}
-            back={`/customers/${c.id}${sp.appt ? `?appt=${sp.appt}` : ""}`} saved={!!sp.apptSaved} booked={!!sp.booked} error={sp.apptError} />
+          <CustomerAppointments followHref={followHref} customerId={c.id} focusId={sp.appt} canEdit={can(perms, "scheduling", "edit")} canConfirm={canConfirmAppointments(perms, session.user.role.key)} canPickRep={!session.user.role.ownRecordsOnly} canChangeRep={canChangeRep(session.user.role.key)} canDelete={canDeleteAppointment(session.user.role.key)} userId={session.user.id}
+            back={`/customers/${c.id}${sp.appt ? `?appt=${sp.appt}` : ""}`} saved={!!sp.apptSaved} deleted={!!sp.apptDeleted} booked={!!sp.booked} error={sp.apptError} />
         )}
         {/* Phones and iPads: the client's notes right on Overview, so a rep sees them without opening the Notes tab (Ron 2026-12-16). */}
         {notes.length > 0 && (

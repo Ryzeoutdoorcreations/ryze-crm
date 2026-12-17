@@ -15,7 +15,8 @@ import { listReps } from "@/lib/reps";
 import { pickableReps } from "@/lib/rep-pick";
 import { regionOf } from "@/lib/geo";
 import { STATUS_WORDS, UNCONFIRMED_PILL, statusWords } from "@/lib/leads";
-import { updateAppointmentAction, updateAppointmentNotesAction } from "@/app/(app)/leads/actions";
+import { deleteAppointmentAction, updateAppointmentAction, updateAppointmentNotesAction } from "@/app/(app)/leads/actions";
+import { TrashPop } from "./quick-delete-pop";
 import { AppointmentStatusButtons } from "@/components/offline/appointment-status-buttons";
 import { splitQualifyingNote, withoutQualifyingNote } from "@/lib/qualify";
 import { CONFIRM_STATUSES } from "@/lib/permissions";
@@ -36,8 +37,8 @@ const nextFor = (a: { status: string; unconfirmedIssued: boolean }) => a.status 
  * The customer's sales appointments at the top of their page: upcoming ones (and the one opened from the
  * calendar, `focusId`), with details and an edit form for day, time, length, rep and notes.
  */
-export async function CustomerAppointments({ followHref, customerId, focusId, canEdit: canEditAny, canConfirm = false, canPickRep, canChangeRep = false, userId, back, saved, booked, error }:
-  { followHref?: string | null; customerId: string; focusId?: string; canEdit: boolean; canConfirm?: boolean; canPickRep: boolean; canChangeRep?: boolean; userId?: string; back: string; saved?: boolean; booked?: boolean; error?: string }) {
+export async function CustomerAppointments({ followHref, customerId, focusId, canEdit: canEditAny, canConfirm = false, canPickRep, canChangeRep = false, canDelete = false, userId, back, saved, booked, deleted, error }:
+  { followHref?: string | null; customerId: string; focusId?: string; canEdit: boolean; canConfirm?: boolean; canPickRep: boolean; canChangeRep?: boolean; canDelete?: boolean; userId?: string; back: string; saved?: boolean; booked?: boolean; deleted?: boolean; error?: string }) {
   const [appts, reps] = await Promise.all([
     db.appointment.findMany({
       where: { customerId, OR: [{ status: { in: ["scheduled", "confirmed"] } }, ...(focusId ? [{ id: focusId }] : [])] },
@@ -47,7 +48,8 @@ export async function CustomerAppointments({ followHref, customerId, focusId, ca
     }),
     canEditAny ? listReps() : Promise.resolve([]),
   ]);
-  if (!appts.length) return null;
+  const deletedNote = deleted && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">Appointment deleted. The customer and their deal are still here.</p>;
+  if (!appts.length) return deletedNote ? <section id="appointments">{deletedNote}</section> : null;
   const confirmedBy = await whoConfirmed(appts.filter((a) => a.status === "confirmed").map((a) => a.id));
   const busy = canChangeRep ? await busyReps(appts.filter((a) => a.status === "scheduled" || a.status === "confirmed")) : {};
   const [omwSent, omwChannel, siroOn] = await Promise.all([onMyWaySent(appts.map((a) => a.id)), messageSettings().then((m) => m.on_my_way.channel), siroReady()]);
@@ -57,6 +59,7 @@ export async function CustomerAppointments({ followHref, customerId, focusId, ca
   return (
     <section id="appointments" className="space-y-3">
       {booked && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">Appointment booked. It&apos;s on the Calendar now.</p>}
+      {deletedNote}
       {saved && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">Appointment saved.</p>}
       {error && <p className="rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800">{error}</p>}
       {appts.map((a) => {
@@ -78,6 +81,17 @@ export async function CustomerAppointments({ followHref, customerId, focusId, ca
                 <span className="text-slate-500 font-normal"> – {a.endAt.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" })}</span>
               </span>
               <span className={`text-xs rounded px-2 py-0.5 ${a.status === "confirmed" && a.unconfirmedIssued ? UNCONFIRMED_PILL : STATUS_STYLE[a.status] ?? ""}`}>{a.status === "confirmed" && a.unconfirmedIssued ? "⚠ " : ""}{statusWords(a)}</span>
+              {/* Delete just this appointment, customer stays (David 2026-12-16): Owner/Admin. */}
+              {canDelete && (
+                <span className="-my-2 ml-auto"><TrashPop label="Delete appointment">
+                  <form action={deleteAppointmentAction} className="confirm-pop-panel rounded-2xl border border-slate-200 bg-white p-5 text-left text-sm shadow-xl">
+                    <input type="hidden" name="appointmentId" value={a.id} />
+                    <p className="font-medium text-slate-900">Delete this appointment?</p>
+                    <p className="mt-1 text-slate-500">{a.startAt.toLocaleString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}{a.assignedTo ? ` with ${a.assignedTo.name}` : ""}. It comes off the Calendar for good. {a.customer.displayName} and their deal stay, and nothing is sent to them. If the lead was Booked or Confirmed, it goes back to Follow up.</p>
+                    <button className="mt-3 w-full rounded-lg bg-red-600 px-4 py-2.5 text-sm font-medium text-white">Yes, delete appointment</button>
+                  </form>
+                </TrashPop></span>
+              )}
             </div>
             <dl className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
               <div><dt className="inline text-slate-500">Rep: </dt><dd className={`inline ${a.assignedTo ? "" : "text-amber-700"}`}>{a.assignedTo?.name ?? "No rep yet"}</dd>

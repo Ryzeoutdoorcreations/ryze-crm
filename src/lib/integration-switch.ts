@@ -21,6 +21,7 @@ export const INTEGRATIONS = {
   siro: { name: "Siro", env: ["SIRO_CLIENT_ID", "SIRO_CLIENT_SECRET", "SIRO_WEBHOOK_SECRET"], settings: [] },
   highlevel: { name: "HighLevel", env: ["GHL_TOKEN", "GHL_LOCATION_ID", "GHL_API_VERSION"], settings: [] },
   googlecalendar: { name: "Google Calendar", env: ["GOOGLE_CALENDAR_CLIENT_ID", "GOOGLE_CALENDAR_CLIENT_SECRET"], settings: [] },
+  googleads: { name: "Google Ads + LSA", env: ["GOOGLE_ADS_CLIENT_ID", "GOOGLE_ADS_CLIENT_SECRET", "GOOGLE_ADS_DEVELOPER_TOKEN"], settings: ["googleads.tokens", "googleads.config", "googleads.lastRun"] },
   quickbooks: { name: "QuickBooks Online", env: ["QBO_CLIENT_ID", "QBO_CLIENT_SECRET", "QBO_SANDBOX"], settings: ["quickbooks.tokens", "quickbooks.config", "quickbooks.lastRun"] },
 } as const satisfies Record<string, { name: string; env: readonly string[]; settings: readonly string[] }>;
 

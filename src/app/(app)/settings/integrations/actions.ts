@@ -27,6 +27,8 @@ export async function integrationSwitchAction(f: FormData) {
   const key = id as keyof typeof INTEGRATIONS, name = INTEGRATIONS[key].name;
   // Removing QuickBooks also cancels the sign-in at Intuit (its saved sign-in is cleared below with its other settings).
   if (key === "quickbooks" && to === "removed") await (await import("@/lib/quickbooks")).qboDisconnect().catch(() => null);
+  // Removing Google Ads also cancels the sign-in at Google. The spend and LSA leads already pulled stay.
+  if (key === "googleads" && to === "removed") await (await import("@/lib/google-ads")).adsDisconnect().catch(() => null);
   await setIntegrationState(key, to === "on" ? null : (to as "off" | "removed"), user.id);
   // Google busy times can't be kept up to date while it's off, so they stop blocking slots (read again when it's back on).
   if (key === "googlecalendar" && to !== "on") await db.timeOff.deleteMany({ where: { source: "google" } });
@@ -159,4 +161,40 @@ export async function ghlAddLeadsAction(f: FormData) {
   }
   const msg = [`${added} lead${added === 1 ? "" : "s"} added to New leads.`, repeat ? `${repeat} already had an open deal (noted on it).` : "", failed.length ? `${failed.length} couldn't be added: ${failed[0]}` : ""].filter(Boolean).join(" ");
   redirect(`/settings/integrations?${failed.length && !added ? "error" : "ok"}=${encodeURIComponent(msg)}&ghlcheck=1#highlevel`);
+}
+
+// ───────────── Google Ads + LSA (read only) ─────────────
+
+const adsBack = (q: string): never => redirect(`/settings/integrations?${q}#googleads`);
+
+/** Which Google Ads account to read, and the manager account when access comes through one. */
+export async function googleAdsAccountAction(f: FormData) {
+  const { user } = await requireOwner();
+  const { normCustomerId } = await import("@/lib/google-ads-core");
+  const { saveAdsAccount, syncGoogleAds } = await import("@/lib/google-ads");
+  const id = normCustomerId(String(f.get("customerId") ?? "")), mgrRaw = String(f.get("loginCustomerId") ?? "").trim();
+  if (!id) adsBack(`error=${encodeURIComponent("Type the 10-digit Google Ads customer ID (like 123-456-7890).")}`);
+  if (mgrRaw && !normCustomerId(mgrRaw)) adsBack(`error=${encodeURIComponent("The manager account ID must be 10 digits too, or left blank.")}`);
+  const cfg = await saveAdsAccount(id, mgrRaw, user.id);
+  await audit(user.id, "integration", "googleads", "account", { customerId: cfg.customerId, loginCustomerId: cfg.loginCustomerId || null });
+  const run = await syncGoogleAds();
+  adsBack(run.ok ? `ok=${encodeURIComponent(`Saved. Pulled $${(run.spendTotal ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2 })} spend and ${run.lsaLeads ?? 0} LSA leads from the last 30 days.`)}`
+    : `error=${encodeURIComponent(`Saved, but the pull didn't work: ${run.error}`)}`);
+}
+
+export async function googleAdsSyncAction() {
+  const { user } = await requireOwner();
+  const { syncGoogleAds } = await import("@/lib/google-ads");
+  const run = await syncGoogleAds();
+  await audit(user.id, "integration", "googleads", "sync_now", { ok: run.ok, error: run.error ?? null, spendRows: run.spendRows ?? 0, lsaLeads: run.lsaLeads ?? 0 });
+  adsBack(run.ok ? `ok=${encodeURIComponent(`Google Ads is up to date: $${(run.spendTotal ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2 })} spend and ${run.lsaLeads ?? 0} LSA leads in the last 30 days.${run.lsaError ? ` LSA leads couldn't be read: ${run.lsaError}` : ""}`)}`
+    : `error=${encodeURIComponent(run.error ?? "The pull didn't work.")}`);
+}
+
+export async function googleAdsDisconnectAction() {
+  const { user } = await requireOwner();
+  const { adsDisconnect } = await import("@/lib/google-ads");
+  await adsDisconnect();
+  await audit(user.id, "integration", "googleads", "disconnect");
+  adsBack(`ok=${encodeURIComponent("Google Ads disconnected. Nothing in Google Ads was changed, and the spend and leads already pulled stay in RyzeOS.")}`);
 }

@@ -3404,6 +3404,89 @@ model LsaLead {
   @@index([phone])
 }
 
+// ───────────── Outside AI agents (MCP server, 2026-12-18) ─────────────
+// ChatGPT / Claude / Grok connect to /api/mcp with RyzeOS's own OAuth sign-in. Read-only tools only. See src/lib/mcp/.
+// No relations on purpose: these tables stand alone so they can be dropped without touching anything else.
+
+/// An AI app that registered itself (OAuth dynamic client registration). Registering grants nothing on its own.
+model ExternalClient {
+  id           String   @id @default(cuid())
+  /// The public client_id handed to the AI app
+  clientId     String   @unique
+  name         String
+  /// Exact redirect addresses allowed for this client (https, or localhost for testing)
+  redirectUris String[]
+  createdAt    DateTime @default(now())
+}
+
+/// One connection: a person approved one AI app on the consent screen. Revoking it ends every token in it.
+model ExternalGrant {
+  id         String    @id @default(cuid())
+  clientId   String
+  clientName String
+  userId     String
+  /// Areas this connection may read, ticked on the consent screen: sales, installs, revenue
+  scopes     String[]
+  /// The MCP server address the tokens are for (OAuth resource / audience)
+  resource   String
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+  /// Why it was revoked: by_user, by_owner, refresh_replay, code_replay, user_inactive, switched_off
+  revokedWhy String?
+
+  @@index([userId])
+}
+
+/// A one-time sign-in code (5 minutes, single use, PKCE S256). Only the hash is stored.
+model ExternalAuthCode {
+  id            String    @id @default(cuid())
+  codeHash      String    @unique
+  grantId       String
+  redirectUri   String
+  codeChallenge String
+  expiresAt     DateTime
+  usedAt        DateTime?
+}
+
+/// Access tokens (1 hour) and refresh tokens (30 days, rotated on every use). Only hashes are stored.
+model ExternalToken {
+  id        String    @id @default(cuid())
+  /// access or refresh
+  kind      String
+  tokenHash String    @unique
+  grantId   String
+  expiresAt DateTime
+  /// Refresh tokens: when it was swapped for a new pair. A second use means it was copied, so the whole connection is revoked.
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([grantId])
+}
+
+/// Activity log: one row per MCP request. Inputs are cleaned (no phone numbers or emails); answers are never stored.
+model AgentCall {
+  id        String   @id @default(cuid())
+  userId    String?
+  grantId   String?
+  /// The AI app's name as it registered (ChatGPT, Claude, Grok...)
+  client    String?
+  /// tools/call tool name, or the MCP method (initialize, tools/list)
+  tool      String
+  input     Json?
+  /// How many records came back
+  rows      Int?
+  ms        Int      @default(0)
+  /// ok, refused or error
+  status    String
+  reason    String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([grantId, createdAt])
+  @@index([userId, createdAt])
+}
+
 // ───────────── AI Command Center, phase 1 (David 2026-12-18) ─────────────
 // Verified numbers first: RyzeOS code works out every figure; no AI runs in phase 1. src/lib/command-center/.
 

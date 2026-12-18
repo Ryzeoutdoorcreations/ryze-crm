@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { requireAccess } from "@/lib/auth";
 import { redirect } from "next/navigation";
-import { ghlAddLeadsAction, arcsiteOwnerAction, arcsitePullAction, goodleapCategoryAction, googleAdsAccountAction, googleAdsDisconnectAction, googleAdsSyncAction, integrationSwitchAction, lsaGhlConfigAction, lsaGhlPreviewAction, quickbooksConfigAction, quickbooksDisconnectAction, quickbooksSyncAction, siroPushUpcomingAction, testEmailAction, testTextAction } from "./actions";
+import { ghlAddLeadsAction, arcsiteOwnerAction, arcsitePullAction, goodleapCategoryAction, googleAdsAccountAction, googleAdsDisconnectAction, googleAdsSyncAction, integrationSwitchAction, lsaGhlConfigAction, lsaGhlPreviewAction, lsaGhlReviewAction, quickbooksConfigAction, quickbooksDisconnectAction, quickbooksSyncAction, siroPushUpcomingAction, testEmailAction, testTextAction } from "./actions";
 import { qboStatus } from "@/lib/quickbooks";
 import { gcalConnections, gcalKeysSet, gcalRedirectUri } from "@/lib/google-calendar";
 import { adsRedirectUri, adsStatus } from "@/lib/google-ads";
@@ -115,10 +115,21 @@ function LsaGhlSection({ s, review }: { s: Awaited<ReturnType<typeof lsaGhlStatu
         <button className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white">Save</button>
       </form>
       {s.adsReady && <form action={lsaGhlPreviewAction}><button className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700" data-testid="lsaghl-preview">Preview last 7 days (reads Google only)</button></form>}
-      <p className="text-xs text-slate-500">{([["in_ghl", "already in GoHighLevel"], ["missing_in_ghl", "not in GoHighLevel"], ["needs_review", "need a look"], ["skipped", "skipped"], ["failed", "failed (retrying)"], ["gave_up", "gave up"]] as const).map(([k, w]) => `${s.counts[k] ?? 0} ${w}`).join(" · ")}{s.last ? ` · last ${s.last.dryRun ? "preview" : "check"} ${az(s.last.at)}${s.last.error ? `: ${s.last.error}` : ""}` : ""}</p>
-      {review.length > 0 && <ul className="space-y-1 text-xs text-slate-700" data-testid="lsaghl-review">
-        {review.map((r) => <li key={r.lsaLeadId} className="rounded-md bg-amber-50 px-2 py-1"><b>{words[r.status] ?? r.status}</b> · LSA lead {r.lsaLeadId}{r.leadType ? ` (${r.leadType.replace(/_/g, " ").toLowerCase()})` : ""} · {r.reason ?? r.error ?? ""} · {az(r.updatedAt)}</li>)}
+      <p className="text-xs text-slate-500">{([["in_ghl", "found in GoHighLevel"], ["missing_in_ghl", "not in GoHighLevel"], ["needs_review", "need a look"], ["resolved", "done"], ["skipped", "skipped"], ["failed", "failed (retrying)"], ["gave_up", "gave up"]] as const).map(([k, w]) => `${s.counts[k] ?? 0} ${w}`).join(" · ")}{s.last ? ` · last ${s.last.dryRun ? "preview" : "check"} ${az(s.last.at)}${s.last.error ? `: ${s.last.error}` : ""}` : ""}</p>
+      {review.length > 0 && <ul className="space-y-2 text-xs text-slate-700" data-testid="lsaghl-review">
+        {review.map((r) => <li key={r.lsaLeadId} className="space-y-1 rounded-md bg-amber-50 px-2 py-2" data-testid={`lsaghl-item-${r.lsaLeadId}`}>
+          <p><b>{words[r.status] ?? r.status}</b> · LSA lead {r.lsaLeadId}{r.leadType ? ` (${r.leadType.replace(/_/g, " ").toLowerCase()})` : ""} · {r.reason ?? r.error ?? ""} · {az(r.updatedAt)}</p>
+          {r.reviewNote && <p className="text-slate-600">Your note{r.reviewedAt ? ` (${az(r.reviewedAt)})` : ""}: {r.reviewNote}</p>}
+          <form action={lsaGhlReviewAction} className="flex flex-wrap items-center gap-2">
+            <input type="hidden" name="lsaLeadId" value={r.lsaLeadId} />
+            <input name="note" defaultValue={r.reviewNote ?? ""} placeholder="Note (what you found or did)" maxLength={500} className="w-full basis-full rounded-md border border-slate-300 px-2 py-1.5 text-sm" />
+            <button name="op" value="note" className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700">Save note</button>
+            <button name="op" value="resolve" className="rounded-md bg-emerald-700 px-3 py-1.5 font-medium text-white">Done</button>
+            {r.status !== "gave_up" && <button name="op" value="recheck" className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700">Check again</button>}
+          </form>
+        </li>)}
       </ul>}
+      {review.length > 0 && <p className="text-xs text-slate-500">Done and notes only change this list in RyzeOS. Check again asks the next check to look the lead up again; it still only reads GoHighLevel, and a lead with earlier GoHighLevel activity on record comes back here.</p>}
     </div>
   );
 }

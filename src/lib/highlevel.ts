@@ -110,16 +110,30 @@ export async function ghlStatus() {
 async function lsaCall<T>(path: string, init: RequestInit = {}) {
   if (!(await integrationOn("highlevel"))) throw new Error(switchedOffMessage("highlevel"));
   const res = await fetch(`${BASE}${path}`, { ...init, headers: headers(), signal: AbortSignal.timeout(15_000) });
-  const j = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`HighLevel ${res.status}: ${why(j, res.status)}`);
+  const bad = Symbol();
+  const j = await res.json().catch(() => bad);
+  if (!res.ok) throw new Error(`HighLevel ${res.status}: ${why(j === bad ? {} : j, res.status)}`);
+  // A 2xx that isn't a JSON object is never read as "nothing found" (unexpected HTTP status, not a HighLevel 4xx).
+  if (j === bad || !j || typeof j !== "object" || Array.isArray(j)) throw new Error("HighLevel answered with something that couldn't be read");
   return j as T;
 }
 /** The contact GoHighLevel's duplicate check finds for this phone or email, or null. Throws on errors (never "not found" by mistake). */
 export async function ghlFindDuplicate(p: { phone?: string | null; email?: string | null }) {
   const q = p.phone ? `number=${encodeURIComponent(p.phone)}` : p.email ? `email=${encodeURIComponent(p.email)}` : "";
   if (!q) return null;
-  const r = await lsaCall<{ contact?: { id?: string } | null }>(`/contacts/search/duplicate?locationId=${loc()}&${q}`);
-  return r.contact?.id ?? null;
+  const r = await lsaCall<{ contact?: unknown }>(`/contacts/search/duplicate?locationId=${loc()}&${q}`);
+  return duplicateId(r);
+}
+/**
+ * Reads the duplicate-search answer: no "contact" or contact null → null (not found); a contact with a non-empty string
+ * id → that id. Anything else throws, so an odd answer is never taken as "not in GoHighLevel". Assumed shape (not
+ * verified against the live API): { contact: { id, … } } when found, and {} or { contact: null } when not.
+ */
+export function duplicateId(r: { contact?: unknown }): string | null {
+  if (r.contact === undefined || r.contact === null) return null;
+  const id = typeof r.contact === "object" && !Array.isArray(r.contact) ? (r.contact as { id?: unknown }).id : undefined;
+  if (typeof id === "string" && id.trim()) return id;
+  throw new Error("HighLevel's duplicate search answered with something that couldn't be read");
 }
 /**
  * POST /contacts/ (create). Never changes an existing contact: with duplicates off GoHighLevel answers 400 and saves

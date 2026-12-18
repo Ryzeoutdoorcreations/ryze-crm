@@ -3411,6 +3411,7 @@ model LsaGhlSync {
   accountId    String
   /// pending (a run holds it) | in_ghl (already in GoHighLevel, untouched) | missing_in_ghl (not there; review mode
   /// created nothing) | needs_review | synced (only if writes are ever enabled) | skipped | failed (retried) | gave_up
+  /// | resolved (closed by a person; the sync never touches it again)
   status       String
   /// why: skipped / in_ghl / missing / needs_review reason
   reason       String?
@@ -3430,10 +3431,15 @@ model LsaGhlSync {
   opportunity  Boolean  @default(false)
   attempts     Int      @default(0)
   error        String?
+  /// A person's note / decision from the Settings card. Never written by the sync.
+  reviewNote   String?
+  reviewedById String?
+  reviewedAt   DateTime?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
   @@index([ghlContactId])
+  @@index([accountId, status, updatedAt])
   @@index([status])
   @@index([status, updatedAt])
 }

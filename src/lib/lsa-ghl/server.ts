@@ -20,10 +20,10 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 import { db } from "../db";
 import { adsReady, adsSearch, getAdsConfig } from "../google-ads";
-import { ghlAddNote, ghlAddTags, ghlCreateContact, ghlFindDuplicate, ghlKeysSet, ghlReady } from "../highlevel";
+import { ghlFindDuplicate, ghlKeysSet, ghlReady } from "../highlevel";
 import { phoneKey } from "./core";
 import { DEFAULT_SOURCE, DEFAULT_TAGS, type LsaLead } from "./core";
-import { runSync, type CrmLookup, type GhlApi, type LeadStore, type Progress, type RunResult, type Step, type WriteMode } from "./run";
+import { lookupOnly, runSync, type CrmLookup, type GhlApi, type LeadStore, type Progress, type RunResult, type Step, type WriteMode } from "./run";
 
 export const ENV_FLAG = "LSA_GHL_SYNC_ENABLED";
 const CONFIG_KEY = "lsaghl.config";
@@ -31,7 +31,8 @@ const CURSOR_KEY = "lsaghl.cursor"; // last run with no failures (where the next
 const LAST_KEY = "lsaghl.lastRun"; // summary of the last run, for Settings
 const LOCK_KEY = "lsaghl.lock"; // one run at a time (lease)
 // A pending lead is only taken over after this long; well past the 10-minute run lock, so a slow run never loses its lead.
-const DONE = ["synced", "skipped", "in_ghl", "missing_in_ghl", "needs_review", "gave_up"];
+// "resolved" = a person closed it (Settings card); the sync never claims, sweeps or rewrites it.
+const DONE = ["synced", "skipped", "in_ghl", "missing_in_ghl", "needs_review", "gave_up", "resolved"];
 /** GoHighLevel writes: off. See the header and run.ts; changing this is a reviewed code change, never a setting. */
 const WRITE_MODE: WriteMode = "off";
 const DEFAULT_TZ = "America/Phoenix";
@@ -83,8 +84,15 @@ type SyncRow = { ghlContactId: string | null; owned: boolean; tagsAdded: boolean
 const progressOf = (r: SyncRow): Progress =>
   ({ ghlContactId: r.ghlContactId, owned: r.owned, tagsAdded: r.tagsAdded, noteAdded: r.noteAdded, inflight: (r.inflight as Step | null) ?? null, attempts: r.attempts });
 
+/**
+ * The dedupe store. It writes only sync columns; the person's columns (reviewNote, reviewedById, reviewedAt) are written
+ * only by the Settings actions below, so a run can never overwrite a person's note. Every change to a row a run holds is
+ * conditional on (claimedBy = this run AND status = pending): once a person changes the status, or a newer run has taken
+ * the lead over, a late call changes nothing and reports false.
+ */
 export function dbStore(accountId: string): LeadStore {
   const mine = (l: LsaLead, runId: string) => ({ lsaLeadId: l.id, claimedBy: runId, status: "pending" });
+  const noProgress = { ghlContactId: null, owned: false, tagsAdded: false, noteAdded: false, inflight: null };
   return {
     async acquireLock(runId, ttlMs) {
       const v = JSON.stringify({ runId });
@@ -92,6 +100,12 @@ export function dbStore(accountId: string): LeadStore {
       catch (e) { if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002")) throw e; }
       // Taken: only take it over when its holder hasn't touched it for ttlMs (a run that died).
       const r = await db.setting.updateMany({ where: { key: LOCK_KEY, updatedAt: { lt: new Date(Date.now() - ttlMs) } }, data: { value: v } });
+      return r.count === 1;
+    },
+    async renewLock(runId) {
+      // Same value, new updatedAt; only while this run still holds it.
+      const v = JSON.stringify({ runId });
+      const r = await db.setting.updateMany({ where: { key: LOCK_KEY, value: { equals: v } }, data: { value: v } });
       return r.count === 1;
     },
     async releaseLock(runId) {
@@ -119,26 +133,39 @@ export function dbStore(accountId: string): LeadStore {
     },
     async saveProgress(l, runId, p) {
       const r = await db.lsaGhlSync.updateMany({ where: mine(l, runId), data: p });
-      if (r.count !== 1) throw new Error("This run no longer holds the lead; stopping here.");
+      return r.count === 1;
     },
     async finish(l, runId, status, reason, contactId) {
-      await db.lsaGhlSync.updateMany({ where: mine(l, runId), data: { status, reason, claimedBy: null, error: null, ...(contactId ? { ghlContactId: contactId } : {}) } });
+      const r = await db.lsaGhlSync.updateMany({ where: mine(l, runId), data: { status, reason, claimedBy: null, error: null, ...(contactId ? { ghlContactId: contactId } : {}) } });
+      return r.count === 1;
     },
     async markSkipped(l, reason) {
-      await db.lsaGhlSync.upsert({ where: { lsaLeadId: l.id }, update: {}, create: { lsaLeadId: l.id, accountId, status: "skipped", reason, leadType: l.type } });
+      try { await db.lsaGhlSync.create({ data: { lsaLeadId: l.id, accountId, status: "skipped", reason, leadType: l.type } }); return; }
+      catch (e) { if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002")) throw e; }
+      // A failed lead Google now says to skip (e.g. wiped out): stop retrying it. With GoHighLevel progress on record → a person.
+      await db.lsaGhlSync.updateMany({ where: { lsaLeadId: l.id, status: "failed", ...noProgress }, data: { status: "skipped", reason, claimedBy: null } });
+      await db.lsaGhlSync.updateMany({ where: { lsaLeadId: l.id, status: "failed" }, data: { status: "needs_review", reason: `${reason}, but an earlier attempt recorded GoHighLevel progress`, claimedBy: null } });
     },
     async markFailed(l, runId, error, gaveUp) {
-      await db.lsaGhlSync.updateMany({ where: mine(l, runId), data: { status: gaveUp ? "gave_up" : "failed", error, claimedBy: null } });
+      const r = await db.lsaGhlSync.updateMany({ where: mine(l, runId), data: { status: gaveUp ? "gave_up" : "failed", error, claimedBy: null } });
+      return r.count === 1;
     },
     async sweep(staleMs) {
       const cutoff = new Date(Date.now() - staleMs);
+      const stale = { accountId, status: "pending", updatedAt: { lt: cutoff } };
       // A run died holding these. A write in flight may or may not have reached GoHighLevel: review, never retry.
-      const toReview = await db.lsaGhlSync.updateMany({ where: { status: "pending", updatedAt: { lt: cutoff }, inflight: { not: null } },
+      const toReview = await db.lsaGhlSync.updateMany({ where: { ...stale, inflight: { not: null } },
         data: { status: "needs_review", reason: "a run stopped during a GoHighLevel write; it may or may not have been saved", claimedBy: null } });
-      // Nothing in flight: safe to try again.
-      await db.lsaGhlSync.updateMany({ where: { status: "pending", updatedAt: { lt: cutoff }, inflight: null }, data: { status: "failed", error: "a run stopped before finishing", claimedBy: null } });
-      const failed = await db.lsaGhlSync.findMany({ where: { status: "failed", accountId }, select: { lsaLeadId: true }, take: 200 });
+      // Nothing in flight: look again (a lead with other progress on record goes to review when claimed).
+      await db.lsaGhlSync.updateMany({ where: { ...stale, inflight: null }, data: { status: "failed", error: "a run stopped before finishing", claimedBy: null } });
+      // Least recently tried first: a claim bumps updatedAt, so every failed lead gets its turn.
+      const failed = await db.lsaGhlSync.findMany({ where: { status: "failed", accountId }, orderBy: [{ updatedAt: "asc" }, { lsaLeadId: "asc" }], select: { lsaLeadId: true }, take: 200 });
       return { toReview: toReview.count, retryIds: failed.map((f) => f.lsaLeadId) };
+    },
+    async markUnreadable(ids, reason) {
+      if (!ids.length) return 0;
+      const r = await db.lsaGhlSync.updateMany({ where: { accountId, lsaLeadId: { in: ids }, status: "failed" }, data: { status: "needs_review", reason, claimedBy: null } });
+      return r.count;
     },
     async lastRun() {
       const c = await readJson<{ at: string }>(CURSOR_KEY);
@@ -148,12 +175,16 @@ export function dbStore(accountId: string): LeadStore {
   };
 }
 
-const ghlApi: GhlApi = {
+/**
+ * GoHighLevel for real runs: lookups only. The create / tags / note helpers in highlevel.ts are not imported here, so
+ * this build has no path from a run to a GoHighLevel write, whatever WRITE_MODE or the database say.
+ */
+const ghlApi: GhlApi = lookupOnly({
   findContacts: async ({ phone, email }) => ({ byPhone: phone ? await ghlFindDuplicate({ phone }) : null, byEmail: email ? await ghlFindDuplicate({ email }) : null }),
-  createContact: (b) => ghlCreateContact(b),
-  addTags: (id, tags) => ghlAddTags(id, tags),
-  addNote: (id, body) => ghlAddNote(id, body),
-};
+  createContact: async () => { throw new Error("not available in this build"); },
+  addTags: async () => { throw new Error("not available in this build"); },
+  addNote: async () => { throw new Error("not available in this build"); },
+});
 const never = async (): Promise<never> => { throw new Error("dry run: GoHighLevel must not be called"); };
 /** Stand-in for dry runs: any call is a bug, so it throws. */
 const noGhl: GhlApi = { findContacts: never, createContact: never, addTags: never, addNote: never };
@@ -170,7 +201,8 @@ const crmLookup: CrmLookup = async ({ phone, email }) => {
   return rows.filter((c) => (key && (phoneKey(c.phone) === key || phoneKey(c.phone2) === key)) || (email && c.email?.toLowerCase() === email.toLowerCase())).length;
 };
 /** Dry runs read the dedupe table but never write it. */
-const readOnly = (s: LeadStore): LeadStore => ({ ...s, acquireLock: async () => true, releaseLock: async () => {}, claim: async () => null, saveProgress: async () => {}, finish: async () => {}, markSkipped: async () => {}, markFailed: async () => {}, sweep: async () => ({ toReview: 0, retryIds: [] }), setLastRun: async () => {} });
+const readOnly = (s: LeadStore): LeadStore => ({ ...s, acquireLock: async () => true, renewLock: async () => true, releaseLock: async () => {}, claim: async () => null, saveProgress: async () => false, finish: async () => false,
+  markSkipped: async () => {}, markFailed: async () => false, sweep: async () => ({ toReview: 0, retryIds: [] }), markUnreadable: async () => 0, setLastRun: async () => {} });
 
 /**
  * One run. dryRun = preview: reads Google (needs Google connected), builds what would be sent, sends and saves nothing.
@@ -208,6 +240,33 @@ export async function runLsaGhlSync(opt: { dryRun: boolean; days?: number | null
 
 /** Rows a person should look at (no contact details stored here; open the LSA lead in Google by its id). */
 export async function lsaGhlReviewList(take = 20) {
-  return db.lsaGhlSync.findMany({ where: { status: { in: ["needs_review", "missing_in_ghl", "gave_up"] } }, orderBy: { updatedAt: "desc" }, take,
-    select: { lsaLeadId: true, status: true, reason: true, leadType: true, error: true, updatedAt: true } });
+  return db.lsaGhlSync.findMany({ where: { status: { in: REVIEWABLE } }, orderBy: { updatedAt: "desc" }, take,
+    select: { lsaLeadId: true, status: true, reason: true, leadType: true, error: true, updatedAt: true, reviewNote: true, reviewedAt: true } });
+}
+
+// ── A person's decisions (Owner, Settings card). Only these write reviewNote / reviewedById / reviewedAt. ──
+const REVIEWABLE = ["needs_review", "missing_in_ghl", "gave_up"];
+export type ReviewResult = { ok: true } | { ok: false; error: string };
+const busy = "A check is working on this lead right now (or it changed). Try again in a few minutes.";
+const cleanNote = (n: string) => n.replace(/\s+/g, " ").trim().slice(0, 500);
+
+/** Closes a lead a person has dealt with. Refused while a run holds it. The sync never touches "resolved" again. */
+export async function lsaGhlResolve(lsaLeadId: string, note: string, userId: string): Promise<ReviewResult> {
+  const r = await db.lsaGhlSync.updateMany({ where: { lsaLeadId, status: { in: REVIEWABLE } },
+    data: { status: "resolved", reviewNote: cleanNote(note) || null, reviewedById: userId, reviewedAt: new Date() } });
+  return r.count === 1 ? { ok: true } : { ok: false, error: busy };
+}
+/** A note only: status and everything the sync uses stay as they are. */
+export async function lsaGhlNote(lsaLeadId: string, note: string, userId: string): Promise<ReviewResult> {
+  const r = await db.lsaGhlSync.updateMany({ where: { lsaLeadId }, data: { reviewNote: cleanNote(note) || null, reviewedById: userId, reviewedAt: new Date() } });
+  return r.count === 1 ? { ok: true } : { ok: false, error: "No such lead." };
+}
+/**
+ * Asks the next run to look this lead up again (e.g. "not in GoHighLevel" after someone added it). Read-only like every
+ * run: it can't write to GoHighLevel, and a lead with GoHighLevel progress on record comes straight back to review.
+ */
+export async function lsaGhlRecheck(lsaLeadId: string, userId: string): Promise<ReviewResult> {
+  const r = await db.lsaGhlSync.updateMany({ where: { lsaLeadId, status: { in: ["needs_review", "missing_in_ghl"] } },
+    data: { status: "failed", error: "a person asked to check again", reviewedById: userId, reviewedAt: new Date() } });
+  return r.count === 1 ? { ok: true } : { ok: false, error: busy };
 }

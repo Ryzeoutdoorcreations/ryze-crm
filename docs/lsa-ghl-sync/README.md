@@ -13,18 +13,39 @@ can't prove that a contact is its own or that a retried write is safe.
 A run (when enabled and scheduled, neither is true today) reads Google, waits until each lead is 15+ minutes old, looks
 it up in GoHighLevel (duplicate search by phone and by email, read only) and in RyzeOS customers (read only), and
 records one of:
-- `in_ghl`: some GoHighLevel contact has this phone/email. Left unchanged. Not a certain match (household phones).
+- `in_ghl`: GoHighLevel's duplicate search found a contact. Left unchanged. Not a certain match (household phones), and
+  the search returns ONE contact, so other contacts with the same phone/email (hidden duplicates) can't be ruled out.
+  Nothing here detects or resolves them.
 - `missing_in_ghl`: not in GoHighLevel. Listed for a person.
 - `needs_review`: phone and email on two different contacts; not in GoHighLevel but already a RyzeOS customer; Google's
-  lead time unreadable; or (write path only) a write that may or may not have been saved.
-- `skipped` (wiped out / disabled / no phone or email), `failed` (retried), `gave_up` (5 failed tries).
+  lead time unreadable; a GoHighLevel lookup answer that can't be read; a failed lead Google no longer returns; ANY
+  GoHighLevel progress already on the row from an earlier attempt (contact id, owned, tags/note added, write in flight),
+  in every mode: stored state is never continued or taken as proof a contact is ours; or (write path only) a write that
+  may or may not have been saved.
+- `skipped` (wiped out / disabled / no phone or email; a failed lead that later becomes one of these is skipped too, or
+  sent to review if it has progress on record), `failed` (retried), `gave_up` (5 failed tries), `resolved` (a person).
 Settings › Integrations › Google Ads + LSA shows the counts and the latest 20 items needing a look (LSA lead id + reason;
-no contact details are stored in `LsaGhlSync`).
+no contact details are stored in `LsaGhlSync`). For each, the Owner can **Save note**, **Done** (→ `resolved`) or
+**Check again** (→ `failed`, so the next read-only check looks it up again). These write only the RyzeOS row; the
+person's columns (`reviewNote`, `reviewedById`, `reviewedAt`) are never written by the sync, so a run can't overwrite a
+note. Done / Check again are refused while a run holds the lead.
+
+## How review mode is kept from writing (2026-12-18)
+1. `server.ts` doesn't import `ghlCreateContact` / `ghlAddTags` / `ghlAddNote`; its GoHighLevel client is
+   `lookupOnly(...)`, whose create/tags/note throw before any request.
+2. `runSync` wraps the client in `lookupOnly` unless `writeMode` is exactly `"create_new"`.
+3. `write()` refuses outside `create_new` before it marks anything in flight.
+4. Any stored progress → `needs_review` before GoHighLevel is called at all (closes F1: a failed row with an owned
+   contact used to get tags + a note in review mode).
 
 Safety that holds in every mode (tested): one run at a time (lease lock); each lead claimed in the database before
 anything is done (10 simultaneous claims on Postgres → exactly one wins); rows a dead run left `pending` are swept after
 60 minutes (write in flight → `needs_review`, otherwise retried) and failed leads are re-read from Google by id, so a
 lead can't fall out of the time window and be lost; first run doesn't backfill; ≤ 50 leads and ≤ 8 minutes per run.
+Added 2026-12-18: the sweep only touches this Google account's rows; failed leads are re-read least recently tried
+first and every run handles leads oldest first, so retries can't be starved; the lock is renewed before each lead and a
+run that lost it stops; a run that lost a lead's claim (swept and taken by a newer run) changes nothing more on that row,
+counts it as `lost`, and doesn't move the start time; unreadable Google rows are counted and keep the start time put.
 
 The write path (`writeMode: "create_new"`) stays in `run.ts` for review and tests only: Create (never upsert), only when
 nobody was found in GoHighLevel or RyzeOS; each write (create, tags, note) is marked in flight before the call and
@@ -68,16 +89,21 @@ It never creates RyzeOS customers and doesn't touch the GoHighLevel lead webhook
 
 ## Proven vs assumed
 Proven by code + tests: no GoHighLevel write in review mode; no double handling of a lead; no lost stranded lead; no
-retry of a possibly-saved write; ambiguous phone/email and RyzeOS-customer cases go to review; Google gets SELECTs only.
+retry of a possibly-saved write; ambiguous phone/email and RyzeOS-customer cases go to review; Google gets SELECTs only;
+no GoHighLevel write from any row state in review mode; a person's status change or note survives every store call.
 Assumed, not verified (GoHighLevel/workflows): the duplicate search sees new contacts at once and matches phone formats;
-HTTP 4xx means nothing was saved; the existing LSA path's timing; which workflows text customers; the location setting
+HTTP 4xx means nothing was saved; the duplicate search's "not found" shape is `{}` or `{ contact: null }` (anything else
+now throws, a 2xx that isn't a JSON object too); email matching ignores case; the existing LSA path's timing; which workflows text customers; the location setting
 (David saw Allow Duplicate Contact off, Email then Phone, 2026-12-17; a UI observation, not proof of API behaviour).
 
 ## Tests
-- `npm run test:lsa`: 28 tests, fixtures in `src/lib/lsa-ghl/__tests__/fixtures` (made-up leads, 555 numbers,
+- `npm run test:lsa`: 59 tests, fixtures in `src/lib/lsa-ghl/__tests__/fixtures` (made-up leads, 555 numbers,
   example.com). No Google, GoHighLevel or database calls.
-- `npm run test:lsa-db`: the real store against a **localhost** Postgres only (refuses any other host).
+- `npm run test:lsa-db`: the real store against a **localhost** Postgres only (refuses any other host): claim races,
+  lock renewal/takeover, still-live run after stale recovery, account-scoped sweep, retry order, person decisions/notes,
+  a full review-mode run over legacy rows with a fake GoHighLevel (0 writes), and odd GoHighLevel answers (fetch stubbed).
 
 ## Migrations
-`20261217070000_lsa_ghl_sync` (table, pushed earlier, unchanged) and `20261218010000_lsa_ghl_review` (adds columns +
-index only). Neither has been applied to the live database.
+`20261217070000_lsa_ghl_sync` (table, pushed earlier, unchanged), `20261218010000_lsa_ghl_review` (adds columns +
+index only) and `20261218020000_lsa_ghl_person_review` (adds nullable `reviewNote`, `reviewedById`, `reviewedAt` + an
+`(accountId, status, updatedAt)` index). None has been applied to the live database.

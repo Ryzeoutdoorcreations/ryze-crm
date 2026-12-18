@@ -213,6 +213,23 @@ export async function lsaGhlConfigAction(f: FormData) {
   lsaBack(`ok=${encodeURIComponent(st.live ? "Saved. The LSA check is on (review only; it runs when a schedule is added)." : `Saved. Still off until: ${st.missing.join(", ")}.`)}`);
 }
 
+/**
+ * Owner: a person's decision on one LSA review item. Writes only the LsaGhlSync row in RyzeOS (status and/or the
+ * person's note); nothing is sent to Google or GoHighLevel. "Check again" only asks the next read-only check to look it up.
+ */
+export async function lsaGhlReviewAction(f: FormData) {
+  const { user } = await requireOwner();
+  const { lsaGhlNote, lsaGhlRecheck, lsaGhlResolve } = await import("@/lib/lsa-ghl/server");
+  const id = String(f.get("lsaLeadId") ?? "");
+  const note = String(f.get("note") ?? "");
+  const op = String(f.get("op") ?? "");
+  if (!/^\d+$/.test(id)) lsaBack(`error=${encodeURIComponent("Unknown lead.")}`);
+  const r = op === "resolve" ? await lsaGhlResolve(id, note, user.id) : op === "recheck" ? await lsaGhlRecheck(id, user.id) : op === "note" ? await lsaGhlNote(id, note, user.id) : { ok: false as const, error: "Unknown action." };
+  await audit(user.id, "integration", "lsaghl", `review_${op}`, { lsaLeadId: id, ok: r.ok });
+  lsaBack(r.ok ? `ok=${encodeURIComponent(op === "resolve" ? `LSA lead ${id} marked done.` : op === "recheck" ? `LSA lead ${id} will be looked up again on the next check (read only).` : `Note saved on LSA lead ${id}.`)}`
+    : `error=${encodeURIComponent(r.error)}`);
+}
+
 /** Owner: reads the last 7 days of LSA leads from Google and counts what would be checked. Calls nothing in GoHighLevel, saves nothing but the summary. */
 export async function lsaGhlPreviewAction() {
   const { user } = await requireOwner();

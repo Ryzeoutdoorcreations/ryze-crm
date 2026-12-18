@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildContact, buildNote, conversationsQuery, DEFAULT_SOURCE, DEFAULT_TAGS, gaqlDateTime, leadsByIdQuery, leadsQuery, normalizePhone, parseAccountTime, parseConversationRows, parseLeadRow, sinceFor, skipReason, splitName, tagsFor, typeTag, type LsaLead, type SyncConfig } from "../core";
-import { MAX_ATTEMPTS, runSync, STALE_PENDING_MS, withRateLimitRetry, writeOutcome, type CrmLookup, type GhlApi, type LeadStore, type Progress, type RunOptions } from "../run";
+import { BLOCKED, lookupOnly, MAX_ATTEMPTS, runSync, STALE_PENDING_MS, withRateLimitRetry, writeOutcome, type CrmLookup, type GhlApi, type LeadStore, type Progress, type RunOptions } from "../run";
 
 const fx = (f: string) => (JSON.parse(readFileSync(join(__dirname, "fixtures", f), "utf8")) as { results: unknown[] }).results;
 const LEADS = fx("leads.json");
@@ -33,6 +33,8 @@ function fakeStore(clock = { now: NOW.getTime() }, o: { lockHeld?: boolean } = {
     rows, clock, crashSaveAfterWrite: 0, crashMarkFailed: false,
     last: () => last, lock: () => lock,
     async acquireLock(id: string) { if (lock) return false; lock = id; return true; },
+    async renewLock(id: string) { return lock === id; },
+    stealLock(by = "newer-run") { lock = by; },
     async releaseLock(id: string) { if (lock === id) lock = null; },
     async handled(ids: string[]) { return new Set(ids.filter((i) => DONE.includes(rows.get(i)?.status ?? ""))); },
     async claim(l: LsaLead, r: string) {
@@ -44,18 +46,25 @@ function fakeStore(clock = { now: NOW.getTime() }, o: { lockHeld?: boolean } = {
     async saveProgress(l: LsaLead, r: string, p: Partial<Progress>) {
       // Simulates the process dying right after a GoHighLevel write, before RyzeOS records the answer.
       if (s.crashSaveAfterWrite > 0 && p.inflight === null && Object.keys(p).length > 1) { s.crashSaveAfterWrite--; throw new Error("CRASH"); }
-      const x = mine(l, r); if (!x) throw new Error("lost claim"); Object.assign(x, p, { updatedAt: clock.now });
+      const x = mine(l, r); if (!x) return false; Object.assign(x, p, { updatedAt: clock.now }); return true;
     },
-    async finish(l: LsaLead, r: string, status: string, reason: string, contactId?: string | null) { const x = mine(l, r); if (x) Object.assign(x, { status, reason, claimedBy: null, updatedAt: clock.now, ...(contactId ? { ghlContactId: contactId } : {}) }); },
-    async markSkipped(l: LsaLead, reason: string) { if (!rows.has(l.id)) rows.set(l.id, { status: "skipped", reason, claimedBy: null, ghlContactId: null, owned: false, tagsAdded: false, noteAdded: false, inflight: null, attempts: 0, updatedAt: clock.now }); },
-    async markFailed(l: LsaLead, r: string, error: string, gaveUp: boolean) { if (s.crashMarkFailed) throw new Error("CRASH"); const x = mine(l, r); if (x) Object.assign(x, { status: gaveUp ? "gave_up" : "failed", error, claimedBy: null, updatedAt: clock.now }); },
+    async finish(l: LsaLead, r: string, status: string, reason: string, contactId?: string | null) { const x = mine(l, r); if (!x) return false; Object.assign(x, { status, reason, claimedBy: null, updatedAt: clock.now, ...(contactId ? { ghlContactId: contactId } : {}) }); return true; },
+    async markSkipped(l: LsaLead, reason: string) {
+      const x = rows.get(l.id);
+      if (!x) { rows.set(l.id, { status: "skipped", reason, claimedBy: null, ghlContactId: null, owned: false, tagsAdded: false, noteAdded: false, inflight: null, attempts: 0, updatedAt: clock.now }); return; }
+      if (x.status !== "failed") return;
+      const prog = x.ghlContactId || x.owned || x.tagsAdded || x.noteAdded || x.inflight;
+      Object.assign(x, prog ? { status: "needs_review", reason: `${reason}, but an earlier attempt recorded GoHighLevel progress` } : { status: "skipped", reason }, { claimedBy: null, updatedAt: clock.now });
+    },
+    async markFailed(l: LsaLead, r: string, error: string, gaveUp: boolean) { if (s.crashMarkFailed) throw new Error("CRASH"); const x = mine(l, r); if (!x) return false; Object.assign(x, { status: gaveUp ? "gave_up" : "failed", error, claimedBy: null, updatedAt: clock.now }); return true; },
+    async markUnreadable(ids: string[], reason: string) { let n = 0; for (const id of ids) { const x = rows.get(id); if (x?.status === "failed") { Object.assign(x, { status: "needs_review", reason, updatedAt: clock.now }); n++; } } return n; },
     async sweep(staleMs: number) {
       let toReview = 0;
       for (const x of rows.values()) if (x.status === "pending" && clock.now - x.updatedAt > staleMs) {
         if (x.inflight) { Object.assign(x, { status: "needs_review", reason: "a run stopped during a GoHighLevel write", claimedBy: null }); toReview++; }
         else Object.assign(x, { status: "failed", claimedBy: null });
       }
-      return { toReview, retryIds: [...rows].filter(([, x]) => x.status === "failed").map(([k]) => k) };
+      return { toReview, retryIds: [...rows].filter(([, x]) => x.status === "failed").sort(([, a], [, b]) => a.updatedAt - b.updatedAt).map(([k]) => k) };
     },
     async lastRun() { return last; },
     async setLastRun(at: Date) { last = at; },
@@ -113,6 +122,10 @@ function fakeAds(rows: unknown[] = LEADS) {
 const crmNone: CrmLookup = async () => 0;
 const opts = (o: Partial<RunOptions> = {}): RunOptions => ({ now: NOW, timeZone: TZ, config: CFG, sleep: noSleep, days: 2, ...o });
 const W = { writeMode: "create_new" as const };
+/** A row as an older build, a write-enabled build or a person's hand edit could have left it. */
+function seed(store: ReturnType<typeof fakeStore>, id: string, p: Partial<Row>) {
+  store.rows.set(id, { status: "failed", claimedBy: null, ghlContactId: null, owned: false, tagsAdded: false, noteAdded: false, inflight: null, attempts: 1, updatedAt: store.clock.now - 1000, ...p });
+}
 
 // ── Pure helpers ────────────────────────────────────────────────────────────────────────────────────────────
 test("parses REST rows, phone, names, the script's exact tags", () => {
@@ -355,4 +368,189 @@ test("429 on create: GoHighLevel saved nothing, so it waits and tries again once
   const r = await runSync({ ads: fakeAds(ONE).ads, ghl: g.ghl, crm: crmNone, store }, opts(W));
   assert.equal(r.synced, 1);
   assert.equal(g.contacts.length, 1);
+});
+
+
+// ── 2026-12-18: review mode can't write, whatever the database holds (F1) ─────────────────────────────────────
+const LEGACY: [string, Partial<Row>][] = [
+  ["owned contact, tags + note not done (F1)", { ghlContactId: "c77", owned: true }],
+  ["owned contact, tags done, note not done", { ghlContactId: "c77", owned: true, tagsAdded: true }],
+  ["contact id only (not owned)", { ghlContactId: "c77" }],
+  ["owned flag without a contact id", { owned: true }],
+  ["tags marked added, no contact", { tagsAdded: true }],
+  ["note write in flight", { ghlContactId: "c77", owned: true, tagsAdded: true, inflight: "note" }],
+];
+for (const [name, p] of LEGACY) {
+  for (const mode of ["off", "create_new"] as const) {
+    test(`legacy/failed row with ${name} → needs review, no GoHighLevel call (${mode})`, async () => {
+      const store = fakeStore(); seed(store, "9001", p);
+      const g = fakeGhl({ existing: [{ id: "c77", phone: "+14805550101", tags: [] }] });
+      const r = await runSync({ ads: fakeAds(ONE).ads, ghl: g.ghl, crm: crmNone, store }, opts({ writeMode: mode }));
+      assert.equal(g.calls.length, 0); // not even a lookup: stored progress goes straight to a person
+      assert.equal(store.rows.get("9001")!.status, "needs_review");
+      assert.match(store.rows.get("9001")!.reason!, /earlier attempt recorded GoHighLevel progress/);
+      assert.equal(r.synced, 0);
+    });
+  }
+}
+
+test("a person setting a review row back to failed can't cause a write (the F1 path)", async () => {
+  const store = fakeStore(); seed(store, "9001", { status: "needs_review", ghlContactId: "c77", owned: true });
+  store.rows.get("9001")!.status = "failed"; // hand edit / "check again"
+  const g = fakeGhl();
+  await runSync({ ads: fakeAds(ONE).ads, ghl: g.ghl, crm: crmNone, store }, opts());
+  assert.equal(g.writes(), 0);
+  assert.equal(store.rows.get("9001")!.status, "needs_review");
+});
+
+test("lookupOnly: create, tags and note throw before reaching GoHighLevel; lookups pass through", async () => {
+  const g = fakeGhl({ existing: [{ id: "x1", phone: "+14805550101", tags: [] }] });
+  const lo = lookupOnly(g.ghl);
+  await assert.rejects(lo.createContact({} as never), new RegExp(BLOCKED));
+  await assert.rejects(lo.addTags("x1", ["a"]), new RegExp(BLOCKED));
+  await assert.rejects(lo.addNote("x1", "n"), new RegExp(BLOCKED));
+  assert.equal(g.calls.length, 0);
+  assert.deepEqual(await lo.findContacts({ phone: "+14805550101", email: null }), { byPhone: "x1", byEmail: null });
+});
+
+test("any write mode other than exactly create_new is review mode", async () => {
+  for (const m of ["CREATE_NEW", "on", "true", undefined, ""] as unknown as RunOptions["writeMode"][]) {
+    const store = fakeStore(); const g = fakeGhl();
+    const r = await runSync({ ads: fakeAds(ONE).ads, ghl: g.ghl, crm: crmNone, store }, opts({ writeMode: m }));
+    assert.equal(r.writeMode, "off"); assert.equal(g.writes(), 0); assert.equal(store.rows.get("9001")!.status, "missing_in_ghl");
+  }
+});
+
+test("server.ts: no GoHighLevel write helper imported; the real client is lookupOnly", () => {
+  const src = readFileSync(join(__dirname, "..", "server.ts"), "utf8");
+  assert.doesNotMatch(src, /ghlCreateContact|ghlAddTags|ghlAddNote/);
+  assert.match(src, /const ghlApi: GhlApi = lookupOnly\(/);
+  assert.match(src, /import \{ ghlFindDuplicate, ghlKeysSet, ghlReady \} from "\.\.\/highlevel";/);
+});
+
+// ── Still-live run after stale recovery, lost claims, lost lock ──────────────────────────────────────────────
+test("still-live run A after its lead was swept and taken by run B: A changes nothing, counts it lost, stops", async () => {
+  const clock = { now: NOW.getTime() }; const store = fakeStore(clock);
+  const g = fakeGhl({ existing: [{ id: "x1", phone: "+14805550101", tags: [] }] });
+  let paused = true;
+  const slow: GhlApi = { ...g.ghl, async findContacts(p) {
+    if (paused && p.phone === "+14805550101") {
+      paused = false;
+      // While A waits on GoHighLevel for over an hour, run B starts: sweeps A's lead, claims it, takes the lock.
+      clock.now += STALE_PENDING_MS + 60_000;
+      await store.sweep(STALE_PENDING_MS);
+      assert.ok(await store.claim(lead("9001"), "B"));
+      store.stealLock("B");
+    }
+    return g.ghl.findContacts(p);
+  } };
+  const r = await runSync({ ads: fakeAds([LEADS[0], LEADS[3]]).ads, ghl: slow, crm: crmNone, store }, opts({ runId: "A" }));
+  assert.equal(r.lost, 1);
+  assert.equal(r.lockLost, true);
+  assert.equal(store.rows.get("9001")!.status, "pending"); assert.equal(store.rows.get("9001")!.claimedBy, "B");
+  assert.equal(store.rows.get("9001")!.ghlContactId, null);
+  assert.equal(store.rows.has("9004"), false); // A stopped before its next lead
+  assert.equal(store.last(), null); // start time not moved
+  assert.equal(store.lock(), "B"); // A's release didn't drop B's lock
+});
+
+test("still-live run A mid-create when swept (write mode, tests only): row goes to review, A records nothing, no tags/note", async () => {
+  const clock = { now: NOW.getTime() }; const store = fakeStore(clock); const g = fakeGhl();
+  const slow: GhlApi = { ...g.ghl, async createContact(b) {
+    clock.now += STALE_PENDING_MS + 60_000; await store.sweep(STALE_PENDING_MS); store.stealLock("B");
+    return g.ghl.createContact(b);
+  } };
+  const r = await runSync({ ads: fakeAds(ONE).ads, ghl: slow, crm: crmNone, store }, opts({ ...W, runId: "A" }));
+  assert.equal(r.lost, 1);
+  assert.equal(store.rows.get("9001")!.status, "needs_review");
+  assert.equal(store.rows.get("9001")!.ghlContactId, null); // the contact A made is NOT recorded as ours
+  assert.deepEqual([g.count("create"), g.count("tags"), g.count("note")], [1, 0, 0]);
+  // B (and later runs) never retry it.
+  await runSync({ ads: fakeAds(ONE).ads, ghl: g.ghl, crm: crmNone, store }, opts({ ...W, now: new Date(clock.now), runId: "C" }));
+  assert.equal(g.count("create"), 1);
+});
+
+// ── Partial or malformed responses ───────────────────────────────────────────────────────────────────────────
+for (const [name, ans] of [["a number id", { byPhone: 123, byEmail: null }], ["an empty object", {}], ["null", null], ["an empty-string id", { byPhone: "  ", byEmail: null }], ["an array", []]] as const) {
+  test(`GoHighLevel lookup answers ${name} → needs review, never read as "not in GoHighLevel"`, async () => {
+    const store = fakeStore(); const g = fakeGhl();
+    await runSync({ ads: fakeAds(ONE).ads, ghl: { ...g.ghl, findContacts: async () => ans as never }, crm: crmNone, store }, opts(W));
+    assert.equal(store.rows.get("9001")!.status, "needs_review");
+    assert.match(store.rows.get("9001")!.reason!, /couldn't be read/);
+    assert.equal(g.writes(), 0);
+  });
+}
+
+test("create answers without a contact id (write mode, tests only) → review, no tags/note, never retried", async () => {
+  const store = fakeStore(); const g = fakeGhl();
+  const odd: GhlApi = { ...g.ghl, createContact: async () => ({}) as never };
+  await runSync({ ads: fakeAds(ONE).ads, ghl: odd, crm: crmNone, store }, opts(W));
+  await runSync({ ads: fakeAds(ONE).ads, ghl: odd, crm: crmNone, store }, opts(W));
+  assert.equal(store.rows.get("9001")!.status, "needs_review");
+  assert.equal(g.count("tags") + g.count("note"), 0);
+});
+
+test("Google rows that can't be read: counted, the rest handled, start time not moved", async () => {
+  const store = fakeStore(); const g = fakeGhl();
+  const rows = [LEADS[0], { localServicesLead: { leadType: "PHONE_CALL" } }, "garbage", null];
+  const r = await runSync({ ads: fakeAds(rows).ads, ghl: g.ghl, crm: crmNone, store }, opts());
+  assert.equal(r.malformed, 3);
+  assert.equal(store.rows.get("9001")!.status, "missing_in_ghl");
+  assert.equal(store.last(), null);
+  assert.ok(r.errors.some((e) => /couldn't be read/.test(e.error)));
+});
+
+test("Google answers something that isn't a list: nothing handled, start time not moved", async () => {
+  const store = fakeStore(); const g = fakeGhl();
+  const r = await runSync({ ads: async () => ({ error: "partial" }) as never, ghl: g.ghl, crm: crmNone, store }, opts());
+  assert.equal(r.malformed, 1); assert.equal(g.calls.length, 0); assert.equal(store.last(), null);
+});
+
+test("re-read by id: ids Google no longer returns → review (no endless retry); a garbled answer marks nothing", async () => {
+  const store = fakeStore(); seed(store, "9999", {}); seed(store, "9001", {});
+  const r = await runSync({ ads: fakeAds([]).ads, ghl: fakeGhl().ghl, crm: crmNone, store }, opts({ days: null }));
+  assert.equal(store.rows.get("9999")!.status, "needs_review");
+  assert.match(store.rows.get("9999")!.reason!, /didn't return this lead/);
+  assert.equal(store.rows.get("9001")!.status, "missing_in_ghl");
+  assert.equal(r.reread, 1);
+  const s2 = fakeStore(); seed(s2, "9999", {});
+  const garbled = async (q: string) => (q.includes("IN (") ? ["junk"] : []);
+  await runSync({ ads: garbled, ghl: fakeGhl().ghl, crm: crmNone, store: s2 }, opts({ days: null }));
+  assert.equal(s2.rows.get("9999")!.status, "failed"); // kept for the next run, not marked from a bad answer
+});
+
+// ── Wiped-out failed leads, retry order ──────────────────────────────────────────────────────────────────────
+test("a failed lead Google now says to skip (wiped out) → skipped, no longer re-read; with progress → review", async () => {
+  const store = fakeStore(); seed(store, "9003", {}); seed(store, "9006", { ghlContactId: "c1", owned: true });
+  await runSync({ ads: fakeAds([LEADS[2], LEADS[5]]).ads, ghl: fakeGhl().ghl, crm: crmNone, store }, opts());
+  assert.equal(store.rows.get("9003")!.status, "skipped");
+  assert.equal(store.rows.get("9006")!.status, "needs_review");
+});
+
+test("retry starvation: with room for one lead, the oldest (a retried lead) goes before newer ones", async () => {
+  const store = fakeStore(); seed(store, "9001", {}); // failed earlier, now outside the window
+  const r = await runSync({ ads: fakeAds([LEADS[1], LEADS[3]]).ads, ghl: fakeGhl().ghl, crm: crmNone, store }, opts({ maxLeads: 1 }));
+  assert.equal(store.rows.get("9001")!.status, "missing_in_ghl");
+  assert.equal(store.rows.has("9002"), false); assert.equal(store.rows.has("9004"), false); assert.equal(r.deferred, 2);
+  assert.equal(store.last(), null); // capped: start time stays so 9002/9004 come next run
+});
+
+test("person's 'check again' on a missing lead: looked up again read-only; found now → in GoHighLevel", async () => {
+  const store = fakeStore(); const g = fakeGhl();
+  await runSync({ ads: fakeAds(ONE).ads, ghl: g.ghl, crm: crmNone, store }, opts());
+  assert.equal(store.rows.get("9001")!.status, "missing_in_ghl");
+  g.contacts.push({ id: "added-by-office", phone: "+14805550101", tags: [] });
+  store.rows.get("9001")!.status = "failed"; // what lsaGhlRecheck does
+  await runSync({ ads: fakeAds([]).ads, ghl: g.ghl, crm: crmNone, store }, opts({ days: null }));
+  assert.equal(store.rows.get("9001")!.status, "in_ghl");
+  assert.match(store.rows.get("9001")!.reason!, /can't be ruled out/);
+  assert.equal(g.writes(), 0);
+});
+
+test("hidden duplicates are NOT detected: two contacts with one phone, search returns one → in_ghl, with that caveat", async () => {
+  const store = fakeStore();
+  const g = fakeGhl({ existing: [{ id: "d1", phone: "+14805550101", tags: [] }, { id: "d2", phone: "+14805550101", tags: [] }] });
+  await runSync({ ads: fakeAds(ONE).ads, ghl: g.ghl, crm: crmNone, store }, opts());
+  assert.equal(store.rows.get("9001")!.status, "in_ghl");
+  assert.match(store.rows.get("9001")!.reason!, /other contacts with the same phone\/email can't be ruled out/);
 });

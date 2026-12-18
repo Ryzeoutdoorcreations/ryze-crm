@@ -124,6 +124,9 @@ export const SETTING_DEFAULTS = {
   "ai.elevenVoice": "", // ElevenLabs voice id picked in Settings > AI assistant; empty = the first voice on the account
   "ai.elevenModel": "eleven_flash_v2_5", // eleven_flash_v2_5 (fastest, $0.04/1K chars) or eleven_multilingual_v2 (most natural, $0.08/1K)
   "ai.voiceSpeed": 1, // reading speed for both providers, 0.7 to 1.2 (1 = normal)
+  // AI Command Center (David 2026-12-18): 1 = every AI agent is stopped (the red Stop all agents switch). Agents arrive in
+  // phase 2; their runner must check agentsStopped() in src/lib/command-center/access.ts before every run. Onyx isn't affected.
+  "agents.stopAll": 0,
   "ai.monthlyBudget": 50, // David 2026-11-29: the assistant stops answering for the rest of the month once this many dollars are spent
   "commissions.ratePercent": 10, // David 2026-11-29: reps get 10% of the gross contract total, paid once the job is complete and the money is collected
   // GoodLeap dealer fee by loan plan, one per line "Plan | fee %" (the plans Ryze uses, from David 2026-11-29; fees match GoodLeap's HE rate sheet updated 10.16.2026).

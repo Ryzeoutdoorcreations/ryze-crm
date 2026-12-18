@@ -572,6 +572,9 @@ model Quote {
   opportunity          Opportunity? @relation(fields: [opportunityId], references: [id])
   total                Decimal      @default(0) @db.Decimal(12, 2)
   discount             Decimal      @default(0) @db.Decimal(12, 2)
+  /// Set when the rep typed the discount as a percent (David 2026-12-17): the box keeps showing %, and the dollar
+  /// discount follows the price when lines change. Null = typed in dollars.
+  discountPercent      Decimal?     @db.Decimal(6, 3)
   sentAt               DateTime?
   viewedAt             DateTime?
   /// Last "customer opened the quote" team alert (at most one a day, src/lib/alerts.ts)

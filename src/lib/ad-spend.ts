@@ -6,7 +6,7 @@ import "server-only";
 import { db } from "./db";
 import { getAdsConfig, getAdsLastRun } from "./google-ads";
 import { LSA_SOURCE } from "./google-ads-core";
-import { lsaMonth, monthCovered, type DayRange, type LsaMonth } from "./ad-spend-core";
+import { completeDays, lsaMonth, monthCovered, type DayRange, type LsaMonth } from "./ad-spend-core";
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
@@ -44,7 +44,8 @@ export async function syncedRanges(): Promise<{ accountId: string | null; synced
   // Connected before synced days were tracked: only the last pull, and only if it fully worked for this same account.
   const last = await getAdsLastRun().catch(() => null);
   const ok = !!last?.ok && !last.lsaError && !!last.from && !!last.to && (!last.accountId || last.accountId === cfg.customerId);
-  return { accountId: cfg.customerId, synced: ok ? [{ from: last!.from!, to: last!.to! }] : [], timeZone: tz };
+  const complete = ok ? completeDays({ from: last!.from!, to: last!.to! }) : null;
+  return { accountId: cfg.customerId, synced: complete ? [complete] : [], timeZone: tz };
 }
 
 /**
@@ -108,10 +109,11 @@ const LEAD_SELECT = { googleId: true, customerId: true, charged: true, creditSta
  */
 export async function lsaLeadsAround(accountId: string, from: Date | undefined, to: Date, customerIds: string[], padDays: number) {
   const pad = padDays * 86_400_000;
-  const [inPeriod, ofCustomers] = await Promise.all([
-    db.lsaLead.findMany({ where: { accountId, receivedAt: { ...(from ? { gte: from } : {}), lt: to } }, select: LEAD_SELECT }),
-    customerIds.length ? db.lsaLead.findMany({ where: { accountId, customerId: { in: customerIds }, receivedAt: { ...(from ? { gte: new Date(from.getTime() - pad) } : {}), lt: new Date(to.getTime() + pad) } }, select: LEAD_SELECT }) : [],
-  ]);
+  const inPeriod = await db.lsaLead.findMany({ where: { accountId, receivedAt: { ...(from ? { gte: from } : {}), lt: to } }, select: LEAD_SELECT });
+  // Then every lead, either side of the period, of the deals' customers AND of the period's leads' customers, so a
+  // competing lead just outside the period is seen for both lists.
+  const custIds = [...new Set([...customerIds, ...inPeriod.map((l) => l.customerId).filter((c): c is string => !!c)])];
+  const ofCustomers = custIds.length ? await db.lsaLead.findMany({ where: { accountId, customerId: { in: custIds }, receivedAt: { ...(from ? { gte: new Date(from.getTime() - pad) } : {}), lt: new Date(to.getTime() + pad) } }, select: LEAD_SELECT }) : [];
   const byId = new Map([...inPeriod, ...ofCustomers].map((l) => [l.googleId, l]));
   return { inPeriod, all: [...byId.values()] };
 }

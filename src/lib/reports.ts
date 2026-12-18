@@ -12,8 +12,9 @@ import { carryover, counted, leaderboardFor, type Span } from "./leaderboard";
 import { repRows, subRows } from "./payouts";
 import { jobMaterials } from "./vendor-bills";
 import { syncedSpend, lsaLeadsAround } from "./ad-spend";
-import { dayIn } from "./google-ads-core";
-import { BASIS_LABEL, campaignMatches, daysCovered, gapMonths, isLsaSourceName, leadCost, LSA_MATCH_DAYS, matchLsaLeads, type CostBasis, type DealCandidate } from "./ad-spend-core";
+import { dayIn, phoneKey } from "./google-ads-core";
+import { customersWithPhone } from "./google-ads";
+import { BASIS_LABEL, campaignMatches, gapMonths, matchWindowSynced, UNMATCHED, isLsaSourceName, leadCost, LSA_MATCH_DAYS, matchLsaLeads, type CostBasis, type DealCandidate } from "./ad-spend-core";
 
 const DAY = 86_400_000;
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -284,7 +285,8 @@ export async function leadCostReport(p: ReportPeriod) {
     return { id: o.id, customerId: o.customer.id, createdAt: o.createdAt, source: !sid ? "none" : isLsaSourceName(name) ? "lsa" : "other", sourceName: name };
   };
   // "No record in Google" only means something when Google's leads for that day were fully pulled.
-  const daySynced = (d: DealCandidate) => { const day = dayIn(d.createdAt, synced.timeZone); return daysCovered(synced.synced, day, day); };
+  const today = dayIn(new Date(), synced.timeZone);
+  const daySynced = (d: DealCandidate) => matchWindowSynced(synced.synced, dayIn(d.createdAt, synced.timeZone), today);
   const { byLead, byDeal } = matchLsaLeads(lsa.all.map((l) => ({ id: l.googleId, customerId: l.customerId, receivedAt: l.receivedAt })), nearDeals.map(asDeal), daySynced);
   const leadById = new Map(lsa.all.map((l) => [l.googleId, l]));
 
@@ -318,10 +320,13 @@ export async function leadCostReport(p: ReportPeriod) {
       lsaType: lead?.leadType ?? null, sat: o.appointments.length > 0, sold: soldBy.has(o.id), revenue: r2(soldBy.get(o.id) ?? 0) };
   });
   // Every LSA lead Google logged in the period that isn't tied to exactly one deal, and why.
-  const unmatched: LsaUnmatchedRow[] = lsa.inPeriod.flatMap((l) => {
+  const unmatched: LsaUnmatchedRow[] = (await Promise.all(lsa.inPeriod.map(async (l) => {
     const m = byLead.get(l.googleId);
-    return m && m.status === "unmatched" ? [{ ...l, reason: m.reason }] : [];
-  }).sort((a, b) => +b.receivedAt - +a.receivedAt);
+    if (!m || m.status !== "unmatched") return null;
+    // No customer: say whether the phone fits nobody or more than one customer (the sync leaves both unlinked).
+    const reason = m.reason === UNMATCHED.noCustomer && (await customersWithPhone(phoneKey(l.phone))).length > 1 ? UNMATCHED.manyCustomers : m.reason;
+    return { ...l, reason };
+  }))).filter((x): x is LsaUnmatchedRow => !!x).sort((a, b) => +b.receivedAt - +a.receivedAt);
   const costed = rows.filter((r) => r.cost !== null);
   return { rows, unmatched, google: src.google, total: { leads: rows.length, costed: costed.length, uncertain: rows.filter((r) => r.basis === "lsa_uncertain" || r.basis === "lsa_no_record").length,
     cost: sum(costed, (r) => r.cost ?? 0), sat: rows.filter((r) => r.sat).length, sold: rows.filter((r) => r.sold).length } };

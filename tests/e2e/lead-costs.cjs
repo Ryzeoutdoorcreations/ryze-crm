@@ -39,13 +39,14 @@ const rowText = async (p, first) => (await p.locator("tbody tr", { hasText: firs
   assert.equal(await dana.count(), 2);
   for (let i = 0; i < 2; i++) { const d = (await dana.nth(i).innerText()).replace(/\s+/g, " "); assert.match(d, /\?/); assert.match(d, /Uncertain/); assert.doesNotMatch(d, /\$\d/); console.log("9.", d); }
   // Marked Google LSA, no lead in Google's records for this account (the other account's lead is ignored).
-  const nora = await rowText(p, "Nora NoRecord"); assert.match(nora, /no matching lead in Google/); assert.doesNotMatch(nora, /\$\d/); console.log("10.", nora);
+  const nora = await rowText(p, "Nora NoRecord"); assert.match(nora, /no LSA lead for this customer within 14 days/); assert.doesNotMatch(nora, /\$\d/); console.log("10.", nora);
   const body = await p.textContent("body");
   assert.match(body, /Google LSA leads not tied to a deal/); assert.match(body, /\(602\) 555-0199/); assert.match(body, /Credited back/);
   const dupLead = (await p.locator("tr", { hasText: "(480) 555-0300" }).innerText()).replace(/\s+/g, " "); assert.match(dupLead, /More than one deal/);
   const miaLead = (await p.locator("tr", { hasText: "(480) 555-0200" }).innerText()).replace(/\s+/g, " "); assert.match(miaLead, /marked Meta, not Google LSA/);
   assert.match((await p.locator("tr", { hasText: "(602) 555-0199" }).innerText()), /No RyzeOS customer/);
   assert.doesNotMatch(body, /Old account/);
+  assert.match((await p.locator("tr", { hasText: "(480) 555-0400" }).innerText()), /more than one RyzeOS customer/);
   console.log("11. unmatched leads listed with why:", dupLead, "|", miaLead);
   assert.match(body, /\$324/); assert.match(body, /\$80\.88 each/); assert.match(body, /LSA uncertain/);
   console.log("12. total cost $323.75 shown as $324, $80.88 avg over 4 costed leads (uncertain rows add nothing)");

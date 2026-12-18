@@ -2,7 +2,7 @@
 // Run: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addRange, BASIS_LABEL, campaignMatches, gapMonths, isLsaSourceName, leadCost, lsaMonth, matchLsaLeads, monthCovered, UNMATCHED, type DealCandidate, type LsaCandidate } from "../src/lib/ad-spend-core";
+import { addRange, BASIS_LABEL, campaignMatches, completeDays, gapMonths, matchWindowSynced, isLsaSourceName, leadCost, lsaMonth, matchLsaLeads, monthCovered, UNMATCHED, type DealCandidate, type LsaCandidate } from "../src/lib/ad-spend-core";
 
 test("a month uses Google's numbers only when every day of it was synced", () => {
   const today = "2026-12-18";
@@ -139,4 +139,57 @@ test("each customer is matched separately", () => {
     [deal("O1", "c1", "2026-12-10", "lsa"), deal("O2", "c2", "2026-12-11", "lsa")]);
   assert.deepEqual(byDeal.get("O1"), { status: "matched", leadId: "L1" });
   assert.deepEqual(byDeal.get("O2"), { status: "matched", leadId: "L2" });
+});
+
+// ───────────── Boundary cases (David 2026-12-17 re-review) ─────────────
+test("1. a pull counts as synced only through yesterday: today is only a few hours in", () => {
+  // 3:30 AM AZ pull on Dec 18: window Nov 19 – Dec 18, but only Nov 19 – Dec 17 is complete.
+  assert.deepEqual(completeDays({ from: "2026-11-19", to: "2026-12-18" }), { from: "2026-11-19", to: "2026-12-17" });
+  assert.equal(completeDays({ from: "2026-12-18", to: "2026-12-18" }), null, "a one-day window has nothing complete yet");
+  // The Dec 19 pull fails; on Dec 20 Dec 18 must not count, so December isn't covered.
+  const r = addRange([], completeDays({ from: "2026-11-19", to: "2026-12-18" })!);
+  assert.equal(monthCovered(r, "2026-12", "2026-12-20"), false);
+  assert.equal(monthCovered(r, "2026-12", "2026-12-18"), true, "on Dec 18 itself, through yesterday is enough");
+  // A pull on Jan 1 completes December.
+  assert.equal(monthCovered(addRange([{ from: "2026-11-01", to: "2026-12-02" }], completeDays({ from: "2026-12-03", to: "2027-01-01" })!), "2026-12", "2027-01-05"), true);
+});
+
+test("2. 'Google has no lead' only when the 14 days either side were pulled", () => {
+  const ranges = [{ from: "2026-11-18", to: "2026-12-17" }];
+  assert.equal(matchWindowSynced(ranges, "2026-11-20", "2026-12-18"), false, "Nov 6-17 never pulled");
+  assert.equal(matchWindowSynced(ranges, "2026-12-02", "2026-12-18"), true, "Nov 18 – Dec 16 all pulled");
+  assert.equal(matchWindowSynced(ranges, "2026-12-10", "2026-12-18"), true, "after-window capped at yesterday");
+  assert.equal(matchWindowSynced([{ from: "2026-11-01", to: "2026-11-30" }, { from: "2026-12-05", to: "2026-12-17" }], "2026-12-10", "2026-12-18"), false, "gap Dec 1-4");
+  const { byDeal } = matchLsaLeads([], [deal("O1", "c1", "2026-11-20", "lsa")], (d) => matchWindowSynced(ranges, d.createdAt.toISOString().slice(0, 10), "2026-12-18"));
+  assert.deepEqual(byDeal.get("O1"), { status: "none" }, "not claimed as 'no record'; falls back to the typed source average");
+});
+
+test("4. a Google LSA deal and a no-source deal near one lead: both uncertain, the lead isn't used", () => {
+  const { byLead, byDeal } = matchLsaLeads([lead("L1", "c1", "2026-12-10")], [deal("O1", "c1", "2026-12-10", "lsa"), deal("O2", "c1", "2026-12-11", "none")]);
+  assert.deepEqual(byLead.get("L1"), { status: "unmatched", reason: UNMATCHED.noSourceToo });
+  assert.deepEqual(byDeal.get("O1"), { status: "uncertain", reason: UNMATCHED.noSourceToo });
+  assert.equal(byDeal.get("O2")!.status, "uncertain");
+});
+
+test("4b. a Meta deal next to the LSA deal still doesn't block it (its source is known)", () => {
+  const { byDeal } = matchLsaLeads([lead("L1", "c1", "2026-12-10")], [deal("O1", "c1", "2026-12-10", "lsa"), deal("O2", "c1", "2026-12-11", "other", "Meta")]);
+  assert.deepEqual(byDeal.get("O1"), { status: "matched", leadId: "L1" });
+});
+
+test("6. just past 14 days: the deal says Google has no lead within 14 days, not 'no record at all'", () => {
+  const { byDeal } = matchLsaLeads([{ id: "L1", customerId: "c1", receivedAt: new Date("2026-12-01T12:00:00Z") }],
+    [{ id: "O1", customerId: "c1", createdAt: new Date("2026-12-15T12:01:00Z"), source: "lsa" }]);
+  assert.deepEqual(byDeal.get("O1"), { status: "no_record" });
+  assert.match(BASIS_LABEL.lsa_no_record, /within 14 days/);
+  // Exactly 14 days still matches.
+  const m = matchLsaLeads([{ id: "L1", customerId: "c1", receivedAt: new Date("2026-12-01T12:00:00Z") }],
+    [{ id: "O1", customerId: "c1", createdAt: new Date("2026-12-15T12:00:00Z"), source: "lsa" }]);
+  assert.deepEqual(m.byDeal.get("O1"), { status: "matched", leadId: "L1" });
+});
+
+test("3. a phone shared by two customers is never tied to either (reason shown)", () => {
+  // The nightly sync leaves customerId empty when more than one customer has the number; the report then says why.
+  assert.match(UNMATCHED.manyCustomers, /more than one RyzeOS customer/);
+  const { byLead } = matchLsaLeads([lead("L1", null, "2026-12-10")], [deal("O1", "c1", "2026-12-10", "lsa"), deal("O2", "c2", "2026-12-10", "lsa")]);
+  assert.deepEqual(byLead.get("L1"), { status: "unmatched", reason: UNMATCHED.noCustomer });
 });

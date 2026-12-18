@@ -26,3 +26,8 @@ insert into "LsaLead"(id,"googleId","accountId","leadType",charged,"receivedAt",
  ('lsa_t_mia','lsa-t-mia','1234567890','MESSAGE',true,'2026-12-05 17:00:00','Mia Meta','+14805550200','cust_meta1'),
  ('lsa_t_other','lsa-t-other','9999999999','PHONE_CALL',true,'2026-12-09 18:30:00','Old account','+14805550301','cust_nolead')
  on conflict do nothing;
+-- One phone number, two customers: the lead is left unlinked and listed with why.
+insert into "Customer"(id,"displayName",phone,"updatedAt") values
+ ('cust_twin1','Tara Twin','(480) 555-0400',now()),('cust_twin2','Theo Twin','480-555-0400',now()) on conflict do nothing;
+insert into "LsaLead"(id,"googleId","accountId","leadType",charged,"receivedAt",name,phone,"customerId") values
+ ('lsa_t_twin','lsa-t-twin','1234567890','PHONE_CALL',false,'2026-12-12 17:00:00','T Twin','+14805550400',null) on conflict do nothing;

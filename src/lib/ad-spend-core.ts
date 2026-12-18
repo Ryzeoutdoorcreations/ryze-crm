@@ -37,6 +37,25 @@ export function addRange(ranges: DayRange[] | null | undefined, r: DayRange): Da
   return out;
 }
 
+/**
+ * The days a successful pull can count as synced: its window up to YESTERDAY. The pull runs early in the morning, so
+ * "today" holds only a few hours; it is pulled in full by the next night's run. null when nothing is complete yet.
+ */
+export function completeDays(w: DayRange): DayRange | null {
+  const to = addDays(w.to, -1);
+  return w.from <= to ? { from: w.from, to } : null;
+}
+
+/**
+ * True when Google's LSA leads for every day an LSA lead could match this deal day were pulled (LSA_MATCH_DAYS either
+ * side, up to yesterday). Only then can "Google has no lead for this deal" be said.
+ */
+export function matchWindowSynced(ranges: DayRange[] | null | undefined, day: string, today: string) {
+  const yesterday = addDays(today, -1);
+  const end = [addDays(day, LSA_MATCH_DAYS), yesterday].sort()[0];
+  return daysCovered(ranges, addDays(day, -LSA_MATCH_DAYS), end < day ? day : end);
+}
+
 /** True when one synced range holds every day from `from` to `to`. */
 export const daysCovered = (ranges: DayRange[] | null | undefined, from: string, to: string) => (ranges ?? []).some((r) => r.from <= from && r.to >= to);
 
@@ -73,7 +92,7 @@ export const BASIS_LABEL: Record<CostBasis, string> = {
   lsa_not_charged: "Google didn't charge",
   lsa_no_avg: "LSA lead, but that month isn't fully synced from Google, so no average",
   lsa_uncertain: "Uncertain: can't tell which LSA lead this is, so no cost",
-  lsa_no_record: "Marked Google LSA, but no matching lead in Google's records, so no cost",
+  lsa_no_record: "Marked Google LSA, but Google has no LSA lead for this customer within 14 days, so no cost",
   campaign_avg: "Campaign average for the month",
   source_avg: "Source average for the period",
   none: "No spend recorded",
@@ -132,11 +151,13 @@ export type LeadMatch = { status: "matched"; dealId: string } | { status: "unmat
 
 export const UNMATCHED = {
   noCustomer: "No RyzeOS customer has this phone number",
+  manyCustomers: "This phone number belongs to more than one RyzeOS customer",
   noDeal: `Customer has no deal within ${LSA_MATCH_DAYS} days of this lead`,
   noSource: "The customer's deal has no source picked",
   otherSource: (n: string) => `The customer's deal is marked ${n}, not Google LSA`,
   manyDeals: "More than one deal could be this lead",
   manyLeads: "More than one LSA lead could be the same deal",
+  noSourceToo: "A deal with no source picked could also be this lead",
 } as const;
 
 /**
@@ -162,6 +183,7 @@ export function matchLsaLeads(leads: LsaCandidate[], deals: DealCandidate[], dea
     if (!l.customerId) byLead.set(l.id, { status: "unmatched", reason: UNMATCHED.noCustomer });
     else if (!all.length) byLead.set(l.id, { status: "unmatched", reason: UNMATCHED.noDeal });
     else if (lsa.length > 1) byLead.set(l.id, { status: "unmatched", reason: UNMATCHED.manyDeals });
+    else if (lsa.length === 1 && all.some((d) => d.source === "none")) byLead.set(l.id, { status: "unmatched", reason: UNMATCHED.noSourceToo });
     else if (lsa.length === 1 && leadsOf.get(lsa[0].id)!.length > 1) byLead.set(l.id, { status: "unmatched", reason: UNMATCHED.manyLeads });
     else if (lsa.length === 1) byLead.set(l.id, { status: "matched", dealId: lsa[0].id });
     else if (all.some((d) => d.source === "none")) byLead.set(l.id, { status: "unmatched", reason: UNMATCHED.noSource });
@@ -173,7 +195,7 @@ export function matchLsaLeads(leads: LsaCandidate[], deals: DealCandidate[], dea
     if (d.source === "lsa") {
       if (matched) byDeal.set(d.id, { status: "matched", leadId: matched.id });
       else if (mine.length > 1) byDeal.set(d.id, { status: "uncertain", reason: UNMATCHED.manyLeads });
-      else if (mine.length === 1) byDeal.set(d.id, { status: "uncertain", reason: UNMATCHED.manyDeals });
+      else if (mine.length === 1) { const m = byLead.get(mine[0].id); byDeal.set(d.id, { status: "uncertain", reason: m?.status === "unmatched" ? m.reason : UNMATCHED.manyDeals }); }
       else byDeal.set(d.id, dealDaySynced(d) ? { status: "no_record" } : { status: "none" });
     } else if (d.source === "none" && mine.length) byDeal.set(d.id, { status: "uncertain", reason: "No source picked, but a Google LSA lead came in for this customer around then" });
     else byDeal.set(d.id, { status: "none" });

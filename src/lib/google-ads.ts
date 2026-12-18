@@ -22,7 +22,7 @@ import "server-only";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { db } from "./db";
 import { integrationOn } from "./integration-switch";
-import { addRange, type DayRange } from "./ad-spend-core";
+import { addRange, completeDays, type DayRange } from "./ad-spend-core";
 import {
   DEFAULT_API_VERSION, GOOGLE_ADS_SCOPE, LSA_SOURCE, assertReadOnlyQuery, authorizeUrl, customerQuery, googleAdsErrorMessage, lsaQuery,
   normCustomerId, parseLsaRows, parseSpendRows, phoneKey, spendQuery, syncWindow,
@@ -206,11 +206,19 @@ export async function adsSearch(customerId: string, query: string, loginCustomer
 // ───────────── nightly pull ─────────────
 
 /** LSA lead → RyzeOS customer with the same phone number (last 10 digits). */
+/** RyzeOS customers whose phone or second phone has these last 10 digits. */
+export async function customersWithPhone(key: string) {
+  if (!key) return [];
+  const cands = await db.customer.findMany({ where: { OR: [{ phone: { contains: key.slice(-4) } }, { phone2: { contains: key.slice(-4) } }] }, select: { id: true, phone: true, phone2: true }, take: 2000 });
+  return cands.filter((c) => phoneKey(c.phone) === key || phoneKey(c.phone2) === key).map((c) => c.id);
+}
+
 async function matchCustomer(phone: string | null) {
   const key = phoneKey(phone);
   if (!key) return null;
-  const cands = await db.customer.findMany({ where: { OR: [{ phone: { contains: key.slice(-4) } }, { phone2: { contains: key.slice(-4) } }] }, select: { id: true, phone: true, phone2: true }, take: 50 });
-  return cands.find((c) => phoneKey(c.phone) === key || phoneKey(c.phone2) === key)?.id ?? null;
+  const ids = await customersWithPhone(key);
+  // Two customers with the same number (spouses, duplicates): don't pick one. The report lists the lead with why.
+  return ids.length === 1 ? ids[0] : null;
 }
 
 /** Pulls the last 30 days of spend and LSA leads. Never throws: the outcome is saved in googleads.lastRun and returned. */
@@ -256,7 +264,8 @@ export async function syncGoogleAds(now = new Date()): Promise<AdsRun> {
     // Remember which days are fully synced, so reports know which months to take from Google instead of the typed box.
     // Only when the LSA pull worked too: otherwise LSA leads (and the LSA average) for these days may be missing.
     const latest = await getAdsConfig();
-    if (!lsaError && latest.customerId === cfg.customerId) await writeJson("googleads.config", { ...latest, synced: addRange(latest.synced, { from, to }) });
+    const complete = completeDays({ from, to });
+    if (!lsaError && complete && latest.customerId === cfg.customerId) await writeJson("googleads.config", { ...latest, synced: addRange(latest.synced, complete) });
     return done({ ...run, ok: true, from, to, spendRows: spend.length, spendTotal, lsaLeads, matched, lsaError });
   } catch (e) {
     return done({ ...run, error: (e as Error).message });

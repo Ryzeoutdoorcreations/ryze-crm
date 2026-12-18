@@ -3407,7 +3407,7 @@ model LsaLead {
 model LsaGhlSync {
   id           String   @id @default(cuid())
   /// Google's local_services_lead.id (same as LsaLead.googleId, which holds the charged / credited status)
-  lsaLeadId    String   @unique
+  lsaLeadId    String
   accountId    String
   /// pending (a run holds it) | in_ghl (already in GoHighLevel, untouched) | missing_in_ghl (not there; review mode
   /// created nothing) | needs_review | synced (only if writes are ever enabled) | skipped | failed (retried) | gave_up
@@ -3442,6 +3442,7 @@ model LsaGhlSync {
   @@index([accountId, status, updatedAt])
   @@index([status])
   @@index([status, updatedAt])
+  @@unique([accountId, lsaLeadId])
 }
 
 /// History of a person's review actions on LSA → GoHighLevel leads (Settings card): every note, Done and Check again,

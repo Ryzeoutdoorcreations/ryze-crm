@@ -25,13 +25,13 @@ const noSleep = async () => {};
 type Row = Progress & { status: string; claimedBy: string | null; reason?: string; error?: string; updatedAt: number };
 function fakeStore(clock = { now: NOW.getTime() }, o: { lockHeld?: boolean } = {}) {
   const rows = new Map<string, Row>();
-  let last: Date | null = null;
+  let last: Date | null = null; let since: Date | null = null;
   let lock: string | null = o.lockHeld ? "other-run" : null;
   const DONE = ["synced", "skipped", "in_ghl", "missing_in_ghl", "needs_review", "gave_up"];
   const mine = (l: LsaLead, r: string) => { const x = rows.get(l.id); return x && x.claimedBy === r && x.status === "pending" ? x : null; };
   const s = {
     rows, clock, crashSaveAfterWrite: 0, crashMarkFailed: false,
-    last: () => last, lock: () => lock,
+    last: () => last, since: () => since, lock: () => lock,
     async acquireLock(id: string) { if (lock) return false; lock = id; return true; },
     async renewLock(id: string) { return lock === id; },
     stealLock(by = "newer-run") { lock = by; },
@@ -67,7 +67,7 @@ function fakeStore(clock = { now: NOW.getTime() }, o: { lockHeld?: boolean } = {
       return { toReview, retryIds: [...rows].filter(([, x]) => x.status === "failed").sort(([, a], [, b]) => a.updatedAt - b.updatedAt).map(([k]) => k) };
     },
     async lastRun() { return last; },
-    async setLastRun(at: Date) { last = at; },
+    async setLastRun(at: Date, from: Date) { last = at; since = from; },
   };
   return s satisfies LeadStore & Record<string, unknown>;
 }
@@ -566,4 +566,27 @@ test("Settings review actions send the row version and use the account-scoped, v
   const server = readFileSync(join(__dirname, "..", "server.ts"), "utf8");
   assert.match(server, /updatedAt: seen, status: \{ in: allowed \}/);
   assert.match(server, /lsaGhlReviewEvent\.create/);
+});
+
+test("coverage: a complete run reports exactly the window it read; an incomplete one reports nothing", async () => {
+  const store = fakeStore();
+  await runSync({ ads: fakeAds(ONE).ads, ghl: fakeGhl().ghl, crm: crmNone, store }, opts({ days: null }));
+  assert.equal(store.since()!.toISOString(), "2026-12-17T04:00:00.000Z"); // first run: now − 1 h, nothing older
+  assert.equal(store.last()!.toISOString(), "2026-12-17T04:45:00.000Z");
+  const s2 = fakeStore(); const g = fakeGhl({ fail: { op: "find", times: 1, error: "fetch failed" } });
+  await runSync({ ads: fakeAds(ONE).ads, ghl: g.ghl, crm: crmNone, store: s2 }, opts({ days: null }));
+  assert.equal(s2.last(), null); assert.equal(s2.since(), null);
+});
+
+test("server.ts: per-account state keys, no global cursor read, account checked under a lock, errors caught", () => {
+  const src = readFileSync(join(__dirname, "..", "server.ts"), "utf8");
+  assert.doesNotMatch(src, /"lsaghl\.cursor"|"lsaghl\.lastRun"/);
+  assert.match(src, /lsaghl\.coverage\.\$\{acc\}/);
+  assert.match(src, /FROM "Setting" WHERE key = 'googleads\.config' FOR SHARE/);
+  assert.match(src, /accountId_lsaLeadId/);
+  assert.match(src, /catch \(e\) \{\s*console\.error\("lsaGhlReview failed \(rolled back\)"/);
+  const actions = readFileSync(join(__dirname, "..", "..", "..", "app", "(app)", "settings", "integrations", "actions.ts"), "utf8");
+  assert.match(actions, /pageAccount: String\(f\.get\("account"\)/);
+  const page = readFileSync(join(__dirname, "..", "..", "..", "app", "(app)", "settings", "integrations", "page.tsx"), "utf8");
+  assert.match(page, /name="account" value=\{r\.account\}/);
 });

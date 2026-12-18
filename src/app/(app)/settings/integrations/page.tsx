@@ -125,6 +125,7 @@ function LsaGhlSection({ s, review }: { s: Awaited<ReturnType<typeof lsaGhlStatu
           <form action={lsaGhlReviewAction} className="flex flex-wrap items-center gap-2">
             <input type="hidden" name="lsaLeadId" value={r.lsaLeadId} />
             <input type="hidden" name="version" value={r.version} />
+            <input type="hidden" name="account" value={r.account} />
             <input name="note" defaultValue={r.reviewNote ?? ""} placeholder="Note (what you found or did)" maxLength={500} className="w-full basis-full rounded-md border border-slate-300 px-2 py-1.5 text-sm" />
             <button name="op" value="note" className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700">Save note</button>
             <button name="op" value="resolve" className="rounded-md bg-emerald-700 px-3 py-1.5 font-medium text-white">Done</button>
@@ -132,6 +133,7 @@ function LsaGhlSection({ s, review }: { s: Awaited<ReturnType<typeof lsaGhlStatu
           </form>
         </li>)}
       </ul>}
+      {s.accountId && <p className="text-xs text-slate-600" data-testid="lsaghl-coverage">{s.coverage ? `Checked for Google Ads account ${s.accountId}: LSA leads created ${az(s.coverage.from)} to ${az(s.coverage.to)}. Leads outside that range haven't been checked for this account.` : `Not checked yet for Google Ads account ${s.accountId}. Its first check only looks at the hour before it runs; older leads aren't checked unless a backfill is run on purpose.`}</p>}
       {s.otherAccounts > 0 && <p className="text-xs text-slate-500">{s.otherAccounts} lead{s.otherAccounts === 1 ? "" : "s"} from another Google Ads account {s.otherAccounts === 1 ? "is" : "are"} kept but not shown or counted here.</p>}
       {review.length > 0 && <p className="text-xs text-slate-500">Done and notes only change this list in RyzeOS; every one is kept in the history under the lead. If the lead changed since you opened this page, nothing is saved and you&apos;re asked to look again. Check again asks the next check to look the lead up again; it still only reads GoHighLevel, and a lead with earlier GoHighLevel activity on record comes back here.</p>}
     </div>

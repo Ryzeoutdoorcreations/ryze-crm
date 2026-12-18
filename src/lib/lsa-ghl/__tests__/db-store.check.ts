@@ -23,7 +23,7 @@ const lead = (id: string) => ({ id, resourceName: "", type: "PHONE_CALL", status
   // 10 runs claim the same lead at once: exactly one wins
   const wins = (await Promise.all(Array.from({ length: 10 }, (_, i) => s.claim(lead("L1"), `run${i}`)))).filter(Boolean);
   assert.equal(wins.length, 1);
-  const winner = (await db.lsaGhlSync.findUnique({ where: { lsaLeadId: "L1" } }))!.claimedBy!;
+  const winner = (await db.lsaGhlSync.findFirst({ where: { lsaLeadId: "L1" } }))!.claimedBy!;
   await s.saveProgress(lead("L1"), winner, { inflight: "create" });
   assert.equal(await s.saveProgress(lead("L1"), "intruder", { inflight: null }), false);
   // A pending row is never taken over by claim, however old (sweep decides).
@@ -36,8 +36,8 @@ const lead = (id: string) => ({ id, resourceName: "", type: "PHONE_CALL", status
   const sw = await s.sweep(60 * 60_000);
   assert.equal(sw.toReview, 1);
   assert.deepEqual(sw.retryIds, ["L2"]);
-  assert.equal((await db.lsaGhlSync.findUnique({ where: { lsaLeadId: "L1" } }))!.status, "needs_review");
-  assert.equal((await db.lsaGhlSync.findUnique({ where: { lsaLeadId: "L3" } }))!.status, "pending");
+  assert.equal((await db.lsaGhlSync.findFirst({ where: { lsaLeadId: "L1" } }))!.status, "needs_review");
+  assert.equal((await db.lsaGhlSync.findFirst({ where: { lsaLeadId: "L3" } }))!.status, "pending");
   // Retry of a failed row: progress comes back, attempts counted, then finished rows are never claimed again.
   const p = await s.claim(lead("L2"), "retry");
   assert.equal(p!.attempts, 2); assert.equal(p!.inflight, null);
@@ -45,15 +45,19 @@ const lead = (id: string) => ({ id, resourceName: "", type: "PHONE_CALL", status
   assert.equal(await s.claim(lead("L2"), "again"), null);
   assert.deepEqual([...(await s.handled(["L1", "L2", "L3"]))].sort(), ["L1", "L2"]);
   await s.markSkipped(lead("L4"), "status"); assert.equal((await s.handled(["L4"])).size, 1);
-  await s.setLastRun(new Date("2026-12-17T04:45:00Z")); assert.equal((await s.lastRun())!.toISOString(), "2026-12-17T04:45:00.000Z");
+  await s.setLastRun(new Date("2026-12-17T04:45:00Z"), new Date("2026-12-17T03:00:00Z")); assert.equal((await s.lastRun())!.toISOString(), "2026-12-17T04:45:00.000Z");
   await db.lsaGhlSync.deleteMany({}); await db.setting.deleteMany({ where: { key: { startsWith: "lsaghl." } } });
-  const row = (id: string) => db.lsaGhlSync.findUnique({ where: { lsaLeadId: id } });
+  const row = (id: string) => db.lsaGhlSync.findFirst({ where: { lsaLeadId: id } });
   const age = (id: string, mins = 120) => db.$executeRawUnsafe(`UPDATE "LsaGhlSync" SET "updatedAt" = now() - interval '${mins} minutes' WHERE "lsaLeadId" = '${id}'`);
   const ACC = "1234567890";
   const ver = async (id: string) => (await row(id))?.updatedAt.toISOString() ?? "";
   /** A review action as the Settings card sends it: with the version the page saw (by default, the current one). */
+  const connect = (c: string | null) => c === null ? db.setting.deleteMany({ where: { key: "googleads.config" } })
+    : db.setting.upsert({ where: { key: "googleads.config" }, update: { value: { customerId: c } }, create: { key: "googleads.config", value: { customerId: c } } });
+  await connect(ACC);
+  /** A review action as the Settings card sends it: the account the page was loaded under + the version it saw. */
   const rv = async (op: ReviewOp, id: string, note = "", userId = "owner1", o: { acc?: string; seen?: string } = {}) =>
-    lsaGhlReview({ op, lsaLeadId: id, seenVersion: o.seen ?? await ver(id), note, userId, accountId: o.acc ?? ACC });
+    lsaGhlReview({ op, lsaLeadId: id, seenVersion: o.seen ?? await ver(id), note, userId, pageAccount: o.acc ?? ACC });
 
   // ── Lock renewal: holder renews (updatedAt moves), a run that lost it can't, and stops.
   assert.equal(await s.acquireLock("A", 600_000), true);
@@ -129,12 +133,12 @@ const lead = (id: string) => ({ id, resourceName: "", type: "PHONE_CALL", status
   assert.equal((await rv("resolve", "N1", "x")).ok, false);
   assert.equal(await s.finish(lead("N1"), "A", "missing_in_ghl", "not in GoHighLevel"), true);
   assert.deepEqual(await rv("note", "N1", "office is calling"), { ok: true });
-  await db.lsaGhlSync.update({ where: { lsaLeadId: "N1" }, data: { status: "failed" } }); // as Check again would
+  await db.lsaGhlSync.updateMany({ where: { lsaLeadId: "N1" }, data: { status: "failed" } }); // as Check again would
   assert.ok(await s.claim(lead("N1"), "A2")); assert.equal(await s.finish(lead("N1"), "A2", "missing_in_ghl", "again"), true);
   r = (await row("N1"))!; assert.deepEqual([r.status, r.reviewNote], ["missing_in_ghl", "office is calling"]); // the run kept the note
   // Status changed by a person while a run holds it: the run's late calls change nothing.
   await s.claim(lead("N2"), "A");
-  await db.lsaGhlSync.update({ where: { lsaLeadId: "N2" }, data: { status: "resolved", reviewNote: "by hand" } });
+  await db.lsaGhlSync.updateMany({ where: { lsaLeadId: "N2" }, data: { status: "resolved", reviewNote: "by hand" } });
   assert.equal(await s.finish(lead("N2"), "A", "in_ghl", "run"), false); assert.equal(await s.markFailed(lead("N2"), "A", "run", false), false);
   assert.equal((await row("N2"))!.status, "resolved");
   console.log("ok person decisions / notes never overwritten");
@@ -182,7 +186,8 @@ const lead = (id: string) => ({ id, resourceName: "", type: "PHONE_CALL", status
     const x = await rv(op, "8102", "cross", "owner1", { acc: ACC });
     assert.equal(x.ok, false); assert.match((x as { error: string }).error, /connected Google Ads account/);
   }
-  assert.equal((await lsaGhlReview({ op: "resolve", lsaLeadId: "8101", seenVersion: await ver("8101"), note: "", userId: "o", accountId: "" })).ok, false); // none connected
+  await connect(null); assert.equal((await rv("resolve", "8101")).ok, false); await connect(ACC); // none connected
+  assert.equal((await rv("resolve", "8101", "", "o", { acc: "" })).ok, false); // page had no account
   r = (await row("8102"))!; assert.deepEqual([r.status, r.reviewNote], ["needs_review", null]);
   assert.equal((await rv("recheck", "8103", "", "owner1", { acc: ACC })).ok, false);
   assert.equal((await row("8103"))!.status, "missing_in_ghl"); // not stranded as "failed"
@@ -242,6 +247,115 @@ const lead = (id: string) => ({ id, resourceName: "", type: "PHONE_CALL", status
   assert.equal(await db.lsaGhlReviewEvent.count(), before);
   console.log("ok note/decision history kept");
   await db.lsaGhlReviewEvent.deleteMany({});
+
+  // ── Account switches (2026-12-18): the page's account must still be connected, checked under a lock.
+  await db.lsaGhlSync.deleteMany({}); await db.lsaGhlReviewEvent.deleteMany({});
+  await db.lsaGhlSync.createMany({ data: [{ lsaLeadId: "9100", accountId: ACC, status: "needs_review" }, { lsaLeadId: "9100", accountId: OTHER, status: "needs_review" }] }); // same id, two accounts
+  const vA = (await db.lsaGhlSync.findFirst({ where: { accountId: ACC, lsaLeadId: "9100" } }))!.updatedAt.toISOString();
+  const vB = (await db.lsaGhlSync.findFirst({ where: { accountId: OTHER, lsaLeadId: "9100" } }))!.updatedAt.toISOString();
+  await connect(OTHER); // switched after the page loaded on ACC
+  let x = await lsaGhlReview({ op: "resolve", lsaLeadId: "9100", pageAccount: ACC, seenVersion: vA, note: "", userId: "o" });
+  assert.equal(x.ok, false); assert.match((x as { error: string }).error, /account was changed/);
+  x = await lsaGhlReview({ op: "resolve", lsaLeadId: "9100", pageAccount: ACC, seenVersion: vB, note: "", userId: "o" }); // B's version, A's page
+  assert.equal(x.ok, false);
+  const st9100 = await db.lsaGhlSync.findMany({ where: { lsaLeadId: "9100" }, orderBy: { accountId: "asc" } });
+  assert.deepEqual(st9100.map((r) => r.status), ["needs_review", "needs_review"]);
+  x = await lsaGhlReview({ op: "note", lsaLeadId: "9100", pageAccount: OTHER, seenVersion: vB, note: "B note", userId: "o" }); // a page loaded on B
+  assert.equal(x.ok, true);
+  assert.deepEqual((await db.lsaGhlSync.findMany({ where: { lsaLeadId: "9100" }, orderBy: { accountId: "asc" } })).map((r) => [r.accountId, r.reviewNote]), [[ACC, null], [OTHER, "B note"]]);
+  console.log("ok account switch after page load refused; same lead id in two accounts kept apart");
+  // The switch racing the click, 40 times: every click is either refused, or saved while its page's account was still
+  // connected (the switch waits on the lock). Verified by ordering: a saved action commits before the switch.
+  await connect(ACC);
+  let saved = 0, refusedN = 0, wrongOrder = 0;
+  for (let i = 0; i < 40; i++) {
+    const id = String(9200 + i); await db.lsaGhlSync.create({ data: { lsaLeadId: id, accountId: ACC, status: "needs_review" } });
+    await connect(ACC); const v = await ver(id);
+    let switchedAt = 0;
+    const [res] = await Promise.all([lsaGhlReview({ op: i % 2 ? "recheck" : "note", lsaLeadId: id, pageAccount: ACC, seenVersion: v, note: "n", userId: "o" }),
+      (async () => { await new Promise((r) => setTimeout(r, i % 5)); await connect(OTHER); switchedAt = Date.now(); })()]);
+    if (res.ok) { saved++; const ev = (await db.lsaGhlReviewEvent.findFirst({ where: { lsaLeadId: id } }))!; if (ev.createdAt.getTime() > switchedAt) wrongOrder++; } else refusedN++;
+  }
+  assert.equal(wrongOrder, 0);
+  console.log(`ok account switch racing the click x40: saved before the switch=${saved}, refused=${refusedN}, saved after a switch=0`);
+  // The lock really blocks a switch: hold the action's transaction open and try to switch.
+  await connect(ACC);
+  await db.lsaGhlSync.create({ data: { lsaLeadId: "9300", accountId: ACC, status: "needs_review" } });
+  await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION rv_hold() RETURNS trigger AS $$ BEGIN PERFORM pg_sleep(1.5); RETURN NEW; END $$ LANGUAGE plpgsql`);
+  await db.$executeRawUnsafe(`CREATE TRIGGER rv_hold BEFORE INSERT ON "LsaGhlReviewEvent" FOR EACH ROW EXECUTE FUNCTION rv_hold()`);
+  const t0 = Date.now(); let switchDone = 0;
+  const act = lsaGhlReview({ op: "note", lsaLeadId: "9300", pageAccount: ACC, seenVersion: await ver("9300"), note: "held", userId: "o" });
+  await new Promise((r) => setTimeout(r, 300));
+  await connect(OTHER); switchDone = Date.now() - t0;
+  const held = await act;
+  await db.$executeRawUnsafe(`DROP TRIGGER rv_hold ON "LsaGhlReviewEvent"`); await db.$executeRawUnsafe(`DROP FUNCTION rv_hold()`);
+  assert.equal(held.ok, true); assert.ok(switchDone >= 1400, `switch finished after ${switchDone} ms`);
+  console.log(`ok an account switch waits for an in-flight review action (${switchDone} ms)`);
+
+  // ── Error paths: a database error mid-action → plain "nothing saved", row and history unchanged.
+  await connect(ACC);
+  await db.lsaGhlSync.create({ data: { lsaLeadId: "9400", accountId: ACC, status: "needs_review" } });
+  const v94 = await ver("9400");
+  await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION rv_fail() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'synthetic history failure'; END $$ LANGUAGE plpgsql`);
+  await db.$executeRawUnsafe(`CREATE TRIGGER rv_fail BEFORE INSERT ON "LsaGhlReviewEvent" FOR EACH ROW EXECUTE FUNCTION rv_fail()`);
+  const origErr = console.error; console.error = () => {};
+  x = await lsaGhlReview({ op: "resolve", lsaLeadId: "9400", pageAccount: ACC, seenVersion: v94, note: "rollback", userId: "o" });
+  await db.$executeRawUnsafe(`DROP TRIGGER rv_fail ON "LsaGhlReviewEvent"`); await db.$executeRawUnsafe(`DROP FUNCTION rv_fail()`);
+  assert.equal(x.ok, false); assert.match((x as { error: string }).error, /database problem. Nothing was saved/);
+  r = (await row("9400"))!; assert.deepEqual([r.status, r.reviewNote, r.updatedAt.toISOString()], ["needs_review", null, v94]);
+  await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION rv_slow() RETURNS trigger AS $$ BEGIN PERFORM pg_sleep(6); RETURN NEW; END $$ LANGUAGE plpgsql`);
+  await db.$executeRawUnsafe(`CREATE TRIGGER rv_slow BEFORE INSERT ON "LsaGhlReviewEvent" FOR EACH ROW EXECUTE FUNCTION rv_slow()`);
+  x = await lsaGhlReview({ op: "recheck", lsaLeadId: "9400", pageAccount: ACC, seenVersion: v94, note: "", userId: "o" });
+  await new Promise((res) => setTimeout(res, 1500));
+  await db.$executeRawUnsafe(`DROP TRIGGER rv_slow ON "LsaGhlReviewEvent"`); await db.$executeRawUnsafe(`DROP FUNCTION rv_slow()`);
+  console.error = origErr;
+  assert.equal(x.ok, false); assert.match((x as { error: string }).error, /Nothing was saved/);
+  r = (await row("9400"))!; assert.deepEqual([r.status, r.updatedAt.toISOString()], ["needs_review", v94]);
+  assert.equal(await db.lsaGhlReviewEvent.count({ where: { lsaLeadId: "9400" } }), 0);
+  assert.deepEqual(await rv("resolve", "9400", "after the outage"), { ok: true }); // works again
+  console.log("ok database errors → 'nothing saved' message, row/version/history unchanged");
+
+  // ── Per-account run state + first-run coverage.
+  await db.lsaGhlSync.deleteMany({}); await db.lsaGhlReviewEvent.deleteMany({}); await db.setting.deleteMany({ where: { key: { startsWith: "lsaghl." } } });
+  await db.setting.create({ data: { key: "lsaghl.cursor", value: JSON.stringify({ at: "2026-12-01T00:00:00.000Z" }) } }); // legacy global cursor
+  const sA = dbStore(ACC), sB = dbStore(OTHER);
+  assert.equal(await sA.lastRun(), null); // the legacy global start time is never inherited
+  await sA.setLastRun(new Date("2026-12-16T12:00:00Z"), new Date("2026-12-16T10:00:00Z"));
+  assert.equal(await sB.lastRun(), null); // B never inherits A's start time
+  // coverage: a run that overlaps extends it; a run with a gap starts it over
+  await sA.setLastRun(new Date("2026-12-16T13:00:00Z"), new Date("2026-12-16T11:00:00Z"));
+  assert.deepEqual((await db.setting.findUnique({ where: { key: `lsaghl.coverage.${ACC}` } }))!.value, JSON.stringify({ from: "2026-12-16T10:00:00.000Z", to: "2026-12-16T13:00:00.000Z" }));
+  await sA.setLastRun(new Date("2026-12-17T13:00:00Z"), new Date("2026-12-17T09:00:00Z")); // gap 13:00 → next day 09:00
+  assert.deepEqual((await db.setting.findUnique({ where: { key: `lsaghl.coverage.${ACC}` } }))!.value, JSON.stringify({ from: "2026-12-17T09:00:00.000Z", to: "2026-12-17T13:00:00.000Z" }));
+  await sA.setLastRun(new Date("2026-12-17T14:00:00Z"), new Date("2026-12-15T00:00:00Z")); // a backfill reaching back
+  assert.deepEqual((await db.setting.findUnique({ where: { key: `lsaghl.coverage.${ACC}` } }))!.value, JSON.stringify({ from: "2026-12-15T00:00:00.000Z", to: "2026-12-17T14:00:00.000Z" }));
+  // same lead id under two accounts: claimed, handled and finished separately
+  assert.ok(await sA.claim(lead("9500"), "rA")); assert.ok(await sB.claim(lead("9500"), "rB"));
+  assert.equal(await sA.finish(lead("9500"), "rA", "in_ghl", "A"), true);
+  assert.deepEqual([...(await sA.handled(["9500"]))], ["9500"]); assert.deepEqual([...(await sB.handled(["9500"]))], []);
+  assert.equal(await sB.finish(lead("9500"), "rA", "in_ghl", "wrong run"), false);
+  await sB.markSkipped(lead("9501"), "x"); assert.equal((await db.lsaGhlSync.count({ where: { lsaLeadId: "9501", accountId: ACC } })), 0);
+  await db.lsaGhlSync.updateMany({ where: { accountId: ACC, lsaLeadId: "9500" }, data: { status: "failed" } });
+  assert.equal(await sB.claim(lead("9500"), "rB2"), null); // B's pending row isn't taken; A's failed row isn't B's
+  assert.equal((await sB.sweep(3_600_000)).retryIds.includes("9500"), false); assert.equal((await sA.sweep(3_600_000)).retryIds.includes("9500"), true);
+  console.log("ok per-account start time, coverage and lead rows (same lead id in two accounts)");
+  // A full first run for a newly connected account B after A ran: starts at now − 1 h, not A's or the legacy start time.
+  await db.lsaGhlSync.deleteMany({}); await db.setting.deleteMany({ where: { key: { startsWith: "lsaghl.coverage" } } });
+  const qs: string[] = [];
+  const mkRows = (ids: string[], when: string) => ids.map((id) => ({ localServicesLead: { id, resourceName: `customers/1/localServicesLeads/${id}`, leadType: "PHONE_CALL", leadStatus: "NEW", contactDetails: { phoneNumber: "+14805550199" }, creationDateTime: when } }));
+  const noWrites: GhlApi = { findContacts: async () => ({ byPhone: null, byEmail: null }), createContact: async () => { throw new Error("write!"); }, addTags: async () => { throw new Error("write!"); }, addNote: async () => { throw new Error("write!"); } };
+  const runFor = (st: typeof sA, now: string, rows: unknown[]) => runSync({ ads: async (q) => { qs.push(q); return q.includes("IN (") ? [] : rows; }, ghl: noWrites, crm: async () => 0, store: st },
+    { now: new Date(now), timeZone: "UTC", sleep: async () => {}, config: { locationId: "l", tags: [], source: "s" } });
+  await runFor(sA, "2026-12-17T12:00:00Z", mkRows(["9600"], "2026-12-17 11:30:00"));
+  await runFor(sA, "2026-12-17T18:00:00Z", mkRows(["9601"], "2026-12-17 17:00:00"));
+  const resB = await runFor(sB, "2026-12-17T18:05:00Z", mkRows(["9600"], "2026-12-17 17:30:00")); // B's first run
+  assert.match(qs[qs.length - 1], /creation_date_time >= '2026-12-17 17:05:00'/); // now − 1 h, not A's 17:45 − 1 h, not 2026-12-01
+  assert.equal(resB.found, 1);
+  assert.deepEqual((await db.lsaGhlSync.findMany({ where: { lsaLeadId: "9600" }, orderBy: { accountId: "asc" } })).map((r) => r.accountId), [ACC, OTHER]);
+  const covB = JSON.parse(String((await db.setting.findUnique({ where: { key: `lsaghl.coverage.${OTHER}` } }))!.value));
+  assert.deepEqual(covB, { from: "2026-12-17T17:05:00.000Z", to: "2026-12-17T17:50:00.000Z" }); // only what B's run actually read
+  console.log("ok first run for a new account: own start time (now − 1 h), own coverage, nothing inherited");
+  await db.setting.deleteMany({ where: { key: { in: ["googleads.config", "lsaghl.cursor"] } } });
 
   // ── GoHighLevel answers (fetch replaced; nothing leaves this machine).
   assert.equal(duplicateId({}), null); assert.equal(duplicateId({ contact: null }), null); assert.equal(duplicateId({ contact: { id: "abc" } }), "abc");

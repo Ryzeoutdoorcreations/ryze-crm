@@ -29,13 +29,26 @@ no contact details are stored in `LsaGhlSync`). For each, the Owner can **Save n
 **Check again** (→ `failed`, so the next read-only check looks it up again). These write only RyzeOS; the person's
 columns (`reviewNote`, `reviewedById`, `reviewedAt`) and the history table are never written by the sync, so a run can't
 overwrite a note. Every action (`lsaGhlReview` in `server.ts`) is refused, with nothing saved, unless:
-- a Google Ads account is connected and the lead belongs to it (the list, counts and actions show only that account;
-  other accounts' rows are kept, counted apart, and can't be changed from here);
+- the account the page was loaded under (sent with the form) is still the connected Google Ads account, checked inside
+  the transaction with the `googleads.config` row share-locked, so an account switch waits for the action to commit;
+- the lead exists for that account (rows are keyed by account + lead id; nothing assumes Google lead ids are unique
+  across accounts). The list, counts and actions show only that account; other accounts' rows are kept, counted apart;
 - the row's `updatedAt` equals the version the page showed (any change since, by a run, another person or another tab,
   means "look again"; the action always moves the version forward, even within the same millisecond);
 - the status allows it (nothing is changed while a run holds the lead).
 Each saved action also appends a row to `LsaGhlReviewEvent` (who, action, note, status before/after) in the same
-transaction, so earlier notes and decisions are kept; the card shows the latest five per lead.
+transaction, so earlier notes and decisions are kept; the card shows the latest five per lead. A database error during
+an action rolls everything back and shows "nothing was saved" instead of an error page.
+
+## Per-account run state and coverage (2026-12-18)
+Lead rows, "already handled", the stale sweep and failed-lead re-reads are all per Google Ads account. Each account has
+its own start time and record of what was checked, `lsaghl.coverage.<account>` = `{ from, to }`: every LSA lead
+created in that window was looked at by a complete run (no failures, nothing unreadable, nothing lost or left over).
+A run that overlaps the previous window extends it; one with a gap starts it over. The old global `lsaghl.cursor` and
+`lsaghl.lastRun` keys are never read, so a newly connected account starts with no coverage: its first run reads only the
+hour before it runs, and the card says so ("Not checked yet…"). Nothing is inferred from an inherited start date. The
+last-run summary is per account too (`lsaghl.lastRun.<account>`). The run lock stays shared on purpose: it only makes
+runs take turns. Coverage assumes Google returns every lead in the window (all result pages are read).
 
 ## How review mode is kept from writing (2026-12-18)
 1. `server.ts` doesn't import `ghlCreateContact` / `ghlAddTags` / `ghlAddNote`; its GoHighLevel client is
@@ -104,7 +117,7 @@ now throws, a 2xx that isn't a JSON object too); email matching ignores case; th
 (David saw Allow Duplicate Contact off, Email then Phone, 2026-12-17; a UI observation, not proof of API behaviour).
 
 ## Tests
-- `npm run test:lsa`: 60 tests, fixtures in `src/lib/lsa-ghl/__tests__/fixtures` (made-up leads, 555 numbers,
+- `npm run test:lsa`: 62 tests, fixtures in `src/lib/lsa-ghl/__tests__/fixtures` (made-up leads, 555 numbers,
   example.com). No Google, GoHighLevel or database calls.
 - `npm run test:lsa-db`: the real store against a **localhost** Postgres only (refuses any other host): claim races,
   lock renewal/takeover, still-live run after stale recovery, account-scoped sweep, retry order, person decisions/notes,
@@ -114,4 +127,5 @@ now throws, a 2xx that isn't a JSON object too); email matching ignores case; th
 `20261217070000_lsa_ghl_sync` (table, pushed earlier, unchanged), `20261218010000_lsa_ghl_review` (adds columns +
 index only), `20261218020000_lsa_ghl_person_review` (adds nullable `reviewNote`, `reviewedById`, `reviewedAt` + an
 `(accountId, status, updatedAt)` index) and `20261218030000_lsa_ghl_review_history` (new table `LsaGhlReviewEvent` +
-index). None has been applied to the live database.
+index) and `20261218040000_lsa_ghl_per_account` (swaps the unique index on `lsaLeadId` for one on `(accountId, lsaLeadId)`;
+no data changes). None has been applied to the live database.

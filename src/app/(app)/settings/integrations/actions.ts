@@ -224,7 +224,7 @@ export async function lsaGhlReviewAction(f: FormData) {
   const op = String(f.get("op") ?? "");
   if (!/^\d+$/.test(id)) lsaBack(`error=${encodeURIComponent("Unknown lead.")}`);
   if (op !== "resolve" && op !== "note" && op !== "recheck") lsaBack(`error=${encodeURIComponent("Unknown action.")}`);
-  const r = await lsaGhlReview({ op: op as "resolve" | "note" | "recheck", lsaLeadId: id, seenVersion: String(f.get("version") ?? ""), note: String(f.get("note") ?? ""), userId: user.id });
+  const r = await lsaGhlReview({ op: op as "resolve" | "note" | "recheck", lsaLeadId: id, pageAccount: String(f.get("account") ?? ""), seenVersion: String(f.get("version") ?? ""), note: String(f.get("note") ?? ""), userId: user.id });
   await audit(user.id, "integration", "lsaghl", `review_${op}`, { lsaLeadId: id, ok: r.ok });
   lsaBack(r.ok ? `ok=${encodeURIComponent(op === "resolve" ? `LSA lead ${id} marked done.` : op === "recheck" ? `LSA lead ${id} will be looked up again on the next check (read only).` : `Note saved on LSA lead ${id}.`)}`
     : `error=${encodeURIComponent(r.error)}`);

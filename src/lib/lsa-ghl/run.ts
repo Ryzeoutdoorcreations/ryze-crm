@@ -84,8 +84,10 @@ export type LeadStore = {
   sweep(staleMs: number): Promise<{ toReview: number; retryIds: string[] }>;
   /** Failed rows Google didn't return when re-read by id → needs_review. */
   markUnreadable(ids: string[], reason: string): Promise<number>;
+  /** Where the last complete run for THIS account stopped (null: never run for this account; never another account's). */
   lastRun(): Promise<Date | null>;
-  setLastRun(at: Date): Promise<void>;
+  /** A complete run checked every lead created from `since` to `at`: records it as this account's coverage. */
+  setLastRun(at: Date, since: Date): Promise<void>;
 };
 
 export type RunOptions = {
@@ -269,7 +271,7 @@ export async function runSync(deps: { ads: AdsSearch; ghl: GhlApi; crm: CrmLooku
       }
     }
 
-    if (!dryRun && res.failed === 0 && res.malformed === 0 && res.lost === 0 && !capped) await deps.store.setLastRun(new Date(settledBefore));
+    if (!dryRun && res.failed === 0 && res.malformed === 0 && res.lost === 0 && !capped) await deps.store.setLastRun(new Date(settledBefore), since);
     return res;
   } finally {
     if (!dryRun) await deps.store.releaseLock(runId);

@@ -27,9 +27,12 @@ import { lookupOnly, runSync, type CrmLookup, type GhlApi, type LeadStore, type 
 
 export const ENV_FLAG = "LSA_GHL_SYNC_ENABLED";
 const CONFIG_KEY = "lsaghl.config";
-const CURSOR_KEY = "lsaghl.cursor"; // last run with no failures (where the next run starts, minus 1 h)
-const LAST_KEY = "lsaghl.lastRun"; // summary of the last run, for Settings
-const LOCK_KEY = "lsaghl.lock"; // one run at a time (lease)
+// Per Google Ads account (2026-12-18): where its next run starts, what it has provably checked, and its last summary.
+// The old global cursor / last-run keys (lsaghl.cursor, lsaghl.lastRun) are never read, so no account inherits another's start time.
+const COVERAGE_KEY = (acc: string) => `lsaghl.coverage.${acc}`; // { from, to }: every lead created in [from, to] was checked
+const LAST_KEY = (acc: string) => `lsaghl.lastRun.${acc}`; // summary of the last run, for Settings
+// One run at a time for ALL accounts (lease). Shared on purpose: it only serializes runs, it holds no per-account state.
+const LOCK_KEY = "lsaghl.lock";
 // A pending lead is only taken over after this long; well past the 10-minute run lock, so a slow run never loses its lead.
 // "resolved" = a person closed it (Settings card); the sync never claims, sweeps or rewrites it.
 const DONE = ["synced", "skipped", "in_ghl", "missing_in_ghl", "needs_review", "gave_up", "resolved"];
@@ -38,7 +41,8 @@ const WRITE_MODE: WriteMode = "off";
 const DEFAULT_TZ = "America/Phoenix";
 
 export type LsaGhlConfig = { enabled: boolean; settleMinutes: number };
-export type LsaGhlLastRun = { at: string; dryRun: boolean; ok: boolean; found?: number; synced?: number; inGhl?: number; missing?: number; review?: number; skipped?: number; already?: number; deferred?: number; failed?: number; gaveUp?: number; error?: string | null };
+export type LsaGhlCoverage = { from: string; to: string };
+export type LsaGhlLastRun = { at: string; accountId?: string; dryRun: boolean; ok: boolean; found?: number; synced?: number; inGhl?: number; missing?: number; review?: number; skipped?: number; already?: number; deferred?: number; failed?: number; gaveUp?: number; error?: string | null };
 
 async function readJson<T>(key: string): Promise<T | null> {
   const row = await db.setting.findUnique({ where: { key } });
@@ -67,7 +71,8 @@ export async function lsaGhlStatus() {
   const adsCfg = await getAdsConfig();
   const acc = adsCfg.customerId || "";
   // Counts are for the connected Google Ads account only; rows of other accounts are counted apart and never shown.
-  const [cfg, ads, ghl, last, counts, otherAccounts] = await Promise.all([getLsaGhlConfig(), adsReady(), ghlReady(), readJson<LsaGhlLastRun>(LAST_KEY),
+  const [cfg, ads, ghl, last, coverage, counts, otherAccounts] = await Promise.all([getLsaGhlConfig(), adsReady(), ghlReady(),
+    acc ? readJson<LsaGhlLastRun>(LAST_KEY(acc)) : Promise.resolve(null), acc ? readJson<LsaGhlCoverage>(COVERAGE_KEY(acc)) : Promise.resolve(null),
     acc ? db.lsaGhlSync.groupBy({ by: ["status"], where: { accountId: acc }, _count: { _all: true } }).catch(() => []) : Promise.resolve([]),
     db.lsaGhlSync.count({ where: { accountId: { not: acc } } }).catch(() => 0)]);
   const missing: string[] = [];
@@ -80,7 +85,7 @@ export async function lsaGhlStatus() {
   return {
     cfg, env: envEnabled(), writeMode: WRITE_MODE, adsReady: ads && !!adsCfg.customerId, ghlReady: ghl, last, missing, live: missing.length === 0,
     counts: Object.fromEntries((counts as { status: string; _count: { _all: number } }[]).map((c) => [c.status, c._count._all])) as Record<string, number>,
-    otherAccounts,
+    otherAccounts, accountId: acc, coverage,
   };
 }
 
@@ -95,7 +100,9 @@ const progressOf = (r: SyncRow): Progress =>
  * the lead over, a late call changes nothing and reports false.
  */
 export function dbStore(accountId: string): LeadStore {
-  const mine = (l: LsaLead, runId: string) => ({ lsaLeadId: l.id, claimedBy: runId, status: "pending" });
+  // Every row is (accountId, lsaLeadId): nothing here assumes Google lead ids are unique across accounts.
+  const key = (id: string) => ({ accountId_lsaLeadId: { accountId, lsaLeadId: id } });
+  const mine = (l: LsaLead, runId: string) => ({ accountId, lsaLeadId: l.id, claimedBy: runId, status: "pending" });
   const noProgress = { ghlContactId: null, owned: false, tagsAdded: false, noteAdded: false, inflight: null };
   return {
     async acquireLock(runId, ttlMs) {
@@ -119,7 +126,7 @@ export function dbStore(accountId: string): LeadStore {
     },
     async handled(ids) {
       if (!ids.length) return new Set();
-      const rows = await db.lsaGhlSync.findMany({ where: { lsaLeadId: { in: ids }, status: { in: DONE } }, select: { lsaLeadId: true } });
+      const rows = await db.lsaGhlSync.findMany({ where: { accountId, lsaLeadId: { in: ids }, status: { in: DONE } }, select: { lsaLeadId: true } });
       return new Set(rows.map((r) => r.lsaLeadId));
     },
     async claim(l, runId) {
@@ -129,9 +136,9 @@ export function dbStore(accountId: string): LeadStore {
       } catch (e) {
         if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002")) throw e;
         // Already there: only a failed one can be taken back (stale pending rows are settled by sweep first).
-        const r = await db.lsaGhlSync.updateMany({ where: { lsaLeadId: l.id, status: "failed" }, data: { status: "pending", claimedBy: runId, error: null, attempts: { increment: 1 } } });
+        const r = await db.lsaGhlSync.updateMany({ where: { accountId, lsaLeadId: l.id, status: "failed" }, data: { status: "pending", claimedBy: runId, error: null, attempts: { increment: 1 } } });
         if (r.count !== 1) return null;
-        const row = await db.lsaGhlSync.findUnique({ where: { lsaLeadId: l.id } });
+        const row = await db.lsaGhlSync.findUnique({ where: key(l.id) });
         return row ? progressOf(row) : null;
       }
     },
@@ -147,8 +154,8 @@ export function dbStore(accountId: string): LeadStore {
       try { await db.lsaGhlSync.create({ data: { lsaLeadId: l.id, accountId, status: "skipped", reason, leadType: l.type } }); return; }
       catch (e) { if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002")) throw e; }
       // A failed lead Google now says to skip (e.g. wiped out): stop retrying it. With GoHighLevel progress on record → a person.
-      await db.lsaGhlSync.updateMany({ where: { lsaLeadId: l.id, status: "failed", ...noProgress }, data: { status: "skipped", reason, claimedBy: null } });
-      await db.lsaGhlSync.updateMany({ where: { lsaLeadId: l.id, status: "failed" }, data: { status: "needs_review", reason: `${reason}, but an earlier attempt recorded GoHighLevel progress`, claimedBy: null } });
+      await db.lsaGhlSync.updateMany({ where: { accountId, lsaLeadId: l.id, status: "failed", ...noProgress }, data: { status: "skipped", reason, claimedBy: null } });
+      await db.lsaGhlSync.updateMany({ where: { accountId, lsaLeadId: l.id, status: "failed" }, data: { status: "needs_review", reason: `${reason}, but an earlier attempt recorded GoHighLevel progress`, claimedBy: null } });
     },
     async markFailed(l, runId, error, gaveUp) {
       const r = await db.lsaGhlSync.updateMany({ where: mine(l, runId), data: { status: gaveUp ? "gave_up" : "failed", error, claimedBy: null } });
@@ -172,10 +179,17 @@ export function dbStore(accountId: string): LeadStore {
       return r.count;
     },
     async lastRun() {
-      const c = await readJson<{ at: string }>(CURSOR_KEY);
-      return c?.at ? new Date(c.at) : null;
+      const c = await readJson<Partial<LsaGhlCoverage>>(COVERAGE_KEY(accountId));
+      const d = c?.to ? new Date(c.to) : null;
+      return d && !Number.isNaN(d.getTime()) ? d : null;
     },
-    async setLastRun(at) { await writeJson(CURSOR_KEY, { at: at.toISOString() }); },
+    async setLastRun(at, since) {
+      // Coverage only grows when the new window touches the old one; a gap starts it over from this run's start.
+      const prev = await readJson<Partial<LsaGhlCoverage>>(COVERAGE_KEY(accountId));
+      const pf = prev?.from ? new Date(prev.from) : null, pt = prev?.to ? new Date(prev.to) : null;
+      const joined = pf && pt && !Number.isNaN(pf.getTime()) && !Number.isNaN(pt.getTime()) && since.getTime() <= pt.getTime();
+      await writeJson(COVERAGE_KEY(accountId), { from: (joined && pf!.getTime() < since.getTime() ? pf! : since).toISOString(), to: at.toISOString() } satisfies LsaGhlCoverage);
+    },
   };
 }
 
@@ -228,13 +242,13 @@ export async function runLsaGhlSync(opt: { dryRun: boolean; days?: number | null
       dryRun: opt.dryRun, days: opt.days, timeZone: ads.timeZone || DEFAULT_TZ, settleMinutes: st.cfg.settleMinutes, writeMode: WRITE_MODE,
       config: { locationId: process.env.GHL_LOCATION_ID?.trim() ?? "", tags: DEFAULT_TAGS, source: DEFAULT_SOURCE },
     });
-    if (!res.locked) await writeJson(LAST_KEY, { at: new Date().toISOString(), dryRun: opt.dryRun, ok: res.failed === 0 && res.gaveUp === 0, found: res.found, synced: res.synced, inGhl: res.inGhl, missing: res.missing,
+    if (!res.locked) await writeJson(LAST_KEY(ads.customerId), { at: new Date().toISOString(), accountId: ads.customerId, dryRun: opt.dryRun, ok: res.failed === 0 && res.gaveUp === 0, found: res.found, synced: res.synced, inGhl: res.inGhl, missing: res.missing,
       review: res.review, skipped: res.skipped, already: res.already, deferred: res.deferred, failed: res.failed, gaveUp: res.gaveUp,
       error: res.errors[0]?.error ?? res.conversationsError } satisfies LsaGhlLastRun, opt.userId);
     return res;
   } catch (e) {
     const error = (e as Error).message;
-    await writeJson(LAST_KEY, { at: new Date().toISOString(), dryRun: opt.dryRun, ok: false, error } satisfies LsaGhlLastRun, opt.userId);
+    await writeJson(LAST_KEY(ads.customerId), { at: new Date().toISOString(), accountId: ads.customerId, dryRun: opt.dryRun, ok: false, error } satisfies LsaGhlLastRun, opt.userId);
     return { error };
   }
 }
@@ -257,7 +271,7 @@ export async function lsaGhlReviewList(take = 20, accountId?: string) {
     select: { lsaLeadId: true, status: true, reason: true, leadType: true, error: true, updatedAt: true, reviewNote: true, reviewedAt: true } });
   const events = rows.length ? await db.lsaGhlReviewEvent.findMany({ where: { accountId: acc, lsaLeadId: { in: rows.map((r) => r.lsaLeadId) } }, orderBy: { createdAt: "desc" }, take: 200 }) : [];
   const names = new Map((events.length ? await db.user.findMany({ where: { id: { in: [...new Set(events.map((e) => e.userId))] } }, select: { id: true, name: true } }) : []).map((u) => [u.id, u.name]));
-  return rows.map((r) => ({ ...r, version: r.updatedAt.toISOString(),
+  return rows.map((r) => ({ ...r, account: acc, version: r.updatedAt.toISOString(),
     history: events.filter((e) => e.lsaLeadId === r.lsaLeadId).slice(0, 5).map((e) => ({ ...e, who: names.get(e.userId) ?? "someone" })) }));
 }
 
@@ -270,31 +284,53 @@ export type ReviewResult = { ok: true } | { ok: false; error: string };
 const STALE = "This lead changed since you opened the page (a check ran or someone else acted). Nothing was saved; look at it again.";
 const cleanNote = (n: string) => n.replace(/\s+/g, " ").trim().slice(0, 500);
 
+const DB_ERROR = "Couldn't save because of a database problem. Nothing was saved; try again in a minute.";
+
+/** The connected account, read inside the transaction and share-locked, so an account switch waits for this action. */
+async function connectedAccountLocked(tx: Prisma.TransactionClient) {
+  const rows = await tx.$queryRaw<{ value: unknown }[]>`SELECT value FROM "Setting" WHERE key = 'googleads.config' FOR SHARE`;
+  const v = rows[0]?.value;
+  const o = (typeof v === "string" ? (() => { try { return JSON.parse(v); } catch { return null; } })() : v) as { customerId?: unknown } | null;
+  return typeof o?.customerId === "string" ? o.customerId : "";
+}
+
 /**
- * One review action. Refused (nothing saved) unless: a Google Ads account is connected, the row belongs to it, the row's
- * updatedAt equals `seenVersion`, and the status allows the action (Done: needs_review / missing_in_ghl / gave_up;
- * Check again: needs_review / missing_in_ghl; note: any of those). A pending lead (a run holds it) is never changed.
- * Nothing is sent to Google or GoHighLevel.
+ * One review action. Refused (nothing saved) unless, checked inside one transaction:
+ *  - `pageAccount` (the account the page was loaded under) is still the connected Google Ads account; the config row is
+ *    share-locked, so a switch can't land between this check and the save (it waits for the commit);
+ *  - the lead exists for that account (rows are keyed by account + lead id);
+ *  - the row's updatedAt equals `seenVersion` (any change since the page loaded → look again);
+ *  - the status allows it (Done: needs_review / missing_in_ghl / gave_up; Check again: needs_review / missing_in_ghl;
+ *    note: any of those). A pending lead (a run holds it) is never changed.
+ * The row change and its history entry commit together or not at all. A database error → a plain "nothing saved"
+ * answer, never a crash. Nothing is sent to Google or GoHighLevel.
  */
-export async function lsaGhlReview(p: { op: ReviewOp; lsaLeadId: string; seenVersion: string; note: string; userId: string; accountId?: string }): Promise<ReviewResult> {
-  const acc = p.accountId ?? await reviewAccountId();
-  if (!acc) return { ok: false, error: "Connect Google Ads and pick an account first." };
+export async function lsaGhlReview(p: { op: ReviewOp; lsaLeadId: string; pageAccount: string; seenVersion: string; note: string; userId: string }): Promise<ReviewResult> {
+  if (!p.pageAccount) return { ok: false, error: "Connect Google Ads and pick an account first." };
   const seen = new Date(p.seenVersion);
   if (!p.seenVersion || Number.isNaN(seen.getTime())) return { ok: false, error: STALE };
   const note = cleanNote(p.note);
   const allowed = p.op === "recheck" ? ["needs_review", "missing_in_ghl"] : REVIEWABLE;
-  return db.$transaction(async (tx) => {
-    const cur = await tx.lsaGhlSync.findUnique({ where: { lsaLeadId: p.lsaLeadId }, select: { accountId: true, status: true } });
-    if (!cur || cur.accountId !== acc) return { ok: false as const, error: "No such lead for the connected Google Ads account." };
-    // Always a newer version than the one seen, even within the same millisecond, so a second action on the same view fails.
-    const now = new Date(Math.max(Date.now(), seen.getTime() + 1));
-    const data = p.op === "resolve" ? { status: "resolved", reviewNote: note || null, reviewedById: p.userId, reviewedAt: now }
-      : p.op === "recheck" ? { status: "failed", error: "a person asked to check again", reviewedById: p.userId, reviewedAt: now }
-      : { reviewNote: note || null, reviewedById: p.userId, reviewedAt: now };
-    const r = await tx.lsaGhlSync.updateMany({ where: { lsaLeadId: p.lsaLeadId, accountId: acc, updatedAt: seen, status: { in: allowed } }, data: { ...data, updatedAt: now } });
-    if (r.count !== 1) return { ok: false as const, error: STALE };
-    await tx.lsaGhlReviewEvent.create({ data: { lsaLeadId: p.lsaLeadId, accountId: acc, action: p.op, note: note || null, userId: p.userId,
-      statusBefore: cur.status, statusAfter: p.op === "resolve" ? "resolved" : p.op === "recheck" ? "failed" : cur.status } });
-    return { ok: true as const };
-  });
+  try {
+    return await db.$transaction(async (tx) => {
+      const acc = await connectedAccountLocked(tx);
+      if (!acc) return { ok: false as const, error: "Connect Google Ads and pick an account first." };
+      if (acc !== p.pageAccount) return { ok: false as const, error: "The Google Ads account was changed since you opened this page. Nothing was saved; look again." };
+      const cur = await tx.lsaGhlSync.findUnique({ where: { accountId_lsaLeadId: { accountId: acc, lsaLeadId: p.lsaLeadId } }, select: { status: true } });
+      if (!cur) return { ok: false as const, error: "No such lead for the connected Google Ads account." };
+      // Always a newer version than the one seen, even within the same millisecond, so a second action on the same view fails.
+      const now = new Date(Math.max(Date.now(), seen.getTime() + 1));
+      const data = p.op === "resolve" ? { status: "resolved", reviewNote: note || null, reviewedById: p.userId, reviewedAt: now }
+        : p.op === "recheck" ? { status: "failed", error: "a person asked to check again", reviewedById: p.userId, reviewedAt: now }
+        : { reviewNote: note || null, reviewedById: p.userId, reviewedAt: now };
+      const r = await tx.lsaGhlSync.updateMany({ where: { accountId: acc, lsaLeadId: p.lsaLeadId, updatedAt: seen, status: { in: allowed } }, data: { ...data, updatedAt: now } });
+      if (r.count !== 1) return { ok: false as const, error: STALE };
+      await tx.lsaGhlReviewEvent.create({ data: { lsaLeadId: p.lsaLeadId, accountId: acc, action: p.op, note: note || null, userId: p.userId,
+        statusBefore: cur.status, statusAfter: p.op === "resolve" ? "resolved" : p.op === "recheck" ? "failed" : cur.status } });
+      return { ok: true as const };
+    });
+  } catch (e) {
+    console.error("lsaGhlReview failed (rolled back)", e);
+    return { ok: false, error: DB_ERROR };
+  }
 }

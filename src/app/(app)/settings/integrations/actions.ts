@@ -222,5 +222,5 @@ export async function lsaGhlPreviewAction() {
   const r = await runLsaGhlSync({ dryRun: true, days: 7, userId: user.id });
   await audit(user.id, "integration", "lsaghl", "preview", "error" in r ? { error: r.error } : { found: r.found, wouldSend: r.previews.length, skipped: r.skipped, already: r.already });
   lsaBack("error" in r ? `error=${encodeURIComponent(r.error)}`
-    : `ok=${encodeURIComponent(`Preview (nothing sent): ${r.found} LSA leads in the last 7 days, ${r.previews.length} would go to GoHighLevel, ${r.skipped} skipped (wiped out, disabled or no phone/email), ${r.already} already sent.`)}`);
+    : `ok=${encodeURIComponent(`Preview (nothing sent): ${r.found} LSA leads in the last 7 days, ${r.previews.length} would be checked against GoHighLevel and sent only if that person isn't there yet, ${r.skipped} skipped (wiped out, disabled or no phone/email), ${r.deferred} too new or over the limit, ${r.already} already handled.`)}`);
 }

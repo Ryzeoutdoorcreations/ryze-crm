@@ -3402,20 +3402,26 @@ model LsaLead {
 }
 
 /// LSA → GoHighLevel lead sync (Nico's lsa_to_ghl.py, ported; src/lib/lsa-ghl). One row per Google LSA lead it handled,
-/// so a lead is never sent to GoHighLevel twice. Off by default (needs LSA_GHL_SYNC_ENABLED=true + the Settings switch).
+/// so a lead is never sent to GoHighLevel twice, and a retry resumes after the last finished step.
+/// Off by default (needs LSA_GHL_SYNC_ENABLED=true + the Settings switch). No names/phones/emails stored here.
 model LsaGhlSync {
   id           String   @id @default(cuid())
   /// Google's local_services_lead.id (same as LsaLead.googleId, which holds the charged / credited status for cost per lead)
   lsaLeadId    String   @unique
   accountId    String
-  /// pending (being sent) | synced | skipped | failed (retried next run)
+  /// pending (being sent) | synced | exists_in_ghl (contact was already there: left alone) | needs_review | skipped
+  /// | failed (retried next run) | gave_up (failed MAX_ATTEMPTS times)
   status       String
-  /// why it was skipped: status (WIPED_OUT / DISABLED) or no_contact
+  /// why it was skipped / left alone / needs review
   reason       String?
   leadType     String?
-  /// GoHighLevel contact it went to. The RyzeOS customer made from that contact has the same Customer.ghlContactId.
+  /// The run that holds it while pending
+  claimedBy    String?
+  /// GoHighLevel contact. Only when ghlNew is true did this sync create it (and tag it).
   ghlContactId String?
   ghlNew       Boolean  @default(false)
+  tagsAdded    Boolean  @default(false)
+  noteAdded    Boolean  @default(false)
   opportunity  Boolean  @default(false)
   attempts     Int      @default(0)
   error        String?

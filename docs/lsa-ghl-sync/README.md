@@ -5,20 +5,28 @@ sign-in** as the Google Ads + LSA connection (`src/lib/google-ads.ts`); there is
 Google Calendar connection is untouched. Nico's setup steps (developer token, Desktop OAuth client, refresh-token
 script, cron, `lsa_sync_state.json`) are **not** used.
 
-## What it does (same logic as the script)
-1. Reads `local_services_lead` created since the last good run minus 1 hour (first run: 2 days). Read-only `SELECT` only.
-2. Skips leads already handled (table `LsaGhlSync`), `WIPED_OUT` / `DISABLED` leads, and leads with no phone and no email.
-3. Reads `local_services_lead_conversation` for the rest (calls: length + recording link; messages: text). Optional.
-4. GoHighLevel: `POST /contacts/upsert` (source `Google LSA`; tags `lsa lead`, `google lsa`, `ryze` + `lsa phone call` /
-   `lsa message` / `lsa booking`, unchanged because workflows trigger on them), `POST /contacts/{id}/notes`, and
-   `POST /opportunities/` only for a new contact when a pipeline + stage are set.
-5. Each lead is claimed in `LsaGhlSync` before sending, so two runs can't send it twice. Failures retry next run; the
-   start time only moves forward when nothing failed.
+## What it does
+1. Reads `local_services_lead` created since the last good run minus 1 hour. First run: no backfill (the script took
+   2 days); a backfill must be asked for with `days`. Read-only `SELECT` only.
+2. Skips leads already handled (table `LsaGhlSync`), `WIPED_OUT` / `DISABLED`, and leads with no phone and no email.
+   Waits until a lead is 15 minutes old (settle time) so the existing LSA → GoHighLevel path makes its contact first.
+3. Reads `local_services_lead_conversation` for the rest (optional).
+4. Per lead, after claiming it in `LsaGhlSync` under a one-run-at-a-time lock:
+   - looks the phone and email up in GoHighLevel (duplicate search). **Already there → nothing is changed on that
+     contact** (status `exists_in_ghl`): no tags, so no tag-triggered workflow or text. Phone and email on two different
+     contacts → `needs_review`, nothing sent.
+   - otherwise `POST /contacts/upsert` **without tags and without the "LSA Lead" placeholder name** (GoHighLevel's
+     upsert replaces all tags and overwrites fields if the contact turns out to exist). If upsert says it wasn't new,
+     it stops there (`exists_in_ghl`).
+   - new contact only: additive `POST /contacts/{id}/tags` (`lsa lead`, `google lsa`, `ryze` + `lsa <type>`, unchanged),
+     `POST /contacts/{id}/notes`, and `POST /opportunities/` if a pipeline + stage are set.
+   - each step is saved, so a retry resumes after the last finished one. 429 → waits 2/5/15 s and retries. Other errors
+     retry next run, up to 5 tries, then `gave_up`. At most 50 leads and 8 minutes per run.
 
 It never creates a RyzeOS customer. GoHighLevel's existing "Contact Created" workflow posts the contact to
-`/api/public/highlevel/lead`, which already reads the `lsa` tags as source "Google LSA". The LSA lead stays linked:
-`LsaGhlSync.lsaLeadId` = `LsaLead.googleId` (charged / credited) and `LsaGhlSync.ghlContactId` = `Customer.ghlContactId`
-(`lsaLeadsForCustomer()`).
+`/api/public/highlevel/lead`, whose source detection maps source "Google LSA" to "Google LSA". Certain link for cost per
+lead: `LsaGhlSync` rows with `status = synced` and `ghlNew = true` (`lsaLeadId` = `LsaLead.googleId`, `ghlContactId` =
+`Customer.ghlContactId`). `exists_in_ghl` rows are not a certain match.
 
 ## Off until all of these are true
 | What | Where | Default |
@@ -53,11 +61,15 @@ It never creates a RyzeOS customer. GoHighLevel's existing "Contact Created" wor
   report says refunded LSA leads may still count in Google Ads Cost ([thread, 2023](https://groups.google.com/g/adwords-api/c/Ertvn9wwkS8)),
   so cost per lead in RyzeOS must be labelled an average, and credits handled from `credit_state`.
 
-## Risks to check before enabling
-- LSA leads already reach GoHighLevel today (noted 2026-12-07). If GoHighLevel's own LSA connection keeps running, this
-  sync adds tags to the same contact, and a workflow triggered by "tag added = lsa lead" may text the customer twice.
-  Turn one of them off, or make the workflow ignore contacts that already have the tag.
-- GoHighLevel `429` (rate limit) is not retried within a run; the lead is marked failed and retried next run.
+## Still needs checking in the live GoHighLevel before enabling (not guessed)
+- How LSA leads reach GoHighLevel today, and how fast. If that path can take longer than the 15-minute settle time,
+  both could create a contact for the same person (only if the location allows duplicate contacts).
+- Which workflows fire on "Contact Created" or "Contact Tag Added = lsa lead", and whether either texts the customer.
+  A new contact made by this sync gets its tags a moment after it's created, so a "Contact Created" workflow that
+  filters on the lsa tags may not see them.
+- The location's "Allow duplicate contacts" setting and its phone/email priority (upsert follows it).
+- Whether any workflow fires on "Note Added" (keeps `existingContact` at "skip"; "note" stays unavailable in Settings).
+- The token has contacts.readonly, contacts.write (and opportunities.write only if a pipeline is used).
 
 ## Tests
 `npm run test:lsa` — fixtures in `src/lib/lsa-ghl/__tests__/fixtures` (made-up leads, 555 numbers, example.com).

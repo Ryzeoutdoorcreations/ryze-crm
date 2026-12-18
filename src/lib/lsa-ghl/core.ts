@@ -14,6 +14,10 @@
  *   - lead resource names are checked before they go into a query;
  *   - the note says when Google has credited a lead. It never states a dollar price: the Google Ads API has no
  *     per-lead charge amount (only lead_charged true/false and credit_details.credit_state).
+ *   - safety review 2026-12-17 (David): GoHighLevel's upsert REPLACES every tag on an existing contact and overwrites its
+ *     name/source. So the contact body carries no tags and no "LSA Lead" placeholder name; tags are added with the
+ *     additive Add Tags call, and only to a contact this sync just created. Contacts that already exist in GoHighLevel
+ *     (e.g. the lead already came in through the existing LSA path) are left alone. See run.ts.
  *
  * Everything here is tested with fixtures in src/lib/lsa-ghl/__tests__.
  */
@@ -24,8 +28,6 @@ export const DEFAULT_TAGS = ["lsa lead", "google lsa", "ryze"] as const;
 export const DEFAULT_SOURCE = "Google LSA";
 /** Overlap with the previous run so a lead Google posts late isn't missed (same as the script: 1 hour). */
 export const OVERLAP_MS = 60 * 60_000;
-/** First run with no history looks back this far (script: 2 days). */
-export const FIRST_RUN_DAYS = 2;
 
 /** One local_services_lead as RyzeOS uses it. */
 export type LsaLead = {
@@ -185,19 +187,25 @@ export function skipReason(lead: LsaLead): SkipReason | null {
   return null;
 }
 
+/**
+ * Body for POST /contacts/upsert. No tags (upsert would replace all of an existing contact's tags) and no placeholder
+ * name (it would overwrite a real one if the contact turned out to exist). Tags go on separately via tagsFor().
+ */
 export function buildContact(lead: LsaLead, cfg: SyncConfig) {
   const { first, last } = splitName(lead.name);
   const phone = normalizePhone(lead.phone);
   return {
     locationId: cfg.locationId,
-    firstName: first || "LSA",
-    lastName: last || "Lead",
+    ...(first ? { firstName: first } : {}),
+    ...(last ? { lastName: last } : {}),
     source: cfg.source,
-    tags: [...cfg.tags, typeTag(lead.type)],
     ...(phone ? { phone } : {}),
     ...(lead.email ? { email: lead.email } : {}),
   };
 }
+
+/** The script's tags, unchanged (GoHighLevel workflows trigger on them): "lsa lead", "google lsa", "ryze" + "lsa <type>". */
+export const tagsFor = (lead: LsaLead, cfg: SyncConfig) => [...cfg.tags, typeTag(lead.type)];
 
 const CREDIT_WORDS: Record<string, string> = { CREDITED: "Credited back", PENDING: "Credit pending" };
 
@@ -230,17 +238,36 @@ export function buildOpportunity(lead: LsaLead, contactId: string, cfg: SyncConf
     pipelineId: cfg.pipelineId,
     pipelineStageId: cfg.stageId,
     contactId,
-    name: `${`${first} ${last}`.trim()} - LSA`,
+    name: `${`${first} ${last}`.trim() || "LSA lead"} - LSA`,
     status: "open",
     source: cfg.source,
   };
 }
 
-/** Where the next run starts: a backfill of N days, or the last good run minus the overlap, or FIRST_RUN_DAYS ago. */
+/** Where the next run starts: a backfill of N days, or the last good run minus the overlap, or (first run) just the overlap. */
 export function sinceFor(now: Date, lastRun: Date | null, days?: number | null) {
   if (days && days > 0) return new Date(now.getTime() - days * 86_400_000);
   if (lastRun) return new Date(lastRun.getTime() - OVERLAP_MS);
-  return new Date(now.getTime() - FIRST_RUN_DAYS * 86_400_000);
+  // First run: no backfill (the script looked back 2 days). Older leads already reached GoHighLevel the existing way;
+  // a backfill has to be asked for on purpose with `days`.
+  return new Date(now.getTime() - OVERLAP_MS);
+}
+
+/** Minutes of offset between UTC and `timeZone` at instant `d` (e.g. -420 for America/Phoenix). */
+function tzOffsetMin(d: Date, timeZone: string) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })
+    .formatToParts(d).map((x) => [x.type, x.value]));
+  const asUtc = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second);
+  return Math.round((asUtc - d.getTime()) / 60_000);
+}
+/** Google's "YYYY-MM-DD HH:MM:SS" (account time zone) → the real instant. Null if it doesn't parse. */
+export function parseAccountTime(v: string, timeZone: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/.exec(v.trim());
+  if (!m) return null;
+  const wall = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+  let t = wall - tzOffsetMin(new Date(wall), timeZone) * 60_000;
+  t = wall - tzOffsetMin(new Date(t), timeZone) * 60_000; // second pass settles daylight-saving edges
+  return new Date(t);
 }
 
 /** Last 10 digits, for matching an LSA lead to a RyzeOS customer when the GoHighLevel contact id isn't linked. */

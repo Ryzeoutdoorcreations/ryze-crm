@@ -104,16 +104,36 @@ export async function ghlStatus() {
   } catch (e) { return { keys, ok: false, error: (e as Error).message, readTexts: false, readError: null }; }
 }
 
-// ── Used only by the LSA → GoHighLevel sync (src/lib/lsa-ghl), which is off by default. Needs the token's
-// contacts.write scope (upsert + notes) and opportunities.write only if a pipeline + stage are set for it.
-/** POST /contacts/upsert with a full body (GoHighLevel matches on phone/email). `isNew` is GoHighLevel's "new" flag. */
+// ── Used only by the LSA → GoHighLevel sync (src/lib/lsa-ghl), which is off by default. Token scopes it needs:
+// contacts.readonly (lookup), contacts.write (upsert, add tags, notes), opportunities.write only if a pipeline + stage are set.
+// Errors carry the HTTP status ("HighLevel 429: …") so the sync can tell a rate limit from a real failure.
+async function lsaCall<T>(path: string, init: RequestInit = {}) {
+  if (!(await integrationOn("highlevel"))) throw new Error(switchedOffMessage("highlevel"));
+  const res = await fetch(`${BASE}${path}`, { ...init, headers: headers(), signal: AbortSignal.timeout(15_000) });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`HighLevel ${res.status}: ${why(j, res.status)}`);
+  return j as T;
+}
+/** The contact GoHighLevel's duplicate check finds for this phone or email, or null. Throws on errors (never "not found" by mistake). */
+export async function ghlFindDuplicate(p: { phone?: string | null; email?: string | null }) {
+  const q = p.phone ? `number=${encodeURIComponent(p.phone)}` : p.email ? `email=${encodeURIComponent(p.email)}` : "";
+  if (!q) return null;
+  const r = await lsaCall<{ contact?: { id?: string } | null }>(`/contacts/search/duplicate?locationId=${loc()}&${q}`);
+  return r.contact?.id ?? null;
+}
+/** POST /contacts/upsert. Send no tags here: on an existing contact GoHighLevel REPLACES all its tags. `isNew` is GoHighLevel's "new" flag. */
 export async function ghlUpsertContact(body: Record<string, unknown>) {
-  const r = await call<{ contact?: { id?: string }; new?: boolean }>("/contacts/upsert", { method: "POST", body: JSON.stringify(body) });
+  if ("tags" in body) throw new Error("Don't send tags with upsert (it replaces existing tags); use ghlAddTags.");
+  const r = await lsaCall<{ contact?: { id?: string }; new?: boolean }>("/contacts/upsert", { method: "POST", body: JSON.stringify(body) });
   return { contactId: r.contact?.id ?? "", isNew: r.new === true };
 }
+/** Adds tags, keeping the contact's other tags. */
+export async function ghlAddTags(contactId: string, tags: string[]) {
+  await lsaCall(`/contacts/${encodeURIComponent(contactId)}/tags`, { method: "POST", body: JSON.stringify({ tags }) });
+}
 export async function ghlAddNote(contactId: string, body: string) {
-  await call(`/contacts/${encodeURIComponent(contactId)}/notes`, { method: "POST", body: JSON.stringify({ body }) });
+  await lsaCall(`/contacts/${encodeURIComponent(contactId)}/notes`, { method: "POST", body: JSON.stringify({ body }) });
 }
 export async function ghlCreateOpportunity(body: Record<string, unknown>) {
-  await call("/opportunities/", { method: "POST", body: JSON.stringify(body) });
+  await lsaCall("/opportunities/", { method: "POST", body: JSON.stringify(body) });
 }

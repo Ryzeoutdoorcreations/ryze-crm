@@ -107,7 +107,7 @@ function LsaGhlSection({ s }: { s: Awaited<ReturnType<typeof lsaGhlStatus>> }) {
   return (
     <div className="space-y-3 border-t border-slate-100 pt-3 text-sm" id="lsaghl" data-testid="lsaghl">
       <p className="font-medium text-slate-800">LSA leads → GoHighLevel <span className={`ml-1 rounded-full px-2 py-0.5 text-xs ${s.live ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-600"}`}>{s.live ? "On" : "Off"}</span></p>
-      <p className="text-slate-600">Puts each new Google LSA lead into GoHighLevel as a contact (source &quot;Google LSA&quot;, tags <code>lsa lead</code>, <code>google lsa</code>, <code>ryze</code> + <code>lsa phone call</code> / <code>lsa message</code> / <code>lsa booking</code>) with a note: lead type, time, charged by Google yes/no, credit, call length + recording, message text. Your GoHighLevel workflow then sends it to RyzeOS like any other lead, so it isn&apos;t added twice. Each LSA lead is sent once. Nothing runs on a schedule yet.</p>
+      <p className="text-slate-600">Puts each new Google LSA lead into GoHighLevel as a new contact (source &quot;Google LSA&quot;, tags <code>lsa lead</code>, <code>google lsa</code>, <code>ryze</code> + <code>lsa phone call</code> / <code>lsa message</code> / <code>lsa booking</code>) with a note: lead type, time, charged by Google yes/no, credit, call length + recording, message text. Your GoHighLevel workflow then sends it to RyzeOS like any other lead. It waits {s.cfg.settleMinutes} minutes after each lead, and if that person is already in GoHighLevel (for example the lead came in the usual way) it changes nothing on them: no tags, so no extra workflows or texts. Each LSA lead is handled once. Nothing runs on a schedule yet.</p>
       {!s.live && <p className="text-amber-800">Still needed before it sends anything: {s.missing.join(" · ")}.</p>}
       <form action={lsaGhlConfigAction} className="space-y-2">
         <label className="flex items-center gap-2"><input type="checkbox" name="enabled" defaultChecked={s.cfg.enabled} className="h-5 w-5" /> <span>Send LSA leads to GoHighLevel</span></label>
@@ -120,7 +120,7 @@ function LsaGhlSection({ s }: { s: Awaited<ReturnType<typeof lsaGhlStatus>> }) {
         <button className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white">Save</button>
       </form>
       {s.adsReady && <form action={lsaGhlPreviewAction}><button className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700" data-testid="lsaghl-preview">Preview last 7 days (sends nothing)</button></form>}
-      <p className="text-xs text-slate-500">{["synced", "skipped", "failed"].map((k) => `${s.counts[k] ?? 0} ${k}`).join(" · ")}{s.last ? ` · last ${s.last.dryRun ? "preview" : "run"} ${az(s.last.at)}${s.last.error ? `: ${s.last.error}` : ""}` : ""}</p>
+      <p className="text-xs text-slate-500">{([["synced", "sent"], ["exists_in_ghl", "already in GoHighLevel"], ["needs_review", "need a look"], ["skipped", "skipped"], ["failed", "failed (retrying)"], ["gave_up", "gave up"]] as const).map(([k, w]) => `${s.counts[k] ?? 0} ${w}`).join(" · ")}{s.last ? ` · last ${s.last.dryRun ? "preview" : "run"} ${az(s.last.at)}${s.last.error ? `: ${s.last.error}` : ""}` : ""}</p>
     </div>
   );
 }

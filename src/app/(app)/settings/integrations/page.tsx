@@ -21,6 +21,7 @@ import { ghlStatus } from "@/lib/highlevel";
 import { highlevelKey, textSyncStatus } from "@/lib/customer-texts";
 import { LEAD_SOURCES, lastGhlLead, missedGhlLeads, type MissedLead } from "@/lib/highlevel-leads";
 import { CopyLink } from "@/components/copy-link";
+import { WEBSITE_LEAD_LAST, websiteLeadKey, type WebsiteLeadLast } from "@/lib/website-leads";
 import { apnsReady, apnsReasonText } from "@/lib/apns";
 import { LAST_APP_PUSH, type LastAppPush } from "@/lib/push";
 import { INTEGRATIONS, integrationStates, type IntegrationId, type IntegrationState } from "@/lib/integration-switch";
@@ -100,6 +101,26 @@ function IntegrationCard({ id, title, state, owner, status, children }: { id: In
         </div>
       </div>
       {on ? children() : <p className="text-sm text-slate-600">{OFF_NOTES[id]}{owner ? " Tap the switch to turn it back on." : " Only the Owner can switch it back on."}</p>}
+    </section>);
+}
+
+/** Website lead link for the WordPress form (or Zapier): the developer adds a webhook that posts each form entry here. */
+async function WebsiteLeadsCard() {
+  const link = `${SITE}/api/public/leads?key=${websiteLeadKey()}`;
+  const last = await db.setting.findUnique({ where: { key: WEBSITE_LEAD_LAST } }).then((r) => (r?.value ?? null) as WebsiteLeadLast | null).catch(() => null);
+  return (
+    <section id="website-leads" className="scroll-mt-20 space-y-3 rounded-xl border border-slate-200 bg-white p-5">
+      <h2 className="font-semibold text-slate-900">Website leads (WordPress form)</h2>
+      <p className="text-sm text-slate-600">Give this link to your website developer. They add a webhook to the website&apos;s contact form that sends each new entry here (POST, JSON or form fields). Each one becomes a New Lead with source Website, and setters get the new lead alert.</p>
+      <div className="rounded-lg border border-slate-200 p-3">
+        <div className="flex flex-wrap items-center gap-2"><b className="text-sm">Website lead link</b>
+          <CopyLink text={link} label="Copy" className="ml-auto rounded-md bg-violet-700 px-3 py-1 text-sm font-medium text-white" /></div>
+        <code className="mt-1 block break-all text-xs text-slate-600 select-all">{link}</code>
+      </div>
+      <p className="flex items-center gap-2 text-sm">{dot(last ? true : null)}{last
+        ? <>Last lead from this link: <b>{last.name}</b> ({last.source}), {new Date(last.at).toLocaleString("en-US", { timeZone: "America/Phoenix", dateStyle: "medium", timeStyle: "short" })}</>
+        : "No leads have come in from this link yet."}</p>
+      <p className="text-xs text-slate-500">Keep this link private: anyone with it could send RyzeOS fake leads. Field names RyzeOS understands: name (or first_name + last_name), phone, email, address, city, zip, message, source, campaign.</p>
     </section>);
 }
 
@@ -308,6 +329,8 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
         )}
       </>; }}</IntegrationCard>
 
+
+      <WebsiteLeadsCard />
 
       <IntegrationCard id="quickbooks" title="QuickBooks Online (accounting)" state={states.quickbooks} owner={owner}
         status={() => <>{dot(qb!.ok)}{qb!.ok ? `Connected${qb!.company ? ` to ${qb!.company}` : ""}${qb!.sandbox ? " (sandbox)" : ""}` : qb!.ok === false ? "Connected, but QuickBooks said no" : qb!.keys.QBO_CLIENT_ID && qb!.keys.QBO_CLIENT_SECRET ? "Keys set, not connected yet" : "Not connected"}</>}>{() => { const q = qb!; const cfg = q.config; const sel = "block w-full rounded-md border border-slate-300 px-2 py-2 text-sm"; return <>

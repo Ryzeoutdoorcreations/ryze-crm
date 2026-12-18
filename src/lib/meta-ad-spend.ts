@@ -10,7 +10,7 @@
 import "server-only";
 import { db } from "./db";
 import { getMetaConfig } from "./meta-ads";
-import { META_PLATFORM, dayIn, metaZoneStatus } from "./meta-ads-core";
+import { META_PLATFORM, dayIn, metaFiguresStatus } from "./meta-ads-core";
 import { ARIZONA } from "./google-ads-core";
 import { gapMonths, monthCovered, type DayRange } from "./ad-spend-core";
 
@@ -45,9 +45,10 @@ export async function metaSyncedSpend(months: string[], fromDay: string | null, 
   // Without the Owner's pick of a lead source, Meta spend isn't used anywhere (never matched to a source by name).
   const source = cfg.leadSourceId ? await db.leadSource.findUnique({ where: { id: cfg.leadSourceId }, select: { id: true } }) : null;
   if (!source) return { ...empty, accountId: cfg.accountId };
-  // Meta's days only count when the ad account keeps Arizona's clock for the whole report (same rule as Google's);
-  // otherwise nothing from Meta is used (the picked source keeps its typed spend) and the report says why.
-  const zone = metaZoneStatus(cfg.timeZone, cfg.timeZoneFrom, months);
+  // Data from the hourly pull is already on Arizona days. Older data (the ad account's own days) only counts when the
+  // account keeps Arizona's clock for the whole report (same rule as Google's). Otherwise nothing from Meta is used (the
+  // picked source keeps its typed spend) and the report says why.
+  const zone = metaFiguresStatus(cfg, months);
   if (!zone.ok) return { ...empty, accountId: cfg.accountId, leadSourceId: source.id, zoneProblem: zone.reason };
   const tz = ARIZONA;
   const synced = cfg.synced ?? [];

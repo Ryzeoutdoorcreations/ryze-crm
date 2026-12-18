@@ -30,7 +30,8 @@ export type MetaSynced = {
   /** month → Meta spend inside the report's days (covered months only). */
   spend: Map<string, number>;
   /** Campaign spend per covered month inside the report's days. */
-  campaigns: { month: string; name: string; spend: number }[];
+  /** ambiguous = more than one Meta campaign (by id) has this name that month, so no deal can be tied to one of them. */
+  campaigns: { month: string; name: string; spend: number; ambiguous?: boolean }[];
   /** The ad account's saved zone (null = none saved). Meta figures are only used when it keeps Arizona time. */
   timeZone: string | null;
   /** Why Meta's figures can't be used for this report (zone missing / unconfirmed / invalid / not Arizona's clock); null = fine. */
@@ -59,20 +60,21 @@ export async function metaSyncedSpend(months: string[], fromDay: string | null, 
   const base = { ...empty, accountId: cfg.accountId, leadSourceId: source.id, synced, gapMonths: gapMonths(months, synced, today) };
   if (!covered.length) return base;
   const start = `${covered[0]}-01`, endExcl = `${nextMonth(covered[covered.length - 1])}-01`;
-  const days = await db.adSpendDay.findMany({ where: { platform: META_PLATFORM, accountId: cfg.accountId, date: { gte: start, lt: endExcl } }, select: { date: true, campaignName: true, cost: true } });
+  const days = await db.adSpendDay.findMany({ where: { platform: META_PLATFORM, accountId: cfg.accountId, date: { gte: start, lt: endExcl } }, select: { date: true, campaignId: true, campaignName: true, cost: true } });
   const coveredSet = new Set(covered);
   const inDays = (day: string) => (!fromDay || day >= fromDay) && day <= toDay;
-  const spend = new Map<string, number>(), camp = new Map<string, number>();
+  const spend = new Map<string, number>(), camp = new Map<string, number>(), campIds = new Map<string, Set<string>>();
   for (const d of days) {
     const month = d.date.slice(0, 7);
     if (!coveredSet.has(month) || !inDays(d.date)) continue;
     spend.set(month, r2((spend.get(month) ?? 0) + Number(d.cost)));
     const k = `${month}\u0000${d.campaignName}`;
     camp.set(k, r2((camp.get(k) ?? 0) + Number(d.cost)));
+    campIds.set(k, (campIds.get(k) ?? new Set<string>()).add(d.campaignId));
   }
   // A covered month is one where Meta's own account total confirmed every day, so no rows there means Meta said $0.
   for (const m of covered) if (!spend.has(m)) spend.set(m, 0);
-  const campaigns = [...camp].map(([k, v]) => { const [month, name] = k.split("\u0000"); return { month, name, spend: v }; });
+  const campaigns = [...camp].map(([k, v]) => { const [month, name] = k.split("\u0000"); return { month, name, spend: v, ...((campIds.get(k)?.size ?? 0) > 1 ? { ambiguous: true } : {}) }; });
   const settlingMonths = settleFrom ? covered.filter((m) => `${nextMonth(m)}-01` > settleFrom) : [];
   return { ...base, coveredMonths: coveredSet, spend, campaigns, settlingMonths };
 }

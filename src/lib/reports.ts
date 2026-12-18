@@ -13,7 +13,7 @@ import { repRows, subRows } from "./payouts";
 import { jobMaterials } from "./vendor-bills";
 import { syncedSpend, lsaLeadsAround } from "./ad-spend";
 import { metaSyncedSpend } from "./meta-ad-spend";
-import { shareMetaSpend } from "./meta-ads-core";
+import { matchMetaCampaign, shareMetaSpend } from "./meta-ads-core";
 import { ADS_SOURCE, ARIZONA, dayIn, phoneKey } from "./google-ads-core";
 import { customersWithPhone } from "./google-ads";
 import { BASIS_LABEL, campaignMatches, gapMonths, matchWindowSynced, noRecordLabel, noRecordSpan, shareSourceSpend, UNMATCHED, isLsaSourceName, leadCost, LSA_MATCH_DAYS, matchLsaLeads, type CostBasis, type DealCandidate } from "./ad-spend-core";
@@ -322,7 +322,7 @@ export async function leadCostReport(p: ReportPeriod) {
   const matchFor = (o: (typeof opps)[number]) => {
     const sid = sourceOf(o);
     const month = azDayOf(o.createdAt).slice(0, 7);
-    if (isMeta(o)) return meta.campaigns.find((c) => c.month === month && campaignMatches(o.campaign, c.name)) ?? null;
+    if (isMeta(o)) { const m = matchMetaCampaign(o.campaign, month, meta.campaigns); return m.status === "matched" ? m.campaign : null; }
     if (!sid || (names.get(sid) ?? "").toLowerCase() !== ADS_SOURCE.toLowerCase()) return null;
     return synced.campaigns.find((c) => c.month === month && campaignMatches(o.campaign, c.name)) ?? null;
   };

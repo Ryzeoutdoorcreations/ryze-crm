@@ -23,7 +23,7 @@ const KEYS = ["metaads.config", "metaads.lastRun", "metaads.lock"];
 const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
 const acct = (id: string, tz = "America/Phoenix") => ({ account_id: id, name: `Synthetic ${id}`, currency: "USD", timezone_name: tz });
 /** Mocked Graph API: $10/day on campaign "Turf leads" for every day asked; account totals match unless `mismatchDay`. */
-function graph(o: { accountId: string; delayMs?: number; mismatchDay?: string; fail?: boolean; errorText?: string; tz?: string }): MetaGet {
+function graph(o: { accountId: string; delayMs?: number; mismatchDay?: string; fail?: boolean; errorText?: string; tz?: string; campaigns?: { id: string; name: string; spend: number }[] }): MetaGet {
   return async (req) => {
     if (o.delayMs) await new Promise((r) => setTimeout(r, o.delayMs));
     if (req.path === "me/adaccounts") return { status: 200, body: { data: [acct(A), acct(B)] } };
@@ -31,10 +31,12 @@ function graph(o: { accountId: string; delayMs?: number; mismatchDay?: string; f
     if (o.fail) return { status: 400, body: { error: { code: 1, message: o.errorText ?? "synthetic failure" } } };
     const { since, until } = JSON.parse(req.params.time_range);
     const data = [];
-    for (let d = since; d <= until; d = addDays(d, 1))
-      data.push(req.params.level === "account"
-        ? { spend: d === o.mismatchDay ? "99.00" : "10.00", date_start: d, date_stop: d }
-        : { campaign_id: "c1", campaign_name: "Turf leads", spend: "10.00", date_start: d, date_stop: d });
+    const camps = o.campaigns ?? [{ id: "c1", name: "Turf leads", spend: 10 }];
+    const total = camps.reduce((a, c) => a + c.spend, 0).toFixed(2);
+    for (let d = since; d <= until; d = addDays(d, 1)) {
+      if (req.params.level === "account") data.push({ spend: d === o.mismatchDay ? "99.00" : total, date_start: d, date_stop: d });
+      else for (const c of camps) data.push({ campaign_id: c.id, campaign_name: c.name, spend: c.spend.toFixed(2), date_start: d, date_stop: d });
+    }
     return { status: 200, body: { data } };
   };
 }
@@ -265,4 +267,44 @@ test("time zone: Meta figures only with a Meta-confirmed zone on Arizona's clock
   }
   // Picking the same account again when Meta lists another zone clears coverage and un-confirms the zone.
   await setCfg({ ...good });
+});
+
+test("Meta campaign names: 'Meta · X' matches the one campaign X; two Meta campaigns named X stay unmatched; totals unchanged", { skip: !local && "not a local database" }, async () => {
+  const now = new Date();
+  const today = core.dayIn(now, "America/Phoenix"), yesterday = addDays(today, -1), month = yesterday.slice(0, 7);
+  const w = core.metaSyncWindow(now, "America/Phoenix");
+  if (w.from > `${month}-01`) return;
+  const stage = await db.pipelineStage.findFirst({ where: { pipeline: "SALES" } });
+  const cs = await db.leadSource.create({ data: { id: P + "cs", name: "itest Meta campaigns source" } });
+  const deals: [string | null][] = [["Meta · Boundless V2"], ["meta/boundless v2 / ad 3"], [null]];
+  for (const [i, [campaign]] of deals.entries()) {
+    await db.customer.create({ data: { id: `${P}cc${i}`, displayName: `Itest Camp ${i}` } });
+    await db.opportunity.create({ data: { id: `${P}co${i}`, title: `co${i}`, customerId: `${P}cc${i}`, stageId: stage!.id, leadSourceId: cs.id, campaign, createdAt: new Date(`${month}-01T19:00:00Z`) } });
+  }
+  const period = reports.reportPeriod("custom", `${month}-01`, yesterday, now);
+  const days = Math.round((Date.parse(`${yesterday}T00:00:00Z`) - Date.parse(`${month}-01T00:00:00Z`)) / 864e5) + 1;
+  const rowsOf = async () => (await reports.leadCostReport(period)).rows.filter((r) => r.oppId.startsWith(P + "co")).sort((a, b) => a.oppId.localeCompare(b.oppId));
+  const sumOf = (rs: { cost: number | null }[]) => Math.round(rs.reduce((a, r) => a + (r.cost ?? 0), 0) * 100) / 100;
+
+  // One campaign called "Boundless V2" ($6/day) + "Turf leads" ($4/day).
+  await setCfg({ accountId: A, synced: [], leadSourceId: cs.id });
+  await db.adSpendDay.deleteMany({ where: { platform: "meta_ads", accountId: A } });
+  await meta.syncMetaAds(now, graph({ accountId: A, campaigns: [{ id: "b1", name: "Boundless V2", spend: 6 }, { id: "t1", name: "Turf leads", spend: 4 }] }));
+  let r = await rowsOf();
+  const spend = days * 10;
+  assert.equal((await reports.leadSourceReport(period)).rows.find((x) => x.id === cs.id)?.spend, spend, "source spend = Meta's total");
+  assert.deepEqual(r.map((x) => x.basis), ["campaign_avg", "campaign_avg", "source_avg"]);
+  assert.equal(r[0].cost, Math.floor(days * 6 / 2 * 100) / 100); assert.match(r[0].basisLabel, /this campaign's Meta spend/);
+  assert.equal(r[2].cost, days * 4, "the rest (Turf leads' spend, unmatched) goes to the other lead");
+  assert.ok(sumOf(r) <= spend);
+
+  // Two different Meta campaigns both named "Boundless V2": no deal is tied to either; all three share the rest.
+  await db.adSpendDay.deleteMany({ where: { platform: "meta_ads", accountId: A } });
+  await setCfg({ accountId: A, synced: [], leadSourceId: cs.id });
+  await meta.syncMetaAds(now, graph({ accountId: A, campaigns: [{ id: "b1", name: "Boundless V2", spend: 6 }, { id: "b2", name: "Boundless V2", spend: 4 }] }));
+  r = await rowsOf();
+  assert.deepEqual(r.map((x) => x.basis), ["source_avg", "source_avg", "source_avg"], "ambiguous campaign → unmatched");
+  for (const x of r) { assert.equal(x.cost, Math.floor(spend / 3 * 100) / 100); assert.doesNotMatch(x.basisLabel, /this campaign's/); }
+  assert.ok(sumOf(r) <= spend);
+  assert.equal((await reports.leadSourceReport(period)).rows.find((x) => x.id === cs.id)?.spend, spend, "source spend unchanged by matching");
 });

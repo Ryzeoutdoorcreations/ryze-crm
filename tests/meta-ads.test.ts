@@ -7,7 +7,7 @@ import { join } from "node:path";
 import {
   META_SOURCE, MAX_PAGES, accountRequest, accountsRequest, accountTotalsRequest, addRange, assertNoDuplicates, confirmDays, gaps, insightsRequest, metaErrorMessage,
   metaSyncWindow, money, monthCovered, nextCoverage, nextCursor, normAdAccountId, parseAccountTotals, parseInsights, pullMetaSpend, removeWindow, requestPath, requestUrl,
-  scrubSecrets, shareMetaSpend, metaZoneStatus, dayIn, DEFAULT_GRAPH_VERSION, parseGraphVersion, safeHeaderText, versionProblem, type MetaGet, type MetaRequest,
+  scrubSecrets, shareMetaSpend, metaZoneStatus, dayIn, matchMetaCampaign, DEFAULT_GRAPH_VERSION, parseGraphVersion, safeHeaderText, versionProblem, type MetaGet, type MetaRequest,
 } from "../src/lib/meta-ads-core";
 
 const fx = (name: string) => JSON.parse(readFileSync(join(__dirname, "fixtures", "meta-ads", `${name}.json`), "utf8"));
@@ -431,5 +431,60 @@ test("pull refuses a missing or unknown account zone before reading any insights
     const g = mockGraph({ ...happyRoutes(), act_1111111111: { body: { ...fx("account-a"), timezone_name: tz } } });
     await assert.rejects(pullMetaSpend(g.get, "1111111111", NOW), /time zone/);
     assert.equal(g.calls.filter((c) => c.path.endsWith("/insights")).length, 0, `no insights read for ${JSON.stringify(tz)}`);
+  }
+});
+
+// ---- Meta campaign names on deals ("Meta · Boundless V2") ----
+
+test("Meta campaign match: a leading 'Meta' is looked past only when exactly one campaign fits", () => {
+  const M = "2026-12";
+  const c = (name: string, extra: object = {}) => ({ month: M, name, spend: 10, ...extra });
+  const name = (r: ReturnType<typeof matchMetaCampaign>) => r.status === "matched" ? r.campaign.name : r.status;
+  const one = [c("Boundless V2"), c("Turf leads")];
+  // The case from the end-to-end run, and the shapes GoHighLevel sends.
+  assert.equal(name(matchMetaCampaign("Meta · Boundless V2", M, one)), "Boundless V2");
+  assert.equal(name(matchMetaCampaign("meta/boundless v2", M, one)), "Boundless V2");
+  assert.equal(name(matchMetaCampaign("Meta - Boundless V2 / ad 3", M, one)), "Boundless V2", "ad after the campaign");
+  assert.equal(name(matchMetaCampaign("META Boundless V2", M, one)), "Boundless V2");
+  // Without a prefix it works exactly as before.
+  assert.equal(name(matchMetaCampaign("Turf leads", M, one)), "Turf leads");
+  assert.equal(name(matchMetaCampaign("Turf leads / ad 2", M, one)), "Turf leads");
+  // No match: other words, partial words, only the prefix, empty, another month.
+  // The shared rule (campaignMatches) also lets a shortened deal text match the one campaign that begins with it
+  // (inherited, unchanged); with two such campaigns it's ambiguous.
+  assert.equal(name(matchMetaCampaign("Meta · Boundless", M, one)), "Boundless V2");
+  assert.equal(name(matchMetaCampaign("Meta · Boundless", M, [c("Boundless V2"), c("Boundless V3")])), "ambiguous");
+  assert.equal(name(matchMetaCampaign("Meta · Boundle", M, one)), "none", "partial words never match");
+  assert.equal(name(matchMetaCampaign("Metabolic Boundless V2", M, one)), "none", "'Metabolic' is not the word 'Meta'");
+  assert.equal(name(matchMetaCampaign("Meta", M, one)), "none");
+  assert.equal(name(matchMetaCampaign(null, M, one)), "none");
+  assert.equal(name(matchMetaCampaign("Meta · Boundless V2", "2026-11", one)), "none", "only that month's campaigns");
+  // Collisions stay unmatched.
+  assert.equal(name(matchMetaCampaign("Meta · Boundless V2", M, [c("Boundless V2"), c("Meta Boundless V2")])), "ambiguous", "as written and without the prefix both fit");
+  assert.equal(name(matchMetaCampaign("Meta · Boundless V2", M, [c("Boundless V2"), c("Boundless")])), "ambiguous", "two campaigns are prefixes of it");
+  assert.equal(name(matchMetaCampaign("Meta · Boundless V2", M, [c("Boundless V2", { ambiguous: true })])), "ambiguous", "two Meta campaigns share the name");
+  assert.equal(name(matchMetaCampaign("Boundless V2", M, [c("Boundless V2"), c("Boundless")])), "ambiguous", "no prefix: Meta deals no longer take the first of several");
+  // Only one leading "meta" word is removed.
+  assert.equal(name(matchMetaCampaign("Meta Meta Boundless V2", M, [c("Boundless V2")])), "none");
+  assert.equal(name(matchMetaCampaign("Meta Meta Boundless V2", M, [c("Meta Boundless V2")])), "Meta Boundless V2");
+});
+
+test("Meta campaign match: shares still never add up to more than the spend, whatever matches", () => {
+  const M = "2026-12";
+  let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const pool = ["Boundless V2", "Boundless", "Turf leads", "Meta Boundless V2", "Pavers"];
+  for (let i = 0; i < 1000; i++) {
+    const camps = pool.filter(() => rnd() < 0.5).map((name) => ({ month: M, name, spend: Math.round(rnd() * 20000) / 100, ...(rnd() < 0.1 ? { ambiguous: true } : {}) }));
+    const campTotal = camps.reduce((a, x) => a + x.spend, 0);
+    const sourceSpend = Math.round((campTotal + rnd() * 100) * 100) / 100;
+    const leads = Array.from({ length: 1 + Math.floor(rnd() * 8) }, (_, j) => {
+      const text = ["Meta · ", "meta/", "", "Meta Meta "][Math.floor(rnd() * 4)] + pool[Math.floor(rnd() * pool.length)];
+      const m = matchMetaCampaign(text, M, camps);
+      return { id: String(j), campaign: m.status === "matched" ? { key: m.campaign.name, month: M, spend: m.campaign.spend } : null };
+    });
+    const shares = shareMetaSpend({ sourceSpend, leads });
+    const sum = [...shares.values()].reduce((a, v) => a + (v.cost ?? 0), 0);
+    assert.ok(sum <= sourceSpend + 1e-9, `sum ${sum} > ${sourceSpend}`);
+    for (const v of shares.values()) assert.ok(v.cost === null || v.cost > 0);
   }
 });

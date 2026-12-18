@@ -37,7 +37,13 @@ Only when ALL of these are true, and only when the Owner presses **Sync now**:
 - **No per-lead price.** Meta reports spend per campaign per day. A Meta lead's cost in Lead costs is always labelled
   "Average: … Not this lead's own price." Leads whose campaign matches a Meta campaign split that campaign's spend in
   the report's days; the other Meta leads split what's left of the source's spend, so the shares add up to the spend
-  (within cents of rounding), never more. Meta deals only match Meta campaigns.
+  (rounded down to the cent), never more. Meta deals only match Meta campaigns.
+- **Campaign names on deals.** GoHighLevel often puts the platform in front ("Meta · Boundless V2", "meta/boundless v2 /
+  ad 3"). For Meta deals only, the campaign text is tried as written and with one leading word "meta" removed, using
+  the shared matching rule (equal, or one begins with the other). It counts only when exactly one Meta campaign of that
+  month fits. None, several (e.g. "Boundless V2" and "Meta Boundless V2", or "Boundless V2" and "Boundless"), or two
+  Meta campaigns with the same name = unmatched: the lead shares what's left of the Meta spend. Google matching is
+  unchanged. Other prefixes ("Facebook", "FB", "IG") are not looked past.
 - **May still change.** Meta revises the last ~28 days (its Insights best-practices page); Reports flags covered
   months with days that recent, as of the last successful pull.
 - **Daily slices.** The request sends `time_increment=1` with `time_range` (singular). It never sends `time_ranges` or
@@ -91,11 +97,13 @@ Do these only once the branch is reviewed and approved for deploy.
   like a Meta token (EAA…), `access_token=…` and `Bearer …`. Any other secret in another format would not be masked.
 - **Unconfirmed zero days.** If Meta doesn't return account-level rows for no-spend days, months with such days will
   stay on typed spend. That's deliberate (no guessing); it can be revisited if Meta's behaviour is documented.
-- **v27 contract.** Fixtures match the v27 Ad Account Insights field types David checked (spend numeric string;
-  date_start/date_stop, account_currency, objective strings; level; time_increment; time_range since/until). Not
-  confirmed from v27 docs: campaign_id/campaign_name/impressions/clicks types, the paging shape, the ad account fields
-  (account_id, name, currency, timezone_name, account_status), whether no-spend days get account-level rows, and
-  whether every reply carries `facebook-api-version`. The code accepts spend as a JSON number too.
+- **v27 contract (not verifiable, 2026-12-18).** Fixtures match the v27 Ad Account Insights field types David checked
+  (spend numeric string; date_start/date_stop, account_currency, objective strings; level; time_increment; time_range
+  since/until). The public reference pages that load show older versions (Insights examples v24.0, Ad Account v20.0),
+  so they don't prove v27. They say: account_id numeric string, name/currency/timezone_name string, account_status
+  unsigned int32, spend is an estimate; campaign_id/campaign_name/impressions/clicks without types; paging only via the
+  general Graph guide. Nothing public says whether days or campaigns with no delivery get rows, so RyzeOS never assumes
+  it (a day counts only with Meta's own account total). The code also accepts spend as a JSON number.
 
 ## Not done (follow-ups)
 - No nightly schedule (would be a Netlify scheduled function like `sync-google-ads.mts`).

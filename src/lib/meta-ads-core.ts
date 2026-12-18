@@ -13,7 +13,7 @@
  *  - Meta reports spend per campaign per day, never per lead. Anything per lead is an AVERAGE and must be labelled so.
  */
 
-import { addRange, daysCovered, floor2, type DayRange } from "./ad-spend-core";
+import { addRange, campaignKey, campaignMatches, daysCovered, floor2, type DayRange } from "./ad-spend-core";
 import { isValidZone, zoneMatchesArizona } from "./google-ads-core";
 
 export const META_SOURCE = "Meta";
@@ -306,6 +306,28 @@ export function metaSyncWindow(now: Date, timeZone: string, days = META_RESYNC_D
 
 /** Coverage uses the same rules as Google's (src/lib/ad-spend-core.ts): merged day ranges, gap-free months. */
 export { addRange, monthCovered, daysCovered, type DayRange } from "./ad-spend-core";
+
+// ───────────── matching a deal's campaign text to a Meta campaign ─────────────
+
+/**
+ * The Meta campaign a Meta deal's campaign text belongs to, or null. Deals often carry the platform in front
+ * ("Meta · Boundless V2", "meta/boundless v2 / ad 3"), which the shared rule (campaignMatches) doesn't see past. So the
+ * text is tried as written AND with one leading "meta" word removed, and every campaign of that month either version
+ * matches is a candidate. Conservative (David 2026-12-18): exactly one distinct campaign = match; none, or more than one
+ * (e.g. "Meta Boundless V2" and "Boundless V2" both exist, or two Meta campaigns share a name) = unmatched, and the lead
+ * shares what's left of the Meta spend instead. Google matching is untouched (this is only used for Meta deals).
+ */
+export function matchMetaCampaign<T extends { month: string; name: string; ambiguous?: boolean }>(leadCampaign: string | null | undefined, month: string, campaigns: T[]):
+  { status: "matched"; campaign: T } | { status: "ambiguous"; names: string[] } | { status: "none" } {
+  const raw = campaignKey(leadCampaign);
+  if (!raw) return { status: "none" };
+  const stripped = raw.startsWith("meta ") ? raw.slice(5).trim() : "";
+  const hits = campaigns.filter((c) => c.month === month && (campaignMatches(raw, c.name) || (!!stripped && campaignMatches(stripped, c.name))));
+  const names = [...new Set(hits.map((c) => campaignKey(c.name)))];
+  if (!hits.length) return { status: "none" };
+  if (names.length > 1 || hits.length > 1 || hits[0].ambiguous) return { status: "ambiguous", names: hits.map((c) => c.name) };
+  return { status: "matched", campaign: hits[0] };
+}
 
 /** Days in a window that are NOT covered, as ranges (for the Settings card: "missing 2026-11-03 → 2026-11-05"). */
 export function gaps(ranges: DayRange[] | null | undefined, window: DayRange): DayRange[] {

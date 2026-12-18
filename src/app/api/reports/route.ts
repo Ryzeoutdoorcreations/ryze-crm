@@ -103,8 +103,8 @@ async function build(tab: ReportTab, p: ReturnType<typeof reportPeriod>, me: { i
     return [["Customer", "Came in", "Source", "Campaign / ad", "Cost ($)", "How the cost was worked out", "LSA lead type", "Sat", "Sold", "Revenue ($)"],
       ...r.rows.map((x) => [x.customer, x.day, x.source, x.campaign, x.cost, x.basisLabel, x.lsaType, x.sat ? "Yes" : "No", x.sold ? "Yes" : "No", x.revenue]),
       ["All leads", null, null, null, r.total.cost, null, null, r.total.sat, r.total.sold, null], blank,
-      ["In Google LSA, not in RyzeOS"], ["Name", "Came in", "Phone", "Type", "Charged"],
-      ...r.unmatched.map((u) => [u.name, u.receivedAt.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }), u.phone, u.leadType, u.creditState === "CREDITED" ? "Credited back" : u.charged ? "Yes" : "No"])];
+      ["Google LSA leads not tied to a deal"], ["Name", "Came in", "Phone", "Type", "Charged", "Why not tied"],
+      ...r.unmatched.map((u) => [u.name, u.receivedAt.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }), u.phone, u.leadType, u.creditState === "CREDITED" ? "Credited back" : u.charged ? "Yes" : "No", u.reason])];
   }
   if (tab === "money") {
     const r = await moneyReport(p);

@@ -12,3 +12,17 @@ insert into "Opportunity"(id,title,"customerId","stageId","updatedAt","createdAt
 insert into "MarketingSpend"(id,"leadSourceId",month,amount,"updatedAt") values
  ('ms1','cmxr4dai5005f7dwfsk2dmd2f','2026-12',500,now()),('ms2','cmxr4dai5005f7dwfsk2dmd2f','2026-11',300,now()),('ms3','cmxr4dai6005g7dwf36aspik5','2026-12',200,now())
  on conflict do nothing;
+-- Matching checks (David 2026-12-17): one LSA lead must never be reused or given to a non-LSA deal.
+insert into "Customer"(id,"displayName",phone,"updatedAt") values
+ ('cust_dup','Dana Duplicate','(480) 555-0300',now()),('cust_nolead','Nora NoRecord','(480) 555-0301',now())
+ on conflict do nothing;
+insert into "Opportunity"(id,title,"customerId","stageId","updatedAt","createdAt","leadSourceId",campaign) values
+ ('opp_dup1','Dana Duplicate','cust_dup','cmxr4dae3000r7dwfuf2bt7fh',now(),'2026-12-08 18:00:00','cmxr4dai5005f7dwfsk2dmd2f',null),
+ ('opp_dup2','Dana Duplicate 2','cust_dup','cmxr4dae3000r7dwfuf2bt7fh',now(),'2026-12-09 18:00:00','cmxr4dai5005f7dwfsk2dmd2f',null),
+ ('opp_nolead','Nora NoRecord','cust_nolead','cmxr4dae3000r7dwfuf2bt7fh',now(),'2026-12-09 19:00:00','cmxr4dai5005f7dwfsk2dmd2f',null)
+ on conflict do nothing;
+insert into "LsaLead"(id,"googleId","accountId","leadType",charged,"receivedAt",name,phone,"customerId") values
+ ('lsa_t_dup','lsa-t-dup','1234567890','PHONE_CALL',true,'2026-12-08 17:00:00','Dana Duplicate','+14805550300','cust_dup'),
+ ('lsa_t_mia','lsa-t-mia','1234567890','MESSAGE',true,'2026-12-05 17:00:00','Mia Meta','+14805550200','cust_meta1'),
+ ('lsa_t_other','lsa-t-other','9999999999','PHONE_CALL',true,'2026-12-09 18:30:00','Old account','+14805550301','cust_nolead')
+ on conflict do nothing;

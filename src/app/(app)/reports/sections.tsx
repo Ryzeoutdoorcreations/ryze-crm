@@ -130,6 +130,12 @@ export async function SourcesSection({ p, canEdit }: { p: ReportPeriod; canEdit:
             </span>)}
         </Note>
       )}
+      {r.google.gapMonths.length > 0 && (
+        <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="google-gap-flag">
+          ⚠ {r.google.gapMonths.map(monthLabel).join(", ")}: some days weren&apos;t fully pulled from Google (a pull failed, or Google was switched off or disconnected),
+          so these months use the typed spend instead of Google&apos;s.
+        </p>
+      )}
     </div>
   );
 }
@@ -381,11 +387,12 @@ export async function LeadCostsSection({ p }: { p: ReportPeriod }) {
   const r = await leadCostReport(p);
   const t = r.total;
   const shown = r.rows.slice(0, 500);
-  const cost = (x: (typeof r.rows)[number]) => x.cost === null ? "—" : x.basis === "lsa_avg" ? <span key="c">{usd(x.cost, 2)} <span className="text-xs font-normal text-slate-500">avg</span></span> : usd(x.cost, 2);
+  const cost = (x: (typeof r.rows)[number]) => x.cost === null ? (x.basis === "lsa_uncertain" || x.basis === "lsa_no_record" ? <span key="c" className="font-semibold text-amber-700">?</span> : "—") : x.basis === "lsa_avg" ? <span key="c">{usd(x.cost, 2)} <span className="text-xs font-normal text-slate-500">avg</span></span> : usd(x.cost, 2);
   return (
     <div className="space-y-6">
       <Stats>
         <Stat tone="dark" label="Leads" value={t.leads} sub={`${t.costed} with a cost`} />
+        {t.uncertain > 0 && <Stat tone="amber" label="LSA uncertain" value={t.uncertain} sub="No cost given; check the source" />}
         <Stat label="Cost of these leads" value={usd(t.cost)} sub={t.costed ? `${usd(t.cost / t.costed, 2)} each on average` : undefined} />
         <Stat label="Sat" value={t.sat} />
         <Stat label="Sold" value={t.sold} />
@@ -401,19 +408,22 @@ export async function LeadCostsSection({ p }: { p: ReportPeriod }) {
         </Table>
       </Card>
       {r.unmatched.length > 0 && (
-        <Card title="In Google LSA, not in RyzeOS" note="LSA leads Google logged in this period whose phone number doesn't match any RyzeOS customer. Check GoHighLevel for them.">
-          <Table head={["Name", "Came in", "Phone", "Type", "Charged"]}>
+        <Card title="Google LSA leads not tied to a deal" note="LSA leads Google logged in this period that RyzeOS couldn't tie to exactly one Google LSA deal, and why. Fix the deal's source, or check GoHighLevel for leads with no customer.">
+          <Table head={["Name", "Came in", "Phone", "Type", "Charged", "Why not tied"]}>
             {r.unmatched.map((u) => (
-              <Row key={u.googleId} cells={[u.name ?? "No name", u.receivedAt.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }), u.phone ? phone(u.phone) : "—",
-                (u.leadType ?? "").toLowerCase().replace(/_/g, " ") || "—", u.creditState === "CREDITED" ? "Credited back" : u.charged ? "Yes" : "No"]} />))}
+              <Row key={u.googleId} cells={[u.customerId ? <Link key="n" href={`/customers/${u.customerId}`} className="text-violet-700 underline">{u.name ?? "No name"}</Link> : u.name ?? "No name",
+                u.receivedAt.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }), u.phone ? phone(u.phone) : "—",
+                (u.leadType ?? "").toLowerCase().replace(/_/g, " ") || "—", u.creditState === "CREDITED" ? "Credited back" : u.charged ? "Yes" : "No",
+                <span key="w" className="text-xs text-slate-600">{u.reason}</span>]} />))}
           </Table>
         </Card>
       )}
       <Note>
         One row per lead that came in during this period. <b>Google LSA</b>: Google doesn&apos;t give the price of each LSA lead, so a charged LSA lead shows the
         month&apos;s <b>average</b> (LSA spend that month ÷ leads Google charged); a lead Google didn&apos;t charge shows $0, and one Google credited back shows $0 with
-        &ldquo;Credited back&rdquo; (the month&apos;s spend isn&apos;t reduced for it, so these rows can add up to less than the spend). LSA leads are matched to
-        Google&apos;s records by phone number. <b>Google Ads</b>: when the deal&apos;s campaign matches a Google Ads campaign, it&apos;s that campaign&apos;s spend
+        &ldquo;Credited back&rdquo; (the month&apos;s spend isn&apos;t reduced for it, so these rows can add up to less than the spend). LSA leads are tied to
+        Google&apos;s records by phone number, one lead to one deal, and only to deals marked Google LSA within 14 days. When that isn&apos;t clear (two deals, two
+        leads, or no source picked) the row shows <b>?</b> with no cost instead of a guess, and the lead is listed below with the reason. <b>Google Ads</b>: when the deal&apos;s campaign matches a Google Ads campaign, it&apos;s that campaign&apos;s spend
         that month ÷ its leads. Anything else shows its source&apos;s average for the period (the &ldquo;Per lead&rdquo; on Lead sources), or — when no spend was entered.
       </Note>
     </div>

@@ -6,7 +6,7 @@ import "server-only";
 import { db } from "./db";
 import { getAdsConfig, getAdsLastRun } from "./google-ads";
 import { LSA_SOURCE } from "./google-ads-core";
-import { lsaMonth, monthCovered, type LsaMonth } from "./ad-spend-core";
+import { lsaMonth, monthCovered, type DayRange, type LsaMonth } from "./ad-spend-core";
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
@@ -19,8 +19,9 @@ const nextMonth = (m: string) => { const [y, mm] = m.split("-").map(Number); ret
 export type SyncedSpend = {
   /** Google Ads account the numbers come from; null = not connected / nothing synced. */
   accountId: string | null;
-  coveredFrom: string | null;
-  /** Months in the report that use synced spend (instead of the typed box). */
+  /** Days fully synced (spend + LSA leads), merged into ranges. */
+  synced: DayRange[];
+  /** Months in the report that use synced spend (instead of the typed box): every day synced, no gaps. */
   coveredMonths: Set<string>;
   /** sourceName ("Google LSA" / "Google Ads") → month → Google's spend inside the report's days (exactly as Google reports it). */
   spend: Map<string, Map<string, number>>;
@@ -34,25 +35,34 @@ export type SyncedSpend = {
   timeZone: string;
 };
 
+/** The fully synced days for the connected account, or [] when nothing counts yet. */
+export async function syncedRanges(): Promise<{ accountId: string | null; synced: DayRange[]; timeZone: string }> {
+  const cfg = await getAdsConfig().catch(() => null);
+  const tz = cfg?.timeZone || "America/Phoenix";
+  if (!cfg?.customerId) return { accountId: null, synced: [], timeZone: tz };
+  if (cfg.synced) return { accountId: cfg.customerId, synced: cfg.synced, timeZone: tz };
+  // Connected before synced days were tracked: only the last pull, and only if it fully worked for this same account.
+  const last = await getAdsLastRun().catch(() => null);
+  const ok = !!last?.ok && !last.lsaError && !!last.from && !!last.to && (!last.accountId || last.accountId === cfg.customerId);
+  return { accountId: cfg.customerId, synced: ok ? [{ from: last!.from!, to: last!.to! }] : [], timeZone: tz };
+}
+
 /**
  * Synced spend for the given report months, clipped to the report's days (fromDay..toDay; null fromDay = all time).
- * Only months fully synced (coveredFrom on or before the 1st) are included.
+ * Only months with every day fully synced are included (see monthCovered).
  */
 export async function syncedSpend(months: string[], fromDay: string | null, toDay: string): Promise<SyncedSpend> {
-  const empty: SyncedSpend = { accountId: null, coveredFrom: null, coveredMonths: new Set(), spend: new Map(), lsa: new Map(), lsaCredited: 0, lsaEstCredits: 0, campaigns: [], timeZone: "America/Phoenix" };
-  const cfg = await getAdsConfig().catch(() => null);
-  if (!cfg?.customerId) return empty;
-  // Accounts connected before coverage was tracked: the first successful pull's window.
-  let coveredFrom = cfg.coveredFrom ?? null;
-  if (!coveredFrom) { const last = await getAdsLastRun().catch(() => null); coveredFrom = last?.ok && last.from ? last.from : null; }
-  const covered = months.filter((m) => monthCovered(coveredFrom, m));
-  const tz = cfg.timeZone || "America/Phoenix";
-  if (!covered.length) return { ...empty, accountId: cfg.customerId, coveredFrom, timeZone: tz };
+  const empty: SyncedSpend = { accountId: null, synced: [], coveredMonths: new Set(), spend: new Map(), lsa: new Map(), lsaCredited: 0, lsaEstCredits: 0, campaigns: [], timeZone: "America/Phoenix" };
+  const { accountId, synced, timeZone: tz } = await syncedRanges();
+  if (!accountId) return empty;
+  const today = dayIn(new Date(), tz);
+  const covered = months.filter((m) => monthCovered(synced, m, today));
+  if (!covered.length) return { ...empty, accountId, synced, timeZone: tz };
   const start = `${covered[0]}-01`, endExcl = `${nextMonth(covered[covered.length - 1])}-01`;
   const [days, leads] = await Promise.all([
-    db.adSpendDay.findMany({ where: { platform: "google_ads", accountId: cfg.customerId, date: { gte: start, lt: endExcl } }, select: { date: true, campaignName: true, sourceName: true, cost: true } }),
+    db.adSpendDay.findMany({ where: { platform: "google_ads", accountId, date: { gte: start, lt: endExcl } }, select: { date: true, campaignName: true, sourceName: true, cost: true } }),
     // A day either side, since receivedAt is UTC and the month is in the account's time zone.
-    db.lsaLead.findMany({ where: { accountId: cfg.customerId, receivedAt: { gte: new Date(new Date(`${start}T00:00:00Z`).getTime() - 86_400_000), lt: new Date(new Date(`${endExcl}T00:00:00Z`).getTime() + 86_400_000) } },
+    db.lsaLead.findMany({ where: { accountId, receivedAt: { gte: new Date(new Date(`${start}T00:00:00Z`).getTime() - 86_400_000), lt: new Date(new Date(`${endExcl}T00:00:00Z`).getTime() + 86_400_000) } },
       select: { charged: true, creditState: true, receivedAt: true } }),
   ]);
   const inDays = (day: string) => (!fromDay || day >= fromDay) && day <= toDay;
@@ -87,11 +97,21 @@ export async function syncedSpend(months: string[], fromDay: string | null, toDa
     if (credited && avg !== null && avg !== undefined) lsaEstCredits = r2(lsaEstCredits + credited * avg);
   }
   const campaigns = [...campaignMap].map(([k, v]) => { const [month, name] = k.split("\u0000"); return { month, name, spend: r2(v) }; });
-  return { accountId: cfg.customerId, coveredFrom, coveredMonths: coveredSet, spend, lsa, lsaCredited, lsaEstCredits, campaigns, timeZone: tz };
+  return { accountId, synced, coveredMonths: coveredSet, spend, lsa, lsaCredited, lsaEstCredits, campaigns, timeZone: tz };
 }
 
-/** The LSA lead in Google's records for each of these customers (matched by phone during the nightly pull). */
-export async function lsaLeadsForCustomers(customerIds: string[]) {
-  if (!customerIds.length) return [];
-  return db.lsaLead.findMany({ where: { customerId: { in: customerIds } }, select: { customerId: true, charged: true, creditState: true, receivedAt: true, leadType: true }, orderBy: { receivedAt: "asc" } });
+const LEAD_SELECT = { googleId: true, customerId: true, charged: true, creditState: true, receivedAt: true, leadType: true, name: true, phone: true } as const;
+
+/**
+ * Google's LSA leads from the connected account only: every lead received in [from, to), plus any lead of these
+ * customers in [from, to) widened by `padDays` (so a deal near the edge of a report still finds its lead).
+ */
+export async function lsaLeadsAround(accountId: string, from: Date | undefined, to: Date, customerIds: string[], padDays: number) {
+  const pad = padDays * 86_400_000;
+  const [inPeriod, ofCustomers] = await Promise.all([
+    db.lsaLead.findMany({ where: { accountId, receivedAt: { ...(from ? { gte: from } : {}), lt: to } }, select: LEAD_SELECT }),
+    customerIds.length ? db.lsaLead.findMany({ where: { accountId, customerId: { in: customerIds }, receivedAt: { ...(from ? { gte: new Date(from.getTime() - pad) } : {}), lt: new Date(to.getTime() + pad) } }, select: LEAD_SELECT }) : [],
+  ]);
+  const byId = new Map([...inPeriod, ...ofCustomers].map((l) => [l.googleId, l]));
+  return { inPeriod, all: [...byId.values()] };
 }

@@ -21,6 +21,9 @@ export function applyDiscount(subtotal: number, discount: number) {
   return { total: r2(subtotal - d), percent: subtotal > 0 ? (d / subtotal) * 100 : 0 };
 }
 
+/** A discount typed as a percent (Quote.discountPercent), in dollars off this price, to the cent. */
+export const discountFromPercent = (subtotal: number, pct: number) => r2((Math.max(0, subtotal) * Math.min(Math.max(pct, 0), 100)) / 100);
+
 /**
  * Price raise (David 2026-12-09): how much of an option's price is the rep's raise (QuoteLineItem.raiseUp per unit),
  * counting the same lines optionTotals counts.

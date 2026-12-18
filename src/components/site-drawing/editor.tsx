@@ -36,7 +36,7 @@ import { PAVER_COLORS, TRAVERTINE_COLORS, SURFACE_COLORS, paverOf, wallLayers, B
 import { EMPTY_DESIGN, MAX_PERGOLAS, allPergolaLines, designComplete, designPalette, resizePergola, type PergolaChoices, type PergolaDesign, type PergolaPrices } from "@/lib/pergola-design";
 import { EMPTY_BBQ, EMPTY_FIREPIT, bbqDeliveryFor, bbqLines, bbqPalette, frontEdge, newFirepit, newIsland, refitIslandItems, toYard, LIMITS as BBQ_LIMITS, type Accessory, type BbqChoices, type BbqDesign, type BbqPrices } from "@/lib/bbq-design";
 import { bbqPieces, boxCenter, pergolaPieces, placePieces, sizeAlong, turnDir, turnedCenter } from "@/lib/drawing-designs";
-import { saveDrawingDesign } from "@/app/(app)/drawings/actions";
+import { saveDrawingDesign, deleteDrawingDesign } from "@/app/(app)/drawings/actions";
 import { DOOR_TYPES, doorDef, doorOnWall, nearestWall, type DoorType } from "@/lib/house-doors";
 import { flagGlyph, plantGlyph, plantModel, plantModelOf } from "@/lib/plant-models";
 import { isPuttingFlag, isPuttName } from "@/lib/site-drawing";
@@ -1634,15 +1634,67 @@ export function SiteDrawingEditor(p: Props) {
   /** Delete. A filled outline only loses its product: the lines drawn before filling stay (David 2026-12-03). Delete again to remove those. */
   const removeSel = () => removeIds(selIds);
   /** `stay`: the Delete / Cut tools stay on (nothing gets picked after) */
-  const removeIds = (ids: string[], stay = false) => {
+  const removeIds = (ids: string[], stay = false, sure = false) => {
+    // a pergola / kitchen / fire pit built in 3D comes off the quote too (David 2026-12-17), so it asks first
+    const designs = shapes.filter((s) => s.design && ids.includes(s.id));
+    if (designs.length && !sure) { setAskDel({ ids, stay }); return; }
     const picked = new Set(ids), back = shapes.filter((s) => picked.has(s.id) && s.from), gone = new Set(ids.filter((id) => !back.some((b) => b.id === id)));
-    commit(shapes.filter((s) => !gone.has(s.id)).map((s) => {
+    const renumber = designs.length ? dropDesigns(designs) : (s: Shape) => s;
+    commit(shapes.filter((s) => !gone.has(s.id)).map(renumber).map((s) => {
       if (s.from && picked.has(s.id)) { const { from, rollTurn: _r, lock: _l, ...rest } = s; void _r; void _l; return { ...rest, category: from.category, label: from.label, items: [], color: null, dash: null }; }
       return s.subtractFrom && gone.has(s.subtractFrom) ? { ...s, subtractFrom: null } : s;
     }));
     if (typeof document !== "undefined") document.querySelectorAll("details.confirm-pop[open]").forEach((d) => d.removeAttribute("open"));
     if (back.length) { if (!stay) pick(back.map((b) => b.id)); setFlash(back.length === gone.size + back.length ? "Product removed. The outline stays; delete again to remove it." : "Removed. Filled outlines kept their lines."); }
     else if (!stay) pick([]);
+  };
+  /** "Delete this pergola?" (David 2026-12-17): the shapes picked for Delete, while the rep says yes */
+  const [askDel, setAskDel] = useState<{ ids: string[]; stay: boolean } | null>(null);
+  /** What a design footprint is called in the Delete question and its message */
+  const designName = (s: Shape) => s.design === "pergola" ? (built.pergolas.length > 1 ? `Pergola ${(s.designIdx ?? 0) + 1}` : "Pergola") : s.design === "firepit" ? "Fire pit" : "Outdoor kitchen";
+  /**
+   * Deleting pergola / kitchen island / fire pit footprints deletes those designs too: off View in 3D, and off the
+   * drawing's quote (its lines and its "pick the materials" box), not only off the drawing. The pergolas after a deleted
+   * one move up a number; returns how to renumber the footprints left.
+   */
+  const dropDesigns = (gone: Shape[]) => {
+    const islands = shapes.filter((x) => x.design === "bbq"), pits = shapes.filter((x) => x.design === "firepit");
+    const down = (a: number, b: number) => b - a;
+    const pIdx = [...new Set(gone.filter((x) => x.design === "pergola").map((x) => x.designIdx ?? 0))].filter((n) => n < built.pergolas.length).sort(down);
+    const iIdx = gone.filter((x) => x.design === "bbq").map((x) => islands.indexOf(x)).filter((n) => n >= 0 && n < (built.bbq?.islands.length ?? 0)).sort(down);
+    const fIdx = gone.filter((x) => x.design === "firepit").map((x) => pits.indexOf(x)).filter((n) => n >= 0 && n < (built.bbq?.firepits.length ?? 0)).sort(down);
+    const pergolas = built.pergolas.filter((_, k) => !pIdx.includes(k));
+    const cut = built.bbq && (iIdx.length || fIdx.length) ? { ...built.bbq, islands: built.bbq.islands.filter((_, k) => !iIdx.includes(k)), firepits: built.bbq.firepits.filter((_, k) => !fIdx.includes(k)) } : built.bbq;
+    const bbq = cut && (cut.islands.length || cut.firepits.length) ? cut : null;
+    const shift = (n: number) => n - pIdx.filter((k) => k < n).length;
+    // a pending resize save of a pergola that moves up a number is saved again under its new number
+    const redo: number[] = [];
+    for (const [key, t] of [...designTimers.current]) {
+      const n = key.startsWith("pergola") ? Number(key.slice(7)) : -1;
+      if ((n >= 0 && pIdx.length && n >= Math.min(...pIdx)) || (key === "bbq" && cut !== built.bbq)) { clearTimeout(t); designTimers.current.delete(key); if (n >= 0 && !pIdx.includes(n)) redo.push(shift(n)); }
+    }
+    shotQueue.current = shotQueue.current.filter((j) => !(j.kind === "pergola" && pIdx.length && j.index >= Math.min(...pIdx)) && !(j.kind === "bbq" && cut !== built.bbq));
+    setBuilt({ pergolas, bbq });
+    setModels((m) => m.filter((x) => (x.kind === "pergola" ? pergolas.some((d) => d.width) : x.kind === "bbq" ? !!bbq?.islands.length : x.kind === "firepit" ? !!bbq?.firepits.length : true)));
+    // off the quote, one at a time (highest number first, so the others keep theirs until their turn)
+    const jobs: (readonly ["pergola" | "island" | "firepit", number])[] = [...pIdx.map((n) => ["pergola", n] as const), ...iIdx.map((n) => ["island", n] as const), ...fIdx.map((n) => ["firepit", n] as const)];
+    void (async () => {
+      for (const [kind, n] of jobs) {
+        const r = await deleteDrawingDesign(p.id, kind, n).catch(() => ({ ok: false, error: "Couldn't reach the server. Check the connection and try again." }));
+        if (!r.ok) { setProblem(r.error ?? "Couldn't take it off the quote."); return; }
+      }
+      // the kitchen left gets a fresh picture on the quote; resized pergolas that moved up a number save under it
+      if (bbq && cut !== built.bbq) saveDesignSoon("bbq", "bbq", bbq);
+      for (const n of redo) if (pergolas[n]) saveDesignSoon(`pergola${n}`, "pergola", pergolas[n], n);
+    })();
+    const names = [...new Set(gone.map(designName))];
+    setFlash(`${names.join(" and ")} deleted. ${gone.length > 1 ? "They're" : "It's"} off the quote too.`);
+    return (s: Shape): Shape => {
+      if (s.design !== "pergola" || !s.designIdx) return s;
+      const n = shift(s.designIdx), { designIdx: _d, ...rest } = s;
+      void _d;
+      return n ? { ...rest, designIdx: n } : rest;
+    };
   };
   const applyErase = (h: EraseHit) => {
     const s = shapeById.get(h.id);
@@ -2837,8 +2889,9 @@ export function SiteDrawingEditor(p: Props) {
         {sel.design ? (
           <div className="rounded-xl border border-violet-200 bg-violet-50 p-3 text-sm text-violet-900" data-testid="design-shape">
             <p className="font-semibold">Built in 3D</p>
-            <p className="mt-0.5 text-violet-800">Priced by the {sel.design === "pergola" ? "pergola" : "outdoor kitchen & fire pit"} builder, so the quote gets the same lines as the builder. Move, turn or resize it here (drag its corners or sides) and the 3D design and price follow; change its options in the builder. Deleting it here only takes it off the drawing.</p>
+            <p className="mt-0.5 text-violet-800">Priced by the {sel.design === "pergola" ? "pergola" : "outdoor kitchen & fire pit"} builder, so the quote gets the same lines as the builder. Move, turn or resize it here (drag its corners or sides) and the 3D design and price follow; change its options in the builder. Deleting it takes it off the quote too.</p>
             {p.builder && <button onClick={() => openBuilder(sel.design === "pergola" ? "pergola" : sel.design === "firepit" ? "firepit" : "kitchen", null, sel.designIdx ?? 0)} className={`${btn} mt-2 w-full bg-violet-700 text-white`}>Edit in 3D</button>}
+            {p.canEdit && <button onClick={() => removeIds([sel.id])} data-testid="delete-design" className={`${btn} mt-2 w-full border border-red-200 bg-white text-red-700`}>🗑 Delete {designName(sel).toLowerCase()}</button>}
           </div>
         ) : foot && (
           <div className="rounded-xl border border-violet-200 bg-violet-50 p-3 text-sm text-violet-900">
@@ -3640,6 +3693,20 @@ export function SiteDrawingEditor(p: Props) {
                 accessories={p.builder.accessories.map((a) => ({ ...a, price: 0, cost: 0, description: null }))} />}
         </div>
       )}
+      {askDel && (() => {
+        const ds = shapes.filter((x) => x.design && askDel.ids.includes(x.id));
+        const what = [...new Set(ds.map((x) => (/^Pergola \d/.test(designName(x)) ? designName(x) : `the ${designName(x)}`).toLowerCase()))].join(" and ") || "it";
+        return (
+          <details open className="confirm-pop relative z-[1400]" data-testid="delete-design-confirm" onToggle={(e) => { if (!e.currentTarget.open) setAskDel(null); }}>
+            <summary className="h-0" aria-label="Cancel" />
+            <div className="confirm-pop-panel rounded-2xl border border-slate-200 bg-white p-5 text-sm shadow-xl">
+              <p className="font-medium text-slate-900">Delete {what}?</p>
+              <p className="mt-1 text-slate-500">It comes off the drawing and off the quote: its price lines go, and the quote stops asking you to pick its materials. To have it again, build it again with the tools on the right.</p>
+              <button onClick={() => { const a = askDel; setAskDel(null); removeIds(a.ids, a.stay, true); }} data-testid="delete-design-yes" className={`${btn} mt-3 w-full bg-red-600 text-white`}>Yes, delete {ds.length > 1 ? "them" : "it"}</button>
+              <button onClick={() => setAskDel(null)} className={`${btn} mt-2 w-full border border-slate-300 text-slate-800`}>Keep {ds.length > 1 ? "them" : "it"}</button>
+            </div>
+          </details>);
+      })()}
       {building && p.builder && (
         <div className="fixed inset-0 z-[1300] overflow-y-auto overscroll-contain bg-slate-50 text-slate-800" data-testid="drawing-builder" role="dialog" aria-label={building.kind === "pergola" ? "Pergola builder" : "Outdoor kitchen and fire pit builder"}>
           <div className="sticky top-0 z-20 flex h-[calc(3rem+max(0.625rem,env(safe-area-inset-top)))] items-end bg-white/95 px-4 pb-2.5 shadow-sm backdrop-blur">

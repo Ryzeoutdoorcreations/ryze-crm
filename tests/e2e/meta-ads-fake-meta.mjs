@@ -27,17 +27,28 @@ http.createServer((req, res) => {
     const { since, until } = JSON.parse(u.searchParams.get("time_range"));
     const after = u.searchParams.get("after");
     if (after === "p2" && mode === "fail-page2") return send(res, 500, { error: { message: "Please retry", code: 2 } });
-    // Account-level totals: $15/day, matching the two campaigns ($10 + $5), so every day is confirmed.
+    // Hourly figures (breakdowns=hourly_stats_aggregated_by_advertiser_time_zone), as RyzeOS asks since 2026-12-18:
+    // "Turf leads" $10/day and "Boundless V2" $5/day, each spread over 24 hours in cents (remainder on the first hours);
+    // the account's hours are their sum and the daily account total is $15, so every day is confirmed.
+    const H = "hourly_stats_aggregated_by_advertiser_time_zone";
+    const label = (h) => `${String(h).padStart(2, "0")}:00:00 - ${String(h).padStart(2, "0")}:59:59`;
+    const cents = (total, h) => Math.floor(total / 24) + (h < total % 24 ? 1 : 0);
+    const usd = (c) => `${Math.floor(c / 100)}.${String(c % 100).padStart(2, "0")}`;
+    const hourly = u.searchParams.get("breakdowns") === H;
     if (u.searchParams.get("level") === "account") {
-      const totals = [];
-      for (let d = since; d <= until; d = addDays(d, 1)) totals.push({ spend: "15.00", date_start: d, date_stop: d, account_currency: "USD" });
-      return send(res, 200, { data: totals });
+      const rows = [];
+      for (let d = since; d <= until; d = addDays(d, 1)) {
+        if (!hourly) { rows.push({ spend: "15.00", date_start: d, date_stop: d, account_currency: "USD" }); continue; }
+        for (let h = 0; h < 24; h++) rows.push({ spend: usd(cents(1000, h) + cents(500, h)), date_start: d, date_stop: d, account_currency: "USD", [H]: label(h) });
+      }
+      return send(res, 200, { data: rows });
     }
+    if (!hourly) return send(res, 400, { error: { message: "fake Meta: campaign spend is only served by the hour", code: 100 } });
     const rows = [];
-    // $10/day for "Turf leads" on page 1, $5/day for "Boundless V2" on page 2.
-    for (let d = since; d <= until; d = addDays(d, 1)) rows.push(after
-      ? { campaign_id: "c2", campaign_name: "Boundless V2", objective: "OUTCOME_LEADS", spend: "5.00", impressions: "100", clicks: "3", date_start: d, date_stop: d, account_currency: "USD" }
-      : { campaign_id: "c1", campaign_name: "Turf leads", objective: "OUTCOME_LEADS", spend: "10.00", impressions: "200", clicks: "4", date_start: d, date_stop: d, account_currency: "USD" });
+    // Page 1: "Turf leads"; page 2 (after=p2): "Boundless V2".
+    for (let d = since; d <= until; d = addDays(d, 1)) for (let h = 0; h < 24; h++) rows.push(after
+      ? { campaign_id: "c2", campaign_name: "Boundless V2", objective: "OUTCOME_LEADS", spend: usd(cents(500, h)), impressions: "4", clicks: "0", date_start: d, date_stop: d, account_currency: "USD", [H]: label(h) }
+      : { campaign_id: "c1", campaign_name: "Turf leads", objective: "OUTCOME_LEADS", spend: usd(cents(1000, h)), impressions: "8", clicks: "0", date_start: d, date_stop: d, account_currency: "USD", [H]: label(h) });
     return send(res, 200, after ? { data: rows, paging: { cursors: { after: "end" } } } : { data: rows, paging: { cursors: { after: "p2" }, next: "https://graph.facebook.com/next" } });
   }
   if (u.pathname.startsWith("/act_2222222222")) return send(res, 500, { error: { message: "account B must never be read", code: 1 } });

@@ -220,7 +220,7 @@ export async function metaAdsSyncAction() {
   const { syncMetaAds } = await import("@/lib/meta-ads");
   const run = await syncMetaAds();
   await audit(user.id, "integration", "metaads", "sync_now", { ok: run.ok, error: run.error ?? null, spendRows: run.spendRows ?? 0 });
-  metaBack(run.ok && !run.error ? `ok=${encodeURIComponent(`Pulled ${metaMoney(run.spendTotal ?? 0)} Meta spend, ${run.from} to ${run.to}. ${run.confirmed ?? 0} of ${(run.confirmed ?? 0) + (run.noTotal ?? 0) + (run.mismatch ?? 0)} days confirmed by Meta's account total${(run.noTotal ?? 0) + (run.mismatch ?? 0) ? "; the others stay on typed spend" : ""}.`)}`
+  metaBack(run.ok && !run.error ? `ok=${encodeURIComponent(`Pulled ${metaMoney(run.spendTotal ?? 0)} Meta spend, ${run.from} to ${run.to}${run.dayBasis ? " (Arizona days)" : ""}. ${run.confirmed ?? 0} of ${(run.confirmed ?? 0) + (run.noTotal ?? 0) + (run.mismatch ?? 0) + (run.incomplete ?? 0)} days confirmed by Meta's account total${(run.noTotal ?? 0) + (run.mismatch ?? 0) + (run.incomplete ?? 0) ? "; the others stay on typed spend" : ""}.`)}`
     : `error=${encodeURIComponent(/Nothing was (changed|saved|read)/i.test(run.error ?? "") ? run.error! : `Nothing was changed: ${run.error ?? "the pull didn't work."}`)}`);
 }
 

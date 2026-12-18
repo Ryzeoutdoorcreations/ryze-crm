@@ -85,6 +85,8 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
   const t = optionTotals(opt.lineItems);
   const tAll = optionTotals(opt.lineItems, true);
   const best = Math.max(0, ...q.options.map((o) => optionTotals(o.lineItems).price));
+  // the rep typed a percent: show it back as a percent (David 2026-12-17)
+  const discPct = q.discountPercent != null ? Number(q.discountPercent) : null;
   const disc = applyDiscount(best, Number(q.discount));
   // Price raise (David 2026-12-09): the rep's % on every line. Discounts are measured from the price before it.
   const raisePct = Number(q.raisePercent ?? 0), raise = bestOption(q.options).raise, optRaise = raiseTotal(opt.lineItems);
@@ -472,11 +474,13 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
             {edit ? (
               <form action={setDiscount} data-tour="discount" className="flex gap-2">
                 <input type="hidden" name="quoteId" value={q.id} />
-                <input name="discount" type="number" step="0.01" defaultValue={Number(q.discount) || ""} placeholder="0" className={`${input} w-24`} />
-                <select name="mode" className={input}><option value="amount">$</option><option value="percent">%</option></select>
+                {/* key: a new saved value or $/% choice resets the box (the form isn't remounted after the save) */}
+                <input key={`d-${String(q.discount)}-${String(q.discountPercent)}`} name="discount" type="number" step="0.01" defaultValue={discPct != null ? discPct : Number(q.discount) || ""} placeholder="0" className={`${input} w-24`} data-testid="discount-value" />
+                <select key={`m-${discPct != null}`} name="mode" defaultValue={discPct != null ? "percent" : "amount"} className={input} data-testid="discount-mode"><option value="amount">$</option><option value="percent">%</option></select>
                 <button className={`${btn} border border-slate-300`}>Apply</button>
               </form>
-            ) : <p>{usd(q.discount, 2)}</p>}
+            ) : <p>{discPct != null ? `${discPct}% (${usd(q.discount, 2)})` : usd(q.discount, 2)}</p>}
+            {edit && discPct != null && Number(q.discount) > 0 && <p className="text-xs text-slate-500" data-testid="discount-dollars">{discPct}% = {usd(q.discount, 2)} off. Stays {discPct}% if the price changes.</p>}
             <p className="text-xs text-slate-500">Over {discountLimit}%{raise > 0 ? " below the price before the raise" : ""} needs manager approval.</p>
             {raise > 0 && Number(q.discount) > 0 && <p className="text-xs text-sky-800">{discOrig.off > 0 ? `${usd(discOrig.off, 2)} (${discOrig.percent}%) below the price before the raise.` : "Still at or above the price before the raise, so this discount doesn't count toward your limit."}</p>}
             <div className="flex justify-between font-semibold pt-2 border-t border-slate-100"><span>Quote total</span><span className="tabular-nums">{usd(q.total, 2)}</span></div>

@@ -572,6 +572,9 @@ model Quote {
   opportunity          Opportunity? @relation(fields: [opportunityId], references: [id])
   total                Decimal      @default(0) @db.Decimal(12, 2)
   discount             Decimal      @default(0) @db.Decimal(12, 2)
+  /// Set when the rep typed the discount as a percent (David 2026-12-17): the box keeps showing %, and the dollar
+  /// discount follows the price when lines change. Null = typed in dollars.
+  discountPercent      Decimal?     @db.Decimal(6, 3)
   sentAt               DateTime?
   viewedAt             DateTime?
   /// Last "customer opened the quote" team alert (at most one a day, src/lib/alerts.ts)
@@ -3482,4 +3485,63 @@ model AgentCall {
   @@index([createdAt])
   @@index([grantId, createdAt])
   @@index([userId, createdAt])
+}
+
+// ───────────── AI Command Center, phase 1 (David 2026-12-18) ─────────────
+// Verified numbers first: RyzeOS code works out every figure; no AI runs in phase 1. src/lib/command-center/.
+
+/// A goal the verified numbers are judged against (Command Center > Targets). Edited by the Owner only.
+model CompanyTarget {
+  id          String   @id @default(cuid())
+  /// revenue_month, sales_month, close_rate, avg_ticket, min_margin, collected_month, installs_week (TARGETS in core.ts)
+  key         String
+  /// "" = the whole company; otherwise a sales rep's user id
+  userId      String   @default("")
+  value       Float
+  updatedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([key, userId])
+}
+
+/// The verified numbers at one moment. A refresh with the same numbers (same hash) only moves checkedAt, so unchanged
+/// data is never stored or analysed twice.
+model MetricSnapshot {
+  id        String   @id @default(cuid())
+  /// Arizona date it was taken (YYYY-MM-DD)
+  day       String
+  /// sha256 of the numbers (not the time they were taken)
+  hash      String
+  data      Json
+  takenById String?
+  createdAt DateTime @default(now())
+  /// Last refresh that found exactly these numbers
+  checkedAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+/// Something a rule found (no AI): a job under the margin floor, an invoice 30+ days past due, an install with no PO sent...
+/// One row per rule + subject; it resolves itself when a later check no longer finds it. Phase 1 sends no notifications.
+model BusinessAlert {
+  id           String    @id @default(cuid())
+  /// Rule key (RULES in core.ts)
+  rule         String
+  /// What it is about, e.g. "job:<id>" or "invoice:<id>"
+  subject      String
+  /// critical or warning
+  severity     String
+  title        String
+  detail       String
+  link         String?
+  /// open, resolved (rule no longer finds it) or dismissed (the Owner hid it)
+  status       String    @default("open")
+  firstSeenAt  DateTime  @default(now())
+  lastSeenAt   DateTime  @default(now())
+  resolvedAt   DateTime?
+  resolvedById String?
+
+  @@unique([rule, subject])
+  @@index([status])
 }

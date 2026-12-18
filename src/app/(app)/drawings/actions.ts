@@ -10,7 +10,7 @@ import { cleanDrawing, cleanFills, cleanLook, CATEGORIES, type ShapeItem } from 
 import { drawingKits, drawingLineLooks, drawingSymbols, quoteFromDrawing, syncDrawingQuote, storeDrawingPicture, type StoredSymbol } from "@/lib/site-drawings";
 import { censusSearch, locate } from "@/lib/geo";
 import { searchPlaces } from "@/lib/places";
-import { storeDrawingDesign } from "@/lib/drawing-design-store";
+import { removeDrawingDesignPiece, storeDrawingDesign } from "@/lib/drawing-design-store";
 import { PROPERTY_ORDER } from "@/lib/properties";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -281,4 +281,19 @@ export async function saveDrawingDesign(drawingId: string, kind: "pergola" | "bb
     if (r.quoteId) revalidatePath(`/quotes/${r.quoteId}`);
     return { ok: true };
   } catch (e) { return { ok: false, error: (e as Error).message || "Couldn't save." }; }
+}
+
+/**
+ * Delete a pergola, outdoor kitchen island or fire pit built with the 3D tools from the drawing (David 2026-12-17): it
+ * comes off the drawing's draft quote too, so the quote stops pricing it and stops asking for its materials.
+ */
+export async function deleteDrawingDesign(drawingId: string, kind: "pergola" | "island" | "firepit", index: number): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const { session, d } = await ownDrawing(drawingId);
+    if (!["pergola", "island", "firepit"].includes(kind) || !Number.isInteger(index) || index < 0) return { ok: false, error: "Unknown design." };
+    const r = await removeDrawingDesignPiece(drawingId, d.customerId, session.user.id, { kind, index });
+    await audit(session.user.id, "site_drawing", drawingId, "design_deleted", { kind, index, quoteId: r.quoteId });
+    if (r.quoteId) revalidatePath(`/quotes/${r.quoteId}`);
+    return { ok: true };
+  } catch (e) { return { ok: false, error: (e as Error).message || "Couldn't delete it." }; }
 }

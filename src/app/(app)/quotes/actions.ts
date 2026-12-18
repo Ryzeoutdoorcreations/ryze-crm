@@ -19,7 +19,7 @@ import { WORK_DESC_LOCKED } from "@/lib/work-description";
 import { bbqSendBlock } from "@/lib/bbq";
 import { createDraftQuote } from "@/lib/quote-create";
 import { copyOptionDrawings, copyOptionPics } from "@/lib/option-designs";
-import { optionTotals, applyDiscount, bestOption, offOriginal, raiseFor } from "@/lib/quote-math";
+import { optionTotals, applyDiscount, bestOption, offOriginal, raiseFor, discountFromPercent } from "@/lib/quote-math";
 import { advanceDeal } from "@/lib/sales-flow";
 import { markRanFromQuote } from "@/lib/leads";
 import { emailCustomer, siteUrl as site } from "@/lib/email";
@@ -38,8 +38,10 @@ export async function recalc(quoteId: string) {
   await applyRaise(quoteId);
   const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });
   const best = Math.max(0, ...q.options.map((o) => optionTotals(o.lineItems).price));
-  const { total } = applyDiscount(best, Number(q.discount));
-  await db.quote.update({ where: { id: quoteId }, data: { total } });
+  // a percent discount stays that percent of the current price (David 2026-12-17)
+  const discount = q.discountPercent != null ? discountFromPercent(best, Number(q.discountPercent)) : Number(q.discount);
+  const { total } = applyDiscount(best, discount);
+  await db.quote.update({ where: { id: quoteId }, data: { total, ...(q.discountPercent != null && discount !== Number(q.discount) ? { discount } : {}) } });
   if (q.opportunityId && !["converted", "approved"].includes(q.status))
     await db.opportunity.update({ where: { id: q.opportunityId }, data: { value: total } });
   revalidatePath(`/quotes/${quoteId}`);
@@ -210,12 +212,14 @@ export async function setDiscount(formData: FormData) {
   await ownQuote(session, quoteId);
   const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });
   const { price: best, raise } = bestOption(q.options);
-  const amount = str(formData, "mode") === "percent" ? (best * num(formData, "discount")) / 100 : num(formData, "discount");
+  // the % choice is saved so the box still shows % after saving (David 2026-12-17: it kept going back to $)
+  const pct = str(formData, "mode") === "percent" && num(formData, "discount") > 0 ? Math.min(num(formData, "discount"), 100) : null;
+  const amount = pct != null ? discountFromPercent(best, pct) : num(formData, "discount");
   // measured from the price before the rep's price raise (David 2026-12-09): taking the raise back off needs no manager
   const { percent } = offOriginal(best, Math.min(Math.max(amount, 0), best), raise);
   const limit = await getSetting("quotes.discountApprovalPercent");
   const needsApproval = percent > limit && !can(perms, "quotes", "approve") && !(await practiceQuote(quoteId));
-  await db.quote.update({ where: { id: quoteId }, data: { discount: amount, discountStatus: amount <= 0 ? "none" : needsApproval ? "pending" : "approved",
+  await db.quote.update({ where: { id: quoteId }, data: { discount: amount, discountPercent: pct, discountStatus: amount <= 0 ? "none" : needsApproval ? "pending" : "approved",
     discountApprovedById: needsApproval || amount <= 0 ? null : user.id } });
   await audit(user.id, "quote", quoteId, "discount", { amount, percent: Math.round(percent * 10) / 10, needsApproval });
   if (needsApproval && amount > 0) await alertDiscountNeedsApproval(quoteId, user.id, { amount, percent, limit }).catch((e) => console.error("approval alert", e));
@@ -227,7 +231,7 @@ export async function approveDiscount(formData: FormData) {
   const quoteId = str(formData, "quoteId");
   const decision = str(formData, "decision") === "reject" ? "rejected" : "approved";
   await db.quote.update({ where: { id: quoteId }, data: { discountStatus: decision, discountApprovedById: user.id,
-    ...(decision === "rejected" ? { discount: 0 } : {}) } });
+    ...(decision === "rejected" ? { discount: 0, discountPercent: null } : {}) } });
   await audit(user.id, "quote", quoteId, `discount_${decision}`);
   await alertQuoteDecision(quoteId, user.id, "discount", decision === "approved").catch((e) => console.error("approval alert", e));
   await recalc(quoteId);

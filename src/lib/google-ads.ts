@@ -24,6 +24,7 @@ import { db } from "./db";
 import { integrationOn } from "./integration-switch";
 import { addRange, completeDays, type DayRange } from "./ad-spend-core";
 import {
+  isValidZone,
   DEFAULT_API_VERSION, GOOGLE_ADS_SCOPE, LSA_SOURCE, assertReadOnlyQuery, authorizeUrl, customerQuery, googleAdsErrorMessage, lsaQuery,
   normCustomerId, parseLsaRows, parseSpendRows, phoneKey, spendQuery, syncWindow,
 } from "./google-ads-core";
@@ -49,7 +50,8 @@ type Tokens = { refreshTokenEnc: string; accessToken: string; accessExpires: num
  * ranges. Reports use Google's spend only for months with no gap in it. [] = start again (after a disconnect or a switch
  * to another account); missing = set up before this was tracked (reports fall back to the last fully good pull).
  */
-export type AdsConfig = { customerId: string; loginCustomerId: string; accountName?: string; timeZone?: string; currency?: string; synced?: DayRange[] };
+/** timeZoneFrom "google": timeZone is customer.time_zone exactly as Google gave it on a pull (never a guess). */
+export type AdsConfig = { customerId: string; loginCustomerId: string; accountName?: string; timeZone?: string; timeZoneFrom?: "google"; currency?: string; synced?: DayRange[] };
 export type AdsRun = { at: string; ok: boolean; accountId?: string; error?: string | null; lsaError?: string | null; from?: string; to?: string; spendRows?: number; spendTotal?: number; lsaLeads?: number; matched?: number };
 
 async function readJson<T>(key: string): Promise<T | null> {
@@ -235,8 +237,14 @@ export async function syncGoogleAds(now = new Date()): Promise<AdsRun> {
   try {
     // The account's own name and time zone: Google's dates and lead times are in it.
     const info = (await adsSearch(cfg.customerId, customerQuery(), mgr))[0] as { customer?: { descriptiveName?: string; timeZone?: string; currencyCode?: string } } | undefined;
-    const tz = info?.customer?.timeZone || cfg.timeZone || "America/Phoenix";
-    if (info?.customer) await writeJson("googleads.config", { ...cfg, accountName: info.customer.descriptiveName ?? cfg.accountName, timeZone: tz, currency: info.customer.currencyCode ?? cfg.currency });
+    // Google gives dates and lead times in the account's own zone. No zone, or one RyzeOS doesn't know: pull nothing
+    // (no guessing), and say why. One rule, used everywhere.
+    const tz = info?.customer?.timeZone;
+    if (!isValidZone(tz)) {
+      await writeJson("googleads.config", { ...cfg, timeZone: undefined, timeZoneFrom: undefined });
+      return done({ ...run, error: tz ? `Google gave the account time zone "${tz}", which RyzeOS doesn't recognise, so nothing was pulled.` : "Google didn't give the account's time zone, so nothing was pulled." });
+    }
+    await writeJson("googleads.config", { ...cfg, accountName: info!.customer!.descriptiveName ?? cfg.accountName, timeZone: tz, timeZoneFrom: "google", currency: info!.customer!.currencyCode ?? cfg.currency });
     const { from, to } = syncWindow(now, tz);
 
     // LSA leads first, so campaigns that produce LSA leads are counted as "Google LSA" spend.

@@ -11,6 +11,7 @@ const P = "itest_edge_";
 
 let db: typeof import("../../src/lib/db").db;
 let leadCostReport: typeof import("../../src/lib/reports").leadCostReport;
+let leadSourceReport: typeof import("../../src/lib/reports").leadSourceReport;
 let savedConfig: unknown = undefined;
 
 const az = (s: string) => new Date(`${s}-07:00`);
@@ -28,12 +29,12 @@ async function cleanup() {
 before(async () => {
   if (!local) return;
   ({ db } = await import("../../src/lib/db"));
-  ({ leadCostReport } = await import("../../src/lib/reports"));
+  ({ leadCostReport, leadSourceReport } = await import("../../src/lib/reports"));
   await cleanup();
   const cfg = await db.setting.findUnique({ where: { key: "googleads.config" } });
   savedConfig = cfg ? cfg.value : null;
-  await db.setting.upsert({ where: { key: "googleads.config" }, update: { value: JSON.stringify({ customerId: ACCOUNT, loginCustomerId: "", timeZone: "America/Phoenix", synced: SYNCED }) },
-    create: { key: "googleads.config", value: JSON.stringify({ customerId: ACCOUNT, loginCustomerId: "", timeZone: "America/Phoenix", synced: SYNCED }) } });
+  await db.setting.upsert({ where: { key: "googleads.config" }, update: { value: JSON.stringify({ customerId: ACCOUNT, loginCustomerId: "", timeZone: "America/Phoenix", timeZoneFrom: "google", synced: SYNCED }) },
+    create: { key: "googleads.config", value: JSON.stringify({ customerId: ACCOUNT, loginCustomerId: "", timeZone: "America/Phoenix", timeZoneFrom: "google", synced: SYNCED }) } });
   const lsaSource = await db.leadSource.findFirst({ where: { name: "Google LSA" } });
   const stage = await db.pipelineStage.findFirst();
   assert.ok(lsaSource && stage, "seeded lead sources and stages");
@@ -116,3 +117,35 @@ test("competitors just outside both period edges are seen; nothing is reused or 
   // Deals outside the period aren't rows.
   assert.equal(row("start_deal"), undefined); assert.equal(row("end_deal"), undefined);
 });
+
+const DEC = { key: "custom", label: "Dec 1–16", fromDay: "2026-12-01", toDay: "2026-12-16", span: { gte: az("2026-12-01T00:00:00"), lt: az("2026-12-17T00:00:00") } };
+
+for (const [label, zone] of [["Los Angeles in December (UTC-8)", { timeZone: "America/Los_Angeles", timeZoneFrom: "google" }], ["an unknown zone", { timeZone: "Mars/Base", timeZoneFrom: "google" }],
+  ["a zone Google never confirmed", { timeZone: "America/Phoenix" }], ["no zone saved", {}]] as const) {
+  test(`Google account zone is ${label}: no Google figures, typed spend only, no $0, and the reason is given`, { skip: !local && "needs a local DATABASE_URL" }, async () => {
+    await db.setting.update({ where: { key: "googleads.config" }, data: { value: JSON.stringify({ customerId: ACCOUNT, loginCustomerId: "", ...zone, synced: SYNCED }) } });
+    try {
+      const period = DEC as Parameters<typeof leadCostReport>[0];
+      const src = await leadSourceReport(period);
+      assert.ok(src.google.zoneProblem, "reason shown");
+      assert.equal(src.google.coveredMonths.length, 0, "no month is taken from Google");
+      for (const row of src.rows) { assert.equal(row.syncedSpend, 0, row.name); assert.equal(row.typedIgnored, 0, row.name); }
+      const r = await leadCostReport(period);
+      assert.equal(r.google.zoneProblem, src.google.zoneProblem);
+      assert.equal(r.unmatched.length, 0, "Google's LSA leads aren't used");
+      const mine = r.rows.filter((x) => x.oppId.startsWith(P));
+      assert.ok(mine.length >= 6);
+      for (const x of mine) {
+        assert.ok(!/^lsa_|campaign_avg/.test(x.basis), `${x.oppId}: ${x.basis} uses Google data`);
+        assert.notEqual(x.cost, 0, `${x.oppId} shows a known $0`);
+        assert.ok(["source_avg", "none", "source_rest", "source_spent"].includes(x.basis), `${x.oppId}: ${x.basis}`);
+      }
+      // Mixed sources: every source's rows stay within its typed spend.
+      const bySource = new Map<string, number>();
+      for (const x of r.rows) bySource.set(x.source, (bySource.get(x.source) ?? 0) + (x.cost ?? 0));
+      for (const s of src.rows) assert.ok((bySource.get(s.name) ?? 0) <= s.spend + 1e-6, `${s.name}: rows ${bySource.get(s.name)} > typed ${s.spend}`);
+    } finally {
+      await db.setting.update({ where: { key: "googleads.config" }, data: { value: JSON.stringify({ customerId: ACCOUNT, loginCustomerId: "", timeZone: "America/Phoenix", timeZoneFrom: "google", synced: SYNCED }) } });
+    }
+  });
+}

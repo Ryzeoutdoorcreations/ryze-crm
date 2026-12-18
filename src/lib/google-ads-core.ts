@@ -112,8 +112,34 @@ export function phoneKey(v: string | null | undefined) {
   return d.length >= 10 ? d.slice(-10) : "";
 }
 
+/** Report days are always Arizona days (no daylight saving). */
+export const ARIZONA = "America/Phoenix";
+
+/** A real IANA time zone ID this runtime knows. The one rule for zones: anything else is invalid, never guessed. */
+export function isValidZone(tz: unknown): tz is string {
+  if (typeof tz !== "string" || !tz.trim()) return false;
+  try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return true; } catch { return false; }
+}
+function needZone(tz: string) {
+  if (!isValidZone(tz)) throw new Error(`Unknown time zone "${tz}"`);
+  return tz;
+}
+
+/**
+ * True only when the zone keeps exactly Arizona's clock (UTC-7) at every half hour from the day before `fromDay` to
+ * the day after `toDay`. A zone with daylight saving fails as soon as its offset differs; an invalid zone fails.
+ */
+export function zoneMatchesArizona(tz: unknown, fromDay: string, toDay: string) {
+  if (!isValidZone(tz)) return false;
+  if (tz === ARIZONA) return true;
+  const start = Date.parse(`${fromDay}T00:00:00-07:00`) - 86_400_000, end = Date.parse(`${toDay}T00:00:00-07:00`) + 2 * 86_400_000;
+  if (!(start < end)) return false;
+  for (let t = start; t <= end; t += 1_800_000) if (zoneOffsetMinutes(new Date(t), tz) !== -420) return false;
+  return true;
+}
+
 /** Minutes the zone is ahead of UTC at that moment (Arizona: -420). */
-function zoneOffsetMinutes(at: Date, timeZone: string) {
+export function zoneOffsetMinutes(at: Date, timeZone: string) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })
     .formatToParts(at).filter((p) => p.type !== "literal").map((p) => [p.type, Number(p.value)]));
   const asUtc = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
@@ -125,8 +151,7 @@ export function localToUtc(v: string, timeZone: string) {
   const m = v.trim().match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/);
   if (!m) return new Date(v);
   const guess = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] ?? 0));
-  let tz = "UTC";
-  try { new Intl.DateTimeFormat("en-US", { timeZone }); tz = timeZone; } catch { /* unknown zone → UTC */ }
+  const tz = needZone(timeZone);
   const first = guess - zoneOffsetMinutes(new Date(guess), tz) * 60_000;
   // Second pass so a daylight-saving change between the guess and the answer lands on the right side.
   return new Date(guess - zoneOffsetMinutes(new Date(first), tz) * 60_000);
@@ -134,8 +159,7 @@ export function localToUtc(v: string, timeZone: string) {
 
 /** YYYY-MM-DD for "today" in a time zone. */
 export function dayIn(at: Date, timeZone: string) {
-  let tz = "UTC";
-  try { new Intl.DateTimeFormat("en-US", { timeZone }); tz = timeZone; } catch { /* unknown zone → UTC */ }
+  const tz = needZone(timeZone);
   return new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
 }
 

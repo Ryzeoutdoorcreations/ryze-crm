@@ -2,7 +2,8 @@
 // Run: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addDays, addRange, BASIS_LABEL, floor2, shareSourceSpend, type CostBasis, campaignMatches, completeDays, gapMonths, matchWindowSynced, noRecordLabel, noRecordSpan, isLsaSourceName, leadCost, lsaMonth, matchLsaLeads, monthCovered, UNMATCHED, type DealCandidate, type LsaCandidate } from "../src/lib/ad-spend-core";
+import { addDays, addRange, arizonaDay, BASIS_LABEL, googleZoneStatus, floor2, shareSourceSpend, type CostBasis, campaignMatches, completeDays, gapMonths, matchWindowSynced, noRecordLabel, noRecordSpan, isLsaSourceName, leadCost, lsaMonth, matchLsaLeads, monthCovered, UNMATCHED, type DealCandidate, type LsaCandidate } from "../src/lib/ad-spend-core";
+import { dayIn, isValidZone, localToUtc, zoneMatchesArizona } from "../src/lib/google-ads-core";
 
 test("a month uses Google's numbers only when every day of it was synced", () => {
   const today = "2026-12-18";
@@ -177,15 +178,16 @@ test("4b. a Meta deal next to the LSA deal still doesn't block it (its source is
   assert.deepEqual(byDeal.get("O1"), { status: "matched", leadId: "L1" });
 });
 
-test("6. just past 14 days: the deal says Google has no lead within 14 days, not 'no record at all'", () => {
+test("6. 14 days is counted in Arizona calendar days; 15 days is out, and the wording stays bounded", () => {
+  // Dec 1 05:00 AZ lead; deal Dec 15 at 23:59 AZ (14 calendar days, but more than 336 hours): matched.
+  const m = matchLsaLeads([{ id: "L1", customerId: "c1", receivedAt: new Date("2026-12-01T12:00:00Z") }],
+    [{ id: "O1", customerId: "c1", createdAt: new Date("2026-12-16T06:59:00Z"), source: "lsa" }]);
+  assert.deepEqual(m.byDeal.get("O1"), { status: "matched", leadId: "L1" });
+  // Deal Dec 16 00:01 AZ: 15 calendar days (only about 343 hours): out.
   const { byDeal } = matchLsaLeads([{ id: "L1", customerId: "c1", receivedAt: new Date("2026-12-01T12:00:00Z") }],
-    [{ id: "O1", customerId: "c1", createdAt: new Date("2026-12-15T12:01:00Z"), source: "lsa" }]);
+    [{ id: "O1", customerId: "c1", createdAt: new Date("2026-12-16T07:01:00Z"), source: "lsa" }]);
   assert.deepEqual(byDeal.get("O1"), { status: "no_record" });
   assert.doesNotMatch(BASIS_LABEL.lsa_no_record, /within 14 days/, "never an unbounded 14-day claim");
-  // Exactly 14 days still matches.
-  const m = matchLsaLeads([{ id: "L1", customerId: "c1", receivedAt: new Date("2026-12-01T12:00:00Z") }],
-    [{ id: "O1", customerId: "c1", createdAt: new Date("2026-12-15T12:00:00Z"), source: "lsa" }]);
-  assert.deepEqual(m.byDeal.get("O1"), { status: "matched", leadId: "L1" });
 });
 
 test("3. a phone shared by two customers is never tied to either (reason shown)", () => {
@@ -299,4 +301,54 @@ test("rounding is down to the cent, so rows never exceed the spend", () => {
 test("no spend for the source: leads stay with no cost", () => {
   const out = shareSourceSpend(0, [{ id: "o1", cost: null, basis: "none" }]);
   assert.deepEqual(out[0], { id: "o1", cost: null, basis: "none" });
+});
+
+// ───────────── Google account time zone vs Arizona report days (David 2026-12-17) ─────────────
+test("zone: only a zone confirmed by Google that keeps Arizona's clock for the whole period counts", () => {
+  const months = ["2026-11", "2026-12"];
+  assert.deepEqual(googleZoneStatus("America/Phoenix", "google", months), { ok: true });
+  assert.deepEqual(googleZoneStatus("US/Arizona", "google", months), { ok: true }, "an alias with the same clock");
+  assert.deepEqual(googleZoneStatus("America/Hermosillo", "google", months), { ok: true }, "UTC-7 all year, no DST");
+  const bad: [string | null, string | undefined, RegExp][] = [[null, "google", /doesn't have/], ["America/Phoenix", undefined, /wasn't confirmed by Google/],
+    ["Mars/Base", "google", /isn't a time zone RyzeOS recognises/], ["", "google", /doesn't have/], ["America/Los_Angeles", "google", /doesn't keep Arizona time/],
+    ["America/New_York", "google", /doesn't keep Arizona time/], ["Australia/Sydney", "google", /doesn't keep Arizona time/]];
+  for (const [tz, from, why] of bad) {
+    const z = googleZoneStatus(tz, from, months);
+    assert.equal(z.ok, false, String(tz)); assert.match((z as { reason: string }).reason, why);
+  }
+});
+
+test("zone: Los Angeles keeps Arizona's clock only in summer (DST), and only whole periods inside it pass", () => {
+  assert.equal(googleZoneStatus("America/Los_Angeles", "google", ["2026-07"]).ok, true, "July: PDT = Arizona");
+  assert.equal(googleZoneStatus("America/Los_Angeles", "google", ["2026-03"]).ok, false, "March: switches on the 8th");
+  assert.equal(googleZoneStatus("America/Los_Angeles", "google", ["2026-11"]).ok, false, "November: switches on the 1st");
+  assert.equal(googleZoneStatus("America/Los_Angeles", "google", ["2026-10"]).ok, false, "October: the day after the period (Nov 1) is checked too");
+  assert.equal(zoneMatchesArizona("America/Los_Angeles", "2026-06-01", "2026-06-30"), true);
+  assert.equal(zoneMatchesArizona("America/Los_Angeles", "2026-03-01", "2026-03-31"), false);
+  assert.equal(zoneMatchesArizona("America/Denver", "2026-01-01", "2026-01-31"), true, "Denver in winter (MST) = Arizona");
+  assert.equal(zoneMatchesArizona("America/Denver", "2026-01-01", "2026-03-31"), false, "until DST starts");
+  assert.equal(zoneMatchesArizona("Not/AZone", "2026-01-01", "2026-01-31"), false);
+});
+
+test("zone: unknown zones are refused everywhere, never silently UTC or Arizona", () => {
+  assert.equal(isValidZone("Not/AZone"), false); assert.equal(isValidZone(""), false); assert.equal(isValidZone(undefined), false);
+  assert.throws(() => dayIn(new Date(), "Not/AZone"), /Unknown time zone/);
+  assert.throws(() => localToUtc("2026-12-01 10:00:00", "Not/AZone"), /Unknown time zone/);
+});
+
+test("DST: Phoenix converts exactly; Arizona calendar days ignore clock changes elsewhere", () => {
+  assert.equal(localToUtc("2026-03-08 02:30:00", "America/Phoenix").toISOString(), "2026-03-08T09:30:00.000Z", "no DST in Arizona");
+  assert.equal(localToUtc("2026-11-01 01:30:00", "America/Phoenix").toISOString(), "2026-11-01T08:30:00.000Z");
+  assert.equal(arizonaDay(new Date("2026-03-08T06:59:00Z")), "2026-03-07");
+  assert.equal(arizonaDay(new Date("2026-03-08T07:00:00Z")), "2026-03-08");
+  assert.equal(arizonaDay(new Date("2026-11-01T06:59:00Z")), "2026-10-31");
+  const m = matchLsaLeads([{ id: "L", customerId: "c", receivedAt: new Date("2026-10-25T19:00:00Z") }], [{ id: "O", customerId: "c", createdAt: new Date("2026-11-08T19:00:00Z"), source: "lsa" }]);
+  assert.deepEqual(m.byDeal.get("O"), { status: "matched", leadId: "L" }, "14 Arizona days across the US November clock change");
+});
+
+test("period edges: 11:59 PM Arizona on the last day vs 12:01 AM the next day are one calendar day apart", () => {
+  assert.equal(arizonaDay(new Date("2026-12-01T06:59:00Z")), "2026-11-30");
+  assert.equal(arizonaDay(new Date("2026-12-01T07:01:00Z")), "2026-12-01");
+  const m = matchLsaLeads([{ id: "L", customerId: "c", receivedAt: new Date("2026-12-01T07:01:00Z") }], [{ id: "O", customerId: "c", createdAt: new Date("2026-12-01T06:59:00Z"), source: "lsa" }]);
+  assert.deepEqual(m.byDeal.get("O"), { status: "matched", leadId: "L" });
 });

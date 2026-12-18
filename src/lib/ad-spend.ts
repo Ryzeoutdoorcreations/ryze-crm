@@ -6,19 +6,18 @@ import "server-only";
 import { db } from "./db";
 import { getAdsConfig, getAdsLastRun } from "./google-ads";
 import { LSA_SOURCE } from "./google-ads-core";
-import { completeDays, lsaMonth, monthCovered, type DayRange, type LsaMonth } from "./ad-spend-core";
+import { completeDays, googleZoneStatus, lsaMonth, monthCovered, type DayRange, type LsaMonth } from "./ad-spend-core";
+import { ARIZONA, dayIn } from "./google-ads-core";
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
-/** Day (YYYY-MM-DD) in a time zone. */
-const dayIn = (d: Date, tz: string) => {
-  try { return d.toLocaleDateString("en-CA", { timeZone: tz }); } catch { return d.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }); }
-};
 const nextMonth = (m: string) => { const [y, mm] = m.split("-").map(Number); return mm === 12 ? `${y + 1}-01` : `${y}-${String(mm + 1).padStart(2, "0")}`; };
 
 export type SyncedSpend = {
   /** Google Ads account the numbers come from; null = not connected / nothing synced. */
   accountId: string | null;
+  /** Why Google's figures can't be used for this report (time zone missing / invalid / not Arizona's clock); null = fine. */
+  zoneProblem: string | null;
   /** Days fully synced (spend + LSA leads), merged into ranges. */
   synced: DayRange[];
   /** Months in the report that use synced spend (instead of the typed box): every day synced, no gaps. */
@@ -36,16 +35,16 @@ export type SyncedSpend = {
 };
 
 /** The fully synced days for the connected account, or [] when nothing counts yet. */
-export async function syncedRanges(): Promise<{ accountId: string | null; synced: DayRange[]; timeZone: string }> {
+export async function syncedRanges(): Promise<{ accountId: string | null; synced: DayRange[]; timeZone: string | null; timeZoneFrom: string | null }> {
   const cfg = await getAdsConfig().catch(() => null);
-  const tz = cfg?.timeZone || "America/Phoenix";
-  if (!cfg?.customerId) return { accountId: null, synced: [], timeZone: tz };
-  if (cfg.synced) return { accountId: cfg.customerId, synced: cfg.synced, timeZone: tz };
+  const tz = cfg?.timeZone ?? null, from = cfg?.timeZoneFrom ?? null;
+  if (!cfg?.customerId) return { accountId: null, synced: [], timeZone: tz, timeZoneFrom: from };
+  if (cfg.synced) return { accountId: cfg.customerId, synced: cfg.synced, timeZone: tz, timeZoneFrom: from };
   // Connected before synced days were tracked: only the last pull, and only if it fully worked for this same account.
   const last = await getAdsLastRun().catch(() => null);
   const ok = !!last?.ok && !last.lsaError && !!last.from && !!last.to && (!last.accountId || last.accountId === cfg.customerId);
   const complete = ok ? completeDays({ from: last!.from!, to: last!.to! }) : null;
-  return { accountId: cfg.customerId, synced: complete ? [complete] : [], timeZone: tz };
+  return { accountId: cfg.customerId, synced: complete ? [complete] : [], timeZone: tz, timeZoneFrom: from };
 }
 
 /**
@@ -53,9 +52,14 @@ export async function syncedRanges(): Promise<{ accountId: string | null; synced
  * Only months with every day fully synced are included (see monthCovered).
  */
 export async function syncedSpend(months: string[], fromDay: string | null, toDay: string): Promise<SyncedSpend> {
-  const empty: SyncedSpend = { accountId: null, synced: [], coveredMonths: new Set(), spend: new Map(), lsa: new Map(), lsaCredited: 0, lsaEstCredits: 0, campaigns: [], timeZone: "America/Phoenix" };
-  const { accountId, synced, timeZone: tz } = await syncedRanges();
+  const empty: SyncedSpend = { accountId: null, zoneProblem: null, synced: [], coveredMonths: new Set(), spend: new Map(), lsa: new Map(), lsaCredited: 0, lsaEstCredits: 0, campaigns: [], timeZone: "America/Phoenix" };
+  const { accountId, synced, timeZone: gz, timeZoneFrom } = await syncedRanges();
   if (!accountId) return empty;
+  // Google's days only count when the account keeps Arizona's clock for the whole report; otherwise nothing from
+  // Google is used (typed spend only) and the report says why.
+  const zone = googleZoneStatus(gz, timeZoneFrom, months);
+  if (!zone.ok) return { ...empty, accountId, zoneProblem: zone.reason };
+  const tz = ARIZONA;
   const today = dayIn(new Date(), tz);
   const covered = months.filter((m) => monthCovered(synced, m, today));
   if (!covered.length) return { ...empty, accountId, synced, timeZone: tz };
@@ -98,7 +102,7 @@ export async function syncedSpend(months: string[], fromDay: string | null, toDa
     if (credited && avg !== null && avg !== undefined) lsaEstCredits = r2(lsaEstCredits + credited * avg);
   }
   const campaigns = [...campaignMap].map(([k, v]) => { const [month, name] = k.split("\u0000"); return { month, name, spend: r2(v) }; });
-  return { accountId, synced, coveredMonths: coveredSet, spend, lsa, lsaCredited, lsaEstCredits, campaigns, timeZone: tz };
+  return { accountId, zoneProblem: null, synced, coveredMonths: coveredSet, spend, lsa, lsaCredited, lsaEstCredits, campaigns, timeZone: tz };
 }
 
 const LEAD_SELECT = { googleId: true, customerId: true, charged: true, creditState: true, receivedAt: true, leadType: true, name: true, phone: true } as const;

@@ -130,6 +130,11 @@ export async function SourcesSection({ p, canEdit }: { p: ReportPeriod; canEdit:
             </span>)}
         </Note>
       )}
+      {r.google.zoneProblem && (
+        <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="google-zone-flag">
+          ⚠ Google Ads figures aren&apos;t used for this period: {r.google.zoneProblem}. Spend here is only what was typed in.
+        </p>
+      )}
       {r.google.gapMonths.length > 0 && (
         <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="google-gap-flag">
           ⚠ {r.google.gapMonths.map(monthLabel).join(", ")}: some days weren&apos;t fully pulled from Google (a pull failed, or Google was switched off or disconnected),
@@ -390,6 +395,11 @@ export async function LeadCostsSection({ p }: { p: ReportPeriod }) {
   const cost = (x: (typeof r.rows)[number]) => x.cost === null ? (x.basis === "lsa_uncertain" || x.basis === "lsa_no_record" ? <span key="c" className="font-semibold text-amber-700">?</span> : "—") : x.basis === "lsa_avg" ? <span key="c">{usd(x.cost, 2)} <span className="text-xs font-normal text-slate-500">avg</span></span> : usd(x.cost, 2);
   return (
     <div className="space-y-6">
+      {r.google.zoneProblem && (
+        <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="google-zone-flag">
+          ⚠ Google Ads and LSA data aren&apos;t used for this period: {r.google.zoneProblem}. Costs below come only from typed spend, and Google&apos;s LSA leads aren&apos;t matched.
+        </p>
+      )}
       <Stats>
         <Stat tone="dark" label="Leads" value={t.leads} sub={`${t.costed} with a cost`} />
         {t.uncertain > 0 && <Stat tone="amber" label="LSA uncertain" value={t.uncertain} sub="No cost given; check the source" />}

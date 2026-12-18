@@ -12,7 +12,7 @@ import { carryover, counted, leaderboardFor, type Span } from "./leaderboard";
 import { repRows, subRows } from "./payouts";
 import { jobMaterials } from "./vendor-bills";
 import { syncedSpend, lsaLeadsAround } from "./ad-spend";
-import { ADS_SOURCE, dayIn, phoneKey } from "./google-ads-core";
+import { ADS_SOURCE, ARIZONA, dayIn, phoneKey } from "./google-ads-core";
 import { customersWithPhone } from "./google-ads";
 import { BASIS_LABEL, campaignMatches, gapMonths, matchWindowSynced, noRecordLabel, noRecordSpan, shareSourceSpend, UNMATCHED, isLsaSourceName, leadCost, LSA_MATCH_DAYS, matchLsaLeads, type CostBasis, type DealCandidate } from "./ad-spend-core";
 
@@ -238,7 +238,7 @@ export async function leadSourceReport(p: ReportPeriod) {
     .map(({ active, ...r }) => (void active, r))
     .sort((a, b) => b.revenue - a.revenue || b.leads - a.leads);
   const t = rows.reduce((a, r) => ({ leads: a.leads + r.leads, sat: a.sat + r.sat, sold: a.sold + r.sold, revenue: r2(a.revenue + r.revenue), spend: r2(a.spend + r.spend) }), { leads: 0, sat: 0, sold: 0, revenue: 0, spend: 0 });
-  return { rows, months, google: { synced: synced.synced, gapMonths: gapMonths(months, synced.synced, dayIn(new Date(), synced.timeZone)), coveredMonths: [...synced.coveredMonths], lsaCredited: synced.lsaCredited, lsaEstCredits: synced.lsaEstCredits, lsa: [...synced.lsa].map(([month, v]) => ({ month, ...v })) },
+  return { rows, months, google: { zoneProblem: synced.zoneProblem, synced: synced.synced, gapMonths: synced.zoneProblem ? [] : gapMonths(months, synced.synced, dayIn(new Date(), ARIZONA)), coveredMonths: [...synced.coveredMonths], lsaCredited: synced.lsaCredited, lsaEstCredits: synced.lsaEstCredits, lsa: [...synced.lsa].map(([month, v]) => ({ month, ...v })) },
     total: { ...t, costPerLead: t.spend && t.leads ? t.spend / t.leads : null, costPerSale: t.spend && t.sold ? t.spend / t.sold : null, roi: t.spend ? t.revenue / t.spend : null, closeRate: pct(t.sold, t.sat) } };
 }
 
@@ -273,11 +273,14 @@ export async function leadCostReport(p: ReportPeriod) {
 
   // Google's LSA leads (connected account only) and every deal that could pair with them. The window is padded by
   // twice the match distance so one-to-one is judged on all the deals and leads that could compete, not just this period's.
-  const pad = 2 * LSA_MATCH_DAYS;
+  // Calendar days in Arizona can span up to a day more than 24-hour blocks, so pad by a day per side.
+  const pad = 2 * (LSA_MATCH_DAYS + 1);
   const padMs = pad * 86_400_000;
-  const lsa = synced.accountId ? await lsaLeadsAround(synced.accountId, p.span.gte, p.span.lt, [...new Set(opps.map((o) => o.customer.id))], pad) : { inPeriod: [], all: [] };
+  // Google's account zone doesn't keep Arizona time (or isn't known): no Google lead data is used at all.
+  const googleOk = !!synced.accountId && !synced.zoneProblem;
+  const lsa = googleOk ? await lsaLeadsAround(synced.accountId!, p.span.gte, p.span.lt, [...new Set(opps.map((o) => o.customer.id))], pad) : { inPeriod: [], all: [] };
   const custIds = [...new Set([...opps.map((o) => o.customer.id), ...lsa.all.map((l) => l.customerId).filter((c): c is string => !!c)])];
-  const nearDeals = custIds.length && synced.accountId ? await db.opportunity.findMany({ where: { ...realOpp, customerId: { in: custIds },
+  const nearDeals = custIds.length && googleOk ? await db.opportunity.findMany({ where: { ...realOpp, customerId: { in: custIds },
     createdAt: { ...(p.span.gte ? { gte: new Date(p.span.gte.getTime() - padMs) } : {}), lt: new Date(p.span.lt.getTime() + padMs) } }, select: dealSelect }) : [];
   const sourceOf = (o: { leadSourceId: string | null; customer: { leadSourceId: string | null } }) => o.leadSourceId ?? o.customer.leadSourceId ?? null;
   const asDeal = (o: (typeof nearDeals)[number]): DealCandidate => {
@@ -285,13 +288,13 @@ export async function leadCostReport(p: ReportPeriod) {
     return { id: o.id, customerId: o.customer.id, createdAt: o.createdAt, source: !sid ? "none" : isLsaSourceName(name) ? "lsa" : "other", sourceName: name };
   };
   // "No record in Google" only means something when Google's leads for that day were fully pulled.
-  const today = dayIn(new Date(), synced.timeZone);
-  const daySynced = (d: DealCandidate) => matchWindowSynced(synced.synced, dayIn(d.createdAt, synced.timeZone), today);
+  const today = dayIn(new Date(), ARIZONA);
+  const daySynced = (d: DealCandidate) => matchWindowSynced(synced.synced, dayIn(d.createdAt, ARIZONA), today);
   const { byLead, byDeal } = matchLsaLeads(lsa.all.map((l) => ({ id: l.googleId, customerId: l.customerId, receivedAt: l.receivedAt })), nearDeals.map(asDeal), daySynced);
   const leadById = new Map(lsa.all.map((l) => [l.googleId, l]));
 
   // A matched lead's month may fall outside the report's months: load its LSA average too.
-  const lsaMonthOf = (l: { receivedAt: Date }) => dayIn(l.receivedAt, synced.timeZone).slice(0, 7);
+  const lsaMonthOf = (l: { receivedAt: Date }) => dayIn(l.receivedAt, ARIZONA).slice(0, 7);
   const extraMonths = [...new Set([...byDeal.values()].flatMap((m) => m.status === "matched" ? [lsaMonthOf(leadById.get(m.leadId)!)] : []))].filter((m) => !synced.lsa.has(m)).sort();
   const lsaAvgs = new Map(synced.lsa);
   if (extraMonths.length) for (const [m, v] of (await syncedSpend(extraMonths, p.fromDay, p.toDay)).lsa) lsaAvgs.set(m, v);
@@ -312,7 +315,7 @@ export async function leadCostReport(p: ReportPeriod) {
     const lead = m.status === "matched" ? leadById.get(m.leadId)! : null;
     let cost: number | null, basis: CostBasis, note = "", exact = "";
     if (m.status === "uncertain") { cost = null; basis = "lsa_uncertain"; note = m.reason; }
-    else if (m.status === "no_record") { cost = null; basis = "lsa_no_record"; exact = noRecordLabel(noRecordSpan(synced.synced, dayIn(o.createdAt, synced.timeZone), today)); }
+    else if (m.status === "no_record") { cost = null; basis = "lsa_no_record"; exact = noRecordLabel(noRecordSpan(synced.synced, dayIn(o.createdAt, ARIZONA), today)); }
     else {
       const c = matchFor(o);
       ({ cost, basis } = leadCost({ lsa: lead, lsaAvg: lead ? lsaAvgs.get(lsaMonthOf(lead))?.avg ?? null : null,

@@ -14,6 +14,8 @@
  *   credits are shown apart as an ESTIMATE (credited leads × the month's average), never subtracted from spend.
  */
 
+import { ARIZONA, isValidZone, zoneMatchesArizona } from "./google-ads-core";
+
 const r2 = (v: number) => Math.round(v * 100) / 100;
 /** Down to the cent, so per-lead shares never add up to more than the spend they come from. */
 export const floor2 = (v: number) => Math.floor(v * 100 + 1e-6) / 100;
@@ -193,8 +195,10 @@ export const UNMATCHED = {
  * the record would be there); none (not an LSA question).
  */
 export function matchLsaLeads(leads: LsaCandidate[], deals: DealCandidate[], dealDaySynced: (d: DealCandidate) => boolean = () => true) {
-  const win = LSA_MATCH_DAYS * DAY_MS;
-  const near = (l: LsaCandidate, d: DealCandidate) => !!l.customerId && l.customerId === d.customerId && Math.abs(l.receivedAt.getTime() - d.createdAt.getTime()) <= win;
+  // Calendar days in Arizona (not 24-hour blocks), so "14 days" means the same thing on either side of any clock change.
+  const dayOf = new Map<Date, number>();
+  const dn = (d: Date) => { let v = dayOf.get(d); if (v === undefined) { v = dayNum(arizonaDay(d)); dayOf.set(d, v); } return v; };
+  const near = (l: LsaCandidate, d: DealCandidate) => !!l.customerId && l.customerId === d.customerId && Math.abs(dn(l.receivedAt) - dn(d.createdAt)) <= LSA_MATCH_DAYS;
   const dealsOf = new Map(leads.map((l) => [l.id, deals.filter((d) => near(l, d))]));
   const leadsOf = new Map(deals.map((d) => [d.id, leads.filter((l) => near(l, d))]));
 
@@ -259,4 +263,28 @@ export function shareSourceSpend<T extends { cost: number | null; basis: CostBas
   if (each <= 0) return rows.map((r) => r.basis === "none" ? { ...r, cost: null, basis: "source_spent" as CostBasis } : r);
   const basis: CostBasis = assigned > 0 ? "source_rest" : "source_avg";
   return rows.map((r) => r.basis === "none" ? { ...r, cost: each, basis } : r);
+}
+
+// ───────────── Google's account time zone vs Arizona report days ─────────────
+
+/** The calendar day (YYYY-MM-DD) in Arizona. */
+export const arizonaDay = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: ARIZONA, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+
+/**
+ * Whether Google's numbers can be used for a report covering these months (Arizona days). Google gives spend and LSA
+ * lead times in the ACCOUNT's time zone (customer.time_zone), so they only line up exactly with Arizona report days
+ * when that zone keeps Arizona's clock for the whole period. Anything else (not saved yet, not read from Google, not
+ * a real zone, or a zone that differs from Arizona at any time in the period) = Google figures unavailable, with why.
+ */
+export function googleZoneStatus(tz: string | null | undefined, from: string | null | undefined, months: string[]): { ok: true } | { ok: false; reason: string } {
+  if (!tz) return { ok: false, reason: "RyzeOS doesn't have the Google Ads account's time zone yet (it's read on the next pull)" };
+  if (from !== "google") return { ok: false, reason: "The Google Ads account's time zone saved in RyzeOS wasn't confirmed by Google; it's re-read on the next pull" };
+  if (!isValidZone(tz)) return { ok: false, reason: `The Google Ads account's time zone "${tz}" isn't a time zone RyzeOS recognises` };
+  if (!months.length) return { ok: true };
+  const sorted = [...months].sort();
+  const [y, m] = sorted[sorted.length - 1].split("-").map(Number);
+  const lastDay = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  if (!zoneMatchesArizona(tz, `${sorted[0]}-01`, lastDay))
+    return { ok: false, reason: `The Google Ads account is set to ${tz}, which doesn't keep Arizona time for this whole period, so its days don't line up with the report's Arizona days` };
+  return { ok: true };
 }

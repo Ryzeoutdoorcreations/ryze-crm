@@ -26,9 +26,16 @@ records one of:
   sent to review if it has progress on record), `failed` (retried), `gave_up` (5 failed tries), `resolved` (a person).
 Settings › Integrations › Google Ads + LSA shows the counts and the latest 20 items needing a look (LSA lead id + reason;
 no contact details are stored in `LsaGhlSync`). For each, the Owner can **Save note**, **Done** (→ `resolved`) or
-**Check again** (→ `failed`, so the next read-only check looks it up again). These write only the RyzeOS row; the
-person's columns (`reviewNote`, `reviewedById`, `reviewedAt`) are never written by the sync, so a run can't overwrite a
-note. Done / Check again are refused while a run holds the lead.
+**Check again** (→ `failed`, so the next read-only check looks it up again). These write only RyzeOS; the person's
+columns (`reviewNote`, `reviewedById`, `reviewedAt`) and the history table are never written by the sync, so a run can't
+overwrite a note. Every action (`lsaGhlReview` in `server.ts`) is refused, with nothing saved, unless:
+- a Google Ads account is connected and the lead belongs to it (the list, counts and actions show only that account;
+  other accounts' rows are kept, counted apart, and can't be changed from here);
+- the row's `updatedAt` equals the version the page showed (any change since, by a run, another person or another tab,
+  means "look again"; the action always moves the version forward, even within the same millisecond);
+- the status allows it (nothing is changed while a run holds the lead).
+Each saved action also appends a row to `LsaGhlReviewEvent` (who, action, note, status before/after) in the same
+transaction, so earlier notes and decisions are kept; the card shows the latest five per lead.
 
 ## How review mode is kept from writing (2026-12-18)
 1. `server.ts` doesn't import `ghlCreateContact` / `ghlAddTags` / `ghlAddNote`; its GoHighLevel client is
@@ -97,7 +104,7 @@ now throws, a 2xx that isn't a JSON object too); email matching ignores case; th
 (David saw Allow Duplicate Contact off, Email then Phone, 2026-12-17; a UI observation, not proof of API behaviour).
 
 ## Tests
-- `npm run test:lsa`: 59 tests, fixtures in `src/lib/lsa-ghl/__tests__/fixtures` (made-up leads, 555 numbers,
+- `npm run test:lsa`: 60 tests, fixtures in `src/lib/lsa-ghl/__tests__/fixtures` (made-up leads, 555 numbers,
   example.com). No Google, GoHighLevel or database calls.
 - `npm run test:lsa-db`: the real store against a **localhost** Postgres only (refuses any other host): claim races,
   lock renewal/takeover, still-live run after stale recovery, account-scoped sweep, retry order, person decisions/notes,
@@ -105,5 +112,6 @@ now throws, a 2xx that isn't a JSON object too); email matching ignores case; th
 
 ## Migrations
 `20261217070000_lsa_ghl_sync` (table, pushed earlier, unchanged), `20261218010000_lsa_ghl_review` (adds columns +
-index only) and `20261218020000_lsa_ghl_person_review` (adds nullable `reviewNote`, `reviewedById`, `reviewedAt` + an
-`(accountId, status, updatedAt)` index). None has been applied to the live database.
+index only), `20261218020000_lsa_ghl_person_review` (adds nullable `reviewNote`, `reviewedById`, `reviewedAt` + an
+`(accountId, status, updatedAt)` index) and `20261218030000_lsa_ghl_review_history` (new table `LsaGhlReviewEvent` +
+index). None has been applied to the live database.

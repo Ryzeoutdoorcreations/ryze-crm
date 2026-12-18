@@ -3443,3 +3443,20 @@ model LsaGhlSync {
   @@index([status])
   @@index([status, updatedAt])
 }
+
+/// History of a person's review actions on LSA → GoHighLevel leads (Settings card): every note, Done and Check again,
+/// never edited or deleted by the app. Written in the same transaction as the LsaGhlSync change it records.
+model LsaGhlReviewEvent {
+  id           String   @id @default(cuid())
+  lsaLeadId    String
+  accountId    String
+  /// resolve | note | recheck
+  action       String
+  note         String?
+  userId       String
+  statusBefore String
+  statusAfter  String
+  createdAt    DateTime @default(now())
+
+  @@index([accountId, lsaLeadId, createdAt])
+}

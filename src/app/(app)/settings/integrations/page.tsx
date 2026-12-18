@@ -119,9 +119,12 @@ function LsaGhlSection({ s, review }: { s: Awaited<ReturnType<typeof lsaGhlStatu
       {review.length > 0 && <ul className="space-y-2 text-xs text-slate-700" data-testid="lsaghl-review">
         {review.map((r) => <li key={r.lsaLeadId} className="space-y-1 rounded-md bg-amber-50 px-2 py-2" data-testid={`lsaghl-item-${r.lsaLeadId}`}>
           <p><b>{words[r.status] ?? r.status}</b> · LSA lead {r.lsaLeadId}{r.leadType ? ` (${r.leadType.replace(/_/g, " ").toLowerCase()})` : ""} · {r.reason ?? r.error ?? ""} · {az(r.updatedAt)}</p>
-          {r.reviewNote && <p className="text-slate-600">Your note{r.reviewedAt ? ` (${az(r.reviewedAt)})` : ""}: {r.reviewNote}</p>}
+          {r.history.length > 0 && <ul className="space-y-0.5 text-slate-600" data-testid={`lsaghl-history-${r.lsaLeadId}`}>
+            {r.history.map((h) => <li key={h.id}>{az(h.createdAt)} · {h.who} · {h.action === "resolve" ? "Done" : h.action === "recheck" ? "Check again" : "Note"}{h.note ? `: ${h.note}` : ""}</li>)}
+          </ul>}
           <form action={lsaGhlReviewAction} className="flex flex-wrap items-center gap-2">
             <input type="hidden" name="lsaLeadId" value={r.lsaLeadId} />
+            <input type="hidden" name="version" value={r.version} />
             <input name="note" defaultValue={r.reviewNote ?? ""} placeholder="Note (what you found or did)" maxLength={500} className="w-full basis-full rounded-md border border-slate-300 px-2 py-1.5 text-sm" />
             <button name="op" value="note" className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700">Save note</button>
             <button name="op" value="resolve" className="rounded-md bg-emerald-700 px-3 py-1.5 font-medium text-white">Done</button>
@@ -129,7 +132,8 @@ function LsaGhlSection({ s, review }: { s: Awaited<ReturnType<typeof lsaGhlStatu
           </form>
         </li>)}
       </ul>}
-      {review.length > 0 && <p className="text-xs text-slate-500">Done and notes only change this list in RyzeOS. Check again asks the next check to look the lead up again; it still only reads GoHighLevel, and a lead with earlier GoHighLevel activity on record comes back here.</p>}
+      {s.otherAccounts > 0 && <p className="text-xs text-slate-500">{s.otherAccounts} lead{s.otherAccounts === 1 ? "" : "s"} from another Google Ads account {s.otherAccounts === 1 ? "is" : "are"} kept but not shown or counted here.</p>}
+      {review.length > 0 && <p className="text-xs text-slate-500">Done and notes only change this list in RyzeOS; every one is kept in the history under the lead. If the lead changed since you opened this page, nothing is saved and you&apos;re asked to look again. Check again asks the next check to look the lead up again; it still only reads GoHighLevel, and a lead with earlier GoHighLevel activity on record comes back here.</p>}
     </div>
   );
 }

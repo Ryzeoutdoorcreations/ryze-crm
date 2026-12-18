@@ -64,9 +64,12 @@ export async function saveLsaGhlConfig(c: Partial<LsaGhlConfig>, userId: string)
 
 /** What's on and what's missing, for Settings and before any run. */
 export async function lsaGhlStatus() {
-  const [cfg, ads, ghl, last, counts] = await Promise.all([getLsaGhlConfig(), adsReady(), ghlReady(), readJson<LsaGhlLastRun>(LAST_KEY),
-    db.lsaGhlSync.groupBy({ by: ["status"], _count: { _all: true } }).catch(() => [])]);
   const adsCfg = await getAdsConfig();
+  const acc = adsCfg.customerId || "";
+  // Counts are for the connected Google Ads account only; rows of other accounts are counted apart and never shown.
+  const [cfg, ads, ghl, last, counts, otherAccounts] = await Promise.all([getLsaGhlConfig(), adsReady(), ghlReady(), readJson<LsaGhlLastRun>(LAST_KEY),
+    acc ? db.lsaGhlSync.groupBy({ by: ["status"], where: { accountId: acc }, _count: { _all: true } }).catch(() => []) : Promise.resolve([]),
+    db.lsaGhlSync.count({ where: { accountId: { not: acc } } }).catch(() => 0)]);
   const missing: string[] = [];
   if (!envEnabled()) missing.push(`Netlify env ${ENV_FLAG}=true`);
   if (!cfg.enabled) missing.push("the switch below");
@@ -77,6 +80,7 @@ export async function lsaGhlStatus() {
   return {
     cfg, env: envEnabled(), writeMode: WRITE_MODE, adsReady: ads && !!adsCfg.customerId, ghlReady: ghl, last, missing, live: missing.length === 0,
     counts: Object.fromEntries((counts as { status: string; _count: { _all: number } }[]).map((c) => [c.status, c._count._all])) as Record<string, number>,
+    otherAccounts,
   };
 }
 
@@ -238,35 +242,59 @@ export async function runLsaGhlSync(opt: { dryRun: boolean; days?: number | null
 // Cost per lead: in review mode no row is a certain LSA lead → customer link. "in_ghl" only means some GoHighLevel contact
 // has that phone/email (could be someone else in the household). Matching leads to deals belongs to the reporting code.
 
-/** Rows a person should look at (no contact details stored here; open the LSA lead in Google by its id). */
-export async function lsaGhlReviewList(take = 20) {
-  return db.lsaGhlSync.findMany({ where: { status: { in: REVIEWABLE } }, orderBy: { updatedAt: "desc" }, take,
+/** The Google Ads account the review screen and actions are limited to: the connected one ("" when none is picked). */
+export async function reviewAccountId() { return (await getAdsConfig()).customerId || ""; }
+
+/**
+ * Rows a person should look at, for the connected Google account only (no contact details stored here; open the LSA
+ * lead in Google by its id). `version` is the row's updatedAt as the page saw it: every action sends it back and is
+ * refused if the row changed since (a run, another person or another tab). `history` = the latest notes/decisions.
+ */
+export async function lsaGhlReviewList(take = 20, accountId?: string) {
+  const acc = accountId ?? await reviewAccountId();
+  if (!acc) return [];
+  const rows = await db.lsaGhlSync.findMany({ where: { accountId: acc, status: { in: REVIEWABLE } }, orderBy: { updatedAt: "desc" }, take,
     select: { lsaLeadId: true, status: true, reason: true, leadType: true, error: true, updatedAt: true, reviewNote: true, reviewedAt: true } });
+  const events = rows.length ? await db.lsaGhlReviewEvent.findMany({ where: { accountId: acc, lsaLeadId: { in: rows.map((r) => r.lsaLeadId) } }, orderBy: { createdAt: "desc" }, take: 200 }) : [];
+  const names = new Map((events.length ? await db.user.findMany({ where: { id: { in: [...new Set(events.map((e) => e.userId))] } }, select: { id: true, name: true } }) : []).map((u) => [u.id, u.name]));
+  return rows.map((r) => ({ ...r, version: r.updatedAt.toISOString(),
+    history: events.filter((e) => e.lsaLeadId === r.lsaLeadId).slice(0, 5).map((e) => ({ ...e, who: names.get(e.userId) ?? "someone" })) }));
 }
 
-// ── A person's decisions (Owner, Settings card). Only these write reviewNote / reviewedById / reviewedAt. ──
+// ── A person's decisions (Owner, Settings card). Only these write reviewNote / reviewedById / reviewedAt and the
+// LsaGhlReviewEvent history. Each one is limited to the connected Google account and to the exact row version the
+// person saw, and writes the row change and its history entry in one transaction (both or neither).
 const REVIEWABLE = ["needs_review", "missing_in_ghl", "gave_up"];
+export type ReviewOp = "resolve" | "note" | "recheck";
 export type ReviewResult = { ok: true } | { ok: false; error: string };
-const busy = "A check is working on this lead right now (or it changed). Try again in a few minutes.";
+const STALE = "This lead changed since you opened the page (a check ran or someone else acted). Nothing was saved; look at it again.";
 const cleanNote = (n: string) => n.replace(/\s+/g, " ").trim().slice(0, 500);
 
-/** Closes a lead a person has dealt with. Refused while a run holds it. The sync never touches "resolved" again. */
-export async function lsaGhlResolve(lsaLeadId: string, note: string, userId: string): Promise<ReviewResult> {
-  const r = await db.lsaGhlSync.updateMany({ where: { lsaLeadId, status: { in: REVIEWABLE } },
-    data: { status: "resolved", reviewNote: cleanNote(note) || null, reviewedById: userId, reviewedAt: new Date() } });
-  return r.count === 1 ? { ok: true } : { ok: false, error: busy };
-}
-/** A note only: status and everything the sync uses stay as they are. */
-export async function lsaGhlNote(lsaLeadId: string, note: string, userId: string): Promise<ReviewResult> {
-  const r = await db.lsaGhlSync.updateMany({ where: { lsaLeadId }, data: { reviewNote: cleanNote(note) || null, reviewedById: userId, reviewedAt: new Date() } });
-  return r.count === 1 ? { ok: true } : { ok: false, error: "No such lead." };
-}
 /**
- * Asks the next run to look this lead up again (e.g. "not in GoHighLevel" after someone added it). Read-only like every
- * run: it can't write to GoHighLevel, and a lead with GoHighLevel progress on record comes straight back to review.
+ * One review action. Refused (nothing saved) unless: a Google Ads account is connected, the row belongs to it, the row's
+ * updatedAt equals `seenVersion`, and the status allows the action (Done: needs_review / missing_in_ghl / gave_up;
+ * Check again: needs_review / missing_in_ghl; note: any of those). A pending lead (a run holds it) is never changed.
+ * Nothing is sent to Google or GoHighLevel.
  */
-export async function lsaGhlRecheck(lsaLeadId: string, userId: string): Promise<ReviewResult> {
-  const r = await db.lsaGhlSync.updateMany({ where: { lsaLeadId, status: { in: ["needs_review", "missing_in_ghl"] } },
-    data: { status: "failed", error: "a person asked to check again", reviewedById: userId, reviewedAt: new Date() } });
-  return r.count === 1 ? { ok: true } : { ok: false, error: busy };
+export async function lsaGhlReview(p: { op: ReviewOp; lsaLeadId: string; seenVersion: string; note: string; userId: string; accountId?: string }): Promise<ReviewResult> {
+  const acc = p.accountId ?? await reviewAccountId();
+  if (!acc) return { ok: false, error: "Connect Google Ads and pick an account first." };
+  const seen = new Date(p.seenVersion);
+  if (!p.seenVersion || Number.isNaN(seen.getTime())) return { ok: false, error: STALE };
+  const note = cleanNote(p.note);
+  const allowed = p.op === "recheck" ? ["needs_review", "missing_in_ghl"] : REVIEWABLE;
+  return db.$transaction(async (tx) => {
+    const cur = await tx.lsaGhlSync.findUnique({ where: { lsaLeadId: p.lsaLeadId }, select: { accountId: true, status: true } });
+    if (!cur || cur.accountId !== acc) return { ok: false as const, error: "No such lead for the connected Google Ads account." };
+    // Always a newer version than the one seen, even within the same millisecond, so a second action on the same view fails.
+    const now = new Date(Math.max(Date.now(), seen.getTime() + 1));
+    const data = p.op === "resolve" ? { status: "resolved", reviewNote: note || null, reviewedById: p.userId, reviewedAt: now }
+      : p.op === "recheck" ? { status: "failed", error: "a person asked to check again", reviewedById: p.userId, reviewedAt: now }
+      : { reviewNote: note || null, reviewedById: p.userId, reviewedAt: now };
+    const r = await tx.lsaGhlSync.updateMany({ where: { lsaLeadId: p.lsaLeadId, accountId: acc, updatedAt: seen, status: { in: allowed } }, data: { ...data, updatedAt: now } });
+    if (r.count !== 1) return { ok: false as const, error: STALE };
+    await tx.lsaGhlReviewEvent.create({ data: { lsaLeadId: p.lsaLeadId, accountId: acc, action: p.op, note: note || null, userId: p.userId,
+      statusBefore: cur.status, statusAfter: p.op === "resolve" ? "resolved" : p.op === "recheck" ? "failed" : cur.status } });
+    return { ok: true as const };
+  });
 }

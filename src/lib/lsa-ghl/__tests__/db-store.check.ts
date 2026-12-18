@@ -7,7 +7,7 @@
  */
 if (!/@(localhost|127\.0\.0\.1)(:\d+)?\//.test(process.env.DATABASE_URL ?? "")) { console.error("Refusing: DATABASE_URL must point at localhost."); process.exit(1); }
 import assert from "node:assert/strict";
-import { dbStore, lsaGhlNote, lsaGhlRecheck, lsaGhlResolve, lsaGhlReviewList } from "../server";
+import { dbStore, lsaGhlReview, lsaGhlReviewList, type ReviewOp } from "../server";
 import { db } from "../../db";
 import { runSync, type GhlApi } from "../run";
 import { duplicateId, ghlFindDuplicate } from "../../highlevel";
@@ -50,6 +50,10 @@ const lead = (id: string) => ({ id, resourceName: "", type: "PHONE_CALL", status
   const row = (id: string) => db.lsaGhlSync.findUnique({ where: { lsaLeadId: id } });
   const age = (id: string, mins = 120) => db.$executeRawUnsafe(`UPDATE "LsaGhlSync" SET "updatedAt" = now() - interval '${mins} minutes' WHERE "lsaLeadId" = '${id}'`);
   const ACC = "1234567890";
+  const ver = async (id: string) => (await row(id))?.updatedAt.toISOString() ?? "";
+  /** A review action as the Settings card sends it: with the version the page saw (by default, the current one). */
+  const rv = async (op: ReviewOp, id: string, note = "", userId = "owner1", o: { acc?: string; seen?: string } = {}) =>
+    lsaGhlReview({ op, lsaLeadId: id, seenVersion: o.seen ?? await ver(id), note, userId, accountId: o.acc ?? ACC });
 
   // ── Lock renewal: holder renews (updatedAt moves), a run that lost it can't, and stops.
   assert.equal(await s.acquireLock("A", 600_000), true);
@@ -107,8 +111,8 @@ const lead = (id: string) => ({ id, resourceName: "", type: "PHONE_CALL", status
   // ── A person's decisions and notes vs every store call.
   await db.lsaGhlSync.deleteMany({});
   for (const st of ["needs_review", "missing_in_ghl", "gave_up", "in_ghl"]) await db.lsaGhlSync.create({ data: { lsaLeadId: `H_${st}`, accountId: ACC, status: st, reason: "run" } });
-  assert.deepEqual(await lsaGhlResolve("H_needs_review", "  called her,   booked  ", "owner1"), { ok: true });
-  assert.equal((await lsaGhlResolve("H_in_ghl", "x", "owner1")).ok, false); // only review items can be closed
+  assert.deepEqual(await rv("resolve", "H_needs_review", "  called her,   booked  "), { ok: true });
+  assert.equal((await rv("resolve", "H_in_ghl", "x")).ok, false); // only review items can be closed
   r = (await row("H_needs_review"))!; assert.deepEqual([r.status, r.reviewNote, r.reviewedById], ["resolved", "called her, booked", "owner1"]);
   await age("H_needs_review");
   for (const id of ["H_needs_review"]) {
@@ -121,10 +125,13 @@ const lead = (id: string) => ({ id, resourceName: "", type: "PHONE_CALL", status
   r = (await row("H_needs_review"))!; assert.deepEqual([r.status, r.reviewNote, r.owned], ["resolved", "called her, booked", false]);
   // Note-only edit while a run holds the lead: the run's finish keeps the person's note.
   await s.claim(lead("N1"), "A");
-  assert.deepEqual(await lsaGhlNote("N1", "office is calling", "owner1"), { ok: true });
-  assert.equal((await lsaGhlResolve("N1", "x", "owner1")).ok, false); // refused while a run holds it
+  assert.equal((await rv("note", "N1", "office is calling")).ok, false); // nothing is changed while a run holds it
+  assert.equal((await rv("resolve", "N1", "x")).ok, false);
   assert.equal(await s.finish(lead("N1"), "A", "missing_in_ghl", "not in GoHighLevel"), true);
-  r = (await row("N1"))!; assert.deepEqual([r.status, r.reviewNote], ["missing_in_ghl", "office is calling"]);
+  assert.deepEqual(await rv("note", "N1", "office is calling"), { ok: true });
+  await db.lsaGhlSync.update({ where: { lsaLeadId: "N1" }, data: { status: "failed" } }); // as Check again would
+  assert.ok(await s.claim(lead("N1"), "A2")); assert.equal(await s.finish(lead("N1"), "A2", "missing_in_ghl", "again"), true);
+  r = (await row("N1"))!; assert.deepEqual([r.status, r.reviewNote], ["missing_in_ghl", "office is calling"]); // the run kept the note
   // Status changed by a person while a run holds it: the run's late calls change nothing.
   await s.claim(lead("N2"), "A");
   await db.lsaGhlSync.update({ where: { lsaLeadId: "N2" }, data: { status: "resolved", reviewNote: "by hand" } });
@@ -147,7 +154,7 @@ const lead = (id: string) => ({ id, resourceName: "", type: "PHONE_CALL", status
     { lsaLeadId: "7002", accountId: ACC, status: "failed", ghlContactId: "c78", owned: true, tagsAdded: true }, // note not done
     { lsaLeadId: "7004", accountId: ACC, status: "missing_in_ghl", reviewNote: "keep me" },
   ] });
-  assert.deepEqual(await lsaGhlRecheck("7004", "owner1"), { ok: true });
+  assert.deepEqual(await rv("recheck", "7004"), { ok: true });
   const run = (writeMode?: "off" | "create_new") => runSync({ ads: async (q) => (q.includes("IN (") ? [] : rows), ghl: fake, crm: async () => 0, store: s },
     { now: new Date("2026-12-17T05:00:00Z"), timeZone: "America/Phoenix", days: 2, sleep: async () => {}, config: { locationId: "loc", tags: ["lsa lead"], source: "Google LSA" }, writeMode });
   const res = await run();
@@ -159,8 +166,82 @@ const lead = (id: string) => ({ id, resourceName: "", type: "PHONE_CALL", status
   await db.lsaGhlSync.updateMany({ where: { lsaLeadId: { in: ["7001", "7002"] } }, data: { status: "failed" } });
   calls.length = 0; await run("create_new");
   assert.deepEqual(calls, []); assert.equal((await row("7001"))!.status, "needs_review");
-  const list = await lsaGhlReviewList(); assert.ok(list.some((x) => x.lsaLeadId === "7001"));
+  const list = await lsaGhlReviewList(20, ACC); assert.ok(list.some((x) => x.lsaLeadId === "7001"));
   console.log("ok review-mode run over legacy rows: 0 GoHighLevel writes");
+
+  // ── Review actions: account isolation, stale views, history (2026-12-18).
+  await db.lsaGhlSync.deleteMany({}); await db.lsaGhlReviewEvent.deleteMany({});
+  const OTHER = "5550001111";
+  await db.lsaGhlSync.createMany({ data: [{ lsaLeadId: "8101", accountId: ACC, status: "needs_review", reason: "mine" },
+    { lsaLeadId: "8102", accountId: OTHER, status: "needs_review", reason: "other account" },
+    { lsaLeadId: "8103", accountId: OTHER, status: "missing_in_ghl", reason: "other account" }] });
+  // Account isolation: list, counts and every action are limited to the connected account.
+  assert.deepEqual((await lsaGhlReviewList(20, ACC)).map((x) => x.lsaLeadId), ["8101"]);
+  assert.deepEqual((await lsaGhlReviewList(20, "")), []); // no account connected → nothing listed
+  for (const op of ["resolve", "note", "recheck"] as const) {
+    const x = await rv(op, "8102", "cross", "owner1", { acc: ACC });
+    assert.equal(x.ok, false); assert.match((x as { error: string }).error, /connected Google Ads account/);
+  }
+  assert.equal((await lsaGhlReview({ op: "resolve", lsaLeadId: "8101", seenVersion: await ver("8101"), note: "", userId: "o", accountId: "" })).ok, false); // none connected
+  r = (await row("8102"))!; assert.deepEqual([r.status, r.reviewNote], ["needs_review", null]);
+  assert.equal((await rv("recheck", "8103", "", "owner1", { acc: ACC })).ok, false);
+  assert.equal((await row("8103"))!.status, "missing_in_ghl"); // not stranded as "failed"
+  assert.equal(await db.lsaGhlReviewEvent.count({ where: { accountId: OTHER } }), 0);
+  console.log("ok review actions limited to the connected account");
+
+  // Stale view: the page saw version V; anything that changed the row since makes every action a no-op.
+  await db.lsaGhlSync.create({ data: { lsaLeadId: "8201", accountId: ACC, status: "needs_review", reason: "phone and email match two different GoHighLevel contacts" } });
+  const seenV = await ver("8201");
+  await new Promise((res) => setTimeout(res, 5));
+  assert.deepEqual(await rv("recheck", "8201", "", "ben"), { ok: true }); // another tab
+  assert.ok(await s.claim(lead("8201"), "R")); assert.equal(await s.finish(lead("8201"), "R", "needs_review", "not in GoHighLevel, but a RyzeOS customer has this phone or email"), true);
+  for (const op of ["resolve", "note", "recheck"] as const) {
+    const x = await rv(op, "8201", "based on the old reason", "ana", { seen: seenV });
+    assert.equal(x.ok, false); assert.match((x as { error: string }).error, /changed since you opened/);
+  }
+  r = (await row("8201"))!; assert.deepEqual([r.status, r.reviewNote, r.reviewedById], ["needs_review", null, "ben"]);
+  assert.equal((await rv("resolve", "8201", "x", "ana", { seen: "garbage" })).ok, false);
+  assert.equal((await rv("resolve", "8201", "x", "ana", { seen: "" })).ok, false);
+  assert.deepEqual(await rv("resolve", "8201", "checked the RyzeOS customer", "ana"), { ok: true }); // fresh view works
+  console.log("ok stale decisions refused");
+
+  // Same view, two people at once: exactly one of each pair is saved, 30 times (Done vs Check again, note vs note).
+  let bothOk = 0, noneOk = 0;
+  for (let i = 0; i < 30; i++) {
+    const id = String(8300 + i); await db.lsaGhlSync.create({ data: { lsaLeadId: id, accountId: ACC, status: "needs_review" } });
+    const v = await ver(id);
+    const [a, b] = await Promise.all(i % 2 ? [rv("resolve", id, "A", "ana", { seen: v }), rv("recheck", id, "", "ben", { seen: v })]
+      : [rv("note", id, "Ana's note", "ana", { seen: v }), rv("note", id, "Ben's note", "ben", { seen: v })]);
+    if (a.ok && b.ok) bothOk++; if (!a.ok && !b.ok) noneOk++;
+    assert.equal(await db.lsaGhlReviewEvent.count({ where: { lsaLeadId: id } }), 1); // history matches what was saved
+  }
+  assert.deepEqual([bothOk, noneOk], [0, 0]);
+  // Same millisecond: the version still moves forward.
+  await db.lsaGhlSync.create({ data: { lsaLeadId: "8350", accountId: ACC, status: "needs_review", updatedAt: new Date(Date.now() + 60_000) } });
+  const fut = await ver("8350");
+  assert.deepEqual(await rv("note", "8350", "first", "ana", { seen: fut }), { ok: true });
+  assert.equal((await rv("note", "8350", "second", "ben", { seen: fut })).ok, false);
+  console.log("ok concurrent decisions on the same view: exactly one saved each time");
+
+  // History: every note and decision kept, in order, with who and the status change; the row keeps the latest note.
+  await db.lsaGhlSync.create({ data: { lsaLeadId: "8401", accountId: ACC, status: "missing_in_ghl" } });
+  assert.deepEqual(await rv("note", "8401", "Ana: called, no answer", "ana"), { ok: true });
+  assert.deepEqual(await rv("note", "8401", "Ben: left voicemail", "ben"), { ok: true });
+  assert.deepEqual(await rv("recheck", "8401", "", "ben"), { ok: true });
+  assert.ok(await s.claim(lead("8401"), "R")); await s.finish(lead("8401"), "R", "missing_in_ghl", "still not there");
+  assert.deepEqual(await rv("resolve", "8401", "Ana: added by hand in GHL", "ana"), { ok: true });
+  const h = await db.lsaGhlReviewEvent.findMany({ where: { lsaLeadId: "8401" }, orderBy: { createdAt: "asc" } });
+  assert.deepEqual(h.map((e) => [e.action, e.note, e.userId, e.statusBefore, e.statusAfter]), [
+    ["note", "Ana: called, no answer", "ana", "missing_in_ghl", "missing_in_ghl"], ["note", "Ben: left voicemail", "ben", "missing_in_ghl", "missing_in_ghl"],
+    ["recheck", null, "ben", "missing_in_ghl", "failed"], ["resolve", "Ana: added by hand in GHL", "ana", "missing_in_ghl", "resolved"]]);
+  assert.equal((await row("8401"))!.reviewNote, "Ana: added by hand in GHL");
+  // A refused action leaves no history entry; the sync never writes history.
+  const before = await db.lsaGhlReviewEvent.count();
+  await rv("note", "8401", "late", "ben", { seen: "2020-01-01T00:00:00.000Z" });
+  await s.sweep(60 * 60_000);
+  assert.equal(await db.lsaGhlReviewEvent.count(), before);
+  console.log("ok note/decision history kept");
+  await db.lsaGhlReviewEvent.deleteMany({});
 
   // ── GoHighLevel answers (fetch replaced; nothing leaves this machine).
   assert.equal(duplicateId({}), null); assert.equal(duplicateId({ contact: null }), null); assert.equal(duplicateId({ contact: { id: "abc" } }), "abc");
@@ -177,7 +258,7 @@ const lead = (id: string) => ({ id, resourceName: "", type: "PHONE_CALL", status
   } finally { globalThis.fetch = realFetch; delete process.env.GHL_TOKEN; delete process.env.GHL_LOCATION_ID; }
   console.log("ok GoHighLevel lookup answers: odd answers throw, never 'not found'");
 
-  await db.lsaGhlSync.deleteMany({}); await db.setting.deleteMany({ where: { key: { startsWith: "lsaghl." } } });
+  await db.lsaGhlSync.deleteMany({}); await db.lsaGhlReviewEvent.deleteMany({}); await db.setting.deleteMany({ where: { key: { startsWith: "lsaghl." } } });
   console.log("DB store checks passed (local Postgres)");
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

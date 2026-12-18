@@ -554,3 +554,16 @@ test("hidden duplicates are NOT detected: two contacts with one phone, search re
   assert.equal(store.rows.get("9001")!.status, "in_ghl");
   assert.match(store.rows.get("9001")!.reason!, /other contacts with the same phone\/email can't be ruled out/);
 });
+
+test("Settings review actions send the row version and use the account-scoped, versioned server call", () => {
+  const actions = readFileSync(join(__dirname, "..", "..", "..", "app", "(app)", "settings", "integrations", "actions.ts"), "utf8");
+  const fn = actions.slice(actions.indexOf("export async function lsaGhlReviewAction"), actions.indexOf("export async function lsaGhlPreviewAction"));
+  assert.match(fn, /requireOwner\(\)/);
+  assert.match(fn, /seenVersion: String\(f\.get\("version"\)/);
+  assert.doesNotMatch(fn, /accountId/); // the account comes from the server's connected account, never from the form
+  const page = readFileSync(join(__dirname, "..", "..", "..", "app", "(app)", "settings", "integrations", "page.tsx"), "utf8");
+  assert.match(page, /name="version" value=\{r\.version\}/);
+  const server = readFileSync(join(__dirname, "..", "server.ts"), "utf8");
+  assert.match(server, /updatedAt: seen, status: \{ in: allowed \}/);
+  assert.match(server, /lsaGhlReviewEvent\.create/);
+});

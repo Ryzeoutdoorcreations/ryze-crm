@@ -5,20 +5,25 @@ import { createSession, getSession } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { FaceIdSignIn } from "@/components/face-id";
 
+/** After signing in, go back only to the outside-AI consent screen (MCP sign-in); anything else goes home. */
+const safeNext = (n: unknown) => (typeof n === "string" && n.startsWith("/oauth/authorize?") && !n.includes("//") ? n : null);
+
 async function login(formData: FormData) {
   "use server";
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
   const password = String(formData.get("password") ?? "");
+  const next = safeNext(formData.get("next"));
   const user = await db.user.findUnique({ where: { email } });
-  if (!user || !user.active || !(await bcrypt.compare(password, user.passwordHash))) redirect("/login?error=1");
+  if (!user || !user.active || !(await bcrypt.compare(password, user.passwordHash))) redirect(next ? `/login?error=1&next=${encodeURIComponent(next)}` : "/login?error=1");
   await createSession(user.id);
   await audit(user.id, "user", user.id, "login");
-  redirect("/");
+  redirect(next ?? "/");
 }
 
-export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string; deleted?: string; out?: string }> }) {
-  if (await getSession()) redirect("/");
-  const { error, deleted, out } = await searchParams;
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string; deleted?: string; out?: string; next?: string }> }) {
+  const { error, deleted, out, next: nextParam } = await searchParams;
+  const next = safeNext(nextParam);
+  if (await getSession()) redirect(next ?? "/");
   return (
     <main className="min-h-screen grid place-items-center bg-slate-100 px-4">
       <form action={login} className="w-full max-w-sm bg-white rounded-xl shadow-sm border border-slate-200 p-8 space-y-4">
@@ -29,8 +34,10 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           <p className="text-sm text-slate-500">Sign in to continue</p>
         </div>
         {deleted && <p className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-900">Your account was deleted and you&apos;ve been signed out.</p>}
+        {next && <input type="hidden" name="next" value={next} />}
+        {next && <p className="rounded-md bg-violet-50 px-3 py-2 text-sm text-violet-900">Sign in to connect an AI app to RyzeOS.</p>}
         {/* iPhone/iPad app 1.5+ only: Face ID / Touch ID. Pops up by itself unless they just signed out or typed a wrong password. */}
-        {!deleted && <FaceIdSignIn auto={!out && !error} />}
+        {!deleted && !next && <FaceIdSignIn auto={!out && !error} />}
         {error && <p className="text-sm text-red-600">That email and password didn&apos;t match.</p>}
         <label className="block text-sm font-medium text-slate-700">Email
           <input name="email" type="email" required autoComplete="email" className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" />

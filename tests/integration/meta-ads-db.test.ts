@@ -308,3 +308,22 @@ test("Meta campaign names: 'Meta · X' matches the one campaign X; two Meta camp
   assert.ok(sumOf(r) <= spend);
   assert.equal((await reports.leadSourceReport(period)).rows.find((x) => x.id === cs.id)?.spend, spend, "source spend unchanged by matching");
 });
+
+test("large numeric-string campaign ids (v27): saved distinct in the database, same name → deals stay unmatched", { skip: !local && "not a local database" }, async () => {
+  const now = new Date();
+  const today = core.dayIn(now, "America/Phoenix"), yesterday = addDays(today, -1), month = yesterday.slice(0, 7);
+  const w = core.metaSyncWindow(now, "America/Phoenix");
+  if (w.from > `${month}-01`) return;
+  const ID1 = "120210000000000001", ID2 = "120210000000000002";
+  const ls = await db.leadSource.upsert({ where: { id: P + "cs" }, update: {}, create: { id: P + "cs", name: "itest Meta campaigns source" } });
+  await db.adSpendDay.deleteMany({ where: { platform: "meta_ads", accountId: A } });
+  await setCfg({ accountId: A, synced: [], leadSourceId: ls.id });
+  const r = await meta.syncMetaAds(now, graph({ accountId: A, campaigns: [{ id: ID1, name: "Boundless V2", spend: 6 }, { id: ID2, name: "Boundless V2", spend: 4 }] }));
+  assert.equal(r.ok, true); assert.equal(r.confirmed, 30);
+  const saved = await db.adSpendDay.groupBy({ by: ["campaignId"], where: { platform: "meta_ads", accountId: A }, _sum: { cost: true }, _count: true });
+  assert.deepEqual(saved.map((x) => x.campaignId).sort(), [ID1, ID2], "both ids saved exactly, not merged or rounded");
+  assert.deepEqual(saved.sort((a, b) => a.campaignId.localeCompare(b.campaignId)).map((x) => [x._count, Number(x._sum.cost)]), [[30, 180], [30, 120]]);
+  const period = reports.reportPeriod("custom", `${month}-01`, yesterday, now);
+  const mine = (await reports.leadCostReport(period)).rows.filter((x) => x.oppId.startsWith(P + "co"));
+  if (mine.length) for (const x of mine) { assert.notEqual(x.basis, "campaign_avg", "same-name collision never matches"); assert.doesNotMatch(x.basisLabel, /this campaign's/); }
+});

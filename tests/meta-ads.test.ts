@@ -488,3 +488,23 @@ test("Meta campaign match: shares still never add up to more than the spend, wha
     for (const v of shares.values()) assert.ok(v.cost === null || v.cost > 0);
   }
 });
+
+test("campaign ids are numeric strings (v27): two large ids with the same name stay distinct, never rounded, and stay unmatched", () => {
+  // Past 2^53 these two differ by 1 but become the same JavaScript number, so any numeric handling would merge them.
+  const ID1 = "120210000000000001", ID2 = "120210000000000002";
+  assert.equal(Number(ID1), Number(ID2), "the trap: as numbers they collide");
+  const day = "2026-12-01";
+  const reply = { data: [
+    { campaign_id: ID1, campaign_name: "Boundless V2", spend: "6.00", impressions: "100", clicks: "3", date_start: day, date_stop: day, account_currency: "USD" },
+    { campaign_id: ID2, campaign_name: "Boundless V2", spend: "4.00", impressions: "80", clicks: "2", date_start: day, date_stop: day, account_currency: "USD" },
+  ] };
+  const rows = assertNoDuplicates(parseInsights(reply, { from: "2026-11-17", to: "2026-12-16" }, "USD"));
+  assert.deepEqual(rows.map((r) => r.campaignId), [ID1, ID2], "kept exactly as Meta sent them");
+  assert.ok(rows.every((r) => typeof r.campaignId === "string"));
+  // The same id twice on one day is still a duplicate (and is refused).
+  assert.throws(() => assertNoDuplicates(parseInsights({ data: [reply.data[0], reply.data[0]] }, { from: "2026-11-17", to: "2026-12-16" }, "USD")));
+  // Reports see two campaigns with one name that month → the deal's campaign is ambiguous, so it stays unmatched.
+  const ids = new Set(rows.map((r) => r.campaignId));
+  const camp = [{ month: "2026-12", name: "Boundless V2", spend: 10, ...(ids.size > 1 ? { ambiguous: true } : {}) }];
+  assert.equal(matchMetaCampaign("Meta · Boundless V2", "2026-12", camp).status, "ambiguous");
+});

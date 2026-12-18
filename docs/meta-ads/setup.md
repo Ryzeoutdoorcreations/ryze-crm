@@ -21,15 +21,33 @@ Only when ALL of these are true, and only when the Owner presses **Sync now**:
 - **Account choice is explicit.** The card lists the ad accounts the token can see, with Meta's own names. Nothing is
   picked automatically, even if there is only one. A pull refuses to run if the token can no longer see the picked
   account; it never falls back to another. Picking a different account resets coverage.
-- **All or nothing.** A pull reads the last 30 whole days (ending yesterday, account time zone), every page of the
-  campaign rows and of the account's own daily totals, then replaces those days and their coverage in one transaction.
-  Any error, a non-daily row, a duplicate, a missing or non-plain spend amount, a currency other than USD, an account
-  with no time zone, a "next page" with no cursor, or paging that doesn't finish: nothing is saved, coverage unchanged.
+- **Arizona days from Meta's hourly figures (David 2026-12-18).** Meta reports in the ad account's time zone (Ryze's
+  is America/Los_Angeles, an hour behind Arizona from November to March). So a pull reads spend per campaign per HOUR
+  (`breakdowns=hourly_stats_aggregated_by_advertiser_time_zone`, the ad account's clock) and puts each hour on the
+  Arizona day it falls in. For Los Angeles in winter only the 11 PM hour moves, to the next Arizona day; in summer
+  nothing moves. On clock-change days RyzeOS doesn't need to know how Meta labels the missing or doubled hour: every
+  reading of a bucket must land on the same Arizona day. If a clock-change hour could fall on two Arizona days (only
+  in zones ahead of Arizona, e.g. New York's missing 2 AM in March) and Meta sends spend for it, that account day is a
+  mismatch and both Arizona days stay unconfirmed; the rest of the pull still counts. Zones that aren't a whole number
+  of hours from Arizona (India, Newfoundland, Lord Howe in winter…) are refused before any spend is read.
+- **All or nothing.** A pull covers the last 30 whole ARIZONA days (ending yesterday in Arizona). It reads the ad
+  account's days from the day before that to the day after (never a day that isn't over on Meta's clock), in 8-day
+  chunks (4 at a time, each paged with the same cursor rules, 40 pages max per chunk): the account's daily totals, the
+  account's hours and the campaigns' hours. Then it replaces those Arizona days and their coverage in one transaction.
+  Any error, a row that isn't one day, an hour label that isn't exactly "HH:00:00 - HH:59:59", a spend
+  amount that isn't exact dollars and cents (a third decimal is refused, never rounded), a currency other than USD, an
+  account with no usable time zone, a "next page" with no cursor, or paging that doesn't finish: nothing is saved,
+  coverage unchanged. An hour sent twice (Meta doesn't document how it labels the doubled 1 AM on the fall-back day) is
+  counted once and makes only its own account day a mismatch, so one odd day doesn't block the other 29.
 - **Only confirmed days count.** Meta's docs don't say whether a day with no spend gets a row, or whether deleted or
-  archived campaigns appear in campaign-level rows, so RyzeOS doesn't assume either. A day counts as synced only when
-  Meta returned the account's own total for that day (level=account) and the campaign rows add up to it to the cent.
-  Days with no account total, or that don't add up, stay unconfirmed (their rows are saved but not used), and a re-pull
-  takes back earlier coverage for days it can't confirm.
+  archived campaigns appear in campaign-level rows, so RyzeOS doesn't assume either. An ad-account day checks out only
+  when Meta returned the account's own daily total (level=account, no breakdown), the account's hours add up to it to
+  the cent, and in every hour the campaign rows add up to the account's figure for that hour. An Arizona day counts as
+  synced only when every ad-account day with hours in it checked out. Days Meta returns nothing for stay unconfirmed
+  (David's Explorer check 2026-12-18: a no-spend day comes back as empty lists, not a $0 row), as do the Arizona days
+  they feed. An Arizona day that needs a day not yet over on Meta's clock is "incomplete": nothing saved for it, it is
+  picked up by the next pull. Unconfirmed days' rows are saved but not used, and a re-pull takes back earlier coverage
+  for days it can't confirm.
 - **Coverage.** A month uses Meta's number only if every day of it (to yesterday) was confirmed. Otherwise the typed
   spend is used and Reports shows a "Meta gap" note. Never both for the same month.
 - **One pull at a time.** A lock row (`metaads.lock`) refuses a second Sync now while one runs; a lock older than
@@ -46,7 +64,7 @@ Only when ALL of these are true, and only when the Owner presses **Sync now**:
   unchanged. Other prefixes ("Facebook", "FB", "IG") are not looked past.
 - **May still change.** Meta revises the last ~28 days (its Insights best-practices page); Reports flags covered
   months with days that recent, as of the last successful pull.
-- **Daily slices.** The request sends `time_increment=1` with `time_range` (singular). It never sends `time_ranges` or
+- **Daily slices.** Every insights request sends `time_increment=1` with `time_range` (singular). It never sends `time_ranges` or
   `date_preset` (Meta ignores `time_increment` when `time_ranges` is used, and its default is `all_days`). Any row that
   isn't exactly one day is refused.
 - **API version.** Calls go to v27.0 (Meta's current version, versioning guide checked 2026-12-17). An override in
@@ -79,24 +97,35 @@ Do these only once the branch is reviewed and approved for deploy.
 
 ## Tests
 - `npm test` (includes `tests/meta-ads.test.ts`, fixtures in `tests/fixtures/meta-ads/`, mocked Graph API).
+- `tests/meta-hourly.test.ts`: hours → Arizona days (winter/summer Los Angeles, both 2026 clock changes, month and
+  year edges, New York and Phoenix accounts, refused zones), whole pulls compared with expected totals, missing / extra
+  / duplicate hours, hours vs daily total, empty days, incomplete days, chunked requests. Synthetic Graph stand-in:
+  `tests/meta-hourly-fake.ts`.
 - Local database only: `tests/integration/meta-ads-db.test.ts` (locks, coverage, failed pulls, account switch, lead
-  source pick, shares; run command in its header).
+  source pick, shares, Los Angeles winter account end to end in Reports; run command in its header).
 - Local end to end: `tests/e2e/meta-ads.cjs` with `tests/e2e/meta-ads-fake-meta.mjs` and `tests/e2e/meta-ads-seed.sql`
   against a local database (instructions at the top of the script). Never against the live database.
 
 ## Known limits
-- **Time zones (same rule as Google's, c780a86).** Meta reports insights in the ad account's time zone; Reports count
-  Arizona days. Meta figures are used only when the zone was saved by a successful Meta pull (`timeZoneFrom: "meta"`),
-  is a real zone, and keeps Arizona's clock (UTC-7) at every half hour across the report's months plus a day each side.
-  Phoenix passes (so would Hermosillo, or Los Angeles in July). Otherwise nothing from Meta is used: the picked lead
-  source keeps its typed spend, its leads get plain source averages, and Reports and the card say why. An unknown zone
-  is refused everywhere (no quiet UTC or Phoenix fallback). If Meta reports a different zone than the one saved, older
-  coverage is dropped (it was counted in the old zone). After deploy, an account synced before this rule has no
-  confirmed zone, so Meta figures pause until the next Sync now. A period is all or nothing.
+- **Time zones.** Data saved by the hourly pull is marked `dayBasis: "arizona-hourly"` in `metaads.config`; Reports
+  use it whatever the ad account's zone, as long as the zone was saved by a successful Meta pull
+  (`timeZoneFrom: "meta"`) and is real. Data saved before (on the ad account's own days, no marker) keeps the earlier
+  rule (same as Google's, c780a86): used only if the zone keeps Arizona's clock for the whole period, otherwise typed
+  spend and a reason ending "Sync now rebuilds Meta's days in Arizona time". The first hourly pull drops all older
+  coverage once (it was counted on other days), so after deploy Meta coverage restarts from that pull's 30 days; a
+  month is used only once every day of it has been confirmed. If Meta reports a different zone than the one saved,
+  coverage is dropped again. An unknown zone is refused everywhere.
+- **Hourly breakdown is only spot-checked.** Meta documents the hourly breakdown but not that spend is complete per
+  hour. David's Explorer checks (2026-12-18, account level: Dec 10 and Nov 30 2026, 24 hours summing exactly to the
+  daily total; Mar 31 2025 empty) are why it is used, and every day is still checked against the daily total. The
+  campaign-level hourly request has not been run live yet: if Meta refused that combination, the pull would fail and
+  save nothing. Hourly insights reach back about 13 months, which is more than the 30-day window needs.
+- **Pull time.** Hourly rows are ~24× the daily ones (31 days × 24 hours × active campaigns). Chunks run 4 at a time
+  to keep Sync now short, but the first live pull's duration is unmeasured.
 - **Secret masking.** Saved/shown error text has the real token value masked wherever it appears, plus anything shaped
   like a Meta token (EAA…), `access_token=…` and `Bearer …`. Any other secret in another format would not be masked.
-- **Unconfirmed zero days.** If Meta doesn't return account-level rows for no-spend days, months with such days will
-  stay on typed spend. That's deliberate (no guessing); it can be revisited if Meta's behaviour is documented.
+- **Unconfirmed zero days.** Meta returns nothing for a no-spend day (David's check), so a month with any day of no
+  Meta spend at all stays on typed spend. That's deliberate (David 2026-12-18: leave empty days unconfirmed).
 - **v27 contract (not verifiable, 2026-12-18).** Fixtures match the v27 Ad Account Insights field types David checked
   (spend numeric string; date_start/date_stop, account_currency, objective strings; level; time_increment; time_range
   since/until). The public reference pages that load show older versions (Insights examples v24.0, Ad Account v20.0),

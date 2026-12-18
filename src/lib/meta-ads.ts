@@ -16,10 +16,10 @@ import "server-only";
 import { db } from "./db";
 import { integrationOn } from "./integration-switch";
 import {
-  META_PLATFORM, MetaError, metaZoneStatus, parseGraphVersion, safeHeaderText, fetchAccounts, gaps, metaSyncWindow, nextCoverage, normAdAccountId, pullMetaSpend, requestUrl, scrubSecrets,
+  DAY_BASIS, META_PLATFORM, MetaError, metaFiguresStatus, parseGraphVersion, safeHeaderText, fetchAccounts, gaps, metaSyncWindow, nextCoverage, normAdAccountId, pullMetaSpend, requestUrl, scrubSecrets,
   type DayRange, type MetaAccount, type MetaGet,
 } from "./meta-ads-core";
-import { isValidZone } from "./google-ads-core";
+import { ARIZONA } from "./google-ads-core";
 
 // META_ADS_TEST_BASE points the API at a local stand-in for testing; ignored in production. Never set it on Netlify.
 const TEST_BASE = process.env.NODE_ENV !== "production" ? process.env.META_ADS_TEST_BASE?.trim().replace(/\/$/, "") : "";
@@ -40,11 +40,19 @@ export type MetaConfig = {
   /** "meta" only when timeZone was saved by a successful pull (Meta's own answer for this account). Anything else =
    *  not confirmed: Reports don't use Meta figures until the next successful pull (metaZoneStatus). */
   timeZoneFrom?: "meta" | null;
+  /** "arizona-hourly" = synced days are ARIZONA days built from Meta's hourly figures (David 2026-12-18). Anything else =
+   *  older data saved on the ad account's own days: reports then keep the zone rule (metaZoneStatus), and the next pull
+   *  starts coverage again from scratch so the two kinds of days are never mixed. */
+  dayBasis?: typeof DAY_BASIS | null;
 };
 export type MetaRun = {
   at: string; ok: boolean; error?: string | null; accountId?: string; from?: string; to?: string; spendRows?: number; spendTotal?: number; pages?: number;
   /** Days of the window Meta's account total confirmed / didn't give a total for / didn't add up. */
   confirmed?: number; noTotal?: number; mismatch?: number;
+  /** Arizona days that need hours from an ad-account day that isn't over yet on Meta's clock (not saved, not counted). */
+  incomplete?: number;
+  /** The ad account's days asked for (Meta's clock), and how many of them didn't check out (hours vs daily total, campaigns vs account). */
+  pulledFrom?: string; pulledTo?: string; accountDaysBad?: number; dayBasis?: typeof DAY_BASIS;
   /** The API version asked for, the one Meta said answered (facebook-api-version), and any version warning header
    *  (x-ad-api-version-warning). Header text is cleaned and token-masked before it is saved. */
   requestedVersion?: string; servedVersion?: string | null; versionWarning?: string | null;
@@ -108,8 +116,8 @@ export async function saveMetaAccount(rawId: string, userId: string) {
   // and the zone is unconfirmed until the next successful pull.
   const next: MetaConfig = cur.accountId === id
     ? (cur.timeZone === acct.timeZone ? { ...cur, accountName: acct.name, currency: acct.currency }
-      : { ...cur, accountName: acct.name, timeZone: acct.timeZone, timeZoneFrom: null, currency: acct.currency, synced: [] })
-    : { accountId: id, accountName: acct.name, timeZone: acct.timeZone, currency: acct.currency, synced: [], timeZoneFrom: null, pickedAt: new Date().toISOString(), pickedById: userId, leadSourceId: cur.leadSourceId ?? null };
+      : { ...cur, accountName: acct.name, timeZone: acct.timeZone, timeZoneFrom: null, currency: acct.currency, synced: [], dayBasis: null })
+    : { accountId: id, accountName: acct.name, timeZone: acct.timeZone, currency: acct.currency, synced: [], timeZoneFrom: null, dayBasis: null, pickedAt: new Date().toISOString(), pickedById: userId, leadSourceId: cur.leadSourceId ?? null };
   await writeJson("metaads.config", next, userId);
   return next;
 }
@@ -145,7 +153,7 @@ async function takeLock(now: Date): Promise<string | null> {
 async function dropLock(me: string) { await db.setting.deleteMany({ where: { key: LOCK, value: { equals: me } } }).catch(() => null); }
 
 /**
- * Pulls the last 30 whole days for the picked account. Never throws: the outcome is saved in metaads.lastRun.
+ * Pulls the last 30 whole ARIZONA days for the picked account (from Meta's hourly figures). Never throws: the outcome is saved in metaads.lastRun.
  * All-or-nothing: spend is replaced and the days marked synced only after every page arrived and checked out.
  */
 export async function syncMetaAds(now = new Date(), get: MetaGet = graphGet): Promise<MetaRun> {
@@ -179,18 +187,22 @@ export async function syncMetaAds(now = new Date(), get: MetaGet = graphGet): Pr
       const row = await tx.setting.findUnique({ where: { key: "metaads.config" } });
       const latest: MetaConfig = { accountId: "", ...(row ? (typeof row.value === "string" ? JSON.parse(row.value) : row.value) : {}) };
       if (latest.accountId !== cfg.accountId) return false;
-      // The window's old coverage is replaced by exactly the days Meta's own account total confirmed this time. If the
-      // account's time zone changed since coverage was saved, the older days were counted in another zone: drop them.
+      // The window's old coverage is replaced by exactly the Arizona days this pull confirmed. Older coverage is dropped
+      // when it was counted another way: the account's zone changed, or it was saved on the account's own days (before
+      // the hourly pull). Rows outside the window from such older pulls are never used: only covered months are read,
+      // and every covered day was re-saved by the pull that covered it.
       const zoneChanged = !!latest.timeZone && latest.timeZone !== pull.account.timeZone;
-      const next: MetaConfig = { ...latest, accountName: pull.account.name, timeZone: pull.account.timeZone, timeZoneFrom: "meta", currency: pull.account.currency,
-        synced: nextCoverage(zoneChanged ? [] : latest.synced, { from: pull.from, to: pull.to }, pull.checks), lastOkAt: now.toISOString() };
+      const basisChanged = latest.dayBasis !== pull.dayBasis;
+      const next: MetaConfig = { ...latest, accountName: pull.account.name, timeZone: pull.account.timeZone, timeZoneFrom: "meta", currency: pull.account.currency, dayBasis: pull.dayBasis,
+        synced: nextCoverage(zoneChanged || basisChanged ? [] : latest.synced, { from: pull.from, to: pull.to }, pull.checks), lastOkAt: now.toISOString() };
       await tx.setting.update({ where: { key: "metaads.config" }, data: { value: JSON.stringify(next) } });
       return true;
     });
     const spendTotal = Math.round(pull.rows.reduce((a, r) => a + r.cost, 0) * 100) / 100;
     const count = (st: string) => pull.checks.filter((c) => c.status === st).length;
     return done2({ ...run, ok: true, from: pull.from, to: pull.to, spendRows: pull.rows.length, spendTotal, pages: pull.pages,
-      confirmed: count("confirmed"), noTotal: count("no_total"), mismatch: count("mismatch"),
+      confirmed: count("confirmed"), noTotal: count("no_total"), mismatch: count("mismatch"), incomplete: count("incomplete"),
+      pulledFrom: pull.pulledFrom, pulledTo: pull.pulledTo, accountDaysBad: pull.accountChecks.filter((c) => c.status !== "confirmed").length, dayBasis: pull.dayBasis,
       ...(saved ? {} : { error: "The ad account was changed during the pull, so these days weren't marked as synced for the new account." }) });
   } catch (e) {
     return done2({ ...run, error: scrub(e instanceof MetaError || e instanceof Error ? e.message : String(e)) });
@@ -205,13 +217,13 @@ export async function metaStatus() {
   // A pull for an earlier ad account isn't shown as this account's status.
   const lastRun = anyRun && anyRun.accountId === config.accountId ? anyRun : null;
   const leadSource = config.leadSourceId ? await db.leadSource.findUnique({ where: { id: config.leadSourceId }, select: { id: true, name: true } }) : null;
-  // No guessed zone: without a valid saved zone there is no "last 30 days" window to show.
-  const window = isValidZone(config.timeZone) ? metaSyncWindow(new Date(), config.timeZone) : null;
+  // Synced days are Arizona days (hourly pull), so the window shown is the last 30 Arizona days.
+  const window = metaSyncWindow(new Date(), ARIZONA);
   const spend = config.accountId && window
     ? await db.adSpendDay.aggregate({ where: { platform: META_PLATFORM, accountId: config.accountId, date: { gte: window.from } }, _sum: { cost: true, clicks: true } })
     : null;
   const months = window ? [...new Set([window.from.slice(0, 7), window.to.slice(0, 7)])] : [];
-  const zone = config.accountId ? metaZoneStatus(config.timeZone, config.timeZoneFrom, months) : { ok: true as const };
+  const zone = config.accountId ? metaFiguresStatus(config, months) : { ok: true as const };
   return {
     enabled: metaSyncEnabled(), tokenSet: metaTokenSet(), blocked, config, lastRun, leadSource,
     apiVersion: metaGraphVersion(),

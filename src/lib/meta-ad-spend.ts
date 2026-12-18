@@ -10,7 +10,7 @@
 import "server-only";
 import { db } from "./db";
 import { getMetaConfig } from "./meta-ads";
-import { META_PLATFORM, dayIn, metaZoneStatus } from "./meta-ads-core";
+import { META_PLATFORM, dayIn, metaFiguresStatus } from "./meta-ads-core";
 import { ARIZONA } from "./google-ads-core";
 import { gapMonths, monthCovered, type DayRange } from "./ad-spend-core";
 
@@ -32,7 +32,8 @@ export type MetaSynced = {
   /** Campaign spend per covered month inside the report's days. */
   /** ambiguous = more than one Meta campaign (by id) has this name that month, so no deal can be tied to one of them. */
   campaigns: { month: string; name: string; spend: number; ambiguous?: boolean }[];
-  /** The ad account's saved zone (null = none saved). Meta figures are only used when it keeps Arizona time. */
+  /** The ad account's saved zone (null = none saved). Hourly (Arizona-day) data needs it confirmed by a Meta pull; older
+   *  data on the account's own days is only used when the zone keeps Arizona time (metaFiguresStatus). */
   timeZone: string | null;
   /** Why Meta's figures can't be used for this report (zone missing / unconfirmed / invalid / not Arizona's clock); null = fine. */
   zoneProblem: string | null;
@@ -45,9 +46,10 @@ export async function metaSyncedSpend(months: string[], fromDay: string | null, 
   // Without the Owner's pick of a lead source, Meta spend isn't used anywhere (never matched to a source by name).
   const source = cfg.leadSourceId ? await db.leadSource.findUnique({ where: { id: cfg.leadSourceId }, select: { id: true } }) : null;
   if (!source) return { ...empty, accountId: cfg.accountId };
-  // Meta's days only count when the ad account keeps Arizona's clock for the whole report (same rule as Google's);
-  // otherwise nothing from Meta is used (the picked source keeps its typed spend) and the report says why.
-  const zone = metaZoneStatus(cfg.timeZone, cfg.timeZoneFrom, months);
+  // Data from the hourly pull is already on Arizona days. Older data (the ad account's own days) only counts when the
+  // account keeps Arizona's clock for the whole report (same rule as Google's). Otherwise nothing from Meta is used (the
+  // picked source keeps its typed spend) and the report says why.
+  const zone = metaFiguresStatus(cfg, months);
   if (!zone.ok) return { ...empty, accountId: cfg.accountId, leadSourceId: source.id, zoneProblem: zone.reason };
   const tz = ARIZONA;
   const synced = cfg.synced ?? [];

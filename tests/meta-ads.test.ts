@@ -364,3 +364,25 @@ test("pull: any reply with a version warning or another served version → whole
   const g = mockGraph({ ...happyRoutes(), "me/adaccounts": { status: 400, body: fx("error-token") } });
   await assert.rejects(pullMetaSpend(async (req) => ({ ...(await g.get(req)), requested: "v27.0", warning: "deprecated version" }), "1111111111", NOW), /version warning/);
 });
+
+test("paging: an empty page that still has a next link doesn't end the pull; rows on the later page are fetched and kept", async () => {
+  // Meta's pagination guide: a page can be empty (privacy/visibility filtering) and still have `next`; only a missing `next` ends the list.
+  const page2 = fx("insights-page1").data;
+  for (const level of ["campaign", "account"] as const) {
+    const routes = level === "campaign"
+      ? { ...happyRoutes(),
+          "act_1111111111/insights": { body: { data: [], paging: { cursors: { after: "e1" }, next: "https://graph.facebook.com/v27.0/act_1111111111/insights?after=e1" } } },
+          "act_1111111111/insights#e1": { body: { data: page2, paging: { cursors: { after: "p2" }, next: "https://graph.facebook.com/v27.0/act_1111111111/insights?after=p2" } } } }
+      : { ...happyRoutes(),
+          "act_1111111111/insights@account": (req: MetaRequest) => req.params.after === "e1"
+            ? { body: fx("account-totals") }
+            : { body: { data: [], paging: { cursors: { after: "e1" }, next: "https://graph.facebook.com/v27.0/act_1111111111/insights?after=e1" } } } };
+    const g = mockGraph(routes);
+    const pull = await pullMetaSpend(g.get, "1111111111", NOW);
+    const asked = g.calls.filter((c) => c.path === "act_1111111111/insights" && (c.params.level === "account") === (level === "account")).map((c) => c.params.after ?? "first");
+    assert.deepEqual(asked, level === "campaign" ? ["first", "e1", "p2"] : ["first", "e1"], `${level}: kept paging past the empty page`);
+    assert.deepEqual(pull.rows.map((r) => [r.date, r.cost]), [["2026-12-01", 41.27], ["2026-12-02", 38.9]], `${level}: later rows kept`);
+    assert.deepEqual(pull.checks.filter((c) => c.status === "confirmed").map((c) => c.day), ["2026-12-01", "2026-12-02"], `${level}: later account totals kept`);
+    assert.equal(pull.pages, 4, `${level}: 4 pages in all`);
+  }
+});

@@ -1,0 +1,4 @@
+{ "data": [
+  { "account_id": "1111111111", "id": "act_1111111111", "name": "Test Account A", "currency": "USD", "timezone_name": "America/Phoenix", "account_status": 1 },
+  { "account_id": "2222222222", "id": "act_2222222222", "name": "Test Account B", "currency": "USD", "timezone_name": "America/Los_Angeles", "account_status": 1 }
+], "paging": { "cursors": { "before": "b0", "after": "a0" } } }

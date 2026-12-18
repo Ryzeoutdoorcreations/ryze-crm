@@ -1,0 +1,3 @@
+{ "data": [
+  { "campaign_id": "c1", "campaign_name": "Turf leads - Phoenix", "spend": "1203.55", "impressions": "90000", "clicks": "1500", "date_start": "2026-11-17", "date_stop": "2026-12-16", "account_currency": "USD" }
+], "paging": { "cursors": { "before": "x", "after": "y" } } }

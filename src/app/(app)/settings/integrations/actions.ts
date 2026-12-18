@@ -198,3 +198,39 @@ export async function googleAdsDisconnectAction() {
   await audit(user.id, "integration", "googleads", "disconnect");
   adsBack(`ok=${encodeURIComponent("Google Ads disconnected. Nothing in Google Ads was changed, and the spend and leads already pulled stay in RyzeOS.")}`);
 }
+
+// ───────────── Meta ad spend (read only, review branch) ─────────────
+
+const metaBack = (q: string): never => redirect(`/settings/integrations?${q}#metaads`);
+const metaMoney = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** Owner picks which Meta ad account to read, from the list the token can see. Never picked automatically. */
+export async function metaAdsAccountAction(f: FormData) {
+  const { user } = await requireOwner();
+  const { saveMetaAccount } = await import("@/lib/meta-ads");
+  let cfg;
+  try { cfg = await saveMetaAccount(String(f.get("accountId") ?? ""), user.id); }
+  catch (e) { metaBack(`metaaccounts=1&error=${encodeURIComponent((e as Error).message)}`); }
+  await audit(user.id, "integration", "metaads", "account", { accountId: cfg!.accountId });
+  metaBack(`ok=${encodeURIComponent(`Saved: ${cfg!.accountName ?? cfg!.accountId}. Press Sync now to pull the last 30 days.`)}`);
+}
+
+export async function metaAdsSyncAction() {
+  const { user } = await requireOwner();
+  const { syncMetaAds } = await import("@/lib/meta-ads");
+  const run = await syncMetaAds();
+  await audit(user.id, "integration", "metaads", "sync_now", { ok: run.ok, error: run.error ?? null, spendRows: run.spendRows ?? 0 });
+  metaBack(run.ok && !run.error ? `ok=${encodeURIComponent(`Pulled ${metaMoney(run.spendTotal ?? 0)} Meta spend, ${run.from} to ${run.to}. ${run.confirmed ?? 0} of ${(run.confirmed ?? 0) + (run.noTotal ?? 0) + (run.mismatch ?? 0)} days confirmed by Meta's account total${(run.noTotal ?? 0) + (run.mismatch ?? 0) ? "; the others stay on typed spend" : ""}.`)}`
+    : `error=${encodeURIComponent(/Nothing was (changed|saved|read)/i.test(run.error ?? "") ? run.error! : `Nothing was changed: ${run.error ?? "the pull didn't work."}`)}`);
+}
+
+/** Owner says which RyzeOS lead source Meta spend belongs to. Until one is picked, Meta spend isn't used in reports. */
+export async function metaAdsLeadSourceAction(f: FormData) {
+  const { user } = await requireOwner();
+  const { saveMetaLeadSource } = await import("@/lib/meta-ads");
+  let cfg;
+  try { cfg = await saveMetaLeadSource(String(f.get("leadSourceId") ?? ""), user.id); }
+  catch (e) { metaBack(`error=${encodeURIComponent((e as Error).message)}`); }
+  await audit(user.id, "integration", "metaads", "lead_source", { leadSourceId: cfg!.leadSourceId ?? null });
+  metaBack(`ok=${encodeURIComponent(cfg!.leadSourceId ? "Saved. Meta spend now counts for that lead source in Reports (for fully confirmed months)." : "Saved. Meta spend isn't used in Reports until a lead source is picked.")}`);
+}

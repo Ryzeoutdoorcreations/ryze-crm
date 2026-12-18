@@ -1,0 +1,1 @@
+{ "error": { "message": "(#80000) There have been too many calls from this ad-account.", "type": "OAuthException", "code": 80000 } }

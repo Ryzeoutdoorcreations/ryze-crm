@@ -1,0 +1,4 @@
+{ "data": [
+  { "spend": "41.27", "date_start": "2026-12-01", "date_stop": "2026-12-01", "account_currency": "USD" },
+  { "spend": "38.90", "date_start": "2026-12-02", "date_stop": "2026-12-02", "account_currency": "USD" }
+], "paging": { "cursors": { "before": "x", "after": "y" } } }

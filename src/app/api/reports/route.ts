@@ -94,7 +94,7 @@ async function build(tab: ReportTab, p: ReturnType<typeof reportPeriod>, me: { i
   }
   if (tab === "sources") {
     const r = await leadSourceReport(p);
-    return [["Source", "Leads", "Sat", "Sold", "Close rate (%)", "Revenue ($)", "Spend ($)", "of which booth fees ($)", "of which from Google Ads ($)", "Typed spend not used ($)", "Cost per lead ($)", "Cost per sale ($)", "Revenue per $1 spent"],
+    return [["Source", "Leads", "Sat", "Sold", "Close rate (%)", "Revenue ($)", "Spend ($)", "of which booth fees ($)", "of which synced from Google Ads / Meta ($)", "Typed spend not used ($)", "Cost per lead ($)", "Cost per sale ($)", "Revenue per $1 spent"],
       ...r.rows.map((x) => [x.name, x.leads, x.sat, x.sold, x.closeRate, x.revenue, x.spend, x.boothFees, x.syncedSpend, x.typedIgnored, x.costPerLead, x.costPerSale, x.roi]),
       ["All sources", r.total.leads, r.total.sat, r.total.sold, r.total.closeRate, r.total.revenue, r.total.spend, null, null, null, r.total.costPerLead, r.total.costPerSale, r.total.roi]];
   }

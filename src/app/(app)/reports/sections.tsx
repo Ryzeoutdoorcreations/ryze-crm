@@ -105,7 +105,7 @@ export async function SourcesSection({ p, canEdit }: { p: ReportPeriod; canEdit:
           {r.rows.map((x) => (
             <Row key={x.id ?? "none"} cells={[x.name, x.leads, x.sat, x.sold, pc(x.closeRate), usd(x.revenue),
               <span key="s">{usd(x.spend)}{x.boothFees > 0 && <span className="block text-xs text-slate-500">incl. {usd(x.boothFees)} booth fees</span>}
-                {x.syncedSpend !== 0 && <span className="block text-xs text-blue-700">{usd(x.syncedSpend)} from Google Ads</span>}
+                {x.syncedSpend !== 0 && <span className="block text-xs text-blue-700">{usd(x.syncedSpend)} from {x.syncedFrom === "meta" ? "Meta" : "Google Ads"}</span>}
                 {x.typedIgnored > 0 && <span className="block text-xs text-slate-400">typed {usd(x.typedIgnored)} not used</span>}</span>,
               money(x.costPerLead), money(x.costPerSale), roi(x.roi)]} />))}
           {!r.rows.length && <Empty cols={10} text="No leads in this period." />}
@@ -133,6 +133,26 @@ export async function SourcesSection({ p, canEdit }: { p: ReportPeriod; canEdit:
       {r.google.zoneProblem && (
         <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="google-zone-flag">
           ⚠ Google Ads figures aren&apos;t used for this period: {r.google.zoneProblem}. Spend here is only what was typed in.
+        </p>
+      )}
+      {r.meta.coveredMonths.length > 0 && (
+        <Note>
+          <b>From Meta:</b> for {r.meta.coveredMonths.map(monthLabel).join(", ")}, the spend for the lead source picked in Settings is Meta&apos;s own number for the
+          picked ad account (every day of those months confirmed by Meta&apos;s account total, for the exact days of this period) instead of the typed box, so it
+          isn&apos;t counted twice. Meta reports spend per campaign per day, not per lead.
+          {r.meta.settlingMonths.length > 0 && <span className="mt-1 block text-amber-900" data-testid="meta-settling">{r.meta.settlingMonths.map(monthLabel).join(", ")}: Meta keeps revising the last ~28 days, so these numbers may still change at the next pull.</span>}
+          {r.meta.timeZone !== "America/Phoenix" && <span className="mt-1 block text-amber-900">The Meta ad account&apos;s days are in {r.meta.timeZone}; this report counts days in Arizona time.</span>}
+        </Note>
+      )}
+      {r.meta.accountId && !r.meta.leadSourceId && (
+        <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="meta-no-source">
+          ⚠ Meta spend is pulled but not used: pick which lead source it belongs to in Settings › Integrations › Meta ad spend. Until then the typed spend is used.
+        </p>
+      )}
+      {r.meta.gapMonths.length > 0 && (
+        <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="meta-gap-flag">
+          ⚠ {r.meta.gapMonths.map(monthLabel).join(", ")}: some days weren&apos;t fully pulled from Meta (a pull failed, or it was switched off),
+          so these months use the typed Meta spend instead of Meta&apos;s.
         </p>
       )}
       {r.google.gapMonths.length > 0 && (
@@ -434,7 +454,8 @@ export async function LeadCostsSection({ p }: { p: ReportPeriod }) {
         &ldquo;Credited back&rdquo; (the month&apos;s spend isn&apos;t reduced for it, so these rows can add up to less than the spend). LSA leads are tied to
         Google&apos;s records by phone number, one lead to one deal, and only to deals marked Google LSA within 14 days. When that isn&apos;t clear (two deals, two
         leads, or no source picked) the row shows <b>?</b> with no cost instead of a guess, and the lead is listed below with the reason. <b>Google Ads</b>: when a deal marked Google Ads has a campaign that matches a Google Ads campaign, it&apos;s that
-        campaign&apos;s spend that month ÷ its leads. Every other lead shares what&apos;s <b>left</b> of its source&apos;s spend after those campaign- and
+        campaign&apos;s spend that month ÷ its leads. <b>Meta</b>: Meta gives no price per lead, so a Meta lead always shows an <b>average</b>, labelled as one. Leads whose campaign matches a Meta
+        campaign split that campaign&apos;s spend; the other Meta leads split what&apos;s left of the Meta source&apos;s spend for the period. Every other lead shares what&apos;s <b>left</b> of its source&apos;s spend after those campaign- and
         LSA-matched leads (uncertain leads count in the split but get no cost), so the same dollars are never counted twice and the rows never add up
         to more than the spend. Shares are rounded down to the cent. No spend, or none left: — (never $0).
       </Note>

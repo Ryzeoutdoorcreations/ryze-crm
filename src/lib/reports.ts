@@ -309,7 +309,7 @@ export async function leadCostReport(p: ReportPeriod) {
     const lead = m.status === "matched" ? leadById.get(m.leadId)! : null;
     let cost: number | null, basis: CostBasis, note = "", exact = "";
     if (m.status === "uncertain") { cost = null; basis = "lsa_uncertain"; note = m.reason; }
-    else if (m.status === "no_record") { cost = null; basis = "lsa_no_record"; exact = noRecordLabel(noRecordSpan(synced.synced, dayIn(o.createdAt, synced.timeZone))); }
+    else if (m.status === "no_record") { cost = null; basis = "lsa_no_record"; exact = noRecordLabel(noRecordSpan(synced.synced, dayIn(o.createdAt, synced.timeZone), today)); }
     else {
       const c = matchFor(o);
       ({ cost, basis } = leadCost({ lsa: lead, lsaAvg: lead ? lsaAvgs.get(lsaMonthOf(lead))?.avg ?? null : null,

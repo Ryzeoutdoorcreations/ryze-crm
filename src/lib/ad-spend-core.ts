@@ -46,27 +46,22 @@ export function completeDays(w: DayRange): DayRange | null {
   return w.from <= to ? { from: w.from, to } : null;
 }
 
-/**
- * True when Google's LSA leads for every day an LSA lead could match this deal day were pulled (LSA_MATCH_DAYS either
- * side, up to yesterday). Only then can "Google has no lead for this deal" be said.
- */
-export function matchWindowSynced(ranges: DayRange[] | null | undefined, day: string, today: string) {
-  const yesterday = addDays(today, -1);
-  const end = [addDays(day, LSA_MATCH_DAYS), yesterday].sort()[0];
-  return daysCovered(ranges, addDays(day, -LSA_MATCH_DAYS), end < day ? day : end);
-}
+/** True when a "Google has no LSA lead" statement can be made for this deal day (see noRecordSpan). */
+export const matchWindowSynced = (ranges: DayRange[] | null | undefined, day: string, today: string) => noRecordSpan(ranges, day, today) !== null;
 
 /**
- * The exact days a "Google has no LSA lead" statement covers for a deal day: from 14 days before to 14 days after,
- * cut at the last fully pulled day. partial = the 14 days after aren't all pulled yet (today or later), so the
- * statement must name its end date and say later days aren't checked. null when the deal day isn't in a synced range.
+ * The exact days a "Google has no LSA lead" statement may name for a deal day, or null when no such statement can be
+ * made. Condition: ONE fully synced range (no gaps) holds every day from 14 days before the deal day to the earlier of
+ * 14 days after it and YESTERDAY (today is never fully pulled). The named range is exactly that span, so it never
+ * includes a gap, today or a future day. partial = the 14 days after aren't all in the past and pulled yet.
  */
-export function noRecordSpan(ranges: DayRange[] | null | undefined, day: string): { from: string; to: string; partial: boolean } | null {
-  const r = (ranges ?? []).find((x) => x.from <= day && x.to >= day);
+export function noRecordSpan(ranges: DayRange[] | null | undefined, day: string, today: string): { from: string; to: string; partial: boolean } | null {
+  const from = addDays(day, -LSA_MATCH_DAYS), full = addDays(day, LSA_MATCH_DAYS), yesterday = addDays(today, -1);
+  if (day > yesterday) return null;
+  const r = (ranges ?? []).find((x) => x.from <= from && x.to >= day);
   if (!r) return null;
-  const full = addDays(day, LSA_MATCH_DAYS);
-  const to = full <= r.to ? full : r.to;
-  return { from: addDays(day, -LSA_MATCH_DAYS), to, partial: to < full };
+  const to = [full, r.to, yesterday].sort()[0];
+  return { from, to, partial: to < full };
 }
 
 const shortDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
@@ -102,7 +97,9 @@ export type LsaMonth = { cost: number; charged: number; credited: number; avg: n
 export function lsaMonth(cost: number, leads: { charged: boolean; creditState: string | null }[]): LsaMonth {
   const charged = leads.filter((l) => l.charged).length;
   const credited = leads.filter((l) => l.charged && l.creditState === "CREDITED").length;
-  const avg = charged ? r2(cost / charged) : null;
+  // No LSA spend on record with charged leads means the spend is missing (or filed under another campaign), not that
+  // the leads were free: no average rather than a known $0.
+  const avg = charged && cost > 0 ? r2(cost / charged) : null;
   const estCredits = avg !== null ? r2(Math.min(cost, credited * avg)) : 0;
   return { cost: r2(cost), charged, credited, avg, estCredits };
 }

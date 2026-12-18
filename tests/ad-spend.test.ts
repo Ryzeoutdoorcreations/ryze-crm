@@ -2,7 +2,7 @@
 // Run: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addRange, BASIS_LABEL, campaignMatches, completeDays, gapMonths, matchWindowSynced, noRecordLabel, noRecordSpan, isLsaSourceName, leadCost, lsaMonth, matchLsaLeads, monthCovered, UNMATCHED, type DealCandidate, type LsaCandidate } from "../src/lib/ad-spend-core";
+import { addDays, addRange, BASIS_LABEL, campaignMatches, completeDays, gapMonths, matchWindowSynced, noRecordLabel, noRecordSpan, isLsaSourceName, leadCost, lsaMonth, matchLsaLeads, monthCovered, UNMATCHED, type DealCandidate, type LsaCandidate } from "../src/lib/ad-spend-core";
 
 test("a month uses Google's numbers only when every day of it was synced", () => {
   const today = "2026-12-18";
@@ -42,6 +42,7 @@ test("LSA average = spend ÷ charged leads; credits are an estimate and never re
   assert.equal(m.cost, 175, "Google's spend stays exactly as reported");
   assert.equal("net" in m, false, "no 'after credits' spend is produced");
   assert.equal(lsaMonth(100, []).avg, null);
+  assert.equal(lsaMonth(0, [{ charged: true, creditState: null }]).avg, null, "charged leads but no LSA spend on record: no average, not $0");
   assert.equal(lsaMonth(0, [{ charged: true, creditState: "CREDITED" }]).estCredits, 0);
   // Pending review isn't a credit.
   assert.equal(lsaMonth(90, [{ charged: true, creditState: "PENDING" }, { charged: true, creditState: null }]).estCredits, 0);
@@ -195,17 +196,48 @@ test("3. a phone shared by two customers is never tied to either (reason shown)"
 });
 
 test("2b. 'no LSA lead' names the exact days checked, and says when later days aren't pulled yet", () => {
-  const ranges = [{ from: "2026-11-01", to: "2026-12-16" }];
-  // Deal Nov 20: Nov 6 – Dec 4, all pulled.
-  const full = noRecordSpan(ranges, "2026-11-20");
+  const today = "2026-12-17", ranges = [{ from: "2026-11-01", to: "2026-12-16" }];
+  const full = noRecordSpan(ranges, "2026-11-20", today);
   assert.deepEqual(full, { from: "2026-11-06", to: "2026-12-04", partial: false });
   assert.equal(noRecordLabel(full), "Marked Google LSA, but Google has no LSA lead for this customer from Nov 6 to Dec 4, so no cost");
-  // Deal Dec 9, last fully pulled day Dec 16: the window would run to Dec 23 (today and the future).
-  const part = noRecordSpan(ranges, "2026-12-09");
+  const part = noRecordSpan(ranges, "2026-12-09", today);
   assert.deepEqual(part, { from: "2026-11-25", to: "2026-12-16", partial: true });
   const label = noRecordLabel(part);
   assert.match(label, /from Nov 25 to Dec 16/); assert.match(label, /aren't pulled yet/); assert.doesNotMatch(label, /within 14 days/);
-  // Deal day itself not pulled: no claim at all.
-  assert.equal(noRecordSpan(ranges, "2026-12-17"), null);
+  assert.equal(noRecordSpan(ranges, "2026-12-17", today), null, "today itself: no claim");
   assert.match(noRecordLabel(null), /weren't all pulled/);
+});
+
+test("2c. the named range never holds a gap, today or a future day (exhaustive synthetic check)", () => {
+  const days = Array.from({ length: 70 }, (_, i) => addDays("2026-11-01", i)); // Nov 1 – Jan 9
+  const gapsets: [string, string][][] = [[], [["2026-11-21", "2026-11-23"]], [["2026-12-01", "2026-12-01"]], [["2026-11-10", "2026-11-12"], ["2026-12-05", "2026-12-08"]]];
+  let claims = 0, refused = 0;
+  for (const today of ["2026-11-20", "2026-12-10", "2026-12-17", "2026-12-31", "2027-01-05"])
+    for (const lastPulled of [addDays(today, -1), addDays(today, -3), today, addDays(today, 5)]) // incl. bad records that reach today / the future
+      for (const gaps of gapsets) {
+        // Synced = Nov 1 .. lastPulled, minus the gaps.
+        let ranges: { from: string; to: string }[] = [];
+        for (const d of days) if (d <= lastPulled && !gaps.some(([a, b]) => d >= a && d <= b)) ranges = addRange(ranges, { from: d, to: d });
+        const pulled = (d: string) => d <= lastPulled && !gaps.some(([a, b]) => d >= a && d <= b);
+        for (const day of days) {
+          const span = noRecordSpan(ranges, day, today);
+          if (!span) { refused++; continue; }
+          claims++;
+          for (let d = span.from; d <= span.to; d = addDays(d, 1)) {
+            assert.ok(pulled(d), `named day ${d} was not pulled (deal ${day}, today ${today})`);
+            assert.ok(d < today, `named day ${d} is today or later (deal ${day}, today ${today})`);
+          }
+          assert.equal(span.from, addDays(day, -14), "always the full 14 days before");
+          assert.equal(span.partial, span.to < addDays(day, 14));
+        }
+      }
+  assert.ok(claims > 100 && refused > 100, `both outcomes exercised (${claims} claims, ${refused} refused)`);
+});
+
+test("2d. no LSA lead never means a known $0: the deal gets no cost, not zero", () => {
+  const { byDeal } = matchLsaLeads([], [deal("O1", "c1", "2026-12-12", "lsa")], () => true);
+  assert.deepEqual(byDeal.get("O1"), { status: "no_record" });
+  // $0 only ever comes from a matched lead Google says it didn't charge or credited back.
+  assert.equal(leadCost({}).cost, null);
+  assert.deepEqual(leadCost({ lsa: { charged: true, creditState: null }, lsaAvg: null }), { cost: null, basis: "lsa_no_avg" });
 });

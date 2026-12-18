@@ -14,6 +14,10 @@ let leadCostReport: typeof import("../../src/lib/reports").leadCostReport;
 let savedConfig: unknown = undefined;
 
 const az = (s: string) => new Date(`${s}-07:00`);
+// Synced: Oct 1 – Nov 20, a gap Nov 21–23, then Nov 24 to yesterday (Arizona), so the test works whatever day it runs.
+const azToday = new Date().toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
+const yesterday = new Date(Date.parse(`${azToday}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+const SYNCED = [{ from: "2026-10-01", to: "2026-11-20" }, { from: "2026-11-24", to: yesterday }];
 async function cleanup() {
   await db.lsaLead.deleteMany({ where: { googleId: { startsWith: P } } });
   await db.opportunity.deleteMany({ where: { id: { startsWith: P } } });
@@ -27,8 +31,8 @@ before(async () => {
   await cleanup();
   const cfg = await db.setting.findUnique({ where: { key: "googleads.config" } });
   savedConfig = cfg ? cfg.value : null;
-  await db.setting.upsert({ where: { key: "googleads.config" }, update: { value: JSON.stringify({ customerId: ACCOUNT, loginCustomerId: "", timeZone: "America/Phoenix", synced: [{ from: "2026-10-01", to: "2026-12-16" }] }) },
-    create: { key: "googleads.config", value: JSON.stringify({ customerId: ACCOUNT, loginCustomerId: "", timeZone: "America/Phoenix", synced: [{ from: "2026-10-01", to: "2026-12-16" }] }) } });
+  await db.setting.upsert({ where: { key: "googleads.config" }, update: { value: JSON.stringify({ customerId: ACCOUNT, loginCustomerId: "", timeZone: "America/Phoenix", synced: SYNCED }) },
+    create: { key: "googleads.config", value: JSON.stringify({ customerId: ACCOUNT, loginCustomerId: "", timeZone: "America/Phoenix", synced: SYNCED }) } });
   const lsaSource = await db.leadSource.findFirst({ where: { name: "Google LSA" } });
   const stage = await db.pipelineStage.findFirst();
   assert.ok(lsaSource && stage, "seeded lead sources and stages");
@@ -47,6 +51,10 @@ before(async () => {
   // Control: one lead, one deal, both inside: matched, not listed.
   await cust("ok", "Edge Ok", "(480) 555-7004"); await deal("ok_deal", "ok", "2026-12-10T10:00:00");
   await lead("ok_lead", "ok", "2026-12-10T09:00:00", "+14805557004");
+  // Google LSA deals with no LSA lead anywhere: one whose 14 days before cross the Nov 21–23 gap, one whose 14 days
+  // after reach past yesterday (today/future not pulled).
+  await cust("gap", "Edge Gap", "(480) 555-7005"); await deal("gap_deal", "gap", "2026-12-03T10:00:00");
+  await cust("fut", "Edge Future", "(480) 555-7006"); await deal("fut_deal", "fut", "2026-12-12T10:00:00");
 });
 
 after(async () => {
@@ -71,6 +79,18 @@ test("competitors just outside both period edges are seen; nothing is reused or 
   assert.equal(row("ok_deal")!.basis === "lsa_avg" || row("ok_deal")!.basis === "lsa_no_avg", true);
   // The inside deal with competitors on both sides of the start is uncertain, with no cost.
   assert.equal(row("mid_deal")!.basis, "lsa_uncertain"); assert.equal(row("mid_deal")!.cost, null);
+  // Gap inside the 14 days before: no "no lead" claim at all, and never a known $0.
+  assert.notEqual(row("gap_deal")!.basis, "lsa_no_record"); assert.notEqual(row("gap_deal")!.cost, 0);
+  assert.doesNotMatch(row("gap_deal")!.basisLabel, /no LSA lead/);
+  // 14 days after reach past yesterday: the claim names Nov 28 to the last pulled day and says later days aren't pulled; no cost.
+  const fut = row("fut_deal")!;
+  if (yesterday >= "2026-12-26") { assert.equal(fut.basis, "lsa_no_record"); assert.doesNotMatch(fut.basisLabel, /aren't pulled yet/); }
+  else {
+    assert.equal(fut.basis, "lsa_no_record"); assert.equal(fut.cost, null);
+    const last = new Date(`${yesterday}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+    assert.equal(fut.basisLabel, `Marked Google LSA, but Google has no LSA lead for this customer from Nov 28 to ${last} (days after that aren't pulled yet, so a lead may still show up), so no cost`);
+  }
+  assert.deepEqual(r.rows.filter((x) => x.oppId.startsWith(P) && x.cost === 0).map((x) => `${x.oppId} ${x.basisLabel}`), [], "no synthetic deal shows a known $0");
   // Deals outside the period aren't rows.
   assert.equal(row("start_deal"), undefined); assert.equal(row("end_deal"), undefined);
 });

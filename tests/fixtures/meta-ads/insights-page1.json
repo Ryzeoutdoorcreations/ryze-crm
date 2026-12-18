@@ -1,0 +1,4 @@
+{ "data": [
+  { "campaign_id": "c1", "campaign_name": "Turf leads - Phoenix", "objective": "OUTCOME_LEADS", "spend": "41.27", "impressions": "3100", "clicks": "52", "date_start": "2026-12-01", "date_stop": "2026-12-01", "account_currency": "USD" },
+  { "campaign_id": "c2", "campaign_name": "Pergola retargeting", "objective": "OUTCOME_TRAFFIC", "spend": "0.00", "impressions": "0", "clicks": "0", "date_start": "2026-12-01", "date_stop": "2026-12-01", "account_currency": "USD" }
+], "paging": { "cursors": { "before": "x", "after": "p2" }, "next": "https://graph.facebook.com/v27.0/act_1111111111/insights?after=p2" } }

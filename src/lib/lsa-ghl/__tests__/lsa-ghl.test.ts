@@ -85,7 +85,9 @@ function fakeGhl(o: { existing?: Contact[]; fail?: Fail; beforeCreate?: (c: Cont
   const ghl: GhlApi = {
     async findContacts(p) {
       calls.push({ op: "find", arg: p }); if (failNow("find")) throw err();
-      return { byPhone: (p.phone && contacts.find((c) => c.phone === p.phone)?.id) || null, byEmail: (p.email && contacts.find((c) => c.email === p.email)?.id) || null };
+      // Like GoHighLevel's full lookup: every matching contact (email case-insensitive), [] when the value is missing.
+      return { byPhone: p.phone ? contacts.filter((c) => c.phone === p.phone).map((c) => c.id) : [],
+        byEmail: p.email ? contacts.filter((c) => c.email?.toLowerCase() === p.email!.toLowerCase()).map((c) => c.id) : [] };
     },
     async createContact(b) {
       calls.push({ op: "create", arg: b });
@@ -410,7 +412,7 @@ test("lookupOnly: create, tags and note throw before reaching GoHighLevel; looku
   await assert.rejects(lo.addTags("x1", ["a"]), new RegExp(BLOCKED));
   await assert.rejects(lo.addNote("x1", "n"), new RegExp(BLOCKED));
   assert.equal(g.calls.length, 0);
-  assert.deepEqual(await lo.findContacts({ phone: "+14805550101", email: null }), { byPhone: "x1", byEmail: null });
+  assert.deepEqual(await lo.findContacts({ phone: "+14805550101", email: null }), { byPhone: ["x1"], byEmail: [] });
 });
 
 test("any write mode other than exactly create_new is review mode", async () => {
@@ -425,7 +427,7 @@ test("server.ts: no GoHighLevel write helper imported; the real client is lookup
   const src = readFileSync(join(__dirname, "..", "server.ts"), "utf8");
   assert.doesNotMatch(src, /ghlCreateContact|ghlAddTags|ghlAddNote/);
   assert.match(src, /const ghlApi: GhlApi = lookupOnly\(/);
-  assert.match(src, /import \{ ghlFindDuplicate, ghlKeysSet, ghlReady \} from "\.\.\/highlevel";/);
+  assert.match(src, /import \{ ghlKeysSet, ghlLookupContacts, ghlReady \} from "\.\.\/highlevel";/);
 });
 
 // ── Still-live run after stale recovery, lost claims, lost lock ──────────────────────────────────────────────
@@ -471,7 +473,8 @@ test("still-live run A mid-create when swept (write mode, tests only): row goes 
 });
 
 // ── Partial or malformed responses ───────────────────────────────────────────────────────────────────────────
-for (const [name, ans] of [["a number id", { byPhone: 123, byEmail: null }], ["an empty object", {}], ["null", null], ["an empty-string id", { byPhone: "  ", byEmail: null }], ["an array", []]] as const) {
+for (const [name, ans] of [["a number id", { byPhone: [123], byEmail: [] }], ["an empty object", {}], ["null", null], ["an empty-string id", { byPhone: ["  "], byEmail: [] }], ["an array", []],
+  ["null instead of a list", { byPhone: null, byEmail: [] }], ["a single id instead of a list", { byPhone: "x1", byEmail: [] }]] as const) {
   test(`GoHighLevel lookup answers ${name} → needs review, never read as "not in GoHighLevel"`, async () => {
     const store = fakeStore(); const g = fakeGhl();
     await runSync({ ads: fakeAds(ONE).ads, ghl: { ...g.ghl, findContacts: async () => ans as never }, crm: crmNone, store }, opts(W));
@@ -543,16 +546,34 @@ test("person's 'check again' on a missing lead: looked up again read-only; found
   store.rows.get("9001")!.status = "failed"; // what lsaGhlRecheck does
   await runSync({ ads: fakeAds([]).ads, ghl: g.ghl, crm: crmNone, store }, opts({ days: null }));
   assert.equal(store.rows.get("9001")!.status, "in_ghl");
-  assert.match(store.rows.get("9001")!.reason!, /can't be ruled out/);
+  assert.match(store.rows.get("9001")!.reason!, /exactly one GoHighLevel contact/);
   assert.equal(g.writes(), 0);
 });
 
-test("hidden duplicates are NOT detected: two contacts with one phone, search returns one → in_ghl, with that caveat", async () => {
+test("duplicates already in GoHighLevel: two contacts share the phone → needs review (full lookup), even in write mode", async () => {
   const store = fakeStore();
   const g = fakeGhl({ existing: [{ id: "d1", phone: "+14805550101", tags: [] }, { id: "d2", phone: "+14805550101", tags: [] }] });
-  await runSync({ ads: fakeAds(ONE).ads, ghl: g.ghl, crm: crmNone, store }, opts());
-  assert.equal(store.rows.get("9001")!.status, "in_ghl");
-  assert.match(store.rows.get("9001")!.reason!, /other contacts with the same phone\/email can't be ruled out/);
+  await runSync({ ads: fakeAds(ONE).ads, ghl: g.ghl, crm: crmNone, store }, opts(W));
+  assert.equal(store.rows.get("9001")!.status, "needs_review");
+  assert.match(store.rows.get("9001")!.reason!, /2 GoHighLevel contacts share this phone \(possible duplicates\)/);
+  assert.equal(g.writes(), 0);
+});
+
+test("duplicates by email (any case) → needs review; one contact by phone and the same one by email → in_ghl", async () => {
+  const s1 = fakeStore();
+  const g1 = fakeGhl({ existing: [{ id: "e1", email: "SAM@example.com", tags: [] }, { id: "e2", email: "sam@example.com", tags: [] }] });
+  await runSync({ ads: fakeAds([LEADS[3]]).ads, ghl: g1.ghl, crm: crmNone, store: s1 }, opts());
+  assert.equal(s1.rows.get("9004")!.status, "needs_review"); assert.match(s1.rows.get("9004")!.reason!, /share this email/);
+  const s2 = fakeStore();
+  const g2 = fakeGhl({ existing: [{ id: "one", phone: "+14805550104", email: "sam@example.com", tags: [] }] });
+  await runSync({ ads: fakeAds([LEADS[3]]).ads, ghl: g2.ghl, crm: crmNone, store: s2 }, opts());
+  assert.equal(s2.rows.get("9004")!.status, "in_ghl"); assert.equal(s2.rows.get("9004")!.ghlContactId, "one");
+});
+
+test("more matches than could be read (truncated) → needs review, never in_ghl or missing", async () => {
+  const store = fakeStore(); const g = fakeGhl();
+  await runSync({ ads: fakeAds(ONE).ads, ghl: { ...g.ghl, findContacts: async () => ({ byPhone: ["a"], byEmail: [], truncated: true }) }, crm: crmNone, store }, opts());
+  assert.equal(store.rows.get("9001")!.status, "needs_review"); assert.match(store.rows.get("9001")!.reason!, /than could be read/);
 });
 
 test("Settings review actions send the row version and use the account-scoped, versioned server call", () => {

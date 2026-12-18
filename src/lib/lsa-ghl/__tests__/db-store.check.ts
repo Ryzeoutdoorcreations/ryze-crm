@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { dbStore, lsaGhlReview, lsaGhlReviewList, type ReviewOp } from "../server";
 import { db } from "../../db";
 import { runSync, type GhlApi } from "../run";
-import { duplicateId, ghlFindDuplicate } from "../../highlevel";
+import { ghlLookupContacts, lookupPage } from "../../highlevel";
 const lead = (id: string) => ({ id, resourceName: "", type: "PHONE_CALL", status: "NEW", category: "", service: "", name: "", phone: "", email: "", created: "", charged: false, creditState: "", locale: "" });
 (async () => {
   await db.lsaGhlSync.deleteMany({}); await db.setting.deleteMany({ where: { key: { startsWith: "lsaghl." } } });
@@ -147,7 +147,7 @@ const lead = (id: string) => ({ id, resourceName: "", type: "PHONE_CALL", status
   await db.lsaGhlSync.deleteMany({}); await db.setting.deleteMany({ where: { key: { startsWith: "lsaghl." } } });
   const calls: string[] = [];
   const fake: GhlApi = {
-    findContacts: async (p) => { calls.push("find"); return { byPhone: p.phone === "+14805550104" ? "old1" : null, byEmail: null }; },
+    findContacts: async (p) => { calls.push("find"); return { byPhone: p.phone === "+14805550104" ? ["old1"] : [], byEmail: [] }; },
     createContact: async () => { calls.push("create"); return { contactId: "new" }; },
     addTags: async () => { calls.push("tags"); }, addNote: async () => { calls.push("note"); },
   };
@@ -343,7 +343,7 @@ const lead = (id: string) => ({ id, resourceName: "", type: "PHONE_CALL", status
   await db.lsaGhlSync.deleteMany({}); await db.setting.deleteMany({ where: { key: { startsWith: "lsaghl.coverage" } } });
   const qs: string[] = [];
   const mkRows = (ids: string[], when: string) => ids.map((id) => ({ localServicesLead: { id, resourceName: `customers/1/localServicesLeads/${id}`, leadType: "PHONE_CALL", leadStatus: "NEW", contactDetails: { phoneNumber: "+14805550199" }, creationDateTime: when } }));
-  const noWrites: GhlApi = { findContacts: async () => ({ byPhone: null, byEmail: null }), createContact: async () => { throw new Error("write!"); }, addTags: async () => { throw new Error("write!"); }, addNote: async () => { throw new Error("write!"); } };
+  const noWrites: GhlApi = { findContacts: async () => ({ byPhone: [], byEmail: [] }), createContact: async () => { throw new Error("write!"); }, addTags: async () => { throw new Error("write!"); }, addNote: async () => { throw new Error("write!"); } };
   const runFor = (st: typeof sA, now: string, rows: unknown[]) => runSync({ ads: async (q) => { qs.push(q); return q.includes("IN (") ? [] : rows; }, ghl: noWrites, crm: async () => 0, store: st },
     { now: new Date(now), timeZone: "UTC", sleep: async () => {}, config: { locationId: "l", tags: [], source: "s" } });
   await runFor(sA, "2026-12-17T12:00:00Z", mkRows(["9600"], "2026-12-17 11:30:00"));
@@ -358,17 +358,33 @@ const lead = (id: string) => ({ id, resourceName: "", type: "PHONE_CALL", status
   await db.setting.deleteMany({ where: { key: { in: ["googleads.config", "lsaghl.cursor"] } } });
 
   // ── GoHighLevel answers (fetch replaced; nothing leaves this machine).
-  assert.equal(duplicateId({}), null); assert.equal(duplicateId({ contact: null }), null); assert.equal(duplicateId({ contact: { id: "abc" } }), "abc");
-  for (const bad of [{ contact: { id: 5 } }, { contact: {} }, { contact: "abc" }, { contact: [] }, { contact: { id: " " } }]) assert.throws(() => duplicateId(bad));
+  assert.deepEqual(lookupPage({ contacts: [] }), { ids: [], next: null });
+  assert.deepEqual(lookupPage({ contacts: [{ id: "a" }, { id: "b" }], nextCursor: "n1" }), { ids: ["a", "b"], next: "n1" });
+  for (const bad of [{}, { contacts: null }, { contacts: [{ id: 5 }] }, { contacts: [{}] }, { contacts: [{ id: " " }] }, { contacts: [], nextCursor: 5 }, { contacts: [], nextCursor: "" }, null, []]) assert.throws(() => lookupPage(bad));
   const realFetch = globalThis.fetch; process.env.GHL_TOKEN = "test-token-not-real"; process.env.GHL_LOCATION_ID = "loc_test";
-  const answer = (body: string, status = 200) => { globalThis.fetch = (async () => new Response(body, { status, headers: { "content-type": "application/json" } })) as typeof fetch; };
+  const seen: { url: string; version: string | null; method: string }[] = [];
+  const answer = (...bodies: (string | [string, number])[]) => { let k = 0; globalThis.fetch = (async (u: string | URL, init?: RequestInit) => {
+    seen.push({ url: String(u), version: new Headers(init?.headers).get("Version"), method: init?.method ?? "GET" });
+    const b = bodies[Math.min(k++, bodies.length - 1)]; const [body, status] = Array.isArray(b) ? b : [b, 200];
+    return new Response(body, { status, headers: { "content-type": "application/json" } }); }) as typeof fetch; };
   try {
-    answer("<html>gateway</html>"); await assert.rejects(ghlFindDuplicate({ phone: "+14805550101" }), /couldn't be read/);
-    answer("[]"); await assert.rejects(ghlFindDuplicate({ phone: "+14805550101" }), /couldn't be read/);
-    answer('{"contact":{"id":7}}'); await assert.rejects(ghlFindDuplicate({ phone: "+14805550101" }), /couldn't be read/);
-    answer("{}"); assert.equal(await ghlFindDuplicate({ phone: "+14805550101" }), null);
-    answer('{"contact":{"id":"c9"}}'); assert.equal(await ghlFindDuplicate({ phone: "+14805550101" }), "c9");
-    answer('{"message":"busy"}', 503); await assert.rejects(ghlFindDuplicate({ phone: "+14805550101" }), /HighLevel 503/);
+    answer("<html>gateway</html>"); await assert.rejects(ghlLookupContacts({ phone: "+14805550101" }), /couldn't be read/);
+    answer("[]"); await assert.rejects(ghlLookupContacts({ phone: "+14805550101" }), /couldn't be read/);
+    answer('{"contacts":[{"id":7}]}'); await assert.rejects(ghlLookupContacts({ phone: "+14805550101" }), /couldn't be read/);
+    answer("{}"); await assert.rejects(ghlLookupContacts({ phone: "+14805550101" }), /couldn't be read/); // no "contacts" list is NOT "none"
+    answer('{"contacts":[]}'); assert.deepEqual(await ghlLookupContacts({ phone: "+14805550101" }), { ids: [], truncated: false });
+    answer(['{"message":"busy"}', 503]); await assert.rejects(ghlLookupContacts({ email: "a@example.com" }), /HighLevel 503/);
+    // Pages: follows nextCursor, collects every id, and marks truncated past 100.
+    seen.length = 0;
+    answer(JSON.stringify({ contacts: Array.from({ length: 20 }, (_, i) => ({ id: `p${i}` })), nextCursor: "c2" }), JSON.stringify({ contacts: [{ id: "p20" }, { id: "p0" }] }));
+    assert.deepEqual(await ghlLookupContacts({ phone: "+14805550101" }), { ids: [...Array.from({ length: 20 }, (_, i) => `p${i}`), "p20"], truncated: false });
+    assert.equal(seen.length, 2); assert.ok(seen.every((x) => x.version === "v3" && x.method === "GET" && x.url.includes("/contacts/lookup?locationId=loc_test&phone=%2B14805550101&limit=20")));
+    assert.ok(seen[1].url.includes("nextCursor=c2"));
+    seen.length = 0;
+    answer(JSON.stringify({ contacts: Array.from({ length: 20 }, () => ({ id: `x${Math.random()}` })), nextCursor: "more" }));
+    assert.equal((await ghlLookupContacts({ email: "Sam+1@Example.com" })).truncated, true);
+    assert.equal(seen.length, 5); assert.ok(seen[0].url.includes("email=Sam%2B1%40Example.com"));
+    assert.ok(seen.every((x) => x.method === "GET")); // lookups only
   } finally { globalThis.fetch = realFetch; delete process.env.GHL_TOKEN; delete process.env.GHL_LOCATION_ID; }
   console.log("ok GoHighLevel lookup answers: odd answers throw, never 'not found'");
 

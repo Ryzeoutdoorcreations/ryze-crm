@@ -50,8 +50,9 @@ export const RETRY_WAITS_MS = [2_000, 5_000, 15_000];
 export type WriteMode = "off" | "create_new";
 export type Step = "create" | "tags" | "note";
 export type GhlApi = {
-  /** Existing contact ids for this phone / email (read only). */
-  findContacts(p: { phone: string | null; email: string | null }): Promise<{ byPhone: string | null; byEmail: string | null }>;
+  /** EVERY existing contact id matching this phone / this email (read only; [] when that value is missing). `truncated`
+   *  = more matched than were read. */
+  findContacts(p: { phone: string | null; email: string | null }): Promise<{ byPhone: string[]; byEmail: string[]; truncated?: boolean }>;
   createContact(body: ReturnType<typeof buildContact>): Promise<{ contactId: string }>;
   addTags(contactId: string, tags: string[]): Promise<void>;
   addNote(contactId: string, body: string): Promise<void>;
@@ -132,8 +133,6 @@ export function lookupOnly(g: GhlApi): GhlApi {
 const hasProgress = (p: Progress) => !!(p.ghlContactId || p.owned || p.tagsAdded || p.noteAdded || p.inflight);
 const describe = (p: Progress) => [p.inflight && `a ${p.inflight} write in flight`, p.ghlContactId && `contact ${p.ghlContactId}`, p.owned && "marked as created by this sync",
   p.tagsAdded && "tags added", p.noteAdded && "note added"].filter(Boolean).join(", ");
-/** A contact id, null for "none", undefined for anything else (unreadable). */
-const idOrNull = (v: unknown) => v === null ? null : typeof v === "string" && v.trim() ? v : undefined;
 
 export async function runSync(deps: { ads: AdsSearch; ghl: GhlApi; crm: CrmLookup; store: LeadStore }, opt: RunOptions): Promise<RunResult> {
   const now = opt.now ?? new Date();
@@ -238,14 +237,17 @@ export async function runSync(deps: { ads: AdsSearch; ghl: GhlApi; crm: CrmLooku
         if (hasProgress(prog)) throw new Review(`an earlier attempt recorded GoHighLevel progress (${describe(prog)}); not continued automatically`);
         const phone = normalizePhone(lead.phone), email = lead.email || null;
         const raw = await read(() => ghl.findContacts({ phone, email })) as unknown;
-        const byPhone = idOrNull((raw as { byPhone?: unknown } | null)?.byPhone), byEmail = idOrNull((raw as { byEmail?: unknown } | null)?.byEmail);
-        if (!raw || typeof raw !== "object" || Array.isArray(raw) || !("byPhone" in raw) || !("byEmail" in raw) || byPhone === undefined || byEmail === undefined)
-          throw new Review("GoHighLevel's lookup answer couldn't be read");
-        if (byPhone && byEmail && byPhone !== byEmail) throw new Review("phone and email match two different GoHighLevel contacts");
-        const existing = byPhone ?? byEmail;
-        // Already in GoHighLevel: never touched. Not a certain match (could be someone else in the household), and the
-        // search returns one contact, so other contacts with the same phone/email can't be ruled out.
-        if (existing) { await end("in_ghl", "GoHighLevel's search found a contact (left unchanged; other contacts with the same phone/email can't be ruled out)", existing); res.inGhl++; continue; }
+        const ids = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === "string" && x.trim()) ? [...new Set(v as string[])] : undefined;
+        const byPhone = ids((raw as { byPhone?: unknown } | null)?.byPhone), byEmail = ids((raw as { byEmail?: unknown } | null)?.byEmail);
+        if (!raw || typeof raw !== "object" || Array.isArray(raw) || !byPhone || !byEmail) throw new Review("GoHighLevel's lookup answer couldn't be read");
+        if ((raw as { truncated?: unknown }).truncated === true) throw new Review("more GoHighLevel contacts match this phone/email than could be read");
+        const all = [...new Set([...byPhone, ...byEmail])];
+        // Every matching contact is read (GoHighLevel's full lookup, not the one-result duplicate search), so two or more
+        // means duplicates already exist in GoHighLevel or the phone and email belong to different contacts: a person decides.
+        if (byPhone.length > 1 || byEmail.length > 1) throw new Review(`${Math.max(byPhone.length, byEmail.length)} GoHighLevel contacts share this ${byPhone.length > 1 ? "phone" : "email"} (possible duplicates)`);
+        if (all.length > 1) throw new Review("phone and email match two different GoHighLevel contacts");
+        // Exactly one: never touched. Still not proof it's this person (household phones), and only true at lookup time.
+        if (all.length === 1) { await end("in_ghl", "exactly one GoHighLevel contact has this phone/email (left unchanged)", all[0]); res.inGhl++; continue; }
         const customers = await deps.crm({ phone, email });
         if (customers > 0) throw new Review(`not in GoHighLevel, but ${customers === 1 ? "a RyzeOS customer has" : `${customers} RyzeOS customers have`} this phone or email`);
         if (writeMode !== "create_new") { await end("missing_in_ghl", "not in GoHighLevel (review mode: nothing created)"); res.missing++; continue; }

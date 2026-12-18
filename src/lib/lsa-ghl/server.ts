@@ -20,7 +20,7 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 import { db } from "../db";
 import { adsReady, adsSearch, getAdsConfig } from "../google-ads";
-import { ghlFindDuplicate, ghlKeysSet, ghlReady } from "../highlevel";
+import { ghlKeysSet, ghlLookupContacts, ghlReady } from "../highlevel";
 import { phoneKey } from "./core";
 import { DEFAULT_SOURCE, DEFAULT_TAGS, type LsaLead } from "./core";
 import { lookupOnly, runSync, type CrmLookup, type GhlApi, type LeadStore, type Progress, type RunResult, type Step, type WriteMode } from "./run";
@@ -198,7 +198,11 @@ export function dbStore(accountId: string): LeadStore {
  * this build has no path from a run to a GoHighLevel write, whatever WRITE_MODE or the database say.
  */
 const ghlApi: GhlApi = lookupOnly({
-  findContacts: async ({ phone, email }) => ({ byPhone: phone ? await ghlFindDuplicate({ phone }) : null, byEmail: email ? await ghlFindDuplicate({ email }) : null }),
+  findContacts: async ({ phone, email }) => {
+    const ph = phone ? await ghlLookupContacts({ phone }) : { ids: [], truncated: false };
+    const em = email ? await ghlLookupContacts({ email }) : { ids: [], truncated: false };
+    return { byPhone: ph.ids, byEmail: em.ids, truncated: ph.truncated || em.truncated };
+  },
   createContact: async () => { throw new Error("not available in this build"); },
   addTags: async () => { throw new Error("not available in this build"); },
   addNote: async () => { throw new Error("not available in this build"); },

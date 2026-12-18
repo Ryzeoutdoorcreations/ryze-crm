@@ -105,11 +105,11 @@ export async function ghlStatus() {
 }
 
 // ── Used only by the LSA → GoHighLevel sync (src/lib/lsa-ghl), which is off by default. Token scopes it needs:
-// contacts.readonly (lookup) in review mode; contacts.write (create, add tags, notes) only if writes are ever enabled.
+// contacts.readonly (lookup, Version v3) in review mode; contacts.write (create, add tags, notes) only if writes are ever enabled.
 // Errors carry the HTTP status ("HighLevel 429: …") so the sync can tell a rate limit from a real failure.
-async function lsaCall<T>(path: string, init: RequestInit = {}) {
+async function lsaCall<T>(path: string, init: RequestInit = {}, version?: string) {
   if (!(await integrationOn("highlevel"))) throw new Error(switchedOffMessage("highlevel"));
-  const res = await fetch(`${BASE}${path}`, { ...init, headers: headers(), signal: AbortSignal.timeout(15_000) });
+  const res = await fetch(`${BASE}${path}`, { ...init, headers: { ...headers(), ...(version ? { Version: version } : {}) }, signal: AbortSignal.timeout(15_000) });
   const bad = Symbol();
   const j = await res.json().catch(() => bad);
   if (!res.ok) throw new Error(`HighLevel ${res.status}: ${why(j === bad ? {} : j, res.status)}`);
@@ -117,23 +117,34 @@ async function lsaCall<T>(path: string, init: RequestInit = {}) {
   if (j === bad || !j || typeof j !== "object" || Array.isArray(j)) throw new Error("HighLevel answered with something that couldn't be read");
   return j as T;
 }
-/** The contact GoHighLevel's duplicate check finds for this phone or email, or null. Throws on errors (never "not found" by mistake). */
-export async function ghlFindDuplicate(p: { phone?: string | null; email?: string | null }) {
-  const q = p.phone ? `number=${encodeURIComponent(p.phone)}` : p.email ? `email=${encodeURIComponent(p.email)}` : "";
-  if (!q) return null;
-  const r = await lsaCall<{ contact?: unknown }>(`/contacts/search/duplicate?locationId=${loc()}&${q}`);
-  return duplicateId(r);
-}
+/** Most contacts read for one phone or email (5 pages of 20). More than this → `truncated`, and the sync asks a person. */
+export const LOOKUP_MAX = 100;
 /**
- * Reads the duplicate-search answer: no "contact" or contact null → null (not found); a contact with a non-empty string
- * id → that id. Anything else throws, so an odd answer is never taken as "not in GoHighLevel". Assumed shape (not
- * verified against the live API): { contact: { id, … } } when found, and {} or { contact: null } when not.
+ * EVERY contact matching one phone (E.164, primary or additional phones) or one email (exact, case-insensitive, primary
+ * or additional emails): GET /contacts/lookup, Version v3, scope contacts.readonly (GoHighLevel docs, read 2026-12-18).
+ * Pages of 20 via nextCursor. Unlike the duplicate search (one result), this shows when several contacts share a value.
  */
-export function duplicateId(r: { contact?: unknown }): string | null {
-  if (r.contact === undefined || r.contact === null) return null;
-  const id = typeof r.contact === "object" && !Array.isArray(r.contact) ? (r.contact as { id?: unknown }).id : undefined;
-  if (typeof id === "string" && id.trim()) return id;
-  throw new Error("HighLevel's duplicate search answered with something that couldn't be read");
+export async function ghlLookupContacts(p: { phone: string } | { email: string }): Promise<{ ids: string[]; truncated: boolean }> {
+  const q = "phone" in p ? `phone=${encodeURIComponent(p.phone)}` : `email=${encodeURIComponent(p.email)}`;
+  const ids: string[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < LOOKUP_MAX / 20; page++) {
+    const r = await lsaCall<unknown>(`/contacts/lookup?locationId=${loc()}&${q}&limit=20${cursor ? `&nextCursor=${encodeURIComponent(cursor)}` : ""}`, {}, "v3");
+    const pg = lookupPage(r);
+    ids.push(...pg.ids);
+    if (!pg.next) return { ids: [...new Set(ids)], truncated: false };
+    cursor = pg.next;
+  }
+  return { ids: [...new Set(ids)], truncated: true };
+}
+/** One lookup page: { contacts: [{ id, … }], nextCursor? }. Anything else throws (never read as "no contacts"). */
+export function lookupPage(r: unknown): { ids: string[]; next: string | null } {
+  const o = r as { contacts?: unknown; nextCursor?: unknown } | null;
+  if (!o || typeof o !== "object" || !Array.isArray(o.contacts)) throw new Error("HighLevel's contact lookup answered with something that couldn't be read");
+  const ids = o.contacts.map((c) => (c && typeof c === "object" ? (c as { id?: unknown }).id : undefined));
+  if (!ids.every((id): id is string => typeof id === "string" && !!id.trim())) throw new Error("HighLevel's contact lookup answered with something that couldn't be read");
+  if (o.nextCursor !== undefined && o.nextCursor !== null && (typeof o.nextCursor !== "string" || !o.nextCursor)) throw new Error("HighLevel's contact lookup answered with something that couldn't be read");
+  return { ids, next: typeof o.nextCursor === "string" ? o.nextCursor : null };
 }
 /**
  * POST /contacts/ (create). Never changes an existing contact: with duplicates off GoHighLevel answers 400 and saves

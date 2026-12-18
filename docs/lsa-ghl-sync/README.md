@@ -13,9 +13,15 @@ can't prove that a contact is its own or that a retried write is safe.
 A run (when enabled and scheduled, neither is true today) reads Google, waits until each lead is 15+ minutes old, looks
 it up in GoHighLevel (duplicate search by phone and by email, read only) and in RyzeOS customers (read only), and
 records one of:
-- `in_ghl`: GoHighLevel's duplicate search found a contact. Left unchanged. Not a certain match (household phones), and
-  the search returns ONE contact, so other contacts with the same phone/email (hidden duplicates) can't be ruled out.
-  Nothing here detects or resolves them.
+- `in_ghl`: exactly one GoHighLevel contact has this phone/email. Left unchanged. Not a certain match (household
+  phones), and only true at the moment of the lookup.
+  Since 2026-12-18 the lookup is GoHighLevel's full contact lookup (`GET /contacts/lookup`, `Version: v3`,
+  `contacts.readonly`), once by phone (E.164) and once by email, reading every page (20 per page, up to 100). It returns
+  every contact whose primary or additional phone/email matches, so two or more contacts sharing a value (duplicates
+  already in GoHighLevel) → `needs_review` "N GoHighLevel contacts share this phone/email". More than 100 → review.
+  An answer without a `contacts` list throws (never read as "none"). The older one-result duplicate search is no
+  longer used. This detects duplicates that exist; it does not make a later create safe (nothing ties a lookup to a
+  create, and staff still add LSA leads by hand, per Nico 2026-12-18).
 - `missing_in_ghl`: not in GoHighLevel. Listed for a person.
 - `needs_review`: phone and email on two different contacts; not in GoHighLevel but already a RyzeOS customer; Google's
   lead time unreadable; a GoHighLevel lookup answer that can't be read; a failed lead Google no longer returns; ANY

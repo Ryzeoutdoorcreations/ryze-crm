@@ -32,7 +32,8 @@ export type MetaSynced = {
   /** Campaign spend per covered month inside the report's days. */
   /** ambiguous = more than one Meta campaign (by id) has this name that month, so no deal can be tied to one of them. */
   campaigns: { month: string; name: string; spend: number; ambiguous?: boolean }[];
-  /** The ad account's saved zone (null = none saved). Meta figures are only used when it keeps Arizona time. */
+  /** The ad account's saved zone (null = none saved). Hourly (Arizona-day) data needs it confirmed by a Meta pull; older
+   *  data on the account's own days is only used when the zone keeps Arizona time (metaFiguresStatus). */
   timeZone: string | null;
   /** Why Meta's figures can't be used for this report (zone missing / unconfirmed / invalid / not Arizona's clock); null = fine. */
   zoneProblem: string | null;

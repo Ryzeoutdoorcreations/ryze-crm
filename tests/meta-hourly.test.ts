@@ -182,9 +182,33 @@ test("a day with nothing from Meta (no daily total, no hours) stays unconfirmed,
   assert.deepEqual(acctBad(noHours), [["2026-12-07", "mismatch", []]]);
 });
 
-test("strict replies: a duplicate hour, a bad hour label, a third decimal, a row outside the chunk → whole pull refused", async () => {
-  await assert.rejects(pullWith((k, rows) => (k === "account-hourly" ? [...rows, rows[3]] : rows)), /one hour twice/);
-  await assert.rejects(pullWith((k, rows) => (k === "campaign-hourly" ? [...rows, rows[3]] : rows)), /same campaign and hour twice/);
+test("a repeated hour (e.g. Meta sending the doubled 1 AM twice) flags only its own day; it's counted once", async () => {
+  const dupOn = (day: string, h: number) => (k: string, rows: Record<string, unknown>[]) => { const r = rows.find((x) => is(x, day, h)); return (k === "account-hourly" || k === "campaign-hourly") && r ? [...rows, r] : rows; };
+  const p = await pullMetaSpend(hourlyGraph({ campaigns: two, spend: varied, mutate: dupOn("2026-11-01", 1) }).get, "1111111111", at("2026-11-10T12:00:00Z"));
+  assert.deepEqual(acctBad(p), [["2026-11-01", "mismatch", [1]]]);
+  // Los Angeles Nov 1 feeds Arizona Nov 1 (0-10 PM) and Nov 2 (11 PM); every other day is still confirmed.
+  assert.deepEqual(bad(p), [["2026-11-01", "mismatch"], ["2026-11-02", "mismatch"]]);
+  assert.equal(p.checks.filter((c) => c.status === "confirmed").length, 28);
+  const q = await pullWith(dupOn("2026-12-05", 1));
+  assert.deepEqual(bad(q), [["2026-12-05", "mismatch"], ["2026-12-06", "mismatch"]]);
+  assert.equal(q.checks.filter((c) => c.status === "confirmed").length, 28);
+  let dec5 = 0;
+  for (let h = 0; h <= 22; h++) dec5 += varied("2026-12-05", h, "c1") + varied("2026-12-05", h, "c2");
+  dec5 += varied("2026-12-04", 23, "c1") + varied("2026-12-04", 23, "c2");
+  assert.equal(byDay(q.rows).get("2026-12-05"), dec5, "the repeated hour is counted once in the saved rows");
+});
+
+test("New York's missing spring-forward 2 AM straddles Arizona midnight: no spend there → pull fine; spend there → only that day flagged", async () => {
+  assert.throws(() => arizonaDayOfHour("2026-03-08", 2, "America/New_York"), /one Arizona day/);
+  const ny = { id: "1111111111", tz: "America/New_York" };
+  const ok = await pullMetaSpend(hourlyGraph({ account: ny, campaigns: two, spend: (d, h, c) => (d === "2026-03-08" && h === 2 ? 0 : varied(d, h, c)) }).get, "1111111111", at("2026-03-20T12:00:00Z"));
+  assert.deepEqual(bad(ok), [["2026-03-19", "incomplete"]], "only the usual last-day wait for a zone ahead of Arizona");
+  const sent = await pullMetaSpend(hourlyGraph({ account: ny, campaigns: two, spend: varied }).get, "1111111111", at("2026-03-20T12:00:00Z"));
+  assert.deepEqual(acctBad(sent), [["2026-03-08", "mismatch", [2]]]);
+  assert.deepEqual(bad(sent).filter(([, s]) => s !== "incomplete"), [["2026-03-07", "mismatch"], ["2026-03-08", "mismatch"]], "both Arizona days it could belong to");
+});
+
+test("strict replies: a bad hour label, a third decimal, a row outside the chunk → whole pull refused", async () => {
   await assert.rejects(pullWith((k, rows) => (k === "campaign-hourly" ? rows.map((r, i) => (i === 5 ? { ...r, [BREAKDOWN]: "05:00:00 - 06:59:59" } : r)) : rows)), /clear hour/);
   await assert.rejects(pullWith((k, rows) => (k === "account-hourly" ? rows.map((r, i) => (i === 5 ? { ...r, spend: "1.005" } : r)) : rows)), /dollars and cents/);
   await assert.rejects(pullWith((k, rows) => (k === "daily" ? rows.map((r, i) => (i === 0 ? { ...r, spend: "12.345" } : r)) : rows)), /no spend amount/);

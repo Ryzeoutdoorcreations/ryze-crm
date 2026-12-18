@@ -96,12 +96,12 @@ export const accountRequest = (id: string): MetaRequest => ({
 });
 
 /**
- * Spend per campaign per day for from..to (account time zone, both included).
+ * An insights request for from..to (the ad account's days, both included); `hourly` adds the hourly breakdown.
  * Meta's Insights: time_increment defaults to all_days (one row for the whole range); an integer N asks for N-day slices,
- * so "1" = one row per campaign per day; it is ignored when time_ranges (plural) is sent, so only time_range (singular)
- * is used here, never time_ranges or date_preset. parseInsights() rejects any row that isn't exactly one day, so if Meta
- * ever answered with all_days or longer slices, nothing would be saved.
- *  Days with no row for a campaign are not assumed to be $0: see accountTotalsRequest and confirmDays.
+ * so "1" = one row per day; it is ignored when time_ranges (plural) is sent, so only time_range (singular) is used here,
+ * never time_ranges or date_preset. parseHourly() and parseAccountTotals() reject any row that isn't exactly one day,
+ * so if Meta ever answered with all_days or longer slices, nothing would be saved.
+ *  Days or hours with no row are not assumed to be $0: see accountTotalsRequest and checkAccountDays.
  */
 export function insightsRequest(id: string, from: string, to: string, after?: string, level: "campaign" | "account" = "campaign", hourly = false): MetaRequest {
   const acct = normAdAccountId(id);
@@ -122,8 +122,8 @@ export function insightsRequest(id: string, from: string, to: string, after?: st
 }
 
 /**
- * The account's own total spend per day for the same days (level=account). Used only to CONFIRM days: a day counts as
- * synced only when Meta returned an account-level row for it and the campaign rows add up to it. RyzeOS doesn't assume
+ * The account's own total spend per day for the same days (level=account). Used only to CONFIRM days: an account day
+ * checks out only when Meta returned an account-level row for it and the account's hours add up to it (checkAccountDays). RyzeOS doesn't assume
  * anything about days Meta returns no row for (Meta's docs don't say whether a no-spend day gets a row), so those days
  * stay unconfirmed and reports keep using the typed spend for their month.
  */
@@ -258,30 +258,36 @@ export const strictDollars = (v: unknown) => { const c = cents(v); return c === 
  */
 export type AccountDayCheck = { day: string; status: "confirmed" | "no_total" | "mismatch"; dailyTotal: number | null; hourlySum: number; campaignSum: number; badHours: number[] };
 
-export function checkAccountDays(days: string[], accountHours: HourRow[], campaignHours: HourRow[], totalsCents: Map<string, number>): AccountDayCheck[] {
-  const acct = new Map<string, number>(), camp = new Map<string, number>(), seen = new Set<string>();
+export function checkAccountDays(days: string[], accountHours: HourRow[], campaignHours: HourRow[], totalsCents: Map<string, number>, unplaceable: Set<string> = new Set()): AccountDayCheck[] {
+  // An hour sent twice (Meta doesn't document how it labels a clock-change hour, e.g. the doubled 1 AM) or spend in an
+  // hour that can't be put on one Arizona day makes THAT account day a mismatch; the rest of the pull still counts.
+  // Only the first copy of a repeated hour is added up, so nothing is counted twice (arizonaRows does the same).
+  const acct = new Map<string, number>(), camp = new Map<string, number>(), seen = new Set<string>(), bad = new Map<string, Set<number>>();
+  const flag = (r: HourRow) => bad.set(r.day, (bad.get(r.day) ?? new Set<number>()).add(r.hour));
   for (const r of accountHours) {
     const k = `${r.day}|${r.hour}`;
-    if (acct.has(k)) throw new Error("Meta sent the account's spend for one hour twice; nothing was saved.");
+    if (acct.has(k)) { flag(r); continue; }
     acct.set(k, r.cents);
+    if (r.cents > 0 && unplaceable.has(k)) flag(r);
   }
   for (const r of campaignHours) {
     const k = `${r.day}|${r.hour}`, kc = `${k}|${r.campaignId}`;
-    if (seen.has(kc)) throw new Error("Meta sent the same campaign and hour twice; nothing was saved.");
+    if (seen.has(kc)) { flag(r); continue; }
     seen.add(kc);
     camp.set(k, (camp.get(k) ?? 0) + r.cents);
+    if (r.cents > 0 && unplaceable.has(k)) flag(r);
   }
   return days.map((day) => {
     let hourlySum = 0, campaignSum = 0;
-    const badHours: number[] = [];
+    const badHours = new Set<number>(bad.get(day) ?? []);
     for (let h = 0; h < 24; h++) {
       const a = acct.get(`${day}|${h}`) ?? 0, c = camp.get(`${day}|${h}`) ?? 0;
       hourlySum += a; campaignSum += c;
-      if (a !== c) badHours.push(h);
+      if (a !== c) badHours.add(h);
     }
     const total = totalsCents.has(day) ? totalsCents.get(day)! : null;
-    const status = total === null ? "no_total" as const : total === hourlySum && !badHours.length ? "confirmed" as const : "mismatch" as const;
-    return { day, status, dailyTotal: total === null ? null : total / 100, hourlySum: hourlySum / 100, campaignSum: campaignSum / 100, badHours };
+    const status = total === null ? "no_total" as const : total === hourlySum && !badHours.size ? "confirmed" as const : "mismatch" as const;
+    return { day, status, dailyTotal: total === null ? null : total / 100, hourlySum: hourlySum / 100, campaignSum: campaignSum / 100, badHours: [...badHours].sort((x, y) => x - y) };
   });
 }
 
@@ -312,6 +318,17 @@ const ARIZONA_OFFSET = -420;
  *    the doubled 1 AM on the fall-back day and a 2 AM bucket on the spring-forward day both stay on one Arizona day.
  */
 export function arizonaDayOfHour(day: string, hour: number, tz: string): string {
+  const days = arizonaDaysOfHour(day, hour, tz);
+  if (days.length !== 1) throw new MetaError(`Meta's ${hour}:00 hour on ${day} (${tz}) can't be put on one Arizona day; nothing was saved.`, 0);
+  return days[0];
+}
+
+/**
+ * Every Arizona day a bucket of the ad account's clock could fall in (sorted): one for almost every hour; two only for
+ * a clock-change hour that straddles Arizona midnight under different readings (e.g. New York's missing 2 AM on its
+ * spring-forward day). Throws for an unknown zone or one that isn't a whole number of hours from Arizona.
+ */
+export function arizonaDaysOfHour(day: string, hour: number, tz: string): string[] {
   if (!isValidZone(tz)) throw new MetaError(`Unknown time zone "${tz}"`, 0);
   if (!isDay(day) || !Number.isInteger(hour) || hour < 0 || hour > 23) throw new MetaError("Not a day and hour.", 0);
   const offs = offsetsAround(day, tz);
@@ -324,22 +341,24 @@ export function arizonaDayOfHour(day: string, hour: number, tz: string): string 
     const real = all.filter((c) => zoneOffsetMinutes(new Date(c.at), tz) === c.off);
     for (const c of real.length ? real : all) days.add(dayIn(new Date(c.at), ARIZONA));
   }
-  if (days.size !== 1) throw new MetaError(`Meta's ${hour}:00 hour on ${day} (${tz}) can't be put on one Arizona day; nothing was saved.`, 0);
-  return [...days][0];
+  return [...days].sort();
 }
 
 /**
  * For account days from..to (Meta's clock): which Arizona day each hour lands on, and for each Arizona day the account
- * days that have hours in it.
+ * days that have hours in it. An hour that can't be put on one Arizona day goes in `unplaceable` (not in hourDay), and
+ * its account day counts as a source of every Arizona day it could fall in. Such an hour only matters if Meta sends
+ * spend for it: then that account day is a mismatch (checkAccountDays), so none of those Arizona days is confirmed.
+ * The rest of the pull still counts (review 2026-12-18: one clock-change hour no longer blocks the whole 30 days).
  */
 export function arizonaMap(from: string, to: string, tz: string) {
-  const hourDay = new Map<string, string>(), sources = new Map<string, Set<string>>();
+  const hourDay = new Map<string, string>(), sources = new Map<string, Set<string>>(), unplaceable = new Set<string>();
   for (let d = from; d <= to; d = addDays(d, 1)) for (let h = 0; h < 24; h++) {
-    const az = arizonaDayOfHour(d, h, tz);
-    hourDay.set(`${d}|${h}`, az);
-    sources.set(az, (sources.get(az) ?? new Set<string>()).add(d));
+    const azs = arizonaDaysOfHour(d, h, tz);
+    if (azs.length === 1) hourDay.set(`${d}|${h}`, azs[0]); else unplaceable.add(`${d}|${h}`);
+    for (const az of azs) sources.set(az, (sources.get(az) ?? new Set<string>()).add(d));
   }
-  return { hourDay, sources };
+  return { hourDay, sources, unplaceable };
 }
 
 /**
@@ -347,13 +366,18 @@ export function arizonaMap(from: string, to: string, tz: string) {
  * hours in it was pulled and confirmed; "incomplete" when one of them wasn't pulled (e.g. it isn't over yet on Meta's
  * clock); otherwise the worst of its account days ("mismatch" before "no_total").
  */
+/** accountTotal = the account's own hourly figures placed on this Arizona day (only when confirmed). */
 export type DayCheck = { day: string; status: "confirmed" | "no_total" | "mismatch" | "incomplete"; accountTotal: number | null; campaignSum: number; sourceDays?: string[] };
 
 export function arizonaDayChecks(window: { from: string; to: string }, sources: Map<string, Set<string>>, accountChecks: AccountDayCheck[], hourDay: Map<string, string>, accountHours: HourRow[], campaignHours: HourRow[]): DayCheck[] {
   const byDay = new Map(accountChecks.map((c) => [c.day, c]));
-  const acct = new Map<string, number>(), camp = new Map<string, number>();
-  const put = (m: Map<string, number>, r: HourRow) => { const az = hourDay.get(`${r.day}|${r.hour}`); if (az) m.set(az, (m.get(az) ?? 0) + r.cents); };
-  accountHours.forEach((r) => put(acct, r)); campaignHours.forEach((r) => put(camp, r));
+  const acct = new Map<string, number>(), camp = new Map<string, number>(), seen = new Set<string>();
+  const put = (m: Map<string, number>, r: HourRow, key: string) => {
+    if (seen.has(key)) return; // repeated hours counted once
+    seen.add(key);
+    const az = hourDay.get(`${r.day}|${r.hour}`); if (az) m.set(az, (m.get(az) ?? 0) + r.cents);
+  };
+  accountHours.forEach((r) => put(acct, r, `a|${r.day}|${r.hour}`)); campaignHours.forEach((r) => put(camp, r, `c|${r.day}|${r.hour}|${r.campaignId}`));
   const out: DayCheck[] = [];
   for (let d = window.from; d <= window.to; d = addDays(d, 1)) {
     const src = [...(sources.get(d) ?? [])].sort();
@@ -372,8 +396,11 @@ export function arizonaDayChecks(window: { from: string; to: string }, sources: 
  */
 export function arizonaRows(window: { from: string; to: string }, checks: DayCheck[], hourDay: Map<string, string>, campaignHours: HourRow[]): MetaSpendRow[] {
   const keep = new Set(checks.filter((c) => c.status !== "incomplete").map((c) => c.day));
-  const acc = new Map<string, MetaSpendRow & { c: number; at: string }>();
+  const acc = new Map<string, MetaSpendRow & { c: number; at: string }>(), seen = new Set<string>();
   for (const r of campaignHours) {
+    const kh = `${r.day}|${r.hour}|${r.campaignId}`;
+    if (seen.has(kh)) continue; // a repeated hour is counted once (its day is already a mismatch)
+    seen.add(kh);
     const az = hourDay.get(`${r.day}|${r.hour}`);
     if (!az || az < window.from || az > window.to || !keep.has(az)) continue;
     const k = `${az}\u0000${r.campaignId}`, at = `${r.day}|${String(r.hour).padStart(2, "0")}`;
@@ -461,8 +488,8 @@ export function metaFiguresStatus(cfg: { timeZone?: string | null; timeZoneFrom?
 }
 
 /**
- * Days pulled on a run: the last META_RESYNC_DAYS whole days, ending YESTERDAY in the account's time zone. Today is left
- * out because its spend is still growing, so it is never marked as synced.
+ * The last META_RESYNC_DAYS whole days, ending YESTERDAY in the given zone (the pull passes Arizona). Today is left out
+ * because its spend is still growing, so it is never marked as synced.
  */
 export function metaSyncWindow(now: Date, timeZone: string, days = META_RESYNC_DAYS) {
   const to = addDays(dayIn(now, timeZone), -1);
@@ -686,7 +713,7 @@ export async function pullMetaSpend(get: MetaGet, pickedId: string, now: Date, d
   const lastDone = addDays(dayIn(now, tz), -1);
   const pulledFrom = addDays(from, -1), pulledTo = addDays(to, 1) < lastDone ? addDays(to, 1) : lastDone;
   // Every hour is placed before anything is read, so a zone that can't be placed fails before any insights call.
-  const { hourDay, sources } = arizonaMap(addDays(from, -2), addDays(to, 2), tz);
+  const { hourDay, sources, unplaceable } = arizonaMap(addDays(from, -2), addDays(to, 2), tz);
   if (pulledFrom > pulledTo) throw new MetaError("No whole days to read yet on the ad account's clock; nothing was saved.", 0);
   const tot = await allChunks(get, pulledFrom, pulledTo, (c, after) => accountTotalsRequest(id, c.from, c.to, after), (b, c) => [...parseAccountTotals(b, c, cur, strictDollars)]);
   const totals = new Map<string, number>();
@@ -695,7 +722,7 @@ export async function pullMetaSpend(get: MetaGet, pickedId: string, now: Date, d
   const campH = await allChunks(get, pulledFrom, pulledTo, (c, after) => hourlyRequest(id, c.from, c.to, "campaign", after), (b, c) => parseHourly(b, c, cur, "campaign"));
   const pulledDays: string[] = [];
   for (let d = pulledFrom; d <= pulledTo; d = addDays(d, 1)) pulledDays.push(d);
-  const accountChecks = checkAccountDays(pulledDays, acctH.items, campH.items, totals);
+  const accountChecks = checkAccountDays(pulledDays, acctH.items, campH.items, totals, unplaceable);
   const checks = arizonaDayChecks({ from, to }, sources, accountChecks, hourDay, acctH.items, campH.items);
   const rows = arizonaRows({ from, to }, checks, hourDay, campH.items);
   return { account, from, to, pulledFrom, pulledTo, rows, pages: tot.pages + acctH.pages + campH.pages, checks, accountChecks, dayBasis: DAY_BASIS };

@@ -26,16 +26,19 @@ Only when ALL of these are true, and only when the Owner presses **Sync now**:
   (`breakdowns=hourly_stats_aggregated_by_advertiser_time_zone`, the ad account's clock) and puts each hour on the
   Arizona day it falls in. For Los Angeles in winter only the 11 PM hour moves, to the next Arizona day; in summer
   nothing moves. On clock-change days RyzeOS doesn't need to know how Meta labels the missing or doubled hour: every
-  reading of a bucket must land on the same Arizona day, or the pull is refused. Zones that aren't a whole number of
-  hours from Arizona (India, Newfoundland, Lord Howe in winter…) are refused before any spend is read.
+  reading of a bucket must land on the same Arizona day. If a clock-change hour could fall on two Arizona days (only
+  in zones ahead of Arizona, e.g. New York's missing 2 AM in March) and Meta sends spend for it, that account day is a
+  mismatch and both Arizona days stay unconfirmed; the rest of the pull still counts. Zones that aren't a whole number
+  of hours from Arizona (India, Newfoundland, Lord Howe in winter…) are refused before any spend is read.
 - **All or nothing.** A pull covers the last 30 whole ARIZONA days (ending yesterday in Arizona). It reads the ad
   account's days from the day before that to the day after (never a day that isn't over on Meta's clock), in 8-day
   chunks (4 at a time, each paged with the same cursor rules, 40 pages max per chunk): the account's daily totals, the
   account's hours and the campaigns' hours. Then it replaces those Arizona days and their coverage in one transaction.
-  Any error, a row that isn't one day, an hour label that isn't exactly "HH:00:00 - HH:59:59", a duplicate hour, a spend
+  Any error, a row that isn't one day, an hour label that isn't exactly "HH:00:00 - HH:59:59", a spend
   amount that isn't exact dollars and cents (a third decimal is refused, never rounded), a currency other than USD, an
   account with no usable time zone, a "next page" with no cursor, or paging that doesn't finish: nothing is saved,
-  coverage unchanged.
+  coverage unchanged. An hour sent twice (Meta doesn't document how it labels the doubled 1 AM on the fall-back day) is
+  counted once and makes only its own account day a mismatch, so one odd day doesn't block the other 29.
 - **Only confirmed days count.** Meta's docs don't say whether a day with no spend gets a row, or whether deleted or
   archived campaigns appear in campaign-level rows, so RyzeOS doesn't assume either. An ad-account day checks out only
   when Meta returned the account's own daily total (level=account, no breakdown), the account's hours add up to it to

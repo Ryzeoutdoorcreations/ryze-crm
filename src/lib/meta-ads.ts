@@ -153,7 +153,7 @@ async function takeLock(now: Date): Promise<string | null> {
 async function dropLock(me: string) { await db.setting.deleteMany({ where: { key: LOCK, value: { equals: me } } }).catch(() => null); }
 
 /**
- * Pulls the last 30 whole days for the picked account. Never throws: the outcome is saved in metaads.lastRun.
+ * Pulls the last 30 whole ARIZONA days for the picked account (from Meta's hourly figures). Never throws: the outcome is saved in metaads.lastRun.
  * All-or-nothing: spend is replaced and the days marked synced only after every page arrived and checked out.
  */
 export async function syncMetaAds(now = new Date(), get: MetaGet = graphGet): Promise<MetaRun> {

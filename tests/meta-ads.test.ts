@@ -209,8 +209,13 @@ test("account days count only when the hours add up to Meta's daily total and th
     ["2026-12-04", "no_total", []],    // nothing at all from Meta: never assumed $0
     ["2026-12-05", "mismatch", []],    // the hours add up to $7.00, the day's total says $7.01
   ]);
-  assert.throws(() => checkAccountDays(["2026-12-01"], [acct[0], acct[0]], [], totals), /one hour twice/);
-  assert.throws(() => checkAccountDays(["2026-12-01"], acct, [camp[0], camp[0]], totals), /same campaign and hour twice/);
+  // A repeated hour makes only its day a mismatch (counted once, never twice); other days still check out.
+  const dupA = checkAccountDays(["2026-12-01", "2026-12-05"], [...acct, acct[0]], camp, new Map([...totals, ["2026-12-05", 700]]));
+  assert.deepEqual(dupA.map((c) => [c.day, c.status, c.badHours, c.hourlySum]), [["2026-12-01", "mismatch", [9], 15.5], ["2026-12-05", "confirmed", [], 7]]);
+  const dupC = checkAccountDays(["2026-12-01"], acct, [...camp, camp[0]], totals);
+  assert.deepEqual(dupC.map((c) => [c.status, c.badHours, c.campaignSum]), [["mismatch", [9], 15.5]]);
+  // Spend in an hour that can't be put on one Arizona day → that day is a mismatch.
+  assert.deepEqual(checkAccountDays(["2026-12-01"], acct, camp, totals, new Set(["2026-12-01|23"])).map((c) => [c.status, c.badHours]), [["mismatch", [23]]]);
   const w = { from: "2026-12-01", to: "2026-12-04" };
   assert.throws(() => parseAccountTotals({ data: [{ spend: "1", date_start: "2026-12-01", date_stop: "2026-12-01" }, { spend: "1", date_start: "2026-12-01", date_stop: "2026-12-01" }] }, w, "USD"), /twice/);
   assert.throws(() => parseAccountTotals({ data: [{ spend: "1", date_start: "2026-12-01", date_stop: "2026-12-07" }] }, w, "USD"), /single day/);
@@ -464,9 +469,12 @@ test("campaign ids are numeric strings (v27): two large ids with the same name s
   const day = pull.rows.filter((r) => r.date === "2026-12-01");
   assert.deepEqual(day.map((r) => [r.campaignId, r.cost]), [[ID1, 6], [ID2, 4]], "kept exactly as Meta sent them");
   assert.ok(pull.rows.every((r) => typeof r.campaignId === "string"));
-  // The same id twice in one hour is still a duplicate (and is refused).
-  const dup = hourlyGraph({ campaigns: [{ id: ID1, name: "Boundless V2" }], spend: (_d, h) => (h === 10 ? 600 : 0), mutate: (k, rows) => (k === "campaign-hourly" ? [...rows, rows[0]] : rows) });
-  await assert.rejects(pullMetaSpend(dup.get, "1111111111", NOW), /same campaign and hour twice/);
+  // The same id twice in one hour is a duplicate: that day is unconfirmed and the hour is counted once.
+  const dup = hourlyGraph({ campaigns: [{ id: ID1, name: "Boundless V2" }], spend: (_d, h) => (h === 10 ? 600 : 0), mutate: (k, rows) => (k === "campaign-hourly" && rows.length ? [...rows, rows[0]] : rows) });
+  const dp = await pullMetaSpend(dup.get, "1111111111", NOW);
+  const dupDay = dp.accountChecks.filter((c) => c.status !== "confirmed");
+  assert.equal(dupDay.length, 4, "one duplicated day per chunk");
+  assert.ok(dp.rows.every((r) => r.cost === 6), "never counted twice");
   // Reports see two campaigns with one name that month → the deal's campaign is ambiguous, so it stays unmatched.
   const ids = new Set(day.map((r) => r.campaignId));
   const camp = [{ month: "2026-12", name: "Boundless V2", spend: 10, ...(ids.size > 1 ? { ambiguous: true } : {}) }];

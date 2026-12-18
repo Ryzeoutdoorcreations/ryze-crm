@@ -1,0 +1,60 @@
+import "server-only";
+/**
+ * Reads what APEX and ATLAS need from the database and turns it into verified facts (./facts.ts). Read only.
+ * Test customers and Jobber history are left out, like every report screen.
+ */
+import { db } from "../db";
+import { azDay, takeSnapshot } from "../command-center/metrics";
+import { apexFacts, atlasFacts, type SalesSnapshot } from "./facts";
+import type { AgentKey, Fact } from "./core";
+
+const DAY = 86_400_000;
+
+export type AgentInput = { day: string; facts: Fact[]; snapshotId: string | null };
+
+/** APEX: the Command Center snapshot (taken fresh, stored only if it changed), targets and open sales alerts. */
+async function apexInput(userId: string | null, now: Date): Promise<AgentInput> {
+  const snap = await takeSnapshot(userId, now);
+  const [targets, alerts] = await Promise.all([
+    db.companyTarget.findMany({ select: { key: true, userId: true, value: true } }),
+    db.businessAlert.findMany({ where: { status: "open" }, orderBy: [{ severity: "asc" }, { firstSeenAt: "asc" }], select: { id: true, rule: true, severity: true, title: true, link: true } }),
+  ]);
+  return { day: azDay(now), facts: apexFacts(snap.data as unknown as SalesSnapshot, targets, alerts, now), snapshotId: snap.id };
+}
+
+/** ATLAS: open production jobs, crew visits in the next 14 days, permits, POs and finished jobs still owed. */
+async function atlasInput(now: Date): Promise<AgentInput> {
+  const ours = { jobberId: null, customer: { isTest: false } };
+  const jobs = await db.job.findMany({
+    where: { ...ours, stage: { is: { pipeline: "PRODUCTION", isWon: false, isLost: false } }, serviceCall: { is: null } },
+    select: { id: true, number: true, stageEnteredAt: true, contractValue: true, customer: { select: { displayName: true } },
+      stage: { select: { key: true, name: true, staleAfterDays: true } }, projectManager: { select: { name: true } } },
+  });
+  const ids = jobs.map((j) => j.id);
+  const [visits, permits, pos, finished] = await Promise.all([
+    db.visit.findMany({ where: { startAt: { gte: now, lt: new Date(now.getTime() + 14 * DAY) }, status: { not: "cancelled" }, job: ours },
+      select: { id: true, jobId: true, startAt: true, endAt: true, allDay: true, job: { select: { number: true, customer: { select: { displayName: true } } } }, assignments: { select: { crewMember: { select: { name: true } } } } } }),
+    db.jobPermit.findMany({ where: { jobId: { in: ids }, status: { not: "approved" } }, select: { jobId: true, name: true, status: true, submittedAt: true } }),
+    db.purchaseOrder.findMany({ where: { jobId: { in: ids }, status: { not: "cancelled" } }, select: { jobId: true, number: true, status: true, neededBy: true, deliveryNote: true, vendor: { select: { name: true } } } }),
+    // Finished = in Completed/Payment Pending. Owed = invoice balance; no invoice at all is flagged separately.
+    db.job.findMany({ where: { ...ours, stage: { is: { pipeline: "PRODUCTION", key: "payment_pending" } } },
+      select: { id: true, number: true, customer: { select: { displayName: true } }, invoices: { where: { status: { notIn: ["void", "draft"] } }, select: { balance: true } } } }),
+  ]);
+  return {
+    day: azDay(now), snapshotId: null,
+    facts: atlasFacts({
+      now,
+      jobs: jobs.map((j) => ({ id: j.id, number: j.number, customer: j.customer.displayName, stageKey: j.stage?.key ?? "", stageName: j.stage?.name ?? "", staleAfterDays: j.stage?.staleAfterDays ?? null,
+        stageEnteredAt: j.stageEnteredAt, projectManager: j.projectManager?.name ?? null, contractValue: Number(j.contractValue) })),
+      visits: visits.filter((v) => v.startAt).map((v) => ({ id: v.id, jobId: v.jobId, jobNumber: v.job?.number ?? null, customer: v.job?.customer.displayName ?? null, startAt: v.startAt!, endAt: v.endAt, allDay: v.allDay,
+        crew: v.assignments.map((a) => a.crewMember.name) })),
+      permits,
+      pos: pos.map((p) => ({ jobId: p.jobId, number: p.number, status: p.status, neededBy: p.neededBy, vendor: p.vendor?.name ?? null, deliveryNote: p.deliveryNote })),
+      owed: finished.map((j) => ({ jobId: j.id, number: j.number, customer: j.customer.displayName, invoiced: j.invoices.length > 0,
+        balance: Math.round(j.invoices.reduce((a, i) => a + Number(i.balance), 0) * 100) / 100 }))
+        .filter((x) => !x.invoiced || x.balance > 0),
+    }),
+  };
+}
+
+export const agentInput = (key: AgentKey, userId: string | null, now = new Date()) => (key === "apex" ? apexInput(userId, now) : atlasInput(now));

@@ -14,10 +14,9 @@
  *   - lead resource names are checked before they go into a query;
  *   - the note says when Google has credited a lead. It never states a dollar price: the Google Ads API has no
  *     per-lead charge amount (only lead_charged true/false and credit_details.credit_state).
- *   - safety review 2026-12-17 (David): GoHighLevel's upsert REPLACES every tag on an existing contact and overwrites its
- *     name/source. So the contact body carries no tags and no "LSA Lead" placeholder name; tags are added with the
- *     additive Add Tags call, and only to a contact this sync just created. Contacts that already exist in GoHighLevel
- *     (e.g. the lead already came in through the existing LSA path) are left alone. See run.ts.
+ *   - safety reviews 2026-12-17 (David): no upsert (it REPLACES all tags and overwrites fields on a contact that turns
+ *     out to exist) and no opportunity. Writing to GoHighLevel at all is OFF in code (review mode) until ownership and
+ *     retry safety are proven; see run.ts.
  *
  * Everything here is tested with fixtures in src/lib/lsa-ghl/__tests__.
  */
@@ -83,6 +82,13 @@ export function leadsQuery(since: Date, timeZone: string) {
 FROM local_services_lead
 WHERE local_services_lead.creation_date_time >= '${gaqlDateTime(since, timeZone)}'
 ORDER BY local_services_lead.creation_date_time ASC`;
+}
+
+/** The same lead fields for specific lead ids (re-reading stranded or failed leads that fell out of the time window). */
+export function leadsByIdQuery(ids: string[]) {
+  const ok = [...new Set(ids.filter((i) => /^\d+$/.test(i)))];
+  if (!ok.length) return null;
+  return leadsQuery(new Date(0), "UTC").replace(/WHERE[\s\S]*$/, `WHERE local_services_lead.id IN (${ok.join(", ")})`);
 }
 
 const RESOURCE = /^customers\/\d+\/localServicesLeads\/\d+$/;
@@ -178,7 +184,7 @@ export function splitName(full: string) {
 /** "lsa phone call", "lsa message", "lsa booking"… (the script's per-type tag). */
 export const typeTag = (type: string) => `lsa ${type.replace(/_/g, " ").toLowerCase()}`;
 
-export type SyncConfig = { locationId: string; tags: readonly string[]; source: string; pipelineId?: string | null; stageId?: string | null };
+export type SyncConfig = { locationId: string; tags: readonly string[]; source: string };
 
 export type SkipReason = "status" | "no_contact" | "already_synced";
 export function skipReason(lead: LsaLead): SkipReason | null {
@@ -188,8 +194,9 @@ export function skipReason(lead: LsaLead): SkipReason | null {
 }
 
 /**
- * Body for POST /contacts/upsert. No tags (upsert would replace all of an existing contact's tags) and no placeholder
- * name (it would overwrite a real one if the contact turned out to exist). Tags go on separately via tagsFor().
+ * Body for POST /contacts/ (create; used only if contact writes are ever enabled). Create never changes an existing
+ * contact: with duplicates off it fails (400) instead. No tags here (added separately, only to a contact this sync
+ * created) and no placeholder name.
  */
 export function buildContact(lead: LsaLead, cfg: SyncConfig) {
   const { first, last } = splitName(lead.name);
@@ -228,20 +235,6 @@ export function buildNote(lead: LsaLead, convos: LsaConversation[]) {
     }
   }
   return lines.join("\n");
-}
-
-export function buildOpportunity(lead: LsaLead, contactId: string, cfg: SyncConfig) {
-  if (!cfg.pipelineId || !cfg.stageId) return null;
-  const { first, last } = splitName(lead.name);
-  return {
-    locationId: cfg.locationId,
-    pipelineId: cfg.pipelineId,
-    pipelineStageId: cfg.stageId,
-    contactId,
-    name: `${`${first} ${last}`.trim() || "LSA lead"} - LSA`,
-    status: "open",
-    source: cfg.source,
-  };
 }
 
 /** Where the next run starts: a backfill of N days, or the last good run minus the overlap, or (first run) just the overlap. */

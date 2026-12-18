@@ -1,5 +1,4 @@
--- LSA → GoHighLevel lead sync dedupe/progress table (off by default). Additive only. Never applied to the live database
--- (branch only), so it was edited in place on 2026-12-17 rather than adding a second migration.
+-- LSA → GoHighLevel lead sync dedupe table (off by default). Additive only.
 CREATE TABLE "LsaGhlSync" (
     "id" TEXT NOT NULL,
     "lsaLeadId" TEXT NOT NULL,
@@ -7,11 +6,8 @@ CREATE TABLE "LsaGhlSync" (
     "status" TEXT NOT NULL,
     "reason" TEXT,
     "leadType" TEXT,
-    "claimedBy" TEXT,
     "ghlContactId" TEXT,
     "ghlNew" BOOLEAN NOT NULL DEFAULT false,
-    "tagsAdded" BOOLEAN NOT NULL DEFAULT false,
-    "noteAdded" BOOLEAN NOT NULL DEFAULT false,
     "opportunity" BOOLEAN NOT NULL DEFAULT false,
     "attempts" INTEGER NOT NULL DEFAULT 0,
     "error" TEXT,

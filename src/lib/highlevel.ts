@@ -105,7 +105,7 @@ export async function ghlStatus() {
 }
 
 // ── Used only by the LSA → GoHighLevel sync (src/lib/lsa-ghl), which is off by default. Token scopes it needs:
-// contacts.readonly (lookup), contacts.write (upsert, add tags, notes), opportunities.write only if a pipeline + stage are set.
+// contacts.readonly (lookup) in review mode; contacts.write (create, add tags, notes) only if writes are ever enabled.
 // Errors carry the HTTP status ("HighLevel 429: …") so the sync can tell a rate limit from a real failure.
 async function lsaCall<T>(path: string, init: RequestInit = {}) {
   if (!(await integrationOn("highlevel"))) throw new Error(switchedOffMessage("highlevel"));
@@ -121,11 +121,13 @@ export async function ghlFindDuplicate(p: { phone?: string | null; email?: strin
   const r = await lsaCall<{ contact?: { id?: string } | null }>(`/contacts/search/duplicate?locationId=${loc()}&${q}`);
   return r.contact?.id ?? null;
 }
-/** POST /contacts/upsert. Send no tags here: on an existing contact GoHighLevel REPLACES all its tags. `isNew` is GoHighLevel's "new" flag. */
-export async function ghlUpsertContact(body: Record<string, unknown>) {
-  if ("tags" in body) throw new Error("Don't send tags with upsert (it replaces existing tags); use ghlAddTags.");
-  const r = await lsaCall<{ contact?: { id?: string }; new?: boolean }>("/contacts/upsert", { method: "POST", body: JSON.stringify(body) });
-  return { contactId: r.contact?.id ?? "", isNew: r.new === true };
+/**
+ * POST /contacts/ (create). Never changes an existing contact: with duplicates off GoHighLevel answers 400 and saves
+ * nothing. No Idempotency-Key exists, so a timed-out create must never be retried blindly (the sync sends it to review).
+ */
+export async function ghlCreateContact(body: Record<string, unknown>) {
+  const r = await lsaCall<{ contact?: { id?: string } }>("/contacts/", { method: "POST", body: JSON.stringify(body) });
+  return { contactId: r.contact?.id ?? "" };
 }
 /** Adds tags, keeping the contact's other tags. */
 export async function ghlAddTags(contactId: string, tags: string[]) {
@@ -133,7 +135,4 @@ export async function ghlAddTags(contactId: string, tags: string[]) {
 }
 export async function ghlAddNote(contactId: string, body: string) {
   await lsaCall(`/contacts/${encodeURIComponent(contactId)}/notes`, { method: "POST", body: JSON.stringify({ body }) });
-}
-export async function ghlCreateOpportunity(body: Record<string, unknown>) {
-  await lsaCall("/opportunities/", { method: "POST", body: JSON.stringify(body) });
 }

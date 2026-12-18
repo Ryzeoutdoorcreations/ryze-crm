@@ -3,25 +3,27 @@
  * read-only SELECT queries; no second Google connection), the existing GoHighLevel keys (GHL_TOKEN, GHL_LOCATION_ID),
  * and the LsaGhlSync table for dedupe.
  *
- * OFF BY DEFAULT. A real run (one that writes to GoHighLevel) needs ALL of:
+ * REVIEW MODE ONLY: WRITE_MODE below is "off", so a run never writes to GoHighLevel. It reads Google, looks each lead up
+ * in GoHighLevel and RyzeOS (reads), and records in_ghl / missing_in_ghl / needs_review for a person to check.
+ * Turning writes on needs a code change after ownership and retry safety are proven (see run.ts), not a setting.
+ *
+ * OFF BY DEFAULT. A real (non-preview) review run needs ALL of:
  *   1. Netlify env LSA_GHL_SYNC_ENABLED = "true";
  *   2. the Owner's switch in Settings > Integrations > Google Ads + LSA > "LSA leads → GoHighLevel" (Setting lsaghl.config);
  *   3. Google Ads connected with an account picked, and HighLevel keys set; neither switched off.
  * Nothing runs it on a schedule yet. To schedule it later, add a Netlify scheduled function that calls runLsaGhlSync()
  * (see docs/lsa-ghl-sync.md). A dry run (preview) only needs Google connected; it reads Google and sends nothing.
  *
- * How it avoids a double RyzeOS lead: this sync never creates RyzeOS customers. It only puts the lead in GoHighLevel;
- * GoHighLevel's existing "Contact Created" workflow then posts it to /api/public/highlevel/lead like every other lead
- * (its source "Google LSA" makes the RyzeOS source "Google LSA"). The LSA lead id stays linked through
- * LsaGhlSync.lsaLeadId → LsaLead.googleId (charged / credited) and LsaGhlSync.ghlContactId → Customer.ghlContactId.
+ * It never creates RyzeOS customers and never changes the GoHighLevel lead webhook or any other intake path.
  */
 import "server-only";
 import { Prisma } from "@prisma/client";
 import { db } from "../db";
 import { adsReady, adsSearch, getAdsConfig } from "../google-ads";
-import { ghlAddNote, ghlAddTags, ghlCreateOpportunity, ghlFindDuplicate, ghlKeysSet, ghlReady, ghlUpsertContact } from "../highlevel";
+import { ghlAddNote, ghlAddTags, ghlCreateContact, ghlFindDuplicate, ghlKeysSet, ghlReady } from "../highlevel";
+import { phoneKey } from "./core";
 import { DEFAULT_SOURCE, DEFAULT_TAGS, type LsaLead } from "./core";
-import { runSync, type GhlApi, type LeadStore, type Progress, type RunResult } from "./run";
+import { runSync, type CrmLookup, type GhlApi, type LeadStore, type Progress, type RunResult, type Step, type WriteMode } from "./run";
 
 export const ENV_FLAG = "LSA_GHL_SYNC_ENABLED";
 const CONFIG_KEY = "lsaghl.config";
@@ -29,16 +31,13 @@ const CURSOR_KEY = "lsaghl.cursor"; // last run with no failures (where the next
 const LAST_KEY = "lsaghl.lastRun"; // summary of the last run, for Settings
 const LOCK_KEY = "lsaghl.lock"; // one run at a time (lease)
 // A pending lead is only taken over after this long; well past the 10-minute run lock, so a slow run never loses its lead.
-const STALE_PENDING_MS = 60 * 60_000;
-const DONE = ["synced", "skipped", "exists_in_ghl", "needs_review", "gave_up"];
+const DONE = ["synced", "skipped", "in_ghl", "missing_in_ghl", "needs_review", "gave_up"];
+/** GoHighLevel writes: off. See the header and run.ts; changing this is a reviewed code change, never a setting. */
+const WRITE_MODE: WriteMode = "off";
 const DEFAULT_TZ = "America/Phoenix";
 
-/**
- * existingContact: what to do when the lead's contact is already in GoHighLevel. "skip" (default) changes nothing.
- * "note" adds only the details note; not offered in Settings until the live workflows are checked for a "note added" trigger.
- */
-export type LsaGhlConfig = { enabled: boolean; pipelineId: string; stageId: string; settleMinutes: number; existingContact: "skip" | "note" };
-export type LsaGhlLastRun = { at: string; dryRun: boolean; ok: boolean; found?: number; synced?: number; existing?: number; review?: number; skipped?: number; already?: number; deferred?: number; failed?: number; gaveUp?: number; error?: string | null };
+export type LsaGhlConfig = { enabled: boolean; settleMinutes: number };
+export type LsaGhlLastRun = { at: string; dryRun: boolean; ok: boolean; found?: number; synced?: number; inGhl?: number; missing?: number; review?: number; skipped?: number; already?: number; deferred?: number; failed?: number; gaveUp?: number; error?: string | null };
 
 async function readJson<T>(key: string): Promise<T | null> {
   const row = await db.setting.findUnique({ where: { key } });
@@ -52,11 +51,12 @@ async function writeJson(key: string, value: unknown, userId?: string | null) {
 
 export const envEnabled = () => process.env[ENV_FLAG]?.trim().toLowerCase() === "true";
 export async function getLsaGhlConfig(): Promise<LsaGhlConfig> {
-  return { enabled: false, pipelineId: "", stageId: "", settleMinutes: 15, existingContact: "skip", ...((await readJson<Partial<LsaGhlConfig>>(CONFIG_KEY)) ?? {}) };
+  const saved = (await readJson<Partial<LsaGhlConfig>>(CONFIG_KEY)) ?? {};
+  return { enabled: saved.enabled === true, settleMinutes: typeof saved.settleMinutes === "number" && saved.settleMinutes >= 15 ? saved.settleMinutes : 15 };
 }
 export async function saveLsaGhlConfig(c: Partial<LsaGhlConfig>, userId: string) {
   const cur = await getLsaGhlConfig();
-  const next: LsaGhlConfig = { ...cur, enabled: c.enabled ?? cur.enabled, pipelineId: (c.pipelineId ?? cur.pipelineId).trim(), stageId: (c.stageId ?? cur.stageId).trim() };
+  const next: LsaGhlConfig = { ...cur, enabled: c.enabled ?? cur.enabled };
   await writeJson(CONFIG_KEY, next, userId);
   return next;
 }
@@ -74,13 +74,14 @@ export async function lsaGhlStatus() {
   if (!ghlKeysSet()) missing.push("GHL_TOKEN and GHL_LOCATION_ID in Netlify");
   else if (!ghl) missing.push("HighLevel switched on");
   return {
-    cfg, env: envEnabled(), adsReady: ads && !!adsCfg.customerId, ghlReady: ghl, last, missing, live: missing.length === 0,
+    cfg, env: envEnabled(), writeMode: WRITE_MODE, adsReady: ads && !!adsCfg.customerId, ghlReady: ghl, last, missing, live: missing.length === 0,
     counts: Object.fromEntries((counts as { status: string; _count: { _all: number } }[]).map((c) => [c.status, c._count._all])) as Record<string, number>,
   };
 }
 
-const progressOf = (r: { ghlContactId: string | null; ghlNew: boolean; tagsAdded: boolean; noteAdded: boolean; opportunity: boolean; attempts: number }): Progress =>
-  ({ ghlContactId: r.ghlContactId, ghlNew: r.ghlNew, tagsAdded: r.tagsAdded, noteAdded: r.noteAdded, opportunity: r.opportunity, attempts: r.attempts });
+type SyncRow = { ghlContactId: string | null; owned: boolean; tagsAdded: boolean; noteAdded: boolean; inflight: string | null; attempts: number };
+const progressOf = (r: SyncRow): Progress =>
+  ({ ghlContactId: r.ghlContactId, owned: r.owned, tagsAdded: r.tagsAdded, noteAdded: r.noteAdded, inflight: (r.inflight as Step | null) ?? null, attempts: r.attempts });
 
 export function dbStore(accountId: string): LeadStore {
   const mine = (l: LsaLead, runId: string) => ({ lsaLeadId: l.id, claimedBy: runId, status: "pending" });
@@ -109,11 +110,8 @@ export function dbStore(accountId: string): LeadStore {
         return progressOf(r);
       } catch (e) {
         if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002")) throw e;
-        // Already there: take it back only if the last try failed, or a run died mid-send long ago.
-        const r = await db.lsaGhlSync.updateMany({
-          where: { lsaLeadId: l.id, OR: [{ status: "failed" }, { status: "pending", updatedAt: { lt: new Date(Date.now() - STALE_PENDING_MS) } }] },
-          data: { status: "pending", claimedBy: runId, error: null, attempts: { increment: 1 } },
-        });
+        // Already there: only a failed one can be taken back (stale pending rows are settled by sweep first).
+        const r = await db.lsaGhlSync.updateMany({ where: { lsaLeadId: l.id, status: "failed" }, data: { status: "pending", claimedBy: runId, error: null, attempts: { increment: 1 } } });
         if (r.count !== 1) return null;
         const row = await db.lsaGhlSync.findUnique({ where: { lsaLeadId: l.id } });
         return row ? progressOf(row) : null;
@@ -121,16 +119,26 @@ export function dbStore(accountId: string): LeadStore {
     },
     async saveProgress(l, runId, p) {
       const r = await db.lsaGhlSync.updateMany({ where: mine(l, runId), data: p });
-      if (r.count !== 1) throw new Error("Another run took this lead over; stopping it here.");
+      if (r.count !== 1) throw new Error("This run no longer holds the lead; stopping here.");
     },
-    async finish(l, runId, status, reason) {
-      await db.lsaGhlSync.updateMany({ where: mine(l, runId), data: { status, reason: reason ?? null, claimedBy: null, error: null } });
+    async finish(l, runId, status, reason, contactId) {
+      await db.lsaGhlSync.updateMany({ where: mine(l, runId), data: { status, reason, claimedBy: null, error: null, ...(contactId ? { ghlContactId: contactId } : {}) } });
     },
     async markSkipped(l, reason) {
       await db.lsaGhlSync.upsert({ where: { lsaLeadId: l.id }, update: {}, create: { lsaLeadId: l.id, accountId, status: "skipped", reason, leadType: l.type } });
     },
     async markFailed(l, runId, error, gaveUp) {
       await db.lsaGhlSync.updateMany({ where: mine(l, runId), data: { status: gaveUp ? "gave_up" : "failed", error, claimedBy: null } });
+    },
+    async sweep(staleMs) {
+      const cutoff = new Date(Date.now() - staleMs);
+      // A run died holding these. A write in flight may or may not have reached GoHighLevel: review, never retry.
+      const toReview = await db.lsaGhlSync.updateMany({ where: { status: "pending", updatedAt: { lt: cutoff }, inflight: { not: null } },
+        data: { status: "needs_review", reason: "a run stopped during a GoHighLevel write; it may or may not have been saved", claimedBy: null } });
+      // Nothing in flight: safe to try again.
+      await db.lsaGhlSync.updateMany({ where: { status: "pending", updatedAt: { lt: cutoff }, inflight: null }, data: { status: "failed", error: "a run stopped before finishing", claimedBy: null } });
+      const failed = await db.lsaGhlSync.findMany({ where: { status: "failed", accountId }, select: { lsaLeadId: true }, take: 200 });
+      return { toReview: toReview.count, retryIds: failed.map((f) => f.lsaLeadId) };
     },
     async lastRun() {
       const c = await readJson<{ at: string }>(CURSOR_KEY);
@@ -142,16 +150,27 @@ export function dbStore(accountId: string): LeadStore {
 
 const ghlApi: GhlApi = {
   findContacts: async ({ phone, email }) => ({ byPhone: phone ? await ghlFindDuplicate({ phone }) : null, byEmail: email ? await ghlFindDuplicate({ email }) : null }),
-  upsertContact: (b) => ghlUpsertContact(b),
+  createContact: (b) => ghlCreateContact(b),
   addTags: (id, tags) => ghlAddTags(id, tags),
   addNote: (id, body) => ghlAddNote(id, body),
-  createOpportunity: (b) => ghlCreateOpportunity(b),
 };
 const never = async (): Promise<never> => { throw new Error("dry run: GoHighLevel must not be called"); };
 /** Stand-in for dry runs: any call is a bug, so it throws. */
-const noGhl: GhlApi = { findContacts: never, upsertContact: never, addTags: never, addNote: never, createOpportunity: never };
+const noGhl: GhlApi = { findContacts: never, createContact: never, addTags: never, addNote: never };
+
+/** RyzeOS customers with this phone (last 10 digits, phone or phone2) or email. Read only. */
+const crmLookup: CrmLookup = async ({ phone, email }) => {
+  const key = phoneKey(phone);
+  const ors = [
+    ...(key ? [{ phone: { contains: key.slice(-4) } }, { phone2: { contains: key.slice(-4) } }] : []),
+    ...(email ? [{ email: { equals: email, mode: "insensitive" as const } }] : []),
+  ];
+  if (!ors.length) return 0;
+  const rows = await db.customer.findMany({ where: { OR: ors }, select: { phone: true, phone2: true, email: true }, take: 100 });
+  return rows.filter((c) => (key && (phoneKey(c.phone) === key || phoneKey(c.phone2) === key)) || (email && c.email?.toLowerCase() === email.toLowerCase())).length;
+};
 /** Dry runs read the dedupe table but never write it. */
-const readOnly = (s: LeadStore): LeadStore => ({ ...s, acquireLock: async () => true, releaseLock: async () => {}, claim: async () => null, saveProgress: async () => {}, finish: async () => {}, markSkipped: async () => {}, markFailed: async () => {}, setLastRun: async () => {} });
+const readOnly = (s: LeadStore): LeadStore => ({ ...s, acquireLock: async () => true, releaseLock: async () => {}, claim: async () => null, saveProgress: async () => {}, finish: async () => {}, markSkipped: async () => {}, markFailed: async () => {}, sweep: async () => ({ toReview: 0, retryIds: [] }), setLastRun: async () => {} });
 
 /**
  * One run. dryRun = preview: reads Google (needs Google connected), builds what would be sent, sends and saves nothing.
@@ -167,12 +186,13 @@ export async function runLsaGhlSync(opt: { dryRun: boolean; days?: number | null
     const res = await runSync({
       ads: (q) => adsSearch(ads.customerId, q, ads.loginCustomerId || undefined),
       ghl: opt.dryRun ? noGhl : ghlApi,
+      crm: crmLookup,
       store: opt.dryRun ? readOnly(store) : store,
     }, {
-      dryRun: opt.dryRun, days: opt.days, timeZone: ads.timeZone || DEFAULT_TZ, settleMinutes: st.cfg.settleMinutes, existingContact: st.cfg.existingContact,
-      config: { locationId: process.env.GHL_LOCATION_ID?.trim() ?? "", tags: DEFAULT_TAGS, source: DEFAULT_SOURCE, pipelineId: st.cfg.pipelineId || null, stageId: st.cfg.stageId || null },
+      dryRun: opt.dryRun, days: opt.days, timeZone: ads.timeZone || DEFAULT_TZ, settleMinutes: st.cfg.settleMinutes, writeMode: WRITE_MODE,
+      config: { locationId: process.env.GHL_LOCATION_ID?.trim() ?? "", tags: DEFAULT_TAGS, source: DEFAULT_SOURCE },
     });
-    if (!res.locked) await writeJson(LAST_KEY, { at: new Date().toISOString(), dryRun: opt.dryRun, ok: res.failed === 0 && res.gaveUp === 0, found: res.found, synced: res.synced, existing: res.existing,
+    if (!res.locked) await writeJson(LAST_KEY, { at: new Date().toISOString(), dryRun: opt.dryRun, ok: res.failed === 0 && res.gaveUp === 0, found: res.found, synced: res.synced, inGhl: res.inGhl, missing: res.missing,
       review: res.review, skipped: res.skipped, already: res.already, deferred: res.deferred, failed: res.failed, gaveUp: res.gaveUp,
       error: res.errors[0]?.error ?? res.conversationsError } satisfies LsaGhlLastRun, opt.userId);
     return res;
@@ -183,8 +203,11 @@ export async function runLsaGhlSync(opt: { dryRun: boolean; days?: number | null
   }
 }
 
-// Cost per lead: this table is the certain link LSA lead → GoHighLevel contact → RyzeOS customer, but only where
-// status = "synced" AND ghlNew = true (this sync created that contact). A contact that already existed ("exists_in_ghl")
-// may be a different inquiry by the same household, so it is not a certain match. Matching leads to deals belongs
-// to the reporting code (src/lib/reports.ts / ad-spend.ts), not here.
-export const certainLinkWhere = { status: "synced", ghlNew: true } as const;
+// Cost per lead: in review mode no row is a certain LSA lead → customer link. "in_ghl" only means some GoHighLevel contact
+// has that phone/email (could be someone else in the household). Matching leads to deals belongs to the reporting code.
+
+/** Rows a person should look at (no contact details stored here; open the LSA lead in Google by its id). */
+export async function lsaGhlReviewList(take = 20) {
+  return db.lsaGhlSync.findMany({ where: { status: { in: ["needs_review", "missing_in_ghl", "gave_up"] } }, orderBy: { updatedAt: "desc" }, take,
+    select: { lsaLeadId: true, status: true, reason: true, leadType: true, error: true, updatedAt: true } });
+}

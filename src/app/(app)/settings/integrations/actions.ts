@@ -203,24 +203,22 @@ export async function googleAdsDisconnectAction() {
 
 const lsaBack = (q: string): never => redirect(`/settings/integrations?${q}#lsaghl`);
 
-/** Owner: the switch + optional GoHighLevel pipeline/stage. The switch alone sends nothing: LSA_GHL_SYNC_ENABLED must be true too. */
+/** Owner: the review-check switch. Alone it does nothing: LSA_GHL_SYNC_ENABLED must be true too, and nothing is scheduled. */
 export async function lsaGhlConfigAction(f: FormData) {
   const { user } = await requireOwner();
   const { saveLsaGhlConfig, lsaGhlStatus } = await import("@/lib/lsa-ghl/server");
-  const pipelineId = String(f.get("pipelineId") ?? "").trim(), stageId = String(f.get("stageId") ?? "").trim();
-  if (!!pipelineId !== !!stageId) lsaBack(`error=${encodeURIComponent("Fill in both the pipeline ID and the stage ID, or leave both blank.")}`);
-  const cfg = await saveLsaGhlConfig({ enabled: f.get("enabled") === "on", pipelineId, stageId }, user.id);
+  const cfg = await saveLsaGhlConfig({ enabled: f.get("enabled") === "on" }, user.id);
   await audit(user.id, "integration", "lsaghl", "config", cfg);
   const st = await lsaGhlStatus();
-  lsaBack(`ok=${encodeURIComponent(st.live ? "Saved. LSA → GoHighLevel is on (it runs when its schedule is added)." : `Saved. Still off until: ${st.missing.join(", ")}.`)}`);
+  lsaBack(`ok=${encodeURIComponent(st.live ? "Saved. The LSA check is on (review only; it runs when a schedule is added)." : `Saved. Still off until: ${st.missing.join(", ")}.`)}`);
 }
 
-/** Owner: reads the last 7 days of LSA leads from Google and counts what would be sent. Sends nothing, saves nothing but the summary. */
+/** Owner: reads the last 7 days of LSA leads from Google and counts what would be checked. Calls nothing in GoHighLevel, saves nothing but the summary. */
 export async function lsaGhlPreviewAction() {
   const { user } = await requireOwner();
   const { runLsaGhlSync } = await import("@/lib/lsa-ghl/server");
   const r = await runLsaGhlSync({ dryRun: true, days: 7, userId: user.id });
   await audit(user.id, "integration", "lsaghl", "preview", "error" in r ? { error: r.error } : { found: r.found, wouldSend: r.previews.length, skipped: r.skipped, already: r.already });
   lsaBack("error" in r ? `error=${encodeURIComponent(r.error)}`
-    : `ok=${encodeURIComponent(`Preview (nothing sent): ${r.found} LSA leads in the last 7 days, ${r.previews.length} would be checked against GoHighLevel and sent only if that person isn't there yet, ${r.skipped} skipped (wiped out, disabled or no phone/email), ${r.deferred} too new or over the limit, ${r.already} already handled.`)}`);
+    : `ok=${encodeURIComponent(`Preview (nothing sent): ${r.found} LSA leads in the last 7 days, ${r.previews.length} would be checked against GoHighLevel (review only, nothing is written there), ${r.skipped} skipped (wiped out, disabled or no phone/email), ${r.deferred} too new or over the limit, ${r.already} already handled.`)}`);
 }

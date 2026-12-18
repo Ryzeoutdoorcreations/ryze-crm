@@ -20,16 +20,27 @@ const lead = (id: string) => ({ id, resourceName: "", type: "PHONE_CALL", status
   const wins = (await Promise.all(Array.from({ length: 10 }, (_, i) => s.claim(lead("L1"), `run${i}`)))).filter(Boolean);
   assert.equal(wins.length, 1);
   const winner = (await db.lsaGhlSync.findUnique({ where: { lsaLeadId: "L1" } }))!.claimedBy!;
-  await s.saveProgress(lead("L1"), winner, { ghlContactId: "c1", ghlNew: true, tagsAdded: true });
-  await assert.rejects(s.saveProgress(lead("L1"), "intruder", { noteAdded: true }));
-  await s.markFailed(lead("L1"), winner, "HighLevel 500", false);
-  // retry: progress comes back, attempts counted
-  const p = await s.claim(lead("L1"), "retry");
-  assert.equal(p!.ghlContactId, "c1"); assert.equal(p!.tagsAdded, true); assert.equal(p!.noteAdded, false); assert.equal(p!.attempts, 2);
-  await s.finish(lead("L1"), "retry", "synced");
-  assert.equal(await s.claim(lead("L1"), "again"), null);
-  assert.deepEqual([...(await s.handled(["L1", "L2"]))], ["L1"]);
-  await s.markSkipped(lead("L2"), "status"); assert.equal((await s.handled(["L2"])).size, 1);
+  await s.saveProgress(lead("L1"), winner, { inflight: "create" });
+  await assert.rejects(s.saveProgress(lead("L1"), "intruder", { inflight: null }));
+  // A pending row is never taken over by claim, however old (sweep decides).
+  await db.$executeRaw`UPDATE "LsaGhlSync" SET "updatedAt" = now() - interval '2 hours' WHERE "lsaLeadId" = 'L1'`;
+  assert.equal(await s.claim(lead("L1"), "late"), null);
+  // Stale pending WITH a write in flight → needs_review; WITHOUT → failed and listed for re-reading.
+  await s.claim(lead("L2"), "deadrun");
+  await db.$executeRaw`UPDATE "LsaGhlSync" SET "updatedAt" = now() - interval '2 hours' WHERE "lsaLeadId" = 'L2'`;
+  await s.claim(lead("L3"), "liverun"); // fresh: left alone
+  const sw = await s.sweep(60 * 60_000);
+  assert.equal(sw.toReview, 1);
+  assert.deepEqual(sw.retryIds, ["L2"]);
+  assert.equal((await db.lsaGhlSync.findUnique({ where: { lsaLeadId: "L1" } }))!.status, "needs_review");
+  assert.equal((await db.lsaGhlSync.findUnique({ where: { lsaLeadId: "L3" } }))!.status, "pending");
+  // Retry of a failed row: progress comes back, attempts counted, then finished rows are never claimed again.
+  const p = await s.claim(lead("L2"), "retry");
+  assert.equal(p!.attempts, 2); assert.equal(p!.inflight, null);
+  await s.finish(lead("L2"), "retry", "missing_in_ghl", "not in GoHighLevel");
+  assert.equal(await s.claim(lead("L2"), "again"), null);
+  assert.deepEqual([...(await s.handled(["L1", "L2", "L3"]))].sort(), ["L1", "L2"]);
+  await s.markSkipped(lead("L4"), "status"); assert.equal((await s.handled(["L4"])).size, 1);
   await s.setLastRun(new Date("2026-12-17T04:45:00Z")); assert.equal((await s.lastRun())!.toISOString(), "2026-12-17T04:45:00.000Z");
   await db.lsaGhlSync.deleteMany({}); await db.setting.deleteMany({ where: { key: { startsWith: "lsaghl." } } });
   console.log("DB store checks passed (local Postgres)");

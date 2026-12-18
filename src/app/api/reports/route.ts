@@ -2,7 +2,7 @@
 import { getSession } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import {
-  AGING, REPORT_TABS, leadSourceReport, monthLabel, moneyReport, productionReport, profitReport, reportPeriod, reportTabsFor,
+  AGING, REPORT_TABS, leadCostReport, leadSourceReport, monthLabel, moneyReport, productionReport, profitReport, reportPeriod, reportTabsFor,
   reviewsReport, salesReport, setterReport, type ReportTab,
 } from "@/lib/reports";
 import { leadQualityReport } from "@/lib/qualify-report";
@@ -94,9 +94,17 @@ async function build(tab: ReportTab, p: ReturnType<typeof reportPeriod>, me: { i
   }
   if (tab === "sources") {
     const r = await leadSourceReport(p);
-    return [["Source", "Leads", "Sat", "Sold", "Close rate (%)", "Revenue ($)", "Spend ($)", "of which booth fees ($)", "Cost per lead ($)", "Cost per sale ($)", "Revenue per $1 spent"],
-      ...r.rows.map((x) => [x.name, x.leads, x.sat, x.sold, x.closeRate, x.revenue, x.spend, x.boothFees, x.costPerLead, x.costPerSale, x.roi]),
-      ["All sources", r.total.leads, r.total.sat, r.total.sold, r.total.closeRate, r.total.revenue, r.total.spend, null, r.total.costPerLead, r.total.costPerSale, r.total.roi]];
+    return [["Source", "Leads", "Sat", "Sold", "Close rate (%)", "Revenue ($)", "Spend ($)", "of which booth fees ($)", "of which from Google Ads ($)", "Typed spend not used ($)", "Cost per lead ($)", "Cost per sale ($)", "Revenue per $1 spent"],
+      ...r.rows.map((x) => [x.name, x.leads, x.sat, x.sold, x.closeRate, x.revenue, x.spend, x.boothFees, x.syncedSpend, x.typedIgnored, x.costPerLead, x.costPerSale, x.roi]),
+      ["All sources", r.total.leads, r.total.sat, r.total.sold, r.total.closeRate, r.total.revenue, r.total.spend, null, null, null, r.total.costPerLead, r.total.costPerSale, r.total.roi]];
+  }
+  if (tab === "leads") {
+    const r = await leadCostReport(p);
+    return [["Customer", "Came in", "Source", "Campaign / ad", "Cost ($)", "How the cost was worked out", "LSA lead type", "Sat", "Sold", "Revenue ($)"],
+      ...r.rows.map((x) => [x.customer, x.day, x.source, x.campaign, x.cost, x.basisLabel, x.lsaType, x.sat ? "Yes" : "No", x.sold ? "Yes" : "No", x.revenue]),
+      ["All leads", null, null, null, r.total.cost, null, null, r.total.sat, r.total.sold, null], blank,
+      ["Google LSA leads not tied to a deal"], ["Name", "Came in", "Phone", "Type", "Charged", "Why not tied"],
+      ...r.unmatched.map((u) => [u.name, u.receivedAt.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }), u.phone, u.leadType, u.creditState === "CREDITED" ? "Credited back" : u.charged ? "Yes" : "No", u.reason])];
   }
   if (tab === "money") {
     const r = await moneyReport(p);

@@ -1,8 +1,8 @@
 /** One component per report. Each loads its own numbers from src/lib/reports.ts. */
 import Link from "next/link";
-import { date, usd } from "@/lib/format";
+import { date, phone, usd } from "@/lib/format";
 import {
-  leadSourceReport, monthLabel, moneyReport, productionReport, profitReport, reviewsReport, salesReport, setterReport, unconfirmedReport, type ReportPeriod,
+  leadCostReport, leadSourceReport, monthLabel, moneyReport, productionReport, profitReport, reviewsReport, salesReport, setterReport, unconfirmedReport, type ReportPeriod,
 } from "@/lib/reports";
 import { Bars, Card, Empty, Note, Row, Stat, Stats, Table } from "./ui";
 import { leadQualityReport, type QualRow } from "@/lib/qualify-report";
@@ -104,7 +104,9 @@ export async function SourcesSection({ p, canEdit }: { p: ReportPeriod; canEdit:
           foot={<Row foot cells={["All sources", t.leads, t.sat, t.sold, pc(t.closeRate), usd(t.revenue), usd(t.spend), money(t.costPerLead), money(t.costPerSale), roi(t.roi)]} />}>
           {r.rows.map((x) => (
             <Row key={x.id ?? "none"} cells={[x.name, x.leads, x.sat, x.sold, pc(x.closeRate), usd(x.revenue),
-              <span key="s">{usd(x.spend)}{x.boothFees > 0 && <span className="block text-xs text-slate-500">incl. {usd(x.boothFees)} booth fees</span>}</span>,
+              <span key="s">{usd(x.spend)}{x.boothFees > 0 && <span className="block text-xs text-slate-500">incl. {usd(x.boothFees)} booth fees</span>}
+                {x.syncedSpend !== 0 && <span className="block text-xs text-blue-700">{usd(x.syncedSpend)} from Google Ads</span>}
+                {x.typedIgnored > 0 && <span className="block text-xs text-slate-400">typed {usd(x.typedIgnored)} not used</span>}</span>,
               money(x.costPerLead), money(x.costPerSale), roi(x.roi)]} />))}
           {!r.rows.length && <Empty cols={10} text="No leads in this period." />}
         </Table>
@@ -115,6 +117,30 @@ export async function SourcesSection({ p, canEdit }: { p: ReportPeriod; canEdit:
         (spend is entered by the month, so a custom date range counts whole months), plus booth fees from the Events page for events in the period.
         &ldquo;Back per $1&rdquo; = revenue ÷ spend. Leads imported from Jobber aren&apos;t counted.
       </Note>
+      {r.google.coveredMonths.length > 0 && (
+        <Note>
+          <b>From Google Ads:</b> for {r.google.coveredMonths.map(monthLabel).join(", ")}, Google LSA and Google Ads spend is Google&apos;s own number (synced every night,
+          for the exact days of this period) instead of the typed box, so it isn&apos;t counted twice. LSA average per charged lead:{" "}
+          {r.google.lsa.map((m) => `${monthLabel(m.month)} ${m.avg !== null ? `${usd(m.avg, 2)} (${m.charged} charged, ${m.credited} credited back)` : "no charged leads yet"}`).join("; ")}.
+          {r.google.lsaCredited > 0 && (
+            <span className="mt-1 block rounded-md bg-amber-50 px-2 py-1 text-amber-900" data-testid="lsa-credit-flag">
+              ⚠ {r.google.lsaCredited} LSA lead{r.google.lsaCredited === 1 ? " was" : "s were"} credited back this period (an <b>estimated</b> {usd(r.google.lsaEstCredits, 2)} at the
+              month&apos;s average; Google doesn&apos;t give exact per-lead prices). Google doesn&apos;t say whether its spend number already takes credits out, so RyzeOS
+              does <b>not</b> subtract them: the spend above is exactly what Google reports. Check Google&apos;s billing for the credit amounts.
+            </span>)}
+        </Note>
+      )}
+      {r.google.zoneProblem && (
+        <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="google-zone-flag">
+          ⚠ Google Ads figures aren&apos;t used for this period: {r.google.zoneProblem}. Spend here is only what was typed in.
+        </p>
+      )}
+      {r.google.gapMonths.length > 0 && (
+        <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="google-gap-flag">
+          ⚠ {r.google.gapMonths.map(monthLabel).join(", ")}: some days weren&apos;t fully pulled from Google (a pull failed, or Google was switched off or disconnected),
+          so these months use the typed spend instead of Google&apos;s.
+        </p>
+      )}
     </div>
   );
 }
@@ -357,6 +383,60 @@ export async function LeadQualitySection({ p }: { p: ReportPeriod }) {
         Top half: leads that came in during this period, grouped by the answers on the lead form (Book New Lead, Event sign-up, or the Qualifying card on the customer page).
         Sat = had a sales appointment that happened; sold and revenue = signed sales that still count, whenever they signed; close rate = sold ÷ sat.
         Bottom half: sales appointments marked Ran in this period and the rep&apos;s check-in. Jobber history and test customers aren&apos;t counted.
+      </Note>
+    </div>
+  );
+}
+
+export async function LeadCostsSection({ p }: { p: ReportPeriod }) {
+  const r = await leadCostReport(p);
+  const t = r.total;
+  const shown = r.rows.slice(0, 500);
+  const cost = (x: (typeof r.rows)[number]) => x.cost === null ? (x.basis === "lsa_uncertain" || x.basis === "lsa_no_record" ? <span key="c" className="font-semibold text-amber-700">?</span> : "—") : x.basis === "lsa_avg" ? <span key="c">{usd(x.cost, 2)} <span className="text-xs font-normal text-slate-500">avg</span></span> : usd(x.cost, 2);
+  return (
+    <div className="space-y-6">
+      {r.google.zoneProblem && (
+        <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="google-zone-flag">
+          ⚠ Google Ads and LSA data aren&apos;t used for this period: {r.google.zoneProblem}. Costs below come only from typed spend, and Google&apos;s LSA leads aren&apos;t matched.
+        </p>
+      )}
+      <Stats>
+        <Stat tone="dark" label="Leads" value={t.leads} sub={`${t.costed} with a cost`} />
+        {t.uncertain > 0 && <Stat tone="amber" label="LSA uncertain" value={t.uncertain} sub="No cost given; check the source" />}
+        <Stat label="Cost of these leads" value={usd(t.cost)} sub={t.costed ? `${usd(t.cost / t.costed, 2)} each on average` : undefined} />
+        <Stat label="Sat" value={t.sat} />
+        <Stat label="Sold" value={t.sold} />
+      </Stats>
+      <Card title="Lead by lead" note={r.rows.length > shown.length ? `Showing the newest ${shown.length} of ${r.rows.length}. Download the spreadsheet for all of them.` : undefined}>
+        <Table head={["Customer", "Came in", "Source", "Campaign / ad", "Cost", "How the cost was worked out", "Sat", "Sold", "Revenue"]}>
+          {shown.map((x) => (
+            <Row key={x.oppId} cells={[<Link key="n" href={`/customers/${x.customerId}`} className="text-violet-700 underline">{x.customer}</Link>, x.day, x.source,
+              <span key="cp" className="block max-w-[16rem] truncate text-left">{x.campaign ?? "—"}</span>, cost(x),
+              <span key="b" className="text-xs text-slate-600">{x.basisLabel}{x.lsaType ? ` · LSA ${x.lsaType.toLowerCase().replace(/_/g, " ")}` : ""}</span>,
+              x.sat ? "Yes" : "—", x.sold ? "Yes" : "—", x.revenue ? usd(x.revenue) : "—"]} />))}
+          {!r.rows.length && <Empty cols={9} text="No leads in this period." />}
+        </Table>
+      </Card>
+      {r.unmatched.length > 0 && (
+        <Card title="Google LSA leads not tied to a deal" note="LSA leads Google logged in this period that RyzeOS couldn't tie to exactly one Google LSA deal, and why. Fix the deal's source, or check GoHighLevel for leads with no customer.">
+          <Table head={["Name", "Came in", "Phone", "Type", "Charged", "Why not tied"]}>
+            {r.unmatched.map((u) => (
+              <Row key={u.googleId} cells={[u.customerId ? <Link key="n" href={`/customers/${u.customerId}`} className="text-violet-700 underline">{u.name ?? "No name"}</Link> : u.name ?? "No name",
+                u.receivedAt.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }), u.phone ? phone(u.phone) : "—",
+                (u.leadType ?? "").toLowerCase().replace(/_/g, " ") || "—", u.creditState === "CREDITED" ? "Credited back" : u.charged ? "Yes" : "No",
+                <span key="w" className="text-xs text-slate-600">{u.reason}</span>]} />))}
+          </Table>
+        </Card>
+      )}
+      <Note>
+        One row per lead that came in during this period. <b>Google LSA</b>: Google doesn&apos;t give the price of each LSA lead, so a charged LSA lead shows the
+        month&apos;s <b>average</b> (LSA spend that month ÷ leads Google charged); a lead Google didn&apos;t charge shows $0, and one Google credited back shows $0 with
+        &ldquo;Credited back&rdquo; (the month&apos;s spend isn&apos;t reduced for it, so these rows can add up to less than the spend). LSA leads are tied to
+        Google&apos;s records by phone number, one lead to one deal, and only to deals marked Google LSA within 14 days. When that isn&apos;t clear (two deals, two
+        leads, or no source picked) the row shows <b>?</b> with no cost instead of a guess, and the lead is listed below with the reason. <b>Google Ads</b>: when a deal marked Google Ads has a campaign that matches a Google Ads campaign, it&apos;s that
+        campaign&apos;s spend that month ÷ its leads. Every other lead shares what&apos;s <b>left</b> of its source&apos;s spend after those campaign- and
+        LSA-matched leads (uncertain leads count in the split but get no cost), so the same dollars are never counted twice and the rows never add up
+        to more than the spend. Shares are rounded down to the cent. No spend, or none left: — (never $0).
       </Note>
     </div>
   );

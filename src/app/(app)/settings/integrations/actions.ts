@@ -199,6 +199,65 @@ export async function googleAdsDisconnectAction() {
   adsBack(`ok=${encodeURIComponent("Google Ads disconnected. Nothing in Google Ads was changed, and the spend and leads already pulled stay in RyzeOS.")}`);
 }
 
+// ───────────── LSA leads → GoHighLevel (off by default) ─────────────
+
+const lsaBack = (q: string): never => redirect(`/settings/integrations?${q}#lsaghl`);
+
+/** Owner: the review-check switch. Alone it does nothing: LSA_GHL_SYNC_ENABLED must be true too, and nothing is scheduled. */
+export async function lsaGhlConfigAction(f: FormData) {
+  const { user } = await requireOwner();
+  const { saveLsaGhlConfig, lsaGhlStatus } = await import("@/lib/lsa-ghl/server");
+  const cfg = await saveLsaGhlConfig({ enabled: f.get("enabled") === "on" }, user.id);
+  await audit(user.id, "integration", "lsaghl", "config", cfg);
+  const st = await lsaGhlStatus();
+  lsaBack(`ok=${encodeURIComponent(st.live ? "Saved. The LSA check is on (review only). Press Check now to run it; nothing is scheduled." : `Saved. Still off until: ${st.missing.join(", ")}.`)}`);
+}
+
+/**
+ * Owner: a person's decision on one LSA review item. Writes only the LsaGhlSync row in RyzeOS (status and/or the
+ * person's note); nothing is sent to Google or GoHighLevel. "Check again" only asks the next read-only check to look it up.
+ */
+export async function lsaGhlReviewAction(f: FormData) {
+  const { user } = await requireOwner();
+  const { lsaGhlReview } = await import("@/lib/lsa-ghl/server");
+  const id = String(f.get("lsaLeadId") ?? "");
+  const op = String(f.get("op") ?? "");
+  if (!/^\d+$/.test(id)) lsaBack(`error=${encodeURIComponent("Unknown lead.")}`);
+  if (op !== "resolve" && op !== "note" && op !== "recheck") lsaBack(`error=${encodeURIComponent("Unknown action.")}`);
+  const r = await lsaGhlReview({ op: op as "resolve" | "note" | "recheck", lsaLeadId: id, pageAccount: String(f.get("account") ?? ""), seenVersion: String(f.get("version") ?? ""), note: String(f.get("note") ?? ""), userId: user.id });
+  await audit(user.id, "integration", "lsaghl", `review_${op}`, { lsaLeadId: id, ok: r.ok });
+  lsaBack(r.ok ? `ok=${encodeURIComponent(op === "resolve" ? `LSA lead ${id} marked done.` : op === "recheck" ? `LSA lead ${id} will be looked up again on the next check (read only).` : `Note saved on LSA lead ${id}.`)}`
+    : `error=${encodeURIComponent(r.error)}`);
+}
+
+/** A Check now run must finish inside one request (Netlify function time limit); leads past it wait for the next check. */
+const CHECK_NOW_BUDGET_MS = 18_000;
+/**
+ * Owner-only real review run: reads Google and looks each lead up in GoHighLevel and RyzeOS, records the results, writes
+ * nothing to GoHighLevel (WRITE_MODE "off"). Refused unless every switch is on (env flag, Owner switch, Google account,
+ * GoHighLevel keys). There is no schedule: it only runs when the Owner presses the button.
+ */
+export async function lsaGhlCheckNowAction() {
+  const { user } = await requireOwner();
+  const { runLsaGhlSync } = await import("@/lib/lsa-ghl/server");
+  const r = await runLsaGhlSync({ dryRun: false, userId: user.id, budgetMs: CHECK_NOW_BUDGET_MS, maxLeads: 15 });
+  await audit(user.id, "integration", "lsaghl", "check_now", "error" in r ? { error: r.error }
+    : { found: r.found, inGhl: r.inGhl, missing: r.missing, review: r.review, failed: r.failed, deferred: r.deferred, locked: r.locked });
+  if ("error" in r) lsaBack(`error=${encodeURIComponent(r.error)}`);
+  else if (r.locked) lsaBack(`error=${encodeURIComponent("Another check is running. Try again in a few minutes.")}`);
+  else lsaBack(`ok=${encodeURIComponent(`Checked (nothing written to GoHighLevel): ${r.found} LSA leads found, ${r.inGhl} already in GoHighLevel, ${r.missing} not in GoHighLevel, ${r.review} need review, ${r.skipped} skipped, ${r.already} already handled, ${r.deferred} wait for the next check, ${r.failed} couldn't be checked.`)}`);
+}
+
+/** Owner: reads the last 7 days of LSA leads from Google and counts what would be checked. Calls nothing in GoHighLevel, saves nothing but the summary. */
+export async function lsaGhlPreviewAction() {
+  const { user } = await requireOwner();
+  const { runLsaGhlSync } = await import("@/lib/lsa-ghl/server");
+  const r = await runLsaGhlSync({ dryRun: true, days: 7, userId: user.id });
+  await audit(user.id, "integration", "lsaghl", "preview", "error" in r ? { error: r.error } : { found: r.found, wouldSend: r.previews.length, skipped: r.skipped, already: r.already });
+  lsaBack("error" in r ? `error=${encodeURIComponent(r.error)}`
+    : `ok=${encodeURIComponent(`Preview (nothing sent): ${r.found} LSA leads in the last 7 days, ${r.previews.length} would be checked against GoHighLevel (review only, nothing is written there), ${r.skipped} skipped (wiped out, disabled or no phone/email), ${r.deferred} too new or over the limit, ${r.already} already handled.`)}`);
+}
+
 // ───────────── Meta ad spend (read only, review branch) ─────────────
 
 const metaBack = (q: string): never => redirect(`/settings/integrations?${q}#metaads`);

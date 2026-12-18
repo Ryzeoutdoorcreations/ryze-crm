@@ -20,6 +20,7 @@ const yesterday = new Date(Date.parse(`${azToday}T12:00:00Z`) - 86_400_000).toIS
 const SYNCED = [{ from: "2026-10-01", to: "2026-11-20" }, { from: "2026-11-24", to: yesterday }];
 async function cleanup() {
   await db.lsaLead.deleteMany({ where: { googleId: { startsWith: P } } });
+  await db.adSpendDay.deleteMany({ where: { accountId: ACCOUNT } });
   await db.opportunity.deleteMany({ where: { id: { startsWith: P } } });
   await db.customer.deleteMany({ where: { id: { startsWith: P } } });
 }
@@ -55,6 +56,18 @@ before(async () => {
   // after reach past yesterday (today/future not pulled).
   await cust("gap", "Edge Gap", "(480) 555-7005"); await deal("gap_deal", "gap", "2026-12-03T10:00:00");
   await cust("fut", "Edge Future", "(480) 555-7006"); await deal("fut_deal", "fut", "2026-12-12T10:00:00");
+  // Google Ads, mixed: campaign "Itest Camp" $200 with two matched deals, campaign "Itest Other" $100 with none.
+  // Two Google Ads deals without a campaign, and a Meta deal whose campaign text happens to match.
+  const gads = await db.leadSource.upsert({ where: { name: "Google Ads" }, update: {}, create: { name: "Google Ads", channel: "google" } });
+  const meta = await db.leadSource.findFirst({ where: { name: "Meta" } });
+  const sdeal = (id: string, c: string, src: string, campaign: string | null) => db.opportunity.create({ data: { id: P + id, title: id, customerId: P + c, stageId: stage!.id, leadSourceId: src, campaign, createdAt: az("2026-12-06T10:00:00") } });
+  await cust("g", "Edge Gads", "(480) 555-7007");
+  await sdeal("g_c1", "g", gads.id, "Itest Camp / ad 1"); await sdeal("g_c2", "g", gads.id, "Itest Camp"); await sdeal("g_o1", "g", gads.id, null); await sdeal("g_o2", "g", gads.id, null);
+  if (meta) await sdeal("m_c", "g", meta.id, "Itest Camp");
+  await db.adSpendDay.createMany({ data: [
+    { platform: "google_ads", accountId: ACCOUNT, date: "2026-12-05", campaignId: "901", campaignName: "Itest Camp", sourceName: "Google Ads", cost: 200 },
+    { platform: "google_ads", accountId: ACCOUNT, date: "2026-12-05", campaignId: "902", campaignName: "Itest Other", sourceName: "Google Ads", cost: 100 },
+  ] });
 });
 
 after(async () => {
@@ -91,6 +104,15 @@ test("competitors just outside both period edges are seen; nothing is reused or 
     assert.equal(fut.basisLabel, `Marked Google LSA, but Google has no LSA lead for this customer from Nov 28 to ${last} (days after that aren't pulled yet, so a lead may still show up), so no cost`);
   }
   assert.deepEqual(r.rows.filter((x) => x.oppId.startsWith(P) && x.cost === 0).map((x) => `${x.oppId} ${x.basisLabel}`), [], "no synthetic deal shows a known $0");
+  // Google Ads mixed: campaign-matched deals take $200 ÷ 2; every other Google Ads lead splits only the $100 left.
+  assert.equal(row("g_c1")!.basis, "campaign_avg"); assert.equal(row("g_c1")!.cost, 100); assert.equal(row("g_c2")!.cost, 100);
+  const gRows = r.rows.filter((x) => x.source === "Google Ads");
+  const others = gRows.filter((x) => x.basis !== "campaign_avg");
+  const each = Math.floor((100 / others.length) * 100 + 1e-6) / 100;
+  for (const x of others) { assert.equal(x.basis, "source_rest", x.oppId); assert.equal(x.cost, each, x.oppId); }
+  assert.ok(gRows.reduce((a, x) => a + (x.cost ?? 0), 0) <= 300 + 1e-9, "Google Ads rows never add up to more than Google's $300");
+  // Another source's lead never takes Google campaign spend, even with a matching campaign name.
+  if (row("m_c")) assert.notEqual(row("m_c")!.basis, "campaign_avg");
   // Deals outside the period aren't rows.
   assert.equal(row("start_deal"), undefined); assert.equal(row("end_deal"), undefined);
 });

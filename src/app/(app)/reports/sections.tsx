@@ -423,8 +423,10 @@ export async function LeadCostsSection({ p }: { p: ReportPeriod }) {
         month&apos;s <b>average</b> (LSA spend that month ÷ leads Google charged); a lead Google didn&apos;t charge shows $0, and one Google credited back shows $0 with
         &ldquo;Credited back&rdquo; (the month&apos;s spend isn&apos;t reduced for it, so these rows can add up to less than the spend). LSA leads are tied to
         Google&apos;s records by phone number, one lead to one deal, and only to deals marked Google LSA within 14 days. When that isn&apos;t clear (two deals, two
-        leads, or no source picked) the row shows <b>?</b> with no cost instead of a guess, and the lead is listed below with the reason. <b>Google Ads</b>: when the deal&apos;s campaign matches a Google Ads campaign, it&apos;s that campaign&apos;s spend
-        that month ÷ its leads. Anything else shows its source&apos;s average for the period (the &ldquo;Per lead&rdquo; on Lead sources), or — when no spend was entered.
+        leads, or no source picked) the row shows <b>?</b> with no cost instead of a guess, and the lead is listed below with the reason. <b>Google Ads</b>: when a deal marked Google Ads has a campaign that matches a Google Ads campaign, it&apos;s that
+        campaign&apos;s spend that month ÷ its leads. Every other lead shares what&apos;s <b>left</b> of its source&apos;s spend after those campaign- and
+        LSA-matched leads (uncertain leads count in the split but get no cost), so the same dollars are never counted twice and the rows never add up
+        to more than the spend. Shares are rounded down to the cent. No spend, or none left: — (never $0).
       </Note>
     </div>
   );

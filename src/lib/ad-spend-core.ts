@@ -15,6 +15,8 @@
  */
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
+/** Down to the cent, so per-lead shares never add up to more than the spend they come from. */
+export const floor2 = (v: number) => Math.floor(v * 100 + 1e-6) / 100;
 
 /** Days (YYYY-MM-DD, both ends included) that a fully successful sync pulled. */
 export type DayRange = { from: string; to: string };
@@ -99,12 +101,12 @@ export function lsaMonth(cost: number, leads: { charged: boolean; creditState: s
   const credited = leads.filter((l) => l.charged && l.creditState === "CREDITED").length;
   // No LSA spend on record with charged leads means the spend is missing (or filed under another campaign), not that
   // the leads were free: no average rather than a known $0.
-  const avg = charged && cost > 0 ? r2(cost / charged) : null;
+  const avg = charged && cost > 0 ? floor2(cost / charged) : null;
   const estCredits = avg !== null ? r2(Math.min(cost, credited * avg)) : 0;
   return { cost: r2(cost), charged, credited, avg, estCredits };
 }
 
-export type CostBasis = "lsa_avg" | "lsa_credited" | "lsa_not_charged" | "lsa_no_avg" | "lsa_uncertain" | "lsa_no_record" | "campaign_avg" | "source_avg" | "none";
+export type CostBasis = "lsa_avg" | "lsa_credited" | "lsa_not_charged" | "lsa_no_avg" | "lsa_uncertain" | "lsa_no_record" | "campaign_avg" | "source_avg" | "source_rest" | "source_spent" | "none";
 export const BASIS_LABEL: Record<CostBasis, string> = {
   lsa_avg: "LSA average for the month",
   lsa_credited: "Credited back by Google",
@@ -114,6 +116,8 @@ export const BASIS_LABEL: Record<CostBasis, string> = {
   lsa_no_record: "Marked Google LSA, but Google has no LSA lead for this customer in the days checked, so no cost",
   campaign_avg: "Campaign average for the month",
   source_avg: "Source average for the period",
+  source_rest: "Share of the source's spend left after its campaign- and LSA-matched leads",
+  source_spent: "The source's spend is already shared by its campaign- and LSA-matched leads, so no cost",
   none: "No spend recorded",
 };
 
@@ -135,7 +139,7 @@ export function leadCost(o: {
     if (o.lsaAvg !== null && o.lsaAvg !== undefined) return { cost: o.lsaAvg, basis: "lsa_avg" };
     return { cost: null, basis: "lsa_no_avg" };
   }
-  if (o.campaign && o.campaign.leads > 0 && o.campaign.spend > 0) return { cost: r2(o.campaign.spend / o.campaign.leads), basis: "campaign_avg" };
+  if (o.campaign && o.campaign.leads > 0 && o.campaign.spend > 0) return { cost: floor2(o.campaign.spend / o.campaign.leads), basis: "campaign_avg" };
   if (o.sourceAvg !== null && o.sourceAvg !== undefined) return { cost: r2(o.sourceAvg), basis: "source_avg" };
   return { cost: null, basis: "none" };
 }
@@ -230,4 +234,29 @@ export function gapMonths(months: string[], ranges: DayRange[] | null | undefine
   const first = ranges?.[0]?.from;
   if (!first) return [];
   return months.filter((m) => `${m}-01` >= first && `${m}-01` <= today && !monthCovered(ranges, m, today));
+}
+
+// ───────────── One source's spend, shared without counting any dollar twice ─────────────
+
+const ASSIGNED: CostBasis[] = ["lsa_avg", "lsa_credited", "lsa_not_charged", "campaign_avg"];
+const HELD: CostBasis[] = ["lsa_uncertain", "lsa_no_record", "lsa_no_avg"];
+
+/**
+ * The leads of ONE source in a report, after their LSA / campaign costs are set. Leads still at "none" share only what
+ * is LEFT of the source's spend once the campaign- and LSA-matched leads have taken theirs (David 2026-12-17: the same
+ * dollars must never be counted twice). Uncertain LSA leads take part in the split but get no cost, so their share
+ * isn't pushed onto the others. Shares are rounded down to the cent, so the rows never add up to more than the spend.
+ * Nothing left (or no spend) = no cost, never $0.
+ */
+export function shareSourceSpend<T extends { cost: number | null; basis: CostBasis }>(total: number | null | undefined, rows: T[]): T[] {
+  const pending = rows.filter((r) => r.basis === "none").length;
+  if (!pending || !total || total <= 0) return rows;
+  const assigned = rows.filter((r) => ASSIGNED.includes(r.basis)).reduce((a, r) => a + (r.cost ?? 0), 0);
+  const held = rows.filter((r) => HELD.includes(r.basis)).length;
+  const left = total - assigned;
+  if (left < 0.01) return rows.map((r) => r.basis === "none" ? { ...r, cost: null, basis: "source_spent" as CostBasis } : r);
+  const each = floor2(left / (pending + held));
+  if (each <= 0) return rows.map((r) => r.basis === "none" ? { ...r, cost: null, basis: "source_spent" as CostBasis } : r);
+  const basis: CostBasis = assigned > 0 ? "source_rest" : "source_avg";
+  return rows.map((r) => r.basis === "none" ? { ...r, cost: each, basis } : r);
 }

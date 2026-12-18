@@ -12,9 +12,9 @@ import { carryover, counted, leaderboardFor, type Span } from "./leaderboard";
 import { repRows, subRows } from "./payouts";
 import { jobMaterials } from "./vendor-bills";
 import { syncedSpend, lsaLeadsAround } from "./ad-spend";
-import { dayIn, phoneKey } from "./google-ads-core";
+import { ADS_SOURCE, dayIn, phoneKey } from "./google-ads-core";
 import { customersWithPhone } from "./google-ads";
-import { BASIS_LABEL, campaignMatches, gapMonths, matchWindowSynced, noRecordLabel, noRecordSpan, UNMATCHED, isLsaSourceName, leadCost, LSA_MATCH_DAYS, matchLsaLeads, type CostBasis, type DealCandidate } from "./ad-spend-core";
+import { BASIS_LABEL, campaignMatches, gapMonths, matchWindowSynced, noRecordLabel, noRecordSpan, shareSourceSpend, UNMATCHED, isLsaSourceName, leadCost, LSA_MATCH_DAYS, matchLsaLeads, type CostBasis, type DealCandidate } from "./ad-spend-core";
 
 const DAY = 86_400_000;
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -296,14 +296,17 @@ export async function leadCostReport(p: ReportPeriod) {
   const lsaAvgs = new Map(synced.lsa);
   if (extraMonths.length) for (const [m, v] of (await syncedSpend(extraMonths, p.fromDay, p.toDay)).lsa) lsaAvgs.set(m, v);
 
-  // A campaign's RyzeOS leads per month, for its average (only synced, non-LSA campaigns).
+  // A campaign's RyzeOS leads per month, for its average (only synced, non-LSA campaigns), and only for deals marked
+  // Google Ads, so another source's lead never takes a share of Google's campaign spend.
   const campaignLeads = new Map<string, number>();
   const matchFor = (o: (typeof opps)[number]) => {
+    const sid = sourceOf(o);
+    if (!sid || (names.get(sid) ?? "").toLowerCase() !== ADS_SOURCE.toLowerCase()) return null;
     const month = azDayOf(o.createdAt).slice(0, 7);
     return synced.campaigns.find((c) => c.month === month && campaignMatches(o.campaign, c.name)) ?? null;
   };
   for (const o of opps) { const c = matchFor(o); if (c) campaignLeads.set(`${c.month}\u0000${c.name}`, (campaignLeads.get(`${c.month}\u0000${c.name}`) ?? 0) + 1); }
-  const rows: LeadCostRow[] = opps.map((o) => {
+  const first: (LeadCostRow & { sourceKey: string | null })[] = opps.map((o) => {
     const sourceId = sourceOf(o);
     const m = byDeal.get(o.id) ?? { status: "none" as const };
     const lead = m.status === "matched" ? leadById.get(m.leadId)! : null;
@@ -313,12 +316,21 @@ export async function leadCostReport(p: ReportPeriod) {
     else {
       const c = matchFor(o);
       ({ cost, basis } = leadCost({ lsa: lead, lsaAvg: lead ? lsaAvgs.get(lsaMonthOf(lead))?.avg ?? null : null,
-        campaign: c ? { spend: c.spend, leads: campaignLeads.get(`${c.month}\u0000${c.name}`) ?? 0 } : null, sourceAvg: sourceById.get(sourceId)?.costPerLead ?? null }));
+        campaign: c ? { spend: c.spend, leads: campaignLeads.get(`${c.month}\u0000${c.name}`) ?? 0 } : null, sourceAvg: null }));
     }
-    return { oppId: o.id, customerId: o.customer.id, customer: o.customer.displayName, day: azDayOf(o.createdAt), source: sourceId ? names.get(sourceId) ?? "?" : "No source picked",
+    return { sourceKey: sourceId, oppId: o.id, customerId: o.customer.id, customer: o.customer.displayName, day: azDayOf(o.createdAt), source: sourceId ? names.get(sourceId) ?? "?" : "No source picked",
       campaign: o.campaign, cost, basis, basisLabel: exact || (note ? `${BASIS_LABEL[basis]} (${note.charAt(0).toLowerCase()}${note.slice(1)})` : BASIS_LABEL[basis]),
       lsaType: lead?.leadType ?? null, sat: o.appointments.length > 0, sold: soldBy.has(o.id), revenue: r2(soldBy.get(o.id) ?? 0) };
   });
+  // Leads with no LSA / campaign cost share what's left of their source's spend (never the same dollars twice).
+  const after = new Map<string, { cost: number | null; basis: CostBasis }>();
+  for (const key of new Set(first.map((r) => r.sourceKey)))
+    for (const r of shareSourceSpend(sourceById.get(key)?.spend ?? null, first.filter((x) => x.sourceKey === key))) after.set(r.oppId, r);
+  for (const r of first) {
+    const a = after.get(r.oppId)!;
+    if (a.basis !== r.basis) Object.assign(r, { cost: a.cost, basis: a.basis, basisLabel: BASIS_LABEL[a.basis] });
+  }
+  const rows: LeadCostRow[] = first.map(({ sourceKey, ...r }) => (void sourceKey, r));
   // Every LSA lead Google logged in the period that isn't tied to exactly one deal, and why.
   const unmatched: LsaUnmatchedRow[] = (await Promise.all(lsa.inPeriod.map(async (l) => {
     const m = byLead.get(l.googleId);

@@ -2,7 +2,7 @@
 // Run: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addDays, addRange, BASIS_LABEL, campaignMatches, completeDays, gapMonths, matchWindowSynced, noRecordLabel, noRecordSpan, isLsaSourceName, leadCost, lsaMonth, matchLsaLeads, monthCovered, UNMATCHED, type DealCandidate, type LsaCandidate } from "../src/lib/ad-spend-core";
+import { addDays, addRange, BASIS_LABEL, floor2, shareSourceSpend, type CostBasis, campaignMatches, completeDays, gapMonths, matchWindowSynced, noRecordLabel, noRecordSpan, isLsaSourceName, leadCost, lsaMonth, matchLsaLeads, monthCovered, UNMATCHED, type DealCandidate, type LsaCandidate } from "../src/lib/ad-spend-core";
 
 test("a month uses Google's numbers only when every day of it was synced", () => {
   const today = "2026-12-18";
@@ -240,4 +240,63 @@ test("2d. no LSA lead never means a known $0: the deal gets no cost, not zero", 
   // $0 only ever comes from a matched lead Google says it didn't charge or credited back.
   assert.equal(leadCost({}).cost, null);
   assert.deepEqual(leadCost({ lsa: { charged: true, creditState: null }, lsaAvg: null }), { cost: null, basis: "lsa_no_avg" });
+});
+
+// ───────────── Sharing a source's spend without double counting (David 2026-12-17) ─────────────
+type R = { id: string; cost: number | null; basis: CostBasis };
+const sumCost = (rows: R[]) => Math.round(rows.reduce((a, r) => a + (r.cost ?? 0), 0) * 100) / 100;
+
+test("mixed: campaign-matched leads keep their campaign share; the others split only what's left", () => {
+  // Google Ads $300 this period: campaign A $200 with 2 matched leads ($100 each); 2 other leads share the $100 left.
+  const rows: R[] = [
+    { id: "a1", ...leadCost({ campaign: { spend: 200, leads: 2 } }) }, { id: "a2", ...leadCost({ campaign: { spend: 200, leads: 2 } }) },
+    { id: "o1", cost: null, basis: "none" }, { id: "o2", cost: null, basis: "none" }];
+  const out = shareSourceSpend(300, rows);
+  assert.deepEqual(out.map((r) => [r.id, r.cost, r.basis]), [["a1", 100, "campaign_avg"], ["a2", 100, "campaign_avg"], ["o1", 50, "source_rest"], ["o2", 50, "source_rest"]]);
+  assert.equal(sumCost(out), 300, "adds up to the spend, not $450 as before (2×$100 + 4 leads × $75 source average)");
+  assert.match(BASIS_LABEL.source_rest, /left after/);
+});
+
+test("no matched leads: the plain source average, as before", () => {
+  const out = shareSourceSpend(200, [{ id: "m1", cost: null, basis: "none" }, { id: "m2", cost: null, basis: "none" }]);
+  assert.deepEqual(out.map((r) => [r.cost, r.basis]), [[100, "source_avg"], [100, "source_avg"]]);
+});
+
+test("campaigns took all the spend: the others get no cost, never $0", () => {
+  const out = shareSourceSpend(200, [{ id: "a1", cost: 200, basis: "campaign_avg" }, { id: "o1", cost: null, basis: "none" }]);
+  assert.deepEqual(out[1], { id: "o1", cost: null, basis: "source_spent" });
+  assert.match(BASIS_LABEL.source_spent, /no cost/);
+});
+
+test("LSA: matched leads at the average, uncertain leads hold their share (no cost), the rest split what's left", () => {
+  // LSA $175: 1 matched at $43.75, 1 credited ($0), 2 uncertain, 1 not yet checkable ("none").
+  const rows: R[] = [{ id: "m", cost: 43.75, basis: "lsa_avg" }, { id: "c", cost: 0, basis: "lsa_credited" },
+    { id: "u1", cost: null, basis: "lsa_uncertain" }, { id: "u2", cost: null, basis: "lsa_no_record" }, { id: "n", cost: null, basis: "none" }];
+  const out = shareSourceSpend(175, rows);
+  // Left $131.25 split over 3 (2 held + 1): $43.75; the held ones stay with no cost.
+  assert.deepEqual(out.map((r) => [r.id, r.cost, r.basis]), [["m", 43.75, "lsa_avg"], ["c", 0, "lsa_credited"], ["u1", null, "lsa_uncertain"], ["u2", null, "lsa_no_record"], ["n", 43.75, "source_rest"]]);
+  assert.ok(sumCost(out) <= 175);
+});
+
+test("rounding is down to the cent, so rows never exceed the spend", () => {
+  const camp = leadCost({ campaign: { spend: 100, leads: 3 } });
+  assert.deepEqual(camp, { cost: 33.33, basis: "campaign_avg" });
+  assert.equal(lsaMonth(100, [{ charged: true, creditState: null }, { charged: true, creditState: null }, { charged: true, creditState: null }]).avg, 33.33);
+  assert.equal(floor2(66.666), 66.66);
+  // Random mixes: total cost never above the spend.
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 2000; i++) {
+    const total = Math.round(rnd() * 100000) / 100, n = 1 + Math.floor(rnd() * 12);
+    const campSpend = Math.round(rnd() * total * 100) / 100, campLeads = Math.floor(rnd() * 4);
+    const rows: R[] = Array.from({ length: n }, (_, k) => k < campLeads ? { id: `c${k}`, ...leadCost({ campaign: { spend: campSpend, leads: campLeads } }) }
+      : rnd() < 0.2 ? { id: `u${k}`, cost: null, basis: "lsa_uncertain" as CostBasis } : { id: `o${k}`, cost: null, basis: "none" as CostBasis });
+    const out = shareSourceSpend(total, rows);
+    assert.ok(sumCost(out) <= total + 1e-9, `case ${i}: ${sumCost(out)} > ${total}`);
+    assert.ok(!out.some((r) => (r.basis === "source_rest" || r.basis === "source_avg") && !(r.cost! > 0)), "a share is never $0");
+  }
+});
+
+test("no spend for the source: leads stay with no cost", () => {
+  const out = shareSourceSpend(0, [{ id: "o1", cost: null, basis: "none" }]);
+  assert.deepEqual(out[0], { id: "o1", cost: null, basis: "none" });
 });

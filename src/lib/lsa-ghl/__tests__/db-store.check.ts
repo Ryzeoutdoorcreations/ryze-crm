@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { dbStore, lsaGhlReview, lsaGhlReviewList, type ReviewOp } from "../server";
 import { db } from "../../db";
 import { runSync, type GhlApi } from "../run";
-import { ghlLookupContacts, lookupPage } from "../../highlevel";
+import { ghlLookupContacts, lookupPage, lsaGhlKeysSet, lsaGhlToken } from "../../highlevel";
 const lead = (id: string) => ({ id, resourceName: "", type: "PHONE_CALL", status: "NEW", category: "", service: "", name: "", phone: "", email: "", created: "", charged: false, creditState: "", locale: "" });
 (async () => {
   await db.lsaGhlSync.deleteMany({}); await db.setting.deleteMany({ where: { key: { startsWith: "lsaghl." } } });
@@ -362,9 +362,9 @@ const lead = (id: string) => ({ id, resourceName: "", type: "PHONE_CALL", status
   assert.deepEqual(lookupPage({ contacts: [{ id: "a" }, { id: "b" }], nextCursor: "n1" }), { ids: ["a", "b"], next: "n1" });
   for (const bad of [{}, { contacts: null }, { contacts: [{ id: 5 }] }, { contacts: [{}] }, { contacts: [{ id: " " }] }, { contacts: [], nextCursor: 5 }, { contacts: [], nextCursor: "" }, null, []]) assert.throws(() => lookupPage(bad));
   const realFetch = globalThis.fetch; process.env.GHL_TOKEN = "test-token-not-real"; process.env.GHL_LOCATION_ID = "loc_test";
-  const seen: { url: string; version: string | null; method: string }[] = [];
+  const seen: { url: string; version: string | null; method: string; auth?: string | null }[] = [];
   const answer = (...bodies: (string | [string, number])[]) => { let k = 0; globalThis.fetch = (async (u: string | URL, init?: RequestInit) => {
-    seen.push({ url: String(u), version: new Headers(init?.headers).get("Version"), method: init?.method ?? "GET" });
+    seen.push({ url: String(u), version: new Headers(init?.headers).get("Version"), method: init?.method ?? "GET", auth: new Headers(init?.headers).get("Authorization") });
     const b = bodies[Math.min(k++, bodies.length - 1)]; const [body, status] = Array.isArray(b) ? b : [b, 200];
     return new Response(body, { status, headers: { "content-type": "application/json" } }); }) as typeof fetch; };
   try {
@@ -385,7 +385,18 @@ const lead = (id: string) => ({ id, resourceName: "", type: "PHONE_CALL", status
     assert.equal((await ghlLookupContacts({ email: "Sam+1@Example.com" })).truncated, true);
     assert.equal(seen.length, 5); assert.ok(seen[0].url.includes("email=Sam%2B1%40Example.com"));
     assert.ok(seen.every((x) => x.method === "GET")); // lookups only
-  } finally { globalThis.fetch = realFetch; delete process.env.GHL_TOKEN; delete process.env.GHL_LOCATION_ID; }
+    // Token: the check's own read-only token when set, else the texting token; neither → no call at all.
+    assert.ok(seen.every((x) => x.auth === "Bearer test-token-not-real"));
+    assert.equal(lsaGhlToken().which, "texting");
+    process.env.GHL_LSA_READONLY_TOKEN = " ro-token-not-real ";
+    assert.deepEqual(lsaGhlToken(), { which: "readonly", token: "ro-token-not-real" });
+    seen.length = 0; answer('{"contacts":[]}'); await ghlLookupContacts({ phone: "+14805550101" });
+    assert.equal(seen[0].auth, "Bearer ro-token-not-real");
+    delete process.env.GHL_TOKEN; assert.ok(lsaGhlKeysSet()); // read-only token alone is enough for the check
+    seen.length = 0; await ghlLookupContacts({ phone: "+14805550101" }); assert.equal(seen[0].auth, "Bearer ro-token-not-real");
+    delete process.env.GHL_LSA_READONLY_TOKEN; assert.equal(lsaGhlToken().which, null); assert.ok(!lsaGhlKeysSet());
+    seen.length = 0; await assert.rejects(ghlLookupContacts({ phone: "+14805550101" }), /keys aren't set/); assert.equal(seen.length, 0);
+  } finally { globalThis.fetch = realFetch; delete process.env.GHL_TOKEN; delete process.env.GHL_LOCATION_ID; delete process.env.GHL_LSA_READONLY_TOKEN; }
   console.log("ok GoHighLevel lookup answers: odd answers throw, never 'not found'");
 
   await db.lsaGhlSync.deleteMany({}); await db.lsaGhlReviewEvent.deleteMany({}); await db.setting.deleteMany({ where: { key: { startsWith: "lsaghl." } } });

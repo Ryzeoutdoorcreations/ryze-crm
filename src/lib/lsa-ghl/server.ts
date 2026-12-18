@@ -20,7 +20,7 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 import { db } from "../db";
 import { adsReady, adsSearch, getAdsConfig } from "../google-ads";
-import { ghlKeysSet, ghlLookupContacts, ghlReady } from "../highlevel";
+import { LSA_TOKEN_ENV, ghlLookupContacts, lsaGhlKeysSet, lsaGhlReady, lsaGhlToken } from "../highlevel";
 import { phoneKey } from "./core";
 import { DEFAULT_SOURCE, DEFAULT_TAGS, type LsaLead } from "./core";
 import { lookupOnly, runSync, type CrmLookup, type GhlApi, type LeadStore, type Progress, type RunResult, type Step, type WriteMode } from "./run";
@@ -71,7 +71,7 @@ export async function lsaGhlStatus() {
   const adsCfg = await getAdsConfig();
   const acc = adsCfg.customerId || "";
   // Counts are for the connected Google Ads account only; rows of other accounts are counted apart and never shown.
-  const [cfg, ads, ghl, last, coverage, counts, otherAccounts] = await Promise.all([getLsaGhlConfig(), adsReady(), ghlReady(),
+  const [cfg, ads, ghl, last, coverage, counts, otherAccounts] = await Promise.all([getLsaGhlConfig(), adsReady(), lsaGhlReady(),
     acc ? readJson<LsaGhlLastRun>(LAST_KEY(acc)) : Promise.resolve(null), acc ? readJson<LsaGhlCoverage>(COVERAGE_KEY(acc)) : Promise.resolve(null),
     acc ? db.lsaGhlSync.groupBy({ by: ["status"], where: { accountId: acc }, _count: { _all: true } }).catch(() => []) : Promise.resolve([]),
     db.lsaGhlSync.count({ where: { accountId: { not: acc } } }).catch(() => 0)]);
@@ -80,12 +80,12 @@ export async function lsaGhlStatus() {
   if (!cfg.enabled) missing.push("the switch below");
   if (!ads) missing.push("Google Ads connected (above)");
   else if (!adsCfg.customerId) missing.push("a Google Ads account picked (above)");
-  if (!ghlKeysSet()) missing.push("GHL_TOKEN and GHL_LOCATION_ID in Netlify");
+  if (!lsaGhlKeysSet()) missing.push(`${LSA_TOKEN_ENV} (or GHL_TOKEN) and GHL_LOCATION_ID in Netlify`);
   else if (!ghl) missing.push("HighLevel switched on");
   return {
     cfg, env: envEnabled(), writeMode: WRITE_MODE, adsReady: ads && !!adsCfg.customerId, ghlReady: ghl, last, missing, live: missing.length === 0,
     counts: Object.fromEntries((counts as { status: string; _count: { _all: number } }[]).map((c) => [c.status, c._count._all])) as Record<string, number>,
-    otherAccounts, accountId: acc, coverage,
+    otherAccounts, accountId: acc, coverage, ghlToken: lsaGhlToken().which,
   };
 }
 
@@ -230,7 +230,7 @@ const readOnly = (s: LeadStore): LeadStore => ({ ...s, acquireLock: async () => 
  * One run. dryRun = preview: reads Google (needs Google connected), builds what would be sent, sends and saves nothing.
  * A real run refuses unless every switch in lsaGhlStatus() is on.
  */
-export async function runLsaGhlSync(opt: { dryRun: boolean; days?: number | null; userId?: string | null }): Promise<RunResult | { error: string }> {
+export async function runLsaGhlSync(opt: { dryRun: boolean; days?: number | null; userId?: string | null; budgetMs?: number; maxLeads?: number }): Promise<RunResult | { error: string }> {
   const st = await lsaGhlStatus();
   if (!st.adsReady) return { error: "Connect Google Ads and pick an account first." };
   if (!opt.dryRun && !st.live) return { error: `LSA → GoHighLevel is off. Still needed: ${st.missing.join(", ")}.` };
@@ -244,6 +244,7 @@ export async function runLsaGhlSync(opt: { dryRun: boolean; days?: number | null
       store: opt.dryRun ? readOnly(store) : store,
     }, {
       dryRun: opt.dryRun, days: opt.days, timeZone: ads.timeZone || DEFAULT_TZ, settleMinutes: st.cfg.settleMinutes, writeMode: WRITE_MODE,
+      budgetMs: opt.budgetMs, maxLeads: opt.maxLeads,
       config: { locationId: process.env.GHL_LOCATION_ID?.trim() ?? "", tags: DEFAULT_TAGS, source: DEFAULT_SOURCE },
     });
     if (!res.locked) await writeJson(LAST_KEY(ads.customerId), { at: new Date().toISOString(), accountId: ads.customerId, dryRun: opt.dryRun, ok: res.failed === 0 && res.gaveUp === 0, found: res.found, synced: res.synced, inGhl: res.inGhl, missing: res.missing,

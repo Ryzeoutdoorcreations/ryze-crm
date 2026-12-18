@@ -231,6 +231,24 @@ export async function lsaGhlReviewAction(f: FormData) {
 }
 
 /** Owner: reads the last 7 days of LSA leads from Google and counts what would be checked. Calls nothing in GoHighLevel, saves nothing but the summary. */
+/** A Check now run must finish inside one request (Netlify function time limit); leads past it wait for the next check. */
+const CHECK_NOW_BUDGET_MS = 18_000;
+/**
+ * Owner-only real review run: reads Google and looks each lead up in GoHighLevel and RyzeOS, records the results, writes
+ * nothing to GoHighLevel (WRITE_MODE "off"). Refused unless every switch is on (env flag, Owner switch, Google account,
+ * GoHighLevel keys). There is no schedule: it only runs when the Owner presses the button.
+ */
+export async function lsaGhlCheckNowAction() {
+  const { user } = await requireOwner();
+  const { runLsaGhlSync } = await import("@/lib/lsa-ghl/server");
+  const r = await runLsaGhlSync({ dryRun: false, userId: user.id, budgetMs: CHECK_NOW_BUDGET_MS, maxLeads: 15 });
+  await audit(user.id, "integration", "lsaghl", "check_now", "error" in r ? { error: r.error }
+    : { found: r.found, inGhl: r.inGhl, missing: r.missing, review: r.review, failed: r.failed, deferred: r.deferred, locked: r.locked });
+  if ("error" in r) lsaBack(`error=${encodeURIComponent(r.error)}`);
+  else if (r.locked) lsaBack(`error=${encodeURIComponent("Another check is running. Try again in a few minutes.")}`);
+  else lsaBack(`ok=${encodeURIComponent(`Checked (nothing written to GoHighLevel): ${r.found} LSA leads found, ${r.inGhl} already in GoHighLevel, ${r.missing} not in GoHighLevel, ${r.review} need review, ${r.skipped} skipped, ${r.already} already handled, ${r.deferred} wait for the next check, ${r.failed} couldn't be checked.`)}`);
+}
+
 export async function lsaGhlPreviewAction() {
   const { user } = await requireOwner();
   const { runLsaGhlSync } = await import("@/lib/lsa-ghl/server");

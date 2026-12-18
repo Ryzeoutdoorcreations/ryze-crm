@@ -13,7 +13,24 @@ const VERSION = process.env.GHL_API_VERSION || "2021-07-28";
 export const ghlKeysSet = () => !!(process.env.GHL_TOKEN?.trim() && process.env.GHL_LOCATION_ID?.trim());
 /** Keys set and not switched off in Settings > Integrations. */
 export const ghlReady = async () => ghlKeysSet() && await integrationOn("highlevel");
-const headers = () => ({ Authorization: `Bearer ${process.env.GHL_TOKEN!.trim()}`, Version: VERSION, "Content-Type": "application/json", Accept: "application/json" });
+const headers = (token = process.env.GHL_TOKEN!.trim()) => ({ Authorization: `Bearer ${token}`, Version: VERSION, "Content-Type": "application/json", Accept: "application/json" });
+
+/**
+ * The LSA → GoHighLevel check can use its own Private Integration token with only the contacts.readonly scope
+ * (Netlify env GHL_LSA_READONLY_TOKEN). When it isn't set, the check uses the texting token GHL_TOKEN. Nothing here creates
+ * or checks a token's scopes: GoHighLevel decides what a token may do, so a read-only token makes any write fail at GoHighLevel.
+ */
+export const LSA_TOKEN_ENV = "GHL_LSA_READONLY_TOKEN";
+export function lsaGhlToken(): { which: "readonly" | "texting" | null; token: string } {
+  const ro = process.env[LSA_TOKEN_ENV]?.trim();
+  if (ro) return { which: "readonly", token: ro };
+  const t = process.env.GHL_TOKEN?.trim();
+  return t ? { which: "texting", token: t } : { which: null, token: "" };
+}
+/** A token for the LSA check (read-only or texting) and the location id are set. */
+export const lsaGhlKeysSet = () => !!(lsaGhlToken().which && process.env.GHL_LOCATION_ID?.trim());
+/** LSA check keys set and HighLevel not switched off in Settings > Integrations. */
+export const lsaGhlReady = async () => lsaGhlKeysSet() && await integrationOn("highlevel");
 const why = (j: unknown, status: number) => {
   const o = j as { message?: string | string[]; error?: string; msg?: string };
   return (Array.isArray(o?.message) ? o.message.join(", ") : o?.message) ?? o?.msg ?? o?.error ?? `HTTP ${status}`;
@@ -106,10 +123,13 @@ export async function ghlStatus() {
 
 // ── Used only by the LSA → GoHighLevel sync (src/lib/lsa-ghl), which is off by default. Token scopes it needs:
 // contacts.readonly (lookup, Version v3) in review mode; contacts.write (create, add tags, notes) only if writes are ever enabled.
+// Uses lsaGhlToken(): GHL_LSA_READONLY_TOKEN when set, else GHL_TOKEN.
 // Errors carry the HTTP status ("HighLevel 429: …") so the sync can tell a rate limit from a real failure.
 async function lsaCall<T>(path: string, init: RequestInit = {}, version?: string) {
   if (!(await integrationOn("highlevel"))) throw new Error(switchedOffMessage("highlevel"));
-  const res = await fetch(`${BASE}${path}`, { ...init, headers: { ...headers(), ...(version ? { Version: version } : {}) }, signal: AbortSignal.timeout(15_000) });
+  const { token } = lsaGhlToken();
+  if (!token || !process.env.GHL_LOCATION_ID?.trim()) throw new Error("HighLevel keys aren't set");
+  const res = await fetch(`${BASE}${path}`, { ...init, headers: { ...headers(token), ...(version ? { Version: version } : {}) }, signal: AbortSignal.timeout(15_000) });
   const bad = Symbol();
   const j = await res.json().catch(() => bad);
   if (!res.ok) throw new Error(`HighLevel ${res.status}: ${why(j === bad ? {} : j, res.status)}`);

@@ -10,8 +10,8 @@ not a setting, turns it on). Reasons: no Idempotency-Key for creating contacts; 
 create; upsert replaces tags and overwrites fields; whether re-adding a tag re-fires a workflow is unknown. So the app
 can't prove that a contact is its own or that a retried write is safe.
 
-A run (when enabled and scheduled, neither is true today) reads Google, waits until each lead is 15+ minutes old, looks
-it up in GoHighLevel (duplicate search by phone and by email, read only) and in RyzeOS customers (read only), and
+A run (only when everything below is on and the Owner presses **Check now**; there is no schedule) reads Google, waits until each lead is 15+ minutes old, looks
+it up in GoHighLevel (full contact lookup by phone and by email, read only) and in RyzeOS customers (read only), and
 records one of:
 - `in_ghl`: exactly one GoHighLevel contact has this phone/email. Left unchanged. Not a certain match (household
   phones), and only true at the moment of the lookup.
@@ -86,17 +86,25 @@ It never creates RyzeOS customers and doesn't touch the GoHighLevel lead webhook
 | `LSA_GHL_SYNC_ENABLED=true` | Netlify env | not set (off) |
 | "Check LSA leads against GoHighLevel" switch | Settings › Integrations › Google Ads + LSA (Setting `lsaghl.config`) | off |
 | Google Ads connected, account picked, not switched off | same card (from the Google Ads + LSA connection) | not connected |
-| `GHL_TOKEN`, `GHL_LOCATION_ID` set; HighLevel not switched off | Netlify env (already used for texting) | — |
+| `GHL_LSA_READONLY_TOKEN` (or, if not set, the texting `GHL_TOKEN`) and `GHL_LOCATION_ID`; HighLevel not switched off | Netlify env | read-only token not set |
 | A schedule | **none.** Netlify scheduled functions stop at 30 s, so a schedule would need a background function or a smaller budget | none |
 
-"Preview last 7 days (sends nothing)" needs only Google connected: it reads Google and counts what would be sent.
+"Preview last 7 days (sends nothing)" needs only Google connected: it reads Google and counts what would be checked.
+
+**Check now** (Owner only, Settings › Integrations, greyed out until every row above is on) runs one real review run:
+Google read, GoHighLevel lookups, RyzeOS customer lookup, results saved in `LsaGhlSync`. Nothing is written to
+GoHighLevel. One press checks at most 15 leads within about 18 seconds (one Netlify request); the rest wait for the next
+press. The first press for an account only looks at the hour before it (no backfill).
 
 ## Permissions
 - **Google:** OAuth scope `https://www.googleapis.com/auth/adwords` (the Google Ads connection's existing sign-in);
   Google Ads API enabled with **Explorer** access or higher in the Cloud project that owns the OAuth client; the
   signed-in Google user needs at least read access to the LSA / Google Ads account (call recording URLs need read access
   to the account that owns the campaign). No developer token.
-- **GoHighLevel Private Integration token** (existing `GHL_TOKEN`): review mode needs only `contacts.readonly`.
+- **GoHighLevel Private Integration token:** review mode needs only `contacts.readonly`. Recommended: a separate token
+  with only that scope in `GHL_LSA_READONLY_TOKEN`, so GoHighLevel itself refuses any write. If it isn't set, the check
+  uses the texting token `GHL_TOKEN` (which can write; the code still never calls a write). The Settings card says which
+  token is in use. RyzeOS doesn't create tokens or check their scopes.
   `contacts.write` would only matter if writes were ever enabled. No opportunities scope.
 
 ## Google Ads API facts checked 2026-12-17

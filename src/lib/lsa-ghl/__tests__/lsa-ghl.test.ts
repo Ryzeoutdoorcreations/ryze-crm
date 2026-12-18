@@ -6,7 +6,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { buildContact, buildNote, conversationsQuery, DEFAULT_SOURCE, DEFAULT_TAGS, gaqlDateTime, leadsByIdQuery, leadsQuery, normalizePhone, parseAccountTime, parseConversationRows, parseLeadRow, sinceFor, skipReason, splitName, tagsFor, typeTag, type LsaLead, type SyncConfig } from "../core";
 import { BLOCKED, lookupOnly, MAX_ATTEMPTS, runSync, STALE_PENDING_MS, withRateLimitRetry, writeOutcome, type CrmLookup, type GhlApi, type LeadStore, type Progress, type RunOptions } from "../run";
@@ -427,7 +427,21 @@ test("server.ts: no GoHighLevel write helper imported; the real client is lookup
   const src = readFileSync(join(__dirname, "..", "server.ts"), "utf8");
   assert.doesNotMatch(src, /ghlCreateContact|ghlAddTags|ghlAddNote/);
   assert.match(src, /const ghlApi: GhlApi = lookupOnly\(/);
-  assert.match(src, /import \{ ghlKeysSet, ghlLookupContacts, ghlReady \} from "\.\.\/highlevel";/);
+  assert.match(src, /import \{ LSA_TOKEN_ENV, ghlLookupContacts, lsaGhlKeysSet, lsaGhlReady, lsaGhlToken \} from "\.\.\/highlevel";/);
+});
+
+test("Check now: Owner only, real run is lookups only with a short budget; no schedule added anywhere", () => {
+  const actions = readFileSync(join(__dirname, "..", "..", "..", "app", "(app)", "settings", "integrations", "actions.ts"), "utf8");
+  const fn = actions.slice(actions.indexOf("export async function lsaGhlCheckNowAction"));
+  const body = fn.slice(0, fn.indexOf("\n}\n"));
+  assert.match(body, /await requireOwner\(\)/);
+  assert.match(body, /runLsaGhlSync\(\{ dryRun: false,/);
+  assert.match(body, /budgetMs: CHECK_NOW_BUDGET_MS/);
+  const server = readFileSync(join(__dirname, "..", "server.ts"), "utf8");
+  assert.match(server, /if \(!opt\.dryRun && !st\.live\) return \{ error:/);
+  assert.match(server, /export const WRITE_MODE: WriteMode = "off"|const WRITE_MODE[^=]*= "off"/);
+  const fns = join(__dirname, "..", "..", "..", "..", "netlify", "functions");
+  for (const f of readdirSync(fns)) assert.doesNotMatch(readFileSync(join(fns, f), "utf8"), /lsa-ghl|runLsaGhlSync/, f);
 });
 
 // ── Still-live run after stale recovery, lost claims, lost lock ──────────────────────────────────────────────

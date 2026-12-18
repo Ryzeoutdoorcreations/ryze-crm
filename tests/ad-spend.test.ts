@@ -2,7 +2,7 @@
 // Run: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addRange, BASIS_LABEL, campaignMatches, completeDays, gapMonths, matchWindowSynced, isLsaSourceName, leadCost, lsaMonth, matchLsaLeads, monthCovered, UNMATCHED, type DealCandidate, type LsaCandidate } from "../src/lib/ad-spend-core";
+import { addRange, BASIS_LABEL, campaignMatches, completeDays, gapMonths, matchWindowSynced, noRecordLabel, noRecordSpan, isLsaSourceName, leadCost, lsaMonth, matchLsaLeads, monthCovered, UNMATCHED, type DealCandidate, type LsaCandidate } from "../src/lib/ad-spend-core";
 
 test("a month uses Google's numbers only when every day of it was synced", () => {
   const today = "2026-12-18";
@@ -180,7 +180,7 @@ test("6. just past 14 days: the deal says Google has no lead within 14 days, not
   const { byDeal } = matchLsaLeads([{ id: "L1", customerId: "c1", receivedAt: new Date("2026-12-01T12:00:00Z") }],
     [{ id: "O1", customerId: "c1", createdAt: new Date("2026-12-15T12:01:00Z"), source: "lsa" }]);
   assert.deepEqual(byDeal.get("O1"), { status: "no_record" });
-  assert.match(BASIS_LABEL.lsa_no_record, /within 14 days/);
+  assert.doesNotMatch(BASIS_LABEL.lsa_no_record, /within 14 days/, "never an unbounded 14-day claim");
   // Exactly 14 days still matches.
   const m = matchLsaLeads([{ id: "L1", customerId: "c1", receivedAt: new Date("2026-12-01T12:00:00Z") }],
     [{ id: "O1", customerId: "c1", createdAt: new Date("2026-12-15T12:00:00Z"), source: "lsa" }]);
@@ -192,4 +192,20 @@ test("3. a phone shared by two customers is never tied to either (reason shown)"
   assert.match(UNMATCHED.manyCustomers, /more than one RyzeOS customer/);
   const { byLead } = matchLsaLeads([lead("L1", null, "2026-12-10")], [deal("O1", "c1", "2026-12-10", "lsa"), deal("O2", "c2", "2026-12-10", "lsa")]);
   assert.deepEqual(byLead.get("L1"), { status: "unmatched", reason: UNMATCHED.noCustomer });
+});
+
+test("2b. 'no LSA lead' names the exact days checked, and says when later days aren't pulled yet", () => {
+  const ranges = [{ from: "2026-11-01", to: "2026-12-16" }];
+  // Deal Nov 20: Nov 6 – Dec 4, all pulled.
+  const full = noRecordSpan(ranges, "2026-11-20");
+  assert.deepEqual(full, { from: "2026-11-06", to: "2026-12-04", partial: false });
+  assert.equal(noRecordLabel(full), "Marked Google LSA, but Google has no LSA lead for this customer from Nov 6 to Dec 4, so no cost");
+  // Deal Dec 9, last fully pulled day Dec 16: the window would run to Dec 23 (today and the future).
+  const part = noRecordSpan(ranges, "2026-12-09");
+  assert.deepEqual(part, { from: "2026-11-25", to: "2026-12-16", partial: true });
+  const label = noRecordLabel(part);
+  assert.match(label, /from Nov 25 to Dec 16/); assert.match(label, /aren't pulled yet/); assert.doesNotMatch(label, /within 14 days/);
+  // Deal day itself not pulled: no claim at all.
+  assert.equal(noRecordSpan(ranges, "2026-12-17"), null);
+  assert.match(noRecordLabel(null), /weren't all pulled/);
 });

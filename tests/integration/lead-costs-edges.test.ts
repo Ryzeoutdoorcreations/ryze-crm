@@ -1,0 +1,76 @@
+// Local-database test for Lead costs at the edges of a report period (David 2026-12-17, point 5).
+// Synthetic rows only, in a made-up Google account; refuses to run against anything but a local database.
+// Run:  DATABASE_URL=postgresql://…@localhost:5432/… node --require ./tests/integration/no-server-only.cjs --import tsx --test tests/integration/lead-costs-edges.test.ts
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+
+const url = process.env.DATABASE_URL ?? "";
+const local = /@(localhost|127\.0\.0\.1)(:\d+)?\//.test(url);
+const ACCOUNT = "5550001111";
+const P = "itest_edge_";
+
+let db: typeof import("../../src/lib/db").db;
+let leadCostReport: typeof import("../../src/lib/reports").leadCostReport;
+let savedConfig: unknown = undefined;
+
+const az = (s: string) => new Date(`${s}-07:00`);
+async function cleanup() {
+  await db.lsaLead.deleteMany({ where: { googleId: { startsWith: P } } });
+  await db.opportunity.deleteMany({ where: { id: { startsWith: P } } });
+  await db.customer.deleteMany({ where: { id: { startsWith: P } } });
+}
+
+before(async () => {
+  if (!local) return;
+  ({ db } = await import("../../src/lib/db"));
+  ({ leadCostReport } = await import("../../src/lib/reports"));
+  await cleanup();
+  const cfg = await db.setting.findUnique({ where: { key: "googleads.config" } });
+  savedConfig = cfg ? cfg.value : null;
+  await db.setting.upsert({ where: { key: "googleads.config" }, update: { value: JSON.stringify({ customerId: ACCOUNT, loginCustomerId: "", timeZone: "America/Phoenix", synced: [{ from: "2026-10-01", to: "2026-12-16" }] }) },
+    create: { key: "googleads.config", value: JSON.stringify({ customerId: ACCOUNT, loginCustomerId: "", timeZone: "America/Phoenix", synced: [{ from: "2026-10-01", to: "2026-12-16" }] }) } });
+  const lsaSource = await db.leadSource.findFirst({ where: { name: "Google LSA" } });
+  const stage = await db.pipelineStage.findFirst();
+  assert.ok(lsaSource && stage, "seeded lead sources and stages");
+  const cust = (id: string, name: string, ph: string) => db.customer.create({ data: { id: P + id, displayName: name, phone: ph } });
+  const deal = (id: string, c: string, at: string) => db.opportunity.create({ data: { id: P + id, title: id, customerId: P + c, stageId: stage!.id, leadSourceId: lsaSource!.id, createdAt: az(at) } });
+  const lead = (id: string, c: string | null, at: string, ph: string) => db.lsaLead.create({ data: { googleId: P + id, accountId: ACCOUNT, charged: true, receivedAt: az(at), phone: ph, name: id, customerId: c ? P + c : null } });
+  // Start edge: deal Nov 28 (before the period) has two leads: Nov 25 (before) and Dec 2 (inside).
+  await cust("start", "Edge Start", "(480) 555-7001"); await deal("start_deal", "start", "2026-11-28T10:00:00");
+  await lead("start_out", "start", "2026-11-25T10:00:00", "+14805557001"); await lead("start_in", "start", "2026-12-02T10:00:00", "+14805557001");
+  // End edge: lead Dec 15 (inside); its deal Dec 20 and a second lead Dec 24 are after the period.
+  await cust("end", "Edge End", "(480) 555-7002"); await deal("end_deal", "end", "2026-12-20T10:00:00");
+  await lead("end_in", "end", "2026-12-15T10:00:00", "+14805557002"); await lead("end_out", "end", "2026-12-24T10:00:00", "+14805557002");
+  // Deal inside, competing leads on both sides of the period start: Nov 27 (outside) and Dec 5 (inside).
+  await cust("mid", "Edge Mid", "(480) 555-7003"); await deal("mid_deal", "mid", "2026-12-02T12:00:00");
+  await lead("mid_out", "mid", "2026-11-27T10:00:00", "+14805557003"); await lead("mid_in", "mid", "2026-12-05T10:00:00", "+14805557003");
+  // Control: one lead, one deal, both inside: matched, not listed.
+  await cust("ok", "Edge Ok", "(480) 555-7004"); await deal("ok_deal", "ok", "2026-12-10T10:00:00");
+  await lead("ok_lead", "ok", "2026-12-10T09:00:00", "+14805557004");
+});
+
+after(async () => {
+  if (!local) return;
+  await cleanup();
+  if (savedConfig === null) await db.setting.deleteMany({ where: { key: "googleads.config" } });
+  else await db.setting.update({ where: { key: "googleads.config" }, data: { value: savedConfig as string } });
+});
+
+test("competitors just outside both period edges are seen; nothing is reused or hidden", { skip: !local && "needs a local DATABASE_URL" }, async () => {
+  const r = await leadCostReport({ key: "custom", label: "Dec 1–16", fromDay: "2026-12-01", toDay: "2026-12-16", span: { gte: az("2026-12-01T00:00:00"), lt: az("2026-12-17T00:00:00") } } as Parameters<typeof leadCostReport>[0]);
+  const why = new Map(r.unmatched.filter((u) => u.googleId.startsWith(P)).map((u) => [u.googleId.slice(P.length), u.reason]));
+  // Leads inside the period whose competitor is outside it are listed, not silently matched.
+  assert.equal(why.get("start_in"), "More than one LSA lead could be the same deal", "start edge");
+  assert.equal(why.get("end_in"), "More than one LSA lead could be the same deal", "end edge");
+  assert.equal(why.get("mid_in"), "More than one LSA lead could be the same deal", "deal inside, competitor before the start");
+  // Leads outside the period aren't listed (they belong to other periods).
+  for (const k of ["start_out", "end_out", "mid_out"]) assert.equal(why.has(k), false, `${k} is outside the period`);
+  // The control is matched, so it isn't listed, and its deal is costed as LSA.
+  assert.equal(why.has("ok_lead"), false);
+  const row = (id: string) => r.rows.find((x) => x.oppId === P + id);
+  assert.equal(row("ok_deal")!.basis === "lsa_avg" || row("ok_deal")!.basis === "lsa_no_avg", true);
+  // The inside deal with competitors on both sides of the start is uncertain, with no cost.
+  assert.equal(row("mid_deal")!.basis, "lsa_uncertain"); assert.equal(row("mid_deal")!.cost, null);
+  // Deals outside the period aren't rows.
+  assert.equal(row("start_deal"), undefined); assert.equal(row("end_deal"), undefined);
+});

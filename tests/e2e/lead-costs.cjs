@@ -39,7 +39,7 @@ const rowText = async (p, first) => (await p.locator("tbody tr", { hasText: firs
   assert.equal(await dana.count(), 2);
   for (let i = 0; i < 2; i++) { const d = (await dana.nth(i).innerText()).replace(/\s+/g, " "); assert.match(d, /\?/); assert.match(d, /Uncertain/); assert.doesNotMatch(d, /\$\d/); console.log("9.", d); }
   // Marked Google LSA, no lead in Google's records for this account (the other account's lead is ignored).
-  const nora = await rowText(p, "Nora NoRecord"); assert.match(nora, /no LSA lead for this customer within 14 days/); assert.doesNotMatch(nora, /\$\d/); console.log("10.", nora);
+  const nora = await rowText(p, "Nora NoRecord"); assert.match(nora, /no LSA lead for this customer from Nov 25 to Dec 1[67] \(days after that aren.t pulled yet/); assert.doesNotMatch(nora, /\$\d/); console.log("10.", nora);
   const body = await p.textContent("body");
   assert.match(body, /Google LSA leads not tied to a deal/); assert.match(body, /\(602\) 555-0199/); assert.match(body, /Credited back/);
   const dupLead = (await p.locator("tr", { hasText: "(480) 555-0300" }).innerText()).replace(/\s+/g, " "); assert.match(dupLead, /More than one deal/);

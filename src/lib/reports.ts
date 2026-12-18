@@ -14,7 +14,7 @@ import { jobMaterials } from "./vendor-bills";
 import { syncedSpend, lsaLeadsAround } from "./ad-spend";
 import { dayIn, phoneKey } from "./google-ads-core";
 import { customersWithPhone } from "./google-ads";
-import { BASIS_LABEL, campaignMatches, gapMonths, matchWindowSynced, UNMATCHED, isLsaSourceName, leadCost, LSA_MATCH_DAYS, matchLsaLeads, type CostBasis, type DealCandidate } from "./ad-spend-core";
+import { BASIS_LABEL, campaignMatches, gapMonths, matchWindowSynced, noRecordLabel, noRecordSpan, UNMATCHED, isLsaSourceName, leadCost, LSA_MATCH_DAYS, matchLsaLeads, type CostBasis, type DealCandidate } from "./ad-spend-core";
 
 const DAY = 86_400_000;
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -307,16 +307,16 @@ export async function leadCostReport(p: ReportPeriod) {
     const sourceId = sourceOf(o);
     const m = byDeal.get(o.id) ?? { status: "none" as const };
     const lead = m.status === "matched" ? leadById.get(m.leadId)! : null;
-    let cost: number | null, basis: CostBasis, note = "";
+    let cost: number | null, basis: CostBasis, note = "", exact = "";
     if (m.status === "uncertain") { cost = null; basis = "lsa_uncertain"; note = m.reason; }
-    else if (m.status === "no_record") { cost = null; basis = "lsa_no_record"; }
+    else if (m.status === "no_record") { cost = null; basis = "lsa_no_record"; exact = noRecordLabel(noRecordSpan(synced.synced, dayIn(o.createdAt, synced.timeZone))); }
     else {
       const c = matchFor(o);
       ({ cost, basis } = leadCost({ lsa: lead, lsaAvg: lead ? lsaAvgs.get(lsaMonthOf(lead))?.avg ?? null : null,
         campaign: c ? { spend: c.spend, leads: campaignLeads.get(`${c.month}\u0000${c.name}`) ?? 0 } : null, sourceAvg: sourceById.get(sourceId)?.costPerLead ?? null }));
     }
     return { oppId: o.id, customerId: o.customer.id, customer: o.customer.displayName, day: azDayOf(o.createdAt), source: sourceId ? names.get(sourceId) ?? "?" : "No source picked",
-      campaign: o.campaign, cost, basis, basisLabel: note ? `${BASIS_LABEL[basis]} (${note.charAt(0).toLowerCase()}${note.slice(1)})` : BASIS_LABEL[basis],
+      campaign: o.campaign, cost, basis, basisLabel: exact || (note ? `${BASIS_LABEL[basis]} (${note.charAt(0).toLowerCase()}${note.slice(1)})` : BASIS_LABEL[basis]),
       lsaType: lead?.leadType ?? null, sat: o.appointments.length > 0, sold: soldBy.has(o.id), revenue: r2(soldBy.get(o.id) ?? 0) };
   });
   // Every LSA lead Google logged in the period that isn't tied to exactly one deal, and why.

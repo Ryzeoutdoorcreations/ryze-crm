@@ -56,6 +56,28 @@ export function matchWindowSynced(ranges: DayRange[] | null | undefined, day: st
   return daysCovered(ranges, addDays(day, -LSA_MATCH_DAYS), end < day ? day : end);
 }
 
+/**
+ * The exact days a "Google has no LSA lead" statement covers for a deal day: from 14 days before to 14 days after,
+ * cut at the last fully pulled day. partial = the 14 days after aren't all pulled yet (today or later), so the
+ * statement must name its end date and say later days aren't checked. null when the deal day isn't in a synced range.
+ */
+export function noRecordSpan(ranges: DayRange[] | null | undefined, day: string): { from: string; to: string; partial: boolean } | null {
+  const r = (ranges ?? []).find((x) => x.from <= day && x.to >= day);
+  if (!r) return null;
+  const full = addDays(day, LSA_MATCH_DAYS);
+  const to = full <= r.to ? full : r.to;
+  return { from: addDays(day, -LSA_MATCH_DAYS), to, partial: to < full };
+}
+
+const shortDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
+/** The wording for a Google LSA deal with no LSA lead: always names the days checked, never "within 14 days" unbounded. */
+export function noRecordLabel(span: { from: string; to: string; partial: boolean } | null) {
+  if (!span) return "Marked Google LSA, but Google's LSA leads around this day weren't all pulled, so no cost";
+  return `Marked Google LSA, but Google has no LSA lead for this customer from ${shortDay(span.from)} to ${shortDay(span.to)}`
+    + (span.partial ? " (days after that aren't pulled yet, so a lead may still show up)" : "") + ", so no cost";
+}
+
 /** True when one synced range holds every day from `from` to `to`. */
 export const daysCovered = (ranges: DayRange[] | null | undefined, from: string, to: string) => (ranges ?? []).some((r) => r.from <= from && r.to >= to);
 
@@ -92,7 +114,7 @@ export const BASIS_LABEL: Record<CostBasis, string> = {
   lsa_not_charged: "Google didn't charge",
   lsa_no_avg: "LSA lead, but that month isn't fully synced from Google, so no average",
   lsa_uncertain: "Uncertain: can't tell which LSA lead this is, so no cost",
-  lsa_no_record: "Marked Google LSA, but Google has no LSA lead for this customer within 14 days, so no cost",
+  lsa_no_record: "Marked Google LSA, but Google has no LSA lead for this customer in the days checked, so no cost",
   campaign_avg: "Campaign average for the month",
   source_avg: "Source average for the period",
   none: "No spend recorded",

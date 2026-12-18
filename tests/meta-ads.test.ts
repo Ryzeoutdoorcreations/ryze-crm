@@ -7,7 +7,7 @@ import { join } from "node:path";
 import {
   META_SOURCE, MAX_PAGES, accountRequest, accountsRequest, accountTotalsRequest, addRange, assertNoDuplicates, confirmDays, gaps, insightsRequest, metaErrorMessage,
   metaSyncWindow, money, monthCovered, nextCoverage, nextCursor, normAdAccountId, parseAccountTotals, parseInsights, pullMetaSpend, removeWindow, requestPath, requestUrl,
-  scrubSecrets, shareMetaSpend, DEFAULT_GRAPH_VERSION, parseGraphVersion, safeHeaderText, versionProblem, type MetaGet, type MetaRequest,
+  scrubSecrets, shareMetaSpend, metaZoneStatus, dayIn, DEFAULT_GRAPH_VERSION, parseGraphVersion, safeHeaderText, versionProblem, type MetaGet, type MetaRequest,
 } from "../src/lib/meta-ads-core";
 
 const fx = (name: string) => JSON.parse(readFileSync(join(__dirname, "fixtures", "meta-ads", `${name}.json`), "utf8"));
@@ -72,7 +72,9 @@ test("window: last 30 whole days ending yesterday in the account's time zone (to
   assert.deepEqual(metaSyncWindow(NOW, "America/Phoenix"), { from: "2026-11-17", to: "2026-12-16" });
   // Same moment is already Dec 18 in UTC.
   assert.deepEqual(metaSyncWindow(NOW, "UTC"), { from: "2026-11-18", to: "2026-12-17" });
-  assert.deepEqual(metaSyncWindow(NOW, "Not/AZone"), { from: "2026-11-18", to: "2026-12-17" });
+  // An unknown zone is refused (one rule, as Google's since c780a86), never quietly treated as UTC.
+  assert.throws(() => metaSyncWindow(NOW, "Not/AZone"), /Unknown time zone/);
+  assert.throws(() => metaSyncWindow(NOW, ""), /Unknown time zone/);
 });
 
 test("parse: dollars, $0 rows dropped, source is Meta, objective kept", () => {
@@ -384,5 +386,50 @@ test("paging: an empty page that still has a next link doesn't end the pull; row
     assert.deepEqual(pull.rows.map((r) => [r.date, r.cost]), [["2026-12-01", 41.27], ["2026-12-02", 38.9]], `${level}: later rows kept`);
     assert.deepEqual(pull.checks.filter((c) => c.status === "confirmed").map((c) => c.day), ["2026-12-01", "2026-12-02"], `${level}: later account totals kept`);
     assert.equal(pull.pages, 4, `${level}: 4 pages in all`);
+  }
+});
+
+// ---- Meta ad account time zone vs Arizona report days (same rule as Google's, c780a86) ----
+
+test("zone: Meta figures only when the zone came from a Meta pull, is real, and keeps Arizona time for the whole period", () => {
+  const ok = (tz: string | null, from: string | null, months: string[]) => metaZoneStatus(tz, from, months).ok;
+  const why = (tz: string | null, from: string | null, months: string[]) => { const r = metaZoneStatus(tz, from, months); return r.ok ? "" : r.reason; };
+  assert.equal(ok("America/Phoenix", "meta", ["2026-11", "2026-12"]), true);
+  assert.equal(ok("US/Arizona", "meta", ["2026-12"]), true, "alias of Phoenix");
+  assert.equal(ok("America/Hermosillo", "meta", ["2026-03", "2026-11"]), true, "another zone on Arizona's clock all year");
+  assert.equal(ok("America/Los_Angeles", "meta", ["2026-07"]), true, "LA in July keeps UTC-7");
+  assert.equal(ok("America/Los_Angeles", "meta", ["2026-12"]), false, "LA in winter is UTC-8");
+  assert.equal(ok("America/Los_Angeles", "meta", ["2026-10", "2026-11"]), false, "period crossing LA's November clock change");
+  assert.equal(ok("America/Los_Angeles", "meta", ["2026-03"]), false, "March: LA changes clocks Mar 8");
+  assert.equal(ok("America/Denver", "meta", ["2026-12"]), true, "Denver keeps UTC-7 all of December (DST ended Nov 1)");
+  assert.equal(ok("America/Denver", "meta", ["2026-11"]), false, "November's check starts Oct 31, still Denver summer time (UTC-6)");
+  assert.equal(ok("America/Denver", "meta", ["2026-07"]), false, "Denver summer is UTC-6");
+  assert.equal(ok("Australia/Sydney", "meta", ["2026-12"]), false);
+  assert.equal(ok("UTC", "meta", ["2026-12"]), false);
+  assert.match(why(null, null, ["2026-12"]), /doesn't have the Meta ad account's time zone/);
+  assert.match(why("America/Phoenix", null, ["2026-12"]), /wasn't confirmed/, "zone saved before this change, or from the account list only");
+  assert.match(why("America/Phoenix", "google", ["2026-12"]), /wasn't confirmed/, "only Meta's own pull counts");
+  assert.match(why("Not/AZone", "meta", ["2026-12"]), /isn't a time zone RyzeOS recognises/);
+  assert.match(why("America/Los_Angeles", "meta", ["2026-12"]), /doesn't keep Arizona time/);
+  assert.equal(ok("America/Phoenix", "meta", []), true, "no months, nothing to check");
+});
+
+test("zone: Arizona days around midnight and DST edges; dayIn refuses unknown zones", () => {
+  // 11:59 PM and 12:01 AM Arizona on the Nov 30 / Dec 1 edge.
+  assert.equal(dayIn(new Date("2026-12-01T06:59:00Z"), "America/Phoenix"), "2026-11-30");
+  assert.equal(dayIn(new Date("2026-12-01T07:01:00Z"), "America/Phoenix"), "2026-12-01");
+  // Same instants in Los Angeles (UTC-8 in winter) fall an hour earlier: 10:59 PM and 11:01 PM on Nov 30. That is why
+  // a non-Arizona account's days can't be used for Arizona reports.
+  assert.equal(dayIn(new Date("2026-12-01T07:01:00Z"), "America/Los_Angeles"), "2026-11-30");
+  // Phoenix has no DST: the US spring-forward night (Mar 8 2026) is an ordinary day there.
+  assert.equal(dayIn(new Date("2026-03-08T09:30:00Z"), "America/Phoenix"), "2026-03-08");
+  assert.throws(() => dayIn(new Date(), "Mars/Olympus"), /Unknown time zone/);
+});
+
+test("pull refuses a missing or unknown account zone before reading any insights", async () => {
+  for (const tz of [undefined, "", "Not/AZone"]) {
+    const g = mockGraph({ ...happyRoutes(), act_1111111111: { body: { ...fx("account-a"), timezone_name: tz } } });
+    await assert.rejects(pullMetaSpend(g.get, "1111111111", NOW), /time zone/);
+    assert.equal(g.calls.filter((c) => c.path.endsWith("/insights")).length, 0, `no insights read for ${JSON.stringify(tz)}`);
   }
 });

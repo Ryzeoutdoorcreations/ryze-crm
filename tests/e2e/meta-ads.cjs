@@ -110,6 +110,30 @@ const flash = (p) => { const u = new URL(p.url()); return u.searchParams.get("ok
   for (const name of ["Mia Meta", "Max Meta", "Moe Meta"]) assert.match((await p.locator("tbody tr", { hasText: name }).first().innerText()), /\$80/);
   await p.screenshot({ path: "/tmp/e2e-meta/lead-costs.png", fullPage: true });
 
+  // Zone not confirmed by a Meta pull (e.g. saved before the zone rule): Reports use no Meta figures and say why.
+  const cfgNow = JSON.parse(JSON.parse(sql(`select value from "Setting" where key='metaads.config'`)));
+  assert.equal(cfgNow.timeZoneFrom, "meta", "a successful pull confirms the zone");
+  // Drop timeZoneFrom inside the stored JSON string (no shell-sensitive characters in the SQL).
+  sql(`update "Setting" set value=to_jsonb(((value #>> '{}')::jsonb - 'timeZoneFrom')::text) where key='metaads.config'`);
+  assert.equal(JSON.parse(JSON.parse(sql(`select value from "Setting" where key='metaads.config'`))).timeZoneFrom, undefined);
+  await p.goto(`${BASE}/reports?tab=sources&period=custom&from=2026-12-01&to=2026-12-16`);
+  const zf = await p.locator("[data-testid=meta-zone-flag]").innerText();
+  const zrow = (await p.locator("tbody tr", { hasText: "Meta" }).first().innerText()).replace(/\s+/g, " ");
+  console.log("9. Zone not confirmed:", zf, "|", zrow);
+  assert.match(zf, /wasn't confirmed/); assert.match(zrow, /\$999/); assert.doesNotMatch(zrow, /from Meta/);
+  await p.screenshot({ path: "/tmp/e2e-meta/zone-flag.png", fullPage: true });
+  await p.goto(`${BASE}/reports?tab=leads&period=custom&from=2026-12-01&to=2026-12-16`);
+  assert.match(await p.locator("[data-testid=meta-zone-flag]").innerText(), /wasn't confirmed/);
+  for (const name of ["Mia Meta", "Max Meta", "Moe Meta"]) assert.doesNotMatch((await p.locator("tbody tr", { hasText: name }).first().innerText()), /Meta spend|Meta's|this campaign's Meta/);
+  // Sync now re-reads the zone from Meta and Meta figures come back.
+  await p.goto(`${BASE}/settings/integrations#metaads`);
+  assert.match(await p.locator("[data-testid=meta-zone-card]").innerText(), /wasn't confirmed/);
+  await submit(p, () => p.click("[data-testid=meta-sync]"), /ok=/);
+  assert.equal(await p.locator("[data-testid=meta-zone-card]").count(), 0);
+  await p.goto(`${BASE}/reports?tab=sources&period=custom&from=2026-12-01&to=2026-12-16`);
+  assert.match((await p.locator("tbody tr", { hasText: "Meta" }).first().innerText()), /from Meta/);
+  console.log("10. After Sync now the zone is confirmed again and Meta figures are back");
+
   const phone = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, storageState: await ctx.storageState() });
   const pp = await phone.newPage();
   await pp.goto(`${BASE}/settings/integrations#metaads`);

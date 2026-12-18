@@ -14,6 +14,7 @@
  */
 
 import { addRange, daysCovered, floor2, type DayRange } from "./ad-spend-core";
+import { isValidZone, zoneMatchesArizona } from "./google-ads-core";
 
 export const META_SOURCE = "Meta";
 export const META_PLATFORM = "meta_ads";
@@ -268,11 +269,30 @@ export function assertNoDuplicates(rows: MetaSpendRow[]) {
 
 // ───────────── dates and coverage ─────────────
 
-/** YYYY-MM-DD in a time zone (unknown zone → UTC). */
+/** YYYY-MM-DD in a time zone. Same one rule as Google's (google-ads-core): an unknown zone throws, never guessed. */
 export function dayIn(at: Date, timeZone: string) {
-  let tz = "UTC";
-  try { new Intl.DateTimeFormat("en-US", { timeZone }); tz = timeZone; } catch { /* unknown zone → UTC */ }
-  return new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
+  if (!isValidZone(timeZone)) throw new MetaError(`Unknown time zone "${timeZone}"`, 0);
+  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
+}
+
+/**
+ * Whether Meta's numbers can be used for a report covering these months (Arizona days), with the same rule as Google's
+ * (googleZoneStatus, c780a86). Meta reports insights in the AD ACCOUNT's time zone, so its days only line up exactly
+ * with Arizona report days when that zone keeps Arizona's clock (UTC-7) for the whole period. Anything else (no zone
+ * saved, a zone not read from Meta on a successful pull, not a real zone, or a zone that differs from Arizona at any
+ * time in the period) = Meta figures unavailable, with why.
+ */
+export function metaZoneStatus(tz: string | null | undefined, from: string | null | undefined, months: string[]): { ok: true } | { ok: false; reason: string } {
+  if (!tz) return { ok: false, reason: "RyzeOS doesn't have the Meta ad account's time zone yet (it's read on the next Sync now)" };
+  if (from !== "meta") return { ok: false, reason: "The Meta ad account's time zone saved in RyzeOS wasn't confirmed by a successful pull from Meta; press Sync now to re-read it" };
+  if (!isValidZone(tz)) return { ok: false, reason: `The Meta ad account's time zone "${tz}" isn't a time zone RyzeOS recognises` };
+  if (!months.length) return { ok: true };
+  const sorted = [...months].sort();
+  const [y, m] = sorted[sorted.length - 1].split("-").map(Number);
+  const lastDay = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  if (!zoneMatchesArizona(tz, `${sorted[0]}-01`, lastDay))
+    return { ok: false, reason: `The Meta ad account is set to ${tz}, which doesn't keep Arizona time for this whole period, so its days don't line up with the report's Arizona days` };
+  return { ok: true };
 }
 
 /**
@@ -459,4 +479,4 @@ export async function pullMetaSpend(get: MetaGet, pickedId: string, now: Date, d
   return { account, from, to, rows, pages: camp.pages + tot.pages, checks: confirmDays({ from, to }, rows, totals) };
 }
 
-const validZone = (tz: string) => { try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return true; } catch { return false; } };
+const validZone = isValidZone;

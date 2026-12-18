@@ -79,8 +79,14 @@ Do these only once the branch is reviewed and approved for deploy.
   against a local database (instructions at the top of the script). Never against the live database.
 
 ## Known limits
-- **Time zones.** Meta's days are in the ad account's time zone; Reports count days in Arizona time. If the account
-  isn't on America/Phoenix, spend near midnight can land a day off; the card and Reports say so. Nothing converts it.
+- **Time zones (same rule as Google's, c780a86).** Meta reports insights in the ad account's time zone; Reports count
+  Arizona days. Meta figures are used only when the zone was saved by a successful Meta pull (`timeZoneFrom: "meta"`),
+  is a real zone, and keeps Arizona's clock (UTC-7) at every half hour across the report's months plus a day each side.
+  Phoenix passes (so would Hermosillo, or Los Angeles in July). Otherwise nothing from Meta is used: the picked lead
+  source keeps its typed spend, its leads get plain source averages, and Reports and the card say why. An unknown zone
+  is refused everywhere (no quiet UTC or Phoenix fallback). If Meta reports a different zone than the one saved, older
+  coverage is dropped (it was counted in the old zone). After deploy, an account synced before this rule has no
+  confirmed zone, so Meta figures pause until the next Sync now. A period is all or nothing.
 - **Secret masking.** Saved/shown error text has the real token value masked wherever it appears, plus anything shaped
   like a Meta token (EAA…), `access_token=…` and `Bearer …`. Any other secret in another format would not be masked.
 - **Unconfirmed zero days.** If Meta doesn't return account-level rows for no-spend days, months with such days will

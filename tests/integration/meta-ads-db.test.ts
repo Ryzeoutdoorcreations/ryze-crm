@@ -21,13 +21,13 @@ const saved = new Map<string, unknown>();
 const KEYS = ["metaads.config", "metaads.lastRun", "metaads.lock"];
 
 const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
-const acct = (id: string) => ({ account_id: id, name: `Synthetic ${id}`, currency: "USD", timezone_name: "America/Phoenix" });
+const acct = (id: string, tz = "America/Phoenix") => ({ account_id: id, name: `Synthetic ${id}`, currency: "USD", timezone_name: tz });
 /** Mocked Graph API: $10/day on campaign "Turf leads" for every day asked; account totals match unless `mismatchDay`. */
-function graph(o: { accountId: string; delayMs?: number; mismatchDay?: string; fail?: boolean; errorText?: string }): MetaGet {
+function graph(o: { accountId: string; delayMs?: number; mismatchDay?: string; fail?: boolean; errorText?: string; tz?: string }): MetaGet {
   return async (req) => {
     if (o.delayMs) await new Promise((r) => setTimeout(r, o.delayMs));
     if (req.path === "me/adaccounts") return { status: 200, body: { data: [acct(A), acct(B)] } };
-    if (req.path === `act_${o.accountId}`) return { status: 200, body: acct(o.accountId) };
+    if (req.path === `act_${o.accountId}`) return { status: 200, body: acct(o.accountId, o.tz) };
     if (o.fail) return { status: 400, body: { error: { code: 1, message: o.errorText ?? "synthetic failure" } } };
     const { since, until } = JSON.parse(req.params.time_range);
     const data = [];
@@ -201,4 +201,68 @@ test("API version headers: a warning fails the pull, is saved cleaned and token-
   const r2 = await meta.syncMetaAds(new Date(), async (req) => ({ ...(await graph({ accountId: A })(req)), requested: "v27.0", served: "v28.0" }));
   assert.equal(r2.ok, false); assert.match(r2.error!, /answered on v28\.0/); assert.equal(r2.servedVersion, "v28.0");
   assert.deepEqual({ rows: await rows(A), synced: (await cfg()).synced }, before);
+});
+
+test("time zone: Meta figures only with a Meta-confirmed zone on Arizona's clock; otherwise typed spend, plain averages, a reason", { skip: !local && "not a local database" }, async () => {
+  const now = new Date();
+  const today = core.dayIn(now, "America/Phoenix"), yesterday = addDays(today, -1), month = yesterday.slice(0, 7);
+  const w = core.metaSyncWindow(now, "America/Phoenix");
+  if (w.from > `${month}-01`) return; // the 31st: the window doesn't reach the 1st of yesterday's month
+  const stage = await db.pipelineStage.findFirst({ where: { pipeline: "SALES" } });
+  const zs = await db.leadSource.create({ data: { id: P + "zs", name: "itest Meta zone source" } });
+  await db.marketingSpend.create({ data: { id: P + "zms", leadSourceId: zs.id, month, amount: 600 } });
+  for (const i of [1, 2, 3]) {
+    await db.customer.create({ data: { id: `${P}zc${i}`, displayName: `Itest Zone ${i}` } });
+    await db.opportunity.create({ data: { id: `${P}zo${i}`, title: `zo${i}`, customerId: `${P}zc${i}`, stageId: stage!.id, leadSourceId: zs.id, campaign: i < 3 ? "Turf leads" : null, createdAt: new Date(`${month}-01T19:00:00Z`) } });
+  }
+  const period = reports.reportPeriod("custom", `${month}-01`, yesterday, now);
+  const days = Math.round((Date.parse(`${yesterday}T00:00:00Z`) - Date.parse(`${month}-01T00:00:00Z`)) / 864e5) + 1;
+  const row = async () => (await reports.leadSourceReport(period)).rows.find((x) => x.id === zs.id)!;
+  const costs = async () => (await reports.leadCostReport(period)).rows.filter((r) => r.oppId.startsWith(P + "zo"));
+
+  // A Phoenix account pulled by Meta: zone confirmed, Meta's spend replaces the typed box.
+  await setCfg({ accountId: A, synced: [], leadSourceId: zs.id });
+  await meta.syncMetaAds(now, graph({ accountId: A }));
+  assert.equal((await cfg()).timeZoneFrom, "meta");
+  assert.equal((await row()).syncedFrom, "meta"); assert.equal((await row()).spend, days * 10);
+
+  // Bad zones: nothing from Meta, typed $600 stays typed, the reason is given, Meta leads get plain source averages (no
+  // "Meta spend" label, no $0), and their sum stays within the typed spend.
+  const bad: [string, Record<string, unknown>, RegExp][] = [
+    ["saved before this change (not confirmed)", { timeZone: "America/Phoenix", timeZoneFrom: undefined }, /wasn't confirmed/],
+    ["confirmed by something else", { timeZone: "America/Phoenix", timeZoneFrom: "google" }, /wasn't confirmed/],
+    ["missing", { timeZone: undefined, timeZoneFrom: "meta" }, /doesn't have the Meta ad account's time zone/],
+    ["unknown", { timeZone: "Not/AZone", timeZoneFrom: "meta" }, /isn't a time zone RyzeOS recognises/],
+    ["Sydney", { timeZone: "Australia/Sydney", timeZoneFrom: "meta" }, /doesn't keep Arizona time/],
+  ];
+  const good = await cfg();
+  for (const [name, patch, why] of bad) {
+    await setCfg({ ...good, ...patch });
+    const r = await reports.leadSourceReport(period);
+    const z = r.rows.find((x) => x.id === zs.id)!;
+    assert.match(r.meta.zoneProblem ?? "", why, name);
+    assert.equal(z.spend, 600, `${name}: typed spend`); assert.notEqual(z.syncedFrom, "meta", name);
+    const c = await costs();
+    assert.equal(c.length, 3);
+    for (const x of c) { assert.ok(x.cost === null || x.cost > 0, `${name}: no $0`); assert.doesNotMatch(x.basisLabel, /Meta spend|this campaign's Meta/, `${name}: no Meta label`); }
+    assert.ok(c.reduce((a, x) => a + (x.cost ?? 0), 0) <= 600 + 1e-9, `${name}: within typed spend`);
+    const st = await meta.metaStatus(); // never throws on a bad zone
+    assert.match(st.zoneProblem ?? "", why, `${name}: card says why`);
+    if (name === "unknown" || name === "missing") assert.deepEqual(st.missingDays, [], `${name}: no guessed window`);
+  }
+
+  // The ad account's zone changes between pulls: older coverage (counted in the old zone) is dropped, not kept.
+  const old = { from: addDays(w.from, -40), to: addDays(w.from, -35) };
+  await setCfg({ ...good, synced: [old, ...(good.synced ?? [])] });
+  await meta.syncMetaAds(now, graph({ accountId: A, tz: "America/Los_Angeles" }));
+  const after = await cfg();
+  assert.equal(after.timeZone, "America/Los_Angeles"); assert.equal(after.timeZoneFrom, "meta");
+  assert.ok(!(after.synced ?? []).some((r) => r.from <= old.to && r.to >= old.from), "old-zone coverage dropped");
+  // And Los Angeles in this (winter) month is not Arizona's clock, so Reports don't use it.
+  if (!(await import("../../src/lib/google-ads-core")).zoneMatchesArizona("America/Los_Angeles", `${month}-01`, yesterday)) {
+    assert.match((await reports.leadSourceReport(period)).meta.zoneProblem ?? "", /doesn't keep Arizona time/);
+    assert.equal((await row()).spend, 600);
+  }
+  // Picking the same account again when Meta lists another zone clears coverage and un-confirms the zone.
+  await setCfg({ ...good });
 });

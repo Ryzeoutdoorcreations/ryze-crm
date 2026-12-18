@@ -16,9 +16,10 @@ import "server-only";
 import { db } from "./db";
 import { integrationOn } from "./integration-switch";
 import {
-  META_PLATFORM, MetaError, parseGraphVersion, safeHeaderText, fetchAccounts, gaps, metaSyncWindow, nextCoverage, normAdAccountId, pullMetaSpend, requestUrl, scrubSecrets,
+  META_PLATFORM, MetaError, metaZoneStatus, parseGraphVersion, safeHeaderText, fetchAccounts, gaps, metaSyncWindow, nextCoverage, normAdAccountId, pullMetaSpend, requestUrl, scrubSecrets,
   type DayRange, type MetaAccount, type MetaGet,
 } from "./meta-ads-core";
+import { isValidZone } from "./google-ads-core";
 
 // META_ADS_TEST_BASE points the API at a local stand-in for testing; ignored in production. Never set it on Netlify.
 const TEST_BASE = process.env.NODE_ENV !== "production" ? process.env.META_ADS_TEST_BASE?.trim().replace(/\/$/, "") : "";
@@ -36,6 +37,9 @@ export type MetaConfig = {
   leadSourceId?: string | null;
   /** When the last successful pull for this account saved (for "may still change" notes). */
   lastOkAt?: string;
+  /** "meta" only when timeZone was saved by a successful pull (Meta's own answer for this account). Anything else =
+   *  not confirmed: Reports don't use Meta figures until the next successful pull (metaZoneStatus). */
+  timeZoneFrom?: "meta" | null;
 };
 export type MetaRun = {
   at: string; ok: boolean; error?: string | null; accountId?: string; from?: string; to?: string; spendRows?: number; spendTotal?: number; pages?: number;
@@ -100,9 +104,12 @@ export async function saveMetaAccount(rawId: string, userId: string) {
   const acct = (await listMetaAdAccounts()).find((a) => a.id === id);
   if (!acct) throw new Error("The token can't see that ad account.");
   const cur = await getMetaConfig();
+  // Same account but Meta now lists another time zone: earlier days were counted in the old zone, so coverage is cleared
+  // and the zone is unconfirmed until the next successful pull.
   const next: MetaConfig = cur.accountId === id
-    ? { ...cur, accountName: acct.name, timeZone: acct.timeZone, currency: acct.currency }
-    : { accountId: id, accountName: acct.name, timeZone: acct.timeZone, currency: acct.currency, synced: [], pickedAt: new Date().toISOString(), pickedById: userId, leadSourceId: cur.leadSourceId ?? null };
+    ? (cur.timeZone === acct.timeZone ? { ...cur, accountName: acct.name, currency: acct.currency }
+      : { ...cur, accountName: acct.name, timeZone: acct.timeZone, timeZoneFrom: null, currency: acct.currency, synced: [] })
+    : { accountId: id, accountName: acct.name, timeZone: acct.timeZone, currency: acct.currency, synced: [], timeZoneFrom: null, pickedAt: new Date().toISOString(), pickedById: userId, leadSourceId: cur.leadSourceId ?? null };
   await writeJson("metaads.config", next, userId);
   return next;
 }
@@ -172,9 +179,11 @@ export async function syncMetaAds(now = new Date(), get: MetaGet = graphGet): Pr
       const row = await tx.setting.findUnique({ where: { key: "metaads.config" } });
       const latest: MetaConfig = { accountId: "", ...(row ? (typeof row.value === "string" ? JSON.parse(row.value) : row.value) : {}) };
       if (latest.accountId !== cfg.accountId) return false;
-      // The window's old coverage is replaced by exactly the days Meta's own account total confirmed this time.
-      const next = { ...latest, accountName: pull.account.name, timeZone: pull.account.timeZone, currency: pull.account.currency,
-        synced: nextCoverage(latest.synced, { from: pull.from, to: pull.to }, pull.checks), lastOkAt: now.toISOString() };
+      // The window's old coverage is replaced by exactly the days Meta's own account total confirmed this time. If the
+      // account's time zone changed since coverage was saved, the older days were counted in another zone: drop them.
+      const zoneChanged = !!latest.timeZone && latest.timeZone !== pull.account.timeZone;
+      const next: MetaConfig = { ...latest, accountName: pull.account.name, timeZone: pull.account.timeZone, timeZoneFrom: "meta", currency: pull.account.currency,
+        synced: nextCoverage(zoneChanged ? [] : latest.synced, { from: pull.from, to: pull.to }, pull.checks), lastOkAt: now.toISOString() };
       await tx.setting.update({ where: { key: "metaads.config" }, data: { value: JSON.stringify(next) } });
       return true;
     });
@@ -196,15 +205,18 @@ export async function metaStatus() {
   // A pull for an earlier ad account isn't shown as this account's status.
   const lastRun = anyRun && anyRun.accountId === config.accountId ? anyRun : null;
   const leadSource = config.leadSourceId ? await db.leadSource.findUnique({ where: { id: config.leadSourceId }, select: { id: true, name: true } }) : null;
-  const window = metaSyncWindow(new Date(), config.timeZone || "America/Phoenix");
-  const since = window.from;
-  const spend = config.accountId
-    ? await db.adSpendDay.aggregate({ where: { platform: META_PLATFORM, accountId: config.accountId, date: { gte: since } }, _sum: { cost: true, clicks: true } })
+  // No guessed zone: without a valid saved zone there is no "last 30 days" window to show.
+  const window = isValidZone(config.timeZone) ? metaSyncWindow(new Date(), config.timeZone) : null;
+  const spend = config.accountId && window
+    ? await db.adSpendDay.aggregate({ where: { platform: META_PLATFORM, accountId: config.accountId, date: { gte: window.from } }, _sum: { cost: true, clicks: true } })
     : null;
+  const months = window ? [...new Set([window.from.slice(0, 7), window.to.slice(0, 7)])] : [];
+  const zone = config.accountId ? metaZoneStatus(config.timeZone, config.timeZoneFrom, months) : { ok: true as const };
   return {
     enabled: metaSyncEnabled(), tokenSet: metaTokenSet(), blocked, config, lastRun, leadSource,
     apiVersion: metaGraphVersion(),
-    missingDays: config.accountId ? gaps(config.synced, window) : [],
+    missingDays: config.accountId && window ? gaps(config.synced, window) : [],
+    zoneProblem: zone.ok ? null : zone.reason,
     last30: spend ? { cost: Number(spend._sum.cost ?? 0), clicks: spend._sum.clicks ?? 0 } : null,
   };
 }

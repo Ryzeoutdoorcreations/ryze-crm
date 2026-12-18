@@ -10,7 +10,8 @@
 import "server-only";
 import { db } from "./db";
 import { getMetaConfig } from "./meta-ads";
-import { META_PLATFORM, dayIn } from "./meta-ads-core";
+import { META_PLATFORM, dayIn, metaZoneStatus } from "./meta-ads-core";
+import { ARIZONA } from "./google-ads-core";
 import { gapMonths, monthCovered, type DayRange } from "./ad-spend-core";
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -30,17 +31,24 @@ export type MetaSynced = {
   spend: Map<string, number>;
   /** Campaign spend per covered month inside the report's days. */
   campaigns: { month: string; name: string; spend: number }[];
-  timeZone: string;
+  /** The ad account's saved zone (null = none saved). Meta figures are only used when it keeps Arizona time. */
+  timeZone: string | null;
+  /** Why Meta's figures can't be used for this report (zone missing / unconfirmed / invalid / not Arizona's clock); null = fine. */
+  zoneProblem: string | null;
 };
 
 export async function metaSyncedSpend(months: string[], fromDay: string | null, toDay: string): Promise<MetaSynced> {
   const cfg = await getMetaConfig().catch(() => null);
-  const tz = cfg?.timeZone || "America/Phoenix";
-  const empty: MetaSynced = { accountId: null, leadSourceId: null, settlingMonths: [], synced: [], coveredMonths: new Set(), gapMonths: [], spend: new Map(), campaigns: [], timeZone: tz };
+  const empty: MetaSynced = { accountId: null, leadSourceId: null, settlingMonths: [], synced: [], coveredMonths: new Set(), gapMonths: [], spend: new Map(), campaigns: [], timeZone: cfg?.timeZone ?? null, zoneProblem: null };
   if (!cfg?.accountId) return empty;
   // Without the Owner's pick of a lead source, Meta spend isn't used anywhere (never matched to a source by name).
   const source = cfg.leadSourceId ? await db.leadSource.findUnique({ where: { id: cfg.leadSourceId }, select: { id: true } }) : null;
   if (!source) return { ...empty, accountId: cfg.accountId };
+  // Meta's days only count when the ad account keeps Arizona's clock for the whole report (same rule as Google's);
+  // otherwise nothing from Meta is used (the picked source keeps its typed spend) and the report says why.
+  const zone = metaZoneStatus(cfg.timeZone, cfg.timeZoneFrom, months);
+  if (!zone.ok) return { ...empty, accountId: cfg.accountId, leadSourceId: source.id, zoneProblem: zone.reason };
+  const tz = ARIZONA;
   const synced = cfg.synced ?? [];
   const today = dayIn(new Date(), tz);
   const covered = months.filter((m) => monthCovered(synced, m, today));

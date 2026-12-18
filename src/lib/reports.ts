@@ -250,7 +250,7 @@ export async function leadSourceReport(p: ReportPeriod) {
   const t = rows.reduce((a, r) => ({ leads: a.leads + r.leads, sat: a.sat + r.sat, sold: a.sold + r.sold, revenue: r2(a.revenue + r.revenue), spend: r2(a.spend + r.spend) }), { leads: 0, sat: 0, sold: 0, revenue: 0, spend: 0 });
   return { rows, months, google: { zoneProblem: synced.zoneProblem, synced: synced.synced, gapMonths: synced.zoneProblem ? [] : gapMonths(months, synced.synced, dayIn(new Date(), ARIZONA)), coveredMonths: [...synced.coveredMonths], lsaCredited: synced.lsaCredited, lsaEstCredits: synced.lsaEstCredits, lsa: [...synced.lsa].map(([month, v]) => ({ month, ...v })) },
     meta: { accountId: meta.accountId, leadSourceId: meta.leadSourceId, synced: meta.synced, coveredMonths: [...meta.coveredMonths], gapMonths: meta.gapMonths,
-      settlingMonths: meta.settlingMonths, timeZone: meta.timeZone },
+      settlingMonths: meta.settlingMonths, timeZone: meta.timeZone, zoneProblem: meta.zoneProblem },
     total: { ...t, costPerLead: t.spend && t.leads ? t.spend / t.leads : null, costPerSale: t.spend && t.sold ? t.spend / t.sold : null, roi: t.spend ? t.revenue / t.spend : null, closeRate: pct(t.sold, t.sat) } };
 }
 
@@ -314,7 +314,10 @@ export async function leadCostReport(p: ReportPeriod) {
   // A campaign's RyzeOS leads per month, for its average (only synced, non-LSA campaigns). Deals marked Google Ads match
   // only Google Ads campaigns, and deals from the lead source picked for Meta only Meta campaigns, so another source's
   // lead never takes a share of a platform's campaign spend (and there are no cross-platform name matches).
-  const isMeta = (o: (typeof opps)[number]) => !!meta.leadSourceId && sourceOf(o) === meta.leadSourceId;
+  // Meta's own split applies only when Meta figures are in use for this period (zone OK and a month covered). Otherwise
+  // the Meta source is like any other: its leads share its typed spend with the generic labels (never "Meta spend").
+  const metaActive = !!meta.leadSourceId && !meta.zoneProblem && meta.coveredMonths.size > 0;
+  const isMeta = (o: (typeof opps)[number]) => metaActive && sourceOf(o) === meta.leadSourceId;
   const campaignLeads = new Map<string, number>();
   const matchFor = (o: (typeof opps)[number]) => {
     const sid = sourceOf(o);
@@ -350,7 +353,7 @@ export async function leadCostReport(p: ReportPeriod) {
   const after = new Map<string, { cost: number | null; basis: CostBasis }>();
   // The Meta source is skipped: shareMetaSpend above already split all of its spend (the same dollars, never twice).
   for (const key of new Set(first.map((r) => r.sourceKey)))
-    if (!(meta.leadSourceId && key === meta.leadSourceId)) for (const r of shareSourceSpend(sourceById.get(key)?.spend ?? null, first.filter((x) => x.sourceKey === key))) after.set(r.oppId, r);
+    if (!(metaActive && key === meta.leadSourceId)) for (const r of shareSourceSpend(sourceById.get(key)?.spend ?? null, first.filter((x) => x.sourceKey === key))) after.set(r.oppId, r);
   for (const r of first) {
     const a = after.get(r.oppId); // Meta-source rows aren't in the map: their shares are already set.
     if (a && a.basis !== r.basis) Object.assign(r, { cost: a.cost, basis: a.basis, basisLabel: BASIS_LABEL[a.basis] });
@@ -365,7 +368,7 @@ export async function leadCostReport(p: ReportPeriod) {
     return { ...l, reason };
   }))).filter((x): x is LsaUnmatchedRow => !!x).sort((a, b) => +b.receivedAt - +a.receivedAt);
   const costed = rows.filter((r) => r.cost !== null);
-  return { rows, unmatched, google: src.google, total: { leads: rows.length, costed: costed.length, uncertain: rows.filter((r) => r.basis === "lsa_uncertain" || r.basis === "lsa_no_record").length,
+  return { rows, unmatched, google: src.google, meta: src.meta, total: { leads: rows.length, costed: costed.length, uncertain: rows.filter((r) => r.basis === "lsa_uncertain" || r.basis === "lsa_no_record").length,
     cost: sum(costed, (r) => r.cost ?? 0), sat: rows.filter((r) => r.sat).length, sold: rows.filter((r) => r.sold).length } };
 }
 

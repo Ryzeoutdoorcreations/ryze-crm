@@ -141,8 +141,12 @@ export async function SourcesSection({ p, canEdit }: { p: ReportPeriod; canEdit:
           picked ad account (every day of those months confirmed by Meta&apos;s account total, for the exact days of this period) instead of the typed box, so it
           isn&apos;t counted twice. Meta reports spend per campaign per day, not per lead.
           {r.meta.settlingMonths.length > 0 && <span className="mt-1 block text-amber-900" data-testid="meta-settling">{r.meta.settlingMonths.map(monthLabel).join(", ")}: Meta keeps revising the last ~28 days, so these numbers may still change at the next pull.</span>}
-          {r.meta.timeZone !== "America/Phoenix" && <span className="mt-1 block text-amber-900">The Meta ad account&apos;s days are in {r.meta.timeZone}; this report counts days in Arizona time.</span>}
         </Note>
+      )}
+      {r.meta.zoneProblem && (
+        <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="meta-zone-flag">
+          ⚠ Meta figures aren&apos;t used for this period: {r.meta.zoneProblem}. The Meta lead source&apos;s spend here is only what was typed in.
+        </p>
       )}
       {r.meta.accountId && !r.meta.leadSourceId && (
         <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="meta-no-source">
@@ -418,6 +422,11 @@ export async function LeadCostsSection({ p }: { p: ReportPeriod }) {
       {r.google.zoneProblem && (
         <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="google-zone-flag">
           ⚠ Google Ads and LSA data aren&apos;t used for this period: {r.google.zoneProblem}. Costs below come only from typed spend, and Google&apos;s LSA leads aren&apos;t matched.
+        </p>
+      )}
+      {r.meta.zoneProblem && (
+        <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="meta-zone-flag">
+          ⚠ Meta figures aren&apos;t used for this period: {r.meta.zoneProblem}. Meta leads below share only the typed spend, as plain source averages.
         </p>
       )}
       <Stats>

@@ -7,7 +7,7 @@ import { REPORT_PERIODS, REPORT_TABS, rangeText, reportPeriod, reportTabsFor, ty
 import { OnTimeSection } from "./on-time";
 import { ModCallsSection } from "./mod-calls";
 import { ProductsSoldSection } from "./products-sold";
-import { LeadQualitySection, MoneySection, ProductionSection, ProfitSection, ReviewsSection, SalesSection, SettersSection, SourcesSection } from "./sections";
+import { LeadCostsSection, LeadQualitySection, MoneySection, ProductionSection, ProfitSection, ReviewsSection, SalesSection, SettersSection, SourcesSection } from "./sections";
 import { db } from "@/lib/db";
 
 export const metadata: Metadata = { title: "Reports" };
@@ -69,6 +69,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
         query={{ tab, period: p.key, ...(p.key === "custom" ? { from: p.fromDay ?? "", to: p.toDay } : {}) }} />}
       {tab === "setters" && <SettersSection p={p} />}
       {tab === "sources" && <SourcesSection p={p} canEdit={can(session.perms, "reports", "edit")} />}
+      {tab === "leads" && <LeadCostsSection p={p} />}
       {tab === "quality" && <LeadQualitySection p={p} />}
       {tab === "ontime" && <OnTimeSection p={p} />}
       {tab === "mod" && <ModCallsSection p={p} />}

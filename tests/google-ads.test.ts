@@ -85,7 +85,8 @@ test("LSA leads: charged, credited, contact, campaign, Arizona time", () => {
 test("time zones with daylight saving, and unknown zones", () => {
   assert.equal(localToUtc("2026-07-01 12:00:00", "America/New_York").toISOString(), "2026-07-01T16:00:00.000Z");
   assert.equal(localToUtc("2026-01-15 12:00:00", "America/New_York").toISOString(), "2026-01-15T17:00:00.000Z");
-  assert.equal(localToUtc("2026-01-15 12:00:00", "Not/AZone").toISOString(), "2026-01-15T12:00:00.000Z");
+  // One rule for unknown zones: refuse, never fall back to UTC or Arizona.
+  assert.throws(() => localToUtc("2026-01-15 12:00:00", "Not/AZone"), /Unknown time zone/);
 });
 
 test("nightly window is the last 30 days in the account's time zone", () => {

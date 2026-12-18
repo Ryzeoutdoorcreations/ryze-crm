@@ -11,6 +11,12 @@ import { db } from "./db";
 import { carryover, counted, leaderboardFor, type Span } from "./leaderboard";
 import { repRows, subRows } from "./payouts";
 import { jobMaterials } from "./vendor-bills";
+import { syncedSpend, lsaLeadsAround } from "./ad-spend";
+import { metaSyncedSpend } from "./meta-ad-spend";
+import { matchMetaCampaign, shareMetaSpend } from "./meta-ads-core";
+import { ADS_SOURCE, ARIZONA, dayIn, phoneKey } from "./google-ads-core";
+import { customersWithPhone } from "./google-ads";
+import { BASIS_LABEL, campaignMatches, gapMonths, matchWindowSynced, noRecordLabel, noRecordSpan, shareSourceSpend, UNMATCHED, isLsaSourceName, leadCost, LSA_MATCH_DAYS, matchLsaLeads, type CostBasis, type DealCandidate } from "./ad-spend-core";
 
 const DAY = 86_400_000;
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -179,12 +185,23 @@ export async function unconfirmedReport(p: ReportPeriod) {
 
 // ───────────── Lead sources ─────────────
 
-export type SourceRow = { id: string | null; name: string; leads: number; sat: number; sold: number; revenue: number; spend: number; typedSpend: number; boothFees: number; costPerLead: number | null; costPerSale: number | null; roi: number | null; closeRate: number };
+export type SourceRow = { id: string | null; name: string; leads: number; sat: number; sold: number; revenue: number; spend: number; typedSpend: number; boothFees: number;
+  /** Spend pulled from Google Ads or Meta for the months fully synced, as the platform reports it (credits not subtracted) */
+  syncedSpend: number;
+  /** Which platform syncedSpend came from (null = none) */
+  syncedFrom: "google" | "meta" | null;
+  /** Typed spend left out because Google's or Meta's numbers cover that month (so it isn't counted twice) */
+  typedIgnored: number;
+  costPerLead: number | null; costPerSale: number | null; roi: number | null; closeRate: number };
 
 /**
  * Leads that came in during the period, by lead source, and what came of them (sat = had a sales appointment that
  * happened; sold = has a sale that still counts, whenever it signed). Spend = what the office typed for each month
  * the period touches, plus booth fees from the Events page for events in the period (Events source).
+ * Google LSA / Google Ads: months RyzeOS has fully synced from Google Ads use Google's spend for the period's days
+ * instead of the typed amount, exactly as Google reports it (src/lib/ad-spend.ts). Other months still use the typed box.
+ * LSA credits are never subtracted (Google doesn't document whether its cost already nets them); they're shown as an estimate.
+ * Meta (review branch): the same, from the Meta ad account the Owner picked (src/lib/meta-ad-spend.ts), for the source named "Meta".
  */
 export async function leadSourceReport(p: ReportPeriod) {
   const months = monthsIn(p, (await db.opportunity.findFirst({ where: realOpp, orderBy: { createdAt: "asc" }, select: { createdAt: true } }))?.createdAt);
@@ -201,13 +218,28 @@ export async function leadSourceReport(p: ReportPeriod) {
   for (const c of sales) soldBy.set(c.opportunityId!, (soldBy.get(c.opportunityId!) ?? 0) + Number(c.total));
   const eventsSource = sources.find((s) => s.channel === "events")?.id ?? null;
   const booth = sum(events, (e) => Number(e.cost));
-  const all = [...sources.map((s) => ({ id: s.id as string | null, name: s.name, active: s.active })), { id: null, name: "No source picked", active: true }].map((s) => {
+  const [synced, meta] = await Promise.all([syncedSpend(months, p.fromDay, p.toDay), metaSyncedSpend(months, p.fromDay, p.toDay)]);
+  // Synced spend per source name, with the months each platform fully covers (Google and Meta are covered separately).
+  const platformSpend = new Map<string, { byMonth: Map<string, number>; covered: Set<string>; platform: "google" | "meta" }>();
+  for (const [n, byMonth] of synced.spend) platformSpend.set(n.toLowerCase(), { byMonth, covered: synced.coveredMonths, platform: "google" });
+  // Meta spend belongs to the lead source the Owner picked (by id, never by name), and only then.
+  const metaFor = (id: string | null) => (meta.leadSourceId && id === meta.leadSourceId && meta.coveredMonths.size ? { byMonth: meta.spend, covered: meta.coveredMonths, platform: "meta" as const } : undefined);
+  // Google spend for a source with no matching lead source still shows, as its own row with no leads.
+  const syncedNames = [...synced.spend.keys()];
+  const extra = syncedNames.filter((n) => !sources.some((s) => s.name.toLowerCase() === n.toLowerCase())).map((n) => ({ id: `google:${n}` as string | null, name: n, active: true }));
+  const all = [...sources.map((s) => ({ id: s.id as string | null, name: s.name, active: s.active })), ...extra, { id: null, name: "No source picked", active: true }].map((s) => {
     const mine = opps.filter((o) => (o.leadSourceId ?? o.customer.leadSourceId ?? null) === s.id);
     const sold = mine.filter((o) => soldBy.has(o.id));
-    const typedSpend = s.id ? sum(spend.filter((x) => x.leadSourceId === s.id), (x) => Number(x.amount)) : 0;
+    const fromPlatform = s.id === null ? undefined : metaFor(s.id) ?? (meta.leadSourceId === s.id ? undefined : platformSpend.get(s.name.toLowerCase()));
+    const typedRows = s.id ? spend.filter((x) => x.leadSourceId === s.id) : [];
+    // A month Google/Meta fully covers for this source uses its number; the typed one is left out so it isn't counted twice.
+    const usesSynced = (month: string) => !!fromPlatform && fromPlatform.covered.has(month);
+    const typedSpend = sum(typedRows.filter((x) => !usesSynced(x.month)), (x) => Number(x.amount));
+    const typedIgnored = sum(typedRows.filter((x) => usesSynced(x.month)), (x) => Number(x.amount));
+    const syncedTotal = fromPlatform ? r2([...fromPlatform.byMonth.values()].reduce((a, v) => a + v, 0)) : 0;
     const boothFees = s.id && s.id === eventsSource ? booth : 0;
-    const total = r2(typedSpend + boothFees), revenue = r2(sold.reduce((a, o) => a + (soldBy.get(o.id) ?? 0), 0));
-    return { id: s.id, name: s.name, leads: mine.length, sat: mine.filter((o) => o.appointments.length).length, sold: sold.length, revenue, spend: total, typedSpend, boothFees,
+    const total = r2(typedSpend + syncedTotal + boothFees), revenue = r2(sold.reduce((a, o) => a + (soldBy.get(o.id) ?? 0), 0));
+    return { id: s.id, name: s.name, leads: mine.length, sat: mine.filter((o) => o.appointments.length).length, sold: sold.length, revenue, spend: total, typedSpend, boothFees, syncedSpend: syncedTotal, syncedFrom: fromPlatform ? fromPlatform.platform : null, typedIgnored,
       costPerLead: total && mine.length ? total / mine.length : null, costPerSale: total && sold.length ? total / sold.length : null,
       roi: total ? revenue / total : null, closeRate: pct(sold.length, mine.filter((o) => o.appointments.length).length), active: s.active };
   });
@@ -216,7 +248,128 @@ export async function leadSourceReport(p: ReportPeriod) {
     .map(({ active, ...r }) => (void active, r))
     .sort((a, b) => b.revenue - a.revenue || b.leads - a.leads);
   const t = rows.reduce((a, r) => ({ leads: a.leads + r.leads, sat: a.sat + r.sat, sold: a.sold + r.sold, revenue: r2(a.revenue + r.revenue), spend: r2(a.spend + r.spend) }), { leads: 0, sat: 0, sold: 0, revenue: 0, spend: 0 });
-  return { rows, months, total: { ...t, costPerLead: t.spend && t.leads ? t.spend / t.leads : null, costPerSale: t.spend && t.sold ? t.spend / t.sold : null, roi: t.spend ? t.revenue / t.spend : null, closeRate: pct(t.sold, t.sat) } };
+  return { rows, months, google: { zoneProblem: synced.zoneProblem, synced: synced.synced, gapMonths: synced.zoneProblem ? [] : gapMonths(months, synced.synced, dayIn(new Date(), ARIZONA)), coveredMonths: [...synced.coveredMonths], lsaCredited: synced.lsaCredited, lsaEstCredits: synced.lsaEstCredits, lsa: [...synced.lsa].map(([month, v]) => ({ month, ...v })) },
+    meta: { accountId: meta.accountId, leadSourceId: meta.leadSourceId, synced: meta.synced, coveredMonths: [...meta.coveredMonths], gapMonths: meta.gapMonths,
+      settlingMonths: meta.settlingMonths, timeZone: meta.timeZone, zoneProblem: meta.zoneProblem },
+    total: { ...t, costPerLead: t.spend && t.leads ? t.spend / t.leads : null, costPerSale: t.spend && t.sold ? t.spend / t.sold : null, roi: t.spend ? t.revenue / t.spend : null, closeRate: pct(t.sold, t.sat) } };
+}
+
+// ───────────── Lead costs (lead by lead) ─────────────
+
+export type LeadCostRow = { oppId: string; customerId: string; customer: string; day: string; source: string; campaign: string | null; cost: number | null; basis: CostBasis; basisLabel: string;
+  lsaType: string | null; sat: boolean; sold: boolean; revenue: number };
+export type LsaUnmatchedRow = { googleId: string; receivedAt: Date; leadType: string | null; charged: boolean; creditState: string | null; name: string | null; phone: string | null; customerId: string | null; reason: string };
+
+/**
+ * Every lead that came in during the period, one row each, with what it cost (David 2026-12-16, build 4 of the cost
+ * per lead plan). LSA cost is always the month's average (Google gives no per-lead price); see leadCost() for the order.
+ *
+ * Google's LSA leads are tied to deals one-to-one by matchLsaLeads() (David 2026-12-17: never guess): only a deal
+ * marked Google LSA gets an LSA cost, and only when it is the one possible deal for that lead and the lead is the one
+ * possible lead for it. Anything else shows as uncertain with no cost, and every LSA lead in the period that isn't
+ * tied to a deal is listed with the reason.
+ */
+export async function leadCostReport(p: ReportPeriod) {
+  const src = await leadSourceReport(p);
+  const months = src.months;
+  const [synced, meta] = await Promise.all([syncedSpend(months, p.fromDay, p.toDay), metaSyncedSpend(months, p.fromDay, p.toDay)]);
+  const dealSelect = { id: true, createdAt: true, campaign: true, leadSourceId: true, customer: { select: { id: true, displayName: true, leadSourceId: true } } } as const;
+  const opps = await db.opportunity.findMany({ where: { ...realOpp, createdAt: p.span }, orderBy: { createdAt: "desc" },
+    select: { ...dealSelect, appointments: { where: { type: "sales", status: { notIn: ["cancelled", "no_show"] }, startAt: { lt: new Date() } }, select: { id: true }, take: 1 } } });
+  const sales = await db.contract.findMany({ where: { ...counted({ lt: new Date() }), opportunityId: { in: opps.map((o) => o.id) } }, select: { opportunityId: true, total: true } });
+  const soldBy = new Map<string, number>();
+  for (const c of sales) soldBy.set(c.opportunityId!, (soldBy.get(c.opportunityId!) ?? 0) + Number(c.total));
+  const sourceById = new Map(src.rows.map((r) => [r.id, r]));
+  const names = new Map((await db.leadSource.findMany({ select: { id: true, name: true } })).map((s) => [s.id, s.name]));
+  const azDayOf = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
+
+  // Google's LSA leads (connected account only) and every deal that could pair with them. The window is padded by
+  // twice the match distance so one-to-one is judged on all the deals and leads that could compete, not just this period's.
+  // Calendar days in Arizona can span up to a day more than 24-hour blocks, so pad by a day per side.
+  const pad = 2 * (LSA_MATCH_DAYS + 1);
+  const padMs = pad * 86_400_000;
+  // Google's account zone doesn't keep Arizona time (or isn't known): no Google lead data is used at all.
+  const googleOk = !!synced.accountId && !synced.zoneProblem;
+  const lsa = googleOk ? await lsaLeadsAround(synced.accountId!, p.span.gte, p.span.lt, [...new Set(opps.map((o) => o.customer.id))], pad) : { inPeriod: [], all: [] };
+  const custIds = [...new Set([...opps.map((o) => o.customer.id), ...lsa.all.map((l) => l.customerId).filter((c): c is string => !!c)])];
+  const nearDeals = custIds.length && googleOk ? await db.opportunity.findMany({ where: { ...realOpp, customerId: { in: custIds },
+    createdAt: { ...(p.span.gte ? { gte: new Date(p.span.gte.getTime() - padMs) } : {}), lt: new Date(p.span.lt.getTime() + padMs) } }, select: dealSelect }) : [];
+  const sourceOf = (o: { leadSourceId: string | null; customer: { leadSourceId: string | null } }) => o.leadSourceId ?? o.customer.leadSourceId ?? null;
+  const asDeal = (o: (typeof nearDeals)[number]): DealCandidate => {
+    const sid = sourceOf(o), name = sid ? names.get(sid) ?? null : null;
+    return { id: o.id, customerId: o.customer.id, createdAt: o.createdAt, source: !sid ? "none" : isLsaSourceName(name) ? "lsa" : "other", sourceName: name };
+  };
+  // "No record in Google" only means something when Google's leads for that day were fully pulled.
+  const today = dayIn(new Date(), ARIZONA);
+  const daySynced = (d: DealCandidate) => matchWindowSynced(synced.synced, dayIn(d.createdAt, ARIZONA), today);
+  const { byLead, byDeal } = matchLsaLeads(lsa.all.map((l) => ({ id: l.googleId, customerId: l.customerId, receivedAt: l.receivedAt })), nearDeals.map(asDeal), daySynced);
+  const leadById = new Map(lsa.all.map((l) => [l.googleId, l]));
+
+  // A matched lead's month may fall outside the report's months: load its LSA average too.
+  const lsaMonthOf = (l: { receivedAt: Date }) => dayIn(l.receivedAt, ARIZONA).slice(0, 7);
+  const extraMonths = [...new Set([...byDeal.values()].flatMap((m) => m.status === "matched" ? [lsaMonthOf(leadById.get(m.leadId)!)] : []))].filter((m) => !synced.lsa.has(m)).sort();
+  const lsaAvgs = new Map(synced.lsa);
+  if (extraMonths.length) for (const [m, v] of (await syncedSpend(extraMonths, p.fromDay, p.toDay)).lsa) lsaAvgs.set(m, v);
+
+  // A campaign's RyzeOS leads per month, for its average (only synced, non-LSA campaigns). Deals marked Google Ads match
+  // only Google Ads campaigns, and deals from the lead source picked for Meta only Meta campaigns, so another source's
+  // lead never takes a share of a platform's campaign spend (and there are no cross-platform name matches).
+  // Meta's own split applies only when Meta figures are in use for this period (zone OK and a month covered). Otherwise
+  // the Meta source is like any other: its leads share its typed spend with the generic labels (never "Meta spend").
+  const metaActive = !!meta.leadSourceId && !meta.zoneProblem && meta.coveredMonths.size > 0;
+  const isMeta = (o: (typeof opps)[number]) => metaActive && sourceOf(o) === meta.leadSourceId;
+  const campaignLeads = new Map<string, number>();
+  const matchFor = (o: (typeof opps)[number]) => {
+    const sid = sourceOf(o);
+    const month = azDayOf(o.createdAt).slice(0, 7);
+    if (isMeta(o)) { const m = matchMetaCampaign(o.campaign, month, meta.campaigns); return m.status === "matched" ? m.campaign : null; }
+    if (!sid || (names.get(sid) ?? "").toLowerCase() !== ADS_SOURCE.toLowerCase()) return null;
+    return synced.campaigns.find((c) => c.month === month && campaignMatches(o.campaign, c.name)) ?? null;
+  };
+  for (const o of opps) { const c = matchFor(o); if (c) campaignLeads.set(`${c.month}\u0000${c.name}`, (campaignLeads.get(`${c.month}\u0000${c.name}`) ?? 0) + 1); }
+  // Meta leads share the Meta source's spend so the shares add up to it, never more (each labelled as an average).
+  const metaShares = shareMetaSpend({ sourceSpend: meta.leadSourceId ? sourceById.get(meta.leadSourceId)?.spend ?? 0 : 0,
+    leads: opps.filter(isMeta).map((o) => { const c = matchFor(o); return { id: o.id, campaign: c ? { key: `${c.month}\u0000${c.name}`, month: c.month, spend: c.spend } : null }; }) });
+  const first: (LeadCostRow & { sourceKey: string | null })[] = opps.map((o) => {
+    const sourceId = sourceOf(o);
+    const m = byDeal.get(o.id) ?? { status: "none" as const };
+    const lead = m.status === "matched" ? leadById.get(m.leadId)! : null;
+    let cost: number | null, basis: CostBasis, note = "", exact = "", label: string | null = null;
+    if (m.status === "uncertain") { cost = null; basis = "lsa_uncertain"; note = m.reason; }
+    else if (m.status === "no_record") { cost = null; basis = "lsa_no_record"; exact = noRecordLabel(noRecordSpan(synced.synced, dayIn(o.createdAt, ARIZONA), today)); }
+    else {
+      const c = matchFor(o);
+      const share = !lead ? metaShares.get(o.id) : undefined;
+      // Meta never gives a price per lead: its share is an average and says so.
+      if (share) ({ cost, basis, label } = share);
+      else ({ cost, basis } = leadCost({ lsa: lead, lsaAvg: lead ? lsaAvgs.get(lsaMonthOf(lead))?.avg ?? null : null,
+        campaign: c ? { spend: c.spend, leads: campaignLeads.get(`${c.month}\u0000${c.name}`) ?? 0 } : null, sourceAvg: null }));
+    }
+    return { sourceKey: sourceId, oppId: o.id, customerId: o.customer.id, customer: o.customer.displayName, day: azDayOf(o.createdAt), source: sourceId ? names.get(sourceId) ?? "?" : "No source picked",
+      campaign: o.campaign, cost, basis, basisLabel: exact || label || (note ? `${BASIS_LABEL[basis]} (${note.charAt(0).toLowerCase()}${note.slice(1)})` : BASIS_LABEL[basis]),
+      lsaType: lead?.leadType ?? null, sat: o.appointments.length > 0, sold: soldBy.has(o.id), revenue: r2(soldBy.get(o.id) ?? 0) };
+  });
+  // Leads with no LSA / campaign cost share what's left of their source's spend (never the same dollars twice).
+  const after = new Map<string, { cost: number | null; basis: CostBasis }>();
+  // The Meta source is skipped: shareMetaSpend above already split all of its spend (the same dollars, never twice).
+  for (const key of new Set(first.map((r) => r.sourceKey)))
+    if (!(metaActive && key === meta.leadSourceId)) for (const r of shareSourceSpend(sourceById.get(key)?.spend ?? null, first.filter((x) => x.sourceKey === key))) after.set(r.oppId, r);
+  for (const r of first) {
+    const a = after.get(r.oppId); // Meta-source rows aren't in the map: their shares are already set.
+    if (a && a.basis !== r.basis) Object.assign(r, { cost: a.cost, basis: a.basis, basisLabel: BASIS_LABEL[a.basis] });
+  }
+  const rows: LeadCostRow[] = first.map(({ sourceKey, ...r }) => (void sourceKey, r));
+  // Every LSA lead Google logged in the period that isn't tied to exactly one deal, and why.
+  const unmatched: LsaUnmatchedRow[] = (await Promise.all(lsa.inPeriod.map(async (l) => {
+    const m = byLead.get(l.googleId);
+    if (!m || m.status !== "unmatched") return null;
+    // No customer: say whether the phone fits nobody or more than one customer (the sync leaves both unlinked).
+    const reason = m.reason === UNMATCHED.noCustomer && (await customersWithPhone(phoneKey(l.phone))).length > 1 ? UNMATCHED.manyCustomers : m.reason;
+    return { ...l, reason };
+  }))).filter((x): x is LsaUnmatchedRow => !!x).sort((a, b) => +b.receivedAt - +a.receivedAt);
+  const costed = rows.filter((r) => r.cost !== null);
+  return { rows, unmatched, google: src.google, meta: src.meta, total: { leads: rows.length, costed: costed.length, uncertain: rows.filter((r) => r.basis === "lsa_uncertain" || r.basis === "lsa_no_record").length,
+    cost: sum(costed, (r) => r.cost ?? 0), sat: rows.filter((r) => r.sat).length, sold: rows.filter((r) => r.sold).length } };
 }
 
 /** The spend grid: each lead source × month, for the office to fill in. */

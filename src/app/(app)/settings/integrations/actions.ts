@@ -210,7 +210,7 @@ export async function lsaGhlConfigAction(f: FormData) {
   const cfg = await saveLsaGhlConfig({ enabled: f.get("enabled") === "on" }, user.id);
   await audit(user.id, "integration", "lsaghl", "config", cfg);
   const st = await lsaGhlStatus();
-  lsaBack(`ok=${encodeURIComponent(st.live ? "Saved. The LSA check is on (review only; it runs when a schedule is added)." : `Saved. Still off until: ${st.missing.join(", ")}.`)}`);
+  lsaBack(`ok=${encodeURIComponent(st.live ? "Saved. The LSA check is on (review only). Press Check now to run it; nothing is scheduled." : `Saved. Still off until: ${st.missing.join(", ")}.`)}`);
 }
 
 /**
@@ -230,7 +230,6 @@ export async function lsaGhlReviewAction(f: FormData) {
     : `error=${encodeURIComponent(r.error)}`);
 }
 
-/** Owner: reads the last 7 days of LSA leads from Google and counts what would be checked. Calls nothing in GoHighLevel, saves nothing but the summary. */
 /** A Check now run must finish inside one request (Netlify function time limit); leads past it wait for the next check. */
 const CHECK_NOW_BUDGET_MS = 18_000;
 /**
@@ -249,6 +248,7 @@ export async function lsaGhlCheckNowAction() {
   else lsaBack(`ok=${encodeURIComponent(`Checked (nothing written to GoHighLevel): ${r.found} LSA leads found, ${r.inGhl} already in GoHighLevel, ${r.missing} not in GoHighLevel, ${r.review} need review, ${r.skipped} skipped, ${r.already} already handled, ${r.deferred} wait for the next check, ${r.failed} couldn't be checked.`)}`);
 }
 
+/** Owner: reads the last 7 days of LSA leads from Google and counts what would be checked. Calls nothing in GoHighLevel, saves nothing but the summary. */
 export async function lsaGhlPreviewAction() {
   const { user } = await requireOwner();
   const { runLsaGhlSync } = await import("@/lib/lsa-ghl/server");
@@ -256,4 +256,40 @@ export async function lsaGhlPreviewAction() {
   await audit(user.id, "integration", "lsaghl", "preview", "error" in r ? { error: r.error } : { found: r.found, wouldSend: r.previews.length, skipped: r.skipped, already: r.already });
   lsaBack("error" in r ? `error=${encodeURIComponent(r.error)}`
     : `ok=${encodeURIComponent(`Preview (nothing sent): ${r.found} LSA leads in the last 7 days, ${r.previews.length} would be checked against GoHighLevel (review only, nothing is written there), ${r.skipped} skipped (wiped out, disabled or no phone/email), ${r.deferred} too new or over the limit, ${r.already} already handled.`)}`);
+}
+
+// ───────────── Meta ad spend (read only, review branch) ─────────────
+
+const metaBack = (q: string): never => redirect(`/settings/integrations?${q}#metaads`);
+const metaMoney = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** Owner picks which Meta ad account to read, from the list the token can see. Never picked automatically. */
+export async function metaAdsAccountAction(f: FormData) {
+  const { user } = await requireOwner();
+  const { saveMetaAccount } = await import("@/lib/meta-ads");
+  let cfg;
+  try { cfg = await saveMetaAccount(String(f.get("accountId") ?? ""), user.id); }
+  catch (e) { metaBack(`metaaccounts=1&error=${encodeURIComponent((e as Error).message)}`); }
+  await audit(user.id, "integration", "metaads", "account", { accountId: cfg!.accountId });
+  metaBack(`ok=${encodeURIComponent(`Saved: ${cfg!.accountName ?? cfg!.accountId}. Press Sync now to pull the last 30 days.`)}`);
+}
+
+export async function metaAdsSyncAction() {
+  const { user } = await requireOwner();
+  const { syncMetaAds } = await import("@/lib/meta-ads");
+  const run = await syncMetaAds();
+  await audit(user.id, "integration", "metaads", "sync_now", { ok: run.ok, error: run.error ?? null, spendRows: run.spendRows ?? 0 });
+  metaBack(run.ok && !run.error ? `ok=${encodeURIComponent(`Pulled ${metaMoney(run.spendTotal ?? 0)} Meta spend, ${run.from} to ${run.to}${run.dayBasis ? " (Arizona days)" : ""}. ${run.confirmed ?? 0} of ${(run.confirmed ?? 0) + (run.noTotal ?? 0) + (run.mismatch ?? 0) + (run.incomplete ?? 0)} days confirmed by Meta's account total${(run.noTotal ?? 0) + (run.mismatch ?? 0) + (run.incomplete ?? 0) ? "; the others stay on typed spend" : ""}.`)}`
+    : `error=${encodeURIComponent(/Nothing was (changed|saved|read)/i.test(run.error ?? "") ? run.error! : `Nothing was changed: ${run.error ?? "the pull didn't work."}`)}`);
+}
+
+/** Owner says which RyzeOS lead source Meta spend belongs to. Until one is picked, Meta spend isn't used in reports. */
+export async function metaAdsLeadSourceAction(f: FormData) {
+  const { user } = await requireOwner();
+  const { saveMetaLeadSource } = await import("@/lib/meta-ads");
+  let cfg;
+  try { cfg = await saveMetaLeadSource(String(f.get("leadSourceId") ?? ""), user.id); }
+  catch (e) { metaBack(`error=${encodeURIComponent((e as Error).message)}`); }
+  await audit(user.id, "integration", "metaads", "lead_source", { leadSourceId: cfg!.leadSourceId ?? null });
+  metaBack(`ok=${encodeURIComponent(cfg!.leadSourceId ? "Saved. Meta spend now counts for that lead source in Reports (for fully confirmed months)." : "Saved. Meta spend isn't used in Reports until a lead source is picked.")}`);
 }

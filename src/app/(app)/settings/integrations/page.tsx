@@ -1,12 +1,14 @@
 import type { ReactNode } from "react";
 import { requireAccess } from "@/lib/auth";
 import { redirect } from "next/navigation";
-import { ghlAddLeadsAction, arcsiteOwnerAction, arcsitePullAction, goodleapCategoryAction, googleAdsAccountAction, googleAdsDisconnectAction, googleAdsSyncAction, integrationSwitchAction, lsaGhlCheckNowAction, lsaGhlConfigAction, lsaGhlPreviewAction, lsaGhlReviewAction, quickbooksConfigAction, quickbooksDisconnectAction, quickbooksSyncAction, siroPushUpcomingAction, testEmailAction, testTextAction } from "./actions";
+import { ghlAddLeadsAction, arcsiteOwnerAction, arcsitePullAction, goodleapCategoryAction, googleAdsAccountAction, googleAdsDisconnectAction, googleAdsSyncAction, integrationSwitchAction, lsaGhlCheckNowAction, lsaGhlConfigAction, lsaGhlPreviewAction, lsaGhlReviewAction, metaAdsAccountAction, metaAdsLeadSourceAction, metaAdsSyncAction, quickbooksConfigAction, quickbooksDisconnectAction, quickbooksSyncAction, siroPushUpcomingAction, testEmailAction, testTextAction } from "./actions";
 import { qboStatus } from "@/lib/quickbooks";
 import { gcalConnections, gcalKeysSet, gcalRedirectUri } from "@/lib/google-calendar";
 import { adsRedirectUri, adsStatus } from "@/lib/google-ads";
 import { lsaGhlReviewList, lsaGhlStatus } from "@/lib/lsa-ghl/server";
 import { showCustomerId } from "@/lib/google-ads-core";
+import { listMetaAdAccounts, metaStatus } from "@/lib/meta-ads";
+import type { MetaAccount } from "@/lib/meta-ads-core";
 import { emailStatus } from "@/lib/email";
 import { goodleapStatus } from "@/lib/goodleap";
 import { stripeSite, stripeStatus } from "@/lib/stripe";
@@ -20,6 +22,7 @@ import { ghlStatus } from "@/lib/highlevel";
 import { highlevelKey, textSyncStatus } from "@/lib/customer-texts";
 import { LEAD_SOURCES, lastGhlLead, missedGhlLeads, type MissedLead } from "@/lib/highlevel-leads";
 import { CopyLink } from "@/components/copy-link";
+import { WEBSITE_LEAD_LAST, websiteLeadKey, type WebsiteLeadLast } from "@/lib/website-leads";
 import { apnsReady, apnsReasonText } from "@/lib/apns";
 import { LAST_APP_PUSH, type LastAppPush } from "@/lib/push";
 import { INTEGRATIONS, integrationStates, type IntegrationId, type IntegrationState } from "@/lib/integration-switch";
@@ -42,6 +45,7 @@ const OFF_NOTES: Record<IntegrationId, string> = {
   quickbooks: "Nothing new is sent to QuickBooks until it's back on. Everything already in QuickBooks stays as it is. When it's switched back on, whatever was missed is sent then.",
   googlecalendar: "Staff Google Calendars stop syncing: nothing new goes to Google, and Google busy times stop blocking RyzeOS. Everyone stays connected, and it catches up when it's back on.",
   googleads: "RyzeOS stops reading Google Ads spend and LSA leads each night. You stay connected, the numbers already pulled stay, and it catches up on the last 30 days when it's back on.",
+  metaads: "RyzeOS stops reading Meta ad spend. The spend already pulled stays; reports use the typed spend for any month that then has missing days.",
   highlevel: "RyzeOS stops sending and reading texts through HighLevel. New leads from the HighLevel lead link still come in, so no leads are lost. Replies that come in while it's off show up once it's back on.",
 };
 
@@ -142,7 +146,27 @@ function LsaGhlSection({ s, review }: { s: Awaited<ReturnType<typeof lsaGhlStatu
   );
 }
 
-export default async function IntegrationsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string; ghlcheck?: string }> }) {
+/** Website lead link for the WordPress form (or Zapier): the developer adds a webhook that posts each form entry here. */
+async function WebsiteLeadsCard() {
+  const link = `${SITE}/api/public/leads?key=${websiteLeadKey()}`;
+  const last = await db.setting.findUnique({ where: { key: WEBSITE_LEAD_LAST } }).then((r) => (r?.value ?? null) as WebsiteLeadLast | null).catch(() => null);
+  return (
+    <section id="website-leads" className="scroll-mt-20 space-y-3 rounded-xl border border-slate-200 bg-white p-5">
+      <h2 className="font-semibold text-slate-900">Website leads (WordPress form)</h2>
+      <p className="text-sm text-slate-600">Give this link to your website developer. They add a webhook to the website&apos;s contact form that sends each new entry here (POST, JSON or form fields). Each one becomes a New Lead with source Website, and setters get the new lead alert.</p>
+      <div className="rounded-lg border border-slate-200 p-3">
+        <div className="flex flex-wrap items-center gap-2"><b className="text-sm">Website lead link</b>
+          <CopyLink text={link} label="Copy" className="ml-auto rounded-md bg-violet-700 px-3 py-1 text-sm font-medium text-white" /></div>
+        <code className="mt-1 block break-all text-xs text-slate-600 select-all">{link}</code>
+      </div>
+      <p className="flex items-center gap-2 text-sm">{dot(last ? true : null)}{last
+        ? <>Last lead from this link: <b>{last.name}</b> ({last.source}), {new Date(last.at).toLocaleString("en-US", { timeZone: "America/Phoenix", dateStyle: "medium", timeStyle: "short" })}</>
+        : "No leads have come in from this link yet."}</p>
+      <p className="text-xs text-slate-500">Keep this link private: anyone with it could send RyzeOS fake leads. Field names RyzeOS understands: name (or first_name + last_name), phone, email, address, city, zip, message, source, campaign.</p>
+    </section>);
+}
+
+export default async function IntegrationsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string; ghlcheck?: string; metaaccounts?: string }> }) {
   const session = await requireAccess("settings");
   // Webhook links and keys are shown in full here: Owner only (CFO review, 2026-12-04).
   if (session.user.role.key !== "owner") redirect("/settings");
@@ -159,6 +183,11 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   const ads = await live("googleads", adsStatus);
   const lsaGhl = states.googleads ? null : await lsaGhlStatus();
   const lsaReview = lsaGhl ? await lsaGhlReviewList() : [];
+  const meta = await live("metaads", metaStatus);
+  const leadSourceList = meta && !meta.blocked ? await db.leadSource.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [];
+  // The ad accounts the Meta token can see: only when the Owner asks (one read-only call to Meta), never on every visit.
+  let metaAccounts: MetaAccount[] | null = null, metaAccountsError: string | null = null;
+  if (sp.metaaccounts && meta && !meta.blocked) { try { metaAccounts = await listMetaAdAccounts(); } catch (e) { metaAccountsError = (e as Error).message; } }
   // Leads from HighLevel: when the last one came in, and (on request) recent HighLevel contacts that never reached RyzeOS.
   const lastLead = states.highlevel ? null : await lastGhlLead();
   const texts = states.highlevel ? null : await textSyncStatus();
@@ -345,6 +374,8 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
       </>; }}</IntegrationCard>
 
 
+      <WebsiteLeadsCard />
+
       <IntegrationCard id="quickbooks" title="QuickBooks Online (accounting)" state={states.quickbooks} owner={owner}
         status={() => <>{dot(qb!.ok)}{qb!.ok ? `Connected${qb!.company ? ` to ${qb!.company}` : ""}${qb!.sandbox ? " (sandbox)" : ""}` : qb!.ok === false ? "Connected, but QuickBooks said no" : qb!.keys.QBO_CLIENT_ID && qb!.keys.QBO_CLIENT_SECRET ? "Keys set, not connected yet" : "Not connected"}</>}>{() => { const q = qb!; const cfg = q.config; const sel = "block w-full rounded-md border border-slate-300 px-2 py-2 text-sm"; return <>
         {keyList(q.keys, ["QBO_SANDBOX"])}
@@ -438,7 +469,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
                 {a.spend.length ? a.spend.map((r) => <li key={r.source}><b>{r.source}</b>: {money(r.cost)} spend{r.clicks ? ` · ${r.clicks.toLocaleString("en-US")} clicks` : ""}</li>) : <li>No spend pulled yet.</li>}
                 <li><b>LSA leads</b>: {a.lsa.total} from Google · {a.lsa.charged} charged · {a.lsa.credited} credited back{a.lsa.pending ? ` · ${a.lsa.pending} under review` : ""} · {a.lsa.matched} matched to a RyzeOS customer</li>
               </ul></>}
-            {a.lastRun && <p className="text-slate-600">Last pull {new Date(a.lastRun.at).toLocaleString("en-US", { timeZone: "America/Phoenix", dateStyle: "medium", timeStyle: "short" })}: {a.lastRun.error ? <span className="text-red-700">{a.lastRun.error}</span> : `${a.lastRun.from} to ${a.lastRun.to}, ${a.lastRun.spendRows} campaign-days, ${a.lastRun.lsaLeads} LSA leads`}{a.lastRun.lsaError ? <span className="block text-amber-800">LSA leads couldn&apos;t be read: {a.lastRun.lsaError}</span> : null}</p>}
+            {a.lastRun && <p className="text-slate-600">Last pull {new Date(a.lastRun.at).toLocaleString("en-US", { timeZone: "America/Phoenix", dateStyle: "medium", timeStyle: "short" })}: {a.lastRun.error ? <span className="text-red-700">{a.lastRun.error}</span> : `${a.lastRun.from} to ${a.lastRun.to}, ${a.lastRun.spendRows} campaign-days, ${a.lastRun.lsaLeads} LSA leads`}{a.lastRun.lsaError ? <span className="block text-amber-800">LSA leads couldn&apos;t be read: {a.lastRun.lsaError}. Reports keep using the typed spend for these days until a pull fully works.</span> : null}</p>}
             <div className="flex flex-wrap items-center gap-3">
               <form action={googleAdsSyncAction}><button className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white" data-testid="gads-sync">Sync now</button></form>
               {owner && <details className="confirm-pop">
@@ -452,6 +483,48 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
           </div>
         )}
         {lsaGhl && <LsaGhlSection s={lsaGhl} review={lsaReview} />}
+      </>; }}</IntegrationCard>
+
+      <IntegrationCard id="metaads" title="Meta ad spend (Facebook / Instagram ads, read only)" state={states.metaads} owner={owner}
+        status={() => <>{dot(meta!.blocked ? null : meta!.lastRun ? meta!.lastRun.ok && !meta!.lastRun.error : null)}{meta!.blocked ? meta!.blocked : meta!.config.accountId ? `On · ${meta!.config.accountName ?? `act_${meta!.config.accountId}`}` : "On, pick an ad account"}</>}>{() => { const m = meta!; const money = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; return <>
+        {keyList({ META_ADS_ACCESS_TOKEN: m.tokenSet, META_ADS_SYNC_ENABLED: m.enabled }, [])}
+        <p className="text-sm text-slate-600">Reads what Meta charged for ads: spend per campaign per hour for the last 30 whole Arizona days, from the one ad account you pick. Each hour is put on the Arizona day it falls in, so the ad account&apos;s own time zone doesn&apos;t shift days. A day only counts when Meta&apos;s hours add up to its own daily total for the account and the campaigns add up to the account every hour; a month uses Meta&apos;s numbers in Reports only when every day of it counts, otherwise the typed spend is used. Meta gives no price per lead, so any per-lead cost from it is an average. RyzeOS only reads; it never changes anything in Meta. There is no nightly pull yet: it only runs when you press Sync now.</p>
+        <p className="rounded bg-amber-50 px-3 py-2 text-xs text-amber-900" data-testid="meta-token-note">The token is a Meta system user token with only <b>ads_read</b>. It goes only in Netlify as META_ADS_ACCESS_TOKEN (secret, Functions scope). Never paste it here, in Social → Connect, in a message or in an email. RyzeOS never shows it.</p>
+        {!m.blocked && (
+          <div className="space-y-2 border-t border-slate-100 pt-3 text-sm" data-testid="meta-account">
+            <p className="text-slate-600">Ad account: {m.config.accountId ? <b>{m.config.accountName ?? "(no name from Meta)"} · act_{m.config.accountId}{m.config.currency ? ` · ${m.config.currency}` : ""}</b> : <b>none picked</b>}</p>
+            {metaAccountsError && <p className="text-red-700">{metaAccountsError}</p>}
+            {metaAccounts ? (metaAccounts.length
+              ? <form action={metaAdsAccountAction} className="space-y-2"><p className="text-xs text-slate-500">Ad accounts this token can see, with Meta&apos;s own names. Pick the one to read.</p>
+                  {metaAccounts.map((a) => <label key={a.id} className="flex items-center gap-2"><input type="radio" name="accountId" value={a.id} defaultChecked={a.id === m.config.accountId} required />{a.name ?? "(no name)"} · act_{a.id} · {a.currency ?? "?"}{a.timeZone ? ` · ${a.timeZone}` : ""}</label>)}
+                  {owner && <button className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white">Use this ad account</button>}</form>
+              : <p className="text-slate-600">The token can&apos;t see any ad accounts. Assign the ad account to the system user in Meta Business Settings.</p>)
+              : <a href="/settings/integrations?metaaccounts=1#metaads" className="inline-block text-sm font-medium text-violet-700 hover:underline" data-testid="meta-show-accounts">{m.config.accountId ? "Change ad account…" : "Show the ad accounts the token can see…"}</a>}
+          </div>
+        )}
+        {!m.blocked && m.config.accountId && (
+          <form action={metaAdsLeadSourceAction} className="space-y-2 border-t border-slate-100 pt-3 text-sm" data-testid="meta-lead-source">
+            <label className="block text-slate-600">Lead source Meta spend belongs to (Reports use Meta spend only for this one)
+              <select name="leadSourceId" defaultValue={m.config.leadSourceId ?? ""} className="mt-1 block w-full rounded-md border border-slate-300 px-2 py-2 text-sm">
+                <option value="">Not picked: don&apos;t use Meta spend in Reports</option>
+                {leadSourceList.map((ls) => <option key={ls.id} value={ls.id}>{ls.name}</option>)}</select></label>
+            {!m.leadSource && <p className="text-amber-800">Not picked yet, so Reports keep using the typed spend for every source.</p>}
+            {owner && <button className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white">Save lead source</button>}
+          </form>
+        )}
+        {!m.blocked && m.config.accountId && (
+          <div className="space-y-2 border-t border-slate-100 pt-3 text-sm" data-testid="meta-summary">
+            {m.last30 && <p className="text-slate-600"><b>Last 30 days pulled</b>: {money(m.last30.cost)} spend{m.last30.clicks ? ` · ${m.last30.clicks.toLocaleString("en-US")} clicks` : ""}</p>}
+            {m.missingDays.length > 0 && <p className="text-amber-800">Days not confirmed (not pulled, or Meta&apos;s account total was missing or didn&apos;t match): {m.missingDays.slice(0, 4).map((g) => g.from === g.to ? g.from : `${g.from} to ${g.to}`).join(", ")}{m.missingDays.length > 4 ? "…" : ""}. Months with such days use the typed spend.</p>}
+            {m.zoneProblem && <p className="text-amber-800" data-testid="meta-zone-card">Reports don&apos;t use Meta figures right now: {m.zoneProblem}. The Meta lead source keeps its typed spend.</p>}
+            {m.lastRun ? <p className="text-slate-600">Last pull for this account {new Date(m.lastRun.at).toLocaleString("en-US", { timeZone: "America/Phoenix", dateStyle: "medium", timeStyle: "short" })}: {!m.lastRun.ok ? <span className="text-red-700">{m.lastRun.error}{/Nothing was (changed|saved|read)/i.test(m.lastRun.error ?? "") ? "" : " Nothing was changed."}</span>
+              : <>{m.lastRun.from} to {m.lastRun.to}{m.lastRun.dayBasis ? " (Arizona days)" : ""}, {m.lastRun.spendRows} campaign-days, {m.lastRun.confirmed ?? 0} days confirmed{(m.lastRun.noTotal ?? 0) ? `, ${m.lastRun.noTotal} with no account total from Meta` : ""}{(m.lastRun.mismatch ?? 0) ? `, ${m.lastRun.mismatch} where the hours or campaigns didn't add up to Meta's total` : ""}{(m.lastRun.incomplete ?? 0) ? `, ${m.lastRun.incomplete} waiting for a day that isn't over yet on the ad account's clock` : ""}{m.lastRun.pulledFrom ? <span className="block text-xs text-slate-500" data-testid="meta-pulled-days">Ad account days read ({m.config.timeZone ?? "account time zone"}): {m.lastRun.pulledFrom} to {m.lastRun.pulledTo}</span> : null}{m.lastRun.error ? <span className="block text-amber-800">{m.lastRun.error}</span> : null}</>}</p>
+              : <p className="text-slate-600">No pull yet for this ad account.</p>}
+            <p className="text-xs text-slate-500" data-testid="meta-version">Meta API version asked for: {m.apiVersion.ok ? m.apiVersion.version : "refused"}{m.lastRun?.servedVersion ? ` · Meta said it answered on ${m.lastRun.servedVersion}` : m.lastRun ? " · Meta didn't say which version answered" : ""}</p>
+            {m.lastRun?.versionWarning && <p className="rounded bg-amber-50 px-3 py-2 text-xs text-amber-900" data-testid="meta-version-warning">Meta sent a version warning on the last pull: &ldquo;{m.lastRun.versionWarning}&rdquo;. Nothing from that pull was used.</p>}
+            {owner && <form action={metaAdsSyncAction}><button className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white" data-testid="meta-sync">Sync now</button></form>}
+          </div>
+        )}
       </>; }}</IntegrationCard>
 
       <IntegrationCard id="googlecalendar" title="Google Calendar (staff calendars)" state={states.googlecalendar} owner={owner}

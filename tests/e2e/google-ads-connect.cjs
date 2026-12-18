@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports */
 // Run with RyzeOS dev server on :3000 (GOOGLE_ADS_TEST_BASE=http://127.0.0.1:4555, fake GOOGLE_ADS_CLIENT_ID/SECRET, owner@example.test seeded)
 // and tests/e2e/google-ads-fake-google.mjs running. Needs a customer with phone (480) 555-0101 for the phone match.
 // End-to-end: Owner connects Google Ads through the callback, picks an account, data lands; Calendar callback untouched.

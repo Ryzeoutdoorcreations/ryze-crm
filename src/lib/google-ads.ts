@@ -22,7 +22,9 @@ import "server-only";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { db } from "./db";
 import { integrationOn } from "./integration-switch";
+import { addRange, completeDays, type DayRange } from "./ad-spend-core";
 import {
+  isValidZone,
   DEFAULT_API_VERSION, GOOGLE_ADS_SCOPE, LSA_SOURCE, assertReadOnlyQuery, authorizeUrl, customerQuery, googleAdsErrorMessage, lsaQuery,
   normCustomerId, parseLsaRows, parseSpendRows, phoneKey, spendQuery, syncWindow,
 } from "./google-ads-core";
@@ -43,8 +45,14 @@ const site = () => (process.env.URL || "https://ryzeos.net").replace(/\/$/, "");
 export const adsRedirectUri = () => process.env.GOOGLE_ADS_REDIRECT_URI?.trim() || `${site()}/api/public/google-ads/callback`;
 
 type Tokens = { refreshTokenEnc: string; accessToken: string; accessExpires: number; googleEmail: string | null; accessible: string[]; connectedAt: string; connectedById: string };
-export type AdsConfig = { customerId: string; loginCustomerId: string; accountName?: string; timeZone?: string; currency?: string };
-export type AdsRun = { at: string; ok: boolean; error?: string | null; lsaError?: string | null; from?: string; to?: string; spendRows?: number; spendTotal?: number; lsaLeads?: number; matched?: number };
+/**
+ * synced: the days (in the account's time zone) that a fully successful pull covered, spend AND LSA leads, merged into
+ * ranges. Reports use Google's spend only for months with no gap in it. [] = start again (after a disconnect or a switch
+ * to another account); missing = set up before this was tracked (reports fall back to the last fully good pull).
+ */
+/** timeZoneFrom "google": timeZone is customer.time_zone exactly as Google gave it on a pull (never a guess). */
+export type AdsConfig = { customerId: string; loginCustomerId: string; accountName?: string; timeZone?: string; timeZoneFrom?: "google"; currency?: string; synced?: DayRange[] };
+export type AdsRun = { at: string; ok: boolean; accountId?: string; error?: string | null; lsaError?: string | null; from?: string; to?: string; spendRows?: number; spendTotal?: number; lsaLeads?: number; matched?: number };
 
 async function readJson<T>(key: string): Promise<T | null> {
   const row = await db.setting.findUnique({ where: { key } });
@@ -127,13 +135,16 @@ export async function adsDisconnect() {
   const refresh = t ? decrypt(t.refreshTokenEnc) : null;
   if (refresh && !TEST_BASE) await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(refresh)}`, { method: "POST", cache: "no-store" }).catch(() => null);
   await db.setting.deleteMany({ where: { key: "googleads.tokens" } });
+  // Nothing is pulled while disconnected, so synced days start again from the next pull after reconnecting.
+  const cfg = await getAdsConfig();
+  if (cfg.customerId) await writeJson("googleads.config", { ...cfg, synced: [] });
 }
 
 export async function saveAdsAccount(customerId: string, loginCustomerId: string, userId: string) {
   const cfg = await getAdsConfig();
   const id = normCustomerId(customerId), mgr = normCustomerId(loginCustomerId);
   // A different ad account: its name and time zone are read again on the next sync.
-  const next: AdsConfig = id === cfg.customerId ? { ...cfg, loginCustomerId: mgr } : { customerId: id, loginCustomerId: mgr };
+  const next: AdsConfig = id === cfg.customerId ? { ...cfg, loginCustomerId: mgr } : { customerId: id, loginCustomerId: mgr, synced: [] };
   await writeJson("googleads.config", next, userId);
   return next;
 }
@@ -197,11 +208,19 @@ export async function adsSearch(customerId: string, query: string, loginCustomer
 // ───────────── nightly pull ─────────────
 
 /** LSA lead → RyzeOS customer with the same phone number (last 10 digits). */
+/** RyzeOS customers whose phone or second phone has these last 10 digits. */
+export async function customersWithPhone(key: string) {
+  if (!key) return [];
+  const cands = await db.customer.findMany({ where: { OR: [{ phone: { contains: key.slice(-4) } }, { phone2: { contains: key.slice(-4) } }] }, select: { id: true, phone: true, phone2: true }, take: 2000 });
+  return cands.filter((c) => phoneKey(c.phone) === key || phoneKey(c.phone2) === key).map((c) => c.id);
+}
+
 async function matchCustomer(phone: string | null) {
   const key = phoneKey(phone);
   if (!key) return null;
-  const cands = await db.customer.findMany({ where: { OR: [{ phone: { contains: key.slice(-4) } }, { phone2: { contains: key.slice(-4) } }] }, select: { id: true, phone: true, phone2: true }, take: 50 });
-  return cands.find((c) => phoneKey(c.phone) === key || phoneKey(c.phone2) === key)?.id ?? null;
+  const ids = await customersWithPhone(key);
+  // Two customers with the same number (spouses, duplicates): don't pick one. The report lists the lead with why.
+  return ids.length === 1 ? ids[0] : null;
 }
 
 /** Pulls the last 30 days of spend and LSA leads. Never throws: the outcome is saved in googleads.lastRun and returned. */
@@ -214,11 +233,18 @@ export async function syncGoogleAds(now = new Date()): Promise<AdsRun> {
   const cfg = await getAdsConfig();
   if (!cfg.customerId) return done({ ...run, error: "Pick which Google Ads account to read in Settings → Integrations." });
   const mgr = cfg.loginCustomerId || undefined;
+  run.accountId = cfg.customerId;
   try {
     // The account's own name and time zone: Google's dates and lead times are in it.
     const info = (await adsSearch(cfg.customerId, customerQuery(), mgr))[0] as { customer?: { descriptiveName?: string; timeZone?: string; currencyCode?: string } } | undefined;
-    const tz = info?.customer?.timeZone || cfg.timeZone || "America/Phoenix";
-    if (info?.customer) await writeJson("googleads.config", { ...cfg, accountName: info.customer.descriptiveName ?? cfg.accountName, timeZone: tz, currency: info.customer.currencyCode ?? cfg.currency });
+    // Google gives dates and lead times in the account's own zone. No zone, or one RyzeOS doesn't know: pull nothing
+    // (no guessing), and say why. One rule, used everywhere.
+    const tz = info?.customer?.timeZone;
+    if (!isValidZone(tz)) {
+      await writeJson("googleads.config", { ...cfg, timeZone: undefined, timeZoneFrom: undefined });
+      return done({ ...run, error: tz ? `Google gave the account time zone "${tz}", which RyzeOS doesn't recognise, so nothing was pulled.` : "Google didn't give the account's time zone, so nothing was pulled." });
+    }
+    await writeJson("googleads.config", { ...cfg, accountName: info!.customer!.descriptiveName ?? cfg.accountName, timeZone: tz, timeZoneFrom: "google", currency: info!.customer!.currencyCode ?? cfg.currency });
     const { from, to } = syncWindow(now, tz);
 
     // LSA leads first, so campaigns that produce LSA leads are counted as "Google LSA" spend.
@@ -243,6 +269,11 @@ export async function syncGoogleAds(now = new Date()): Promise<AdsRun> {
       db.adSpendDay.createMany({ data: spend.map((r) => ({ ...r, platform: "google_ads", accountId: cfg.customerId, syncedAt: now })) }),
     ]);
     const spendTotal = Math.round(spend.reduce((a, r) => a + r.cost, 0) * 100) / 100;
+    // Remember which days are fully synced, so reports know which months to take from Google instead of the typed box.
+    // Only when the LSA pull worked too: otherwise LSA leads (and the LSA average) for these days may be missing.
+    const latest = await getAdsConfig();
+    const complete = completeDays({ from, to });
+    if (!lsaError && complete && latest.customerId === cfg.customerId) await writeJson("googleads.config", { ...latest, synced: addRange(latest.synced, complete) });
     return done({ ...run, ok: true, from, to, spendRows: spend.length, spendTotal, lsaLeads, matched, lsaError });
   } catch (e) {
     return done({ ...run, error: (e as Error).message });

@@ -44,8 +44,9 @@ test("consent areas: known ones only, fixed order", () => {
 });
 
 test("config: safe defaults, everything off", () => {
-  assert.deepEqual(cleanConfig(null), { enabled: false, allowedUserIds: [], showContact: false, showNotes: false, logRetentionDays: 90 });
+  assert.deepEqual(cleanConfig(null), { enabled: false, allowedUserIds: [], showContact: true, showNotes: false, logRetentionDays: 90 });
   assert.equal(cleanConfig({ enabled: "true" }).enabled, false); // only a real true switches it on
+  assert.equal(cleanConfig({ showContact: false }).showContact, false);
   assert.equal(cleanConfig({ logRetentionDays: 1 }).logRetentionDays, 7);
   assert.equal(cleanConfig({ logRetentionDays: 99999 }).logRetentionDays, 730);
 });

@@ -7,7 +7,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { requireAccess } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { AREAS, MCP_TOOLS, canonicalResource, type Area } from "@/lib/mcp/core";
+import { AREAS, MCP_TOOLS, ROLES_ALLOWED, canonicalResource, type Area } from "@/lib/mcp/core";
 import { getMcpConfig } from "@/lib/mcp/oauth";
 import { CopyLink } from "@/components/copy-link";
 import { revokeGrantAction, saveAgentSettingsAction, stopEverythingAction } from "./actions";
@@ -64,13 +64,13 @@ export default async function AiAgentsPage({ searchParams }: { searchParams: Pro
         <fieldset className="space-y-2">
           <legend className="text-sm font-medium text-slate-900">Who may connect an AI app</legend>
           <div className="grid max-h-64 gap-1 overflow-y-auto rounded-md border border-slate-200 p-2 sm:grid-cols-2">
-            {users.map((u) => (
+            {users.filter((u) => ROLES_ALLOWED.includes(u.role.key)).map((u) => (
               <label key={u.id} className="flex items-center gap-2 text-sm"><input type="checkbox" name="user" value={u.id} defaultChecked={cfg.allowedUserIds.includes(u.id)} className="h-4 w-4" /> {u.name} <span className="text-xs text-slate-400">{u.role.name}</span></label>
             ))}
           </div>
-          <p className="text-xs text-slate-500">Nobody is ticked to start. Taking someone off ends their connections right away.</p>
+          <p className="text-xs text-slate-500">Only Owners can connect for now. Nobody is ticked to start. Taking someone off ends their connections right away.</p>
         </fieldset>
-        <label className="flex items-start gap-3 text-sm"><input type="checkbox" name="showContact" defaultChecked={cfg.showContact} className="mt-0.5 h-5 w-5" /> <span><span className="font-medium">Show customer phone numbers and emails</span><span className="block text-xs text-slate-500">Off: they show as ***-***-1234 and j***@***.com.</span></span></label>
+        <label className="flex items-start gap-3 text-sm"><input type="checkbox" name="showContact" defaultChecked={cfg.showContact} className="mt-0.5 h-5 w-5" /> <span><span className="font-medium">Show customer phone numbers and emails</span><span className="block text-xs text-slate-500">On by default. Off: they show as ***-***-1234 and j***@***.com.</span></span></label>
         <label className="flex items-start gap-3 text-sm"><input type="checkbox" name="showNotes" defaultChecked={cfg.showNotes} className="mt-0.5 h-5 w-5" /> <span><span className="font-medium">Show notes and crew instructions</span><span className="block text-xs text-slate-500">Off: free text people typed is hidden, so a note can&apos;t slip instructions to the AI.</span></span></label>
         <label className="block text-sm"><span className="font-medium">Keep the activity log for</span> <input type="number" name="logRetentionDays" min={7} max={730} defaultValue={cfg.logRetentionDays} className="mx-1 w-20 rounded-md border border-slate-300 px-2 py-1" /> days</label>
         <button className="rounded-lg bg-violet-700 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-800">Save</button>

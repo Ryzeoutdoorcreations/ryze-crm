@@ -8,6 +8,9 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
+/** Roles that may connect an outside AI at all (David 2026-12-18: the Owner only, at first). The allowed-people list narrows it further. */
+export const ROLES_ALLOWED = ["owner"];
+
 /** Areas a connection can be allowed to read, ticked on the consent screen. Each tool needs one. */
 export const AREAS = {
   sales: { label: "Sales numbers", blurb: "Leaderboard (sits, sales, close rate, revenue) and company sales totals" },
@@ -42,14 +45,14 @@ export type McpConfig = {
   enabled: boolean;
   /** Only these people can connect an AI (David 2026-12-18: start with his account only). Empty = nobody. */
   allowedUserIds: string[];
-  /** Show customer phone numbers and emails to the AI. Off by default: they're masked. */
+  /** Show customer phone numbers and emails to the AI (David 2026-12-18: yes, by default). Off = masked. */
   showContact: boolean;
   /** Show free-text notes and crew instructions. Off by default: notes are untrusted text. */
   showNotes: boolean;
   /** Activity log rows older than this are deleted. */
   logRetentionDays: number;
 };
-export const DEFAULT_CONFIG: McpConfig = { enabled: false, allowedUserIds: [], showContact: false, showNotes: false, logRetentionDays: 90 };
+export const DEFAULT_CONFIG: McpConfig = { enabled: false, allowedUserIds: [], showContact: true, showNotes: false, logRetentionDays: 90 };
 
 export function cleanConfig(v: unknown): McpConfig {
   const o = (v && typeof v === "object" ? v : {}) as Partial<McpConfig>;
@@ -57,7 +60,7 @@ export function cleanConfig(v: unknown): McpConfig {
   return {
     enabled: o.enabled === true,
     allowedUserIds: Array.isArray(o.allowedUserIds) ? o.allowedUserIds.filter((x): x is string => typeof x === "string").slice(0, 50) : [],
-    showContact: o.showContact === true,
+    showContact: o.showContact !== false,
     showNotes: o.showNotes === true,
     logRetentionDays: Number.isFinite(days) ? Math.min(730, Math.max(7, Math.round(days))) : DEFAULT_CONFIG.logRetentionDays,
   };

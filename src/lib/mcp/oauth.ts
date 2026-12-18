@@ -7,7 +7,7 @@ import "server-only";
 import { db } from "../db";
 import { audit } from "../audit";
 import { mergePermissions, ownRecordsLimits, type PermissionMap } from "../permissions";
-import { ACCESS_TTL_S, CODE_TTL_S, REFRESH_TTL_S, cleanConfig, hashToken, newToken, pkceOk, sameResource, type Area, type McpConfig } from "./core";
+import { ACCESS_TTL_S, CODE_TTL_S, REFRESH_TTL_S, ROLES_ALLOWED, cleanConfig, hashToken, newToken, pkceOk, sameResource, type Area, type McpConfig } from "./core";
 
 const CONFIG_KEY = "mcp.config";
 
@@ -25,8 +25,9 @@ export async function mayConnect(userId: string, cfg?: McpConfig): Promise<strin
   const c = cfg ?? (await getMcpConfig());
   if (!c.enabled) return "Outside AI access is switched off in RyzeOS (Settings › AI agents).";
   if (!c.allowedUserIds.includes(userId)) return "Your login isn't on the list of people allowed to connect an outside AI.";
-  const u = await db.user.findUnique({ where: { id: userId }, select: { active: true, deletedAt: true } });
+  const u = await db.user.findUnique({ where: { id: userId }, select: { active: true, deletedAt: true, role: { select: { key: true } } } });
   if (!u?.active || u.deletedAt) return "This login is not active.";
+  if (!ROLES_ALLOWED.includes(u.role.key)) return "Only the Owner can connect an outside AI for now.";
   return null;
 }
 

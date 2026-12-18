@@ -6,6 +6,7 @@ import { requireAccess } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { db } from "@/lib/db";
 import { getMcpConfig, revokeAll, revokeGrant, saveMcpConfig } from "@/lib/mcp/oauth";
+import { ROLES_ALLOWED } from "@/lib/mcp/core";
 
 async function owner() {
   const s = await requireAccess("settings", "edit");
@@ -18,8 +19,8 @@ export async function saveAgentSettingsAction(formData: FormData) {
   const s = await owner();
   const before = await getMcpConfig();
   const ids = formData.getAll("user").map(String);
-  // Only real, active people can be on the list.
-  const real = (await db.user.findMany({ where: { id: { in: ids }, active: true, deletedAt: null }, select: { id: true } })).map((u) => u.id);
+  // Only real, active people in an allowed role (the Owner, for now) can be on the list.
+  const real = (await db.user.findMany({ where: { id: { in: ids }, active: true, deletedAt: null, role: { key: { in: ROLES_ALLOWED } } }, select: { id: true } })).map((u) => u.id);
   const cfg = { enabled: formData.get("enabled") === "on", allowedUserIds: real, showContact: formData.get("showContact") === "on",
     showNotes: formData.get("showNotes") === "on", logRetentionDays: Number(formData.get("logRetentionDays") ?? 90) };
   await saveMcpConfig(cfg, s.user.id);

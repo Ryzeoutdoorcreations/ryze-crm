@@ -146,24 +146,16 @@ async function settings(page, o) {
   const s5 = await call(t5.access_token, "sales_numbers", { period: "month" });
   check("a connection ticked for Installs only gets install_schedule", () => { assert.deepEqual(l5.json.result.tools.map((t) => t.name), ["install_schedule"]); assert.equal(s5.isError, true); });
 
-  // Roles: Sales Rep sees own revenue only; Field Crew gets only its own visits, no money.
-  await settings(ap, { users: [ownerId, ids["rep.a@example.test"], ids["crew@example.test"]] });
-  const ra = await connect(browser, "rep.a@example.test");
-  const tra = (await tokens(ra)).json;
-  const revA = await call(tra.access_token, "revenue", { from: plus(today, -7), to: plus(today, 7) });
-  check("Sales Rep revenue = own deals only ($40,000, not Riley's $31,000)", () => { assert.match(revA.text, /40000/); assert.doesNotMatch(revA.text, /71000|31000|Customer Three/); });
-  const cr = await connect(browser, "crew@example.test");
-  const tcr = (await tokens(cr)).json;
-  const lcr = await rpc(tcr.access_token, "tools/list");
-  const icr = await call(tcr.access_token, "install_schedule", { from: today, to: plus(today, 3) });
-  check("Field Crew: only install_schedule, only its own visit, no money", () => { assert.deepEqual(lcr.json.result.tools.map((t) => t.name), ["install_schedule"]); assert.equal(icr.data.visits.length, 1); assert.doesNotMatch(icr.text, /contractValue|24000/); });
-  const rb = await connect(browser, "rep.b@example.test", { shot: "4-not-allowed.png" });
-  check("a person not on the allowed list can't connect", () => assert.match(rb.refused, /isn't on the list/));
-
-  // Taking someone off the list ends their connection right away.
-  await settings(ap, { users: [ownerId, ids["crew@example.test"]] });
-  const revA2 = await rpc(tra.access_token, "tools/list");
-  check("removing a person from the list ends their connection", () => assert.equal(revA2.status, 401));
+  // Owner only (David 2026-12-18): other roles can't connect even if someone forces them onto the list.
+  sql(`update "Setting" set value = jsonb_set(value, '{allowedUserIds}', '["${ownerId}","${ids["rep.a@example.test"]}"]') where key='mcp.config'`);
+  const ra = await connect(browser, "rep.a@example.test", { shot: "4-not-allowed.png" });
+  check("a Sales Rep can't connect, even if put on the list", () => assert.match(ra.refused, /Only the Owner/));
+  await ap.goto(`${BASE}/settings/ai-agents`);
+  const offered = await ap.locator("input[name=user]").count();
+  check("only 1 person offered (the Owner)", () => assert.equal(offered, 1));
+  await settings(ap, { users: [ownerId] });
+  const t6 = (await tokens(await connect(browser, owner))).json;
+  const tcr = t6;
 
   // Rate limit.
   sql(`insert into "AgentCall"(id,"grantId",tool,status,"createdAt") select 'rl'||g, (select "grantId" from "ExternalToken" where "tokenHash"=encode(sha256('${tcr.access_token}'::bytea),'hex')), 'x','ok',now() from generate_series(1,60) g`);

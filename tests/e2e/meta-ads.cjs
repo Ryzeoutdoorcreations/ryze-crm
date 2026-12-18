@@ -41,7 +41,7 @@ const flash = (p) => { const u = new URL(p.url()); return u.searchParams.get("ok
 
   await submit(p, () => p.click("[data-testid=meta-sync]"), /ok=|error=/);
   const msg = flash(p); console.log("3. Sync now:", msg);
-  assert.match(msg, /\$450\.00 Meta spend, 2026-11-17 to 2026-12-16\. 30 of 30 days confirmed/);
+  assert.match(msg, /\$450\.00 Meta spend, 2026-11-17 to 2026-12-16 \(Arizona days\)\. 30 of 30 days confirmed/);
   assert.equal(sql(`select count(*)||' '||sum(cost) from "AdSpendDay" where platform='meta_ads' and "accountId"='1111111111'`), "60 450.00");
   const cfg = JSON.parse(JSON.parse(sql(`select value from "Setting" where key='metaads.config'`)));
   assert.deepEqual(cfg.synced, [{ from: "2026-11-17", to: "2026-12-16" }]);

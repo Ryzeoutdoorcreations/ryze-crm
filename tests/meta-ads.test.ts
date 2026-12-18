@@ -5,41 +5,15 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  META_SOURCE, MAX_PAGES, accountRequest, accountsRequest, accountTotalsRequest, addRange, assertNoDuplicates, confirmDays, gaps, insightsRequest, metaErrorMessage,
-  metaSyncWindow, money, monthCovered, nextCoverage, nextCursor, normAdAccountId, parseAccountTotals, parseInsights, pullMetaSpend, removeWindow, requestPath, requestUrl,
+  MAX_PAGES, CHUNKS_AT_ONCE, accountRequest, accountsRequest, accountTotalsRequest, addRange, cents, checkAccountDays, gaps, hourlyRequest, insightsRequest, metaErrorMessage,
+  metaSyncWindow, money, monthCovered, nextCoverage, nextCursor, normAdAccountId, parseAccountTotals, parseHourly, pullMetaSpend, removeWindow, requestPath, requestUrl, strictDollars, type HourRow,
   scrubSecrets, shareMetaSpend, metaZoneStatus, dayIn, matchMetaCampaign, DEFAULT_GRAPH_VERSION, parseGraphVersion, safeHeaderText, versionProblem, type MetaGet, type MetaRequest,
 } from "../src/lib/meta-ads-core";
 
+import { hourlyGraph, kindOf } from "./meta-hourly-fake";
+
 const fx = (name: string) => JSON.parse(readFileSync(join(__dirname, "fixtures", "meta-ads", `${name}.json`), "utf8"));
 const NOW = new Date("2026-12-18T01:00:00Z"); // 2026-12-17 6 PM in Phoenix
-
-/** A stand-in for the Graph API: answers by path (+ cursor), records every request. */
-function mockGraph(routes: Record<string, { status?: number; body: unknown } | ((req: MetaRequest) => { status?: number; body: unknown })>) {
-  const calls: MetaRequest[] = [];
-  const get: MetaGet = async (req) => {
-    calls.push(req);
-    // Same path for campaign and account level: "@account" marks the account-level request.
-    const path = req.params.level === "account" ? `${req.path}@account` : req.path;
-    const key = req.params.after ? `${path}#${req.params.after}` : path;
-    const r = routes[key] ?? routes[path];
-    if (!r) return { status: 404, body: { error: { message: `no mock for ${key}`, code: 803 } } };
-    const v = typeof r === "function" ? r(req) : r;
-    return { status: v.status ?? 200, body: v.body };
-  };
-  return { get, calls };
-}
-const happyRoutes = () => ({
-  "me/adaccounts": { body: fx("accounts") },
-  act_1111111111: { body: fx("account-a") },
-  "act_1111111111/insights": (req: MetaRequest) => {
-    const r = JSON.parse(req.params.time_range);
-    // Fixture rows are for Dec 1-2; widen the mock's window check to the asked window.
-    assert.ok(r.since <= "2026-12-01" && r.until >= "2026-12-02");
-    return { body: fx("insights-page1") };
-  },
-  "act_1111111111/insights#p2": { body: fx("insights-page2") },
-  "act_1111111111/insights@account": { body: fx("account-totals") },
-});
 
 test("ad account ids: act_ prefix and digits only", () => {
   assert.equal(normAdAccountId("act_1111111111"), "1111111111");
@@ -77,40 +51,22 @@ test("window: last 30 whole days ending yesterday in the account's time zone (to
   assert.throws(() => metaSyncWindow(NOW, ""), /Unknown time zone/);
 });
 
-test("parse: dollars, $0 rows dropped, source is Meta, objective kept", () => {
-  const rows = parseInsights(fx("insights-page1"), { from: "2026-11-17", to: "2026-12-16" }, "USD");
-  assert.equal(rows.length, 1);
-  assert.deepEqual(rows[0], { date: "2026-12-01", campaignId: "c1", campaignName: "Turf leads - Phoenix", channel: "OUTCOME_LEADS", sourceName: META_SOURCE, cost: 41.27, clicks: 52, impressions: 3100, conversions: 0 });
-});
-
-test("parse is strict: multi-day rows, days outside the window, other currencies, bad numbers all fail", () => {
-  const w = { from: "2026-11-17", to: "2026-12-16" };
-  const row = (x: Record<string, unknown>) => ({ data: [{ campaign_id: "c1", spend: "1.00", date_start: "2026-12-01", date_stop: "2026-12-01", ...x }] });
-  assert.throws(() => parseInsights(row({ date_stop: "2026-12-02" }), w, "USD"), /single day/);
-  assert.throws(() => parseInsights(row({ date_start: "2026-12-17", date_stop: "2026-12-17" }), w, "USD"), /outside/);
-  assert.throws(() => parseInsights(row({ account_currency: "CAD" }), w, "USD"), /CAD/);
-  assert.throws(() => parseInsights(row({ spend: "abc" }), w, "USD"), /number/);
-  assert.throws(() => parseInsights(row({ campaign_id: null }), w, "USD"), /campaign/);
-  assert.throws(() => parseInsights({}, w, "USD"), /no data/);
-  const dup = [{ date: "2026-12-01", campaignId: "c1" }, { date: "2026-12-01", campaignId: "c1" }] as Parameters<typeof assertNoDuplicates>[0];
-  assert.throws(() => assertNoDuplicates(dup), /twice/);
-});
-
-test("pull: picked account, every page, mocked Graph only", async () => {
-  const g = mockGraph(happyRoutes());
+test("pull: picked account, every page, hourly figures placed on Arizona days, mocked Graph only", async () => {
+  const g = hourlyGraph({ others: [{ id: "2222222222", tz: "America/Phoenix" }] });
   const pull = await pullMetaSpend(g.get, "1111111111", NOW);
   assert.equal(pull.account.name, "Test Account A");
-  assert.deepEqual([pull.from, pull.to], ["2026-11-17", "2026-12-16"]);
-  assert.equal(pull.pages, 3, "2 campaign pages + 1 account-total page");
-  assert.deepEqual(pull.checks.filter((c) => c.status === "confirmed").map((c) => c.day), ["2026-12-01", "2026-12-02"]);
-  assert.equal(pull.checks.filter((c) => c.status === "no_total").length, 28, "days with no account total from Meta are not assumed $0");
-  assert.deepEqual(pull.rows.map((r) => [r.date, r.cost]), [["2026-12-01", 41.27], ["2026-12-02", 38.9]]);
+  assert.deepEqual([pull.from, pull.to], ["2026-11-17", "2026-12-16"], "the last 30 whole ARIZONA days");
+  assert.deepEqual([pull.pulledFrom, pull.pulledTo], ["2026-11-16", "2026-12-16"], "one extra ad-account day before; none after (Dec 17 isn't over in Los Angeles)");
+  assert.equal(pull.dayBasis, "arizona-hourly");
+  assert.equal(pull.pages, 12, "31 account days in 4 chunks × (daily totals + account hours + campaign hours)");
+  assert.equal(pull.checks.filter((c) => c.status === "confirmed").length, 30);
+  assert.ok(pull.rows.every((r) => r.cost === 24), "$1 an hour → $24 per Arizona day");
   assert.ok(g.calls.every((c) => !("access_token" in c.params)));
   assert.ok(g.calls.every((c) => !c.path.includes("2222222222")), "never touches an account that wasn't picked");
 });
 
 test("account selection is explicit: none picked, or not visible to the token → nothing read, no fallback", async () => {
-  const g = mockGraph(happyRoutes());
+  const g = hourlyGraph({});
   await assert.rejects(pullMetaSpend(g.get, "", NOW), /Pick which Meta ad account/);
   assert.equal(g.calls.length, 0);
   await assert.rejects(pullMetaSpend(g.get, "3333333333", NOW), /can't see ad account 3333333333/);
@@ -118,23 +74,25 @@ test("account selection is explicit: none picked, or not visible to the token �
 });
 
 test("account in another currency is refused (no conversion guessed)", async () => {
-  const g = mockGraph({ ...happyRoutes(), act_1111111111: { body: { ...fx("account-a"), currency: "EUR" } } });
-  await assert.rejects(pullMetaSpend(g.get, "1111111111", NOW), /EUR/);
+  await assert.rejects(pullMetaSpend(hourlyGraph({ account: { id: "1111111111", currency: "EUR" } }).get, "1111111111", NOW), /EUR/);
 });
 
 test("failures: expired token, missing permission, rate limit, server error, a failed second page", async () => {
-  await assert.rejects(pullMetaSpend(mockGraph({ "me/adaccounts": { status: 400, body: fx("error-token") } }).get, "1111111111", NOW), /expired, revoked or wrong/);
-  await assert.rejects(pullMetaSpend(mockGraph({ ...happyRoutes(), "act_1111111111/insights": { status: 403, body: fx("error-permission") } }).get, "1111111111", NOW), /view performance/);
-  await assert.rejects(pullMetaSpend(mockGraph({ ...happyRoutes(), "act_1111111111/insights": { status: 400, body: fx("error-rate") } }).get, "1111111111", NOW), /too often/);
-  await assert.rejects(pullMetaSpend(mockGraph({ ...happyRoutes(), "act_1111111111/insights#p2": { status: 500, body: {} } }).get, "1111111111", NOW), /servers/);
+  const fail = (match: (r: MetaRequest) => boolean, status: number, body: unknown) => hourlyGraph({ pageSize: 5, override: (r) => (match(r) ? { status, body } : undefined) }).get;
+  const insights = (r: MetaRequest) => r.path.endsWith("/insights");
+  await assert.rejects(pullMetaSpend(fail((r) => r.path === "me/adaccounts", 400, fx("error-token")), "1111111111", NOW), /expired, revoked or wrong/);
+  await assert.rejects(pullMetaSpend(fail(insights, 403, fx("error-permission")), "1111111111", NOW), /view performance/);
+  await assert.rejects(pullMetaSpend(fail(insights, 400, fx("error-rate")), "1111111111", NOW), /too often/);
+  for (const kind of ["daily", "account-hourly", "campaign-hourly"])
+    await assert.rejects(pullMetaSpend(fail((r) => insights(r) && kindOf(r) === kind && r.params.after === "p1", 500, {}), "1111111111", NOW), /servers/, `second page of ${kind}`);
 });
 
 test("paging that never ends, or repeats, stops and saves nothing", async () => {
   let n = 0;
-  const endless = mockGraph({ ...happyRoutes(), "act_1111111111/insights": () => ({ body: { data: [], paging: { next: "x", cursors: { after: `c${n++}` } } } }) });
+  const endless = hourlyGraph({ override: (r) => (r.path.endsWith("/insights") ? { status: 200, body: { data: [], paging: { next: "x", cursors: { after: `c${n++}` } } } } : undefined) });
   await assert.rejects(pullMetaSpend(endless.get, "1111111111", NOW), /kept sending more pages/);
-  assert.ok(endless.calls.filter((c) => c.path.endsWith("/insights")).length <= MAX_PAGES);
-  const repeat = mockGraph({ ...happyRoutes(), "act_1111111111/insights": { body: { data: [], paging: { next: "x", cursors: { after: "same" } } } }, "act_1111111111/insights#same": { body: { data: [], paging: { next: "x", cursors: { after: "same" } } } } });
+  assert.ok(endless.calls.filter((c) => c.path.endsWith("/insights")).length <= MAX_PAGES * CHUNKS_AT_ONCE, "stops within the page cap of each chunk running");
+  const repeat = hourlyGraph({ override: (r) => (r.path.endsWith("/insights") ? { status: 200, body: { data: [], paging: { next: "x", cursors: { after: "same" } } } } : undefined) });
   await assert.rejects(pullMetaSpend(repeat.get, "1111111111", NOW), /same page twice/);
 });
 
@@ -168,31 +126,47 @@ test("daily request: time_increment=1 with time_range (singular); never time_ran
   assert.ok("time_range" in r.params);
   assert.ok(!("time_ranges" in r.params), "time_ranges would make Meta ignore time_increment");
   assert.ok(!("date_preset" in r.params));
+  assert.ok(!("breakdowns" in r.params), "the daily account total has no breakdown");
   const q = new URL(requestUrl("https://graph.facebook.com/v27.0", r)).searchParams;
   assert.equal(q.get("time_increment"), "1");
   assert.equal(q.get("time_range"), '{"since":"2026-11-17","until":"2026-12-16"}');
   assert.equal(q.get("time_ranges"), null);
+  for (const level of ["campaign", "account"] as const) {
+    const h = hourlyRequest("1111111111", "2026-11-17", "2026-11-24", level);
+    assert.equal(h.params.breakdowns, "hourly_stats_aggregated_by_advertiser_time_zone");
+    assert.equal(h.params.level, level); assert.equal(h.params.time_increment, "1");
+    assert.ok(!("time_ranges" in h.params) && !("date_preset" in h.params));
+  }
 });
 
-test("replies that aren't daily are refused, so nothing is saved: all_days (Meta's default) and 7-day slices", async () => {
+test("replies that aren't one day are refused, so nothing is saved: all_days (Meta's default) and 7-day slices", async () => {
   const w = { from: "2026-11-17", to: "2026-12-16" };
-  assert.throws(() => parseInsights(fx("insights-all-days"), w, "USD"), /single day/);
-  assert.throws(() => parseInsights(fx("insights-7-day"), w, "USD"), /single day/);
-  const g = mockGraph({ ...happyRoutes(), "act_1111111111/insights": { body: fx("insights-all-days") } });
+  const row = (start: string, stop: string) => ({ data: [{ campaign_id: "c1", spend: "1.00", date_start: start, date_stop: stop, hourly_stats_aggregated_by_advertiser_time_zone: "05:00:00 - 05:59:59" }] });
+  assert.throws(() => parseHourly(row("2026-11-17", "2026-12-16"), w, "USD", "campaign"), /single day/);
+  assert.throws(() => parseHourly(row("2026-12-01", "2026-12-07"), w, "USD", "campaign"), /single day/);
+  assert.throws(() => parseAccountTotals(fx("insights-all-days"), w, "USD"), /single day/);
+  const g = hourlyGraph({ mutate: (k, rows) => (k === "campaign-hourly" ? rows.map((r) => ({ ...r, date_stop: "2026-12-16" })) : rows) });
   await assert.rejects(pullMetaSpend(g.get, "1111111111", NOW), /single day/);
 });
 
-test("daily rows across a month boundary land on their own day and campaign; whole-dollar spend parses", () => {
-  const rows = parseInsights(fx("insights-month-edge"), { from: "2026-11-17", to: "2026-12-16" }, "USD");
-  assert.deepEqual(rows.map((r) => [r.date, r.campaignId, r.cost]), [["2026-11-30", "c1", 12.34], ["2026-12-01", "c1", 15.66], ["2026-12-01", "c3", 7]]);
-  const nov = rows.filter((r) => r.date.startsWith("2026-11")).reduce((a, r) => a + r.cost, 0);
-  const dec = rows.filter((r) => r.date.startsWith("2026-12")).reduce((a, r) => a + r.cost, 0);
-  assert.equal(nov, 12.34); assert.equal(Math.round(dec * 100) / 100, 22.66);
+test("hourly rows: hour labels, campaigns, exact cents and the account currency are all checked", () => {
+  const w = { from: "2026-11-30", to: "2026-12-01" };
+  const r = (x: Record<string, unknown>) => ({ data: [{ campaign_id: "c1", campaign_name: "Turf", spend: "1.25", date_start: "2026-12-01", date_stop: "2026-12-01", account_currency: "USD", hourly_stats_aggregated_by_advertiser_time_zone: "23:00:00 - 23:59:59", ...x }] });
+  assert.deepEqual(parseHourly(r({}), w, "USD", "campaign").map((h) => [h.day, h.hour, h.campaignId, h.cents]), [["2026-12-01", 23, "c1", 125]]);
+  assert.equal(parseHourly(r({ spend: "7" }), w, "USD", "campaign")[0].cents, 700, "whole dollars");
+  for (const bad of ["24:00:00 - 24:59:59", "01:00:00 - 02:59:59", "1:00:00 - 1:59:59", "01:30:00 - 01:59:59", "", undefined, 5])
+    assert.throws(() => parseHourly(r({ hourly_stats_aggregated_by_advertiser_time_zone: bad }), w, "USD", "campaign"), /clear hour/, String(bad));
+  for (const bad of ["1.234", "1e3", "-1", "", null, undefined, "1,00"]) assert.throws(() => parseHourly(r({ spend: bad }), w, "USD", "campaign"), /dollars and cents/, String(bad));
+  assert.throws(() => parseHourly(r({ campaign_id: undefined }), w, "USD", "campaign"), /no campaign/);
+  assert.throws(() => parseHourly(r({ account_currency: "EUR" }), w, "USD", "campaign"), /EUR/);
+  assert.throws(() => parseHourly(r({ date_start: "2026-12-02", date_stop: "2026-12-02" }), w, "USD", "campaign"), /outside the days/);
+  assert.throws(() => parseHourly({}, w, "USD", "account"), /no data list/);
+  assert.equal(parseHourly(r({ campaign_id: undefined }), w, "USD", "account")[0].campaignId, null, "account level needs no campaign");
 });
 
 test("Meta's 'too much data' error (100 / 1487534) is explained and saves nothing", async () => {
   assert.match(metaErrorMessage(400, fx("error-too-much-data")), /too much data/);
-  const g = mockGraph({ ...happyRoutes(), "act_1111111111/insights": { status: 400, body: fx("error-too-much-data") } });
+  const g = hourlyGraph({ override: (r) => (r.path.endsWith("/insights") && kindOf(r) === "campaign-hourly" ? { status: 400, body: fx("error-too-much-data") } : undefined) });
   await assert.rejects(pullMetaSpend(g.get, "1111111111", NOW), /too much data/);
 });
 
@@ -203,34 +177,46 @@ test("paging: 'there is a next page' with no cursor is an error, never a silent 
   assert.equal(nextCursor({ paging: { next: "x", cursors: { after: "z" } } }), "z");
   assert.throws(() => nextCursor({ paging: { next: "x" } }), /no way to ask for it/);
   assert.throws(() => nextCursor({ paging: { next: "x", cursors: { after: "" } } }), /no way to ask for it/);
-  const campaigns = mockGraph({ ...happyRoutes(), "act_1111111111/insights": { body: { data: fx("insights-page1").data, paging: { next: "x" } } } });
-  await assert.rejects(pullMetaSpend(campaigns.get, "1111111111", NOW), /no way to ask for it/);
-  const totals = mockGraph({ ...happyRoutes(), "act_1111111111/insights@account": { body: { data: [], paging: { next: "x" } } } });
-  await assert.rejects(pullMetaSpend(totals.get, "1111111111", NOW), /no way to ask for it/);
-  const accounts = mockGraph({ ...happyRoutes(), "me/adaccounts": { body: { data: [], paging: { next: "x" } } } });
+  for (const kind of ["daily", "account-hourly", "campaign-hourly"]) {
+    const g = hourlyGraph({ override: (r) => (r.path.endsWith("/insights") && kindOf(r) === kind ? { status: 200, body: { data: [], paging: { next: "x" } } } : undefined) });
+    await assert.rejects(pullMetaSpend(g.get, "1111111111", NOW), /no way to ask for it/, kind);
+  }
+  const accounts = hourlyGraph({ override: (r) => (r.path === "me/adaccounts" ? { status: 200, body: { data: [], paging: { next: "x" } } } : undefined) });
   await assert.rejects(pullMetaSpend(accounts.get, "1111111111", NOW), /no way to ask for it/, "not a misleading 'can't see account'");
 });
 
 test("spend amounts: only plain non-negative decimals; missing, null, empty, 1e3, 1,234 and negatives are refused", () => {
   for (const ok of [["12", 12], ["12.3", 12.3], ["12.345", 12.35], [7, 7], ["0", 0], ["0.00", 0]] as const) assert.equal(money(ok[0]), ok[1]);
   for (const bad of [undefined, null, "", " ", "1e3", "1,234.50", "-1", "abc", NaN, Infinity, {}]) assert.equal(money(bad), null, String(bad));
+  // The hourly pull is stricter: exact cents only, so sums are exact; a third decimal is refused, never rounded.
+  for (const ok of [["12", 1200], ["12.3", 1230], ["12.34", 1234], [7.5, 750], ["0", 0], ["0.00", 0], [" 3.10 ", 310]] as const) assert.equal(cents(ok[0]), ok[1], String(ok[0]));
+  for (const bad of [undefined, null, "", "12.345", "1e3", "1,234.50", "-1", "abc", NaN, Infinity, {}, 1e21]) assert.equal(cents(bad), null, String(bad));
   const w = { from: "2026-11-17", to: "2026-12-16" };
-  for (const spend of [undefined, null, ""]) assert.throws(() => parseInsights({ data: [{ campaign_id: "c1", spend, date_start: "2026-12-01", date_stop: "2026-12-01" }] }, w, "USD"), /no spend amount/);
+  for (const spend of [undefined, null, ""]) assert.throws(() => parseAccountTotals({ data: [{ spend, date_start: "2026-12-01", date_stop: "2026-12-01" }] }, w, "USD", strictDollars), /no spend amount/);
+  assert.throws(() => parseAccountTotals({ data: [{ spend: "1.005", date_start: "2026-12-01", date_stop: "2026-12-01" }] }, w, "USD", strictDollars), /no spend amount/);
 });
 
-test("days count only when Meta's account total confirms them; no row is never assumed to be $0", () => {
+test("account days count only when the hours add up to Meta's daily total and the campaigns to the account, hour by hour", () => {
+  const h = (day: string, hour: number, c: number, campaignId: string | null = null): HourRow => ({ day, hour, campaignId, campaignName: null, channel: null, cents: c, clicks: 0, impressions: 0 });
+  const acct = [h("2026-12-01", 9, 1000), h("2026-12-01", 23, 550), h("2026-12-03", 9, 1000), h("2026-12-05", 9, 700)];
+  const camp = [h("2026-12-01", 9, 600, "c1"), h("2026-12-01", 9, 400, "c2"), h("2026-12-01", 23, 550, "c1"), h("2026-12-03", 9, 900, "c1"), h("2026-12-05", 9, 700, "c1")];
+  const totals = new Map([["2026-12-01", 1550], ["2026-12-02", 0], ["2026-12-03", 1000], ["2026-12-05", 701]]);
+  const checks = checkAccountDays(["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05"], acct, camp, totals);
+  assert.deepEqual(checks.map((c) => [c.day, c.status, c.badHours]), [
+    ["2026-12-01", "confirmed", []],
+    ["2026-12-02", "confirmed", []],   // Meta said $0 for the day (explicit row) and sent no hours
+    ["2026-12-03", "mismatch", [9]],   // a campaign missing from the 9 AM hour
+    ["2026-12-04", "no_total", []],    // nothing at all from Meta: never assumed $0
+    ["2026-12-05", "mismatch", []],    // the hours add up to $7.00, the day's total says $7.01
+  ]);
+  // A repeated hour makes only its day a mismatch (counted once, never twice); other days still check out.
+  const dupA = checkAccountDays(["2026-12-01", "2026-12-05"], [...acct, acct[0]], camp, new Map([...totals, ["2026-12-05", 700]]));
+  assert.deepEqual(dupA.map((c) => [c.day, c.status, c.badHours, c.hourlySum]), [["2026-12-01", "mismatch", [9], 15.5], ["2026-12-05", "confirmed", [], 7]]);
+  const dupC = checkAccountDays(["2026-12-01"], acct, [...camp, camp[0]], totals);
+  assert.deepEqual(dupC.map((c) => [c.status, c.badHours, c.campaignSum]), [["mismatch", [9], 15.5]]);
+  // Spend in an hour that can't be put on one Arizona day → that day is a mismatch.
+  assert.deepEqual(checkAccountDays(["2026-12-01"], acct, camp, totals, new Set(["2026-12-01|23"])).map((c) => [c.status, c.badHours]), [["mismatch", [23]]]);
   const w = { from: "2026-12-01", to: "2026-12-04" };
-  const rows = parseInsights({ data: [
-    { campaign_id: "c1", spend: "10.00", date_start: "2026-12-01", date_stop: "2026-12-01" },
-    { campaign_id: "c2", spend: "5.50", date_start: "2026-12-01", date_stop: "2026-12-01" },
-    { campaign_id: "c1", spend: "10.00", date_start: "2026-12-03", date_stop: "2026-12-03" },
-  ] }, { from: "2026-11-17", to: "2026-12-16" }, "USD");
-  const totals = parseAccountTotals({ data: [
-    { spend: "15.50", date_start: "2026-12-01", date_stop: "2026-12-01" }, // matches
-    { spend: "0.00", date_start: "2026-12-02", date_stop: "2026-12-02" },  // Meta says $0: confirmed
-    { spend: "12.00", date_start: "2026-12-03", date_stop: "2026-12-03" }, // a campaign missing (e.g. deleted): mismatch
-  ] }, w, "USD");                                                           // Dec 4: no account row at all
-  assert.deepEqual(confirmDays(w, rows, totals).map((c) => [c.day, c.status]), [["2026-12-01", "confirmed"], ["2026-12-02", "confirmed"], ["2026-12-03", "mismatch"], ["2026-12-04", "no_total"]]);
   assert.throws(() => parseAccountTotals({ data: [{ spend: "1", date_start: "2026-12-01", date_stop: "2026-12-01" }, { spend: "1", date_start: "2026-12-01", date_stop: "2026-12-01" }] }, w, "USD"), /twice/);
   assert.throws(() => parseAccountTotals({ data: [{ spend: "1", date_start: "2026-12-01", date_stop: "2026-12-07" }] }, w, "USD"), /single day/);
   assert.throws(() => parseAccountTotals({ data: [{ date_start: "2026-12-01", date_stop: "2026-12-01" }] }, w, "USD"), /no spend amount/);
@@ -243,12 +229,14 @@ test("account-total request: same daily slicing (time_increment=1 + time_range),
   assert.equal(r.path, "act_1111111111/insights");
 });
 
-test("empty replies: no campaign rows and no account totals → nothing confirmed; account totals of $0 → confirmed $0 days", async () => {
-  const empty = await pullMetaSpend(mockGraph({ ...happyRoutes(), "act_1111111111/insights": { body: { data: [] } }, "act_1111111111/insights@account": { body: { data: [] } } }).get, "1111111111", NOW);
+test("empty replies: nothing from Meta → nothing confirmed; explicit $0 daily totals → confirmed $0 days", async () => {
+  const empty = await pullMetaSpend(hourlyGraph({ spend: () => 0 }).get, "1111111111", NOW);
   assert.equal(empty.checks.filter((c) => c.status === "confirmed").length, 0);
-  const zeros = { data: Array.from({ length: 30 }, (_, i) => { const d = new Date(Date.parse("2026-11-17T00:00:00Z") + i * 864e5).toISOString().slice(0, 10); return { spend: "0.00", date_start: d, date_stop: d }; }) };
-  const z = await pullMetaSpend(mockGraph({ ...happyRoutes(), "act_1111111111/insights": { body: { data: [] } }, "act_1111111111/insights@account": { body: zeros } }).get, "1111111111", NOW);
+  assert.ok(empty.checks.every((c) => c.status === "no_total"));
+  assert.equal(empty.rows.length, 0);
+  const z = await pullMetaSpend(hourlyGraph({ spend: () => 0, zeroDays: "explicit" }).get, "1111111111", NOW);
   assert.equal(z.checks.filter((c) => c.status === "confirmed").length, 30);
+  assert.ok(z.checks.every((c) => c.accountTotal === 0));
 });
 
 test("coverage after a pull = old coverage outside the window + exactly the days confirmed now (earlier coverage can be taken back)", () => {
@@ -259,13 +247,6 @@ test("coverage after a pull = old coverage outside the window + exactly the days
     .map(([day, status]) => ({ day, status: status as "confirmed" | "mismatch" | "no_total", accountTotal: null, campaignSum: 0 }));
   assert.deepEqual(nextCoverage(old, w, checks), [{ from: "2026-10-01", to: "2026-12-02" }, { from: "2026-12-04", to: "2026-12-04" }, { from: "2026-12-06", to: "2026-12-10" }]);
   assert.equal(monthCovered(nextCoverage(old, w, checks), "2026-12", "2026-12-11"), false, "December falls back to typed spend");
-});
-
-test("account with no or unknown time zone is refused (days can't be lined up)", async () => {
-  for (const tz of [null, "Not/AZone"]) {
-    const g = mockGraph({ ...happyRoutes(), act_1111111111: { body: { ...fx("account-a"), timezone_name: tz } } });
-    await assert.rejects(pullMetaSpend(g.get, "1111111111", NOW), /time zone/);
-  }
 });
 
 test("Meta lead shares add up to the spend, never more, and are labelled as averages", () => {
@@ -344,48 +325,38 @@ test("versionProblem: a warning, or an answer on another version, makes the repl
 });
 
 test("pull: any reply with a version warning or another served version → whole pull fails, nothing returned", async () => {
-  // Wrap the happy mock so chosen paths answer with version headers.
-  const withHeaders = (match: (req: MetaRequest) => boolean, extra: { served?: string; warning?: string }): MetaGet => {
-    const g = mockGraph(happyRoutes());
-    return async (req) => { const r = await g.get(req); return { ...r, requested: "v27.0", served: "v27.0", ...(match(req) ? extra : {}) }; };
-  };
+  const withHeaders = (match: (req: MetaRequest) => boolean, extra: { served?: string; warning?: string }): MetaGet =>
+    hourlyGraph({ pageSize: 100, headers: (req) => ({ requested: "v27.0", served: "v27.0", ...(match(req) ? extra : {}) }) }).get;
   // Baseline: matching served version on every reply works.
   const ok = await pullMetaSpend(withHeaders(() => false, {}), "1111111111", NOW);
-  assert.equal(ok.rows.length, 2);
+  assert.equal(ok.rows.length, 30);
+  const ins = (r: MetaRequest) => r.path.endsWith("/insights");
   const cases: [string, (req: MetaRequest) => boolean][] = [
     ["account list", (r) => r.path === "me/adaccounts"],
     ["account", (r) => r.path === "act_1111111111"],
-    ["second campaign page", (r) => r.params.after === "p2"],
-    ["account totals", (r) => r.params.level === "account"],
+    ["daily account totals", (r) => ins(r) && kindOf(r) === "daily"],
+    ["account hours, second page", (r) => ins(r) && kindOf(r) === "account-hourly" && r.params.after === "p1"],
+    ["campaign hours, second page", (r) => ins(r) && kindOf(r) === "campaign-hourly" && r.params.after === "p1"],
   ];
   for (const [name, match] of cases) {
     await assert.rejects(pullMetaSpend(withHeaders(match, { warning: "auto-upgraded to v28.0" }), "1111111111", NOW), /version warning/, `warning on ${name}`);
     await assert.rejects(pullMetaSpend(withHeaders(match, { served: "v28.0" }), "1111111111", NOW), /answered on v28\.0/, `other version on ${name}`);
   }
   // Version trouble is checked before the HTTP status, so an error reply with a warning still names the version.
-  const g = mockGraph({ ...happyRoutes(), "me/adaccounts": { status: 400, body: fx("error-token") } });
-  await assert.rejects(pullMetaSpend(async (req) => ({ ...(await g.get(req)), requested: "v27.0", warning: "deprecated version" }), "1111111111", NOW), /version warning/);
+  const g = hourlyGraph({ override: (r) => (r.path === "me/adaccounts" ? { status: 400, body: fx("error-token") } : undefined), headers: () => ({ requested: "v27.0", warning: "deprecated version" }) });
+  await assert.rejects(pullMetaSpend(g.get, "1111111111", NOW), /version warning/);
 });
 
 test("paging: an empty page that still has a next link doesn't end the pull; rows on the later page are fetched and kept", async () => {
   // Meta's pagination guide: a page can be empty (privacy/visibility filtering) and still have `next`; only a missing `next` ends the list.
-  const page2 = fx("insights-page1").data;
-  for (const level of ["campaign", "account"] as const) {
-    const routes = level === "campaign"
-      ? { ...happyRoutes(),
-          "act_1111111111/insights": { body: { data: [], paging: { cursors: { after: "e1" }, next: "https://graph.facebook.com/v27.0/act_1111111111/insights?after=e1" } } },
-          "act_1111111111/insights#e1": { body: { data: page2, paging: { cursors: { after: "p2" }, next: "https://graph.facebook.com/v27.0/act_1111111111/insights?after=p2" } } } }
-      : { ...happyRoutes(),
-          "act_1111111111/insights@account": (req: MetaRequest) => req.params.after === "e1"
-            ? { body: fx("account-totals") }
-            : { body: { data: [], paging: { cursors: { after: "e1" }, next: "https://graph.facebook.com/v27.0/act_1111111111/insights?after=e1" } } } };
-    const g = mockGraph(routes);
+  for (const kind of ["daily", "account-hourly", "campaign-hourly"] as const) {
+    const g = hourlyGraph({ override: (r) => (r.path.endsWith("/insights") && kindOf(r) === kind && !r.params.after
+      ? { status: 200, body: { data: [], paging: { cursors: { after: "p0" }, next: "https://graph.facebook.com/v27.0/act_1111111111/insights?after=p0" } } } : undefined) });
     const pull = await pullMetaSpend(g.get, "1111111111", NOW);
-    const asked = g.calls.filter((c) => c.path === "act_1111111111/insights" && (c.params.level === "account") === (level === "account")).map((c) => c.params.after ?? "first");
-    assert.deepEqual(asked, level === "campaign" ? ["first", "e1", "p2"] : ["first", "e1"], `${level}: kept paging past the empty page`);
-    assert.deepEqual(pull.rows.map((r) => [r.date, r.cost]), [["2026-12-01", 41.27], ["2026-12-02", 38.9]], `${level}: later rows kept`);
-    assert.deepEqual(pull.checks.filter((c) => c.status === "confirmed").map((c) => c.day), ["2026-12-01", "2026-12-02"], `${level}: later account totals kept`);
-    assert.equal(pull.pages, 4, `${level}: 4 pages in all`);
+    const asked = g.calls.filter((c) => c.path.endsWith("/insights") && kindOf(c) === kind).map((c) => c.params.after ?? "first");
+    assert.deepEqual(asked.sort(), ["first", "first", "first", "first", "p0", "p0", "p0", "p0"], `${kind}: each of the 4 chunks kept paging past its empty first page`);
+    assert.equal(pull.checks.filter((c) => c.status === "confirmed").length, 30, `${kind}: later rows kept, every day confirmed`);
+    assert.equal(pull.pages, 16, `${kind}: 4 extra pages`);
   }
 });
 
@@ -426,9 +397,9 @@ test("zone: Arizona days around midnight and DST edges; dayIn refuses unknown zo
   assert.throws(() => dayIn(new Date(), "Mars/Olympus"), /Unknown time zone/);
 });
 
-test("pull refuses a missing or unknown account zone before reading any insights", async () => {
-  for (const tz of [undefined, "", "Not/AZone"]) {
-    const g = mockGraph({ ...happyRoutes(), act_1111111111: { body: { ...fx("account-a"), timezone_name: tz } } });
+test("pull refuses a missing, unknown, or not-whole-hour account zone before reading any insights", async () => {
+  for (const tz of [null, "", "Not/AZone", "Asia/Kolkata", "America/St_Johns"]) {
+    const g = hourlyGraph({ account: { id: "1111111111", tz } });
     await assert.rejects(pullMetaSpend(g.get, "1111111111", NOW), /time zone/);
     assert.equal(g.calls.filter((c) => c.path.endsWith("/insights")).length, 0, `no insights read for ${JSON.stringify(tz)}`);
   }
@@ -489,22 +460,23 @@ test("Meta campaign match: shares still never add up to more than the spend, wha
   }
 });
 
-test("campaign ids are numeric strings (v27): two large ids with the same name stay distinct, never rounded, and stay unmatched", () => {
+
+test("campaign ids are numeric strings (v27): two large ids with the same name stay distinct, never rounded, and stay unmatched", async () => {
   // Past 2^53 these two differ by 1 but become the same JavaScript number, so any numeric handling would merge them.
   const ID1 = "120210000000000001", ID2 = "120210000000000002";
   assert.equal(Number(ID1), Number(ID2), "the trap: as numbers they collide");
-  const day = "2026-12-01";
-  const reply = { data: [
-    { campaign_id: ID1, campaign_name: "Boundless V2", spend: "6.00", impressions: "100", clicks: "3", date_start: day, date_stop: day, account_currency: "USD" },
-    { campaign_id: ID2, campaign_name: "Boundless V2", spend: "4.00", impressions: "80", clicks: "2", date_start: day, date_stop: day, account_currency: "USD" },
-  ] };
-  const rows = assertNoDuplicates(parseInsights(reply, { from: "2026-11-17", to: "2026-12-16" }, "USD"));
-  assert.deepEqual(rows.map((r) => r.campaignId), [ID1, ID2], "kept exactly as Meta sent them");
-  assert.ok(rows.every((r) => typeof r.campaignId === "string"));
-  // The same id twice on one day is still a duplicate (and is refused).
-  assert.throws(() => assertNoDuplicates(parseInsights({ data: [reply.data[0], reply.data[0]] }, { from: "2026-11-17", to: "2026-12-16" }, "USD")));
+  const pull = await pullMetaSpend(hourlyGraph({ campaigns: [{ id: ID1, name: "Boundless V2" }, { id: ID2, name: "Boundless V2" }], spend: (_d, h, c) => (h === 10 ? (c === ID1 ? 600 : 400) : 0) }).get, "1111111111", NOW);
+  const day = pull.rows.filter((r) => r.date === "2026-12-01");
+  assert.deepEqual(day.map((r) => [r.campaignId, r.cost]), [[ID1, 6], [ID2, 4]], "kept exactly as Meta sent them");
+  assert.ok(pull.rows.every((r) => typeof r.campaignId === "string"));
+  // The same id twice in one hour is a duplicate: that day is unconfirmed and the hour is counted once.
+  const dup = hourlyGraph({ campaigns: [{ id: ID1, name: "Boundless V2" }], spend: (_d, h) => (h === 10 ? 600 : 0), mutate: (k, rows) => (k === "campaign-hourly" && rows.length ? [...rows, rows[0]] : rows) });
+  const dp = await pullMetaSpend(dup.get, "1111111111", NOW);
+  const dupDay = dp.accountChecks.filter((c) => c.status !== "confirmed");
+  assert.equal(dupDay.length, 4, "one duplicated day per chunk");
+  assert.ok(dp.rows.every((r) => r.cost === 6), "never counted twice");
   // Reports see two campaigns with one name that month → the deal's campaign is ambiguous, so it stays unmatched.
-  const ids = new Set(rows.map((r) => r.campaignId));
+  const ids = new Set(day.map((r) => r.campaignId));
   const camp = [{ month: "2026-12", name: "Boundless V2", spend: 10, ...(ids.size > 1 ? { ambiguous: true } : {}) }];
   assert.equal(matchMetaCampaign("Meta · Boundless V2", "2026-12", camp).status, "ambiguous");
 });

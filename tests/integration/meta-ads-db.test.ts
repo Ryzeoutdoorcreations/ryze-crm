@@ -5,6 +5,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import type { MetaGet } from "../../src/lib/meta-ads-core";
+import { hourlyGraph, type HourSpend } from "../meta-hourly-fake";
 
 const url = process.env.DATABASE_URL ?? "";
 const local = /@(localhost|127\.0\.0\.1)(:\d+)?\//.test(url);
@@ -21,24 +22,23 @@ const saved = new Map<string, unknown>();
 const KEYS = ["metaads.config", "metaads.lastRun", "metaads.lock"];
 
 const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
-const acct = (id: string, tz = "America/Phoenix") => ({ account_id: id, name: `Synthetic ${id}`, currency: "USD", timezone_name: tz });
-/** Mocked Graph API: $10/day on campaign "Turf leads" for every day asked; account totals match unless `mismatchDay`. */
-function graph(o: { accountId: string; delayMs?: number; mismatchDay?: string; fail?: boolean; errorText?: string; tz?: string; campaigns?: { id: string; name: string; spend: number }[] }): MetaGet {
-  return async (req) => {
-    if (o.delayMs) await new Promise((r) => setTimeout(r, o.delayMs));
-    if (req.path === "me/adaccounts") return { status: 200, body: { data: [acct(A), acct(B)] } };
-    if (req.path === `act_${o.accountId}`) return { status: 200, body: acct(o.accountId, o.tz) };
-    if (o.fail) return { status: 400, body: { error: { code: 1, message: o.errorText ?? "synthetic failure" } } };
-    const { since, until } = JSON.parse(req.params.time_range);
-    const data = [];
-    const camps = o.campaigns ?? [{ id: "c1", name: "Turf leads", spend: 10 }];
-    const total = camps.reduce((a, c) => a + c.spend, 0).toFixed(2);
-    for (let d = since; d <= until; d = addDays(d, 1)) {
-      if (req.params.level === "account") data.push({ spend: d === o.mismatchDay ? "99.00" : total, date_start: d, date_stop: d });
-      else for (const c of camps) data.push({ campaign_id: c.id, campaign_name: c.name, spend: c.spend.toFixed(2), date_start: d, date_stop: d });
-    }
-    return { status: 200, body: { data } };
-  };
+/**
+ * Mocked Graph API with HOURLY figures (tests/meta-hourly-fake.ts): each campaign's dollars per day are spread over the
+ * ad account's 24 hours (cents, remainder on the first hours), so daily totals, account hours and campaign hours all agree
+ * unless `mismatchDay` (that day's daily account total says $99). `hourSpend` gives cents per hour directly instead.
+ */
+function graph(o: { accountId: string; delayMs?: number; mismatchDay?: string; fail?: boolean; errorText?: string; tz?: string; campaigns?: { id: string; name: string; spend: number }[]; hourSpend?: HourSpend }): MetaGet {
+  const camps = o.campaigns ?? [{ id: "c1", name: "Turf leads", spend: 10 }];
+  const per = (total: number, h: number) => { const c = Math.round(total * 100); return Math.floor(c / 24) + (h < c % 24 ? 1 : 0); };
+  return hourlyGraph({
+    account: { id: o.accountId, tz: o.tz ?? "America/Phoenix", name: `Synthetic ${o.accountId}` },
+    others: [A, B].filter((x) => x !== o.accountId).map((id) => ({ id, tz: "America/Phoenix" })),
+    campaigns: camps.map((c) => ({ id: c.id, name: c.name })),
+    spend: o.hourSpend ?? ((_d, h, id) => per(camps.find((c) => c.id === id)!.spend, h)),
+    delayMs: o.delayMs,
+    mutate: (k, rows) => (k === "daily" && o.mismatchDay ? rows.map((r) => (r.date_start === o.mismatchDay ? { ...r, spend: "99.00" } : r)) : rows),
+    override: o.fail ? (req) => (req.path.endsWith("/insights") ? { status: 400, body: { error: { code: 1, message: o.errorText ?? "synthetic failure" } } } : undefined) : undefined,
+  }).get;
 }
 const setCfg = (v: unknown) => db.setting.upsert({ where: { key: "metaads.config" }, update: { value: JSON.stringify(v) }, create: { key: "metaads.config", value: JSON.stringify(v) } });
 const cfg = async () => meta.getMetaConfig();
@@ -225,7 +225,7 @@ test("time zone: Meta figures only with a Meta-confirmed zone on Arizona's clock
   // A Phoenix account pulled by Meta: zone confirmed, Meta's spend replaces the typed box.
   await setCfg({ accountId: A, synced: [], leadSourceId: zs.id });
   await meta.syncMetaAds(now, graph({ accountId: A }));
-  assert.equal((await cfg()).timeZoneFrom, "meta");
+  assert.equal((await cfg()).timeZoneFrom, "meta"); assert.equal((await cfg()).dayBasis, "arizona-hourly");
   assert.equal((await row()).syncedFrom, "meta"); assert.equal((await row()).spend, days * 10);
 
   // Bad zones: nothing from Meta, typed $600 stays typed, the reason is given, Meta leads get plain source averages (no
@@ -235,7 +235,8 @@ test("time zone: Meta figures only with a Meta-confirmed zone on Arizona's clock
     ["confirmed by something else", { timeZone: "America/Phoenix", timeZoneFrom: "google" }, /wasn't confirmed/],
     ["missing", { timeZone: undefined, timeZoneFrom: "meta" }, /doesn't have the Meta ad account's time zone/],
     ["unknown", { timeZone: "Not/AZone", timeZoneFrom: "meta" }, /isn't a time zone RyzeOS recognises/],
-    ["Sydney", { timeZone: "Australia/Sydney", timeZoneFrom: "meta" }, /doesn't keep Arizona time/],
+    ["Sydney, older daily data", { timeZone: "Australia/Sydney", timeZoneFrom: "meta", dayBasis: null }, /doesn't keep Arizona time[\s\S]*Sync now rebuilds/],
+    ["Phoenix, older daily data saved before the zone was confirmed", { timeZone: "America/Phoenix", timeZoneFrom: undefined, dayBasis: null }, /wasn't confirmed/],
   ];
   const good = await cfg();
   for (const [name, patch, why] of bad) {
@@ -260,11 +261,9 @@ test("time zone: Meta figures only with a Meta-confirmed zone on Arizona's clock
   const after = await cfg();
   assert.equal(after.timeZone, "America/Los_Angeles"); assert.equal(after.timeZoneFrom, "meta");
   assert.ok(!(after.synced ?? []).some((r) => r.from <= old.to && r.to >= old.from), "old-zone coverage dropped");
-  // And Los Angeles in this (winter) month is not Arizona's clock, so Reports don't use it.
-  if (!(await import("../../src/lib/google-ads-core")).zoneMatchesArizona("America/Los_Angeles", `${month}-01`, yesterday)) {
-    assert.match((await reports.leadSourceReport(period)).meta.zoneProblem ?? "", /doesn't keep Arizona time/);
-    assert.equal((await row()).spend, 600);
-  }
+  // Hourly data is on Arizona days, so a Los Angeles account no longer blocks Reports (even in winter).
+  assert.equal(after.dayBasis, "arizona-hourly");
+  assert.equal((await reports.leadSourceReport(period)).meta.zoneProblem, null);
   // Picking the same account again when Meta lists another zone clears coverage and un-confirms the zone.
   await setCfg({ ...good });
 });
@@ -326,4 +325,39 @@ test("large numeric-string campaign ids (v27): saved distinct in the database, s
   const period = reports.reportPeriod("custom", `${month}-01`, yesterday, now);
   const mine = (await reports.leadCostReport(period)).rows.filter((x) => x.oppId.startsWith(P + "co"));
   if (mine.length) for (const x of mine) { assert.notEqual(x.basis, "campaign_avg", "same-name collision never matches"); assert.doesNotMatch(x.basisLabel, /this campaign's/); }
+});
+
+test("hourly pull, Los Angeles account in winter: older daily coverage is dropped once, every 11 PM lands on the next Arizona day in Reports", { skip: !local && "not a local database" }, async () => {
+  const now = new Date();
+  const today = core.dayIn(now, "America/Phoenix"), yesterday = addDays(today, -1), month = yesterday.slice(0, 7);
+  const w = core.metaSyncWindow(now, "America/Phoenix");
+  const LA = "America/Los_Angeles";
+  const { zoneMatchesArizona } = await import("../../src/lib/google-ads-core");
+  if (w.from > `${month}-01` || zoneMatchesArizona(LA, `${month}-01`, yesterday)) return; // needs a whole winter month to yesterday
+  const ls = await db.leadSource.upsert({ where: { id: P + "la" }, update: {}, create: { id: P + "la", name: "itest Meta LA source" } });
+  await db.adSpendDay.deleteMany({ where: { platform: "meta_ads", accountId: A } });
+  // Older data saved on Los Angeles days (before the hourly pull): coverage + a row on a day the new window re-pulls.
+  const oldRange = { from: addDays(w.from, -60), to: addDays(w.from, -50) };
+  await db.adSpendDay.create({ data: { platform: "meta_ads", accountId: A, date: addDays(w.to, -2), campaignId: "old", campaignName: "Old daily row", cost: 777, clicks: 0, impressions: 0, conversions: 0, sourceName: "Meta", syncedAt: now } });
+  await setCfg({ accountId: A, synced: [oldRange, w], timeZone: LA, timeZoneFrom: "meta", leadSourceId: ls.id });
+  assert.match((await reports.leadSourceReport(reports.reportPeriod("custom", `${month}-01`, yesterday, now))).meta.zoneProblem ?? "", /doesn't keep Arizona time[\s\S]*Sync now/, "older daily data: still blocked, with the hint");
+  // $1 every hour, and at 11 PM as many dollars as the day of the month: Arizona day D = $23 + (D-1)'s day of month.
+  const dom = (d: string) => Number(d.slice(8, 10));
+  const r = await meta.syncMetaAds(now, graph({ accountId: A, tz: LA, hourSpend: (d, h) => (h === 23 ? dom(d) * 100 : 100) }));
+  assert.equal(r.ok, true, r.error ?? ""); assert.equal(r.dayBasis, "arizona-hourly"); assert.equal(r.mismatch, 0); assert.equal(r.noTotal, 0);
+  assert.equal(r.pulledFrom, addDays(w.from, -1));
+  const c = await cfg();
+  assert.equal(c.dayBasis, "arizona-hourly");
+  assert.ok(!(c.synced ?? []).some((x) => x.from <= oldRange.to && x.to >= oldRange.from), "older daily coverage dropped");
+  assert.equal(await db.adSpendDay.count({ where: { platform: "meta_ads", accountId: A, campaignId: "old" } }), 0, "older row on a re-pulled day replaced");
+  if (r.incomplete) return; // between Arizona midnight and Los Angeles midnight yesterday isn't over in LA yet
+  const period = reports.reportPeriod("custom", `${month}-01`, yesterday, now);
+  let expected = 0;
+  for (let d = `${month}-01`; d <= yesterday; d = addDays(d, 1)) expected += 23 + dom(addDays(d, -1));
+  const rep = await reports.leadSourceReport(period);
+  assert.equal(rep.meta.zoneProblem, null);
+  const row = rep.rows.find((x) => x.id === ls.id)!;
+  assert.equal(row.syncedFrom, "meta"); assert.equal(row.spend, expected, "the 1st gets the last day of the previous month's 11 PM");
+  const first = await db.adSpendDay.findFirst({ where: { platform: "meta_ads", accountId: A, date: `${month}-01` } });
+  assert.equal(Number(first?.cost), 23 + dom(addDays(`${month}-01`, -1)));
 });

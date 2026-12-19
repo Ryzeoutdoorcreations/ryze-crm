@@ -19,9 +19,11 @@ const STATUS: Record<TargetStatus, { label: string; cls: string }> = {
   at_or_above: { label: "At or above", cls: "bg-emerald-100 text-emerald-800" },
   below: { label: "Below", cls: "bg-amber-100 text-amber-900" },
 };
+/** APEX and ATLAS are built (phase 2, shadow mode, off); the rest come later. LEDGER deferred by David 2026-12-18. */
 const AGENTS = [
-  { name: "APEX", title: "Sales Director" }, { name: "LEDGER", title: "Financial Controller" }, { name: "ATLAS", title: "Director of Operations" },
-  { name: "SCOUT", title: "Marketing Director" }, { name: "SAGE", title: "Training Director" }, { name: "SHIELD", title: "Quality Control Director" },
+  { key: "apex", name: "APEX", title: "Sales Director", built: true }, { key: "atlas", name: "ATLAS", title: "Director of Operations", built: true },
+  { key: "ledger", name: "LEDGER", title: "Financial Controller", built: false }, { key: "scout", name: "SCOUT", title: "Marketing Director", built: false },
+  { key: "sage", name: "SAGE", title: "Training Director", built: false }, { key: "shield", name: "SHIELD", title: "Quality Control Director", built: false },
 ];
 
 /**
@@ -50,13 +52,13 @@ export default async function CommandCenter({ searchParams }: { searchParams: Pr
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-2xl font-bold text-slate-900">AI Command Center</h1>
-          <p className="text-sm text-slate-600">Phase 1: verified numbers, targets and rule alerts. No AI runs yet, and nothing is sent to anyone.</p>
+          <p className="text-sm text-slate-600">Verified numbers, targets and rule alerts. Agents are off; nothing is sent to anyone.</p>
         </div>
         <form action={stopAllAction} className="shrink-0">
           <input type="hidden" name="stop" value={isStopped ? "0" : "1"} />
           <button className={`rounded-xl border-2 px-4 py-2 text-sm font-semibold ${isStopped ? "border-emerald-600 bg-emerald-50 text-emerald-800" : "border-red-600 bg-red-50 text-red-800"}`}>
             {isStopped ? "▶ Allow agents again" : "■ Stop all agents"}</button>
-          <p className="mt-1 max-w-[16rem] text-xs text-slate-500">{isStopped ? "All AI agents are stopped." : "Agents arrive in phase 2. Onyx is not affected."}</p>
+          <p className="mt-1 max-w-[16rem] text-xs text-slate-500">{isStopped ? "All AI agents are stopped." : "Stops every AI agent run, previews too. Onyx is not affected."}</p>
         </form>
       </header>
 
@@ -149,12 +151,20 @@ export default async function CommandCenter({ searchParams }: { searchParams: Pr
       </section>
 
       <section className="space-y-2">
-        <h2 className="font-semibold text-slate-900">AI agents</h2>
+        <div className="flex items-baseline justify-between gap-2">
+          <h2 className="font-semibold text-slate-900">AI agents</h2>
+          <Link href="/command-center/agents" className="text-sm font-medium text-violet-700">Agents, budgets and run log ›</Link>
+        </div>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {AGENTS.map((a) => (
+          {AGENTS.map((a) => a.built ? (
+            <Link key={a.name} href={`/command-center/agents/${a.key}`} className="rounded-xl border border-slate-200 bg-white p-4 hover:border-violet-300">
+              <p className="font-semibold text-slate-900">{a.name}</p><p className="text-sm text-slate-600">{a.title}</p>
+              <p className="mt-2 text-xs text-slate-500">Off · shadow mode · free mock preview{isStopped ? " · stopped" : ""}</p>
+            </Link>
+          ) : (
             <div key={a.name} className="rounded-xl border border-dashed border-slate-300 bg-white p-4 opacity-80">
               <p className="font-semibold text-slate-900">{a.name}</p><p className="text-sm text-slate-600">{a.title}</p>
-              <p className="mt-2 text-xs text-slate-500">Off · arrives in phase 2{isStopped ? " · stopped" : ""}</p>
+              <p className="mt-2 text-xs text-slate-500">Not built yet{isStopped ? " · stopped" : ""}</p>
             </div>
           ))}
         </div>

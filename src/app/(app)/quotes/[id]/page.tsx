@@ -19,6 +19,7 @@ import { optionHasPergola, pergolaSendBlock } from "@/lib/pergola";
 import { createDrawing } from "@/app/(app)/drawings/actions";
 import { designChecklist, MAX_PERGOLAS, pergolaImageSource, pergolasOf } from "@/lib/pergola-design";
 import { removePergolaDesign } from "./pergola/actions";
+import { removeBbqDesign } from "./bbq/actions";
 import { accessoryMap, bbqSendBlock, kitchenProducts } from "@/lib/bbq";
 import { bbqChecklist, cleanBbq } from "@/lib/bbq-design";
 import { AddressPicker } from "@/components/address-picker";
@@ -293,6 +294,15 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
             <Link href={`/quotes/${q.id}/bbq${optQs}`} className={`${btn} min-h-11 grid place-items-center ${bbqLeft.length ? "bg-violet-700 text-white" : "border border-violet-300 bg-white text-violet-800"}`}>
               {edit && !["approved", "converted", "archived"].includes(q.status) ? "Open 3D builder" : "View 3D design"}</Link>
             {!bbqLeft.length && <Link href={`/quotes/${q.id}/bbq/build${optQs}`} className={`${btn} min-h-11 grid place-items-center border border-violet-300 bg-white text-violet-800`}>📐 Builder drawing</Link>}
+            {edit && !["approved", "converted", "archived"].includes(q.status) && (
+              <details className="confirm-pop">
+                <summary className={`${btn} min-h-11 grid cursor-pointer place-items-center border border-red-200 bg-white text-red-700`}>Remove design</summary>
+                <div className="confirm-pop-panel rounded-2xl border border-slate-200 bg-white p-5 text-sm shadow-xl">
+                  <p className="font-medium text-slate-900">Take the BBQ island / fire pit design off {manyOpts ? opt.name : "this quote"}?</p>
+                  <p className="mt-1 text-slate-500">Its islands, fire pits, picture and quote lines all go. Everything else on the quote stays, and you can send it.</p>
+                  <form action={async () => { "use server"; await removeBbqDesign(q.id, opt.id); }}><button className={`${btn} mt-3 w-full bg-red-600 text-white`}>Yes, remove it</button></form>
+                </div>
+              </details>)}
           </div>
         </section>
       )}

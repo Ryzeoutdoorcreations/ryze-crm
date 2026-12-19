@@ -72,7 +72,7 @@ export async function bbqSendBlock(quoteId: string) {
     if (!o.bbqDesign) continue;
     const d = cleanBbq(o.bbqDesign);
     if (bbqComplete(d, acc)) continue;
-    return `This quote has a BBQ island / fire pit design${all > 1 ? ` on ${o.name}` : ""}. Finish it first (still needed: ${bbqMissing(d, acc).join(", ")}).`;
+    return `This quote has a BBQ island / fire pit design${all > 1 ? ` on ${o.name}` : ""}. Finish it first (still needed: ${bbqMissing(d, acc).join(", ")}), or tap Remove design on its 🍖 card below the description to take it off.`;
   }
   return null;
 }

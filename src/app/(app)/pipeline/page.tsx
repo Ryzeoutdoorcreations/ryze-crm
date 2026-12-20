@@ -44,7 +44,7 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
     const cards: Card[] = (byStage.get(s.id) ?? []).map((o) => ({
       id: o.id, href: `/customers/${o.customerId}`, title: o.customer.displayName, value: Number(o.value),
       meta: [o.owner?.name ?? "Unassigned", o.leadSource?.name].filter(Boolean).join(" · "), stageEnteredAt: o.stageEnteredAt.toISOString(),
-      alert: o.nextActionAt && o.nextActionAt < now ? "Follow-up overdue" : null, phone: o.customer.phone,
+      alert: o.nextActionAt && o.nextActionAt < now ? "Follow-up overdue" : null, phone: o.customer.phone, logCall: true,
       badge: o.appointments.length ? "⚠ Unconfirmed issued" : null,
       textHref: onyxText && o.customer.phone && ONYX_TEXT_STAGES.includes(s.key) ? `/texts/${o.customerId}?draft=1` : null,
     }));

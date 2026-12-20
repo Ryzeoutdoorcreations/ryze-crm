@@ -7,7 +7,6 @@ import "server-only";
  */
 import { db } from "../db";
 import { counted } from "../leaderboard";
-import { readinessFrom } from "../contracts";
 import { CADENCE_DAYS, evaluateCycle, nextContactTime, type Cycle } from "./cycle";
 
 const DAY = 86_400_000;
@@ -27,41 +26,46 @@ export async function carterShadow(now = new Date()) {
     select: { id: true, endAt: true, customerId: true, opportunityId: true, assignedToId: true, assignedTo: { select: { name: true } },
       customer: { select: { displayName: true, textOptOut: true } },
       opportunity: { select: { value: true, lostReason: true, stage: { select: { isLost: true, isWon: true, name: true } },
-        contracts: { where: counted({ lt: new Date("9999-12-31T00:00:00Z") }), orderBy: { signedAt: "asc" }, take: 1,
-          select: { signedAt: true, quoteId: true, status: true, depositWaiver: true, depositAmount: true, paymentMethod: true, financingApprovedAt: true, financingLender: true, installAt: true,
-            invoices: { where: { status: { not: "void" } }, select: { paid: true } } } },
+        // every live signed contract, deposit in or not (a sale counts once the deposit is in, David 2026-12-20)
+        contracts: { where: { ...counted({ lt: new Date("9999-12-31T00:00:00Z") }), depositInAt: undefined }, orderBy: { signedAt: "asc" }, take: 1,
+          select: { signedAt: true, depositInAt: true } },
         quotes: { where: { status: { notIn: ["archived"] } }, orderBy: { updatedAt: "desc" }, take: 1, select: { total: true } } } } },
   });
   // Latest appointment per deal only (a new completed appointment starts a new cycle).
   const seen = new Set<string>();
   const latest = appts.filter((a) => (seen.has(a.opportunityId!) ? false : (seen.add(a.opportunityId!), true)));
   const custIds = [...new Set(latest.map((a) => a.customerId))];
-  // GoodLeap loans for signed financing contracts, so "ready" follows the same rule as the contract screen.
-  const loanQuotes = latest.flatMap((a) => a.opportunity!.contracts).filter((c) => c.paymentMethod === "financing" && !c.financingLender).map((c) => c.quoteId);
-  const loans = loanQuotes.length ? await db.financingLoan.findMany({ where: { quoteId: { in: loanQuotes } }, select: { quoteId: true, status: true } }) : [];
-  const [calls, texts] = await Promise.all([
-    db.activity.findMany({ where: { customerId: { in: custIds }, type: { in: ["call", "contact_attempt"] }, occurredAt: { gte: from } }, select: { customerId: true, userId: true, occurredAt: true, body: true } }),
+  const oppIds = latest.map((a) => a.opportunityId!);
+  const [calls, texts, nextAppts, nextTasks] = await Promise.all([
+    db.activity.findMany({ where: { customerId: { in: custIds }, type: { in: ["call", "contact_attempt", "note"] }, occurredAt: { gte: from } }, select: { customerId: true, userId: true, occurredAt: true, body: true, type: true } }),
     db.textMessage.findMany({ where: { customerId: { in: custIds }, direction: "out", userId: { not: null }, sentAt: { gte: from } }, select: { customerId: true, userId: true, sentAt: true } }),
+    db.appointment.findMany({ where: { opportunityId: { in: oppIds }, startAt: { gt: now }, status: { notIn: ["cancelled", "no_show"] } }, select: { opportunityId: true, assignedToId: true, startAt: true } }),
+    db.task.findMany({ where: { customerId: { in: custIds }, completedAt: null, dueAt: { gt: now } }, select: { customerId: true, createdById: true, dueAt: true, assignees: { select: { userId: true } } } }),
   ]);
 
   const rows: ShadowRow[] = latest.map((a) => {
     const o = a.opportunity!;
     const rep = a.assignedToId;
-    const callsAfter = calls.filter((c) => c.customerId === a.customerId && c.userId === rep && c.occurredAt >= a.endAt && !c.body?.startsWith("Sent a")).map((c) => c.occurredAt).sort((x, y) => +x - +y);
-    const answered = calls.some((c) => c.customerId === a.customerId && c.userId === rep && c.occurredAt >= a.endAt && c.body?.startsWith("Talked"));
+    const mineAfter = calls.filter((c) => c.customerId === a.customerId && c.userId === rep && c.occurredAt >= a.endAt);
+    const touches = [...mineAfter.map((c) => c.occurredAt), ...texts.filter((t) => t.customerId === a.customerId && t.userId === rep && t.sentAt >= a.endAt).map((t) => t.sentAt)];
+    const repLastTouchAt = touches.length ? new Date(Math.max(...touches.map((d) => d.getTime()))) : null;
+    const ahead = [...nextAppts.filter((x) => x.opportunityId === a.opportunityId && x.assignedToId === rep).map((x) => x.startAt),
+      ...nextTasks.filter((t) => t.customerId === a.customerId && (t.createdById === rep || t.assignees.some((x) => x.userId === rep))).map((t) => t.dueAt)];
+    const repNextAt = ahead.length ? new Date(Math.min(...ahead.map((d) => d.getTime()))) : null;
+    const callsAfter = calls.filter((c) => c.type !== "note" && c.customerId === a.customerId && c.userId === rep && c.occurredAt >= a.endAt && !c.body?.startsWith("Sent a")).map((c) => c.occurredAt).sort((x, y) => +x - +y);
+    const answered = calls.some((c) => c.type !== "note" && c.customerId === a.customerId && c.userId === rep && c.occurredAt >= a.endAt && c.body?.startsWith("Talked"));
     const textsAfter = [...texts.filter((t) => t.customerId === a.customerId && t.userId === rep).map((t) => t.sentAt),
       ...calls.filter((c) => c.customerId === a.customerId && c.userId === rep && c.body?.startsWith("Sent a text")).map((c) => c.occurredAt)]
       .filter((d) => callsAfter[0] && d >= callsAfter[0]).sort((x, y) => +x - +y);
     const value = Number(o.quotes[0]?.total ?? 0) || Number(o.value);
-    // Audit 2026-12-20: a signed contract still waiting on its deposit or financing is "protected" (rep keeps it,
-    // Carter suspended), not sold. Reporting's sale rule is unchanged; this only affects the Carter board.
+    // A sale counts once the deposit is in (David 2026-12-20). Signed but no deposit yet = "protected": the rep keeps it
+    // and Carter waits. Reporting uses the same rule (leaderboard `counted`).
     const k = o.contracts[0];
-    const ready = k ? readinessFrom(k, loans.filter((l) => l.quoteId === k.quoteId)).ready : false;
     const cycle = evaluateCycle({
-      completedAt: a.endAt, value, soldAt: k && ready ? k.signedAt : null,
-      pending: k && !ready && k.signedAt ? { since: k.signedAt } : null,
+      completedAt: a.endAt, value, soldAt: k?.depositInAt ?? null,
+      pending: k && !k.depositInAt && k.signedAt ? { since: k.signedAt } : null,
       closedReason: o.stage.isLost ? (o.lostReason || o.stage.name) : null,
-      repCallAt: callsAfter[0] ?? null, repTextAfterCallAt: textsAfter[0] ?? null, callAnswered: answered,
+      repCallAt: callsAfter[0] ?? null, repTextAfterCallAt: textsAfter[0] ?? null, callAnswered: answered, repLastTouchAt, repNextAt,
     }, now);
     let carter: ShadowRow["carter"] = null;
     if (cycle.state === "would_transfer" && cycle.cutoff) {

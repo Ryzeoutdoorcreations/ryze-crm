@@ -36,8 +36,8 @@ before(async () => {
     if (i < 4) {
       const q = await db.quote.create({ data: { number: n++, status: "converted", customerId: c.id, opportunityId: o.id, total: 18_000 + i * 1000, discount: i === 0 ? 1000 : 0, discountApprovedById: i === 0 ? rep.id : null } });
       await db.contract.create({ data: { number: n++, quoteId: q.id, customerId: c.id, opportunityId: o.id, title: "Contract", scope: {}, terms: "", total: 18_000 + i * 1000, status: "signed", signedAt: new Date(start.getTime() + 90 * 60_000),
-        // #3 is GoodLeap financing not yet approved: it still counts as a sale in reports, but Carter treats it as protected
-        ...(i === 3 ? { paymentMethod: "financing" } : {}) } });
+        // #3 is signed but its deposit hasn't come in: not a sale yet (David 2026-12-20), and Carter treats it as protected
+        ...(i === 3 ? { depositAmount: 2000 } : { depositInAt: new Date(start.getTime() + 100 * 60_000) }) } });
     }
   }
 });
@@ -58,13 +58,14 @@ test("scorecard inputs: close rate counts cancellations once per reschedule chai
   const { liveScorecards } = await import("../../src/lib/apex/snapshot");
   const card = (await liveScorecards(now)).find((c) => c.id === repId)!;
   assert.ok(card, "rep is on the scorecard");
-  // 13 appointment rows, but the cancelled one with a later appointment collapses → 12 scheduled; 4 won; 10 sits.
+  // 13 appointment rows, but the cancelled one with a later appointment collapses → 12 scheduled; 10 sits.
+  // 4 signed, but #3's deposit isn't in, so 3 sales (a sale counts when the deposit comes in).
   assert.equal(card.inputs.scheduled, 12);
-  assert.equal(card.inputs.won, 4);
+  assert.equal(card.inputs.won, 3);
   assert.equal(card.inputs.sits, 10);
-  assert.equal(card.inputs.sales, 4);
-  assert.equal(card.inputs.revenue, 18_000 + 19_000 + 20_000 + 21_000);
-  assert.equal(card.card.provisional, true, "4 sales < 7");
+  assert.equal(card.inputs.sales, 3);
+  assert.equal(card.inputs.revenue, 18_000 + 19_000 + 20_000);
+  assert.equal(card.card.provisional, true, "3 sales < 7");
   assert.equal(card.discount.repDiscounted, 1);
   assert.equal(card.inputs.punctuality.required, 10);
   assert.equal(card.inputs.punctuality.done, 8, "one 20 min late, one never started");
@@ -88,7 +89,7 @@ test("Carter shadow: unsold appointments past 72 hours would transfer, signed on
   const { rows } = await carterShadow(now);
   const mine = rows.filter((r) => made.customers.includes(r.customerId));
   assert.equal(mine.filter((r) => r.cycle.state === "sold").length, 3);
-  assert.equal(mine.filter((r) => r.cycle.state === "protected").length, 1, "signed, financing pending = protected, not sold");
+  assert.equal(mine.filter((r) => r.cycle.state === "protected").length, 1, "signed, deposit not in = protected, not sold");
   assert.ok(mine.filter((r) => r.cycle.state === "would_transfer").length >= 5);
   assert.ok(mine.filter((r) => r.cycle.state !== "sold").filter((r) => r.cycle.state !== "protected").every((r) => r.cycle.highValue), "$25K unsold deals are high value");
   const afterRows = await db.opportunity.findMany({ where: { customerId: { in: made.customers } }, select: { id: true, ownerId: true, stageId: true } });

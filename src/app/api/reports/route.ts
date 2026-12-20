@@ -67,7 +67,7 @@ async function build(tab: ReportTab, p: ReturnType<typeof reportPeriod>, me: { i
     return [["", "Sales", "Revenue ($)"], ["With a MOD call", t.mod, t.modRevenue], ["Without", t.noMod, t.noModRevenue], ["Not answered", t.notAnswered, t.notAnsweredRevenue], ["All sales", t.sales, t.revenue], blank,
       ["MOD person", "Sales", "Revenue ($)", "Avg sale ($)"], ...r.byPerson.map((x) => [x.name, x.sales, x.revenue, x.avgSale]), blank,
       ["Rep", "Sales", "With MOD", "MOD share (%)", "MOD revenue ($)", "Not answered"], ...r.byRep.map((x) => [x.name, x.sales, x.mod, x.modShare, x.modRevenue, x.notAnswered]), blank,
-      ["Customer", "Signed", "Rep", "Total ($)", "MOD call", "MOD person"], ...r.list.map((x) => [x.customer, d(x.signedAt), x.rep, x.total, x.mod === null ? "Not answered" : x.mod ? "Yes" : "No", x.modBy])];
+      ["Customer", "Sold (deposit in)", "Rep", "Total ($)", "MOD call", "MOD person"], ...r.list.map((x) => [x.customer, d(x.signedAt), x.rep, x.total, x.mod === null ? "Not answered" : x.mod ? "Yes" : "No", x.modBy])];
   }
   if (tab === "ontime") {
     const r = await onTimeReport(p);

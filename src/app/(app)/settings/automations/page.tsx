@@ -1,6 +1,7 @@
+import Link from "next/link";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
-import { dealsMatching } from "@/lib/automations";
+import { dealsHeld, dealsMatching } from "@/lib/automations";
 import { addRule, addSoldWithRule, runNow, updateRule, updateSoldWithRule } from "./actions";
 import { soldWithRules } from "@/lib/order-ahead";
 import { galleryStyles } from "@/lib/gallery";
@@ -28,6 +29,8 @@ export default async function AutomationsPage({ searchParams }: { searchParams: 
   const list = (xs: string[]) => (xs.length < 3 ? xs.join(" or ") : `${xs.slice(0, -1).join(", ")} or ${xs.at(-1)}`);
   const name = (id: string) => stages.find((s) => s.id === id)?.name ?? "(deleted stage)";
   const due = await Promise.all(rules.map((r) => (r.active ? dealsMatching(r, 500).then((d) => d.length) : 0)));
+  const held = await Promise.all(rules.map((r) => (r.active ? dealsHeld(r) : Promise.resolve([]))));
+  const azDate = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoenix", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   return (
     <div className="space-y-5 max-w-4xl">
       <div className="flex flex-wrap items-baseline justify-between gap-3">
@@ -37,7 +40,7 @@ export default async function AutomationsPage({ searchParams }: { searchParams: 
           <button className="rounded-md border border-slate-300 bg-white px-3 py-1 text-slate-700">Run now</button>
         </form>
       </div>
-      <p className="text-sm text-slate-600">Each rule watches one sales stage. When a deal has been there for the set time and nobody has logged anything on it (call, text, note, appointment, quote change), it moves the deal and notes why on the customer&apos;s timeline. Rules run every hour.</p>
+      <p className="text-sm text-slate-600">Each rule watches one sales stage. When a deal has been there for the set time and no person has logged anything on it (call, text, note, appointment, quote change; the customer opening the quote or notes RyzeOS adds on its own don&apos;t count), it moves the deal and notes why on the customer&apos;s timeline. Rules run every hour.</p>
       {sp.ok && <p className="rounded-md bg-green-50 border border-green-200 px-4 py-2 text-sm text-green-900">{sp.ok}</p>}
       {sp.error && <p className="rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
 
@@ -48,6 +51,16 @@ export default async function AutomationsPage({ searchParams }: { searchParams: 
               <p className="font-medium text-slate-900">{r.name}{!r.active && <span className="ml-2 text-xs text-amber-700">Paused</span>}</p>
               <p className="text-sm text-slate-600">In <b>{name(r.fromStageId)}</b> with no activity for <b>{wait(r.hours)}</b> → move to <b>{name(r.toStageId)}</b></p>
               <p className="text-xs text-slate-500">{r.runCount} deal{r.runCount === 1 ? "" : "s"} moved so far{r.active ? ` · ${due[i]} waiting to move on the next run` : ""}</p>
+              {held[i].length > 0 && (
+                <details className="mt-1 text-xs text-slate-600">
+                  <summary className="cursor-pointer text-slate-500">{held[i].length}{held[i].length === 20 ? "+" : ""} past {wait(r.hours)} but held by recent activity</summary>
+                  <ul className="mt-1 space-y-0.5">
+                    {held[i].map((d) => { const a = d.activities[0]; return (
+                      <li key={d.id}><Link href={`/customers/${d.customerId}`} className="text-violet-700 underline">{d.customer.displayName}</Link>
+                        {a && <> · {azDate(a.occurredAt)} · {a.user?.name ?? "customer"}: {(a.body ?? a.type).slice(0, 80)}</>}</li>); })}
+                  </ul>
+                </details>
+              )}
             </div>
             <form action={updateRule}><input type="hidden" name="ruleId" value={r.id} /><input type="hidden" name="op" value={r.active ? "pause" : "resume"} />
               <button className="rounded-md border border-slate-300 px-2.5 py-1 text-xs">{r.active ? "Pause" : "Turn on"}</button></form>

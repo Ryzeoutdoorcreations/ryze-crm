@@ -24,11 +24,29 @@ export function automationKeyOk(given: string | null) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/** Deals a rule would move right now: in its stage for at least `hours`, with nothing logged on them since. */
+/**
+ * What keeps a deal from looking idle: something a person did (a rep's call, text, note, appointment, quote change), or
+ * the customer reaching out. Things RyzeOS logs on its own (customer opened the quote, a Siro recording arrived, an
+ * ArcSite or drawing note, a confirmation reply about the old appointment) don't reset the clock (David 2026-12-20:
+ * deals with a sent quote weren't reaching Rehash).
+ */
+export const RESETS_IDLE = { OR: [{ userId: { not: null } }, { type: { in: ["quote_changes_requested", "quote_approved"] } }] };
+
+/** Deals a rule would move right now: in its stage for at least `hours`, with nothing a person logged on them since. */
 export async function dealsMatching(rule: { fromStageId: string; hours: number }, take = 200) {
   const cutoff = new Date(Date.now() - rule.hours * 3_600_000);
   return db.opportunity.findMany({ where: { stageId: rule.fromStageId, stageEnteredAt: { lte: cutoff }, customer: { isTest: false },
-    activities: { none: { occurredAt: { gt: cutoff } } } }, select: { id: true }, take });
+    activities: { none: { occurredAt: { gt: cutoff }, ...RESETS_IDLE } } }, select: { id: true }, take });
+}
+
+/** Deals past the rule's time that are being held because someone logged something recently, and what it was. */
+export async function dealsHeld(rule: { fromStageId: string; hours: number }, take = 20) {
+  const cutoff = new Date(Date.now() - rule.hours * 3_600_000);
+  return db.opportunity.findMany({ where: { stageId: rule.fromStageId, stageEnteredAt: { lte: cutoff }, customer: { isTest: false },
+    activities: { some: { occurredAt: { gt: cutoff }, ...RESETS_IDLE } } }, take, orderBy: { stageEnteredAt: "asc" },
+    select: { id: true, customerId: true, customer: { select: { displayName: true } },
+      activities: { where: { occurredAt: { gt: cutoff }, ...RESETS_IDLE }, orderBy: { occurredAt: "desc" }, take: 1,
+        select: { type: true, body: true, occurredAt: true, user: { select: { name: true } } } } } });
 }
 
 export async function runAutomations(userId: string | null = null) {

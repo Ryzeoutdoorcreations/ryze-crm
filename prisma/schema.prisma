@@ -1082,6 +1082,8 @@ model Contract {
   sentAt              DateTime?
   viewedAt            DateTime?
   signedAt            DateTime?
+  /// When the deposit came in (or was waived / not needed): the moment the sale counts in reports (David 2026-12-20)
+  depositInAt         DateTime?
   signerName          String?
   signerIp            String?
   signerAgent         String?
@@ -1106,6 +1108,7 @@ model Contract {
   invoices            Invoice[]
 
   @@index([customerId])
+  @@index([depositInAt])
   @@index([opportunityId])
 }
 

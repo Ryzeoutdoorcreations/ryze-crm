@@ -100,15 +100,15 @@ export async function salesReport(p: ReportPeriod, repId?: string) {
   const old = await carryover(p.span);
   const [contracts, sits] = await Promise.all([
     db.contract.findMany({ where: { ...counted(p.span), ...(repId ? { opportunity: { ...counted(p.span).opportunity, ownerId: repId } } : {}) },
-      select: { total: true, signedAt: true } }),
+      select: { total: true, depositInAt: true } }),
     db.appointment.findMany({ where: { type: "sales", status: { notIn: ["cancelled", "no_show"] }, startAt: pastOnly(p.span), customer: { isTest: false }, ...(repId ? { assignedToId: repId } : {}) },
       select: { startAt: true } }),
   ]);
   const repName = repId ? rows[0]?.name : null;
   const oldMine = repId ? old.filter((o) => o.onBoard && repName && o.repName.trim().toLowerCase() === repName.trim().toLowerCase()) : old;
-  const earliest = [...contracts.map((c) => c.signedAt!), ...sits.map((s) => s.startAt), ...oldMine.map((o) => o.soldOn)].sort((a, b) => +a - +b)[0];
+  const earliest = [...contracts.map((c) => c.depositInAt!), ...sits.map((s) => s.startAt), ...oldMine.map((o) => o.soldOn)].sort((a, b) => +a - +b)[0];
   const months: SalesMonth[] = monthsIn(p, earliest).map((month) => {
-    const c = contracts.filter((x) => azMonth(x.signedAt!) === month), o = oldMine.filter((x) => azMonth(x.soldOn) === month);
+    const c = contracts.filter((x) => azMonth(x.depositInAt!) === month), o = oldMine.filter((x) => azMonth(x.soldOn) === month);
     const sales = c.length + o.reduce((a, x) => a + x.sales, 0);
     const revenue = r2(sum(c, (x) => Number(x.total)) + sum(o, (x) => Number(x.revenue)));
     // Carried-over sales bring their sits with them, so the close rate compares like with like.
@@ -394,7 +394,7 @@ export const AGING = ["Not due yet", "1–30 days late", "31–60 days late", "6
  */
 export async function moneyReport(p: ReportPeriod) {
   const [sold, invoices, payments, open] = await Promise.all([
-    db.contract.findMany({ where: counted(p.span), select: { total: true, signedAt: true } }),
+    db.contract.findMany({ where: counted(p.span), select: { total: true, depositInAt: true } }),
     db.invoice.findMany({ where: { ...realInvoice, status: { notIn: ["void", "draft"] }, issuedAt: p.span }, select: { total: true, issuedAt: true } }),
     db.payment.findMany({ where: { receivedAt: p.span, invoice: { ...realInvoice, status: { not: "void" } } }, select: { amount: true, method: true, receivedAt: true } }),
     db.invoice.findMany({ where: { ...realInvoice, status: { notIn: ["void", "draft"] }, balance: { gt: 0 } },
@@ -402,10 +402,10 @@ export async function moneyReport(p: ReportPeriod) {
         contract: { select: { paymentMethod: true } }, job: { select: { number: true, completedAt: true, quote: { select: { contract: { select: { paymentMethod: true } } } } } } },
       orderBy: { dueAt: "asc" } }),
   ]);
-  const earliest = [...sold.map((c) => c.signedAt!), ...invoices.map((i) => i.issuedAt!), ...payments.map((x) => x.receivedAt)].sort((a, b) => +a - +b)[0];
+  const earliest = [...sold.map((c) => c.depositInAt!), ...invoices.map((i) => i.issuedAt!), ...payments.map((x) => x.receivedAt)].sort((a, b) => +a - +b)[0];
   const months = monthsIn(p, earliest).map((month) => ({
     month,
-    sold: sum(sold.filter((c) => azMonth(c.signedAt!) === month), (c) => Number(c.total)),
+    sold: sum(sold.filter((c) => azMonth(c.depositInAt!) === month), (c) => Number(c.total)),
     invoiced: sum(invoices.filter((i) => azMonth(i.issuedAt!) === month), (i) => Number(i.total)),
     collected: sum(payments.filter((x) => azMonth(x.receivedAt) === month), (x) => Number(x.amount)),
   }));

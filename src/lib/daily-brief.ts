@@ -65,7 +65,8 @@ export async function buildBrief(now = new Date()) {
     db.opportunity.count({ where: { ...notTest, createdAt: { gte: yStart, lt: dayStart }, jobberRequestId: null } }),
     db.appointment.count({ where: { ...notTest, type: "sales", createdAt: { gte: yStart, lt: dayStart } } }),
     db.appointment.count({ where: { ...notTest, type: "sales", status: "ran", startAt: { gte: yStart, lt: dayStart } } }),
-    db.contract.findMany({ where: { ...notTest, signedAt: { gte: yStart, lt: dayStart }, status: { not: "void" } }, select: { total: true } }),
+    // sold = deposit came in yesterday (David 2026-12-20)
+    db.contract.findMany({ where: { ...notTest, depositInAt: { gte: yStart, lt: dayStart }, status: "signed" }, select: { total: true } }),
     db.activity.groupBy({ by: ["userId"], where: { type: "contact_attempt", occurredAt: { gte: yStart, lt: dayStart }, ...notTest }, _count: true }),
     // New leads nobody has called or texted yet.
     db.opportunity.findMany({ where: { ...notTest, stage: { key: "new_lead" }, createdAt: { lt: new Date(now.getTime() - UNTOUCHED_MIN * 60_000), gte: new Date(now.getTime() - 30 * DAY) },

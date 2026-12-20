@@ -7,6 +7,31 @@ import { db } from "../db";
 import { azDay, takeSnapshot } from "../command-center/metrics";
 import { apexFacts, atlasFacts, type SalesSnapshot } from "./facts";
 import type { AgentKey, Fact } from "./core";
+import { liveScorecards } from "../apex/snapshot";
+import { exceptionsFor } from "../apex/briefing";
+import { CLASS_LABEL } from "../apex/score";
+import { carterShadow } from "../carter/shadow";
+
+/** Apex scorecard (rolling 30 days), exceptions and the Carter shadow summary, so the 6 AM APEX report covers them (2026-12-20). */
+async function scorecardFacts(now: Date): Promise<Fact[]> {
+  const [cards, shadow] = await Promise.all([liveScorecards(now), carterShadow(now)]);
+  const f: Fact[] = [];
+  cards.slice(0, 10).forEach((c, i) => {
+    f.push({ key: `score${i + 1}.rep`, label: `Scorecard ${i + 1}: rep`, value: c.name, unit: "text" });
+    if (c.card.total != null) {
+      f.push({ key: `score${i + 1}.total`, label: `${c.name}: official Apex score (of 100)`, value: Math.round(c.card.total * 10) / 10, unit: "count" });
+      f.push({ key: `score${i + 1}.class`, label: `${c.name}: score class`, value: CLASS_LABEL[c.card.scoreClass!], unit: "text" });
+    } else f.push({ key: `score${i + 1}.provisional`, label: `${c.name}: provisional, missing`, value: c.card.missing.join("; "), unit: "text" });
+  });
+  exceptionsFor(cards).slice(0, 12).forEach((e, i) => f.push({ key: `exception${i + 1}`, label: `Exception (${e.severity}): ${e.rule}`, value: `${e.rep}: ${e.fact}`, unit: "text" }));
+  const s = shadow.summary;
+  f.push({ key: "carter.wouldTransfer", label: "Carter shadow: deals past the rep's 72 hours, unsold", value: s.wouldTransfer, unit: "count" });
+  f.push({ key: "carter.wouldTransferValue", label: "Carter shadow: value of those deals", value: s.wouldTransferValue, unit: "usd" });
+  f.push({ key: "carter.repExclusive", label: "Deals inside the rep's 72 hours", value: s.repExclusive, unit: "count" });
+  f.push({ key: "carter.highValue", label: "$20K+ deals inside the rep's 72 hours", value: s.highValueAtRisk, unit: "count" });
+  f.push({ key: "carter.missedFollowUp", label: "Unsold deals where the rep missed the hour-48 call/text", value: s.missedFollowUp, unit: "count" });
+  return f;
+}
 
 const DAY = 86_400_000;
 
@@ -19,7 +44,8 @@ async function apexInput(userId: string | null, now: Date): Promise<AgentInput> 
     db.companyTarget.findMany({ select: { key: true, userId: true, value: true } }),
     db.businessAlert.findMany({ where: { status: "open" }, orderBy: [{ severity: "asc" }, { firstSeenAt: "asc" }], select: { id: true, rule: true, severity: true, title: true, link: true } }),
   ]);
-  return { day: azDay(now), facts: apexFacts(snap.data as unknown as SalesSnapshot, targets, alerts, now), snapshotId: snap.id };
+  const extra = await scorecardFacts(now).catch((e) => { console.error("apex scorecard facts", e); return [] as Fact[]; });
+  return { day: azDay(now), facts: [...apexFacts(snap.data as unknown as SalesSnapshot, targets, alerts, now), ...extra], snapshotId: snap.id };
 }
 
 /** ATLAS: open production jobs, crew visits in the next 14 days, permits, POs and finished jobs still owed. */

@@ -2,6 +2,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { LIKELIHOOD, OBJECTIONS } from "@/lib/qualify";
+import { NO_SALE_MOD } from "@/lib/no-sale-mod";
 import { saveCheckinAction } from "@/app/(app)/leads/qualify-actions";
 import { ModCallFields, type ModPerson } from "./mod-call";
 
@@ -27,6 +28,9 @@ export function NoSaleCheckin({ appointmentId, title, when, price, tomorrow, onD
   const [time, setTime] = useState("");
   const [quoted, setQuoted] = useState(price ? String(Math.round(price)) : "");
   const [likely, setLikely] = useState<number | null>(null);
+  const [nsMod, setNsMod] = useState<keyof typeof NO_SALE_MOD | "">("");
+  const [nsModBy, setNsModBy] = useState("");
+  const [nsModNote, setNsModNote] = useState("");
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
   const [pending, start] = useTransition();
@@ -38,10 +42,16 @@ export function NoSaleCheckin({ appointmentId, title, when, price, tomorrow, onD
       if (mod === null) { setError("Did you close it with a MOD call?"); return; }
       if (mod && !modBy) { setError("Who took the MOD call?"); return; }
     }
+    if (outcome === "no_sale") {
+      if (!nsMod) { setError("Did you call the MOD before leaving?"); return; }
+      if (nsMod !== "none" && !nsModBy) { setError("Who did you call?"); return; }
+      if (nsMod === "none" && !nsModNote.trim()) { setError("Say why there was no MOD call."); return; }
+    }
     const r = await saveCheckinAction(appointmentId, outcome === "sold" ? { outcome, ...(modPeople ? { modCall: mod, modCallById: mod ? modBy : null } : {}) } : {
       outcome, decisionMakers: dm, objection: objection || null, objectionNote: note || null,
       followUpDay: follow === null ? undefined : follow ? day : null, followUpTime: follow ? time || null : null,
-      priceQuoted: amount > 0 ? amount : null, likelihood: likely });
+      priceQuoted: amount > 0 ? amount : null, likelihood: likely,
+      noSaleMod: nsMod ? { result: nsMod, byId: nsMod === "none" ? null : nsModBy, note: nsModNote.trim() || null } : null });
     if (r.error) { setError(r.error); return; }
     const message = outcome === "sold" ? "🎉 Nice work! Marked as sold." : follow ? "Saved. The follow-up is on your to-dos." : "Saved. Thanks!";
     if (onDone) onDone(message); else setDone(message);
@@ -82,6 +92,15 @@ export function NoSaleCheckin({ appointmentId, title, when, price, tomorrow, onD
               {Object.entries(OBJECTIONS).map(([k, v]) => <button key={k} type="button" onClick={() => setObjection(k)} className={pill(objection === k)}>{v}</button>)}</div>
             <input value={note} onChange={(e) => setNote(e.target.value)} placeholder={objection === "other" ? "What was it?" : "Details (optional)"}
               className="mt-2 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm" /></div>
+          <div><p className={q}>Did you call the MOD before leaving?</p>
+            <div className="mt-1.5 flex flex-wrap gap-2">
+              {Object.entries(NO_SALE_MOD).map(([k, v]) => <button key={k} type="button" onClick={() => { setNsMod(k as keyof typeof NO_SALE_MOD); setError(""); }} className={pill(nsMod === k)}>{v}</button>)}</div>
+            {nsMod && nsMod !== "none" && <div className="mt-2"><p className="text-xs text-slate-600">{nsMod === "answered" ? "Who did you talk to?" : "Who did you call first?"}</p>
+              <div className="mt-1 flex flex-wrap gap-2">
+                {(modPeople ?? []).map((x) => <button key={x.id} type="button" onClick={() => setNsModBy(x.id)} className={pill(nsModBy === x.id)}>{x.name}</button>)}
+                {!(modPeople ?? []).length && <p className="text-sm text-slate-500">No MOD managers yet. An Owner or Admin can pick them in Settings › Users.</p>}</div></div>}
+            {nsMod === "none" && <input value={nsModNote} onChange={(e) => setNsModNote(e.target.value)} placeholder="Why not? (required)"
+              className="mt-2 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm" />}</div>
           <div><p className={q}>Do you have a follow-up scheduled?</p>
             <div className="mt-1.5 flex gap-2">
               <button type="button" onClick={() => setFollow(true)} className={pill(follow === true)}>Yes</button>

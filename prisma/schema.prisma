@@ -446,6 +446,13 @@ model NoSaleReport {
   priceQuoted    Decimal?     @db.Decimal(12, 2)
   /// 1 to 5: how likely it still closes
   likelihood     Int?
+  /// No sale: did the rep call the MOD before leaving? "answered", "no_answer" (tried, nobody picked up) or "none" (Apex, 2026-12-20).
+  /// null = asked before this question existed.
+  modCall        String?
+  /// Who they reached (or tried first)
+  modCallById    String?
+  /// Why no MOD call was made (required when modCall = "none")
+  modCallNote    String?
   createdById    String?
   createdAt      DateTime     @default(now())
 
@@ -3690,4 +3697,32 @@ model AgentFeedback {
 
   @@unique([reportId, itemIndex])
   @@index([agentKey, createdAt])
+}
+
+/// Apex weekly scorecard, frozen every Tuesday 5 PM Arizona (Apex manual v1.0). Rows are never edited: a later correction is
+/// a new row with correctionOfId pointing at the original, so the original result is always kept. src/lib/apex/snapshot.ts
+model ApexSnapshot {
+  id             String   @id @default(cuid())
+  /// The Tuesday 5 PM Arizona instant the 30-day window ends at
+  weekEnding     DateTime
+  repId          String
+  repName        String
+  policyVersion  String
+  /// Official total 0–100, null while provisional
+  total          Float?
+  earned         Float
+  measurable     Float
+  provisional    Boolean
+  scoreClass     String?
+  /// Rank among official scores that week (null when provisional)
+  rank           Int?
+  /// Inputs, every category's ratio and points, missing requirements
+  data           Json
+  correctionOfId String?
+  correctionNote String?
+  createdById    String?
+  createdAt      DateTime @default(now())
+
+  @@index([weekEnding])
+  @@index([repId, weekEnding])
 }

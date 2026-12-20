@@ -151,6 +151,17 @@ export default async function CommandCenter({ searchParams }: { searchParams: Pr
         <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-amber-900">{missing.map((x) => <li key={x}>{x}</li>)}</ul>
       </section>
 
+      <section className="grid gap-3 sm:grid-cols-2">
+        <Link href="/command-center/apex" className="rounded-xl border border-violet-200 bg-violet-50 p-4 hover:border-violet-400">
+          <p className="font-semibold text-slate-900">Apex scorecard &amp; briefing ›</p>
+          <p className="text-sm text-slate-600">Weekly rep scores (frozen Tuesday 5 PM), exceptions and the 13 briefing items.</p>
+        </Link>
+        <Link href="/command-center/carter" className="rounded-xl border border-violet-200 bg-violet-50 p-4 hover:border-violet-400">
+          <p className="font-semibold text-slate-900">Carter sales recovery ›</p>
+          <p className="text-sm text-slate-600">72-hour handoff board in shadow mode. No customer contact.</p>
+        </Link>
+      </section>
+
       <section className="space-y-2">
         <div className="flex items-baseline justify-between gap-2">
           <h2 className="font-semibold text-slate-900">AI agents</h2>

@@ -6,9 +6,18 @@ import { useOptimistic, useTransition } from "react";
 /** `phone` is the customer's phone: the card shows a 📞 Call button that opens the person's own phone dialer. */
 export type Card = { id: string; href: string; title: string; value: number; meta: string; badge?: string | null; stageEnteredAt: string; alert?: string | null; phone?: string | null;
   /** ✨ Text: opens the customer's texts with an Onyx follow-up drafted (Follow-Up and Rehash deals) */
-  textHref?: string | null };
+  textHref?: string | null;
+  /** Sales deals: a 📞 Call tap is logged on the deal (POST /api/leads/call), the evidence Apex's follow-up check uses (2026-12-20). */
+  logCall?: boolean };
 /** `askReason` is the question shown when a card is dropped here (for example why a deal was lost). */
 export type Column = { id: string; name: string; color: string; closed: boolean; staleAfterDays: number | null; count: number; total: number; cards: Card[]; askReason?: string };
+
+/** Sent as a beacon so it still arrives while the phone's dialer takes over. */
+function logCall(opportunityId: string) {
+  const body = JSON.stringify({ opportunityId });
+  const sent = typeof navigator !== "undefined" && navigator.sendBeacon?.("/api/leads/call", new Blob([body], { type: "application/json" }));
+  if (!sent) fetch("/api/leads/call", { method: "POST", headers: { "content-type": "application/json" }, body, keepalive: true }).catch(() => {});
+}
 
 const usd = (n: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(n);
 /** Counted from "now", which differs by a few seconds between the server drawing the board and the phone taking it over, so
@@ -72,7 +81,7 @@ export function Kanban({ columns, canEdit, onMove, hideValue }: { columns: Colum
                   {(canEdit || card.phone) && (
                     <div className="mt-2 flex gap-2">
                   {card.phone && (
-                    <a href={`tel:${card.phone.replace(/[^\d+]/g, "")}`} draggable={false} onMouseDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}
+                    <a href={`tel:${card.phone.replace(/[^\d+]/g, "")}`} draggable={false} onMouseDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); if (card.logCall) logCall(card.id); }}
                       aria-label={`Call ${card.title}`} title={`Call ${card.title}`}
                       className="shrink-0 inline-flex min-h-9 items-center rounded-md bg-violet-700 px-3 text-xs font-medium text-white hover:bg-violet-800">📞 Call</a>
                   )}

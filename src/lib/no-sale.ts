@@ -29,7 +29,12 @@ export type NoSaleInput = {
   followUpDay?: string | null; followUpTime?: string | null; priceQuoted?: number | null; likelihood?: number | null;
   /** Sold: closed with a MOD call? (src/lib/mod-call.ts) */
   modCall?: boolean | null; modCallById?: string | null;
+  /** No sale (Apex, 2026-12-20): called the MOD before leaving? answered / no_answer (tried) / none, who, and why not. */
+  noSaleMod?: { result: "answered" | "no_answer" | "none"; byId?: string | null; note?: string | null } | null;
 };
+
+export { NO_SALE_MOD } from "./no-sale-mod";
+import { NO_SALE_MOD } from "./no-sale-mod";
 
 const azWhen = (d: Date, hasTime: boolean) => d.toLocaleString("en-US", { timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric", ...(hasTime ? { hour: "numeric", minute: "2-digit" } : {}) });
 
@@ -57,13 +62,28 @@ export async function saveCheckin(appointmentId: string, p: NoSaleInput, userId:
   }
   const likelihood = p.likelihood && p.likelihood >= 1 && p.likelihood <= 5 ? Math.round(p.likelihood) : null;
   const objText = p.objection === "other" ? p.objectionNote!.trim() : OBJECTIONS[p.objection as Objection];
+  let mod: { modCall: string; modCallById: string | null; modCallNote: string | null } | null = null;
+  if (p.noSaleMod) {
+    const r = p.noSaleMod.result;
+    if (!(r in NO_SALE_MOD)) throw new Error("Did you call the MOD before leaving?");
+    let byId: string | null = null;
+    if (r !== "none") {
+      if (!p.noSaleMod.byId) throw new Error("Who did you call?");
+      if (!(await modPeople()).some((x) => x.id === p.noSaleMod!.byId)) throw new Error("Pick who you called.");
+      byId = p.noSaleMod.byId;
+    }
+    const note = p.noSaleMod.note?.trim() || null;
+    if (r === "none" && !note) throw new Error("Say why there was no MOD call.");
+    mod = { modCall: r, modCallById: byId, modCallNote: note };
+  }
   await db.noSaleReport.create({ data: { appointmentId, opportunityId: a.opportunityId, repId, outcome: "no_sale", decisionMakers: p.decisionMakers,
-    objection: p.objection, objectionNote: p.objectionNote?.trim() || null, followUpAt, priceQuoted: p.priceQuoted ?? null, likelihood, createdById: userId } });
+    objection: p.objection, objectionNote: p.objectionNote?.trim() || null, followUpAt, priceQuoted: p.priceQuoted ?? null, likelihood, createdById: userId, ...(mod ?? {}) } });
   const lines = [`No sale: ${objText}`, p.objection !== "other" && p.objectionNote?.trim() ? `(${p.objectionNote.trim()})` : null,
     p.decisionMakers ? "· both decision makers were there" : "· not both decision makers",
     followUpAt ? `· follow-up ${azWhen(followUpAt, hasTime)}` : "· no follow-up scheduled",
     p.priceQuoted ? `· quoted $${p.priceQuoted.toLocaleString("en-US", { maximumFractionDigits: 0 })}` : null,
-    likelihood ? `· ${likelihood}/5 likely to close` : null].filter(Boolean).join(" ");
+    likelihood ? `· ${likelihood}/5 likely to close` : null,
+    mod ? `· MOD: ${NO_SALE_MOD[mod.modCall as keyof typeof NO_SALE_MOD].toLowerCase()}${mod.modCallNote ? ` (${mod.modCallNote})` : ""}` : null].filter(Boolean).join(" ");
   await db.activity.create({ data: { type: "no_sale", body: lines, customerId: a.customerId, opportunityId: a.opportunityId, userId } });
   if (followUpAt) {
     // The follow-up lands on the rep's to-dos (home screen and Calendar) and on the deal's next action.
@@ -73,7 +93,7 @@ export async function saveCheckin(appointmentId: string, p: NoSaleInput, userId:
     await audit(userId, "task", task.id, "create", { customerId: a.customerId, assignees: [repId], from: "no_sale" });
     if (a.opportunityId) await db.opportunity.update({ where: { id: a.opportunityId }, data: { nextActionAt: followUpAt, nextActionNote: `Follow up (no sale: ${objText})` } });
   }
-  await audit(userId, "appointment", appointmentId, "checkin", { outcome: "no_sale", objection: p.objection });
+  await audit(userId, "appointment", appointmentId, "checkin", { outcome: "no_sale", objection: p.objection, mod: mod?.modCall ?? null });
 }
 
 /**

@@ -4,6 +4,8 @@
  *     as the account, the rep as the user and the deal as the opportunity, so Siro links each recording to it.
  *  2. Siro calls /api/public/siro when a recording is processed and linked; we save its summary and link on the
  *     appointment, the customer and the deal.
+ *  3. A recording Siro processed but couldn't link is linked to the rep's appointment by RyzeOS, only when exactly one
+ *     appointment fits (David 2026-12-20); otherwise it stays unlinked in Siro for someone to link by hand.
  * Netlify env: SIRO_CLIENT_ID, SIRO_CLIENT_SECRET (Siro → API access → client app), SIRO_WEBHOOK_SECRET (whsec_…).
  * Docs: https://docs.siro.ai
  */
@@ -12,9 +14,13 @@ import { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { integrationOn, switchedOffMessage } from "./integration-switch";
 import { PROPERTY_ORDER } from "@/lib/properties";
+import { getSetting } from "./settings";
+import { MATCH_BEFORE_MS, MATCH_REASON, matchRecording, parseUserMap } from "./siro-match";
 
 const AUTH = process.env.SIRO_AUTH_URL ?? "https://auth.siro.ai/oauth2/token";
 const FN = (process.env.SIRO_FUNCTIONS_URL ?? "https://functions.siro.ai/api-externalApi/v1").replace(/\/$/, "");
+/** Siro API gateway (recording links). docs.siro.ai/api-references/put-recording-crm-link */
+const API = (process.env.SIRO_API_URL ?? "https://api.siro.ai").replace(/\/$/, "");
 const id = () => (process.env.SIRO_CLIENT_ID ?? "").trim();
 const sec = () => (process.env.SIRO_CLIENT_SECRET ?? "").trim();
 const hookSecret = () => (process.env.SIRO_WEBHOOK_SECRET ?? "").trim();
@@ -113,10 +119,72 @@ export function siroSignatureOk(h: { id: string | null; timestamp: string | null
 }
 
 type Ref = { id?: string; externalId?: string } | null | undefined;
-type SiroEvent = { eventType?: string; recordingId?: string; recordingProcessed?: boolean; recordingLinked?: boolean;
-  crm?: { engagement?: Ref; opportunity?: Ref; account?: Ref } | null };
-type SiroRecording = { data?: { id: string; title?: string | null; result?: string | null; createdAt?: string; durationInMilliseconds?: number | null;
-  links?: { web?: { self?: string } }; summary?: { name?: string; content?: string }[] | null; entityExtractions?: { name?: string; value?: unknown }[] | null } };
+type SiroEvent = { eventType?: string; recordingId?: string; siroUserId?: string; recordingProcessed?: boolean; recordingLinked?: boolean;
+  crm?: { integrationConnectionId?: string; users?: Ref[]; engagement?: Ref; opportunity?: Ref; account?: Ref } | null };
+type SiroRecording = { data?: { id: string; userId?: string | null; title?: string | null; result?: string | null; createdAt?: string; durationInMilliseconds?: number | null;
+  links?: { web?: { self?: string } }; summary?: { name?: string; content?: string }[] | null; entityExtractions?: { name?: string; value?: unknown }[] | null;
+  crm?: { users?: Ref[] } | null } };
+
+const getRecording = (recId: string) =>
+  call<SiroRecording>("GET", `/core/recordings/${encodeURIComponent(recId)}?showSummary=true&showEntityExtractions=true&showCrmLinks=true`).then((j) => j.data);
+
+/** Links a Siro recording to the RyzeOS appointment (Siro Engagement whose CRM id is the appointment id). docs: put-recording-crm-link */
+async function linkRecordingToAppointment(recId: string, appointmentId: string, integrationConnectionId: string) {
+  const token = await accessToken();
+  const res = await fetch(`${API}/v1/core/recordings/${encodeURIComponent(recId)}/link`, { method: "PUT",
+    headers: { "x-siro-auth-token": token, Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ dataType: "ENGAGEMENT", externalId: appointmentId, integrationConnectionId, trigger: "EXTERNAL_API_LINK" }),
+    cache: "no-store", signal: AbortSignal.timeout(8000) });
+  const j = await res.json().catch(() => ({})) as { error?: string; message?: string };
+  if (!res.ok || j.error) throw new Error(`Siro wouldn't link the recording: ${j.error ?? j.message ?? `error ${res.status}`}`);
+}
+
+/** Remembers which RyzeOS user a Siro user is, from a recording Siro linked itself (used to match unlinked ones later). */
+async function learnRep(siroUserId: string | undefined, userId: string | null | undefined) {
+  if (!siroUserId || !userId) return;
+  const map = parseUserMap(await getSetting("siro.userMap"));
+  if (map[siroUserId] === userId) return;
+  map[siroUserId] = userId;
+  await db.setting.upsert({ where: { key: "siro.userMap" }, update: { value: JSON.stringify(map) }, create: { key: "siro.userMap", value: JSON.stringify(map) } });
+}
+
+/** The RyzeOS user behind a recording: a CRM user Siro already attached (we sync reps with their RyzeOS id), else one learned before. */
+async function repFor(ev: SiroEvent, r: SiroRecording["data"]) {
+  const ids = [...(ev.crm?.users ?? []), ...(r?.crm?.users ?? [])].map((u) => u?.externalId).filter((x): x is string => !!x);
+  if (ids.length) {
+    const found = await db.user.findMany({ where: { id: { in: ids } }, select: { id: true } });
+    if (found.length === 1) return found[0].id;
+    if (found.length > 1) return null;
+  }
+  const siroUser = ev.siroUserId ?? r?.userId ?? undefined;
+  return siroUser ? parseUserMap(await getSetting("siro.userMap"))[siroUser] ?? null : null;
+}
+
+/**
+ * A recording Siro processed but couldn't link ("Suggested" / "Maybe" in Siro). If exactly one of the rep's appointments
+ * covers when it was recorded, link it in Siro and save it here; otherwise leave it for someone to link by hand in Siro.
+ */
+async function autoLink(ev: SiroEvent, recId: string) {
+  const conn = (await getSetting("siro.integrationConnectionId")).trim();
+  if (!conn) return { waiting: true, autoLink: "skipped: no integration connection ID in Settings > Integrations > Siro" };
+  if (await db.callRecording.count({ where: { siroRecordingId: recId } })) return { waiting: true, autoLink: "skipped: already saved" };
+  const r = await getRecording(recId);
+  const recordedAt = r?.createdAt ? new Date(r.createdAt) : null;
+  const repId = await repFor(ev, r);
+  const appointments = recordedAt ? (await db.appointment.findMany({
+    where: { customer: { isTest: false }, status: { not: "cancelled" },
+      startAt: { gte: new Date(recordedAt.getTime() - 12 * 3_600_000), lte: new Date(recordedAt.getTime() + MATCH_BEFORE_MS) } },
+    select: { id: true, startAt: true, endAt: true, status: true, assignedToId: true, shadows: { select: { id: true } } } }))
+    .map((a) => ({ ...a, shadowIds: a.shadows.map((x) => x.id) })) : [];
+  const m = matchRecording({ recordedAt, repId, appointments });
+  if (!m.ok) return { waiting: true, autoLink: `left unlinked: ${MATCH_REASON[m.reason]}` };
+  // Make sure Siro has the appointment (it may have been booked before Siro was connected), then link to it.
+  await pushAppointmentToSiro(m.appointmentId).catch((e) => console.error("Siro sync before link failed", m.appointmentId, (e as Error).message));
+  try { await linkRecordingToAppointment(recId, m.appointmentId, conn); }
+  catch (e) { return { waiting: true, autoLink: `left unlinked: ${(e as Error).message}` }; }
+  const appt = await db.appointment.findUniqueOrThrow({ where: { id: m.appointmentId }, select: { id: true, customerId: true, opportunityId: true } });
+  return { ...(await saveRecording(recId, appt, appt.customerId, appt.opportunityId, r)), autoLinked: m.appointmentId };
+}
 
 export async function handleSiroEvent(ev: SiroEvent) {
   const recId = ev.recordingId;
@@ -126,15 +194,19 @@ export async function handleSiroEvent(ev: SiroEvent) {
     return { deleted: true };
   }
   // Siro says to act once the recording is both processed and linked (the two events can come in either order).
+  if (ev.recordingProcessed && !ev.recordingLinked) return autoLink(ev, recId);
   if (!ev.recordingProcessed || !ev.recordingLinked) return { waiting: true };
   const apptId = ev.crm?.engagement?.externalId, oppId = ev.crm?.opportunity?.externalId, custId = ev.crm?.account?.externalId;
-  const appt = apptId ? await db.appointment.findUnique({ where: { id: apptId }, select: { id: true, customerId: true, opportunityId: true } }) : null;
+  const appt = apptId ? await db.appointment.findUnique({ where: { id: apptId }, select: { id: true, customerId: true, opportunityId: true, assignedToId: true } }) : null;
   const opp = !appt && oppId ? await db.opportunity.findUnique({ where: { id: oppId }, select: { id: true, customerId: true } }) : null;
   const customerId = appt?.customerId ?? opp?.customerId ?? (custId && (await db.customer.findUnique({ where: { id: custId }, select: { id: true } }))?.id) ?? null;
   if (!customerId) return { ignored: "not linked to a CRM appointment" };
-  const opportunityId = appt?.opportunityId ?? opp?.id ?? null;
+  await learnRep(ev.siroUserId, appt?.assignedToId);
+  return saveRecording(recId, appt, customerId, appt?.opportunityId ?? opp?.id ?? null);
+}
 
-  const r = (await call<SiroRecording>("GET", `/core/recordings/${encodeURIComponent(recId)}?showSummary=true&showEntityExtractions=true`)).data;
+async function saveRecording(recId: string, appt: { id: string } | null, customerId: string, opportunityId: string | null, fetched?: SiroRecording["data"]) {
+  const r = fetched ?? await getRecording(recId);
   const summary = (r?.summary ?? []).filter((s) => s.content?.trim()).map((s) => (s.name ? `${s.name}\n${s.content!.trim()}` : s.content!.trim())).join("\n\n") || null;
   const details = (r?.entityExtractions ?? []).filter((e) => e.name && e.value != null && e.value !== "").map((e) => ({ name: e.name!, value: typeof e.value === "string" ? e.value : JSON.stringify(e.value) }));
   const data = { appointmentId: appt?.id ?? null, customerId, opportunityId, title: r?.title ?? null, summary, details: details.length ? details : Prisma.DbNull,

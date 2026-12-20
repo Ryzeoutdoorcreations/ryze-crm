@@ -11,6 +11,8 @@ import { messageSettings, onMyWayOpen, onMyWaySent } from "@/lib/customer-messag
 import { textingReady } from "@/lib/texting";
 import { db } from "@/lib/db";
 import { siroReady } from "@/lib/siro";
+import { siroRecordUrl } from "@/lib/siro-match";
+import { getSetting } from "@/lib/settings";
 import { listReps } from "@/lib/reps";
 import { pickableReps } from "@/lib/rep-pick";
 import { regionOf } from "@/lib/geo";
@@ -52,7 +54,8 @@ export async function CustomerAppointments({ followHref, customerId, focusId, ca
   if (!appts.length) return deletedNote ? <section id="appointments">{deletedNote}</section> : null;
   const confirmedBy = await whoConfirmed(appts.filter((a) => a.status === "confirmed").map((a) => a.id));
   const busy = canChangeRep ? await busyReps(appts.filter((a) => a.status === "scheduled" || a.status === "confirmed")) : {};
-  const [omwSent, omwChannel, siroOn] = await Promise.all([onMyWaySent(appts.map((a) => a.id)), messageSettings().then((m) => m.on_my_way.channel), siroReady()]);
+  const [omwSent, omwChannel, siroOn, siroConn] = await Promise.all([onMyWaySent(appts.map((a) => a.id)), messageSettings().then((m) => m.on_my_way.channel), siroReady(),
+    getSetting("siro.integrationConnectionId")]);
   const omwNote = omwChannel === "email" ? "The customer gets an email." : !(await textingReady()) && omwChannel !== "off"
     ? (omwChannel === "text" ? "Texts start once GoHighLevel is connected, so nothing goes out yet. Switch it to email in Settings > Customer messages." : "Goes by email for now. Texts start once GoHighLevel is connected.")
     : null;
@@ -149,7 +152,7 @@ export async function CustomerAppointments({ followHref, customerId, focusId, ca
               <StartAppointment appointmentId={a.id} customer={a.customer.displayName} booked={a.startAt.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" })} />
             ) : canPickRep && a.status === "ran" ? <p className="text-sm text-slate-500">▶ The rep didn&apos;t tap Start appointment on this one.</p> : null}
             {siroOn && (a.status === "scheduled" || a.status === "confirmed") && (
-              <a href={`siro://record?${new URLSearchParams({ appointmentId: a.id, ...(a.opportunityId ? { opportunityId: a.opportunityId } : {}) })}`}
+              <a href={siroRecordUrl({ id: a.id, title: `${a.type === "sales" ? "Sales appointment" : "Appointment"}: ${a.customer.displayName}` }, siroConn)}
                 className="flex w-full items-center justify-center gap-2 rounded-lg bg-red-600 px-4 py-3 text-base font-semibold text-white shadow-sm hover:bg-red-700 sm:w-auto sm:inline-flex">
                 <span className="inline-block h-3 w-3 rounded-full bg-white" />Start recording in Siro</a>
             )}

@@ -45,6 +45,10 @@ export type CycleInput = {
   callAnswered?: boolean;
   /** Manager override of the follow-up requirement (who, why, when are kept elsewhere). */
   followUpOverride?: boolean;
+  /** The rep's latest call/text/note on the deal, and their next booked appointment or follow-up (David 2026-12-20:
+   *  a deal the rep is still actively working after 72 hours stays with the rep). */
+  repLastTouchAt?: Date | null;
+  repNextAt?: Date | null;
 };
 
 export type Cycle = {
@@ -73,6 +77,11 @@ export function followUpStatus(i: CycleInput, now: Date): Cycle["followUp"] {
   return now < after(i.completedAt, REP_WINDOW_H) ? "pending" : "missed";
 }
 
+/** "Still actively working it": a rep call, text or note in the last 48 hours, or an appointment/follow-up booked ahead. */
+export const REP_ACTIVE_H = 48;
+export const repActive = (i: CycleInput, now: Date) =>
+  (!!i.repLastTouchAt && i.repLastTouchAt.getTime() >= now.getTime() - REP_ACTIVE_H * HOUR) || (!!i.repNextAt && i.repNextAt > now);
+
 export function evaluateCycle(i: CycleInput, now: Date): Cycle {
   const highValue = i.value >= HIGH_VALUE;
   const base = { highValue, callDue: i.completedAt ? after(i.completedAt, CALL_BY_H) : null, followUp: followUpStatus(i, now) };
@@ -86,12 +95,13 @@ export function evaluateCycle(i: CycleInput, now: Date): Cycle {
     if (!i.pending.failedAt) return { ...base, state: "protected", cutoff: null, reason: "Signed, payment or financing pending: rep keeps it, review every 48 h" };
     if (i.pending.failedAt > repCutoff) {
       const recovery = after(i.pending.failedAt, RECOVERY_WINDOW_H);
-      return now < recovery
-        ? { ...base, state: "rep_exclusive", cutoff: recovery, reason: "24-hour recovery window after the payment/financing failed" }
-        : { ...base, state: "would_transfer", cutoff: recovery, reason: "Recovery window ended unsold" };
+      if (now < recovery) return { ...base, state: "rep_exclusive", cutoff: recovery, reason: "24-hour recovery window after the payment/financing failed" };
+      if (repActive(i, now)) return { ...base, state: "rep_exclusive", cutoff: recovery, reason: "Past the recovery window, but the rep is still actively working it" };
+      return { ...base, state: "would_transfer", cutoff: recovery, reason: "Recovery window ended unsold" };
     }
   }
   if (now < repCutoff) return { ...base, state: "rep_exclusive", cutoff: repCutoff, reason: "Inside the rep's 72 hours" };
+  if (repActive(i, now)) return { ...base, state: "rep_exclusive", cutoff: repCutoff, reason: "Past 72 hours, but the rep is still actively working it" };
   return { ...base, state: "would_transfer", cutoff: repCutoff, reason: "72 hours passed unsold" };
 }
 

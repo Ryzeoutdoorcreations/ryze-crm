@@ -15,8 +15,8 @@ export type ModRow = { id: string; name: string; sales: number; revenue: number;
 export type ModRepRow = { id: string; name: string; sales: number; mod: number; modRevenue: number; modShare: number; notAnswered: number };
 
 export async function modCallReport(p: ReportPeriod) {
-  const [contracts, managers] = await Promise.all([db.contract.findMany({ where: counted(p.span), orderBy: { signedAt: "desc" },
-    select: { id: true, total: true, signedAt: true, customerId: true, customer: { select: { displayName: true } },
+  const [contracts, managers] = await Promise.all([db.contract.findMany({ where: counted(p.span), orderBy: { depositInAt: "desc" },
+    select: { id: true, total: true, signedAt: true, depositInAt: true, customerId: true, customer: { select: { displayName: true } },
       opportunity: { select: { id: true, modCall: true, modCallBy: { select: { id: true, name: true } }, owner: { select: { id: true, name: true } } } } } }), modPeople()]);
   const all = contracts.map((c) => ({ ...c, total: Number(c.total), mod: c.opportunity?.modCall ?? null }));
   const withMod = all.filter((c) => c.mod === true), without = all.filter((c) => c.mod === false), blank = all.filter((c) => c.mod === null);
@@ -54,7 +54,7 @@ export async function modCallReport(p: ReportPeriod) {
       notAnswered: blank.length, notAnsweredRevenue: rev(blank),
     },
     byPerson, byRep,
-    list: all.map((c) => ({ id: c.id, customerId: c.customerId, customer: c.customer.displayName, signedAt: c.signedAt!, total: c.total,
+    list: all.map((c) => ({ id: c.id, customerId: c.customerId, customer: c.customer.displayName, signedAt: c.depositInAt ?? c.signedAt!, total: c.total,
       rep: c.opportunity?.owner?.name ?? "No rep", mod: c.mod, modBy: c.opportunity?.modCallBy?.name ?? null })),
   };
 }

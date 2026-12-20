@@ -10,14 +10,15 @@ test("discount tiers: rep ≤10, manager >10–15, owner/admin >15", () => {
   assert.equal(discountTier(10.01, 10), "manager");
   assert.equal(discountTier(15, 10), "manager");
   assert.equal(discountTier(15.01, 10), "owner");
-  const rep = { canApprove: false, roleKey: "sales_rep", limit: 10 };
-  const mod = { canApprove: true, roleKey: "sales_manager", limit: 10 };
+  const rep = { canApprove: false, role: { key: "sales_rep", name: "Sales Rep" }, limit: 10 };
+  const mod = { canApprove: true, role: { key: "sales_manager", name: "Sales Manager" }, limit: 10 };
   assert.equal(canApproveDiscount({ ...rep, percent: 10 }), true);
   assert.equal(canApproveDiscount({ ...rep, percent: 12 }), false);
   assert.equal(canApproveDiscount({ ...mod, percent: 15 }), true);
   assert.equal(canApproveDiscount({ ...mod, percent: 16 }), false);
-  assert.equal(canApproveDiscount({ canApprove: true, roleKey: "owner", limit: 10, percent: 20 }), true);
-  assert.equal(canApproveDiscount({ canApprove: true, roleKey: "general_manager", limit: 10, percent: 20 }), true);
+  assert.equal(canApproveDiscount({ canApprove: true, role: { key: "owner", name: "Owner" }, limit: 10, percent: 20 }), true);
+  assert.equal(canApproveDiscount({ canApprove: true, role: { key: "super_admin_mabc", name: "Super Admin" }, limit: 10, percent: 20 }), true);
+  assert.equal(canApproveDiscount({ canApprove: true, role: { key: "general_manager", name: "Admin" }, limit: 10, percent: 20 }), false, "plain Admin stops at 15%");
 });
 
 test("policy rewrite: 7% rep authority becomes 10%, 15% is the MOD max, examples untouched", () => {

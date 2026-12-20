@@ -22,12 +22,13 @@ export type Span = { gte?: Date; lt: Date };
 export const spanOf = (p: Period): Span => { const { from, to } = periodRange(p); return { ...(from ? { gte: from } : {}), lt: to }; };
 
 /**
- * A sale counts while its contract is signed (not voided) and its deal hasn't been moved to Cancelled or Closed Lost,
+ * A sale counts from the moment its deposit comes in (David 2026-12-20; before that it counted at signing):
+ * Contract.depositInAt, set when the deposit is paid, waived, or not needed. It counts while its contract is signed (not voided) and its deal hasn't been moved to Cancelled or Closed Lost,
  * and its project hasn't been moved to Cancelled in production. Moving it there takes it off every total.
  * Test customers never count. Used by the leaderboard and every report, so they always agree.
  */
 export const counted = (span: Span) => ({
-  status: "signed" as const, signedAt: span, customer: { isTest: false },
+  status: "signed" as const, depositInAt: span, customer: { isTest: false },
   opportunity: { stage: { isLost: false }, NOT: { job: { is: { stage: { is: { key: "cancelled" } } } } } },
 });
 
@@ -48,7 +49,7 @@ export type RepRow = { id: string; name: string; sits: number; sales: number; cl
 /**
  * One row per active sales rep:
  * - sits: their sales appointments in the period that weren't cancelled or a no-show (and have already happened)
- * - sales: contracts signed in the period on deals they own (voided or cancelled sales don't count)
+ * - sales: contracts whose deposit came in during the period, on deals they own (voided or cancelled sales don't count)
  * - close rate: sales ÷ sits; revenue: the signed contract totals; ranked by revenue.
  */
 export const leaderboard = (p: Period) => leaderboardFor(spanOf(p));

@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { accountabilityCategory, accountabilityTotal, approverFor, classFor, discountFrequencyFlag, productionPoints, scorecard, type RepInputs } from "../src/lib/apex/score";
-import { admitReservations, alertsCrossed, evaluateCycle, inContactWindow, internalAlertOk, nextContactTime, repShareProposal } from "../src/lib/carter/cycle";
+import { admitReservations, alertsCrossed, evaluateCycle, repActive, inContactWindow, internalAlertOk, nextContactTime, repShareProposal } from "../src/lib/carter/cycle";
 
 const close = (a: number, b: number, eps = 0.01) => assert.ok(Math.abs(a - b) < eps, `${a} ≈ ${b}`);
 
@@ -145,4 +145,14 @@ test("$249 settled + two concurrent $1 reservations → only one admitted; thres
   assert.deepEqual(admitReservations(24_900, [], [100, 100]), [true, false]);
   assert.deepEqual(alertsCrossed(120, 190), [125, 187.5]);
   assert.deepEqual(alertsCrossed(190, 250), [225, 250]);
+});
+
+test("Carter: a rep still actively working the deal after 72 hours keeps it (David 2026-12-20)", () => {
+  const done = new Date("2026-12-21T21:00:00Z"), now = new Date("2026-12-25T21:00:00Z");
+  const base = { completedAt: done, value: 15_000 };
+  assert.equal(evaluateCycle(base, now).state, "would_transfer");
+  assert.equal(evaluateCycle({ ...base, repLastTouchAt: new Date("2026-12-24T22:00:00Z") }, now).state, "rep_exclusive", "touched 47 h ago");
+  assert.equal(evaluateCycle({ ...base, repLastTouchAt: new Date("2026-12-23T20:00:00Z") }, now).state, "would_transfer", "last touch 49 h ago");
+  assert.equal(evaluateCycle({ ...base, repNextAt: new Date("2026-12-27T17:00:00Z") }, now).state, "rep_exclusive", "follow-up booked ahead");
+  assert.equal(repActive({ ...base, repNextAt: new Date("2026-12-20T17:00:00Z") }, now), false, "a past follow-up doesn't count");
 });

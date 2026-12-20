@@ -210,7 +210,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
       {q.discountStatus === "pending" && (
         <div className="rounded-md bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900 flex flex-wrap gap-3 items-center justify-between">
           <span>Discount of {usd(q.discount, 2)} ({(raise ? discOrig.percent : disc.percent).toFixed(1)}%{raise ? " below the price before the raise" : ""}) is {tierLabel(discountTier(raise ? discOrig.percent : disc.percent, discountLimit), discountLimit) || "waiting for approval"} before sending.</span>
-          {canApproveDiscount({ percent: raise ? discOrig.percent : disc.percent, limit: discountLimit, canApprove: approver, roleKey: session.user.role.key }) && approver && <form action={approveDiscount} className="flex gap-2"><input type="hidden" name="quoteId" value={q.id} />
+          {canApproveDiscount({ percent: raise ? discOrig.percent : disc.percent, limit: discountLimit, canApprove: approver, role: session.user.role }) && approver && <form action={approveDiscount} className="flex gap-2"><input type="hidden" name="quoteId" value={q.id} />
             <button name="decision" value="approve" className={`${btn} bg-green-700 text-white`}>Approve</button>
             <button name="decision" value="reject" className={`${btn} border border-amber-400`}>Reject</button></form>}
         </div>
@@ -492,7 +492,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
               </form>
             ) : <p>{discPct != null ? `${discPct}% (${usd(q.discount, 2)})` : usd(q.discount, 2)}</p>}
             {edit && discPct != null && Number(q.discount) > 0 && <p className="text-xs text-slate-500" data-testid="discount-dollars">{discPct}% = {usd(q.discount, 2)} off. Stays {discPct}% if the price changes.</p>}
-            <p className="text-xs text-slate-500">Over {discountLimit}%{raise > 0 ? " below the price before the raise" : ""} needs manager approval; over {OWNER_TIER_PERCENT}% needs David or an Admin.</p>
+            <p className="text-xs text-slate-500">Over {discountLimit}%{raise > 0 ? " below the price before the raise" : ""} needs manager approval; over {OWNER_TIER_PERCENT}% needs David or a Super Admin.</p>
             {raise > 0 && Number(q.discount) > 0 && <p className="text-xs text-sky-800">{discOrig.off > 0 ? `${usd(discOrig.off, 2)} (${discOrig.percent}%) below the price before the raise.` : "Still at or above the price before the raise, so this discount doesn't count toward your limit."}</p>}
             <div className="flex justify-between font-semibold pt-2 border-t border-slate-100"><span>Quote total</span><span className="tabular-nums">{usd(q.total, 2)}</span></div>
           </div>
@@ -523,7 +523,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
               <p><b>{usd(q.incentiveAmount, 2)} off</b> · {q.incentiveLabel}</p>
               <p className={`text-xs ${incentiveLive ? "text-slate-500" : "text-red-600"}`}>{q.incentiveStatus === "used" ? "Used: the customer signed in time." : incentiveLive ? `Ends ${ends(q.incentiveExpiresAt)}` : "Ended"}</p>
               {q.incentiveStatus === "pending" && <p className="rounded bg-amber-50 px-2 py-1 text-xs text-amber-900">Waiting for manager approval. The customer won&apos;t see it until it&apos;s approved.</p>}
-              {q.incentiveStatus === "pending" && approver && canApproveDiscount({ percent: offOriginal(best, Math.min(best, Number(q.discount) + Number(q.incentiveAmount ?? 0)), raise).percent, limit: discountLimit, canApprove: approver, roleKey: session.user.role.key }) && <form action={approveIncentive} className="flex gap-2"><input type="hidden" name="quoteId" value={q.id} />
+              {q.incentiveStatus === "pending" && approver && canApproveDiscount({ percent: offOriginal(best, Math.min(best, Number(q.discount) + Number(q.incentiveAmount ?? 0)), raise).percent, limit: discountLimit, canApprove: approver, role: session.user.role }) && <form action={approveIncentive} className="flex gap-2"><input type="hidden" name="quoteId" value={q.id} />
                 <button name="decision" value="approve" className={`${btn} bg-green-700 text-white`}>Approve</button><button name="decision" value="reject" className={`${btn} border border-slate-300`}>Reject</button></form>}
               {edit && q.incentiveStatus !== "used" && <form action={setIncentive}><input type="hidden" name="quoteId" value={q.id} /><button name="clear" value="1" className="text-xs text-red-700 underline">Remove offer</button></form>}
             </>) : edit ? (

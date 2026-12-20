@@ -44,7 +44,7 @@ async function main() {
     await db.appointment.create({ data: { type: "sales", status: "ran", startAt: daysAgo(3), endAt: daysAgo(3), customerId: c.id, assignedToId: x.rep.id } });
     const opp = await db.opportunity.create({ data: { title: `${x.name} turf`, customerId: c.id, stageId: won.id, ownerId: x.rep.id, value: x.total } });
     const q = await db.quote.create({ data: { number: n, status: "converted", customerId: c.id, opportunityId: opp.id } });
-    await db.contract.create({ data: { number: n, quoteId: q.id, customerId: c.id, opportunityId: opp.id, title: "Synthetic contract", scope: {}, terms: "Synthetic", total: x.total, status: "signed", signedAt: daysAgo(2) } });
+    await db.contract.create({ data: { number: n, quoteId: q.id, customerId: c.id, opportunityId: opp.id, title: "Synthetic contract", scope: {}, terms: "Synthetic", total: x.total, status: "signed", signedAt: daysAgo(2), depositInAt: daysAgo(2) } });
     const job = await db.job.create({ data: { number: n, customerId: c.id, opportunityId: opp.id, propertyId: p.id, quoteId: q.id, stageId: prod.id, contractValue: x.total, title: "Turf install" } });
     const v = await db.visit.create({ data: { status: "scheduled", jobId: job.id, title: "Install", startAt: new Date(now.getTime() + 864e5), instructions: "Gate code 1234. Call 602-555-0142 on arrival." } });
     await db.visitAssignment.create({ data: { visitId: v.id, crewMemberId: x.crewM.id } });

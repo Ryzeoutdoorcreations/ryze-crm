@@ -214,8 +214,10 @@ export function readinessFrom(c: ReadinessContract, loans: { status: string | nu
 
 /** Deposit in and financing approved: the deal waits for the rep to pick the install date. */
 export async function advanceIfReady(contractId: string, userId: string | null) {
-  const c = await db.contract.findUniqueOrThrow({ where: { id: contractId }, select: { id: true, number: true, opportunityId: true, paymentMethod: true, financingApprovedAt: true, installAt: true } });
+  const c = await db.contract.findUniqueOrThrow({ where: { id: contractId }, select: { id: true, number: true, opportunityId: true, paymentMethod: true, financingApprovedAt: true, installAt: true, depositInAt: true } });
   const r = await contractReadiness(contractId);
+  // The sale counts from the moment the deposit is in (paid, waived or not needed), David 2026-12-20.
+  if (r.signed && r.depositOk && !c.depositInAt) await db.contract.update({ where: { id: contractId }, data: { depositInAt: new Date() } });
   // A GoodLeap loan that shows approved counts, and is recorded on the contract.
   if (r.financingOk && c.paymentMethod === "financing" && !c.financingApprovedAt)
     await db.contract.update({ where: { id: contractId }, data: { financingApprovedAt: new Date() } });

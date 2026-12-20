@@ -37,7 +37,7 @@ export async function buildMetrics(now = new Date()) {
     db.invoice.findMany({ where: { ...ourInvoice, status: { notIn: ["void", "draft"] }, balance: { gt: 0 } }, select: { balance: true, dueAt: true, issuedAt: true } }),
     db.opportunity.aggregate({ where: { ...notTest, jobberRequestId: null, stage: { isWon: false, isLost: false } }, _sum: { value: true }, _count: { _all: true } }),
     // Margins: jobs whose contract was signed this month (cancelled jobs and Jobber history left out).
-    db.job.findMany({ where: { jobberId: null, ...notTest, NOT: { stage: { is: { key: "cancelled" } } }, quote: { contract: { status: "signed", signedAt: span } } }, select: profitSelect }),
+    db.job.findMany({ where: { jobberId: null, ...notTest, NOT: { stage: { is: { key: "cancelled" } } }, quote: { contract: { status: "signed", depositInAt: span } } }, select: profitSelect }),
     db.visit.findMany({ where: { startAt: { gte: now, lt: in7 }, status: { not: "cancelled" }, job: { jobberId: null, ...notTest } }, select: { jobId: true, job: { select: { contractValue: true } } } }),
     buildBrief(now),
     db.review.findMany({ where: { reviewedAt: { gte: new Date(now.getTime() - 30 * DAY) } }, select: { rating: true } }),

@@ -9,6 +9,7 @@ import { PublicGallery } from "@/components/photos/public-gallery";
 import { PortalYard3D } from "@/components/portal-yard-3d";
 import { PergolaShowcase } from "@/components/pergola/pergola-showcase";
 import { BbqShowcase } from "@/components/bbq/bbq-showcase";
+import { PortalSubmit } from "@/components/portal-submit";
 import { requestLinkAction, requestServiceAction, sendPortalMessageAction, signOutAction } from "./actions";
 
 /*
@@ -123,7 +124,7 @@ function SignIn({ sp, phone, tel }: { sp: SP; phone: string | null; tel: string 
               <label className="block text-sm font-medium text-slate-700">Email or mobile number
                 <input name="contact" required autoComplete="email" inputMode="email" placeholder="you@example.com or 480-555-1234"
                   className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-3 text-base" /></label>
-              <button className={`${btn} w-full`}>Send my link</button>
+              <PortalSubmit className={`${btn} w-full`}>Send my link</PortalSubmit>
             </form>
           )}
         </section>
@@ -388,7 +389,7 @@ function Warranty({ d, phone }: { d: PortalData; phone: string | null }) {
         {projects.length === 1 && <input type="hidden" name="jobId" value={projects[0].id} />}
         <label className="block text-sm font-medium text-slate-700">What&apos;s going on?
           <textarea name="issue" required rows={4} placeholder="e.g. A few pavers by the back door have sunk a little." className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-3 text-base" /></label>
-        <button className={`${btn} w-full sm:w-auto`}>Send request</button>
+        <PortalSubmit className={`${btn} w-full sm:w-auto`}>Send request</PortalSubmit>
         {phone && <p className="text-sm text-slate-500">Urgent? Call us at {phone}.</p>}
       </form>
     </section>
@@ -435,7 +436,7 @@ function Messages({ d }: { d: PortalData }) {
       <label className="block text-sm font-medium text-slate-700">Message the Ryze team
         <textarea name="body" required rows={3} maxLength={2000} placeholder="Type your message" className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-3 text-base" /></label>
       <div className="flex flex-wrap items-center gap-3">
-        <button className={btn}>Send</button>
+        <PortalSubmit className={btn}>Send</PortalSubmit>
         <p className="flex-1 text-sm text-slate-500">{d.customer.phone ? `We'll reply by text to ${fmtPhone(d.customer.phone)}, and it shows up here too.` : "We'll get back to you by phone or email."}</p>
       </div>
     </form>

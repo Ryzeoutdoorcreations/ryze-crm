@@ -45,6 +45,7 @@ export default async function CarterPage({ searchParams }: { searchParams: Promi
         <Stat label="$20K+ at risk now" value={summary.highValueAtRisk} />
         <Stat label="Missed rep follow-ups" value={summary.missedFollowUp} />
         <Stat label="Sold" value={summary.sold} />
+        <Stat label="Signed, deposit/financing pending" value={summary.protected} />
         <Stat label="Hold for review" value={summary.hold} />
       </section>
 

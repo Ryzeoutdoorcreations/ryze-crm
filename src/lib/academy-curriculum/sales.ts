@@ -3587,13 +3587,13 @@ export const SALES_COURSES: SalesCourse[] = [
      {
       "title": "Discount Authorization",
       "emoji": "🎯",
-      "summary": "Representatives can independently authorize a maximum total discount of 7%.",
+      "summary": "Representatives can independently authorize a maximum total discount of 10%.",
       "minutes": 2,
       "approval": "approved",
       "steps": [
        {
         "title": "",
-        "body": "Representatives can independently authorize a maximum total discount of 7%.\n\nAny discount exceeding 7% requires MOD approval. The maximum total discount permitted is 15%."
+        "body": "Representatives can independently authorize a maximum total discount of 10%.\n\nAny discount exceeding 10% requires MOD approval. The MOD can approve up to 15% total; above that needs David or a Super Admin."
        }
       ],
       "quiz": {
@@ -3601,13 +3601,13 @@ export const SALES_COURSES: SalesCourse[] = [
         {
          "q": "What is the representative's independent discount authority?",
          "choices": [
-          "7%",
           "10%",
+          "7%",
           "15%",
           "20%"
          ],
          "answer": 0,
-         "explain": "Representatives can independently authorize a maximum total discount of 7%."
+         "explain": "Representatives can independently authorize a maximum total discount of 10%."
         }
        ]
       },
@@ -4029,13 +4029,13 @@ export const SALES_COURSES: SalesCourse[] = [
      {
       "title": "Understanding Discount Authorization",
       "emoji": "📞",
-      "summary": "Any discount above 7% requires MOD approval.",
+      "summary": "Any discount above 10% requires MOD approval.",
       "minutes": 2,
       "approval": "approved",
       "steps": [
        {
         "title": "",
-        "body": "| Position | Maximum total discount |\n| --- | --- |\n| Sales Representative | 7% |\n| MOD | 15% |\n\nAny discount above 7% requires MOD approval. The total discount cannot exceed 15%."
+        "body": "| Position | Maximum total discount |\n| --- | --- |\n| Sales Representative | 10% |\n| MOD | 15% |\n\nAny discount above 10% requires MOD approval. The total discount cannot exceed 15% without David or a Super Admin."
        }
       ],
       "quiz": {
@@ -4049,7 +4049,7 @@ export const SALES_COURSES: SalesCourse[] = [
           "Customer"
          ],
          "answer": 2,
-         "explain": "Any discount above 7% requires MOD approval. The total discount cannot exceed 15%."
+         "explain": "Any discount above 10% requires MOD approval. The total discount cannot exceed 15% without David or a Super Admin."
         }
        ]
       },
@@ -4332,7 +4332,7 @@ export const SALES_COURSES: SalesCourse[] = [
   ],
   "guide": {
    "objective": "Effectively utilize the Manager on Duty to overcome objections, obtain authorized pricing assistance, and give Ryze the best opportunity to earn every customer's business.",
-   "standard": "7% representative authority. 15% maximum MOD authority. Every independently unclosed appointment requires a MOD call.",
+   "standard": "10% representative authority. 15% maximum MOD authority. Every independently unclosed appointment requires a MOD call.",
    "mistakes": [
     "Leaving without calling MOD",
     "Incomplete sales execution",
@@ -4511,7 +4511,7 @@ export const SALES_COURSES: SalesCourse[] = [
       "steps": [
        {
         "title": "",
-        "body": "Confirm that the final investment matches the agreed amount. Representatives can approve up to 7%; discounts exceeding 7% require MOD approval, with an absolute maximum total discount of 15%."
+        "body": "Confirm that the final investment matches the agreed amount. Representatives can approve up to 10%; discounts exceeding 10% require MOD approval, with a MOD maximum total discount of 15% (above that needs David or a Super Admin)."
        }
       ],
       "quiz": {
@@ -4525,7 +4525,7 @@ export const SALES_COURSES: SalesCourse[] = [
           "Customer approval alone"
          ],
          "answer": 1,
-         "explain": "Confirm that the final investment matches the agreed amount. Representatives can approve up to 7%; discounts exceeding 7% require MOD approval, with an absolute maximum total discount of 15%."
+         "explain": "Confirm that the final investment matches the agreed amount. Representatives can approve up to 10%; discounts exceeding 10% require MOD approval, with a MOD maximum total discount of 15% (above that needs David or a Super Admin)."
         }
        ]
       },
@@ -7977,7 +7977,7 @@ export const SALES_REFERENCES: SalesReference[] = [
   "title": "The Complete 10-Step Process",
   "emoji": "🗺️",
   "kind": "text",
-  "body": "Every Ryze appointment follows the same 10 steps, in order.\n\n### 1. Arrival / Warm Up\n\nEstablish trust, build genuine rapport, demonstrate professionalism, and take control of the appointment before discussing the project.\n\nRYZE STANDARD: Build the relationship before trying to sell the project.\n\n### 2. Agenda\n\nEstablish the appointment structure, communicate expectations, and introduce the opportunity for a same-day purchasing decision.\n\nRYZE STANDARD: If you don't establish the process at the beginning, you risk losing control of it throughout the appointment.\n\n### 3. Power Questions\n\nUnderstand the customer's motivations, problems, lifestyle, expectations, and purchasing considerations before designing their project.\n\nRYZE STANDARD: Stop selling what you think the customer wants. Start selling solutions to the problems they've actually told you they have.\n\n### 4. Inspection / Design\n\nConduct a professional property inspection, identify construction requirements, accurately measure the project, and create a customer-focused outdoor living design.\n\nRYZE STANDARD: Anyone can measure a backyard. Our responsibility is to design an outdoor living space that genuinely improves the customer's lifestyle.\n\n### 5. Company Story\n\nEstablish customer confidence in Ryze by communicating our history, founding philosophy, product quality, installation standards, and commitment to customer service.\n\nRYZE STANDARD: We entered installation because homeowners deserved workmanship that matched the quality of the products they were purchasing and a company that would actually stand behind its work.\n\n### 6. Product Demo / Samples\n\nDemonstrate products, communicate installation value, explain applicable warranties, and guide customers toward appropriate product selections.\n\nRYZE STANDARD: Don't just show customers a product. Teach them why it's the right product, why we install it the way we do, and why they should purchase it from Ryze.\n\n### 7. Pre-Close\n\nEstablish customer buy-in, identify unresolved concerns, isolate purchasing objections, and prepare for the investment presentation.\n\nRYZE STANDARD: Never present a price to find out if the customer wants the project. Find out if the customer wants the project, then present the investment.\n\n### 8. Closing\n\nConfidently present the investment, identify objections, communicate appropriate solutions, and earn the customer's business during the appointment.\n\nRYZE STANDARD: We are closers, not quote generators. Never confuse delivering an estimate with completing a sales appointment.\n\n### 9. MOD Call\n\nEffectively utilize the Manager on Duty to overcome objections, obtain authorized pricing assistance, and give Ryze the best opportunity to earn every customer's business.\n\nRYZE STANDARD: 7% representative authority. 15% maximum MOD authority. Every independently unclosed appointment requires a MOD call.\n\n### 10. Contract Signing & Post-Close Questions\n\nProfessionally finalize the sale, verify project accuracy, complete contract and payment requirements, reinforce customer confidence, and create a seamless transition into operations.\n\nRYZE STANDARD: Getting the customer to say yes is only part of your responsibility. Make sure the customer understands what they purchased, feels confident in their decision, and is properly transitioned into the next stage of their experience with Ryze.",
+  "body": "Every Ryze appointment follows the same 10 steps, in order.\n\n### 1. Arrival / Warm Up\n\nEstablish trust, build genuine rapport, demonstrate professionalism, and take control of the appointment before discussing the project.\n\nRYZE STANDARD: Build the relationship before trying to sell the project.\n\n### 2. Agenda\n\nEstablish the appointment structure, communicate expectations, and introduce the opportunity for a same-day purchasing decision.\n\nRYZE STANDARD: If you don't establish the process at the beginning, you risk losing control of it throughout the appointment.\n\n### 3. Power Questions\n\nUnderstand the customer's motivations, problems, lifestyle, expectations, and purchasing considerations before designing their project.\n\nRYZE STANDARD: Stop selling what you think the customer wants. Start selling solutions to the problems they've actually told you they have.\n\n### 4. Inspection / Design\n\nConduct a professional property inspection, identify construction requirements, accurately measure the project, and create a customer-focused outdoor living design.\n\nRYZE STANDARD: Anyone can measure a backyard. Our responsibility is to design an outdoor living space that genuinely improves the customer's lifestyle.\n\n### 5. Company Story\n\nEstablish customer confidence in Ryze by communicating our history, founding philosophy, product quality, installation standards, and commitment to customer service.\n\nRYZE STANDARD: We entered installation because homeowners deserved workmanship that matched the quality of the products they were purchasing and a company that would actually stand behind its work.\n\n### 6. Product Demo / Samples\n\nDemonstrate products, communicate installation value, explain applicable warranties, and guide customers toward appropriate product selections.\n\nRYZE STANDARD: Don't just show customers a product. Teach them why it's the right product, why we install it the way we do, and why they should purchase it from Ryze.\n\n### 7. Pre-Close\n\nEstablish customer buy-in, identify unresolved concerns, isolate purchasing objections, and prepare for the investment presentation.\n\nRYZE STANDARD: Never present a price to find out if the customer wants the project. Find out if the customer wants the project, then present the investment.\n\n### 8. Closing\n\nConfidently present the investment, identify objections, communicate appropriate solutions, and earn the customer's business during the appointment.\n\nRYZE STANDARD: We are closers, not quote generators. Never confuse delivering an estimate with completing a sales appointment.\n\n### 9. MOD Call\n\nEffectively utilize the Manager on Duty to overcome objections, obtain authorized pricing assistance, and give Ryze the best opportunity to earn every customer's business.\n\nRYZE STANDARD: 10% representative authority. 15% maximum MOD authority. Every independently unclosed appointment requires a MOD call.\n\n### 10. Contract Signing & Post-Close Questions\n\nProfessionally finalize the sale, verify project accuracy, complete contract and payment requirements, reinforce customer confidence, and create a seamless transition into operations.\n\nRYZE STANDARD: Getting the customer to say yes is only part of your responsibility. Make sure the customer understands what they purchased, feels confident in their decision, and is properly transitioned into the next stage of their experience with Ryze.",
   "order": 0
  },
  {
@@ -8049,7 +8049,7 @@ export const SALES_REFERENCES: SalesReference[] = [
   "title": "Discount Authorization Policy",
   "emoji": "🏷️",
   "kind": "text",
-  "body": "| Position | Maximum total discount |\n| --- | --- |\n| Sales Representative | 7% |\n| MOD (Manager on Duty) | 15% |\n\n- A representative can authorize a total discount of up to **7%** on their own.\n- Any discount **above 7%** requires **MOD approval**.\n- The maximum total discount is **15%**. Anything above 15% is not permitted.\n- Discounts are calculated from the original investment.\n- Discount authority is about the total discount on the project, not each item.\n\n| Original investment | Discount | Discount amount | Final investment |\n| --- | --- | --- | --- |\n| $30,000 | 5% | $1,500 | $28,500 |\n| $30,000 | 7% | $2,100 | $27,900 |\n| $30,000 | 10% | $3,000 | $27,000 |\n| $30,000 | 12% | $3,600 | $26,400 |\n| $30,000 | 15% | $4,500 | $25,500 |\n\nRYZE STANDARD: 7% representative authority. 15% maximum MOD authority. Every independently unclosed appointment requires a MOD call.",
+  "body": "| Position | Maximum total discount |\n| --- | --- |\n| Sales Representative | 10% |\n| MOD (Manager on Duty) | 15% |\n\n- A representative can authorize a total discount of up to **10%** on their own.\n- Any discount **above 10%** requires **MOD approval**.\n- The MOD maximum total discount is **15%**; above that needs David or a Super Admin. Anything above 15% needs David or a Super Admin.\n- Discounts are calculated from the original investment.\n- Discount authority is about the total discount on the project, not each item.\n\n| Original investment | Discount | Discount amount | Final investment |\n| --- | --- | --- | --- |\n| $30,000 | 5% | $1,500 | $28,500 |\n| $30,000 | 7% | $2,100 | $27,900 |\n| $30,000 | 10% | $3,000 | $27,000 |\n| $30,000 | 12% | $3,600 | $26,400 |\n| $30,000 | 15% | $4,500 | $25,500 |\n\nRYZE STANDARD: 10% representative authority. 15% maximum MOD authority. Every independently unclosed appointment requires a MOD call.",
   "order": 8
  },
  {
@@ -8058,7 +8058,7 @@ export const SALES_REFERENCES: SalesReference[] = [
   "title": "Discount Calculator",
   "emoji": "🧮",
   "kind": "discount_calculator",
-  "body": "For training only. It shows the math and who has to approve a discount. It does not approve anything: a discount above 7% is only approved when the MOD approves it.",
+  "body": "For training only. It shows the math and who has to approve a discount. It does not approve anything: a discount above 10% is only approved when the MOD approves it.",
   "order": 9
  },
  {

@@ -19,6 +19,7 @@ import { WORK_DESC_LOCKED } from "@/lib/work-description";
 import { bbqSendBlock } from "@/lib/bbq";
 import { createDraftQuote } from "@/lib/quote-create";
 import { copyOptionDrawings, copyOptionPics } from "@/lib/option-designs";
+import { OWNER_TIER_PERCENT, canApproveDiscount, discountTier, isOwnerTier } from "@/lib/discount-ladder";
 import { optionTotals, applyDiscount, bestOption, offOriginal, raiseFor, discountFromPercent } from "@/lib/quote-math";
 import { advanceDeal } from "@/lib/sales-flow";
 import { markRanFromQuote } from "@/lib/leads";
@@ -218,7 +219,8 @@ export async function setDiscount(formData: FormData) {
   // measured from the price before the rep's price raise (David 2026-12-09): taking the raise back off needs no manager
   const { percent } = offOriginal(best, Math.min(Math.max(amount, 0), best), raise);
   const limit = await getSetting("quotes.discountApprovalPercent");
-  const needsApproval = percent > limit && !can(perms, "quotes", "approve") && !(await practiceQuote(quoteId));
+  // above the limit needs Quotes › Approve; above 15% needs the Owner/Admin tier (governance 2026-12-20)
+  const needsApproval = !canApproveDiscount({ percent, limit, canApprove: can(perms, "quotes", "approve"), roleKey: user.role.key }) && !(await practiceQuote(quoteId));
   await db.quote.update({ where: { id: quoteId }, data: { discount: amount, discountPercent: pct, discountStatus: amount <= 0 ? "none" : needsApproval ? "pending" : "approved",
     discountApprovedById: needsApproval || amount <= 0 ? null : user.id } });
   await audit(user.id, "quote", quoteId, "discount", { amount, percent: Math.round(percent * 10) / 10, needsApproval });
@@ -226,10 +228,22 @@ export async function setDiscount(formData: FormData) {
   await recalc(quoteId);
 }
 
+/** Percent off the price before any raise, as setDiscount/setIncentive measure it. */
+async function quotePercentOff(quoteId: string, extra = 0) {
+  const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });
+  const { price: best, raise } = bestOption(q.options);
+  return offOriginal(best, Math.min(Math.max(Number(q.discount) + extra, 0), best), raise).percent;
+}
+
 export async function approveDiscount(formData: FormData) {
   const { user } = await requireAccess("quotes", "approve");
   const quoteId = str(formData, "quoteId");
   const decision = str(formData, "decision") === "reject" ? "rejected" : "approved";
+  if (decision === "approved") {
+    const percent = await quotePercentOff(quoteId);
+    if (discountTier(percent, await getSetting("quotes.discountApprovalPercent")) === "owner" && !isOwnerTier(user.role.key))
+      throw new Error(`Discounts over ${OWNER_TIER_PERCENT}% need David or an Admin to approve`);
+  }
   await db.quote.update({ where: { id: quoteId }, data: { discountStatus: decision, discountApprovedById: user.id,
     ...(decision === "rejected" ? { discount: 0, discountPercent: null } : {}) } });
   await audit(user.id, "quote", quoteId, `discount_${decision}`);
@@ -347,7 +361,7 @@ export async function setIncentive(formData: FormData) {
   const expires = ends === "today" ? new Date(`${new Date().toLocaleDateString("en-CA", { timeZone: "America/Phoenix" })}T23:59:00-07:00`) : new Date(Date.now() + (Number(ends) || 48) * 3_600_000);
   const { percent } = offOriginal(best, Math.min(best, Number(q.discount) + amount), raise);
   const limit = await getSetting("quotes.discountApprovalPercent");
-  const status = percent > limit && !can(perms, "quotes", "approve") && !(await practiceQuote(quoteId)) ? "pending" : "approved";
+  const status = !canApproveDiscount({ percent, limit, canApprove: can(perms, "quotes", "approve"), roleKey: user.role.key }) && !(await practiceQuote(quoteId)) ? "pending" : "approved";
   await db.quote.update({ where: { id: quoteId }, data: { incentiveAmount: amount, incentiveLabel: str(formData, "label").slice(0, 80) || "Sign today and save", incentiveExpiresAt: expires, incentiveStatus: status } });
   await audit(user.id, "quote", quoteId, "incentive", { amount, expires, status });
   if (status === "pending") await alertIncentiveNeedsApproval(quoteId, user.id, { amount, label: str(formData, "label").slice(0, 80) || "Sign today and save" }).catch((e) => console.error("approval alert", e));
@@ -358,6 +372,12 @@ export async function approveIncentive(formData: FormData) {
   const { user } = await requireAccess("quotes", "approve");
   const quoteId = str(formData, "quoteId");
   const ok = str(formData, "decision") !== "reject";
+  if (ok) {
+    const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, select: { incentiveAmount: true } });
+    const percent = await quotePercentOff(quoteId, Number(q.incentiveAmount ?? 0));
+    if (discountTier(percent, await getSetting("quotes.discountApprovalPercent")) === "owner" && !isOwnerTier(user.role.key))
+      throw new Error(`Savings over ${OWNER_TIER_PERCENT}% in total need David or an Admin to approve`);
+  }
   await db.quote.update({ where: { id: quoteId }, data: ok ? { incentiveStatus: "approved" } : { incentiveAmount: null, incentiveLabel: null, incentiveExpiresAt: null, incentiveStatus: null } });
   await audit(user.id, "quote", quoteId, ok ? "incentive_approved" : "incentive_rejected");
   await alertQuoteDecision(quoteId, user.id, "savings offer", ok).catch((e) => console.error("approval alert", e));

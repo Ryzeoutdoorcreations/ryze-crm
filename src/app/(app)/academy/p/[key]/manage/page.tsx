@@ -97,7 +97,7 @@ export default async function ProgramManagePage({ params, searchParams }: { para
               <input type="hidden" name="id" value={r.id} /><input type="hidden" name="programId" value={program.id} />
               <div className="grid grid-cols-[4rem_1fr] gap-2"><input name="emoji" defaultValue={r.emoji} className={input} aria-label="Emoji" /><input name="title" defaultValue={r.title} className={input} aria-label="Title" /></div>
               <textarea name="body" defaultValue={r.body} rows={r.kind === "text" ? 14 : 3} className={`${input} font-mono text-[13px]`} aria-label="Text" />
-              {r.kind !== "text" && <p className="text-xs text-slate-500">The calculator itself follows the discount policy (rep up to 7%, MOD above 7%, maximum 15%). Only this note is editable.</p>}
+              {r.kind !== "text" && <p className="text-xs text-slate-500">The calculator itself follows the discount policy (rep up to 10%, MOD above 10% through 15%, above 15% David or a Super Admin). Only this note is editable.</p>}
               <button className="w-full rounded-xl bg-slate-900 py-2 font-semibold text-white">Save</button>
             </form>
             {r.kind === "text" && <form action={deleteReferenceAction} className="mt-2"><input type="hidden" name="id" value={r.id} /><button className="text-sm text-rose-700">Remove from Quick Reference</button></form>}

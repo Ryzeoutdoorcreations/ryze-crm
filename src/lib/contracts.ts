@@ -197,6 +197,14 @@ export async function contractReadiness(contractId: string) {
   const c = await db.contract.findUniqueOrThrow({ where: { id: contractId }, include: {
     invoices: { where: { status: { not: "void" } }, select: { paid: true } } } });
   const loans = c.paymentMethod === "financing" && !c.financingLender ? await db.financingLoan.findMany({ where: { quoteId: c.quoteId }, select: { status: true } }) : [];
+  return readinessFrom(c, loans);
+}
+
+type ReadinessContract = { status: string; depositWaiver: string | null; depositAmount: unknown; paymentMethod: string | null; financingApprovedAt: Date | null;
+  installAt: Date | null; invoices: { paid: unknown }[] };
+
+/** The same readiness rule without the lookups, for screens that load many contracts at once (Carter shadow board). */
+export function readinessFrom(c: ReadinessContract, loans: { status: string | null }[]) {
   const paid = c.invoices.reduce((s, i) => s + Number(i.paid), 0);
   const depositOk = c.depositWaiver === "approved" || Number(c.depositAmount) <= 0 || paid >= Number(c.depositAmount) - 0.005;
   const loanApproved = loans.some((l) => l.status && /approv|fund/i.test(l.status) && !/not.?approv|pending.?approv/i.test(l.status));

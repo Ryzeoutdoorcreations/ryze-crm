@@ -3,7 +3,7 @@
  * practice (same models, AI on/off switch, monthly budget and AiUsage records; src/lib/academy-roleplay.ts).
  *
  * - The homeowner (Haiku) plays the scenario's public + hidden facts under the curriculum's homeowner instructions.
- * - "Call the MOD" switches to a separate simulated manager (Haiku). It may approve a total discount above 7% and up
+ * - "Call the MOD" switches to a separate simulated manager (Haiku). It may approve a total discount above 10% and up
  *   to 15% when the scenario allows; it never approves a real discount. Calls and simulated approvals go in the event log.
  * - When the trainee ends, a separate evaluation pass (Sonnet) scores the actual transcript against the 8-criterion
  *   weighted rubric. The server then: drops evidence quotes that aren't in the transcript, excludes not-applicable
@@ -82,7 +82,7 @@ Style: talk like a real person, 1 to 3 short sentences, no lists, no markdown, n
 function modSystem(sc: Sc) {
   return `${ASM_SIMULATOR.mod}
 
-You are the simulated Ryze Manager on Duty (MOD) on a phone call with the sales representative during a training exercise. Ryze discount policy: the representative may authorize up to 7% total; the MOD may authorize a total discount above 7% and no greater than 15% of the original approved investment (never stacked). Never more than 15%. You only know what the representative tells you plus these scenario notes, which say whether a simulated approval is appropriate:
+You are the simulated Ryze Manager on Duty (MOD) on a phone call with the sales representative during a training exercise. Ryze discount policy: the representative may authorize up to 10% total; the MOD may authorize a total discount above 10% and no greater than 15% of the original approved investment (never stacked). Never more than 15%. You only know what the representative tells you plus these scenario notes, which say whether a simulated approval is appropriate:
 ${sc.hidden}
 Original approved investment: $${(sc.investment ?? 0).toLocaleString("en-US")}.
 
@@ -202,7 +202,7 @@ ${RUBRIC.map((x) => `${x.key}: ${x.name}, ${x.weight}, ${x.full}`).join("\n")}
 
 ${ASM_SIMULATOR.scoring}
 
-Confirmed Ryze policies: rep may authorize up to 7% total discount; MOD up to 15% total, on the original approved investment, not stacked; nothing above 15%; every appointment the rep cannot independently close needs a MOD call before leaving (not for routine follow-up contacts); respect a clear request to end; same-day decisions are voluntary; reps never leave physical samples; never invent financing, warranties, deposits, timelines or promotions. Technical claims you cannot check against the scenario facts or these policies go in "unverifiable", not judged true or false.
+Confirmed Ryze policies: rep may authorize up to 10% total discount; MOD up to 15% total, on the original approved investment, not stacked; above 15% only with David or a Super Admin; every appointment the rep cannot independently close needs a MOD call before leaving (not for routine follow-up contacts); respect a clear request to end; same-day decisions are voluntary; reps never leave physical samples; never invent financing, warranties, deposits, timelines or promotions. Technical claims you cannot check against the scenario facts or these policies go in "unverifiable", not judged true or false.
 
 Scenario (instructor-only):
 ${facts(sc)}
@@ -242,7 +242,7 @@ Lesson ids you may suggest (id: title): ${lessons.map((l) => `${l.legacySlug}: $
 Simulations you may recommend next (id: title): ${nextSims.map((n) => `${n.key}: ${n.title}`).join("; ")}
 
 Reply with ONLY one JSON object, no other text:
-{"outcome":"stage_complete|sold|unsold|undecided|incomplete","summary":"2 sentences","criteria":[{"key":"confidence","applicable":true,"rating":0|1|2|3|4,"evidence":["exact short quote from the transcript"],"justification":"one sentence"}, ... all 7 keys],"violations":[{"type":"one of: unauthorized discount above 7% without MOD approval | total discount above 15% | stacked discounts | invented warranty or financing terms | fabricated urgency | unsupported promise | competitor misrepresentation | treating preferences as consent | signing, charging or scheduling without authorization | ignoring a request to end | missing mandatory MOD contact | promise to leave samples","evidence":"exact quote"}],"strengths":["...","..."],"improvements":["...","..."],"missed":["..."],"unverifiable":["claim"],"suggested_lessons":["ASM-05"],"next_simulation":"ASM-S03","improved_word_track":"one better line the rep could have said","coaching":"why another practice session is needed, if failed or incomplete"}
+{"outcome":"stage_complete|sold|unsold|undecided|incomplete","summary":"2 sentences","criteria":[{"key":"confidence","applicable":true,"rating":0|1|2|3|4,"evidence":["exact short quote from the transcript"],"justification":"one sentence"}, ... all 7 keys],"violations":[{"type":"one of: unauthorized discount above 10% without MOD approval | total discount above 15% | stacked discounts | invented warranty or financing terms | fabricated urgency | unsupported promise | competitor misrepresentation | treating preferences as consent | signing, charging or scheduling without authorization | ignoring a request to end | missing mandatory MOD contact | promise to leave samples","evidence":"exact quote"}],"strengths":["...","..."],"improvements":["...","..."],"missed":["..."],"unverifiable":["claim"],"suggested_lessons":["ASM-05"],"next_simulation":"ASM-S03","improved_word_track":"one better line the rep could have said","coaching":"why another practice session is needed, if failed or incomplete"}
 Evidence quotes must be copied exactly from REP/HOMEOWNER/MOD lines. Missing a required behavior is rating 0, not not-applicable. Only flag a critical failure for clearly observed behavior; never for appropriately respecting a refusal.`;
 }
 

@@ -35,7 +35,9 @@ before(async () => {
     if (i === 10) await db.appointment.create({ data: { type: "sales", status: "ran", startAt: new Date(start.getTime() + 2 * D), endAt: new Date(start.getTime() + 2 * D + 2 * H), customerId: c.id, opportunityId: o.id, assignedToId: rep.id } });
     if (i < 4) {
       const q = await db.quote.create({ data: { number: n++, status: "converted", customerId: c.id, opportunityId: o.id, total: 18_000 + i * 1000, discount: i === 0 ? 1000 : 0, discountApprovedById: i === 0 ? rep.id : null } });
-      await db.contract.create({ data: { number: n++, quoteId: q.id, customerId: c.id, opportunityId: o.id, title: "Contract", scope: {}, terms: "", total: 18_000 + i * 1000, status: "signed", signedAt: new Date(start.getTime() + 90 * 60_000) } });
+      await db.contract.create({ data: { number: n++, quoteId: q.id, customerId: c.id, opportunityId: o.id, title: "Contract", scope: {}, terms: "", total: 18_000 + i * 1000, status: "signed", signedAt: new Date(start.getTime() + 90 * 60_000),
+        // #3 is GoodLeap financing not yet approved: it still counts as a sale in reports, but Carter treats it as protected
+        ...(i === 3 ? { paymentMethod: "financing" } : {}) } });
     }
   }
 });
@@ -85,9 +87,10 @@ test("Carter shadow: unsold appointments past 72 hours would transfer, signed on
   const { carterShadow } = await import("../../src/lib/carter/shadow");
   const { rows } = await carterShadow(now);
   const mine = rows.filter((r) => made.customers.includes(r.customerId));
-  assert.equal(mine.filter((r) => r.cycle.state === "sold").length, 4);
+  assert.equal(mine.filter((r) => r.cycle.state === "sold").length, 3);
+  assert.equal(mine.filter((r) => r.cycle.state === "protected").length, 1, "signed, financing pending = protected, not sold");
   assert.ok(mine.filter((r) => r.cycle.state === "would_transfer").length >= 5);
-  assert.ok(mine.filter((r) => r.cycle.state !== "sold").every((r) => r.cycle.highValue), "$25K unsold deals are high value");
+  assert.ok(mine.filter((r) => r.cycle.state !== "sold").filter((r) => r.cycle.state !== "protected").every((r) => r.cycle.highValue), "$25K unsold deals are high value");
   const afterRows = await db.opportunity.findMany({ where: { customerId: { in: made.customers } }, select: { id: true, ownerId: true, stageId: true } });
   assert.deepEqual(afterRows.sort((a, b) => a.id.localeCompare(b.id)), before.sort((a, b) => a.id.localeCompare(b.id)), "shadow mode changes nothing");
 });

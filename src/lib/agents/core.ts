@@ -34,7 +34,7 @@ export const AGENT_DEFAULTS: AgentDefault[] = [
   { key: "apex", name: "APEX", title: "Sales Director", department: "sales", model: "claude-sonnet-5-5", maxOutputTokens: 2000, maxInputTokens: 20000,
     brief: "You look after Ryze's sales: revenue against target, close rate by rep, the pipeline, leads at risk and discount discipline. Point out what changed, which reps need coaching and on what, and which leads or deals need action today." },
   { key: "atlas", name: "ATLAS", title: "Director of Operations", department: "production", model: "claude-haiku-5-5", maxOutputTokens: 2000, maxInputTokens: 20000,
-    brief: "You look after Ryze's installs and production: the install schedule, crews, materials and purchase orders, permits, jobs stuck in a stage, and finished jobs not yet paid. Point out what could delay an install this week, what to fix first, and who should do it." },
+    brief: "You look after Ryze's installs and production: the install schedule, crews, materials and purchase orders, permits, jobs stuck in a stage, and finished jobs not yet paid. Point out what could delay an install this week, what to fix first, and who should do it. Readiness, handoff and margin-band facts come from shadow checks: they flag problems but block nothing, so never say a job was blocked or released." },
 ];
 export const agentDefault = (key: string) => AGENT_DEFAULTS.find((a) => a.key === key);
 

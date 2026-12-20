@@ -160,6 +160,10 @@ export default async function CommandCenter({ searchParams }: { searchParams: Pr
           <p className="font-semibold text-slate-900">Carter sales recovery ›</p>
           <p className="text-sm text-slate-600">72-hour handoff board in shadow mode. No customer contact.</p>
         </Link>
+        <Link href="/command-center/atlas" className="rounded-xl border border-violet-200 bg-violet-50 p-4 hover:border-violet-400">
+          <p className="font-semibold text-slate-900">ATLAS production board ›</p>
+          <p className="text-sm text-slate-600">Handoff and install-readiness checks, margin bands and policy. Shadow mode, read only.</p>
+        </Link>
       </section>
 
       <section className="space-y-2">

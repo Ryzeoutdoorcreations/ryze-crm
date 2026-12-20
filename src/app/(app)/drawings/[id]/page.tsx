@@ -14,6 +14,7 @@ import { bbqChoices, bbqPrices, kitchenProducts } from "@/lib/bbq";
 import { drawingDesigns } from "@/lib/drawing-design-store";
 import { bbqPalette, cleanBbq } from "@/lib/bbq-design";
 import type { YardDesigns } from "@/components/site-drawing/yard-3d";
+import { StartGate } from "@/components/start-gate";
 
 /**
  * The client's 3D pergola and BBQ designs for View in 3D: from the drawing's own option first, then the rest of its quote,
@@ -63,10 +64,13 @@ export default async function DrawingPage({ params }: { params: Promise<{ id: st
   const op = await opsFor(prop?.street1 ? { street: prop.street1, city: prop.city, state: prop.state, zip: prop.zip } : { street: d.customer.billingStreet1, city: d.customer.billingCity, state: d.customer.billingState, zip: d.customer.billingZip }, cleanDrawing(d.data).center);
   const opsProp = op.product ? { id: op.product.id, note: op.miles !== null ? `${op.byZone ? (op.far ? "out of town" : "in town") : op.far ? "outskirts" : "standard"}, ${Math.round(op.miles)} mi from the office` : "" } : null;
   return (
+    <>
+    <StartGate customerId={d.customerId} userId={session.user.id} tool="drawing" />
     <SiteDrawingEditor id={d.id} name={d.name} data={cleanDrawing(d.data)} canEdit={can(session.perms, "quotes", "create")} canKits={can(session.perms, "quotes", "approve")}
       customer={{ id: d.customer.id, name: d.customer.displayName, address }}
       products={products.map(({ imageMime, swatchMime, swatchFt, updatedAt, drawing, ...x }) => ({ ...x, draw: cleanProductDraw(drawing), price: Number(x.price), photo: !!imageMime, swatch: !!swatchMime, swatchFt: swatchFt != null ? Number(swatchFt) : null, v: updatedAt.getTime(), symbol: sym.byProduct.get(x.id) ?? null, look: looks[x.id] ?? null }))} kits={kits} quotes={quotes} symbols={sym.symbols} libraryHidden={libHidden}
       linked={linked ? { id: linked.id, number: linked.number, status: linked.status, option: linked.options[0]?.name ?? null } : null} provider={provider} fills={fills} sectionOrder={sectionOrder} ops={opsProp} designs={designs}
       builder={{ pergolas: own.pergolas, bbq: own.bbq, quote: own.quote, pergolaChoices: pChoices, bbqChoices: bChoices, prices: bPrices, pergolaPrices: pPrices, accessories: kp.accessories }} />
+    </>
   );
 }

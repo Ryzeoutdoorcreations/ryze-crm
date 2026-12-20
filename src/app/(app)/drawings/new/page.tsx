@@ -5,6 +5,7 @@ import { requireAccess } from "@/lib/auth";
 import { assertCustomer } from "@/lib/scope";
 import { createDrawing } from "../actions";
 import { PROPERTY_ORDER } from "@/lib/properties";
+import { StartGate } from "@/components/start-gate";
 
 export const metadata = { title: "New site drawing" };
 const field = "mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-base sm:text-sm";
@@ -18,6 +19,7 @@ export default async function NewDrawing({ searchParams }: { searchParams: Promi
   await assertCustomer(session, c.id);
   return (
     <div className="mx-auto max-w-md space-y-4">
+      <StartGate customerId={c.id} userId={session.user.id} tool="drawing" />
       <p className="text-sm text-slate-500"><Link href={`/customers/${c.id}`} className="text-violet-700">{c.displayName}</Link></p>
       <h1 className="text-2xl font-bold text-slate-900">New site drawing</h1>
       <form action={createDrawing} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5">

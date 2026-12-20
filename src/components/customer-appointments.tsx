@@ -6,7 +6,7 @@ import { ShadowPicker } from "./shadow-picker";
 import { RepChanger } from "./rep-changer";
 import { OnMyWay } from "./on-my-way";
 import { StartAppointment } from "./start-appointment";
-import { canStartNow, lateTone, lateWords, mapLink, milesFromHouse } from "@/lib/appointment-start";
+import { canStartNow, lateTone, lateWords, mapLink, milesFromHouse, NOT_AT_HOUSE_MI, skippedStart, startVia, VIA_WORDS } from "@/lib/appointment-start";
 import { messageSettings, onMyWayOpen, onMyWaySent } from "@/lib/customer-messages";
 import { textingReady } from "@/lib/texting";
 import { db } from "@/lib/db";
@@ -142,11 +142,13 @@ export async function CustomerAppointments({ followHref, customerId, focusId, ca
                 <span className="font-medium text-slate-900">▶ Started {a.startedAt.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" })}</span>
                 <span className={`rounded px-2 py-0.5 text-xs font-semibold ${lateTone(a.startAt, a.startedAt)}`}>{lateWords(a.startAt, a.startedAt)}</span>
                 {a.startedOffline && <span className="text-xs text-slate-500">saved with no signal (phone&apos;s time)</span>}
+                {canPickRep && a.startedVia && <span className={`text-xs ${skippedStart(a.startedVia) ? "font-medium text-amber-800" : "text-slate-500"}`}>{VIA_WORDS[startVia(a.startedVia)]}</span>}
                 {canPickRep && (a.startedLat != null && a.startedLng != null ? (() => {
                   const mi = milesFromHouse(a, a.opportunity?.property);
-                  return <a href={mapLink(a.startedLat, a.startedLng)} target="_blank" rel="noreferrer" className="text-xs text-violet-700 underline">
-                    📍 {mi == null ? "Where they started" : mi < 0.1 ? "At the house" : `${mi.toFixed(1)} mi from the house`}</a>;
-                })() : <span className="text-xs text-slate-500">no location (phone location was off)</span>)}
+                  return <>{mi != null && mi > NOT_AT_HOUSE_MI && <span className="rounded bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-800">⚠ Not at the house</span>}
+                    <a href={mapLink(a.startedLat, a.startedLng)} target="_blank" rel="noreferrer" className="text-xs text-violet-700 underline">
+                    📍 {mi == null ? "Where they started" : mi < 0.1 ? "At the house" : `${mi.toFixed(1)} mi from the house`}</a></>;
+                })() : <span className="rounded bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-800">⚠ No location (phone location was off)</span>)}
               </div>
             ) : canEdit && a.assignedToId === userId && canStartNow(a) ? (
               <StartAppointment appointmentId={a.id} customer={a.customer.displayName} booked={a.startAt.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" })} />

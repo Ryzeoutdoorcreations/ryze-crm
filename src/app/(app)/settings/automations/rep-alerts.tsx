@@ -21,6 +21,8 @@ export async function RepAlertsSection({ canEdit }: { canEdit: boolean }) {
             <span><b className="font-medium">Morning summary of the day&apos;s appointments</b><span className="block text-sm text-slate-600">One alert listing each appointment in order. Reps with nothing that day get nothing. Shadowing reps get it too.</span></span></label>
           <label className="block max-w-48 text-sm text-slate-700">Send the summary at<input type="time" name="morningAt" defaultValue={cfg.morningAt} step={900} className={`${input} mt-1 block w-full`} /></label>
           <p className="text-xs text-slate-500">Arizona time, checked every 15 minutes.</p>
+          <label className="flex items-start gap-2 text-slate-900"><input type="checkbox" name="startAlert" defaultChecked={cfg.startAlert} className="mt-0.5 h-5 w-5 shrink-0" />
+            <span><b className="font-medium">&ldquo;At the house? Tap to start&rdquo; before each sales appointment</b><span className="block text-sm text-slate-600">About 10 to 25 minutes before the booked time, if the rep hasn&apos;t started it yet. Tapping it opens the Start screen, which saves the time and where the phone is.</span></span></label>
         </fieldset>
         {canEdit && <div className="flex flex-wrap gap-2">
           <button className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white">Save</button>

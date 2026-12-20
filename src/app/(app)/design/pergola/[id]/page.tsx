@@ -6,6 +6,7 @@ import { pergolaChoices } from "@/lib/pergola";
 import { EMPTY_DESIGN, cleanDesign } from "@/lib/pergola-design";
 import { DraftDesigner } from "@/components/design/draft-designer";
 import { linkPergolaDraft, openQuotesFor, savePergolaDraft, searchCustomers } from "../../actions";
+import { StartGate } from "@/components/start-gate";
 
 export const metadata = { title: "Pergola designer" };
 
@@ -22,6 +23,7 @@ export default async function DraftPergolaPage({ params }: { params: Promise<{ i
   const preset = pc ? { id: pc.id, name: pc.displayName, sub: [pc.billingStreet1, pc.billingCity].filter(Boolean).join(", ") || pc.phone || "" } : null;
   return (
     <div className="mx-auto max-w-7xl">
+      <StartGate customerId={d.customerId} userId={s.user.id} tool="design" />
       <DraftDesigner initial={d.design ? cleanDesign(d.design) : EMPTY_DESIGN} choices={choices} readOnly={!can(s.perms, "quotes", "edit")}
         canCreate={can(s.perms, "quotes", "create")} save={savePergolaDraft.bind(null, d.id)} search={searchCustomers} quotesFor={openQuotesFor}
         preset={preset} link={linkPergolaDraft.bind(null, d.id)} />

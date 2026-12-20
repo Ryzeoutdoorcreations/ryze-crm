@@ -6,6 +6,7 @@ import { bbqChoices, bbqPrices, kitchenProducts } from "@/lib/bbq";
 import { EMPTY_BBQ, cleanBbq } from "@/lib/bbq-design";
 import { BbqDraftDesigner } from "@/components/design/bbq-draft-designer";
 import { linkBbqDraft, openQuotesFor, saveBbqDraft, searchCustomers } from "../../actions";
+import { StartGate } from "@/components/start-gate";
 
 export const metadata = { title: "BBQ island builder" };
 
@@ -22,6 +23,7 @@ export default async function DraftBbqPage({ params }: { params: Promise<{ id: s
   const preset = pc ? { id: pc.id, name: pc.displayName, sub: [pc.billingStreet1, pc.billingCity].filter(Boolean).join(", ") || pc.phone || "" } : null;
   return (
     <div className="mx-auto max-w-7xl">
+      <StartGate customerId={d.customerId} userId={s.user.id} tool="design" />
       <BbqDraftDesigner initial={d.design ? cleanBbq(d.design) : EMPTY_BBQ} choices={choices} accessories={kp.accessories} prices={prices} readOnly={!can(s.perms, "quotes", "edit")}
         canCreate={can(s.perms, "quotes", "create")} save={saveBbqDraft.bind(null, d.id)} search={searchCustomers} quotesFor={openQuotesFor}
         preset={preset} link={linkBbqDraft.bind(null, d.id)} />

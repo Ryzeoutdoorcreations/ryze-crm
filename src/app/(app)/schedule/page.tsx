@@ -28,6 +28,7 @@ import { WeekStrip } from "@/components/schedule/week-strip";
 import { FilterSheet } from "@/components/schedule/filter-sheet";
 import { FitHeight } from "@/components/schedule/fit-height";
 import { splitQualifyingNote } from "@/lib/qualify";
+import { canStartNow } from "@/lib/appointment-start";
 
 const TZ = "America/Phoenix";
 const START_HOUR = 7, END_HOUR = 21, HOUR_PX = 56;
@@ -186,6 +187,11 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
             {!withRep && !riding && a.shadows.length > 0 && <span className="block text-xs text-indigo-700">+ {a.shadows.map((x) => x.name.split(" ")[0]).join(", ")} shadowing</span>}
           </span>
         </Link>
+        {/* Quick Start for the rep's own appointment today (David 2026-12-20). */}
+        {a.assignedToId === user.id && !riding && (a.startedAt
+          ? <div className="border-t border-slate-100 px-3 py-1.5 text-xs font-semibold text-green-800">▶ Started {time(a.startedAt)}</div>
+          : canStartNow(a) && <div className="border-t border-slate-100 p-2"><Link href={`/start/${a.id}?from=calendar`} draggable={false}
+            className="block rounded-lg bg-green-600 px-3 py-2 text-center text-sm font-semibold text-white shadow-sm active:bg-green-800">▶ Start appointment</Link></div>)}
         {canAssign && !a.assignedToId && (a.status === "scheduled" || a.status === "confirmed") && (
           <div className="border-t border-slate-100 px-3 py-2"><AssignRep key={`${a.id}-${a.assignedToId ?? ""}`} appointmentId={a.id} repId={a.assignedToId} reps={reps} /></div>
         )}

@@ -318,6 +318,9 @@ async function alertTextReceived(textId: string) {
 export async function recordPortalMessage(customerId: string, body: string) {
   const text = body.trim().slice(0, 2000);
   if (!text) throw new Error("Type a message.");
+  // The same words from the same customer in the last 2 minutes is a double tap or a resend, not a new message.
+  const dup = await db.textMessage.findFirst({ where: { customerId, direction: "in", status: "portal", body: text, sentAt: { gt: new Date(Date.now() - 2 * 60_000) } } });
+  if (dup) return dup;
   const c = await db.customer.findUniqueOrThrow({ where: { id: customerId }, select: { phone: true } });
   const saved = await db.textMessage.create({ data: { customerId, phone: e164(c.phone) ?? c.phone ?? "", direction: "in", body: text, status: "portal", sentAt: new Date() } });
   await alertTextReceived(saved.id).catch((e) => console.error("portal message alert failed", e));

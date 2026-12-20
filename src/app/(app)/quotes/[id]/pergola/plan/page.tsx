@@ -7,6 +7,7 @@ import { pergolaChoices } from "@/lib/pergola";
 import { designPalette, pergolasOf } from "@/lib/pergola-design";
 import { PergolaBuildSheet } from "@/components/pergola/pergola-build-sheet";
 import { designOption } from "@/lib/option-designs";
+import { StartGate } from "@/components/start-gate";
 
 export const metadata = { title: "Pergola installer plan" };
 
@@ -24,6 +25,7 @@ export default async function PergolaPlanPage({ params, searchParams }: { params
   const choices = await pergolaChoices();
   return (
     <div className="mx-auto max-w-5xl space-y-3">
+      <StartGate customerId={q.customerId} userId={session.user.id} tool="design" />
       <div className="print:hidden">
         <Link href={`/quotes/${q.id}?option=${opt.id}`} className="text-sm text-violet-700">← Quote #{q.number}{optName} · {q.customer.displayName}</Link>
         <h1 className="text-2xl font-bold text-slate-900">Pergola installer plan</h1>

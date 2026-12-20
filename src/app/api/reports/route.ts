@@ -9,7 +9,7 @@ import { leadQualityReport } from "@/lib/qualify-report";
 import { modCallReport } from "@/lib/mod-report";
 import { onTimeReport } from "@/lib/on-time-report";
 import { productsSoldReport } from "@/lib/products-report";
-import { lateWords } from "@/lib/appointment-start";
+import { FLAG_WORDS, lateWords, startVia, VIA_WORDS } from "@/lib/appointment-start";
 
 export const dynamic = "force-dynamic";
 
@@ -73,10 +73,11 @@ async function build(tab: ReportTab, p: ReturnType<typeof reportPeriod>, me: { i
     const r = await onTimeReport(p);
     if (!r) return [["No start times yet"]];
     const t = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Phoenix", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
-    return [["Rep", "Appointments", "Started", "On time", "Late", "Avg minutes late", "Most minutes late", "Not started"],
-      ...r.rows.map((x) => [x.name, x.appts, x.started, x.onTime, x.late, x.avgLate, x.worst, x.notStarted]), blank,
-      ["Customer", "Rep", "Booked", "Started", "Result", "Saved with no signal", "Miles from address"],
-      ...r.list.map((x) => [x.customer, x.rep, t(x.startAt), x.startedAt ? t(x.startedAt) : null, x.startedAt ? lateWords(x.startAt, x.startedAt) : "Not started", x.offline ? "Yes" : null, x.miles])];
+    return [["Rep", "Appointments", "Started", "On time", "Late", "Avg minutes late", "Most minutes late", "Skipped Start", "Location flags", "Not started"],
+      ...r.rows.map((x) => [x.name, x.appts, x.started, x.onTime, x.late, x.avgLate, x.worst, x.skipped, x.flagged, x.notStarted]), blank,
+      ["Customer", "Rep", "Booked", "Started", "Result", "How", "Saved with no signal", "Miles from address", "Flag"],
+      ...r.list.map((x) => [x.customer, x.rep, t(x.startAt), x.startedAt ? t(x.startedAt) : null, x.startedAt ? lateWords(x.startAt, x.startedAt) : "Not started",
+        x.startedAt ? VIA_WORDS[startVia(x.via ?? "button")] : null, x.offline ? "Yes" : null, x.miles, x.flag ? FLAG_WORDS[x.flag] : null])];
   }
   if (tab === "quality") {
     const { leads: l, checkins: c } = await leadQualityReport(p);

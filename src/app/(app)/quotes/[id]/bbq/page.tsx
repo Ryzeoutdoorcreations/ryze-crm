@@ -8,6 +8,7 @@ import { EMPTY_BBQ, EMPTY_FIREPIT, cleanBbq } from "@/lib/bbq-design";
 import { BbqDesigner } from "@/components/bbq/bbq-designer";
 import { saveBbqDesign } from "./actions";
 import { designOption } from "@/lib/option-designs";
+import { StartGate } from "@/components/start-gate";
 
 export const metadata = { title: "BBQ island builder" };
 
@@ -28,6 +29,7 @@ export default async function BbqDesignerPage({ params, searchParams }: { params
   const readOnly = !can(session.perms, "quotes", "edit") || ["approved", "converted", "archived"].includes(q.status);
   return (
     <div className="mx-auto max-w-7xl">
+      <StartGate customerId={q.customerId} userId={session.user.id} tool="design" />
       <BbqDesigner key={opt.id} initial={opt.bbqDesign ? cleanBbq(opt.bbqDesign) : sp.start === "firepit" ? EMPTY_FIREPIT : EMPTY_BBQ} choices={choices} accessories={kp.accessories} prices={prices}
         save={saveBbqDesign.bind(null, q.id, opt.id)} readOnly={readOnly} backHref={`/quotes/${q.id}?option=${opt.id}`} title={`Quote #${q.number}${optName} · ${q.customer.displayName}`} />
     </div>

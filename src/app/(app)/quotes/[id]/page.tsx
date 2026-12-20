@@ -28,6 +28,7 @@ import { PROPERTY_ORDER, addressOption } from "@/lib/properties";
 import { WORK_DESC_LOCKED } from "@/lib/work-description";
 import { ghlReady } from "@/lib/highlevel";
 import { QuoteTextButton } from "@/components/quote-text-button";
+import { StartGate } from "@/components/start-gate";
 
 const PERGOLA_PREFIX: Record<string, string> = { postColor: "Posts", rafterColor: "Rafters", ceilingColor: "Ceiling", fanSpots: "Fans", lightSpots: "Lights" };
 const UNIT: Record<string, string> = { EACH: "each", SQFT: "sq ft", LINFT: "lin ft", HOUR: "hour" };
@@ -125,6 +126,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
 
   return (
     <div className="space-y-4 max-w-6xl">
+      <StartGate customerId={q.customerId} userId={session.user.id} tool="quote" />
       <div className="flex flex-wrap gap-3 justify-between items-start">
         <div>
           <p className="text-sm text-slate-500">Quote #{q.number} · <Link href={`/customers/${q.customerId}`} className="text-violet-700 hover:underline">{q.customer.displayName}</Link>

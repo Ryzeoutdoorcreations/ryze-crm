@@ -8,6 +8,7 @@ import { EMPTY_DESIGN, MAX_PERGOLAS, pergolasOf } from "@/lib/pergola-design";
 import { PergolaDesigner } from "@/components/pergola/pergola-designer";
 import { savePergolaDesign } from "./actions";
 import { designOption } from "@/lib/option-designs";
+import { StartGate } from "@/components/start-gate";
 
 export const metadata = { title: "Pergola designer" };
 
@@ -32,6 +33,7 @@ export default async function PergolaDesignerPage({ params, searchParams }: { pa
   const optName = opt.count > 1 ? ` · ${opt.name}` : "";
   return (
     <div className="mx-auto max-w-7xl">
+      <StartGate customerId={q.customerId} userId={session.user.id} tool="design" />
       <PergolaDesigner key={`${opt.id}-${n}`} initial={list[n] ?? EMPTY_DESIGN} choices={choices} save={save} readOnly={readOnly}
         backHref={`/quotes/${q.id}?option=${opt.id}`} title={`Quote #${q.number}${optName} · ${q.customer.displayName}`} heading={list.length > 1 || n > 0 ? `Pergola ${n + 1}` : undefined} />
     </div>

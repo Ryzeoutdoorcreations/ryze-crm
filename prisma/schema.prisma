@@ -418,6 +418,11 @@ model Appointment {
   startedLng     Float?
   /// The tap was saved on the phone with no signal and uploaded later, so the time is the phone's clock
   startedOffline Boolean   @default(false)
+  /// How the start was recorded (David 2026-12-20): button (customer page), home, calendar, alert (the "At X's? Tap to start"
+  /// phone alert), or drawing / quote / design when the rep opened one of those first and that started it.
+  startedVia     String?
+  /// When the "At X's? Tap to start" phone alert went out (sent once, src/lib/start-alerts.ts)
+  startAlertAt   DateTime?
 
   @@index([startAt])
   @@index([customerId])

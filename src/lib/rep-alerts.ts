@@ -31,13 +31,15 @@ export type RepAlertConfig = {
   morning: boolean;
   /** Arizona time for the morning summary */
   morningAt: string;
+  /** "At X's? Tap to start" before each sales appointment (David 2026-12-20, src/lib/start-alerts.ts) */
+  startAlert: boolean;
 };
 
-export const DEFAULT_REP_ALERTS: RepAlertConfig = { onAssign: true, onMove: true, morning: true, morningAt: "06:30" };
+export const DEFAULT_REP_ALERTS: RepAlertConfig = { onAssign: true, onMove: true, morning: true, morningAt: "06:30", startAlert: true };
 
 export function normalizeRepAlerts(v: Partial<RepAlertConfig> | null | undefined): RepAlertConfig {
   const c = { ...DEFAULT_REP_ALERTS, ...(v ?? {}) };
-  return { onAssign: c.onAssign !== false, onMove: c.onMove !== false, morning: c.morning !== false,
+  return { onAssign: c.onAssign !== false, onMove: c.onMove !== false, morning: c.morning !== false, startAlert: c.startAlert !== false,
     morningAt: typeof c.morningAt === "string" && HHMM.test(c.morningAt) ? c.morningAt : DEFAULT_REP_ALERTS.morningAt };
 }
 

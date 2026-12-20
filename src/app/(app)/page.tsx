@@ -9,6 +9,7 @@ import { quoteOfTheDay } from "@/lib/daily-quote";
 import { azMidnight, addDays } from "@/lib/day-map";
 import { checkinsDueWhere } from "@/lib/no-sale";
 import { AppUpdatePrompt } from "@/components/app-update-prompt";
+import { canStartNow } from "@/lib/appointment-start";
 
 const AZ = "America/Phoenix";
 const time = (d: Date) => d.toLocaleTimeString("en-US", { timeZone: AZ, hour: "numeric", minute: "2-digit" });
@@ -85,12 +86,17 @@ export default async function Home() {
             <section className="rounded-2xl border border-slate-200 bg-white p-4">
               <h2 className="font-semibold text-slate-900">Your appointments today</h2>
               <ul className="mt-2 divide-y divide-slate-100">{appts.map((a) => (
-                <li key={a.id}><Link href={`/customers/${a.customer.id}?appt=${a.id}`} data-tour={a.customer.isTest ? "practice-appt" : undefined} className="flex items-center gap-3 py-3">
+                <li key={a.id} className="flex items-center gap-2"><Link href={`/customers/${a.customer.id}?appt=${a.id}`} data-tour={a.customer.isTest ? "practice-appt" : undefined} className="flex min-w-0 flex-1 items-center gap-3 py-3">
                   <span className="w-20 shrink-0 font-semibold tabular-nums text-violet-700">{time(a.startAt)}</span>
                   <span className="min-w-0"><span className="block truncate font-medium text-slate-900">{a.customer.displayName}{a.customer.isTest && <span className="ml-1.5 rounded-full bg-violet-100 px-2 py-0.5 text-xs font-medium text-violet-800">🎓 Practice</span>}</span>
                     {a.assignedToId !== user.id && <span className="block truncate text-xs font-medium text-indigo-700">Shadowing {a.assignedTo?.name ?? "(no rep yet)"}</span>}
                     <span className="block truncate text-sm text-slate-500">{[a.customer.billingStreet1, a.customer.billingCity].filter(Boolean).join(", ")}</span></span>
-                </Link></li>))}</ul>
+                </Link>
+                {/* Quick Start for the rep's own appointment (David 2026-12-20: tap it when you pull up). */}
+                {a.assignedToId === user.id && (a.startedAt
+                  ? <span className="shrink-0 rounded-full bg-green-100 px-2.5 py-1 text-xs font-semibold text-green-800">▶ {time(a.startedAt)}</span>
+                  : canStartNow(a) && <Link href={`/start/${a.id}?from=home`} className="shrink-0 rounded-lg bg-green-600 px-3 py-2 text-sm font-semibold text-white shadow-sm active:bg-green-800">▶ Start</Link>)}
+                </li>))}</ul>
             </section>)}
           {tasks.length > 0 && (
             <section className="rounded-2xl border border-slate-200 bg-white p-4">

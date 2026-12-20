@@ -4,14 +4,17 @@ import { useRouter } from "next/navigation";
 import { saveOrQueue } from "@/lib/offline/sync";
 import { useOutbox } from "@/components/offline/offline-status";
 import { getPos } from "@/components/events/locate";
+import type { StartVia } from "@/lib/appointment-start";
 
 /**
  * "Start appointment" for the rep at the house (David 2026-12-16). One tap, then "Yes, I'm here": the time (and where the
  * phone is) is saved once so managers can see if they were on time. With no signal it saves on the phone and uploads later.
  */
-export function StartAppointment({ appointmentId, customer, booked }: { appointmentId: string; customer: string; /** "6:00 PM" */ booked: string }) {
+export function StartAppointment({ appointmentId, customer, booked, via = "button", open = false, then }: { appointmentId: string; customer: string; /** "6:00 PM" */ booked: string;
+  /** Where they tapped it (saved with the start) */ via?: StartVia; /** Skip the first button and go straight to "Are you at the house?" */ open?: boolean;
+  /** Page to go to once it's started (e.g. the customer) */ then?: string }) {
   const router = useRouter();
-  const [ask, setAsk] = useState(false);
+  const [ask, setAsk] = useState(open);
   const [busy, setBusy] = useState<"" | "locating" | "saving">("");
   const [error, setError] = useState("");
   const queued = useOutbox().find((i) => i.kind === "appt_start" && i.payload.appointmentId === appointmentId);
@@ -21,11 +24,12 @@ export function StartAppointment({ appointmentId, customer, booked }: { appointm
     // A quick location fix (shorter than clock-in's): the time matters most, so don't keep them waiting at the door.
     const pos = await getPos(6000, 50);
     setBusy("saving");
-    const r = await saveOrQueue("appt_start", { appointmentId, ...(pos ? { lat: pos.lat, lng: pos.lng } : {}) }, `${customer}: started appointment`, `start:${appointmentId}`);
+    const r = await saveOrQueue("appt_start", { appointmentId, via, ...(pos ? { lat: pos.lat, lng: pos.lng } : {}) }, `${customer}: started appointment`, `start:${appointmentId}`);
     setBusy("");
     if (r.status === "error") { setError(r.error); return; }
     setAsk(false);
-    if (r.status === "sent") router.refresh();
+    if (then) router.replace(then);
+    else if (r.status === "sent") router.refresh();
   };
 
   if (queued) return (
@@ -47,8 +51,9 @@ export function StartAppointment({ appointmentId, customer, booked }: { appointm
             <button type="button" disabled={!!busy} onClick={start}
               className="rounded-lg bg-green-600 px-3 py-3.5 text-base font-semibold text-white shadow-sm active:bg-green-800 disabled:opacity-60">
               {busy === "locating" ? "Finding you…" : busy === "saving" ? "Saving…" : "Yes, start now"}</button>
-            <button type="button" disabled={!!busy} onClick={() => setAsk(false)}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-3.5 text-base text-slate-700">Not yet</button>
+            {open && then ? <a href={then} className="rounded-lg border border-slate-300 bg-white px-3 py-3.5 text-center text-base text-slate-700">Not yet</a> : (
+              <button type="button" disabled={!!busy} onClick={() => setAsk(false)}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-3.5 text-base text-slate-700">Not yet</button>)}
           </div>
         </div>
       )}

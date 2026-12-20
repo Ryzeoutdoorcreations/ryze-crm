@@ -108,7 +108,7 @@ export async function runConfirmationsNow() {
 export async function saveRepAlerts(f: FormData) {
   const { user } = await requireAccess("automations", "edit");
   const { saveRepAlertConfig } = await import("@/lib/rep-alerts");
-  await saveRepAlertConfig({ onAssign: f.get("onAssign") === "on", onMove: f.get("onMove") === "on", morning: f.get("morning") === "on", morningAt: str(f, "morningAt") }, user.id);
+  await saveRepAlertConfig({ onAssign: f.get("onAssign") === "on", onMove: f.get("onMove") === "on", morning: f.get("morning") === "on", morningAt: str(f, "morningAt"), startAlert: f.get("startAlert") === "on" }, user.id);
   revalidatePath("/settings/automations");
   redirect(`/settings/automations?ok=${encodeURIComponent("Rep appointment alerts saved.")}#rep-alerts`);
 }

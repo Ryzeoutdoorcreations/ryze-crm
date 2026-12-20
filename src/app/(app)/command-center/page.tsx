@@ -40,6 +40,7 @@ export default async function CommandCenter({ searchParams }: { searchParams: Pr
     getSetting("agents.stopAll"),
     db.businessAlert.count({ where: { status: "dismissed" } }),
   ]);
+  const agentRows = await db.agent.findMany({ select: { key: true, enabled: true, schedule: true } });
   const m = (snap?.data ?? null) as Metrics | null;
   const elapsed = monthElapsed();
   const target = (key: string, userId = "") => targets.find((t) => t.key === key && t.userId === userId)?.value ?? null;
@@ -52,7 +53,7 @@ export default async function CommandCenter({ searchParams }: { searchParams: Pr
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-2xl font-bold text-slate-900">AI Command Center</h1>
-          <p className="text-sm text-slate-600">Verified numbers, targets and rule alerts. Agents are off; nothing is sent to anyone.</p>
+          <p className="text-sm text-slate-600">Verified numbers, targets, rule alerts and your AI department managers.</p>
         </div>
         <form action={stopAllAction} className="shrink-0">
           <input type="hidden" name="stop" value={isStopped ? "0" : "1"} />
@@ -159,7 +160,7 @@ export default async function CommandCenter({ searchParams }: { searchParams: Pr
           {AGENTS.map((a) => a.built ? (
             <Link key={a.name} href={`/command-center/agents/${a.key}`} className="rounded-xl border border-slate-200 bg-white p-4 hover:border-violet-300">
               <p className="font-semibold text-slate-900">{a.name}</p><p className="text-sm text-slate-600">{a.title}</p>
-              <p className="mt-2 text-xs text-slate-500">Off · shadow mode · free mock preview{isStopped ? " · stopped" : ""}</p>
+              <p className="mt-2 text-xs text-slate-500">{(() => { const r = agentRows.find((x) => x.key === a.key); return !r?.enabled ? "Off" : r.schedule === "daily_6am" ? "On · daily 6 AM report" : "On · manual only"; })()}{isStopped ? " · stopped" : ""}</p>
             </Link>
           ) : (
             <div key={a.name} className="rounded-xl border border-dashed border-slate-300 bg-white p-4 opacity-80">

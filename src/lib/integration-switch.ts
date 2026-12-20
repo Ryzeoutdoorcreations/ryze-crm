@@ -18,7 +18,7 @@ export const INTEGRATIONS = {
   stripe: { name: "Stripe", env: ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"], settings: [] },
   goodleap: { name: "GoodLeap", env: ["GOODLEAP_ORG_ID", "GOODLEAP_ORG_KEY", "GOODLEAP_BASE_URL"], settings: ["goodleap.categoryId", "goodleap.submitterEmail"] },
   arcsite: { name: "ArcSite", env: ["ARCSITE_API_TOKEN", "ARCSITE_WEBHOOK_SECRET"], settings: ["arcsite.projectOwner"] },
-  siro: { name: "Siro", env: ["SIRO_CLIENT_ID", "SIRO_CLIENT_SECRET", "SIRO_WEBHOOK_SECRET"], settings: [] },
+  siro: { name: "Siro", env: ["SIRO_CLIENT_ID", "SIRO_CLIENT_SECRET", "SIRO_WEBHOOK_SECRET"], settings: ["siro.integrationConnectionId"] },
   highlevel: { name: "HighLevel", env: ["GHL_TOKEN", "GHL_LOCATION_ID", "GHL_API_VERSION"], settings: [] },
   googlecalendar: { name: "Google Calendar", env: ["GOOGLE_CALENDAR_CLIENT_ID", "GOOGLE_CALENDAR_CLIENT_SECRET"], settings: [] },
   googleads: { name: "Google Ads + LSA", env: ["GOOGLE_ADS_CLIENT_ID", "GOOGLE_ADS_CLIENT_SECRET", "GOOGLE_ADS_DEVELOPER_TOKEN"], settings: ["googleads.tokens", "googleads.config", "googleads.lastRun"] },

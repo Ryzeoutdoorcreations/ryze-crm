@@ -78,6 +78,11 @@ export const SETTING_DEFAULTS = {
   "contracts.cashDepositPercent": 50, // David 2026-11-28: deposit when paying by card/check, due at signing (% of the contract price)
   "arcsite.priceSource": "arcsite", // "arcsite" = keep the rep's ArcSite prices; "pricebook" = re-price matched lines from the price book
   "arcsite.projectOwner": "",
+  // Siro (David 2026-12-20): the integration connection ID from Siro's web app (Integrations page). Used by the Start recording
+  // link and to link unlinked recordings to their appointment. Edit in Settings > Integrations > Siro.
+  "siro.integrationConnectionId": "",
+  // Siro user id → RyzeOS user id, learned automatically from recordings Siro linked itself (JSON). src/lib/siro-match.ts
+  "siro.userMap": "",
   // Site drawings (2026-12-03): default price book items per shape type, as JSON {"turf":[{"productId":"…","basis":"measure","factor":1}]}. Set from the drawing screen.
   "drawings.kits": "",
   // Custom drawing shapes (Settings > Drawing shapes, David 2026-12-03): JSON [{ id, name, data: DrawingData, productIds, updatedAt }]

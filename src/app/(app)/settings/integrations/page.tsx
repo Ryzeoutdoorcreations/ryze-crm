@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { requireAccess } from "@/lib/auth";
 import { redirect } from "next/navigation";
-import { ghlAddLeadsAction, arcsiteOwnerAction, arcsitePullAction, goodleapCategoryAction, googleAdsAccountAction, googleAdsDisconnectAction, googleAdsSyncAction, integrationSwitchAction, metaAdsAccountAction, metaAdsLeadSourceAction, metaAdsSyncAction, quickbooksConfigAction, quickbooksDisconnectAction, quickbooksSyncAction, siroPushUpcomingAction, testEmailAction, testTextAction } from "./actions";
+import { ghlAddLeadsAction, arcsiteOwnerAction, arcsitePullAction, siroConnectionAction, goodleapCategoryAction, googleAdsAccountAction, googleAdsDisconnectAction, googleAdsSyncAction, integrationSwitchAction, metaAdsAccountAction, metaAdsLeadSourceAction, metaAdsSyncAction, quickbooksConfigAction, quickbooksDisconnectAction, quickbooksSyncAction, siroPushUpcomingAction, testEmailAction, testTextAction } from "./actions";
 import { qboStatus } from "@/lib/quickbooks";
 import { gcalConnections, gcalKeysSet, gcalRedirectUri } from "@/lib/google-calendar";
 import { adsRedirectUri, adsStatus } from "@/lib/google-ads";
@@ -15,6 +15,7 @@ import { patriotHookKey, patriotStatus } from "@/lib/patriot";
 import { headers } from "next/headers";
 import { getSetting } from "@/lib/settings";
 import { siroStatus } from "@/lib/siro";
+import { parseUserMap } from "@/lib/siro-match";
 import { db } from "@/lib/db";
 import { arcsiteStatus } from "@/lib/arcsite";
 import { ghlStatus } from "@/lib/highlevel";
@@ -138,6 +139,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
     live("goodleap", goodleapStatus), getSetting("goodleap.categoryId"), Promise.resolve(""), getSetting("arcsite.projectOwner"),
     live("email", emailStatus), live("stripe", stripeStatus), live("patriot", patriotStatus), headers()]);
   const qb = await live("quickbooks", qboStatus);
+  const [siroConn, siroReps] = await Promise.all([getSetting("siro.integrationConnectionId"), getSetting("siro.userMap").then((m) => Object.keys(parseUserMap(m)).length)]);
   const ads = await live("googleads", adsStatus);
   const meta = await live("metaads", metaStatus);
   const leadSourceList = meta && !meta.blocked ? await db.leadSource.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [];
@@ -247,6 +249,13 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
         <p className="text-sm text-slate-600">Every sales appointment booked, assigned, moved or cancelled here is sent to Siro, so the rep&apos;s recording links to it. When Siro finishes a recording, its summary and a link to listen show on the customer&apos;s page and in the deal&apos;s activity.</p>
         <p className="text-sm text-slate-600">Recordings received: <b>{recCount}</b>{lastRec && <> · last one {lastRec.createdAt.toLocaleString("en-US", { timeZone: "America/Phoenix", dateStyle: "medium", timeStyle: "short" })}</>}</p>
         <p className="text-sm text-slate-600">Webhook address for Siro: <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs select-all">{SITE}/api/public/siro</code></p>
+        <form action={siroConnectionAction} className="space-y-1 border-t border-slate-100 pt-3">
+          <label className="block text-xs text-slate-600">Integration connection ID (Siro web app › Integrations)
+            <input name="connectionId" defaultValue={siroConn} placeholder="e.g. conn-1a2b3c" autoComplete="off" className="mt-1 block w-full max-w-sm rounded-md border border-slate-300 px-2 py-1.5 font-mono text-sm" /></label>
+          <button className="rounded-md bg-violet-700 px-4 py-1.5 text-sm font-medium text-white">Save</button>
+          {siroConn ? <p className="text-xs text-slate-600">The Start recording in Siro button ties each recording to its appointment. If Siro still can&apos;t link one, RyzeOS links it to the rep&apos;s appointment, but only when exactly one appointment of theirs fits the recording time; anything unclear stays unlinked for you to link in Siro. Reps RyzeOS recognises in Siro so far: <b>{siroReps}</b> (learned from each rep&apos;s recordings that Siro linked itself).</p>
+            : <p className="text-xs text-amber-800">Without this, the Start recording button opens Siro but can&apos;t tie the recording to the appointment, and unlinked recordings aren&apos;t linked automatically.</p>}
+        </form>
         {r.ok && (
           <form action={siroPushUpcomingAction} className="border-t border-slate-100 pt-3">
             <button className="rounded-md bg-violet-700 px-4 py-1.5 text-sm font-medium text-white">Send upcoming appointments to Siro</button>

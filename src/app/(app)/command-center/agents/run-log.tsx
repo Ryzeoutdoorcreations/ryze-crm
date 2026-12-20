@@ -2,7 +2,7 @@ import type { AgentRun } from "@prisma/client";
 
 const RUN_STATUS: Record<string, string> = {
   ok: "bg-emerald-100 text-emerald-800", skipped: "bg-slate-100 text-slate-700", refused: "bg-amber-100 text-amber-900",
-  rejected: "bg-red-100 text-red-800", error: "bg-red-100 text-red-800",
+  rejected: "bg-red-100 text-red-800", error: "bg-red-100 text-red-800", running: "bg-violet-100 text-violet-800",
 };
 const money = (micros: number) => `$${(micros / 1_000_000).toFixed(2)}`;
 

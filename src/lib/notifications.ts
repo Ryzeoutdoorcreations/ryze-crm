@@ -10,7 +10,7 @@ import { normalizeAlertRoles, type AlertKey, type AlertRoleConfig } from "./aler
 
 export const ALERT_ROLES_KEY = "notifications.roles";
 
-export type NotificationKind = "lead" | "text_reminder" | "quote" | "job_complete" | "approval" | "approval_decision" | "service_request" | "message_report" | "change_order" | "social" | "pergola" | "onboarding" | "appointment" | "task" | "payment" | "event" | "brief" | "sub_invoice" | "bug";
+export type NotificationKind = "lead" | "text_reminder" | "quote" | "job_complete" | "approval" | "approval_decision" | "service_request" | "message_report" | "change_order" | "social" | "pergola" | "onboarding" | "appointment" | "task" | "payment" | "event" | "brief" | "sub_invoice" | "bug" | "agent";
 
 const KEEP_DAYS = 90;
 

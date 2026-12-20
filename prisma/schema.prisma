@@ -3572,8 +3572,11 @@ model Agent {
   maxInputTokens   Int      @default(20000)
   /// Extra instructions the Owner adds on top of the built-in ones
   instructions     String   @default("")
-  /// Always null (off) in this build: no schedule runs agents yet.
+  /// "daily_6am" = the 6 AM Arizona report (netlify/functions/agents-daily.mts); null = manual only.
   schedule         String?
+  /// 1 observe and report, 2 analyze and recommend (David 2026-12-19: all agents start here), 3 prepare actions for
+  /// approval, 4 execute authorized routine actions. Levels 3 and 4 are not built: the runner caps at 2.
+  authorityLevel   Int      @default(2)
   updatedById      String?
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
@@ -3601,6 +3604,10 @@ model AgentRun {
   cacheWrite   Int       @default(0)
   /// Millionths of a dollar (1,000,000 = $1)
   costMicros   Int       @default(0)
+  /// While status is "running": the worst-case cost held against the budget, so two runs at once can't pass the cap
+  reservedMicros Int     @default(0)
+  /// While running: what the background worker sends to Claude (and the facts for the number check). Cleared after.
+  request      Json?
   ms           Int       @default(0)
   startedById  String?
   startedAt    DateTime  @default(now())
@@ -3627,5 +3634,60 @@ model AgentReport {
   problems  String[] @default([])
   createdAt DateTime @default(now())
 
+  @@index([agentKey, createdAt])
+}
+
+/// Things the Owner has taught an agent (David 2026-12-19). Only a person creates or changes these; agents never do.
+/// permanent = always followed; temporary = followed until expiresAt.
+model AgentMemory {
+  id          String    @id @default(cuid())
+  agentKey    String
+  text        String
+  kind        String    @default("permanent")
+  expiresAt   DateTime?
+  /// false = deleted (kept for the history)
+  active      Boolean   @default(true)
+  /// manual, feedback (made from a 👎 correction)
+  source      String    @default("manual")
+  createdById String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  versions    AgentMemoryVersion[]
+
+  @@index([agentKey, active])
+}
+
+/// Every change to a memory: what it said, who changed it and when.
+model AgentMemoryVersion {
+  id        String      @id @default(cuid())
+  memoryId  String
+  memory    AgentMemory @relation(fields: [memoryId], references: [id], onDelete: Cascade)
+  /// create, edit, delete, restore
+  action    String
+  text      String
+  kind      String
+  expiresAt DateTime?
+  byId      String?
+  at        DateTime    @default(now())
+
+  @@index([memoryId, at])
+}
+
+/// 👍 / 👎 on one line of a report, with the Owner's reason. Recent notes go into the agent's next run.
+model AgentFeedback {
+  id          String   @id @default(cuid())
+  agentKey    String
+  reportId    String
+  itemIndex   Int
+  /// The report line as it was, so the note still makes sense later
+  itemText    String
+  verdict     String
+  note        String   @default("")
+  /// Set when the Owner turned this correction into a permanent memory
+  memoryId    String?
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  @@unique([reportId, itemIndex])
   @@index([agentKey, createdAt])
 }

@@ -3,15 +3,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  AGENT_DEFAULTS, AGENTS_CAN_ENABLE, budgetCheck, budgetUsedPct, checkReport, factsHash, mockReport, numbersIn, parseReport, usageMicros, worstCaseMicros, type Fact,
+  AGENT_DEFAULTS, AGENTS_CAN_ENABLE, budgetCheck, budgetUsedPct, checkReport, effectiveLevel, factsHash, mockReport, newThresholds, numbersIn, parseReport, systemPrompt,
+  usageMicros, worstCaseMicros, type Fact,
 } from "../src/lib/agents/core";
 import { apexFacts, atlasFacts, crewOverlaps, stuckJobs, type OpsInput, type OpsVisit, type SalesSnapshot } from "../src/lib/agents/facts";
 
 const DAY = 86_400_000, HOUR = 3_600_000;
 const now = new Date("2026-12-16T19:00:00Z"); // noon Arizona, Dec 16 (exactly half the month gone)
 
-test("every agent is locked off in this build, and only APEX and ATLAS exist", () => {
-  assert.equal(AGENTS_CAN_ENABLE, false);
+test("agents can be switched on (David 2026-12-19), only APEX and ATLAS exist, levels capped at 2", () => {
+  assert.equal(AGENTS_CAN_ENABLE, true);
+  assert.equal(effectiveLevel(4), 2);
+  assert.equal(effectiveLevel(1), 1);
+  assert.equal(effectiveLevel(0), 2);
   assert.deepEqual(AGENT_DEFAULTS.map((a) => a.key), ["apex", "atlas"]);
 });
 
@@ -25,10 +29,10 @@ test("cost: list prices per million tokens, cache reads at a tenth, writes at 1.
   assert.equal(worstCaseMicros("claude-sonnet-5-5", 20_000, 2_000), 70_000);
 });
 
-test("budget: $0 means no calls; refused when the worst case passes what's left", () => {
+test("budget: company $0 = no calls; agent limit optional; refused when the worst case passes what's left", () => {
   const base = { agentBudgetUsd: 10, agentSpentMicros: 0, companyBudgetUsd: 50, companySpentMicros: 0 };
   assert.deepEqual(budgetCheck(base, 70_000), { ok: true });
-  assert.equal(budgetCheck({ ...base, agentBudgetUsd: 0 }, 1).ok, false);
+  assert.deepEqual(budgetCheck({ ...base, agentBudgetUsd: 0, agentSpentMicros: 99_000_000 }, 1), { ok: true }, "no own limit: shares the company cap");
   assert.equal(budgetCheck({ ...base, companyBudgetUsd: 0 }, 1).ok, false);
   const a = budgetCheck({ ...base, agentSpentMicros: 9_950_000 }, 70_000);
   assert.equal(a.ok, false);
@@ -167,4 +171,30 @@ test("ATLAS facts: installs, no PO, late PO, permits, owed; mock report passes t
   assert.match(String(get("polate1")), /PO #77 \(Ewing\)/);
   const r = mockReport(AGENT_DEFAULTS[1], f);
   assert.deepEqual(checkReport(r, f), []);
+});
+
+test("spending alerts: 50, 75, 90 and 100%, each once a month", () => {
+  assert.deepEqual(newThresholds(49, []), []);
+  assert.deepEqual(newThresholds(76, []), [50, 75]);
+  assert.deepEqual(newThresholds(91, [50, 75]), [90]);
+  assert.deepEqual(newThresholds(100, [50, 75, 90]), [100]);
+  assert.deepEqual(newThresholds(100, [50, 75, 90, 100]), []);
+});
+
+test("prompt: memories, temporary end dates, the owner's corrections and the level rule", () => {
+  const p = systemPrompt(AGENT_DEFAULTS[1], "Focus on Tucson.", 2,
+    [{ text: "Materials must arrive 2 days before install.", kind: "permanent", expiresAt: null }, { text: "Joe is out this week.", kind: "temporary", expiresAt: new Date("2026-12-24T06:59:59Z") }],
+    [{ verdict: "down", itemText: "Job #12 is stuck", note: "It's on hold on purpose" }]);
+  assert.match(p, /Focus on Tucson/);
+  assert.match(p, /Materials must arrive 2 days/);
+  assert.match(p, /Joe is out this week\. \(until Dec 23\)/);
+  assert.match(p, /Wrong or unhelpful: "Job #12 is stuck" Owner's note: It's on hold on purpose/);
+  assert.match(p, /authority level is 2/);
+  assert.match(systemPrompt(AGENT_DEFAULTS[0], "", 1), /authority level is 1.*Do not write recommendation items/);
+});
+
+test("number check accepts numbers the owner wrote in memories", () => {
+  const r = { headline: "Materials late.", items: [{ label: "recommendation" as const, text: "Deliver 2 days before install, per your rule.", facts: ["sales.revenue"] }] };
+  assert.equal(checkReport(r, facts).length, 1);
+  assert.deepEqual(checkReport(r, facts, ["Materials must arrive 2 days before install."]), []);
 });

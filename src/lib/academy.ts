@@ -144,5 +144,5 @@ export function gradeQuiz(quiz: Quiz, answers: number[]) {
   return { right, total: quiz.questions.length, score: quiz.questions.length ? Math.round((right / quiz.questions.length) * 100) : 100 };
 }
 
-/** Discount authority (David 2026-12-06): reps up to 7% total, MOD approval above 7%, never above 15%. Training only. */
+/** Discount authority (David 2026-12-06): reps up to 10% total, MOD approval above 10%, above 15% only with David or a Super Admin. Training only. */
 export const DISCOUNT = { rep: 7, max: 15 } as const;

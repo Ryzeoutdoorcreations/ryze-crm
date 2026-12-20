@@ -13,7 +13,7 @@ import type { AsmCourse } from "./advanced";
 export const CULTURE_VERSION = "2026-12-07";
 export const CULTURE_PROGRAM = { key: "culture", title: "Company Culture and Onboarding", certificate: "Ryze Culture Certified", summary: "Who Ryze is, the five core values, the Ryze mentality, how the company is organized, professional standards for independent contractors, the customer experience, communication and teamwork, RyzeOS and onboarding, practiced in Onyx situational simulations." };
 /** Confirmed guidance from the curriculum (for the evaluator and Onyx). */
-export const CULTURE_GUIDANCE = "Ryze describes the relevant workers as 1099 independent contractors. This is not a legal classification determination or an employment handbook. Planned unavailability: request at least two weeks advance notice when possible for coordination, not PTO approval. Required Ryze-branded gear is purchased via the company-designated apparel website; use an existing verified link if available, otherwise refer to the authorized onboarding contact. No PTO program. Exclude compensation, HR policies, attendance penalties and disciplinary procedures. Do not infer contractors work without compensation. Do not add new agreement terms, fixed hours, mandatory work methods or payroll rules. Management should review contractor arrangements and applicable law separately.\n\nsales rep discount up to 7%, MOD maximum 15% total; mandatory MOD contact on independently unclosed appointments before leaving, respecting customer boundaries; no physical samples left with customers; independent design approximately 15–20 minutes; post-close questions on successful sales. Existing approved product and sales curriculum remains authoritative for technical specifics.\n\nCompany-designated apparel website (provided by David, verified link): https://ryzeoutdoorcreations.myshopify.com/";
+export const CULTURE_GUIDANCE = "Ryze describes the relevant workers as 1099 independent contractors. This is not a legal classification determination or an employment handbook. Planned unavailability: request at least two weeks advance notice when possible for coordination, not PTO approval. Required Ryze-branded gear is purchased via the company-designated apparel website; use an existing verified link if available, otherwise refer to the authorized onboarding contact. No PTO program. Exclude compensation, HR policies, attendance penalties and disciplinary procedures. Do not infer contractors work without compensation. Do not add new agreement terms, fixed hours, mandatory work methods or payroll rules. Management should review contractor arrangements and applicable law separately.\n\nsales rep discount up to 10%, MOD maximum 15% total; mandatory MOD contact on independently unclosed appointments before leaving, respecting customer boundaries; no physical samples left with customers; independent design approximately 15–20 minutes; post-close questions on successful sales. Existing approved product and sales curriculum remains authoritative for technical specifics.\n\nCompany-designated apparel website (provided by David, verified link): https://ryzeoutdoorcreations.myshopify.com/";
 export type CultureSim = { key: string; title: string; level: string; style: string; situation: string; opening: string; expected: string; course: string; order: number };
 
 export const CULTURE_COURSES: AsmCourse[] = [
@@ -1217,7 +1217,7 @@ export const CULTURE_COURSES: AsmCourse[] = [
       "steps": [
        {
         "title": "",
-        "body": "MOD supports closing and approved pricing. Reps may authorize up to 7%; MOD may authorize up to 15% total. Unsold appointments require MOD contact before leaving."
+        "body": "MOD supports closing and approved pricing. Reps may authorize up to 10%; MOD may authorize up to 15% total. Unsold appointments require MOD contact before leaving."
        },
        {
         "title": "Practical application",
@@ -1235,7 +1235,7 @@ export const CULTURE_COURSES: AsmCourse[] = [
           "When the representative cannot close independently"
          ],
          "answer": 3,
-         "explain": "MOD supports closing and approved pricing. Reps may authorize up to 7%; MOD may authorize up to 15% total. Unsold appointments require MOD contact before leaving."
+         "explain": "MOD supports closing and approved pricing. Reps may authorize up to 10%; MOD may authorize up to 15% total. Unsold appointments require MOD contact before leaving."
         }
        ]
       },

@@ -7,6 +7,7 @@ import "server-only";
  */
 import { db } from "../db";
 import { counted } from "../leaderboard";
+import { readinessFrom } from "../contracts";
 import { CADENCE_DAYS, evaluateCycle, nextContactTime, type Cycle } from "./cycle";
 
 const DAY = 86_400_000;
@@ -26,13 +27,18 @@ export async function carterShadow(now = new Date()) {
     select: { id: true, endAt: true, customerId: true, opportunityId: true, assignedToId: true, assignedTo: { select: { name: true } },
       customer: { select: { displayName: true, textOptOut: true } },
       opportunity: { select: { value: true, lostReason: true, stage: { select: { isLost: true, isWon: true, name: true } },
-        contracts: { where: counted({ lt: new Date("9999-12-31T00:00:00Z") }), select: { signedAt: true }, orderBy: { signedAt: "asc" }, take: 1 },
+        contracts: { where: counted({ lt: new Date("9999-12-31T00:00:00Z") }), orderBy: { signedAt: "asc" }, take: 1,
+          select: { signedAt: true, quoteId: true, status: true, depositWaiver: true, depositAmount: true, paymentMethod: true, financingApprovedAt: true, financingLender: true, installAt: true,
+            invoices: { where: { status: { not: "void" } }, select: { paid: true } } } },
         quotes: { where: { status: { notIn: ["archived"] } }, orderBy: { updatedAt: "desc" }, take: 1, select: { total: true } } } } },
   });
   // Latest appointment per deal only (a new completed appointment starts a new cycle).
   const seen = new Set<string>();
   const latest = appts.filter((a) => (seen.has(a.opportunityId!) ? false : (seen.add(a.opportunityId!), true)));
   const custIds = [...new Set(latest.map((a) => a.customerId))];
+  // GoodLeap loans for signed financing contracts, so "ready" follows the same rule as the contract screen.
+  const loanQuotes = latest.flatMap((a) => a.opportunity!.contracts).filter((c) => c.paymentMethod === "financing" && !c.financingLender).map((c) => c.quoteId);
+  const loans = loanQuotes.length ? await db.financingLoan.findMany({ where: { quoteId: { in: loanQuotes } }, select: { quoteId: true, status: true } }) : [];
   const [calls, texts] = await Promise.all([
     db.activity.findMany({ where: { customerId: { in: custIds }, type: { in: ["call", "contact_attempt"] }, occurredAt: { gte: from } }, select: { customerId: true, userId: true, occurredAt: true, body: true } }),
     db.textMessage.findMany({ where: { customerId: { in: custIds }, direction: "out", userId: { not: null }, sentAt: { gte: from } }, select: { customerId: true, userId: true, sentAt: true } }),
@@ -47,8 +53,13 @@ export async function carterShadow(now = new Date()) {
       ...calls.filter((c) => c.customerId === a.customerId && c.userId === rep && c.body?.startsWith("Sent a text")).map((c) => c.occurredAt)]
       .filter((d) => callsAfter[0] && d >= callsAfter[0]).sort((x, y) => +x - +y);
     const value = Number(o.quotes[0]?.total ?? 0) || Number(o.value);
+    // Audit 2026-12-20: a signed contract still waiting on its deposit or financing is "protected" (rep keeps it,
+    // Carter suspended), not sold. Reporting's sale rule is unchanged; this only affects the Carter board.
+    const k = o.contracts[0];
+    const ready = k ? readinessFrom(k, loans.filter((l) => l.quoteId === k.quoteId)).ready : false;
     const cycle = evaluateCycle({
-      completedAt: a.endAt, value, soldAt: o.contracts[0]?.signedAt ?? null,
+      completedAt: a.endAt, value, soldAt: k && ready ? k.signedAt : null,
+      pending: k && !ready && k.signedAt ? { since: k.signedAt } : null,
       closedReason: o.stage.isLost ? (o.lostReason || o.stage.name) : null,
       repCallAt: callsAfter[0] ?? null, repTextAfterCallAt: textsAfter[0] ?? null, callAnswered: answered,
     }, now);
@@ -69,9 +80,9 @@ export async function carterShadow(now = new Date()) {
     summary: {
       repExclusive: by("rep_exclusive").length, wouldTransfer: transfer.length, wouldTransferValue: Math.round(transfer.reduce((a, r) => a + r.value, 0)),
       completed90: transfer.filter((r) => r.carter && r.carter.day > 90).length,
-      sold: by("sold").length, closed: by("closed").length, hold: by("hold").length,
+      sold: by("sold").length, protected: by("protected").length, closed: by("closed").length, hold: by("hold").length,
       highValueAtRisk: rows.filter((r) => r.cycle.highValue && r.cycle.state === "rep_exclusive").length,
-      missedFollowUp: rows.filter((r) => r.cycle.followUp === "missed" && r.cycle.state !== "sold").length,
+      missedFollowUp: rows.filter((r) => r.cycle.followUp === "missed" && r.cycle.state !== "sold" && r.cycle.state !== "protected").length,
     },
   };
 }

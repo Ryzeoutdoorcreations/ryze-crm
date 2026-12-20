@@ -29,6 +29,7 @@ async function scorecardFacts(now: Date): Promise<Fact[]> {
   f.push({ key: "carter.wouldTransferValue", label: "Carter shadow: value of those deals", value: s.wouldTransferValue, unit: "usd" });
   f.push({ key: "carter.repExclusive", label: "Deals inside the rep's 72 hours", value: s.repExclusive, unit: "count" });
   f.push({ key: "carter.highValue", label: "$20K+ deals inside the rep's 72 hours", value: s.highValueAtRisk, unit: "count" });
+  f.push({ key: "carter.protected", label: "Signed deals still waiting on deposit or financing (rep keeps them)", value: s.protected, unit: "count" });
   f.push({ key: "carter.missedFollowUp", label: "Unsold deals where the rep missed the hour-48 call/text", value: s.missedFollowUp, unit: "count" });
   return f;
 }
@@ -45,7 +46,11 @@ async function apexInput(userId: string | null, now: Date): Promise<AgentInput> 
     db.businessAlert.findMany({ where: { status: "open" }, orderBy: [{ severity: "asc" }, { firstSeenAt: "asc" }], select: { id: true, rule: true, severity: true, title: true, link: true } }),
   ]);
   const extra = await scorecardFacts(now).catch((e) => { console.error("apex scorecard facts", e); return [] as Fact[]; });
-  return { day: azDay(now), facts: [...apexFacts(snap.data as unknown as SalesSnapshot, targets, alerts, now), ...extra], snapshotId: snap.id };
+  // Audit 2026-12-20: the 6 AM sales briefing goes out every day, even when the numbers didn't move. The date is a fact,
+  // so a new day never matches yesterday's hash; a second run on the same day with the same facts still skips.
+  const day = azDay(now);
+  const today: Fact = { key: "briefing.day", label: "Briefing date (Arizona)", value: day, unit: "text" };
+  return { day, facts: [today, ...apexFacts(snap.data as unknown as SalesSnapshot, targets, alerts, now), ...extra], snapshotId: snap.id };
 }
 
 /** ATLAS: open production jobs, crew visits in the next 14 days, permits, POs and finished jobs still owed. */

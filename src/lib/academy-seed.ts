@@ -19,6 +19,7 @@ import { DEFAULT_REQS } from "@/lib/academy-program";
 import { ASM_COURSES, ASM_PROGRAM, ASM_REFERENCES, ASM_SIMS, ASM_VERSION } from "@/lib/academy-curriculum/advanced";
 import { ASSUMPTIVE_COURSE, ASSUMPTIVE_REFERENCES, ASSUMPTIVE_SIMS, ASSUMPTIVE_VERSION } from "@/lib/academy-curriculum/assumptive";
 import { CULTURE_COURSES, CULTURE_PROGRAM, CULTURE_REFERENCES, CULTURE_SIMS, CULTURE_VERSION } from "@/lib/academy-curriculum/culture";
+import { mentionsOldPolicy, rewritePolicy } from "@/lib/academy-discount-policy";
 
 const FLAG = "academy.seeded";
 let ready = false;
@@ -43,7 +44,7 @@ function ryzeosCourses(): SeedCourse[] {
 
 export async function ensureAcademy() {
   if (ready) return;
-  if (await db.setting.findUnique({ where: { key: FLAG } })) { await ensureProductCurriculum(); await ensureSalesProgram(); await ensureAdvancedSales(); await ensureAssumptiveSelling(); await ensureContentAudit(); await ensureCultureProgram(); ready = true; return; }
+  if (await db.setting.findUnique({ where: { key: FLAG } })) { await ensureProductCurriculum(); await ensureSalesProgram(); await ensureAdvancedSales(); await ensureAssumptiveSelling(); await ensureContentAudit(); await ensureCultureProgram(); await patchDiscountLadder(); ready = true; return; }
   await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('academy.seeded'))`;
     if (await tx.setting.findUnique({ where: { key: FLAG } })) return;
@@ -88,6 +89,7 @@ export async function ensureAcademy() {
   await ensureAssumptiveSelling();
   await ensureContentAudit();
   await ensureCultureProgram();
+  await patchDiscountLadder();
   ready = true;
 }
 
@@ -156,6 +158,55 @@ async function patchSamplePolicy() {
     await db.academyLesson.update({ where: { id: r.id }, data: { summary: l.summary, steps: l.steps as unknown as Prisma.InputJsonValue, quiz: l.quiz as unknown as Prisma.InputJsonValue } });
   }
   await db.setting.create({ data: { key: FLAG2, value: { fixed: rows.length, at: new Date().toISOString() } } });
+}
+
+/**
+ * David 2026-12-20 (Apex/Carter governance): the discount ladder is rep up to 10%, MOD above 10% through 15%, David or
+ * a Super Admin above 15%; the old 7% rep rule is superseded. The curriculum source files already say this; this
+ * rewrites the Academy content already in the database once, with the same rules (src/lib/academy-discount-policy.ts).
+ * Only rows whose text actually changes are written. People's progress, quiz attempts and practice history stay.
+ */
+export async function patchDiscountLadder() {
+  const FLAG3 = "academy.patch.discount-ladder-2026-12-20";
+  if (await db.setting.findUnique({ where: { key: FLAG3 } })) return;
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const json = (v: unknown) => (v ?? undefined) as Prisma.InputJsonValue | undefined;
+  const counts = { lessons: 0, courses: 0, programs: 0, references: 0, scenarios: 0 };
+  for (const r of await db.academyLesson.findMany({ select: { id: true, summary: true, steps: true, quiz: true } })) {
+    if (!mentionsOldPolicy([r.summary, r.steps, r.quiz])) continue;
+    const next = rewritePolicy({ summary: r.summary, steps: r.steps, quiz: r.quiz });
+    if (same(next, { summary: r.summary, steps: r.steps, quiz: r.quiz })) continue;
+    await db.academyLesson.update({ where: { id: r.id }, data: { summary: next.summary, steps: json(next.steps)!, quiz: json(next.quiz) } });
+    counts.lessons++;
+  }
+  for (const r of await db.academyCourse.findMany({ select: { id: true, summary: true, exam: true, guide: true } })) {
+    if (!mentionsOldPolicy([r.summary, r.exam, r.guide])) continue;
+    const next = rewritePolicy({ summary: r.summary, exam: r.exam, guide: r.guide });
+    if (same(next, { summary: r.summary, exam: r.exam, guide: r.guide })) continue;
+    await db.academyCourse.update({ where: { id: r.id }, data: { summary: next.summary, exam: json(next.exam), guide: json(next.guide) } });
+    counts.courses++;
+  }
+  for (const r of await db.academyProgram.findMany({ select: { id: true, summary: true, requirements: true } })) {
+    const next = rewritePolicy({ summary: r.summary, requirements: r.requirements });
+    if (same(next, { summary: r.summary, requirements: r.requirements })) continue;
+    await db.academyProgram.update({ where: { id: r.id }, data: { summary: next.summary, requirements: json(next.requirements)! } });
+    counts.programs++;
+  }
+  for (const r of await db.academyReference.findMany({ select: { id: true, title: true, body: true } })) {
+    const next = rewritePolicy({ title: r.title, body: r.body });
+    if (same(next, { title: r.title, body: r.body })) continue;
+    await db.academyReference.update({ where: { id: r.id }, data: next });
+    counts.references++;
+  }
+  const SC = ["title", "persona", "objective", "expected", "wordTrack", "mistakes", "criteria", "opening", "hidden", "outcome"] as const;
+  for (const r of await db.academyScenario.findMany({ select: { id: true, title: true, persona: true, objective: true, expected: true, wordTrack: true, mistakes: true, criteria: true, opening: true, hidden: true, outcome: true } })) {
+    const cur = Object.fromEntries(SC.map((k) => [k, r[k]])) as Record<(typeof SC)[number], string>;
+    const next = rewritePolicy(cur);
+    if (same(next, cur)) continue;
+    await db.academyScenario.update({ where: { id: r.id }, data: next });
+    counts.scenarios++;
+  }
+  await db.setting.upsert({ where: { key: FLAG3 }, update: {}, create: { key: FLAG3, value: { ...counts, at: new Date().toISOString() } } });
 }
 
 const SP_FLAG = "academy.salesProgram";

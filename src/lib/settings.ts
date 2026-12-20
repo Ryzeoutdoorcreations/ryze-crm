@@ -78,6 +78,11 @@ export const SETTING_DEFAULTS = {
   "contracts.cashDepositPercent": 50, // David 2026-11-28: deposit when paying by card/check, due at signing (% of the contract price)
   "arcsite.priceSource": "arcsite", // "arcsite" = keep the rep's ArcSite prices; "pricebook" = re-price matched lines from the price book
   "arcsite.projectOwner": "",
+  // Siro (David 2026-12-20): the integration connection ID from Siro's web app (Integrations page). Used by the Start recording
+  // link and to link unlinked recordings to their appointment. Edit in Settings > Integrations > Siro.
+  "siro.integrationConnectionId": "",
+  // Siro user id → RyzeOS user id, learned automatically from recordings Siro linked itself (JSON). src/lib/siro-match.ts
+  "siro.userMap": "",
   // Site drawings (2026-12-03): default price book items per shape type, as JSON {"turf":[{"productId":"…","basis":"measure","factor":1}]}. Set from the drawing screen.
   "drawings.kits": "",
   // Custom drawing shapes (Settings > Drawing shapes, David 2026-12-03): JSON [{ id, name, data: DrawingData, productIds, updatedAt }]
@@ -127,6 +132,7 @@ export const SETTING_DEFAULTS = {
   // AI Command Center (David 2026-12-18): 1 = every AI agent is stopped (the red Stop all agents switch). Agents arrive in
   // phase 2; their runner must check agentsStopped() in src/lib/command-center/access.ts before every run. Onyx isn't affected.
   "agents.stopAll": 0,
+  "agents.monthlyBudget": 0, // AI Command Center phase 2: dollars a month all agents together may spend; 0 = no real AI calls
   "ai.monthlyBudget": 50, // David 2026-11-29: the assistant stops answering for the rest of the month once this many dollars are spent
   "commissions.ratePercent": 10, // David 2026-11-29: reps get 10% of the gross contract total, paid once the job is complete and the money is collected
   // GoodLeap dealer fee by loan plan, one per line "Plan | fee %" (the plans Ryze uses, from David 2026-11-29; fees match GoodLeap's HE rate sheet updated 10.16.2026).

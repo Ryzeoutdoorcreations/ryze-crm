@@ -3606,3 +3606,149 @@ model BusinessAlert {
   @@unique([rule, subject])
   @@index([status])
 }
+
+// ── AI Command Center, phase 2: agents in shadow mode (David 2026-12-18) ──────────────────────────────────────
+// APEX (sales) and ATLAS (production) first; LEDGER deferred. Reports only: agents write their own reports and run
+// log, nothing else. Every agent starts OFF and this build can't switch one on (see src/lib/agents/core.ts).
+
+/// One AI agent's settings. Rows are created from the built-in defaults the first time the screen opens.
+model Agent {
+  id               String   @id @default(cuid())
+  /// apex, atlas (ledger, scout, sage, shield later)
+  key              String   @unique
+  name             String
+  title            String
+  department       String
+  /// Always false in this build; the runner refuses real AI runs while false.
+  enabled          Boolean  @default(false)
+  /// shadow = writes reports for the Owner only, never acts or messages anyone
+  mode             String   @default("shadow")
+  provider         String   @default("anthropic")
+  model            String
+  /// Dollars per month this agent may spend on AI. 0 = it can't make a real AI call.
+  monthlyBudgetUsd Float    @default(0)
+  /// Most output tokens one run may ask for
+  maxOutputTokens  Int      @default(2000)
+  /// Largest input (estimated tokens) one run may send
+  maxInputTokens   Int      @default(20000)
+  /// Extra instructions the Owner adds on top of the built-in ones
+  instructions     String   @default("")
+  /// "daily_6am" = the 6 AM Arizona report (netlify/functions/agents-daily.mts); null = manual only.
+  schedule         String?
+  /// 1 observe and report, 2 analyze and recommend (David 2026-12-19: all agents start here), 3 prepare actions for
+  /// approval, 4 execute authorized routine actions. Levels 3 and 4 are not built: the runner caps at 2.
+  authorityLevel   Int      @default(2)
+  updatedById      String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+/// Every attempt to run an agent, including refusals (stopped, off, over budget) and skips (numbers unchanged).
+model AgentRun {
+  id           String    @id @default(cuid())
+  agentKey     String
+  /// manual, preview (mock, no AI), schedule (later)
+  trigger      String
+  /// ok, skipped, refused, rejected (failed the number check), error
+  status       String
+  reason       String?
+  provider     String
+  model        String
+  /// True when no real AI was called (mock preview or tests)
+  mocked       Boolean   @default(false)
+  /// Hash of the verified facts sent, so unchanged facts are never analysed twice
+  inputHash    String?
+  snapshotId   String?
+  inputTokens  Int       @default(0)
+  outputTokens Int       @default(0)
+  cacheRead    Int       @default(0)
+  cacheWrite   Int       @default(0)
+  /// Millionths of a dollar (1,000,000 = $1)
+  costMicros   Int       @default(0)
+  /// While status is "running": the worst-case cost held against the budget, so two runs at once can't pass the cap
+  reservedMicros Int     @default(0)
+  /// While running: what the background worker sends to Claude (and the facts for the number check). Cleared after.
+  request      Json?
+  ms           Int       @default(0)
+  startedById  String?
+  startedAt    DateTime  @default(now())
+  finishedAt   DateTime?
+
+  @@index([agentKey, startedAt])
+  @@index([startedAt])
+}
+
+/// What an agent wrote. Each item is labelled verified (numbers from RyzeOS code), recommendation (the AI's opinion)
+/// or missing (data RyzeOS doesn't have). Reports that fail the number check are kept with passed = false.
+model AgentReport {
+  id        String   @id @default(cuid())
+  runId     String   @unique
+  agentKey  String
+  /// Arizona date the facts are for
+  day       String
+  headline  String
+  /// [{ label, text, facts: [fact keys] }]
+  items     Json
+  /// The verified facts the agent was given, exactly as sent
+  facts     Json
+  passed    Boolean  @default(true)
+  problems  String[] @default([])
+  createdAt DateTime @default(now())
+
+  @@index([agentKey, createdAt])
+}
+
+/// Things the Owner has taught an agent (David 2026-12-19). Only a person creates or changes these; agents never do.
+/// permanent = always followed; temporary = followed until expiresAt.
+model AgentMemory {
+  id          String    @id @default(cuid())
+  agentKey    String
+  text        String
+  kind        String    @default("permanent")
+  expiresAt   DateTime?
+  /// false = deleted (kept for the history)
+  active      Boolean   @default(true)
+  /// manual, feedback (made from a 👎 correction)
+  source      String    @default("manual")
+  createdById String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  versions    AgentMemoryVersion[]
+
+  @@index([agentKey, active])
+}
+
+/// Every change to a memory: what it said, who changed it and when.
+model AgentMemoryVersion {
+  id        String      @id @default(cuid())
+  memoryId  String
+  memory    AgentMemory @relation(fields: [memoryId], references: [id], onDelete: Cascade)
+  /// create, edit, delete, restore
+  action    String
+  text      String
+  kind      String
+  expiresAt DateTime?
+  byId      String?
+  at        DateTime    @default(now())
+
+  @@index([memoryId, at])
+}
+
+/// 👍 / 👎 on one line of a report, with the Owner's reason. Recent notes go into the agent's next run.
+model AgentFeedback {
+  id          String   @id @default(cuid())
+  agentKey    String
+  reportId    String
+  itemIndex   Int
+  /// The report line as it was, so the note still makes sense later
+  itemText    String
+  verdict     String
+  note        String   @default("")
+  /// Set when the Owner turned this correction into a permanent memory
+  memoryId    String?
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  @@unique([reportId, itemIndex])
+  @@index([agentKey, createdAt])
+}

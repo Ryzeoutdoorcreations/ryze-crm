@@ -91,6 +91,14 @@ export async function arcsiteOwnerAction(f: FormData) {
   redirect(`/settings/integrations?ok=${encodeURIComponent("ArcSite settings saved.")}`);
 }
 
+export async function siroConnectionAction(f: FormData) {
+  const { user } = await requireOwner();
+  const id = String(f.get("connectionId") ?? "").trim().slice(0, 200);
+  await setSetting("siro.integrationConnectionId", id, user.id);
+  await audit(user.id, "integration", "siro", "connection_id", { set: !!id });
+  redirect(`/settings/integrations?ok=${encodeURIComponent(id ? "Siro integration connection ID saved." : "Siro integration connection ID cleared.")}#siro`);
+}
+
 export async function testEmailAction(f: FormData) {
   const { user } = await requireOwner();
   const to = String(f.get("to") ?? "").trim();

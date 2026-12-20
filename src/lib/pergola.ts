@@ -252,14 +252,18 @@ export async function optionHasPergola(optionId: string) {
  */
 export async function pergolaSendBlock(quoteId: string) {
   const [styles, options] = await Promise.all([galleryStyles(), db.quoteOption.findMany({ where: { quoteId }, orderBy: { order: "asc" },
-    select: { name: true, pergolaDesign: true, lineItems: { select: { name: true, section: true } } } })]);
+    select: { name: true, pergolaDesign: true, lineItems: { select: { name: true, section: true, designKey: true } } } })]);
   for (const o of options) {
+    // A design nobody gave a size yet (an accidental tap in the 3D designer or the drawing's Pergola tool, David 2026-12-19)
+    // doesn't hold the quote up unless the quote also sells a pergola some other way (a price book or ArcSite line).
+    const sized = (d: PergolaDesign) => !!(d.width && d.depth);
     const list = pergolasOf(o.pergolaDesign);
-    if (!list.length && !o.lineItems.some((l) => isPergolaLine(l, styles))) continue;
-    const open = (list.length ? list : [null]).map((d, n) => ({ n, d })).find((x) => !designComplete(x.d));
+    const sold = o.lineItems.some((l) => l.designKey !== DESIGN_KEY && isPergolaLine(l, styles));
+    if (!list.some(sized) && !sold) continue;
+    const open = (list.length ? list : [null]).map((d, n) => ({ n, d })).find((x) => !designComplete(x.d) && (!x.d || sized(x.d) || sold));
     if (!open) continue;
     const where = options.length > 1 ? ` on ${o.name}` : "";
-    return `This quote has a pergola${where}. Finish the 3D pergola design${list.length > 1 ? ` for pergola ${open.n + 1}` : ""}${where} first (still needed: ${missingItems(open.d).join(", ")}).`;
+    return `This quote has a pergola${where}. Finish the 3D pergola design${list.length > 1 ? ` for pergola ${open.n + 1}` : ""}${where} first (still needed: ${missingItems(open.d).join(", ")}), or tap Remove design on its 🏗️ card below the description to take it off.`;
   }
   return null;
 }

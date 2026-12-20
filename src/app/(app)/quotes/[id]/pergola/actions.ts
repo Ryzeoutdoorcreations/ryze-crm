@@ -1,5 +1,6 @@
 "use server";
 import { revalidatePath } from "next/cache";
+import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
 import { ownQuote } from "@/lib/scope";
@@ -50,7 +51,16 @@ export async function removePergolaDesign(quoteId: string, optionId: string, ind
   if (LOCKED.includes(q.status)) return { ok: false, error: "This quote is already approved, so the design is locked." };
   const opt = await designOption(quoteId, optionId);
   const list = pergolasOf(opt.pergolaDesign);
-  if (index < 0 || index >= list.length || list.length < 2) return { ok: false, error: "Only an extra pergola can be removed here." };
+  if (index < 0 || index >= list.length) return { ok: false, error: "That pergola isn't on this quote." };
+  if (list.length === 1) {
+    // the only pergola (David 2026-12-19: reps need to take a pergola they didn't want off the quote): design, pictures and lines all go
+    await db.$transaction([db.quoteOption.update({ where: { id: opt.id }, data: { pergolaDesign: Prisma.DbNull } }),
+      db.quoteImage.deleteMany({ where: { quoteId, optionId: opt.id, source: { startsWith: "pergola3d" } } })]);
+    await syncPergolaLines(quoteId, [], opt.id);
+    await audit(session.user.id, "quote", quoteId, "pergola_design_removed", { index, optionId: opt.id });
+    revalidatePath(`/quotes/${quoteId}`);
+    return { ok: true };
+  }
   const imgs = await db.quoteImage.findMany({ where: { quoteId, optionId: opt.id, source: { startsWith: "pergola3d" } }, select: { id: true, source: true } });
   list.splice(index, 1);
   // pictures follow their pergola: the ones after it move up a number

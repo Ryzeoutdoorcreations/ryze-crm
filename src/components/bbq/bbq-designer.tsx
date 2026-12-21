@@ -242,7 +242,9 @@ export function BbqDesigner({ initial, choices, accessories, prices, save, readO
 
   const views: { key: BbqViewName; label: string }[] = [{ key: "corner", label: "Corner" }, { key: "front", label: "Cook side" }, { key: "back", label: "Back" }, { key: "top", label: "Top" }];
   const statusText = readOnly ? "View only" : status === "saving" ? "Saving…" : status === "dirty" ? "Changes not saved yet" : status === "error" ? "Not saved" : "Saved ✓";
-  const kitchen = accessories.filter((a) => a.mount !== "none" || a.kind === "extra");
+  // $0 price book items are hidden from the Add list (David 2026-12-20: they were showing as $0 copies of the priced doors/drawers).
+  // The built-in Blackstone stays. Items already placed on a saved design still show and price as before.
+  const kitchen = accessories.filter((a) => (a.mount !== "none" || a.kind === "extra") && (a.builtIn || a.price > 0));
   const anyGrill = d.items.some((p) => acc.get(p.productId)?.kind === "grill");
   const numbers = new Map(d.items.filter((p) => acc.get(p.productId)?.mount !== "none").map((p, k) => [p.uid, k + 1]));
 

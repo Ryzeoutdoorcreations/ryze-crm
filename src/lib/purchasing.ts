@@ -40,6 +40,8 @@ export function normUnit(u: string): string {
 export type WorkLine = { id: string; name: string; description: string; section: string; quantity: number; unit: string; productId: string | null; vendorId: string | null; onPo: boolean; conv: Conversion; picks: string[]; service: boolean;
   /** Set on lines from a signed change order (David 2026-12-02) */
   changeOrderId?: string | null; changeOrderNumber?: number | null;
+  /** The price book item's material cost, per quote unit (fills "Cost each" on the PO) */
+  cost?: number;
   /** Turf from a site drawing: the 15 ft wide roll lengths to cut */
   rolls?: number[]; rollW?: number;
   /** Pavers (installed + overage): % extra product ordered on top of the installed sq ft */
@@ -70,7 +72,7 @@ export async function quoteWorkLines(quoteId: string | null | undefined): Promis
     quoteId ? db.quote.findUnique({ where: { id: quoteId }, select: {
       approvedOptionId: true,
       options: { select: { id: true, selected: true, lineItems: { where: { isOptional: false }, orderBy: { order: "asc" }, select: {
-        id: true, name: true, description: true, quantity: true, unit: true, qtyNote: true, section: true, productId: true, turfRolls: true, product: { select: { category: true, vendorId: true, onPo: true, poUnit: true, poPer: true, poOp: true, poRounding: true, drawing: true } },
+        id: true, name: true, description: true, quantity: true, unit: true, qtyNote: true, section: true, productId: true, turfRolls: true, product: { select: { category: true, materialCost: true, vendorId: true, onPo: true, poUnit: true, poPer: true, poOp: true, poRounding: true, drawing: true } },
         selections: { select: { group: { select: { name: true } }, option: { select: { name: true } } } } } } } } } }) : null,
   ]);
   const option = q?.options.find((o) => o.id === q.approvedOptionId) ?? q?.options.find((o) => o.selected) ?? q?.options[0];
@@ -82,6 +84,7 @@ export async function quoteWorkLines(quoteId: string | null | undefined): Promis
     const fromNote = !fill && noteQty > 0 && Number(l.quantity) === 1;
     return {
       id: l.id, name: l.name, description: l.description ?? "", section: l.section ?? "", productId: l.productId, vendorId: l.product?.vendorId ?? null, onPo: l.product?.onPo ?? false, conv: toConv(l.product),
+      cost: Number(l.product?.materialCost ?? 0),
       quantity: fromNote ? noteQty : Number(l.quantity),
       unit: fill ? "ton" : normUnit(fromNote ? (m![2] || ENUM_UNIT[l.unit]) : ENUM_UNIT[l.unit] ?? l.unit),
       picks: l.selections.filter((s) => s.option).map((s) => `${s.group.name}: ${s.option!.name}`),
@@ -100,10 +103,10 @@ export async function changeOrderLines(where: { jobId: string } | { changeOrderI
   const cos = await db.changeOrder.findMany({ where: { ...("jobId" in where ? { jobId: where.jobId } : { id: where.changeOrderId }), status: "approved", appliedAt: { not: null } },
     orderBy: { number: "asc" }, select: { id: true, number: true, lines: { orderBy: { order: "asc" }, select: {
       id: true, name: true, description: true, section: true, quantity: true, unit: true, productId: true,
-      product: { select: { category: true, vendorId: true, onPo: true, poUnit: true, poPer: true, poOp: true, poRounding: true } } } } } });
+      product: { select: { category: true, materialCost: true, vendorId: true, onPo: true, poUnit: true, poPer: true, poOp: true, poRounding: true } } } } } });
   return cos.flatMap((co) => co.lines.map((l): WorkLine => ({
     id: l.id, name: l.name, description: l.description ?? "", section: l.section ?? "", productId: l.productId, vendorId: l.product?.vendorId ?? null, onPo: l.product?.onPo ?? false,
-    conv: toConv(l.product), quantity: Number(l.quantity), unit: normUnit(ENUM_UNIT[l.unit] ?? l.unit), picks: [], service: l.product?.category === "service" || l.unit === "HOUR",
+    conv: toConv(l.product), cost: Number(l.product?.materialCost ?? 0), quantity: Number(l.quantity), unit: normUnit(ENUM_UNIT[l.unit] ?? l.unit), picks: [], service: l.product?.category === "service" || l.unit === "HOUR",
     changeOrderId: co.id, changeOrderNumber: co.number })));
 }
 
@@ -177,9 +180,9 @@ export async function planFromLines(lines: WorkLine[]): Promise<{ drafts: Draft[
   ]);
   // Lines not linked to a price book item use the item with the same name, if there is one.
   const named = await db.product.findMany({ where: { name: { in: lines.filter((l) => !l.productId).map((l) => l.name.trim()), mode: "insensitive" } },
-    orderBy: { active: "desc" }, select: { name: true, vendorId: true, onPo: true, poUnit: true, poPer: true, poOp: true, poRounding: true } });
-  const byName = new Map<string, { vendorId: string | null; onPo: boolean; conv: Conversion }>();
-  for (const p of named) if (!byName.has(p.name.trim().toLowerCase())) byName.set(p.name.trim().toLowerCase(), { vendorId: p.vendorId, onPo: p.onPo, conv: toConv(p) });
+    orderBy: { active: "desc" }, select: { name: true, vendorId: true, onPo: true, poUnit: true, poPer: true, poOp: true, poRounding: true, materialCost: true } });
+  const byName = new Map<string, { vendorId: string | null; onPo: boolean; conv: Conversion; cost: number }>();
+  for (const p of named) if (!byName.has(p.name.trim().toLowerCase())) byName.set(p.name.trim().toLowerCase(), { vendorId: p.vendorId, onPo: p.onPo, conv: toConv(p), cost: Number(p.materialCost) });
   const byVendor = new Map<string | null, DraftLine[]>();
   const add = (v: string | null, l: DraftLine) => byVendor.set(v, [...(byVendor.get(v) ?? []), l]);
   const notOrdered: WorkLine[] = [];
@@ -206,7 +209,7 @@ export async function planFromLines(lines: WorkLine[]): Promise<{ drafts: Draft[
     if (polyRule && /poly(mer)?\s*sand/i.test(l.name)) { notOrdered.push(l); continue; }
     // Only price book items switched to "Order on PO" are ordered (David 2026-11-29: products only, never installation or labor).
     // Vendor: the one picked on the item, else the vendor whose "supplies" words match, else a PO with no vendor yet.
-    const item = l.productId ? { vendorId: l.vendorId, onPo: l.onPo, conv: l.conv } : byName.get(l.name.trim().toLowerCase());
+    const item = l.productId ? { vendorId: l.vendorId, onPo: l.onPo, conv: l.conv, cost: l.cost ?? 0 } : byName.get(l.name.trim().toLowerCase());
     if (!item?.onPo) { notOrdered.push(l); continue; }
     const vendor = item.vendorId ? vendors.find((v) => v.id === item.vendorId) : vendors.find((v) => matches(l, words(v.supplies)));
     // Sold differently than quoted (infill: quoted by the sq ft, bought by the bag): convert, and keep the working-out in the note.
@@ -231,7 +234,9 @@ export async function planFromLines(lines: WorkLine[]): Promise<{ drafts: Draft[
     }
     const ovNote = l.over !== undefined && (l.over || l.pallet) ? `${fmt(l.quantity)} ${l.unit} installed${l.over ? ` + ${l.over}%` : ""}${l.pallet ? `, in ${l.pallet} ${l.unit} pallets` : ""} = ${fmt(base)} ${l.unit}${l.pallet ? ` (${fmt(base / l.pallet)} pallet${base / l.pallet === 1 ? "" : "s"})` : ""}` : "";
     const calc = c ? `${ovNote ? `${ovNote}. ` : ""}For ${fmt(base)} ${baseUnit}: ${fmt(base)} ${c.op === "multiply" ? "×" : "÷"} ${fmt(c.per)} = ${fmt(exact)} ${c.unit}, rounded ${c.rounding === "nearest" ? "to nearest" : c.rounding}.` : "";
-    add(vendor?.id ?? null, { name: l.name, quantity: qty, unit, unitCost: 0, source: "product",
+    // Cost each (David 2026-12-20: PO lines all showed blank cost): the price book material cost, turned into the vendor's unit.
+    const unitCost = costEach(item.cost, l.unit, unit, fromTurf ? null : c, l.rollW);
+    add(vendor?.id ?? null, { name: l.name, quantity: qty, unit, unitCost, source: "product",
       note: [l.changeOrderNumber ? `Change order #${l.changeOrderNumber}` : "", l.picks.join(" · "), l.rolls?.length ? `Cut list: ${rollsText(l.rolls, l.rollW)}` : l.fillNote || calc || ovNote].filter(Boolean).join(" · ") || null });
   }
 
@@ -282,10 +287,46 @@ export async function planFromLines(lines: WorkLine[]): Promise<{ drafts: Draft[
     }
   }
 
+  await fillLastPaid(byVendor);
+
   // Vendors in name order, "no vendor" last.
   const order = (id: string | null) => (id === null ? 1e9 : vendors.findIndex((v) => v.id === id));
   const drafts = [...byVendor].sort((a, b) => order(a[0]) - order(b[0])).map(([vendorId, ls]) => ({ vendorId, lines: ls }));
   return { drafts, notOrdered };
+}
+
+/**
+ * The price book's material cost (per quote unit) as a cost per order unit. 0 when it can't be worked out safely,
+ * so the line falls back to what Ryze last paid.
+ */
+export function costEach(cost: number, quoteUnit: string, orderUnit: string, c: Conversion, rollW?: number): number {
+  if (!(cost > 0)) return 0;
+  const cents = (n: number) => Math.round(n * 100) / 100;
+  const q = normUnit(quoteUnit), o = normUnit(orderUnit);
+  if (q === o) return cents(cost);
+  if (c && normUnit(c.unit) === o) return cents(c.op === "multiply" ? cost / c.per : cost * c.per);
+  // Turf quoted by the sq ft, ordered off a cut list by the lin ft of the roll (15 ft wide).
+  if (q === "sq ft" && o === "lin ft") return cents(cost * (rollW ?? 15));
+  return 0;
+}
+
+/**
+ * Lines still without a cost (no price book cost, infill bags, base rock with no cost in Settings › Vendors & materials):
+ * use what Ryze last paid for the same item in the same unit on an earlier PO, so a price typed once carries forward.
+ */
+async function fillLastPaid(byVendor: Map<string | null, DraftLine[]>) {
+  const open = [...byVendor.values()].flat().filter((l) => !(l.unitCost > 0));
+  if (!open.length) return;
+  const names = [...new Set(open.map((l) => l.name.trim()))];
+  const paid = await db.purchaseOrderLine.findMany({
+    where: { unitCost: { gt: 0 }, OR: names.map((n) => ({ name: { equals: n, mode: "insensitive" as const } })), po: { status: { not: "cancelled" } } },
+    orderBy: { po: { createdAt: "desc" } }, select: { name: true, unit: true, unitCost: true }, take: 500 });
+  const last = new Map<string, number>();
+  for (const p of paid) {
+    const k = `${p.name.trim().toLowerCase()}|${normUnit(p.unit)}`;
+    if (!last.has(k)) last.set(k, Number(p.unitCost));
+  }
+  for (const l of open) l.unitCost = last.get(`${l.name.trim().toLowerCase()}|${normUnit(l.unit)}`) ?? 0;
 }
 
 /** The job site address, for "Deliver to". */

@@ -473,7 +473,12 @@ export type ProfitRow = {
   id: string; number: number; customer: string; title: string | null; completedAt: Date | null; price: number;
   materials: number; poCount: number; materialsFinal: boolean; billed: number; billCount: number;
   crewPay: number; crewFinal: boolean; commission: number; commissionFinal: boolean;
-  feePct: number | null; fee: number; financed: boolean; cost: number; profit: number; margin: number; notes: string[];
+  feePct: number | null; fee: number; financed: boolean;
+  /** Where the fee % came from: the finalized commission (locked here), a plan, or typed in by hand on the job page. */
+  feeLocked: boolean; feePlan: string | null; lender: string; financedAmount: number;
+  /** Extra job costs typed on the job page's Profit card (David 2026-12-20), e.g. dump fees, equipment rental, permits. */
+  expenses: { id: string; title: string; total: number; date: Date | null; fromJobber: boolean }[]; other: number;
+  cost: number; profit: number; margin: number; notes: string[];
   /** How each sub crew's pay is worked out (the job page's Profit card shows it). */
   subs: { crew: { id: string; name: string; sheet: string | null }; expected: number; dedTotal: number; paid: number | null;
     lines: { name: string; quantity: number; unit: string; rate: number; expected: number; service: string | null }[];
@@ -491,12 +496,14 @@ export const profitSelect = { id: true, number: true, title: true, completedAt: 
  * - crew pay: sub payouts the PM finalized, or what the rate sheet says the sub should get until then (estimate)
  * - commission: the rep payout the PM finalized, or 10% of the contract less deductions until then (estimate)
  * - GoodLeap fee: the dealer fee % × the amount financed (financed deals only).
+ * - other expenses: anything typed on the job page's Profit card (JobExpense rows).
  */
 export async function profitRows(jobs: Prisma.JobGetPayload<{ select: typeof profitSelect }>[]): Promise<ProfitRow[]> {
   const ids = jobs.map((j) => j.id);
   if (!ids.length) return [];
-  const [reps, subs, loans, mats] = await Promise.all([repRows(ids), subRows(ids),
-    db.financingLoan.findMany({ where: { jobId: { in: ids } }, select: { jobId: true, amount: true } }), jobMaterials(ids)]);
+  const [reps, subs, loans, mats, exps] = await Promise.all([repRows(ids), subRows(ids),
+    db.financingLoan.findMany({ where: { jobId: { in: ids } }, select: { jobId: true, amount: true } }), jobMaterials(ids),
+    db.jobExpense.findMany({ where: { jobId: { in: ids } }, select: { id: true, jobId: true, jobberId: true, title: true, total: true, date: true, createdAt: true }, orderBy: { createdAt: "asc" } })]);
   return jobs.filter((j) => j.quote?.contract).map((j) => {
     const c = j.quote!.contract!;
     // Signed change orders add to the price (their materials, crew pay and commission are in the numbers below too).
@@ -523,12 +530,15 @@ export async function profitRows(jobs: Prisma.JobGetPayload<{ select: typeof pro
     const loan = loans.find((l) => l.jobId === j.id);
     const financedAmount = loan?.amount ? Number(loan.amount) : price - Number(c.depositAmount);
     const fee = feePct ? r2((feePct / 100) * financedAmount) : 0;
-    if (financed && feePct === null) notes.push("GoodLeap plan not picked, so no fee counted");
-    const cost = r2(materials + crewPay + commission + fee);
+    if (financed && feePct === null) notes.push("GoodLeap fee not entered, so none counted");
+    const expenses = exps.filter((e) => e.jobId === j.id).map((e) => ({ id: e.id, title: e.title, total: Number(e.total), date: e.date ?? e.createdAt, fromJobber: !!e.jobberId }));
+    const other = sum(expenses, (e) => e.total);
+    const cost = r2(materials + crewPay + commission + fee + other);
     return { id: j.id, number: j.number, customer: j.customer.displayName, title: j.title, completedAt: j.completedAt, price, materials, poCount: m.poCount, materialsFinal,
       billed: m.billed, billCount: m.billCount, crewPay, crewFinal,
       subs: mySubs.map((s) => ({ crew: s.crew, expected: s.expected, dedTotal: s.dedTotal, paid: s.payout ? Number(s.payout.amount) : null, unpaid: s.unpaid,
-        lines: s.lines.map((l) => ({ name: l.name, quantity: l.quantity, unit: l.unit, rate: l.rate ?? 0, expected: l.expected, service: l.service })) })), commission, commissionFinal, feePct, fee, financed, cost, profit: r2(price - cost), margin: pct(price - cost, price), notes };
+        lines: s.lines.map((l) => ({ name: l.name, quantity: l.quantity, unit: l.unit, rate: l.rate ?? 0, expected: l.expected, service: l.service })) })), commission, commissionFinal, feePct, fee, financed,
+      feeLocked: typeof paidFee === "number", feePlan: rep?.plan ?? null, lender: rep?.lender ?? "GoodLeap", financedAmount: r2(financedAmount), expenses, other, cost, profit: r2(price - cost), margin: pct(price - cost, price), notes };
   });
 }
 
@@ -539,7 +549,7 @@ export async function profitReport(p: ReportPeriod) {
     select: profitSelect, orderBy: { completedAt: "desc" },
   });
   const rows = await profitRows(jobs);
-  const t = { price: sum(rows, (r) => r.price), materials: sum(rows, (r) => r.materials), crewPay: sum(rows, (r) => r.crewPay), commission: sum(rows, (r) => r.commission), fee: sum(rows, (r) => r.fee), cost: sum(rows, (r) => r.cost), profit: sum(rows, (r) => r.profit) };
+  const t = { price: sum(rows, (r) => r.price), materials: sum(rows, (r) => r.materials), crewPay: sum(rows, (r) => r.crewPay), commission: sum(rows, (r) => r.commission), fee: sum(rows, (r) => r.fee), other: sum(rows, (r) => r.other), cost: sum(rows, (r) => r.cost), profit: sum(rows, (r) => r.profit) };
   return { rows, total: { ...t, margin: pct(t.profit, t.price) }, estimates: rows.filter((r) => r.notes.length).length };
 }
 

@@ -122,9 +122,9 @@ async function build(tab: ReportTab, p: ReturnType<typeof reportPeriod>, me: { i
       ["Average", null, null, null, null, null, r.avgToInstall, r.avgToFinish]];
   }
   const r = await profitReport(p);
-  return [["Job", "Customer", "Finished", "Price ($)", "Materials ($)", "Crew pay ($)", "Commission ($)", "GoodLeap fee (%)", "GoodLeap fee ($)", "Profit ($)", "Margin (%)", "Not final yet"],
-    ...r.rows.map((j) => [j.number, j.customer, j.completedAt, j.price, j.materials, j.crewPay, j.commission, j.financed ? j.feePct : null, j.fee, j.profit, j.margin, j.notes.join("; ")]),
-    ["Total", null, null, r.total.price, r.total.materials, r.total.crewPay, r.total.commission, null, r.total.fee, r.total.profit, r.total.margin, null]];
+  return [["Job", "Customer", "Finished", "Price ($)", "Materials ($)", "Crew pay ($)", "Commission ($)", "GoodLeap fee (%)", "GoodLeap fee ($)", "Other expenses ($)", "Profit ($)", "Margin (%)", "Not final yet"],
+    ...r.rows.map((j) => [j.number, j.customer, j.completedAt, j.price, j.materials, j.crewPay, j.commission, j.financed ? j.feePct : null, j.fee, j.other, j.profit, j.margin, j.notes.join("; ")]),
+    ["Total", null, null, r.total.price, r.total.materials, r.total.crewPay, r.total.commission, null, r.total.fee, r.total.other, r.total.profit, r.total.margin, null]];
 }
 
 export async function GET(req: Request) {

@@ -201,10 +201,10 @@ export function planFromLoan(plans: Plan[], raw: unknown): Plan | null {
   return matchPlan(plans, { name, termMonths: termMonths(pickNum(raw, ["term", "termMonths", "termInMonths", "loanTerm"])), apr });
 }
 
-/** Saves the plan on the quote (it's what the commission uses) unless the rep already picked one. */
+/** Saves the plan on the quote (it's what the commission uses) unless someone already picked one or typed the fee in. */
 async function rememberPlan(quoteId: string | null, plan: Plan | null, overwrite = false) {
   if (!quoteId || !plan) return;
-  await db.quote.updateMany({ where: { id: quoteId, ...(overwrite ? {} : { goodleapPlan: null }) }, data: { goodleapPlan: plan.name, dealerFeePercent: plan.fee } }).catch(() => {});
+  await db.quote.updateMany({ where: { id: quoteId, ...(overwrite ? {} : { goodleapPlan: null, dealerFeePercent: null }) }, data: { goodleapPlan: plan.name, dealerFeePercent: plan.fee } }).catch(() => {});
 }
 
 /** The plan a GoodLeap offer id is, from the cached offer list. */

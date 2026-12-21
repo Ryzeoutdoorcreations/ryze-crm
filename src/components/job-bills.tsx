@@ -4,6 +4,8 @@ import { poTotal } from "@/lib/purchasing";
 import { BILL_STATUS, BILL_STYLE, compareToPo } from "@/lib/vendor-bills";
 import { jobProfit } from "@/lib/reports";
 import { BillEditor, BillUploader, ReopenBill } from "@/components/vendor-bills";
+import { AddExpense, DealerFeeEditor, DeleteExpense } from "@/components/job-profit-edit";
+import { goodleapPlans } from "@/lib/goodleap-plans";
 
 const ymd = (d: Date | null) => (d ? d.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }) : "");
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
@@ -114,9 +116,10 @@ export async function JobBills({ jobId, canManage }: { jobId: string; canManage:
 }
 
 /** The job's profit and loss, with the numbers that aren't final yet in amber. For people who can see the profit report. */
-export async function JobProfitCard({ jobId }: { jobId: string }) {
-  const p = await jobProfit(jobId);
+export async function JobProfitCard({ jobId, canEdit = false }: { jobId: string; canEdit?: boolean }) {
+  const [p, plans] = await Promise.all([jobProfit(jobId), canEdit ? goodleapPlans().catch(() => []) : []]);
   if (!p) return null;
+  const feeName = p.lender === "GoodLeap" ? "GoodLeap dealer fee" : `${p.lender} dealer fee`;
   const row = (label: string, value: number, final: boolean, sub?: string) => (
     <div className="flex items-baseline justify-between gap-3 py-1.5">
       <span className="text-slate-600">{label}{sub && <span className="block text-xs text-slate-400">{sub}</span>}</span>
@@ -132,7 +135,38 @@ export async function JobProfitCard({ jobId }: { jobId: string }) {
         {row("Crew / sub pay", p.crewPay, p.crewFinal)}
         {p.subs.length > 0 && <SubPayBreakdown subs={p.subs} />}
         {row("Rep commission", p.commission, p.commissionFinal)}
-        {p.financed && row("GoodLeap dealer fee", p.fee, p.feePct !== null, p.feePct !== null ? `${p.feePct}% of the amount financed` : "Plan not picked yet")}
+        {p.financed && (
+          <div className="flex items-baseline justify-between gap-3 py-1.5">
+            <span className="text-slate-600">{feeName}
+              <span className="block text-xs text-slate-400">
+                {p.feePct !== null ? `${p.feePlan && p.lender === "GoodLeap" ? `${p.feePlan} · ` : ""}${p.feePct}% of ${usd(p.financedAmount, 2)} financed` : "Not entered yet"}
+                {p.feeLocked && " · set when the commission was finalized"}
+              </span>
+              {canEdit && !p.feeLocked && <DealerFeeEditor jobId={p.id} plans={plans} plan={p.feePlan} feePct={p.feePct} financedAmount={p.financedAmount} lender={p.lender} />}
+            </span>
+            <span className={`whitespace-nowrap tabular-nums ${p.feePct !== null ? "text-slate-900" : "text-amber-700"}`}>−{usd(p.fee, 2)}</span>
+          </div>
+        )}
+        {(p.expenses.length > 0 || canEdit) && (
+          <div className="py-1.5">
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="text-slate-600">Other expenses
+                {canEdit && <span className="block"><AddExpense jobId={p.id} /></span>}
+              </span>
+              <span className="whitespace-nowrap tabular-nums text-slate-900">−{usd(p.other, 2)}</span>
+            </div>
+            {p.expenses.length > 0 && (
+              <ul className="mt-1 space-y-0.5 border-l-2 border-slate-100 pl-3 text-xs text-slate-500">
+                {p.expenses.map((e) => (
+                  <li key={e.id} className="flex items-center justify-between gap-2">
+                    <span className="min-w-0 truncate">{e.title}{e.date && <span className="text-slate-400"> · {date(e.date)}</span>}</span>
+                    <span className="flex shrink-0 items-center gap-1 tabular-nums">{usd(e.total, 2)}{canEdit && !e.fromJobber && <DeleteExpense id={e.id} title={e.title} />}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
         <div className="flex items-baseline justify-between gap-3 pt-2">
           <span className="font-semibold text-slate-900">Profit</span>
           <span className={`text-lg font-bold tabular-nums ${p.profit < 0 ? "text-red-700" : "text-slate-900"}`}>{usd(p.profit, 2)} <span className="text-sm font-medium text-slate-500">{p.margin}%</span></span>

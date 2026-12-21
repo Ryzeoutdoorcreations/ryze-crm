@@ -250,28 +250,28 @@ export async function ProfitSection({ p }: { p: ReportPeriod }) {
       <Stats>
         <Stat tone="dark" label="Profit" value={usd(t.profit)} sub={`${pc(t.margin)} margin on ${usd(t.price)}`} />
         <Stat label="Materials" value={usd(t.materials)} />
-        <Stat label="Crew pay" value={usd(t.crewPay)} />
+        <Stat label="Crew pay" value={usd(t.crewPay)} sub={t.other ? `+ ${usd(t.other)} other expenses` : undefined} />
         <Stat label="Commission + GoodLeap fee" value={usd(t.commission + t.fee)} sub={`${usd(t.commission)} + ${usd(t.fee)}`} />
       </Stats>
       {r.estimates > 0 && <p className="rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900">{r.estimates} job{r.estimates === 1 ? " has" : "s have"} a number that isn&apos;t final yet (see the last column). Those use what the numbers say it should be until the PM finalizes it.</p>}
       <Card title="Jobs finished in this period">
-        <Table head={["Job", "Customer", "Price", "Materials", "Crew pay", "Commission", "GoodLeap fee", "Profit", "Margin", "Not final yet"]}
-          foot={r.rows.length > 1 ? <Row foot cells={["All jobs", "", usd(t.price), usd(t.materials), usd(t.crewPay), usd(t.commission), usd(t.fee), usd(t.profit), pc(t.margin), ""]} /> : undefined}>
+        <Table head={["Job", "Customer", "Price", "Materials", "Crew pay", "Commission", "GoodLeap fee", "Other", "Profit", "Margin", "Not final yet"]}
+          foot={r.rows.length > 1 ? <Row foot cells={["All jobs", "", usd(t.price), usd(t.materials), usd(t.crewPay), usd(t.commission), usd(t.fee), usd(t.other), usd(t.profit), pc(t.margin), ""]} /> : undefined}>
           {r.rows.map((j) => (
             <Row key={j.id} cells={[<Link key="j" href={`/jobs/${j.id}`} className="text-violet-700 underline">#{j.number}</Link>, j.customer, usd(j.price),
               <span key="mat" className={j.materialsFinal ? "" : "text-amber-700"}>{usd(j.materials)}</span>,
               <span key="c" className={j.crewFinal ? "" : "text-amber-700"}>{usd(j.crewPay)}</span>,
               <span key="m" className={j.commissionFinal ? "" : "text-amber-700"}>{usd(j.commission)}</span>,
-              j.financed ? (j.feePct === null ? "?" : `${usd(j.fee)} (${j.feePct}%)`) : "—",
+              j.financed ? (j.feePct === null ? "?" : `${usd(j.fee)} (${j.feePct}%)`) : "—", j.other ? usd(j.other) : "—",
               <span key="p" className={j.profit < 0 ? "font-semibold text-red-700" : "font-semibold"}>{usd(j.profit)}</span>, pc(j.margin),
               <span key="n" className="whitespace-normal text-left text-xs text-amber-800">{j.notes.join(" · ")}</span>]} />))}
-          {!r.rows.length && <Empty cols={10} text="No jobs were finished in this period." />}
+          {!r.rows.length && <Empty cols={11} text="No jobs were finished in this period." />}
         </Table>
       </Card>
       <Note>
         Jobs finished in the period. Price = the signed contract total. Materials = each purchase order (not cancelled) at its approved vendor bill, or at the PO&apos;s quantity × unit cost until a bill is approved, plus approved vendor bills that aren&apos;t for a PO (dump fees, store runs). Crew pay = the
         sub payouts the PM finalized, or the rate sheet amount less deductions until then. Commission = the rep payout the PM finalized, or 10% of the contract less
-        deductions until then. GoodLeap fee = the plan&apos;s dealer fee % × the amount financed (the loan amount, or the contract less the deposit). Amber numbers aren&apos;t final yet.
+        deductions until then. GoodLeap fee = the plan&apos;s dealer fee % × the amount financed (the loan amount, or the contract less the deposit). Other = extra costs typed on the job page&apos;s Profit card. Amber numbers aren&apos;t final yet.
         Jobs imported from Jobber aren&apos;t counted.
       </Note>
     </div>

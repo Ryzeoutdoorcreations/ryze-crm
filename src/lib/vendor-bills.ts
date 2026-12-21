@@ -380,3 +380,5 @@ export async function jobMaterials(jobIds: string[]) {
 export const canSeeBills = (p: PermissionMap) => canSeeCosts(p) && can(p, "production");
 /** Upload, fix and approve: the project manager, office, owners. */
 export const canManageBills = (p: PermissionMap) => canSeeBills(p) && (can(p, "purchasing", "edit") || can(p, "production", "edit"));
+/** Change the job page's Profit card (dealer fee, other expenses): sees the profit report and costs, and runs bills or commissions. */
+export const canEditProfit = (p: PermissionMap) => can(p, "reports_profit") && canSeeCosts(p) && (canManageBills(p) || can(p, "commissions", "edit"));

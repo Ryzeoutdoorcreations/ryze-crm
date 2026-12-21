@@ -39,7 +39,7 @@ import { shortWhen } from "@/lib/projects";
 import { jobCoverage } from "@/lib/warranty";
 import { shortDate } from "@/components/simple-list";
 import { JobBills, JobProfitCard } from "@/components/job-bills";
-import { canManageBills, canSeeBills } from "@/lib/vendor-bills";
+import { canEditProfit, canManageBills, canSeeBills } from "@/lib/vendor-bills";
 import { reviewStatusLabel } from "@/lib/reviews";
 import { appliedInclude, canEditChangeOrders } from "@/lib/change-orders";
 import { ChangeOrderBanner, ChangeOrderTick } from "@/components/change-order-banner";
@@ -250,7 +250,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
       {can(perms, "purchasing") && <JobPurchaseOrders jobId={job.id} canEdit={can(perms, "purchasing", "edit")} showCost={canSeeCosts(perms)} stageKey={job.stage?.key ?? null} />}
 
       {canSeeBills(perms) && <JobBills jobId={job.id} canManage={canManageBills(perms)} />}
-      {can(perms, "reports_profit") && canSeeCosts(perms) && <JobProfitCard jobId={job.id} />}
+      {can(perms, "reports_profit") && canSeeCosts(perms) && <JobProfitCard jobId={job.id} canEdit={canEditProfit(perms)} />}
 
       {editable && (
         <details className="bg-white rounded-xl border border-slate-200 p-5 text-sm">

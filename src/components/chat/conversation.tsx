@@ -195,6 +195,7 @@ const MessageRow = memo(function MessageRow({ m, prev, meId, meName, isManager, 
  * tapped (loading.tsx) while the server sends the latest. Like Slack, it never waits on a blank screen.
  */
 const recent = new Map<string, { title: string; avatarId: string; channel: boolean; sub: string; msgs: Local[]; meId: string; meName: string }>();
+const savePhoto = (src: string) => `${src}?download`;
 const noop: RowActions = { sheet: () => {}, react: () => {}, who: () => {}, reply: () => {}, remove: () => {}, view: () => {}, jump: () => {} };
 
 /** Shown the moment a conversation is tapped, until it opens: its name, and its messages if it was opened before. */
@@ -266,6 +267,8 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
   const [details, setDetails] = useState(false);
   const [viewer, setViewer] = useState<string | null>(null);
   const closeViewer = useCallback(() => setViewer(null), []);
+  // Every photo in the conversation (that's loaded), oldest first, so the viewer can slide from one to the next.
+  const allPhotos = useMemo(() => viewer ? msgs.flatMap((m) => m.state || m.deleted ? [] : m.files.filter((f) => f.mime.startsWith("image/")).map((f) => `/api/messages/file/${f.id}`)) : [], [msgs, viewer]);
   const [blocked, setBlocked] = useState<string[]>(initialBlocked);
   const [notice, setNotice] = useState("");
   const [gifOpen, setGifOpen] = useState(false);
@@ -622,7 +625,7 @@ export function Conversation({ channel, me, initial, more: initialMore, loadedAt
         </div>
       </div>
 
-      {viewer && <ZoomPhoto src={viewer} saveHref={`${viewer}?download`} onClose={closeViewer} />}
+      {viewer && <ZoomPhoto src={viewer} photos={allPhotos} saveHref={savePhoto} onClose={closeViewer} />}
       {sheet && (() => {
         const m = msgs.find((x) => x.id === sheet.id);
         if (!m) return null;

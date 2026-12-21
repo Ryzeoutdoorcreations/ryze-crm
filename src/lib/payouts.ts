@@ -83,7 +83,7 @@ export async function repRows(jobIds?: string[], ownerId?: string) {
     // The plan saved on the quote (rep picked it, or the GoodLeap application sent it), else read off GoodLeap's loan data.
     const loanPlan = !j.quote!.goodleapPlan && loan ? planFromLoan(plans, loan.raw) : null;
     const quoteFee = j.quote!.dealerFeePercent !== null ? Number(j.quote!.dealerFeePercent) : loanPlan ? loanPlan.fee : null;
-    const feePct = c.paymentMethod === "financing" ? c.financingLender ? null : (quoteFee ?? (loan ? dealerFeePercent(loan.raw) ?? dealerFeePercent(loan.rawStatus) : null)) : 0;
+    const feePct = c.paymentMethod === "financing" ? c.financingLender ? (j.quote!.goodleapPlan ? null : quoteFee) : (quoteFee ?? (loan ? dealerFeePercent(loan.raw) ?? dealerFeePercent(loan.rawStatus) : null)) : 0;
     const overPct = feePct === null ? null : r2(Math.max(0, discountPct + feePct - maxPct));
     const commission = r2((ratePct / 100) * total);
     const deductions = j.adjustments.filter((a) => a.chargeTo === "rep" && a.repId === rep.id);

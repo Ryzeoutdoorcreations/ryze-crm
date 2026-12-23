@@ -40,9 +40,9 @@ test("the scoreboard matches Reports for every role", { skip }, async () => {
     const u = await db.user.create({ data: { name: `${tag} ${n}`, email: `${tag}-${n}@example.test`, passwordHash: "x", roleId }, include: { role: true } });
     return { user: u, perms: mergePermissions(u.role.permissions as Perms) };
   };
-  const coordinatorRole = await db.role.create({ data: { key: tag, name: "Project Coordinator", permissions: { quotes: ["view"], projects: ["view"] } } });
+  const managerRole = await db.role.create({ data: { key: tag, name: "production manager", permissions: { quotes: ["view"], projects: ["view"] } } });
   const owner = await person("owner", roles.owner.id), rep = await person("rep", roles.sales_rep.id), other = await person("other", roles.sales_rep.id);
-  const coordinator = await person("coordinator", coordinatorRole.id), setter = await person("setter", roles.setter.id);
+  const manager = await person("manager", managerRole.id), setter = await person("setter", roles.setter.id);
 
   const stage = await db.pipelineStage.findFirstOrThrow({ where: { pipeline: "SALES", isLost: false } });
   const now = Date.now();
@@ -75,8 +75,8 @@ test("the scoreboard matches Reports for every role", { skip }, async () => {
     assert.equal(mine.main.value, "$10,000");
     assert.equal(mine.company, board.main.value);
     assert.deepEqual(mine.tiles.map((t) => [t.label, t.value]), [["My close rate", "50%"], ["Leads ran", "2"]]);
-    // The Project Coordinator: the Owner's numbers, without links to reports their role can't open.
-    const same = (await homeBoard(coordinator, period, at))!;
+    // A Production Manager: the Owner's numbers, without links to reports their role can't open.
+    const same = (await homeBoard(manager, period, at))!;
     assert.deepEqual(same.tiles.map((t) => t.value), board.tiles.map((t) => t.value));
     assert.ok(same.tiles.every((t) => t.href === null) && !same.canSetGoal);
   }
@@ -90,7 +90,7 @@ test("the scoreboard matches Reports for every role", { skip }, async () => {
   const crew = await db.crewMember.create({ data: { name: `${tag} crew` } });
   await db.subInvoice.create({ data: { jobId: job.id, crewMemberId: crew.id, submittedById: owner.user.id, lines: [], extras: [], lineTotal: 1, extraTotal: 0, total: 1 } });
   assert.equal((await homeWatch(owner))!.approvals.length, before + 2);
-  assert.ok((await homeWatch(coordinator))!.approvals.every((a) => a.what !== "Sub invoice"));
+  assert.ok((await homeWatch(manager))!.approvals.every((a) => a.what !== "Sub invoice"));
   await db.payout.create({ data: { kind: "sub", jobId: job.id, crewMemberId: crew.id, expected: 1, amount: 1 } });
   assert.equal((await homeWatch(owner))!.approvals.length, before + 1);
 });

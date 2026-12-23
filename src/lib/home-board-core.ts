@@ -1,6 +1,6 @@
 /**
  * Home page scoreboard: who sees which one, and its periods (David 2026-12-22). No database here.
- * - Owner, Super Admin, Admin and Project Coordinator: the company scoreboard.
+ * - Owner, Super Admin, Admin and Production Manager: the company scoreboard.
  * - Sales Reps: their own revenue with the company's under it, their close rate, and how many leads they ran.
  * - Everyone else: no numbers, just their day and their tiles.
  */
@@ -14,12 +14,12 @@ export const BOARD_PERIODS: Record<BoardPeriod, { tab: string; words: string }> 
 export const isBoardPeriod = (v: unknown): v is BoardPeriod => typeof v === "string" && Object.hasOwn(BOARD_PERIODS, v);
 
 type RoleRef = { key: string; name: string };
-/** Super Admin and Project Coordinator are roles made in Settings › Roles, so they're matched by name (like discount-ladder.ts). */
+/** Super Admin is a role made in Settings › Roles, so it's matched by name (like discount-ladder.ts). */
 const named = (role: RoleRef, name: RegExp) => name.test(role.name.trim());
 const topRole = (role: RoleRef) => ["owner", "super_admin", "general_manager"].includes(role.key) || named(role, /^super[\s_-]*admin$/i);
 
 export function boardFor(role: RoleRef): BoardKind | null {
-  if (topRole(role) || named(role, /^project[\s_-]*coordinator$/i)) return "company";
+  if (topRole(role) || role.key === "production_manager" || named(role, /^production[\s_-]*manager$/i)) return "company";
   return role.key === "sales_rep" ? "rep" : null;
 }
 /** The monthly sales goal is set by the Owner, Super Admins and Admins. */

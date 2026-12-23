@@ -5,13 +5,13 @@ import { boardFor, boardSpans, canSetGoal, changeNote, pointsNote, rate, splitDa
 const role = (key: string, name = key) => ({ key, name });
 
 test("who sees which scoreboard", () => {
-  for (const r of [role("owner"), role("general_manager", "Admin"), role("role_1", "Super Admin"), role("role_2", "Project Coordinator"), role("role_3", " project coordinator ")]) assert.equal(boardFor(r), "company", r.name);
+  for (const r of [role("owner"), role("general_manager", "Admin"), role("role_1", "Super Admin"), role("production_manager", "Production Manager"), role("role_3", " production manager ")]) assert.equal(boardFor(r), "company", r.name);
   assert.equal(boardFor(role("sales_rep", "Sales Rep")), "rep");
-  for (const k of ["setter", "installer", "event_staff", "office", "sales_manager", "production_manager"]) assert.equal(boardFor(role(k)), null, k);
-  assert.equal(boardFor(role("x", "Assistant Project Coordinator Trainee")), null);
+  for (const k of ["setter", "installer", "event_staff", "office", "sales_manager"]) assert.equal(boardFor(role(k)), null, k);
+  assert.equal(boardFor(role("x", "Assistant Production Manager Trainee")), null);
 });
-test("the Project Coordinator sees the goal but can't change it", () => {
-  assert.equal(canSetGoal(role("x", "Project Coordinator")), false);
+test("the Production Manager sees the goal but can't change it", () => {
+  assert.equal(canSetGoal(role("production_manager", "Production Manager")), false);
   assert.equal(canSetGoal(role("x", "Super Admin")), true);
   assert.equal(canSetGoal(role("sales_rep")), false);
 });

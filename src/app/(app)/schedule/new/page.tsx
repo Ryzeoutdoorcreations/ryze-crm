@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
 import { can } from "@/lib/permissions";
@@ -19,6 +19,7 @@ import { PROPERTY_ORDER } from "@/lib/properties";
 import { FollowUpDay } from "@/components/schedule/follow-up-when";
 import { FOLLOW_UP_HOW, FOLLOW_UP_ICON } from "@/lib/follow-ups";
 import { addDays } from "@/lib/day-map";
+import { canHostMeetings } from "@/lib/meetings-core";
 import { bookCustomerAppointmentAction, scheduleFollowUpAction, saveTaskAction, saveEventAction, saveTimeOffAction } from "../actions";
 
 const TYPES = { appointment: "Sales appointment", followup: "Follow-up", task: "Task", event: "Event", timeoff: "Time off" } as const;
@@ -44,10 +45,11 @@ export default async function NewCalendarItem({ searchParams }: { searchParams: 
   // Editing: load what's there.
   const [task, event, off] = await Promise.all([
     type === "task" && id ? db.task.findUnique({ where: { id }, include: { assignees: true, customer: { select: { id: true, displayName: true, billingStreet1: true, billingCity: true, billingZip: true } } } }) : null,
-    type === "event" && id ? db.calendarEvent.findUnique({ where: { id }, include: { people: { select: { id: true } } } }) : null,
+    type === "event" && id ? db.calendarEvent.findUnique({ where: { id }, include: { people: { select: { id: true } }, meeting: { select: { id: true } } } }) : null,
     type === "timeoff" && id ? db.timeOff.findUnique({ where: { id } }) : null,
   ]);
   if (id && !task && !event && !off) notFound();
+  if (event?.meeting) redirect(`/meetings/new?id=${event.meeting.id}`);
   if (event && !canEditEvent(session, event.createdById)) notFound();
   if (off && (off.source === "google" || !canBookTimeOffFor(session, off.userId))) notFound();
   const offSeries = off ? await seriesInfo(off.seriesId, off.userId, off.startAt) : null;
@@ -215,8 +217,12 @@ export default async function NewCalendarItem({ searchParams }: { searchParams: 
           <form action={saveEventAction} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4">
             <input type="hidden" name="back" value={self} /><input type="hidden" name="id" value={id} />
             <label className={lab}><span>Event name</span><input name="title" required autoFocus={!editing} defaultValue={event?.title} placeholder="e.g. Sales meeting, Training, Ride-along" className={field} /></label>
+            {!editing && canHostMeetings(user.role.key) && (
+              <Link href={`/meetings/new?day=${day}`} className="flex items-center gap-3 rounded-xl border border-violet-200 bg-violet-50 px-3 py-2.5 text-sm text-violet-950">
+                <span aria-hidden className="text-xl">📹</span><span className="flex-1"><b>Meeting by video?</b> Set it up here instead, with recording and Onyx notes.</span><span aria-hidden>›</span>
+              </Link>)}
             {whenFields(w, event?.allDay ?? false)}
-            <label className={lab}><span>Where <span className="font-normal text-slate-500">(optional)</span></span><input name="location" defaultValue={event?.location ?? ""} placeholder="Office, Zoom link, address…" className={field} /></label>
+            <label className={lab}><span>Where <span className="font-normal text-slate-500">(optional)</span></span><input name="location" defaultValue={event?.location ?? ""} placeholder="Office, address…" className={field} /></label>
             {peoplePicker(event?.people.map((p) => p.id) ?? [], "leave empty for the whole team")}
             <label className={lab}><span>Notes</span><textarea name="notes" rows={3} defaultValue={event?.notes ?? ""} className={field} /></label>
             <p className="text-xs text-slate-500">Booking a home show or booth for the events team? Use <Link href="/events" className="text-violet-700 hover:underline">Events</Link> so ambassadors can sign up.</p>

@@ -56,6 +56,7 @@ export const ALERTS = [
   { key: "task_assigned", group: "Tasks & calendar", label: "✅ Added to a task, or a task moved", who: "People on the task", mode: "personal", roles: [] },
   { key: "task_due", group: "Tasks & calendar", label: "⏰ Task or follow-up due", who: "People on the task", mode: "personal", roles: [] },
   { key: "calendar_event", group: "Tasks & calendar", label: "📅 Calendar events you're on (added, changed, cancelled, the night before)", who: "People picked on the event", mode: "personal", roles: [] },
+  { key: "meeting", group: "Tasks & calendar", label: "📹 Video meetings (invited, changed, cancelled, starting soon, recap)", who: "People invited to the meeting", mode: "personal", roles: [] },
   { key: "events_team", group: "Tasks & calendar", label: "🎪 Events you're working (added, changed, cancelled, the night before)", who: "The event's team. They also get a text and an email", mode: "personal", roles: [] },
   // Team
   { key: "paperwork_signed", group: "Team", label: "📝 New hire signed their paperwork", who: "Owner and Admins", mode: "team", roles: ["owner", "general_manager"] },

@@ -116,7 +116,7 @@ export async function saveEventAction(f: FormData) {
   const id = str(f, "id"), w = when(f);
   try {
     if (id) {
-      const ev = await db.calendarEvent.findUnique({ where: { id } });
+      const ev = await db.calendarEvent.findFirst({ where: { id, meeting: null } }); // video meetings are changed on their own screen
       if (!ev || !(canEditEvent(s, ev.createdById))) throw new Error("You can't change that event.");
     }
     await saveCalendarEvent({ title: str(f, "title"), ...w, location: str(f, "location"), notes: str(f, "notes"), peopleIds: people(f) }, s.user.id, id || undefined);
@@ -129,7 +129,7 @@ export async function saveEventAction(f: FormData) {
 
 export async function deleteEventAction(f: FormData) {
   const s = await requireAccess("scheduling");
-  const ev = await db.calendarEvent.findUnique({ where: { id: str(f, "id") } });
+  const ev = await db.calendarEvent.findFirst({ where: { id: str(f, "id"), meeting: null } });
   if (!ev || !(canEditEvent(s, ev.createdById))) throw new Error("You can't delete that event.");
   await deleteCalendarEvent(ev.id, s.user.id);
   done(ev.startAt.toLocaleDateString("en-CA", { timeZone: "America/Phoenix" }));

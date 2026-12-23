@@ -106,6 +106,8 @@ model User {
   pergolaInstalls    PergolaInstall[]          @relation("PergolaInstaller")
   pergolaDrafts      PergolaDraft[]            @relation("PergolaDrafts")
   googleCalendar     GoogleCalendarConnection?
+  meetingsHosted     Meeting[]                 @relation("MeetingHost")
+  meetingInvites     MeetingInvite[]
 }
 
 /// A person's profile photo (square JPEG, about 600px), kept apart from User so user lists never load the bytes.
@@ -1263,6 +1265,8 @@ model CalendarEvent {
   createdBy   User     @relation("CalendarEventCreator", fields: [createdById], references: [id])
   /// When the evening-before reminder went out; cleared when the event moves to a new day or time.
   remindedAt  DateTime?
+  /// Set when this event is a video meeting (src/lib/meetings.ts): the Calendar opens the meeting instead.
+  meeting     Meeting?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -3733,4 +3737,99 @@ model ApexSnapshot {
 
   @@index([weekEnding])
   @@index([repId, weekEnding])
+}
+
+// ───────────── Video meetings (David 2026-12-23: replaces Zoom for internal meetings) ─────────────
+
+/// One video meeting (each day of a repeating meeting is its own row, sharing seriesId). The video itself runs on Daily.co.
+model Meeting {
+  id             String             @id @default(cuid())
+  title          String
+  agenda         String?
+  startAt        DateTime
+  endAt          DateTime
+  hostId         String
+  host           User               @relation("MeetingHost", fields: [hostId], references: [id])
+  /// Its entry on the Calendar (which also carries it to Google Calendar)
+  eventId        String?            @unique
+  event          CalendarEvent?     @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  seriesId       String?
+  /// Record and transcribe it (on unless the host turns it off)
+  record         Boolean            @default(true)
+  /// Everyone invited may watch the recording, not just the host and the Owner
+  shareRecording Boolean            @default(false)
+  /// scheduled, live, ended, cancelled
+  status         String             @default("scheduled")
+  roomName       String?
+  roomUrl        String?
+  startedAt      DateTime?
+  endedAt        DateTime?
+  /// When the room was first seen empty while live; five minutes empty ends the meeting
+  emptySince     DateTime?
+  /// The "starts in 10 minutes" alert
+  remindedAt     DateTime?
+  /// False until every recording file is ready (or given up on)
+  recordingsDone Boolean            @default(false)
+  transcript     String?
+  /// none, waiting (for the transcript), writing, ready, failed, skipped
+  recapStatus    String             @default("none")
+  recapStartedAt DateTime?
+  recapTries     Int                @default(0)
+  recapError     String?
+  /// Onyx's breakdown: summary, topics, decisions, open questions, team plans (Recap in src/lib/meetings-core.ts)
+  recap          Json?
+  /// When the host sent the recap, tasks and team plans out
+  recapSentAt    DateTime?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  invites        MeetingInvite[]
+  recordings     MeetingRecording[]
+  actions        MeetingAction[]
+
+  @@index([startAt])
+  @@index([status, startAt])
+  @@index([hostId])
+  @@index([seriesId])
+}
+
+model MeetingInvite {
+  meetingId String
+  meeting   Meeting   @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// First time they came in (attendance)
+  joinedAt  DateTime?
+
+  @@id([meetingId, userId])
+  @@index([userId])
+}
+
+/// A recording file kept by Daily.co; watched through a short-lived link.
+model MeetingRecording {
+  /// Daily's recording id
+  id        String   @id
+  meetingId String
+  meeting   Meeting  @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  startedAt DateTime
+  /// Seconds
+  duration  Int      @default(0)
+  ready     Boolean  @default(false)
+
+  @@index([meetingId])
+}
+
+/// An action item Onyx heard. Becomes a Task when the host sends the recap.
+model MeetingAction {
+  id          String   @id @default(cuid())
+  meetingId   String
+  meeting     Meeting  @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  order       Int      @default(0)
+  title       String
+  detail      String?
+  /// Arizona day, YYYY-MM-DD
+  dueDay      String?
+  assigneeIds String[]
+  taskId      String?
+
+  @@index([meetingId])
 }

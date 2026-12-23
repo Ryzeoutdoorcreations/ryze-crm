@@ -12,6 +12,7 @@ import { chatAccess } from "@/lib/chat";
 import { can } from "@/lib/permissions";
 import { db } from "@/lib/db";
 import { EventGeofence } from "@/components/events/geofence";
+import { MeetingDock } from "@/components/meetings/meeting-dock";
 import { NativeApp } from "@/components/native-app";
 import { BugReporter } from "@/components/bug-reporter";
 import { FaceIdOffer } from "@/components/face-id";
@@ -67,6 +68,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       {/* Stays mounted after an auto clock-out so its notice survives the refresh. */}
       {can(session.perms, "events") && <EventGeofence entryId={clock ? clock.id : null} />}
       <AppNav items={items} tabs={tabs} user={session.user.name} role={session.user.role.name} logout={logout} messages={messages} texts={textsVisible(session.perms)} theme={asTheme(session.user.theme)} />
+      {/* The video call: keeps going while someone moves around RyzeOS (src/components/meetings). */}
+      <MeetingDock />
       {/* No signal: today's screens stay on the phone, saves wait and upload later (src/lib/offline). */}
       <OfflineStatus userId={session.user.id} />
       <Suspense><Coach tour={tour} run={run ? { id: run.id, status: run.status === "active" ? "active" : "assigned", step: run.step, tour: run.tour, customerId: run.practiceCustomerIds[0] ?? null } : null} /></Suspense>

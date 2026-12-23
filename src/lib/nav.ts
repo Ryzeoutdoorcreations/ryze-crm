@@ -11,6 +11,7 @@ type Session = NonNullable<Awaited<ReturnType<typeof getSession>>>;
 export const NAV: { href: string; label: string; module: Module | null; icon: string }[] = [
   { href: "/", label: "Home", module: null, icon: "🏠" },
   { href: "/messages", label: "Messages", module: null, icon: "💬" },
+  { href: "/meetings", label: "Video meetings", module: null, icon: "📹" },
   { href: "/texts", label: "Customer texts", module: null, icon: "📱" },
   { href: "/assistant", label: "Onyx", module: "ai", icon: "✨" },
   { href: "/dashboard", label: "Dashboard", module: "dashboard", icon: "📊" },

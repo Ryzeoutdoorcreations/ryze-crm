@@ -238,7 +238,7 @@ export async function wantedFor(userId: string, now = new Date()): Promise<Wante
       AND: [{ OR: [{ customerId: null }, { customer: { isTest: false } }] }] }, take: 1000,
       select: { id: true, title: true, notes: true, dueAt: true, hasTime: true, customer: { select: { id: true, displayName: true } } } }),
     db.calendarEvent.findMany({ where: { ...inWindow, OR: [{ people: { some: { id: userId } } }, { people: { none: {} } }, { createdById: userId }] }, take: 1000,
-      select: { id: true, title: true, startAt: true, endAt: true, allDay: true, location: true, notes: true } }),
+      select: { id: true, title: true, startAt: true, endAt: true, allDay: true, location: true, notes: true, meeting: { select: { id: true } } } }),
     db.timeOff.findMany({ where: { userId, source: null, ...inWindow }, take: 500, select: { id: true, startAt: true, endAt: true, allDay: true, reason: true } }),
     db.eventShift.findMany({ where: { userId, event: { status: { not: "cancelled" }, startDay: { lte: toDay }, endDay: { gte: fromDay } } }, take: 300,
       select: { event: { select: { id: true, name: true, startDay: true, endDay: true, opensAt: true, closesAt: true, venue: true, street: true, city: true, zip: true, notes: true } } } }),
@@ -271,7 +271,7 @@ export async function wantedFor(userId: string, now = new Date()): Promise<Wante
   }
   for (const e of events) {
     out.push({ key: `event:${e.id}`, startAt: e.startAt, body: { ...(e.allDay ? allDay(e.startAt, e.endAt) : timed(e.startAt, e.endAt)),
-      summary: e.title, location: e.location ?? undefined, description: lines(e.notes, `Open in RyzeOS: ${site()}/schedule/item/event/${e.id}`) } });
+      summary: e.title, location: e.location ?? undefined, description: lines(e.notes, e.meeting ? `Join in RyzeOS: ${site()}/meetings/${e.meeting.id}` : `Open in RyzeOS: ${site()}/schedule/item/event/${e.id}`) } });
   }
   for (const o of off) {
     out.push({ key: `off:${o.id}`, startAt: o.startAt, body: { ...(o.allDay ? allDay(o.startAt, o.endAt) : timed(o.startAt, o.endAt)),

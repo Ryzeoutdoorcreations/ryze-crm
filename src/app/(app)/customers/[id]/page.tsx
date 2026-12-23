@@ -13,6 +13,7 @@ import { FinancingCard } from "@/components/financing-card";
 import { NewQuoteForm } from "@/components/new-quote-form";
 import { NEW_QUOTE_HASH } from "@/lib/new-quote";
 import { CustomerAppointments } from "@/components/customer-appointments";
+import { DebriefList } from "@/components/debrief-list";
 import { LeadQualifyCard } from "@/components/lead-qualify-card";
 import { TasksPanel } from "@/components/tasks-panel";
 import { TextConversation } from "@/components/text-conversation";
@@ -179,7 +180,7 @@ const Collapsible = ({ title, count, open, children }: { title: string; count: n
 
 /** How many rows a section shows before "Show all" (one extra row is shown rather than a "Show all" for just one). */
 const FEW = 3;
-const TABS = ["overview", "texts", "notes", "photos", "details"] as const;
+const TABS = ["overview", "debrief", "texts", "notes", "photos", "details"] as const;
 type Tab = (typeof TABS)[number];
 
 export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptDeleted?: string; booked?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; voided?: string; qderror?: string; error?: string; n?: string; tab?: string; edit?: string; new?: string; all?: string; work?: string; reviewSent?: string; reviewError?: string; portal?: string; drawing?: string; address?: string; addrError?: string; addrSaved?: string; qualified?: string; archived?: string; followup?: string; merged?: string }> }) {
@@ -328,6 +329,9 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   // Financing messages come back to the Details tab, where the GoodLeap card lives.
   const tab: Tab = (TABS as readonly string[]).includes(sp.tab ?? "") ? sp.tab as Tab
     : sp.finok || sp.finerror ? "details" : "overview";
+  /** The sales rep's debriefs have their own tab (David 2026-12-22: "so its quick to find"). */
+  const debriefAccess = can(perms, "leads") || can(perms, "scheduling");
+  if (tab === "debrief" && !debriefAccess) redirect(`/customers/${c.id}`);
   if (tab === "texts" && !texts) redirect(`/customers/${c.id}`);
   if (tab === "photos" && !photoAccess) redirect(`/customers/${c.id}`);
   const photoData = tab === "photos" ? await customerPhotos(session, c.id) : null;
@@ -356,10 +360,10 @@ export default async function CustomerPage({ params, searchParams }: { params: P
     </>
   );
   const input = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm";
-  const counts: Record<Tab, number | null> = { overview: null, texts: unreadTexts || null, notes: notes.length || null, photos: photoCount || null, details: null };
-  const labels: Record<Tab, string> = { overview: "Overview", texts: "Texts", notes: "Notes", photos: "Photos", details: "Details" };
-  const wideLabels: Record<Tab, string> = { overview: "Client information", texts: "Communication", notes: "Notes", photos: "Files and media", details: "More details" };
-  const shownTabs = TABS.filter((t) => (t !== "texts" || texts) && (t !== "photos" || photoAccess));
+  const counts: Record<Tab, number | null> = { overview: null, debrief: null, texts: unreadTexts || null, notes: notes.length || null, photos: photoCount || null, details: null };
+  const labels: Record<Tab, string> = { overview: "Overview", debrief: "Debrief", texts: "Texts", notes: "Notes", photos: "Photos", details: "Details" };
+  const wideLabels: Record<Tab, string> = { overview: "Client information", debrief: "Debrief", texts: "Communication", notes: "Notes", photos: "Files and media", details: "More details" };
+  const shownTabs = TABS.filter((t) => (t !== "texts" || texts) && (t !== "photos" || photoAccess) && (t !== "debrief" || debriefAccess));
 
   const reviewLine = c.reviewOptOut ? "Switched off" : reviews[0] ? reviewStatusLabel(reviews[0]).text : c.jobs.length ? "Not sent yet" : null;
   const createItems = [
@@ -577,13 +581,13 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         </>)}
       </section>
 
-      {/* Phones and iPads: grey pill tabs. Wide screens: underlined tabs named like Jobber's (notes live in the sidebar there). */}
-      <nav className={`grid gap-1 rounded-xl bg-slate-200/70 p-1 xl:flex xl:gap-8 xl:rounded-none xl:border-b xl:border-slate-200 xl:bg-transparent xl:p-0 xl:px-2 ${["", "grid-cols-1", "grid-cols-2", "grid-cols-3", "grid-cols-4", "grid-cols-5"][shownTabs.length]}`} aria-label="Customer sections">
+      {/* Phones and iPads: grey pill tabs (six fit a small phone only without the grey counts). Wide screens: underlined tabs named like Jobber's (notes live in the sidebar there). */}
+      <nav className="flex gap-1 rounded-xl bg-slate-200/70 p-1 xl:gap-8 xl:rounded-none xl:border-b xl:border-slate-200 xl:bg-transparent xl:p-0 xl:px-2" aria-label="Customer sections">
         {shownTabs.map((t) => (
           <Link key={t} href={tabHref(t)} scroll={false} aria-current={t === tab ? "page" : undefined}
-            className={`flex min-w-0 items-center justify-center gap-1 rounded-lg px-0.5 py-2 text-[13px] font-medium sm:text-sm xl:-mb-px xl:rounded-none xl:border-b-[3px] xl:px-1 xl:py-3 xl:text-base xl:font-semibold xl:shadow-none ${t === "notes" ? "xl:hidden" : ""} ${t === tab ? "bg-white text-slate-900 shadow-sm xl:border-violet-700 xl:bg-transparent" : "text-slate-600 hover:text-slate-900 xl:border-transparent"}`}>
+            className={`flex min-w-0 flex-auto items-center justify-center gap-1 rounded-lg px-0.5 py-2 text-[13px] font-medium sm:text-sm xl:-mb-px xl:flex-none xl:rounded-none xl:border-b-[3px] xl:px-1 xl:py-3 xl:text-base xl:font-semibold xl:shadow-none ${t === "notes" ? "xl:hidden" : ""} ${t === tab ? "bg-white text-slate-900 shadow-sm xl:border-violet-700 xl:bg-transparent" : "text-slate-600 hover:text-slate-900 xl:border-transparent"}`}>
             <span className="xl:hidden">{labels[t]}</span><span className="hidden xl:inline">{wideLabels[t]}</span>
-            {counts[t] && <span className={`rounded-full px-1.5 text-xs ${t === "texts" ? "bg-violet-600 text-white" : "text-slate-400"}`}>{counts[t]}</span>}
+            {counts[t] && <span className={`rounded-full px-1.5 text-xs ${t === "texts" ? "bg-violet-600 text-white" : "hidden text-slate-400 sm:inline"}`}>{counts[t]}</span>}
           </Link>
         ))}
       </nav>
@@ -720,6 +724,10 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         )}
         </div>
       </>)}
+
+      {tab === "debrief" && debriefAccess && (
+        <DebriefList customerId={c.id} canCheckin={can(perms, "scheduling", "edit")} userId={session.user.id} repOnly={session.user.role.ownRecordsOnly} />
+      )}
 
       {tab === "texts" && texts && (
         <section id="texts">

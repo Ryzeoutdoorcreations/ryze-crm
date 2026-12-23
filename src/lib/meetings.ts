@@ -1,6 +1,6 @@
 /**
  * Video meetings (David 2026-12-23: "take over Zoom for our internal meetings"). Schedule or start one, invite teammates,
- * join from any phone, iPad or computer, and it's recorded by itself. The video runs on Daily.co (src/lib/daily.ts);
+ * join from any phone, iPad or computer, and what's said is written down by itself. The video runs on Daily.co (src/lib/daily.ts);
  * Onyx's breakdown and sending it out are in src/lib/meetings-recap.ts.
  *
  * Each meeting also has a CalendarEvent, so it shows on the Calendar (only for the people on it and the Owner) and goes
@@ -15,7 +15,7 @@ import { ymd } from "./day-map";
 import { notify } from "./notifications";
 import { whenFrom, whenLabel } from "./calendar-items";
 import { seriesDays, type Repeat } from "./time-off-repeat";
-import { closeRoom, dailyReady, deleteRecording, deleteTranscript, ensureRoom, meetingToken, peopleIn, roomTranscripts, startCapture } from "./daily";
+import { closeRoom, dailyReady, deleteTranscript, ensureRoom, meetingToken, peopleIn, roomTranscripts, startTranscript } from "./daily";
 import { canHostMeetings, emptyLongEnough, meetingAccess, MUTE_AT } from "./meetings-core";
 
 export type MeetingSession = { user: { id: string; name: string; role: { key: string } } };
@@ -50,7 +50,7 @@ export function upcomingMeetings(s: MeetingSession, now = new Date()) {
 export function pastMeetings(s: MeetingSession, q = "", now = new Date()) {
   return db.meeting.findMany({ where: { AND: [scope(s), { OR: [{ status: "ended" }, { status: "scheduled", endAt: { lte: new Date(now.getTime() - 3600_000) } }] },
     ...(q ? [{ title: { contains: q, mode: "insensitive" as const } }] : [])] },
-    orderBy: { startAt: "desc" }, take: 60, include: { ...INCLUDE, _count: { select: { recordings: { where: { ready: true } }, actions: true } } } });
+    orderBy: { startAt: "desc" }, take: 60, include: { ...INCLUDE, _count: { select: { actions: true } } } });
 }
 
 /** Everyone who can be invited, by role. */
@@ -162,18 +162,17 @@ export async function cancelMeeting(s: MeetingSession, id: string, scope: EditSc
     await tell(cur.invites.map((i) => i.userId), `❌ Meeting cancelled: ${cur.title}`, `${s.user.name} cancelled ${when(cur)}${rows.length > 1 ? ` and the ${rows.length - 1} after it` : ""}.`, id, s.user.id, "/meetings");
 }
 
-/** Owner only: erases a past meeting for good, with its recording and transcript at Daily. Tasks already sent stay. */
+/** Owner only: erases a past meeting for good, with its transcript at Daily. Tasks already sent stay. */
 export async function deleteMeeting(s: MeetingSession, id: string) {
   if (s.user.role.key !== "owner") throw new Error("Only the Owner can delete a meeting.");
-  const m = await db.meeting.findUnique({ where: { id }, include: { recordings: true } });
+  const m = await db.meeting.findUnique({ where: { id } });
   if (!m) return;
   if (m.status === "live") throw new Error("End the meeting first.");
-  // If Daily can't erase a file, keep the meeting so the recording isn't left behind with nothing pointing at it.
+  // If Daily can't erase it, keep the meeting so the transcript isn't left behind with nothing pointing at it.
   const gone = (e: unknown) => { if ((e as { status?: number }).status !== 404) throw e; };
   try {
-    for (const r of m.recordings) await deleteRecording(r.id).catch(gone);
     if (m.roomName && m.record) for (const t of await roomTranscripts(m.roomName)) if (t.status !== "t_deleted") await deleteTranscript(t.transcriptId).catch(gone);
-  } catch (e) { console.error("meeting delete", e); throw new Error("Daily couldn't delete the recording, so nothing was deleted. Try again in a minute."); }
+  } catch (e) { console.error("meeting delete", e); throw new Error("Daily couldn't delete the transcript, so nothing was deleted. Try again in a minute."); }
   await db.$transaction([db.meeting.delete({ where: { id } }), ...(m.eventId ? [db.calendarEvent.deleteMany({ where: { id: m.eventId } })] : [])]);
   await audit(s.user.id, "meeting", id, "delete", { title: m.title });
 }
@@ -198,18 +197,17 @@ export async function joinMeeting(s: MeetingSession, id: string) {
 }
 export type JoinInfo = Awaited<ReturnType<typeof joinMeeting>>;
 
-/** They're in the room: mark attendance, mark it live and make sure it's recording. */
+/** They're in the room: mark attendance, mark it live and make sure the transcript is running. */
 export async function arrived(s: MeetingSession, id: string) {
   const x = await openMeeting(s, id);
-  if (!x || !x.m.roomName || !["scheduled", "live"].includes(x.m.status)) return { recording: false };
+  if (!x || !x.m.roomName || !["scheduled", "live"].includes(x.m.status)) return { transcript: false };
   const now = new Date();
   await db.meeting.updateMany({ where: { id, status: "scheduled" }, data: { status: "live", startedAt: now } });
   await db.meeting.updateMany({ where: { id, status: "live" }, data: { emptySince: null } });
   await db.meetingInvite.updateMany({ where: { meetingId: id, userId: s.user.id, joinedAt: null }, data: { joinedAt: now } });
-  if (!x.m.record) return { recording: false };
-  const r = await startCapture(x.m.roomName);
-  if (!r.ok) console.error("meeting capture", id, r.errors);
-  return { recording: r.ok };
+  if (!x.m.record) return { transcript: false };
+  const ok = await startTranscript(x.m.roomName).then(() => true, (e) => { console.error("meeting transcript", id, e); return false; });
+  return { transcript: ok };
 }
 
 /** Rings people who aren't in yet. */
@@ -220,11 +218,11 @@ export async function ringPeople(s: MeetingSession, id: string, userIds: string[
   await tell(on, `📹 ${s.user.name} is waiting for you`, `${x.m.title} is on now. Tap to join.`, id, s.user.id);
 }
 
-/** Over for everyone. The recording and transcript take a few minutes; the 2-minute sweep picks them up. */
+/** Over for everyone. The transcript takes a few minutes; the 2-minute sweep picks it up. */
 export async function finishMeeting(id: string, by: string | null) {
   const m = await db.meeting.findUnique({ where: { id }, select: { record: true, roomName: true } });
   const now = new Date();
-  const done = await db.meeting.updateMany({ where: { id, status: "live" }, data: { status: "ended", endedAt: now, recapStatus: m?.record ? "waiting" : "skipped", recordingsDone: !m?.record } });
+  const done = await db.meeting.updateMany({ where: { id, status: "live" }, data: { status: "ended", endedAt: now, recapStatus: m?.record ? "waiting" : "skipped" } });
   if (!done.count) return;
   if (m?.roomName) await closeRoom(m.roomName).catch((e) => console.error("close room", e));
   await audit(by, "meeting", id, "end");

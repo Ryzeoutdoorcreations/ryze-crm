@@ -1,6 +1,6 @@
 /**
  * Called only by RyzeOS's own Netlify functions, with a key made from AUTH_SECRET.
- * step=sweep (every 2 minutes, meetings-sweep.mts): starting-soon alerts, ending empty meetings, collecting recordings.
+ * step=sweep (every 2 minutes, meetings-sweep.mts): starting-soon alerts, ending empty meetings, collecting transcripts.
  * step=prepare / finish / fail (meetings-recap-background.mts): Onyx's breakdown.
  */
 import { NextResponse } from "next/server";

@@ -13,7 +13,7 @@ type M = { hostId: string; status: string; shareRecording: boolean; recapSentAt:
 export function meetingAccess(u: Who, m: M) {
   const manage = m.hostId === u.id || u.roleKey === "owner";
   const view = manage || m.invites.some((i) => i.userId === u.id);
-  return { view, manage, recording: manage || (view && m.shareRecording), recap: manage || (view && !!m.recapSentAt) };
+  return { view, manage, transcript: manage || (view && m.shareRecording), recap: manage || (view && !!m.recapSentAt) };
 }
 
 /** Meetings this size and up start with mics off (less noise, and Daily bills transcripts per open mic). */

@@ -9,13 +9,13 @@ test("who can set meetings up", () => {
 
 test("who sees what", () => {
   const m = { hostId: "h", status: "ended", shareRecording: false, recapSentAt: null as Date | null, invites: [{ userId: "a" }] };
-  const all = { view: true, manage: true, recording: true, recap: true };
+  const all = { view: true, manage: true, transcript: true, recap: true };
   assert.deepEqual(meetingAccess({ id: "h", roleKey: "sales_manager" }, m), all);
   assert.deepEqual(meetingAccess({ id: "boss", roleKey: "owner" }, m), all);
-  assert.deepEqual(meetingAccess({ id: "a", roleKey: "sales_rep" }, m), { view: true, manage: false, recording: false, recap: false });
-  assert.deepEqual(meetingAccess({ id: "a", roleKey: "sales_rep" }, { ...m, shareRecording: true, recapSentAt: new Date() }), { view: true, manage: false, recording: true, recap: true });
-  // Not invited: nothing, even an Admin, even when the recording is shared.
-  assert.deepEqual(meetingAccess({ id: "z", roleKey: "general_manager" }, { ...m, shareRecording: true, recapSentAt: new Date() }), { view: false, manage: false, recording: false, recap: false });
+  assert.deepEqual(meetingAccess({ id: "a", roleKey: "sales_rep" }, m), { view: true, manage: false, transcript: false, recap: false });
+  assert.deepEqual(meetingAccess({ id: "a", roleKey: "sales_rep" }, { ...m, shareRecording: true, recapSentAt: new Date() }), { view: true, manage: false, transcript: true, recap: true });
+  // Not invited: nothing, even an Admin, even when the transcript is shared.
+  assert.deepEqual(meetingAccess({ id: "z", roleKey: "general_manager" }, { ...m, shareRecording: true, recapSentAt: new Date() }), { view: false, manage: false, transcript: false, recap: false });
 });
 
 test("transcripts: both speaker styles, joined lines, odd bits", () => {

@@ -1,4 +1,4 @@
-/** The call screen talks to this: get a pass to join, say you're in (which starts recording), ring people, end for everyone. */
+/** The call screen talks to this: get a pass to join, say you're in (which starts the transcript), ring people, end for everyone. */
 import { getSession } from "@/lib/auth";
 import { arrived, endForEveryone, joinMeeting, ringPeople } from "@/lib/meetings";
 import { DailyError } from "@/lib/daily";

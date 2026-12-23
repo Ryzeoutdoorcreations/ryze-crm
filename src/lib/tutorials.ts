@@ -55,7 +55,7 @@ export const NAV_HELP: Record<string, string> = {
   "/pergolas": "Pergola installs: site visits, install dates and the pergola work order.",
   "/service": "Service calls: warranty checks and service visits.",
   "/events": "Events: the events you're working, clocking in and your hours.",
-  "/meetings": "Video meetings: schedule or start a team video call, watch recordings and send out Onyx's action items.",
+  "/meetings": "Video meetings: schedule or start a team video call, read transcripts and send out Onyx's action items.",
   "/slots": "Open slots: how many appointments each time can still take.",
   "/purchase-orders": "Purchase orders to vendors.",
   "/bills": "Vendor bills to check and approve.",

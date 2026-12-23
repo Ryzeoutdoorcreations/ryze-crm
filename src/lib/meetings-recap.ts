@@ -1,5 +1,5 @@
 /**
- * After a video meeting: collect the recording and transcript from Daily, have Onyx break it down, and let the host check
+ * After a video meeting: collect the transcript from Daily, have Onyx break it down, and let the host check
  * it and send it out. Onyx never sends anything by itself: action items turn into tasks, and team plans are posted in
  * Messages, only when the host taps Send.
  *
@@ -20,7 +20,7 @@ import { notify } from "./notifications";
 import { alertTaskPeople } from "./task-alerts";
 import { chatAccess, openChannel, sendMessage, visibleWhere, type ChatSession } from "./chat";
 import { addDays, ymd } from "./day-map";
-import { dailyReady, roomRecordings, roomTranscripts, transcriptText } from "./daily";
+import { dailyReady, roomTranscripts, transcriptText } from "./daily";
 import { linesToText, parseVtt, readRecap, realDay, type DraftAction, type Recap } from "./meetings-core";
 import { meetingUrl } from "./meetings";
 
@@ -39,18 +39,9 @@ const MAX_TRANSCRIPT = 400_000;
 
 // ───────────── Collecting ─────────────
 
-async function collect(m: { id: string; roomName: string | null; endedAt: Date | null; recapStatus: string }, now: Date) {
+async function collect(m: { id: string; roomName: string | null; endedAt: Date | null }, now: Date) {
   if (!m.roomName || !m.endedAt) return;
   const since = now.getTime() - m.endedAt.getTime();
-  const recs = await roomRecordings(m.roomName);
-  for (const r of recs) {
-    const data = { duration: Math.round(r.duration ?? 0), ready: r.status === "finished" };
-    await db.meetingRecording.upsert({ where: { id: r.id }, update: data, create: { id: r.id, meetingId: m.id, startedAt: new Date(r.start_ts * 1000), ...data } });
-  }
-  // A recording can show up a little after the meeting ends, so an empty list isn't final for the first 15 minutes.
-  if ((recs.length ? recs.every((r) => r.status !== "in-progress") : since > 15 * MIN) || since > 24 * 60 * MIN) await db.meeting.update({ where: { id: m.id }, data: { recordingsDone: true } });
-
-  if (m.recapStatus !== "waiting") return;
   const list = (await roomTranscripts(m.roomName)).filter((t) => t.status !== "t_deleted");
   const pending = list.some((t) => t.status === "t_in_progress");
   if ((pending && since < 30 * MIN) || (!list.length && since < 15 * MIN)) return;
@@ -66,15 +57,15 @@ async function collect(m: { id: string; roomName: string | null; endedAt: Date |
   await startRecap(m.id);
 }
 
-/** Every 2 minutes: files that finished, and breakdowns that got stuck. */
+/** Every 2 minutes: transcripts that finished, and breakdowns that got stuck. */
 export async function sweepRecaps(now = new Date()) {
   // A worker that died: back in line, three tries at most.
   const stuck = { recapStatus: "writing", recapStartedAt: { lt: new Date(now.getTime() - 10 * MIN) } };
   await db.meeting.updateMany({ where: { ...stuck, recapTries: { gte: 3 } }, data: { recapStatus: "failed", recapError: "Onyx couldn't finish this one." } });
   await db.meeting.updateMany({ where: stuck, data: { recapStatus: "waiting" } });
   if (!(await dailyReady())) return 0;
-  const rows = await db.meeting.findMany({ where: { status: "ended", OR: [{ recapStatus: "waiting" }, { recordingsDone: false }] }, orderBy: { endedAt: "asc" }, take: 20,
-    select: { id: true, roomName: true, endedAt: true, recapStatus: true } });
+  const rows = await db.meeting.findMany({ where: { status: "ended", recapStatus: "waiting" }, orderBy: { endedAt: "asc" }, take: 20,
+    select: { id: true, roomName: true, endedAt: true } });
   await Promise.all(rows.map((m) => collect(m, now).catch((e) => console.error("meeting collect", m.id, e))));
   return rows.length;
 }

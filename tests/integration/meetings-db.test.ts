@@ -1,5 +1,5 @@
 // Local-database test for video meetings: scheduling, repeats, who may join, attendance, reminders, ending, collecting
-// the recording and transcript, Onyx's draft, and sending it out (tasks + team plans, once each).
+// the transcript, Onyx's draft, and sending it out (tasks + team plans, once each).
 // Daily.co is a small stand-in server started here and Claude's answers are typed in, so nothing leaves this computer.
 // Run:  DATABASE_URL=postgresql://…@localhost:5432/… node --require ./tests/integration/no-server-only.cjs --import tsx --test tests/integration/meetings-db.test.ts
 import { test, before, after } from "node:test";
@@ -17,7 +17,7 @@ let db: typeof import("../../src/lib/db").db;
 let M: typeof import("../../src/lib/meetings");
 let R: typeof import("../../src/lib/meetings-recap");
 let server: Server;
-const daily = { calls: [] as string[], tokens: [] as Record<string, unknown>[], rooms: new Set<string>(), present: 0, recordings: [] as object[], transcripts: [] as object[], failDelete: false };
+const daily = { calls: [] as string[], tokens: [] as Record<string, unknown>[], rooms: new Set<string>(), present: 0, transcripts: [] as object[], failDelete: false };
 const VTT = "WEBVTT\n\n00:01.000 --> 00:09.000\n<v>Test Host:</v>Rita, please call the Smiths about the paver color by Monday. Pete, order the gravel for the Jones job. We agreed to start every install at six in the morning from now on.\n\n00:10.000 --> 00:12.000\n<v>Test Rita:</v>Got it, I will.\n";
 
 type S = Parameters<typeof M.scheduleMeeting>[0];
@@ -45,7 +45,6 @@ before(async () => {
       if (path.endsWith("/presence")) return send(200, { total_count: daily.present, data: Array.from({ length: daily.present }, (_, i) => ({ id: `s${i}` })) });
       // Like the real one: a room only gets its own files (another ended meeting may be sitting in the local database).
       const own = (l: object[]) => ({ data: [...url.searchParams.values()].includes(`ryze-${ids[0]}`) ? l : [] });
-      if (path === "/recordings") return send(200, own(daily.recordings));
       if (path === "/transcript") return send(200, own(daily.transcripts));
       if (path.startsWith("/transcript/") && path.endsWith("/access-link")) return send(200, { link: `http://127.0.0.1:${(server.address() as { port: number }).port}/file.vtt` });
       if (req.method === "DELETE") return daily.failDelete ? send(500, { error: "server-error" }) : send(200, { deleted: true });
@@ -114,7 +113,7 @@ test("repeats: change and cancel this one, or this and later", { skip }, async (
   await assert.rejects(M.joinMeeting(people.pete, rows[4].id), /cancelled/);
 });
 
-test("joining: invited people only, one room, recording starts, attendance", { skip }, async () => {
+test("joining: invited people only, one room, transcript starts, attendance", { skip }, async () => {
   const id = ids[0];
   await assert.rejects(M.joinMeeting(people.admin, id), /not invited/);
   const [a, b] = await Promise.all([M.joinMeeting(people.host, id), M.joinMeeting(people.rita, id)]); // both at once
@@ -124,10 +123,11 @@ test("joining: invited people only, one room, recording starts, attendance", { s
   assert.deepEqual(daily.tokens.map((t) => t.is_owner).sort(), [false, true]);
   await M.arrived(people.admin, id); // not invited: nothing happens
   assert.equal((await db.meeting.findUniqueOrThrow({ where: { id } })).status, "scheduled");
-  assert.deepEqual(await M.arrived(people.rita, id), { recording: true });
-  assert.ok(daily.calls.includes(`POST /rooms/ryze-${id}/recordings/start`) && daily.calls.includes(`POST /rooms/ryze-${id}/transcription/start`));
+  assert.deepEqual(await M.arrived(people.rita, id), { transcript: true });
+  assert.ok(daily.calls.includes(`POST /rooms/ryze-${id}/transcription/start`));
   const m = await db.meeting.findUniqueOrThrow({ where: { id }, include: { invites: true } });
   assert.equal(m.status, "live");
+  assert.ok(!daily.calls.some((c) => c.includes("/recordings"))); // video is never saved
   assert.deepEqual(m.invites.filter((i) => i.joinedAt).map((i) => i.userId), [people.rita.user.id]);
   await M.ringPeople(people.host, id, [people.crew.user.id, people.admin.user.id]);
   assert.deepEqual([await notes(people.crew, "waiting for you"), await notes(people.admin, "waiting for you")], [1, 0]);
@@ -145,25 +145,22 @@ test("starting-soon alert goes once; an empty room ends by itself", { skip }, as
   daily.present = 0; await M.sweepEmptyRooms(); assert.ok((await live()).emptySince); assert.equal((await live()).status, "live");
   await M.sweepEmptyRooms(soon(6));
   const done = await live();
-  assert.deepEqual([done.status, done.recapStatus, done.recordingsDone], ["ended", "skipped", true]); // not recorded: no recap
+  assert.deepEqual([done.status, done.recapStatus], ["ended", "skipped"]); // no transcript: no recap
   assert.equal((await db.meeting.findUniqueOrThrow({ where: { id: ids[0] } })).status, "live"); // its start time is tomorrow, so it isn't cut off
 });
 
-test("after it ends: recording and transcript are collected, Onyx's draft waits for the host, Send goes out once", { skip }, async () => {
+test("after it ends: the transcript is collected, Onyx's draft waits for the host, Send goes out once", { skip }, async () => {
   const id = ids[0], get = () => db.meeting.findUniqueOrThrow({ where: { id } });
   daily.present = 2;
   await M.endForEveryone(people.host, id);
   assert.ok(daily.calls.includes(`POST /rooms/ryze-${id}/eject`));
   await assert.rejects(M.joinMeeting(people.rita, id), /has ended/);
-  daily.recordings = [{ id: `${RUN}-rec`, start_ts: 1798000000, status: "in-progress" }];
   daily.transcripts = [{ transcriptId: "t1", status: "t_in_progress" }];
   await R.sweepRecaps();
-  assert.deepEqual([(await get()).recapStatus, (await get()).recordingsDone], ["waiting", false]);
-  daily.recordings = [{ id: `${RUN}-rec`, start_ts: 1798000000, status: "finished", duration: 1810 }];
+  assert.deepEqual([(await get()).recapStatus, (await get()).transcript], ["waiting", null]);
   daily.transcripts = [{ transcriptId: "t1", status: "t_finished", isVttAvailable: true }];
   await R.sweepRecaps();
   let m = await get();
-  assert.equal(m.recordingsDone, true);
   assert.match(m.transcript!, /^Test Host: Rita, please call/);
   assert.deepEqual([m.recapStatus, /API key/.test(m.recapError ?? "")], ["failed", true]); // no AI key here: says so instead of hanging
 
@@ -203,7 +200,7 @@ test("after it ends: recording and transcript are collected, Onyx's draft waits 
 });
 
 test("a stuck breakdown is retried, then given up on", { skip }, async () => {
-  const mk = (recapTries: number) => db.meeting.create({ data: { title: `${RUN} stuck`, startAt: soon(-90), endAt: soon(-60), endedAt: soon(-60), status: "ended", hostId: people.host.user.id, recapStatus: "writing", recapStartedAt: soon(-11), recapTries, recordingsDone: true } });
+  const mk = (recapTries: number) => db.meeting.create({ data: { title: `${RUN} stuck`, startAt: soon(-90), endAt: soon(-60), endedAt: soon(-60), status: "ended", hostId: people.host.user.id, recapStatus: "writing", recapStartedAt: soon(-11), recapTries } });
   const [a, b] = [await mk(1), await mk(3)];
   await R.sweepRecaps();
   assert.equal((await db.meeting.findUniqueOrThrow({ where: { id: a.id } })).recapStatus, "waiting");
@@ -213,7 +210,7 @@ test("a stuck breakdown is retried, then given up on", { skip }, async () => {
   assert.equal((await db.meeting.findUniqueOrThrow({ where: { id: a.id } })).recapStatus, "waiting");
 });
 
-test("only the Owner deletes, and only once Daily erased the recording", { skip }, async () => {
+test("only the Owner deletes, and only once Daily erased the transcript", { skip }, async () => {
   const id = ids[0];
   await assert.rejects(M.deleteMeeting(people.host, id), /Owner/);
   daily.failDelete = true;
@@ -222,6 +219,6 @@ test("only the Owner deletes, and only once Daily erased the recording", { skip 
   daily.failDelete = false;
   await M.deleteMeeting(people.boss, id);
   assert.equal(await db.meeting.findUnique({ where: { id } }), null);
-  assert.ok(daily.calls.includes(`DELETE /recordings/${RUN}-rec`) && daily.calls.includes("DELETE /transcript/t1"));
+  assert.ok(daily.calls.includes("DELETE /transcript/t1"));
   assert.equal(await db.task.count({ where: { title: "Call the Smiths", createdById: people.rita.user.id } }), 1);
 });

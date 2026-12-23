@@ -11,7 +11,7 @@ const time = (d: Date) => d.toLocaleTimeString("en-US", { timeZone: TZ, hour: "n
 const dayName = (d: Date) => { const day = ymd(d), today = ymd(new Date()), tomorrow = ymd(new Date(Date.now() + 86_400_000));
   return day === today ? "Today" : day === tomorrow ? "Tomorrow" : d.toLocaleDateString("en-US", { timeZone: TZ, weekday: "long", month: "short", day: "numeric" }); };
 
-/** Video meetings: what's coming up, and past ones with their recording and recap. */
+/** Video meetings: what's coming up, and past ones with their transcript and recap. */
 export default async function MeetingsPage({ searchParams }: { searchParams: Promise<{ tab?: string; q?: string }> }) {
   const s = await getSession();
   if (!s) redirect("/login");
@@ -69,7 +69,7 @@ export default async function MeetingsPage({ searchParams }: { searchParams: Pro
               <span className="flex items-start gap-2"><span className="min-w-0 flex-1 truncate font-medium text-slate-900">{m.title}</span>{tag && <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${tag[1]}`}>{tag[0]}</span>}</span>
               <span className="block text-sm text-slate-500">{(m.startedAt ?? m.startAt).toLocaleDateString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric" })}, {time(m.startedAt ?? m.startAt)} · {names(m)}</span></Link></li>);
         })}</ul>
-      ) : <p className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-slate-600">{q ? "No past meetings with that name." : "Past meetings show up here with their recording and recap."}</p>)}
+      ) : <p className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-slate-600">{q ? "No past meetings with that name." : "Past meetings show up here with their transcript and recap."}</p>)}
     </div>
   );
 }

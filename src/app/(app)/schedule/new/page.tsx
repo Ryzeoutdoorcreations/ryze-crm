@@ -219,7 +219,7 @@ export default async function NewCalendarItem({ searchParams }: { searchParams: 
             <label className={lab}><span>Event name</span><input name="title" required autoFocus={!editing} defaultValue={event?.title} placeholder="e.g. Sales meeting, Training, Ride-along" className={field} /></label>
             {!editing && canHostMeetings(user.role.key) && (
               <Link href={`/meetings/new?day=${day}`} className="flex items-center gap-3 rounded-xl border border-violet-200 bg-violet-50 px-3 py-2.5 text-sm text-violet-950">
-                <span aria-hidden className="text-xl">📹</span><span className="flex-1"><b>Meeting by video?</b> Set it up here instead, with recording and Onyx notes.</span><span aria-hidden>›</span>
+                <span aria-hidden className="text-xl">📹</span><span className="flex-1"><b>Meeting by video?</b> Set it up here instead, with a transcript and Onyx notes.</span><span aria-hidden>›</span>
               </Link>)}
             {whenFields(w, event?.allDay ?? false)}
             <label className={lab}><span>Where <span className="font-normal text-slate-500">(optional)</span></span><input name="location" defaultValue={event?.location ?? ""} placeholder="Office, address…" className={field} /></label>

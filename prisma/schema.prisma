@@ -3754,9 +3754,9 @@ model Meeting {
   eventId        String?            @unique
   event          CalendarEvent?     @relation(fields: [eventId], references: [id], onDelete: SetNull)
   seriesId       String?
-  /// Record and transcribe it (on unless the host turns it off)
+  /// Save a transcript (on unless the host turns it off). Video is never saved.
   record         Boolean            @default(true)
-  /// Everyone invited may watch the recording, not just the host and the Owner
+  /// Everyone invited may read the transcript, not just the host and the Owner
   shareRecording Boolean            @default(false)
   /// scheduled, live, ended, cancelled
   status         String             @default("scheduled")
@@ -3768,7 +3768,7 @@ model Meeting {
   emptySince     DateTime?
   /// The "starts in 10 minutes" alert
   remindedAt     DateTime?
-  /// False until every recording file is ready (or given up on)
+  /// Not used: video files were dropped before launch (David 2026-12-23, transcript only)
   recordingsDone Boolean            @default(false)
   transcript     String?
   /// none, waiting (for the transcript), writing, ready, failed, skipped
@@ -3804,7 +3804,7 @@ model MeetingInvite {
   @@index([userId])
 }
 
-/// A recording file kept by Daily.co; watched through a short-lived link.
+/// Not used: video files were dropped before launch (David 2026-12-23, transcript only). Always empty.
 model MeetingRecording {
   /// Daily's recording id
   id        String   @id

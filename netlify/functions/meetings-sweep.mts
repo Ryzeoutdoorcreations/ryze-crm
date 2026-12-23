@@ -1,5 +1,5 @@
 // Every 2 minutes: "meeting starts in 10 minutes" alerts, ending video meetings everyone left, and picking up finished
-// recordings and transcripts (src/lib/meetings.ts, src/lib/meetings-recap.ts).
+// transcripts (src/lib/meetings.ts, src/lib/meetings-recap.ts).
 import { createHmac } from "node:crypto";
 
 export default async () => {

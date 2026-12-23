@@ -12,12 +12,12 @@ import { shortDay } from "@/lib/time-off-repeat";
 import { JoinButton } from "@/components/meetings/join-button";
 import { RecapReview } from "@/components/meetings/recap-review";
 import { KeepChecking } from "@/components/meetings/watch";
+import { CopyText } from "@/components/meetings/copy-text";
 import { cancelMeetingAction, deleteMeetingAction, endMeetingAction, retryRecapAction } from "../actions";
 
 const TZ = "America/Phoenix";
 const time = (d: Date) => d.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
 const card = "rounded-2xl border border-slate-200 bg-white p-4 sm:p-5";
-const mins = (s: number) => (s >= 3600 ? `${Math.floor(s / 3600)} hr ${Math.round((s % 3600) / 60)} min` : `${Math.max(1, Math.round(s / 60))} min`);
 
 export default async function MeetingPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ join?: string; error?: string }> }) {
   const s = await getSession();
@@ -31,14 +31,14 @@ export default async function MeetingPage({ params, searchParams }: { params: Pr
   const open = m.status === "scheduled" || m.status === "live", ended = m.status === "ended";
   const recap = access.recap ? (m.recap as unknown as Recap | null) : null;
   const drafting = access.manage && m.recapStatus === "ready" && !m.recapSentAt;
-  const [ready, recordings, actions, people, channels] = await Promise.all([
-    dailyReady(), access.recording ? db.meetingRecording.findMany({ where: { meetingId: id, ready: true }, orderBy: { startedAt: "asc" } }) : [],
+  const [ready, actions, people, channels] = await Promise.all([
+    dailyReady(),
     recap ? db.meetingAction.findMany({ where: { meetingId: id }, orderBy: { order: "asc" } }) : [], drafting ? taskPeople() : [], drafting ? planChannels(s.user.id) : [] ]);
   const [names, tasks, posted] = await Promise.all([
     db.user.findMany({ where: { id: { in: actions.flatMap((a) => a.assigneeIds) } }, select: { id: true, name: true } }).then((l) => new Map(l.map((u) => [u.id, u.name]))),
     db.task.findMany({ where: { id: { in: actions.flatMap((a) => a.taskId ?? []) } }, select: { id: true, completedAt: true } }).then((l) => new Map(l.map((t) => [t.id, !!t.completedAt]))),
     access.manage && m.recapSentAt && recap?.plans.length ? db.chatChannel.findMany({ where: { id: { in: recap.plans.map((p) => p.channelId) } }, select: { id: true, name: true } }) : [] ]);
-  const waiting = ended && (["waiting", "writing"].includes(m.recapStatus) || (access.recording && !m.recordingsDone));
+  const waiting = ended && ["waiting", "writing"].includes(m.recapStatus);
   const list = (title: string, items: string[]) => items.length > 0 && <div><h3 className="font-semibold text-slate-900">{title}</h3><ul className="mt-1 list-disc space-y-1 pl-5 text-slate-700">{items.map((t, i) => <li key={i}>{t}</li>)}</ul></div>;
   const notes = recap && (<>
     {recap.topics.map((t, i) => <div key={i}><h3 className="font-semibold text-slate-900">{t.title}</h3><ul className="mt-1 list-disc space-y-1 pl-5 text-slate-700">{t.points.map((p, n) => <li key={n}>{p}</li>)}</ul></div>)}
@@ -62,7 +62,7 @@ export default async function MeetingPage({ params, searchParams }: { params: Pr
         </div>
         {open && (ready ? <JoinButton id={m.id} auto={sp.join === "1"} className="w-full rounded-xl bg-green-600 px-4 py-4 text-lg font-semibold text-white">Join video meeting</JoinButton>
           : <p className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">{NOT_SET_UP}</p>)}
-        {open && m.record && <p className="text-sm text-slate-600">This meeting is recorded, and Onyx writes up the action items after.</p>}
+        {open && m.record && <p className="text-sm text-slate-600">What&apos;s said is saved as a transcript, and Onyx writes up the action items after.</p>}
         <div><p className="text-sm font-semibold text-slate-900">{ended ? "Who came" : "Invited"}</p>
           <p className="mt-1 text-slate-700">{[`${m.host.name} (host)`, ...m.invites.filter((i) => !ended || i.joinedAt).map((i) => i.user.name)].join(", ")}</p>
           {ended && m.invites.some((i) => !i.joinedAt) && <p className="mt-1 text-sm text-slate-500">Didn&apos;t join: {m.invites.filter((i) => !i.joinedAt).map((i) => i.user.name).join(", ")}</p>}</div>
@@ -78,24 +78,19 @@ export default async function MeetingPage({ params, searchParams }: { params: Pr
         {access.manage && m.status === "live" && <div className="border-t border-slate-100 pt-4">{pop("End for everyone", "End the meeting for everyone?", <form action={endMeetingAction}><input type="hidden" name="id" value={m.id} /><button className={red}>End meeting</button></form>)}</div>}
       </section>
 
-      {ended && access.recording && m.record && (
-        <section className={`${card} space-y-3`}>
-          <h2 className="text-lg font-semibold text-slate-900">Recording</h2>
-          {recordings.map((r, i) => (
-            <div key={r.id} className="space-y-1.5">
-              {recordings.length > 1 && <p className="text-sm font-medium text-slate-700">Part {i + 1}, {time(r.startedAt)}</p>}
-              <video controls playsInline preload="metadata" src={`/api/meetings/${m.id}/recording/${r.id}`} className="aspect-video w-full rounded-xl bg-black" data-testid="recording" />
-              <p className="text-sm text-slate-500">{mins(r.duration)}</p>
-            </div>))}
-          {!recordings.length && <p className="text-slate-600">{m.recordingsDone ? "No recording came back from this meeting." : "The recording is being saved. It usually takes a few minutes and shows up here by itself."}</p>}
+      {ended && access.transcript && m.record && (
+        <section className={`${card} space-y-3`} data-testid="transcript">
+          <div className="flex items-center gap-3"><h2 className="flex-1 text-lg font-semibold text-slate-900">Transcript</h2>{m.transcript && <CopyText text={m.transcript} />}</div>
+          {m.transcript ? <div className="max-h-96 space-y-2 overflow-y-auto rounded-xl bg-slate-50 p-3 text-slate-700">{m.transcript.split("\n").map((l, i) => { const n = l.indexOf(": "); return <p key={i}><b className="text-slate-900">{l.slice(0, n)}</b>{l.slice(n)}</p>; })}</div>
+            : <p className="text-slate-600">{m.recapStatus === "waiting" ? "The transcript is being saved. It usually takes a few minutes and shows up here by itself." : "No transcript came back from this meeting."}</p>}
         </section>)}
 
       {ended && (
         <section className={`${card} space-y-5`}>
           <h2 className="text-lg font-semibold text-slate-900">✨ Onyx&apos;s recap</h2>
-          {!access.recap && <p className="text-slate-600">{m.record ? `The recap shows up here once ${m.host.name} sends it.` : "This meeting wasn't recorded, so there's no recap."}</p>}
+          {!access.recap && <p className="text-slate-600">{m.record ? `The recap shows up here once ${m.host.name} sends it.` : "This meeting had no transcript, so there's no recap."}</p>}
           {access.manage && ["waiting", "writing"].includes(m.recapStatus) && <p className="text-slate-600">Onyx is going through what was said. You&apos;ll get an alert when it&apos;s ready to check.</p>}
-          {access.manage && m.recapStatus === "skipped" && <p className="text-slate-600">{m.recapError ?? "This meeting wasn't recorded, so there's no recap."}</p>}
+          {access.manage && m.recapStatus === "skipped" && <p className="text-slate-600">{m.recapError ?? "This meeting had no transcript, so there's no recap."}</p>}
           {access.manage && m.recapStatus === "failed" && <div className="space-y-3"><p className="text-red-800">{m.recapError}</p><form action={retryRecapAction}><input type="hidden" name="id" value={m.id} /><button className="rounded-xl bg-violet-700 px-4 py-2.5 text-sm font-semibold text-white">Try again</button></form></div>}
           {recap && drafting && (<>
             <p className="rounded-xl bg-violet-50 px-4 py-3 text-sm text-violet-950">Nothing has gone out yet. Fix anything Onyx got wrong, then tap Send.</p>
@@ -115,10 +110,9 @@ export default async function MeetingPage({ params, searchParams }: { params: Pr
             {notes}
             {posted.length > 0 && <div><h3 className="font-semibold text-slate-900">Team plans posted</h3>{posted.map((c) => <Link key={c.id} href={`/messages/${c.id}`} className="mt-1 block text-violet-700 hover:underline">#{c.name}</Link>)}</div>}
           </>)}
-          {access.recording && m.transcript && <details className="rounded-xl border border-slate-200 p-3"><summary className="cursor-pointer font-medium text-slate-900">Everything that was said</summary><div className="mt-3 max-h-96 space-y-2 overflow-y-auto text-sm text-slate-700">{m.transcript.split("\n").map((l, i) => { const n = l.indexOf(": "); return <p key={i}><b>{l.slice(0, n)}</b>{l.slice(n)}</p>; })}</div></details>}
         </section>)}
 
-      {ended && s.user.role.key === "owner" && <div className="flex justify-end">{pop("Delete meeting", "Delete this meeting for good?", <><p className="text-slate-600">The recording, transcript and recap are erased and can&apos;t be brought back. Tasks already sent stay.</p><form action={deleteMeetingAction}><input type="hidden" name="id" value={m.id} /><button className={red}>Yes, delete it</button></form></>)}</div>}
+      {ended && s.user.role.key === "owner" && <div className="flex justify-end">{pop("Delete meeting", "Delete this meeting for good?", <><p className="text-slate-600">The transcript and recap are erased and can&apos;t be brought back. Tasks already sent stay.</p><form action={deleteMeetingAction}><input type="hidden" name="id" value={m.id} /><button className={red}>Yes, delete it</button></form></>)}</div>}
     </div>
   );
 }

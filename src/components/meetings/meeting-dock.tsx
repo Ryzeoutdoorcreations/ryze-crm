@@ -84,14 +84,14 @@ export function MeetingDock() {
     router.refresh();
   }, [router]);
 
-  /** Tells RyzeOS we're in, which also makes sure it's recording. Tried again if Daily didn't confirm. */
+  /** Tells RyzeOS we're in, which also makes sure the transcript is running. Tried again if Daily didn't confirm. */
   const checkIn = useCallback(async (record: boolean) => {
     const id = idRef.current;
     for (let i = 0; i < 3; i++) {
       if (!call.current || ending.current || idRef.current !== id) return;
       if (record) setRec((r) => (r === "on" ? r : "starting"));
-      const ok = await api<{ recording: boolean }>(id, { do: "arrived" }).then((r) => !record || r.recording, () => false);
-      if (ok) return;
+      const ok = await api<{ transcript: boolean }>(id, { do: "arrived" }).then((r) => !record || r.transcript, () => false);
+      if (ok) { if (record) setRec("on"); return; }
       await new Promise((r) => setTimeout(r, 4000));
     }
     if (record) setRec((r) => (r === "on" ? r : "failed"));
@@ -114,10 +114,10 @@ export function MeetingDock() {
       c.on("participant-joined", sync).on("participant-updated", sync).on("participant-left", sync).on("track-started", sync).on("track-stopped", sync)
         .on("active-speaker-change", (e) => setSpeaker(e.activeSpeaker.peerId))
         .on("camera-error", (e) => setBlocked(/perm|allow/i.test(e.error?.type ?? e.errorMsg?.errorMsg ?? "") ? "Your camera or microphone is blocked. Allow both for RyzeOS in this device's settings, then come back in." : "Your camera or microphone couldn't start. Another app may be using it."))
-        .on("recording-started", () => setRec("on"))
-        .on("recording-error", () => setRec("failed"))
-        // Daily stops one recording at 3 hours; carry on with a new one if people are still talking.
-        .on("recording-stopped", () => { if (!ending.current && call.current === c && c.meetingState() === "joined-meeting") void checkIn(j.record); })
+        .on("transcription-started", () => setRec("on"))
+        .on("transcription-error", () => setRec("failed"))
+        // If it stops while people are still talking, carry on with a new one.
+        .on("transcription-stopped", () => { if (!ending.current && call.current === c && c.meetingState() === "joined-meeting") void checkIn(j.record); })
         .on("app-message", (e) => { if ((e.data as { ryze?: string } | null)?.ryze === "end") void close(); })
         .on("left-meeting", () => { if (!ending.current && call.current === c) void close(); })
         .on("error", (e) => { console.error("meeting error", e.errorMsg); if (call.current === c && !ending.current) void close(e.error?.type === "ejected" ? "" : "The call dropped. Check your signal and join again."); });
@@ -188,7 +188,7 @@ export function MeetingDock() {
   const audio = people.filter((p) => !p.local).map((p) => <span key={p.session_id} className="hidden"><Media kind="audio" track={p.tracks.audio?.state === "playable" ? track(p, "audio") : null} /><Media kind="audio" track={p.tracks.screenAudio?.state === "playable" ? track(p, "screenAudio") : null} /></span>);
   const badge = info?.record && (
     <span className={`flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold text-white ${rec === "failed" ? "bg-amber-600" : "bg-red-600"}`}>
-      {rec === "failed" ? "Not recording" : <><span className={`h-2 w-2 rounded-full bg-white ${rec === "on" ? "animate-pulse" : "opacity-50"}`} />{rec === "on" ? "Recording" : "Starting recording"}</>}</span>);
+      {rec === "failed" ? "No transcript" : <><span className={`h-2 w-2 rounded-full bg-white ${rec === "on" ? "animate-pulse" : "opacity-50"}`} />{rec === "on" ? "Transcript on" : "Starting transcript"}</>}</span>);
 
   if (small) return (
     <>
@@ -229,7 +229,7 @@ export function MeetingDock() {
           <div className="flex justify-center gap-3">
             {ctl(mic ? "🎙️" : "🔇", mic ? "Mic on" : "Mic off", toggleMic, mic ? "plain" : "off")}{ctl(cam ? "🎥" : "🚫", cam ? "Camera on" : "Camera off", toggleCam, cam ? "plain" : "off")}
           </div>
-          {info?.record && <p className="text-center text-sm text-white/80">This meeting is recorded, and Onyx writes up what&apos;s said. The host and the Owner can watch it later.</p>}
+          {info?.record && <p className="text-center text-sm text-white/80">What&apos;s said is saved as a transcript, and Onyx writes it up. Video isn&apos;t saved.</p>}
           <div className="flex gap-3">
             <button type="button" onClick={() => void close()} className="rounded-xl bg-white/15 px-5 py-3.5 font-semibold">Cancel</button>
             <button type="button" disabled={stage !== "ready"} onClick={() => void enter()} className="flex-1 rounded-xl bg-violet-700 px-4 py-3.5 text-lg font-semibold disabled:opacity-60">{stage === "joining" ? "Joining" : "Join meeting"}</button>

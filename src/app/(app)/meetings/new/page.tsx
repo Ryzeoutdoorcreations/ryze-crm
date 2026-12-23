@@ -43,8 +43,8 @@ export default async function NewMeeting({ searchParams }: { searchParams: Promi
           </div></>)}
         <PeoplePicker groups={await teamByRole()} picked={m?.invites.map((i) => i.userId)} hostId={m?.hostId ?? s.user.id} label={now ? "Who to call in" : "Who's invited"} />
         {!now && <label className={lab}><span>Agenda <span className="font-normal text-slate-500">(optional)</span></span><textarea name="agenda" rows={3} maxLength={4000} defaultValue={m?.agenda ?? ""} className={field} /></label>}
-        {tick("record", m?.record ?? true, "Record it", "Saves the video and has Onyx write up the summary and action items. Everyone sees that it's being recorded.")}
-        {!now && tick("shareRecording", m?.shareRecording ?? false, "Let everyone invited watch the recording", "Otherwise only the host and the Owner can. Everyone invited gets the written recap either way.")}
+        {tick("record", m?.record ?? true, "Save a transcript", "Writes down what everyone says, and Onyx turns it into a summary and action items. Video isn't saved. Everyone sees that it's on.")}
+        {!now && tick("shareRecording", m?.shareRecording ?? false, "Let everyone invited read the transcript", "Otherwise only the host and the Owner can. Everyone invited gets the written recap either way.")}
       </MeetingForm>
     </div>
   );

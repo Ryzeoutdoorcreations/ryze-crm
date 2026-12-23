@@ -1,6 +1,7 @@
 /**
- * Daily.co: the video service behind Video meetings (rooms, recording, transcripts). David 2026-12-23: replaces Zoom for
- * internal meetings. Rooms are private: nobody gets in without a pass RyzeOS makes for someone invited.
+ * Daily.co: the video service behind Video meetings (rooms and transcripts). David 2026-12-23: replaces Zoom for
+ * internal meetings, and "recordings" means a transcript, so the video itself is never saved.
+ * Rooms are private: nobody gets in without a pass RyzeOS makes for someone invited.
  * Netlify: DAILY_API_KEY. Docs: https://docs.daily.co/reference/rest-api
  */
 import "server-only";
@@ -35,7 +36,7 @@ export type Room = { name: string; url: string };
 export async function ensureRoom(name: string): Promise<Room> {
   try {
     return await call<Room>("/rooms", { method: "POST", body: { name, privacy: "private",
-      properties: { enable_recording: "cloud", enable_transcription_storage: true, enable_screenshare: true } } });
+      properties: { enable_transcription_storage: true, enable_screenshare: true } } });
   } catch (e) {
     // Two people joining at the same moment: the second finds the room already made.
     if (e instanceof DailyError && e.status === 400 && /already exists/i.test(e.message)) return call<Room>(`/rooms/${name}`);
@@ -51,16 +52,15 @@ export async function meetingToken(p: { room: string; userId: string; name: stri
 }
 
 const alreadyOn = (e: unknown) => e instanceof DailyError && e.status === 400 && /already|active|in progress/i.test(e.message);
-/** Starts recording and the transcript. Safe to call again: Daily refuses a second one and that refusal is ignored. */
-export async function startCapture(room: string) {
-  const go = (what: string) => call(`/rooms/${room}/${what}/start`, { method: "POST", body: {} }).then(() => null, (e) => (alreadyOn(e) ? null : `${what}: ${(e as Error).message}`));
-  const errors = (await Promise.all([go("recordings"), go("transcription")])).filter((x): x is string => !!x);
-  return { ok: !errors.length, errors };
+/** Starts the transcript. Safe to call again: Daily refuses a second one and that refusal is ignored. */
+export async function startTranscript(room: string) {
+  try { await call(`/rooms/${room}/transcription/start`, { method: "POST", body: {} }); }
+  catch (e) { if (!alreadyOn(e)) throw e; }
 }
 
-/** Closes the room for everyone: stops recording and sends out anyone still in it. Best effort. */
+/** Closes the room for everyone: stops the transcript and sends out anyone still in it. Best effort. */
 export async function closeRoom(room: string) {
-  await Promise.allSettled([call(`/rooms/${room}/recordings/stop`, { method: "POST", body: {} }), call(`/rooms/${room}/transcription/stop`, { method: "POST", body: {} })]);
+  await call(`/rooms/${room}/transcription/stop`, { method: "POST", body: {} }).catch(() => {});
   const { data } = await call<{ data?: { id: string }[] }>(`/rooms/${room}/presence`).catch(() => ({ data: [] }));
   if (data?.length) await call(`/rooms/${room}/eject`, { method: "POST", body: { ids: data.map((p) => p.id) } }).catch((e) => console.error("daily eject", e));
 }
@@ -69,11 +69,6 @@ export async function closeRoom(room: string) {
 export async function peopleIn(room: string) {
   return (await call<{ total_count: number }>(`/rooms/${room}/presence`)).total_count;
 }
-
-export type DailyRecording = { id: string; start_ts: number; status: string; duration?: number };
-export const roomRecordings = async (room: string) => (await call<{ data?: DailyRecording[] }>(`/recordings?room_name=${encodeURIComponent(room)}&limit=50`)).data ?? [];
-export const recordingLink = async (id: string) => (await call<{ download_link: string }>(`/recordings/${encodeURIComponent(id)}/access-link?valid_for_secs=14400`)).download_link;
-export const deleteRecording = (id: string) => call(`/recordings/${encodeURIComponent(id)}`, { method: "DELETE" });
 
 export type DailyTranscript = { transcriptId: string; status: string; isVttAvailable?: boolean; created_at?: string };
 export const roomTranscripts = async (room: string) => (await call<{ data?: DailyTranscript[] }>(`/transcript?room_name=${encodeURIComponent(room)}&limit=50`)).data ?? [];

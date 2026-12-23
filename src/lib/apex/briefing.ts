@@ -76,7 +76,7 @@ export async function buildBriefing(now = new Date()) {
   const exceptions = exceptionsFor(cards);
   const disc = cards.reduce((a, c) => ({ sold: a.sold + c.discount.sold, rep: a.rep + c.discount.repDiscounted, mgr: a.mgr + c.discount.managerApproved, dollars: a.dollars + c.discount.dollars }), { sold: 0, rep: 0, mgr: 0, dollars: 0 });
   const mod = cards.reduce((a, c) => ({ done: a.done + c.inputs.mod.done, req: a.req + (c.inputs.mod.required ?? 0) }), { done: 0, req: 0 });
-  const achievements = monthBoard.flatMap((r) => { const hit = MILESTONES.filter((t) => r.revenue >= t); return hit.length ? [{ rep: r.name, milestone: hit[hit.length - 1], revenue: r.revenue }] : []; });
+  const achievements = monthBoard.filter((r) => !r.former).flatMap((r) => { const hit = MILESTONES.filter((t) => r.revenue >= t); return hit.length ? [{ rep: r.name, milestone: hit[hit.length - 1], revenue: r.revenue }] : []; });
 
   return {
     asOf: now, goal, goalFromTarget: !!target,

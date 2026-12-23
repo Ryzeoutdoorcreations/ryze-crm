@@ -14,7 +14,7 @@ import { can, canSeeCosts } from "../permissions";
 import { appointmentScope, customerScope, invoiceScope, jobScope, opportunityScope, quoteScope } from "../scope";
 import { addDays, azMidnight, ymd } from "../day-map";
 import { regionOf, REGION_NAMES } from "../geo";
-import { companyTotals, leaderboard, PERIODS, type Period } from "../leaderboard";
+import { companyTotals, leaderboard, PERIODS, repLabel, type Period } from "../leaderboard";
 import { PROPERTY_ORDER } from "@/lib/properties";
 import { logMiss, searchKnowledge } from "@/lib/onyx-knowledge";
 import { canManageAcademy } from "@/lib/academy-server";
@@ -330,7 +330,7 @@ const TOOLS: Tool[] = [
     allowed: (s) => can(s.perms, "sales_performance") || can(s.perms, "dashboard"),
     run: async (s, { period }) => ({
       period: PERIODS[period],
-      ...(can(s.perms, "sales_performance") ? { leaderboard: (await leaderboard(period)).map((r, i) => ({ rank: i + 1, rep: r.name, sits: r.sits, sales: r.sales, closeRatePercent: r.closeRate, revenue: r.revenue, avgSale: Math.round(r.avgSale) })) } : {}),
+      ...(can(s.perms, "sales_performance") ? { leaderboard: (await leaderboard(period)).map((r, i) => ({ rank: i + 1, rep: repLabel(r), sits: r.sits, sales: r.sales, closeRatePercent: r.closeRate, revenue: r.revenue, avgSale: Math.round(r.avgSale) })) } : {}),
       ...(can(s.perms, "dashboard") ? { company: await companyTotals(period) } : {}),
     }),
   }),

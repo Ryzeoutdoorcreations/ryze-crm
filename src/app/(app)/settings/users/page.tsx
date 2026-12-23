@@ -157,7 +157,7 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
                       <summary className="cursor-pointer rounded-md border border-red-300 px-2.5 py-1 text-xs text-red-700">Delete user</summary>
                       <form action={deleteUser} className="confirm-pop-panel rounded-2xl border border-red-200 bg-white p-5 shadow-xl space-y-3 text-sm">
                         <input type="hidden" name="userId" value={u.id} />
-                        <p>Delete <b>{u.name}</b>? They can&apos;t sign in anymore. Their upcoming appointments go back to &quot;No rep yet&quot; and their customers become unassigned. Past history keeps their name.</p>
+                        <p>Delete <b>{u.name}</b>? They can&apos;t sign in anymore. Their upcoming appointments go back to &quot;No rep yet&quot; and their customers become unassigned. Past history keeps their name, and their sales still count on the leaderboard and in Reports.</p>
                         <button className="w-full rounded-md bg-red-700 py-2.5 text-white font-medium">Yes, delete {u.name.split(" ")[0]}</button>
                       </form>
                     </details>

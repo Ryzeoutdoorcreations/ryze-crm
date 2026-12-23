@@ -5,6 +5,7 @@ import {
   AGING, REPORT_TABS, leadCostReport, leadSourceReport, monthLabel, moneyReport, productionReport, profitReport, reportPeriod, reportTabsFor,
   reviewsReport, salesReport, setterReport, type ReportTab,
 } from "@/lib/reports";
+import { repLabel } from "@/lib/leaderboard";
 import { leadQualityReport } from "@/lib/qualify-report";
 import { modCallReport } from "@/lib/mod-report";
 import { onTimeReport } from "@/lib/on-time-report";
@@ -35,7 +36,7 @@ async function build(tab: ReportTab, p: ReturnType<typeof reportPeriod>, me: { i
     const out: Cell[][] = [];
     if (tab === "sales" || me.roleKey === "sales_rep") {
       const r = await salesReport(p, tab === "mine" ? me.id : undefined);
-      if (tab === "sales") out.push(["Rep", "Sold ($)", "Sales", "Sits", "Close rate (%)", "Avg sale ($)"], ...r.rows.map((x) => [x.name, x.revenue, x.sales, x.sits, x.closeRate, x.sales ? x.avgSale : null]), blank);
+      if (tab === "sales") out.push(["Rep", "Sold ($)", "Sales", "Sits", "Close rate (%)", "Avg sale ($)"], ...r.rows.map((x) => [repLabel(x), x.revenue, x.sales, x.sits, x.closeRate, x.sales ? x.avgSale : null]), blank);
       out.push(["Month", "Sold ($)", "Sales", "Sits", "Close rate (%)", "Avg sale ($)"], ...r.months.map((m) => [monthLabel(m.month), m.revenue, m.sales, m.sits, m.closeRate, m.sales ? m.avgSale : null]),
         ["Total", r.total.revenue, r.total.sales, r.total.sits, r.total.closeRate, r.total.sales ? r.total.avgSale : null]);
     }

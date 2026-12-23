@@ -57,7 +57,7 @@ export default async function Leaderboard({ searchParams }: { searchParams: Prom
             {rows.map((r, i) => (
               <tr key={r.id} className={`border-t border-slate-100 ${r.id === session.user.id ? "bg-violet-50 font-medium" : ""}`}>
                 <td className="px-4 py-2.5 text-slate-500">{MEDAL[i] && (r.revenue > 0 || r.sales > 0) ? MEDAL[i] : i + 1}</td>
-                <td className="px-4 py-2.5 text-slate-900">{r.name}{r.id === session.user.id && <span className="ml-2 text-xs text-violet-700">you</span>}</td>
+                <td className="px-4 py-2.5 text-slate-900">{r.name}{r.former && <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-normal text-slate-600">Former rep</span>}{r.id === session.user.id && <span className="ml-2 text-xs text-violet-700">you</span>}</td>
                 <td className="px-4 py-2.5 text-right tabular-nums font-semibold text-slate-900">{usd(r.revenue)}</td>
                 <td className="px-4 py-2.5 text-right">
                   <span className="inline-flex items-center gap-2"><span className="hidden h-1.5 w-16 overflow-hidden rounded-full bg-slate-100 sm:block"><span className="block h-full rounded-full bg-violet-600" style={{ width: `${Math.min(r.closeRate, 100)}%` }} /></span>
@@ -75,7 +75,7 @@ export default async function Leaderboard({ searchParams }: { searchParams: Prom
             <td className="px-4 py-2 text-right tabular-nums">{team.sales ? usd(team.revenue / team.sales) : "—"}</td></tr></tfoot>}
         </table>
       </div>
-      <p className="text-xs text-slate-500">Revenue is the total of contracts signed in the period on each rep&apos;s deals. Company revenue counts every signed contract, whoever owns the deal. A sale comes off every total if its contract is voided, its deal is moved to Cancelled or Closed Lost, or its project is moved to Cancelled. Sits are their sales appointments that weren&apos;t cancelled or a no-show.</p>
+      <p className="text-xs text-slate-500">Revenue is the total of contracts signed in the period on each rep&apos;s deals. Company revenue counts every signed contract, whoever owns the deal. A sale comes off every total if its contract is voided, its deal is moved to Cancelled or Closed Lost, or its project is moved to Cancelled. Sits are their sales appointments that weren&apos;t cancelled or a no-show. Former reps stay on the list for any period they sold or sat in.</p>
     </div>
   );
 }

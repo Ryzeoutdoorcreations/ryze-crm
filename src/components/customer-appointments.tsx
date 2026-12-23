@@ -101,7 +101,7 @@ export async function CustomerAppointments({ followHref, customerId, focusId, ca
                 {editable && canChangeRep && reps.length > 0 && (
                   <RepChanger appointmentId={a.id} current={a.assignedToId && a.assignedTo ? { id: a.assignedToId, name: a.assignedTo.name } : null}
                     when={a.startAt.toLocaleString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
-                    reps={pickableReps(reps, a.assignedToId).map((r) => ({ id: r.id, name: r.name, busy: busy[a.id]?.[r.id] ?? null }))} />)}</div>
+                    reps={pickableReps(reps, a.assignedToId).map((r) => ({ id: r.id, name: r.name, me: r.me, busy: busy[a.id]?.[r.id] ?? null }))} />)}</div>
               {a.shadows.length > 0 && !(editable && canPickRep) && <div><dt className="inline text-slate-500">Shadowing: </dt><dd className="inline">{a.shadows.map((s) => s.name).join(", ")}</dd></div>}
               <div><dt className="inline text-slate-500">Where: </dt><dd className="inline">{[addr.street1, addr.city].filter(Boolean).join(", ") || "No address"}{addr.city ? ` · ${regionOf(addr.city)}` : ""}</dd></div>
               {confirmedBy[a.id] && <div className="sm:col-span-2 text-xs text-slate-500">{a.unconfirmedIssued ? "Issued unconfirmed" : "Confirmed"} by {confirmedBy[a.id]}</div>}

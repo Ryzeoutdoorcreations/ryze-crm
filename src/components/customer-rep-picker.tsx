@@ -3,7 +3,7 @@ import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { assignCustomerRepAction } from "@/app/(app)/customers/[id]/rep-actions";
 
-type Rep = { id: string; name: string };
+type Rep = { id: string; name: string; me?: boolean };
 
 /**
  * "Assign rep" / "Change rep" for the whole client (not one appointment), on the customer page. Same .confirm-pop
@@ -53,7 +53,7 @@ export function CustomerRepPicker({ customerId, current, reps, compact }: { cust
             </label>
           )}
         </div>
-        {pick && pick !== current?.id && <p className="text-xs text-slate-500">{chosen?.name ?? "The rep"} sees this client, their deals and quotes in their own lists and gets a phone alert. Booked appointments keep their rep.</p>}
+        {pick && pick !== current?.id && <p className="text-xs text-slate-500">{chosen?.me ? "You're set as this client's sales rep." : `${chosen?.name ?? "The rep"} sees this client, their deals and quotes in their own lists and gets a phone alert.`} Booked appointments keep their rep.</p>}
         {error && <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
         <div className="flex gap-2">
           <button type="button" onClick={close} className="h-12 flex-1 rounded-lg border border-slate-300 text-base font-medium text-slate-700">Cancel</button>

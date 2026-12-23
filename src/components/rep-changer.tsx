@@ -3,7 +3,7 @@ import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { changeRepAction } from "@/app/(app)/leads/actions";
 
-type Rep = { id: string; name: string; busy?: string | null };
+type Rep = { id: string; name: string; busy?: string | null; /** The signed-in person: no phone alert to themselves */ me?: boolean };
 
 /**
  * "Change rep" on a customer's appointment card. Opens a .confirm-pop sheet listing the reps (off or already-booked ones say why; booked ones can still be picked),
@@ -55,7 +55,7 @@ export function RepChanger({ appointmentId, when, current, reps }: { appointment
             </label>
           )}
         </div>
-        {pick && pick !== current?.id && <p className="text-xs text-slate-500">{chosen?.name ?? "The rep"} gets a phone alert, and the customer gets the &ldquo;meet your rep&rdquo; intro.</p>}
+        {pick && pick !== current?.id && <p className="text-xs text-slate-500">{chosen?.me ? "The" : `${chosen?.name ?? "The rep"} gets a phone alert, and the`} customer gets the &ldquo;meet your rep&rdquo; intro.</p>}
         {error && <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
         <div className="flex gap-2">
           <button type="button" onClick={close} className="h-12 flex-1 rounded-lg border border-slate-300 text-base font-medium text-slate-700">Cancel</button>

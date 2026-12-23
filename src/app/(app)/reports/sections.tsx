@@ -1,5 +1,6 @@
 /** One component per report. Each loads its own numbers from src/lib/reports.ts. */
 import Link from "next/link";
+import { repLabel } from "@/lib/leaderboard";
 import { date, phone, usd } from "@/lib/format";
 import {
   leadCostReport, leadSourceReport, monthLabel, moneyReport, productionReport, profitReport, reviewsReport, salesReport, setterReport, unconfirmedReport, type ReportPeriod,
@@ -26,7 +27,7 @@ export async function SalesSection({ p, meId, repId }: { p: ReportPeriod; meId: 
       {!repId && (
         <Card title="By rep" note="The same numbers as the leaderboard.">
           <Table head={["Rep", "Sold", "Sales", "Sits", "Close rate", "Avg sale"]}>
-            {r.rows.map((x) => <Row key={x.id} highlight={x.id === meId} cells={[x.name, usd(x.revenue), x.sales, x.sits, pc(x.closeRate), x.sales ? usd(x.avgSale) : "—"]} />)}
+            {r.rows.map((x) => <Row key={x.id} highlight={x.id === meId} cells={[repLabel(x), usd(x.revenue), x.sales, x.sits, pc(x.closeRate), x.sales ? usd(x.avgSale) : "—"]} />)}
             {!r.rows.length && <Empty cols={6} text="No sales reps yet." />}
           </Table>
         </Card>

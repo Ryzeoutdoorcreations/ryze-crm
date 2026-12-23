@@ -5,6 +5,7 @@ import { RATE_SHEETS, TIER1_ID, TIER1_NAME, TIER1_ROWS, TIER2_ID, TIER2_NAME, TI
 import { BASE_MATCH, DEFAULT_MATERIALS, DEFAULT_VENDORS, POLY_MATCH } from "../src/lib/purchasing-defaults";
 import { APP_REVIEW_EMAIL } from "../src/lib/app-review";
 import { withQualifyingNote } from "../src/lib/qualify";
+import { restoreDeletedRepSales } from "../src/lib/restore-rep-sales";
 import { readFileSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -540,6 +541,12 @@ async function main() {
         ...(o.stage.key === "new_lead" && attempted ? { stageId: attempted.id, stageEnteredAt: new Date() } : {}) } });
     }
     await db.setting.create({ data: { key: "leads.textTriesBackfill", value: true } });
+  }
+  // Deleting a rep used to take their name off deals that were signed but not won yet (David 2026-12-23). Put it back. Once, in production.
+  if (process.env.CONTEXT === "production" && !(await db.setting.findUnique({ where: { key: "users.deletedRepSalesRestored" } }))) {
+    const deals = await restoreDeletedRepSales(db);
+    await db.setting.create({ data: { key: "users.deletedRepSalesRestored", value: { deals } } });
+    console.log(`Put deleted reps back on ${deals.length} signed deal(s)`);
   }
   console.log("Seeded roles, stages, lead sources and owner login", ownerEmail);
 }

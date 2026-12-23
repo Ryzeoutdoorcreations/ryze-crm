@@ -56,7 +56,7 @@ export async function buildMetrics(now = new Date()) {
     takenAt: now.toISOString(),
     month: month.fromDay?.slice(0, 7) ?? azDay(now).slice(0, 7),
     sales: { revenue: totals.revenue, sales: totals.sales, avgSale: r2(totals.avgSale), sits, repSales, closeRate: pct(repSales, sits) },
-    reps: reps.filter((r) => !r.id.startsWith("carryover:")).map((r) => ({ id: r.id, name: r.name, sits: r.sits, sales: r.sales, closeRate: r.closeRate, revenue: r.revenue })),
+    reps: reps.filter((r) => !r.former && !r.id.startsWith("carryover:")).map((r) => ({ id: r.id, name: r.name, sits: r.sits, sales: r.sales, closeRate: r.closeRate, revenue: r.revenue })),
     cash: {
       collected: r2(Number(collected._sum.amount ?? 0)), payments: collected._count._all,
       owed: r2(owedRows.reduce((a, i) => a + Number(i.balance), 0)), invoicesOwed: owedRows.length,

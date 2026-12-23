@@ -7,14 +7,15 @@ import { db } from "./db";
  * Removes a login. Their upcoming appointments, assigned customers and open deals are freed up (they show as
  * "No rep yet" / unassigned). Someone with no history is removed completely; someone with history (notes,
  * deals, quotes...) can't sign in again and loses their email, phone and password, but their name stays on
- * those past records. Used by Settings > Users and by "Delete my account" (Apple's account deletion rule).
+ * those past records. Deals with a signed contract stay theirs even before the job is won, and so do appointments that
+ * already happened, so their sales and close rate stay on the leaderboard and in Reports (David 2026-12-23). Used by Settings > Users and by "Delete my account" (Apple's account deletion rule).
  */
 export async function removeUser(id: string) {
   await db.$transaction([
-    db.appointment.updateMany({ where: { assignedToId: id, status: { in: ["scheduled", "confirmed"] } }, data: { assignedToId: null } }),
+    db.appointment.updateMany({ where: { assignedToId: id, status: { in: ["scheduled", "confirmed"] }, startAt: { gte: new Date() } }, data: { assignedToId: null } }),
     db.user.update({ where: { id }, data: { shadowAppointments: { set: [] } } }),
     db.customer.updateMany({ where: { assignedToId: id }, data: { assignedToId: null } }),
-    db.opportunity.updateMany({ where: { ownerId: id, stage: { isWon: false, isLost: false } }, data: { ownerId: null } }),
+    db.opportunity.updateMany({ where: { ownerId: id, stage: { isWon: false, isLost: false }, contracts: { none: { status: "signed" } } }, data: { ownerId: null } }),
     db.job.updateMany({ where: { projectManagerId: id, completedAt: null }, data: { projectManagerId: null } }),
     db.crewMember.updateMany({ where: { userId: id }, data: { userId: null } }),
     db.pushSubscription.deleteMany({ where: { userId: id } }),

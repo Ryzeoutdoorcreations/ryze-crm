@@ -44,10 +44,16 @@ export async function companyTotalsFor(span: Span) {
   return { revenue, sales, avgSale: sales ? revenue / sales : 0, carriedSits: old.reduce((a, c) => a + c.sits, 0) };
 }
 
-export type RepRow = { id: string; name: string; sits: number; sales: number; closeRate: number; revenue: number; avgSale: number };
+export type RepRow = { id: string; name: string; sits: number; sales: number; closeRate: number; revenue: number; avgSale: number;
+  /** Their login was deleted or turned off. They only have a row when they sold or sat in the period. */
+  former: boolean };
+
+/** Name for lists where a rep who's gone should be marked. */
+export const repLabel = (r: Pick<RepRow, "name" | "former">) => (r.former ? `${r.name} (former rep)` : r.name);
 
 /**
- * One row per active sales rep, and per Owner who runs leads:
+ * One row per active sales rep, and per Owner who runs leads. Someone whose login was deleted or turned off keeps their row
+ * for any period they sold or sat in, so their revenue still shows (David 2026-12-23):
  * - sits: their sales appointments in the period that weren't cancelled or a no-show (and have already happened)
  * - sales: contracts whose deposit came in during the period, on deals they own (voided or cancelled sales don't count)
  * - close rate: sales ÷ sits; revenue: the signed contract totals; ranked by revenue.
@@ -62,11 +68,13 @@ export async function leaderboardFor(span: Span): Promise<RepRow[]> {
   // Sales reps, plus anyone with carried-over sales in the period. An Owner who runs leads (carried-over sales or a sales
   // appointment of their own, ever) has a row in every period, like a rep (David, 2026-12-23). Other owners don't show.
   const sells = { OR: [...oldEver.map((c) => ({ name: { equals: c.repName, mode: "insensitive" as const } })), { appointments: { some: { type: "sales", customer: { isTest: false } } } }] };
-  const reps = await db.user.findMany({ where: { active: true, email: { not: APP_REVIEW_EMAIL }, OR: [{ role: { key: "sales_rep" } }, { role: { key: "owner" }, ...sells }, ...oldNames.map((n) => ({ name: { equals: n, mode: "insensitive" as const } }))] }, select: { id: true, name: true } });
+  const reps = await db.user.findMany({ where: { email: { not: APP_REVIEW_EMAIL }, OR: [{ role: { key: "sales_rep" } }, { role: { key: "owner" }, ...sells }, ...oldNames.map((n) => ({ name: { equals: n, mode: "insensitive" as const } }))] }, select: { id: true, name: true, active: true, deletedAt: true } });
   const key = (n: string) => n.trim().toLowerCase();
-  const userOf = new Map(reps.map((r) => [key(r.name), r]));
+  const former = (r: { active: boolean; deletedAt: Date | null }) => !r.active || !!r.deletedAt;
+  // Same name twice (deleted, then added again): carried-over sales go to the current login, so it's put in the map last.
+  const userOf = new Map([...reps].sort((a, b) => Number(former(b)) - Number(former(a))).map((r) => [key(r.name), r]));
   // Carried-over reps without a RyzeOS login yet still show, under their name.
-  for (const n of oldNames) if (!userOf.has(key(n))) { const u = { id: `carryover:${key(n)}`, name: n }; reps.push(u); userOf.set(key(n), u); }
+  for (const n of oldNames) if (!userOf.has(key(n))) { const u = { id: `carryover:${key(n)}`, name: n, active: true, deletedAt: null }; reps.push(u); userOf.set(key(n), u); }
   const ids = reps.map((r) => r.id);
   const [sits, contracts] = await Promise.all([
     db.appointment.groupBy({ by: ["assignedToId"], _count: { _all: true },
@@ -79,7 +87,7 @@ export async function leaderboardFor(span: Span): Promise<RepRow[]> {
     const s = (sits.find((x) => x.assignedToId === r.id)?._count._all ?? 0) + carried.reduce((a, c) => a + c.sits, 0);
     const sales = mine.length + carried.reduce((a, c) => a + c.sales, 0);
     const revenue = Math.round((mine.reduce((a, c) => a + Number(c.total), 0) + carried.reduce((a, c) => a + Number(c.revenue), 0)) * 100) / 100;
-    return { id: r.id, name: r.name, sits: s, sales, closeRate: s ? Math.round((sales / s) * 1000) / 10 : 0, revenue, avgSale: sales ? revenue / sales : 0 };
+    return { id: r.id, name: r.name, sits: s, sales, closeRate: s ? Math.round((sales / s) * 1000) / 10 : 0, revenue, avgSale: sales ? revenue / sales : 0, former: former(r) };
   });
-  return rows.sort((a, b) => b.revenue - a.revenue || b.closeRate - a.closeRate || a.name.localeCompare(b.name));
+  return rows.filter((r) => !r.former || r.sales || r.sits).sort((a, b) => b.revenue - a.revenue || b.closeRate - a.closeRate || a.name.localeCompare(b.name));
 }

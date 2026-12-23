@@ -7,10 +7,6 @@ import { saveHomeTileOrder } from "@/lib/home-tiles-actions";
 type Tile = { href: string; label: string; icon: string };
 type Drag = { href: string; x: number; y: number; dx: number; dy: number; w: number; h: number };
 
-/** The last tile stretches to fill its row, so the grid never ends with one lonely tile (2 columns on a phone, 3 on an iPad, 4 on desktop). */
-const PHONE = ["", "col-span-2"], IPAD = ["sm:col-span-1", "sm:col-span-3", "sm:col-span-2"], DESK = ["lg:col-span-1", "lg:col-span-4", "lg:col-span-3", "lg:col-span-2"];
-const lastSpan = (n: number) => [PHONE[n % 2], IPAD[n % 3], DESK[n % 4]].join(" ");
-
 /** Dragging this close to the top or bottom of the screen scrolls the page (leaves room for the top bar and bottom tabs). */
 const EDGE_TOP = 130, EDGE_BOTTOM = 170, SCROLL_STEP = 12;
 
@@ -120,7 +116,7 @@ export function HomeTiles({ tiles, saved }: { tiles: Tile[]; saved: string[] }) 
       {editing && <p className="mb-3 text-sm text-slate-600">Drag a tile by its ⠿ handle, or tap ⤒ to send it to the top. Only your home page changes.</p>}
       {failed && <p role="alert" className="mb-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-900">That move didn&rsquo;t save. Check your signal, then move the tile again.</p>}
 
-      <div ref={grid} className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+      <div ref={grid} className={editing ? "grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" : "grid grid-cols-4 gap-x-1 gap-y-4 rounded-2xl border border-slate-200 bg-white px-2 py-4 sm:grid-cols-6 lg:grid-cols-8"}>
         {shown.map((t, i) => editing ? (
           <div key={t.href} data-tile={t.href} style={live ? { order: live.indexOf(t.href) } : undefined}
             className={`flex h-32 select-none flex-col justify-between rounded-2xl border bg-white p-4 ${drag?.href === t.href ? "border-dashed border-violet-300 opacity-40" : "border-slate-200"}`}>
@@ -135,9 +131,9 @@ export function HomeTiles({ tiles, saved }: { tiles: Tile[]; saved: string[] }) 
             <span className="font-medium leading-snug text-slate-900">{t.label}</span>
           </div>
         ) : (
-          <Link key={t.href} href={t.href} className={`${i === shown.length - 1 ? lastSpan(shown.length) : ""} flex min-h-24 flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 transition active:scale-[0.98] hover:border-violet-300 hover:shadow-sm`}>
-            <span aria-hidden className="text-2xl">{t.icon}</span>
-            <span className="font-medium text-slate-900">{t.label}</span>
+          <Link key={t.href} href={t.href} className="group flex min-w-0 flex-col items-center gap-1.5 rounded-xl text-center transition active:scale-95">
+            <span aria-hidden className="grid h-14 w-14 place-items-center rounded-2xl border border-slate-200 bg-slate-50 text-2xl group-hover:border-violet-300">{t.icon}</span>
+            <span className="w-full break-words text-xs font-medium leading-tight text-slate-900">{t.label}</span>
           </Link>))}
       </div>
 

@@ -41,7 +41,7 @@ export async function companyTotalsFor(span: Span) {
   const [r, old] = await Promise.all([db.contract.aggregate({ where: counted(span), _sum: { total: true }, _count: { _all: true } }), carryover(span)]);
   const revenue = Math.round((Number(r._sum.total ?? 0) + old.reduce((a, c) => a + Number(c.revenue), 0)) * 100) / 100;
   const sales = r._count._all + old.reduce((a, c) => a + c.sales, 0);
-  return { revenue, sales, avgSale: sales ? revenue / sales : 0 };
+  return { revenue, sales, avgSale: sales ? revenue / sales : 0, carriedSits: old.reduce((a, c) => a + c.sits, 0) };
 }
 
 export type RepRow = { id: string; name: string; sits: number; sales: number; closeRate: number; revenue: number; avgSale: number };

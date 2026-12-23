@@ -15,14 +15,12 @@ export const QualifiedBadge = ({ small }: { small?: boolean }) => (
 );
 
 /**
- * Customer page: check-ins due for sales appointments that ran (the rep running it, or managers), then the open deal's
- * qualifying answers with an edit form (David, 2026-12-05).
+ * Customer page, first tab: check-ins due for sales appointments that ran (the rep running it, or managers), and whether
+ * signed deals closed with a MOD call (David, 2026-12-05 and 2026-12-16).
  */
-export async function LeadQualifyCard({ customerId, canEdit, canCheckin, userId, repOnly, saved }:
-  { customerId: string; canEdit: boolean; canCheckin: boolean; userId: string; repOnly: boolean; saved?: boolean }) {
-  const [opp, due, justSaved, signed, people] = await Promise.all([
-    db.opportunity.findFirst({ where: { customerId, stage: { isWon: false, isLost: false } }, orderBy: { updatedAt: "desc" },
-      select: { id: true, qualTimeline: true, qualBudget: true, qualDecisionMakers: true, qualProjects: true, qualHomeowner: true, qualFinancing: true } }),
+export async function CheckinsCard({ customerId, canEdit, canCheckin, userId, repOnly }:
+  { customerId: string; canEdit: boolean; canCheckin: boolean; userId: string; repOnly: boolean }) {
+  const [due, justSaved, signed, people] = await Promise.all([
     canCheckin ? db.appointment.findMany({ where: { ...checkinsDueWhere(repOnly ? userId : undefined), customerId }, orderBy: { startAt: "desc" }, take: 3,
       select: { id: true, startAt: true, assignedTo: { select: { name: true } }, customer: { select: { displayName: true } },
         opportunity: { select: { quotes: { where: { status: { notIn: ["archived", "lost"] } }, orderBy: { updatedAt: "desc" }, take: 1, select: { total: true } } } } } }) : [],
@@ -34,9 +32,8 @@ export async function LeadQualifyCard({ customerId, canEdit, canCheckin, userId,
       orderBy: { updatedAt: "desc" }, take: 3, select: { id: true, title: true, modCall: true, modCallById: true, modCallBy: { select: { name: true } } } }),
     modPeople(),
   ]);
-  if (!opp && !due.length && !justSaved.length && !signed.length) return null;
+  if (!due.length && !justSaved.length && !signed.length) return null;
   const tomorrow = new Date(Date.now() + 86_400_000).toLocaleDateString("en-CA", { timeZone: TZ });
-  const line = opp ? qualifyingLine(opp) : "";
   return (
     <div id="checkins" className="scroll-mt-20 space-y-3">
       {justSaved.map((r) => (
@@ -51,26 +48,34 @@ export async function LeadQualifyCard({ customerId, canEdit, canCheckin, userId,
       {signed.map((o) => (
         <ModCallEditor key={o.id} opportunityId={o.id} title={o.title} people={people} used={o.modCall} byId={o.modCallById} byName={o.modCallBy?.name ?? null} canEdit={canCheckin || canEdit} />
       ))}
-      {opp && (
-        <section id="qualifying" className="scroll-mt-20 rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="font-semibold text-slate-900">Qualifying</h2>
-            {isQualified(opp) && <QualifiedBadge />}
-          </div>
-          {saved && <p className="mt-2 rounded-md bg-green-50 px-3 py-1.5 text-sm text-green-900">Qualifying saved.</p>}
-          <p className={`mt-1 text-sm ${line ? "text-slate-700" : "text-slate-500"}`}>{line || "Not asked yet: timeline, budget and decision makers."}</p>
-          {canEdit && (
-            <details className="mt-2">
-              <summary className="cursor-pointer text-sm font-medium text-violet-700">{hasQualifying(opp) ? "Edit qualifying" : "Add qualifying"}</summary>
-              <form action={saveQualifyingAction} className="mt-3 space-y-3">
-                <input type="hidden" name="opportunityId" value={opp.id} />
-                <QualifyFields legend={false} values={{ ...opp, qualBudget: opp.qualBudget == null ? null : Number(opp.qualBudget) }} />
-                <button className="rounded-lg bg-violet-700 px-4 py-2 text-sm font-medium text-white">Save</button>
-              </form>
-            </details>
-          )}
-        </section>
-      )}
     </div>
+  );
+}
+
+/** Customer page › Debrief tab: the open deal's qualifying answers with an edit form (moved off the first tab, David 2026-12-22). */
+export async function QualifyingCard({ customerId, canEdit, saved }: { customerId: string; canEdit: boolean; saved?: boolean }) {
+  const opp = await db.opportunity.findFirst({ where: { customerId, stage: { isWon: false, isLost: false } }, orderBy: { updatedAt: "desc" },
+    select: { id: true, qualTimeline: true, qualBudget: true, qualDecisionMakers: true, qualProjects: true, qualHomeowner: true, qualFinancing: true } });
+  if (!opp) return null;
+  const line = qualifyingLine(opp);
+  return (
+    <section id="qualifying" className="scroll-mt-20 rounded-xl border border-slate-200 bg-white p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="font-semibold text-slate-900">Qualifying</h2>
+        {isQualified(opp) && <QualifiedBadge />}
+      </div>
+      {saved && <p className="mt-2 rounded-md bg-green-50 px-3 py-1.5 text-sm text-green-900">Qualifying saved.</p>}
+      <p className={`mt-1 text-sm ${line ? "text-slate-700" : "text-slate-500"}`}>{line || "Not asked yet: timeline, budget and decision makers."}</p>
+      {canEdit && (
+        <details className="mt-2">
+          <summary className="cursor-pointer text-sm font-medium text-violet-700">{hasQualifying(opp) ? "Edit qualifying" : "Add qualifying"}</summary>
+          <form action={saveQualifyingAction} className="mt-3 space-y-3">
+            <input type="hidden" name="opportunityId" value={opp.id} />
+            <QualifyFields legend={false} values={{ ...opp, qualBudget: opp.qualBudget == null ? null : Number(opp.qualBudget) }} />
+            <button className="rounded-lg bg-violet-700 px-4 py-2 text-sm font-medium text-white">Save</button>
+          </form>
+        </details>
+      )}
+    </section>
   );
 }

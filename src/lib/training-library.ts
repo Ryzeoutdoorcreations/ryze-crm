@@ -127,7 +127,7 @@ export const LESSONS: Lesson[] = [
     summary: "Timeline, budget and decision makers, and what makes a lead Qualified.",
     steps: [
       { title: "The Qualifying card", shot: "qualifying",
-        body: "On the customer page, open **Add qualifying** and fill in what you learn: **Timeline** (0-3 months, 3-6 months, longer), **Estimated budget**, **Can both decision makers be there?**, the project types, homeowner, and cash or financing. Tap **Save**.\n\nThe setter may have filled some in already. Fix anything that's changed." },
+        body: "On the customer page, open the **Debrief** tab, tap **Add qualifying** and fill in what you learn: **Timeline** (0-3 months, 3-6 months, longer), **Estimated budget**, **Can both decision makers be there?**, the project types, homeowner, and cash or financing. Tap **Save**.\n\nThe setter may have filled some in already. Fix anything that's changed." },
       { title: "⭐ Qualified",
         body: "A lead is **Qualified** when the timeline is 0-6 months, there's a budget, and both decision makers will be there. Qualified leads get a ⭐ badge so everyone knows which ones to prioritize." },
       { title: "Ask before you design",

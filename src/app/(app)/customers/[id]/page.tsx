@@ -14,7 +14,7 @@ import { NewQuoteForm } from "@/components/new-quote-form";
 import { NEW_QUOTE_HASH } from "@/lib/new-quote";
 import { CustomerAppointments } from "@/components/customer-appointments";
 import { DebriefList } from "@/components/debrief-list";
-import { LeadQualifyCard } from "@/components/lead-qualify-card";
+import { CheckinsCard, QualifyingCard } from "@/components/lead-qualify-card";
 import { TasksPanel } from "@/components/tasks-panel";
 import { TextConversation } from "@/components/text-conversation";
 import { canSendTexts, phoneChanged, textsAllowed } from "@/lib/customer-texts";
@@ -611,8 +611,8 @@ export default async function CustomerPage({ params, searchParams }: { params: P
               appliedTo: `Invoice #${pm.invoice.number}`, href: `/invoices/${pm.invoice.id}`, date: shortDate(pm.receivedAt), amount: usd(pm.amount, 2) }))} />
           )}
         </div>
-        {(can(perms, "leads") || can(perms, "scheduling")) && <LeadQualifyCard customerId={c.id} canEdit={can(perms, "leads", "edit") || can(perms, "scheduling", "edit")} canCheckin={can(perms, "scheduling", "edit")}
-          userId={session.user.id} repOnly={session.user.role.ownRecordsOnly} saved={!!sp.qualified} />}
+        {(can(perms, "leads") || can(perms, "scheduling")) && <CheckinsCard customerId={c.id} canEdit={can(perms, "leads", "edit") || can(perms, "scheduling", "edit")} canCheckin={can(perms, "scheduling", "edit")}
+          userId={session.user.id} repOnly={session.user.role.ownRecordsOnly} />}
         {(followUp || sp.followup) && (
           <section id="follow-up" className="space-y-2">
             {sp.followup && <p className="rounded-md border border-green-200 bg-green-50 px-4 py-2 text-sm text-green-900">Follow-up scheduled. It&apos;s on the Calendar, and a reminder goes out 15 minutes before.</p>}
@@ -725,9 +725,10 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         </div>
       </>)}
 
-      {tab === "debrief" && debriefAccess && (
+      {tab === "debrief" && debriefAccess && (<>
+        <QualifyingCard customerId={c.id} canEdit={can(perms, "leads", "edit") || can(perms, "scheduling", "edit")} saved={!!sp.qualified} />
         <DebriefList customerId={c.id} canCheckin={can(perms, "scheduling", "edit")} userId={session.user.id} repOnly={session.user.role.ownRecordsOnly} />
-      )}
+      </>)}
 
       {tab === "texts" && texts && (
         <section id="texts">

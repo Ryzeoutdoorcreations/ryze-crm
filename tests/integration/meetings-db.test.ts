@@ -43,8 +43,10 @@ before(async () => {
       if (path === "/rooms" && req.method === "POST") { if (daily.rooms.has(j.name)) return send(400, { error: "invalid-request-error", info: "a room named x already exists" }); assert.equal(j.privacy, "private"); daily.rooms.add(j.name); return send(200, { name: j.name, url: `https://t.daily.co/${j.name}` }); }
       if (path === "/meeting-tokens") { daily.tokens.push(j.properties); return send(200, { token: "tok" }); }
       if (path.endsWith("/presence")) return send(200, { total_count: daily.present, data: Array.from({ length: daily.present }, (_, i) => ({ id: `s${i}` })) });
-      if (path === "/recordings") return send(200, { data: daily.recordings });
-      if (path === "/transcript") return send(200, { data: daily.transcripts });
+      // Like the real one: a room only gets its own files (another ended meeting may be sitting in the local database).
+      const own = (l: object[]) => ({ data: [...url.searchParams.values()].includes(`ryze-${ids[0]}`) ? l : [] });
+      if (path === "/recordings") return send(200, own(daily.recordings));
+      if (path === "/transcript") return send(200, own(daily.transcripts));
       if (path.startsWith("/transcript/") && path.endsWith("/access-link")) return send(200, { link: `http://127.0.0.1:${(server.address() as { port: number }).port}/file.vtt` });
       if (req.method === "DELETE") return daily.failDelete ? send(500, { error: "server-error" }) : send(200, { deleted: true });
       if (path.startsWith("/rooms/") && req.method === "GET") { const name = path.split("/")[2]; return send(200, { name, url: `https://t.daily.co/${name}` }); }

@@ -1,6 +1,6 @@
 "use client";
 /**
- * AXIS voice mode (David 2026-12-04, like ChatGPT's): a full-screen orb and a hands-free spoken conversation.
+ * AXIS voice mode (David 2026-12-04, like ChatGPT's; the living 3D orb in ./onyx-orb since 2026-12-23): a full-screen orb and a hands-free spoken conversation.
  * You talk, AXIS notices when you stop, answers out loud, then listens again. Tap the orb (or, where the device can
  * cancel AXIS's own voice from the mic, just start talking) to cut AXIS off. Mute and X to end.
  *
@@ -16,10 +16,16 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { PluginListenerHandle } from "@capacitor/core";
 import { Dictation, hasNativeDictation, VoiceMode, hasNativeVoiceMode, crashGuard } from "@/lib/native-app";
+import { OnyxCommandCenter, useOrbSettings } from "@/components/onyx-orb/command-center";
+import type { OnyxOrbHandle } from "@/components/onyx-orb/onyx-orb";
+import { clipLevels, LEVEL_STEP, pretendVoice, wordMeter } from "@/components/onyx-orb/audio";
+import type { OrbState } from "@/components/onyx-orb/tokens";
 import { speakable, isApple, playThroughSilentMode, stopSilentClip, voiceEl, unlockVoiceEl, pickVoice, sentencesOf } from "@/lib/speech";
 
 /** `persona` (Onyx Simulator): which simulated person answered, so it's read in that person's voice and labelled. */
-export type VoiceAsk = (question: string, onText: (soFar: string) => void) => Promise<{ text: string; error?: boolean; aborted?: boolean; persona?: "homeowner" | "mod"; speaker?: string }>;
+export type VoiceActivity = { kind: "working" | "thinking" | "saved"; text?: string };
+/** `onActivity`: what Onyx is really doing (looking something up, saving, saved), so the orb can show it. */
+export type VoiceAsk = (question: string, onText: (soFar: string) => void, onActivity?: (a: VoiceActivity) => void) => Promise<{ text: string; error?: boolean; aborted?: boolean; persona?: "homeowner" | "mod"; speaker?: string }>;
 type Phase = "starting" | "listening" | "thinking" | "speaking" | "paused" | "error";
 type Engine = "native" | "dictation" | "web" | "none";
 
@@ -59,6 +65,28 @@ class Speaker {
   private wake: (() => void) | null = null;
   private stopped = false;
   started = false;
+  /** Mute Onyx: answers stay on screen, no clip is made or played. */
+  quiet = false;
+  private release: (() => void) | null = null;
+  private levels: Float32Array | null = null;
+  private words = wordMeter();
+  private fake = pretendVoice();
+  private playing: "clip" | "builtin" | null = null;
+  /** How loud the voice is this instant, for the orb. */
+  level() {
+    if (this.playing === "clip") return this.levels?.[Math.floor((voiceEl?.currentTime ?? 0) / LEVEL_STEP)] ?? 0;
+    if (this.playing === "builtin") return this.words.heard() ? this.words.read() : this.fake.read();
+    return 0;
+  }
+  /** Mute or unmute partway through an answer. */
+  setQuiet(on: boolean) {
+    this.quiet = on;
+    if (!on) return;
+    window.speechSynthesis?.cancel();
+    try { voiceEl?.pause(); } catch {}
+    if (this.native) void VoiceMode.stopPlaying().catch(() => {});
+    this.release?.();
+  }
   /** Onyx Simulator: read in the homeowner's or MOD's voice instead of Onyx's. */
   persona?: "homeowner" | "mod";
   done: Promise<void>;
@@ -90,7 +118,7 @@ class Speaker {
   }
   private queue(text: string) {
     this.texts.push(text);
-    this.clips.push(this.natural
+    this.clips.push(this.natural && !this.quiet
       ? fetch("/api/ai/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, persona: this.persona }) })
         .then((r) => (r.ok ? r.blob() : null)).catch(() => null)
       : Promise.resolve(null));
@@ -110,25 +138,30 @@ class Speaker {
       const clip = await this.clips[i];
       if (this.stopped) break;
       if (!this.started) { this.started = true; this.onStart(); }
+      if (this.quiet) continue;
       try {
         if (clip instanceof Blob && this.native) {
           const data = await blobToBase64(clip);
           markNativeStarting(true);
-          try { await VoiceMode.play({ data }); } finally { markNativeStarting(false); }
+          try { await Promise.race([VoiceMode.play({ data }), new Promise<void>((r) => { this.release = r; })]); } finally { markNativeStarting(false); }
         }
         else if (clip instanceof Blob) await this.playHtml(clip);
         else await this.playBuiltIn(this.texts[i]);
       } catch {
-        if (!this.stopped) await this.playBuiltIn(this.texts[i]).catch(() => {});
+        if (!this.stopped && !this.quiet) await this.playBuiltIn(this.texts[i]).catch(() => {});
       }
     }
+    this.playing = null;
     stopSilentClip();
   }
   private playHtml(clip: Blob) {
     const el = voiceEl;
     if (!el) return Promise.reject(new Error("no player"));
     const url = URL.createObjectURL(clip);
+    this.levels = null; this.playing = "clip";
+    void clipLevels(clip).then((l) => { this.levels = l; }).catch(() => { if (this.playing === "clip") this.playing = "builtin"; });
     return new Promise<void>((done, fail) => {
+      this.release = () => { URL.revokeObjectURL(url); done(); };
       el.onended = () => { URL.revokeObjectURL(url); done(); };
       el.onpause = () => { if (this.stopped) { URL.revokeObjectURL(url); done(); } };
       el.onerror = () => fail(new Error("the clip wouldn't play"));
@@ -139,8 +172,11 @@ class Speaker {
   private playBuiltIn(text: string) {
     const synth = window.speechSynthesis;
     if (!synth || typeof SpeechSynthesisUtterance === "undefined") return Promise.resolve();
+    this.playing = "builtin";
     return new Promise<void>((done) => {
+      this.release = done;
       const u = new SpeechSynthesisUtterance(text);
+      u.onboundary = () => this.words.word();
       const v = pickVoice(); if (v) u.voice = v;
       u.lang = v?.lang ?? "en-US";
       u.onend = () => done(); u.onerror = () => done();
@@ -163,6 +199,18 @@ export function VoiceModeScreen({ ask, stopAnswer, naturalVoice, onClose, badge 
   const [youSaid, setYouSaid] = useState("");
   const [problem, setProblem] = useState("");
   const [who, setWho] = useState("");
+  const [quiet, setQuiet] = useState(false);
+  const quietRef = useRef(false); quietRef.current = quiet;
+  const [settings, saveSettings] = useOrbSettings();
+  /** What Onyx is really doing right now, shown by the orb on top of the phase. */
+  const [doing, setDoing] = useState<{ state: OrbState; text?: string } | null>(null);
+  const doingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showDoing = useCallback((state: OrbState | null, text?: string, ms?: number) => {
+    if (doingTimer.current) clearTimeout(doingTimer.current);
+    setDoing(state ? { state, text } : null);
+    if (ms) doingTimer.current = setTimeout(() => setDoing(null), ms);
+  }, []);
+  useEffect(() => () => { if (doingTimer.current) clearTimeout(doingTimer.current); }, []);
   const engine = useRef<Engine>("none");
   const phaseRef = useRef<Phase>("starting"); phaseRef.current = phase;
   const mutedRef = useRef(false); mutedRef.current = muted;
@@ -174,7 +222,8 @@ export function VoiceModeScreen({ ask, stopAnswer, naturalVoice, onClose, badge 
   const subs = useRef<Promise<PluginListenerHandle>[]>([]);
   const recog = useRef<Recognition | null>(null);
   const level = useRef(0);
-  const orb = useRef<HTMLDivElement>(null);
+  const orb = useRef<OnyxOrbHandle>(null);
+  const heard = useRef(wordMeter());
   const micStream = useRef<MediaStream | null>(null);
   const audioCtx = useRef<AudioContext | null>(null);
   const loudSince = useRef(0);
@@ -187,7 +236,8 @@ export function VoiceModeScreen({ ask, stopAnswer, naturalVoice, onClose, badge 
     turn.current++;
     speaker.current?.stop(); speaker.current = null;
     stopAnswer();
-  }, [stopAnswer]);
+    showDoing(null);
+  }, [stopAnswer, showDoing]);
 
   /** After a long quiet spell, stop listening (saves battery) until the orb is tapped. */
   const armIdle = useCallback(() => {
@@ -211,26 +261,35 @@ export function VoiceModeScreen({ ask, stopAnswer, naturalVoice, onClose, badge 
     setYouSaid(said); setCaption(""); setProblem(""); setPhase("thinking");
     answerText.current = "";
     const sp = new Speaker(naturalVoice, engine.current === "native", () => { if (turn.current === my) setPhase("speaking"); });
+    sp.quiet = quietRef.current;
     speaker.current = sp;
     const r = await ask(said, (soFar) => {
       if (turn.current !== my) return;
       answerText.current = soFar;
       setCaption(speakable(soFar));
       sp.feed(soFar);
+    }, (a) => {
+      if (turn.current !== my) return;
+      if (a.kind === "working") { showDoing("executing", a.text); orb.current?.pulse(); }
+      else if (a.kind === "saved") showDoing("complete", "Done", 1500);
+      else showDoing(null);
     });
     if (turn.current !== my || r.aborted) return;
+    if (r.error) showDoing("error", undefined, 2200);
     if (r.persona) sp.persona = r.persona;
     setWho(r.speaker ?? "");
     answerText.current = r.text;
     setCaption(speakable(r.text));
     sp.feed(r.text, true);
     await sp.done;
+    // Muted: leave the answer up long enough to read (tap the orb to move on).
+    if (sp.quiet) await new Promise((r2) => setTimeout(r2, Math.min(14_000, 1500 + r.text.length * 45)));
     if (turn.current !== my || !open.current) return;
     speaker.current = null;
     setYouSaid("");
     if (mutedRef.current) { setPhase("paused"); return; }
     listenRef.current();
-  }, [ask, cutOff, naturalVoice]);
+  }, [ask, cutOff, naturalVoice, showDoing]);
 
   /** Your words while AXIS is busy: in the app with echo cancellation, talking over AXIS cuts it off. */
   const maybeBargeIn = useCallback((partial: string) => {
@@ -250,6 +309,7 @@ export function VoiceModeScreen({ ask, stopAnswer, naturalVoice, onClose, badge 
   // ───────── Listening, per engine ─────────
   const listen = useCallback(() => {
     if (!open.current || mutedRef.current) return;
+    if (engine.current === "none") { setPhase("paused"); return; } // typing still works
     setPhase("listening"); setCaption(""); armIdle();
     const kind = engine.current;
     if (kind === "native") { void VoiceMode.setMuted({ muted: false }).catch(() => {}); return; }
@@ -329,6 +389,7 @@ export function VoiceModeScreen({ ask, stopAnswer, naturalVoice, onClose, badge 
     setCaption(speakable(intro.text)); setWho(intro.speaker ?? ""); setPhase("thinking");
     const sp = new Speaker(naturalVoice, engine.current === "native", () => { if (turn.current === my) setPhase("speaking"); });
     sp.persona = intro.persona;
+    sp.quiet = quietRef.current;
     speaker.current = sp;
     sp.feed(intro.text, true);
     void sp.done.then(() => {
@@ -409,23 +470,15 @@ export function VoiceModeScreen({ ask, stopAnswer, naturalVoice, onClose, badge 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // ───────── The orb: grows with your voice while listening and with AXIS's while it talks ─────────
-  useEffect(() => {
-    let raf = 0, smooth = 0, t0 = performance.now();
-    const frame = (now: number) => {
-      const p = phaseRef.current;
-      let target = level.current;
-      // Without real sound levels (phones in the browser, older app), a gentle made-up wobble while AXIS talks.
-      if (p === "speaking" && engine.current !== "native") target = 0.35 + 0.25 * Math.sin((now - t0) / 140) * Math.sin((now - t0) / 410);
-      if (p !== "speaking" && p !== "listening") target = 0;
-      smooth += (target - smooth) * 0.25;
-      if (orb.current) orb.current.style.transform = `scale(${1 + smooth * 0.22})`;
-      raf = requestAnimationFrame(frame);
-    };
-    t0 = performance.now();
-    raf = requestAnimationFrame(frame);
-    return () => cancelAnimationFrame(raf);
+  // ───────── The orb moves with your voice while listening and with Onyx's while it talks ─────────
+  const amplitude = useCallback(() => {
+    const p = phaseRef.current;
+    if (p === "speaking") return engine.current === "native" ? level.current : speaker.current?.level() ?? 0;
+    if (p !== "listening" || mutedRef.current) return 0;
+    // Phones in the browser and older apps don't share the mic's level, only the words as they're heard.
+    return engine.current === "native" || micStream.current ? level.current : heard.current.read();
   }, []);
+  useEffect(() => { if (phaseRef.current === "listening" && caption) heard.current.word(); }, [caption]);
 
   // ───────── Buttons ─────────
   const tapOrb = () => {
@@ -454,6 +507,15 @@ export function VoiceModeScreen({ ask, stopAnswer, naturalVoice, onClose, badge 
     else if (engine.current === "native") void VoiceMode.setMuted({ muted: false }).catch(() => {});
   };
 
+  const toggleQuiet = () => { const next = !quiet; setQuiet(next); speaker.current?.setQuiet(next); };
+  /** Typed instead of said: same conversation, same spoken answer. */
+  const typed = (text: string) => {
+    if (engine.current !== "native") { unlockVoiceEl(); stopListening(); }
+    void handleUtterance(text);
+  };
+  /** Tapping into the text box: stop listening, so the room isn't sent while you type. */
+  const typing = () => { if (phaseRef.current === "listening") { stopListening(); setPhase("paused"); } };
+
   const label = muted && phase !== "speaking" && phase !== "thinking" ? "Microphone muted"
     : phase === "starting" ? "Starting…"
     : phase === "listening" ? "Listening"
@@ -461,60 +523,17 @@ export function VoiceModeScreen({ ask, stopAnswer, naturalVoice, onClose, badge 
     : phase === "speaking" ? (engine.current === "native" || !touchDevice() ? "Talk or tap to interrupt" : "Tap the orb to interrupt")
     : phase === "paused" ? "Tap the orb to talk" : "";
 
+  const base: OrbState = phase === "listening" || phase === "thinking" || phase === "speaking" ? phase : phase === "error" ? "error" : "idle";
+  // Real activity shows over thinking; "saved" and "error" also get their moment while the answer starts.
+  const shown = doing && (phase === "thinking" || (phase === "speaking" && doing.state !== "executing")) ? doing : null;
+  const simulator = badge !== "Onyx voice";
   return (
-    <div className="fixed inset-0 z-[70] flex flex-col bg-black text-white" role="dialog" aria-label={`${badge} mode`}>
-      <style>{`
-        @keyframes axis-swirl { to { transform: rotate(360deg); } }
-        @keyframes axis-drift { 0%,100% { transform: translate(-6%, 4%) scale(1.1); } 50% { transform: translate(6%, -5%) scale(1.25); } }
-        @keyframes axis-breathe { 0%,100% { opacity: 1; } 50% { opacity: .65; } }
-      `}</style>
-      <div className="flex items-center justify-between px-4 pt-[calc(env(safe-area-inset-top)+0.75rem)]">
-        <span className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-medium tracking-wide text-white/80">{badge}</span>
-        {muted && <span className="rounded-full bg-red-500/20 px-3 py-1.5 text-xs font-medium text-red-200">Muted</span>}
-      </div>
-
-      <div className="flex flex-1 flex-col items-center justify-center gap-8 px-6">
-        <button type="button" onClick={tapOrb} aria-label={label || "Voice mode"} className="relative grid place-items-center outline-none [-webkit-tap-highlight-color:transparent]">
-          {/* Soft glow behind the orb */}
-          <div className="pointer-events-none absolute h-72 w-72 rounded-full bg-[radial-gradient(circle,rgba(139,92,246,0.45),transparent_65%)] sm:h-96 sm:w-96" />
-          <div ref={orb} className="relative h-56 w-56 overflow-hidden rounded-full transition-[filter] duration-500 [isolation:isolate] sm:h-72 sm:w-72"
-            style={{ filter: phase === "paused" || phase === "error" || muted ? "saturate(0.35) brightness(0.7)" : "none", animation: phase === "thinking" ? "axis-breathe 1.4s ease-in-out infinite" : undefined }}>
-            <div className="absolute inset-0 bg-[radial-gradient(circle_at_35%_30%,#a78bfa,#6d28d9_55%,#2e1065)]" />
-            {/* Clouds drifting inside, faster while AXIS talks */}
-            <div className="absolute inset-0" style={{ animation: `axis-swirl ${phase === "speaking" ? 7 : 16}s linear infinite` }}>
-              <div className="absolute left-[-10%] top-[45%] h-[70%] w-[120%] rounded-full bg-sky-300/80 blur-2xl" style={{ animation: "axis-drift 6s ease-in-out infinite" }} />
-              <div className="absolute left-[15%] top-[52%] h-[30%] w-[80%] rounded-full bg-white/90 blur-xl" style={{ animation: "axis-drift 8s ease-in-out infinite reverse" }} />
-              <div className="absolute left-[40%] top-[-5%] h-[50%] w-[55%] rounded-full bg-fuchsia-400/60 blur-2xl" style={{ animation: "axis-drift 9s ease-in-out infinite" }} />
-            </div>
-            <div className="absolute inset-0 rounded-full shadow-[inset_0_0_40px_rgba(255,255,255,0.25)]" />
-          </div>
-        </button>
-        <p className="h-5 text-sm font-medium text-white/70" aria-live="polite">{label}</p>
-      </div>
-
-      <div className="mx-auto w-full max-w-xl px-6 pb-4 text-center">
-        {problem ? <p className="text-sm text-amber-200">{problem}</p> : (
-          <>
-            {youSaid && <p className="line-clamp-2 text-sm text-white/50">“{youSaid}”</p>}
-            {caption && who && <p className="mt-2 text-[11px] font-semibold uppercase tracking-wide text-white/50">{who}</p>}
-            {caption && <p className="mt-1 line-clamp-4 text-base leading-6 text-white/90">{caption}</p>}
-          </>
-        )}
-        {children && <div className="mt-4">{children}</div>}
-      </div>
-
-      <div className="flex items-center justify-center gap-6 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] pt-2">
-        <button type="button" onClick={toggleMute} aria-pressed={muted} aria-label={muted ? "Unmute microphone" : "Mute microphone"}
-          className={`grid h-16 w-16 place-items-center rounded-full ${muted ? "bg-red-500 text-white" : "bg-white/15 text-white active:bg-white/25"}`}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" className="h-7 w-7" aria-hidden="true">
-            <path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />{muted && <path d="M4 4l16 16" />}
-          </svg>
-        </button>
-        <button type="button" onClick={onClose} aria-label="End voice mode" className="grid h-16 w-16 place-items-center rounded-full bg-white text-black active:bg-white/80">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" className="h-7 w-7" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
-        </button>
-      </div>
-    </div>
+    <OnyxCommandCenter state={shown?.state ?? base} label={shown?.text ?? label} subtitle={simulator ? badge : undefined} orbRef={orb} amplitude={amplitude} autoTasks={false}
+      onOrb={tapOrb} onClose={onClose} settings={settings} onSettings={saveSettings} bottomSpace={children ? 230 : 150}
+      said={problem ? undefined : youSaid} who={who} caption={problem ? undefined : caption} note={problem}
+      micOn={!muted} onMic={toggleMute} micLabel={muted ? "Unmute microphone" : "Mute microphone"}
+      muted={quiet} onMute={simulator ? undefined : toggleQuiet} onSend={simulator ? undefined : typed} onTyping={typing}
+      extra={children ? () => <div className="mb-4 text-center">{children}</div> : undefined} />
   );
 }
 

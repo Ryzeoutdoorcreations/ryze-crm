@@ -5,6 +5,7 @@ import { DEFAULT_BBQ_CHOICES as BBQ, DEFAULT_BBQ_COSTS as BBQC, DEFAULT_BBQ_PRIC
 /** Defaults; any key can be overridden by a row in the Setting table (Settings screen). */
 export const SETTING_DEFAULTS = {
   "quotes.discountApprovalPercent": 10, // discounts above this % of the subtotal need a manager
+  "sales.monthlyGoal": 0, // Home page scoreboard (David 2026-12-22): the company's sales goal for a month, in dollars. 0 = no goal bar
   "quotes.expiryDays": 15, // David 2026-11-29: a proposal is good for 15 days from the date it was sent (or presented)
   "quotes.minMarginPercent": 35, // margin warning threshold
   "quotes.maxRaisePercent": 15, // Price raise (David 2026-12-09): the most a rep can raise every line of a quote by, in %. 0 = the Price raise card is hidden. src/lib/price-raise.ts

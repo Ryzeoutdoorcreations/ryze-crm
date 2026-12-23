@@ -47,7 +47,7 @@ export async function companyTotalsFor(span: Span) {
 export type RepRow = { id: string; name: string; sits: number; sales: number; closeRate: number; revenue: number; avgSale: number };
 
 /**
- * One row per active sales rep:
+ * One row per active sales rep, and per Owner who runs leads:
  * - sits: their sales appointments in the period that weren't cancelled or a no-show (and have already happened)
  * - sales: contracts whose deposit came in during the period, on deals they own (voided or cancelled sales don't count)
  * - close rate: sales ÷ sits; revenue: the signed contract totals; ranked by revenue.
@@ -56,10 +56,13 @@ export const leaderboard = (p: Period) => leaderboardFor(spanOf(p));
 export async function leaderboardFor(span: Span): Promise<RepRow[]> {
   // A sit is an appointment that already happened, so a date range reaching into the future stops at now.
   const sitSpan = { ...span, lt: new Date(Math.min(span.lt.getTime(), Date.now())) };
-  const old = (await carryover(span)).filter((c) => c.onBoard);
+  const [oldAll, oldEver] = await Promise.all([carryover(span), db.salesCarryover.findMany({ where: { onBoard: true }, distinct: ["repName"], select: { repName: true } })]);
+  const old = oldAll.filter((c) => c.onBoard);
   const oldNames = [...new Set(old.map((c) => c.repName))];
-  // Sales reps, plus anyone with carried-over sales (David sells too, and his role isn't Sales Rep).
-  const reps = await db.user.findMany({ where: { active: true, email: { not: APP_REVIEW_EMAIL }, OR: [{ role: { key: "sales_rep" } }, ...oldNames.map((n) => ({ name: { equals: n, mode: "insensitive" as const } }))] }, select: { id: true, name: true } });
+  // Sales reps, plus anyone with carried-over sales in the period. An Owner who runs leads (carried-over sales or a sales
+  // appointment of their own, ever) has a row in every period, like a rep (David, 2026-12-23). Other owners don't show.
+  const sells = { OR: [...oldEver.map((c) => ({ name: { equals: c.repName, mode: "insensitive" as const } })), { appointments: { some: { type: "sales", customer: { isTest: false } } } }] };
+  const reps = await db.user.findMany({ where: { active: true, email: { not: APP_REVIEW_EMAIL }, OR: [{ role: { key: "sales_rep" } }, { role: { key: "owner" }, ...sells }, ...oldNames.map((n) => ({ name: { equals: n, mode: "insensitive" as const } }))] }, select: { id: true, name: true } });
   const key = (n: string) => n.trim().toLowerCase();
   const userOf = new Map(reps.map((r) => [key(r.name), r]));
   // Carried-over reps without a RyzeOS login yet still show, under their name.

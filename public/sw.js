@@ -47,7 +47,7 @@ self.addEventListener("notificationclick", (e) => {
 
 // ───── saved copies for no signal ─────
 // Screens that are never saved: sign-in, customer-facing links, the API, one-time pages.
-const NEVER = /^\/(api|login|logout|portal|book|meet|q|p|c|co|i|po|bbq|onboarding|privacy|support|account\/password|_next)(\/|$)/;
+const NEVER = /^\/(api|login|logout|portal|book|meet|meetings|q|p|c|co|i|po|bbq|onboarding|privacy|support|account\/password|_next)(\/|$)/;
 const pageKey = (u) => { const url = new URL(u, self.location.origin); url.searchParams.delete("_rsc"); url.hash = ""; return url.pathname + url.search; };
 const savable = (res) => res && res.ok && res.status === 200 && !res.redirected && res.type === "basic" && (res.headers.get("content-type") || "").includes("text/html");
 

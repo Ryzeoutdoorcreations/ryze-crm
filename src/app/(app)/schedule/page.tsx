@@ -117,7 +117,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
       people: [t.createdById, ...t.assignees.map((a) => a.userId)], sub: t.followUp ? t.notes ?? undefined : t.customer?.displayName, label: t.followUp ? followUpLabel(t.followUp) : undefined, done: !!t.completedAt, overdue });
   }
   for (const e of extra.events) for (const d of daysCovered(e, from, count))
-    put(d, { key: `e${e.id}`, kind: "event", id: e.id, title: e.title, allDay: e.allDay, startMin: e.allDay ? 0 : azMinutes(e.startAt), mins: (e.endAt.getTime() - e.startAt.getTime()) / 60_000,
+    put(d, { key: `e${e.id}`, kind: "event", id: e.id, title: e.title, ...(e.meeting ? { href: `/meetings/${e.meeting.id}`, label: "📹 Video meeting" } : {}), allDay: e.allDay, startMin: e.allDay ? 0 : azMinutes(e.startAt), mins: (e.endAt.getTime() - e.startAt.getTime()) / 60_000,
       when: e.allDay ? "All day" : `${clock(e.startAt)} – ${clock(e.endAt)}`, people: e.people.length ? e.people.map((p) => p.id) : "all",
       sub: [e.location, e.people.length ? e.people.map((p) => p.name.split(" ")[0]).join(", ") : "Whole team"].filter(Boolean).join(" · ") });
   for (const o of extra.timeOff) for (const d of daysCovered(o, from, count)) {

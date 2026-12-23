@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireAccess } from "@/lib/auth";
 import { can } from "@/lib/permissions";
@@ -65,8 +65,9 @@ export default async function CalendarItemPage({ params }: { params: Promise<{ k
       </>
     );
   } else if (k === "event") {
-    const e = await db.calendarEvent.findUnique({ where: { id }, include: { people: { select: { id: true, name: true } }, createdBy: { select: { name: true } } } });
+    const e = await db.calendarEvent.findUnique({ where: { id }, include: { people: { select: { id: true, name: true } }, createdBy: { select: { name: true } }, meeting: { select: { id: true } } } });
     if (!e) notFound();
+    if (e.meeting) redirect(`/meetings/${e.meeting.id}`);
     if (user.role.ownRecordsOnly && e.people.length && !e.people.some((p) => p.id === user.id) && e.createdById !== user.id) notFound();
     title = e.title; when = whenLabel(e); day = ymd(e.startAt);
     rows = [

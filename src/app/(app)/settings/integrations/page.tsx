@@ -15,6 +15,7 @@ import { patriotHookKey, patriotStatus } from "@/lib/patriot";
 import { headers } from "next/headers";
 import { getSetting } from "@/lib/settings";
 import { siroStatus } from "@/lib/siro";
+import { dailyStatus } from "@/lib/daily";
 import { parseUserMap } from "@/lib/siro-match";
 import { db } from "@/lib/db";
 import { arcsiteStatus } from "@/lib/arcsite";
@@ -42,6 +43,7 @@ const OFF_NOTES: Record<IntegrationId, string> = {
   goodleap: "Quotes and contracts stop showing GoodLeap payment options, applications can't be sent, and loan statuses stop updating. Loans already linked stay on the job.",
   arcsite: "Designs saved in ArcSite stop becoming quotes (ArcSite's messages are ignored), and new appointments aren't sent to ArcSite. Old quotes stay. You can pull a project in later.",
   siro: "Appointments stop going to Siro, the Start recording button is hidden, and new recordings from Siro are ignored. Old recordings stay.",
+  daily: "Nobody can start or join a video meeting. Meetings already on the calendar stay, and so do past recaps. Transcripts already saved can still be read.",
   quickbooks: "Nothing new is sent to QuickBooks until it's back on. Everything already in QuickBooks stays as it is. When it's switched back on, whatever was missed is sent then.",
   googlecalendar: "Staff Google Calendars stop syncing: nothing new goes to Google, and Google busy times stop blocking RyzeOS. Everyone stays connected, and it catches up when it's back on.",
   googleads: "RyzeOS stops reading Google Ads spend and LSA leads each night. You stay connected, the numbers already pulled stay, and it catches up on the last 30 days when it's back on.",
@@ -139,6 +141,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
     live("goodleap", goodleapStatus), getSetting("goodleap.categoryId"), Promise.resolve(""), getSetting("arcsite.projectOwner"),
     live("email", emailStatus), live("stripe", stripeStatus), live("patriot", patriotStatus), headers()]);
   const qb = await live("quickbooks", qboStatus);
+  const daily = await live("daily", dailyStatus);
   const [siroConn, siroReps] = await Promise.all([getSetting("siro.integrationConnectionId"), getSetting("siro.userMap").then((m) => Object.keys(parseUserMap(m)).length)]);
   const ads = await live("googleads", adsStatus);
   const meta = await live("metaads", metaStatus);
@@ -508,6 +511,20 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
             </li>))}</ul>)}
       </>}</IntegrationCard>
 
+
+      <IntegrationCard id="daily" title="Video meetings (Daily.co)" state={states.daily} owner={owner}
+        status={() => <>{dot(daily!.ok)}{daily!.ok ? "Connected" : daily!.ok === false ? "Key set, but Daily said no" : "Key not set yet"}</>}>{() => <>
+        {keyList({ DAILY_API_KEY: !!process.env.DAILY_API_KEY?.trim() })}
+        {daily!.error && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-800">{daily!.error}</p>}
+        <p className="text-sm text-slate-600">Runs the video and the transcript for Video meetings. Transcripts need a card on file at Daily. Video is never saved. The first 10,000 participant minutes each month are free.</p>
+        {daily!.ok !== true && (
+          <ol className="list-decimal space-y-1 border-t border-slate-100 pt-3 pl-5 text-sm text-slate-600">
+            <li>Go to <a href="https://dashboard.daily.co" target="_blank" rel="noreferrer" className="text-violet-700 hover:underline">dashboard.daily.co</a>, sign up, and add a card under <b>Billing</b> (transcripts need it).</li>
+            <li>Open <b>Developers</b> and copy the <b>API key</b>.</li>
+            <li>In Netlify → Site configuration → Environment variables, add <code className="text-xs">DAILY_API_KEY</code> and paste it.</li>
+            <li>Deploys → Trigger deploy → Deploy site. Then come back here: the dot turns green.</li>
+          </ol>)}
+      </>}</IntegrationCard>
 
       <section id="push" className="scroll-mt-20 rounded-xl border border-slate-200 bg-white p-5 space-y-3" data-testid="push-card">
         <h2 className="font-semibold text-slate-900">Phone notifications (RyzeOS iPhone/iPad app)</h2>

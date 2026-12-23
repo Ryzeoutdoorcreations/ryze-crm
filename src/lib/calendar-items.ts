@@ -17,7 +17,7 @@ const YMD = /^\d{4}-\d{2}-\d{2}$/;
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const at = (day: string, hhmm: string) => new Date(`${day}T${hhmm}:00-07:00`);
 
-type Session = { user: { id: string; role: { ownRecordsOnly: boolean } } };
+type Session = { user: { id: string; role: { ownRecordsOnly: boolean; key?: string } } };
 type PermSession = Session & { perms: PermissionMap };
 
 /** Managers can change any event; anyone else only the ones they made. */
@@ -78,9 +78,15 @@ export async function deleteCalendarEvent(id: string, userId: string) {
   await audit(userId, "calendar_event", id, "delete");
 }
 
-/** Reps see events they're on and team-wide ones (no people picked); everyone else sees all of them. */
-export const eventScope = (s: Session): Prisma.CalendarEventWhereInput =>
-  s.user.role.ownRecordsOnly ? { OR: [{ people: { none: {} } }, { people: { some: { id: s.user.id } } }, { createdById: s.user.id }] } : {};
+/**
+ * Reps see events they're on and team-wide ones (no people picked); everyone else sees all of them. Video meetings only
+ * show for the people invited, the host and the Owner.
+ */
+export const eventScope = (s: Session): Prisma.CalendarEventWhereInput => {
+  const mine: Prisma.CalendarEventWhereInput[] = [{ people: { some: { id: s.user.id } } }, { createdById: s.user.id }];
+  if (s.user.role.ownRecordsOnly) return { OR: [{ people: { none: {} }, meeting: null }, ...mine] };
+  return s.user.role.key === "owner" ? {} : { OR: [{ meeting: null }, ...mine] };
+};
 
 // ───────── Time off ─────────
 
@@ -188,7 +194,7 @@ export async function calendarItems(s: Session, from: string, count: number) {
   const start = azMidnight(from), end = azMidnight(addDays(from, count));
   const [events, timeOff] = await Promise.all([
     db.calendarEvent.findMany({ where: { AND: [eventScope(s)], startAt: { lt: end }, endAt: { gt: start } }, orderBy: { startAt: "asc" }, take: 500,
-      include: { people: { select: { id: true, name: true } } } }),
+      include: { people: { select: { id: true, name: true } }, meeting: { select: { id: true } } } }),
     db.timeOff.findMany({ where: { ...timeOffScope(s), startAt: { lt: end }, endAt: { gt: start } }, orderBy: { startAt: "asc" }, take: 500,
       include: { user: { select: { id: true, name: true } } } }),
   ]);

@@ -19,6 +19,8 @@ import { PROPERTY_ORDER } from "@/lib/properties";
 import { logMiss, searchKnowledge } from "@/lib/onyx-knowledge";
 import { canManageAcademy } from "@/lib/academy-server";
 import { OBJECTIONS } from "@/lib/qualify";
+import { pastMeetings, upcomingMeetings } from "@/lib/meetings";
+import { meetingAccess, type Recap } from "@/lib/meetings-core";
 import { REVENUE_PARTS, revenueLookup, revenuePartsFor, type RevenuePart } from "./revenue";
 import { canSaveForEveryone, forgetMemory, MEMORY_MAX, saveMemory } from "./memory";
 import { actionSchema, prepare, reason, findRep, findUser, type ActionCard } from "./actions";
@@ -390,6 +392,26 @@ const TOOLS: Tool[] = [
     },
   }),
   tool({
+    name: "video_meetings",
+    description: "The team's video meetings this person is on: coming up, or past ones with Onyx's recap (summary, decisions, action items, open questions). Use for \"when is the sales meeting\", \"what did we decide on Monday\", \"what came out of the production meeting\".",
+    schema: { properties: { which: { type: "string", enum: ["upcoming", "past"] }, search: { type: "string", description: "Part of the meeting's name, optional" } }, required: ["which"] },
+    input: z.object({ which: z.enum(["upcoming", "past"]), search: z.string().max(80).optional() }),
+    allowed: () => true,
+    run: async (s, i) => {
+      if (i.which === "upcoming") return { meetings: (await upcomingMeetings(s)).filter((m) => !i.search || m.title.toLowerCase().includes(i.search.toLowerCase())).slice(0, 15)
+        .map((m) => ({ title: m.title, when: when(m.startAt), onNow: m.status === "live", host: m.host.name, invited: m.invites.map((x) => x.user.name), agenda: m.agenda?.slice(0, 300), link: `/meetings/${m.id}` })) };
+      const rows = (await pastMeetings(s, i.search ?? "")).slice(0, 8);
+      const actions = await db.meetingAction.findMany({ where: { meetingId: { in: rows.map((m) => m.id) } }, orderBy: { order: "asc" } });
+      const names = new Map((await db.user.findMany({ where: { id: { in: actions.flatMap((a) => a.assigneeIds) } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
+      return { meetings: rows.map((m) => {
+        // Same rule as the meeting page: the host's unsent draft is only for the host and the Owner.
+        const r = meetingAccess({ id: s.user.id, roleKey: s.user.role.key }, m).recap ? (m.recap as unknown as Recap | null) : null;
+        return { title: m.title, when: when(m.startedAt ?? m.startAt), host: m.host.name, link: `/meetings/${m.id}`, ...(r ? { summary: r.summary, decisions: r.decisions, openQuestions: r.questions, recapSent: !!m.recapSentAt,
+          actionItems: actions.filter((a) => a.meetingId === m.id).map((a) => ({ what: a.title, who: a.assigneeIds.map((p) => names.get(p)), due: a.dueDay })) } : { recap: "not available to this person yet" }) };
+      }) };
+    },
+  }),
+  tool({
     name: "knowledge",
     description: "Search what Onyx knows: Ryze Academy lessons (Ryze's own products, standards, install methods, warranties, sales process, objections, pricing rules, policies, and how-tos for every RyzeOS screen) plus the Onyx knowledge base of field facts about artificial turf, infill, pavers, travertine, gravel, rock, decomposed granite, base and compaction, drainage, walls, pergolas, BBQ islands, fire features, lighting, irrigation, desert plants, Arizona soil and climate, HOAs, competitors and the landscape industry. Use it for any product, install, industry, policy, process or 'how do I…' question before answering. Pass the question or a few keywords. Search again with other words if the first results don't answer it.",
     schema: { properties: { keywords: { type: "string", description: "What they asked, e.g. \"how hot does turf get\", \"gravel tons per square foot\", \"pavers vs concrete\", \"take deposit check\"" } }, required: ["keywords"] },
@@ -532,7 +554,7 @@ export async function runTool(s: AiSession, name: string, input: unknown): Promi
 export const TOOL_LABELS: Record<string, string> = {
   search_customers: "Searching customers", get_customer: "Opening the customer", list_appointments: "Checking the calendar",
   sales_pipeline: "Checking the sales pipeline", list_quotes: "Looking at quotes", production_jobs: "Checking production",
-  install_schedule: "Checking the install schedule", list_invoices: "Looking at invoices", sales_numbers: "Pulling sales numbers", revenue: "Adding up the money", remember: "Saving that to memory", forget: "Forgetting that", my_tasks: "Checking your tasks", knowledge: "Checking what I know", report_gap: "Making a note", propose_teach: "Getting it ready to save",
+  install_schedule: "Checking the install schedule", list_invoices: "Looking at invoices", sales_numbers: "Pulling sales numbers", revenue: "Adding up the money", remember: "Saving that to memory", forget: "Forgetting that", my_tasks: "Checking your tasks", video_meetings: "Checking meetings", knowledge: "Checking what I know", report_gap: "Making a note", propose_teach: "Getting it ready to save",
   propose_book_appointment: "Getting the booking ready", propose_move_appointment: "Getting the change ready", propose_appointment_result: "Getting it ready",
   propose_task: "Getting the task ready", propose_note: "Getting the note ready", propose_on_my_way: "Getting the message ready",
 };

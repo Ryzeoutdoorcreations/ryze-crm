@@ -69,13 +69,13 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>RyzeOS uses your location when you clock in at an event, and while you're on the clock, to check you're at the event and clock you out automatically when you leave.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>RyzeOS uses the camera to take job site photos and attach them to customers, jobs and messages.</string>
+	<string>RyzeOS uses the camera to take job site photos and attach them to customers, jobs and messages, and for video meetings with your team.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>RyzeOS lets you pick photos to attach to customers, jobs and messages.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>RyzeOS saves drawings and photos you choose to your photo library.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>RyzeOS uses the microphone when you talk with Onyx (voice questions and hands-free voice mode) or record a video for a job or message.</string>
+	<string>RyzeOS uses the microphone when you talk with Onyx (voice questions and hands-free voice mode), record a video for a job or message, or talk in a video meeting.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>RyzeOS uses Face ID so you can sign in without typing your password.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

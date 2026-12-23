@@ -27,7 +27,11 @@ export type Cursor = { phase: number; after: string | null; pageSize: number; fa
   /** Why the last step stopped early without an error (e.g. waiting for Jobber's rate limit), and when */
   wait?: { why: string; at: string };
   /** The last few steps (newest first), shown under "Recent steps" so a slow run can be diagnosed from a screenshot */
-  log?: StepLog[] };
+  log?: StepLog[];
+  /** A notes step stopped partway through one record's long list of notes: carry on from here next step (saved as it goes,
+   *  so a client with hundreds of notes finishes over several steps instead of starting over every step). done = all its
+   *  lists are in; the record is marked finished when its page comes round again. */
+  drain?: { id: string; clientId: string | null; list: string; after: string | null; read?: number; done?: boolean } };
 export type StepLog = { at: string; ms: number; phase: string; size: number; read: number; note: string };
 
 const ACTIVE = ["running", "rolling_back"];
@@ -295,7 +299,7 @@ export async function step(budgetMs = 7000): Promise<{ active: boolean; runId?: 
         const p = PHASES[cursor.phase];
         if (p && (skip.value as { phase?: number })?.phase === cursor.phase) {
           stats[p.key] = { ...(stats[p.key] ?? emptyStats()), skippedPhase: true };
-          cursor.phase++; cursor.after = null; cursor.rawAfter = null; cursor.failures = 0; cursor.pageSize = PHASES[cursor.phase]?.pageSize ?? 0; cursor.lastCost = undefined; cursor.wait = undefined;
+          cursor.phase++; cursor.after = null; cursor.rawAfter = null; cursor.drain = undefined; cursor.failures = 0; cursor.pageSize = PHASES[cursor.phase]?.pageSize ?? 0; cursor.lastCost = undefined; cursor.wait = undefined;
           await save();
         }
       }
@@ -308,7 +312,7 @@ export async function step(budgetMs = 7000): Promise<{ active: boolean; runId?: 
         else if (phase.kind === "reconcile") { if (run.mode !== "dry_run") reconciliation = (await reconcile(stats)) as Prisma.InputJsonValue; finished = true; }
         else finished = await pageStep(ctx, run, phase, cursor, deadline, schema);
         await save();
-        if (finished) { cursor.phase++; cursor.after = null; cursor.rawAfter = null; cursor.failures = 0; cursor.pageSize = PHASES[cursor.phase]?.pageSize ?? 0; cursor.lastCost = undefined; }
+        if (finished) { cursor.phase++; cursor.after = null; cursor.rawAfter = null; cursor.drain = undefined; cursor.failures = 0; cursor.pageSize = PHASES[cursor.phase]?.pageSize ?? 0; cursor.lastCost = undefined; }
       }
       if (cursor.phase >= PHASES.length) status = "done";
     }
@@ -347,6 +351,8 @@ async function pageStep(ctx: Ctx, run: RunRow, phase: Phase, cursor: Cursor, dea
   let spec: Spec = phase.spec;
   if (phase.key === "jobs" && !rootField(schema, ["visits"])) spec = [...spec, ["visits", VISIT, { first: 10 }]];
   const nodeT = nodeType(schema, root);
+  // Finish a record whose notes were cut off last step before reading anything else: it gets the whole step and Jobber's points.
+  if (phase.kind === "notes" && cursor.drain && !cursor.drain.done) await resumeDrain(ctx, phase, cursor, deadline, schema, nodeT);
   const filter = run.mode === "incremental" && phase.incremental && run.since ? updatedFilter(schema, root, run.since.toISOString()) : undefined;
   const args = [`first: ${cursor.pageSize}`, cursor.after ? `after: ${JSON.stringify(cursor.after)}` : "", filter ? `filter: ${toLiteral(filter)}` : ""].filter(Boolean).join(", ");
   const conn = schema?.types[schema.types[schema.queryType]?.fields[root]?.type ?? ""];
@@ -373,7 +379,8 @@ async function pageStep(ctx: Ctx, run: RunRow, phase: Phase, cursor: Cursor, dea
     // fetching the rest of its line items, or a page of big quotes is redone every step and never finishes.
     if (node?.id && (await ctx.seenThisRun(phase.key, node.id))) continue;
     ctx.where = `reading the rest of a record's lists from Jobber (${phase.label.toLowerCase()})`;
-    await drain(phase, node, spec, schema, nodeT, deadline);
+    const resumed = cursor.drain?.done && cursor.drain.id === node?.id;
+    if (!resumed) await drain(phase, node, spec, schema, nodeT, deadline, phase.kind === "notes" ? { ctx, cursor } : undefined);
     ctx.where = `saving ${phase.label.toLowerCase()} into RyzeOS`;
     const r = await ctx.raw(phase.key, node);
     st.fetched++;
@@ -384,6 +391,7 @@ async function pageStep(ctx: Ctx, run: RunRow, phase: Phase, cursor: Cursor, dea
       // Only mark it mapped when nothing failed, so the next run tries a failed record again.
       if (!ctx.dry && Object.values(ctx.stats).reduce((a, x) => a + x.failed, 0) === failedBefore) await db.jobberRaw.update({ where: { entity_jobberId: { entity: phase.key, jobberId: node.id } }, data: { mappedHash: r?.hash } });
     } catch (e) { await ctx.fail(phase.key, node.id, errText(e)); }
+    if (resumed) cursor.drain = undefined;
   }
   cursor.failures = 0;
   cursor.wait = undefined;
@@ -394,23 +402,55 @@ async function pageStep(ctx: Ctx, run: RunRow, phase: Phase, cursor: Cursor, dea
 const toLiteral = (v: unknown): string => (v && typeof v === "object" ? `{${Object.entries(v).map(([k, x]) => `${k}: ${toLiteral(x)}`).join(", ")}}` : JSON.stringify(v));
 
 /** A nested list (line items, payments, notes…) longer than one page: fetch the rest through the single-record query. */
-async function drain(phase: Phase, node: Any, spec: Spec, schema: SchemaMap | null, nodeT: string | null, deadline: number) {
+async function drain(phase: Phase, node: Any, spec: Spec, schema: SchemaMap | null, nodeT: string | null, deadline: number, keep?: { ctx: Ctx; cursor: Cursor }) {
   const singular = phase.singular || SINGULAR[phase.key];
   for (const item of spec) {
     if (typeof item === "string" || !item[2]?.first) continue;
     const [name, sub] = item;
     let conn = node[name] as { nodes: Any[]; pageInfo?: { hasNextPage: boolean; endCursor: string | null } } | undefined;
-    for (let i = 0; conn?.pageInfo?.hasNextPage && i < 40; i++) {
+    // Notes steps: save what's been read so far and carry on from here next step, instead of starting the record over.
+    const checkpoint = async () => {
+      if (!keep || !conn?.pageInfo) return;
+      await phase.map?.(keep.ctx, node);
+      keep.cursor.drain = { id: node.id, clientId: phase.parent === "clients" ? node.id : node.client?.id ?? null, list: name, after: conn.pageInfo.endCursor };
+    };
+    for (let i = 0; conn?.pageInfo?.hasNextPage && (keep || i < 40); i++) {
       // Netlify cuts a step off at about 10 s, and a cut-off step saves nothing: stop in time instead (the record is redone next step).
-      if (Date.now() > deadline) throw new OutOfTime();
-      const q = `query { ${singular}(id: ${JSON.stringify(node.id)}) { ${select(schema, nodeT, [[name, sub, { first: 50, after: conn.pageInfo.endCursor }]])} } }`;
-      const r = await gql<Any>(q, {}, { deadline: deadline + 500 });
+      if (Date.now() > (keep ? deadline - 1500 : deadline)) { await checkpoint(); throw new OutOfTime(); }
+      const q = `query { ${singular}(id: ${JSON.stringify(node.id)}) { ${select(schema, nodeT, [[name, sub, { first: keep ? NOTE_PAGE : 50, after: conn.pageInfo.endCursor }]])} } }`;
+      let r: { data: Any };
+      try { r = await gql<Any>(q, {}, { deadline: deadline + 500 }); }
+      catch (e) { if (e instanceof OutOfTime) await checkpoint(); throw e; }
       const more = r.data[singular]?.[name];
       if (!more) break;
       node[name] = { nodes: [...conn.nodes, ...(more.nodes ?? [])], pageInfo: more.pageInfo };
       conn = node[name];
     }
   }
+}
+
+const NOTE_PAGE = 25;
+
+/** Carries on reading one record's notes from where the last step stopped (cursor.drain), saving each page as it comes. */
+async function resumeDrain(ctx: Ctx, phase: Phase, cursor: Cursor, deadline: number, schema: SchemaMap | null, nodeT: string | null) {
+  const d = cursor.drain!;
+  const lists = phase.spec.filter((x): x is [string, Spec, Record<string, unknown>] => typeof x !== "string" && !!x[2]?.first);
+  ctx.where = `reading the rest of one record's notes from Jobber (${phase.label.toLowerCase()})`;
+  for (let li = Math.max(0, lists.findIndex(([n]) => n === d.list)); li < lists.length; li++) {
+    const [name, sub] = lists[li];
+    if (name !== d.list) { d.list = name; d.after = null; }
+    for (;;) {
+      if (Date.now() > deadline - 1500) throw new OutOfTime(`Reading one record with many notes (${d.read ?? 0} more so far); carries on next step`);
+      const q = `query { ${phase.singular}(id: ${JSON.stringify(d.id)}) { ${select(schema, nodeT, [[name, sub, { first: NOTE_PAGE, ...(d.after ? { after: d.after } : {}) }]])} } }`;
+      const r = await gql<Any>(q, {}, { deadline: deadline + 500 });
+      const more = r.data[phase.singular]?.[name] as { nodes?: Any[]; pageInfo?: { hasNextPage: boolean; endCursor: string | null } } | undefined;
+      d.read = (d.read ?? 0) + (more?.nodes?.length ?? 0);
+      if (more?.nodes?.length) await phase.map?.(ctx, { id: d.id, client: d.clientId ? { id: d.clientId } : null, [name]: { nodes: more.nodes } });
+      if (!more?.pageInfo?.hasNextPage) break;
+      d.after = more.pageInfo.endCursor;
+    }
+  }
+  d.done = true;
 }
 
 // ───────────── Files ─────────────

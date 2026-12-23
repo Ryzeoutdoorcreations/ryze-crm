@@ -83,7 +83,7 @@ const pastOnly = (span: Span): Span => ({ ...span, lt: new Date(Math.min(span.lt
 export { REPORT_TABS, reportTabsFor, type ReportTab } from "./report-tabs";
 
 // Records that count: made in RyzeOS (not imported from Jobber), for real customers.
-const realOpp: Prisma.OpportunityWhereInput = { jobberRequestId: null, customer: { isTest: false } };
+export const realOpp: Prisma.OpportunityWhereInput = { jobberRequestId: null, customer: { isTest: false } };
 const realInvoice: Prisma.InvoiceWhereInput = { jobberId: null, customer: { isTest: false } };
 const realJob: Prisma.JobWhereInput = { jobberId: null, customer: { isTest: false } };
 
@@ -387,20 +387,40 @@ export async function spendGrid(months: string[]) {
 export const METHOD_LABELS: Record<string, string> = { goodleap: "GoodLeap", financing: "GoodLeap", card: "Card", ach: "ACH / bank", check: "Check", cash: "Cash" };
 export const AGING = ["Not due yet", "1–30 days late", "31–60 days late", "61–90 days late", "90+ days late"] as const;
 
+/** Payments that came in during a period. */
+const paidIn = (span: Span): Prisma.PaymentWhereInput => ({ receivedAt: span, invoice: { ...realInvoice, status: { not: "void" } } });
+export const collectedIn = async (span: Span) => r2(Number((await db.payment.aggregate({ where: paidIn(span), _sum: { amount: true } }))._sum.amount ?? 0));
+
+/** Every invoice with money still owed today, and how late it is. */
+export async function owedNow() {
+  const open = await db.invoice.findMany({ where: { ...realInvoice, status: { notIn: ["void", "draft"] }, balance: { gt: 0 } },
+    select: { id: true, number: true, kind: true, total: true, balance: true, dueAt: true, issuedAt: true, customer: { select: { id: true, displayName: true } },
+      contract: { select: { paymentMethod: true } }, job: { select: { number: true, completedAt: true, quote: { select: { contract: { select: { paymentMethod: true } } } } } } },
+    orderBy: { dueAt: "asc" } });
+  const today = azStart(azDay(new Date())).getTime();
+  return open.map((i) => {
+    // The job's one invoice (made at signing) has no due date: what's left after the deposit is due once the job is
+    // finished, so it isn't late before then. Other invoices without a due date are due when sent.
+    const due = i.dueAt ?? (i.kind === "project" ? i.job?.completedAt ?? null : i.issuedAt);
+    const late = due ? Math.floor((today - azStart(azDay(due)).getTime()) / DAY) : -1;
+    const bucket = late <= 0 ? 0 : late <= 30 ? 1 : late <= 60 ? 2 : late <= 90 ? 3 : 4;
+    const goodleap = (i.contract?.paymentMethod ?? i.job?.quote?.contract?.paymentMethod) === "financing";
+    return { id: i.id, number: i.number, customer: i.customer.displayName, customerId: i.customer.id, job: i.job?.number ?? null, jobDone: !!i.job?.completedAt,
+      total: Number(i.total), balance: Number(i.balance), due, daysLate: Math.max(0, late), bucket, goodleap };
+  });
+}
+
 /**
  * Sold (signed contracts) vs. invoiced (invoices sent in the period, not drafts or voided) vs. collected (payments
  * received in the period), plus every unpaid balance as of today, grouped by how late it is. Balances on GoodLeap-financed
  * jobs are shown apart, since GoodLeap only pays once the job is complete and submitted for funding.
  */
 export async function moneyReport(p: ReportPeriod) {
-  const [sold, invoices, payments, open] = await Promise.all([
+  const [sold, invoices, payments, owed] = await Promise.all([
     db.contract.findMany({ where: counted(p.span), select: { total: true, depositInAt: true } }),
     db.invoice.findMany({ where: { ...realInvoice, status: { notIn: ["void", "draft"] }, issuedAt: p.span }, select: { total: true, issuedAt: true } }),
-    db.payment.findMany({ where: { receivedAt: p.span, invoice: { ...realInvoice, status: { not: "void" } } }, select: { amount: true, method: true, receivedAt: true } }),
-    db.invoice.findMany({ where: { ...realInvoice, status: { notIn: ["void", "draft"] }, balance: { gt: 0 } },
-      select: { id: true, number: true, kind: true, total: true, balance: true, dueAt: true, issuedAt: true, customer: { select: { id: true, displayName: true } },
-        contract: { select: { paymentMethod: true } }, job: { select: { number: true, completedAt: true, quote: { select: { contract: { select: { paymentMethod: true } } } } } } },
-      orderBy: { dueAt: "asc" } }),
+    db.payment.findMany({ where: paidIn(p.span), select: { amount: true, method: true, receivedAt: true } }),
+    owedNow(),
   ]);
   const earliest = [...sold.map((c) => c.depositInAt!), ...invoices.map((i) => i.issuedAt!), ...payments.map((x) => x.receivedAt)].sort((a, b) => +a - +b)[0];
   const months = monthsIn(p, earliest).map((month) => ({
@@ -411,17 +431,6 @@ export async function moneyReport(p: ReportPeriod) {
   }));
   const byMethod = new Map<string, number>();
   for (const x of payments) { const k = METHOD_LABELS[x.method] ?? x.method; byMethod.set(k, r2((byMethod.get(k) ?? 0) + Number(x.amount))); }
-  const today = azStart(azDay(new Date())).getTime();
-  const owed = open.map((i) => {
-    // The job's one invoice (made at signing) has no due date: what's left after the deposit is due once the job is
-    // finished, so it isn't late before then. Other invoices without a due date are due when sent.
-    const due = i.dueAt ?? (i.kind === "project" ? i.job?.completedAt ?? null : i.issuedAt);
-    const late = due ? Math.floor((today - azStart(azDay(due)).getTime()) / DAY) : -1;
-    const bucket = late <= 0 ? 0 : late <= 30 ? 1 : late <= 60 ? 2 : late <= 90 ? 3 : 4;
-    const goodleap = (i.contract?.paymentMethod ?? i.job?.quote?.contract?.paymentMethod) === "financing";
-    return { id: i.id, number: i.number, customer: i.customer.displayName, customerId: i.customer.id, job: i.job?.number ?? null, jobDone: !!i.job?.completedAt,
-      total: Number(i.total), balance: Number(i.balance), due, daysLate: Math.max(0, late), bucket, goodleap };
-  });
   const aging = (rows: typeof owed) => AGING.map((label, b) => ({ label, amount: sum(rows.filter((r) => r.bucket === b), (r) => r.balance), count: rows.filter((r) => r.bucket === b).length }));
   return {
     months,

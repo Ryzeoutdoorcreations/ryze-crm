@@ -5,13 +5,12 @@
  */
 import type { Prisma } from "@prisma/client";
 import { db } from "./db";
+import { addDays, azMidnight, ymd } from "./az-days";
 import { listReps } from "./reps";
 import { locate, miles, regionOf, spotFor, type Addr } from "./geo";
 
 const TZ = "America/Phoenix";
-export const ymd = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: TZ });
-export const azMidnight = (day: string) => new Date(`${day}T00:00:00-07:00`);
-export const addDays = (day: string, n: number) => ymd(new Date(azMidnight(day).getTime() + n * 86_400_000 + 12 * 3_600_000));
+export { addDays, azMidnight, ymd };
 export const dayLabel = (d: string) => azMidnight(d).toLocaleDateString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric" });
 const time = (d: Date) => d.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
 

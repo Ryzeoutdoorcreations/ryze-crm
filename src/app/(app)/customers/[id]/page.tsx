@@ -243,7 +243,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const leadSources = canEdit && !c.leadSource ? await db.leadSource.findMany({ where: { active: true, NOT: { name: { startsWith: "Jobber" } } }, orderBy: { name: "asc" }, select: { name: true } }) : [];
   // Sales rep for the whole client (David 2026-12-09): assign one without booking an appointment.
   const mayAssignRep = canEdit && canChangeRep(session.user.role.key);
-  const repOptions = mayAssignRep ? pickableReps(await listReps(), c.assignedToId).map((r) => ({ id: r.id, name: r.name })) : [];
+  const repOptions = mayAssignRep ? pickableReps(await listReps(), c.assignedToId).map((r) => ({ id: r.id, name: r.name, me: r.me })) : [];
   const repPicker = (compact?: boolean) => mayAssignRep
     ? <CustomerRepPicker customerId={c.id} current={c.assignedTo ? { id: c.assignedTo.id, name: c.assignedTo.name } : null} reps={repOptions} compact={compact} /> : null;
   const sourcePicker = (

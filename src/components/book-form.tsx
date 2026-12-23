@@ -6,7 +6,7 @@ import { LiveBookingMap } from "./live-booking-map";
 const input = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
 
 /** Book a sales appointment for a deal. `reps` are the people who run appointments. */
-export function BookForm({ opportunityId, reps, defaultRepId, back, defaultDate, showMap = false }: { opportunityId: string; reps: { id: string; name: string; sales?: boolean }[]; defaultRepId?: string | null; back: string; defaultDate?: string; showMap?: boolean }) {
+export function BookForm({ opportunityId, reps, defaultRepId, back, defaultDate, showMap = false }: { opportunityId: string; reps: { id: string; name: string; sales?: boolean; me?: boolean }[]; defaultRepId?: string | null; back: string; defaultDate?: string; showMap?: boolean }) {
   const tomorrow = defaultDate ?? new Date(Date.now() + 86_400_000).toLocaleDateString("en-CA", { timeZone: "America/Phoenix" });
   return (
     <form action={bookAction} className="flex flex-wrap gap-2 items-end">

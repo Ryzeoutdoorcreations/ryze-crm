@@ -1,4 +1,5 @@
 "use client";
+import { pickableReps } from "@/lib/rep-pick";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useOptimistic, useState, useTransition } from "react";
@@ -52,7 +53,7 @@ export function LeadBoard({ columns, canEdit, canConfirm, canFollowUp = false, c
   onUnconfirmed: (appointmentId: string) => Promise<void>; onCallOutcome: (opportunityId: string, outcome: string) => Promise<void>;
   onLogTry: (opportunityId: string, outcome: string) => Promise<void>;
   /** Send to Sales pipeline: only for people who can move deals there (pipeline edit) */
-  sales?: { stages: { key: string; name: string }[]; reps: { id: string; name: string; sales: boolean }[]; defaultStage: string;
+  sales?: { stages: { key: string; name: string }[]; reps: { id: string; name: string; sales: boolean; me?: boolean }[]; defaultStage: string;
     onSend: (opportunityId: string, stageKey: string, repId: string | null) => Promise<void> } | null }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -238,11 +239,11 @@ export function LeadBoard({ columns, canEdit, canConfirm, canFollowUp = false, c
             <label className="block text-sm font-medium text-slate-700">Sales rep
               <select value={repId} onChange={(e) => setRepId(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-base">
                 <option value="">No rep yet</option>
-                {sales.reps.filter((r) => r.sales).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-                {sales.reps.some((r) => !r.sales) && <optgroup label="Managers">{sales.reps.filter((r) => !r.sales).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</optgroup>}
+                {pickableReps(sales.reps).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                {sales.reps.some((r) => !r.sales && !r.me) && <optgroup label="Managers">{sales.reps.filter((r) => !r.sales && !r.me).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</optgroup>}
               </select>
             </label>
-            {repId && <p className="text-xs text-slate-500">The rep gets a phone alert and the deal shows under their name.</p>}
+            {repId && <p className="text-xs text-slate-500">{sales.reps.find((r) => r.id === repId)?.me ? "The deal shows under your name." : "The rep gets a phone alert and the deal shows under their name."}</p>}
             <div className="flex gap-2 pt-1">
               <button type="button" onClick={() => setSend(null)} className="flex-1 rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-medium text-slate-700">Keep it</button>
               <button type="button" onClick={doSend} disabled={!stageKey} className="flex-1 rounded-lg bg-violet-700 px-3 py-2.5 text-sm font-medium text-white">💼 Send to Sales</button>

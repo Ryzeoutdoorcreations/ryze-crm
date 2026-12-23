@@ -50,8 +50,13 @@ export default async function Home() {
       <header>
         <p className="text-sm text-slate-500">{now.toLocaleDateString("en-US", { timeZone: AZ, weekday: "long", month: "long", day: "numeric" })}</p>
         <h1 className="text-3xl font-bold text-slate-900">{hello}, {first}</h1>
-        <p className="mt-1 text-sm italic text-slate-500">&ldquo;{quote.text}&rdquo;{quote.by && ` ${quote.by}`}</p>
       </header>
+
+      <section className="rounded-2xl border border-violet-200 bg-violet-50 p-4 sm:p-5">
+        <p className="text-xs font-semibold uppercase tracking-widest text-violet-800">Quote of the day</p>
+        <blockquote className="mt-1.5 text-xl font-semibold leading-snug text-slate-900 sm:text-2xl">&ldquo;{quote.text}&rdquo;</blockquote>
+        {quote.by && <p className="mt-1.5 text-sm text-slate-600">{quote.by}</p>}
+      </section>
 
       {!trained && (
         <Link href="/academy" className="flex items-center gap-4 rounded-2xl border border-violet-200 bg-violet-50 p-4 text-violet-950">

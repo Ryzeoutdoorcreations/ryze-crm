@@ -56,22 +56,27 @@ const LOOKS: Record<OrbState, Look> = {
   error: { pace: 0.3, spread: 0.95, ring: 0.75, core: 0.75, turb: 0.7, flow: 0.6, converge: 0, outflow: 0, amp: 0, dust: 0.7, breath: 0.4, logo: 0.75 },
 };
 
-type Tier = { dpr: number; steps: number; dust: number; seg: number; strands: number; streams: number; sparks: number; motes: number; bloom: number; msaa: number };
+type Tier = { dpr: number; steps: number; dust: number; seg: number; streams: number; sparks: number; motes: number; bloom: number; msaa: number };
 const TIERS: Record<OrbQuality, Tier> = {
-  high: { dpr: 2, steps: 22, dust: 2600, seg: 220, strands: 1, streams: 64, sparks: 1500, motes: 900, bloom: 0.5, msaa: 4 },
-  balanced: { dpr: 1.5, steps: 14, dust: 1500, seg: 160, strands: 0.75, streams: 44, sparks: 900, motes: 620, bloom: 0.4, msaa: 2 },
-  light: { dpr: 1, steps: 8, dust: 700, seg: 110, strands: 0.5, streams: 26, sparks: 420, motes: 360, bloom: 0.3, msaa: 0 },
+  high: { dpr: 2, steps: 22, dust: 2600, seg: 300, streams: 64, sparks: 1500, motes: 900, bloom: 0.5, msaa: 4 },
+  balanced: { dpr: 1.5, steps: 14, dust: 1500, seg: 220, streams: 44, sparks: 900, motes: 620, bloom: 0.4, msaa: 2 },
+  light: { dpr: 1, steps: 8, dust: 700, seg: 180, streams: 26, sparks: 420, motes: 360, bloom: 0.3, msaa: 0 },
 };
 const DOWN: Partial<Record<OrbQuality, OrbQuality>> = { high: "balanced", balanced: "light" };
 
-/** Rings from the inside out: radius, tilt x, tilt z, spin direction, strands, place in the color wheel, pixel size, brightness. */
+/** One line of light each: radius, tilt x, tilt z, spin direction, place in the color wheel, thickness, brightness. */
 const RINGS = [
-  [1.26, 1.05, 0.35, 1, 6, 0.0, 0.0095, 0.95],
-  [1.38, 0.52, -0.7, -1, 6, 0.36, 0.01, 0.95],
-  [1.6, 0.8, 0.9, 1, 8, 0.14, 0.0115, 1],
-  [1.74, 0.62, 0.95, -1, 7, 0.5, 0.0105, 0.9],
-  [1.92, 1.22, 0.12, 1, 6, 0.24, 0.011, 0.8],
-  [2.12, 0.85, 1.35, -1, 5, 0.44, 0.0095, 0.65],
+  [1.3, 0.62, -0.9, 1, 0.0, 0.021, 0.95],
+  [1.42, 0.78, 0.75, -1, 0.36, 0.023, 1],
+  [1.56, 0.7, 2.2, 1, 0.14, 0.024, 1],
+  [1.72, 0.92, -0.25, -1, 0.5, 0.021, 0.95],
+  [1.84, 1.12, 1.3, 1, 0.24, 0.009, 0.7],
+  [1.5, 0.52, 1.6, -1, 0.44, 0.008, 0.6],
+  [1.95, 0.98, 0.35, 1, 0.08, 0.01, 0.75],
+  [1.66, 0.58, -1.35, -1, 0.62, 0.008, 0.55],
+  [2.04, 1.25, 2.6, -1, 0.3, 0.009, 0.65],
+  [1.78, 0.66, 2.75, 1, 0.8, 0.007, 0.45],
+  [2.14, 0.88, -0.7, 1, 0.55, 0.007, 0.45],
 ] as const;
 
 const ADD = { transparent: true, depthWrite: false, depthTest: true, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, side: THREE.DoubleSide } as const;
@@ -152,7 +157,7 @@ export class OnyxOrbEngine {
       uWave: { value: Array.from({ length: 4 }, () => new THREE.Vector4(-9, 0, 0.2, 0)) },
       uWaveCol: { value: Array.from({ length: 4 }, () => new THREE.Color()) },
       uSpread: { value: 1 }, uTurb: { value: 1 }, uRingGlow: { value: 1 }, uCore: { value: 1 }, uPx: { value: 0.001 }, uPxScale: { value: 1000 },
-      uConverge: { value: 0 }, uOutflow: { value: 0 }, uInPhase: { value: 0 }, uOutPhase: { value: 0 }, uTilt: { value: 0.5 }, uPixel: { value: 1 }, uSparkle: { value: 1 },
+      uConverge: { value: 0 }, uOutflow: { value: 0 }, uInPhase: { value: 0 }, uOutPhase: { value: 0 }, uTilt: { value: 0.5 }, uSparkle: { value: 1 },
       uRight: { value: this.dir.right }, uUp: { value: this.dir.up }, uInv: { value: new THREE.Matrix4() }, uRadius: { value: 1 },
       uShow: { value: 0 }, uLight: { value: 1 }, uMap: { value: null },
     };
@@ -241,15 +246,8 @@ export class OnyxOrbEngine {
     // Rings
     const g = this.ribbon(T.seg), a = new THREE.Vector3(), b = new THREE.Vector3();
     const ring: number[] = [], strand: number[] = [], hue: number[] = [];
-    for (const [radius, tx, tz, spin, n, h, width, bright] of RINGS) {
-      const count = Math.max(3, Math.round(n * T.strands));
-      for (let i = 0; i < count; i++) {
-        ring.push(radius, tx, tz, spin);
-        const off = (i / (count - 1)) * 2 - 1 + (r() - 0.5) * 0.16;
-        const lead = i === Math.floor(count / 2); // one strand per ring carries most of the light
-        strand.push(r(), off, width * (lead ? 1.5 : 0.7 + r() * 0.4), bright * (lead ? 1.5 : 0.35 + r() * 0.45));
-        hue.push(h);
-      }
+    for (const [radius, tx, tz, spin, h, width, bright] of RINGS) {
+      ring.push(radius, tx, tz, spin); strand.push(r(), 0, width, bright); hue.push(h);
     }
     attr(g, "aRing", ring, 4); attr(g, "aStrand", strand, 4); attr(g, "aHue", hue, 1);
     g.instanceCount = hue.length;
@@ -259,7 +257,7 @@ export class OnyxOrbEngine {
     const kg = this.keep(new THREE.BufferGeometry()), k = { ring: [] as number[], strand: [] as number[], hue: [] as number[], seed: [] as number[] };
     for (let i = 0; i < T.sparks; i++) {
       const R = RINGS[i % RINGS.length], off = (r() + r() + r() - 1.5) * 1.6; // most hug the ring, a few stray
-      k.ring.push(R[0], R[1], R[2], R[3]); k.strand.push(r(), off, 0, 1); k.hue.push(R[5]); k.seed.push(r(), r(), r(), r());
+      k.ring.push(R[0], R[1], R[2], R[3]); k.strand.push(r(), off, 0, 1); k.hue.push(R[4]); k.seed.push(r(), r(), r(), r());
     }
     const buf = (d: number[], n: number) => new THREE.BufferAttribute(new Float32Array(d), n);
     kg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(T.sparks * 3), 3));

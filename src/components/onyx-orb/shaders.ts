@@ -62,9 +62,9 @@ vec3 at(float ang) {
   float w3 = sin(ang * 2.0 + t * 0.5 + aHue * 20.0);
   float voice = voiceAt(r0) * uAmp;
   float open = 0.45 + 0.55 * sin(ang + aHue * 30.0 + t * 0.35); // bundles pinch together and fan out
-  float r = r0 + off * (0.03 + 0.085 * open) + (w1 * 0.018 + w2 * 0.01) * uTurb;
+  float r = r0 + off * (0.03 + 0.085 * open) + (w1 * 0.026 + w3 * 0.035) * uTurb;
   r += voice * (0.07 + 0.045 * sin(ang * 6.0 + aHue * 9.0 + seed * 1.5 - t * 2.0) + 0.018 * sin(ang * 13.0 + t * 3.0 + seed * 3.0));
-  float y = (w2 * 0.026 + w3 * 0.03) * uTurb + off * 0.055 * (1.0 - open) + voice * 0.05 * sin(ang * 5.0 + t * 2.5 + seed * 2.5);
+  float y = (w1 * 0.03 + w3 * 0.04) * uTurb + off * 0.055 * (1.0 - open) + voice * 0.05 * sin(ang * 5.0 + t * 2.5 + seed * 2.5);
   for (int i = 0; i < WAVES; i++) {
     float d = (r0 - uWave[i].x) / uWave[i].z;
     r += 0.09 * uWave[i].y * exp(-d * d);
@@ -76,9 +76,9 @@ vec3 at(float ang) {
 `;
 
 /**
- * Energy strands. Each instance is one thin ribbon that always faces the camera. Dozens of them make up a ring, and
- * each wanders on its own, so a ring looks like flowing current instead of a drawn circle. Along its length a ribbon is cut
- * into tiny square light pixels that glitter one by one (David 2026-12-23: "a little more pixelated and sparkly").
+ * The rings: smooth solid lines of light, some bold and some fine, each on its own wandering orbit (David 2026-12-23:
+ * "solid like the pic I sent you", with the glitter still flying around them, see SPARK_VERT). A line is one thin ribbon
+ * that always faces the camera.
  */
 export const STRAND_VERT = /* glsl */ `
 ${COMMON}
@@ -87,7 +87,7 @@ attribute vec4 aRing;    // radius, tilt x, tilt z, spin
 attribute vec4 aStrand;  // seed, offset across the ring (-1..1), width, brightness
 attribute float aHue;
 uniform float uSpread, uTurb, uFlow, uPx, uConverge;
-varying float vSide, vAngle, vSeed, vHue, vR, vBright, vNear, vCells;
+varying float vSide, vAngle, vSeed, vHue, vR, vBright, vNear, vDiag;
 
 ${RING_PATH}
 void main() {
@@ -104,40 +104,32 @@ void main() {
   vSide = position.y; vAngle = ang; vSeed = aStrand.x; vHue = aHue; vR = aRing.x * uSpread;
   float c = length((modelViewMatrix * vec4(0., 0., 0., 1.)).xyz);
   vNear = clamp((c + a.z) / 2.6, -1.0, 1.0);  // +1 nearest the viewer
-  vCells = floor(aRing.x * TAU / (want * 2.3));   // square pixels round this ring
+  vec3 mid = (modelViewMatrix * vec4(0., 0., 0., 1.)).xyz;
+  vDiag = dot(a.xy - mid.xy, vec2(0.7071, -0.7071)) / (aRing.x * uSpread);  // -1 upper left, +1 lower right
   gl_Position = projectionMatrix * a;
 }
 `;
 
 export const STRAND_FRAG = /* glsl */ `
 ${COMMON}
-uniform float uRingGlow, uFlow, uPixel, uSparkle;
-varying float vSide, vAngle, vSeed, vHue, vR, vBright, vNear, vCells;
-float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+uniform float uRingGlow, uFlow;
+varying float vSide, vAngle, vSeed, vHue, vR, vBright, vNear, vDiag;
 void main() {
-  // The light pixel this spot belongs to. Light is worked out once per pixel, so it steps along instead of smearing.
-  float x = vAngle / TAU * vCells, cell = floor(x);
-  float a = mix(vAngle, (cell + 0.5) / vCells * TAU, uPixel);
-  vec2 q = abs(vec2(fract(x) - 0.5, vSide * 0.5));
-  float fw = min(fwidth(x), 0.5);
-  float square = smoothstep(0.42 + fw, 0.42 - fw, q.x) * smoothstep(0.5, 0.40, q.y);
-  float line = exp(-vSide * vSide * 26.0);                    // a fine thread keeps the ring whole
-  float rnd = hash(vec2(cell, floor(vSeed * 997.0)));
-  float glitter = 0.5 + 0.5 * sin(uTime * (1.2 + 4.5 * rnd) * uSparkle + rnd * 300.0);
-  float lit = 0.18 + 0.82 * rnd * rnd;
-  float flash = pow(glitter, 18.0) * step(0.62, fract(rnd * 57.0));
-  float body = mix(exp(-vSide * vSide * 5.0) * (1.0 - vSide * vSide), line * 0.42 + square * (lit + flash * 3.2), uPixel);
-  // Current running along the strand: a long soft swell plus short bright packets, each strand at its own pace.
-  float dir = vSeed > 0.86 ? -1.0 : 1.0;
-  float swell = 0.5 + 0.5 * sin(a * 2.0 - uFlow * 0.8 * dir + vSeed * 12.0 + vHue * 9.0);
-  float packet = pow(0.5 + 0.5 * sin(a - uFlow * (0.7 + vSeed * 0.8) * dir + vSeed * 40.0), 26.0);
-  float fine = 0.75 + 0.25 * sin(a * 23.0 + vSeed * 90.0 - uFlow * 2.0);
-  vec3 col = palette(vHue + a / TAU + uPhase * 0.018 + vSeed * 0.10);
-  float light = (0.10 + 0.75 * swell * swell) * fine + packet * 2.6;
-  light *= uRingGlow * (1.0 + 2.2 * voiceAt(vR) * uAmp);
-  light *= 0.42 + 0.58 * smoothstep(-0.9, 0.8, vNear);     // the far side sits back in the dark
-  vec3 c = tinted(col) * light + mix(vec3(1.0), col, 0.5) * packet * uRingGlow * 0.55 * (1.0 - uTintAmt);
-  c += waveLight(vR) * 1.3;
+  float e = abs(vSide), fw = fwidth(vSide);
+  float body = smoothstep(1.0, max(0.55 - fw, 0.0), e);        // solid across, soft only at the very edge
+  float a = vAngle, dir = vSeed > 0.5 ? -1.0 : 1.0;
+  // Cyan upper left through blue and violet to pink lower right, like the logo's outer ring.
+  float d = vDiag + 0.16 * sin(vHue * TAU + uPhase * 0.12);
+  vec3 col = mix(uCyan, uBlue, smoothstep(-0.95, -0.25, d));
+  col = mix(col, uViolet, smoothstep(-0.35, 0.25, d));
+  col = mix(col, uPink, smoothstep(0.15, 0.85, d));
+  // Light runs along the line as one long smooth swell; the line itself never breaks up.
+  float swell = 0.5 + 0.5 * sin(a - uFlow * 0.55 * dir + vSeed * 12.0);
+  float light = (0.85 + 0.95 * swell * swell) * uRingGlow * (1.0 + 1.5 * voiceAt(vR) * uAmp);
+  light *= 0.38 + 0.62 * smoothstep(-0.9, 0.8, vNear);         // the far side sits back in the dark
+  vec3 c = tinted(col) * light;
+  c = mix(c, vec3(max(c.r, max(c.g, c.b))), 0.22 * swell * (1.0 - e) * (1.0 - uTintAmt)); // hot center, colored edge
+  c += waveLight(vR) * 1.0;
   gl_FragColor = vec4(c * body * vBright, 1.0);
 }
 `;
@@ -189,7 +181,7 @@ void main() {
   float fill = twinkle * 0.55 + meter * 0.95 + fire * 0.8;
   vec3 col = tinted(palette(vUv2.x * 1.0 + 0.08 + uPhase * 0.012));
   float sweep = pow(0.5 + 0.5 * sin(vUv2.x * TAU - uPhase * 0.9), 5.0);
-  vec3 c = col * (rim * (0.32 + 1.1 * sweep) + inside * (0.025 + fill * 0.8));
+  vec3 c = col * (rim * (0.10 + 0.42 * sweep) + inside * (0.012 + fill * 0.5));
   c = c * uRingGlow + waveLight(1.46) * inside * 0.8;
   c *= 0.22 + 0.78 * smoothstep(-0.7, 0.6, vNear);
   gl_FragColor = vec4(c * 0.85, 1.0);
@@ -504,7 +496,6 @@ void main() {
 /** Shock waves: a thin bubble of light growing out from the core (complete, error, each task sent). */
 export const WAVE_FRAG = /* glsl */ `
 ${COMMON}
-uniform float uSparkle;
 varying vec2 vQ;
 void main() {
   float r = length(vQ), a = atan(vQ.y, vQ.x + 1e-5);
@@ -513,12 +504,7 @@ void main() {
     float R = uWave[i].x, s = uWave[i].y;
     float wob = 0.012 * sin(a * 6.0 + R * 5.0) + 0.008 * sin(a * 11.0 - R * 7.0);
     float d = r - R - wob;
-    // Made of the same light pixels as the rings.
-    float n = floor(R * 95.0), cell = floor(a / TAU * n), lane = floor(d * 26.0);
-    float rnd = fract(sin(cell * 12.9898 + lane * 78.233 + floor(uTime * 9.0) * uSparkle * 3.1) * 43758.5453);
-    vec2 q = abs(vec2(fract(a / TAU * n), fract(d * 26.0)) - 0.5);
-    float px = step(max(q.x, q.y), 0.40) * exp(-d * d * 160.0) * rnd * rnd * rnd * 1.5;
-    float line = exp(-d * d * 1400.0) * (0.45 + 0.25 * sin(a * 3.0 + R * 2.0)) + px;
+    float line = exp(-d * d * 1400.0) * (0.65 + 0.25 * sin(a * 3.0 + R * 2.0));
     float skin = d < 0.0 ? exp(d * 5.0) * 0.02 : exp(-d * 26.0) * 0.03;
     c += uWaveCol[i] * s * (line + skin);
   }

@@ -61,6 +61,7 @@ export function KeepScroll() {
       const t = e.target as Element | null;
       if (!t?.closest) return;
       if (t.closest("a[href]")) { disarm(); return; } // links keep their normal behaviour
+      if (t.closest("[data-keep-scroll='off']")) { disarm(); return; } // moving home tiles scrolls the page by itself
       if (t.closest("button, [role='button'], input[type='submit'], input[type='button']")) arm();
     };
     const onKey = (e: KeyboardEvent) => {

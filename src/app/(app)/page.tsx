@@ -9,6 +9,7 @@ import { quoteOfTheDay } from "@/lib/daily-quote";
 import { azMidnight, addDays } from "@/lib/day-map";
 import { checkinsDueWhere } from "@/lib/no-sale";
 import { AppUpdatePrompt } from "@/components/app-update-prompt";
+import { HomeTiles } from "@/components/home-tiles";
 import { canStartNow } from "@/lib/appointment-start";
 
 const AZ = "America/Phoenix";
@@ -40,9 +41,6 @@ export default async function Home() {
   // Messages, Customer texts and AXIS already have buttons in the top bar, so they get no tile here.
   const IN_TOP_BAR = ["/", "/messages", "/texts", "/assistant", "/academy"];
   const tiles = navFor(session).items.filter((i) => !IN_TOP_BAR.includes(i.href));
-  // The last tile stretches to fill its row, so the grid never ends with one lonely tile (2 columns on a phone, 3 on an iPad, 4 on desktop).
-  const PHONE = ["", "col-span-2"], IPAD = ["sm:col-span-1", "sm:col-span-3", "sm:col-span-2"], DESK = ["lg:col-span-1", "lg:col-span-4", "lg:col-span-3", "lg:col-span-2"];
-  const lastSpan = [PHONE[tiles.length % 2], IPAD[tiles.length % 3], DESK[tiles.length % 4]].join(" ");
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">
@@ -111,16 +109,7 @@ export default async function Home() {
         </div>
       )}
 
-      <section>
-        <h2 className="mb-2 font-semibold text-slate-900">Go to</h2>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-          {tiles.map((t, i) => (
-            <Link key={t.href} href={t.href} className={`${i === tiles.length - 1 ? lastSpan : ""} flex min-h-24 flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 transition active:scale-[0.98] hover:border-violet-300 hover:shadow-sm`}>
-              <span aria-hidden className="text-2xl">{t.icon}</span>
-              <span className="font-medium text-slate-900">{t.label}</span>
-            </Link>))}
-        </div>
-      </section>
+      <HomeTiles tiles={tiles} saved={user.homeTileOrder} />
     </div>
   );
 }

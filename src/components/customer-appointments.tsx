@@ -123,7 +123,7 @@ export async function CustomerAppointments({ followHref, customerId, focusId, ca
                   <input type="hidden" name="appointmentId" value={a.id} /><input type="hidden" name="back" value={back} />
                   <textarea name="notes" rows={3} defaultValue={withoutQualifyingNote(a.notes) ?? ""} placeholder="Gate code, text when 30 min away, what they want…"
                     className="block w-full rounded-md border border-slate-300 px-3 py-2 text-base sm:text-sm" />
-                  {splitQualifyingNote(a.notes).qualifying && <p className="text-xs text-slate-500">The qualifying answers stay on top by themselves. Change them in the Qualifying card.</p>}
+                  {splitQualifyingNote(a.notes).qualifying && <p className="text-xs text-slate-500">The qualifying answers stay on top by themselves. Change them on the Debrief tab.</p>}
                   <button className="w-full rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white sm:w-auto">Save notes</button>
                 </form>
               </details>

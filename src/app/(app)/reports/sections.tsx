@@ -404,7 +404,7 @@ export async function LeadQualitySection({ p }: { p: ReportPeriod }) {
         </Card>
       )}
       <Note>
-        Top half: leads that came in during this period, grouped by the answers on the lead form (Book New Lead, Event sign-up, or the Qualifying card on the customer page).
+        Top half: leads that came in during this period, grouped by the answers on the lead form (Book New Lead, Event sign-up, or the Qualifying card on the customer page&apos;s Debrief tab).
         Sat = had a sales appointment that happened; sold and revenue = signed sales that still count, whenever they signed; close rate = sold ÷ sat.
         Bottom half: sales appointments marked Ran in this period and the rep&apos;s check-in. Jobber history and test customers aren&apos;t counted.
       </Note>

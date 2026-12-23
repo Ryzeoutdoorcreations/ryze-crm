@@ -11,7 +11,7 @@ import { audit } from "@/lib/audit";
 import { syncQualifyingNotes } from "@/lib/leads";
 import { saveModCall } from "@/lib/mod-call";
 
-/** Customer page "Qualifying" card: edits the deal's timeline, budget, decision makers… (setters, office, the deal's rep). */
+/** Customer page › Debrief tab "Qualifying" card: edits the deal's timeline, budget, decision makers… (setters, office, the deal's rep). */
 export async function saveQualifyingAction(formData: FormData) {
   const session = await getSession();
   if (!session) redirect("/login");
@@ -25,7 +25,7 @@ export async function saveQualifyingAction(formData: FormData) {
   await audit(session.user.id, "opportunity", id, "qualifying", data);
   await syncQualifyingNotes(id);
   revalidatePath(`/customers/${o.customerId}`); revalidatePath("/new-leads"); revalidatePath("/pipeline"); revalidatePath("/calendar");
-  redirect(`/customers/${o.customerId}?qualified=1#qualifying`);
+  redirect(`/customers/${o.customerId}?tab=debrief&qualified=1#qualifying`);
 }
 
 /** The rep's check-in after a sales appointment ran: sold, or the no-sale questions. */

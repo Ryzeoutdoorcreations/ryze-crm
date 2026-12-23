@@ -307,7 +307,9 @@ export class OnyxOrbEngine {
     const target = this.keep(new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: T.msaa }));
     const composer = this.composer = new EffectComposer(this.renderer, target);
     composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.2, 0.3, 0.1);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.24, 0, 0.1);
+    // Glow stays tight around each line. The widest blurs are off: they fog the black between the rings.
+    this.bloom.compositeMaterial.uniforms.bloomFactors.value = [1, 0.8, 0.45, 0.08, 0];
     composer.addPass(this.bloom);
     this.final = new ShaderPass(new THREE.ShaderMaterial({
       uniforms: { tDiffuse: { value: null }, uGrain: { value: 0.012 }, uSeed: { value: 0 }, uAlpha: { value: this.opts.transparent ? 1 : 0 }, uVignette: { value: this.opts.transparent ? 0 : 0.55 } },

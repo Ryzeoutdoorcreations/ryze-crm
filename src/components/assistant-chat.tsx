@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Capacitor, type PluginListenerHandle } from "@capacitor/core";
 import { Dictation, hasNativeDictation, hasNativeVoiceMode, crashGuard } from "@/lib/native-app";
-import { VoiceModeScreen, unlockVoiceModeAudio, type VoiceAsk } from "@/components/voice-mode";
+import { VoiceModeScreen, unlockVoiceModeAudio, type VoiceActivity, type VoiceAsk } from "@/components/voice-mode";
 import { speakable, isApple, playThroughSilentMode, stopSilentClip, voiceEl, unlockVoiceEl, pickVoice, chunks, voiceParts } from "@/lib/speech";
 import type { ActionCard } from "@/lib/ai/actions";
 import { confirmOnyxAction } from "@/app/(app)/assistant/actions";
@@ -353,7 +353,7 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
     return { text: reply, error: reply.startsWith("That didn't") };
   }
 
-  async function send(question: string, opts: { deep?: boolean; history?: Msg[]; voice?: boolean; onText?: (soFar: string) => void } = {}): Promise<{ text: string; error?: boolean; aborted?: boolean }> {
+  async function send(question: string, opts: { deep?: boolean; history?: Msg[]; voice?: boolean; onText?: (soFar: string) => void; onActivity?: (a: VoiceActivity) => void } = {}): Promise<{ text: string; error?: boolean; aborted?: boolean }> {
     const q = question.trim();
     if (!q || (busy && !opts.voice)) return { text: "", aborted: true };
     stopSpeaking();
@@ -362,7 +362,12 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
     // A short "yes" / "no" answers the open confirm card here, without asking the model again.
     const open = openCard(opts.history ?? msgs);
     const answer0 = open && !opts.history ? cardAnswer(q) : null;
-    if (open && answer0) return answerCard(open.idx, q, answer0, !!opts.voice);
+    if (open && answer0) {
+      if (answer0 === "yes") opts.onActivity?.({ kind: "working", text: "Saving…" });
+      const r = await answerCard(open.idx, q, answer0, !!opts.voice);
+      opts.onActivity?.({ kind: answer0 === "yes" && !r.error ? "saved" : "thinking" });
+      return r;
+    }
     const base = (opts.history ?? msgs).filter((m) => !m.error).map((m) => (m.card?.state === "pending" ? { ...m, card: { ...m.card, state: "skipped" as const } } : m));
     const next: Msg[] = [...base, { role: "user", text: q }, { role: "assistant", text: "", pending: true, status: "Thinking…" }];
     const idx = next.length - 1;
@@ -392,9 +397,9 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
           const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
           if (!line) continue;
           const e = JSON.parse(line);
-          if (e.type === "text") { answer += e.text; update((m) => ({ ...m, text: answer, status: undefined })); opts.onText?.(answer); }
+          if (e.type === "text") { answer += e.text; update((m) => ({ ...m, text: answer, status: undefined })); opts.onText?.(answer); opts.onActivity?.({ kind: "thinking" }); }
           else if (e.type === "action") update((m) => ({ ...m, card: { ...e.card, state: "pending" } }));
-          else if (e.type === "status") { if (answer && !answer.endsWith("\n\n")) answer += "\n\n"; update((m) => ({ ...m, status: e.text })); }
+          else if (e.type === "status") { if (answer && !answer.endsWith("\n\n")) answer += "\n\n"; update((m) => ({ ...m, status: e.text })); opts.onActivity?.({ kind: "working", text: e.text }); }
           else if (e.type === "error") { answer = e.text; failed = true; update((m) => ({ ...m, text: e.text, error: true, status: undefined })); }
           else if (e.type === "done") update((m) => ({ ...m, model: e.model }));
         }
@@ -419,7 +424,7 @@ export function AssistantChat({ userId, firstName, suggestions, naturalVoice = f
   // Voice mode: hands-free spoken back-and-forth on a full-screen orb (voice-mode.tsx). Turns land in this chat.
   const [voiceMode, setVoiceMode] = useState(false);
   const sendRef = useRef(send); sendRef.current = send;
-  const voiceAsk = useCallback<VoiceAsk>((q, onText) => sendRef.current(q, { voice: true, onText }), []);
+  const voiceAsk = useCallback<VoiceAsk>((q, onText, onActivity) => sendRef.current(q, { voice: true, onText, onActivity }), []);
   const stopAnswerStable = useCallback(() => abortRef.current?.abort(), []);
   const openVoiceMode = () => {
     stopAnswer(); stopSpeaking(); setMicHint("");

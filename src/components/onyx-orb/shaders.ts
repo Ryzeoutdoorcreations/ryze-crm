@@ -487,7 +487,7 @@ void main() {
   float rays = 0.5 + 0.5 * sin(a * 7.0 + t + sin(a * 3.0 - t * 1.3) * 1.6);
   rays *= 0.5 + 0.5 * sin(a * 13.0 - t * 1.7 + sin(a * 5.0 + t) * 1.2);
   float voice = 1.0 + 1.9 * voiceAt(r) * uAmp;
-  float light = exp(-d * 6.5) * (0.05 + 0.09 * rays) + exp(-d * 1.9) * 0.012 + exp(-d * 26.0) * 0.30;
+  float light = exp(-d * 9.0) * (0.05 + 0.09 * rays) + exp(-d * 26.0) * 0.30;
   vec3 c = col * light * uCore * voice * smoothstep(4.2, 1.6, r);
   gl_FragColor = vec4(c, 1.0);
 }
@@ -532,7 +532,9 @@ varying vec2 vUv;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233)) + uSeed) * 43758.5453); }
 void main() {
   vec3 c = texture2D(tDiffuse, vUv).rgb;
-  c = max(c - 0.006, 0.0);                             // the darkest haze goes to true black
+  // Space is pitch black (David 2026-12-23): the faint haze that glowing things leave behind is cut to zero, smoothly.
+  float h = max(c.r, max(c.g, c.b));
+  c *= smoothstep(0.015, 0.11, h);
   vec2 q = vUv - 0.5;
   c *= 1.0 - uVignette * smoothstep(0.35, 0.95, length(q) * 1.25);
   // Roll off by the brightest channel so cyan and pink stay cyan and pink instead of washing to white.
@@ -543,7 +545,7 @@ void main() {
   c = mix(c * 12.92, 1.055 * pow(max(c, 1e-5), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
   float g = hash(gl_FragCoord.xy) - 0.5;
   float a = mix(1.0, max(c.r, max(c.g, c.b)), uAlpha);
-  c += g * uGrain * (uAlpha > 0.5 ? a : 1.0);
+  c += g * uGrain * min(1.0, max(c.r, max(c.g, c.b)) * 6.0);   // no grain on black
   gl_FragColor = vec4(max(c, 0.0), a);
 }
 `;

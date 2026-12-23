@@ -4,7 +4,7 @@
  * database or any paid service; the one reply it "speaks" is written below and read by the device's own voice.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { DEFAULT_ORB_SETTINGS, OnyxCommandCenter, STATE_LABEL, type OrbSettings } from "./command-center";
+import { OnyxCommandCenter, STATE_LABEL, useOrbSettings } from "./command-center";
 import { elementMeter, micMeter, pretendVoice, type Meter } from "./audio";
 import type { AmplitudeSource } from "./engine";
 import { ORB_STATES, type OrbState } from "./tokens";
@@ -19,7 +19,6 @@ const ABOUT: Record<OrbState, string> = {
   complete: "One Ryze green pulse, then back to idle",
   error: "Two soft red pulses, then back to idle",
 };
-const SAVE = "onyx-orb-settings";
 type Source = "pretend" | "mic" | "slider" | "file";
 
 export function OnyxOrbLab({ logoUrl }: { logoUrl?: string }) {
@@ -32,7 +31,7 @@ export function OnyxOrbLab({ logoUrl }: { logoUrl?: string }) {
   const [caption, setCaption] = useState("");
   const [note, setNote] = useState("");
   const [pills, setPills] = useState(true);
-  const [settings, setSettings] = useState<OrbSettings>(DEFAULT_ORB_SETTINGS);
+  const [settings, saveSettings] = useOrbSettings();
   const meter = useRef<Meter | null>(null);
   const sliderNow = useRef(slider); sliderNow.current = slider;
   const mutedNow = useRef(muted); mutedNow.current = muted;
@@ -40,10 +39,8 @@ export function OnyxOrbLab({ logoUrl }: { logoUrl?: string }) {
   const player = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
-    try { const s = JSON.parse(localStorage.getItem(SAVE) ?? "null"); if (s) setSettings({ ...DEFAULT_ORB_SETTINGS, ...s }); } catch {}
     const runs = run; return () => { runs.current++; meter.current?.stop(); window.speechSynthesis?.cancel(); };
   }, []);
-  const saveSettings = (s: OrbSettings) => { setSettings(s); try { localStorage.setItem(SAVE, JSON.stringify(s)); } catch {} };
 
   // One steady function for the orb; it reads whichever sound source is on right now.
   const amplitude = useCallback<AmplitudeSource>(() => meter.current?.read() ?? 0, []);

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { isPreviewHost } from "../src/lib/preview-host";
-import { loudness } from "../src/components/onyx-orb/audio";
+import { levelsOf, loudness } from "../src/components/onyx-orb/audio";
 
 test("the orb preview only exists on test copies", () => {
   for (const h of ["localhost:3000", "127.0.0.1", "deploy-preview-388--ryzecrm.netlify.app"]) assert.equal(isPreviewHost(h), true, h);
@@ -13,4 +13,11 @@ test("loudness runs from silence to talking up close", () => {
   assert.equal(loudness(tone(0.9)), 1);
   const soft = loudness(tone(0.03)), mid = loudness(tone(0.12));
   assert.ok(soft > 0.2 && soft < mid && mid < 1, `${soft} ${mid}`);
+});
+test("a voice clip's loudness is read every 20 ms, so the orb can follow it", () => {
+  const rate = 8000, clip = Float32Array.from({ length: rate }, (_, i) => (i < rate / 2 ? 0 : 0.5 * Math.sin(i / 3)));
+  const levels = levelsOf(clip, rate);
+  assert.equal(levels.length, 50);
+  assert.equal(levels[10], 0);
+  assert.ok(levels[40] > 0.8);
 });

@@ -1,9 +1,9 @@
 "use client";
 /**
- * Onyx command center: the orb with its controls around it. Display only. Whoever uses it says what state Onyx is in and
- * what the buttons do, so it can sit on the design preview today and on the real voice and actions once David approves.
+ * Onyx command center: the orb with its controls around it (design approved by David 2026-12-23). Display only: whoever
+ * uses it says what state Onyx is in and what the buttons do. Used by voice mode (../voice-mode.tsx) and /onyx-lab.
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { OnyxOrb, type OnyxOrbHandle } from "./onyx-orb";
 import type { AmplitudeSource } from "./engine";
 import type { OrbQuality, OrbQualitySetting, OrbState } from "./tokens";
@@ -22,7 +22,7 @@ const MIC = "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11a6.5 6.5
 const SOUND = "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4zM15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11";
 const GEAR = "M4 7h9M17 7h3M4 17h3M11 17h9M15 9.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM9 19.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z";
 const GROW = "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5", SHRINK = "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5";
-const SEND = "M12 19V5M6 11l6-6 6 6";
+const SEND = "M12 19V5M6 11l6-6 6 6", CLOSE = "M6 6l12 12M18 6L6 18";
 
 const round = "grid h-12 w-12 shrink-0 place-items-center rounded-full outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[#2eebff]";
 const quiet = `${round} bg-white/10 text-white hover:bg-white/20`;
@@ -41,6 +41,15 @@ function Choice<T extends string>({ label, value, options, onPick }: { label: st
   );
 }
 
+const SAVE = "onyx-orb-settings";
+/** The orb settings on this device, remembered. */
+export function useOrbSettings() {
+  const [settings, setSettings] = useState<OrbSettings>(DEFAULT_ORB_SETTINGS);
+  useEffect(() => { try { const s = JSON.parse(localStorage.getItem(SAVE) ?? "null"); if (s) setSettings({ ...DEFAULT_ORB_SETTINGS, ...s }); } catch {} }, []);
+  const save = useCallback((s: OrbSettings) => { setSettings(s); try { localStorage.setItem(SAVE, JSON.stringify(s)); } catch {} }, []);
+  return [settings, save] as const;
+}
+
 export type CommandCenterProps = {
   state: OrbState;
   replay?: number;
@@ -48,12 +57,27 @@ export type CommandCenterProps = {
   autoTasks?: boolean;
   /** What was said or is being answered, shown under the orb. */
   caption?: string;
+  /** Your own words, in quotes above the caption. */
+  said?: string;
+  /** Who is talking, when it isn't Onyx (the simulator's homeowner or manager). */
+  who?: string;
   note?: string;
+  /** Replaces the state's own name under the orb. */
+  label?: string;
+  subtitle?: string;
+  orbRef?: Ref<OnyxOrbHandle>;
+  /** Tapping the orb. */
+  onOrb?: () => void;
+  /** Covers the whole page from the start, with an X that calls this (voice mode). */
+  onClose?: () => void;
+  /** Pixels kept clear under the orb. */
+  bottomSpace?: number;
+  onTyping?: () => void;
   /** Small text at the top right, e.g. "Online". */
   status?: string;
-  micOn: boolean; onMic: () => void;
-  muted: boolean; onMute: () => void;
-  onSend: (text: string) => void;
+  micOn: boolean; onMic: () => void; micLabel?: string;
+  muted?: boolean; onMute?: () => void;
+  onSend?: (text: string) => void;
   settings: OrbSettings; onSettings: (s: OrbSettings) => void;
   onSettled?: (from: OrbState) => void;
   logoUrl?: string;
@@ -62,8 +86,11 @@ export type CommandCenterProps = {
   className?: string;
 };
 
-export function OnyxCommandCenter({ state, replay, amplitude, autoTasks, caption, note, status, micOn, onMic, muted, onMute, onSend, settings, onSettings, onSettled, logoUrl, extra, className = "" }: CommandCenterProps) {
-  const root = useRef<HTMLDivElement>(null), orb = useRef<OnyxOrbHandle>(null);
+export function OnyxCommandCenter({ state, replay, amplitude, autoTasks, caption, said, who, note, label, subtitle = "Ryze intelligence", orbRef, onOrb, onClose, bottomSpace, onTyping, status, micOn, onMic, micLabel, muted, onMute, onSend, settings, onSettings, onSettled, logoUrl, extra, className = "" }: CommandCenterProps) {
+  const root = useRef<HTMLDivElement>(null);
+  const cover = !!onClose; // voice mode always covers the page; the button then asks for the device's real full screen
+  const [canFull, setCanFull] = useState(!cover);
+  useEffect(() => { if (cover) setCanFull(!!document.fullscreenEnabled); }, [cover]);
   const [full, setFull] = useState(false);
   const [panel, setPanel] = useState(false);
   const [text, setText] = useState("");
@@ -92,45 +119,49 @@ export function OnyxCommandCenter({ state, replay, amplitude, autoTasks, caption
 
   const tone = state === "complete" ? "#73f427" : state === "error" ? "#ff6b78" : "#7df1ff";
   return (
-    <div ref={root} role="region" aria-label="Onyx command center"
-      className={`isolate flex flex-col overflow-hidden bg-black text-white ${full ? "fixed inset-0 z-[80]" : `relative ${className}`}`}>
+    <div ref={root} role={cover ? "dialog" : "region"} aria-label={cover ? "Onyx voice mode" : "Onyx command center"}
+      className={`isolate flex flex-col overflow-hidden bg-black text-white ${full || cover ? "fixed inset-0 z-[70]" : `relative ${className}`}`}>
       {/* The orb centers itself above the caption and controls. */}
-      <OnyxOrb ref={orb} state={state} replay={replay} amplitude={amplitude} autoTasks={autoTasks} quality={settings.quality} motion={settings.motion} logoUrl={logoUrl}
-          onSettled={onSettled} onStats={setStats} bottomSpace={full && extra ? 190 : 130} className="!absolute inset-0 -z-10" />
+      <OnyxOrb ref={orbRef} state={state} replay={replay} amplitude={amplitude} autoTasks={autoTasks} quality={settings.quality} motion={settings.motion} logoUrl={logoUrl}
+          onSettled={onSettled} onStats={setStats} bottomSpace={bottomSpace ?? (full && extra ? 190 : 130)} className="!absolute inset-0 -z-10" />
 
-      <header className={`flex items-start justify-between gap-3 px-5 sm:px-7 ${full ? "pt-[calc(env(safe-area-inset-top)+1.25rem)]" : "pt-5 sm:pt-6"}`}>
+      <header className={`flex items-start justify-between gap-3 px-5 sm:px-7 ${full || cover ? "pt-[calc(env(safe-area-inset-top)+1.25rem)]" : "pt-5 sm:pt-6"}`}>
         <div>
           <p className="text-2xl font-semibold leading-none tracking-[0.32em] sm:text-3xl">ONYX</p>
-          <p className="mt-2 text-sm text-[#7df1ff]">Ryze intelligence</p>
+          <p className="mt-2 text-sm text-[#7df1ff]">{subtitle}</p>
         </div>
         <div className="flex items-center gap-2">
           {status && <span className="mr-1 hidden text-sm text-white/70 sm:inline">{status}</span>}
           <button type="button" className={quiet} onClick={() => setPanel((p) => !p)} aria-label="Orb settings" aria-expanded={panel}><Icon d={GEAR} /></button>
-          <button type="button" className={quiet} onClick={toggleFull} aria-label={full ? "Leave full screen" : "Full screen"}><Icon d={full ? SHRINK : GROW} /></button>
+          {canFull && <button type="button" className={quiet} onClick={toggleFull} aria-label={full ? "Leave full screen" : "Full screen"}><Icon d={full ? SHRINK : GROW} /></button>}
+          {onClose && <button type="button" className={`${round} bg-white text-black hover:bg-white/85`} onClick={onClose} aria-label="End voice mode"><Icon d={CLOSE} /></button>}
         </div>
       </header>
       {settings.stats && stats && <p className="px-5 pt-2 text-sm tabular-nums text-white/60 sm:px-7">{stats.fps} frames a second, {stats.quality} quality</p>}
 
-      <div className="min-h-0 flex-1" />
+      {onOrb ? <button type="button" onClick={onOrb} aria-label={label || STATE_LABEL[state]} className="min-h-0 w-full flex-1 cursor-pointer outline-none [-webkit-tap-highlight-color:transparent] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/40" />
+        : <div className="min-h-0 flex-1" />}
 
-      <div className={`mx-auto w-full max-w-2xl px-4 sm:px-6 ${full ? "pb-[calc(env(safe-area-inset-bottom)+1.25rem)]" : "pb-5"}`}>
+      <div className={`mx-auto w-full max-w-2xl px-4 sm:px-6 ${full || cover ? "pb-[calc(env(safe-area-inset-bottom)+1.25rem)]" : "pb-5"}`}>
         <div className="mb-4 text-center [text-shadow:0_1px_12px_#000,0_0_3px_#000]">
-          <p key={state} role="status" className="onyx-in text-lg font-medium" style={{ color: tone }}>{STATE_LABEL[state]}</p>
-          {caption && <p className="mx-auto mt-1 line-clamp-3 max-w-lg text-base leading-6 text-white">{caption}</p>}
+          <p key={state} role="status" className="onyx-in min-h-7 text-lg font-medium" style={{ color: tone }}>{label ?? STATE_LABEL[state]}</p>
+          {said && <p className="mx-auto mt-1 line-clamp-2 max-w-lg text-sm text-white/70">“{said}”</p>}
+          {caption && who && <p className="mt-2 text-sm font-medium text-white/70">{who}</p>}
+          {caption && <p className="mx-auto mt-1 line-clamp-4 max-w-lg text-base leading-6 text-white">{caption}</p>}
           {note && <p role="alert" className="mx-auto mt-1 max-w-lg text-sm leading-5 text-amber-200">{note}</p>}
         </div>
         {extra?.(full)}
-        <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); const t = text.trim(); if (!t) return; setText(""); onSend(t); }}>
-          <button type="button" onClick={onMic} aria-pressed={micOn} aria-label={micOn ? "Stop listening" : "Talk to Onyx"}
-            className={`${round} ${micOn ? "bg-[#2eebff] text-black" : "bg-white/10 text-white hover:bg-white/20"}`}><Icon d={MIC} /></button>
-          <div className="relative min-w-0 flex-1">
+        <form className={`flex items-center gap-2 ${onSend ? "" : "justify-center gap-6"}`} onSubmit={(e) => { e.preventDefault(); const t = text.trim(); if (!t || !onSend) return; setText(""); (document.activeElement as HTMLElement | null)?.blur?.(); onSend(t); }}>
+          <button type="button" onClick={onMic} aria-pressed={micOn} aria-label={micLabel ?? (micOn ? "Stop listening" : "Talk to Onyx")}
+            className={`${round} ${micOn ? "bg-[#2eebff] text-black" : "bg-white/10 text-white hover:bg-white/20"}`}><Icon d={MIC} slash={cover && !micOn} /></button>
+          {onSend && <div className="relative min-w-0 flex-1">
             {/* Inline colors: dark mode repaints text boxes otherwise. */}
-            <input value={text} onChange={(e) => setText(e.target.value)} aria-label="Message Onyx" placeholder="Message Onyx" enterKeyHint="send" autoComplete="off"
+            <input value={text} onFocus={onTyping} onChange={(e) => setText(e.target.value)} aria-label="Message Onyx" placeholder="Message Onyx" enterKeyHint="send" autoComplete="off"
               style={{ background: "rgb(20 21 30 / 0.85)", color: "#fff" }} className="h-12 w-full rounded-full border border-white/20 pl-5 pr-14 text-base outline-none placeholder:text-white/60 focus:border-[#2eebff]" />
             {text.trim() && <button type="submit" aria-label="Send" className="absolute right-1 top-1 grid h-10 w-10 place-items-center rounded-full bg-white text-black"><Icon d={SEND} /></button>}
-          </div>
-          <button type="button" onClick={onMute} aria-pressed={muted} aria-label={muted ? "Unmute Onyx" : "Mute Onyx"}
-            className={`${round} ${muted ? "bg-red-500 text-white" : "bg-white/10 text-white hover:bg-white/20"}`}><Icon d={SOUND} slash={muted} /></button>
+          </div>}
+          {onMute && <button type="button" onClick={onMute} aria-pressed={muted} aria-label={muted ? "Unmute Onyx" : "Mute Onyx"}
+            className={`${round} ${muted ? "bg-red-500 text-white" : "bg-white/10 text-white hover:bg-white/20"}`}><Icon d={SOUND} slash={muted} /></button>}
         </form>
       </div>
 

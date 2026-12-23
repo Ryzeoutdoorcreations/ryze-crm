@@ -52,3 +52,25 @@ export function pretendVoice(): Meter {
     },
   };
 }
+
+/**
+ * How loud a voice clip is, moment by moment, read straight from the clip instead of from the speaker. The clip keeps
+ * playing the normal way (on iPhones, sending it through a meter could silence it), and the orb follows along by time.
+ */
+export async function clipLevels(clip: Blob): Promise<Float32Array> {
+  const Ctx = window.OfflineAudioContext ?? (window as unknown as { webkitOfflineAudioContext: typeof OfflineAudioContext }).webkitOfflineAudioContext;
+  const audio = await new Ctx(1, 1, 44100).decodeAudioData(await clip.arrayBuffer());
+  return levelsOf(audio.getChannelData(0), audio.sampleRate);
+}
+export const LEVEL_STEP = 0.02; // seconds
+export function levelsOf(samples: Float32Array, rate: number) {
+  const n = Math.max(1, Math.round(rate * LEVEL_STEP)), out = new Float32Array(Math.ceil(samples.length / n));
+  for (let i = 0; i < out.length; i++) out[i] = loudness(samples.subarray(i * n, (i + 1) * n));
+  return out;
+}
+
+/** A meter for when only the moment of each word is known: every word gives a kick that fades. */
+export function wordMeter() {
+  let last = 0;
+  return { word: () => { last = performance.now(); }, heard: () => last > 0, read: () => (last ? 0.9 * Math.exp((last - performance.now()) / 240) : 0) };
+}

@@ -18,6 +18,10 @@ body { background: rgb(var(--page)); font-family: ui-sans-serif, system-ui, -app
 /* Whole table rows open their record (see RowLinks). */
 main tbody tr:has(a[href]):not(:has(input, select, textarea, button, form)) { cursor: pointer; }
 
+/* Long boards (Lead and Sales pipeline): cards that aren't on screen aren't laid out or painted until they scroll near.
+   "auto 140px" is the stand-in height until a card has been drawn once. */
+.board-card { content-visibility: auto; contain-intrinsic-size: auto 140px; }
+
 /* Customer pages stay light even when the team member viewing them uses dark mode. */
 body:has(.theme-light-page) { background: #f8fafc; color-scheme: light; }
 

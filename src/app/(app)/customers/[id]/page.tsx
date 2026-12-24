@@ -209,24 +209,35 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   if (c.mergedIntoId) redirect(`/customers/${c.mergedIntoId}`);
   // Possible duplicates (same phone, email or name), Ron 2026-12-12.
   const canMerge = canMergeCustomers(session);
-  const dups = canMerge && !c.isTest ? await duplicatesOf(c.id).catch(() => []) : [];
-  const recordings = await db.callRecording.findMany({ where: { customerId: c.id }, orderBy: { createdAt: "desc" }, take: 20, include: { appointment: { select: { startAt: true } } } });
-  const notes = await db.activity.findMany({ where: { customerId: c.id, type: "note" }, include: { user: { select: { name: true } } }, orderBy: { occurredAt: "desc" }, take: 100 });
-  // Texts with the customer (through GoHighLevel), with ready-made messages to start from.
   const showTexts = textsAllowed(perms) && !!c.phone;
-  const unreadTexts = showTexts ? await db.textMessage.count({ where: { customerId: c.id, direction: "in", readAt: null } }) : 0;
-  const texts = showTexts ? await customerTexts(c.id) : null;
-  const textTemplates = showTexts ? await templatesFor(c.id, c.displayName) : [];
-  const photoAccess = await customerPhotoAccess(session, c.id);
-  const photoCount = photoAccess ? await db.jobPhoto.count({ where: { customerId: c.id, punchItemId: null, OR: [{ kind: "photo" }, { chunks: { gt: 0 } }] } }) : 0;
-  const reviews = await db.reviewRequest.findMany({ where: { customerId: c.id }, orderBy: { createdAt: "desc" }, take: 5, include: { job: { select: { number: true } } } });
-  const optOutBy = c.reviewOptOutById ? await db.user.findUnique({ where: { id: c.reviewOptOutById }, select: { name: true } }) : null;
-  // Wide screens only: payments for the Billing card and the newest text/email for "Last communication".
-  const payments = can(perms, "financials") && c.invoices.length
-    ? await db.payment.findMany({ where: { invoice: { customerId: c.id } }, orderBy: { receivedAt: "desc" }, take: 25, include: { invoice: { select: { id: true, number: true } } } }) : [];
-  const [lastText, lastAuto] = await Promise.all([
+  const canEdit = can(perms, "customers", "edit");
+  // Sales rep for the whole client (David 2026-12-09): assign one without booking an appointment.
+  const mayAssignRep = canEdit && canChangeRep(session.user.role.key);
+  // None of these need each other, so they're asked for together: one after another, each added its own wait (speed check 2026-12-23).
+  const [dups, recordings, notes, [unreadTexts, texts], textTemplates, [photoAccess, photoCount], reviews, optOutBy, payments, lastText, lastAuto, leadSources, repOptions] = await Promise.all([
+    canMerge && !c.isTest ? duplicatesOf(c.id).catch(() => []) : [],
+    db.callRecording.findMany({ where: { customerId: c.id }, orderBy: { createdAt: "desc" }, take: 20, include: { appointment: { select: { startAt: true } } } }),
+    db.activity.findMany({ where: { customerId: c.id, type: "note" }, include: { user: { select: { name: true } } }, orderBy: { occurredAt: "desc" }, take: 100 }),
+    // Texts with the customer (through GoHighLevel), with ready-made messages to start from. Count the unread ones first: loading the texts marks them read.
+    (async () => {
+      if (!showTexts) return [0, null] as const;
+      const unread = await db.textMessage.count({ where: { customerId: c.id, direction: "in", readAt: null } });
+      return [unread, await customerTexts(c.id)] as const;
+    })(),
+    showTexts ? templatesFor(c.id, c.displayName) : [],
+    (async () => {
+      const access = await customerPhotoAccess(session, c.id);
+      return [access, access ? await db.jobPhoto.count({ where: { customerId: c.id, punchItemId: null, OR: [{ kind: "photo" }, { chunks: { gt: 0 } }] } }) : 0] as const;
+    })(),
+    db.reviewRequest.findMany({ where: { customerId: c.id }, orderBy: { createdAt: "desc" }, take: 5, include: { job: { select: { number: true } } } }),
+    c.reviewOptOutById ? db.user.findUnique({ where: { id: c.reviewOptOutById }, select: { name: true } }) : null,
+    // Wide screens only: payments for the Billing card and the newest text/email for "Last communication".
+    can(perms, "financials") && c.invoices.length
+      ? db.payment.findMany({ where: { invoice: { customerId: c.id } }, orderBy: { receivedAt: "desc" }, take: 25, include: { invoice: { select: { id: true, number: true } } } }) : [],
     textsAllowed(perms) ? db.textMessage.findFirst({ where: { customerId: c.id }, orderBy: { sentAt: "desc" }, select: { body: true, direction: true, sentAt: true } }) : null,
     db.customerMessage.findFirst({ where: { customerId: c.id, channels: { not: "pending" } }, orderBy: { sentAt: "desc" }, select: { body: true, kind: true, channels: true, sentAt: true } }),
+    canEdit && !c.leadSource ? db.leadSource.findMany({ where: { active: true, NOT: { name: { startsWith: "Jobber" } } }, orderBy: { name: "asc" }, select: { name: true } }) : [],
+    mayAssignRep ? listReps().then((r) => pickableReps(r, c.assignedToId).map((x) => ({ id: x.id, name: x.name, me: x.me }))) : [],
   ]);
   const lastAct = c.activities.find((a) => ["text", "email", "call", "contact_attempt", "quote_sent"].includes(a.type));
   // Jobber invoices are history (collected in Jobber), so they never add to what the customer owes here.
@@ -239,12 +250,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const openJob = c.jobs.some((j) => j.stage && !j.stage.isWon && !j.stage.isLost);
   const badge = c.archived ? { label: "Archived", cls: "bg-slate-200 text-slate-600" } : openJob ? { label: "Active", cls: "bg-green-100 text-green-800" }
     : c.jobs.length ? { label: "Past customer", cls: "bg-violet-100 text-violet-800" } : { label: "Lead", cls: "bg-sky-100 text-sky-800" };
-  const canEdit = can(perms, "customers", "edit");
   const mayArchive = canArchiveCustomer(session.user.role.key, perms), mayDelete = canDeleteCustomer(session.user.role.key);
-  const leadSources = canEdit && !c.leadSource ? await db.leadSource.findMany({ where: { active: true, NOT: { name: { startsWith: "Jobber" } } }, orderBy: { name: "asc" }, select: { name: true } }) : [];
-  // Sales rep for the whole client (David 2026-12-09): assign one without booking an appointment.
-  const mayAssignRep = canEdit && canChangeRep(session.user.role.key);
-  const repOptions = mayAssignRep ? pickableReps(await listReps(), c.assignedToId).map((r) => ({ id: r.id, name: r.name, me: r.me })) : [];
   const repPicker = (compact?: boolean) => mayAssignRep
     ? <CustomerRepPicker customerId={c.id} current={c.assignedTo ? { id: c.assignedTo.id, name: c.assignedTo.name } : null} reps={repOptions} compact={compact} /> : null;
   const sourcePicker = (

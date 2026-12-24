@@ -102,22 +102,22 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
   // Confirmed: confirmed in the last two weeks (they're in the Sales pipeline now, waiting for or with a rep).
   const confirmedWhere = { ...doneWhere, stage: { key: "appt_confirmed" }, stageEnteredAt: { gte: since } };
   const confirmedInclude = { ...doneInclude, owner: { select: { name: true } }, appointments: { where: { status: "confirmed" }, orderBy: { startAt: "asc" as const }, take: 1, select: { id: true, startAt: true, unconfirmedIssued: true } } };
-  const [confirmed, confirmedCount] = board ? await Promise.all([
+  const [[confirmed, confirmedCount], [booked, lost, bookedCount, lostCount]] = await Promise.all([board ? Promise.all([
     db.opportunity.findMany({ where: confirmedWhere, orderBy: { stageEnteredAt: "desc" }, take: DONE_LIMIT, include: confirmedInclude }),
     db.opportunity.count({ where: confirmedWhere }),
-  ]) : [[], 0];
-  const [booked, lost, bookedCount, lostCount] = board ? await Promise.all([
+  ]) : [[], 0] as const, board ? Promise.all([
     db.opportunity.findMany({ where: { ...doneWhere, stage: { key: "appt_scheduled" } }, orderBy: { stageEnteredAt: "asc" }, take: 100, include: doneInclude }),
     db.opportunity.findMany({ where: { ...doneWhere, stage: { key: "closed_lost" }, appointments: { every: { status: "cancelled" } }, stageEnteredAt: { gte: since } }, orderBy: { stageEnteredAt: "desc" }, take: DONE_LIMIT, include: doneInclude }),
     db.opportunity.count({ where: { ...doneWhere, stage: { key: "appt_scheduled" } } }),
     db.opportunity.count({ where: { ...doneWhere, stage: { key: "closed_lost" }, appointments: { every: { status: "cancelled" } }, stageEnteredAt: { gte: since } } }),
-  ]) : [[], [], 0, 0];
+  ]) : [[], [], 0, 0] as const]);
   const edit = can(perms, "leads", "edit");
   // Ron (2026-12-11): the follow-up date + time right on the card, so nobody has to open each lead to see when to call back.
-  const followUps = await nextFollowUps([...all, ...booked, ...confirmed]);
   // Ron (2026-12-12): flag leads that look like someone already in RyzeOS (same phone, email or name), with a Merge link.
   const canMerge = canMergeCustomers(session);
-  const dupMap = await duplicatesFor([...all, ...booked, ...confirmed].map((o) => o.customerId)).catch((e) => { console.error("duplicates", e); return new Map() as Awaited<ReturnType<typeof duplicatesFor>>; });
+  const onBoard = [...all, ...booked, ...confirmed];
+  const [followUps, dupMap] = await Promise.all([nextFollowUps(onBoard),
+    duplicatesFor(onBoard.map((o) => o.customerId)).catch((e) => { console.error("duplicates", e); return new Map() as Awaited<ReturnType<typeof duplicatesFor>>; })]);
   const dupOf = (customerId: string) => { const d = dupMap.get(customerId); return d?.length ? { id: d[0].id, name: d[0].displayName, why: whyText(d[0].why), more: d.length - 1 } : null; };
   const fresh = (o: (typeof all)[number]) => o.stage.key === "new_lead";
   const counts = { all: all.length, new: all.filter(fresh).length, tried: all.filter((o) => !fresh(o)).length };
@@ -153,7 +153,7 @@ export default async function NewLeadsPage({ searchParams }: { searchParams: Pro
     { key: "attempting", name: "Attempting", color: "#06b6d4", hint: "Called or texted, no answer", count: attempting.length, cards: attempting.map(lastTry) },
     { key: "follow_up", name: "Follow up", color: "#eab308", hint: "Talked, call back later · soonest call-back first", count: follow.length, cards: follow.map(lastTry).sort(soonest) },
     { key: "booked", name: "Booked", color: "#14b8a6", hint: "Waiting for office to confirm", count: bookedCount,
-      cards: booked.sort((a, b) => (a.appointments[0]?.startAt.getTime() ?? Infinity) - (b.appointments[0]?.startAt.getTime() ?? Infinity))
+      cards: [...booked].sort((a, b) => (a.appointments[0]?.startAt.getTime() ?? Infinity) - (b.appointments[0]?.startAt.getTime() ?? Infinity))
         .map((o) => card(o, { note: o.appointments[0] ? `Appointment ${fmt(o.appointments[0].startAt)}` : null, appointmentId: o.appointments[0]?.id ?? null })) },
     { key: "confirmed", name: "Confirmed", color: "#10b981", hint: "Now in Sales pipeline, ready for a rep", count: confirmedCount,
       cards: confirmed.map((o) => card(o, { note: [o.appointments[0] ? `Appointment ${fmt(o.appointments[0].startAt)}` : null, o.owner ? `Rep: ${o.owner.name}` : "No rep yet"].filter(Boolean).join(" · "), unconfirmed: !!o.appointments[0]?.unconfirmedIssued })) },

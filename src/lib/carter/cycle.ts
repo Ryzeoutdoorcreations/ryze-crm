@@ -119,9 +119,12 @@ export function repShareProposal(standardCommission: number, followUp: Cycle["fo
 
 // ── Contact windows (customer-local; Arizona has no daylight saving) ────────────────────────────────────────────
 
+/** One formatter per time zone: building one takes far longer than using it, and finding a contact time asks hundreds of times. */
+const FORMATS = new Map<string, Intl.DateTimeFormat>();
 /** Local wall-clock parts in a time zone. */
 function parts(d: Date, tz: string) {
-  const f = new Intl.DateTimeFormat("en-US", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", weekday: "short", hourCycle: "h23" });
+  const f = FORMATS.get(tz) ?? new Intl.DateTimeFormat("en-US", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", weekday: "short", hourCycle: "h23" });
+  FORMATS.set(tz, f);
   const p = Object.fromEntries(f.formatToParts(d).map((x) => [x.type, x.value]));
   return { y: +p.year, m: +p.month, d: +p.day, h: +p.hour, min: +p.minute, wd: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(p.weekday) };
 }

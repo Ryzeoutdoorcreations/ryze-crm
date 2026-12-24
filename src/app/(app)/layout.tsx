@@ -45,14 +45,17 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   if (needsRepProfile(session.user)) redirect("/account/profile");
   // Guided training for their role (src/lib/tutorials.ts): new teammates get it on their first screen after paperwork.
   const roleTour = tourFor(session.user.role.key, session.perms);
-  const [chat, run] = await Promise.all([chatAccess(session), currentRun(session.user, roleTour)]);
+  // Every screen waits for this frame, so its lookups go out together.
+  const [chat, run, clock, checkin] = await Promise.all([
+    chatAccess(session), currentRun(session.user, roleTour),
+    // On the clock at an event: the phone checks in about once a minute (catches closing time while the app is open).
+    can(session.perms, "events") ? db.timeEntry.findFirst({ where: { userId: session.user.id, clockOutAt: null }, select: { id: true } }) : null,
+    // "How did it go?" pops up on any screen once the rep's sales appointment is over (src/lib/no-sale.ts).
+    can(session.perms, "scheduling", "edit") ? afterAppointmentPopup(session.user.id).catch((e) => { console.error("check-in pop-up", e); return null; }) : null,
+  ]);
   const messages = chat.allowed;
   const { items, tabs } = navFor(session, { messages });
   const tour = buildTour((run?.tour as TourKey | undefined) ?? roleTour, { first: session.user.name.split(/\s+/)[0], items, tabs, settings: canManageTraining(session.user.role.key) });
-  // On the clock at an event: the phone checks in about once a minute (catches closing time while the app is open).
-  const clock = can(session.perms, "events") ? await db.timeEntry.findFirst({ where: { userId: session.user.id, clockOutAt: null }, select: { id: true } }) : null;
-  // "How did it go?" pops up on any screen once the rep's sales appointment is over (src/lib/no-sale.ts).
-  const checkin = can(session.perms, "scheduling", "edit") ? await afterAppointmentPopup(session.user.id).catch((e) => { console.error("check-in pop-up", e); return null; }) : null;
   return (
     <div className="min-h-screen bg-slate-50">
       <Suspense><NavProgress /></Suspense>

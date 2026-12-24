@@ -168,7 +168,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     return (
       <div draggable={drag} data-appt={drag ? a.id : undefined} data-start={a.startAt.toISOString()} data-rep={a.assignedToId ?? "none"}
         className={`rounded-xl bg-white shadow-sm ${riding ? "border-2 border-dashed border-slate-300" : "border border-slate-200"} ${drag ? "cursor-grab active:cursor-grabbing" : ""}`}>
-        <Link href={apptHref(a)} draggable={false} className="flex gap-2.5 p-2.5">
+        <Link prefetch={false} href={apptHref(a)} draggable={false} className="flex gap-2.5 p-2.5">
           <span className={`w-1.5 shrink-0 self-stretch rounded-full ${a.status === "confirmed" && a.unconfirmedIssued ? "bg-amber-500" : STATUS_BAR[a.status] ?? "bg-violet-600"}`} />
           <span className={`min-w-0 flex-1 space-y-0.5 ${done ? "opacity-70" : ""}`}>
             <span className={`block font-bold leading-tight text-slate-900 ${a.status === "no_show" ? "line-through" : ""}`}>{a.customer.displayName}</span>
@@ -190,7 +190,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         {/* Quick Start for the rep's own appointment today (David 2026-12-20). */}
         {a.assignedToId === user.id && !riding && (a.startedAt
           ? <div className="border-t border-slate-100 px-3 py-1.5 text-xs font-semibold text-green-800">▶ Started {time(a.startedAt)}</div>
-          : canStartNow(a) && <div className="border-t border-slate-100 p-2"><Link href={`/start/${a.id}?from=calendar`} draggable={false}
+          : canStartNow(a) && <div className="border-t border-slate-100 p-2"><Link prefetch={false} href={`/start/${a.id}?from=calendar`} draggable={false}
             className="block rounded-lg bg-green-600 px-3 py-2 text-center text-sm font-semibold text-white shadow-sm active:bg-green-800">▶ Start appointment</Link></div>)}
         {canAssign && !a.assignedToId && (a.status === "scheduled" || a.status === "confirmed") && (
           <div className="border-t border-slate-100 px-3 py-2"><AssignRep key={`${a.id}-${a.assignedToId ?? ""}`} appointmentId={a.id} repId={a.assignedToId} reps={reps} /></div>
@@ -351,15 +351,15 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
               const inMonth = d.slice(0, 7) === day.slice(0, 7);
               return (
                 <div key={d} data-drop-month-day={canMove ? d : undefined} className={`min-h-28 border-b border-r border-slate-100 p-1.5 ${inMonth ? "" : "bg-slate-50/70"}`}>
-                  <Link href={q({ view: undefined, day: d })} className={`inline-flex w-6 h-6 items-center justify-center rounded-full text-xs ${d === today ? "bg-violet-700 text-white" : inMonth ? "text-slate-700 hover:bg-slate-100" : "text-slate-400"}`}>{Number(d.slice(8))}</Link>
+                  <Link prefetch={false} href={q({ view: undefined, day: d })} className={`inline-flex w-6 h-6 items-center justify-center rounded-full text-xs ${d === today ? "bg-violet-700 text-white" : inMonth ? "text-slate-700 hover:bg-slate-100" : "text-slate-400"}`}>{Number(d.slice(8))}</Link>
                   {itemsOn(d).length > 0 && <div className="mt-1 space-y-0.5">{chips(d).slice(0, 3)}{itemsOn(d).length > 3 && <Link href={q({ view: "list", day: d })} className="block text-[11px] text-violet-700">+{itemsOn(d).length - 3} more</Link>}</div>}
                   <ul className="mt-1 space-y-0.5">
                     {list.slice(0, 4).map((a) => (
                       <li key={a.id} className="truncate text-xs">
-                        <Link href={apptHref(a)} draggable={movable(a)} data-appt={movable(a) ? a.id : undefined} data-start={a.startAt.toISOString()} className={`hover:underline ${movable(a) ? "cursor-grab" : ""}`}><span className="inline-block w-2 h-2 rounded-full mr-1" style={{ background: color(a.assignedToId) }} />{time(a.startAt)} {a.customer.displayName}</Link>
+                        <Link prefetch={false} href={apptHref(a)} draggable={movable(a)} data-appt={movable(a) ? a.id : undefined} data-start={a.startAt.toISOString()} className={`hover:underline ${movable(a) ? "cursor-grab" : ""}`}><span className="inline-block w-2 h-2 rounded-full mr-1" style={{ background: color(a.assignedToId) }} />{time(a.startAt)} {a.customer.displayName}</Link>
                       </li>
                     ))}
-                    {list.length > 4 && <li><Link href={q({ view: undefined, day: d })} className="text-xs text-violet-700">+{list.length - 4} more</Link></li>}
+                    {list.length > 4 && <li><Link prefetch={false} href={q({ view: undefined, day: d })} className="text-xs text-violet-700">+{list.length - 4} more</Link></li>}
                   </ul>
                 </div>
               );
@@ -372,7 +372,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
             <div className="grid border-b border-slate-200 bg-slate-50" style={{ gridTemplateColumns: `3.5rem repeat(7, minmax(0, 1fr))` }}>
               <div />
               {days.map((d) => (
-                <Link key={d} href={q({ view: undefined, day: d })} className={`px-2 py-2 text-sm border-l border-slate-200 ${d === today ? "text-violet-700 font-semibold" : "text-slate-700"}`}>
+                <Link key={d} prefetch={false} href={q({ view: undefined, day: d })} className={`px-2 py-2 text-sm border-l border-slate-200 ${d === today ? "text-violet-700 font-semibold" : "text-slate-700"}`}>
                   {label(d, { weekday: "short" })} <span className="text-slate-500">{label(d, { month: "numeric", day: "numeric" })}</span><span className="ml-1 text-xs text-slate-400">{(byDay.get(d) ?? []).length || ""}</span></Link>
               ))}
             </div>
@@ -410,7 +410,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                       const mins = Math.max(30, (a.endAt.getTime() - a.startAt.getTime()) / 60_000);
                       const faded = a.status === "no_show";
                       return (
-                        <Link key={a.id} href={apptHref(a)} draggable={movable(a)} data-appt={movable(a) ? a.id : undefined} data-start={a.startAt.toISOString()} title={`${time(a.startAt)}–${time(a.endAt)} ${a.customer.displayName} · ${a.assignedTo?.name ?? "No rep yet"}${shadowNote(a)} · ${a.status}`}
+                        <Link key={a.id} prefetch={false} href={apptHref(a)} draggable={movable(a)} data-appt={movable(a) ? a.id : undefined} data-start={a.startAt.toISOString()} title={`${time(a.startAt)}–${time(a.endAt)} ${a.customer.displayName} · ${a.assignedTo?.name ?? "No rep yet"}${shadowNote(a)} · ${a.status}`}
                           className={`absolute rounded-md px-1.5 py-1 text-[11px] leading-tight overflow-hidden shadow-sm hover:z-20 hover:shadow-md text-white ${movable(a) ? "cursor-grab active:cursor-grabbing" : ""} ${faded ? "opacity-50 line-through" : ""} ${a.assignedToId ? "" : "ring-2 ring-amber-400"}`}
                           style={{ top: ((s - START_HOUR * 60) / 60) * HOUR_PX + 1, height: (mins / 60) * HOUR_PX - 2, left: `calc(${lane.get(a.id)! * width}% + 2px)`, width: `calc(${width}% - 4px)`, background: color(a.assignedToId) }}>
                           <p className="font-semibold truncate">{time(a.startAt)} {a.customer.displayName}</p>
@@ -440,7 +440,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
             {appts.map((a) => (
               <li key={a.id} className="py-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
                 <span className="w-40 font-mono text-slate-700">{label(ymd(a.startAt), { weekday: "short", month: "numeric", day: "numeric" })} {time(a.startAt)}</span>
-                <Link href={`/customers/${a.customer.id}`} className="font-medium text-slate-900 hover:text-violet-700 min-w-40">{a.customer.displayName}</Link>
+                <Link prefetch={false} href={`/customers/${a.customer.id}`} className="font-medium text-slate-900 hover:text-violet-700 min-w-40">{a.customer.displayName}</Link>
                 <span className="text-slate-500 min-w-40">{a.customer.billingCity ? `${a.customer.billingCity} · ${regionOf(a.customer.billingCity)}` : "No address"}</span>
                 <AssignRep key={`${a.id}-${a.assignedToId ?? ""}`} appointmentId={a.id} repId={a.assignedToId} reps={reps} />
               </li>

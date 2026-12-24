@@ -39,7 +39,9 @@ export default async function Customers({ searchParams }: { searchParams: Promis
     ] } : {}),
   };
   const [found, total] = await Promise.all([
-    db.customer.findMany({ where, orderBy: { updatedAt: "desc" }, skip: (p - 1) * PAGE, take: PAGE, select: {
+    // "query": pick the 50 customers first, then look up their addresses and jobs. As one joined query Postgres worked those
+    // out for every customer (19,000 since the Jobber migration) before keeping 50: 490 ms instead of 15.
+    db.customer.findMany({ relationLoadStrategy: "query", where, orderBy: { updatedAt: "desc" }, skip: (p - 1) * PAGE, take: PAGE, select: {
       id: true, displayName: true, archived: true, tags: true, updatedAt: true, billingStreet1: true, billingCity: true,
       properties: { take: 1, orderBy: PROPERTY_ORDER, select: { street1: true, city: true } }, _count: { select: { jobs: true } }, jobs: { where: OPEN_JOB, take: 1, select: { id: true } },
       opportunities: { take: 1, orderBy: { updatedAt: "desc" }, select: { stage: { select: { name: true, color: true, isWon: true, isLost: true } } } } } }),

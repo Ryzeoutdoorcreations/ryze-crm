@@ -65,16 +65,19 @@ export function AppNav({ items, tabs, user, role, logout, messages, texts, theme
     const b = at("base"), m = at("md"), l = at("lg");
     return [b === null ? "hidden" : `flex ${ORDER.base[b]}`, m === null ? "md:hidden" : `md:flex ${ORDER.md[m]}`, l === null ? "lg:hidden" : `lg:flex ${ORDER.lg[l]}`].join(" ");
   };
+  const ready = useTabsReady(tabItems.length);
+  // Only the bar's screens load ahead, one by one. The More sheet has ~30 links: loading all of them ahead the moment it opened
+  // kept the server busy just as someone was about to tap one.
   const link = (n: NavItem, cls: string, tab = false) => tab && n.href === "/assistant" ? (
     // AXIS in the middle of the bottom bar (David 2026-12-04): a raised glowing circle with AXIS inside, no label.
-    <Link key={n.href} href={n.href} data-tour-nav={n.href} aria-label="Onyx assistant" aria-current={active(path, n.href) ? "page" : undefined}
+    <Link key={n.href} href={n.href} prefetch={tab && tabItems.indexOf(n) < ready ? null : false} data-tour-nav={n.href} aria-label="Onyx assistant" aria-current={active(path, n.href) ? "page" : undefined}
       className={`${cls.replace(/\btext-\S+/g, "")} relative !py-0`}>
       <span aria-hidden className="absolute -top-5 grid h-14 w-14 place-items-center rounded-full bg-[conic-gradient(from_200deg,#7c3aed,#c026d3,#38bdf8,#7c3aed)] p-[2.5px] shadow-[0_6px_18px_rgba(124,58,237,0.45)] ring-4 ring-white">
         <span className="grid h-full w-full place-items-center rounded-full bg-[radial-gradient(circle_at_35%_30%,#8b5cf6,#4c1d95)] text-[11px] font-bold tracking-[0.12em] text-white">Onyx</span>
       </span>
     </Link>
   ) : (
-    <Link key={n.href} href={n.href} data-tour-nav={n.href} aria-current={active(path, n.href) ? "page" : undefined} className={cls}>
+    <Link key={n.href} href={n.href} prefetch={tab && tabItems.indexOf(n) < ready ? null : false} data-tour-nav={n.href} aria-current={active(path, n.href) ? "page" : undefined} className={cls}>
       <span aria-hidden className="text-lg leading-none">{n.icon}</span><span>{n.label}</span>
     </Link>
   );
@@ -82,7 +85,7 @@ export function AppNav({ items, tabs, user, role, logout, messages, texts, theme
     <>
       {/* Top bar (all screens) */}
       <header className="sticky top-0 z-30 print:hidden flex items-center gap-2 sm:gap-3 border-b border-white/10 bg-slate-900 px-4 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] text-white">
-        <Link href="/" className="flex items-center gap-2">
+        <Link href="/" prefetch={false} className="flex items-center gap-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/ryze-logo.png" alt="" className="h-8 w-8 rounded-md bg-black object-contain" />
           <span className={`font-bold ${waiting ? "max-sm:hidden" : "max-[359px]:hidden"}`}>Ryze<span className="text-violet-400">OS</span></span>
@@ -95,7 +98,7 @@ export function AppNav({ items, tabs, user, role, logout, messages, texts, theme
       </header>
 
       {/* Bottom bar (all screens): the main screens, big enough for a thumb, plus "More" */}
-      <nav className="fixed inset-x-0 bottom-0 z-40 print:hidden border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
+      <nav className="fixed inset-x-0 bottom-0 z-40 print:hidden border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)]">
         <div className="mx-auto flex max-w-4xl lg:max-w-5xl">
         {tabItems.map((n, i) => link(n, `${barPlace(n.href, i)} flex-1 flex-col items-center gap-0.5 py-2 text-[11px] md:text-xs text-slate-500 aria-[current=page]:text-violet-700`, true))}
         <button type="button" data-tour-nav="more" onClick={() => setOpen(true)} className="order-last flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] md:text-xs text-slate-500">
@@ -131,7 +134,7 @@ export function AppNav({ items, tabs, user, role, logout, messages, texts, theme
                 if (waiting && !signOutNote) { e.preventDefault(); setSignOutNote(true); return; }
                 void clearOfflineCopies();
               }}>
-              <Link href="/account" className="text-slate-700">{user} <span className="text-xs text-slate-500">· {role}</span></Link>
+              <Link href="/account" prefetch={false} className="text-slate-700">{user} <span className="text-xs text-slate-500">· {role}</span></Link>
               <button className="rounded-full border border-slate-300 px-4 py-1.5 text-slate-600">Sign out</button>
             </form>
           </div>
@@ -139,6 +142,21 @@ export function AppNav({ items, tabs, user, role, logout, messages, texts, theme
       )}
     </>
   );
+}
+
+/**
+ * How many of the bottom bar's screens may load ahead: none while the screen opens, then one more every 400 ms.
+ * All at once, every page open sent the server 8 to 16 requests together. It starts extra copies of itself for a burst like
+ * that, and one that is still starting can take many seconds to answer (14 s measured live, speed check 2026-12-23).
+ */
+function useTabsReady(count: number) {
+  const [ready, setReady] = useState(0);
+  useEffect(() => {
+    if (ready >= count) return;
+    const t = setTimeout(() => setReady((n) => n + 1), ready ? 400 : 1500);
+    return () => clearTimeout(t);
+  }, [ready, count]);
+  return ready;
 }
 
 type Badges = { notifications: number; messages: number; texts: number };
@@ -182,7 +200,7 @@ function MessagesButton({ path, first, count }: { path: string; first: boolean; 
   useEffect(() => { if (!inMessages) setLive(null); }, [inMessages, count]);
   const n = inMessages && live !== null ? live : count;
   return (
-    <Link href="/messages" aria-label={n ? `Messages, ${n} unread` : "Messages"} aria-current={inMessages ? "page" : undefined}
+    <Link href="/messages" prefetch={false} aria-label={n ? `Messages, ${n} unread` : "Messages"} aria-current={inMessages ? "page" : undefined}
       className={`relative ${first ? "ml-auto" : ""} flex h-9 w-9 items-center justify-center rounded-full text-xl hover:bg-white/10 aria-[current=page]:bg-white/15`}>
       <span aria-hidden>💬</span>
       {n > 0 && <span className="absolute -right-0.5 -top-0.5 min-w-5 rounded-full bg-red-500 px-1 text-center text-[11px] font-bold leading-5 text-white">{n > 99 ? "99+" : n}</span>}
@@ -194,7 +212,7 @@ function MessagesButton({ path, first, count }: { path: string; first: boolean; 
 function TextsButton({ path, first, count: n }: { path: string; first: boolean; count: number }) {
   const here = path.startsWith("/texts");
   return (
-    <Link href="/texts" aria-label={n ? `Customer texts, ${n} unread` : "Customer texts"} aria-current={here ? "page" : undefined}
+    <Link href="/texts" prefetch={false} aria-label={n ? `Customer texts, ${n} unread` : "Customer texts"} aria-current={here ? "page" : undefined}
       className={`relative ${first ? "ml-auto" : ""} flex h-9 w-9 items-center justify-center rounded-full text-xl hover:bg-white/10 aria-[current=page]:bg-white/15`}>
       <span aria-hidden>📱</span>
       {n > 0 && <span className="absolute -right-0.5 -top-0.5 min-w-5 rounded-full bg-red-500 px-1 text-center text-[11px] font-bold leading-5 text-white">{n > 99 ? "99+" : n}</span>}

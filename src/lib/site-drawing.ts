@@ -680,7 +680,7 @@ export const fillKey = (f: DrawFill) => (f.img ? `f:${f.id}` : f.pattern ? `p:${
  *  12 ft square seamless tiles in public/pavers/pavers-*.jpg. Slate, Tierra Norte, Territorial and Native are cut from
  *  David's photo of the real tiles (every paver is one of their 9 sample tiles); Gray and Black are drawn. Black is for borders only. */
 export const PAVER_COLORS: { key: string; name: string; line: string; photo?: string; /** Only for paver border lines, never a whole area (Black, David 2026-12-03) */ borderOnly?: boolean; mortar?: string; lo?: [number, number, number]; hi?: [number, number, number] }[] = [
-  { key: "pavers", name: "Tan blend", line: "#7c2d12", mortar: "#8b7d6b", lo: [170, 155, 125], hi: [220, 205, 175] },
+  { key: "pavers", name: "Tan blend", line: "#7c2d12", photo: "/pavers/pavers-tan.jpg" }, // random rectangle pattern from David's photo (2026-12-24)
   { key: "pavers_gray", name: "Gray", line: "#6b7280", photo: "/pavers/pavers-gray.jpg" },
   { key: "pavers_slate", name: "Slate", line: "#374151", photo: "/pavers/pavers-slate.jpg" },
   { key: "pavers_tierra_norte", name: "Tierra Norte", line: "#c2410c", photo: "/pavers/pavers-tierra-norte.jpg" },

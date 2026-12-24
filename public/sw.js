@@ -4,7 +4,7 @@
 //    appointments, their customers and drawings) so they still open with no signal. The network always wins when
 //    there is one; a saved copy is only used when the page can't be reached.
 // Saves made with no signal are NOT handled here: they wait in the page's outbox (src/lib/offline).
-const VERSION = "2";
+const VERSION = "3";
 const PAGES = "ryze-pages-v1", STATIC = "ryze-static-v1", INDEX = "ryze-pages-index-v1";
 const KEEP = [PAGES, STATIC, INDEX];
 const OFFLINE = "/offline.html";
@@ -90,11 +90,10 @@ async function page(e) {
   const req = e.request;
   const key = pageKey(req.url);
   const pages = await caches.open(PAGES);
-  const net = fetch(req).then(async (res) => {
-    if (savable(res)) await savePage(key, res.clone()).catch(() => {});
-    return res;
-  });
-  e.waitUntil(net.catch(() => {}));
+  const net = fetch(req);
+  // The screen shows as it arrives and its copy is saved on the side. (Waiting for the save first held every page back until
+  // all of it had been downloaded and written to the phone: speed check 2026-12-23.)
+  e.waitUntil(net.then((res) => (savable(res) ? savePage(key, res.clone()) : null)).catch(() => {}));
   const saved = await pages.match(key);
   try {
     if (!saved) return await net;

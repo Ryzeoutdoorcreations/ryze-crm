@@ -21,7 +21,7 @@ export function HomeWatch({ w }: { w: Watch }) {
               <span className="block truncate text-sm text-slate-500">{[...new Set(w.approvals.map((a) => a.what))].join(", ")}</span></span>
             <span aria-hidden className="text-slate-400 transition group-open:rotate-90">›</span></summary>
           <ul className="divide-y divide-slate-100 border-t border-slate-100 pl-4">{w.approvals.map((a) => (
-            <li key={a.key}><Link href={a.href} className="flex items-center gap-3 py-3 pr-4"><span className="min-w-0 flex-1"><span className="block font-medium text-slate-900">{a.what}</span>
+            <li key={a.key}><Link prefetch={false} href={a.href} className="flex items-center gap-3 py-3 pr-4"><span className="min-w-0 flex-1"><span className="block font-medium text-slate-900">{a.what}</span>
               <span className="block truncate text-sm text-slate-500">{a.who}</span></span><span aria-hidden className="text-slate-400">›</span></Link></li>))}</ul>
         </details>
       ) : <div className={row}><Count n={0} tone="bg-slate-100 text-slate-600" /><span className="font-medium text-slate-900">No approvals waiting</span></div>}

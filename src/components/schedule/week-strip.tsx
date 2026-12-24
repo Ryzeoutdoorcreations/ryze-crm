@@ -24,7 +24,7 @@ export function WeekStrip({ days, selected, today, prevHref, nextHref }: { days:
         {days.map((d) => {
           const on = d.day === selected, isToday = d.day === today;
           return (
-            <Link key={d.day} href={d.href} className="flex flex-col items-center py-0.5" aria-current={on ? "date" : undefined}>
+            <Link key={d.day} prefetch={false} href={d.href} className="flex flex-col items-center py-0.5" aria-current={on ? "date" : undefined}>
               <span className={`text-[11px] leading-4 ${isToday && !on ? "font-semibold text-violet-700" : "text-slate-500"}`}>{d.letter}</span>
               <span className={`relative flex h-8 w-8 items-center justify-center rounded-full text-base font-semibold ${on ? "bg-violet-700 text-white" : isToday ? "text-violet-700" : "text-slate-800"}`}>{d.n}</span>
               {/* booked-day dot tucked under the number so the strip stays one slim row */}

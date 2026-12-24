@@ -131,7 +131,7 @@ export function HomeTiles({ tiles, saved }: { tiles: Tile[]; saved: string[] }) 
             <span className="font-medium leading-snug text-slate-900">{t.label}</span>
           </div>
         ) : (
-          <Link key={t.href} href={t.href} className="group flex min-w-0 flex-col items-center gap-1.5 rounded-xl text-center transition active:scale-95">
+          <Link key={t.href} href={t.href} prefetch={false} className="group flex min-w-0 flex-col items-center gap-1.5 rounded-xl text-center transition active:scale-95">
             <span aria-hidden className="grid h-14 w-14 place-items-center rounded-2xl border border-slate-200 bg-slate-50 text-2xl group-hover:border-violet-300">{t.icon}</span>
             <span className="w-full break-words text-xs font-medium leading-tight text-slate-900">{t.label}</span>
           </Link>))}

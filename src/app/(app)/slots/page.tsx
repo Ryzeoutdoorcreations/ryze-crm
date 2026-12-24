@@ -120,7 +120,7 @@ export default async function SlotsPage({ searchParams }: { searchParams: Promis
               <p className="text-xs text-slate-500">Already set past the board:</p>
               <div className="mt-1 flex flex-wrap gap-1.5">
                 {setAhead.map((d) => (
-                  <Link key={d} href={withArea(`/slots?day=${d}`) + "#any-date"} className={`rounded-full border px-3 py-1 ${d === pickDay ? "border-violet-700 bg-violet-700 text-white" : "border-slate-300 text-slate-700"}`}>
+                  <Link key={d} prefetch={false} href={withArea(`/slots?day=${d}`) + "#any-date"} className={`rounded-full border px-3 py-1 ${d === pickDay ? "border-violet-700 bg-violet-700 text-white" : "border-slate-300 text-slate-700"}`}>
                     {short(d)}{Object.keys(cfg.dates[d]).length ? ` · ${Object.values(cfg.dates[d]).reduce((a, b) => a + b, 0)}` : " · closed"}</Link>
                 ))}
               </div>
@@ -172,7 +172,7 @@ export default async function SlotsPage({ searchParams }: { searchParams: Promis
                   return (
                     <li key={s.time}>
                       {s.open && canBook
-                        ? <Link href={bookHref(d.date, s.time)} className={`${cls} border-green-300 bg-green-50 text-slate-900 active:bg-green-100`}>{body}</Link>
+                        ? <Link prefetch={false} href={bookHref(d.date, s.time)} className={`${cls} border-green-300 bg-green-50 text-slate-900 active:bg-green-100`}>{body}</Link>
                         : <div className={`${cls} ${s.open ? "border-green-300 bg-green-50 text-slate-900" : "border-slate-200 bg-slate-50 text-slate-500"}`}>{body}</div>}
                     </li>
                   );

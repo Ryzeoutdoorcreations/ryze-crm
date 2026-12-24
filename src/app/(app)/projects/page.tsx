@@ -101,7 +101,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
         {flags.length ? (
           <ul className="divide-y divide-slate-100">
             {flags.slice(0, ATTENTION_LIMIT).map((f, i) => { const j = byId.get(f.jobId)!; return (
-              <li key={i}><Link href={`/jobs/${j.id}`} className="flex items-center gap-3 py-2.5 text-sm">
+              <li key={i}><Link prefetch={false} href={`/jobs/${j.id}`} className="flex items-center gap-3 py-2.5 text-sm">
                 <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${f.tone === "red" ? "bg-red-600" : "bg-amber-500"}`} />
                 <span className="min-w-0 flex-1"><span className="font-medium text-slate-900">{j.customer.displayName}</span> <span className="text-slate-400">#{j.number}</span>
                   <span className="block text-slate-600">{f.text}</span></span>
@@ -122,7 +122,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
               <div key={d} className={`rounded-lg border p-2.5 ${d === today ? "border-violet-300 bg-violet-50/50" : "border-slate-200"}`}>
                 <p className={`text-xs font-semibold uppercase tracking-wide ${d === today ? "text-violet-800" : "text-slate-500"}`}>{d === today ? "Today" : dayLabel(d)}</p>
                 {vs.length ? <ul className="mt-1 space-y-1.5">{vs.map((v) => { const j = byId.get(v.jobId!)!; return (
-                  <li key={v.id}><Link href={`/jobs/${j.id}`} className="block text-sm leading-tight">
+                  <li key={v.id}><Link prefetch={false} href={`/jobs/${j.id}`} className="block text-sm leading-tight">
                     <span className="font-medium text-slate-900">{j.customer.displayName}</span>
                     <span className="block text-xs text-slate-500">{v.allDay ? "All day" : time(v.startAt!)} · {v.assignments.map((a) => a.crewMember.name).join(", ") || "No crew"}
                       {v.completedAt && <span className="text-green-700"> · done ✓</span>}</span>
@@ -140,7 +140,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
             {stages.filter((s) => openIds.includes(s.id)).flatMap((s) => jobs.filter((j) => j.stage?.id === s.id)).map((j) => {
               const c = lists.get(j.id)!;
               return (
-                <li key={j.id}><Link href={`/jobs/${j.id}#checklist`} className="flex items-center gap-3 py-2.5">
+                <li key={j.id}><Link prefetch={false} href={`/jobs/${j.id}#checklist`} className="flex items-center gap-3 py-2.5">
                   <span className="min-w-0 flex-1 text-sm">
                     <span className="font-medium text-slate-900">{j.customer.displayName}</span> <span className="text-slate-400">#{j.number}</span>
                     <span className="block truncate text-slate-500">{c.next ? <>Next: <span className="text-slate-700">{c.next.name}</span></> : "Checklist done"}

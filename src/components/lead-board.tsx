@@ -161,7 +161,7 @@ export function LeadBoard({ columns, canEdit, canConfirm, canFollowUp = false, c
           <div className="space-y-2 overflow-y-auto p-2">
             {col.cards.map((card) => (
               <article key={card.id} draggable={movable(col.key)} onDragStart={(e) => e.dataTransfer.setData("text/plain", `${card.id}|${col.key}`)}
-                className={`rounded-lg border bg-white p-3 text-sm shadow-sm ${movable(col.key) ? "cursor-grab" : ""} ${card.late ? "border-red-300" : "border-slate-200"}`}>
+                className={`board-card rounded-lg border bg-white p-3 text-sm shadow-sm ${movable(col.key) ? "cursor-grab" : ""} ${card.late ? "border-red-300" : "border-slate-200"}`}>
                 <div className="flex items-start gap-2">
                   <Link href={`/customers/${card.customerId}`} prefetch={false} className="min-w-0 flex-1 truncate font-medium text-slate-900 hover:text-violet-700">{card.name}</Link>
                   <span suppressHydrationWarning className={`shrink-0 text-xs ${card.late ? "font-medium text-red-700" : "text-slate-500"}`}>{age(card.since)}</span>

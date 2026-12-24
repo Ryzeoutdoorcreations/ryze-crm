@@ -70,7 +70,7 @@ export function Kanban({ columns, canEdit, onMove, hideValue }: { columns: Colum
               const stale = !col.closed && col.staleAfterDays != null && inStage > col.staleAfterDays;
               return (
                 <article key={card.id} draggable={canEdit} onDragStart={(e) => e.dataTransfer.setData("text/plain", card.id)}
-                  className={`bg-white rounded-lg border p-3 text-sm shadow-sm ${canEdit ? "cursor-grab" : ""} ${stale || card.alert ? "border-red-300" : "border-slate-200"}`}>
+                  className={`board-card bg-white rounded-lg border p-3 text-sm shadow-sm ${canEdit ? "cursor-grab" : ""} ${stale || card.alert ? "border-red-300" : "border-slate-200"}`}>
                   <div className="flex items-start gap-2">
                     <Link href={card.href} prefetch={false} className="font-medium text-slate-900 hover:text-violet-700">{card.title}</Link>
                     {card.badge && <span className="ml-auto shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">{card.badge}</span>}

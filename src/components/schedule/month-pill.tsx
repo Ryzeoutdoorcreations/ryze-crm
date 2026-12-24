@@ -47,7 +47,7 @@ export function MonthPill({ day, today, base }: { day: string; today: string; ba
               const d = `${y}-${pad(m + 1)}-${pad(n)}`;
               const on = d === day, isToday = d === today;
               return (
-                <Link key={i} href={href(d)} onClick={() => setOpen(false)}
+                <Link key={i} prefetch={false} href={href(d)} onClick={() => setOpen(false)}
                   className={`mx-auto my-0.5 flex h-9 w-9 items-center justify-center rounded-full ${on ? "bg-violet-700 font-semibold text-white" : isToday ? "font-semibold text-violet-700 hover:bg-slate-100" : "text-slate-800 hover:bg-slate-100"}`}>{n}</Link>
               );
             })}

@@ -33,43 +33,59 @@ export type DupMatch = { id: string; displayName: string; phone: string | null; 
 export const WHY_LABEL: Record<DupWhy, string> = { phone: "same phone", email: "same email", name: "same name" };
 export const whyText = (why: DupWhy[]) => why.map((w) => WHY_LABEL[w]).join(", ");
 
+type Keys = { id: string; p1: string | null; p2: string | null; em: string | null; nm: string | null; full: boolean | null; notDuplicateOf: string[] };
 /**
- * Possible duplicates for each of these customers, in one query: every live customer gets match keys (each 10-digit phone,
- * the email, the full name squeezed to letters), and customers sharing a key are paired. Pairs marked "Not a duplicate" skip.
+ * A customer's match values: last 10 digits of each phone, the email, the name squeezed to letters. Every live customer is
+ * read for these, so they have to be cheap (speed check 2026-12-23, ~19,000 customers after the Jobber migration):
+ * translate(x, translate(x, KEEP, ''), '') drops every character that isn't in KEEP, the same answer as a regular
+ * expression for a fraction of the time.
+ */
+const LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const P1 = Prisma.raw(`right(translate(phone, translate(phone, '0123456789', ''), ''), 10)`);
+const P2 = Prisma.raw(`right(translate(phone2, translate(phone2, '0123456789', ''), ''), 10)`);
+const EM = Prisma.raw(`lower(trim(email))`);
+const NM = Prisma.raw(`lower(translate("displayName", translate("displayName", '${LETTERS}', ''), ''))`);
+const KEYS = Prisma.sql`id, "notDuplicateOf", ${P1} AS p1, ${P2} AS p2, ${EM} AS em, ${NM} AS nm, position(' ' in trim("displayName")) > 0 AS "full"`;
+const LIVE = Prisma.raw(`"mergedIntoId" IS NULL AND "isTest" = false`);
+/** The values that count for matching: whole phone numbers, real emails, and first + last names (one word is too common). */
+const keysOf = (k: Keys): [DupWhy, string][] => {
+  const out: [DupWhy, string][] = [...new Set([k.p1, k.p2])].filter((p): p is string => p?.length === 10).map((p) => ["phone", p]);
+  if (k.em && /[^]@[^]/.test(k.em)) out.push(["email", k.em]);
+  if (k.full && k.nm && k.nm.length >= 6) out.push(["name", k.nm]);
+  return out;
+};
+
+/**
+ * Possible duplicates for each of these customers: every live customer who shares a phone, an email or a full name with them.
+ * Pairs marked "Not a duplicate" skip.
  */
 export async function duplicatesFor(customerIds: string[]): Promise<Map<string, DupMatch[]>> {
   const out = new Map<string, DupMatch[]>();
   const ids = [...new Set(customerIds)].filter(Boolean);
   if (!ids.length) return out;
-  const rows = await db.$queryRaw<{ forId: string; id: string; displayName: string; phone: string | null; email: string | null; city: string | null; createdAt: Date; archived: boolean; kinds: string[] }[]>`
-    WITH base AS (
-      SELECT id, "displayName", phone, email, "billingCity", "createdAt", archived, "notDuplicateOf",
-        right(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), 10) AS p1,
-        right(regexp_replace(coalesce(phone2, ''), '\\D', '', 'g'), 10) AS p2,
-        lower(trim(coalesce(email, ''))) AS em,
-        lower(regexp_replace(coalesce("displayName", ''), '[^a-zA-Z]', '', 'g')) AS nm,
-        position(' ' in trim(coalesce("displayName", ''))) > 0 AS full_name
-      FROM "Customer" WHERE "mergedIntoId" IS NULL AND "isTest" = false
-    ), k AS (
-      SELECT b.*, x.key FROM base b CROSS JOIN LATERAL unnest(ARRAY[
-        CASE WHEN length(b.p1) = 10 THEN 'p:' || b.p1 END,
-        CASE WHEN length(b.p2) = 10 AND b.p2 <> b.p1 THEN 'p:' || b.p2 END,
-        CASE WHEN b.em LIKE '%_@_%' THEN 'e:' || b.em END,
-        CASE WHEN b.full_name AND length(b.nm) >= 6 THEN 'n:' || b.nm END]) AS x(key)
-      WHERE x.key IS NOT NULL
-    )
-    SELECT a.id AS "forId", o.id, o."displayName", o.phone, o.email, o."billingCity" AS city, o."createdAt", o.archived,
-      array_agg(DISTINCT left(a.key, 1)) AS kinds
-    FROM k a JOIN k o ON o.key = a.key AND o.id <> a.id
-    WHERE a.id IN (${Prisma.join(ids)})
-      AND NOT (o.id = ANY(a."notDuplicateOf")) AND NOT (a.id = ANY(o."notDuplicateOf"))
-    GROUP BY a.id, o.id, o."displayName", o.phone, o.email, o."billingCity", o."createdAt", o.archived`;
-  const order: DupWhy[] = ["phone", "email", "name"];
-  for (const r of rows) {
-    const why = order.filter((w) => r.kinds.includes(w[0]));
-    const list = out.get(r.forId) ?? [];
-    list.push({ id: r.id, displayName: r.displayName, phone: r.phone, email: r.email, city: r.city, createdAt: r.createdAt, archived: r.archived, why });
-    out.set(r.forId, list);
+  const wanted = await db.$queryRaw<Keys[]>`SELECT ${KEYS} FROM "Customer" WHERE id = ANY(${ids}) AND ${LIVE}`;
+  const values: Record<DupWhy, Set<string>> = { phone: new Set(), email: new Set(), name: new Set() };
+  for (const w of wanted) for (const [why, v] of keysOf(w)) values[why].add(v);
+  const phones = [...values.phone], emails = [...values.email], names = [...values.name];
+  if (!phones.length && !emails.length && !names.length) return out;
+  const found = await db.$queryRaw<(Keys & Omit<DupMatch, "why">)[]>`
+    SELECT ${KEYS}, "displayName", phone, email, "billingCity" AS city, "createdAt", archived FROM "Customer"
+    WHERE ${LIVE} AND (${P1} = ANY(${phones}) OR ${P2} = ANY(${phones}) OR ${EM} = ANY(${emails}) OR ${NM} = ANY(${names}))`;
+  const sharing = new Map<string, typeof found>();
+  for (const f of found) for (const [why, v] of keysOf(f)) {
+    const k = `${why}:${v}`, list = sharing.get(k);
+    if (list) list.push(f); else sharing.set(k, [f]);
+  }
+  for (const w of wanted) {
+    const hits = new Map<string, DupMatch>();
+    // keysOf goes phone, email, name, so `why` comes out in that order.
+    for (const [why, v] of keysOf(w)) for (const o of sharing.get(`${why}:${v}`) ?? []) {
+      if (o.id === w.id || w.notDuplicateOf.includes(o.id) || o.notDuplicateOf.includes(w.id)) continue;
+      const hit = hits.get(o.id);
+      if (!hit) hits.set(o.id, { id: o.id, displayName: o.displayName, phone: o.phone, email: o.email, city: o.city, createdAt: o.createdAt, archived: o.archived, why: [why] });
+      else if (!hit.why.includes(why)) hit.why.push(why);
+    }
+    if (hits.size) out.set(w.id, [...hits.values()]);
   }
   // Strongest first: phone + email + name, then phone, then email, then name only; archived ones last.
   const score = (m: DupMatch) => (m.archived ? 0 : 10) + (m.why.includes("phone") ? 4 : 0) + (m.why.includes("email") ? 2 : 0) + (m.why.includes("name") ? 1 : 0);

@@ -45,7 +45,7 @@ function TaskTick({ i, small = false }: { i: CalItem; small?: boolean }) {
 export function ItemCard({ i }: { i: CalItem }) {
   return (
     <div className={`flex items-stretch rounded-xl border shadow-sm ${i.kind === "timeoff" ? "border-slate-300 bg-slate-50" : i.overdue ? "border-red-200 bg-red-50" : "border-slate-200 bg-white"}`} style={i.kind === "timeoff" ? OFF_BG : undefined}>
-      <Link href={itemHref(i)} className="flex min-w-0 flex-1 gap-3 p-3">
+      <Link prefetch={false} href={itemHref(i)} className="flex min-w-0 flex-1 gap-3 p-3">
         <span className={`w-1.5 shrink-0 self-stretch rounded-full ${BAR[i.kind]}`} />
         <span className={`min-w-0 flex-1 space-y-1 ${i.done ? "opacity-60" : ""}`}>
           <span className={`block font-bold leading-snug text-slate-900 ${i.done && i.kind === "task" ? "line-through" : ""}`}>{i.title}</span>
@@ -66,7 +66,7 @@ export function ItemChip({ i }: { i: CalItem }) {
   return (
     <div className={`flex items-center gap-1 rounded border px-1 py-0.5 text-[11px] leading-tight ${tone}`} style={i.kind === "timeoff" ? OFF_BG : undefined}>
       {i.kind === "task" && <TaskTick i={i} small />}
-      <Link href={itemHref(i)} title={[i.label ?? LABEL[i.kind], i.title, i.when, i.sub].filter(Boolean).join("\n")} className={`min-w-0 flex-1 truncate font-medium hover:underline ${i.done ? "line-through" : ""}`}>
+      <Link prefetch={false} href={itemHref(i)} title={[i.label ?? LABEL[i.kind], i.title, i.when, i.sub].filter(Boolean).join("\n")} className={`min-w-0 flex-1 truncate font-medium hover:underline ${i.done ? "line-through" : ""}`}>
         {i.kind === "timeoff" ? "🌴 " : i.kind === "event" ? "★ " : i.kind === "install" ? "🛠 " : ""}{!i.allDay && i.kind !== "timeoff" ? `${i.when.replace(/^Due /, "").split(" – ")[0]} ` : ""}{i.title}</Link>
     </div>
   );
@@ -76,7 +76,7 @@ export function ItemChip({ i }: { i: CalItem }) {
 export function ItemBlock({ i, style }: { i: CalItem; style: React.CSSProperties }) {
   const tone = i.kind === "timeoff" ? "border border-slate-300 bg-slate-100 text-slate-700" : i.kind === "event" ? "bg-sky-600 text-white" : i.kind === "install" ? "bg-emerald-600 text-white" : "border border-amber-300 bg-amber-100 text-amber-950";
   return (
-    <Link href={itemHref(i)} title={[i.label ?? LABEL[i.kind], i.title, i.when, i.sub].filter(Boolean).join("\n")}
+    <Link prefetch={false} href={itemHref(i)} title={[i.label ?? LABEL[i.kind], i.title, i.when, i.sub].filter(Boolean).join("\n")}
       className={`absolute overflow-hidden rounded-md px-1.5 py-1 text-[11px] leading-tight shadow-sm hover:z-20 hover:shadow-md ${tone} ${i.done ? "opacity-60 line-through" : ""}`} style={{ ...style, ...(i.kind === "timeoff" ? OFF_BG : {}) }}>
       <p className="truncate font-semibold">{i.title}</p>
       <p className="truncate opacity-90">{i.label ?? LABEL[i.kind]}{i.sub ? ` · ${i.sub}` : ""}</p>

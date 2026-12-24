@@ -3425,6 +3425,67 @@ model LsaLead {
   @@index([phone])
 }
 
+/// LSA → GoHighLevel lead sync (Nico's lsa_to_ghl.py, ported; src/lib/lsa-ghl). One row per Google LSA lead it handled:
+/// dedupe, what was found, and for any write the in-flight mark that sends an unconfirmed write to review.
+/// Review mode only (GoHighLevel writes are off in code). Off by default. No names/phones/emails stored here.
+model LsaGhlSync {
+  id           String   @id @default(cuid())
+  /// Google's local_services_lead.id (same as LsaLead.googleId, which holds the charged / credited status)
+  lsaLeadId    String
+  accountId    String
+  /// pending (a run holds it) | in_ghl (already in GoHighLevel, untouched) | missing_in_ghl (not there; review mode
+  /// created nothing) | needs_review | synced (only if writes are ever enabled) | skipped | failed (retried) | gave_up
+  /// | resolved (closed by a person; the sync never touches it again)
+  status       String
+  /// why: skipped / in_ghl / missing / needs_review reason
+  reason       String?
+  leadType     String?
+  /// The run that holds it while pending
+  claimedBy    String?
+  /// GoHighLevel contact found (in_ghl) or created by this sync (owned = true)
+  ghlContactId String?
+  owned        Boolean  @default(false)
+  tagsAdded    Boolean  @default(false)
+  noteAdded    Boolean  @default(false)
+  /// create | tags | note: a write was started and never confirmed either way → never retried, goes to needs_review
+  inflight     String?
+  /// Unused since 2026-12-17 (kept so migrations stay additive)
+  ghlNew       Boolean  @default(false)
+  /// Unused since 2026-12-17 (opportunities removed)
+  opportunity  Boolean  @default(false)
+  attempts     Int      @default(0)
+  error        String?
+  /// A person's note / decision from the Settings card. Never written by the sync.
+  reviewNote   String?
+  reviewedById String?
+  reviewedAt   DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([ghlContactId])
+  @@index([accountId, status, updatedAt])
+  @@index([status])
+  @@index([status, updatedAt])
+  @@unique([accountId, lsaLeadId])
+}
+
+/// History of a person's review actions on LSA → GoHighLevel leads (Settings card): every note, Done and Check again,
+/// never edited or deleted by the app. Written in the same transaction as the LsaGhlSync change it records.
+model LsaGhlReviewEvent {
+  id           String   @id @default(cuid())
+  lsaLeadId    String
+  accountId    String
+  /// resolve | note | recheck
+  action       String
+  note         String?
+  userId       String
+  statusBefore String
+  statusAfter  String
+  createdAt    DateTime @default(now())
+
+  @@index([accountId, lsaLeadId, createdAt])
+}
+
 // ───────────── Outside AI agents (MCP server, 2026-12-18) ─────────────
 // ChatGPT / Claude / Grok connect to /api/mcp with RyzeOS's own OAuth sign-in. Read-only tools only. See src/lib/mcp/.
 // No relations on purpose: these tables stand alone so they can be dropped without touching anything else.

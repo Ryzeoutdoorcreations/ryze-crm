@@ -11,6 +11,8 @@ import { liveScorecards } from "../apex/snapshot";
 import { exceptionsFor } from "../apex/briefing";
 import { CLASS_LABEL } from "../apex/score";
 import { carterShadow } from "../carter/shadow";
+import { atlasBoard } from "../atlas/board";
+import { readinessFacts } from "../atlas/facts";
 
 /** Apex scorecard (rolling 30 days), exceptions and the Carter shadow summary, so the 6 AM APEX report covers them (2026-12-20). */
 async function scorecardFacts(now: Date): Promise<Fact[]> {
@@ -64,28 +66,40 @@ async function atlasInput(now: Date): Promise<AgentInput> {
   const ids = jobs.map((j) => j.id);
   const [visits, permits, pos, finished] = await Promise.all([
     db.visit.findMany({ where: { startAt: { gte: now, lt: new Date(now.getTime() + 14 * DAY) }, status: { not: "cancelled" }, job: ours },
-      select: { id: true, jobId: true, startAt: true, endAt: true, allDay: true, job: { select: { number: true, customer: { select: { displayName: true } } } }, assignments: { select: { crewMember: { select: { name: true } } } } } }),
+      select: { id: true, jobId: true, startAt: true, endAt: true, allDay: true, job: { select: { number: true, customer: { select: { displayName: true } } } }, assignments: { select: { crewMemberId: true, crewMember: { select: { name: true } } } } } }),
     db.jobPermit.findMany({ where: { jobId: { in: ids }, status: { not: "approved" } }, select: { jobId: true, name: true, status: true, submittedAt: true } }),
     db.purchaseOrder.findMany({ where: { jobId: { in: ids }, status: { not: "cancelled" } }, select: { jobId: true, number: true, status: true, neededBy: true, deliveryNote: true, vendor: { select: { name: true } } } }),
     // Finished = in Completed/Payment Pending. Owed = invoice balance; no invoice at all is flagged separately.
     db.job.findMany({ where: { ...ours, stage: { is: { pipeline: "PRODUCTION", key: "payment_pending" } } },
       select: { id: true, number: true, customer: { select: { displayName: true } }, invoices: { where: { status: { notIn: ["void", "draft"] } }, select: { balance: true } } } }),
   ]);
+  // Shadow readiness/handoff checks (ATLAS package Phase 1). A failure here never stops the report.
+  const readiness = await atlasBoard(now).then(readinessFacts).catch((e) => { console.error("atlas readiness facts", e); return [] as Fact[]; });
+  // Same as APEX (PR #371): the date is a fact, so the 6 AM report runs every day instead of skipping unchanged days.
+  const day = azDay(now);
+  const today: Fact = { key: "briefing.day", label: "Briefing date (Arizona)", value: day, unit: "text" };
   return {
-    day: azDay(now), snapshotId: null,
-    facts: atlasFacts({
+    day, snapshotId: null,
+    facts: [today, ...readiness, ...atlasFacts({
       now,
       jobs: jobs.map((j) => ({ id: j.id, number: j.number, customer: j.customer.displayName, stageKey: j.stage?.key ?? "", stageName: j.stage?.name ?? "", staleAfterDays: j.stage?.staleAfterDays ?? null,
         stageEnteredAt: j.stageEnteredAt, projectManager: j.projectManager?.name ?? null, contractValue: Number(j.contractValue) })),
       visits: visits.filter((v) => v.startAt).map((v) => ({ id: v.id, jobId: v.jobId, jobNumber: v.job?.number ?? null, customer: v.job?.customer.displayName ?? null, startAt: v.startAt!, endAt: v.endAt, allDay: v.allDay,
-        crew: v.assignments.map((a) => a.crewMember.name) })),
+        crew: v.assignments.map((a) => a.crewMember.name), crewIds: v.assignments.map((a) => a.crewMemberId) })),
       permits,
       pos: pos.map((p) => ({ jobId: p.jobId, number: p.number, status: p.status, neededBy: p.neededBy, vendor: p.vendor?.name ?? null, deliveryNote: p.deliveryNote })),
       owed: finished.map((j) => ({ jobId: j.id, number: j.number, customer: j.customer.displayName, invoiced: j.invoices.length > 0,
         balance: Math.round(j.invoices.reduce((a, i) => a + Number(i.balance), 0) * 100) / 100 }))
         .filter((x) => !x.invoiced || x.balance > 0),
-    }),
+    })],
   };
 }
 
-export const agentInput = (key: AgentKey, userId: string | null, now = new Date()) => (key === "apex" ? apexInput(userId, now) : atlasInput(now));
+/** Exhaustive on purpose (ATLAS package §2/T26): an unknown agent key is an error, never routed to ATLAS. */
+export async function agentInput(key: AgentKey, userId: string | null, now = new Date()): Promise<AgentInput> {
+  switch (key) {
+    case "apex": return apexInput(userId, now);
+    case "atlas": return atlasInput(now);
+    default: { const never: never = key; throw new Error(`Unknown agent "${String(never)}"`); }
+  }
+}

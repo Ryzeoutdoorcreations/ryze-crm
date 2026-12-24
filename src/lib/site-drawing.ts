@@ -675,12 +675,12 @@ export const FILL_KEY = /^(#[0-9a-f]{6}|p:[a-z_]{1,30}|f:[a-z0-9]{1,24})$/i;
 /** The key a shape stores for a fill */
 export const fillKey = (f: DrawFill) => (f.img ? `f:${f.id}` : f.pattern ? `p:${f.pattern}` : f.color ?? "");
 /** Paver colours (David 2026-12-03). Each is a built-in pattern ("p:<key>") for areas and a line colour for "Pavers"
- *  border lines; the 3D view uses the same pattern. Tan blend is drawn in code; the rest are the Phoenix Paver colour
- *  blends (Slate, Tierra Norte, Territorial, Native, Black) plus Gray, laid in the French pattern of David's swatch:
- *  12 ft square seamless tiles in public/pavers/pavers-*.jpg. Slate, Tierra Norte, Territorial and Native are cut from
- *  David's photo of the real tiles (every paver is one of their 9 sample tiles); Gray and Black are drawn. Black is for borders only. */
+ *  border lines; the 3D view uses the same pattern. All are laid in the pattern David picked 2026-12-24 (6x6 squares and
+ *  6x9 rectangles, repeating every 2 ft): 12 ft square seamless tiles in public/pavers/pavers-*.jpg. Tan blend's colours come
+ *  from David's photo of a real patio; the Phoenix Paver blends (Slate, Tierra Norte, Territorial, Native, Black) and Gray
+ *  keep the colours of their earlier swatch tiles. Black is for borders only. */
 export const PAVER_COLORS: { key: string; name: string; line: string; photo?: string; /** Only for paver border lines, never a whole area (Black, David 2026-12-03) */ borderOnly?: boolean; mortar?: string; lo?: [number, number, number]; hi?: [number, number, number] }[] = [
-  { key: "pavers", name: "Tan blend", line: "#7c2d12", mortar: "#8b7d6b", lo: [170, 155, 125], hi: [220, 205, 175] },
+  { key: "pavers", name: "Tan blend", line: "#7c2d12", photo: "/pavers/pavers-tan.jpg" },
   { key: "pavers_gray", name: "Gray", line: "#6b7280", photo: "/pavers/pavers-gray.jpg" },
   { key: "pavers_slate", name: "Slate", line: "#374151", photo: "/pavers/pavers-slate.jpg" },
   { key: "pavers_tierra_norte", name: "Tierra Norte", line: "#c2410c", photo: "/pavers/pavers-tierra-norte.jpg" },

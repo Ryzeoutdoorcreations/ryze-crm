@@ -151,6 +151,25 @@ export const fillOfChoice = (f: DrawFill): Fill | null => (f.img ? { key: `f-${f
  * drawing swatch picture, else the built-in pattern for its type.
  */
 export function fillFor(s: Shape, products: Map<string, SwatchProduct>): Fill | null {
+  const f = baseFillFor(s, products);
+  // Belgard Dimensions 12 and Dimensions 18 are laid in their own 3-piece patterns (David 2026-12-24), in whichever paver colour was picked;
+  // every other paver keeps the 6x6 + 6x9 pattern
+  if (f?.key.startsWith("b-pavers") && f.url.startsWith("/pavers/pavers-")) {
+    const names = s.items.map((it) => products.get(it.productId)?.name ?? "");
+    const d = names.find((n) => DIMENSIONS.some((x) => x.re.test(n)));
+    const look = d ? DIMENSIONS.find((x) => x.re.test(d))! : null;
+    if (look) return { key: `b-${look.dir}-${f.key.slice(2)}`, url: f.url.replace("/pavers/", `/pavers/${look.dir}/`), ft: look.ft, h: look.h };
+  }
+  return f;
+}
+/** Belgard's Dimensions pavers with their own laying pattern (tiles in public/pavers/<dir>/, same colour file names as the basic pavers).
+ *  Dimensions 12: 6x12, 12x12, 12x18 in, repeats every 6 ft. Dimensions 18: 9x18, 18x18, 18x27 in, repeats on a slant, so its tile is 30 ft x 15 ft. */
+export const DIMENSIONS: { dir: string; re: RegExp; ft: number; h?: number }[] = [
+  { dir: "d12", re: /dimensions?\s*-?\s*12\b/i, ft: 12 },
+  { dir: "d18", re: /dimensions?\s*-?\s*18\b/i, ft: 30, h: 15 },
+];
+
+function baseFillFor(s: Shape, products: Map<string, SwatchProduct>): Fill | null {
   if (s.kind !== "area") return null;
   if (s.fill) { const f = fillFromKey(s.fill); if (f) return f; }
   // Pavers or turf filled over ground prep (David 2026-12-11): the look comes from the items that show on top, not the prep under them

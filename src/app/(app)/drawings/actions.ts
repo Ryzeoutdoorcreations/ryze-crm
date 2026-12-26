@@ -12,6 +12,7 @@ import { censusSearch, locate } from "@/lib/geo";
 import { searchPlaces } from "@/lib/places";
 import { removeDrawingDesignPiece, storeDrawingDesign } from "@/lib/drawing-design-store";
 import { PROPERTY_ORDER } from "@/lib/properties";
+import { startRenders, type RenderInput } from "@/lib/drawing-renders";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 
@@ -76,6 +77,19 @@ export async function saveDrawingPicture(drawingId: string, image: string) {
   const data = Buffer.from(m[2], "base64");
   if (data.length >= 5_000_000) return { ok: false as const };
   return { ok: await storeDrawingPicture(drawingId, { mime: m[1], data }) };
+}
+
+/**
+ * "Realistic pictures" in View in 3D (David 2026-12-26): starts the realistic 3D view and top view of the design. They're made
+ * in the background; the screen watches /drawings/[id]/renders for them.
+ */
+export async function makeRealistic(drawingId: string, input: RenderInput): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { session } = await ownDrawing(drawingId);
+  try {
+    const r = await startRenders(drawingId, session.user.id, input);
+    if (r.ok) await audit(session.user.id, "site_drawing", drawingId, "realistic_pictures", { look: input.look });
+    return r;
+  } catch (e) { console.error(`[realistic pictures ${drawingId}]`, e); return { ok: false, error: "Couldn't start the pictures. Try again in a minute." }; }
 }
 
 /**

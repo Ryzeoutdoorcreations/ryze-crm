@@ -94,7 +94,7 @@ export default async function AiSettings() {
       {!rendersReady() && (
         <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700" data-testid="gemini-setup">
           <p className="font-semibold text-slate-900">Turn on realistic design pictures (Google)</p>
-          <p className="mt-2">Lets reps turn a finished 3D yard design into photo-like pictures (3D view › ✨ Realistic). Google charges about 5¢ a picture, so about 11¢ for the 3D view and top view together, counted in the monthly limit below.</p>
+          <p className="mt-2">Lets reps turn a finished 3D yard design into photo-like pictures (3D view › ✨ Make it realistic). Google charges about 5¢ a picture, so about 11¢ for the 3D view and top view together, counted in the monthly limit below.</p>
           <ol className="mt-2 list-decimal space-y-1 pl-5">
             <li>Go to <a className="text-violet-700 underline" href="https://aistudio.google.com/api-keys" target="_blank" rel="noreferrer">aistudio.google.com</a> and sign in with Ryze&apos;s Google account.</li>
             <li>Click <b>Create API key</b>, name it &quot;RyzeOS&quot;, and copy it.</li>

@@ -1,3 +1,4 @@
+import { rendersReady } from "@/lib/drawing-renders";
 import Link from "next/link";
 import { revalidatePath } from "next/cache";
 import { requireAccess } from "@/lib/auth";
@@ -35,7 +36,7 @@ export default async function AiSettings() {
   const [enabled, budget, spent, byUser, asked, byModel, elevenVoice, elevenModel, speed, elevenList, usage, ourVoice] = await Promise.all([
     getSetting("ai.enabled"), getSetting("ai.monthlyBudget"), monthSpend(),
     db.aiUsage.groupBy({ by: ["userId"], where: { createdAt: { gte: from } }, _sum: { costMicros: true }, orderBy: { _sum: { costMicros: "desc" } } }),
-    db.aiUsage.groupBy({ by: ["userId"], where: { createdAt: { gte: from }, NOT: { model: { startsWith: "tts:" } } }, _count: { _all: true } }),
+    db.aiUsage.groupBy({ by: ["userId"], where: { createdAt: { gte: from }, NOT: [{ model: { startsWith: "tts:" } }, { model: { startsWith: "img:" } }] }, _count: { _all: true } }),
     db.aiUsage.groupBy({ by: ["model"], where: { createdAt: { gte: from } }, _count: { _all: true }, _sum: { costMicros: true } }),
     getSetting("ai.elevenVoice"), getSetting("ai.elevenModel"), getSetting("ai.voiceSpeed"),
     elevenReady() ? elevenVoices() : Promise.resolve(null),
@@ -52,7 +53,8 @@ export default async function AiSettings() {
   const pct = budget ? Math.min(100, Math.round((spent / budget) * 100)) : 100;
   const quick = byModel.filter((x) => x.model.startsWith(QUICK_MODEL)).reduce((a, x) => ({ n: a.n + x._count._all, c: a.c + (x._sum.costMicros ?? 0) / 1e6 }), { n: 0, c: 0 });
   const tts = byModel.filter((x) => x.model.startsWith("tts:")).reduce((a, x) => ({ n: a.n + x._count._all, c: a.c + (x._sum.costMicros ?? 0) / 1e6 }), { n: 0, c: 0 });
-  const deep = { n: questions - quick.n, c: Math.max(spent - quick.c - tts.c, 0) };
+  const pics = byModel.filter((x) => x.model.startsWith("img:")).reduce((a, x) => ({ n: a.n + x._count._all, c: a.c + (x._sum.costMicros ?? 0) / 1e6 }), { n: 0, c: 0 });
+  const deep = { n: questions - quick.n, c: Math.max(spent - quick.c - tts.c - pics.c, 0) };
 
   return (
     <div className="max-w-3xl space-y-6">
@@ -89,10 +91,24 @@ export default async function AiSettings() {
         </div>
       )}
 
+      {!rendersReady() && (
+        <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700" data-testid="gemini-setup">
+          <p className="font-semibold text-slate-900">Turn on realistic design pictures (Google)</p>
+          <p className="mt-2">Lets reps turn a finished 3D yard design into photo-like pictures (3D view › ✨ Make it realistic). Google charges about 5¢ a picture, so about 11¢ for the 3D view and top view together, counted in the monthly limit below.</p>
+          <ol className="mt-2 list-decimal space-y-1 pl-5">
+            <li>Go to <a className="text-violet-700 underline" href="https://aistudio.google.com/api-keys" target="_blank" rel="noreferrer">aistudio.google.com</a> and sign in with Ryze&apos;s Google account.</li>
+            <li>Click <b>Create API key</b>, name it &quot;RyzeOS&quot;, and copy it.</li>
+            <li>Turn on billing for that key (<b>Set up billing</b> next to it) and add a card. The picture maker has no free plan.</li>
+            <li>In Netlify: <b>Site configuration</b>, then <b>Environment variables</b>, then <b>Add a variable</b>. Key: <code className="rounded bg-slate-100 px-1">GEMINI_API_KEY</code>, value: the key. Click <b>Create variable</b>.</li>
+            <li>Go to <b>Deploys</b>, then <b>Trigger deploy</b>, then <b>Deploy site</b>.</li>
+          </ol>
+        </div>
+      )}
+
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-xs text-slate-500">Spent this month</p><p className="text-2xl font-bold">{usd(spent)}</p><p className="text-xs text-slate-500">of {usd(budget)} limit</p></div>
-        <div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-xs text-slate-500">Questions this month</p><p className="text-2xl font-bold">{questions.toLocaleString()}</p><p className="text-xs text-slate-500">{!questions ? "none yet" : spent / questions < 0.01 ? "less than 1¢ each" : `about ${usd(spent / questions)} each`}</p></div>
-        <div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-xs text-slate-500">Quick / deep answers</p><p className="text-2xl font-bold">{quick.n} / {deep.n}</p><p className="text-xs text-slate-500">{usd(quick.c)} Haiku · {usd(deep.c)} Sonnet{tts.n ? ` · ${usd(tts.c)} voice (${tts.n} voice clips)` : ""}</p></div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-xs text-slate-500">Questions this month</p><p className="text-2xl font-bold">{questions.toLocaleString()}</p><p className="text-xs text-slate-500">{!questions ? "none yet" : (spent - pics.c) / questions < 0.01 ? "less than 1¢ each" : `about ${usd((spent - pics.c) / questions)} each`}</p></div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-xs text-slate-500">Quick / deep answers</p><p className="text-2xl font-bold">{quick.n} / {deep.n}</p><p className="text-xs text-slate-500">{usd(quick.c)} Haiku · {usd(deep.c)} Sonnet{tts.n ? ` · ${usd(tts.c)} voice (${tts.n} voice clips)` : ""}{pics.n ? ` · ${usd(pics.c)} realistic pictures (${pics.n})` : ""}</p></div>
       </div>
       <div className="h-2 overflow-hidden rounded-full bg-slate-200"><div className={`h-full ${pct >= 90 ? "bg-red-500" : pct >= 70 ? "bg-amber-500" : "bg-violet-600"}`} style={{ width: `${pct}%` }} /></div>
 

@@ -15,6 +15,18 @@ const ShareImage = registerPlugin<{ share(o: { data: string; filename: string })
 const nativeShare = () => inApp() && Capacitor.isPluginAvailable("ShareImage");
 const b64 = (b: Blob) => new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] ?? ""); r.onerror = rej; r.readAsDataURL(b); });
 
+/** Opens the share sheet with a picture (Save Image, Messages, Mail…). False when this device can't, so the caller shows it another way. */
+export async function sharePicture(file: File) {
+  if (nativeShare()) {
+    try { await ShareImage.share({ data: await b64(file), filename: file.name }); return true; } catch { /* fall through */ }
+  }
+  if (typeof navigator.canShare === "function" && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: file.name.replace(/\.(png|jpg)$/, "") }); return true; }
+    catch (e) { if ((e as Error).name === "AbortError") return true; }
+  }
+  return false;
+}
+
 async function toPng(svg: SVGSVGElement, w: number, h: number): Promise<Blob | null> {
   const xml = new XMLSerializer().serializeToString(svg);
   const img = new Image();
@@ -26,7 +38,7 @@ async function toPng(svg: SVGSVGElement, w: number, h: number): Promise<Blob | n
   return new Promise((res) => c.toBlob(res, "image/png"));
 }
 
-const touchDevice = () => typeof navigator !== "undefined" && (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
+export const touchDevice = () => typeof navigator !== "undefined" && (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
 
 export function SaveDrawingButtons({ svgRef, w, h, filename, version, printLabel = "Print" }: {
   svgRef: RefObject<SVGSVGElement | null>; w: number; h: number; filename: string; version: string; printLabel?: string;
@@ -51,16 +63,7 @@ export function SaveDrawingButtons({ svgRef, w, h, filename, version, printLabel
     return () => { live = false; clearTimeout(t); if (made) URL.revokeObjectURL(made); };
   }, [svgRef, w, h, filename, version]);
 
-  const share = async () => {
-    if (file && nativeShare()) {
-      try { await ShareImage.share({ data: await b64(file), filename }); return true; } catch { /* fall through */ }
-    }
-    if (file && typeof navigator.canShare === "function" && navigator.canShare({ files: [file] })) {
-      try { await navigator.share({ files: [file], title: filename.replace(/\.png$/, "") }); return true; }
-      catch (e) { if ((e as Error).name === "AbortError") return true; }
-    }
-    return false;
-  };
+  const share = async () => (file ? sharePicture(file) : false);
   const save = async () => {
     setMsg("");
     if (!file || !url) { setMsg("The picture is still being made. Try again in a second."); return; }

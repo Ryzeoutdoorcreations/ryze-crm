@@ -3683,7 +3683,7 @@ export function SiteDrawingEditor(p: Props) {
       </div>
       {show3d && <Yard3DView data={{ center: p.data.center, zoom: p.data.zoom, shapes, origin, models }} products={productById} symbols={symbolById}
         stoneColors={p.builder?.bbqChoices.stoneColors?.length ? p.builder.bbqChoices.stoneColors : STONE_COLORS}
-        designs={yardDesigns} canEdit={p.canEdit} onClose={() => setShow3d(false)}
+        designs={yardDesigns} canEdit={p.canEdit} onClose={() => setShow3d(false)} drawing={{ id: p.id, name: `${p.customer.name} - ${name}` }}
         onModels={(m) => { setModels(m); later(); }} onPiece={onPiece3d} />}
       {shotJob && p.builder && (
         <div aria-hidden className="pointer-events-none fixed" style={{ left: -10000, top: 0, width: 800, height: 500 }}>

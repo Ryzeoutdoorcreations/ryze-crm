@@ -7,6 +7,7 @@ import { closeOverdueClocks, locateNewEvents } from "./events";
 import { fillMiles } from "./event-miles";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { db } from "./db";
+import { carterTick } from "./carter/live";
 import { settleSignedDeals } from "./contracts";
 import { moveDeal } from "./sales-flow";
 import { refreshOpenLoans } from "./goodleap";
@@ -66,6 +67,9 @@ export async function runAutomations(userId: string | null = null) {
     await db.automationRule.update({ where: { id: rule.id }, data: { lastRunAt: new Date(), runCount: { increment: moved } } });
     results.push({ rule: rule.name, moved });
   }
+  // Carter: does nothing until the Owner turns him on (Command Center > Carter).
+  const carter = await carterTick().catch((e) => { console.error("carter", e); return null; });
+  if (carter?.taken) results.push({ rule: "Deals Carter took over", moved: carter.taken });
   // Events team: anyone still on the clock after their event closed is clocked out at closing time.
   const clocks = await closeOverdueClocks().catch((e) => { console.error("event clock-outs", e); return 0; });
   if (clocks) results.push({ rule: "Event clock-outs at closing", moved: clocks });

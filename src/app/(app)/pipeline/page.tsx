@@ -39,7 +39,8 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
   const base = { ...everyone, ...(rep ? { ownerId: rep === NO_REP ? null : rep } : {}) };
   const include = { customer: { select: { displayName: true, phone: true } }, owner: { select: { name: true } }, leadSource: { select: { name: true } },
     // "Unconfirmed issued" tag: the deal's upcoming appointment went out without the customer confirming
-    appointments: { where: { status: "confirmed", unconfirmedIssued: true }, take: 1, select: { id: true } } } as const;
+    appointments: { where: { status: "confirmed", unconfirmedIssued: true }, take: 1, select: { id: true } },
+    carterCases: { where: { status: "active" }, take: 1, select: { id: true } } } as const;
   const stages = await db.pipelineStage.findMany({ where: { pipeline: "SALES", key: { notIn: LEAD_STAGES } }, orderBy: { order: "asc" } });
   const closedIds = stages.filter((s) => s.isWon || s.isLost).map((s) => s.id);
   /** By rep: each rep's latest closed deals, so a busy rep doesn't push out everyone else's. */
@@ -66,9 +67,9 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
     const t = sumTotals(totals, who, [s.id]);
     const cards: Card[] = deals.filter((o) => o.stageId === s.id && (!who || (o.ownerId ?? NO_REP) === who)).map((o) => ({
       id: o.id, href: `/customers/${o.customerId}`, title: o.customer.displayName, value: Number(o.value),
-      meta: [o.owner?.name ?? "Unassigned", o.leadSource?.name].filter(Boolean).join(" · "), stageEnteredAt: o.stageEnteredAt.toISOString(),
+      meta: [o.owner?.name ?? (o.carterCases.length ? "Carter" : "Unassigned"), o.leadSource?.name].filter(Boolean).join(" · "), stageEnteredAt: o.stageEnteredAt.toISOString(),
       alert: o.nextActionAt && o.nextActionAt < now ? "Follow-up overdue" : null, phone: o.customer.phone, logCall: true,
-      badge: o.appointments.length ? "⚠ Unconfirmed issued" : null,
+      badge: o.appointments.length ? "⚠ Unconfirmed issued" : o.carterCases.length ? "Carter's deal" : null,
       textHref: onyxText && o.customer.phone && ONYX_TEXT_STAGES.includes(s.key) ? `/texts/${o.customerId}?draft=1` : null,
     }));
     return { id: s.id, name: s.name, color: s.color, closed: s.isWon || s.isLost, staleAfterDays: s.staleAfterDays, count: t.count,

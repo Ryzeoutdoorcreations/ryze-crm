@@ -354,6 +354,7 @@ model Opportunity {
   appointments  Appointment[]
   job           Job?
   contracts     Contract[]
+  carterCases   CarterCase[]
 
   @@index([stageId])
   @@index([customerId])
@@ -3865,4 +3866,65 @@ model MeetingAction {
   taskId      String?
 
   @@index([meetingId])
+}
+
+/// A deal Carter (sales recovery AI) took over after the rep's 72 hours (src/lib/carter/live.ts). One per appointment:
+/// a new completed appointment starts a new 72 hours and a new case.
+model CarterCase {
+  id            String      @id @default(cuid())
+  opportunityId String
+  opportunity   Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+  appointmentId String      @unique
+  /// The deal's rep before Carter. The deal comes off their name when he takes it (David 2026-12-27), and goes back with "Give back"
+  repId         String?
+  /// Whether the rep did the required follow-up by then
+  followUp      String
+  /// A test on the Owner's own phone: really texts that number, even while sending to customers is off
+  test          Boolean     @default(false)
+  /// The customer sounds ready to sign (interested) or asked for a person (person)
+  signal        String?
+  signalAt      DateTime?
+  /// When the Owner and Super Admins got the phone alert about it
+  alertedAt     DateTime?
+  /// active, paused (a person took over) or closed
+  status        String      @default("active")
+  /// Why it was paused or closed
+  reason        String?
+  takenAt       DateTime    @default(now())
+  /// Who gave it to Carter (empty = the hourly automation)
+  takenById     String?
+  closedAt      DateTime?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  messages CarterMessage[]
+
+  @@index([status])
+  @@index([opportunityId])
+}
+
+/// A text Carter wrote. Nothing goes out until a person approves it and sending is turned on.
+model CarterMessage {
+  id            String     @id @default(cuid())
+  caseId        String
+  case          CarterCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  /// The checkpoint day it belongs to (1, 3, 7…); empty for an answer to the customer
+  step          Int?
+  /// The customer's text it answers
+  replyToId     String?    @unique
+  body          String
+  /// draft, approved (waiting for contact hours), sending, sent, skipped, cancelled or failed
+  status        String     @default("draft")
+  error         String?
+  sendAt        DateTime?
+  sentAt        DateTime?
+  decidedById   String?
+  decidedAt     DateTime?
+  textMessageId String?
+  /// What writing it cost, in millionths of a dollar
+  costMicros    Int        @default(0)
+  createdAt     DateTime   @default(now())
+
+  @@unique([caseId, step])
+  @@index([status, sendAt])
 }

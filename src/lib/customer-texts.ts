@@ -102,7 +102,7 @@ type Incoming = { ghlMessageId?: string | null; conversationId?: string | null; 
   body: string; media?: string[]; status?: string | null; error?: string | null; sentAt: Date; userId?: string | null;
   /** Typed by someone on the team in GoHighLevel (not a workflow, campaign or API send): counts as a try on an open lead */ byPerson?: boolean };
 
-const STOP = /^\s*(stop|stopall|unsubscribe|cancel|end|quit)\s*[.!]?\s*$/i;
+export const STOP = /^\s*(stop|stopall|unsubscribe|cancel|end|quit)\s*[.!]?\s*$/i;
 const START = /^\s*(start|unstop|yes start)\s*[.!]?\s*$/i;
 
 /**
@@ -253,12 +253,12 @@ export async function syncRecentTexts(via = "timer") {
 
 // ── Sending ────────────────────────────────────────────────────────────────────
 
-/** Sends a text to a customer and saves it on their conversation. */
-export async function sendCustomerText(customerId: string, body: string, userId: string | null, media?: string[]) {
+/** Sends a text to a customer and saves it on their conversation. `practiceOk`: a practice customer standing in for the Owner's own phone (Carter's test). */
+export async function sendCustomerText(customerId: string, body: string, userId: string | null, media?: string[], practiceOk = false) {
   const text = body.trim();
   if (!text && !media?.length) throw new Error("Type a message or add a picture.");
   const c = await db.customer.findUnique({ where: { id: customerId }, select: { phone: true, displayName: true, ghlContactId: true, textOptOut: true, isTest: true } });
-  if (c?.isTest) throw new Error("This is a practice customer, so no text was sent.");
+  if (c?.isTest && !practiceOk) throw new Error("This is a practice customer, so no text was sent.");
   if (!c?.phone) throw new Error("This customer has no phone number.");
   if (c.textOptOut) throw new Error(`${c.displayName} texted STOP, so texts to them are blocked. They can text START to Ryze's number to turn texts back on.`);
   const phone = e164(c.phone) ?? c.phone;

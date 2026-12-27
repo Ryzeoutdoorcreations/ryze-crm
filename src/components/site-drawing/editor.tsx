@@ -2992,6 +2992,15 @@ export function SiteDrawingEditor(p: Props) {
         {sel.kind === "area" && (RAISE_CATS.includes(sel.category) || hasFillItem(sel, productById) || ((sel.category === "outline" || sel.category === "reference") && !!sel.fill)) && (
           <RaiseBox raise={sel.raise ?? null} wallIn={wallAround(sel)} canEdit={p.canEdit} fill={hasFillItem(sel, productById)} onRaise={(inches) => update(sel.id, { raise: inches })} />)}
 
+        {sel.kind === "area" && sel.category === "house" && (
+          <div className="rounded-xl border border-stone-200 bg-stone-50 p-3" data-testid="house-stories">
+            <h3 className="mb-1 text-sm font-bold text-slate-900">House</h3>
+            <p className="mb-2 text-xs text-slate-500">How tall View in 3D builds it. Doors stay on the ground floor.</p>
+            <div className="grid grid-cols-2 gap-2">{([[1, "1 story"], [2, "2 story"]] as const).map(([v, l]) => (
+              <button key={v} type="button" disabled={!p.canEdit} onClick={() => update(sel.id, { stories: v === 2 ? 2 : null })} aria-pressed={(sel.stories ?? 1) === v}
+                className={`rounded-xl px-3 py-3 text-sm font-semibold ${(sel.stories ?? 1) === v ? "bg-stone-800 text-white" : "bg-white text-stone-700 ring-1 ring-stone-300"}`}>{l}</button>))}</div>
+          </div>)}
+
         {sel.kind === "area" && sel.category === "patio" && (
           <div className="rounded-xl border border-stone-200 bg-stone-50 p-3" data-testid="patio-roof">
             <h3 className="mb-1 text-sm font-bold text-slate-900">Patio roof</h3>

@@ -158,12 +158,15 @@ function doorsOn(pts: XY[], closed: boolean, doors: YardDoor[], taken: Set<strin
 }
 
 /** A house from its outline: stucco walls with windows and doors, and a hip roof (sloped all round, eaves past the walls). */
-function buildHouse(raw: XY[], doors: YardDoor[] = [], taken = new Set<string>()) {
+function buildHouse(raw: XY[], doors: YardDoor[] = [], taken = new Set<string>(), stories = 1) {
   const g = new THREE.Group(), pts = dedupe(raw);
   g.name = "house"; // the real yard already has the house: left out of "View in your yard" (src/lib/ar-view.ts)
   if (pts.length < 3) return g;
   const mine = doorsOn(pts, true, doors, taken);
-  g.add(shadowed(slab(pts, [], WALL_H, 0, mat(STUCCO), mat(STUCCO))));
+  // a 2 story house (David 2026-12-26): a second floor of walls on top, a trim band between the floors, windows on both
+  const H = WALL_H * stories;
+  g.add(shadowed(slab(pts, [], H, 0, mat(STUCCO), mat(STUCCO))));
+  if (stories > 1) g.add(band(offsetPoly(pts, -0.12), true, 0.25, 0.5, WALL_H - 0.25, () => mat("#f1ece4")));
   // windows: one every ~11 ft on walls 7 ft or longer
   const glass = mat("#4a5c6e", { roughness: 0.2, metalness: 0.3 }), trim = mat("#f6f3ee");
   const inward = offsetPoly(pts, 1);
@@ -178,13 +181,16 @@ function buildHouse(raw: XY[], doors: YardDoor[] = [], taken = new Set<string>()
     const count = L < 7 ? 0 : Math.max(1, Math.floor(L / 11));
     for (let k = 0; k < count; k++) {
       const t = (k + 0.5) / count;
-      if (mine.some((d) => d.edge === i && L * t + 2.3 > d.s0 && L * t - 2.3 < d.s1)) continue; // no window where a door is
       const px = a[0] + ux * L * t, pz = a[1] + uz * L * t, yaw = -Math.atan2(uz, ux);
-      const fr = new THREE.Mesh(new THREE.BoxGeometry(3.6, 4.6, 0.12), trim); fr.position.set(px + nx * 0.04, 4.6, pz + nz * 0.04); fr.rotation.y = yaw; g.add(fr);
-      const gl = new THREE.Mesh(new THREE.BoxGeometry(3.1, 4.1, 0.12), glass); gl.position.set(px + nx * 0.08, 4.6, pz + nz * 0.08); gl.rotation.y = yaw; g.add(gl);
+      const door = mine.some((d) => d.edge === i && L * t + 2.3 > d.s0 && L * t - 2.3 < d.s1); // no window where a door is (upstairs still gets one)
+      for (let f = door ? 1 : 0; f < stories; f++) {
+        const y = 4.6 + f * WALL_H;
+        const fr = new THREE.Mesh(new THREE.BoxGeometry(3.6, 4.6, 0.12), trim); fr.position.set(px + nx * 0.04, y, pz + nz * 0.04); fr.rotation.y = yaw; g.add(fr);
+        const gl = new THREE.Mesh(new THREE.BoxGeometry(3.1, 4.1, 0.12), glass); gl.position.set(px + nx * 0.08, y, pz + nz * 0.08); gl.rotation.y = yaw; g.add(gl);
+      }
     }
   }
-  g.add(hipRoof(pts, EAVE, WALL_H));
+  g.add(hipRoof(pts, EAVE, H));
   return g;
 }
 
@@ -570,7 +576,7 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
       if (s.kind === "text" || k === "dimension" || k === "demo" || k === "drip" || k === "pergola" || k === "kitchen3d") continue;
       if (s.kind === "area") {
         if (pts.length < 3) continue;
-        if (k === "house") { houses.push(pts); yard.add(buildHouse(pts, doors, doorsTaken)); continue; }
+        if (k === "house") { houses.push(pts); yard.add(buildHouse(pts, doors, doorsTaken, s.stories === 2 ? 2 : 1)); continue; }
         if (k === "patio") { patios.push({ id: s.id, pts, roof: s.roof === "pitch" ? "pitch" : "flat", skip: s.noPosts ?? [] }); continue; }
         if (k === "cutout") { // a pool or anything that's already there
           // sits above every flat surface, so it shows whatever it was drawn on top of

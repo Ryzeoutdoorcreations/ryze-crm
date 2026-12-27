@@ -27,7 +27,13 @@ export async function moveDeal(opportunityId: string, stageId: string, who: Who 
   if (stage.pipeline !== "SALES") throw new Error("Not a sales stage");
   if (opp.stageId === stageId) return null;
   // Closed deals only move by hand; automatic triggers skip them.
-  if (forwardOnly && (opp.stage.isWon || opp.stage.isLost || opp.stage.order >= stage.order)) return null;
+  if (forwardOnly) {
+    if (opp.stage.isWon || opp.stage.isLost) return null;
+    // Rehash sits last on the board but isn't further along than Follow-Up: a Rehash deal that gets approved, signed or
+    // paid has to move on to Contract Pending, Deposit Pending… like any other.
+    const at = opp.stage.key === "rehash" ? (await salesStage("follow_up")).order : opp.stage.order;
+    if (at >= stage.order) return null;
+  }
   const closing = stage.isWon || stage.isLost;
   await db.$transaction([
     db.opportunity.update({ where: { id: opportunityId }, data: {

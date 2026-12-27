@@ -597,10 +597,11 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
         if (pts.length < 2) continue;
         if (k === "door") continue; // built into the house or wall it's on
         if (k === "structure") {
-          // a wall drawn with the Wall tool is a 6 ft yard wall (David 2026-12-06); one with a door on it is a house wall (9 ft)
+          // a wall drawn with the Wall tool is a 6 ft yard wall (David 2026-12-06); one with a door on it, or marked as the house, is a house wall (9 ft)
           const on = doorsOn(pts, false, doors, doorsTaken);
-          const wall = band(pts, false, 0.5, on.length ? WALL_H : YARD_WALL_H, 0, () => mat(STUCCO));
-          if (on.length) wall.name = "house"; // a house wall: already there, so not in "View in your yard"
+          const isHouse = on.length > 0 || !!s.houseWall;
+          const wall = band(pts, false, 0.5, isHouse ? WALL_H : YARD_WALL_H, 0, () => mat(STUCCO));
+          if (isHouse) wall.name = "house"; // a house wall: already there, so not in "View in your yard"
           yard.add(wall);
           // a door on a hand-drawn wall shows on both faces
           for (const d of on) {

@@ -70,6 +70,8 @@ export type Shape = {
   wallColor?: string | null;
   /** Block walls (David 2026-12-03): how tall the wall is, in inches. Blocks stack 4" a layer, so 24" = 6 layers. Unset = 24". */
   wallH?: number | null;
+  /** "Wall" lines (category structure): a side of the yard outline marked as the house, so View in 3D builds it house high (David 2026-12-26) */
+  houseWall?: boolean;
   /** Stacked stone facing on a masonry (CMU) wall (David 2026-12-15): which face gets stone ("front" = the left side walking
    *  the wall the way it was drawn) and the stone colour's name. Unset = no stone. */
   stone?: { face: StoneFace; color: string } | null;
@@ -482,6 +484,7 @@ export function cleanDrawing(raw: unknown): DrawingData {
       ...(typeof s.rot === "number" && Number.isFinite(s.rot) && s.rot % 360 !== 0 ? { rot: ((s.rot % 360) + 360) % 360 } : {}),
       ...(s.from && typeof s.from === "object" && typeof s.from.category === "string" && CATEGORIES.some((c) => c.key === s.from?.category) ? { from: { category: s.from.category, label: str(s.from.label, 80) } } : {}),
       ...(typeof s.wallColor === "string" && WALL_COLORS.some((c) => c.key === s.wallColor) ? { wallColor: s.wallColor } : {}),
+      ...(s.houseWall === true && s.category === "structure" ? { houseWall: true } : {}),
       ...(isDoorType(s.doorType) ? { doorType: s.doorType } : {}),
       ...(s.kind === "count" && isPlantModel(s.plant) ? { plant: s.plant } : {}),
       ...(s.roof === "flat" || s.roof === "pitch" ? { roof: s.roof } : {}),

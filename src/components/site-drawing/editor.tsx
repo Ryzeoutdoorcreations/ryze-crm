@@ -23,6 +23,8 @@ import { useRouter } from "next/navigation";
 import { CATEGORIES, categoryOf, categoryForProduct, dashArray, fmtMeasure, footprintFt, isOutline, isReference, itemQty, LINE_COLORS, measureAll, ROLL_FT, symbolFt,
   UNIT_OF, OPS_ITEM, drawOf, START_TOOLS, perOf, finishQty, rollSpec, ownInstall, overOf, palletOf, withOverage, isInstallFor, bestInstallFor, isTurfItem, isTurfInstall, turfLinePrice, turfRolls, coversOf, cutOut, turfRollsXY, rollsText, OPS_FALLBACK, surfaceRank, topFirst, layerCategory, blockOf, wallBlocks, blocksBought, blockLinePrice, isWallInstall, wallHeightText, WALL_H_DEFAULT, WALL_COLORS, wallColor, stoneOf, stoneWallH, stoneSqft, stoneGroups, stoneNote, STONE_LINE_NAME, capOf, capsFor, capGroups, capLineName, capColor, isCmuWall, isFillItem, fillAmount, FILL_IN_DEFAULT, STONE_COLORS, STONE_FACES, STONE_FACE_LABEL, type StoneFace, fringeSqFt, FRINGE_FT_DEFAULT, type Basis, type DrawingData, type DrawFill, type DrawSymbol, type LineLook, type ProductDraw, type Pt, type SatFit, type TraceFit, type Shape, type ShapeItem, type ShapeKind, fillKey } from "@/lib/site-drawing";
 import { parseMoasure, placeFlat, UNIT_FT, type Imported, type Unit } from "@/lib/moasure-import";
+import { clearMeasure, hasCameraMeasure, measureWithCamera, pendingMeasure, squareDeg, type CameraResult, type PlanShape } from "@/lib/camera-measure";
+import { CameraPanel } from "./camera-panel";
 import { enqueue, findQueued, isNetworkError, OUTBOX_EVENT, removeOutbox } from "@/lib/offline/outbox";
 import { findDrawingSpot, saveDrawing, saveDrawingPicture, makeQuoteFromDrawing, saveKit, copyDrawing, deleteDrawing, saveSymbol, saveLineLook, saveDrawingTrace, removeDrawingTrace } from "@/app/(app)/drawings/actions";
 import { readTraceFile } from "./trace-image";
@@ -126,10 +128,10 @@ function PatioChip({ on, onClick }: { on: boolean; onClick: () => void }) {
 }
 type Tool = "select" | "multi" | "erase" | "trim" | "lines" | "arc" | "pen" | "rect" | "circle" | "wall" | "symbol" | "fill" | "distance" | "text" | "callout" | "roll" | "calibrate" | "door" | "imgcal" | "imgmove";
 type Group = "draw" | "fill" | "measure" | "annotate" | "multi" | "edit" | "product";
-type Panel = "none" | "shape" | "list" | "quote" | "import" | "products" | "library";
+type Panel = "none" | "camera" | "shape" | "list" | "quote" | "import" | "products" | "library";
 /** What the next drawn shape becomes: a price book product's type (ArcSite: pick the product, then draw it), or a measurement. */
 type DrawAs = { category?: string; productId?: string; measure?: boolean };
-type ImportRow = { name: string; closed: boolean; include: boolean; category: string; flat?: [number, number][]; geo?: Pt[] };
+type ImportRow = { name: string; closed: boolean; include: boolean; category: string; flat?: [number, number][]; geo?: Pt[]; arcPts?: number[] };
 /** `apex`: a curved side's length, written just off the middle of the curve (no dimension line) */
 type Dim = { a: XY; b: XY; text: string; color: string; off: number; h?: string; apex?: XY };
 type Live = { preview?: Record<string, XY[]>; size?: Record<string, number>; guides?: Seg[]; dims?: Dim[]; loupe?: XY | null; hover?: XY | null;
@@ -213,10 +215,11 @@ const ICON = {
   front: "M8 8h12v12H8zM4 4h10v3M4 4v10h3",
   calibrate: "M3 17L17 3l4 4L7 21zM7 13l2 2M10 10l2 2M13 7l2 2",
   search: "M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l5 5",
+  camera: "M4 8h3l2-3h6l2 3h3v11H4zM12 10a3.2 3.2 0 100 6.4 3.2 3.2 0 000-6.4z",
   erase: "M7 21h10M5.5 15.5l8.5-8.5 5 5-6 6H8zM9.5 11.5l5 5",
   cut: "M6 5a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM6 14a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM8.2 8.8L20 17M8.2 15.2L20 7",
 };
-type ToolDef = { key: Tool | "moasure" | "image"; label: string; icon: string; measure?: boolean };
+type ToolDef = { key: Tool | "moasure" | "camera" | "image"; label: string; icon: string; measure?: boolean };
 const MENUS: Record<Exclude<Group, "product">, ToolDef[]> = {
   draw: [
     { key: "lines", label: "Continuous Lines", icon: ICON.lines },
@@ -225,6 +228,7 @@ const MENUS: Record<Exclude<Group, "product">, ToolDef[]> = {
     { key: "rect", label: "Rectangle", icon: ICON.rect },
     { key: "circle", label: "Circle", icon: ICON.circle },
     { key: "symbol", label: "Symbols", icon: ICON.symbol },
+    { key: "camera", label: "Measure with camera (test)", icon: ICON.camera },
     { key: "moasure", label: "Measure with Moasure app", icon: ICON.moasure },
     { key: "image", label: "Add image (Moasure layout, plan)", icon: ICON.image },
   ],
@@ -470,7 +474,19 @@ export function SiteDrawingEditor(p: Props) {
   const [panel, setPanel] = useState<Panel>("none");
   /** "phone": no signal, so the latest version is saved on this phone and uploads later (src/lib/offline) */
   const [save, setSave] = useState<"saved" | "saving" | "dirty" | "error" | "phone">("saved");
-  const [imp, setImp] = useState<{ file: string; rows: ImportRow[]; unit: Unit; unitKnown: boolean; kind: Imported["kind"]; error?: string } | null>(null);
+  const [imp, setImp] = useState<{ file: string; rows: ImportRow[]; unit: Unit; unitKnown: boolean; kind: Imported["kind"]; error?: string; /** measured with the camera: how, for the shape's notes */ camera?: string } | null>(null);
+  /** Measure with camera (David 2026-12-26): what the app measured, until it's placed. Only in app builds that have the camera screen. */
+  const [cam, setCam] = useState<CameraResult | null>(null);
+  /** Marking the sides of an outline as house or yard wall (David 2026-12-26): the outline being marked */
+  const [marking, setMarking] = useState<string | null>(null);
+  const [canCamera, setCanCamera] = useState(false);
+  useEffect(() => {
+    if (!p.canEdit || p.mode === "symbol" || !hasCameraMeasure()) return;
+    setCanCamera(true);
+    let on = true;
+    pendingMeasure(p.id).then((r) => { if (on && r) { setCam(r); setPanel("camera"); } }).catch(() => { /* nothing kept */ });
+    return () => { on = false; };
+  }, [p.id, p.canEdit, p.mode]);
   const [placing, setPlacing] = useState<{ deg: number } | null>(null);
   const [kits, setKits] = useState(p.kits);
   const [target, setTarget] = useState(p.linked?.status === "draft" ? "auto" : "new");
@@ -1621,6 +1637,7 @@ export function SiteDrawingEditor(p: Props) {
   const cancelDraw = () => { setTool("select"); setDraft([]); setDrawAs({}); setLive({}); symbolShape.current = null; };
   const startTool = (def: ToolDef) => {
     setMenu(null); setDraft([]); setLive({});
+    if (def.key === "camera") { cancelDraw(); pick([]); if (cam) setPanel("camera"); else void openCamera(); return; }
     if (def.key === "moasure") { fileInput.current?.click(); return; }
     if (def.key === "image") { cancelDraw(); pick([]); if (trace) setBgMenu("image"); else traceInput.current?.click(); return; }
     pick([], panel === "products" ? "products" : "none");
@@ -1863,6 +1880,51 @@ export function SiteDrawingEditor(p: Props) {
     else setTool(tool === "rect" || tool === "lines" || tool === "pen" ? tool : "fill");
   };
 
+  /**
+   * Sides (David 2026-12-26): the camera walks one line around the yard and house, then the rep taps each side to say what's
+   * there. A marked side gets its own Wall line on top of the outline, so doors, 3D and the picture treat it like any wall.
+   */
+  const markable = (s: Shape) => s.kind === "area" && !s.circle && !s.lock && !s.design;
+  const markedSides = (s: Shape) => {
+    const pts = ptsOf(s.id), same = (a: XY, b: XY) => dist(a, b) < 0.1;
+    return sidesOf(pts, true, s.arcPts).map((sd) => {
+      const run = [sd.a, ...sd.inner, sd.b].map((i) => pts[i]), A = run[0], B = run[run.length - 1];
+      const line = shapes.find((x) => { if (x.kind !== "line" || x.category !== "structure") return false;
+        const q = ptsOf(x.id), a = q[0], b = q[q.length - 1]; return q.length === run.length && ((same(a, A) && same(b, B)) || (same(a, B) && same(b, A))); }) ?? null;
+      return { sd, run, line };
+    });
+  };
+  /** Nothing → House → Yard wall → nothing */
+  const markSide = ({ run, line }: ReturnType<typeof markedSides>[number]) => {
+    if (!line) {
+      commit([...shapes, { id: rid(), kind: "line", category: "structure", label: "House wall", houseWall: true, points: run.map(frame.toLL), items: [],
+        ...(run.length > 2 ? { arcPts: run.slice(1, -1).map((_, i) => i + 1) } : {}) }]);
+    } else if (line.houseWall) commit(shapes.map((x) => (x.id === line.id ? { ...x, houseWall: undefined, label: "Yard wall" } : x)));
+    else commit(shapes.filter((x) => x.id !== line.id));
+  };
+  /** Outlines inside the one being marked (a traced pool, a planter): one tap makes it the pool, another puts it back. */
+  const poolish = (yard: Shape) => shapes.filter((s) => s.id !== yard.id && s.kind === "area" && !s.design && !s.fill && (s.category === "outline" || s.category === "cutout")
+    && pointInPoly(centroid(ptsOf(s.id)), ptsOf(yard.id)));
+  const markPool = (s: Shape) => commit(shapes.map((x) => (x.id !== s.id ? x : x.category === "cutout" ? { ...x, category: "outline", label: baseName("outline"), subtractFrom: null } : { ...x, category: "cutout", label: "Pool" })));
+  const markShape = marking && tool === "select" && !placing && !selIds.length ? shapes.find((s) => s.id === marking && markable(s)) : undefined;
+
+  const openCamera = async () => {
+    try {
+      const r = await measureWithCamera(p.id);
+      if (r) { setCam(r); setPanel("camera"); }
+    } catch (e) { setProblem(e instanceof Error && e.message ? e.message : "Couldn't open the camera. Try again."); }
+  };
+  const dropCamera = () => { setCam(null); void clearMeasure().catch(() => { /* it's offered again next time */ }); };
+  const placeCamera = (list: PlanShape[], note: string) => {
+    setImp({ file: "camera", kind: "flat", unit: "ft", unitKnown: true, camera: note,
+      rows: list.map((x) => ({ name: x.name, closed: x.closed, include: true, category: x.closed ? "outline" : "line_outline", flat: x.points, arcPts: x.arcPts })) });
+    setPlacing({ deg: squareDeg(list) }); setPanel("none"); setSelIds([]);
+    // Show all of it while it's being lined up.
+    const xs = list.flatMap((x) => x.points.map((q) => q[0])), ys = list.flatMap((x) => x.points.map((q) => q[1]));
+    const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys), v = viewRef.current;
+    fitTo([[v.cx - w / 2, v.cy - h / 2], [v.cx + w / 2, v.cy + h / 2]]);
+  };
+
   const onFile = async (f: File | undefined) => {
     if (!f) return;
     try {
@@ -1881,11 +1943,13 @@ export function SiteDrawingEditor(p: Props) {
       const kind: ShapeKind = r.closed && geoPts[k].length >= 3 ? "area" : "line";
       const cat = categoryOf(r.category).kind === kind ? r.category : kind === "area" ? "outline" : "line_outline";
       const label = /^(layer|outline|path)\s*\d+$/i.test(r.name.trim()) || !r.name.trim() ? baseName(cat) : r.name;
-      return { id: rid(), kind, category: cat, label, points: geoPts[k], items: isReference(cat) ? [] : (kits[cat] ?? []).filter((i) => productById.has(i.productId)), notes: `From Moasure (${imp?.file ?? "file"})` };
+      return { id: rid(), kind, category: cat, label, points: geoPts[k], ...(r.arcPts?.length ? { arcPts: r.arcPts } : {}), items: isReference(cat) ? [] : (kits[cat] ?? []).filter((i) => productById.has(i.productId)), notes: imp?.camera ?? `From Moasure (${imp?.file ?? "file"})` };
     });
     commit([...shapes, ...added]);
+    if (imp?.camera) { dropCamera(); setMarking(added[0]?.id ?? null); }
     setImp(null); setPlacing(null); setPanel("none");
     const pts = added.flatMap((s) => s.points.map(frame.toFt));
+    if (imp?.camera && pts.length) { const b = bbox(pts); pts.push([b.x0, b.y1 + (b.y1 - b.y0) * 0.15]); } // room for the "Tap a side" bar
     if (pts.length) setTimeout(() => fitTo(pts), 50);
   };
   // Moasure outline being lined up: it stays in the middle of the screen while the drawing moves under it.
@@ -3299,7 +3363,7 @@ export function SiteDrawingEditor(p: Props) {
       {railBtn("annotate", "Annotate", ICON.annotate, menu === "annotate" || activeDef?.group === "annotate", () => openGroup("annotate"))}
       {railBtn("edit", "Erase", ICON.erase, menu === "edit" || activeDef?.group === "edit", () => openGroup("edit"))}
     </nav>);
-  const menuDefs = (menu === "product" ? (product ? productTools(product, p.canKits) : []) : menu ? MENUS[menu] : []).filter((d) => !(symbolMode && d.key === "moasure"));
+  const menuDefs = (menu === "product" ? (product ? productTools(product, p.canKits) : []) : menu ? MENUS[menu] : []).filter((d) => !(symbolMode && d.key === "moasure") && (d.key !== "camera" || canCamera));
   const flyout = menu && (
     <div className={`absolute inset-x-2 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-[1004] rounded-2xl bg-white/97 p-2 shadow-2xl md:inset-x-auto md:bottom-auto md:w-auto md:min-w-[17rem] md:bg-white/95 ${menu === "product" ? "md:left-1/2 md:top-16 md:-translate-x-1/2" : "md:right-[6.25rem] md:top-3"}`}
       role="menu" aria-label={GROUP_NAME[menu]}>
@@ -3627,6 +3691,7 @@ export function SiteDrawingEditor(p: Props) {
               {barAction("move", "Move", ICON.move, () => setFlash("Drag the shape, or the ✥ in its middle, to move it."))}
               {!(sel?.kind === "text") && barAction("rotate", "Rotate", ICON.rotate, () => setPop(pop === "turn" ? null : "turn"), pop === "turn" ? "text-orange-600" : "text-slate-700")}
               {selected.some((s) => s.kind === "area") && barAction("fillpick", "Fill", ICON.fill, () => setPop(pop === "fillpick" ? null : "fillpick"), pop === "fillpick" ? "text-orange-600" : "text-slate-700")}
+              {sel && markable(sel) && !symbolMode && barAction("sides", "House / Walls", ICON.areaPoly, () => { setMarking(sel.id); pick([]); })}
               {sel && bendable(sel) && barAction("curve", "Curve", ICON.arc, () => { setArcNew(sel.id); pick([]); setDrawAs({}); setDraft([]); setLive({}); setTool("arc"); setFlash("Drag the blue dot on any side to curve it."); })}
               {selected.some(styleable) && barAction("line", "Line", ICON.lineStyle, () => setPop(pop === "style" ? null : "style"), pop === "style" ? "text-orange-600" : "text-slate-700")}
               {selected.some(isTurfShape) && barAction("rolls", "Rolls", ICON.roll, () => setPop(pop === "rolls" ? null : "rolls"), pop === "rolls" ? "text-orange-600" : "text-slate-700")}
@@ -3650,6 +3715,27 @@ export function SiteDrawingEditor(p: Props) {
           </div>)}
         {flash && panel !== "products" && <div className="absolute left-1/2 top-[4.6rem] z-[1002] max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-xl bg-slate-900/90 px-4 py-2 text-sm text-white shadow-xl md:-ml-[2.9rem]" aria-live="polite">{flash}</div>}
 
+        {markShape && <>
+          <div className="pointer-events-none absolute inset-0 z-[5] overflow-hidden md:right-[5.75rem]">
+            {markedSides(markShape).filter((m) => m.sd.len * view.s > 26).map((m) => {
+              const [x, y] = toS(m.sd.apex), what = !m.line ? "" : m.line.houseWall ? "House" : "Yard wall";
+              return <button key={m.sd.k} onClick={() => markSide(m)} style={{ left: x, top: y }} data-testid="side-mark" aria-label={`Side ${m.sd.k + 1}: ${what || "not marked"}`}
+                className="pointer-events-auto absolute flex h-11 min-w-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center">
+                <span className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold shadow-md ring-1 ${m.line?.houseWall ? "bg-orange-600 text-white ring-orange-700" : m.line ? "bg-slate-700 text-white ring-slate-800" : "bg-white text-slate-700 ring-slate-300"}`}>{what || "＋"}</span></button>;
+            })}
+            {poolish(markShape).map((s) => {
+              const [x, y] = toS(centroid(ptsOf(s.id))), on = s.category === "cutout";
+              return <button key={s.id} onClick={() => markPool(s)} style={{ left: x, top: y }} data-testid="pool-mark" aria-pressed={on}
+                className="pointer-events-auto absolute flex h-11 min-w-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center">
+                <span className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold shadow-md ring-1 ${on ? "bg-sky-600 text-white ring-sky-700" : "bg-white text-slate-700 ring-slate-300"}`}>{on ? "Pool" : "Pool?"}</span></button>;
+            })}
+          </div>
+          <div className={`${bottomSpot} flex w-max max-w-[calc(100%-1rem)] items-center gap-3 rounded-2xl bg-white p-3 shadow-2xl`} data-testid="side-bar">
+            <p className="text-sm text-slate-700"><b>Tap a side:</b> once for house, twice for yard wall.</p>
+            <button onClick={() => setMarking(null)} className={`${btn} shrink-0 bg-violet-700 text-white`}>✓ Done</button>
+          </div>
+        </>}
+
         {/* Lining up a Moasure outline */}
         {placing && (
           <div className="absolute inset-x-3 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-[1003] mx-auto max-w-xl rounded-2xl bg-white p-4 shadow-2xl">
@@ -3663,7 +3749,7 @@ export function SiteDrawingEditor(p: Props) {
             </div>
             <p className="mt-1 text-center text-xs tabular-nums text-slate-500">Turned {placing.deg}°</p>
             <div className="mt-3 flex gap-2">
-              <button onClick={() => { setPlacing(null); setPanel("import"); }} className={`${btn} flex-1 border border-slate-300`}>Back</button>
+              <button onClick={() => { setPlacing(null); if (imp?.camera) { setImp(null); setPanel("camera"); } else setPanel("import"); }} className={`${btn} flex-1 border border-slate-300`}>Back</button>
               <button onClick={() => placed && addImported(placed.pts, placed.rows)} className={`${btn} flex-[2] bg-violet-700 text-white`}>Place it here</button>
             </div>
           </div>)}
@@ -3674,6 +3760,10 @@ export function SiteDrawingEditor(p: Props) {
         {panel === "list" && listPanel}
         {panel === "quote" && quotePanel}
         {panel === "import" && importPanel}
+        {panel === "camera" && cam && (
+          <SidePanel title="Measured with camera" sub="Test version. Check it against Moasure before you quote from it." onClose={() => setPanel("none")}>
+            <CameraPanel key={cam.at} result={cam} onPlace={placeCamera} onAgain={() => void openCamera()} onDiscard={() => { dropCamera(); setPanel("none"); }} />
+          </SidePanel>)}
         {pad && <LengthPad key={pad.title} pad={pad} onClose={() => setPad(null)} />}
 
         {problem && (

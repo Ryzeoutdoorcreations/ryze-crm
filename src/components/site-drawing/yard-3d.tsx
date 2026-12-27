@@ -24,6 +24,9 @@ import { bbqPieces, boxCenter, modelSpot, pergolaPieces, turnedCenter } from "@/
 import { plantModelOf } from "@/lib/plant-models";
 import { plantMesh, puttingFlag } from "./plants-3d";
 import { libObjectModel } from "./library-3d";
+import { RealisticPanel } from "./realistic";
+import { fitCamera, yardLabels, facingYard, type Tag } from "./realistic-shot";
+import { designKeyOf, GUIDE_H, GUIDE_W, type RenderLabel, type RenderView } from "@/lib/realistic";
 import { doorDef, doorOnWall, nearestWall, type DoorDef } from "@/lib/house-doors";
 
 export type YardProduct = SwatchProduct & { name: string; unit: string; section?: string | null; symbol?: string | null; draw?: ProductDraw | null };
@@ -428,23 +431,28 @@ function autoSpot(kind: Kind, shapes: Shape[], ft: Map<string, XY[]>, products: 
 }
 
 type ViewName = "corner" | "top" | "eye";
+/** A plain picture of the yard for the realistic one to be painted from, and where its measurements go. */
+export type YardShot = { view: RenderView; image: string; labels: RenderLabel[] };
 
-export function Yard3DView({ data, products, symbols, designs, canEdit, onModels, onPiece, onClose, stoneColors = STONE_COLORS, backLabel = "Drawing" }: {
+export function Yard3DView({ data, products, symbols, designs, canEdit, onModels, onPiece, onClose, stoneColors = STONE_COLORS, backLabel = "Drawing", drawing }: {
   data: DrawingData; products: Map<string, YardProduct>; symbols: Map<string, DrawSymbol>; designs: YardDesigns; canEdit: boolean;
   /** Stacked stone colours for stone-faced walls (Settings › BBQ island designer) */
   stoneColors?: { name: string; hex: string; img?: string }[];
   onModels: (m: ModelSpot[]) => void; onPiece?: (m: PieceMove) => void; onClose: () => void;
   /** The close button's words (the customer portal says "My Design") */
   backLabel?: string;
+  /** Set for the team: "Realistic" makes photo-like pictures of this drawing (David 2026-12-26) */
+  drawing?: { id: string; name: string };
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const api = useRef<{ view: (v: ViewName) => void; turn: (deg: number) => void; reset: () => void; remove: () => void; restore: (k: Kind) => void; picture: () => string | null; yard: () => THREE.Object3D } | null>(null);
+  const api = useRef<{ view: (v: ViewName) => void; turn: (deg: number) => void; reset: () => void; remove: () => void; restore: (k: Kind) => void; picture: () => string | null; yard: () => THREE.Object3D; shots: (mine: boolean) => YardShot[] } | null>(null);
   const [removed, setRemoved] = useState<Kind[]>([]);
   const [selected, setSelected] = useState<MKey | null>(null);
   const [pieceLabel, setPieceLabel] = useState<Record<MKey, string>>({});
   const [hasPlants, setHasPlants] = useState(false);
   const [failed, setFailed] = useState(false);
   const [notes, setNotes] = useState<string[]>([]);
+  const [realistic, setRealistic] = useState(false);
   const latest = useRef({ onModels, onPiece, selected }); latest.current = { onModels, onPiece, selected };
 
   useEffect(() => {
@@ -885,6 +893,25 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
       },
       restore: (k) => { if (!models.has(k)) return; models.get(k)!.visible = true; gone.delete(k); setRemoved(([...gone].filter(isKind)) as Kind[]); select(k); save(); boxHelper.setFromObject(models.get(k)!); },
       yard: () => yard,
+      shots: (mine) => {
+        const own = camera.clone(), size = renderer.getSize(new THREE.Vector2()), ratio = renderer.getPixelRatio(), box = boxHelper.visible;
+        boxHelper.visible = false; renderer.setPixelRatio(1); renderer.setSize(GUIDE_W, GUIDE_H, false);
+        const tags: Tag[] = [...models].filter(([k, g]) => g.visible && (isKind(k) || k.startsWith("f:"))).map(([k, g]) => {
+          const s = k.startsWith("f:") ? shapes.find((x) => x.id === k.slice(2)) : null, kind = s?.design ?? (k as Kind), at = spots.get(k)!;
+          const pd = kind !== "pergola" ? null : s?.designIdx ? designs.pergola?.more?.find((m) => m.index === s.designIdx)?.design : designs.pergola?.design;
+          return { text: kind === "pergola" ? "Pergola" : kind === "firepit" ? "Fire pit" : "Outdoor kitchen", sub: pd?.width && pd.depth ? `${pd.width}' × ${pd.depth}'` : undefined, at: [at.x, new THREE.Box3().setFromObject(g).max.y, at.z] };
+        });
+        const front = facingYard(houses, all.length ? 1 : 0), names = { of: (s: Shape) => kindOf(s, products), symbol: (s: Shape) => { const id = s.sym ?? (s.items[0] ? products.get(s.items[0].productId)?.symbol : null); return (id && symbols.get(id)?.name) || null; } };
+        const out = (["3d", "top"] as const).map((view): YardShot => {
+          let cam: THREE.PerspectiveCamera;
+          if (view === "3d" && mine) { cam = own; cam.aspect = GUIDE_W / GUIDE_H; cam.updateProjectionMatrix(); cam.updateMatrixWorld(); }
+          else cam = fitCamera(shapes, ft, houses, front, view, ext);
+          renderer.render(scene, cam);
+          return { view, image: cv.toDataURL("image/jpeg", 0.88), labels: yardLabels({ shapes, ft, houses, front, netOf, groundAt, names, tags, camera: cam, yard }) };
+        });
+        renderer.setPixelRatio(ratio); renderer.setSize(size.x, size.y, false); boxHelper.visible = box; renderer.render(scene, camera);
+        return out;
+      },
       picture: () => {
         boxHelper.visible = false; renderer.render(scene, camera);
         const url = cv.toDataURL("image/jpeg", 0.9); boxHelper.visible = !!sel; return url;
@@ -952,11 +979,15 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
               <span className="w-full text-center text-xs text-slate-500">{selected.startsWith("q:") ? "Delete takes this post out. Put posts back on the patio in the drawing." : canEdit ? "Drag it to move it. Tap the ground when you're done." : "Tap the ground to let go."}</span>
             </div>
           ) : (
-            <p className="pointer-events-none rounded-full bg-white/85 px-4 py-1.5 text-center text-xs font-medium text-slate-700 shadow">
-              Drag to turn · pinch to zoom{canEdit && (designs.pergola || designs.bbq || hasPlants) ? " · tap one to move or delete it" : ""}</p>
+            <div className="flex flex-col items-center gap-2">
+              {drawing && !failed && <button onClick={() => setRealistic(true)} className="min-h-12 whitespace-nowrap rounded-2xl bg-violet-700 px-6 text-base font-bold text-white shadow-lg active:scale-[.98]" data-testid="realistic-open">✨ Make it realistic</button>}
+              <p className="pointer-events-none rounded-full bg-white/85 px-4 py-1.5 text-center text-xs font-medium text-slate-700 shadow">
+                Drag to turn · pinch to zoom{canEdit && (designs.pergola || designs.bbq || hasPlants) ? " · tap one to move or delete it" : ""}</p>
+            </div>
           )}
         </div>
       </div>
+      {realistic && drawing && <RealisticPanel drawing={drawing} canMake={canEdit} designKey={designKeyOf(data.shapes, data.models)} shots={(mine) => api.current?.shots(mine) ?? []} onClose={() => setRealistic(false)} />}
     </div>
   );
 }

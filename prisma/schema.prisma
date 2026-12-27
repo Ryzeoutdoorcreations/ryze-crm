@@ -2601,9 +2601,40 @@ model SiteDrawing {
   updatedById   String?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
+  renders       DrawingRender[]
 
   @@index([customerId])
   @@index([quoteId])
+}
+
+/// A realistic (AI-made) picture of a site drawing: the 3D view's own picture, repainted by Google's image model (src/lib/drawing-renders.ts)
+model DrawingRender {
+  id          String      @id @default(cuid())
+  drawingId   String
+  drawing     SiteDrawing @relation(fields: [drawingId], references: [id], onDelete: Cascade)
+  /// The 3D view and the top view made together share a set
+  setId       String
+  /// "3d" | "top"
+  view        String
+  /// "day" | "evening"
+  look        String      @default("day")
+  /// "working" | "done" | "failed"
+  status      String      @default("working")
+  error       String?
+  /// The plain picture from View in 3D that the AI paints over (JPEG)
+  guide       Bytes
+  prompt      String
+  /// Measurements drawn over the picture by RyzeOS: RenderLabel[] in src/lib/realistic.ts
+  labels      Json
+  /// What the design looked like when this was made, to say when the drawing changed since
+  designKey   String?
+  mime        String?
+  data        Bytes?
+  createdById String?
+  createdAt   DateTime    @default(now())
+
+  @@index([drawingId, createdAt])
+  @@index([setId])
 }
 
 // ───────────── Onboarding paperwork ─────────────

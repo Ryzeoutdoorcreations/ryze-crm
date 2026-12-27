@@ -86,6 +86,8 @@ export type Shape = {
   plant?: PlantModelKey | null;
   /** Covered patio (David 2026-12-06): a flat roof, or one that matches the house's pitch. Unset = flat. */
   roof?: "flat" | "pitch" | null;
+  /** House (David 2026-12-26): how many stories View in 3D builds. Unset = 1. */
+  stories?: 1 | 2 | null;
   /** Covered patio: posts the rep took out in View in 3D (their numbers, counted round the outline). */
   noPosts?: number[] | null;
   /** Drawn with the Circle tool (David 2026-12-09): stays round when resized, and its diameter can be typed */
@@ -485,6 +487,7 @@ export function cleanDrawing(raw: unknown): DrawingData {
       ...(isDoorType(s.doorType) ? { doorType: s.doorType } : {}),
       ...(s.kind === "count" && isPlantModel(s.plant) ? { plant: s.plant } : {}),
       ...(s.roof === "flat" || s.roof === "pitch" ? { roof: s.roof } : {}),
+      ...(s.stories === 2 && s.category === "house" ? { stories: 2 as const } : {}),
       ...(s.circle === true && s.kind === "area" ? { circle: true } : {}),
       ...((s.kind === "line" || s.kind === "area") && Array.isArray(s.arcPts) && s.arcPts.length ? (() => {
         const a = [...new Set((s.arcPts as unknown[]).filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n > 0 && n < points.length))].sort((x, y) => x - y);

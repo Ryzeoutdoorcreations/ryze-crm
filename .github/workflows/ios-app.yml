@@ -24,7 +24,8 @@ on:
     paths: ["ios/**", "capacitor.config.ts", "mobile/**", "package.json", ".github/workflows/ios-app.yml"]
 
 concurrency:
-  group: ios-${{ github.ref }}
+  # One line per kind of Mac, so a build can wait for all three kinds at once when GitHub is short on Macs (cancel the rest once one starts).
+  group: ios-${{ github.ref }}-${{ inputs.mac }}
   cancel-in-progress: true
 
 jobs:

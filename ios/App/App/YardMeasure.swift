@@ -5,8 +5,9 @@ import SceneKit
 import UIKit
 
 /// "Measure with the camera" on site drawings (src/lib/camera-measure.ts, David 2026-12-26): the rep walks the yard with the
-/// iPad, aims at each corner on the ground and drops a point; then the same for the house, patio and walls. The corners go
-/// back to the page in meters and become a to-scale drawing.
+/// iPad, aims at each corner on the ground and drops a point, one line around the yard and house. Pools, planters and other
+/// curves are traced: points drop by themselves while the rep sweeps the aim along the edge. Nothing has to be named here:
+/// the rep marks the house and yard walls on the drawing. The points go back to the page in meters.
 ///
 /// It uses ordinary ARKit ground tracking, so it works on iPad Airs (no LiDAR) as well as iPad Pros. Nothing is corrected
 /// here: the page does the closing-error and taped-side math, so it can be fixed without a new App Store version.
@@ -75,36 +76,21 @@ public class YardMeasurePlugin: CAPPlugin, CAPBridgedPlugin {
     }
 }
 
-/// What the rep is walking around.
-private enum MeasureKind: String, CaseIterable {
-    case yard, house, patio, wall
-    var title: String {
-        switch self {
-        case .yard: return "Yard"
-        case .house: return "House"
-        case .patio: return "Patio"
-        case .wall: return "Wall / fence"
-        }
-    }
-    /// Walls and fences are a line; the rest go all the way round.
-    var closed: Bool { self != .wall }
-    var minPoints: Int { closed ? 3 : 2 }
-    var color: UIColor {
-        switch self {
-        case .yard: return .systemGreen
-        case .house: return .systemOrange
-        case .patio: return .systemTeal
-        case .wall: return .systemPink
-        }
-    }
+/// A spot on the ground. It's an ARKit anchor, so when ARKit corrects its map of the yard the spot moves with it.
+private struct MeasurePoint {
+    var anchor: ARAnchor
+    /// Dropped by Trace curve on the way along an edge, not a corner.
+    var curve = false
 }
 
-/// Corners are ARKit anchors, so when ARKit corrects its map of the yard the corners move with it.
 private struct MeasureShape {
-    var kind: MeasureKind
-    var points: [ARAnchor] = []
+    var points: [MeasurePoint] = []
     /// The first corner measured again after walking all the way round.
     var check: ARAnchor?
+    /// Two points are just a line; anything more goes all the way round.
+    var closed: Bool { points.count > 2 }
+    /// Nobody can find the exact spot they started on a smooth curve, so only a real corner can be checked.
+    var startsOnCorner: Bool { points.count > 2 && !points[1].curve }
 }
 
 final class YardMeasureViewController: UIViewController, ARSessionDelegate {
@@ -116,6 +102,8 @@ final class YardMeasureViewController: UIViewController, ARSessionDelegate {
     /// Aiming from further away than this makes the corner a guess (the angle to the ground gets too flat).
     private let maxReach: Float = 3.7 // about 12 ft
     private let samplesPerPoint = 12
+    /// Trace curve drops a point about every foot.
+    private let traceStep: Float = 0.3
 
     private let sceneView = ARSCNView()
     private let coaching = ARCoachingOverlayView()
@@ -126,15 +114,15 @@ final class YardMeasureViewController: UIViewController, ARSessionDelegate {
     private let hint = InsetLabel()
     private let bigNumber = UILabel()
     private let smallNumber = UILabel()
-    private let kindPicker = UISegmentedControl(items: MeasureKind.allCases.map { $0.title })
     private let dropButton = UIButton(type: .system)
     private let undoButton = UIButton(type: .system)
+    private let traceButton = UIButton(type: .system)
     private let finishButton = UIButton(type: .system)
     private let doneButton = UIButton(type: .system)
     private let closeButton = UIButton(type: .system)
 
     private var shapes: [MeasureShape] = []
-    private var current = MeasureShape(kind: .yard)
+    private var current = MeasureShape()
     private var positions: [UUID: simd_float3] = [:]
     private var mode: Mode = .drop
 
@@ -146,6 +134,9 @@ final class YardMeasureViewController: UIViewController, ARSessionDelegate {
     private var collecting: Collecting?
     private var samples: [simd_float3] = []
     private var collectStarted: TimeInterval = 0
+    private var tracing = false
+    private var traceBegan = false
+    private var recent: [simd_float3] = []
     private var needsRedraw = false
     private var lastRedraw: TimeInterval = 0
     /// A message that stays up for a few seconds over the usual hint.
@@ -227,25 +218,23 @@ final class YardMeasureViewController: UIViewController, ARSessionDelegate {
         smallNumber.font = .monospacedDigitSystemFont(ofSize: 16, weight: .medium)
         for l in [bigNumber, smallNumber] { l.textColor = .white; l.textAlignment = .center; l.adjustsFontSizeToFitWidth = true }
 
-        kindPicker.selectedSegmentIndex = 0
-        kindPicker.setTitleTextAttributes([.font: UIFont.systemFont(ofSize: 15, weight: .semibold)], for: .normal)
-        kindPicker.addTarget(self, action: #selector(kindChanged), for: .valueChanged)
-
         style(dropButton, "Drop corner", filled: true)
         style(undoButton, "Undo", filled: false)
-        style(finishButton, "Finish outline", filled: false)
+        style(traceButton, "Trace curve", filled: false)
+        style(finishButton, "Finish line", filled: false)
         style(doneButton, "Done", filled: true)
         style(closeButton, "Close", filled: false)
         dropButton.addTarget(self, action: #selector(dropTapped), for: .touchUpInside)
         undoButton.addTarget(self, action: #selector(undoTapped), for: .touchUpInside)
+        traceButton.addTarget(self, action: #selector(traceTapped), for: .touchUpInside)
         finishButton.addTarget(self, action: #selector(finishTapped), for: .touchUpInside)
         doneButton.addTarget(self, action: #selector(doneTapped), for: .touchUpInside)
         closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
 
-        let actions = UIStackView(arrangedSubviews: [undoButton, finishButton])
+        let actions = UIStackView(arrangedSubviews: [undoButton, traceButton, finishButton])
         actions.spacing = 10
         actions.distribution = .fillEqually
-        let panel = UIStackView(arrangedSubviews: [bigNumber, smallNumber, kindPicker, actions])
+        let panel = UIStackView(arrangedSubviews: [bigNumber, smallNumber, actions])
         panel.axis = .vertical
         panel.spacing = 10
         panel.isLayoutMarginsRelativeArrangement = true
@@ -286,7 +275,7 @@ final class YardMeasureViewController: UIViewController, ARSessionDelegate {
             ])
         } else {
             dropButton.heightAnchor.constraint(equalToConstant: 60).isActive = true
-            panel.insertArrangedSubview(dropButton, at: 3)
+            panel.insertArrangedSubview(dropButton, at: 2)
         }
     }
 
@@ -315,6 +304,7 @@ final class YardMeasureViewController: UIViewController, ARSessionDelegate {
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
         aim(from: frame.camera.transform)
         collect(at: frame.timestamp)
+        trace()
         if needsRedraw && frame.timestamp - lastRedraw > 0.25 { redraw(at: frame.timestamp) }
         refresh()
     }
@@ -337,7 +327,7 @@ final class YardMeasureViewController: UIViewController, ARSessionDelegate {
         reticle.simdPosition = p
         let color: UIColor = reach > maxReach ? .systemYellow : .white
         reticle.childNodes.forEach { $0.geometry?.firstMaterial?.diffuse.contents = color }
-        if mode == .drop, let last = current.points.last, let from = positions[last.identifier] {
+        if mode == .drop, let last = current.points.last, let from = positions[last.anchor.identifier] {
             Self.stretch(liveLine, from: from, to: p)
         } else {
             liveLine.isHidden = true
@@ -367,21 +357,74 @@ final class YardMeasureViewController: UIViewController, ARSessionDelegate {
         collectStarted = 0
     }
 
-    private func add(_ p: simd_float3, as what: Collecting) {
+    private func pin(_ p: simd_float3) -> ARAnchor {
         var t = matrix_identity_float4x4
         t.columns.3 = simd_float4(p, 1)
         let anchor = ARAnchor(name: "ryze-corner", transform: t)
         positions[anchor.identifier] = p
         sceneView.session.add(anchor: anchor)
+        needsRedraw = true
+        return anchor
+    }
+
+    /// Trace curve: drops points along the edge as the rep sweeps the aim along it.
+    private func trace() {
+        guard tracing else { return }
+        guard let p = hit, reach <= maxReach else { recent = []; return }
+        recent.append(p)
+        if recent.count > 4 { recent.removeFirst() }
+        guard recent.count == 4 else { return }
+        let mean = recent.reduce(simd_float3(repeating: 0), +) / 4
+        // A sudden jump is the aim catching something behind the edge, not the edge.
+        guard recent.allSatisfy({ simd_distance($0, mean) < 0.12 }) else { return }
+        guard let last = current.points.last.flatMap({ positions[$0.anchor.identifier] }) else {
+            traceBegan = true
+            current.points.append(MeasurePoint(anchor: pin(mean)))
+            return
+        }
+        let step = Self.flatDistance(last, mean)
+        if !traceBegan {
+            traceBegan = true
+            // Started away from the last corner: this spot is where the curve begins.
+            if step > 0.6 { current.points.append(MeasurePoint(anchor: pin(mean))); return }
+        }
+        if current.points.count > 7, let first = current.points.first.flatMap({ positions[$0.anchor.identifier] }), Self.flatDistance(first, mean) < traceStep {
+            endTrace()
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            show("Back where you started. Tap Finish line.", seconds: 6)
+            return
+        }
+        if step >= traceStep {
+            current.points.append(MeasurePoint(anchor: pin(mean), curve: true))
+            UISelectionFeedbackGenerator().selectionChanged()
+        }
+    }
+
+    /// The last point traced is where the curve ends, so it's a corner.
+    private func endTrace() {
+        guard tracing else { return }
+        tracing = false
+        recent = []
+        if let i = current.points.indices.last { current.points[i].curve = false }
+        needsRedraw = true
+    }
+
+    private func add(_ p: simd_float3, as what: Collecting) {
+        let anchor = pin(p)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         switch what {
         case .corner:
-            current.points.append(anchor)
+            // Dropping a corner back on the first one closes the line and checks it in one go.
+            if current.startsOnCorner, let first = current.points.first.flatMap({ positions[$0.anchor.identifier] }), Self.flatDistance(first, p) < 0.3 {
+                current.check = anchor
+                askAboutCheck()
+            } else {
+                current.points.append(MeasurePoint(anchor: anchor))
+            }
         case .check:
             current.check = anchor
             askAboutCheck()
         }
-        needsRedraw = true
     }
 
     func session(_ session: ARSession, didAdd anchors: [ARAnchor]) { moved(anchors) }
@@ -419,6 +462,7 @@ final class YardMeasureViewController: UIViewController, ARSessionDelegate {
         if wasTracking && !(current.points.isEmpty && shapes.isEmpty) { trackingLosses += 1 }
         wasTracking = false
         trackingProblem = text
+        recent = []
         endCollecting()
     }
 
@@ -435,14 +479,15 @@ final class YardMeasureViewController: UIViewController, ARSessionDelegate {
 
     // MARK: Buttons
 
-    @objc private func kindChanged() {
-        current.kind = MeasureKind.allCases[max(0, kindPicker.selectedSegmentIndex)]
-        needsRedraw = true
+    @objc private func traceTapped() {
+        guard collecting == nil, mode == .drop else { return }
+        notice = nil
+        if tracing { endTrace() } else { tracing = true; traceBegan = false; recent = [] }
         refresh()
     }
 
     @objc private func dropTapped() {
-        guard collecting == nil, canDrop else { return }
+        guard collecting == nil, !tracing, canDrop else { return }
         notice = nil
         collecting = mode == .check ? .check : .corner
         refresh()
@@ -450,16 +495,18 @@ final class YardMeasureViewController: UIViewController, ARSessionDelegate {
 
     @objc private func undoTapped() {
         endCollecting()
+        endTrace()
         notice = nil
         if mode == .check {
             mode = .drop
         } else if let last = current.points.popLast() {
-            forget(last)
+            forget(last.anchor)
+            // A traced curve goes in one tap, back to the corner it started from.
+            while let p = current.points.last, p.curve { current.points.removeLast(); forget(p.anchor) }
         } else if var last = shapes.popLast() {
             // Nothing in this outline yet: open the last finished one again.
             if let c = last.check { forget(c); last.check = nil }
             current = last
-            kindPicker.selectedSegmentIndex = MeasureKind.allCases.firstIndex(of: last.kind) ?? 0
         }
         needsRedraw = true
         refresh()
@@ -468,40 +515,42 @@ final class YardMeasureViewController: UIViewController, ARSessionDelegate {
     @objc private func finishTapped() {
         guard collecting == nil else { return }
         if mode == .check { finishShape(); return } // "Skip check"
-        guard current.points.count >= current.kind.minPoints else { return }
-        if current.kind.closed { mode = .check; needsRedraw = true; refresh() } else { finishShape() }
+        endTrace()
+        guard current.points.count > 1 else { return }
+        // Only the big line is worth walking back for; a pool or planter is too small to drift.
+        if shapes.isEmpty && current.startsOnCorner && current.check == nil { mode = .check; needsRedraw = true; refresh() } else { finishShape() }
     }
 
     private func finishShape() {
         let done = current
         shapes.append(done)
         mode = .drop
-        // The house usually comes right after the yard.
-        let next: MeasureKind = done.kind == .yard && !shapes.contains { $0.kind == .house } ? .house : done.kind
-        current = MeasureShape(kind: next)
-        kindPicker.selectedSegmentIndex = MeasureKind.allCases.firstIndex(of: next) ?? 0
-        let size = done.kind.closed ? Self.squareFeet(area(done)) : Self.feet(length(done))
-        show("\(done.kind.title) saved: \(size). Pick what's next, or tap Done.", seconds: 6)
+        current = MeasureShape()
+        let size = done.closed ? Self.squareFeet(area(done)) : Self.feet(length(done))
+        show("Saved: \(size). Tap Done, or go around a pool or planter the same way.", seconds: 8)
         needsRedraw = true
         refresh()
     }
 
     private func askAboutCheck() {
         guard let first = current.points.first, let check = current.check,
-              let a = positions[first.identifier], let b = positions[check.identifier] else { return }
+              let a = positions[first.anchor.identifier], let b = positions[check.identifier] else { return }
         let off = Self.flatDistance(a, b), around = length(current)
         // Same limit as the page's "measure it again" (closeGrade in src/lib/camera-measure.ts).
         let poor = off > max(0.15, around * 0.015)
         let alert = UIAlertController(
             title: poor ? "Off by \(Self.feet(off))" : "Closed within \(Self.feet(off))",
-            message: poor ? "That's a lot for this outline. Check you aimed at the same corner you started from, or measure it again."
-                : "The outline came back to where it started.",
+            message: poor ? "That's a lot for this line. Check you aimed at the same corner you started from, or measure it again."
+                : "The line came back to where it started.",
             preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Keep it", style: .default) { _ in self.finishShape() })
-        alert.addAction(UIAlertAction(title: "Aim at the first corner again", style: .default) { _ in self.forgetCheck() })
-        alert.addAction(UIAlertAction(title: "Measure this outline again", style: .destructive) { _ in
+        alert.addAction(UIAlertAction(title: "Aim at the first corner again", style: .default) { _ in
             self.forgetCheck()
-            self.current.points.forEach { self.forget($0) }
+            self.mode = .check
+        })
+        alert.addAction(UIAlertAction(title: "Measure this line again", style: .destructive) { _ in
+            self.forgetCheck()
+            self.current.points.forEach { self.forget($0.anchor) }
             self.current.points = []
             self.mode = .drop
             self.needsRedraw = true
@@ -521,10 +570,11 @@ final class YardMeasureViewController: UIViewController, ARSessionDelegate {
     }
 
     @objc private func doneTapped() {
+        endTrace()
         guard !current.points.isEmpty else { deliver(); return }
-        let enough = current.points.count >= current.kind.minPoints
-        let alert = UIAlertController(title: "\(current.kind.title) isn't finished",
-                                      message: enough ? "You can keep it without checking the first corner again." : "It doesn't have enough corners to keep.", preferredStyle: .alert)
+        let enough = current.points.count > 1
+        let alert = UIAlertController(title: "This line isn't finished",
+                                      message: enough ? "You can keep it as it is." : "It only has one corner.", preferredStyle: .alert)
         if enough { alert.addAction(UIAlertAction(title: "Keep it", style: .default) { _ in self.finishShape(); self.deliver() }) }
         alert.addAction(UIAlertAction(title: "Leave it out", style: .destructive) { _ in
             self.current.points = []
@@ -545,7 +595,10 @@ final class YardMeasureViewController: UIViewController, ARSessionDelegate {
 
     private func result() -> JSArray {
         shapes.map { s -> JSObject in
-            var o: JSObject = ["type": s.kind.rawValue, "closed": s.kind.closed, "points": coords(s.points) as JSArray]
+            var o: JSObject = [
+                "points": coords(s.points.map { $0.anchor }) as JSArray,
+                "curve": s.points.indices.filter { s.points[$0].curve } as JSArray,
+            ]
             if let c = s.check, let p = coords([c]).first { o["check"] = p }
             return o
         }
@@ -581,38 +634,40 @@ final class YardMeasureViewController: UIViewController, ARSessionDelegate {
     }
 
     private func refresh() {
-        let n = current.points.count, k = current.kind
+        let n = current.points.count
         var text: String
         if let t = trackingProblem { text = t }
         else if collecting != nil { text = "Hold still…" }
         else if let m = notice, m.until > Date() { text = m.text }
         else if hit == nil { text = "Aim at the ground." }
-        else if reach > maxReach { text = "Walk closer. You're \(Self.feet(reach)) away; get within 12 ft of the corner." }
+        else if reach > maxReach { text = "Walk closer. You're \(Self.feet(reach)) away; get within 12 ft." }
+        else if tracing { text = "Keep the circle on the edge and walk along it. Points drop by themselves. Tap Stop curve at the end." }
         else if mode == .check { text = "Walk back to your first corner. Aim at the real corner on the ground and tap Check corner." }
-        else if n == 0 { text = k == .house ? "Aim where the house corner meets the ground, then tap Drop corner." : "Aim at the first \(k == .wall ? "end" : "corner") on the ground, then tap Drop corner." }
-        else if n < k.minPoints { text = "Go to the next corner. Keep the camera on the ground as you walk." }
-        else { text = k.closed ? "Keep going around. After the last corner, tap Finish outline." : "Keep going, or tap Finish line at the end." }
+        else if n == 0 { text = shapes.isEmpty ? "Aim at any corner of the yard or house, where it meets the ground. Tap Drop corner." : "Aim at the edge of a pool or planter and tap Trace curve, or tap Done." }
+        else if n < 3 { text = "Go to the next corner. Keep the camera on the ground as you walk." }
+        else { text = "Keep going along the walls and the house. After the last corner, tap Finish line." }
         if hint.text != text { hint.text = text }
 
         var big = "", small = ""
         let live: simd_float3? = mode == .drop ? hit : nil
-        if let last = current.points.last.flatMap({ positions[$0.identifier] }), let p = live { big = Self.feet(Self.flatDistance(last, p)) }
-        else if n > 1 { big = k.closed ? Self.squareFeet(area(current)) : Self.feet(length(current)) }
-        else { big = k.title }
-        let corners = "\(n) \(n == 1 ? "corner" : "corners")"
-        if k.closed, n + (live == nil ? 0 : 1) >= 3 { small = "\(corners) · \(Self.squareFeet(area(current, plus: live)))" }
+        if !tracing, let last = current.points.last.flatMap({ positions[$0.anchor.identifier] }), let p = live { big = Self.feet(Self.flatDistance(last, p)) }
+        else if n > 1 { big = current.closed ? Self.squareFeet(area(current)) : Self.feet(length(current)) }
+        else { big = tracing ? "Tracing" : "Ready" }
+        let corners = "\(n) \(n == 1 ? "point" : "points")"
+        if n + (live == nil ? 0 : 1) >= 3 { small = "\(corners) · \(Self.squareFeet(area(current, plus: live)))" }
         else if n > 1 { small = "\(corners) · \(Self.feet(length(current)))" }
-        else { small = n == 0 ? (shapes.isEmpty ? "No corners yet" : "\(shapes.count) saved") : corners }
+        else { small = n == 0 ? (shapes.isEmpty ? "No points yet" : "\(shapes.count) saved") : corners }
         if bigNumber.text != big { bigNumber.text = big }
         if smallNumber.text != small { smallNumber.text = small }
 
         setTitle(dropButton, mode == .check ? "Check corner" : "Drop corner")
-        setTitle(finishButton, mode == .check ? "Skip check" : k.closed ? "Finish outline" : "Finish line")
-        set(dropButton, canDrop && collecting == nil)
+        setTitle(finishButton, mode == .check ? "Skip check" : "Finish line")
+        setTitle(traceButton, tracing ? "Stop curve" : "Trace curve")
+        set(dropButton, canDrop && collecting == nil && !tracing)
+        set(traceButton, collecting == nil && mode == .drop)
         set(undoButton, n > 0 || !shapes.isEmpty)
-        set(finishButton, collecting == nil && (mode == .check || n >= k.minPoints))
+        set(finishButton, collecting == nil && (mode == .check || n > 1))
         set(doneButton, collecting == nil && (!shapes.isEmpty || n > 0))
-        if kindPicker.isEnabled != (mode == .drop) { kindPicker.isEnabled = mode == .drop }
     }
 
     private func set(_ b: UIButton, _ on: Bool) { if b.isEnabled != on { b.isEnabled = on } }
@@ -621,16 +676,17 @@ final class YardMeasureViewController: UIViewController, ARSessionDelegate {
         needsRedraw = false
         lastRedraw = time
         drawn.childNodes.forEach { $0.removeFromParentNode() }
-        for s in shapes { draw(s, closed: s.kind.closed, hideFirst: false) }
+        for s in shapes { draw(s, color: .systemTeal, closed: s.closed, hideFirst: false) }
         // While checking, the first dot is hidden so the rep aims at the real corner and not at the dot.
-        draw(current, closed: mode == .check, hideFirst: mode == .check)
+        draw(current, color: .systemGreen, closed: mode == .check, hideFirst: mode == .check)
     }
 
-    private func draw(_ s: MeasureShape, closed: Bool, hideFirst: Bool) {
-        let pts = s.points.compactMap { positions[$0.identifier] }
+    private func draw(_ s: MeasureShape, color: UIColor, closed: Bool, hideFirst: Bool) {
+        let pts = s.points.compactMap { positions[$0.anchor.identifier] }
+        guard pts.count == s.points.count else { return }
         for (i, p) in pts.enumerated() where !(hideFirst && i == 0) {
-            let ball = SCNSphere(radius: 0.035)
-            ball.materials = [Self.flat(s.kind.color)]
+            let ball = SCNSphere(radius: s.points[i].curve ? 0.018 : 0.035)
+            ball.materials = [Self.flat(color)]
             let n = SCNNode(geometry: ball)
             n.simdPosition = p
             drawn.addChildNode(n)
@@ -641,10 +697,11 @@ final class YardMeasureViewController: UIViewController, ARSessionDelegate {
             // Its two lines would point straight at the hidden first corner, so they wait too.
             if hideFirst && (i == 0 || j == 0) { continue }
             let line = SCNCylinder(radius: 0.012, height: 1)
-            line.materials = [Self.flat(s.kind.color)]
+            line.materials = [Self.flat(color)]
             let n = SCNNode(geometry: line)
             Self.stretch(n, from: pts[i], to: pts[j])
             drawn.addChildNode(n)
+            if s.points[i].curve || s.points[j].curve { continue }
             drawn.addChildNode(Self.label(Self.feet(Self.flatDistance(pts[i], pts[j])), at: (pts[i] + pts[j]) / 2))
         }
     }
@@ -652,7 +709,7 @@ final class YardMeasureViewController: UIViewController, ARSessionDelegate {
     // MARK: Math (seen from straight above, the way a drawing is)
 
     private func area(_ s: MeasureShape, plus extra: simd_float3? = nil) -> Float {
-        var p = s.points.compactMap { positions[$0.identifier] }
+        var p = s.points.compactMap { positions[$0.anchor.identifier] }
         if let e = extra { p.append(e) }
         guard p.count > 2, let o = p.first else { return 0 }
         var t: Float = 0
@@ -664,10 +721,10 @@ final class YardMeasureViewController: UIViewController, ARSessionDelegate {
     }
 
     private func length(_ s: MeasureShape) -> Float {
-        let p = s.points.compactMap { positions[$0.identifier] }
+        let p = s.points.compactMap { positions[$0.anchor.identifier] }
         var t: Float = 0
         for i in 1..<max(p.count, 1) { t += Self.flatDistance(p[i - 1], p[i]) }
-        if s.kind.closed, p.count > 2 { t += Self.flatDistance(p[p.count - 1], p[0]) }
+        if p.count > 2 { t += Self.flatDistance(p[p.count - 1], p[0]) }
         return t
     }
 

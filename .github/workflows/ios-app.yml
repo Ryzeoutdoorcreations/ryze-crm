@@ -121,10 +121,12 @@ jobs:
   # GitHub gives up on a build after 15 minutes when no Mac is free. For uploads, this gets back in line by itself.
   back-in-line:
     needs: build
-    if: failure() && github.event_name != 'pull_request'
+    # GitHub calls a build that never got a Mac "cancelled", so failure() would miss it.
+    if: always() && needs.build.result != 'success' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       actions: write
+      checks: read
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -132,10 +134,11 @@ jobs:
       TRIES: ${{ inputs.tries || '8' }}
     steps:
       - run: |
-          # A build that never got a Mac has no steps. One that ran and failed is a real problem, so leave that alone.
-          STEPS=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs" -q '.jobs[] | select(.name == "build") | .steps | length')
+          # Only when no Mac was free. One that ran and failed is a real problem, and one somebody cancelled should stay that way.
+          JOB=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs" -q '.jobs[] | select(.name == "build") | .id')
+          NOMAC=$(gh api "repos/$GH_REPO/check-runs/$JOB/annotations" -q '[.[] | select(.message | test("not acquired by Runner"))] | length')
           DONE=$(gh api "repos/$GH_REPO/actions/workflows/ios-app.yml/runs?head_sha=$GITHUB_SHA&status=success" -q '[.workflow_runs[] | select(.event != "pull_request")] | length')
-          if [ "$STEPS" != 0 ]; then echo "The build itself failed. Not trying again."; exit 0; fi
+          if [ "$NOMAC" = 0 ]; then echo "Not a missing Mac. Not trying again."; exit 0; fi
           if [ "$DONE" != 0 ]; then echo "Another Mac already uploaded this version."; exit 0; fi
           if [ "$TRIES" -le 0 ]; then echo "Out of tries. Start it again with Run workflow."; exit 0; fi
           gh workflow run ios-app.yml --ref "$GITHUB_REF_NAME" -f mac="$MAC" -f tries="$((TRIES - 1))"

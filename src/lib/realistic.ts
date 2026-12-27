@@ -61,20 +61,21 @@ export function materialsOf(data: DrawingData, products: Map<string, Prod>): str
   return [...out].slice(0, 40).map(([l, n]) => (n > 1 ? `${l} × ${n}` : l));
 }
 
-/** What the AI is told. `matched` = it also gets the finished 3D picture, so both views show the same yard. */
+/** What the AI is told. Each view is painted on its own, so the house's colours are spelled out to keep the two alike. */
 export function renderPrompt(view: RenderView, look: RenderLook, materials: string[]) {
+  const top = view === "top";
   return [
-    `Turn the FIRST image, a plain computer model of a backyard design, into a photorealistic picture that looks like a professional architectural photo${view === "top" ? " taken from a drone looking down at the yard" : ""}.`,
+    `Turn this image, a plain computer model of a backyard design, into a photorealistic picture that looks like a professional ${top ? "drone photo taken from straight overhead" : "architectural photo"}.`,
+    top ? "The camera points straight down at the ground, 90 degrees, like a satellite photo or a site plan. Only the tops of things show: the roof from above, the tops of walls, trees and the pergola. No horizon, no sky, no sides of the house or walls, no windows or doors, no perspective tilt." : "",
     "This picture shows a homeowner exactly what they are buying, so the layout must match the model:",
     "- Keep the same camera position, angle, crop and perspective. Every edge, corner and object stays in exactly the same place and at the same size.",
     "- Do not add, remove, move, resize or reshape anything the model shows: surfaces, borders, walls, pool, pergola, kitchen, fire pit, trees, plants or lights.",
     "- Do not add things the model does not have: no extra furniture, pools, planters, flower beds, people, pets or cars.",
     "- Keep each material's colour and pattern (paver pattern and direction, turf green, rock colour, metal colours).",
-    "Make the materials, plants, water, shadows and light look real. The house in the model is only a simple block: keep its walls, roof shape, windows and doors where they are, and make it look like a real Arizona home.",
-    "Empty beige ground around the design is plain desert dirt; the background past the yard is a quiet Phoenix-area neighborhood.",
+    `Make the materials, plants, water, shadows and light look real. The house in the model is only a simple block: ${top ? "keep its roof outline and ridges where they are, and make it look like the roof of a real Arizona home" : "keep its walls, roof shape, windows and doors where they are, and make it look like a real Arizona home"}, with tan stucco walls and a brown concrete tile roof.`,
+    top ? "Empty beige ground around the design is plain desert dirt seen from above." : "Empty beige ground around the design is plain desert dirt; the background past the yard is a quiet Phoenix-area neighborhood.",
     materials.length ? `What is in the design:\n${materials.map((m) => `- ${m}`).join("\n")}` : "",
-    look === "evening" ? "Time of day: just after sunset, deep blue sky, warm glow from the windows and from the lights that are in the model." : "Time of day: a clear, sunny late afternoon with soft shadows and a blue sky.",
+    look === "evening" ? `Time of day: just after sunset, ${top ? "soft blue dusk light on the ground, warm glow" : "deep blue sky, warm glow from the windows and"} from the lights that are in the model.` : `Time of day: a clear, sunny late afternoon with soft shadows${top ? "" : " and a blue sky"}.`,
     "Do not write any text, numbers, labels, arrows, logos or watermarks on the picture.",
   ].filter(Boolean).join("\n");
 }
-export const MATCH_PROMPT = "The SECOND image is a finished photo of this same yard from another angle. Use it only for the look: the same house colours, materials, plants and light. Take the camera angle and layout from the FIRST image.";

@@ -437,7 +437,7 @@ function autoSpot(kind: Kind, shapes: Shape[], ft: Map<string, XY[]>, products: 
 }
 
 type ViewName = "corner" | "top" | "eye";
-/** A plain picture of the yard for the realistic one to be painted from, and where its measurements go. */
+/** A plain picture of the yard for the realistic one to be painted from, and where its measurements go (top view only). */
 export type YardShot = { view: RenderView; image: string; labels: RenderLabel[] };
 
 export function Yard3DView({ data, products, symbols, designs, canEdit, onModels, onPiece, onClose, stoneColors = STONE_COLORS, backLabel = "Drawing", drawing }: {
@@ -913,8 +913,10 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
           let cam: THREE.PerspectiveCamera;
           if (view === "3d" && mine) { cam = own; cam.aspect = GUIDE_W / GUIDE_H; cam.updateProjectionMatrix(); cam.updateMatrixWorld(); }
           else cam = fitCamera(shapes, ft, houses, front, view, ext);
-          renderer.render(scene, cam);
-          return { view, image: cv.toDataURL("image/jpeg", 0.88), labels: yardLabels({ shapes, ft, houses, front, netOf, groundAt, names, tags, camera: cam, yard }) };
+          // the top view's camera is high above the haze
+          const fog = scene.fog; if (view === "top") scene.fog = null;
+          renderer.render(scene, cam); scene.fog = fog;
+          return { view, image: cv.toDataURL("image/jpeg", 0.88), labels: view === "top" ? yardLabels({ shapes, ft, houses, front, netOf, groundAt, names, tags, camera: cam, yard }) : [] };
         });
         renderer.setPixelRatio(ratio); renderer.setSize(size.x, size.y, false); boxHelper.visible = box; renderer.render(scene, camera);
         return out;

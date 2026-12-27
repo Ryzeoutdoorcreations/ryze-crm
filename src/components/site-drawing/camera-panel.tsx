@@ -39,7 +39,7 @@ export function CameraPanel({ result, onPlace, onAgain, onDiscard }: {
           <span className="h-3 w-3 rounded-full" style={{ background: COLOR[s.type] }} aria-hidden /><span className="flex-1">{s.name}</span>
           <span className="tabular-nums">{s.closed ? `${Math.round(areaFt(s.points)).toLocaleString()} sq ft` : fmtFt(pathFt(s.points, false))}</span></div>
         {s.closed && <p className={`mt-1 ${s.grade ? GRADE[s.grade] : "text-slate-500"}`}>
-          {s.closeFt === null ? "First corner wasn't checked at the end." : `Closed within ${fmtFt(s.closeFt)}.${s.grade === "poor" ? " That's too far off. Measure it again." : s.grade === "fair" ? " Tape a side to be sure." : ""}`}</p>}
+          {s.closeFt === null ? "First corner wasn't checked at the end." : `Closed within ${s.closeFt < 11.5 / 12 ? `${Math.round(s.closeFt * 12)} in` : fmtFt(s.closeFt)}.${s.grade === "poor" ? " That's too far off. Measure it again." : s.grade === "fair" ? " Tape a side to be sure." : ""}`}</p>}
       </li>))}</ul>
     {result.trackingLosses > 0 && <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">The camera lost its place {result.trackingLosses === 1 ? "once" : `${result.trackingLosses} times`} during this walk. Tape a side and check it.</p>}
 
@@ -74,9 +74,9 @@ export function CameraPanel({ result, onPlace, onAgain, onDiscard }: {
 /** The outlines from above with every side numbered; tap a number to pick the taped side. */
 function Preview({ shapes, sides, pick, onPick }: { shapes: PlanShape[]; sides: ReturnType<typeof sidesOf>; pick: number; onPick: (i: number) => void }) {
   const all = shapes.flatMap((s) => s.points), xs = all.map((p) => p[0]), ys = all.map((p) => p[1]);
-  const x0 = Math.min(...xs), y1 = Math.max(...ys), W = 320, H = 230, m = 24;
-  const s = Math.min((W - 2 * m) / Math.max(Math.max(...xs) - x0, 1), (H - 2 * m) / Math.max(y1 - Math.min(...ys), 1));
-  const at = ([x, y]: [number, number]) => [m + (x - x0) * s, m + (y1 - y) * s];
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), W = 320, H = 230, m = 24;
+  const s = Math.min((W - 2 * m) / Math.max(x1 - x0, 1), (H - 2 * m) / Math.max(y1 - y0, 1));
+  const at = ([x, y]: [number, number]) => [W / 2 + (x - (x0 + x1) / 2) * s, H / 2 - (y - (y0 + y1) / 2) * s];
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="w-full rounded-xl border border-slate-200 bg-white" role="img" aria-label="What was measured, from above">
       {shapes.map((q, i) => <path key={i} d={`M${q.points.map((p) => at(p).join(",")).join("L")}${q.closed ? "Z" : ""}`} fill={q.closed ? COLOR[q.type] : "none"} fillOpacity={0.12} stroke={COLOR[q.type]} strokeWidth={2} />)}

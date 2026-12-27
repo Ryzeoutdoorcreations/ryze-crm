@@ -24,8 +24,10 @@ const usd = (n: number) => new Intl.NumberFormat("en-US", { style: "currency", c
  * the label carries suppressHydrationWarning: a count that ticks over in between must not make React redraw the page. */
 const days = (iso: string) => Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000);
 
-/** `hideValue`: no dollar amounts anywhere (the pergola installer's board). */
-export function Kanban({ columns, canEdit, onMove, hideValue }: { columns: Column[]; canEdit: boolean; onMove: (cardId: string, stageId: string, reason?: string) => Promise<void>; hideValue?: boolean }) {
+/** `hideValue`: no dollar amounts anywhere (the pergola installer's board).
+ * `lane`: one of several boards stacked on a page (Sales pipeline By rep): shorter, and stages with nothing in them are left out
+ * (a card can still be moved to any stage from its dropdown). */
+export function Kanban({ columns, canEdit, onMove, hideValue, lane }: { columns: Column[]; canEdit: boolean; onMove: (cardId: string, stageId: string, reason?: string) => Promise<void>; hideValue?: boolean; lane?: boolean }) {
   const [pending, start] = useTransition();
   const [cols, move] = useOptimistic(columns, (state, { cardId, to }: { cardId: string; to: string }) => {
     const card = state.flatMap((c) => c.cards).find((c) => c.id === cardId);
@@ -40,7 +42,9 @@ export function Kanban({ columns, canEdit, onMove, hideValue }: { columns: Colum
 
   function drop(e: React.DragEvent, col: Column) {
     e.preventDefault();
-    moveTo(e.dataTransfer.getData("text/plain"), col);
+    const cardId = e.dataTransfer.getData("text/plain");
+    // With several boards on the page, a card dropped on another rep's board stays where it was.
+    if (cols.some((c) => c.cards.some((x) => x.id === cardId))) moveTo(cardId, col);
   }
 
   /** Shared by drag and drop and the stage dropdown on each card. */
@@ -55,10 +59,10 @@ export function Kanban({ columns, canEdit, onMove, hideValue }: { columns: Colum
   }
 
   return (
-    <div className={`flex gap-3 overflow-x-auto pb-4 ${pending ? "opacity-90" : ""}`}>
-      {cols.map((col) => (
+    <div className={`flex gap-3 overflow-x-auto ${lane ? "pb-2" : "pb-4"} ${pending ? "opacity-90" : ""}`}>
+      {cols.filter((col) => !lane || col.count > 0).map((col) => (
         <section key={col.id} onDragOver={(e) => canEdit && e.preventDefault()} onDrop={(e) => drop(e, col)}
-          className="shrink-0 w-72 bg-slate-100 rounded-xl flex flex-col max-h-[calc(100vh-10rem)]">
+          className={`shrink-0 w-72 bg-slate-100 rounded-xl flex flex-col ${lane ? "max-h-96" : "max-h-[calc(100vh-10rem)]"}`}>
           <header className="px-3 py-2 border-b border-slate-200">
             <div className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full" style={{ background: col.color }} />
               <h2 className="font-semibold text-sm text-slate-900">{col.name}</h2><span className="ml-auto text-xs text-slate-500">{col.count}</span></div>

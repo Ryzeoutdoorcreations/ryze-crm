@@ -27,10 +27,11 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
   const { user, perms } = session;
   after(runAutomationsIfDue);
   const sp = await searchParams;
-  // Pick a rep, or see every rep's own board (David, 2026-12-27). Sales Reps only have their own deals, so they keep "Show only mine".
+  // All reps is the one full board and always opens first; By rep shows every rep's own board, or one picked rep's
+  // (David, 2026-12-27). Sales Reps only have their own deals, so they keep "Show only mine".
   const canPickRep = !ownOnly(session);
   const rep = (canPickRep && sp.rep) || (sp.mine ? user.id : "");
-  const byRep = canPickRep && sp.view === "rep";
+  const byRep = canPickRep && (sp.view === "rep" || !!rep);
   const lanes = byRep && !rep;
   // A few queries for the whole board (not two per column): totals per stage and rep, all open deals, and the
   // latest closed ones. Every database round trip adds delay, so the board asks for everything at once.
@@ -88,11 +89,11 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
       {canPickRep && (
         <div className="flex flex-wrap items-center gap-3">
           <div className="inline-flex rounded-lg bg-slate-200/70 p-1">
-            <Link href="/pipeline" className={tab(!byRep)}>By stage</Link>
+            <Link href="/pipeline" className={tab(!byRep)}>All reps</Link>
             <Link href="/pipeline?view=rep" className={tab(byRep)}>By rep</Link>
           </div>
-          <ParamSelect name="rep" label="Rep" value={rep} options={[["", "All reps"], ...reps.map((r) => [r.id, r.id === user.id ? `${r.name} (me)` : r.name] as [string, string]),
-            ...(rep && !reps.some((r) => r.id === rep) ? [[rep, rep === user.id ? `${user.name} (me)` : "No deals"] as [string, string]] : [])]} />
+          {byRep && <ParamSelect name="rep" label="Rep" value={rep} options={[["", "Every rep"], ...reps.map((r) => [r.id, r.id === user.id ? `${r.name} (me)` : r.name] as [string, string]),
+            ...(rep && !reps.some((r) => r.id === rep) ? [[rep, rep === user.id ? `${user.name} (me)` : "No deals"] as [string, string]] : [])]} />}
         </div>
       )}
       {!lanes ? <Kanban key={rep} columns={columnsFor(rep)} canEdit={canEdit} onMove={moveOpportunity} /> : reps.length === 0 ? <p className="text-sm text-slate-500">No deals in the Sales pipeline yet.</p> : reps.map((r) => {

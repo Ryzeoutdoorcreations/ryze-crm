@@ -83,7 +83,7 @@ export default async function CarterPage({ searchParams }: { searchParams: Promi
             </div>
             {m.replyToId && <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">They wrote: {asked.find((t) => t.id === m.replyToId)?.body}</p>}
             {m.error && <p className="text-sm text-red-700">{m.error}</p>}
-            <textarea name="body" aria-label={`Text to ${m.c.opportunity.customer.displayName}`} defaultValue={m.body} rows={4} maxLength={1000} className="w-full rounded-lg border border-slate-300 p-3 text-base" />
+            <textarea name="body" aria-label={`Text to ${m.c.opportunity.customer.displayName}`} defaultValue={m.body} rows={6} maxLength={1000} className="w-full rounded-lg border border-slate-300 p-3 text-base" />
             <div className="flex gap-2">
               <button className="min-h-11 flex-1 rounded-lg bg-violet-700 px-4 text-sm font-medium text-white">Send</button>
               <button formAction={skipAction} className="min-h-11 rounded-lg border border-slate-300 px-4 text-sm font-medium">Skip</button>
@@ -119,7 +119,7 @@ export default async function CarterPage({ searchParams }: { searchParams: Promi
 
       <h2 className="text-lg font-semibold text-slate-900">Every unsold appointment, last {SHADOW_DAYS} days</h2>
 
-      <section className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <Stat label="Inside rep's 72 h" value={summary.repExclusive} />
         <Stat label="Past 72 hours" value={summary.wouldTransfer} sub={usd(summary.wouldTransferValue)} />
         <Stat label="$20K+ at risk now" value={summary.highValueAtRisk} />

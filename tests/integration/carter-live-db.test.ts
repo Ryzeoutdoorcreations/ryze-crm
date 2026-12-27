@@ -11,10 +11,11 @@ Object.assign(process.env, { ANTHROPIC_API_KEY: "test", GHL_TOKEN: "test", GHL_L
 const H = 3_600_000, DAY = 24 * H;
 let says = "Still picturing turf for the kids?";
 const texted: string[] = [];
+let asked: { model: string; system: string } | null = null;
 globalThis.fetch = (async (u: string | URL | Request, init?: RequestInit) => {
   const to = String(u instanceof Request ? u.url : u);
   const json = (b: object) => new Response(JSON.stringify(b), { status: 200, headers: { "content-type": "application/json" } });
-  if (/anthropic/.test(to)) return json({ id: "m", type: "message", role: "assistant", model: "claude-haiku-5-5", content: [{ type: "text", text: says }], stop_reason: "end_turn", usage: { input_tokens: 500, output_tokens: 40 } });
+  if (/anthropic/.test(to)) { asked = JSON.parse(String(init?.body)); return json({ id: "m", type: "message", role: "assistant", model: "claude-haiku-5-5", content: [{ type: "text", text: says }], stop_reason: "end_turn", usage: { input_tokens: 500, output_tokens: 40 } }); }
   if (/conversations\/messages/.test(to) && init?.method === "POST") texted.push(String(JSON.parse(String(init.body)).message));
   return json({ id: "x", contact: { id: `c${Math.random()}` }, contacts: [], messageId: `m${Math.random()}`, conversationId: "v1" });
 }) as typeof fetch;
@@ -23,7 +24,7 @@ const tag = `carter-${Date.now()}`;
 let db: typeof import("../../src/lib/db").db;
 let live: typeof import("../../src/lib/carter/live");
 let userId = "", phoneN = 1000;
-const KEYS = ["carter.on", "carter.all", "carter.sending", "agents.stopAll", "ai.enabled", "ai.monthlyBudget"];
+const KEYS = ["carter.on", "carter.all", "carter.sending", "agents.stopAll", "ai.enabled", "ai.monthlyBudget", "carter.training"];
 let settings: { key: string; value: unknown }[] = [];
 const set = (key: string, value: number) => db.setting.upsert({ where: { key }, update: { value }, create: { key, value } });
 /** 10 AM Arizona, at least `days` from now, on a day he may text. */
@@ -48,7 +49,7 @@ after(async () => {
   await db.auditLog.deleteMany({ where: { userId } });
   await db.user.delete({ where: { id: userId } });
   await db.setting.deleteMany({ where: { key: { in: KEYS } } });
-  for (const s of settings) await set(s.key, Number(s.value));
+  for (const s of settings) await db.setting.create({ data: { key: s.key, value: s.value as object } });
   await db.$disconnect();
 });
 
@@ -120,6 +121,10 @@ test("he answers: ready to sign raises an alert, a person pauses him, no closes 
     sent: ["Hey Pat, this is Carter with Ryze Outdoor Creations. Great, someone will reach out today. Reply STOP to opt out."] });
   const p = await reply("can a real person call me", "PERSON\nOf course.");
   assert.deepEqual([p.status, p.signal, p.sent.length], ["paused", "person", 1]);
+  const v = await reply("price was too high but thursday works", "VISIT\nWHY: price over budget\nThursday sounds good. Someone will confirm the time.");
+  assert.deepEqual([v.status, v.signal, v.sent.length], ["paused", "visit", 1]);
+  assert.doesNotMatch(v.sent[0], /WHY|VISIT/);
+  assert.equal((await db.activity.findFirstOrThrow({ where: { type: "carter", body: { startsWith: live.WHY }, customer: { displayName: { startsWith: tag } } } })).body, "Why they didn't sign: price over budget");
   const no = await reply("we went with someone else", "DECLINED");
   assert.deepEqual([no.status, no.sent.length], ["closed", 0]);
   const stop = await reply("Stop.", "OK\nshould never be sent");
@@ -148,4 +153,36 @@ test("phone test: texts the Owner's phone with sending off, and answers though t
   await wrote(other, "what about pavers?"); says = "OK\nPavers work great with turf.";
   await live.carterTick(new Date(), true);
   assert.deepEqual([texted.length - n, texted.at(-1)], [2, "Pavers work great with turf."]);
+});
+
+test("training: he reads the Owner's cards and product facts, and a deleted card stays gone", { skip }, async () => {
+  const t = await import("../../src/lib/carter/training");
+  const before = (await t.trainingCards()).length;
+  await t.saveCard({ id: "", when: "My dog digs", how: "Tell them about the paw-proof edge." }, userId);
+  await t.deleteCard("hoa", userId);
+  assert.equal((await t.trainingCards()).length, before);
+  says = "OK\nIt does warm up in full sun.";
+  const r = await live.practice([{ from: "customer", text: "does turf get hot in summer?" }]);
+  assert.deepEqual(r, { text: "It does warm up in full sun.", signal: null, why: null });
+  assert.match(asked!.system, /paw-proof edge/);
+  assert.match(asked!.system, /Product facts you may use:/);
+  assert.doesNotMatch(asked!.system, /waiting on the HOA/);
+  assert.match(asked!.system, /Only a clear no/);
+  await assert.rejects(t.saveCard({ id: "", when: " ", how: "x" }, userId), /Fill in both/);
+});
+
+test("they were talking and went quiet: one check-in after two days, not one every hour", { skip }, async () => {
+  await set("carter.sending", 1);
+  await db.carterCase.updateMany({ where: { status: "active" }, data: { status: "paused" } });
+  const d = await deal(), n = texted.length;
+  await live.takeOver(d.opp, userId);
+  await wrote(d, "let me think about it"); says = "OK\nWhat would you want to think through?";
+  await live.carterTick(new Date(), true);
+  says = "Here's a way to do it in two phases. Want to see it?";
+  await Promise.all([live.carterTick(later(3)), live.carterTick(later(3))]);
+  // Texts are saved at the real time; put this one at the time the round ran.
+  await db.textMessage.updateMany({ where: { customerId: d.cust, body: says }, data: { sentAt: later(3) } });
+  await live.carterTick(new Date(later(3).getTime() + H));
+  assert.equal(texted.length - n, 2);
+  assert.deepEqual((await caseOf(d.opp)).messages.map((m) => m.step), [null, -1]);
 });

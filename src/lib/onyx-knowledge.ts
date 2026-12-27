@@ -180,12 +180,21 @@ export type KnowledgeHit = { kind: "lesson" | "fact"; id: string; title: string;
   source: "ryze" | "general"; approved: boolean; reviewed: boolean; score: number };
 
 /** Best lessons and facts for a question, for this person's audience. */
-export async function searchKnowledge(s: Session, query: string, take = 5): Promise<KnowledgeHit[]> {
+export const searchKnowledge = (s: Session, query: string, take = 5) => search(audiencesForSession(s), query, take);
+
+/** Facts Carter may tell a customer: product topics open to everyone, without prices or how Ryze runs things inside. */
+export async function customerFacts(query: string, take = 3) {
+  const hits = await search(["everyone"], query, 12);
+  return hits.filter((h) => h.kind === "fact" && !["business", "ryzeos"].includes(h.topic ?? "") && !/\$|purchase order|RyzeOS|quot(e|ing)|payout|commission/i.test(`${h.title} ${h.text}`))
+    .slice(0, take).map((h) => ({ question: h.title, answer: h.text }));
+}
+
+async function search(audiences: readonly Audience[], query: string, take: number): Promise<KnowledgeHit[]> {
   await ensureOnyxKnowledge();
   const q = [...new Set(words(query))];
   if (!q.length) return [];
   const ix = await index();
-  const allowed = new Set(audiencesForSession(s));
+  const allowed = new Set(audiences);
   const N = ix.docs.length, k1 = 1.2, b = 0.75;
   const scored: KnowledgeHit[] = [];
   for (const d of ix.docs) {

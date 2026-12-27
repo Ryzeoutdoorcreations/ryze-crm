@@ -7,6 +7,7 @@ import { can } from "@/lib/permissions";
 import { ownAppointment, ownOpportunity } from "@/lib/scope";
 import { qualifyingFromForm, qualifyingLine } from "@/lib/qualify";
 import { saveCheckin, snoozeCheckin, type NoSaleInput } from "@/lib/no-sale";
+import { checkDebriefQuote, debriefQuotes, finishDebriefQuote, type DebriefQuoteAnswer } from "@/lib/quote-send";
 import { audit } from "@/lib/audit";
 import { syncQualifyingNotes } from "@/lib/leads";
 import { saveModCall } from "@/lib/mod-call";
@@ -28,16 +29,35 @@ export async function saveQualifyingAction(formData: FormData) {
   redirect(`/customers/${o.customerId}?tab=debrief&qualified=1#qualifying`);
 }
 
-/** The rep's check-in after a sales appointment ran: sold, or the no-sale questions. */
-export async function saveCheckinAction(appointmentId: string, p: NoSaleInput) {
+/** No sale tapped on the debrief: the draft quotes to send or hold (src/lib/quote-send.ts). */
+export async function debriefQuotesAction(appointmentId: string) {
   const session = await requireAccess("scheduling", "edit");
   await ownAppointment(session, appointmentId, { running: true });
+  return can(session.perms, "quotes", "edit") ? debriefQuotes(appointmentId) : [];
+}
+
+/**
+ * The rep's check-in after a sales appointment ran: sold, or the no-sale questions. A no sale with a draft quote also
+ * sends it to the customer, or logs why it was held.
+ */
+export async function saveCheckinAction(appointmentId: string, p: NoSaleInput, quote?: DebriefQuoteAnswer | null): Promise<{ error: string; quotes?: boolean } | { ok: true; quote?: { ok: boolean; message: string } }> {
+  const session = await requireAccess("scheduling", "edit");
+  await ownAppointment(session, appointmentId, { running: true });
+  const asks = p.outcome === "no_sale" && can(session.perms, "quotes", "edit");
+  // A quote that changed since the screen opened (made, sent, now blocked) comes back as an error and the screen asks again.
+  const problem = asks ? await checkDebriefQuote(appointmentId, quote) : null;
+  if (problem) return { error: problem, quotes: true };
+  const answered = asks && quote && (await debriefQuotes(appointmentId)).some((q) => q.id === quote.quoteId) ? quote : null;
   try { await saveCheckin(appointmentId, p, session.user.id); }
   catch (e) { return { error: (e as Error).message }; }
+  // The debrief is saved by now, so a sending problem is told to the rep instead of failing it.
+  const sent = answered ? await finishDebriefQuote(appointmentId, answered, session.user)
+    .catch((e) => { console.error("debrief quote", e); return { ok: false, message: "The quote may not have gone out. Open the quote to check." }; }) : undefined;
+  if (answered) { revalidatePath(`/quotes/${answered.quoteId}`); revalidatePath("/pipeline"); }
   const a = await db.appointment.findUnique({ where: { id: appointmentId }, select: { customerId: true } });
   if (a) revalidatePath(`/customers/${a.customerId}`);
   revalidatePath("/"); revalidatePath("/reports"); revalidatePath("/schedule"); revalidatePath("/calendar");
-  return { ok: true };
+  return { ok: true, quote: sent };
 }
 
 /** Closed with a MOD call? Yes + who, or No (src/lib/mod-call.ts). The deal's rep, or managers on the customer page. */

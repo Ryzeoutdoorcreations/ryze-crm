@@ -1,9 +1,11 @@
 "use client";
 import { useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { LIKELIHOOD, OBJECTIONS } from "@/lib/qualify";
 import { NO_SALE_MOD } from "@/lib/no-sale-mod";
-import { saveCheckinAction } from "@/app/(app)/leads/qualify-actions";
+import { debriefQuotesAction, saveCheckinAction } from "@/app/(app)/leads/qualify-actions";
+import type { DebriefQuote } from "@/lib/quote-send";
 import { ModCallFields, type ModPerson } from "./mod-call";
 
 const pill = (on: boolean) => `rounded-full border px-3.5 py-2 text-sm transition ${on ? "border-violet-700 bg-violet-700 text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`;
@@ -11,6 +13,7 @@ const q = "text-sm font-medium text-slate-800";
 
 /**
  * "How did it go?" after a sales appointment ran (David, 2026-12-05). Sold just closes the card;
+ * No sale with a draft quote sends it to the customer on Save, or the rep says why not (David 2026-12-27).
  * No sale asks: both decision makers there, the objection, follow-up scheduled (with date), price quoted, how likely.
  */
 export function NoSaleCheckin({ appointmentId, title, when, price, tomorrow, onDone, plain, modPeople }: { appointmentId: string; title: string; when: string; price?: number | null; tomorrow: string;
@@ -31,9 +34,22 @@ export function NoSaleCheckin({ appointmentId, title, when, price, tomorrow, onD
   const [nsMod, setNsMod] = useState<keyof typeof NO_SALE_MOD | "">("");
   const [nsModBy, setNsModBy] = useState("");
   const [nsModNote, setNsModNote] = useState("");
+  /** Draft quotes to send with this debrief; null while they load. */
+  const [quotes, setQuotes] = useState<DebriefQuote[] | null>(null);
+  const [quoteId, setQuoteId] = useState("");
+  const [hold, setHold] = useState(false);
+  const [holdWhy, setHoldWhy] = useState("");
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
   const [pending, start] = useTransition();
+
+  const loadQuotes = async () => {
+    const list = await debriefQuotesAction(appointmentId).catch(() => null);
+    setQuotes(list ?? []);
+    setQuoteId((id) => (list?.some((x) => x.id === id) ? id : list?.[0]?.id ?? ""));
+  };
+  const quote = quotes?.find((x) => x.id === quoteId) ?? null;
+  const holding = hold || !!quote?.block;
 
   const send = (outcome: "sold" | "no_sale") => start(async () => {
     setError("");
@@ -46,14 +62,17 @@ export function NoSaleCheckin({ appointmentId, title, when, price, tomorrow, onD
       if (!nsMod) { setError("Did you call the MOD before leaving?"); return; }
       if (nsMod !== "none" && !nsModBy) { setError("Who did you call?"); return; }
       if (nsMod === "none" && !nsModNote.trim()) { setError("Say why there was no MOD call."); return; }
+      if (quote && holding && !holdWhy.trim()) { setError("Say why the quote isn't going out yet."); return; }
     }
     const r = await saveCheckinAction(appointmentId, outcome === "sold" ? { outcome, ...(modPeople ? { modCall: mod, modCallById: mod ? modBy : null } : {}) } : {
       outcome, decisionMakers: dm, objection: objection || null, objectionNote: note || null,
       followUpDay: follow === null ? undefined : follow ? day : null, followUpTime: follow ? time || null : null,
       priceQuoted: amount > 0 ? amount : null, likelihood: likely,
-      noSaleMod: nsMod ? { result: nsMod, byId: nsMod === "none" ? null : nsModBy, note: nsModNote.trim() || null } : null });
-    if (r.error) { setError(r.error); return; }
-    const message = outcome === "sold" ? "🎉 Nice work! Marked as sold." : follow ? "Saved. The follow-up is on your to-dos." : "Saved. Thanks!";
+      noSaleMod: nsMod ? { result: nsMod, byId: nsMod === "none" ? null : nsModBy, note: nsModNote.trim() || null } : null },
+      outcome === "no_sale" && quote ? { quoteId: quote.id, send: !holding, reason: holding ? holdWhy.trim() : null } : null);
+    if ("error" in r) { setError(r.error); if (r.quotes) await loadQuotes(); return; }
+    const message = outcome === "sold" ? "🎉 Nice work! Marked as sold."
+      : `${follow ? "Saved. The follow-up is on your to-dos." : "Saved. Thanks!"}${r.quote ? ` ${r.quote.ok ? "" : "⚠ "}${r.quote.message}` : ""}`;
     if (onDone) onDone(message); else setDone(message);
     router.refresh();
   });
@@ -69,7 +88,7 @@ export function NoSaleCheckin({ appointmentId, title, when, price, tomorrow, onD
       {mode === "ask" ? (
         <div className="grid grid-cols-2 gap-2">
           <button type="button" disabled={pending} onClick={() => (modPeople ? setMode("sold") : send("sold"))} className="rounded-lg bg-green-600 px-3 py-3 text-base font-semibold text-white disabled:opacity-60">✅ Sold</button>
-          <button type="button" disabled={pending} onClick={() => setMode("no_sale")} className="rounded-lg bg-slate-800 px-3 py-3 text-base font-semibold text-white disabled:opacity-60">No sale</button>
+          <button type="button" disabled={pending} onClick={() => { setMode("no_sale"); void loadQuotes(); }} className="rounded-lg bg-slate-800 px-3 py-3 text-base font-semibold text-white disabled:opacity-60">No sale</button>
         </div>
       ) : mode === "sold" ? (
         <div className="space-y-4">
@@ -118,9 +137,30 @@ export function NoSaleCheckin({ appointmentId, title, when, price, tomorrow, onD
                 {Object.entries(LIKELIHOOD).map(([k, v]) => <button key={k} type="button" title={v} aria-label={`${k}: ${v}`} onClick={() => setLikely(Number(k))} className={`${pill(likely === Number(k))} w-10 px-0`}>{k}</button>)}</div>
               <p className="mt-1 text-xs text-slate-500">{likely ? LIKELIHOOD[likely as keyof typeof LIKELIHOOD] : "1 = not happening, 5 = very likely"}</p></div>
           </div>
+          {quote && (
+            <div data-testid="debrief-quote" className="space-y-3 rounded-xl border border-violet-200 bg-violet-50 p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className={q}>{quote.block ? "This quote can't go out yet" : holding ? "The quote stays a draft" : "Saving sends this quote to the customer"}</p>
+                  <p className="text-sm text-slate-700">Quote #{quote.number} · <b>${quote.total.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></p>
+                  {quote.title && <p className="truncate text-xs text-slate-500">{quote.title}</p>}
+                </div>
+                <Link href={`/quotes/${quote.id}`} className="shrink-0 py-1 text-sm font-medium text-violet-700 underline">Open quote</Link>
+              </div>
+              {quotes!.length > 1 && <div><p className="text-xs text-slate-600">There is more than one draft. Which one?</p>
+                <div className="mt-1 flex flex-wrap gap-2">{quotes!.map((x) => <button key={x.id} type="button" onClick={() => { setQuoteId(x.id); setError(""); }} className={pill(x.id === quoteId)}>#{x.number} · ${Math.round(x.total).toLocaleString("en-US")}</button>)}</div></div>}
+              {quote.block ? <p className="text-sm text-amber-800">{quote.block}</p> : (
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={() => { setHold(false); setError(""); }} className={pill(!hold)}>Send by {quote.by}</button>
+                  <button type="button" onClick={() => { setHold(true); setError(""); }} className={pill(hold)}>Don&apos;t send yet</button>
+                </div>)}
+              {holding && <input value={holdWhy} onChange={(e) => setHoldWhy(e.target.value)} aria-label="Why the quote isn't going out yet" placeholder="Why isn't it going out yet? (required)"
+                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm" />}
+            </div>
+          )}
           {error && <p className="text-sm text-red-700">{error}</p>}
           <div className="flex flex-wrap gap-2">
-            <button type="button" disabled={pending} onClick={() => send("no_sale")} className="rounded-lg bg-violet-700 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60">{pending ? "Saving…" : "Save"}</button>
+            <button type="button" disabled={pending || !quotes} onClick={() => send("no_sale")} className="rounded-lg bg-violet-700 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60">{pending ? "Saving…" : quote && !holding ? "Save and send quote" : "Save"}</button>
             <button type="button" disabled={pending} onClick={() => { setMode("ask"); setError(""); }} className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm text-slate-700">Back</button>
           </div>
         </div>

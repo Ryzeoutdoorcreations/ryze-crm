@@ -18,7 +18,7 @@ export const emailKeysSet = () => !!(process.env.RESEND_API_KEY?.trim() && proce
 /** Keys set and not switched off in Settings > Integrations. */
 export const emailReady = async () => emailKeysSet() && await integrationOn("email");
 export const emailFrom = () => process.env.EMAIL_FROM?.trim() || null;
-const validEmail = (s: string | null | undefined) => !!s && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(s.trim());
+export const validEmail = (s: string | null | undefined) => !!s && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(s.trim());
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 

@@ -16,6 +16,7 @@ import { appointmentScope, customerScope } from "../scope";
 import { checkClash, repDoubleBooked, rescheduleAppointment, setAppointmentStatus, APPOINTMENT_STATUS } from "../leads";
 import { bookForCustomer } from "../book-customer";
 import { createTask } from "../tasks";
+import { debriefQuotes } from "@/lib/quote-send";
 import { saveCheckin, type NoSaleInput } from "../no-sale";
 import { OBJECTIONS, LIKELIHOOD } from "../qualify";
 import { onMyWayMessage, onMyWayOpen, onMyWaySent, ETA_MINUTES, etaWords } from "../customer-messages";
@@ -136,6 +137,7 @@ export async function prepare(s: AiSession, a: OnyxAction): Promise<ActionCard> 
         if (ap.noSale) refuse("This appointment's check-in is already in.");
         if (ck.outcome === "sold") { lines.push("Result: Sold"); spoken += ", sold"; }
         else {
+          if (can(s.perms, "quotes", "edit") && (await debriefQuotes(ap.id)).length) refuse("There's a draft quote for this customer that the debrief sends or holds. Tell them to do this debrief on the customer's page or in the How did it go? pop-up.");
           if (ck.decisionMakers == null) refuse("Ask: were both decision makers there?");
           if (!ck.objection || !(ck.objection in OBJECTIONS)) refuse(`Ask for the main objection: ${Object.entries(OBJECTIONS).map(([k, v]) => `${k} (${v})`).join(", ")}.`);
           if (ck.objection === "other" && !ck.objectionNote?.trim()) refuse("Ask what the objection was, in their words.");

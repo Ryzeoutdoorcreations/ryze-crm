@@ -23,9 +23,10 @@ import { OWNER_TIER_PERCENT, canApproveDiscount, discountTier, isOwnerTier } fro
 import { optionTotals, applyDiscount, bestOption, offOriginal, raiseFor, discountFromPercent } from "@/lib/quote-math";
 import { advanceDeal } from "@/lib/sales-flow";
 import { markRanFromQuote } from "@/lib/leads";
-import { emailCustomer, siteUrl as site } from "@/lib/email";
+import { emailCustomer } from "@/lib/email";
 import { applyPick, offerGroup, removeGroup } from "@/lib/selections";
 import { sendCustomerText } from "@/lib/customer-texts";
+import { quoteEmail, quoteLink, quoteSendBlock, recordQuoteSent } from "@/lib/quote-send";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const num = (f: FormData, k: string) => Number(str(f, k).replace(/[$,]/g, "")) || 0;
@@ -291,18 +292,10 @@ export async function setLineSelection(formData: FormData) {
 async function markQuoteSent(session: Awaited<ReturnType<typeof requireAccess>>, quoteId: string, how: string) {
   const { user } = session;
   await ownQuote(session, quoteId);
-  const q = await db.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { options: { include: { lineItems: true } } } });
-  if (q.discountStatus === "pending") return { error: "The discount is waiting for manager approval, so the quote can't go out yet." } as const;
-  if (!q.options.some((o) => o.lineItems.length)) return { error: "Add at least one line item before sending." } as const;
-  const block = (await pergolaSendBlock(quoteId)) ?? (await bbqSendBlock(quoteId));
+  const block = await quoteSendBlock(quoteId);
   if (block) return { error: block } as const;
-
-  const token = q.publicToken ?? randomBytes(18).toString("base64url");
-  await db.quote.update({ where: { id: quoteId }, data: { publicToken: token, status: q.status === "draft" ? "sent" : q.status, sentAt: q.sentAt ?? new Date(), ...(q.sentAt ? {} : { expiresAt: new Date(Date.now() + (await getSetting("quotes.expiryDays")) * 86_400_000) }) } });
-  await advanceDeal(q.opportunityId, "quote_presented", `quote #${q.number} sent`, user.id);
-  await db.activity.create({ data: { type: "quote_sent", body: `Quote #${q.number} sent${how ? ` ${how}` : ""}`, customerId: q.customerId, opportunityId: q.opportunityId, userId: user.id } });
-  await audit(user.id, "quote", quoteId, "send", how ? { how } : undefined);
-  return { q, url: `${site()}/q/${token}` } as const;
+  const url = await quoteLink(quoteId);
+  return { q: await recordQuoteSent(quoteId, how, user.id), url } as const;
 }
 
 export async function sendQuote(formData: FormData) {
@@ -312,9 +305,7 @@ export async function sendQuote(formData: FormData) {
   if ("error" in m) redirect(`/quotes/${quoteId}?senderror=${encodeURIComponent(m.error!)}`);
   const { q, url } = m;
   const r = await emailCustomer({ customerId: q.customerId, userId: session.user.id, opportunityId: q.opportunityId,
-    subject: `Your Ryze Outdoor Creations proposal${q.title ? `: ${q.title}` : ""}`,
-    paragraphs: ["Thank you for meeting with us. Your proposal is ready to view.", "You can look over your options, pick colors and materials, and approve it right from the link below."],
-    button: { label: "View my proposal", url }, log: `quote #${q.number}` });
+    ...quoteEmail(q, url) });
   revalidatePath(`/quotes/${quoteId}`);
   redirect(`/quotes/${quoteId}?${r.sent ? `sendok=${encodeURIComponent(`Emailed to ${r.to}.`)}` : `senderror=${encodeURIComponent(r.reason)}`}`);
 }

@@ -77,17 +77,17 @@ test("off: nothing happens; on: he only takes a deal past 72 hours, and it comes
   assert.equal((await caseOf(d.opp)).opportunity.ownerId, userId);
 });
 
-test("sending off keeps the text here; sending on texts once, saying he's an AI and how to stop", { skip }, async () => {
+test("sending off keeps the text here; sending on texts once, saying how to stop", { skip }, async () => {
   const d = await deal();
   await live.takeOver(d.opp, userId);
   await live.carterTick(later(2));
   let m = (await caseOf(d.opp)).messages;
   assert.equal(texted.length, 0);
   assert.deepEqual([m.length, m[0].status], [1, "draft"]);
-  assert.match(m[0].body, /^Hey Pat, this is Carter with Ryze Outdoor Creations\. I'm the AI assistant to our managers over here\. .*Reply STOP to opt out\.$/);
+  assert.match(m[0].body, /^Hey Pat, this is Carter with Ryze Outdoor Creations\. .*Reply STOP to opt out\.$/);
   await assert.rejects(live.approveMessage(m[0].id, null, userId), /Sending is off/);
   await set("carter.sending", 1);
-  await assert.rejects(live.approveMessage(m[0].id, "Hey Pat, it's Carter.", userId, later(2)), /has to say he's an AI/);
+  await assert.rejects(live.approveMessage(m[0].id, "Hey Pat, it's Carter.", userId, later(2)), /has to say how to opt out/);
   await Promise.allSettled([live.approveMessage(m[0].id, null, null, later(2)), live.approveMessage(m[0].id, null, null, later(2))]);
   assert.equal(texted.length, 1);
   const auto = await deal();
@@ -117,7 +117,7 @@ test("he answers: ready to sign raises an alert, a person pauses him, no closes 
     return { status: c.status, signal: c.signal, sent: texted.slice(n), reason: c.reason };
   };
   assert.deepEqual(await reply("ok how do we sign", "INTERESTED\nGreat, someone will reach out today."), { status: "active", signal: "interested", reason: null,
-    sent: ["Hey Pat, this is Carter with Ryze Outdoor Creations. I'm the AI assistant to our managers over here. Great, someone will reach out today. Reply STOP to opt out."] });
+    sent: ["Hey Pat, this is Carter with Ryze Outdoor Creations. Great, someone will reach out today. Reply STOP to opt out."] });
   const p = await reply("can a real person call me", "PERSON\nOf course.");
   assert.deepEqual([p.status, p.signal, p.sent.length], ["paused", "person", 1]);
   const no = await reply("we went with someone else", "DECLINED");

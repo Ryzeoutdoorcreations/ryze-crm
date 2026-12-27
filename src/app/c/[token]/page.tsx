@@ -21,7 +21,7 @@ import { PayOnline } from "@/components/pay-online";
  * Public contract page. No login; the unguessable token is the key. The same steps run whether the customer
  * is on the rep's iPad (?present=1 with the rep signed in) or on their own phone:
  *   1. pick how to pay and sign        2. deposit invoice (and GoodLeap financing invoice) created
- *   3. deposit in + financing approved  4. rep picks the install date → project in production (Scheduled By Rep)
+ *   3. deposit in + financing approved → Closed Won, project in production (Scheduled By Rep)  4. rep picks the install date
  *   5. welcome page
  * The rep gets the forms for each step; the customer sees where things stand and can start their GoodLeap application.
  */
@@ -104,7 +104,7 @@ async function financingDeclined(formData: FormData) {
   back(token, present);
 }
 
-/** Rep only: the install date picked with the customer. Wins the deal and puts the project in production. */
+/** Rep only: the install date picked with the customer. */
 async function pickInstallDate(formData: FormData) {
   "use server";
   const { token, present, c, s, rep } = await load(formData);
@@ -348,7 +348,7 @@ export default async function PublicContract({ params, searchParams }: { params:
             <div>
               <p className="text-sm font-medium text-green-700">✓ Signed · ✓ Deposit{financing ? " · ✓ Financing approved" : ""}</p>
               <h1 className="mt-1 text-2xl font-bold text-slate-900">{rep ? "Pick the install date" : "You're all set to schedule!"}</h1>
-              <p className="text-slate-600">{rep ? "Choose the day together. This wins the deal and puts the project in production as Scheduled By Rep, with the install on the calendar." : "Your project consultant will reach out to pick your install date."}</p>
+              <p className="text-slate-600">{rep ? "The deal is won and the project is in production. Choose the day together to put the install on the calendar." : "Your project consultant will reach out to pick your install date."}</p>
             </div>
             {rep && gate && <InstallPhotos customerId={c.customerId} have={gate.have} need={gate.need} requirements={gate.requirements} missing={gate.missing} designs={gate.designs} big />}
             {rep && (

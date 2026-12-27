@@ -127,7 +127,7 @@ export async function depositWaiverAction(formData: FormData) {
   refresh(id);
 }
 
-/** The rep picks the install date: the deal is won and the project lands in production (Scheduled By Rep). */
+/** The rep picks the install date for the project (in production since the deposit came in). */
 export async function scheduleInstallAction(formData: FormData) {
   const session = await requireAccess("contracts", "edit");
   const id = str(formData, "contractId");

@@ -79,9 +79,17 @@ export async function createProjectFromDeal(opportunityId: string, userId: strin
     await import("./pergola").then((m) => m.linkPergolaJob(opportunityId, job.id)).catch((e) => console.error("pergola link", e));
     return job;
   }
-  const job = await createJobNumbered({ title: quote?.title || opp.title, customerId: opp.customerId,
-    propertyId: quote?.propertyId ?? opp.propertyId, quoteId: quote?.id ?? null, opportunityId,
-    stageId: stage.id, contractValue: quote?.total ?? opp.value });
+  let job;
+  try {
+    job = await createJobNumbered({ title: quote?.title || opp.title, customerId: opp.customerId,
+      propertyId: quote?.propertyId ?? opp.propertyId, quoteId: quote?.id ?? null, opportunityId,
+      stageId: stage.id, contractValue: quote?.total ?? opp.value });
+  } catch (e) {
+    // The same payment can be reported twice at once (the pay page and the gateway): the other one made the project.
+    const made = (e as { code?: string }).code === "P2002" ? await db.job.findUnique({ where: { opportunityId }, include: { stage: true } }) : null;
+    if (made) return made;
+    throw e;
+  }
   if (quote && quote.status === "approved") await db.quote.update({ where: { id: quote.id }, data: { status: "converted" } });
   await db.activity.create({ data: { type: "project_created", body: `Project #${job.number} created in ${stage.name}${why}`, customerId: opp.customerId, opportunityId, jobId: job.id, userId } });
   await audit(userId, "job", job.id, "create_from_deal", { opportunityId, quoteId: quote?.id ?? null });

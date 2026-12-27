@@ -7,6 +7,7 @@ import { closeOverdueClocks, locateNewEvents } from "./events";
 import { fillMiles } from "./event-miles";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { db } from "./db";
+import { settleSignedDeals } from "./contracts";
 import { moveDeal } from "./sales-flow";
 import { refreshOpenLoans } from "./goodleap";
 import { startInstallDays } from "./projects";
@@ -52,6 +53,9 @@ export async function dealsHeld(rule: { fromStageId: string; hours: number }, ta
 export async function runAutomations(userId: string | null = null) {
   const rules = await db.automationRule.findMany({ where: { active: true, trigger: "stage_idle", action: "move_stage" } });
   const results: { rule: string; moved: number }[] = [];
+  // Signed deals never wait in Rehash: Deposit Pending until the deposit is in, then Closed Won (David 2026-12-27).
+  const signed = await settleSignedDeals().catch((e) => { console.error("signed deals", e); return 0; });
+  if (signed) results.push({ rule: "Signed deals moved to Deposit Pending or Closed Won", moved: signed });
   for (const rule of rules) {
     let moved = 0;
     for (const d of await dealsMatching(rule)) {

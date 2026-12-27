@@ -29,15 +29,18 @@ export function facingYard(houses: XY[][], hasShapes: number): Front {
   return best ? { dir: best.dir, wall: best.wall } : { dir: [0, 1], wall: null };
 }
 
-/** A camera at the view's angle, as close as it can be with the whole design in the picture. */
+/** A camera at the view's angle ("top" = straight down with the house at the top of the picture; David 2026-12-26), as close as it can be with the whole design in the picture. */
 export function fitCamera(shapes: Shape[], ft: Map<string, XY[]>, houses: XY[][], front: Front, view: RenderView, ext: number) {
-  const cam = new THREE.PerspectiveCamera(36, GUIDE_W / GUIDE_H, 0.5, ext * 14);
+  const top = view === "top";
+  // straight down from high up with a long lens, so walls and roofs don't lean outwards
+  const cam = new THREE.PerspectiveCamera(top ? 16 : 36, GUIDE_W / GUIDE_H, top ? ext * 0.2 : 0.5, ext * 14);
+  if (top) cam.up.set(-front.dir[0], 0, -front.dir[1]);
   const real = shapes.filter((s) => s.kind !== "text" && s.category !== "dimension" && s.category !== "reference" && s.category !== "reference_line");
   const pts = (real.length ? real : shapes).flatMap((s) => ft.get(s.id)!.map(([x, z]) => new THREE.Vector3(x, 0, z)));
   for (const h of houses) for (const [x, z] of h) pts.push(new THREE.Vector3(x, 14, z));
   if (!pts.length) pts.push(new THREE.Vector3(-15, 0, -15), new THREE.Vector3(15, 0, 15));
-  const pitch = ((view === "top" ? 58 : 25) * Math.PI) / 180;
-  const back = new THREE.Vector3(front.dir[0] * Math.cos(pitch), Math.sin(pitch), front.dir[1] * Math.cos(pitch));
+  const pitch = (25 * Math.PI) / 180;
+  const back = top ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(front.dir[0] * Math.cos(pitch), Math.sin(pitch), front.dir[1] * Math.cos(pitch));
   const target = new THREE.Box3().setFromPoints(pts).getCenter(new THREE.Vector3());
   const look = (d: number) => { cam.position.copy(target).addScaledVector(back, d); cam.lookAt(target); cam.updateMatrixWorld(); };
   const span = () => {
@@ -48,9 +51,10 @@ export function fitCamera(shapes: Shape[], ft: Map<string, XY[]>, houses: XY[][]
     }
     return b;
   };
-  let d = ext * 5;
+  const most = ext * (top ? 12 : 6);
+  let d = most;
   for (let round = 0; round < 5; round++) {
-    let lo = 5, hi = ext * 6;
+    let lo = 5, hi = most;
     for (let k = 0; k < 22; k++) { d = (lo + hi) / 2; look(d); const b = span(); if (b.ok && b.x1 - b.x0 <= 1.8 && b.y1 - b.y0 <= 1.7) hi = d; else lo = d; }
     d = hi; look(d);
     const b = span(), half = Math.tan((cam.fov * Math.PI) / 360) * d;

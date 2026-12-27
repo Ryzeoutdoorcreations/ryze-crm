@@ -41,7 +41,10 @@ test("pictures face the house square on, with the whole design in frame", () => 
   const shapes = [{ id: "y", kind: "area", category: "turf" }] as unknown as Shape[];
   for (const v of ["3d", "top"] as const) {
     const cam = fitCamera(shapes, new Map([["y", yard]]), [house], front, v, 80);
-    assert.ok(cam.position.z > 0 && cam.position.y > 5);
+    assert.ok(cam.position.y > 5);
+    const up = new Vector3(), look = new Vector3(); cam.matrixWorld.extractBasis(new Vector3(), up, look);
+    // the top view looks straight down with the house at the top of the picture; the 3D view stands behind the yard
+    if (v === "top") assert.ok(look.y > 0.9999 && up.z < -0.9999); else assert.ok(cam.position.z > 0 && look.y < 0.6);
     for (const [x, z] of [...house, ...yard]) { const q = new Vector3(x, 0, z).project(cam); assert.ok(Math.abs(q.x) <= 1 && Math.abs(q.y) <= 1, `${v} ${x},${z}`); }
   }
 });
@@ -58,26 +61,25 @@ test("cost: Google's token prices, or the list price when it doesn't say", () =>
   assert.ok(pictureCost(undefined) >= 50_400);
 });
 
-test("a set: the second picture is matched to the first; one failing doesn't stop the other", async () => {
+test("a set: each picture is painted from its own view only; one failing doesn't stop the other", async () => {
   const asks: { input: { type: string; text?: string; data?: string }[]; store: boolean }[] = [];
   const srv = createServer((req, res) => {
     let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => {
       asks.push(JSON.parse(b));
-      if (asks.length === 3) { res.writeHead(400, { "Content-Type": "application/json" }); return res.end(JSON.stringify({ error: { message: "API key not valid" } })); }
+      if (asks[asks.length - 1].input[0].text === "Pc") { res.writeHead(400, { "Content-Type": "application/json" }); return res.end(JSON.stringify({ error: { message: "API key not valid" } })); }
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ steps: [{ type: "thought" }, { type: "model_output", content: [{ type: "image", mime_type: "image/jpeg", data: `pic${asks.length}` }] }] }));
+      res.end(JSON.stringify({ steps: [{ type: "thought" }, { type: "model_output", content: [{ type: "image", mime_type: "image/jpeg", data: `pic-${asks[asks.length - 1].input[1].data}` }] }] }));
     });
   });
   await new Promise<void>((ok) => srv.listen(0, ok));
   process.env.GEMINI_BASE_URL = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
-  const job: RenderJob = { model: "m", matchPrompt: "MATCH", items: ["a", "b", "c"].map((id) => ({ id, prompt: `P${id}`, guide: `g${id}` })) };
+  const job: RenderJob = { model: "m", items: ["a", "b", "c"].map((id) => ({ id, prompt: `P${id}`, guide: `g${id}` })) };
   const done: string[] = [], failed: string[] = [];
   await paintSet(job, async (id, p) => { done.push(`${id}:${p.data}`); }, async (id, e) => { failed.push(`${id}:${e}`); });
   srv.close();
-  assert.deepEqual(done, ["a:pic1", "b:pic2"]);
+  assert.deepEqual(done.sort(), ["a:pic-ga", "b:pic-gb"]);
   assert.deepEqual(failed, ["c:Google said: API key not valid"]);
-  assert.deepEqual(asks[0].input.map((i) => i.data ?? i.text), ["Pa", "ga"]);
-  assert.deepEqual(asks[1].input.map((i) => i.data ?? i.text), ["Pb\nMATCH", "gb", "pic1"]);
+  assert.deepEqual(asks.map((a) => a.input.map((i) => i.data ?? i.text).join()).sort(), ["Pa,ga", "Pb,gb", "Pc,gc"]);
   assert.equal(asks[0].store, false);
   assert.equal(pictureIn({ steps: [] }), null);
 });

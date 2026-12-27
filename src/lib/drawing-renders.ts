@@ -13,7 +13,7 @@ import { db } from "./db";
 import { getSetting } from "./settings";
 import { monthSpend } from "./ai/assistant";
 import { cleanDrawing, cleanProductDraw } from "./site-drawing";
-import { cleanLabels, MATCH_PROMPT, materialsOf, RENDER_STALE_MS, renderPrompt, type RenderLook, type RenderRow, type RenderView } from "./realistic";
+import { cleanLabels, materialsOf, RENDER_STALE_MS, renderPrompt, type RenderLook, type RenderRow, type RenderView } from "./realistic";
 import { IMAGE_MODEL, paintSet, type Painted, type RenderJob } from "./realistic-ai";
 
 export const rendersReady = () => !!process.env.GEMINI_API_KEY?.trim();
@@ -88,7 +88,7 @@ export async function startRenders(drawingId: string, userId: string, input: Ren
 export async function renderJob(setId: string): Promise<RenderJob | null> {
   // the 3D view first: the top view is matched to it
   const rows = await db.drawingRender.findMany({ where: { setId, status: "working" }, orderBy: { view: "asc" }, select: { id: true, prompt: true, guide: true } });
-  return rows.length ? { model: IMAGE_MODEL, matchPrompt: MATCH_PROMPT, items: rows.map((r) => ({ id: r.id, prompt: r.prompt, guide: Buffer.from(r.guide).toString("base64") })) } : null;
+  return rows.length ? { model: IMAGE_MODEL, items: rows.map((r) => ({ id: r.id, prompt: r.prompt, guide: Buffer.from(r.guide).toString("base64") })) } : null;
 }
 
 /** The picture arrives in pieces (a finished 2K photo can be bigger than one request may be). */

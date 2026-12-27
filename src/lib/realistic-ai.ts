@@ -7,7 +7,7 @@ export const IMAGE_MODEL = "gemini-nano-banana-3";
 /** Google's list price for one 2K picture (checked 2026-12-26: $0.0504), in millionths of a dollar. */
 export const PICTURE_MICROS = 50_400;
 
-export type RenderJob = { model: string; matchPrompt: string; items: { id: string; prompt: string; guide: string }[] };
+export type RenderJob = { model: string; items: { id: string; prompt: string; guide: string }[] };
 type Usage = { total_input_tokens?: number; total_output_tokens?: number; total_thought_tokens?: number; output_tokens_by_modality?: { modality?: string; tokens?: number }[] };
 export type Painted = { mime: string; data: string; inputTokens: number; outputTokens: number; costMicros: number };
 
@@ -48,15 +48,10 @@ export async function paint(model: string, prompt: string, images: { mime: strin
   }
 }
 
-/** Makes a set, one picture after the other: later ones get the first as a look to match, so both show the same yard. */
+/** Makes a set. Each picture is painted only from its own view of the model: given the finished 3D picture to match, the AI copied its camera angle into the top view (David 2026-12-26). */
 export async function paintSet(job: RenderJob, done: (id: string, p: Painted) => Promise<void>, fail: (id: string, error: string) => Promise<void>) {
-  let first: Painted | null = null;
-  for (const it of job.items) {
-    try {
-      const guide = { mime: "image/jpeg", data: it.guide };
-      const p: Painted = await paint(job.model, first ? `${it.prompt}\n${job.matchPrompt}` : it.prompt, first ? [guide, { mime: first.mime, data: first.data }] : [guide]);
-      await done(it.id, p);
-      first ??= p;
-    } catch (e) { await fail(it.id, e instanceof Error ? (e.name === "TimeoutError" ? "Google took too long. Try again." : e.message) : String(e)); }
-  }
+  await Promise.all(job.items.map(async (it) => {
+    try { await done(it.id, await paint(job.model, it.prompt, [{ mime: "image/jpeg", data: it.guide }])); }
+    catch (e) { await fail(it.id, e instanceof Error ? (e.name === "TimeoutError" ? "Google took too long. Try again." : e.message) : String(e)); }
+  }));
 }

@@ -1,7 +1,8 @@
 "use client";
 /**
  * "Realistic" in View in 3D (David 2026-12-26): one tap turns the finished design into two photo-like pictures, a 3D view and a
- * top view, with the drawing's own measurements on top (they can be switched off). The AI paints over a picture of the rep's
+ * top view. They are for the customer to picture the yard, so they come clean; only the top view can show the drawing's own
+ * measurements, when the rep turns them on (David 2026-12-26: no labels or measurements on the 3D view). The AI paints over a picture of the rep's
  * 3D model in the background, so the rep can close this and come back.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -23,7 +24,7 @@ export function RealisticPanel({ drawing, canMake, designKey, shots, onClose }: 
   const [view, setView] = useState<RenderView>("3d");
   const [look, setLook] = useState<RenderLook>("day");
   const [mine, setMine] = useState(false);
-  const [sizes, setSizes] = useState(true);
+  const [sizes, setSizes] = useState(false);
   const [again, setAgain] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
@@ -47,8 +48,8 @@ export function RealisticPanel({ drawing, canMake, designKey, shots, onClose }: 
   const working = (rows ?? []).some((r) => r.status === "working");
   useEffect(() => { if (!working) return; const t = setInterval(() => void load(), 4000); return () => clearInterval(t); }, [working, load]);
 
-  // the picture with its measurements, drawn as one so Save gives exactly what's on screen
-  const doneId = row?.status === "done" ? row.id : null, labels = row?.labels;
+  // the picture (with measurements on the top view when asked), drawn as one so Save gives exactly what's on screen
+  const doneId = row?.status === "done" ? row.id : null, labels = row?.labels, showSizes = sizes && view === "top";
   useEffect(() => {
     let live = true;
     setReady(null);
@@ -59,7 +60,7 @@ export function RealisticPanel({ drawing, canMake, designKey, shots, onClose }: 
         if (!live || !c) return;
         c.width = img.naturalWidth; c.height = img.naturalHeight;
         const g = c.getContext("2d")!; g.drawImage(img, 0, 0);
-        if (sizes) drawLabels(g, c.width, c.height, labels ?? [], window.innerWidth < 640 ? 1.5 : 1);
+        if (showSizes) drawLabels(g, c.width, c.height, labels ?? [], window.innerWidth < 640 ? 1.5 : 1);
         const n = Math.round(c.width / 95), note = "Concept picture. Final look may vary.";
         g.font = `500 ${n}px system-ui, sans-serif`; g.textAlign = "right"; g.textBaseline = "alphabetic"; g.lineWidth = n / 4; g.strokeStyle = "rgba(0,0,0,.6)"; g.fillStyle = "rgba(255,255,255,.95)";
         g.strokeText(note, c.width - n, c.height - n); g.fillText(note, c.width - n, c.height - n);
@@ -69,7 +70,7 @@ export function RealisticPanel({ drawing, canMake, designKey, shots, onClose }: 
     })();
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doneId, sizes, drawing.id, drawing.name, view]);
+  }, [doneId, showSizes, drawing.id, drawing.name, view]);
 
   const make = async () => {
     setBusy(true); setMsg("");
@@ -110,7 +111,7 @@ export function RealisticPanel({ drawing, canMake, designKey, shots, onClose }: 
           {setup && (
             <section className="mx-auto max-w-lg space-y-4 rounded-2xl bg-white p-5 shadow-sm">
               <div><h3 className="text-lg font-bold text-slate-900">See it like it&apos;s already built</h3>
-                <p className="mt-1 text-sm text-slate-600">Makes a 3D view and a top view that look like photos, with your measurements on them. Takes about a minute or two.</p></div>
+                <p className="mt-1 text-sm text-slate-600">Makes a 3D view and a top view that look like photos, so the customer can picture it. Takes about a minute or two.</p></div>
               <div><p className="mb-1 text-sm font-semibold text-slate-900">Time of day</p>
                 <div className="flex gap-1 rounded-xl bg-slate-100 p-1">{([["day", "☀️ Day"], ["evening", "🌙 Evening"]] as const).map(([k, l]) => <button key={k} onClick={() => setLook(k)} aria-pressed={look === k} className={seg(look === k)}>{l}</button>)}</div></div>
               <div><p className="mb-1 text-sm font-semibold text-slate-900">3D view from</p>
@@ -130,7 +131,7 @@ export function RealisticPanel({ drawing, canMake, designKey, shots, onClose }: 
               {!row && <p className="absolute inset-0 grid place-items-center text-slate-500">Not in this set.</p>}
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2">
-              <button onClick={() => setSizes(!sizes)} aria-pressed={sizes} className={`${btn} border border-slate-300 bg-white`} data-testid="realistic-sizes">📏 Measurements {sizes ? "on" : "off"}</button>
+              {view === "top" && <button onClick={() => setSizes(!sizes)} aria-pressed={sizes} className={`${btn} border border-slate-300 bg-white`} data-testid="realistic-sizes">📏 Measurements {sizes ? "on" : "off"}</button>}
               <button onClick={save} disabled={!ready} className={`${btn} bg-violet-700 text-white`} data-testid="realistic-save">⬇ Save picture</button>
               {canMake && <button onClick={() => { setMsg(""); setAgain(true); }} disabled={working} className={`${btn} border border-slate-300 bg-white`} data-testid="realistic-again">↻ Make new ones</button>}
             </div>
@@ -138,7 +139,7 @@ export function RealisticPanel({ drawing, canMake, designKey, shots, onClose }: 
               const r = (rows ?? []).find((x) => x.setId === id)!;
               return <button key={id} onClick={() => setSetId(id)} aria-pressed={id === current} className={`min-h-10 rounded-full px-3 text-xs font-semibold ${id === current ? "bg-slate-900 text-white" : "bg-white text-slate-700 ring-1 ring-slate-300"}`}>{r.look === "evening" ? "🌙" : "☀️"} {new Date(r.at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</button>;
             })}</div>}
-            <p className="mx-auto max-w-xl text-center text-xs text-slate-500">AI made this from your design to show the feel of it. Check it against the 3D view before you show the customer. The measurements come from your drawing.</p>
+            <p className="mx-auto max-w-xl text-center text-xs text-slate-500">AI made this from your design to show the feel of it. Check it against the 3D view before you show the customer.{showSizes ? " The measurements come from your drawing." : ""}</p>
           </>)}
         </div>
       </div>

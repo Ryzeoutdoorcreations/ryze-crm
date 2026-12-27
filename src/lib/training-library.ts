@@ -99,7 +99,7 @@ export const LESSONS: Lesson[] = [
       { title: "Deals move themselves",
         body: "You don't drag cards around. Deals move as you work: marking the appointment Ran, presenting the quote, the customer signing, the deposit going in and picking the install date each move the deal to the next stage." },
       { title: "Rehash",
-        body: "A deal sitting in **Quote Presented** with no activity for 72 hours moves to **Rehash** on its own. That's your list of people to call back." },
+        body: "A deal sitting in **Quote Presented** or **Follow-Up** with no activity for 72 hours moves to **Rehash** on its own. That's your list of people to call back." },
       { title: "Call from the card",
         body: "Every card has a **Call** button (it uses your own phone) and a **Stage** picker if you ever do need to move one by hand. Tap the name to open the customer." },
     ],
@@ -259,7 +259,7 @@ export const LESSONS: Lesson[] = [
     summary: "Pick the install date with the customer to close the deal.",
     steps: [
       { title: "Pick the install date", shot: "install-date",
-        body: "The last step is **Pick the install date**. Choose the day together and tap **Book install**. That wins the deal (Closed Won) and puts the project in production as **Scheduled By Rep**, with the install on the calendar. Customers can't pick it themselves." },
+        body: "The last step is **Pick the install date**. Choose the day together and tap **Book install** to put the install on the calendar. The deal is already won (Closed Won) and in production as **Scheduled By Rep** from the moment the deposit came in. Customers can't pick it themselves." },
       { title: "Before you can book",
         body: "**Job site photos** have to be in first: tap **Take photos** and take at least 3 of the work areas.\n\n**The design comes over by itself.** The site drawing and any pergola or outdoor kitchen design on the signed quote show as **Design attached from the quote**, and the crew and project manager see them on the work order. Nothing to upload.\n\nOnly when the quote has no design (like an old Jobber job) does it ask for a **Design screenshot**: tap **Upload** and add a picture of the design." },
       { title: "What happens next",

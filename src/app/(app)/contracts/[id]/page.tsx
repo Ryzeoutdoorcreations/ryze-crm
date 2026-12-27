@@ -138,7 +138,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
               <input type="hidden" name="contractId" value={c.id} />
               <label className="text-xs text-slate-700">Install date<input type="date" name="day" required min={today} defaultValue={installDay} className={`${input} block bg-white`} /></label>
               <button disabled={!ready.scheduled && !gate?.ok} className={`${btn} bg-violet-700 text-white disabled:opacity-40`}>{ready.scheduled ? "Move install date" : "Schedule install"}</button>
-              <span className="text-xs text-slate-600">{ready.scheduled ? `Install is on ${date(c.installAt)}. ` : ""}Picking the date marks the deal Closed Won and puts the project in production as Scheduled By Rep.</span>
+              <span className="text-xs text-slate-600">{ready.scheduled ? `Install is on ${date(c.installAt)}. ` : ""}Picking the date puts the install on the calendar for the project in production.</span>
             </form>)}
           {ready?.ready && !edit && !ready.scheduled && <p className="text-sm text-slate-600">Ready to schedule: the rep picks the install date with the customer.</p>}
           {paid >= Number(c.depositAmount) && paid > 0 ? (
@@ -154,7 +154,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
               <button className={`${btn} bg-green-700 text-white`}>Record deposit</button>
             </form>
           ) : <p className="text-sm text-slate-500">The office records the deposit.</p>}
-          <p className="text-xs text-slate-500">Once the deposit is in{c.paymentMethod === "financing" ? ` and ${lender} approves the financing` : ""}, the deal moves to Schedule Install. Picking the install date creates the project in production.</p>
+          <p className="text-xs text-slate-500">Once the deposit is in{c.paymentMethod === "financing" ? ` and ${lender} approves the financing` : ""}, the deal is Closed Won and the project starts in production. The install date is picked after that.</p>
           {!(paid > 0) && c.depositWaiver === "pending" && (
             <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 flex flex-wrap items-center gap-3">
               <span className="flex-1">No deposit: the rep asked to go ahead without one ({c.depositWaiverReason}). A manager has to approve.</span>

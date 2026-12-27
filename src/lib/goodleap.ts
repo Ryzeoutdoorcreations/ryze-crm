@@ -359,7 +359,7 @@ export async function refreshLoan(id: string) {
       raw: toJson(info.raw), rawStatus: toJson(info.rawStatus), lastCheckedAt: new Date(), lastError: null } });
     if (info.status && info.status !== l.status)
       await db.activity.create({ data: { type: "financing", body: `GoodLeap loan is now ${pretty(info.status)}${l.status ? ` (was ${pretty(l.status)})` : ""}`, customerId: l.customerId, opportunityId: l.opportunityId, jobId: l.jobId } });
-    // Approved by GoodLeap: the signed contract can move on to Schedule Install once the deposit is in.
+    // Approved by GoodLeap: the signed deal is Closed Won once the deposit is in too.
     if (l.quoteId && info.status !== l.status) {
       const c = await db.contract.findUnique({ where: { quoteId: l.quoteId }, select: { id: true, status: true } });
       if (c?.status === "signed") await advanceIfReady(c.id, null);

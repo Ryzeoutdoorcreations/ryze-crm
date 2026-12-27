@@ -20,7 +20,7 @@ import { getSetting } from "./settings";
 import { gateMessage, installPhotoGate } from "./photos";
 import { applyDiscount, raiseTotal } from "./quote-math";
 import { celebrateSignedContract, refreshSaleCard } from "./sale-celebration";
-import { advanceDeal, moveDeal, salesStage, productionStage } from "./sales-flow";
+import { advanceDeal, createProjectFromDeal, moveDeal, salesStage, productionStage } from "./sales-flow";
 
 export type ScopeItem = { name: string; description: string | null; quantity: number; unit: string; unitPrice: number; total: number; qtyNote?: string | null };
 /** raise = how much of the subtotal is the rep's price raise (src/lib/price-raise.ts); the discount limit counts from subtotal − raise */
@@ -94,12 +94,43 @@ export async function signContract(token: string, sig: { name: string; signature
   await celebrateSignedContract(c.id);
   // Pergola on the contract (David, 2026-12-02): onto the pergola install board, with its purchase order drafted. Never blocks signing.
   await import("./pergola").then((m) => m.startPergolaInstall(c.id)).catch((e) => console.error("pergola install", e));
-  // The customer picks how to pay right after signing; the deal moves on once they have.
-  if (c.paymentChosenAt) {
-    await advanceDeal(c.opportunityId, c.paymentMethod === "financing" ? "financing_pending" : "deposit_pending", `contract #${c.number} signed`);
-    await advanceIfReady(c.id, null);
-  }
+  await placeSignedDeal(c.id);
   return c;
+}
+
+/**
+ * Puts a signed deal where it belongs (David 2026-12-27): Deposit Pending until the deposit is in (Financing Pending while
+ * a lender still has to approve), then Closed Won with its project in production.
+ */
+async function placeSignedDeal(contractId: string) {
+  const c = await db.contract.findUniqueOrThrow({ where: { id: contractId }, select: { number: true, opportunityId: true, paymentMethod: true, paymentChosenAt: true } });
+  const r = await contractReadiness(contractId);
+  const financing = c.paymentMethod === "financing" && !!c.paymentChosenAt && !r.financingOk;
+  if (!r.ready) await advanceDeal(c.opportunityId, financing ? "financing_pending" : "deposit_pending", `contract #${c.number} signed`);
+  // How they pay sets the deposit, so nothing closes before that's picked unless money is already in.
+  if (c.paymentChosenAt || r.depositPaid > 0) await advanceIfReady(contractId, null);
+}
+
+/**
+ * Signed deals still sitting in Rehash, Contract Pending or Schedule Install (signed before the rule above, or moved there
+ * by hand) go where they belong. Runs with the hourly automations; returns how many moved.
+ */
+export async function settleSignedDeals() {
+  const contracts = await db.contract.findMany({ where: { status: "signed", installAt: null, customer: { isTest: false },
+    opportunity: { stage: { pipeline: "SALES", key: { in: ["rehash", "contract_pending", "schedule_install"] } } } },
+    orderBy: { signedAt: "desc" }, select: { id: true, opportunityId: true, opportunity: { select: { stageId: true } } } });
+  const seen = new Set<string>();
+  let moved = 0;
+  for (const c of contracts) {
+    if (!c.opportunityId || seen.has(c.opportunityId)) continue;
+    seen.add(c.opportunityId);
+    try {
+      await placeSignedDeal(c.id);
+      const now = await db.opportunity.findUnique({ where: { id: c.opportunityId }, select: { stageId: true } });
+      if (now && now.stageId !== c.opportunity?.stageId) moved++;
+    } catch (e) { console.error("signed deal", c.id, e); }
+  }
+  return moved;
 }
 
 /** GoodLeap approved the loan: the deal waits for the deposit (or the funding) next. */
@@ -152,8 +183,8 @@ export async function markFinancingDeclined(contractId: string, next: { cash: tr
 }
 
 /**
- * Records the deposit as a payment on the job's invoice (made at signing). The deal moves to Schedule Install
- * once financing is also approved; picking the install date is what starts the project.
+ * Records the deposit as a payment on the job's invoice (made at signing). The deal is Closed Won and its project
+ * starts in production once financing is also approved; the install date is picked after that.
  */
 export async function recordDeposit(contractId: string, p: { amount: number; method: string; reference?: string | null; receivedAt: Date }, userId: string | null) {
   const c = await db.contract.findUniqueOrThrow({ where: { id: contractId } });
@@ -212,7 +243,7 @@ export function readinessFrom(c: ReadinessContract, loans: { status: string | nu
   return { signed: c.status === "signed", depositPaid: paid, depositOk, financingOk, ready: c.status === "signed" && depositOk && financingOk, scheduled: !!c.installAt, installAt: c.installAt };
 }
 
-/** Deposit in and financing approved: the deal waits for the rep to pick the install date. */
+/** Deposit in and financing approved: the deal is Closed Won and its project starts in production (David 2026-12-27). */
 export async function advanceIfReady(contractId: string, userId: string | null) {
   const c = await db.contract.findUniqueOrThrow({ where: { id: contractId }, select: { id: true, number: true, opportunityId: true, paymentMethod: true, financingApprovedAt: true, installAt: true, depositInAt: true } });
   const r = await contractReadiness(contractId);
@@ -221,15 +252,28 @@ export async function advanceIfReady(contractId: string, userId: string | null) 
   // A GoodLeap loan that shows approved counts, and is recorded on the contract.
   if (r.financingOk && c.paymentMethod === "financing" && !c.financingApprovedAt)
     await db.contract.update({ where: { id: contractId }, data: { financingApprovedAt: new Date() } });
-  if (r.ready && !c.installAt) await advanceDeal(c.opportunityId, "schedule_install", `contract #${c.number}: deposit in${c.paymentMethod === "financing" ? " and financing approved" : ""}`, userId);
+  if (r.ready && !c.installAt && c.opportunityId) await winSignedDeal(contractId, `contract #${c.number}: deposit in${c.paymentMethod === "financing" ? " and financing approved" : ""}`, userId);
   // The 🎉 card in #show-me-the-money shows the funding source and money collected, so it follows every payment step.
   await refreshSaleCard(contractId);
   return r;
 }
 
+/** Closes the deal as won, makes sure its project exists in production and attaches the contract's invoices and loans to it. */
+async function winSignedDeal(contractId: string, note: string, userId: string | null) {
+  const c = await db.contract.findUniqueOrThrow({ where: { id: contractId }, select: { opportunityId: true, quoteId: true } });
+  if (!c.opportunityId) return null;
+  const won = await advanceDeal(c.opportunityId, "closed_won", note, userId);
+  const opp = await db.opportunity.findUniqueOrThrow({ where: { id: c.opportunityId }, select: { stage: { select: { isWon: true } } } });
+  const job = won ?? (opp.stage.isWon ? await createProjectFromDeal(c.opportunityId, userId) : null);
+  if (!job) return null;
+  await db.invoice.updateMany({ where: { contractId, jobId: null }, data: { jobId: job.id } });
+  await db.financingLoan.updateMany({ where: { quoteId: c.quoteId, jobId: null }, data: { jobId: job.id } });
+  return job;
+}
+
 /**
- * The rep picks the install date with the customer. This wins the deal, creates the project in production
- * (Scheduled By Rep), books the install on the calendar and attaches the contract's invoices to the project.
+ * The rep picks the install date with the customer. This books the install on the calendar for the project (already in
+ * production since the deposit came in; made here if it isn't there yet).
  * Picking again moves the install to the new day.
  */
 export async function scheduleInstall(contractId: string, day: string, userId: string) {
@@ -247,9 +291,7 @@ export async function scheduleInstall(contractId: string, day: string, userId: s
     const gate = await installPhotoGate(c.customerId, c.quoteId);
     if (!gate.ok) throw new Error(gateMessage(gate) ?? "Add the job site photos first.");
   }
-  await advanceDeal(c.opportunityId, "schedule_install", `contract #${c.number}`, userId);
-  const won = await advanceDeal(c.opportunityId, "closed_won", `install date picked on contract #${c.number}`, userId);
-  const job = won ?? (await db.job.findUnique({ where: { opportunityId: c.opportunityId } }));
+  const job = await winSignedDeal(contractId, `install date picked on contract #${c.number}`, userId);
   if (!job) throw new Error("The project couldn't be created. Check the deal's stage in the sales pipeline.");
   const label = startAt.toLocaleDateString("en-US", { timeZone: "America/Phoenix", weekday: "long", month: "long", day: "numeric", year: "numeric" });
   const existing = await db.visit.findFirst({ where: { jobId: job.id, title: { startsWith: "Install" }, completedAt: null }, orderBy: { createdAt: "asc" } });
@@ -257,8 +299,6 @@ export async function scheduleInstall(contractId: string, day: string, userId: s
   else await db.visit.create({ data: { jobId: job.id, title: `Install: ${job.title ?? c.title}`, status: "upcoming", startAt, endAt, instructions: `Install date picked with the customer at signing (contract #${c.number}).` } });
   await db.job.update({ where: { id: job.id }, data: { startAt, endAt: job.endAt && job.endAt > endAt ? job.endAt : endAt } });
   await db.contract.update({ where: { id: contractId }, data: { installAt: startAt } });
-  await db.invoice.updateMany({ where: { contractId, jobId: null }, data: { jobId: job.id } });
-  await db.financingLoan.updateMany({ where: { quoteId: c.quoteId, jobId: null }, data: { jobId: job.id } });
   await db.activity.create({ data: { type: "visit_scheduled", body: `Install ${c.installAt ? "moved to" : "scheduled for"} ${label}`, customerId: c.customerId, opportunityId: c.opportunityId, jobId: job.id, userId } });
   await audit(userId, "contract", contractId, "install_scheduled", { day, jobId: job.id });
   // "Your install is scheduled" text/email (Settings > Project checklist > Customer updates).
@@ -365,7 +405,11 @@ export async function choosePaymentMethod(contractId: string, method: "cash" | "
   const u = await db.contract.update({ where: { id: contractId }, data: { paymentMethod: method, depositAmount, paymentChosenAt: new Date() } });
   if (u.status === "signed") {
     await db.activity.create({ data: { type: "note", body: `Customer chose ${method === "financing" ? "GoodLeap financing" : "to pay by card or check"} on contract #${u.number} (deposit $${depositAmount.toFixed(2)})`, customerId: u.customerId, opportunityId: u.opportunityId } });
-    await advanceDeal(u.opportunityId, method === "financing" ? "financing_pending" : "deposit_pending", `payment chosen on contract #${u.number}`);
+    const note = `payment chosen on contract #${u.number}`;
+    // Signing put the deal in Deposit Pending; picking financing means the lender comes first, one stage back.
+    const opp = method === "financing" && u.opportunityId ? await db.opportunity.findUnique({ where: { id: u.opportunityId }, select: { stage: { select: { key: true } } } }) : null;
+    if (u.opportunityId && opp?.stage.key === "deposit_pending") await moveDeal(u.opportunityId, (await salesStage("financing_pending")).id, { note });
+    else await advanceDeal(u.opportunityId, method === "financing" ? "financing_pending" : "deposit_pending", note);
     await advanceIfReady(u.id, null);
   }
   return u;
@@ -408,8 +452,9 @@ export async function switchPaymentMethod(contractId: string, method: "cash" | "
   const r = await contractReadiness(contractId);
   if (c.opportunityId && !c.installAt) {
     const opp = await db.opportunity.findUnique({ where: { id: c.opportunityId }, include: { stage: true } });
-    if (opp && !opp.stage.isWon && !opp.stage.isLost) {
-      const key = r.ready ? "schedule_install" : method === "financing" && !r.financingOk ? "financing_pending" : "deposit_pending";
+    // Nothing left to wait for: advanceIfReady below closes it.
+    if (!r.ready && opp && !opp.stage.isWon && !opp.stage.isLost) {
+      const key = method === "financing" && !r.financingOk ? "financing_pending" : "deposit_pending";
       await moveDeal(c.opportunityId, (await salesStage(key)).id, { userId, note: `contract #${c.number} switched to ${label(method)}` });
     }
   }

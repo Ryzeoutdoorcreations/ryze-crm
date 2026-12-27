@@ -27,7 +27,13 @@ export async function moveDeal(opportunityId: string, stageId: string, who: Who 
   if (stage.pipeline !== "SALES") throw new Error("Not a sales stage");
   if (opp.stageId === stageId) return null;
   // Closed deals only move by hand; automatic triggers skip them.
-  if (forwardOnly && (opp.stage.isWon || opp.stage.isLost || opp.stage.order >= stage.order)) return null;
+  if (forwardOnly) {
+    if (opp.stage.isWon || opp.stage.isLost) return null;
+    // Rehash sits last on the board but isn't further along than Follow-Up: a Rehash deal that gets approved, signed or
+    // paid has to move on to Contract Pending, Deposit Pending… like any other.
+    const at = opp.stage.key === "rehash" ? (await salesStage("follow_up")).order : opp.stage.order;
+    if (at >= stage.order) return null;
+  }
   const closing = stage.isWon || stage.isLost;
   await db.$transaction([
     db.opportunity.update({ where: { id: opportunityId }, data: {
@@ -73,9 +79,17 @@ export async function createProjectFromDeal(opportunityId: string, userId: strin
     await import("./pergola").then((m) => m.linkPergolaJob(opportunityId, job.id)).catch((e) => console.error("pergola link", e));
     return job;
   }
-  const job = await createJobNumbered({ title: quote?.title || opp.title, customerId: opp.customerId,
-    propertyId: quote?.propertyId ?? opp.propertyId, quoteId: quote?.id ?? null, opportunityId,
-    stageId: stage.id, contractValue: quote?.total ?? opp.value });
+  let job;
+  try {
+    job = await createJobNumbered({ title: quote?.title || opp.title, customerId: opp.customerId,
+      propertyId: quote?.propertyId ?? opp.propertyId, quoteId: quote?.id ?? null, opportunityId,
+      stageId: stage.id, contractValue: quote?.total ?? opp.value });
+  } catch (e) {
+    // The same payment can be reported twice at once (the pay page and the gateway): the other one made the project.
+    const made = (e as { code?: string }).code === "P2002" ? await db.job.findUnique({ where: { opportunityId }, include: { stage: true } }) : null;
+    if (made) return made;
+    throw e;
+  }
   if (quote && quote.status === "approved") await db.quote.update({ where: { id: quote.id }, data: { status: "converted" } });
   await db.activity.create({ data: { type: "project_created", body: `Project #${job.number} created in ${stage.name}${why}`, customerId: opp.customerId, opportunityId, jobId: job.id, userId } });
   await audit(userId, "job", job.id, "create_from_deal", { opportunityId, quoteId: quote?.id ?? null });

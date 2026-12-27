@@ -27,6 +27,7 @@ import { AddressPicker } from "@/components/address-picker";
 import { PROPERTY_ORDER, addressOption } from "@/lib/properties";
 import { WORK_DESC_LOCKED } from "@/lib/work-description";
 import { ghlReady } from "@/lib/highlevel";
+import { quoteTextMessage } from "@/lib/quote-send";
 import { QuoteTextButton } from "@/components/quote-text-button";
 import { StartGate } from "@/components/start-gate";
 
@@ -162,7 +163,7 @@ export default async function QuoteEditor({ params, searchParams }: { params: Pr
           {edit && !["converted", "archived"].includes(q.status) && q.discountStatus !== "pending" && (
             <QuoteTextButton quoteId={q.id} phone={q.customer.phone} ryzeLine={ryzeLine} optedOut={q.customer.textOptOut} name={q.customer.displayName}
               label={q.sentAt ? "Text again" : "Text to customer"} className={`${btn} border border-violet-300 bg-white text-violet-800`}
-              defaultMessage={`Hi ${q.customer.firstName?.trim() || q.customer.displayName.split(/\s+/)[0]}, this is ${session.user.name?.split(/\s+/)[0] ?? "your rep"} with Ryze Outdoor Creations. Your proposal is ready. You can look over your options, pick colors and approve it here:`} />)}
+              defaultMessage={quoteTextMessage(q.customer, session.user.name)} />)}
           {/* Copy quote (David 2026-12-15): a new draft with every option, line and design copied, each design its own to change */}
           {can(perms, "quotes", "create") && !(q.contract && q.contract.status !== "void") && (
             <form action={copyQuote}><input type="hidden" name="quoteId" value={q.id} />

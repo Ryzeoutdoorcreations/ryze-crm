@@ -286,7 +286,7 @@ export const LESSONS: Lesson[] = [
       { title: "How did it go?", shot: "checkin",
         body: "After you mark an appointment **Ran**, the customer page (and Home) asks **How did it go?** Tap **✅ Sold** or **No sale**." },
       { title: "No sale", shot: "no-sale",
-        body: "Answer: were both decision makers there, what was the objection (price, other quotes, spouse, timing, financing, think it over, HOA, other), is there a follow-up, the price you quoted, and **how likely it is to still close** (1-5). Tap **Save**.\n\nA follow-up date becomes a task for you, so nothing falls through." },
+        body: "Answer: were both decision makers there, what was the objection (price, other quotes, spouse, timing, financing, think it over, HOA, other), is there a follow-up, the price you quoted, and **how likely it is to still close** (1-5). Tap **Save**.\n\nIf you have a draft quote for them, it shows here with its total. **Save and send quote** texts and emails it to the customer. Not ready? Tap **Don't send yet** and say why.\n\nA follow-up date becomes a task for you, so nothing falls through." },
       { title: "Why it matters",
         body: "These answers feed the Lead quality report, so we can see which leads and objections cost us sales and fix them." },
     ],

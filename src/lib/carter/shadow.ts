@@ -14,14 +14,15 @@ export const SHADOW_DAYS = 120;
 
 export type ShadowRow = {
   appointmentId: string; opportunityId: string | null; customerId: string; customer: string; rep: string | null; value: number;
-  completedAt: Date; cycle: Cycle; optedOut: boolean;
+  repId: string | null; completedAt: Date; cycle: Cycle; optedOut: boolean;
   carter: { day: number; nextCheckpoint: number | null; nextAllowed: Date | null } | null;
 };
 
-export async function carterShadow(now = new Date()) {
+/** `only`: just this deal, practice customers included. */
+export async function carterShadow(now = new Date(), only?: string) {
   const from = new Date(now.getTime() - SHADOW_DAYS * DAY);
   const appts = await db.appointment.findMany({
-    where: { type: "sales", status: { notIn: ["cancelled", "no_show"] }, endAt: { gte: from, lte: now }, customer: { isTest: false }, opportunityId: { not: null } },
+    where: { type: "sales", status: { notIn: ["cancelled", "no_show"] }, endAt: { gte: from, lte: now }, ...(only ? { opportunityId: only } : { customer: { isTest: false }, opportunityId: { not: null } }) },
     orderBy: { endAt: "desc" },
     select: { id: true, endAt: true, customerId: true, opportunityId: true, assignedToId: true, assignedTo: { select: { name: true } },
       customer: { select: { displayName: true, textOptOut: true } },
@@ -74,7 +75,7 @@ export async function carterShadow(now = new Date()) {
       carter = { day, nextCheckpoint: next, nextAllowed: a.customer.textOptOut || next == null ? null : nextContactTime(new Date(Math.max(now.getTime(), cycle.cutoff.getTime() + (next - 1) * DAY))) };
     }
     return { appointmentId: a.id, opportunityId: a.opportunityId, customerId: a.customerId, customer: a.customer.displayName, rep: a.assignedTo?.name ?? null,
-      value, completedAt: a.endAt, cycle, optedOut: a.customer.textOptOut, carter };
+      repId: rep, value, completedAt: a.endAt, cycle, optedOut: a.customer.textOptOut, carter };
   });
 
   const by = (s: Cycle["state"]) => rows.filter((r) => r.cycle.state === s);

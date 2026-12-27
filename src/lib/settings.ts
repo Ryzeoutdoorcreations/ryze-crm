@@ -133,6 +133,10 @@ export const SETTING_DEFAULTS = {
   // AI Command Center (David 2026-12-18): 1 = every AI agent is stopped (the red Stop all agents switch). Agents arrive in
   // phase 2; their runner must check agentsStopped() in src/lib/command-center/access.ts before every run. Onyx isn't affected.
   "agents.stopAll": 0,
+  // Carter (David 2026-12-27), all off until David turns each one on: Command Center > Carter
+  "carter.on": 0, // takes over the deals the Owner gives him and drafts texts for approval
+  "carter.all": 0, // takes over every deal past the rep's 72 hours, not only the ones given to him
+  "carter.sending": 0, // approved texts really go to customers
   "agents.monthlyBudget": 0, // AI Command Center phase 2: dollars a month all agents together may spend; 0 = no real AI calls
   "ai.monthlyBudget": 50, // David 2026-11-29: the assistant stops answering for the rest of the month once this many dollars are spent
   "commissions.ratePercent": 10, // David 2026-11-29: reps get 10% of the gross contract total, paid once the job is complete and the money is collected

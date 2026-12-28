@@ -162,6 +162,7 @@ If they'd rather just sign, that's even better.
 Rules:
 - Write ONLY the text itself: no quotes around it, no options, no notes.
 - Warm, confident, plain words. Under 260 characters. At most one emoji.
+- Never use the customer's name, even if your earlier texts did.
 - Mention one specific thing about their project that the notes confirm. Never repeat private notes about their money, their objections or what the rep thinks of them.
 - Always move the deal forward: end every text with one easy question, toward why they held off or toward the visit.
 - A concern is not a no. Find out what's really holding them up, answer that one thing with your training, then offer the visit. Never drop a concern with "no problem, let us know", and never repeat an answer that didn't work: try another angle.
@@ -182,12 +183,19 @@ const NUDGE = "They were talking with you and went quiet two days ago. Pick the 
 /** David's wording (2026-12-27). No job title: he's an AI, so he never claims to be a manager or a person. */
 const intro = (name: string) => `Hey ${name}, this is Carter with Ryze Outdoor Creations.`;
 
+/** Only the opening line says the customer's name (David 2026-12-27). Takes out one that slipped into a text: "Fair question, Jordan." or "Jordan, that helps." */
+export function dropName(text: string, name: string) {
+  const n = name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (!n) return text;
+  return text.replace(new RegExp(`,\\s+${n}(?=[.,!?;:]|$)`, "gi"), "").replace(new RegExp(`(^|[.!?]\\s+)${n},\\s+(\\p{L})`, "giu"), (_, before: string, letter: string) => before + letter.toUpperCase());
+}
+
 type Signal = "visit" | "interested" | "person" | "declined" | null;
 /** What the team sees on the timeline, his page and the phone alert. */
 export const WHY = "Why they didn't sign: ";
 
 /** Has Claude write one text. `step` is the checkpoint day (below 0 = picking a quiet conversation back up); `asked` is the customer's text he's answering. */
-async function compose({ lines, first, step, asked }: { lines: string[]; first: boolean; step: number | null; asked: string | null }) {
+async function compose({ lines, name, first, step, asked }: { lines: string[]; name: string; first: boolean; step: number | null; asked: string | null }) {
   const how = asked != null ? REPLY : step! < 0 ? NUDGE : step === 1 ? "" : `This is follow-up day ${step}. Take a different angle from your earlier texts.`;
   const msg = await client().messages.create({
     // Answers decide deals, so the stronger model writes them.
@@ -201,7 +209,7 @@ async function compose({ lines, first, step, asked }: { lines: string[]; first: 
   const signal = (tag && tag[1] !== "OK" ? tag[1].toLowerCase() : null) as Signal;
   const rest = raw.slice(tag?.[0].length ?? 0);
   const whyLine = asked != null ? /^\W*WHY:[ \t]*(.*)(?:\n+|$)/.exec(rest) : null;
-  const said = rest.slice(whyLine?.[0].length ?? 0).replace(/^["“]|["”]$/g, "").trim();
+  const said = dropName(rest.slice(whyLine?.[0].length ?? 0).replace(/^["“]|["”]$/g, "").trim(), name);
   if (!said && signal !== "declined") throw new Error("Nothing was written");
   return { said, signal, why: whyLine?.[1].trim().slice(0, 200) || null, cost: costMicros(msg.model, msg.usage as unknown as Parameters<typeof costMicros>[1]) };
 }
@@ -214,7 +222,7 @@ async function writeDraft(c: { id: string; opportunityId: string; opportunity: {
     db.carterMessage.count({ where: { caseId: c.id, status: "sent" } }).then((n) => !n),
     replyToId ? db.textMessage.findUniqueOrThrow({ where: { id: replyToId }, select: { body: true } }) : null,
   ]);
-  const { said, signal, why, cost } = await compose({ lines: ctx.lines, first, step, asked: asked?.body ?? null });
+  const { said, signal, why, cost } = await compose({ lines: ctx.lines, name: ctx.name, first, step, asked: asked?.body ?? null });
   const skip = signal === "declined";
   const body = skip ? "" : first ? `${intro(ctx.name)} ${said} Reply STOP to opt out.` : said;
   try {
@@ -237,7 +245,7 @@ export async function practice(turns: { from: "customer" | "carter"; text: strin
   const lines = ["Customer: Jordan Sample (first name Jordan), Gilbert AZ", "Last design appointment: 5 days ago", "Latest quote: Backyard (sent) · includes artificial turf, travertine pavers, aluminum pergola",
     "Customer notes: Wants a yard the kids can use and shade over the patio.", "Last texts (oldest first):",
     ...turns.slice(-20, -1).map((t) => `- ${t.from === "customer" ? "CUSTOMER" : "RYZE"}: ${t.text.slice(0, 500)}`)];
-  const { said, signal, why } = await compose({ lines, first: false, step: null, asked: asked.text.trim().slice(0, 500) });
+  const { said, signal, why } = await compose({ lines, name: "Jordan", first: false, step: null, asked: asked.text.trim().slice(0, 500) });
   return { text: said, signal, why };
 }
 

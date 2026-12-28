@@ -1881,8 +1881,7 @@ export function SiteDrawingEditor(p: Props) {
   };
 
   /**
-   * Sides (David 2026-12-26): the camera walks one line around the yard and house, then the rep taps each side to say what's
-   * there. A marked side gets its own Wall line on top of the outline, so doors, 3D and the picture treat it like any wall.
+   * Sides (David 2026-12-26): from House / Walls on an outline, the rep taps each side to say what's there. A marked side gets its own Wall line on top of the outline, so doors, 3D and the picture treat it like any wall.
    */
   const markable = (s: Shape) => s.kind === "area" && !s.circle && !s.lock && !s.design;
   const markedSides = (s: Shape) => {
@@ -1917,7 +1916,8 @@ export function SiteDrawingEditor(p: Props) {
   const dropCamera = () => { setCam(null); void clearMeasure().catch(() => { /* it's offered again next time */ }); };
   const placeCamera = (list: PlanShape[], note: string) => {
     setImp({ file: "camera", kind: "flat", unit: "ft", unitKnown: true, camera: note,
-      rows: list.map((x) => ({ name: x.name, closed: x.closed, include: true, category: x.closed ? "outline" : "line_outline", flat: x.points, arcPts: x.arcPts })) });
+      // Just lines, nothing named (David 2026-12-27): the rep edits them like any other outline.
+      rows: list.map((x) => ({ name: "", closed: x.closed, include: true, category: x.closed ? "outline" : "line_outline", flat: x.points, arcPts: x.arcPts })) });
     setPlacing({ deg: squareDeg(list) }); setPanel("none"); setSelIds([]);
     // Show all of it while it's being lined up.
     const xs = list.flatMap((x) => x.points.map((q) => q[0])), ys = list.flatMap((x) => x.points.map((q) => q[1]));
@@ -1946,10 +1946,9 @@ export function SiteDrawingEditor(p: Props) {
       return { id: rid(), kind, category: cat, label, points: geoPts[k], ...(r.arcPts?.length ? { arcPts: r.arcPts } : {}), items: isReference(cat) ? [] : (kits[cat] ?? []).filter((i) => productById.has(i.productId)), notes: imp?.camera ?? `From Moasure (${imp?.file ?? "file"})` };
     });
     commit([...shapes, ...added]);
-    if (imp?.camera) { dropCamera(); setMarking(added[0]?.id ?? null); }
+    if (imp?.camera) dropCamera();
     setImp(null); setPlacing(null); setPanel("none");
     const pts = added.flatMap((s) => s.points.map(frame.toFt));
-    if (imp?.camera && pts.length) { const b = bbox(pts); pts.push([b.x0, b.y1 + (b.y1 - b.y0) * 0.15]); } // room for the "Tap a side" bar
     if (pts.length) setTimeout(() => fitTo(pts), 50);
   };
   // Moasure outline being lined up: it stays in the middle of the screen while the drawing moves under it.

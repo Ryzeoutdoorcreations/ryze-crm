@@ -2,7 +2,7 @@
  * "Measure with camera" on site drawings (David 2026-12-26, test version): the RyzeOS app's camera screen
  * (ios/App/App/YardMeasure.swift) sends back the corners the rep dropped walking the yard, in meters. This turns them into
  * a flat plan in feet. The first line goes around the whole yard and house (David: no picking what's what while walking);
- * the rep marks which sides are house or yard wall on the drawing. Any lines after it are pools, planters and the like.
+ * on the drawing they are plain lines the rep edits. Any lines after it are pools, planters and the like.
  *  - Closing check: the first corner is measured again at the end. How far off it lands is the drift, and it's spread back
  *    along the walk (the surveyor's "compass rule") so the outline closes.
  *  - Taped side: the closing check can't see a scale error (an outline that's 3% too big still closes perfectly), so one side

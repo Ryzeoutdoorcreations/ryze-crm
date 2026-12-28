@@ -17,6 +17,10 @@ on:
         default: macos-15-intel
         type: choice
         options: [macos-15-intel, macos-15, macos-26]
+      tries:
+        description: "How many more times to get back in line if no Mac was free"
+        default: "8"
+        type: string
   push:
     branches: [main]
     paths: ["ios/**", "capacitor.config.ts", "mobile/**", ".github/workflows/ios-app.yml"]
@@ -24,7 +28,8 @@ on:
     paths: ["ios/**", "capacitor.config.ts", "mobile/**", "package.json", ".github/workflows/ios-app.yml"]
 
 concurrency:
-  group: ios-${{ github.ref }}
+  # One line per kind of Mac, so a build can wait for all three kinds at once when GitHub is short on Macs (cancel the rest once one starts).
+  group: ios-${{ github.ref }}-${{ inputs.mac }}
   cancel-in-progress: true
 
 jobs:
@@ -112,3 +117,28 @@ jobs:
           IPA=$(ls "$RUNNER_TEMP"/export/*.ipa 2>/dev/null | head -1 || true)
           if [ -n "$IPA" ]; then mkdir -p "$RUNNER_TEMP/ipa" && unzip -q "$IPA" -d "$RUNNER_TEMP/ipa" && echo "Signed entitlements:" && codesign -d --entitlements - "$RUNNER_TEMP"/ipa/Payload/*.app; fi
           echo "### Uploaded build $BUILD to App Store Connect. It shows up in TestFlight in about 15 minutes." >> "$GITHUB_STEP_SUMMARY"
+
+  # GitHub gives up on a build after 15 minutes when no Mac is free. For uploads, this gets back in line by itself.
+  back-in-line:
+    needs: build
+    # GitHub calls a build that never got a Mac "cancelled", so failure() would miss it.
+    if: always() && needs.build.result != 'success' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      checks: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      MAC: ${{ inputs.mac || 'macos-15-intel' }}
+      TRIES: ${{ inputs.tries || '8' }}
+    steps:
+      - run: |
+          # Only when no Mac was free. One that ran and failed is a real problem, and one somebody cancelled should stay that way.
+          JOB=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs" -q '.jobs[] | select(.name == "build") | .id')
+          NOMAC=$(gh api "repos/$GH_REPO/check-runs/$JOB/annotations" -q '[.[] | select(.message | test("not acquired by Runner"))] | length')
+          DONE=$(gh api "repos/$GH_REPO/actions/workflows/ios-app.yml/runs?head_sha=$GITHUB_SHA&status=success" -q '[.workflow_runs[] | select(.event != "pull_request")] | length')
+          if [ "$NOMAC" = 0 ]; then echo "Not a missing Mac. Not trying again."; exit 0; fi
+          if [ "$DONE" != 0 ]; then echo "Another Mac already uploaded this version."; exit 0; fi
+          if [ "$TRIES" -le 0 ]; then echo "Out of tries. Start it again with Run workflow."; exit 0; fi
+          gh workflow run ios-app.yml --ref "$GITHUB_REF_NAME" -f mac="$MAC" -f tries="$((TRIES - 1))"

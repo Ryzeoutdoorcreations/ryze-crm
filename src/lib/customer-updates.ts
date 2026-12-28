@@ -45,7 +45,7 @@ export async function pendingUpdates(jobId: string): Promise<Pending[]> {
     db.job.findUniqueOrThrow({ where: { id: jobId }, select: { stage: { select: { key: true } }, customer: { select: { firstName: true, displayName: true } },
       visits: { where: { startAt: { not: null } }, orderBy: { startAt: "asc" }, take: 1, select: { startAt: true, allDay: true } },
       signOffs: { select: { id: true }, take: 1 }, serviceCall: { select: { id: true } } } }),
-    db.jobCustomerUpdate.findMany({ where: { jobId }, select: { kind: true, ref: true } }),
+    db.jobCustomerUpdate.findMany({ where: { jobId }, orderBy: { sentAt: "desc" }, select: { kind: true, ref: true } }),
     activeSteps().then((s) => s.find((x) => x.kind === "photos")),
   ]);
   if (job.stage && ["cancelled", "closed_out"].includes(job.stage.key)) return [];
@@ -56,7 +56,8 @@ export async function pendingUpdates(jobId: string): Promise<Pending[]> {
   const v = service ? (await db.visit.findFirst({ where: { jobId, startAt: { gt: new Date() }, completedAt: null }, orderBy: { startAt: "asc" }, select: { startAt: true, allDay: true } })) : job.visits[0];
   if (service && v?.startAt) {
     const ref = v.startAt.toISOString();
-    if (!sent.some((x) => x.kind === "service" && x.ref === ref)) out.push({ kind: "service", ref, body: fill(templates.service, { first,
+    // Compared to the last one sent, so moving a visit and then moving it back still tells the customer.
+    if (sent.find((x) => x.kind === "service")?.ref !== ref) out.push({ kind: "service", ref, body: fill(templates.service, { first,
       day: v.startAt.toLocaleDateString("en-US", { timeZone: TZ, weekday: "long", month: "long", day: "numeric" }),
       time: v.allDay ? "the start of the day" : v.startAt.toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" }) }) });
     return out;

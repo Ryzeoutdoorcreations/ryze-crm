@@ -40,6 +40,29 @@ export async function moveVisit(visitId: string, toDay: string, userId: string) 
   return updated;
 }
 
+/** Changes the day and times of a service call's visit. Crew and work order stay; a visit over several days keeps its length. */
+export async function editServiceVisit(visitId: string, p: { day: string; time: string; endTime: string }, userId: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(p.day)) throw new Error("Pick the day.");
+  if (!/^\d{2}:\d{2}$/.test(p.time) || !/^\d{2}:\d{2}$/.test(p.endTime)) throw new Error("Pick both times.");
+  const v = await db.visit.findUniqueOrThrow({ where: { id: visitId }, include: { job: { select: { id: true, customerId: true } } } });
+  if (!v.startAt) throw new Error("This visit isn't scheduled yet.");
+  if (v.completedAt) throw new Error("This visit is already done. Tap Reopen first to change it.");
+  const extraDays = visitDays(v.startAt, v.endAt).length - 1;
+  const startAt = at(p.day, p.time), endAt = at(addDays(p.day, extraDays), p.endTime);
+  if (endAt <= startAt) throw new Error("The done by time has to be after the arrive time.");
+  if (!v.allDay && +startAt === +v.startAt && +endAt === +(v.endAt ?? 0)) return { visit: v, changed: false };
+  const visit = await db.visit.update({ where: { id: v.id }, data: { startAt, endAt, allDay: false, status: "upcoming" } });
+  if (v.job) {
+    // A service call's job has no dates of its own, so it follows its visits.
+    const span = await db.visit.aggregate({ where: { jobId: v.job.id }, _min: { startAt: true }, _max: { endAt: true } });
+    await db.job.update({ where: { id: v.job.id }, data: { startAt: span._min.startAt, endAt: span._max.endAt } });
+    await db.activity.create({ data: { type: "visit_moved", jobId: v.job.id, customerId: v.job.customerId, userId,
+      body: `Visit changed from ${spanLabel(v.startAt, v.endAt, v.allDay)} to ${spanLabel(startAt, endAt)}` } });
+  }
+  await audit(userId, "visit", v.id, "reschedule", { from: [v.startAt, v.endAt], to: [startAt, endAt] });
+  return { visit, changed: true };
+}
+
 /** Sets who's on a visit (the field crew boxes ticked). Works on any visit, already scheduled or not. */
 export async function setVisitCrew(visitId: string, crewIds: string[], userId: string) {
   const v = await db.visit.findUniqueOrThrow({ where: { id: visitId }, include: { assignments: { include: { crewMember: { select: { id: true, name: true } } } }, job: { select: { id: true, customerId: true } } } });
@@ -78,6 +101,14 @@ export async function completeVisit(visitId: string, done: boolean, userId: stri
 }
 
 const ymdLabel = (d: string) => azMidnight(d).toLocaleDateString("en-US", { timeZone: "America/Phoenix", weekday: "short", month: "short", day: "numeric" });
+
+const hm = (d: Date) => d.toLocaleTimeString("en-US", { timeZone: "America/Phoenix", hour: "numeric", minute: "2-digit" });
+/** "Tue, Dec 29, 8:00 AM – 10:00 AM" */
+export function spanLabel(startAt: Date, endAt: Date | null, allDay = false) {
+  const first = ymd(startAt), last = endAt && endAt > startAt ? ymd(new Date(endAt.getTime() - 1)) : first;
+  if (allDay) return ymdLabel(first);
+  return `${ymdLabel(first)}, ${hm(startAt)}${endAt ? ` – ${last !== first ? `${ymdLabel(last)}, ` : ""}${hm(endAt)}` : ""}`;
+}
 
 /** The Arizona days a visit covers (multi-day visits show on each day). Capped so a bad record can't flood the calendar. */
 export function visitDays(startAt: Date, endAt: Date | null) {

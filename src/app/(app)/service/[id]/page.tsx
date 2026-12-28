@@ -16,14 +16,15 @@ import { CustomerUpdates } from "@/components/customer-updates";
 import { pendingUpdates, updateSettings, UPDATE_KINDS } from "@/lib/customer-updates";
 import { projectPanel, shortWhen } from "@/lib/projects";
 import { ymd as azYmd } from "@/lib/day-map";
+import { spanLabel } from "@/lib/visits";
 import { COVERAGE, REPORTED_VIA, checkCategory, jobCoverage, lengthLabel, serviceState, warrantyConfig, warrantyStart } from "@/lib/warranty";
-import { addServiceNoteAction, billAssessmentAction, cancelServiceCallAction, closeServiceCallAction, fixServiceCallAction, completeServiceVisitAction, scheduleServiceVisitAction, setCoverageAction,
+import { addServiceNoteAction, billAssessmentAction, cancelServiceCallAction, closeServiceCallAction, fixServiceCallAction, completeServiceVisitAction, editServiceVisitAction, scheduleServiceVisitAction, setCoverageAction,
   updateServiceCallAction } from "../actions";
 
 const TZ = "America/Phoenix";
 const input = "mt-1 block rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-base sm:text-sm";
 const card = "rounded-xl border border-slate-200 bg-white p-4 sm:p-5";
-const when = (d: Date, allDay: boolean) => d.toLocaleString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", ...(allDay ? {} : { hour: "numeric", minute: "2-digit" }) });
+const hhmm = (d: Date) => d.toLocaleTimeString("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
 const DOTS = { green: "bg-green-600", gray: "bg-slate-400", blue: "bg-sky-500", amber: "bg-amber-500" } as const;
 
 export default async function ServiceCallPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ ok?: string; error?: string }> }) {
@@ -157,7 +158,7 @@ export default async function ServiceCallPage({ params, searchParams }: { params
         {call.job.visits.length ? (
           <ul className="divide-y divide-slate-100 text-sm">{call.job.visits.map((v) => (
             <li key={v.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-              <span><b className="font-medium">{v.startAt ? when(v.startAt, v.allDay) : "Not scheduled"}</b>
+              <span><b className="font-medium">{v.startAt ? spanLabel(v.startAt, v.endAt, v.allDay) : "Not scheduled"}</b>
                 <span className="block text-xs text-slate-500">{v.assignments.map((a) => a.crewMember.name).join(", ") || "No crew"}{v.instructions ? ` · ${v.instructions}` : ""}</span></span>
               <span className="flex items-center gap-2">
                 {v.completedAt && <span className="rounded bg-green-100 px-2 py-0.5 text-xs text-green-800">Done</span>}
@@ -165,6 +166,21 @@ export default async function ServiceCallPage({ params, searchParams }: { params
                   <button className="rounded border border-slate-300 px-2.5 py-1 text-xs text-slate-700">{v.completedAt ? "Reopen" : "Mark done"}</button></form>}
                 {v.startAt && !v.completedAt && <Link href={`/production/calendar?view=week&day=${azYmd(v.startAt)}`} className="text-xs text-violet-700 hover:underline">Calendar</Link>}
               </span>
+              {edit && open && v.startAt && !v.completedAt && (
+                <details className="basis-full">
+                  <summary className="inline-flex min-h-11 cursor-pointer items-center rounded-lg border border-violet-300 px-3 py-2 text-sm font-medium text-violet-800">✏️ Edit date &amp; time</summary>
+                  <form action={editServiceVisitAction} className="mt-2 space-y-3 rounded-lg border border-violet-200 bg-violet-50/40 p-3">
+                    <input type="hidden" name="id" value={call.id} /><input type="hidden" name="visitId" value={v.id} />
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                      <label className="col-span-2 text-xs text-slate-600 sm:col-span-1">Day<input type="date" name="day" required defaultValue={azYmd(v.startAt)} className={`${input} w-full min-w-0`} /></label>
+                      <label className="min-w-0 text-xs text-slate-600">Arrive<input type="time" name="time" required defaultValue={v.allDay ? "08:00" : hhmm(v.startAt)} className={`${input} w-full min-w-0`} /></label>
+                      <label className="min-w-0 text-xs text-slate-600">Done by<input type="time" name="endTime" required defaultValue={v.allDay || !v.endAt ? "" : hhmm(v.endAt)} className={`${input} w-full min-w-0`} /></label>
+                    </div>
+                    <button className="w-full rounded-lg bg-violet-700 px-4 py-2.5 font-medium text-white sm:w-auto">Save changes</button>
+                    <p className="text-xs text-slate-500">{ups.mode === "auto" ? "If the day or arrive time changes, the customer gets a text and email with the new one." : ups.mode === "manual" ? "You can send the customer the new time below." : "Customer updates are off."} The crew stays the same.</p>
+                  </form>
+                </details>
+              )}
             </li>))}</ul>
         ) : <p className="text-sm text-slate-500">No visit booked yet.</p>}
         {edit && open && (

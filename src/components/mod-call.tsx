@@ -65,7 +65,7 @@ export function ModCallEditor({ opportunityId, title, people, used, byId, byName
   used: boolean | null; byId: string | null; byName: string | null; canEdit: boolean }) {
   const [open, setOpen] = useState(false);
   const [done, setDone] = useState("");
-  const answer = used === null ? "Not answered yet" : used ? `Yes, with ${byName ?? "a manager"}` : "No";
+  const answer = used === null ? "Closed with a MOD call? Not answered yet" : used ? `Closed with a MOD call · ${byName ?? "a manager"}` : "Closed without a MOD call";
   return (
     <div className={`rounded-xl border p-4 ${used === null ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-white"}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">

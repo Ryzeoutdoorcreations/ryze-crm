@@ -85,7 +85,7 @@ export async function DebriefList({ customerId, canCheckin, userId, repOnly }: {
           </dl>
         )}
         {a.state === "sold" && (
-          <p className="text-sm text-slate-700">The rep marked this one sold.{a.opportunity?.modCall != null && ` ${a.opportunity.modCall ? `Closed with a MOD call${a.opportunity.modCallBy ? ` (${a.opportunity.modCallBy.name})` : ""}.` : "No MOD call."}`}</p>
+          <p className="text-sm text-slate-700">The rep marked this one sold.{a.opportunity?.modCall != null && !a.opportunity.contracts.length && ` ${a.opportunity.modCall ? `Closed with a MOD call${a.opportunity.modCallBy ? ` (${a.opportunity.modCallBy.name})` : ""}.` : "No MOD call."}`}</p>
         )}
         {a.state === "signed" && <p className="text-sm text-slate-700">No debrief on file. The client signed, so RyzeOS didn&apos;t need one.</p>}
         {a.state === "waiting" && (

@@ -6,7 +6,7 @@ import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { assertCustomer, customerScope } from "@/lib/scope";
 import { createJobNumbered, moveProject, productionStage } from "@/lib/sales-flow";
-import { completeVisit, scheduleVisit } from "@/lib/visits";
+import { completeVisit, editServiceVisit, scheduleVisit, spanLabel } from "@/lib/visits";
 import { autoSendUpdates } from "@/lib/customer-updates";
 import { createInvoice } from "@/lib/invoices";
 import { COVERAGE, REPORTED_VIA, checkCategory, nextServiceNumber, warrantyConfig, warrantyStart, DEFAULT_WARRANTY, saveWarrantyConfig, UNITS,
@@ -100,6 +100,26 @@ export async function scheduleServiceVisitAction(f: FormData) {
   await autoSendUpdates(call.jobId, session.user.id);
   refresh(call);
   back(call.id, "ok", "Visit booked. It's on the production calendar and in the crew's My jobs.");
+}
+
+/** Changes a booked visit's day and times. A new day or arrive time goes to the customer the same way a booking does. */
+export async function editServiceVisitAction(f: FormData) {
+  const { session, call } = await callFor(str(f, "id"));
+  if (call.status !== "open") back(call.id, "error", "This service call is closed. Reopen it to change the visit.");
+  const found = await db.visit.findFirst({ where: { id: str(f, "visitId"), jobId: call.jobId }, select: { id: true } });
+  if (!found) back(call.id, "error", "That visit isn't on this service call anymore.");
+  const began = new Date();
+  let res: Awaited<ReturnType<typeof editServiceVisit>>;
+  try {
+    res = await editServiceVisit(found!.id, { day: str(f, "day"), time: str(f, "time"), endTime: str(f, "endTime") }, session.user.id);
+  } catch (e) {
+    return back(call.id, "error", (e as Error).message);
+  }
+  if (!res.changed) back(call.id, "ok", "Nothing changed. The visit is still at the same time.");
+  await autoSendUpdates(call.jobId, session.user.id);
+  const told = await db.jobCustomerUpdate.findFirst({ where: { jobId: call.jobId, kind: "service", ref: res.visit.startAt!.toISOString(), sentAt: { gte: began } }, select: { channels: true } });
+  refresh(call);
+  back(call.id, "ok", `Visit changed to ${spanLabel(res.visit.startAt!, res.visit.endAt)}.${told ? ` The customer was told by ${told.channels.replace(" + ", " and ")}.` : ""}`);
 }
 
 export async function completeServiceVisitAction(f: FormData) {

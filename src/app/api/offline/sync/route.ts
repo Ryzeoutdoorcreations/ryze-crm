@@ -1,6 +1,6 @@
 /**
  * Saves made on a phone (often with no signal, sent later by src/lib/offline/sync.ts): notes, job notes,
- * appointment Ran/No-show/etc., crew checklist ticks and site drawing saves. Each carries an id from the phone;
+ * appointment Ran/No-show/etc., the MOD call answer, crew checklist ticks and site drawing saves. Each carries an id from the phone;
  * a second send of the same id (the answer got lost on a weak signal) is skipped instead of saved twice.
  * Photos and videos go to /api/photos as usual.
  */
@@ -9,8 +9,9 @@ import { db } from "@/lib/db";
 import { getSession } from "@/lib/auth";
 import { can, canConfirmAppointments, CONFIRM_STATUSES } from "@/lib/permissions";
 import { audit } from "@/lib/audit";
-import { assertCustomer, ownAppointment, ownJob } from "@/lib/scope";
+import { assertCustomer, ownAppointment, ownJob, ownOpportunity } from "@/lib/scope";
 import { setAppointmentStatusOrIssue, STATUS_WORDS } from "@/lib/leads";
+import { saveModCall } from "@/lib/mod-call";
 import { setStep } from "@/lib/projects";
 import { autoSendUpdates } from "@/lib/customer-updates";
 import { cleanDrawing } from "@/lib/site-drawing";
@@ -78,6 +79,16 @@ export async function POST(req: Request) {
       catch (e) { if (e instanceof StartError) throw new Refused(e.message); throw e; }
       for (const path of ["/schedule", "/calendar", "/reports"]) revalidatePath(path);
       revalidatePath("/customers", "layout");
+    } else if (kind === "mod_call") {
+      // Closed with a MOD call? Yes + who, or No (src/lib/mod-call.ts). The deal's rep, or managers on the customer page.
+      if (!can(s.perms, "scheduling", "edit")) need("leads", "edit");
+      const opportunityId = text(p.opportunityId, 40);
+      if (typeof p.used !== "boolean") throw new Refused("Did you close it with a MOD call?");
+      await ownOpportunity(s, opportunityId);
+      const o = await db.opportunity.findUnique({ where: { id: opportunityId }, select: { customerId: true } });
+      if (!o) throw new Refused("That deal was deleted.", 404);
+      await saveModCall(opportunityId, p.used, text(p.byId, 40) || null, s.user.id);
+      revalidatePath(`/customers/${o.customerId}`); revalidatePath("/"); revalidatePath("/reports");
     } else if (kind === "step") {
       const jobId = text(p.jobId, 40), stepId = text(p.stepId, 40), done = p.done === true;
       const moved = await setStep(s, jobId, stepId, done);

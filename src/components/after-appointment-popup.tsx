@@ -8,15 +8,14 @@ import { snoozeCheckinAction } from "@/app/(app)/leads/qualify-actions";
 
 export type PopupItem = { id: string; ran: boolean; over: boolean; customerId: string; customer: string; when: string; price: number | null;
   /** Set once the rep used their one 30-minute reminder: when it runs out (ISO). */ snoozedUntil: string | null };
-/** A deal the rep signed in the last few days without saying whether a MOD call closed it. */
+/** A deal the rep signed without saying whether a MOD call closed it. */
 export type ModItem = { opportunityId: string; customerId: string; customer: string; total: number | null };
 
-/** "Remind me later" hides the pop-up for this long. The debrief allows it once per appointment (server-side); the MOD question any number of times. */
+/** "Remind me later" hides the debrief for this long, once per appointment (server-side). The MOD question can't be put off (David 2026-12-28). */
 const SNOOZE_MS = 30 * 60_000;
 /** Full-screen tools a rep may still be using in front of the customer: the pop-up waits until they leave them. */
 const QUIET = [/^\/drawings\//, /^\/design\//, /^\/quotes\//];
 
-const snoozedUntil = (id: string) => { try { return Number(localStorage.getItem(`checkin-snooze:${id}`) || 0); } catch { return 0; } };
 const ranNow = (id: string) => { try { return sessionStorage.getItem(`ran-now:${id}`) === "1"; } catch { return false; } };
 
 /**
@@ -63,8 +62,8 @@ export function AfterAppointmentPopup({ items, nextEndAt, tomorrow, mod = [], pe
     </Shell>
   );
   if (QUIET.some((r) => r.test(path))) return null;
-  // No check-in waiting: ask about a signed deal's MOD call instead.
-  const modNext = !current && mounted ? mod.find((m) => !hidden.includes(`mod:${m.opportunityId}`) && snoozedUntil(`mod:${m.opportunityId}`) <= Date.now()) : null;
+  // No check-in waiting: ask about a signed deal's MOD call instead. No way out until it's answered.
+  const modNext = !current && mounted ? mod.find((m) => !hidden.includes(`mod:${m.opportunityId}`)) : null;
   if (!current && modNext) return (
     <Shell>
       <div className="space-y-4">
@@ -73,10 +72,9 @@ export function AfterAppointmentPopup({ items, nextEndAt, tomorrow, mod = [], pe
           <p className="text-lg font-semibold text-slate-900">{modNext.customer}</p>
           {modNext.total != null && <p className="text-sm text-slate-600">Contract ${Math.round(modNext.total).toLocaleString("en-US")}</p>}
         </div>
-        <ModCallAsk key={modNext.opportunityId} opportunityId={modNext.opportunityId} people={people}
+        <ModCallAsk key={modNext.opportunityId} opportunityId={modNext.opportunityId} customer={modNext.customer} people={people}
           onDone={(message) => { setHidden((h) => [...h, `mod:${modNext.opportunityId}`]); setSaved({ customer: modNext.customer, message }); }} />
-        <button type="button" onClick={() => { try { localStorage.setItem(`checkin-snooze:mod:${modNext.opportunityId}`, String(Date.now() + SNOOZE_MS)); } catch {} setHidden((h) => [...h, `mod:${modNext.opportunityId}`]); }}
-          className="w-full rounded-lg px-4 py-2 text-sm text-slate-500 underline-offset-2 hover:underline">Remind me in 30 min</button>
+        <p className="text-center text-xs text-slate-500">Answer this to keep using RyzeOS.</p>
       </div>
     </Shell>
   );

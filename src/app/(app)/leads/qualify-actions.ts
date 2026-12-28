@@ -10,7 +10,6 @@ import { saveCheckin, snoozeCheckin, type NoSaleInput } from "@/lib/no-sale";
 import { checkDebriefQuote, debriefQuotes, finishDebriefQuote, type DebriefQuoteAnswer } from "@/lib/quote-send";
 import { audit } from "@/lib/audit";
 import { syncQualifyingNotes } from "@/lib/leads";
-import { saveModCall } from "@/lib/mod-call";
 
 /** Customer page › Debrief tab "Qualifying" card: edits the deal's timeline, budget, decision makers… (setters, office, the deal's rep). */
 export async function saveQualifyingAction(formData: FormData) {
@@ -58,21 +57,6 @@ export async function saveCheckinAction(appointmentId: string, p: NoSaleInput, q
   if (a) revalidatePath(`/customers/${a.customerId}`);
   revalidatePath("/"); revalidatePath("/reports"); revalidatePath("/schedule"); revalidatePath("/calendar");
   return { ok: true, quote: sent };
-}
-
-/** Closed with a MOD call? Yes + who, or No (src/lib/mod-call.ts). The deal's rep, or managers on the customer page. */
-export async function saveModCallAction(opportunityId: string, used: boolean, byId: string | null) {
-  const session = await getSession();
-  if (!session) return { error: "Please sign in again." };
-  if (!can(session.perms, "scheduling", "edit") && !can(session.perms, "leads", "edit")) return { error: "You can't change this." };
-  await ownOpportunity(session, opportunityId);
-  try {
-    await saveModCall(opportunityId, used, byId, session.user.id);
-  } catch (e) { return { error: (e as Error).message }; }
-  const o = await db.opportunity.findUnique({ where: { id: opportunityId }, select: { customerId: true } });
-  if (o) revalidatePath(`/customers/${o.customerId}`);
-  revalidatePath("/"); revalidatePath("/reports");
-  return { ok: true };
 }
 
 /** The one "remind me in 30 min" on the debrief pop-up (David 2026-12-16). */

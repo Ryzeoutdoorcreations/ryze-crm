@@ -51,11 +51,17 @@ export async function saveModCall(opportunityId: string, used: boolean, byId: st
 /** Signed sales that still count: the same rule as the reports and leaderboard. */
 const liveSale: Prisma.ContractWhereInput = { status: "signed", signedAt: { not: null } };
 
-/** The rep's deals signed in the last 3 days that don't have the MOD answer yet (for the pop-up). */
+/**
+ * The pop-up asks about every deal signed since this day until it's answered (David 2026-12-28: no more putting it off, and
+ * it doesn't go away after 3 days). Older sales nobody answered aren't asked about; they stay "Not answered" in the report.
+ */
+export const MOD_ASK_FROM = new Date("2026-12-25T00:00:00-07:00");
+
+/** The rep's signed deals that don't have the MOD answer yet, newest first (for the pop-up). */
 export async function modCallsDue(repId: string, now = new Date()) {
   const opps = await db.opportunity.findMany({
     where: { ownerId: repId, modCall: null, customer: { isTest: false }, stage: { isLost: false },
-      contracts: { some: { ...liveSale, signedAt: { gte: new Date(now.getTime() - 3 * 86_400_000), lte: now } } } },
+      contracts: { some: { ...liveSale, signedAt: { gte: MOD_ASK_FROM, lte: now } } } },
     orderBy: { updatedAt: "desc" }, take: 5,
     select: { id: true, customerId: true, customer: { select: { displayName: true } },
       contracts: { where: liveSale, orderBy: { signedAt: "desc" }, take: 1, select: { total: true } } } });

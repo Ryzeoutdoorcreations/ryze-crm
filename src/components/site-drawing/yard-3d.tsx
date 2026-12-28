@@ -25,7 +25,7 @@ import { plantModelOf } from "@/lib/plant-models";
 import { plantMesh, puttingFlag } from "./plants-3d";
 import { libObjectModel } from "./library-3d";
 import { RealisticPanel } from "./realistic";
-import { fitCamera, yardLabels, facingYard, type Tag } from "./realistic-shot";
+import { bestAngle, fitCamera, yardLabels, facingYard, type Block, type Spot, type Tag } from "./realistic-shot";
 import { designKeyOf, GUIDE_H, GUIDE_W, type RenderLabel, type RenderView } from "@/lib/realistic";
 import { doorDef, doorOnWall, nearestWall, type DoorDef } from "@/lib/house-doors";
 
@@ -908,11 +908,34 @@ export function Yard3DView({ data, products, symbols, designs, canEdit, onModels
           const pd = kind !== "pergola" ? null : s?.designIdx ? designs.pergola?.more?.find((m) => m.index === s.designIdx)?.design : designs.pergola?.design;
           return { text: kind === "pergola" ? "Pergola" : kind === "firepit" ? "Fire pit" : "Outdoor kitchen", sub: pd?.width && pd.depth ? `${pd.width}' × ${pd.depth}'` : undefined, at: [at.x, new THREE.Box3().setFromObject(g).max.y, at.z] };
         });
-        const front = facingYard(houses, all.length ? 1 : 0), names = { of: (s: Shape) => kindOf(s, products), symbol: (s: Shape) => { const id = s.sym ?? (s.items[0] ? products.get(s.items[0].productId)?.symbol : null); return (id && symbols.get(id)?.name) || null; } };
+        // what the customer should see (small things count for more than their size, so a putting green isn't lost), and what could hide it
+        const see: Spot[] = [], pts: THREE.Vector3[] = [], blocks: Block[] = [];
+        const tall = (line: XY[], h: number, closed = false) => line.forEach((a, i) => { const b = line[i + 1] ?? (closed ? line[0] : null); if (b) blocks.push({ a, b, h }); });
+        for (const s of shapes) {
+          const p = ft.get(s.id)!, k = kindOf(s, products);
+          if (s.kind === "text" || !p.length || ["dimension", "demo", "drip", "door", "reference", "reference_line", "line_outline"].includes(k) || (k === "outline" && !s.fill)) continue;
+          if (k === "house") { tall(p, WALL_H * (s.stories === 2 ? 2 : 1) + 1, true); continue; }
+          if (k === "structure" || k === "fence" || k === "wall") { tall(p, k === "wall" ? (s.wallH ?? 19) / 12 : s.houseWall ? WALL_H : YARD_WALL_H, s.kind === "area"); if (k !== "wall") continue; }
+          if (s.kind === "area" && p.length > 2) {
+            const net = netOf(s, p), xs = p.map((q) => q[0]), zs = p.map((q) => q[1]), x0 = Math.min(...xs), z0 = Math.min(...zs), dx = Math.max(...xs) - x0, dz = Math.max(...zs) - z0, on: XY[] = [];
+            for (let i = 0; i < 12; i++) for (let j = 0; j < 12; j++) { const q: XY = [x0 + ((i + 0.5) / 12) * dx, z0 + ((j + 0.5) / 12) * dz]; if (net.some(([o, ...hs]) => pointInPoly(q, o) && !hs.some((h) => pointInPoly(q, h)))) on.push(q); }
+            const w = Math.sqrt(Math.max(1, net.reduce((n, [o, ...hs]) => n + polyArea(o) - hs.reduce((m, h) => m + polyArea(h), 0), 0)));
+            for (const q of on) see.push({ p: q, w: w / on.length });
+          } else if (s.kind === "count") for (const [i, q] of p.entries()) {
+            see.push({ p: q, w: 1 });
+            // as wide and tall as its 3D plant
+            const plant = k === "tree" ? models.get(`p:${s.id}:${i}`) : null, size = plant?.visible ? new THREE.Box3().setFromObject(plant) : null;
+            if (size && size.max.y > 3) { const r = (size.max.x - size.min.x) * 0.4, h = size.max.y; blocks.push({ a: [q[0] - r, q[1]], b: [q[0] + r, q[1]], h }, { a: [q[0], q[1] - r], b: [q[0], q[1] + r], h }); }
+          }
+          for (const [x, z] of p) pts.push(new THREE.Vector3(x, 0, z));
+        }
+        for (const t of tags) { see.push({ p: [t.at[0], t.at[2]], w: 10 }); pts.push(new THREE.Vector3(t.at[0], 0, t.at[2])); }
+        if (!pts.length) for (const h of [...houses, ...ft.values()]) for (const [x, z] of h) pts.push(new THREE.Vector3(x, 0, z));
+        const front = facingYard(houses, see), angle = bestAngle(front, see, blocks), names = { of: (s: Shape) => kindOf(s, products), symbol: (s: Shape) => { const id = s.sym ?? (s.items[0] ? products.get(s.items[0].productId)?.symbol : null); return (id && symbols.get(id)?.name) || null; } };
         const out = (["3d", "top"] as const).map((view): YardShot => {
           let cam: THREE.PerspectiveCamera;
           if (view === "3d" && mine) { cam = own; cam.aspect = GUIDE_W / GUIDE_H; cam.updateProjectionMatrix(); cam.updateMatrixWorld(); }
-          else cam = fitCamera(shapes, ft, houses, front, view, ext);
+          else cam = fitCamera(pts, front, angle, view, ext);
           // the top view's camera is high above the haze
           const fog = scene.fog; if (view === "top") scene.fog = null;
           renderer.render(scene, cam); scene.fog = fog;

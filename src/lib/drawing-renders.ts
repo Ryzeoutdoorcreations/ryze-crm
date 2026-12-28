@@ -13,7 +13,7 @@ import { db } from "./db";
 import { getSetting } from "./settings";
 import { monthSpend } from "./ai/assistant";
 import { cleanDrawing, cleanProductDraw } from "./site-drawing";
-import { cleanLabels, materialsOf, RENDER_STALE_MS, renderPrompt, type RenderLook, type RenderRow, type RenderView } from "./realistic";
+import { cleanLabels, materialsOf, RENDER_STALE_MS, renderPrompt, standingOf, type RenderLook, type RenderRow, type RenderView } from "./realistic";
 import { IMAGE_MODEL, paintSet, type Painted, type RenderJob } from "./realistic-ai";
 
 export const rendersReady = () => !!process.env.GEMINI_API_KEY?.trim();
@@ -70,9 +70,10 @@ export async function startRenders(drawingId: string, userId: string, input: Ren
   const d = await db.siteDrawing.findUniqueOrThrow({ where: { id: drawingId }, select: { data: true } });
   const data = cleanDrawing(d.data), ids = [...new Set(data.shapes.flatMap((s) => s.items.map((i) => i.productId)))];
   const products = await db.product.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, unit: true, section: true, drawing: true } });
-  const materials = materialsOf(data, new Map(products.map((p) => [p.id, { name: p.name, unit: p.unit, section: p.section, draw: cleanProductDraw(p.drawing) }])));
+  const prods = new Map(products.map((p) => [p.id, { name: p.name, unit: p.unit, section: p.section, draw: cleanProductDraw(p.drawing) }]));
+  const materials = materialsOf(data, prods), standing = standingOf(data, prods);
   const setId = randomUUID();
-  await db.drawingRender.createMany({ data: pics.map((p) => ({ drawingId, setId, view: p.view, look, guide: p.data, labels: p.labels, prompt: renderPrompt(p.view, look, materials), designKey: String(input.designKey ?? "").slice(0, 40) || null, createdById: userId })) });
+  await db.drawingRender.createMany({ data: pics.map((p) => ({ drawingId, setId, view: p.view, look, guide: p.data, labels: p.labels, prompt: renderPrompt(p.view, look, materials, standing), designKey: String(input.designKey ?? "").slice(0, 40) || null, createdById: userId })) });
 
   if (process.env.NETLIFY && process.env.AUTH_SECRET) {
     const base = await siteBase();

@@ -2,9 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { cleanLabels, designKeyOf, materialsOf, renderPrompt } from "../src/lib/realistic";
+import { cleanLabels, designKeyOf, materialsOf, renderPrompt, standingOf } from "../src/lib/realistic";
 import { paintSet, pictureCost, pictureIn, type RenderJob } from "../src/lib/realistic-ai";
-import { facingYard, fitCamera, rectOf, roomiest } from "../src/components/site-drawing/realistic-shot";
+import { bestAngle, facingYard, fitCamera, rectOf, roomiest, seenFrom } from "../src/components/site-drawing/realistic-shot";
 import { cleanDrawing, type Shape } from "../src/lib/site-drawing";
 import { Vector3 } from "three";
 import type { XY } from "../src/components/site-drawing/geometry";
@@ -35,18 +35,45 @@ test("prompt has materials but never the rep's own words", () => {
 
 test("pictures face the house square on, with the whole design in frame", () => {
   const house = box(-30, -40, 30, -15), yard = box(-30, -15, 30, 40);
-  const front = facingYard([house], 1);
+  const spots = [[0, 0], [-20, 30], [20, 30]].map((p) => ({ p: p as XY, w: 1 })), front = facingYard([house], spots);
   assert.ok(Math.abs(front.dir[0]) < 1e-9 && front.dir[1] === 1);
   assert.deepEqual(front.wall, [[30, -15], [-30, -15]]);
-  const shapes = [{ id: "y", kind: "area", category: "turf" }] as unknown as Shape[];
+  const pts = [...house, ...yard].map(([x, z]) => new Vector3(x, 0, z)), angle = bestAngle(front, spots, []);
+  assert.deepEqual(angle, { dir: front.dir, pitch: 28 });
   for (const v of ["3d", "top"] as const) {
-    const cam = fitCamera(shapes, new Map([["y", yard]]), [house], front, v, 80);
+    const cam = fitCamera(pts, front, angle, v, 80);
     assert.ok(cam.position.y > 5);
     const up = new Vector3(), look = new Vector3(); cam.matrixWorld.extractBasis(new Vector3(), up, look);
     // the top view looks straight down with the house at the top of the picture; the 3D view stands behind the yard
     if (v === "top") assert.ok(look.y > 0.9999 && up.z < -0.9999); else assert.ok(cam.position.z > 0 && look.y < 0.6);
     for (const [x, z] of [...house, ...yard]) { const q = new Vector3(x, 0, z).project(cam); assert.ok(Math.abs(q.x) <= 1 && Math.abs(q.y) <= 1, `${v} ${x},${z}`); }
   }
+});
+
+test("a long house with the yard on its short side is seen from the yard, over the walls", () => {
+  // the house's long side is 90 ft; the yard is past its 40 ft end, with a putting green down the 8 ft side yard
+  const house = box(-20, -90, 20, 0), spots = [[0, 15], [-15, 25], [15, 25], [24, 5], [24, -10], [24, -20]].map((p) => ({ p: p as XY, w: 1 }));
+  const blocks = [[[28, -90], [28, 35]], [[-28, 35], [28, 35]], ...house.map((a, i) => [a, house[(i + 1) % 4]])].map(([a, b], i) => ({ a: a as XY, b: b as XY, h: i < 2 ? 6 : 10 }));
+  const front = facingYard([house], spots), angle = bestAngle(front, spots, blocks);
+  assert.ok(front.dir[1] > 0.99);
+  assert.ok(angle.dir[1] > 0.5);
+  assert.equal(seenFrom(angle.dir, angle.pitch, spots, blocks), 1);
+  assert.ok(seenFrom([1, 0], 25, spots, blocks) < 1);
+});
+
+test("only what's drawn is named: no pergola, and Happy Putt is the putting green", () => {
+  const at = [[33, -111], [33, -111.001], [33.001, -111]], prods = new Map([["t", { name: "Artificial Turf- Cali Lush", unit: "SQFT" }], ["g", { name: "Artificial Turf- Happy Putt", unit: "SQFT" }]]);
+  const sh = (id: string, category: string, productId?: string) => ({ id, kind: "area", category, points: at, items: productId ? [{ productId, basis: "measure", factor: 1 }] : [] });
+  const data = cleanDrawing({ shapes: [sh("h", "house"), sh("t", "turf", "t"), sh("g", "turf", "g"), sh("p", "patio")] });
+  assert.match(materialsOf(data, prods).join("|"), /artificial turf \(the darker green\): Artificial Turf- Cali Lush\|putting green .*Happy Putt/);
+  assert.deepEqual(standingOf(data, prods), ["house", "covered patio roof"]);
+  for (const v of ["3d", "top"] as const) assert.doesNotMatch(renderPrompt(v, "day", materialsOf(data, prods), standingOf(data, prods)), /pergola|kitchen|fire pit/i);
+  assert.ok(standingOf({ ...data, models: [{ kind: "pergola", at: [33, -111], rot: 0 }] }, prods).includes("pergola"));
+});
+
+test("design key: the same before and after saving", () => {
+  const raw = [{ category: "turf", id: "a", kind: "area", points: [[33, -111], [33, -111.001], [33.001, -111]], items: [], label: "", fill: undefined }] as unknown as Shape[];
+  assert.equal(designKeyOf(raw, undefined), designKeyOf(cleanDrawing(JSON.parse(JSON.stringify({ shapes: raw }))).shapes, undefined));
 });
 
 test("a surface's name lands off the pool cut out of it", () => {

@@ -14,7 +14,7 @@ import { NewQuoteForm } from "@/components/new-quote-form";
 import { NEW_QUOTE_HASH } from "@/lib/new-quote";
 import { CustomerAppointments } from "@/components/customer-appointments";
 import { DebriefList } from "@/components/debrief-list";
-import { CheckinsCard, QualifyingCard } from "@/components/lead-qualify-card";
+import { CheckinsCard, ModCallCards, QualifyingCard } from "@/components/lead-qualify-card";
 import { TasksPanel } from "@/components/tasks-panel";
 import { TextConversation } from "@/components/text-conversation";
 import { canSendTexts, phoneChanged, textsAllowed } from "@/lib/customer-texts";
@@ -733,6 +733,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
 
       {tab === "debrief" && debriefAccess && (<>
         <QualifyingCard customerId={c.id} canEdit={can(perms, "leads", "edit") || can(perms, "scheduling", "edit")} saved={!!sp.qualified} />
+        <ModCallCards customerId={c.id} canEdit={can(perms, "leads", "edit") || can(perms, "scheduling", "edit")} />
         <DebriefList customerId={c.id} canCheckin={can(perms, "scheduling", "edit")} userId={session.user.id} repOnly={session.user.role.ownRecordsOnly} />
       </>)}
 

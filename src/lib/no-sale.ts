@@ -123,7 +123,7 @@ export async function afterAppointmentPopup(repId: string, now = new Date()) {
     db.appointment.findFirst({ where: { ...base, status: { in: ["scheduled", "confirmed", "ran"] }, endAt: { gt: now, lte: new Date(now.getTime() + 14 * 3_600_000) } },
       orderBy: { endAt: "asc" }, select: { endAt: true } }),
   ]);
-  // Signed in the last 3 days, MOD call not answered yet (David 2026-12-16): the pop-up asks that on its own.
+  // Signed, MOD call not answered yet: the pop-up asks that on its own until it is (David 2026-12-16, 2026-12-28).
   const [mod, people] = await Promise.all([modCallsDue(repId, now), modPeople()]);
   return {
     mod, people,

@@ -1,7 +1,7 @@
 "use client";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { saveModCallAction } from "@/app/(app)/leads/qualify-actions";
+import { saveOrQueue } from "@/lib/offline/sync";
 
 export type ModPerson = { id: string; name: string };
 
@@ -27,8 +27,11 @@ export function ModCallFields({ people, used, byId, onUsed, onBy }: { people: Mo
   );
 }
 
-/** Asks (or changes) the MOD answer for one deal and saves it. Pop-up after a contract is signed, and the customer page. */
-export function ModCallAsk({ opportunityId, people, initial, onDone, onCancel, saveLabel = "Save" }: { opportunityId: string; people: ModPerson[];
+/**
+ * Asks (or changes) the MOD answer for one deal and saves it. Pop-up after a contract is signed, and the customer page.
+ * With no signal the answer waits on the phone, so the pop-up never traps a rep who did answer.
+ */
+export function ModCallAsk({ opportunityId, customer, people, initial, onDone, onCancel, saveLabel = "Save" }: { opportunityId: string; customer: string; people: ModPerson[];
   initial?: { used: boolean | null; byId: string | null }; onDone?: (message: string) => void; onCancel?: () => void; saveLabel?: string }) {
   const router = useRouter();
   const [used, setUsed] = useState<boolean | null>(initial?.used ?? null);
@@ -39,10 +42,11 @@ export function ModCallAsk({ opportunityId, people, initial, onDone, onCancel, s
     setError("");
     if (used === null) { setError("Pick Yes or No."); return; }
     if (used && !byId) { setError("Who took the MOD call?"); return; }
-    const r = await saveModCallAction(opportunityId, used, used ? byId : null);
-    if (r.error) { setError(r.error); return; }
-    onDone?.(used ? `Saved: MOD call with ${people.find((x) => x.id === byId)?.name ?? "a manager"}.` : "Saved: no MOD call.");
-    router.refresh();
+    const answer = used ? `MOD call with ${people.find((x) => x.id === byId)?.name ?? "a manager"}` : "no MOD call";
+    const r = await saveOrQueue("mod_call", { opportunityId, used, byId: used ? byId : null }, `${customer}: ${answer}`, `mod:${opportunityId}`);
+    if (r.status === "error") { setError(r.error); router.refresh(); return; } // the deal or the MOD list may have changed since this opened
+    onDone?.(r.status === "queued" ? `Saved on this phone: ${answer}. It uploads when you have signal.` : `Saved: ${answer}.`);
+    if (r.status === "sent") router.refresh(); // refreshing with no signal would leave the app for an error page
   });
   return (
     <div className="space-y-3">
@@ -61,7 +65,7 @@ export function ModCallEditor({ opportunityId, title, people, used, byId, byName
   used: boolean | null; byId: string | null; byName: string | null; canEdit: boolean }) {
   const [open, setOpen] = useState(false);
   const [done, setDone] = useState("");
-  const answer = used === null ? "Not answered yet" : used ? `Yes, with ${byName ?? "a manager"}` : "No";
+  const answer = used === null ? "Closed with a MOD call? Not answered yet" : used ? `Closed with a MOD call · ${byName ?? "a manager"}` : "Closed without a MOD call";
   return (
     <div className={`rounded-xl border p-4 ${used === null ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-white"}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -73,7 +77,7 @@ export function ModCallEditor({ opportunityId, title, people, used, byId, byName
           className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-violet-700">{used === null ? "Answer" : "Change"}</button>}
       </div>
       {done && <p className="mt-2 text-sm text-green-800">{done}</p>}
-      {open && <div className="mt-3"><ModCallAsk opportunityId={opportunityId}
+      {open && <div className="mt-3"><ModCallAsk opportunityId={opportunityId} customer={title}
         people={byId && byName && !people.some((x) => x.id === byId) ? [...people, { id: byId, name: byName }] : people} initial={{ used, byId }}
         onDone={(m) => { setOpen(false); setDone(m); }} onCancel={() => setOpen(false)} /></div>}
     </div>

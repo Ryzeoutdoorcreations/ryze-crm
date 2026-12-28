@@ -115,7 +115,7 @@ export function RealisticPanel({ drawing, canMake, designKey, shots, onClose }: 
               <div><p className="mb-1 text-sm font-semibold text-slate-900">Time of day</p>
                 <div className="flex gap-1 rounded-xl bg-slate-100 p-1">{([["day", "☀️ Day"], ["evening", "🌙 Evening"]] as const).map(([k, l]) => <button key={k} onClick={() => setLook(k)} aria-pressed={look === k} className={seg(look === k)}>{l}</button>)}</div></div>
               <div><p className="mb-1 text-sm font-semibold text-slate-900">3D view from</p>
-                <div className="flex gap-1 rounded-xl bg-slate-100 p-1">{([[false, "Back of the yard"], [true, "My 3D angle"]] as const).map(([k, l]) => <button key={l} onClick={() => setMine(k)} aria-pressed={mine === k} className={seg(mine === k)}>{l}</button>)}</div>
+                <div className="flex gap-1 rounded-xl bg-slate-100 p-1">{([[false, "Best angle"], [true, "My 3D angle"]] as const).map(([k, l]) => <button key={l} onClick={() => setMine(k)} aria-pressed={mine === k} className={seg(mine === k)}>{l}</button>)}</div>
                 {mine && <p className="mt-1 text-xs text-slate-500">Uses the angle you left the 3D view at. Go back to turn it first.</p>}</div>
               {blocked && <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="realistic-blocked">{blocked}</p>}
               <button onClick={make} disabled={busy || !!blocked || working} className={`${btn} w-full bg-violet-700 text-white`} data-testid="realistic-make">{busy ? "Starting…" : working ? "Pictures are being made…" : "✨ Make the pictures"}</button>

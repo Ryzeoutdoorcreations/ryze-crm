@@ -12,35 +12,66 @@ export type Tag = { text: string; sub?: string; at: [number, number, number] };
 
 /** The side the pictures are taken from (pointing from the house into the yard), and the house wall that faces it. */
 export type Front = { dir: XY; wall: [XY, XY] | null };
-/** Square on to the house's longest wall that looks at the yard, like a photo from the back of the yard. No house: from the bottom of the drawing. */
-export function facingYard(houses: XY[][], hasShapes: number): Front {
+/** A bit of the design the customer should see, and how much it counts. */
+export type Spot = { p: XY; w: number };
+/** Something tall that hides what's behind it: a stretch of wall `h` feet high. */
+export type Block = { a: XY; b: XY; h: number };
+
+/** How much of the design (0..1) a camera out in direction `dir`, looking down at `pitch` degrees, can see past the house, walls and trees. */
+export function seenFrom(dir: XY, pitch: number, spots: Spot[], blocks: Block[]) {
+  const up = Math.tan((pitch * Math.PI) / 180);
+  let all = 0, seen = 0;
+  for (const { p, w } of spots) {
+    all += w;
+    // walking from the spot towards the camera: does the line of sight clear every wall it crosses?
+    if (!blocks.some(({ a, b, h }) => {
+      const ex = b[0] - a[0], ez = b[1] - a[1], det = ex * dir[1] - ez * dir[0];
+      if (Math.abs(det) < 1e-9) return false;
+      const t = (ex * (a[1] - p[1]) - ez * (a[0] - p[0])) / det, u = (dir[0] * (a[1] - p[1]) - dir[1] * (a[0] - p[0])) / det;
+      return t > 0.05 && u >= 0 && u <= 1 && t * up < h;
+    })) seen += w;
+  }
+  return all ? seen / all : 1;
+}
+
+/** The house wall the yard is on: the one that sees the most of the design (David 2026-12-27: it used to be the longest, which could be the side of the house). No house: from the bottom of the drawing. */
+export function facingYard(houses: XY[][], spots: Spot[]): Front {
   let best: (Front & { score: number }) | null = null;
-  // the yard is centred on 0,0
-  for (const h of hasShapes ? houses : []) for (let i = 0; i < h.length; i++) {
+  const all = spots.reduce((n, s) => n + s.w, 0);
+  for (const h of all ? houses : []) for (let i = 0; i < h.length; i++) {
     const a = h[i], b = h[(i + 1) % h.length], L = dist(a, b);
     if (L < 4) continue;
     let n: XY = [-(b[1] - a[1]) / L, (b[0] - a[0]) / L];
     const mid: XY = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     if (pointInPoly([mid[0] + n[0] * 0.5, mid[1] + n[1] * 0.5], h)) n = [-n[0], -n[1]];
-    // how much of the way to the middle of the yard this wall looks
-    const far = Math.hypot(mid[0], mid[1]) || 1, score = L * Math.max(0.01, (-mid[0] * n[0] - mid[1] * n[1]) / far);
+    // the part of the design out in front of the whole house on this side; a longer wall settles a tie
+    const edge = Math.max(...h.map((q) => q[0] * n[0] + q[1] * n[1])) - 0.5;
+    const score = spots.reduce((m, { p, w }) => m + (p[0] * n[0] + p[1] * n[1] > edge ? w : 0), 0) / all + Math.min(0.05, L / 4000);
     if (!best || score > best.score) best = { dir: n, wall: [a, b], score };
   }
   return best ? { dir: best.dir, wall: best.wall } : { dir: [0, 1], wall: null };
 }
 
-/** A camera at the view's angle ("top" = straight down with the house at the top of the picture; David 2026-12-26), as close as it can be with the whole design in the picture. */
-export function fitCamera(shapes: Shape[], ft: Map<string, XY[]>, houses: XY[][], front: Front, view: RenderView, ext: number) {
+/** Where the 3D picture is taken from: round the yard from square on, the spot that sees the most of the design. Square on and lower win when it's close. */
+export function bestAngle(front: Front, spots: Spot[], blocks: Block[]): { dir: XY; pitch: number } {
+  let best = { dir: front.dir, pitch: 28, score: -Infinity };
+  for (const pitch of [28, 36, 44]) for (let k = -6; k <= 6; k++) {
+    const r = (k * Math.PI) / 12, dir: XY = [front.dir[0] * Math.cos(r) - front.dir[1] * Math.sin(r), front.dir[0] * Math.sin(r) + front.dir[1] * Math.cos(r)];
+    const score = seenFrom(dir, pitch, spots, blocks) - (pitch - 28) * 0.006 - Math.abs(k) * 0.012;
+    if (score > best.score + 1e-9) best = { dir, pitch, score };
+  }
+  return { dir: best.dir, pitch: best.pitch };
+}
+
+/** A camera at the view's angle ("top" = straight down with the house at the top of the picture; David 2026-12-26), as close as it can be with all of `pts` (the design) in the picture. */
+export function fitCamera(pts: THREE.Vector3[], front: Front, angle: { dir: XY; pitch: number }, view: RenderView, ext: number) {
   const top = view === "top";
   // straight down from high up with a long lens, so walls and roofs don't lean outwards
   const cam = new THREE.PerspectiveCamera(top ? 16 : 36, GUIDE_W / GUIDE_H, top ? ext * 0.2 : 0.5, ext * 14);
   if (top) cam.up.set(-front.dir[0], 0, -front.dir[1]);
-  const real = shapes.filter((s) => s.kind !== "text" && s.category !== "dimension" && s.category !== "reference" && s.category !== "reference_line");
-  const pts = (real.length ? real : shapes).flatMap((s) => ft.get(s.id)!.map(([x, z]) => new THREE.Vector3(x, 0, z)));
-  for (const h of houses) for (const [x, z] of h) pts.push(new THREE.Vector3(x, 14, z));
-  if (!pts.length) pts.push(new THREE.Vector3(-15, 0, -15), new THREE.Vector3(15, 0, 15));
-  const pitch = (25 * Math.PI) / 180;
-  const back = top ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(front.dir[0] * Math.cos(pitch), Math.sin(pitch), front.dir[1] * Math.cos(pitch));
+  if (!pts.length) pts = [new THREE.Vector3(-15, 0, -15), new THREE.Vector3(15, 0, 15)];
+  const pitch = (angle.pitch * Math.PI) / 180;
+  const back = top ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(angle.dir[0] * Math.cos(pitch), Math.sin(pitch), angle.dir[1] * Math.cos(pitch));
   const target = new THREE.Box3().setFromPoints(pts).getCenter(new THREE.Vector3());
   const look = (d: number) => { cam.position.copy(target).addScaledVector(back, d); cam.lookAt(target); cam.updateMatrixWorld(); };
   const span = () => {

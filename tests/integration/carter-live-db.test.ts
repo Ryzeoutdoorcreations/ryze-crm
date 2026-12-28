@@ -171,6 +171,13 @@ test("training: he reads the Owner's cards and product facts, and a deleted card
   await assert.rejects(t.saveCard({ id: "", when: " ", how: "x" }, userId), /Fill in both/);
 });
 
+test("his answers leave out the customer's name", { skip }, async () => {
+  says = "OK\nThat's fair, Jordan. Jordan, is it the price, Jordan?";
+  assert.equal((await live.practice([{ from: "customer", text: "too expensive" }])).text, "That's fair. Is it the price?");
+  assert.match(asked!.system, /Never use the customer's name/);
+  assert.equal(live.dropName("Dawn, that helps. Mornings at dawn are cooler, Dawn!", "Dawn"), "That helps. Mornings at dawn are cooler!");
+});
+
 test("they were talking and went quiet: one check-in after two days, not one every hour", { skip }, async () => {
   await set("carter.sending", 1);
   await db.carterCase.updateMany({ where: { status: "active" }, data: { status: "paused" } });

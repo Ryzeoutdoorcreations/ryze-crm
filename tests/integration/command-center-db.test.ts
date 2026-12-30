@@ -75,3 +75,21 @@ test("dismissed alerts stay dismissed while the problem remains", { skip: !local
   await alerts.runChecks(null);
   assert.equal((await db.businessAlert.findUniqueOrThrow({ where: { id: a.id } })).status, "dismissed");
 });
+
+test("targets by month: a later month's target is used from that month on, not before", { skip: !local && "needs a local DATABASE_URL" }, async () => {
+  const { loadTargets, companyTargetFor } = await import("../../src/lib/command-center/targets");
+  const userId = `${P}rep`, key = "revenue_month";
+  const mine = async (month: string) => (await loadTargets(month, key)).find((t) => t.userId === userId)?.value ?? null;
+  // Far-off months, so real rows in the test database can't collide.
+  const before = await companyTargetFor(key, new Date("2098-12-31T12:00:00Z"));
+  try {
+    await db.companyTarget.create({ data: { key, userId, value: 50_000 } });
+    await db.monthTarget.createMany({ data: [{ month: "2099-01", key, userId, value: 80_000 }, { month: "2099-03", key, userId, value: null }, { month: "2099-01", key, userId: "", value: 123_456 }] });
+    assert.deepEqual([await mine("2098-12"), await mine("2099-01"), await mine("2099-02"), await mine("2099-03")], [50_000, 80_000, 80_000, null]);
+    assert.equal(await companyTargetFor(key, new Date("2099-01-01T06:00:00Z")), before, "still December in Arizona");
+    assert.equal(await companyTargetFor(key, new Date("2099-01-01T08:00:00Z")), 123_456);
+  } finally {
+    await db.monthTarget.deleteMany({ where: { month: { startsWith: "2099-" } } });
+    await db.companyTarget.deleteMany({ where: { userId } });
+  }
+});

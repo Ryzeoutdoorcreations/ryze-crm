@@ -5,6 +5,8 @@ import "server-only";
  */
 import { db } from "../db";
 import { azDay, takeSnapshot } from "../command-center/metrics";
+import { azMonth } from "../command-center/core";
+import { loadTargets } from "../command-center/targets";
 import { apexFacts, atlasFacts, type SalesSnapshot } from "./facts";
 import type { AgentKey, Fact } from "./core";
 import { liveScorecards } from "../apex/snapshot";
@@ -42,7 +44,7 @@ export type AgentInput = { day: string; facts: Fact[]; snapshotId: string | null
 async function apexInput(userId: string | null, now: Date): Promise<AgentInput> {
   const snap = await takeSnapshot(userId, now);
   const [targets, alerts] = await Promise.all([
-    db.companyTarget.findMany({ select: { key: true, userId: true, value: true } }),
+    loadTargets(azMonth(now)),
     db.businessAlert.findMany({ where: { status: "open" }, orderBy: [{ severity: "asc" }, { firstSeenAt: "asc" }], select: { id: true, rule: true, severity: true, title: true, link: true } }),
   ]);
   const extra = await scorecardFacts(now).catch((e) => { console.error("apex scorecard facts", e); return [] as Fact[]; });

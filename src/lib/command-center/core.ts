@@ -39,6 +39,31 @@ export function parseTarget(raw: unknown, unit: TargetUnit): number | null {
   return Math.round(n * 100) / 100;
 }
 
+/** The Arizona calendar month `now` falls in, "2027-01" (Arizona is UTC-7 all year). */
+export const azMonth = (now = new Date()) => new Date(now.getTime() - 7 * 3_600_000).toISOString().slice(0, 7);
+/** "2026-12" + 1 → "2027-01" */
+export function addMonths(month: string, n: number) {
+  const [y, m] = month.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7);
+}
+/** "2027-01" → "January 2027" */
+export const monthLabel = (month: string) => new Date(`${month}-01T00:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", month: "long", year: "numeric" });
+/** The months whose targets can be set: this one and the next two. Past months are kept as they were. */
+export const settableMonths = (now = new Date()) => [0, 1, 2].map((n) => addMonths(azMonth(now), n));
+
+export type TargetRow = { key: string; userId: string; value: number };
+export type MonthTargetRow = { month: string; key: string; userId: string; value: number | null };
+/**
+ * The targets in force in `month`: for each one, the latest month saved up to then, otherwise the starting target
+ * saved before targets had months. A month saved as blank means no target from that month on.
+ */
+export function targetsForMonth(base: TargetRow[], months: MonthTargetRow[], month: string): TargetRow[] {
+  const latest = new Map<string, { key: string; userId: string; value: number | null }>();
+  for (const b of base) latest.set(`${b.key}:${b.userId}`, b);
+  for (const r of months.filter((x) => x.month <= month).sort((a, b) => a.month.localeCompare(b.month))) latest.set(`${r.key}:${r.userId}`, r);
+  return [...latest.values()].flatMap((r) => (r.value == null ? [] : [{ key: r.key, userId: r.userId, value: r.value }]));
+}
+
 /** How far through the Arizona month `now` is, 0 to 1 (Arizona has no daylight saving: UTC-7 all year). */
 export function monthElapsed(now = new Date()) {
   const az = new Date(now.getTime() - 7 * 3_600_000);

@@ -7,7 +7,7 @@ import { setSetting } from "@/lib/settings";
 import { requireCommandCenter } from "@/lib/command-center/access";
 import { takeSnapshot } from "@/lib/command-center/metrics";
 import { runChecks } from "@/lib/command-center/alerts";
-import { parseTarget, TARGETS } from "@/lib/command-center/core";
+import { parseTarget, settableMonths, TARGETS } from "@/lib/command-center/core";
 
 /** Refresh numbers now: a verified snapshot plus the rule checks. No AI, no notifications. */
 export async function refreshAction() {
@@ -37,11 +37,18 @@ export async function alertStatusAction(formData: FormData) {
   revalidatePath("/command-center");
 }
 
-/** Save company targets (and per-rep ones). A blank box clears that target. */
+/**
+ * Save one month's targets, company and per rep. They hold from that month on, until a later month has its own; earlier
+ * months are untouched. A blank box means no target from that month on.
+ */
 export async function saveTargetsAction(formData: FormData) {
   const { user } = await requireCommandCenter();
+  const month = String(formData.get("month") ?? "");
+  // A page left open past the end of the month would otherwise rewrite a month that is over.
+  if (!settableMonths().includes(month)) redirect("/command-center/targets?closed=1");
   const reps = new Set((await db.user.findMany({ where: { active: true, role: { key: "sales_rep" } }, select: { id: true } })).map((u) => u.id));
   const changes: Record<string, number | null> = {};
+  const rows: { month: string; key: string; userId: string; value: number | null; updatedById: string }[] = [];
   for (const [name, raw] of formData.entries()) {
     const m = /^t:([a-z_]+):(.*)$/.exec(name);
     if (!m) continue;
@@ -49,12 +56,12 @@ export async function saveTargetsAction(formData: FormData) {
     const userId = m[2];
     if (!def || (userId && (!def.perRep || !reps.has(userId)))) continue;
     const value = parseTarget(raw, def.unit);
-    const where = { key_userId: { key: def.key, userId } };
-    if (value == null) await db.companyTarget.deleteMany({ where: { key: def.key, userId } });
-    else await db.companyTarget.upsert({ where, create: { key: def.key, userId, value, updatedById: user.id }, update: { value, updatedById: user.id } });
+    rows.push({ month, key: def.key, userId, value, updatedById: user.id });
     changes[`${def.key}${userId ? `:${userId}` : ""}`] = value;
   }
-  await audit(user.id, "company_target", "all", "update", changes);
+  await db.$transaction(rows.map(({ month, key, userId, value, updatedById }) => db.monthTarget.upsert({
+    where: { month_key_userId: { month, key, userId } }, create: { month, key, userId, value, updatedById }, update: { value, updatedById } })));
+  await audit(user.id, "company_target", month, "update", changes);
   revalidatePath("/command-center");
-  redirect("/command-center/targets?saved=1");
+  redirect(`/command-center/targets?month=${month}&saved=1`);
 }

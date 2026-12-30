@@ -44,7 +44,7 @@ export default async function EventDirectoryPage({ searchParams }: { searchParam
     <div className="mx-auto max-w-3xl space-y-4">
       <h1 className="text-2xl font-bold text-slate-900">Event directory</h1>
       <EventsTabs perms={perms} on="directory" onTeam={!!staff?.active} />
-      <p className="text-sm text-slate-600">Every event we&apos;ve done or booked, with its contacts. {can(perms, "events", "create") ? "For a repeat event, tap Book again: everything is copied and you just pick the new days." : ""}</p>
+      <p className="text-sm text-slate-600">Every event we&apos;ve done or booked, with its contacts. {can(perms, "events", "create") ? "For a repeat event, tap Schedule again: everything is copied, and you pick the new days or make it repeat." : ""}</p>
       <ListSearch value={term} placeholder="Search event, venue, city or contact" />
       {!rows.length && <p className="rounded-xl border border-slate-200 bg-white px-4 py-6 text-center text-sm text-slate-500">{term ? "No events match that search." : "No events yet."}</p>}
       <ul className="space-y-3">{rows.map((r) => (
@@ -57,7 +57,7 @@ export default async function EventDirectoryPage({ searchParams }: { searchParam
                 r.next ? `next ${day(r.next.startDay)}` : null, r.s && r.s.leads ? `${r.s.leads} leads · ${r.s.sold} sold` : null].filter(Boolean).join(" · ")}</p>
             </div>
             {can(perms, "events", "create") && (
-              <Link href={`/events/new?from=${r.latest.id}`} className="shrink-0 rounded-lg bg-violet-700 px-3 py-2 text-sm font-medium text-white active:bg-violet-800">Book again</Link>)}
+              <Link href={`/events/new?from=${r.latest.id}`} className="shrink-0 rounded-lg bg-violet-700 px-3 py-2 text-sm font-medium text-white active:bg-violet-800">Schedule again</Link>)}
           </div>
           {r.contacts.length > 0 ? (
             <ul className="mt-2 divide-y divide-slate-100 rounded-lg bg-slate-50 px-3">{r.contacts.map((c) => (

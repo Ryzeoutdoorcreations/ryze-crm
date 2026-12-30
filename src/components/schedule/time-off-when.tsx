@@ -131,7 +131,7 @@ export function TimeOffWhen({ day, endDay, start, end, allDay: allDay0, today, s
 }
 
 /** A month grid where each tap turns a day on or off. Arrows move between months. */
-function MultiDayCalendar({ start, today, picked, onToggle }: { start: string; today: string; picked: string[]; onToggle: (d: string) => void }) {
+export function MultiDayCalendar({ start, today, picked, onToggle, empty = "Tap each day they're off." }: { start: string; today: string; picked: string[]; onToggle: (d: string) => void; empty?: string }) {
   const [month, setMonth] = useState(start.slice(0, 7));
   const firstOfMonth = `${month}-01`;
   const lead = weekdayOf(firstOfMonth);
@@ -163,7 +163,7 @@ function MultiDayCalendar({ start, today, picked, onToggle }: { start: string; t
           );
         })}
       </div>
-      <p className="mt-2 px-1 text-sm text-slate-500">{picked.length ? `${picked.length} picked. Tap a day again to take it off.` : "Tap each day they're off."}</p>
+      <p className="mt-2 px-1 text-sm text-slate-500">{picked.length ? `${picked.length} picked. Tap a day again to take it off.` : empty}</p>
     </div>
   );
 }

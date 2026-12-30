@@ -11,6 +11,7 @@ import { EventForm } from "@/components/events/event-form";
 import { SpotButton } from "@/components/events/spot-button";
 import { ClockPinsMap, type ClockPin } from "@/components/events/clock-pins-map";
 import { EVENT_STATUS, OUT_REASON, addDay, eventConfig, eventDays, eventStats, eventTeam, hasFence, hhmmLabel, hoursLabel, hoursOf, timeLabel, todayAz, type EventStatus } from "@/lib/events";
+import { laterInSeries } from "@/lib/event-series";
 import { deleteContactAction, deleteEventAction, saveContactAction, saveShiftsAction, setCreditAction, setEventStatusAction, relocateEventAction } from "../actions";
 
 const card = "rounded-xl border border-slate-200 bg-white p-4 sm:p-5";
@@ -44,14 +45,15 @@ export default async function EventPage({ params, searchParams }: { params: Prom
   if (!seesAllEvents(perms) && !ev.shifts.some((x) => x.userId === user.id) && !(await db.timeEntry.findFirst({ where: { eventId: id, userId: user.id }, select: { id: true } }))) redirect(`/events?error=${encodeURIComponent("You can only open the events you're scheduled to work.")}`);
   const edit = can(perms, "events", "edit"), pay = can(perms, "events", "approve");
   const directory = can(perms, "events_directory"), editContacts = edit && can(perms, "events_directory", "edit");
-  const cfg = await eventConfig();
+  const [cfg, series] = await Promise.all([eventConfig(), ev.seriesId && seesAllEvents(perms) ? db.event.findMany({ where: { seriesId: ev.seriesId }, orderBy: { startDay: "asc" }, select: { id: true, startDay: true, endDay: true, status: true } }) : []]);
+  const later = edit && ev.seriesId ? (await laterInSeries(ev)).length : 0;
   if (sp.edit && edit) {
     return (
       <div className="mx-auto max-w-2xl space-y-4">
         <Link href={`/events/${ev.id}`} className="text-sm text-violet-700 hover:underline">‹ {ev.name}</Link>
         <h1 className="text-2xl font-bold text-slate-900">Edit event</h1>
         {sp.error && <p className="rounded-md border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-800">{sp.error}</p>}
-        <EventForm event={ev} lookup={placesReady()} radiusFeet={cfg.radiusFeet} today={todayAz()} />
+        <EventForm event={ev} lookup={placesReady()} radiusFeet={cfg.radiusFeet} today={todayAz()} later={later} />
       </div>
     );
   }
@@ -86,7 +88,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <Link href="/events" className="text-sm text-violet-700 hover:underline">‹ Events</Link>
         <span className="ml-auto flex items-center gap-1.5 text-sm text-slate-600"><span className={`h-2.5 w-2.5 rounded-sm ${dot}`} />{st.label}</span>
-        {can(perms, "events", "create") && <Link href={`/events/new?from=${ev.id}`} className="rounded-full bg-violet-700 px-3 py-1.5 text-sm font-medium text-white">Book again</Link>}
+        {can(perms, "events", "create") && <Link href={`/events/new?from=${ev.id}`} className="rounded-full bg-violet-700 px-3 py-1.5 text-sm font-medium text-white">Schedule again</Link>}
       </div>
       <div>
         <h1 className="text-2xl font-bold text-slate-900">{ev.name}</h1>
@@ -141,6 +143,15 @@ export default async function EventPage({ params, searchParams }: { params: Prom
           </li>))}</ul>
         {editContacts && <details className="mt-1"><summary className="cursor-pointer text-sm font-medium text-violet-700">+ Add a contact</summary><ContactForm eventId={ev.id} /></details>}
       </section>}
+
+      {series.length > 1 && (
+        <section className={card} data-testid="event-series">
+          <h2 className="font-semibold text-slate-900">Repeats <span className="font-normal text-slate-400">date {series.findIndex((x) => x.id === ev.id) + 1} of {series.length}</span></h2>
+          <div className="mt-2 flex flex-wrap gap-2">{series.map((x) => (
+            <Link key={x.id} href={`/events/${x.id}`} aria-current={x.id === ev.id ? "page" : undefined}
+              className={`rounded-full px-3 py-1.5 text-sm ${x.id === ev.id ? "bg-slate-800 text-white" : "bg-slate-200/80 text-slate-700"} ${x.status === "cancelled" ? "line-through" : ""}`}>{eventDays(x)}</Link>))}</div>
+        </section>
+      )}
 
       {ev.notes && <section className={card}><h2 className="font-semibold text-slate-900">Notes for the team</h2><p className="mt-1 whitespace-pre-wrap text-slate-800">{ev.notes}</p></section>}
 
@@ -231,7 +242,15 @@ export default async function EventPage({ params, searchParams }: { params: Prom
 
       {can(perms, "events", "delete") && (
         <form action={deleteEventAction} className="text-right"><input type="hidden" name="id" value={ev.id} />
-          <button className="text-sm text-red-700 hover:underline">Delete this event</button></form>
+          <button className="text-sm text-red-700 hover:underline">{series.length > 1 ? "Delete just this date" : "Delete this event"}</button></form>
+      )}
+      {can(perms, "events", "delete") && later > 0 && (
+        <details className="text-right text-sm"><summary className="cursor-pointer list-none text-red-700 hover:underline">Delete this and all later dates</summary>
+          <form action={deleteEventAction} className="mt-2 rounded-xl border border-red-200 bg-red-50 p-4 text-left">
+            <input type="hidden" name="id" value={ev.id} /><input type="hidden" name="scope" value="following" />
+            <p className="text-red-900">This deletes {eventDays(ev)} and the {later} date{later === 1 ? "" : "s"} after it. Anyone scheduled is told. Earlier dates stay.</p>
+            <button className="mt-3 w-full rounded-lg bg-red-600 px-4 py-2.5 font-medium text-white">Yes, delete {later + 1} dates</button>
+          </form></details>
       )}
     </div>
   );

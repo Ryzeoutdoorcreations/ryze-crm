@@ -2,13 +2,17 @@ import type { Event, EventContact } from "@prisma/client";
 import { phone } from "@/lib/format";
 import { AddressFields } from "@/components/address-fields";
 import { EVENT_STATUS } from "@/lib/events";
+import { PortalSubmit } from "@/components/portal-submit";
+import { EventWhen } from "@/components/events/event-when";
 import { saveEventAction } from "@/app/(app)/events/actions";
 
 const input = "mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-base sm:text-sm";
 const label = "block text-sm font-medium text-slate-700";
 
 /** Add or edit an event. New events can take their first contact right here. */
-export function EventForm({ event, copy, lookup, radiusFeet, today }: { event?: Event | null; copy?: (Event & { contacts: EventContact[] }) | null; lookup: boolean; radiusFeet: number; today: string }) {
+export function EventForm({ event, copy, lookup, radiusFeet, today, later = 0 }: { event?: Event | null; copy?: (Event & { contacts: EventContact[] }) | null; lookup: boolean; radiusFeet: number; today: string;
+  /** Editing one date of a repeating event: how many upcoming dates come after it. */
+  later?: number }) {
   // Editing: `event`. Booking a repeat: `copy` fills in everything but the days.
   const e = event;
   const src = e ?? copy ?? null;
@@ -18,13 +22,16 @@ export function EventForm({ event, copy, lookup, radiusFeet, today }: { event?: 
       {copy && <input type="hidden" name="copyFrom" value={copy.id} />}
       <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
         <label className={label}>Event name<input name="name" required defaultValue={src?.name} placeholder="e.g. Maricopa County Home Show" className={input} /></label>
+        {!e && <EventWhen key={copy?.id ?? "new"} today={today} cost={src?.cost != null ? String(src.cost) : ""} />}
         <div className="grid grid-cols-2 gap-3">
-          <label className={label}>First day<input type="date" name="startDay" required defaultValue={e?.startDay ?? today} className={input} /></label>
-          <label className={label}>Last day<input type="date" name="endDay" defaultValue={e?.endDay ?? ""} className={input} /></label>
+          {e && <>
+            <label className={label}>First day<input type="date" name="startDay" required defaultValue={e.startDay} className={input} /></label>
+            <label className={label}>Last day<input type="date" name="endDay" defaultValue={e.endDay} className={input} /></label>
+          </>}
           <label className={label}>Opens<input type="time" name="opensAt" required defaultValue={src?.opensAt ?? "09:00"} className={input} /></label>
           <label className={label}>Closes<input type="time" name="closesAt" required defaultValue={src?.closesAt ?? "17:00"} className={input} /></label>
         </div>
-        <p className="text-xs text-slate-500">One-day event? Leave the last day empty. Anyone still clocked in after closing is clocked out automatically.</p>
+        <p className="text-xs text-slate-500">Anyone still clocked in after closing is clocked out automatically.</p>
         <label className={label}>Status
           <select name="status" defaultValue={e?.status ?? "planned"} className={input}>
             {Object.entries(EVENT_STATUS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></label>
@@ -61,10 +68,19 @@ export function EventForm({ event, copy, lookup, radiusFeet, today }: { event?: 
       )}
 
       <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-        <label className={label}>Booth or entry cost ($)<input name="cost" inputMode="decimal" defaultValue={src?.cost != null ? String(src.cost) : ""} placeholder="Used for cost per lead" className={input} /></label>
+        {e && <label className={label}>Booth or entry cost ($)<input name="cost" inputMode="decimal" defaultValue={src?.cost != null ? String(src.cost) : ""} placeholder="Used for cost per lead" className={input} /></label>}
         <label className={label}>Notes for the team<textarea name="notes" rows={3} defaultValue={src?.notes ?? ""} placeholder="Booth number, load-in time, parking, what to bring…" className={input} /></label>
       </section>
-      <button className="w-full rounded-xl bg-violet-700 py-3.5 text-base font-semibold text-white active:bg-violet-800">{e ? "Save event" : "Add event"}</button>
+      {later > 0 && (
+        <fieldset className="space-y-2 rounded-xl border border-slate-200 bg-white p-4 text-base text-slate-800 sm:text-sm">
+          <legend className="sr-only">Which dates to change</legend>
+          <p className="font-semibold text-slate-900">This event repeats. Change…</p>
+          <label className="flex items-center gap-2.5 py-1"><input type="radio" name="scope" value="one" defaultChecked className="h-5 w-5 accent-violet-700" />Just this date</label>
+          <label className="flex items-center gap-2.5 py-1"><input type="radio" name="scope" value="following" className="h-5 w-5 accent-violet-700" />This date and the {later} after it</label>
+          <p className="text-xs text-slate-500">Later dates get only what you changed here, and keep their own day.</p>
+        </fieldset>
+      )}
+      <PortalSubmit busy="Saving…" className="w-full rounded-xl bg-violet-700 py-3.5 text-base font-semibold text-white active:bg-violet-800">{e ? "Save event" : "Add event"}</PortalSubmit>
     </form>
   );
 }

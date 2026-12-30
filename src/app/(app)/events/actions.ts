@@ -13,10 +13,11 @@ import { setSetting } from "@/lib/settings";
 import { tempPassword } from "@/lib/temp-password";
 import { sendWelcomeEmail } from "@/lib/welcome-email";
 import { startPaperwork } from "@/lib/onboarding";
-import { hideGoogleEvent } from "@/lib/events-google";
-import { alertEventChange, alertEventTeam } from "@/lib/event-alerts";
+import { eventDates, splitCost, type EventRepeat, type MonthlyOn } from "@/lib/event-repeat";
+import { carryToLater, createEventSeries, deleteEvents, laterInSeries } from "@/lib/event-series";
+import { alertEventChange, alertEventTeam, alertSeriesChange } from "@/lib/event-alerts";
 import { fillMiles, geocodeHome } from "@/lib/event-miles";
-import { eventToRepeat, EVENT_STATUS, todayAz, azAt, clockIn, clockOut, eventConfig, geocodeEvent, hasFence, HOME_OMIT, isDay, ping } from "@/lib/events";
+import { eventDays, eventToRepeat, EVENT_STATUS, todayAz, azAt, clockIn, clockOut, eventConfig, geocodeEvent, hasFence, HOME_OMIT, isDay, ping } from "@/lib/events";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const money = (v: string) => { const n = Number(v.replace(/[$,\s]/g, "")); return v === "" || !Number.isFinite(n) || n < 0 ? null : Math.round(n * 100) / 100; };
@@ -91,14 +92,23 @@ function eventFields(f: FormData) {
   };
 }
 
+/** "How often" on a new event: one time, every week, every month, or the days tapped on the calendar. */
+function repeatFields(f: FormData): EventRepeat {
+  const mode = str(f, "repeat"), until = str(f, "until");
+  if (mode === "dates") return { mode, dates: str(f, "dates").split(",") };
+  if (mode === "weekly") return { mode, weekdays: f.getAll("weekdays").map(Number), every: Number(str(f, "every")), until };
+  if (mode === "monthly") return { mode, on: str(f, "monthlyOn") as MonthlyOn, until };
+  return { mode: "once" };
+}
+
 export async function saveEventAction(f: FormData) {
   const id = str(f, "id");
   const session = await requireAccess("events", id ? "edit" : "create");
-  let saved: { id: string };
+  let saved: { id: string }, said = id ? "Event saved." : "Event added.";
   try {
     const data = eventFields(f);
     const before = id ? await db.event.findUniqueOrThrow({ where: { id } }) : null;
-    // "Book again" from the directory: copy the earlier event's contacts, and its spot if the address is the same.
+    // "Schedule again": copy the earlier event's contacts, and its spot if the address is the same.
     const copyFrom = !id && str(f, "copyFrom") ? await eventToRepeat(str(f, "copyFrom")) : null;
     const same = (e: { street: string | null; city: string | null; zip: string | null } | null) => !!e && e.street === data.street && e.city === data.city && e.zip === data.zip;
     const moved = before ? !same(before) : !same(copyFrom);
@@ -107,22 +117,36 @@ export async function saveEventAction(f: FormData) {
     const missed = !!before && !hasFence(before);
     const geo = moved || missed ? await geocodeEvent(data)
       : !before && copyFrom ? { latitude: copyFrom.latitude, longitude: copyFrom.longitude, locationSource: copyFrom.locationSource } : {};
-    saved = before ? await db.event.update({ where: { id }, data: { ...data, ...geo } })
-      : await db.event.create({ data: { ...data, ...geo, createdById: session.user.id } });
-    if (copyFrom) {
-      await db.eventContact.createMany({ data: copyFrom.contacts.map((c, i) => ({ eventId: saved.id, name: c.name, role: c.role, phone: c.phone, email: c.email, notes: c.notes, order: i })) });
-    }
-    if (!before) {
+    if (before) {
+      const now = await db.event.update({ where: { id }, data: { ...data, ...geo } });
+      saved = now;
+      // One date of a repeating event, "This date and the later ones": they get what changed here, and keep their own day.
+      const later = str(f, "scope") === "following" ? await carryToLater(before, now) : [];
+      await audit(session.user.id, "event", id, "update", { name: data.name, ...(later.length ? { laterDates: later.length } : {}) });
+      if (later.length) { await alertSeriesChange([{ before, after: now }, ...later], session.user.id); said = `Event saved, and ${later.length} later date${later.length === 1 ? "" : "s"}.`; }
+      else await alertEventChange(before, now, session.user.id);
+    } else {
       const name = str(f, "contactName");
-      if (name) await db.eventContact.create({ data: { eventId: saved.id, name, role: str(f, "contactRole") || null, phone: str(f, "contactPhone").replace(/[^\d+]/g, "") || null, email: str(f, "contactEmail") || null } });
+      const contacts = [...(copyFrom?.contacts ?? []).map(({ name, role, phone, email, notes }) => ({ name, role, phone, email, notes })),
+        ...(name ? [{ name, role: str(f, "contactRole") || null, phone: str(f, "contactPhone").replace(/[^\d+]/g, "") || null, email: str(f, "contactEmail") || null, notes: null }] : [])];
+      const repeat = repeatFields(f);
+      if (repeat.mode === "once") {
+        saved = await db.event.create({ data: { ...data, ...geo, createdById: session.user.id, contacts: { create: contacts.map((c, order) => ({ ...c, order })) } } });
+        await audit(session.user.id, "event", saved.id, "create", { name: data.name });
+      } else {
+        const { cost, ...rest } = data;
+        const { made, skipped } = await createEventSeries({ ...rest, ...geo, createdById: session.user.id }, eventDates(data.startDay, repeat.mode === "monthly" ? data.endDay : "", repeat),
+          (n) => (cost == null ? Array(n).fill(null) : str(f, "costFor") === "total" ? splitCost(cost, n) : Array(n).fill(cost)), contacts);
+        saved = made[0];
+        await audit(session.user.id, "event", saved.id, "create", { name: data.name, dates: made.map((m) => m.startDay) });
+        said = `${made.length} date${made.length === 1 ? "" : "s"} added.${skipped.length ? ` Skipped ${skipped.slice(0, 6).map(eventDays).join("; ")}${skipped.length > 6 ? ` and ${skipped.length - 6} more` : ""}: already on the calendar.` : ""}`;
+      }
     }
-    await audit(session.user.id, "event", saved.id, before ? "update" : "create", { name: data.name });
-    if (before) await alertEventChange(before, saved as typeof before, session.user.id);
   } catch (e) {
     return go(id ? `/events/${id}` : "/events/new", { error: (e as Error).message, ...(id ? { edit: "1" } : {}) });
   }
   refresh();
-  go(`/events/${saved.id}`, { ok: id ? "Event saved." : "Event added." });
+  go(`/events/${saved.id}`, { ok: said });
 }
 
 export async function setEventStatusAction(f: FormData) {
@@ -140,16 +164,13 @@ export async function deleteEventAction(f: FormData) {
   const { user } = await requireAccess("events", "delete");
   const id = str(f, "id");
   if (await db.timeEntry.count({ where: { eventId: id } })) go(`/events/${id}`, { error: "People clocked in at this event, so it can't be deleted (their hours would lose it). Mark it Cancelled instead." });
-  const team = (await db.eventShift.findMany({ where: { eventId: id }, select: { userId: true } })).map((s) => s.userId);
-  const was = await db.event.findUniqueOrThrow({ where: { id } });
-  await db.opportunity.updateMany({ where: { eventId: id }, data: { eventId: null } });
-  const gone = await db.event.delete({ where: { id } });
-  // Came from the events Google calendar: don't let the next sync bring it back.
-  if (gone.googleEventId) await hideGoogleEvent(gone.googleEventId);
-  await alertEventChange(was, null, user.id, team);
-  await audit(user.id, "event", id, "delete");
+  const ev = await db.event.findUniqueOrThrow({ where: { id } });
+  const later = str(f, "scope") === "following" ? await laterInSeries(ev) : [];
+  const { gone, kept } = await deleteEvents([id, ...later.map((e) => e.id)]);
+  await alertSeriesChange(gone.map((e) => ({ before: e, after: null, team: e.shifts.map((x) => x.userId) })), user.id);
+  await audit(user.id, "event", id, "delete", gone.length > 1 ? { dates: gone.map((e) => e.startDay) } : undefined);
   refresh();
-  go("/events", { ok: "Event deleted." });
+  go("/events", { ok: gone.length > 1 ? `${gone.length} dates deleted.${kept ? ` ${kept} kept: people clocked in there.` : ""}` : "Event deleted." });
 }
 
 /** At the venue: put the geofence where the phone is now (handy for fairgrounds and parking lots with no street address). */

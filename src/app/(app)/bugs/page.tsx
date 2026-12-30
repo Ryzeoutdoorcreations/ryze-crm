@@ -4,6 +4,7 @@ import { getSession } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import { BUG_STATUS, BUG_STYLE, OPEN_STATUSES, canManageBugs, feedKey, githubReady, syncBugReports } from "@/lib/bug-reports";
 import { getSetting } from "@/lib/settings";
+import { recentServerErrors } from "@/lib/server-errors";
 import { AutoFixSwitch, CopyKey, ReportBugButton } from "@/components/bugs/bug-buttons";
 
 const card = "bg-white rounded-xl border border-slate-200 p-5 space-y-3";
@@ -18,10 +19,11 @@ export default async function BugsPage() {
   if (manage) await Promise.race([syncBugReports({ minAgeMs: 60_000 }).catch(() => null), new Promise((r) => setTimeout(r, 4000))]);
   const mine = manage ? {} : { userId: session.user.id };
   const sel = { id: true, number: true, note: true, status: true, statusNote: true, context: true, createdAt: true, prNumber: true, user: { select: { name: true } } } as const;
-  const [open, done, autoFix] = await Promise.all([
+  const [open, done, autoFix, errors] = await Promise.all([
     db.bugReport.findMany({ where: { ...mine, status: { in: OPEN_STATUSES } }, orderBy: { createdAt: "desc" }, take: 100, select: sel }),
     db.bugReport.findMany({ where: { ...mine, status: { notIn: OPEN_STATUSES } }, orderBy: { updatedAt: "desc" }, take: 50, select: sel }),
     getSetting("bugs.autoFix"),
+    manage ? recentServerErrors() : [],
   ]);
   const ready = githubReady();
   const row = (b: (typeof open)[number]) => (
@@ -68,6 +70,20 @@ export default async function BugsPage() {
         <section className={card}>
           <h2 className="font-semibold text-slate-900">Fixed and closed</h2>
           <ul className="divide-y divide-slate-100">{done.map(row)}</ul>
+        </section>
+      )}
+      {manage && (
+        <section className={card} data-testid="server-errors">
+          <h2 className="font-semibold text-slate-900">Screens that didn&apos;t load <span className="text-sm font-normal text-slate-400">last 30 days</span></h2>
+          {!errors.length && <p className="text-sm text-slate-500">None. 🎉</p>}
+          <ul className="divide-y divide-slate-100">{errors.map((e) => (
+            <li key={e.id} className="py-3">
+              <details>
+                <summary className="cursor-pointer text-sm text-slate-800"><b>{e.route}</b>{e.type === "action" ? " (saving)" : ""} · {e.who ?? "not signed in"} · {when(e.at)}
+                  <span className="block text-xs text-slate-500">Error code {e.code}</span></summary>
+                <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-slate-50 p-3 text-xs text-slate-700">{`${e.message}\n${e.stack}\n${e.device}`}</pre>
+              </details>
+            </li>))}</ul>
         </section>
       )}
     </div>

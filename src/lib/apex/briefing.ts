@@ -9,6 +9,7 @@ import { companyTotalsFor, leaderboardFor } from "../leaderboard";
 import { azMidnight, addDays } from "../day-map";
 import { liveScorecards, type RepCard } from "./snapshot";
 import { CLOSE_RATE_ALERT, CLOSE_RATE_ESCALATE, discountFrequencyFlag, MIN_SALES, MIN_SITS, PUNCTUALITY_ALERT, TICKET_ALERT } from "./score";
+import { companyTargetFor } from "../command-center/targets";
 import { carterShadow } from "../carter/shadow";
 
 const AZ = "America/Phoenix";
@@ -59,7 +60,7 @@ export async function buildBriefing(now = new Date()) {
     companyTotalsFor({ gte: yStart, lt: tStart }),
     leaderboardFor({ gte: yStart, lt: tStart }),
     companyTotalsFor({ gte: monthStart, lt: now }),
-    db.companyTarget.findUnique({ where: { key_userId: { key: "revenue_month", userId: "" } } }),
+    companyTargetFor("revenue_month", now),
     db.appointment.count({ where: { type: "sales", status: { notIn: ["cancelled", "no_show"] }, startAt: { gte: tStart, lt: tEnd }, customer: { isTest: false } } }),
     db.quote.aggregate({ where: { status: { in: ["sent", "viewed", "changes_requested"] }, customer: { isTest: false }, jobberId: null }, _sum: { total: true }, _count: { _all: true } }),
     db.task.count({ where: { completedAt: null, dueAt: { lt: now }, customer: { isTest: false }, OR: [{ followUp: { not: null } }, { title: { startsWith: "Follow up with" } }] } }),
@@ -68,7 +69,7 @@ export async function buildBriefing(now = new Date()) {
     carterShadow(now),
   ]);
   const ySits = yBoard.reduce((a, r) => a + r.sits, 0), ySales = yBoard.reduce((a, r) => a + r.sales, 0);
-  const goal = target?.value ?? DEFAULT_MONTH_GOAL;
+  const goal = target ?? DEFAULT_MONTH_GOAL;
   const mtdNoToday = await companyTotalsFor({ gte: monthStart, lt: tStart });
   const projection = daysDone > 0 ? (mtdNoToday.revenue / daysDone) * daysInMonth : null;
   const remaining = Math.max(0, goal - mtd.revenue);
@@ -79,7 +80,7 @@ export async function buildBriefing(now = new Date()) {
   const achievements = monthBoard.filter((r) => !r.former).flatMap((r) => { const hit = MILESTONES.filter((t) => r.revenue >= t); return hit.length ? [{ rep: r.name, milestone: hit[hit.length - 1], revenue: r.revenue }] : []; });
 
   return {
-    asOf: now, goal, goalFromTarget: !!target,
+    asOf: now, goal, goalFromTarget: target != null,
     yesterday: { revenue: yTotals.revenue, sales: yTotals.sales, sits: ySits, closeRate: ySits ? Math.round((ySales / ySits) * 1000) / 10 : 0 },
     month: { revenue: mtd.revenue, sales: mtd.sales, projection: projection == null ? null : Math.round(projection), insufficient: daysDone < 7, daysDone, daysLeft,
       gap: Math.round(goal - (projection ?? 0)), remaining: Math.round(remaining), perDay: daysLeft > 0 ? Math.round(remaining / daysLeft) : remaining },

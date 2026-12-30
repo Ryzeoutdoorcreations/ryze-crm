@@ -14,6 +14,7 @@ import { companyTotalsFor, leaderboardFor } from "../leaderboard";
 import { profitRows, profitSelect, reportPeriod } from "../reports";
 import { buildBrief } from "../daily-brief";
 import { getSetting } from "../settings";
+import { companyTargetFor } from "./targets";
 import { AZ, snapshotHash, TARGETS, type TargetDef } from "./core";
 
 const DAY = 86_400_000;
@@ -44,8 +45,8 @@ export async function buildMetrics(now = new Date()) {
   ]);
 
   const profit = await profitRows(signedJobs);
-  const floorTarget = await db.companyTarget.findUnique({ where: { key_userId: { key: "min_margin", userId: "" } } });
-  const floor = floorTarget?.value ?? Number(await getSetting("quotes.minMarginPercent"));
+  const floorTarget = await companyTargetFor("min_margin", now);
+  const floor = floorTarget ?? Number(await getSetting("quotes.minMarginPercent"));
   const priced = profit.filter((p) => p.price > 0);
   const sits = reps.reduce((a, r) => a + r.sits, 0), repSales = reps.reduce((a, r) => a + r.sales, 0);
   const ageOf = (i: { dueAt: Date | null; issuedAt: Date | null }) => { const f = i.dueAt ?? i.issuedAt; return f ? Math.floor((now.getTime() - f.getTime()) / DAY) : 0; };
@@ -64,7 +65,7 @@ export async function buildMetrics(now = new Date()) {
       owed60: r2(owedRows.filter((i) => ageOf(i) >= 60).reduce((a, i) => a + Number(i.balance), 0)),
     },
     pipeline: { deals: pipeline._count._all, value: r2(Number(pipeline._sum.value ?? 0)) },
-    margin: { jobs: priced.length, margin: pct(profitSum, priceSum), floor, floorFromTarget: !!floorTarget, below: priced.filter((p) => p.margin < floor).length,
+    margin: { jobs: priced.length, margin: pct(profitSum, priceSum), floor, floorFromTarget: floorTarget != null, below: priced.filter((p) => p.margin < floor).length,
       estimates: priced.filter((p) => p.notes.length).length },
     installs: { next7Jobs: jobs7.size, next7Value: r2([...jobs7.values()].reduce((a, v) => a + v, 0)) },
     leads: { untouched: brief.untouched.length, cold: brief.cold.length, atRisk: brief.atRisk.length, atRiskValue: r2(brief.atRiskValue) },

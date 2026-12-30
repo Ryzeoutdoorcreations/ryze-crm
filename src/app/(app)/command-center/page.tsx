@@ -3,7 +3,8 @@ import { db } from "@/lib/db";
 import { getSetting } from "@/lib/settings";
 import { requireCommandCenter } from "@/lib/command-center/access";
 import { actualFor, missingData, type Metrics } from "@/lib/command-center/metrics";
-import { AZ, judge, monthElapsed, RULES, TARGETS, type TargetStatus, type TargetUnit } from "@/lib/command-center/core";
+import { loadTargets } from "@/lib/command-center/targets";
+import { AZ, azMonth, judge, monthElapsed, RULES, TARGETS, type TargetStatus, type TargetUnit } from "@/lib/command-center/core";
 import { alertStatusAction, refreshAction, stopAllAction } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -33,16 +34,18 @@ const AGENTS = [
 export default async function CommandCenter({ searchParams }: { searchParams: Promise<{ refreshed?: string; found?: string; resolved?: string }> }) {
   await requireCommandCenter();
   const sp = await searchParams;
-  const [snap, targets, alerts, stopped, dismissed] = await Promise.all([
+  const [snap, alerts, stopped, dismissed] = await Promise.all([
     db.metricSnapshot.findFirst({ orderBy: { createdAt: "desc" } }),
-    db.companyTarget.findMany({ select: { key: true, userId: true, value: true } }),
     db.businessAlert.findMany({ where: { status: "open" }, orderBy: [{ lastSeenAt: "desc" }], take: 200 }),
     getSetting("agents.stopAll"),
     db.businessAlert.count({ where: { status: "dismissed" } }),
   ]);
   const agentRows = await db.agent.findMany({ select: { key: true, enabled: true, schedule: true } });
   const m = (snap?.data ?? null) as Metrics | null;
-  const elapsed = monthElapsed();
+  // Numbers last refreshed in an earlier month are judged against that month's targets, at its end.
+  const month = m?.month ?? azMonth();
+  const elapsed = month < azMonth() ? 1 : monthElapsed();
+  const targets = await loadTargets(month);
   const target = (key: string, userId = "") => targets.find((t) => t.key === key && t.userId === userId)?.value ?? null;
   const missing = await missingData(m, targets);
   const sorted = [...alerts].sort((a, b) => (a.severity === b.severity ? 0 : a.severity === "critical" ? -1 : 1));

@@ -3547,6 +3547,7 @@ model AgentCall {
 // Verified numbers first: RyzeOS code works out every figure; no AI runs in phase 1. src/lib/command-center/.
 
 /// A goal the verified numbers are judged against (Command Center > Targets). Edited by the Owner only.
+/// These rows have no month: they are the starting targets, used until a MonthTarget row takes over.
 model CompanyTarget {
   id          String   @id @default(cuid())
   /// revenue_month, sales_month, close_rate, avg_ticket, min_margin, collected_month, installs_week (TARGETS in core.ts)
@@ -3559,6 +3560,23 @@ model CompanyTarget {
   updatedAt   DateTime @updatedAt
 
   @@unique([key, userId])
+}
+
+/// A target for one month (David 2026-12-30: set next month's ahead of time). It holds from its month on, until a later
+/// month has its own. value null = cleared from that month on. Read through src/lib/command-center/targets.ts.
+model MonthTarget {
+  id          String   @id @default(cuid())
+  /// "2027-01", Arizona calendar month
+  month       String
+  key         String
+  /// "" = the whole company; otherwise a sales rep's user id
+  userId      String   @default("")
+  value       Float?
+  updatedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([month, key, userId])
 }
 
 /// The verified numbers at one moment. A refresh with the same numbers (same hash) only moves checkedAt, so unchanged

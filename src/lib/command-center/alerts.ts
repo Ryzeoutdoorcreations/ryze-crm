@@ -9,6 +9,7 @@ import { profitRows, profitSelect } from "../reports";
 import { buildBrief } from "../daily-brief";
 import { getSetting } from "../settings";
 import { audit } from "../audit";
+import { companyTargetFor } from "./targets";
 import { discountRule, installNoPoRule, lowReviewRule, marginRule, pastDueRule, reconcile, untouchedLeadRule, type AlertCandidate } from "./core";
 
 const DAY = 86_400_000;
@@ -19,7 +20,7 @@ export async function findProblems(now = new Date()) {
   const notTest = { customer: { isTest: false } };
   const since60 = new Date(now.getTime() - 60 * DAY);
   const [floorT, cap, jobs, contracts, invoices, visits, brief, reviews] = await Promise.all([
-    db.companyTarget.findUnique({ where: { key_userId: { key: "min_margin", userId: "" } } }),
+    companyTargetFor("min_margin", now),
     getSetting("commissions.maxConcessionPercent"),
     // Jobs sold in the last 60 days that aren't finished yet or finished recently: the ones a manager can still act on.
     db.job.findMany({ where: { jobberId: null, ...notTest, NOT: { stage: { is: { key: "cancelled" } } }, quote: { contract: { status: "signed", signedAt: { gte: since60 } } } }, select: profitSelect }),
@@ -30,7 +31,7 @@ export async function findProblems(now = new Date()) {
     buildBrief(now),
     db.review.findMany({ where: { reviewedAt: { gte: new Date(now.getTime() - 30 * DAY) }, rating: { lte: 3 } }, select: { id: true, rating: true, reviewerName: true, source: true, reviewedAt: true, customerId: true } }),
   ]);
-  const floor = floorT?.value ?? Number(await getSetting("quotes.minMarginPercent"));
+  const floor = floorT ?? Number(await getSetting("quotes.minMarginPercent"));
   const profit = await profitRows(jobs);
   const found: AlertCandidate[] = [
     ...marginRule(profit.map((p) => ({ id: p.id, number: p.number, customer: p.customer, price: p.price, profit: p.profit, margin: p.margin, estimate: p.notes.length > 0 })), floor),

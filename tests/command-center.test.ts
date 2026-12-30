@@ -2,7 +2,7 @@
 // Run: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { discountRule, installNoPoRule, judge, lowReviewRule, marginRule, monthElapsed, parseTarget, pastDueRule, reconcile, snapshotHash, stableStringify, untouchedLeadRule } from "../src/lib/command-center/core";
+import { azMonth, monthLabel, settableMonths, targetsForMonth, discountRule, installNoPoRule, judge, lowReviewRule, marginRule, monthElapsed, parseTarget, pastDueRule, reconcile, snapshotHash, stableStringify, untouchedLeadRule } from "../src/lib/command-center/core";
 
 const DAY = 86_400_000;
 const now = new Date("2026-12-18T19:00:00Z"); // noon Arizona
@@ -116,4 +116,23 @@ test("reconcile: new and found alerts are saved, missing ones resolve, dismissed
   const { upsert, resolve } = reconcile(existing, [f("invoice_past_due", "invoice:a"), f("invoice_past_due", "invoice:c"), f("invoice_past_due", "invoice:d"), f("invoice_past_due", "invoice:e")], ["invoice_past_due"]);
   assert.deepEqual(resolve, ["2"]);
   assert.deepEqual(upsert.map((u) => [u.subject, u.reopen]), [["invoice:a", false], ["invoice:c", false], ["invoice:d", true], ["invoice:e", false]]);
+});
+
+test("targets by month: next month can be set without touching this one, and carries on until changed", () => {
+  const base = [{ key: "revenue_month", userId: "", value: 200_000 }, { key: "revenue_month", userId: "a", value: 50_000 }];
+  const jan = [{ month: "2027-01", key: "revenue_month", userId: "a", value: 80_000 }];
+  const rep = (month: string, rows: Parameters<typeof targetsForMonth>[1]) => targetsForMonth(base, rows, month).find((t) => t.userId === "a")?.value ?? null;
+  assert.equal(rep("2026-12", jan), 50_000);
+  assert.equal(rep("2027-01", jan), 80_000);
+  assert.equal(rep("2027-03", jan), 80_000, "carries over");
+  assert.equal(rep("2027-03", [{ month: "2027-02", key: "revenue_month", userId: "a", value: null }, ...jan]), null, "cleared from February on");
+  assert.equal(rep("2027-01", [{ month: "2027-02", key: "revenue_month", userId: "a", value: null }, ...jan]), 80_000);
+  assert.equal(targetsForMonth(base, jan, "2027-01").find((t) => t.userId === "")?.value, 200_000, "company target untouched");
+});
+
+test("targets by month: months follow Arizona time and cross the year", () => {
+  assert.equal(azMonth(new Date("2027-01-01T06:59:00Z")), "2026-12");
+  assert.equal(azMonth(new Date("2027-01-01T07:00:00Z")), "2027-01");
+  assert.deepEqual(settableMonths(new Date("2026-12-30T17:00:00Z")), ["2026-12", "2027-01", "2027-02"]);
+  assert.equal(monthLabel("2027-01"), "January 2027");
 });

@@ -2,6 +2,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
+import { activeSellers } from "@/lib/leaderboard";
 import { audit } from "@/lib/audit";
 import { setSetting } from "@/lib/settings";
 import { requireCommandCenter } from "@/lib/command-center/access";
@@ -46,7 +47,7 @@ export async function saveTargetsAction(formData: FormData) {
   const month = String(formData.get("month") ?? "");
   // A page left open past the end of the month would otherwise rewrite a month that is over.
   if (!settableMonths().includes(month)) redirect("/command-center/targets?closed=1");
-  const reps = new Set((await db.user.findMany({ where: { active: true, role: { key: "sales_rep" } }, select: { id: true } })).map((u) => u.id));
+  const reps = new Set((await activeSellers()).map((u) => u.id));
   const changes: Record<string, number | null> = {};
   const rows: { month: string; key: string; userId: string; value: number | null; updatedById: string }[] = [];
   for (const [name, raw] of formData.entries()) {

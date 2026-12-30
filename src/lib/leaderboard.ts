@@ -52,6 +52,18 @@ export type RepRow = { id: string; name: string; sits: number; sales: number; cl
 export const repLabel = (r: Pick<RepRow, "name" | "former">) => (r.former ? `${r.name} (former rep)` : r.name);
 
 /**
+ * Who counts as a sales rep: the Sales Rep role, plus an Owner who runs leads (carried-over sales or a sales appointment
+ * of their own, ever; David, 2026-12-23). Other owners don't. Used by the leaderboard and Command Center › Targets.
+ */
+export async function sellersWhere() {
+  const oldEver = await db.salesCarryover.findMany({ where: { onBoard: true }, distinct: ["repName"], select: { repName: true } });
+  const sells = { OR: [...oldEver.map((c) => ({ name: { equals: c.repName, mode: "insensitive" as const } })), { appointments: { some: { type: "sales", customer: { isTest: false } } } }] };
+  return [{ role: { key: "sales_rep" } }, { role: { key: "owner" }, ...sells }];
+}
+/** Everyone with a login today who counts as a sales rep, by name. */
+export const activeSellers = async () => db.user.findMany({ where: { active: true, deletedAt: null, email: { not: APP_REVIEW_EMAIL }, OR: await sellersWhere() }, select: { id: true, name: true }, orderBy: { name: "asc" } });
+
+/**
  * One row per active sales rep, and per Owner who runs leads. Someone whose login was deleted or turned off keeps their row
  * for any period they sold or sat in, so their revenue still shows (David 2026-12-23):
  * - sits: their sales appointments in the period that weren't cancelled or a no-show (and have already happened)
@@ -62,13 +74,11 @@ export const leaderboard = (p: Period) => leaderboardFor(spanOf(p));
 export async function leaderboardFor(span: Span): Promise<RepRow[]> {
   // A sit is an appointment that already happened, so a date range reaching into the future stops at now.
   const sitSpan = { ...span, lt: new Date(Math.min(span.lt.getTime(), Date.now())) };
-  const [oldAll, oldEver] = await Promise.all([carryover(span), db.salesCarryover.findMany({ where: { onBoard: true }, distinct: ["repName"], select: { repName: true } })]);
+  const [oldAll, sellers] = await Promise.all([carryover(span), sellersWhere()]);
   const old = oldAll.filter((c) => c.onBoard);
   const oldNames = [...new Set(old.map((c) => c.repName))];
-  // Sales reps, plus anyone with carried-over sales in the period. An Owner who runs leads (carried-over sales or a sales
-  // appointment of their own, ever) has a row in every period, like a rep (David, 2026-12-23). Other owners don't show.
-  const sells = { OR: [...oldEver.map((c) => ({ name: { equals: c.repName, mode: "insensitive" as const } })), { appointments: { some: { type: "sales", customer: { isTest: false } } } }] };
-  const reps = await db.user.findMany({ where: { email: { not: APP_REVIEW_EMAIL }, OR: [{ role: { key: "sales_rep" } }, { role: { key: "owner" }, ...sells }, ...oldNames.map((n) => ({ name: { equals: n, mode: "insensitive" as const } }))] }, select: { id: true, name: true, active: true, deletedAt: true } });
+  // Everyone who counts as a rep has a row in every period, plus anyone with carried-over sales in this one.
+  const reps = await db.user.findMany({ where: { email: { not: APP_REVIEW_EMAIL }, OR: [...sellers, ...oldNames.map((n) => ({ name: { equals: n, mode: "insensitive" as const } }))] }, select: { id: true, name: true, active: true, deletedAt: true } });
   const key = (n: string) => n.trim().toLowerCase();
   const former = (r: { active: boolean; deletedAt: Date | null }) => !r.active || !!r.deletedAt;
   // Same name twice (deleted, then added again): carried-over sales go to the current login, so it's put in the map last.

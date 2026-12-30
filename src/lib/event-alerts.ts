@@ -126,6 +126,34 @@ export async function alertEventChange(before: Ev, after: Ev | null, byUserId: s
   } catch (e) { console.error("event change alert failed", e); }
 }
 
+/**
+ * Several dates of a repeating event changed or were deleted at once. Each person gets one alert that lists their dates,
+ * not one text and email per date. `after: null` = deleted; `team` = who was on it (needed once it's deleted).
+ */
+export async function alertSeriesChange(list: { before: Ev; after: Ev | null; team?: string[] }[], byUserId: string) {
+  try {
+    const today = todayAz(), mine = new Map<string, typeof list>();
+    for (const c of list) {
+      const { before: b, after: a } = c;
+      if (b.endDay < today && (!a || a.endDay < today)) continue;
+      // Deleting or changing a date that was already cancelled is no news.
+      if (b.status === "cancelled" && (!a || a.status === "cancelled")) continue;
+      if (a && a.status === b.status && a.startDay === b.startDay && a.endDay === b.endDay && hours(a) === hours(b) && (where(a) === where(b) || !where(a))) continue;
+      for (const id of new Set(c.team ?? await people(b.id, byUserId))) if (id !== byUserId) mine.set(id, [...(mine.get(id) ?? []), c]);
+    }
+    const by = mine.size ? (await db.user.findUnique({ where: { id: byUserId }, select: { name: true } }))?.name ?? "Your events manager" : "";
+    for (const [userId, own] of mine) {
+      if (own.length === 1) { await alertEventChange(own[0].before, own[0].after, byUserId, [userId]); continue; }
+      const { before: b, after: a } = own[0], off = !a || (a.status === "cancelled" && b.status !== "cancelled");
+      const on = own.map((c) => eventDays(c.after ?? c.before)), when = on.slice(0, 8).join("; ") + (on.length > 8 ? `; and ${on.length - 8} more` : "");
+      const place = a ? where(a) : "";
+      await tellTeam([userId], off
+        ? { title: `❌ Cancelled: ${b.name}`.slice(0, 120), body: `${by}: ${b.name} is cancelled on ${when}. You don't need to go.`, url: "/events", tag: `event-${b.id}` }
+        : { title: `🔁 Changed: ${a!.name}`.slice(0, 120), body: `${by} updated ${a!.name}. It's now ${hours(a!)}${place ? ` at ${place}` : ""} on ${when}.`, url: url(a!.id), tag: `event-${a!.id}` });
+    }
+  } catch (e) { console.error("event series alert failed", e); }
+}
+
 /** Evening-before reminders. Each person is reminded once per event day (claimed before sending, so two runs can't both send). */
 export async function sweepEventReminders(now = new Date()) {
   const clock = now.toLocaleTimeString("en-GB", { timeZone: TZ, hour12: false, hour: "2-digit", minute: "2-digit" });

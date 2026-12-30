@@ -417,9 +417,9 @@ export const LESSONS: Lesson[] = [
     open: { href: "/events/calendar", label: "Open Events calendar" },
     steps: [
       { title: "Events calendar", shot: "em-calendar",
-        body: "Events › **Calendar** shows every event by day with who's working it. Tap **+ Event** to add one: name, days, hours, venue and address, the main contact and the booth cost." },
+        body: "Events › **Calendar** shows every event by day with who's working it. Tap **+ Event** to add one: name, days, hours, venue and address, the main contact and the booth cost. Set **How often** to Weekly, Monthly or Pick days to add every date at once." },
       { title: "Directory", shot: "em-directory",
-        body: "**Directory** has every event we've done or booked, with its contacts. For a repeat event tap **Book again**: everything is copied and you just pick the new days." },
+        body: "**Directory** has every event we've done or booked, with its contacts. For a repeat event tap **Schedule again**: everything is copied and you just pick the new days." },
       { title: "Brand ambassadors", shot: "em-team",
         body: "**Team** shows each brand ambassador's hours, miles, leads, ran and sold, and pay for the period. Tap a person to set their hourly rate or check flagged clock-ins. **+ Add a brand ambassador** gives someone a login." },
     ],

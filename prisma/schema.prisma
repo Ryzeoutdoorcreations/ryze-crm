@@ -1966,6 +1966,8 @@ model Event {
   googleEventId  String?        @unique
   /// What Google last said (name, days, hours, location), so only the parts Google changes overwrite RyzeOS edits
   googleData     Json?
+  /// Dates added together with "Every week", "Every month" or "Pick days" share one seriesId, one Event per date. null = a one-off.
+  seriesId       String?
   createdById    String?
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
@@ -1976,6 +1978,7 @@ model Event {
 
   @@index([startDay])
   @@index([endDay])
+  @@index([seriesId])
 }
 
 /// A person to call about an event: the organizer, the venue coordinator...

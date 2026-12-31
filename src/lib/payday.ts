@@ -34,6 +34,19 @@ export function nextPayday(s: PaySchedule, from: Date = new Date()): Date {
   return azNoon(new Date(start * DAY).toISOString().slice(0, 10));
 }
 
+/**
+ * The payday a commission earned on a day goes out on, if it's finalized at `now` (David 2026-12-30): it has to be earned by the
+ * cutoff, the Friday before payday, or it waits for the payday after. The cutoff day itself still counts.
+ */
+export function paydayFor(s: PaySchedule, cutoffDays: number, earnedAt: Date | null, now: Date = new Date()): Date {
+  const earned = earnedAt ? new Date(azNoon(azDay(earnedAt)).getTime() + (cutoffDays - 1) * DAY) : now;
+  return nextPayday(s, earned > now ? earned : now);
+}
+
+/** A true-up never goes out before the job's own commission: if that one missed a cutoff and is still unpaid, the true-up waits and goes with it. */
+export const trueUpPayday = (payday: Date, base: { payDate: Date | null; paidAt: Date | null } | null): Date =>
+  base?.payDate && !base.paidAt && base.payDate > payday ? base.payDate : payday;
+
 export const scheduleText = (s: PaySchedule) => `${s.frequency === "biweekly" ? "every other" : "every"} ${WEEKDAYS[s.weekday]}`;
 
 export const PAID_METHODS = ["Direct deposit", "Check", "ACH", "Payroll", "Cash", "Other"] as const;

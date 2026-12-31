@@ -26,7 +26,7 @@ export async function jobDeleteSummary(jobId: string) {
   if (!job) return null;
   const payments = job.invoices.reduce((n, i) => n + i._count.payments, 0);
   const paid = job.invoices.reduce((s, i) => s + Number(i.paid), 0);
-  const repPay = job.payouts.filter((p) => p.kind === "rep"), subPay = job.payouts.filter((p) => p.kind !== "rep");
+  const repPay = job.payouts.filter((p) => p.kind !== "sub"), subPay = job.payouts.filter((p) => p.kind === "sub");
   return { job, payments, paid, repPay: repPay.length, subPay: subPay.length, counts: job._count };
 }
 

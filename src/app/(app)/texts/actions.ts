@@ -7,7 +7,7 @@ import { audit } from "@/lib/audit";
 import { countTextAsTry, createLead } from "@/lib/leads";
 import { can } from "@/lib/permissions";
 import { draftFollowUpText, isDraftStyle } from "@/lib/ai/follow-up-draft";
-import { readTextMediaToken, saveTextMedia, textMediaUrl, TEXT_MEDIA_PER_TEXT } from "@/lib/text-media";
+import { readTextMediaToken, saveTextMedia, storyVideo, textMediaUrl, TEXT_MEDIA_PER_TEXT } from "@/lib/text-media";
 import { assertTextCustomer, canSendTexts, claimTexts, seesUnknownTexts, sendCustomerText, syncCustomerTexts, syncTextsSoon, textCustomerScope, textsAllowed } from "@/lib/customer-texts";
 
 /** How an Onyx-drafted follow-up text starts on the timeline (the daily brief counts these). */
@@ -78,13 +78,16 @@ export async function sendTextAction(customerId: string, body: string, pictures:
   if (!canSendTexts(s.perms)) return { error: "Your role can read texts but not send them." };
   await assertTextCustomer(s, customerId);
   try {
-    // Only pictures uploaded for this customer, with links rebuilt here (never a link from the browser as is).
+    // Only the company video or pictures uploaded for this customer, with links rebuilt here (never a link from the browser as is).
     const ids = [...new Set(pictures.map(readTextMediaToken).filter((x): x is string => !!x))].slice(0, TEXT_MEDIA_PER_TEXT);
-    const found = ids.length ? await db.textMedia.findMany({ where: { id: { in: ids }, customerId }, select: { id: true, mime: true } }) : [];
+    const story = ids.length ? await storyVideo() : null;
+    const withStory = !!story && ids.includes(story.id);
+    if (withStory && ids.length > 1) return { error: "The video has to go in its own text. Take the pictures off and send them after." };
+    const found = ids.length ? await db.textMedia.findMany({ where: { id: { in: ids }, ...(withStory ? {} : { customerId }) }, select: { id: true, mime: true } }) : [];
     const media = ids.map((id) => found.find((m) => m.id === id)).filter((m) => !!m).map(textMediaUrl);
     if (pictures.length && !media.length) return { error: "That picture didn't upload. Add it again." };
     const m = await sendCustomerText(customerId, body, s.user.id, media);
-    await audit(s.user.id, "customer", customerId, "text", { textId: m.id, ...(media.length ? { pictures: media.length } : {}), ...(onyx ? { onyx: true } : {}) });
+    await audit(s.user.id, "customer", customerId, "text", { textId: m.id, ...(withStory ? { companyVideo: story.id } : media.length ? { pictures: media.length } : {}), ...(onyx ? { onyx: true } : {}) });
     // An Onyx follow-up goes on the open deal's timeline, so the deal shows it was worked (and the daily brief can count them).
     if (onyx) await logOnyxFollowUp(customerId, body, s.user.id).catch((e) => console.error("onyx follow-up log", e));
     // Texting a lead counts as a try on the Lead pipeline (one per burst of texts).

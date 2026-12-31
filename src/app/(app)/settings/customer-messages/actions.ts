@@ -4,6 +4,8 @@ import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { audit } from "@/lib/audit";
+import { saveStoryVideo } from "@/lib/text-media";
+import { SETTING_DEFAULTS, setSetting } from "@/lib/settings";
 import { CHANNELS, DEFAULT_MESSAGES, MESSAGE_KINDS, saveMessageSettings, type Channel, type MessageKind, type MessageTemplate } from "@/lib/customer-messages";
 
 /** Owners/Admins (Settings), Office Staff (who control automations) and the Marketing Manager (Marketing edit). */
@@ -41,4 +43,29 @@ export async function resetCustomerMessageAction(f: FormData) {
   await audit(s.user.id, "setting", "customers.autoMessages", "reset", { kind });
   revalidatePath("/settings/customer-messages");
   redirect(`/settings/customer-messages?ok=${encodeURIComponent(`“${MESSAGE_KINDS[kind].label}” wording reset.`)}#${kind}`);
+}
+
+/** The company story video staff text from a conversation: loads a new one (if picked) and saves its wording. */
+export async function saveStoryVideoAction(f: FormData) {
+  const s = await requireMessagesAdmin();
+  const file = f.get("video");
+  const done = (q: string) => redirect(`/settings/customer-messages?${q}#story`);
+  if (file instanceof File && file.size) {
+    let error: string | null = null;
+    try { const m = await saveStoryVideo(Buffer.from(await file.arrayBuffer()), s.user.id); await audit(s.user.id, "setting", "texts.storyVideo", "update", { id: m.id, sizeBytes: file.size }); }
+    catch (e) { error = (e as Error).message; }
+    if (error) done(`error=${encodeURIComponent(error)}`);
+  }
+  await setSetting("texts.storyText", str(f, "storyText").slice(0, 1000) || SETTING_DEFAULTS["texts.storyText"], s.user.id);
+  revalidatePath("/settings/customer-messages");
+  done(`ok=${encodeURIComponent("Company story video saved.")}`);
+}
+
+/** Takes the Company story button off the conversations. Texts already sent keep their video. */
+export async function removeStoryVideoAction() {
+  const s = await requireMessagesAdmin();
+  await setSetting("texts.storyVideo", "", s.user.id);
+  await audit(s.user.id, "setting", "texts.storyVideo", "remove", {});
+  revalidatePath("/settings/customer-messages");
+  redirect(`/settings/customer-messages?ok=${encodeURIComponent("Company story video removed.")}#story`);
 }

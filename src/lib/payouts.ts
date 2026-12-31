@@ -91,11 +91,13 @@ export async function repRows(jobIds?: string[], ownerId?: string) {
     const invoiced = j.invoices.reduce((s, i) => s + Number(i.total), 0);
     const balance = r2(j.invoices.reduce((s, i) => s + Number(i.balance), 0));
     const payout = j.payouts.find((p) => p.kind === "rep") ?? null;
+    // Collected in full: the whole contract (with change orders) is invoiced and nothing is left owing.
+    const fullyInvoiced = j.invoices.length > 0 && invoiced >= total - 0.01, collected = fullyInvoiced && balance <= 0.01;
     const waiting = !j.completedAt ? "Job not complete yet"
-      : !j.invoices.length || invoiced < total - 0.01 ? "Not fully invoiced yet"
+      : !fullyInvoiced ? "Not fully invoiced yet"
       : balance > 0.01 ? `$${balance.toLocaleString("en-US", { minimumFractionDigits: 2 })} still to collect` : null;
     return {
-      job: jobInfo(j), rep, plan: j.quote!.goodleapPlan ?? loanPlan?.name ?? null, total, contractTotal: Number(c.total), coTotal, coCount: j.changeOrders.length, subtotal, original, raise, discount, discountPct, paymentMethod: c.paymentMethod, lender: c.financingLender ?? "GoodLeap", feePct, maxPct, overPct,
+      job: jobInfo(j), rep, collected, plan: j.quote!.goodleapPlan ?? loanPlan?.name ?? null, total, contractTotal: Number(c.total), coTotal, coCount: j.changeOrders.length, subtotal, original, raise, discount, discountPct, paymentMethod: c.paymentMethod, lender: c.financingLender ?? "GoodLeap", feePct, maxPct, overPct,
       ratePct, commission, deductions: deductions.map(dedInfo), dedTotal,
       // Waiting → Ready to pay → Finalized (PM checked it; scheduled for a payday) → Paid (the money went out).
       status: payout ? (payout.paidAt ? ("paid" as const) : ("finalized" as const)) : waiting ? ("waiting" as const) : ("ready" as const), waiting, payout,

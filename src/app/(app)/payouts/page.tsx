@@ -134,6 +134,7 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
               <span className="font-medium text-slate-900">{r.rep.name}</span>
               <span className="text-sm text-slate-500">Job #{r.job.number} · {r.job.customer}</span>
               {r.job.completedAt && <span className="text-sm font-medium text-slate-700">Completed {date(r.job.completedAt)}</span>}
+              <span className="text-sm text-slate-600">Payment fully collected: <b className={r.collected ? "text-green-700" : "text-red-700"}>{r.collected ? "Yes" : "No"}</b></span>
               {r.overPct !== null && r.overPct > 0 && <span className="rounded bg-red-100 px-2 py-0.5 text-xs text-red-800">Over {r.maxPct}%</span>}
               {r.overPct === null && <span className="rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-900">Check GoodLeap fee</span>}
               {r.dedTotal > 0 && <span className="rounded bg-rose-100 px-2 py-0.5 text-xs text-rose-800">−{usd(r.dedTotal, 2)}</span>}

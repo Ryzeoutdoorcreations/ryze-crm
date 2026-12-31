@@ -2,6 +2,7 @@ import { Prisma, PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { IDLE_MS, poolCloser, releaseWhenIdle, retryWhenFull } from "./db-release";
+import { retryRead } from "./db-retry";
 
 /**
  * How the app talks to Supabase.
@@ -92,6 +93,8 @@ const MODELS: Record<string, ModelInfo> = Object.fromEntries(Prisma.dmmf.datamod
   relations: Object.fromEntries(m.fields.filter((f) => f.kind === "object").map((f) => [f.name, f.type])),
 }]));
 const READS = new Set(["findUnique", "findUniqueOrThrow", "findFirst", "findFirstOrThrow", "findMany"]);
+/** Lookups that are safe to run again after a dropped connection (src/lib/db-retry.ts). */
+const SAFE_TO_REPEAT = new Set([...READS, "count", "aggregate", "groupBy"]);
 const ROW_WRITES = new Set(["create", "update", "upsert", "delete", "createManyAndReturn", "updateManyAndReturn"]);
 
 type Args = { select?: Record<string, unknown> | null; include?: Record<string, unknown> | null; omit?: Record<string, boolean> | null } | undefined;
@@ -127,14 +130,14 @@ function withBlobRouting(client: PrismaClient, raw: string, log: ("query")[], tr
           if (READS.has(operation) && returnsBytes(model, a)) {
             const key = model[0].toLowerCase() + model.slice(1);
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            return trackBlobs(() => (blobs() as any)[key][operation](args));
+            return retryRead(() => trackBlobs(() => (blobs() as any)[key][operation](args)));
           }
           const bytes = MODELS[model]?.bytes ?? [];
           if (ROW_WRITES.has(operation) && bytes.length && !a?.select) {
             const omit = { ...Object.fromEntries(bytes.map((b) => [b, true])), ...(a?.omit ?? {}) };
             return query({ ...(args as object), omit } as typeof args);
           }
-          return query(args);
+          return SAFE_TO_REPEAT.has(operation) ? retryRead(() => query(args)) : query(args);
         },
       },
     },

@@ -13,7 +13,7 @@ test("the copy is kept awake until the connections are closed, once, after the l
   g[KEY] = { get: () => ({ waitUntil: (p: Promise<unknown>) => kept.push(p) }) };
   try {
     let releases = 0, closed = false;
-    const track = releaseWhenIdle(async () => { releases++; await wait(20); closed = true; }, 30);
+    const track = releaseWhenIdle(async () => { releases++; await wait(20); closed = true; }, { idleMs: 30 });
     await Promise.all([track(() => wait(60)), track(() => wait(5))]); // a slow query isn't cut off by a fast one ending
     assert.equal(releases, 0);
     await wait(5);
@@ -30,10 +30,33 @@ test("the copy is kept awake until the connections are closed, once, after the l
 
 test("a failed query still releases, and its error comes through", async () => {
   let releases = 0;
-  const track = releaseWhenIdle(async () => { releases++; }, 5);
+  const track = releaseWhenIdle(async () => { releases++; }, { idleMs: 5 });
   await assert.rejects(track(async () => { throw new Error("bad query"); }), /bad query/);
   await wait(20);
   assert.equal(releases, 1);
+});
+
+test("oneAtATime: queries arriving during a disconnect start after it, then get a disconnect of their own", async () => {
+  const log: string[] = [];
+  let begun = () => {};
+  const started = new Promise<void>((r) => { begun = r; });
+  const track = releaseWhenIdle(async () => { log.push("disconnect"); begun(); await wait(30); log.push("disconnected"); }, { idleMs: 5, oneAtATime: true });
+  await track(async () => log.push("first"));
+  await started;
+  await Promise.all([track(async () => log.push("late")), track(async () => log.push("late"))]);
+  assert.deepEqual(log, ["first", "disconnect", "disconnected", "late", "late"]);
+  await wait(60);
+  assert.deepEqual(log.slice(5), ["disconnect", "disconnected"]);
+});
+
+test("without oneAtATime a transaction's next step isn't held up by a release waiting for that transaction", async () => {
+  let finishTx = () => {};
+  const tx = new Promise<void>((r) => { finishTx = r; });
+  const track = releaseWhenIdle(() => tx, { idleMs: 5 });
+  await track(async () => 1);
+  await wait(20); // the release is now waiting for the transaction
+  assert.equal(await track(async () => "next step"), "next step");
+  finishTx();
 });
 
 const FULL = "(EMAXCONN) max client connections reached, limit: 200";

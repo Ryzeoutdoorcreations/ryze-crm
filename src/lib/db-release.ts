@@ -23,18 +23,24 @@ function waitUntil(work: Promise<unknown>) {
 /**
  * Wrap every query in the returned function: once none has run for IDLE_MS, `release` is called to close the connections.
  * The server copy is kept running until that has finished.
+ *
+ * `oneAtATime`: a query that arrives while `release` is running starts only after it, so a disconnect can never cut it
+ * off. Not for the pg pool: its release waits for open transactions, whose next step would then be waiting for it.
  */
-export function releaseWhenIdle(release: () => Promise<unknown>, idleMs = IDLE_MS) {
+export function releaseWhenIdle(release: () => Promise<unknown>, { idleMs = IDLE_MS, oneAtATime = false } = {}) {
   let running = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let released: Promise<void> | undefined;
   let done: () => void = () => {};
+  let releasing: Promise<void> | undefined;
 
   const finish = async () => {
     timer = undefined;
     const resolve = done;
     released = undefined; // a query from here on starts a new round
-    await release().catch((e) => console.error("[db] closing connections:", (e as Error).message));
+    const work = releasing = release().then(() => {}, (e) => console.error("[db] closing connections:", (e as Error).message));
+    await work;
+    if (releasing === work) releasing = undefined;
     resolve();
   };
 
@@ -44,6 +50,7 @@ export function releaseWhenIdle(release: () => Promise<unknown>, idleMs = IDLE_M
     released ??= new Promise<void>((r) => { done = r; });
     waitUntil(released);
     try {
+      if (oneAtATime) while (releasing) await releasing;
       return await query();
     } finally {
       if (--running === 0) timer = setTimeout(finish, idleMs);

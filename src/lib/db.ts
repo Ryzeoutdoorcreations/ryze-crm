@@ -113,7 +113,7 @@ function withBlobRouting(client: PrismaClient, raw: string, log: ("query")[], tr
   let engine: PrismaClient | undefined;
   const blobs = () => (engine ??= new PrismaClient({ datasourceUrl: engineUrl(raw, 2), log }));
   // The picture driver has no idle timer of its own: it is disconnected once idle and reconnects by itself.
-  const trackBlobs = releaseWhenIdle(async () => { await engine?.$disconnect(); });
+  const trackBlobs = releaseWhenIdle(async () => { await engine?.$disconnect(); }, { oneAtATime: true });
   return client.$extends({
     query: {
       // Every query, raw SQL included, keeps this server copy awake until its connections are closed again.

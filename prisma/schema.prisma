@@ -110,6 +110,8 @@ model User {
   googleCalendar     GoogleCalendarConnection?
   meetingsHosted     Meeting[]                 @relation("MeetingHost")
   meetingInvites     MeetingInvite[]
+  commissionMonths   CommissionMonth[]
+  commissionAddendum CommissionAddendum?
 }
 
 /// A person's profile photo (square JPEG, about 600px), kept apart from User so user lists never load the bytes.
@@ -872,9 +874,38 @@ model ServiceLink {
 }
 
 /// A commission or sub payout the project manager finalized for a job.
+/// A rep's closing ratio for a finished month and the commission rate it earned (signed addendum, David 2026-12-30).
+/// Every job sold that month keeps this rate, whenever it's installed. src/lib/commission-months.ts
+model CommissionMonth {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Arizona month, YYYY-MM
+  month         String
+  sales         Int
+  sits          Int
+  baseRate      Decimal  @db.Decimal(5, 2)
+  ratePct       Decimal  @db.Decimal(5, 2)
+  lockedAt      DateTime @default(now())
+  recheckedById String?
+
+  @@unique([userId, month])
+}
+
+/// The day a rep signed the commission addendum on paper. Reps who e-signed it in the onboarding packet don't need a row.
+model CommissionAddendum {
+  userId    String   @id
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Arizona day, YYYY-MM-DD
+  signedOn  String
+  setById   String?
+  updatedAt DateTime @updatedAt
+}
+
 model Payout {
   id            String   @id @default(cuid())
-  /// rep (sales commission) or sub (subcontractor pay)
+  /// rep (sales commission), rep_trueup (the month-end true-up on a commission already paid at the base rate; one per job,
+  /// partial unique index Payout_one_trueup_per_job in the migration) or sub (subcontractor pay)
   kind          String
   jobId         String
   job           Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)

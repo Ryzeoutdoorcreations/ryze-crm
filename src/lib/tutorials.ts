@@ -112,7 +112,7 @@ const TOURS: Record<TourKey, Omit<Tour, "steps"> & { steps: (o: { first: string 
         body: "Size it, move posts, pick the roof, colors, fan and lights. The design prices itself into the quote, and its checklist has to be done before the quote can go out." },
       { title: "Your deals", target: "nav:/pipeline", advance: "tap", body: NAV_HELP["/pipeline"] },
       { title: "Your calendar", target: "nav:/schedule", advance: "tap", body: `${NAV_HELP["/schedule"]} Tap + to add a task or block time off.` },
-      { title: "Your commissions", target: "nav:/my-commissions", advance: "tap", body: "My commissions: 10% of the contract, paid once the job is done and the money is in." },
+      { title: "Your commissions", target: "nav:/my-commissions", advance: "tap", body: "My commissions: what each job pays you once it's done and the money is in, plus your closing ratio and any month-end true-up." },
       { title: "You're ready 🎉", advance: "next",
         body: "When you're back from an appointment, the quote, contract and deposit all happen from the customer's page. Replay this any time from More › Ryze Academy." },
     ] },

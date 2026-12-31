@@ -503,7 +503,8 @@ export const profitSelect = { id: true, number: true, title: true, completedAt: 
  * - materials: each purchase order (not cancelled) at its approved vendor bill once there is one, otherwise quantity × unit cost
  *   (estimate), plus approved vendor bills that aren't for a PO (src/lib/vendor-bills.ts)
  * - crew pay: sub payouts the PM finalized, or what the rate sheet says the sub should get until then (estimate)
- * - commission: the rep payout the PM finalized, or 10% of the contract less deductions until then (estimate)
+ * - commission: the rep payout the PM finalized, or the rep's rate × the contract less deductions until then (estimate),
+ *   plus the month-end true-up
  * - GoodLeap fee: the dealer fee % × the amount financed (financed deals only).
  * - other expenses: anything typed on the job page's Profit card (JobExpense rows).
  */
@@ -529,10 +530,13 @@ export async function profitRows(jobs: Prisma.JobGetPayload<{ select: typeof pro
     if (!mySubs.length) notes.push("No sub crew on the job");
     else if (!crewFinal) notes.push("Crew pay not finalized");
     const rep = reps.find((r) => r.job.id === j.id);
-    const commission = rep ? (rep.payout ? Number(rep.payout.amount) : r2(rep.commission - rep.dedTotal)) : 0;
-    const commissionFinal = !!rep?.payout;
+    // A finalized commission plus its month-end true-up, once that's known.
+    const up = rep?.trueUp ?? null, upOpen = !!up && (up.state === "pending" || up.state === "owed");
+    const commission = rep ? (rep.payout ? r2(Number(rep.payout.amount) + (up?.amount ?? 0)) : rep.forfeited ? 0 : r2(rep.commission - rep.dedTotal)) : 0;
+    const commissionFinal = !!rep && (rep.forfeited || (!!rep.payout && !upOpen));
     if (!rep) notes.push("No rep on the deal");
-    else if (!commissionFinal) notes.push("Commission not finalized");
+    else if (!rep.payout && !rep.forfeited) notes.push("Commission not finalized");
+    else if (upOpen && !rep.forfeited) notes.push(up!.state === "owed" ? "Commission true-up not finalized" : "Commission may get a true-up at month end");
     const financed = c.paymentMethod === "financing";
     const paidFee = rep?.payout?.details && typeof rep.payout.details === "object" ? (rep.payout.details as { feePct?: number }).feePct : undefined;
     const feePct = financed ? (typeof paidFee === "number" ? paidFee : rep?.feePct ?? null) : 0;

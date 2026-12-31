@@ -142,7 +142,11 @@ export const SETTING_DEFAULTS = {
   "carter.sending": 0, // approved texts really go to customers
   "agents.monthlyBudget": 0, // AI Command Center phase 2: dollars a month all agents together may spend; 0 = no real AI calls
   "ai.monthlyBudget": 50, // David 2026-11-29: the assistant stops answering for the rest of the month once this many dollars are spent
-  "commissions.ratePercent": 10, // David 2026-11-29: reps get 10% of the gross contract total, paid once the job is complete and the money is collected
+  "commissions.ratePercent": 10, // David 2026-11-29: 10% of the gross contract total. Since 2026-12-30 only for sales not on the signed addendum's tiers (below)
+  // Signed commission addendum (David 2026-12-30): 8% while the month is open; its closing ratio then sets the rate for every job sold that month. src/lib/commission-tiers.ts
+  "commissions.baseRatePercent": 8,
+  "commissions.tiers": "20 | 10\n30 | 11", // "closing ratio from % | commission %" per line; the last tier has no top
+  "commissions.tiersFrom": "2027-01", // first month (YYYY-MM) sold jobs are on the tiers
   // GoodLeap dealer fee by loan plan, one per line "Plan | fee %" (the plans Ryze uses, from David 2026-11-29; fees match GoodLeap's HE rate sheet updated 10.16.2026).
   // The PM picks the customer's plan when finalizing a commission and its fee fills in. Edit on Commissions & sub pay > Commission rules.
   "goodleap.dealerFees": "5 yr 6.99% | 12.75\n5 yr 7.99% | 10.75\n5 yr 8.99% | 9.25\n5 yr 9.99% | 7.25\n5 yr 10.99% | 4.75\n5 yr 11.99% | 3.5\n5 yr 12.99% | 1\n7 yr 6.99% | 14.25\n7 yr 7.99% | 12.25\n7 yr 8.99% | 9.75\n7 yr 9.99% | 7.5\n7 yr 10.99% | 4.75\n7 yr 11.99% | 3.5\n7 yr 12.99% | 1\n10 yr 6.99% | 16.25\n10 yr 7.99% | 13.5\n10 yr 8.99% | 10.5\n10 yr 9.99% | 7.75\n10 yr 10.99% | 4.75\n10 yr 11.99% | 3.5\n10 yr 12.99% | 1\n12 yr 6.99% | 16.75\n12 yr 7.99% | 13.75\n12 yr 8.99% | 10.75\n12 yr 9.99% | 7.75\n12 yr 10.99% | 4.75\n12 yr 11.99% | 3.5\n12 yr 12.99% | 1\n15 yr 6.99% | 17.75\n15 yr 7.99% | 14.25\n15 yr 8.99% | 11.25\n15 yr 9.99% | 8.25\n15 yr 10.99% | 4.75\n15 yr 11.99% | 3.5\n15 yr 12.99% | 1\nNo interest, no payment 12 mo | 9.5\nNo interest, with payment 12 mo | 7\nAny term 13.49% | 0",
@@ -163,6 +167,7 @@ export const SETTING_DEFAULTS = {
   "commissions.payWeekday": 5,
   "commissions.payFrequency": "biweekly",
   "commissions.payAnchor": "2026-12-11",
+  "commissions.cutoffDays": 7, // David 2026-12-30: payroll cutoff is the Friday before payday; earned after it = the payday after. 0 = no cutoff
   "commissions.maxConcessionPercent": 15, // David 2026-11-29: discount + GoodLeap dealer fee together can't pass this % of the project
   // Placeholder until Ryze supplies its own contract language (Settings > Contracts).
   "contracts.terms": "RYZE OUTDOOR CREATIONS STANDARD TERMS (placeholder: replace in Settings > Contracts before sending contracts)\n\n1. Scope. Ryze will perform the work listed above at the property shown.\n2. Price and payment. The customer agrees to the contract price. The deposit is due at signing; the balance is due as set out above.\n3. Changes. Changes to the scope must be agreed in writing and may change the price and schedule.\n4. Schedule. Start dates are estimates and may move for weather, permits, HOA approval or material availability.\n5. Warranty. Workmanship and product warranties are as provided separately by Ryze and the manufacturers.",

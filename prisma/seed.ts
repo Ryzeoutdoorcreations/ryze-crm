@@ -548,6 +548,18 @@ async function main() {
     await db.setting.create({ data: { key: "users.deletedRepSalesRestored", value: { deals } } });
     console.log(`Put deleted reps back on ${deals.length} signed deal(s)`);
   }
+  // Commission paydays are every other Friday and the next one is January 8, not January 1 (David 2026-12-30). Fix a saved
+  // "every week" schedule and move unpaid rep commissions already set for January 1. Once, in production.
+  if (process.env.CONTEXT === "production" && !(await db.setting.findUnique({ where: { key: "commissions.paydayJan8" } }))) {
+    const put = (key: string, value: string | number) => db.setting.upsert({ where: { key }, update: { value }, create: { key, value } });
+    const [moved] = await db.$transaction([
+      db.payout.updateMany({ where: { kind: "rep", paidAt: null, payDate: { gte: new Date("2027-01-01T00:00:00-07:00"), lt: new Date("2027-01-02T00:00:00-07:00") } },
+        data: { payDate: new Date("2027-01-08T12:00:00-07:00") } }),
+      put("commissions.payWeekday", 5), put("commissions.payFrequency", "biweekly"), put("commissions.payAnchor", "2027-01-08"),
+    ]);
+    await db.setting.create({ data: { key: "commissions.paydayJan8", value: { moved: moved.count } } });
+    console.log(`Commission payday set to every other Friday from January 8; moved ${moved.count} commission(s)`);
+  }
   console.log("Seeded roles, stages, lead sources and owner login", ownerEmail);
 }
 

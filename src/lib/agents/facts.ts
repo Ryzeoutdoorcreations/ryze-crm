@@ -86,7 +86,9 @@ export function apexFacts(s: SalesSnapshot, targets: TargetRow[], alerts: AlertR
 // ── ATLAS ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export type OpsJob = { id: string; number: number; customer: string; stageKey: string; stageName: string; staleAfterDays: number | null; stageEnteredAt: Date; projectManager: string | null; contractValue: number };
-export type OpsVisit = { id: string; jobId: string | null; jobNumber: number | null; customer: string | null; startAt: Date; endAt: Date | null; allDay: boolean; crew: string[] };
+export type OpsVisit = { id: string; jobId: string | null; jobNumber: number | null; customer: string | null; startAt: Date; endAt: Date | null; allDay: boolean; crew: string[];
+  /** Crew member ids, same order as `crew` (ATLAS package T07: identity by id, so two people with one name never clash). */
+  crewIds?: string[] };
 export type OpsPermit = { jobId: string; name: string; status: string; submittedAt: Date | null };
 export type OpsPo = { jobId: string | null; number: number; status: string; neededBy: Date | null; vendor: string | null; deliveryNote: string | null };
 export type OpsOwed = { jobId: string; number: number; customer: string; invoiced: boolean; balance: number };
@@ -105,12 +107,20 @@ const spanOf = (v: OpsVisit): [number, number] => {
   return [s, Math.max(s + 1, v.endAt ? v.endAt.getTime() : s + DEFAULT_VISIT_MS)];
 };
 
-/** Crew members booked on two visits whose times overlap (different visits; the same visit can't clash with itself). */
+/**
+ * Crew members booked on two visits whose times overlap (different visits; the same visit can't clash with itself).
+ * Grouped by crew member id when known, else by name (older callers).
+ */
 export function crewOverlaps(visits: OpsVisit[]) {
-  const byCrew = new Map<string, OpsVisit[]>();
-  for (const v of visits) for (const c of v.crew) byCrew.set(c, [...(byCrew.get(c) ?? []), v]);
+  const byCrew = new Map<string, { name: string; list: OpsVisit[] }>();
+  for (const v of visits) v.crew.forEach((name, i) => {
+    const id = v.crewIds?.[i] ?? `name:${name}`;
+    const e = byCrew.get(id) ?? { name, list: [] };
+    if (!e.list.some((x) => x.id === v.id)) e.list.push(v);
+    byCrew.set(id, e);
+  });
   const out: { crew: string; a: OpsVisit; b: OpsVisit }[] = [];
-  for (const [crew, list] of [...byCrew].sort(([a], [b]) => a.localeCompare(b))) {
+  for (const { name: crew, list } of [...byCrew.values()].sort((a, b) => a.name.localeCompare(b.name))) {
     const sorted = [...list].sort((x, y) => spanOf(x)[0] - spanOf(y)[0]);
     for (let i = 0; i < sorted.length; i++) for (let j = i + 1; j < sorted.length; j++) {
       if (spanOf(sorted[j])[0] >= spanOf(sorted[i])[1]) break;

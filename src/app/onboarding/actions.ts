@@ -110,8 +110,8 @@ export async function submitPaperwork(p: Progress): Promise<{ ok: true; id: stri
     for (const o of managers.filter((u) => u.role.key === "owner")) {
       const { html, text } = renderEmail({
         greeting: `Hi ${o.name.split(" ")[0] || "there"},`,
-        paragraphs: [`${session.user.name} finished and e-signed their onboarding paperwork (${packet.name}). They now have full access to RyzeOS.`,
-          "The signed copy has their tax number and bank details, so it isn't attached to this email. Open it in RyzeOS:"],
+        paragraphs: [`${session.user.name} finished and e-signed their paperwork (${packet.name}). They now have full access to RyzeOS.`,
+          packet.layout.fields.some(isSensitive) ? "The signed copy has their tax number and bank details, so it isn't attached to this email. Open it in RyzeOS:" : "Open the signed copy in RyzeOS:"],
         details: [["Signed", now.toLocaleString("en-US", { timeZone: "America/Phoenix", dateStyle: "medium", timeStyle: "short" })], ["Email", session.user.email]],
         button: { label: "Open the signed copy", url: `${siteUrl()}${url}` },
       });
@@ -119,7 +119,7 @@ export async function submitPaperwork(p: Progress): Promise<{ ok: true; id: stri
     }
     const { html, text } = renderEmail({
       greeting: `Hi ${session.user.name.split(" ")[0] || "there"},`,
-      paragraphs: [`Thanks for finishing your ${packet.name} paperwork. Welcome to Ryze!`, "You can open or download your signed copy any time from My account in RyzeOS."],
+      paragraphs: [packet.layout.fields.some(isSensitive) ? `Thanks for finishing your ${packet.name} paperwork. Welcome to Ryze!` : `Thanks for signing the ${packet.name}.`, "You can open or download your signed copy any time from My account in RyzeOS."],
       button: { label: "Open RyzeOS", url: `${siteUrl()}/account` },
     });
     await sendEmail({ to: session.user.email, subject: "Your signed onboarding paperwork", html, text }).catch((e) => console.error("onboarding signer email", e));

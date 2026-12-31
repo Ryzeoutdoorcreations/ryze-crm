@@ -445,6 +445,28 @@ async function main() {
     }
     await db.setting.create({ data: { key: "onboarding.subcontractor2026-12-16", value: true } });
   }
+  // David's new sales rep agreement (2026-12-30): tiered commission in the agreement itself, no separate addendum or checklist.
+  // New Sales Rep logins get it instead of the old packet. The old one is turned off, not deleted, because signed copies point to it.
+  // Current reps' amendment is added with no role, so nobody gets it until an owner sends it. Production deploys only.
+  if (process.env.CONTEXT === "production" && !(await db.setting.findUnique({ where: { key: "onboarding.salesRep2027" } }))) {
+    const packetData = (folder: string) => {
+      const dir = join(__dirname, "onboarding", folder);
+      const pdf = readFileSync(join(dir, "packet.pdf")), sizes = JSON.parse(readFileSync(join(dir, "sizes.json"), "utf8")) as [number, number][];
+      return { pdf, pdfSha256: createHash("sha256").update(pdf).digest("hex"), pageCount: sizes.length, pageSizes: sizes, layout: JSON.parse(readFileSync(join(dir, "layout.json"), "utf8")),
+        pages: { create: sizes.map((_, i) => ({ page: i + 1, mime: "image/jpeg", data: readFileSync(join(dir, `page-${String(i + 1).padStart(2, "0")}.jpg`)) })) } };
+    };
+    const rep = packetData("sales-rep-2027"), amendment = packetData("commission-amendment");
+    await db.$transaction(async (tx) => {
+      const old = await tx.onboardingPacket.findMany({ where: { name: "Independent Sales Rep", roleKeys: { has: "sales_rep" } }, select: { id: true } });
+      const made = await tx.onboardingPacket.create({ data: { name: "Sales Rep Agreement 2027", roleKeys: ["sales_rep"], ...rep }, select: { id: true } });
+      await tx.onboardingPacket.create({ data: { name: "Commission Amendment", roleKeys: [], ...amendment } });
+      const ids = old.map((p) => p.id);
+      await tx.onboardingPacket.updateMany({ where: { id: { in: ids } }, data: { active: false } });
+      // Anyone partway through the old packet signs the new terms instead: typed answers stay, signatures start over.
+      await tx.onboardingSubmission.updateMany({ where: { packetId: { in: ids }, status: "pending" }, data: { packetId: made.id, signedFields: {}, step: 0 } });
+      await tx.setting.create({ data: { key: "onboarding.salesRep2027", value: true } });
+    }, { timeout: 60_000 });
+  }
   // David's December 2026 events list (2026-12-03, the corrected one), with costs for cost per lead. Production deploys only, so a deploy
   // preview doesn't add them before David merges. Skips any event already on that day with the same name.
   // Booth breakdown (David 2026-12-10): 15 minutes after closing, then auto clock-out. Applied once; Settings › Events after that.

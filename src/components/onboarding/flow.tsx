@@ -142,8 +142,9 @@ function Start({ firstName, name, steps, consent, setConsent, signature, setSign
   return (
     <>
       <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6">
-        <h1 className="text-2xl font-bold text-slate-900">Welcome to Ryze, {firstName}!</h1>
-        <p className="mt-2 text-slate-600">Before RyzeOS opens up, fill out and sign your {name} paperwork. It takes about 15 minutes, and you can stop and come back; your answers are saved as you go.</p>
+        <h1 className="text-2xl font-bold text-slate-900">{hasSensitive ? `Welcome to Ryze, ${firstName}!` : `Hi ${firstName},`}</h1>
+        <p className="mt-2 text-slate-600">{hasSensitive ? `Before RyzeOS opens up, fill out and sign your ${name} paperwork. It takes about 15 minutes, and you can stop and come back; your answers are saved as you go.`
+          : `Please read and sign the ${name}. It takes a few minutes, and RyzeOS opens again as soon as you're done.`}</p>
         {hasSensitive && <p className="mt-3 rounded-xl bg-violet-50 px-3 py-2 text-sm text-violet-900">Have handy: {have || "your tax and bank details"}. For your safety those are only saved when you finish.</p>}
         <ol className="mt-4 space-y-1 text-sm text-slate-600">
           {steps.map((s, i) => <li key={s.id} className="flex gap-2"><span className="w-5 shrink-0 text-right text-slate-400">{i + 1}.</span>{s.title}</li>)}

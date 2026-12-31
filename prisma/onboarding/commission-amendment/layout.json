@@ -1,0 +1,85 @@
+{
+ "sections": [
+  {
+   "id": "amendment",
+   "title": "Commission Structure Amendment",
+   "pages": [
+    1,
+    2,
+    3
+   ],
+   "intro": "This updates the sales rep agreement you already signed. Read all of it before you sign.",
+   "text": "## Commission Amendment\n\nRYZE OUTDOOR CREATIONS\n\nThis Amendment changes the Sales Representative Independent Contractor Agreement (“Agreement”) between Ryze Outdoor Creations (“Company”) and the undersigned Sales Representative (“Representative”), including the Sales Commission Structure Addendum and the signed policy acknowledgments. If they conflict, this Amendment controls.\n\n## 1. Effective Date\n\nThis Amendment applies to sales from appointments set on or after the date both parties have signed it. Sales from earlier appointments stay under the terms that applied when the appointment was set.\n\n## 2. Commission\n\nThis section replaces Section 2 of the Agreement, Sections 2 and 3 of the Addendum, and the 10% rate in the Commission Policy Summary.\n\n1. Base commission. Representative is paid a base commission of 8% of Gross Revenue personally generated, plus any True-Up.\n\n2. When it is earned. Commission on a job is earned only after full contract execution, deposit received, project completion, full customer payment collected, and no disputes remain.\n\n3. When a job is sold. A job is sold in the calendar month its deposit is received. That month’s closing ratio sets the job’s rate, whenever the job is completed.\n\n4. Closing ratio. The closing ratio is the number of jobs sold in a calendar month divided by the appointments assigned to Representative in that month. Cancelled and no-show appointments are not counted. Ratios are final on the first day of the following month.\n\n5. True-Up timing. The True-Up is calculated job by job, only on jobs that are completed and paid in full, and not on Representative’s total sales for the month. If a job is completed and paid in full before the ratio for the month it was sold is final, the 8% base commission is paid on the regular payday and the True-Up is paid on the next regular payday after the ratio is final. If the ratio is already final, the base commission and the True-Up are paid together in one payment on the regular payday.\n\n6. Change orders. Change orders earn the same rate as the original job.\n\n7. Paydays. Earned commissions are paid biweekly on Fridays. The payroll cutoff is the end of the Friday one week before each payday. Commissions earned after the cutoff are paid on the following payday. The cutoff does not delay a True-Up that becomes due when a closing ratio is finalized.\n\n8. Deductions and chargebacks. A lower closing ratio never reduces the 8% base commission or a True-Up already earned. Deductions and chargebacks are allowed, and the “No Clawbacks” section of the Addendum (3.3) no longer applies. Company may reduce the commission on a job for refunds, customer chargebacks, credits, pricing errors, and rework on that job. If that commission or True-Up was already paid, Company may charge it back by deducting it from Representative’s next commission payments.\n\n| Monthly closing ratio | Total commission rate | True-Up over the 8% base |\n| Below 20% | 8% | None |\n| 20% to 29.99% | 10% | 2% |\n| 30% and above | 11% | 3% |\n\nExample 1: only finished jobs get the True-Up. Representative sells $110,000 in January and finishes the month with a closing ratio of 33.3%, so jobs sold in January earn 11%. The February 5 True-Up is paid on the finished $50,000 job only, not on the full $110,000.\n\n| Sold in January | Completed and paid in full | Base commission (8%) | True-Up (3%) |\n| $50,000 job | January 14, 2027 | $4,000 on January 22 | $1,500 on February 5 |\n| $60,000 job | February 10, 2027 | $4,800 on February 19 | $1,800 on February 19 |\n\nExample 2: the month sold sets the timing. A $10,000 job is completed and paid in full on February 10, 2027. Representative’s closing ratio for the month the job was sold is between 20% and 29.99%, so the job earns 10%.\n\n| Job sold in | Paid February 19 | Paid March 5 | Total |\n| January (ratio already final) | $1,000 (8% base and 2% True-Up) | None | $1,000 |\n| February (ratio final March 1) | $800 (8% base) | $200 (2% True-Up) | $1,000 |\n\n## 3. Leaving the Company\n\nThis section replaces Section 3 of the Agreement. If Representative resigns or is terminated for any reason, Representative is not paid any commission or True-Up on unfinished jobs. A job is unfinished if it is not both fully completed and paid in full by the customer on Representative’s last day, unless Company approves payment in writing.\n\nJobs that were completed and paid in full on or before Representative’s last day are still paid, including any True-Up once that month’s closing ratio is final.\n\n## 4. Other Updates\n- Company property must be returned within 48 hours of resignation or termination.\n- Representative may give discounts up to 10%. Discounts over 10% and up to 15% need approval from the manager on duty (MOD). Discounts above 15% need the owner’s approval.\n- Company’s primary office, for Section 7 of the Agreement, is 190 E Corporate Pl, Suite 4, Chandler, AZ 85225.\n\n## 5. Everything Else\n\nAll other terms of the Agreement stay in effect. This Amendment may not be modified except by written agreement signed by both parties and is governed by the laws of the State of Arizona.\n\n## Signatures\nSigned for Ryze Outdoor Creations by David Ponce, CEO, and by you below."
+  }
+ ],
+ "fields": [
+  {
+   "id": "full_name",
+   "label": "Full legal name",
+   "type": "text",
+   "section": "amendment",
+   "fill": "hire",
+   "auto": "name",
+   "required": true,
+   "targets": [
+    {
+     "page": 3,
+     "rect": [
+      388.0,
+      550.5,
+      556.0,
+      566.5
+     ]
+    }
+   ]
+  },
+  {
+   "id": "amend_sign",
+   "label": "Sign: Commission Structure Amendment",
+   "type": "signature",
+   "section": "amendment",
+   "fill": "hire",
+   "required": true,
+   "targets": [
+    {
+     "page": 3,
+     "rect": [
+      388.0,
+      580.5,
+      556.0,
+      614.5
+     ],
+     "part": "fit"
+    }
+   ]
+  },
+  {
+   "id": "amend_date",
+   "label": "Date",
+   "type": "date",
+   "section": "amendment",
+   "fill": "auto",
+   "auto": "today",
+   "targets": [
+    {
+     "page": 3,
+     "rect": [
+      388.0,
+      490.5,
+      556.0,
+      506.5
+     ]
+    },
+    {
+     "page": 3,
+     "rect": [
+      132.0,
+      490.5,
+      300.0,
+      506.5
+     ]
+    }
+   ]
+  }
+ ]
+}

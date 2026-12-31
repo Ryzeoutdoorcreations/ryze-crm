@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
+import { activeSellers } from "@/lib/leaderboard";
 import { getSetting } from "@/lib/settings";
 import { requireCommandCenter } from "@/lib/command-center/access";
 import { addMonths, monthLabel, settableMonths, TARGETS } from "@/lib/command-center/core";
@@ -18,7 +19,7 @@ export default async function Targets({ searchParams }: { searchParams: Promise<
   const [savedMonths, rows, reps, marginWarn] = await Promise.all([
     db.monthTarget.groupBy({ by: ["month"], where: { month: { in: months } } }),
     loadTargets(month),
-    db.user.findMany({ where: { active: true, role: { key: "sales_rep" } }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+    activeSellers(),
     getSetting("quotes.minMarginPercent"),
   ]);
   const val = (key: string, userId = "") => rows.find((r) => r.key === key && r.userId === userId)?.value ?? "";

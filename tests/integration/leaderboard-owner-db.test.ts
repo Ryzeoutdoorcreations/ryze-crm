@@ -36,6 +36,11 @@ test("owners who run leads are on the board, other owners aren't", { skip }, asy
   assert.deepEqual(row(runs.id).map((r) => [r.sits, r.sales]), [[1, 0]]);
   assert.equal(row(idle.id).length, 0);
 
+  // The same people get a row on Command Center › Targets.
+  const { activeSellers } = await import("../../src/lib/leaderboard");
+  const targets = new Set((await activeSellers()).map((u) => u.id));
+  assert.deepEqual([carried.id, runs.id, idle.id].map((id) => targets.has(id)), [true, true, false]);
+
   // All time: one row each, with the carried-over numbers on the owner's own row.
   const all = (await leaderboardFor({ lt: new Date(now) })).filter((r) => r.name.toLowerCase().includes(`${tag} carried`));
   assert.deepEqual(all.map((r) => [r.id, r.sits, r.sales, r.revenue]), [[carried.id, 2, 1, 5000]]);

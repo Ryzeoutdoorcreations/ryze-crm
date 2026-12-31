@@ -373,6 +373,9 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const shownTabs = TABS.filter((t) => (t !== "texts" || texts) && (t !== "photos" || photoAccess) && (t !== "debrief" || debriefAccess));
 
   const reviewLine = c.reviewOptOut ? "Switched off" : reviews[0] ? reviewStatusLabel(reviews[0]).text : c.jobs.length ? "Not sent yet" : null;
+  // Offered with or without a job here: the form has "Not a Ryze project" for work RyzeOS has no job for.
+  const serviceHref = `/service/new?customer=${c.id}&from=customer`;
+  const serviceItem = canService && { label: "Service call", href: serviceHref };
   const createItems = [
     !!bookHref && { label: "Sales appointment", href: bookHref },
     !!followHref && { label: "Follow-up", href: followHref },
@@ -383,7 +386,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
     canDesign && { label: "BBQ island or fire pit", href: `/design/start?kind=bbq&customer=${c.id}`, plain: true },
     canInvoice && can(perms, "financials") && { label: "Invoice", href: `${base}?new=invoice#work` },
     canCo && c.jobs.length > 0 && { label: "Change order", href: `/change-orders/new?customer=${c.id}` },
-    canService && c.jobs.length > 0 && { label: "Service call", href: `/service/new?customer=${c.id}` },
+    serviceItem,
     canEdit && { label: "Note", href: `${base}#notes` },
   ];
 
@@ -607,7 +610,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           <WorkOverview rows={workRows} filter={workFilter} limit={8}
             filterHref={(k) => `${base}${k ? `?work=${k}` : ""}#work`}
             showAllHref={sp.all === "work" ? null : `${base}?all=work${workFilter ? `&work=${workFilter}` : ""}#work`}
-            action={<PlusMenu label="New" items={createItems.slice(0, 5)} />}
+            action={<PlusMenu label="New" items={[...createItems.slice(0, 5), serviceItem]} />}
             top={<>
               {canQuote && <NewQuoteForm customerId={c.id} inputClass={input} initialOpen={sp.new === "quote" || (c.isTest && !c.quotes.length)} cancelable
                 className="flex gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3" />}
@@ -723,9 +726,9 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             {c.invoices.length > 0 ? few("invoices", invoiceRows, "invoice") : sp.new !== "invoice" && <p className="px-1 text-sm text-slate-500">No invoices yet.</p>}
           </Group>
         )}
-        {(c.serviceCalls.length > 0 || (canService && c.jobs.length > 0)) && (
+        {(c.serviceCalls.length > 0 || canService) && (
           <Group id="service" title="Service calls" count={c.serviceCalls.length}
-            action={canService && <Link href={`/service/new?customer=${c.id}`} className="text-sm font-medium text-violet-700">＋ New</Link>}>
+            action={canService && <Link href={serviceHref} className="text-sm font-medium text-violet-700">＋ New</Link>}>
             {c.serviceCalls.length > 0 ? few("service", serviceRows, "service") : <p className="px-1 text-sm text-slate-500">No service calls.</p>}
           </Group>
         )}

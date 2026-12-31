@@ -210,6 +210,8 @@ export type PhotoView = {
   id: string; tag: string; tagLabel: string; requirementId: string | null; area: string | null; caption: string | null;
   when: string; day: string; by: string | null; mine: boolean; jobId: string | null; jobLabel: string | null;
   lat: number | null; lng: number | null; markedUp: boolean; shared: boolean; v: number; video: boolean; duration: number | null;
+  /** Sent by the customer with a service request in their portal */
+  fromCustomer: boolean;
 };
 export type RequirementView = { id: string; name: string; phase: string; help: string | null; requiredToBook?: boolean };
 
@@ -218,18 +220,20 @@ export const READY = { OR: [{ kind: "photo" }, { chunks: { gt: 0 } }] } satisfie
 
 const PHOTO_SELECT = { id: true, phase: true, requirementId: true, caption: true, createdAt: true, takenAt: true, takenById: true, jobId: true,
   lat: true, lng: true, markedUp: true, shared: true, kind: true, durationS: true, requirement: { select: { name: true } }, takenBy: { select: { name: true } },
-  job: { select: { number: true, title: true } } } as const;
+  job: { select: { number: true, title: true, serviceCall: { select: { number: true } } } } } as const;
 
 type Row = { id: string; phase: string; requirementId: string | null; caption: string | null; createdAt: Date; takenAt: Date | null; takenById: string | null; jobId: string | null;
-  lat: number | null; lng: number | null; markedUp: boolean; shared: boolean; kind: string; durationS: number | null; requirement: { name: string } | null; takenBy: { name: string } | null; job: { number: number; title: string | null } | null };
+  lat: number | null; lng: number | null; markedUp: boolean; shared: boolean; kind: string; durationS: number | null; requirement: { name: string } | null; takenBy: { name: string } | null; job: { number: number; title: string | null; serviceCall: { number: number } | null } | null };
 
 export function photoView(p: Row, userId: string): PhotoView {
   const t = p.takenAt ?? p.createdAt;
+  // An Issue photo on a service call with nobody on the team as the taker came from the customer portal (src/lib/warranty-photos.ts).
+  const sentByCustomer = !p.takenById && p.phase === "issue" && !!p.job?.serviceCall;
   return { id: p.id, tag: p.phase, tagLabel: (PHOTO_TAGS as Record<string, string>)[p.phase] ?? (p.phase === "punch" ? "Punch list" : p.phase),
-    requirementId: p.requirementId, area: p.requirement?.name ?? null, caption: p.caption, when: when(t), day: day(t), by: p.takenBy?.name ?? null,
+    requirementId: p.requirementId, area: p.requirement?.name ?? null, caption: p.caption, when: when(t), day: day(t), by: p.takenBy?.name ?? (sentByCustomer ? "Sent by the customer" : null),
     mine: p.takenById === userId, jobId: p.jobId, jobLabel: p.job ? `Job #${p.job.number}` : null, lat: p.lat, lng: p.lng, markedUp: p.markedUp, shared: p.shared,
     // Changes when the photo is marked up, so the browser doesn't show the old cached copy
-    v: p.markedUp ? 2 : 1, video: p.kind === "video", duration: p.durationS };
+    v: p.markedUp ? 2 : 1, video: p.kind === "video", duration: p.durationS, fromCustomer: sentByCustomer };
 }
 
 /** The customer's Photos tab: every photo (newest first), the required photo list, and their jobs to file photos under. */

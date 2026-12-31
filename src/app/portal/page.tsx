@@ -10,7 +10,9 @@ import { PortalYard3D } from "@/components/portal-yard-3d";
 import { PergolaShowcase } from "@/components/pergola/pergola-showcase";
 import { BbqShowcase } from "@/components/bbq/bbq-showcase";
 import { PortalSubmit } from "@/components/portal-submit";
-import { requestLinkAction, requestServiceAction, sendPortalMessageAction, signOutAction } from "./actions";
+import { PortalAddPhotos, PortalRequestForm } from "@/components/portal-request-form";
+import { MAX_REQUEST_PHOTOS } from "@/lib/warranty-photo-limits";
+import { requestLinkAction, sendPortalMessageAction, signOutAction } from "./actions";
 
 /*
  * The customer portal (David 2026-12-01). Signed out: the "send me a link" form. Signed in: one page with five tabs,
@@ -379,31 +381,28 @@ function Warranty({ d, phone }: { d: PortalData; phone: string | null }) {
 
     <section id="request" className={`${card} scroll-mt-24`}>
       <h2 className="text-lg font-semibold text-slate-900">Request a service visit</h2>
-      <p className="mt-1 text-sm text-slate-600">Something not right? Tell us what you&apos;re seeing and our project team will reach out to schedule a visit.</p>
-      <form action={requestServiceAction} className="mt-4 space-y-3">
-        {projects.length > 1 && (
-          <label className="block text-sm font-medium text-slate-700">Which project?
-            <select name="jobId" className="mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-3 text-base">
-              {projects.map((p) => <option key={p.id} value={p.id}>{p.title}{p.completedAt ? ` (finished ${shortDate(p.completedAt)})` : ""}</option>)}
-            </select></label>)}
-        {projects.length === 1 && <input type="hidden" name="jobId" value={projects[0].id} />}
-        <label className="block text-sm font-medium text-slate-700">What&apos;s going on?
-          <textarea name="issue" required rows={4} placeholder="e.g. A few pavers by the back door have sunk a little." className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-3 text-base" /></label>
-        <PortalSubmit className={`${btn} w-full sm:w-auto`}>Send request</PortalSubmit>
-        {phone && <p className="text-sm text-slate-500">Urgent? Call us at {phone}.</p>}
-      </form>
+      <p className="mt-1 text-sm text-slate-600">Something not right? Tell us what you&apos;re seeing, add a few photos, and our project team will reach out to schedule a visit.</p>
+      <PortalRequestForm projects={projects.map((p) => ({ id: p.id, label: `${p.title}${p.completedAt ? ` (finished ${shortDate(p.completedAt)})` : ""}` }))} phone={phone} />
     </section>
 
     {d.serviceCalls.length > 0 && (
       <section>
         <h2 className="mb-2 px-1 text-sm font-semibold uppercase tracking-wide text-slate-500">Your service requests</h2>
         <ul className="divide-y divide-slate-100 overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-200/70">{d.serviceCalls.map((s) => (
-          <li key={s.id} className="flex items-start gap-3 px-4 py-3">
+          <li key={s.id} className="px-4 py-3">
+            <div className="flex items-start gap-3">
             <span className="min-w-0 flex-1"><span className="block font-semibold text-slate-900">Request #{s.number}</span>
               <span className="block text-sm text-slate-500 line-clamp-2">{s.issue}</span></span>
             <span className="text-right text-sm"><span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${s.state.dot === "green" ? "bg-green-50 text-green-800" : s.state.dot === "blue" ? "bg-violet-50 text-violet-800" : s.state.dot === "amber" ? "bg-amber-50 text-amber-900" : "bg-slate-100 text-slate-600"}`}>
               {s.state.label === "To schedule" ? "Received" : s.state.label}</span>
               {"at" in s.state && s.state.at && <span className="mt-0.5 block text-slate-500">{shortDate(s.state.at)}</span>}</span>
+            </div>
+            {s.photos.length > 0 && (
+              <ul className="mt-2 flex flex-wrap gap-2">{s.photos.map((p, i) => (
+                <li key={p.id}><a href={`/portal/photo/${p.id}?v=${p.markedUp ? 2 : 1}`} target="_blank" rel="noopener" className="block h-16 w-16 overflow-hidden rounded-lg bg-slate-100 ring-1 ring-slate-200">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={`/portal/photo/${p.id}?v=${p.markedUp ? 2 : 1}&thumb=1`} alt={`Your photo ${i + 1} for request #${s.number}`} loading="lazy" className="h-full w-full object-cover" /></a></li>))}</ul>)}
+            {s.open && s.photos.length < MAX_REQUEST_PHOTOS && <PortalAddPhotos callId={s.id} number={s.number} room={MAX_REQUEST_PHOTOS - s.photos.length} />}
           </li>))}</ul>
       </section>)}
   </>);

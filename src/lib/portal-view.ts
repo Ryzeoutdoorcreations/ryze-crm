@@ -6,6 +6,7 @@
 import "server-only";
 import { db } from "./db";
 import { READY } from "./photos";
+import { CLIENT_PHOTOS } from "./warranty-photos";
 import { portalDesigns } from "./portal-designs";
 import { invoiceToken, loadInvoice } from "./invoice-view";
 import { jobCoverage, warrantyConfig, warrantyStart, serviceState } from "./warranty";
@@ -55,7 +56,8 @@ export async function loadPortal(customerId: string) {
     db.appointment.findMany({ where: { customerId, startAt: { gte: now }, status: { in: ["scheduled", "confirmed"] } }, orderBy: { startAt: "asc" },
       select: { type: true, startAt: true, assignedTo: { select: { name: true } } } }),
     db.serviceCall.findMany({ where: { customerId }, orderBy: { createdAt: "desc" }, select: { id: true, number: true, issue: true, status: true, createdAt: true,
-      job: { select: { visits: { select: { startAt: true, completedAt: true, allDay: true } } } } } }),
+      job: { select: { visits: { select: { startAt: true, completedAt: true, allDay: true } },
+        photos: { where: CLIENT_PHOTOS, orderBy: { createdAt: "asc" }, select: { id: true, markedUp: true } } } } } }),
     // David (2026-12-16): the sales rep's install photos (Site survey tag, e.g. the yard photos taken at Pick install date) show
     // automatically. Every other photo (crew before/during/after, Issue) still shows only when the team shares it.
     db.jobPhoto.findMany({ where: { customerId, ...PORTAL_PHOTOS, ...READY }, orderBy: [{ takenAt: "asc" }, { createdAt: "asc" }],
@@ -110,7 +112,7 @@ export async function loadPortal(customerId: string) {
       pm: j.projectManager?.name ?? null, next: j.visits.find((v) => v.startAt)?.startAt ?? j.quote?.contract?.installAt ?? null })),
     finished: finished.map((j) => ({ id: j.id, number: j.number, title: j.title ?? `Project #${j.number}`, completedAt: warrantyStart(j) })),
     quotes, contracts, invoices, upcoming,
-    serviceCalls: serviceCalls.map((s) => ({ id: s.id, number: s.number, issue: s.issue, createdAt: s.createdAt, state: serviceState(s) })),
+    serviceCalls: serviceCalls.map((s) => ({ id: s.id, number: s.number, issue: s.issue, createdAt: s.createdAt, state: serviceState(s), open: s.status === "open", photos: s.job.photos })),
     photos, designs, texts: texts.reverse(), warranty, warrantyCfg: { exclusions: cfg.exclusions, fee: cfg.assessmentFee },
     owed: invoices.reduce((s, i) => s + i.owed, 0),
   };

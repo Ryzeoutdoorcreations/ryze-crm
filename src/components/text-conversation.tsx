@@ -5,7 +5,7 @@ import { shrinkImage } from "@/components/image-shrinker";
 
 const MAX_PICS = 5;
 const OK_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"];
-type Pic = { key: string; preview: string; url?: string; error?: string };
+type Pic = { key: string; preview: string; url?: string; error?: string; video?: boolean };
 
 /** Phone photos made small enough to text; HEIC and other types become JPEG. */
 async function forText(file: File): Promise<File> {
@@ -39,12 +39,14 @@ const STATUS: Record<string, string> = { delivered: "Delivered", read: "Delivere
  * A customer's texts like the Messages app: theirs on the left, Ryze's on the right, with a reply box and ready-made messages.
  * Checks GoHighLevel when it opens, then looks for new texts every 15 seconds while the screen is showing.
  */
-export function TextConversation({ customerId, initial, optOut: optOut0, canSend, ready, templates = [], tall, onyx, autoDraft }: {
+export function TextConversation({ customerId, initial, optOut: optOut0, canSend, ready, templates = [], tall, onyx, autoDraft, story }: {
   customerId: string; initial: TextRow[]; optOut: boolean; canSend: boolean; ready: boolean; templates?: [string, string][]; tall?: boolean;
   /** Show ✨ Onyx draft (the person has Onyx on their role) */
   onyx?: boolean;
   /** Write a draft as soon as the screen opens (from a "✨ Text" button on a board, the brief or the follow-up list) */
-  autoDraft?: boolean }) {
+  autoDraft?: boolean;
+  /** The company story video (Settings > Customer messages) and its wording for this customer */
+  story?: { url: string; text: string } | null }) {
   const [rows, setRows] = useState(initial);
   const [optOut, setOptOut] = useState(optOut0);
   const [body, setBody] = useState("");
@@ -54,6 +56,14 @@ export function TextConversation({ customerId, initial, optOut: optOut0, canSend
   const atBottom = useRef(true);
   const picker = useRef<HTMLInputElement>(null);
   const [pics, setPics] = useState<Pic[]>([]);
+  const video = pics.some((p) => p.video);
+  const addStory = () => {
+    if (!story || video) return;
+    if (pics.length) { setErr("The video has to go in its own text. Send or take off the pictures first."); return; }
+    setErr(null);
+    setPics([{ key: "story", preview: story.url, url: story.url, video: true }]);
+    if (!body.trim()) setBody(story.text);
+  };
   const uploading = pics.some((p) => !p.url && !p.error);
   const ready2 = pics.filter((p) => p.url);
   // ✨ Onyx draft: what Onyx wrote last (to ask for "a different one"), and whether the box holds an Onyx draft right now.
@@ -140,6 +150,8 @@ export function TextConversation({ customerId, initial, optOut: optOut0, canSend
                     // eslint-disable-next-line @next/next/no-img-element
                     ? <a key={u} href={u} target="_blank" rel="noreferrer"><img src={u} alt={mine ? "Picture sent" : "Picture they sent"} className="mb-1 max-h-48 rounded-lg"
                       onLoad={() => { const el = box.current; if (el && atBottom.current) el.scrollTop = el.scrollHeight; }} /></a>
+                    : /\.(mp4|mov|m4v|3gpp?)(\?|$)/i.test(u) ? <video key={u} src={u} controls playsInline preload="metadata" className="mb-1 max-h-64 rounded-lg"
+                      onLoadedMetadata={() => { const el = box.current; if (el && atBottom.current) el.scrollTop = el.scrollHeight; }} />
                     : <a key={u} href={u} target="_blank" rel="noreferrer" className="mb-1 block underline">Attachment</a>)}
                   {m.body && <p className="whitespace-pre-wrap break-words">{m.body}</p>}
                 </div>
@@ -166,30 +178,33 @@ export function TextConversation({ customerId, initial, optOut: optOut0, canSend
               </div>}
             </div>
           )}
-          {(templates.length > 0 || (onyx && ready && !optOut && !drafting && !fromOnyx)) && <div className="flex gap-1 overflow-x-auto pb-0.5">
+          {(templates.length > 0 || (story && ready && !optOut) || (onyx && ready && !optOut && !drafting && !fromOnyx)) && <div className="flex gap-1 overflow-x-auto pb-0.5">
             {onyx && ready && !optOut && !drafting && !fromOnyx && (
               <button type="button" onClick={() => draft()} className="shrink-0 rounded-full bg-gradient-to-r from-violet-700 to-fuchsia-600 px-2.5 py-1 text-xs font-semibold text-white">✨ Onyx draft</button>)}
+            {story && ready && !optOut && (
+              <button type="button" onClick={addStory} disabled={video} className="shrink-0 rounded-full border border-violet-300 bg-violet-50 px-2.5 py-1 text-xs font-semibold text-violet-800 disabled:opacity-50">🎬 Company story</button>)}
             {templates.map(([label, text]) => (
             <button key={label} type="button" onClick={() => { setBody(text); setFromOnyx(false); }} className="shrink-0 rounded-full border border-slate-300 px-2.5 py-1 text-xs text-slate-700 hover:border-violet-400">{label}</button>))}</div>}
           {pics.length > 0 && <div className="flex gap-2 overflow-x-auto pb-1 pt-1">{pics.map((p) => (
             <div key={p.key} className="relative h-20 w-20 shrink-0">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={p.preview} alt="Picture to send" className={`h-20 w-20 rounded-lg object-cover ring-1 ring-slate-200 ${p.url ? "" : "opacity-50"}`} />
+              {p.video ? <video src={p.preview} muted playsInline preload="metadata" aria-label="Company story video to send" className="h-20 w-20 rounded-lg bg-slate-900 object-cover ring-1 ring-slate-200" />
+                // eslint-disable-next-line @next/next/no-img-element
+                : <img src={p.preview} alt="Picture to send" className={`h-20 w-20 rounded-lg object-cover ring-1 ring-slate-200 ${p.url ? "" : "opacity-50"}`} />}
               {!p.url && !p.error && <span className="absolute inset-0 flex items-center justify-center text-[11px] font-semibold text-slate-800">Uploading…</span>}
               {p.error && <span className="absolute inset-x-0 bottom-0 rounded-b-lg bg-red-600/90 px-1 py-0.5 text-center text-[10px] leading-tight text-white">{p.error}</span>}
-              <button type="button" onClick={() => removePic(p.key)} aria-label="Remove picture"
+              <button type="button" onClick={() => removePic(p.key)} aria-label={p.video ? "Remove video" : "Remove picture"}
                 className="absolute -right-1.5 -top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-slate-900 text-sm leading-none text-white ring-2 ring-white">×</button>
             </div>))}</div>}
           <div className="flex items-end gap-2">
             <input ref={picker} type="file" accept="image/*" multiple data-shrunk="1" className="hidden"
               onChange={(e) => { addPics(e.target.files); e.target.value = ""; }} />
-            <button type="button" onClick={() => picker.current?.click()} disabled={!ready || optOut || pics.length >= MAX_PICS}
+            <button type="button" onClick={() => picker.current?.click()} disabled={!ready || optOut || video || pics.length >= MAX_PICS}
               aria-label="Add a picture" title="Add a picture (camera or photo library)"
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-300 text-slate-600 hover:border-violet-400 hover:text-violet-700 disabled:opacity-40">
               <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="8.5" cy="10" r="1.5" /><path d="m21 15-5-5L5 19" /></svg>
             </button>
-            <textarea value={body} onChange={(e) => { setBody(e.target.value); if (!e.target.value.trim()) setFromOnyx(false); }} disabled={drafting} rows={Math.min(5, Math.max(fromOnyx || drafting ? 4 : 1, body.split("\n").length))} maxLength={1000}
+            <textarea value={body} onChange={(e) => { setBody(e.target.value); if (!e.target.value.trim()) setFromOnyx(false); }} disabled={drafting} rows={Math.min(5, Math.max(fromOnyx || drafting ? 4 : video ? 3 : 1, body.split("\n").length))} maxLength={1000}
               placeholder={pics.length ? "Add a message (optional)" : "Text message"} className="min-w-0 flex-1 resize-none rounded-2xl border border-slate-300 px-3 py-2 text-base" />
             <button type="button" onClick={send} disabled={(!body.trim() && !ready2.length) || uploading || sending || !ready || optOut}
               className="h-10 shrink-0 rounded-full bg-violet-700 px-4 text-sm font-semibold text-white disabled:opacity-40">{sending ? "Sending…" : "Send"}</button>

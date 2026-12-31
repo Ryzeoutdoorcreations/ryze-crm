@@ -19,6 +19,7 @@ import { TasksPanel } from "@/components/tasks-panel";
 import { TextConversation } from "@/components/text-conversation";
 import { canSendTexts, phoneChanged, textsAllowed } from "@/lib/customer-texts";
 import { textTemplates as templatesFor } from "@/lib/text-templates";
+import { storyForCustomer } from "@/lib/text-media";
 import { customerTexts } from "../../texts/actions";
 import { textingReady } from "@/lib/texting";
 import { StandaloneInvoiceForm } from "@/components/standalone-invoice-form";
@@ -740,7 +741,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       {tab === "texts" && texts && (
         <section id="texts">
           <div className="mb-1 flex justify-end px-1"><Link href={`/texts/${c.id}`} className="text-sm text-violet-700">Full screen</Link></div>
-          <TextConversation customerId={c.id} initial={texts.rows} optOut={texts.optOut} canSend={canSendTexts(perms)} ready={(await textingReady())} templates={textTemplates} onyx={can(perms, "ai")} />
+          <TextConversation customerId={c.id} initial={texts.rows} optOut={texts.optOut} canSend={canSendTexts(perms)} ready={(await textingReady())} templates={textTemplates} story={await storyForCustomer(c.displayName)} onyx={can(perms, "ai")} />
         </section>
       )}
 

@@ -7,6 +7,7 @@ import { phone as fmtPhone } from "@/lib/format";
 import { canSendTexts } from "@/lib/customer-texts";
 import { textingReady } from "@/lib/texting";
 import { textTemplates } from "@/lib/text-templates";
+import { storyForCustomer } from "@/lib/text-media";
 import { TextConversation } from "@/components/text-conversation";
 import { CallButton } from "@/components/call-button";
 import { customerTexts } from "../actions";
@@ -34,7 +35,7 @@ export default async function CustomerTextsPage({ params, searchParams }: { para
         {c.phone && <CallButton phone={c.phone} customerId={id} className="rounded-full bg-slate-100 px-4 py-2 text-sm font-medium text-slate-700">Call</CallButton>}
       </div>
       <TextConversation customerId={id} initial={rows} optOut={optOut} canSend={canSendTexts(s.perms) && !!c.phone} ready={(await textingReady())}
-        templates={await textTemplates(id, c.displayName)} tall onyx={can(s.perms, "ai")} autoDraft={draft === "1"} />
+        templates={await textTemplates(id, c.displayName)} tall story={await storyForCustomer(c.displayName)} onyx={can(s.perms, "ai")} autoDraft={draft === "1"} />
     </div>
   );
 }

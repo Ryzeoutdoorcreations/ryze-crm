@@ -155,9 +155,10 @@ export const SETTING_DEFAULTS = {
   "events.closeGraceMinutes": 15, // breakdown time (David 2026-12-10): anyone still on the clock is clocked out this long after the event closes, and paid to then
   "events.radiusFeet": 1000, // default geofence for new events: farther than this from the booth clocks a worker out
   // Commission payday (David 2026-12-09): a finalized commission is paid on the next payday after it's finalized.
+  // Every other Friday, with January 8, 2027 as a payday (David 2026-12-30); 2026-12-11 is four weeks before it.
   // payWeekday 0 = Sunday ... 5 = Friday. payFrequency "weekly" or "biweekly"; biweekly paydays line up with payAnchor (any past payday, YYYY-MM-DD).
   "commissions.payWeekday": 5,
-  "commissions.payFrequency": "weekly",
+  "commissions.payFrequency": "biweekly",
   "commissions.payAnchor": "2026-12-11",
   "commissions.maxConcessionPercent": 15, // David 2026-11-29: discount + GoodLeap dealer fee together can't pass this % of the project
   // Placeholder until Ryze supplies its own contract language (Settings > Contracts).

@@ -1,6 +1,6 @@
 /**
  * Commission payday (David 2026-12-09): a finalized rep commission goes out on the next payday after it's
- * finalized. Paydays are a weekday (Friday by default), every week or every other week. Dates are Arizona days;
+ * finalized. Paydays are a weekday, every week or every other week (every other Friday by default). Dates are Arizona days;
  * a payday is stored at noon Arizona time so it never slips a day in any time zone.
  */
 import { getSetting } from "./settings";

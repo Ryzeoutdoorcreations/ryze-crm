@@ -9,13 +9,13 @@ import { createServiceCallAction } from "../actions";
 
 const field = "mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-base sm:text-sm";
 
-export default async function NewServiceCallPage({ searchParams }: { searchParams: Promise<{ customer?: string; job?: string; error?: string }> }) {
+export default async function NewServiceCallPage({ searchParams }: { searchParams: Promise<{ customer?: string; job?: string; from?: string; error?: string }> }) {
   const session = await requireAccess("warranty", "create");
   const sp = await searchParams;
   const head = (
     <div className="flex items-baseline justify-between gap-3">
       <h1 className="text-2xl font-bold text-slate-900">New service call</h1>
-      <Link href="/service" className="text-sm text-violet-700 hover:underline">Cancel</Link>
+      <Link href={sp.customer && sp.from === "customer" ? `/customers/${sp.customer}` : "/service"} className="text-sm text-violet-700 hover:underline">Cancel</Link>
     </div>
   );
   if (!sp.customer) {

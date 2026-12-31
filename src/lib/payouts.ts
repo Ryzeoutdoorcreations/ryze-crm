@@ -60,7 +60,7 @@ async function loadJobs(jobIds?: string[], ownerId?: string) {
 }
 type LoadedJob = Awaited<ReturnType<typeof loadJobs>>[number];
 
-const jobInfo = (j: LoadedJob) => ({ id: j.id, number: j.number, title: j.title, customer: j.customer.displayName, stage: j.stage, completedAt: j.completedAt });
+const jobInfo = (j: LoadedJob) => ({ id: j.id, number: j.number, title: j.title, customer: j.customer.displayName, stage: j.stage, completedAt: j.completedAt, rep: j.opportunity?.owner ?? null });
 const dedInfo = (a: LoadedJob["adjustments"][number]) => ({ id: a.id, reason: a.reason, item: a.item, amount: Number(a.amount) });
 
 export type RepRow = Awaited<ReturnType<typeof repRows>>[number];

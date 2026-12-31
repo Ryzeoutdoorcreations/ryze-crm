@@ -1,3 +1,5 @@
+import { Fragment } from "react";
+import { cookies } from "next/headers";
 import Link from "next/link";
 import { requireAccess } from "@/lib/auth";
 import { can } from "@/lib/permissions";
@@ -6,6 +8,8 @@ import { date, usd } from "@/lib/format";
 import { getSetting } from "@/lib/settings";
 import { repRows, subRows } from "@/lib/payouts";
 import { parsePlans } from "@/lib/goodleap-plans";
+import { PAYOUT_REP_COOKIE, onlyRep, payoutChoice, payoutReps, repSections } from "@/lib/payout-sort";
+import { PayoutRepSort } from "@/components/payout-rep-sort";
 import { RepFinalizeForm, SubFinalizeForm } from "@/components/payout-forms";
 import { azDay, azNoon, nextPayday, paySchedule, scheduleText, PAID_METHODS, WEEKDAYS } from "@/lib/payday";
 import { markPaidAction, reopenPayoutAction, saveCommissionRulesAction, sendBackSubInvoiceAction, setPayDateAction, undoPaidAction } from "./actions";
@@ -22,8 +26,13 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
   // "invoices" (Sub pay only): subs' invoices sent from the app and waiting for the PM (David 2026-12-15).
   const show: Show | "invoices" = sp.show === "waiting" || sp.show === "paid" || sp.show === "finalized" ? sp.show : sp.show === "invoices" && tab === "sub" ? "invoices" : "ready";
   const canEdit = can(session.perms, "commissions", "edit");
-  const [reps, subs, sheets, ratePct, capPct, feeText] = await Promise.all([repRows(), subRows(), db.rateSheet.count({ where: { rates: { some: {} } } }),
+  const [allReps, allSubs, sheets, ratePct, capPct, feeText] = await Promise.all([repRows(), subRows(), db.rateSheet.count({ where: { rates: { some: {} } } }),
     getSetting("commissions.ratePercent"), getSetting("commissions.maxConcessionPercent"), getSetting("goodleap.dealerFees")]);
+  // Sort by sales rep, or one rep only (David 2026-12-30). Counts and the To pay box follow the picked rep.
+  const repList = payoutReps([...allReps, ...allSubs]);
+  const choice = payoutChoice((await cookies()).get(PAYOUT_REP_COOKIE)?.value, repList);
+  const reps = onlyRep(allReps, choice), subs = onlyRep(allSubs, choice);
+  const onlyName = repList.find((r) => r.id === choice)?.name;
   const schedule = await paySchedule();
   const payday = nextPayday(schedule);
   const today = azDay(new Date());
@@ -100,6 +109,8 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
         {tab === "sub" && <Link href={href("sub", "invoices")} className={`whitespace-nowrap rounded-full px-3 py-1.5 text-sm ${show === "invoices" ? "bg-violet-700 text-white" : invoicesIn.length ? "border border-violet-300 bg-violet-50 font-medium text-violet-800" : "bg-white border border-slate-200 text-slate-700"}`}>🧾 Invoices to review {invoicesIn.length}</Link>}
       </div>
 
+      <PayoutRepSort reps={repList} value={choice} />
+
       {tab === "rep" && dueByDay.length > 0 && (
         <div className="rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-sm text-violet-950">
           <p className="font-medium">To pay</p>
@@ -115,11 +126,14 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
       )}
 
       <div className="space-y-3">
-        {tab === "rep" && reps.filter(listed).map((r) => (
+        {tab === "rep" && repSections(reps.filter(listed), choice).map((sec) => <Fragment key={sec.id}>
+          {sec.name && <SectionHead name={sec.name} count={sec.rows.length} total={sec.rows.reduce((s, r) => s + (r.payout ? Number(r.payout.amount) : r.commission - r.dedTotal), 0)} />}
+          {sec.rows.map((r) => (
           <details key={r.job.id} className="rounded-xl border border-slate-200 bg-white" open={show === "ready" && counts.ready <= 3}>
             <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
               <span className="font-medium text-slate-900">{r.rep.name}</span>
               <span className="text-sm text-slate-500">Job #{r.job.number} · {r.job.customer}</span>
+              {r.job.completedAt && <span className="text-sm font-medium text-slate-700">Completed {date(r.job.completedAt)}</span>}
               {r.overPct !== null && r.overPct > 0 && <span className="rounded bg-red-100 px-2 py-0.5 text-xs text-red-800">Over {r.maxPct}%</span>}
               {r.overPct === null && <span className="rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-900">Check GoodLeap fee</span>}
               {r.dedTotal > 0 && <span className="rounded bg-rose-100 px-2 py-0.5 text-xs text-rose-800">−{usd(r.dedTotal, 2)}</span>}
@@ -141,20 +155,23 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
               <Link href={`/jobs/${r.job.id}#deductions`} className="inline-block text-sm text-violet-700 hover:underline">Open job #{r.job.number}</Link>
             </div>
           </details>
-        ))}
+        ))}</Fragment>)}
 
-        {tab === "sub" && subs.filter(listed).map((r) => { const inv = invOf(r); return (
+        {tab === "sub" && repSections(subs.filter(listed), choice).map((sec) => <Fragment key={sec.id}>
+          {sec.name && <SectionHead name={sec.name} count={sec.rows.length} total={sec.rows.reduce((s, r) => s + (r.payout ? Number(r.payout.amount) : r.expected - r.dedTotal), 0)} />}
+          {sec.rows.map((r) => { const inv = invOf(r); return (
           <details key={`${r.job.id}-${r.crew.id}`} className="rounded-xl border border-slate-200 bg-white" open={(show === "ready" && counts.ready <= 3) || (show === "invoices" && invoicesIn.length <= 3)}>
             <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
               <span className="font-medium text-slate-900">{r.crew.name}</span>
               {inv && !r.payout && <span className={`rounded px-2 py-0.5 text-xs ${inv.status === "returned" ? "bg-red-100 text-red-800" : "bg-violet-100 text-violet-800"}`}>{inv.status === "returned" ? "🧾 Sent back" : `🧾 Invoice ${usd(inv.total, 2)}`}</span>}
               <span className="text-sm text-slate-500">Job #{r.job.number} · {r.job.customer}</span>
+              {r.job.completedAt && <span className="text-sm font-medium text-slate-700">Completed {date(r.job.completedAt)}</span>}
               {!r.crew.sheet && <span className="rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-900">No rate sheet</span>}
               {r.dedTotal > 0 && <span className="rounded bg-rose-100 px-2 py-0.5 text-xs text-rose-800">−{usd(r.dedTotal, 2)}</span>}
               <span className="ml-auto font-semibold tabular-nums">{usd(r.payout ? Number(r.payout.amount) : r.expected - r.dedTotal, 2)}</span>
             </summary>
             <div className="space-y-3 border-t border-slate-100 px-4 py-3">
-              <p className="text-xs text-slate-500">{r.crew.sheet ?? "Not on a rate sheet yet"}{r.job.completedAt ? ` · job completed ${date(r.job.completedAt)}` : " · job still in progress"}</p>
+              <p className="text-xs text-slate-500">{r.crew.sheet ?? "Not on a rate sheet yet"}{r.job.completedAt ? "" : " · job still in progress"}</p>
               {r.lines.length ? (
                 <table className="w-full text-sm"><thead><tr className="text-left text-xs text-slate-500"><th className="font-normal">Line</th><th className="text-right font-normal">Qty</th><th className="text-right font-normal">Rate</th><th className="text-right font-normal">Expected</th></tr></thead>
                   <tbody>{r.lines.map((l) => (
@@ -170,8 +187,8 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
               <Link href={`/jobs/${r.job.id}#deductions`} className="inline-block text-sm text-violet-700 hover:underline">Open job #{r.job.number}</Link>
             </div>
           </details>
-        ); })}
-        {!rows.filter(listed).length && <p className="rounded-xl border border-slate-200 bg-white px-4 py-8 text-center text-sm text-slate-500">{show === "invoices" ? "No sub invoices waiting." : `Nothing ${SHOW[show].toLowerCase()} here.`}</p>}
+        ); })}</Fragment>)}
+        {!rows.filter(listed).length && <p className="rounded-xl border border-slate-200 bg-white px-4 py-8 text-center text-sm text-slate-500">{show === "invoices" ? `No sub invoices waiting${onlyName ? ` for ${onlyName}` : ""}.` : `Nothing ${SHOW[show].toLowerCase()} ${onlyName ? `for ${onlyName}` : "here"}.`}</p>}
       </div>
 
       {can(session.perms, "commissions", "approve") && (
@@ -192,6 +209,15 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
         </details>
       )}
     </div>
+  );
+}
+
+/** A sales rep's name over their jobs when the list is sorted by rep. */
+function SectionHead({ name, count, total }: { name: string; count: number; total: number }) {
+  return (
+    <h2 className="flex items-baseline gap-2 px-1 pt-3 font-semibold text-slate-900">{name}
+      <span className="text-sm font-normal text-slate-500">{count} {count === 1 ? "job" : "jobs"}</span>
+      <span className="ml-auto text-sm font-medium tabular-nums text-slate-600">{usd(total, 2)}</span></h2>
   );
 }
 

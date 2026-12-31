@@ -46,6 +46,7 @@ import { canDeleteAppointment, leadSourceId } from "@/lib/leads";
 import { saveAddressAction, deleteAddressAction } from "./address-actions";
 import { archiveCustomerAction } from "./delete-actions";
 import { canArchiveCustomer, canDeleteCustomer } from "@/lib/customer-delete";
+import { ADDED_DIRECTLY } from "@/lib/customer-status";
 import { canMergeCustomers, duplicatesOf, whyText } from "@/lib/customer-merge";
 import { canChangeRep, listReps } from "@/lib/reps";
 import { nextFollowUp, followUpLabel, FOLLOW_UP_ICON } from "@/lib/follow-ups";
@@ -184,7 +185,7 @@ const FEW = 3;
 const TABS = ["overview", "debrief", "texts", "notes", "photos", "details"] as const;
 type Tab = (typeof TABS)[number];
 
-export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ appt?: string; apptSaved?: string; apptDeleted?: string; booked?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; voided?: string; qderror?: string; error?: string; n?: string; tab?: string; edit?: string; new?: string; all?: string; work?: string; reviewSent?: string; reviewError?: string; portal?: string; drawing?: string; address?: string; addrError?: string; addrSaved?: string; qualified?: string; archived?: string; followup?: string; merged?: string }> }) {
+export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ added?: string; appt?: string; apptSaved?: string; apptDeleted?: string; booked?: string; apptError?: string; finok?: string; finerror?: string; deleted?: string; voided?: string; qderror?: string; error?: string; n?: string; tab?: string; edit?: string; new?: string; all?: string; work?: string; reviewSent?: string; reviewError?: string; portal?: string; drawing?: string; address?: string; addrError?: string; addrSaved?: string; qualified?: string; archived?: string; followup?: string; merged?: string }> }) {
   const session = await requireAccess("customers");
   const { perms } = session;
   const { id } = await params;
@@ -215,7 +216,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   // Sales rep for the whole client (David 2026-12-09): assign one without booking an appointment.
   const mayAssignRep = canEdit && canChangeRep(session.user.role.key);
   // None of these need each other, so they're asked for together: one after another, each added its own wait (speed check 2026-12-23).
-  const [dups, recordings, notes, [unreadTexts, texts], textTemplates, [photoAccess, photoCount], reviews, optOutBy, payments, lastText, lastAuto, leadSources, repOptions] = await Promise.all([
+  const [dups, recordings, notes, [unreadTexts, texts], textTemplates, [photoAccess, photoCount], reviews, optOutBy, payments, lastText, lastAuto, leadSources, repOptions, addedDirectly] = await Promise.all([
     canMerge && !c.isTest ? duplicatesOf(c.id).catch(() => []) : [],
     db.callRecording.findMany({ where: { customerId: c.id }, orderBy: { createdAt: "desc" }, take: 20, include: { appointment: { select: { startAt: true } } } }),
     db.activity.findMany({ where: { customerId: c.id, type: "note" }, include: { user: { select: { name: true } } }, orderBy: { occurredAt: "desc" }, take: 100 }),
@@ -239,6 +240,8 @@ export default async function CustomerPage({ params, searchParams }: { params: P
     db.customerMessage.findFirst({ where: { customerId: c.id, channels: { not: "pending" } }, orderBy: { sentAt: "desc" }, select: { body: true, kind: true, channels: true, sentAt: true } }),
     canEdit && !c.leadSource ? db.leadSource.findMany({ where: { active: true, NOT: { name: { startsWith: "Jobber" } } }, orderBy: { name: "asc" }, select: { name: true } }) : [],
     mayAssignRep ? listReps().then((r) => pickableReps(r, c.assignedToId).map((x) => ({ id: x.id, name: x.name, me: x.me }))) : [],
+    // Put in with Add customer and no deal since: a customer, not a lead.
+    !c.jobs.length && !c.opportunities.length ? db.activity.count({ where: { customerId: c.id, type: ADDED_DIRECTLY } }) : 0,
   ]);
   const lastAct = c.activities.find((a) => ["text", "email", "call", "contact_attempt", "quote_sent"].includes(a.type));
   // Jobber invoices are history (collected in Jobber), so they never add to what the customer owes here.
@@ -250,7 +253,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   // Same meaning as the Customers list chips: a job in progress = Active, only finished jobs = Past, no job = Lead.
   const openJob = c.jobs.some((j) => j.stage && !j.stage.isWon && !j.stage.isLost);
   const badge = c.archived ? { label: "Archived", cls: "bg-slate-200 text-slate-600" } : openJob ? { label: "Active", cls: "bg-green-100 text-green-800" }
-    : c.jobs.length ? { label: "Past customer", cls: "bg-violet-100 text-violet-800" } : { label: "Lead", cls: "bg-sky-100 text-sky-800" };
+    : c.jobs.length ? { label: "Past customer", cls: "bg-violet-100 text-violet-800" } : addedDirectly ? { label: "Customer", cls: "bg-violet-100 text-violet-800" } : { label: "Lead", cls: "bg-sky-100 text-sky-800" };
   const mayArchive = canArchiveCustomer(session.user.role.key, perms), mayDelete = canDeleteCustomer(session.user.role.key);
   const repPicker = (compact?: boolean) => mayAssignRep
     ? <CustomerRepPicker customerId={c.id} current={c.assignedTo ? { id: c.assignedTo.id, name: c.assignedTo.name } : null} reps={repOptions} compact={compact} /> : null;
@@ -390,6 +393,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   return (
     <div className="mx-auto max-w-3xl xl:grid xl:max-w-[1440px] xl:grid-cols-[minmax(0,1fr)_340px] xl:items-start xl:gap-6">
     <div className="min-w-0 space-y-4 xl:space-y-6">
+      {sp.added && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">{c.displayName} is added. They&apos;re a customer, not a lead.</p>}
       {sp.deleted === "quote" && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">Quote{sp.n ? ` #${sp.n}` : ""} deleted.</p>}
       {sp.voided === "invoice" && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">Invoice{sp.n ? ` #${sp.n}` : ""} voided. It stays on record but no longer counts anywhere. You can undo it from the invoice.</p>}
       {sp.archived === "1" && <p className="rounded-md bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">{c.displayName} is archived. They&apos;re hidden from the customer list, and everything is kept.</p>}

@@ -97,6 +97,21 @@ export async function duplicatesOf(customerId: string) {
   return (await duplicatesFor([customerId])).get(customerId) ?? [];
 }
 
+/** Live customers (archived too) already using any of these: for checking someone before they're added. */
+export async function contactMatches(p: { phones: (string | null)[]; email: string | null; name: string | null }): Promise<DupMatch[]> {
+  const mine = new Set(keysOf({ id: "", p1: p.phones[0] ?? null, p2: p.phones[1] ?? null, em: p.email, nm: (p.name ?? "").replace(/[^a-z]/gi, "").toLowerCase(),
+    full: / /.test(p.name ?? ""), notDuplicateOf: [] }).map(([why, v]) => `${why}:${v}`));
+  if (!mine.size) return [];
+  const of = (why: DupWhy) => [...mine].filter((k) => k.startsWith(`${why}:`)).map((k) => k.slice(why.length + 1));
+  const phones = of("phone");
+  const found = await db.$queryRaw<(Keys & Omit<DupMatch, "why">)[]>`
+    SELECT ${KEYS}, "displayName", phone, email, "billingCity" AS city, "createdAt", archived FROM "Customer"
+    WHERE ${LIVE} AND (${P1} = ANY(${phones}) OR ${P2} = ANY(${phones}) OR ${EM} = ANY(${of("email")}) OR ${NM} = ANY(${of("name")}))`;
+  return found.map((f) => ({ id: f.id, displayName: f.displayName, phone: f.phone, email: f.email, city: f.city, createdAt: f.createdAt, archived: f.archived,
+    why: [...new Set(keysOf(f).filter(([why, v]) => mine.has(`${why}:${v}`)).map(([why]) => why))] }))
+    .filter((f) => f.why.length).sort((a, b) => b.why.length - a.why.length || Number(a.archived) - Number(b.archived));
+}
+
 /** "Not a duplicate": this pair is never suggested again (both records remember it). */
 export async function markNotDuplicate(aId: string, bId: string, userId: string) {
   if (aId === bId) return;

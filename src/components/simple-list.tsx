@@ -71,6 +71,8 @@ export function SimpleList(p: {
   term: string; placeholder: string;
   chips: Chip[]; params: Record<string, string>;
   heading: string; rows: ListRow[]; page: number; pageSize: number; empty: string;
+  /** A button beside the title (e.g. + Add customer). */
+  add?: React.ReactNode;
   top?: React.ReactNode; note?: React.ReactNode;
   /** Shown on the right of the list heading (e.g. Sort and date pickers); wraps under it on narrow phones. */
   sort?: React.ReactNode;
@@ -81,7 +83,10 @@ export function SimpleList(p: {
   };
   return (
     <div className="mx-auto max-w-3xl space-y-4">
-      <h1 className="text-2xl font-bold text-slate-900">{p.title} <span className="text-lg font-normal text-slate-400">{p.total.toLocaleString()}</span></h1>
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="min-w-0 text-2xl font-bold text-slate-900">{p.title} <span className="text-lg font-normal text-slate-400">{p.total.toLocaleString()}</span></h1>
+        {p.add}
+      </div>
       <ListSearch value={p.term} placeholder={p.placeholder} />
       <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] md:mx-0 md:flex-wrap md:px-0">
         {p.chips.map((c) => (

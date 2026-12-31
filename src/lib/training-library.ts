@@ -252,7 +252,7 @@ export const LESSONS: Lesson[] = [
       { title: "No deposit today?",
         body: "Open **No deposit today? Ask a manager**, type why (\"pays by check Monday\") and tap **Send for approval**. The deal waits until a manager approves." },
     ],
-    tips: ["Commission is 10% of the contract, paid after the job is complete and the money is collected."],
+    tips: ["Commission is paid after the job is complete and the money is collected."],
   },
   {
     slug: "book-job", track: "sales", title: "Book the job (install date)", emoji: "🗓️", minutes: 2,
@@ -346,7 +346,7 @@ export const LESSONS: Lesson[] = [
     open: { href: "/my-commissions", label: "Open My commissions" },
     steps: [
       { title: "My commissions", shot: "commissions",
-        body: "More › **My commissions**: you earn **10%** of each contract you sell, paid once the job is complete and the customer has paid in full. Your project manager finalizes each one. **Coming up** is what's on the way." },
+        body: "More › **My commissions**: each contract you sell pays you once the job is complete and the customer has paid in full. Your monthly closing ratio can raise your rate for every job sold that month; the difference is your **true-up**. Your project manager finalizes each one. **Coming up** is what's on the way." },
       { title: "Leaderboard", shot: "leaderboard",
         body: "More › **Leaderboard** ranks reps by revenue, with close rate (signed contracts ÷ appointments sat) and average sale, for this month, last month, the quarter, the year or all time." },
     ],

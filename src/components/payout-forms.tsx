@@ -44,7 +44,7 @@ export function RepFinalizeForm({ payDate, jobId, commission, dedTotal, discount
       )}
       <div className="grid gap-2 sm:grid-cols-2">
         <label className="block text-xs text-slate-600">Note (optional)<input name="note" className={input} /></label>
-        <label className="block text-xs text-slate-600">Payday (next payday; change if needed)<input type="date" name="payDate" required defaultValue={payDate} className={input} /></label>
+        <label className="block text-xs text-slate-600">Payday (first one whose cutoff it made; change if needed)<input type="date" name="payDate" required defaultValue={payDate} className={input} /></label>
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <button className="rounded-md bg-violet-700 px-4 py-2.5 font-medium text-white">Finalize {usd(pay)}</button>

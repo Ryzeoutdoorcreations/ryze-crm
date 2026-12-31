@@ -400,7 +400,7 @@ async function syncVendorBills(c: Ctx) {
 }
 
 async function syncPayouts(c: Ctx) {
-  const kinds = [...(c.config.subPay ? ["sub"] : []), ...(c.config.commissions ? ["rep"] : [])];
+  const kinds = [...(c.config.subPay ? ["sub"] : []), ...(c.config.commissions ? ["rep", "rep_trueup"] : [])];
   if (!kinds.length) return true;
   const payouts = await db.payout.findMany({
     where: { kind: { in: kinds }, amount: { gt: 0 }, createdAt: { gte: startOf(c.config.startDate) } },
@@ -417,10 +417,10 @@ async function syncPayouts(c: Ctx) {
     const vendor: VendorSrc | null = p.kind === "sub" ? (crew ? { key: `crew:${crew.id}`, name: crew.name, phone: crew.phone, is1099: true } : null)
       : rep ? { key: `rep:${rep.id}`, name: rep.name, email: rep.email, phone: rep.phone, is1099: true } : null;
     if (!vendor) continue;
-    const localId = `payout:${p.id}`, amount = r2(Number(p.amount)), what = p.kind === "sub" ? "Sub pay" : "Commission";
+    const localId = `payout:${p.id}`, amount = r2(Number(p.amount)), what = p.kind === "sub" ? "Sub pay" : p.kind === "rep_trueup" ? "Commission true-up" : "Commission";
     const account = p.kind === "sub" ? c.config.subPayAccountId : c.config.commissionAccountId;
     await sendBill(c, localId, `${what}: ${vendor.name}, job #${p.job.number} ($${amount.toFixed(2)})`, links.get(localId), async () => ({
-      VendorRef: { value: await vendorRef(c, vendor) }, TxnDate: ymd(p.createdAt), DocNumber: `J${p.job.number}-${p.kind === "sub" ? "S" : "C"}`,
+      VendorRef: { value: await vendorRef(c, vendor) }, TxnDate: ymd(p.createdAt), DocNumber: `J${p.job.number}-${p.kind === "sub" ? "S" : p.kind === "rep_trueup" ? "T" : "C"}`,
       PrivateNote: `RyzeOS ${what.toLowerCase()} finalized for job #${p.job.number}${p.note ? `: ${p.note}` : ""}`.slice(0, 4000),
       Line: [expenseLine(amount, `${what}, job #${p.job.number} ${p.job.customer.displayName}${p.job.title ? ` (${p.job.title})` : ""}`, account, await customerRef(c, p.job.customerId))],
     }), [vendor.key, amount, p.createdAt, account]);

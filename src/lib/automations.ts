@@ -3,6 +3,7 @@
  * They run every hour (netlify/functions/run-automations.mts) and also when someone opens the pipeline or
  * leads page, at most every 10 minutes, so they keep working even if the hourly job is not set up.
  */
+import { sweepCommissionMonths } from "./commission-months";
 import { closeOverdueClocks, locateNewEvents } from "./events";
 import { fillMiles } from "./event-miles";
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -94,6 +95,9 @@ export async function runAutomations(userId: string | null = null) {
   // Reps' morning appointment summary (also checked every 15 minutes; it only ever goes once a day).
   const morning = await sweepMorningAlerts().catch((e) => { console.error("morning appointment alerts", e); return 0; });
   if (morning) results.push({ rule: "Morning appointment alerts sent to reps", moved: morning });
+  // Tiered commission: once a month is over, lock each rep's closing ratio and the rate it earned (true-ups follow on Payouts).
+  const months = await sweepCommissionMonths().catch((e) => { console.error("commission months", e); return 0; });
+  if (months) results.push({ rule: "Rep commission months locked", moved: months });
   await db.setting.upsert({ where: { key: "automations.lastRunAt" }, update: { value: new Date().toISOString() }, create: { key: "automations.lastRunAt", value: new Date().toISOString() } });
   return results;
 }

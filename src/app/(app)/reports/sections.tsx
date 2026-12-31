@@ -271,8 +271,8 @@ export async function ProfitSection({ p }: { p: ReportPeriod }) {
       </Card>
       <Note>
         Jobs finished in the period. Price = the signed contract total. Materials = each purchase order (not cancelled) at its approved vendor bill, or at the PO&apos;s quantity × unit cost until a bill is approved, plus approved vendor bills that aren&apos;t for a PO (dump fees, store runs). Crew pay = the
-        sub payouts the PM finalized, or the rate sheet amount less deductions until then. Commission = the rep payout the PM finalized, or 10% of the contract less
-        deductions until then. GoodLeap fee = the plan&apos;s dealer fee % × the amount financed (the loan amount, or the contract less the deposit). Other = extra costs typed on the job page&apos;s Profit card. Amber numbers aren&apos;t final yet.
+        sub payouts the PM finalized, or the rate sheet amount less deductions until then. Commission = the rep payout the PM finalized, or the rep&apos;s rate × the contract less
+        deductions until then, plus the month-end true-up. GoodLeap fee = the plan&apos;s dealer fee % × the amount financed (the loan amount, or the contract less the deposit). Other = extra costs typed on the job page&apos;s Profit card. Amber numbers aren&apos;t final yet.
         Jobs imported from Jobber aren&apos;t counted.
       </Note>
     </div>

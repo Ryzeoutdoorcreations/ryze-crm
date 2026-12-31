@@ -1,6 +1,7 @@
 import { Prisma, PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
+import { IDLE_MS, poolCloser, releaseWhenIdle, retryWhenFull } from "./db-release";
 
 /**
  * How the app talks to Supabase.
@@ -45,9 +46,9 @@ function engineUrl(raw: string | undefined, limit = 8) {
 
 /**
  * Connections each server copy may open (launch check, 2026-12-07). On Netlify every request that runs at the same time
- * gets its own copy of the server (a function instance), and each copy keeps its connections open while it waits for the
- * next request. Supabase's pooler takes 200 connections in all (Micro compute), so 8 per copy ran out at about 22 busy
- * copies. 5 per copy fits about 40, and every screen measured about as fast as with 8 (1,320 loads: p95 186 ms vs 174 ms).
+ * gets its own copy of the server (a function instance). Supabase's pooler takes 200 connections in all (Micro compute),
+ * so 5 per copy fits about 40 copies working at the same moment, and every screen measured about as fast as with 8
+ * (1,320 loads: p95 186 ms vs 174 ms). Copies waiting for their next request hold none (src/lib/db-release.ts).
  * DB_POOL_MAX in Netlify changes it.
  */
 export function poolMax() {
@@ -64,13 +65,14 @@ function makeClient() {
     // Same as Prisma's default "prefer": encrypted, without checking the certificate chain.
     ssl: isLocal(raw) ? undefined : { rejectUnauthorized: false },
     max: poolMax(),
-    idleTimeoutMillis: 20_000,
+    idleTimeoutMillis: IDLE_MS,
     connectionTimeoutMillis: 10_000,
     keepAlive: true,
   });
   // A connection the pooler closed while idle must not crash the server; the pool just opens a new one.
   pool.on("error", (e) => console.error("[db] idle connection closed:", e.message));
-  return withBlobRouting(new PrismaClient({ adapter: new PrismaPg(pool), log }), raw, log);
+  const track = releaseWhenIdle(poolCloser(pool));
+  return withBlobRouting(new PrismaClient({ adapter: new PrismaPg(retryWhenFull(pool)), log }), raw, log, track);
 }
 
 /**
@@ -107,10 +109,17 @@ export function returnsBytes(model: string, args: Args, depth = 0): boolean {
   return Object.entries(args?.include ?? {}).some(([k, v]) => nested(k, v));
 }
 
-function withBlobRouting(client: PrismaClient, raw: string, log: ("query")[]): PrismaClient {
+function withBlobRouting(client: PrismaClient, raw: string, log: ("query")[], track: ReturnType<typeof releaseWhenIdle>): PrismaClient {
   let engine: PrismaClient | undefined;
   const blobs = () => (engine ??= new PrismaClient({ datasourceUrl: engineUrl(raw, 2), log }));
+  // The picture driver has no idle timer of its own: it is disconnected once idle and reconnects by itself.
+  const trackBlobs = releaseWhenIdle(async () => { await engine?.$disconnect(); }, { oneAtATime: true });
   return client.$extends({
+    query: {
+      // Every query, raw SQL included, keeps this server copy awake until its connections are closed again.
+      $allOperations: ({ args, query }) => track(() => query(args)),
+    },
+  }).$extends({
     query: {
       $allModels: {
         $allOperations({ model, operation, args, query }) {
@@ -118,7 +127,7 @@ function withBlobRouting(client: PrismaClient, raw: string, log: ("query")[]): P
           if (READS.has(operation) && returnsBytes(model, a)) {
             const key = model[0].toLowerCase() + model.slice(1);
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            return (blobs() as any)[key][operation](args);
+            return trackBlobs(() => (blobs() as any)[key][operation](args));
           }
           const bytes = MODELS[model]?.bytes ?? [];
           if (ROW_WRITES.has(operation) && bytes.length && !a?.select) {
@@ -133,5 +142,5 @@ function withBlobRouting(client: PrismaClient, raw: string, log: ("query")[]): P
 }
 
 const g = globalThis as unknown as { prisma?: PrismaClient };
-export const db = g.prisma ?? makeClient();
-if (process.env.NODE_ENV !== "production") g.prisma = db;
+/** One per server copy: the build can include this file more than once, and each would open its own connections. */
+export const db = (g.prisma ??= makeClient());

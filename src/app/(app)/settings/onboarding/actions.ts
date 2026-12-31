@@ -5,8 +5,8 @@ import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { requireAccess } from "@/lib/auth";
 import { emailReady, renderEmail, sendEmail, siteUrl } from "@/lib/email";
-import { canManagePaperwork, sha256, startPaperwork } from "@/lib/onboarding";
-import { cleanLayout } from "@/lib/onboarding-layout";
+import { canManagePaperwork, loadPacket, pendingPaperwork, sha256, startPaperwork } from "@/lib/onboarding";
+import { cleanLayout, isSensitive } from "@/lib/onboarding-layout";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const back = (q: string, tab = "") => redirect(`/settings/onboarding?${tab ? `tab=${tab}&` : ""}${q}`);
@@ -116,13 +116,21 @@ async function remindEmail(userId: string, byId: string) {
     db.user.findUnique({ where: { id: byId }, select: { name: true, email: true } }),
   ]);
   if (!u) return false;
-  const { html, text } = renderEmail({
+  // The paperwork they'll see first. Something short like the Commission Amendment asks for no bank details, so the email doesn't either.
+  const next = await pendingPaperwork(userId), packet = next && await loadPacket(next.packetId);
+  const short = !!packet && !packet.layout.fields.some(isSensitive);
+  const { html, text } = renderEmail(short ? {
+    greeting: `Hi ${u.name.split(" ")[0] || "there"},`,
+    paragraphs: [`Your ${packet.name} is waiting in RyzeOS. Sign in to read it and e-sign it; the rest of RyzeOS opens again as soon as you're done.`],
+    button: { label: "Read and sign", url: `${siteUrl()}/onboarding` },
+    signoff: "Thanks,",
+  } : {
     greeting: `Hi ${u.name.split(" ")[0] || "there"},`,
     paragraphs: ["Your onboarding paperwork is waiting in RyzeOS. Sign in to fill it out and e-sign it; the rest of RyzeOS opens as soon as you're done.", "It takes about 15 minutes. Have your bank's routing and account numbers handy for direct deposit."],
     button: { label: "Open my paperwork", url: `${siteUrl()}/onboarding` },
     signoff: "Thanks,",
   });
-  try { await sendEmail({ to: u.email, subject: "Your Ryze onboarding paperwork", html, text, replyTo: by?.email }); return true; } catch { return false; }
+  try { await sendEmail({ to: u.email, subject: short ? `Please sign: ${packet.name}` : "Your Ryze onboarding paperwork", html, text, replyTo: by?.email }); return true; } catch { return false; }
 }
 
 /** Lets someone in without paperwork (e.g. they signed on paper). Kept on record with the reason. */

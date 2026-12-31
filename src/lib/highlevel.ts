@@ -13,7 +13,24 @@ const VERSION = process.env.GHL_API_VERSION || "2021-07-28";
 export const ghlKeysSet = () => !!(process.env.GHL_TOKEN?.trim() && process.env.GHL_LOCATION_ID?.trim());
 /** Keys set and not switched off in Settings > Integrations. */
 export const ghlReady = async () => ghlKeysSet() && await integrationOn("highlevel");
-const headers = () => ({ Authorization: `Bearer ${process.env.GHL_TOKEN!.trim()}`, Version: VERSION, "Content-Type": "application/json", Accept: "application/json" });
+const headers = (token = process.env.GHL_TOKEN!.trim()) => ({ Authorization: `Bearer ${token}`, Version: VERSION, "Content-Type": "application/json", Accept: "application/json" });
+
+/**
+ * The LSA → GoHighLevel check can use its own Private Integration token with only the contacts.readonly scope
+ * (Netlify env GHL_LSA_READONLY_TOKEN). When it isn't set, the check uses the texting token GHL_TOKEN. Nothing here creates
+ * or checks a token's scopes: GoHighLevel decides what a token may do, so a read-only token makes any write fail at GoHighLevel.
+ */
+export const LSA_TOKEN_ENV = "GHL_LSA_READONLY_TOKEN";
+export function lsaGhlToken(): { which: "readonly" | "texting" | null; token: string } {
+  const ro = process.env[LSA_TOKEN_ENV]?.trim();
+  if (ro) return { which: "readonly", token: ro };
+  const t = process.env.GHL_TOKEN?.trim();
+  return t ? { which: "texting", token: t } : { which: null, token: "" };
+}
+/** A token for the LSA check (read-only or texting) and the location id are set. */
+export const lsaGhlKeysSet = () => !!(lsaGhlToken().which && process.env.GHL_LOCATION_ID?.trim());
+/** LSA check keys set and HighLevel not switched off in Settings > Integrations. */
+export const lsaGhlReady = async () => lsaGhlKeysSet() && await integrationOn("highlevel");
 const why = (j: unknown, status: number) => {
   const o = j as { message?: string | string[]; error?: string; msg?: string };
   return (Array.isArray(o?.message) ? o.message.join(", ") : o?.message) ?? o?.msg ?? o?.error ?? `HTTP ${status}`;
@@ -102,4 +119,65 @@ export async function ghlStatus() {
     const read = await ghlConversations({ limit: 1 }).then(() => null, (e: Error) => e.message);
     return { keys, ok: true, error: null, readTexts: read === null, readError: read };
   } catch (e) { return { keys, ok: false, error: (e as Error).message, readTexts: false, readError: null }; }
+}
+
+// ── Used only by the LSA → GoHighLevel sync (src/lib/lsa-ghl), which is off by default. Token scopes it needs:
+// contacts.readonly (lookup, Version v3) in review mode; contacts.write (create, add tags, notes) only if writes are ever enabled.
+// Uses lsaGhlToken(): GHL_LSA_READONLY_TOKEN when set, else GHL_TOKEN.
+// Errors carry the HTTP status ("HighLevel 429: …") so the sync can tell a rate limit from a real failure.
+async function lsaCall<T>(path: string, init: RequestInit = {}, version?: string) {
+  if (!(await integrationOn("highlevel"))) throw new Error(switchedOffMessage("highlevel"));
+  const { token } = lsaGhlToken();
+  if (!token || !process.env.GHL_LOCATION_ID?.trim()) throw new Error("HighLevel keys aren't set");
+  const res = await fetch(`${BASE}${path}`, { ...init, headers: { ...headers(token), ...(version ? { Version: version } : {}) }, signal: AbortSignal.timeout(15_000) });
+  const bad = Symbol();
+  const j = await res.json().catch(() => bad);
+  if (!res.ok) throw new Error(`HighLevel ${res.status}: ${why(j === bad ? {} : j, res.status)}`);
+  // A 2xx that isn't a JSON object is never read as "nothing found" (unexpected HTTP status, not a HighLevel 4xx).
+  if (j === bad || !j || typeof j !== "object" || Array.isArray(j)) throw new Error("HighLevel answered with something that couldn't be read");
+  return j as T;
+}
+/** Most contacts read for one phone or email (5 pages of 20). More than this → `truncated`, and the sync asks a person. */
+export const LOOKUP_MAX = 100;
+/**
+ * EVERY contact matching one phone (E.164, primary or additional phones) or one email (exact, case-insensitive, primary
+ * or additional emails): GET /contacts/lookup, Version v3, scope contacts.readonly (GoHighLevel docs, read 2026-12-18).
+ * Pages of 20 via nextCursor. Unlike the duplicate search (one result), this shows when several contacts share a value.
+ */
+export async function ghlLookupContacts(p: { phone: string } | { email: string }): Promise<{ ids: string[]; truncated: boolean }> {
+  const q = "phone" in p ? `phone=${encodeURIComponent(p.phone)}` : `email=${encodeURIComponent(p.email)}`;
+  const ids: string[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < LOOKUP_MAX / 20; page++) {
+    const r = await lsaCall<unknown>(`/contacts/lookup?locationId=${loc()}&${q}&limit=20${cursor ? `&nextCursor=${encodeURIComponent(cursor)}` : ""}`, {}, "v3");
+    const pg = lookupPage(r);
+    ids.push(...pg.ids);
+    if (!pg.next) return { ids: [...new Set(ids)], truncated: false };
+    cursor = pg.next;
+  }
+  return { ids: [...new Set(ids)], truncated: true };
+}
+/** One lookup page: { contacts: [{ id, … }], nextCursor? }. Anything else throws (never read as "no contacts"). */
+export function lookupPage(r: unknown): { ids: string[]; next: string | null } {
+  const o = r as { contacts?: unknown; nextCursor?: unknown } | null;
+  if (!o || typeof o !== "object" || !Array.isArray(o.contacts)) throw new Error("HighLevel's contact lookup answered with something that couldn't be read");
+  const ids = o.contacts.map((c) => (c && typeof c === "object" ? (c as { id?: unknown }).id : undefined));
+  if (!ids.every((id): id is string => typeof id === "string" && !!id.trim())) throw new Error("HighLevel's contact lookup answered with something that couldn't be read");
+  if (o.nextCursor !== undefined && o.nextCursor !== null && (typeof o.nextCursor !== "string" || !o.nextCursor)) throw new Error("HighLevel's contact lookup answered with something that couldn't be read");
+  return { ids, next: typeof o.nextCursor === "string" ? o.nextCursor : null };
+}
+/**
+ * POST /contacts/ (create). Never changes an existing contact: with duplicates off GoHighLevel answers 400 and saves
+ * nothing. No Idempotency-Key exists, so a timed-out create must never be retried blindly (the sync sends it to review).
+ */
+export async function ghlCreateContact(body: Record<string, unknown>) {
+  const r = await lsaCall<{ contact?: { id?: string } }>("/contacts/", { method: "POST", body: JSON.stringify(body) });
+  return { contactId: r.contact?.id ?? "" };
+}
+/** Adds tags, keeping the contact's other tags. */
+export async function ghlAddTags(contactId: string, tags: string[]) {
+  await lsaCall(`/contacts/${encodeURIComponent(contactId)}/tags`, { method: "POST", body: JSON.stringify({ tags }) });
+}
+export async function ghlAddNote(contactId: string, body: string) {
+  await lsaCall(`/contacts/${encodeURIComponent(contactId)}/notes`, { method: "POST", body: JSON.stringify({ body }) });
 }

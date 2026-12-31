@@ -1,10 +1,11 @@
 import type { ReactNode } from "react";
 import { requireAccess } from "@/lib/auth";
 import { redirect } from "next/navigation";
-import { ghlAddLeadsAction, arcsiteOwnerAction, arcsitePullAction, siroConnectionAction, goodleapCategoryAction, googleAdsAccountAction, googleAdsDisconnectAction, googleAdsSyncAction, integrationSwitchAction, metaAdsAccountAction, metaAdsLeadSourceAction, metaAdsSyncAction, quickbooksConfigAction, quickbooksDisconnectAction, quickbooksSyncAction, siroPushUpcomingAction, testEmailAction, testTextAction } from "./actions";
+import { ghlAddLeadsAction, arcsiteOwnerAction, arcsitePullAction, siroConnectionAction, goodleapCategoryAction, googleAdsAccountAction, googleAdsDisconnectAction, googleAdsSyncAction, integrationSwitchAction, lsaGhlCheckNowAction, lsaGhlConfigAction, lsaGhlPreviewAction, lsaGhlReviewAction, metaAdsAccountAction, metaAdsLeadSourceAction, metaAdsSyncAction, quickbooksConfigAction, quickbooksDisconnectAction, quickbooksSyncAction, siroPushUpcomingAction, testEmailAction, testTextAction } from "./actions";
 import { qboStatus } from "@/lib/quickbooks";
 import { gcalConnections, gcalKeysSet, gcalRedirectUri } from "@/lib/google-calendar";
 import { adsRedirectUri, adsStatus } from "@/lib/google-ads";
+import { lsaGhlReviewList, lsaGhlStatus } from "@/lib/lsa-ghl/server";
 import { showCustomerId } from "@/lib/google-ads-core";
 import { listMetaAdAccounts, metaStatus } from "@/lib/meta-ads";
 import type { MetaAccount } from "@/lib/meta-ads-core";
@@ -107,6 +108,47 @@ function IntegrationCard({ id, title, state, owner, status, children }: { id: In
     </section>);
 }
 
+/** LSA leads → GoHighLevel (Nico's sync, ported), REVIEW MODE: reads only, writes nothing to GoHighLevel. Off by default. */
+function LsaGhlSection({ s, review }: { s: Awaited<ReturnType<typeof lsaGhlStatus>>; review: Awaited<ReturnType<typeof lsaGhlReviewList>> }) {
+  const az = (d: string | Date) => new Date(d).toLocaleString("en-US", { timeZone: "America/Phoenix", dateStyle: "medium", timeStyle: "short" });
+  const words: Record<string, string> = { needs_review: "Needs a look", missing_in_ghl: "Not in GoHighLevel", gave_up: "Gave up" };
+  return (
+    <div className="space-y-3 border-t border-slate-100 pt-3 text-sm" id="lsaghl" data-testid="lsaghl">
+      <p className="font-medium text-slate-800">LSA leads → GoHighLevel check <span className={`ml-1 rounded-full px-2 py-0.5 text-xs ${s.live ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-600"}`}>{s.live ? "On" : "Off"}</span> <span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800">Review only</span></p>
+      <p className="text-slate-600">Checks each Google LSA lead ({s.cfg.settleMinutes}+ minutes old) against GoHighLevel and RyzeOS and lists the ones that need a person: not in GoHighLevel, several GoHighLevel contacts with the same phone or email, phone and email on two different contacts, already a RyzeOS customer but not in GoHighLevel, or anything uncertain. It only reads. It never creates, tags or adds notes to GoHighLevel contacts, so it can&apos;t start a workflow or a text. Nothing runs on a schedule: it only checks when the Owner presses Check now.</p>
+      {!s.live && <p className="text-amber-800">Still needed before it checks anything: {s.missing.join(" · ")}.</p>}
+      <form action={lsaGhlConfigAction} className="space-y-2">
+        <label className="flex items-center gap-2"><input type="checkbox" name="enabled" defaultChecked={s.cfg.enabled} className="h-5 w-5" /> <span>Check LSA leads against GoHighLevel</span></label>
+        <button className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white">Save</button>
+      </form>
+      <p className="text-xs text-slate-600" data-testid="lsaghl-token">{s.ghlToken === "readonly" ? "GoHighLevel token: the check's own read-only token (GHL_LSA_READONLY_TOKEN)." : s.ghlToken === "texting" ? "GoHighLevel token: the texting token (GHL_TOKEN), which can also write. For a check that can't write even by mistake, add a separate GoHighLevel Private Integration token with only the contacts.readonly scope as GHL_LSA_READONLY_TOKEN in Netlify." : "GoHighLevel token: none set. The check needs a Private Integration token with the contacts.readonly scope (GHL_LSA_READONLY_TOKEN, or the texting token GHL_TOKEN) and GHL_LOCATION_ID."}</p>
+      <form action={lsaGhlCheckNowAction}><button disabled={!s.live} className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600" data-testid="lsaghl-check-now">Check now (looks up only, writes nothing)</button></form>
+      {s.adsReady && <form action={lsaGhlPreviewAction}><button className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700" data-testid="lsaghl-preview">Preview last 7 days (reads Google only)</button></form>}
+      <p className="text-xs text-slate-500">{([["in_ghl", "found in GoHighLevel"], ["missing_in_ghl", "not in GoHighLevel"], ["needs_review", "need a look"], ["resolved", "done"], ["skipped", "skipped"], ["failed", "failed (retrying)"], ["gave_up", "gave up"]] as const).map(([k, w]) => `${s.counts[k] ?? 0} ${w}`).join(" · ")}{s.last ? ` · last ${s.last.dryRun ? "preview" : "check"} ${az(s.last.at)}${s.last.error ? `: ${s.last.error}` : ""}` : ""}</p>
+      {review.length > 0 && <ul className="space-y-2 text-xs text-slate-700" data-testid="lsaghl-review">
+        {review.map((r) => <li key={r.lsaLeadId} className="space-y-1 rounded-md bg-amber-50 px-2 py-2" data-testid={`lsaghl-item-${r.lsaLeadId}`}>
+          <p><b>{words[r.status] ?? r.status}</b> · LSA lead {r.lsaLeadId}{r.leadType ? ` (${r.leadType.replace(/_/g, " ").toLowerCase()})` : ""} · {r.reason ?? r.error ?? ""} · {az(r.updatedAt)}</p>
+          {r.history.length > 0 && <ul className="space-y-0.5 text-slate-600" data-testid={`lsaghl-history-${r.lsaLeadId}`}>
+            {r.history.map((h) => <li key={h.id}>{az(h.createdAt)} · {h.who} · {h.action === "resolve" ? "Done" : h.action === "recheck" ? "Check again" : "Note"}{h.note ? `: ${h.note}` : ""}</li>)}
+          </ul>}
+          <form action={lsaGhlReviewAction} className="flex flex-wrap items-center gap-2">
+            <input type="hidden" name="lsaLeadId" value={r.lsaLeadId} />
+            <input type="hidden" name="version" value={r.version} />
+            <input type="hidden" name="account" value={r.account} />
+            <input name="note" defaultValue={r.reviewNote ?? ""} placeholder="Note (what you found or did)" maxLength={500} className="w-full basis-full rounded-md border border-slate-300 px-2 py-1.5 text-sm" />
+            <button name="op" value="note" className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700">Save note</button>
+            <button name="op" value="resolve" className="rounded-md bg-emerald-700 px-3 py-1.5 font-medium text-white">Done</button>
+            {r.status !== "gave_up" && <button name="op" value="recheck" className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700">Check again</button>}
+          </form>
+        </li>)}
+      </ul>}
+      {s.accountId && <p className="text-xs text-slate-600" data-testid="lsaghl-coverage">{s.coverage ? `Checked for Google Ads account ${s.accountId}: LSA leads created ${az(s.coverage.from)} to ${az(s.coverage.to)}. Leads outside that range haven't been checked for this account.` : `Not checked yet for Google Ads account ${s.accountId}. Its first check only looks at the hour before it runs; older leads aren't checked unless a backfill is run on purpose.`}</p>}
+      {s.otherAccounts > 0 && <p className="text-xs text-slate-500">{s.otherAccounts} lead{s.otherAccounts === 1 ? "" : "s"} from another Google Ads account {s.otherAccounts === 1 ? "is" : "are"} kept but not shown or counted here.</p>}
+      {review.length > 0 && <p className="text-xs text-slate-500">Done and notes only change this list in RyzeOS; every one is kept in the history under the lead. If the lead changed since you opened this page, nothing is saved and you&apos;re asked to look again. Check again asks the next check to look the lead up again; it still only reads GoHighLevel, and a lead with earlier GoHighLevel activity on record comes back here.</p>}
+    </div>
+  );
+}
+
 /** Website lead link for the WordPress form (or Zapier): the developer adds a webhook that posts each form entry here. */
 async function WebsiteLeadsCard() {
   const link = `${SITE}/api/public/leads?key=${websiteLeadKey()}`;
@@ -144,6 +186,8 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   const daily = await live("daily", dailyStatus);
   const [siroConn, siroReps] = await Promise.all([getSetting("siro.integrationConnectionId"), getSetting("siro.userMap").then((m) => Object.keys(parseUserMap(m)).length)]);
   const ads = await live("googleads", adsStatus);
+  const lsaGhl = states.googleads ? null : await lsaGhlStatus();
+  const lsaReview = lsaGhl ? await lsaGhlReviewList() : [];
   const meta = await live("metaads", metaStatus);
   const leadSourceList = meta && !meta.blocked ? await db.leadSource.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [];
   // The ad accounts the Meta token can see: only when the Owner asks (one read-only call to Meta), never on every visit.
@@ -450,6 +494,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
             </div>
           </div>
         )}
+        {lsaGhl && <LsaGhlSection s={lsaGhl} review={lsaReview} />}
       </>; }}</IntegrationCard>
 
       <IntegrationCard id="metaads" title="Meta ad spend (Facebook / Instagram ads, read only)" state={states.metaads} owner={owner}

@@ -1,0 +1,13 @@
+{
+  "_comment": "Made-up Google Ads REST search rows for local_services_lead_conversation (not real).",
+  "results": [
+    { "localServicesLeadConversation": { "lead": "customers/1234567890/localServicesLeads/9001", "conversationChannel": "PHONE_CALL", "participantType": "CONSUMER", "eventDateTime": "2026-12-16 09:15:00",
+      "phoneCallDetails": { "callDurationMillis": "125400", "callRecordingUrl": "https://example.com/recording/9001" } } },
+    { "localServicesLeadConversation": { "lead": "customers/1234567890/localServicesLeads/9002", "conversationChannel": "MESSAGE", "participantType": "CONSUMER", "eventDateTime": "2026-12-16 10:02:11",
+      "messageDetails": { "text": "Hi, looking for a turf quote for my backyard." } } },
+    { "localServicesLeadConversation": { "lead": "customers/1234567890/localServicesLeads/9002", "conversationChannel": "MESSAGE", "participantType": "ADVERTISER", "eventDateTime": "2026-12-16 10:05:00",
+      "messageDetails": { "text": "Thanks! When works for a free estimate?" } } },
+    { "localServicesLeadConversation": { "lead": "customers/1234567890/localServicesLeads/9004", "conversationChannel": "PHONE_CALL", "participantType": "CONSUMER", "eventDateTime": "2026-12-16 12:31:00",
+      "phoneCallDetails": { "callDurationMillis": "0" } } }
+  ]
+}

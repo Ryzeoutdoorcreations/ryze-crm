@@ -8,7 +8,7 @@ import { audit } from "@/lib/audit";
 import { repPay, repRows, subRows } from "@/lib/payouts";
 import { isDuplicate, recheckBlock, recheckMonth } from "@/lib/commission-months";
 import { isMonth, monthLabel, parseTiers } from "@/lib/commission-tiers";
-import { azDay, azNoon, nextPayday, paydayFor, paySchedule, PAID_METHODS, WEEKDAYS } from "@/lib/payday";
+import { azDay, azNoon, nextPayday, trueUpPayday, paydayFor, paySchedule, PAID_METHODS, WEEKDAYS } from "@/lib/payday";
 import { notify } from "@/lib/notifications";
 import { usd } from "@/lib/format";
 
@@ -49,19 +49,20 @@ export async function finalizeTrueUpsAction(f: FormData) {
   if (!isMonth(month)) return back("trueup", "Pick a month.", false);
   const rows = (await repRows()).filter((r) => r.trueUp?.state === "owed" && r.trueUp.payeeId === userId && r.soldMonth === month);
   if (!rows.length) return back("trueup", "Nothing left to finalize there.", false);
-  const payDate = payDay ? azNoon(payDay) : nextPayday(await paySchedule());
+  const payday = payDay ? azNoon(payDay) : nextPayday(await paySchedule());
+  const days = new Set<string>();
   let total = 0, made = 0;
   for (const r of rows) {
-    const t = r.trueUp!;
+    const t = r.trueUp!, payDate = trueUpPayday(payday, r.payout);
     try {
       const p = await db.payout.create({ data: { kind: "rep_trueup", jobId: r.job.id, repId: userId, expected: t.gross, deductions: t.carried, amount: t.amount, finalizedById: session.user.id, payDate,
         details: { soldMonth: month, monthLocked: true, sales: t.lock!.sales, sits: t.lock!.sits, fromPct: r.ratePct, toPct: t.lock!.ratePct, basePayoutId: r.payout!.id } as Prisma.InputJsonValue } });
       await audit(session.user.id, "payout", p.id, "create", { kind: "rep_trueup", jobId: r.job.id, month, amount: t.amount });
-      total += t.amount; made++;
+      total += t.amount; made++; days.add(azDay(payDate));
     } catch (e) { if (!isDuplicate(e)) throw e; } // tapped twice: the first tap already made it
   }
   revalidatePath("/payouts"); revalidatePath("/my-commissions");
-  back("trueup", `${made} true-up${made === 1 ? "" : "s"} finalized for ${monthLabel(month)}: ${usd(total, 2)}, paid ${payDate.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "America/Phoenix" })}.`);
+  back("trueup", `${made} true-up${made === 1 ? "" : "s"} finalized for ${monthLabel(month)}: ${usd(total, 2)}${days.size ? `, payday ${[...days].sort().map((d) => azNoon(d).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "America/Phoenix" })).join(" and ")}` : ""}.`);
 }
 
 /** Count a finished month again (an appointment was marked a no-show late, a sale was voided...). Blocked once money was finalized at its rate. */

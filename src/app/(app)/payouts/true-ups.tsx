@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { usd } from "@/lib/format";
-import { azDay } from "@/lib/payday";
+import { azDay, trueUpPayday } from "@/lib/payday";
 import type { RepRow } from "@/lib/payouts";
 import type { LockedMonth, MonthCount, TierConfig } from "@/lib/commission-months";
 import { addMonths, monthLabel, rateForMonth, ratioPct } from "@/lib/commission-tiers";
@@ -46,6 +46,7 @@ function RepCard({ m, cfg, payday, canEdit, canRecheck, paidBox }: { m: RepMonth
   const { lock, rows, rep, month } = m, n = lock ?? m.count;
   const rate = lock?.ratePct ?? rateForMonth(n.sales, n.sits, cfg.base, cfg.tiers), base = lock?.baseRate ?? cfg.base;
   const owed = rows.filter((r) => r.trueUp!.state === "owed"), sum = (list: RepRow[]) => list.reduce((s, r) => s + r.trueUp!.amount, 0);
+  const later = owed.filter((r) => trueUpPayday(payday, r.payout) > payday);
   const done = rows.filter((r) => r.trueUp!.payout);
   const waiting = rows.filter((r) => !r.payout && !r.cancelled && !r.forfeited);
   const stat = (label: string, value: string, sub?: string) => <div><p className="text-xs text-slate-500">{label}</p><p className="font-medium tabular-nums text-slate-900">{value}</p>{sub && <p className="text-xs text-slate-500">{sub}</p>}</div>;
@@ -80,6 +81,7 @@ function RepCard({ m, cfg, payday, canEdit, canRecheck, paidBox }: { m: RepMonth
           <input type="hidden" name="userId" value={rep.id} /><input type="hidden" name="month" value={month} />
           <label className="text-xs text-slate-600">Payday (next payday; change if needed)<input type="date" name="payDate" required defaultValue={azDay(payday)} className="block rounded-md border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm" /></label>
           <button className="min-h-11 rounded-md bg-violet-700 px-4 py-2.5 text-sm font-medium text-white">Finalize {owed.length === 1 ? "true-up" : `${owed.length} true-ups`} · {usd(sum(owed), 2)}</button>
+          {later.length > 0 && <p className="w-full text-xs text-slate-600">{later.map((r) => `Job #${r.job.number}`).join(", ")}: the first commission is on a later payday, so the true-up goes out with it.</p>}
         </form>)}
       {!owed.length && done.length > 0 && <p className="text-xs text-slate-500">All true-ups owed so far for {monthLabel(month, false)} are finalized.</p>}
       {!lock && rate > base && <p className="text-xs text-slate-500">If {monthLabel(month, false)} ended now, every job sold in it would earn {rate}% instead of {base}%. It locks on {monthLabel(addMonths(month, 1), false)} 1.</p>}

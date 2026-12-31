@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { azDay, nextPayday, paydayFor, type PaySchedule } from "../src/lib/payday";
+import { azDay, nextPayday, paydayFor, trueUpPayday, type PaySchedule } from "../src/lib/payday";
 import { SETTING_DEFAULTS } from "../src/lib/settings";
 
 const s = { weekday: SETTING_DEFAULTS["commissions.payWeekday"], frequency: SETTING_DEFAULTS["commissions.payFrequency"], anchor: SETTING_DEFAULTS["commissions.payAnchor"] } as PaySchedule;
@@ -21,4 +21,12 @@ test("the cutoff is the Friday before payday (David 2026-12-30)", () => {
   assert.equal(pay("2027-01-20", "2027-01-20"), "2027-02-05");
   assert.equal(pay("2027-01-04", "2027-01-30"), "2027-02-05"); // earned long ago, finalized late: the next payday
   assert.equal(pay(null, "2027-02-01"), "2027-02-05"); // true-ups have no cutoff
+});
+
+test("a true-up never goes out before the job's own commission", () => {
+  const jan22 = new Date("2027-01-22T19:00:00Z"), feb5 = new Date("2027-02-05T19:00:00Z"), feb19 = new Date("2027-02-19T19:00:00Z");
+  assert.equal(trueUpPayday(feb5, { payDate: jan22, paidAt: jan22 }), feb5);
+  assert.equal(trueUpPayday(feb5, { payDate: feb19, paidAt: null }), feb19); // finished Jan 30, after the Jan 29 cutoff
+  assert.equal(trueUpPayday(feb5, { payDate: feb19, paidAt: jan22 }), feb5); // already paid early
+  assert.equal(trueUpPayday(feb5, null), feb5);
 });

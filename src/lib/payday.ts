@@ -43,6 +43,10 @@ export function paydayFor(s: PaySchedule, cutoffDays: number, earnedAt: Date | n
   return nextPayday(s, earned > now ? earned : now);
 }
 
+/** A true-up never goes out before the job's own commission: if that one missed a cutoff and is still unpaid, the true-up waits and goes with it. */
+export const trueUpPayday = (payday: Date, base: { payDate: Date | null; paidAt: Date | null } | null): Date =>
+  base?.payDate && !base.paidAt && base.payDate > payday ? base.payDate : payday;
+
 export const scheduleText = (s: PaySchedule) => `${s.frequency === "biweekly" ? "every other" : "every"} ${WEEKDAYS[s.weekday]}`;
 
 export const PAID_METHODS = ["Direct deposit", "Check", "ACH", "Payroll", "Cash", "Other"] as const;

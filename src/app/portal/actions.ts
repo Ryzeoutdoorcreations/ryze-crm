@@ -8,6 +8,7 @@ import { notify } from "@/lib/notifications";
 import { portalCustomerId, portalSignOut, requestLoginLink } from "@/lib/portal";
 import { recordPortalMessage } from "@/lib/customer-texts";
 import { createJobNumbered, productionStage } from "@/lib/sales-flow";
+import { requestPhotosAdded, serviceTeam } from "@/lib/warranty-photos";
 import { checkCategory, nextServiceNumber, warrantyConfig, warrantyStart, categoryFor } from "@/lib/warranty";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -47,16 +48,17 @@ export async function sendPortalMessageAction(f: FormData) {
 
 /**
  * "Request service": opens a service call just like the office does on /service/new, in the Service Calls column with
- * coverage worked out from the warranty, and alerts the project manager and office.
+ * coverage worked out from the warranty, and alerts the project manager and office. Gives the request back so the form can
+ * send its photos to /portal/request-photo.
  */
-export async function requestServiceAction(f: FormData) {
+export async function requestServiceAction(f: FormData): Promise<{ id: string; number: number } | { error: string }> {
   const customerId = await me();
   const issue = str(f, "issue").slice(0, 2000);
   const originalJobId = str(f, "jobId") || null;
-  if (!issue) redirect(`/portal?tab=warranty&error=${encodeURIComponent("Tell us what's going on so we can help.")}#request`);
+  if (!issue) return { error: "Tell us what's going on so we can help." };
   // One open request a day from the portal is plenty; more go through as messages instead.
   const recent = await db.serviceCall.count({ where: { customerId, reportedVia: "portal", createdAt: { gte: new Date(Date.now() - 86_400_000) } } });
-  if (recent >= 3) redirect(`/portal?tab=warranty&error=${encodeURIComponent("We already have your requests from today. Send us a message or call us if anything else comes up.")}#request`);
+  if (recent >= 3) return { error: "We already have your requests from today. Send us a message or call us if anything else comes up." };
 
   const cfg = await warrantyConfig();
   const original = originalJobId ? await db.job.findFirst({ where: { id: originalJobId, customerId, serviceCall: null },
@@ -77,9 +79,17 @@ export async function requestServiceAction(f: FormData) {
   await audit(null, "service_call", call.id, "create", { customerId, originalJobId, via: "portal" });
 
   const c = await db.customer.findUniqueOrThrow({ where: { id: customerId }, select: { displayName: true } });
-  const team = await db.user.findMany({ where: { active: true, deletedAt: null, OR: [{ role: { key: { in: ["production_manager", "office"] } } }, ...(original?.projectManagerId ? [{ id: original.projectManagerId }] : [])] }, select: { id: true } });
-  await notify(team.map((u) => u.id), "service_request", { title: `🛠️ Service request from ${c.displayName}`, body: issue.slice(0, 200), url: `/service/${call.id}`, tag: `service-${call.id}` }, { alert: "service_request", own: [original?.projectManagerId] })
+  const team = await serviceTeam(original?.projectManagerId);
+  await notify(team, "service_request", { title: `🛠️ Service request from ${c.displayName}`, body: issue.slice(0, 200), url: `/service/${call.id}`, tag: `service-${call.id}` }, { alert: "service_request", own: [original?.projectManagerId] })
     .catch((e) => console.error("service request alert failed", e));
   revalidatePath("/service");
-  redirect(`/portal?tab=warranty&ok=${encodeURIComponent(`Thanks! Service request #${number} is in. Our team will reach out to schedule a visit.`)}`);
+  revalidatePath("/portal");
+  return { id: call.id, number };
+}
+
+/** The photos the customer picked are up. `later`: added to a request that was already in, so the team gets an alert. */
+export async function requestPhotosDoneAction(callId: string, later: boolean) {
+  await requestPhotosAdded(await me(), String(callId), later === true);
+  revalidatePath("/portal");
+  revalidatePath(`/service/${callId}`);
 }

@@ -54,6 +54,7 @@ export default async function ServiceCallPage({ params, searchParams }: { params
     updateSettings(),
     call.createdById ? db.user.findUnique({ where: { id: call.createdById }, select: { name: true } }) : null,
   ]);
+  const fromCustomer = panel.board.photos.filter((x) => x.fromCustomer && x.jobId === call.jobId).reverse();
   const start = call.originalJob ? warrantyStart(call.originalJob) : null;
   const check = checkCategory(start, call.category, cfg.terms);
   const state = serviceState(call);
@@ -95,6 +96,14 @@ export default async function ServiceCallPage({ params, searchParams }: { params
         <h2 className="font-semibold text-slate-900">The problem</h2>
         <p className="whitespace-pre-wrap text-slate-800">{call.issue}</p>
         <p className="text-xs text-slate-500">Opened {shortWhen(call.createdAt)}{by ? ` by ${by.name}` : ""}{call.reportedVia ? ` · ${REPORTED_VIA[call.reportedVia as keyof typeof REPORTED_VIA] ?? call.reportedVia}` : ""}</p>
+        {fromCustomer.length > 0 && (
+          <div>
+            <p className="mb-1.5 text-xs font-medium text-slate-600">📷 {fromCustomer.length} {fromCustomer.length === 1 ? "photo" : "photos"} from the customer</p>
+            <ul className="flex flex-wrap gap-2">{fromCustomer.map((x) => (
+              <li key={x.id}><a href="#photos" className="block h-20 w-20 overflow-hidden rounded-lg bg-slate-100 ring-1 ring-slate-200">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={`/api/job-photos/${x.id}?v=${x.v}&thumb=1`} alt="Photo from the customer" loading="lazy" className="h-full w-full object-cover" /></a></li>))}</ul>
+          </div>)}
         {call.resolution && <p className="rounded-lg bg-green-50 px-3 py-2 text-sm text-green-900"><b>{call.status === "cancelled" ? "Cancelled" : "Fixed"}:</b> {call.resolution}</p>}
       </section>
 
